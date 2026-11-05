@@ -19,10 +19,24 @@ pub struct RockSurface {
     /// Keep overlapping fracture support across the wall as blocks grow.
     #[serde(default)]
     pub continuous_cover: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reference_walls: Option<super::reference_walls::Settings>,
 }
 impl RockSurface {
     pub(super) fn validate(&self) -> Result<()> {
         self.pattern.validate()?;
+        if let Some(walls) = &self.reference_walls {
+            walls.validate()?;
+            if !self.resolution_meters.is_finite()
+                || !(0.05..=32.).contains(&self.resolution_meters)
+                || !(4..=64).contains(&self.tile_cells)
+            {
+                return Err(invalid(
+                    "Reference walls require finite resolution0.05..32m and tile_cells4..64",
+                ));
+            }
+            return Ok(());
+        }
         if self.continuous_cover && self.pattern.coverage != 1. {
             return Err(invalid(
                 "continuous_cover requires pattern.coverage=1; reduce block count through layer/block size",
@@ -57,9 +71,17 @@ impl RockSurface {
         }
         Ok(())
     }
-    fn density(&self, p: DVec3, g: &Raster) -> f64 {
+    fn density(
+        &self,
+        p: DVec3,
+        g: &Raster,
+        reference: Option<&super::reference_walls::Prepared>,
+    ) -> f64 {
         let (h, grad) = g.sample(p.x, p.z);
         let norm = (1. + grad[0] * grad[0] + grad[1] * grad[1]).sqrt();
+        if let Some(reference) = reference {
+            return reference.density(p, (h - p.y) / norm, g);
+        }
         let slope = norm.recip().acos().to_degrees();
         let t = ((slope - self.wall_start_degrees)
             / (self.wall_full_degrees - self.wall_start_degrees))
@@ -120,13 +142,25 @@ impl RockSurface {
         base + wall * cover * (stone - base)
     }
 }
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TileWindow {
+    pub minimum: [u16; 2],
+    pub maximum: [u16; 2],
+}
 pub(super) fn compile(
     g: &Raster,
     c: &RockSurface,
+    window: Option<TileWindow>,
 ) -> Result<(Vec<crate::meshes::Geometry>, serde_json::Value)> {
     c.validate()?;
     let step = c.resolution_meters;
     let extent = g.extent();
+    let reference = c
+        .reference_walls
+        .as_ref()
+        .map(|s| super::reference_walls::Prepared::new(s, g, c.resolution_meters))
+        .transpose()?;
     let total_x = (extent[0] / step).ceil() as usize;
     let total_z = (extent[1] / step).ceil() as usize;
     let side = usize::from(c.tile_cells);
@@ -139,10 +173,26 @@ pub(super) fn compile(
             "Fracture publication exceeds256 local tiles; increase tile_cells/resolution or author a smaller region",
         ));
     }
+    let tile_count = [total_x.div_ceil(side), total_z.div_ceil(side)];
+    if let Some(w) = window
+        && (0..2).any(|i| w.minimum[i] >= w.maximum[i] || usize::from(w.maximum[i]) > tile_count[i])
+    {
+        return Err(invalid(
+            "Tile window uses nonempty min-inclusive/max-exclusive indices inside the unchanged full source grid",
+        ));
+    }
     let mut domains = vec![];
     let mut total_work = 0usize;
     for z in (0..total_z).step_by(side) {
         for x in (0..total_x).step_by(side) {
+            if window.is_some_and(|w| {
+                x / side < usize::from(w.minimum[0])
+                    || x / side >= usize::from(w.maximum[0])
+                    || z / side < usize::from(w.minimum[1])
+                    || z / side >= usize::from(w.maximum[1])
+            }) {
+                continue;
+            }
             let nx = side.min(total_x - x);
             let nz = side.min(total_z - z);
             let mut low = f64::INFINITY;
@@ -169,7 +219,21 @@ pub(super) fn compile(
                         .max((1. + g.gradients[i][0].powi(2) + g.gradients[i][1].powi(2)).sqrt());
                 }
             }
-            let margin = 2. * c.relief_meters * c.pattern.intensity * gradient + 3. * step;
+            let margin = if let Some(reference) = &reference {
+                (low, high) = reference.bounds(
+                    [
+                        (x as f64 - 1.) * step,
+                        (z as f64 - 1.) * step,
+                        (x + nx + 1) as f64 * step,
+                        (z + nz + 1) as f64 * step,
+                    ],
+                    low,
+                    high,
+                );
+                3. * step
+            } else {
+                2. * c.relief_meters * c.pattern.intensity * gradient + 3. * step
+            };
             let bottom = ((low - margin) / step).floor() * step;
             let top = ((high + margin) / step).ceil() * step;
             let cells = [nx + 2, ((top - bottom) / step).round() as usize, nz + 2];
@@ -199,9 +263,12 @@ pub(super) fn compile(
     let eps = step / 128.;
     let normal = |p: DVec3| {
         let n = DVec3::new(
-            c.density(p - DVec3::X * eps, g) - c.density(p + DVec3::X * eps, g),
-            c.density(p - DVec3::Y * eps, g) - c.density(p + DVec3::Y * eps, g),
-            c.density(p - DVec3::Z * eps, g) - c.density(p + DVec3::Z * eps, g),
+            c.density(p - DVec3::X * eps, g, reference.as_ref())
+                - c.density(p + DVec3::X * eps, g, reference.as_ref()),
+            c.density(p - DVec3::Y * eps, g, reference.as_ref())
+                - c.density(p + DVec3::Y * eps, g, reference.as_ref()),
+            c.density(p - DVec3::Z * eps, g, reference.as_ref())
+                - c.density(p + DVec3::Z * eps, g, reference.as_ref()),
         );
         n.try_normalize().unwrap_or(DVec3::Y)
     };
@@ -211,7 +278,7 @@ pub(super) fn compile(
     let tile_count = domains.len();
     for (origin, cells, owner) in domains {
         let (geometry, tile_report) = crate::rock_wall::dual::extract_density(
-            |p| c.density(p, g),
+            |p| c.density(p, g, reference.as_ref()),
             normal,
             origin,
             cells,
@@ -231,6 +298,6 @@ pub(super) fn compile(
     }
     Ok((
         output,
-        serde_json::json!({"tiles":tile_count,"density_samples":total_work,"triangles":triangles,"degenerate_triangles_omitted":removed,"extraction":"dual_contouring_uniform_qef","manifold_guarantee":false,"sampling_interval_meters":step,"edge_wear":c.edge_wear,"continuous_cover":c.continuous_cover}),
+        serde_json::json!({"tiles":tile_count,"density_samples":total_work,"triangles":triangles,"degenerate_triangles_omitted":removed,"extraction":"dual_contouring_uniform_qef","manifold_guarantee":false,"sampling_interval_meters":step,"edge_wear":c.reference_walls.as_ref().map_or(c.edge_wear.as_ref(),|s|s.template.edge_wear.as_ref()),"continuous_cover":c.reference_walls.as_ref().map_or(c.continuous_cover,|s|s.template.continuous_cover),"rock_parameter_source":if c.reference_walls.is_some(){"reference_walls.template_and_placements"}else{"rocks"},"reference_wall_patches":c.reference_walls.as_ref().map_or(0,|s|s.placements.len()),"tile_window":window}),
     ))
 }

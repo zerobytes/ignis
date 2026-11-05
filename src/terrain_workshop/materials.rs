@@ -76,9 +76,18 @@ pub struct Layer {
 fn layers<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Vec<Layer>, D::Error> {
     crate::terrain::limited::<D, Layer, 8>(d)
 }
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Mode {
+    #[default]
+    Baked,
+    LayerGroups,
+}
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct MaterialSet {
+    #[serde(default)]
+    pub mode: Mode,
     pub resolution: u16,
     pub fallback: SurfaceRecipe,
     #[serde(deserialize_with = "layers")]
@@ -355,4 +364,81 @@ pub(super) fn triangles(
         },
         material(samples, n as u16)?,
     ))
+}
+
+/// Explicit opt-in: choose the dominant geographic layer per face and retain its
+/// procedural shader, instead of duplicating a padded atlas tile for every face.
+/// Geometry is unchanged; transitions are discrete rather than baked blends.
+pub(super) fn layer_groups(
+    geometry: crate::meshes::Geometry,
+    g: &Raster,
+    r: &Recipe,
+) -> Result<Vec<(crate::meshes::Geometry, crate::materials::Material)>> {
+    let origin = relative(r.patch.origin, r.source.datum)?;
+    let mut buckets = vec![vec![]; (r.materials.layers.len() + 1) * 3];
+    for triangle in &geometry.triangles {
+        let p = triangle.map(|i| DVec3::from_array(geometry.positions[i as usize].map(f64::from)));
+        let normal = (p[1] - p[0]).cross(p[2] - p[0]).normalize();
+        let (_, _, _, weights) = attributes((p[0] + p[1] + p[2]) / 3., normal, g, r, origin);
+        let mut layer = r.materials.layers.len();
+        let mut best = (1. - weights.iter().sum::<f64>()).max(0.);
+        for (i, &w) in weights.iter().enumerate().take(r.materials.layers.len()) {
+            if w > best {
+                best = w;
+                layer = i;
+            }
+        }
+        let abs = normal.abs();
+        let axis = if abs.x >= abs.y && abs.x >= abs.z {
+            0
+        } else if abs.y >= abs.z {
+            1
+        } else {
+            2
+        };
+        buckets[layer * 3 + axis].push(*triangle);
+    }
+    let mut output = vec![];
+    for (key, triangles) in buckets.into_iter().enumerate() {
+        if triangles.is_empty() {
+            continue;
+        }
+        let mut map = std::collections::HashMap::new();
+        let mut positions = vec![];
+        let mut faces = vec![];
+        for triangle in triangles {
+            faces.push(triangle.map(|old| {
+                *map.entry(old).or_insert_with(|| {
+                    let new = positions.len() as u32;
+                    positions.push(geometry.positions[old as usize]);
+                    new
+                })
+            }));
+        }
+        let layer = key / 3;
+        let mut recipe = if layer < r.materials.layers.len() {
+            r.materials.layers[layer].material.clone()
+        } else {
+            r.materials.fallback.clone()
+        };
+        recipe.plane = match key % 3 {
+            0 => crate::materials::Plane::Yz,
+            1 => crate::materials::Plane::Xz,
+            _ => crate::materials::Plane::Xy,
+        };
+        let procedural = Procedural::runtime(recipe);
+        procedural.validate()?;
+        output.push((
+            crate::meshes::Geometry {
+                positions,
+                triangles: faces,
+                material_coordinates: None,
+            },
+            crate::materials::Material {
+                procedural: Some(Arc::new(procedural)),
+                ..Default::default()
+            },
+        ));
+    }
+    Ok(output)
 }

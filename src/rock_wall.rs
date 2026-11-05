@@ -185,7 +185,46 @@ impl Settings {
     }
 }
 
-pub fn compile(s: &Settings) -> Result<(Arc<crate::meshes::Geometry>, serde_json::Value)> {
+pub(crate) struct Prepared {
+    blocks: Vec<Convex>,
+    core: Convex,
+    clip: Convex,
+    settings: Settings,
+}
+impl Prepared {
+    pub(crate) fn sample(&self, p: DVec3) -> (f64, DVec3) {
+        self.sample_kind(p, true)
+    }
+    /// Same fracture planes/wear, without the isolated specimen's side/back caps.
+    pub(crate) fn sample_front(&self, p: DVec3) -> (f64, DVec3) {
+        self.sample_kind(p, false)
+    }
+    fn sample_kind(&self, p: DVec3, closed: bool) -> (f64, DVec3) {
+        let mut value = if closed {
+            self.core.value(p)
+        } else {
+            let (n, d) = self.core.planes[5];
+            (d - n.dot(p), n)
+        };
+        for (index, block) in self.blocks.iter().enumerate() {
+            if let Some(mut candidate) = block.above(p, value.0) {
+                if let Some(wear) = self.settings.edge_wear.as_ref().filter(|w| w.active()) {
+                    candidate.0 = wear.cut(p, index as u64, &block.planes, candidate.0);
+                }
+                if candidate.0 > value.0 {
+                    value = candidate;
+                }
+            }
+        }
+        if closed {
+            let bound = self.clip.value(p);
+            if bound.0 < value.0 { bound } else { value }
+        } else {
+            value
+        }
+    }
+}
+pub(crate) fn prepare(s: &Settings) -> Result<Prepared> {
     s.validate()?;
     let original = s;
     let mut effective = s.clone();
@@ -342,22 +381,20 @@ pub fn compile(s: &Settings) -> Result<(Arc<crate::meshes::Geometry>, serde_json
             DVec3::new(w * 0.5, h, depth),
         ),
     };
+    Ok(Prepared {
+        blocks,
+        core,
+        clip,
+        settings: effective,
+    })
+}
+
+pub fn compile(original: &Settings) -> Result<(Arc<crate::meshes::Geometry>, serde_json::Value)> {
+    let prepared = prepare(original)?;
+    let s = &prepared.settings;
+    let (w, h, depth) = (s.width_meters, s.height_meters, s.depth_meters);
     let wear = original.edge_wear.as_ref().filter(|w| w.active());
-    let field = |p: DVec3| {
-        let mut v = core.value(p);
-        for (index, b) in blocks.iter().enumerate() {
-            if let Some(mut candidate) = b.above(p, v.0) {
-                if let Some(wear) = wear {
-                    candidate.0 = wear.cut(p, index as u64, &b.planes, candidate.0);
-                }
-                if candidate.0 > v.0 {
-                    v = candidate;
-                }
-            }
-        }
-        let bound = clip.value(p);
-        if bound.0 < v.0 { bound } else { v }
-    };
+    let field = |p: DVec3| prepared.sample(p);
     // Include a full exterior collar. All six domain faces must remain empty.
     let pad = s.spacing_meters * 2.137;
     let lo = DVec3::new(
@@ -395,14 +432,14 @@ pub fn compile(s: &Settings) -> Result<(Arc<crate::meshes::Geometry>, serde_json
             }
         }
         Extraction::PlanarUnion => {
-            let geometry = planar::extract(&blocks, &core, &clip)?;
+            let geometry = planar::extract(&prepared.blocks, &prepared.core, &prepared.clip)?;
             let report = serde_json::json!({"extraction":"planar_boolean_union","vertices":geometry.positions.len(),"triangles":geometry.triangles.len(),"voxel_junctions":false,"manifold_guarantee":false});
             (geometry, report)
         }
     };
     report["edge_wear"] = serde_json::json!({"settings":original.edge_wear,"subtractive":true,"resolution_warning":wear.is_some_and(|w| w.width_meters < 2.*s.spacing_meters || (w.chip_frequency>0. && w.chip_size_meters < 2.*s.spacing_meters)),"concave_junction_repair":false});
     report["generation_seconds"] = serde_json::json!(started.elapsed().as_secs_f64());
-    report["fracture_cells"] = serde_json::json!(blocks.len());
+    report["fracture_cells"] = serde_json::json!(prepared.blocks.len());
     report["settings"] = serde_json::to_value(original).map_err(|e| invalid(e.to_string()))?;
     report["continuous_cover"] = serde_json::json!(original.continuous_cover);
     report["model"] = serde_json::json!("union_of_oblique_bevelled_strata_with_connected_core");

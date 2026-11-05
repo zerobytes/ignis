@@ -3,11 +3,12 @@
 import argparse
 import copy
 import json
+import math
 from pathlib import Path
 from verify_lab import Client, ROOT
 from open_earth_walk import init
 
-def author(path, output, inspect_only=False):
+def author(path, output, inspect_only=False, batch_tiles=None):
     recipe=json.loads(path.read_text())
     out=ROOT/output
     out.mkdir(parents=True, exist_ok=True)
@@ -34,7 +35,25 @@ def author(path, output, inspect_only=False):
         player['footsteps']=None
         edits=[dict(op='remove',id=e['id']) for e in scene['entities'] if e['id']!='player']+[dict(op='upsert',entity=player)]
         c.call('edit_scene',edits=edits)
-        result=c.call('terrain_workshop',operation=dict(kind='publish',publication=dict(recipe=recipe,prefix='landscape',anchor=anchor,frame_origin=dict(cell=['0','0','0'],offset=[0,0,0]),domain=dict(kind='plane'),collision=True,replace_existing=False)))
+        publication=dict(recipe=recipe,prefix='landscape',anchor=anchor,frame_origin=dict(cell=['0','0','0'],offset=[0,0,0]),domain=dict(kind='plane'),collision=True,replace_existing=False)
+        if batch_tiles:
+            if not recipe.get('rocks') or batch_tiles < 1:
+                raise ValueError('Batch authoring requires volume rocks and a positive tile span')
+            side=recipe['rocks']['tile_cells']
+            interval=recipe['rocks']['resolution_meters']
+            counts=[math.ceil(math.ceil(e/interval)/side) for e in extent]
+            batches=[]
+            for z in range(0,counts[1],batch_tiles):
+                for x in range(0,counts[0],batch_tiles):
+                    candidate=dict(publication)
+                    candidate['prefix']=f'landscape_b{len(batches)}'
+                    candidate['tile_window']=dict(minimum=[x,z],maximum=[min(x+batch_tiles,counts[0]),min(z+batch_tiles,counts[1])])
+                    batch=c.call('terrain_workshop',operation=dict(kind='publish',publication=candidate))
+                    batches.append(batch)
+                    print(f'Authored tile batch {len(batches)}: {candidate["tile_window"]}',flush=True)
+            result=dict(batches=batches,totals={key:sum(b['terrain'][key] for b in batches) for key in ('vertices','triangles','instances','texture_samples')},shared_full_source=True)
+        else:
+            result=c.call('terrain_workshop',operation=dict(kind='publish',publication=publication))
         (out/'publication.json').write_text(json.dumps(result,indent=2)+'\n')
         print(json.dumps(result),flush=True)
         wide=max(extent)
@@ -56,5 +75,6 @@ if __name__=='__main__':
     parser.add_argument('--recipe',type=Path,default=ROOT/'examples/terrain-workshop/valley.ignis-landscape')
     parser.add_argument('--output',default='artifacts/terrain-workshop/valley')
     parser.add_argument('--inspect',action='store_true')
+    parser.add_argument('--batch-tiles',type=int)
     args=parser.parse_args()
-    author(args.recipe,args.output,args.inspect)
+    author(args.recipe,args.output,args.inspect,args.batch_tiles)

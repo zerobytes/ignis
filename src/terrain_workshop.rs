@@ -10,10 +10,12 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 mod erosion;
 mod materials;
+mod reference_walls;
+mod surface_distance;
 mod volume;
 pub use erosion::Settings as Erosion;
 pub use materials::{Climate, Layer, MaterialSet, Window};
-pub use volume::RockSurface;
+pub use volume::{RockSurface, TileWindow};
 
 pub const MAX_RECIPE_BYTES: usize = 8 * 1024 * 1024;
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -43,11 +45,21 @@ pub struct Publication {
     pub collision: bool,
     #[serde(default)]
     pub replace_existing: bool,
+    /// Select tiles from the same global field/grid without cropping/rebaking the source.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tile_window: Option<TileWindow>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Operation {
     Describe,
+    DeriveReferenceWalls {
+        recipe: Box<Recipe>,
+        template: Box<crate::rock_wall::Settings>,
+        span_meters: f64,
+        probe_meters: f64,
+        minimum_drop_meters: f64,
+    },
     Inspect {
         recipe: Box<Recipe>,
     },
@@ -330,7 +342,10 @@ impl Recipe {
             out.push("Volumetric fracture detail is a finite authoring bake; grid interval limits the smallest resolvable flake.");
         }
         if let Some(r) = &self.rocks
-            && let Some(wear) = &r.edge_wear
+            && let Some(wear) = r
+                .reference_walls
+                .as_ref()
+                .map_or(r.edge_wear.as_ref(), |s| s.template.edge_wear.as_ref())
             && wear.active()
         {
             out.push("Edge wear is subtractive convex-edge geometry, not global geological erosion or a concave-junction repair.");
@@ -429,7 +444,7 @@ pub fn warped_volume(
     Ok((edits, report))
 }
 pub fn describe() -> serde_json::Value {
-    serde_json::json!({"version":1,"guide":"docs/terrain-creator-guide.md","stages":["source","domain_warp","thermal_transport","fluvial_transport","drainage_and_climate","optional_volumetric_fractures","geographic_material_bake","plane_or_sphere_publication"],"units":"metres, degrees, square metres; explicit dimensionless rates","source_of_truth":"recipe, not the generated scene","control_help":{"rocks.edge_wear":"optional metric convex-edge chamfers and seeded chips; see docs/terrain-creator-guide.pt-BR.md; keep width/chip size at least two sampling intervals","ridge.width_meters":"full longitudinal length along the azimuth axis","ridge.depth_meters":"full transverse span across the ridge","sample_surface":"processed raster and interpolated source gradients, before volumetric detail; query_ground_traversal inspects final actor traversal"},"operations":["describe","inspect","process","publish","save_recipe","load_recipe","inspect_accesses","sample_warped_volume","publish_warped_volume","sample_surface"],"budgets":{"recipe_bytes":MAX_RECIPE_BYTES,"erosion_work":64000000,"volume_samples_per_tile":2200000,"volume_samples_per_publication":16000000,"texture_samples_per_publication":4000000},"warning":"No planet runtime or global watershed streaming is inferred from a local publication."})
+    serde_json::json!({"version":1,"guide":"docs/terrain-creator-guide.md","stages":["source","domain_warp","thermal_transport","fluvial_transport","drainage_and_climate","optional_volumetric_fractures","geographic_material_bake","plane_or_sphere_publication"],"units":"metres, degrees, square metres; explicit dimensionless rates","source_of_truth":"recipe, not the generated scene","control_help":{"rocks.reference_walls":"template and placements are authoritative (legacy rocks shape controls unused); same prepared field as publish_fractured_rock; derive_reference_walls emits editable drafts; fine geometry required","materials.mode":"baked blends geographic samples; layer_groups chooses dominant layer per face and retains procedural shading without per-triangle atlas","rocks.edge_wear":"optional metric convex-edge chamfers and seeded chips; see docs/terrain-creator-guide.pt-BR.md; keep width/chip size at least two sampling intervals","ridge.width_meters":"full longitudinal length along the azimuth axis","ridge.depth_meters":"full transverse span across the ridge","sample_surface":"processed raster and interpolated source gradients, before volumetric detail; query_ground_traversal inspects final actor traversal"},"operations":["derive_reference_walls","describe","inspect","process","publish","save_recipe","load_recipe","inspect_accesses","sample_warped_volume","publish_warped_volume","sample_surface"],"budgets":{"recipe_bytes":MAX_RECIPE_BYTES,"erosion_work":64000000,"volume_samples_per_tile":2200000,"volume_samples_per_publication":16000000,"texture_samples_per_publication":4000000},"warning":"No planet runtime or global watershed streaming is inferred from a local publication."})
 }
 pub fn publication(
     p: Publication,
@@ -478,14 +493,29 @@ pub fn publication(
         .anchor
         .project(p.frame_origin, 10000., 0.001)
         .map_err(|e| invalid(e.to_string()))?;
+    if p.tile_window.is_some() && p.recipe.rocks.is_none() {
+        return Err(invalid(
+            "Tile windows require volume rocks; heightfield publication remains unchanged",
+        ));
+    }
     let pieces = if let Some(rocks) = &p.recipe.rocks {
-        let (geometry, quality) = volume::compile(&raster, rocks)?;
+        let (geometry, quality) = volume::compile(&raster, rocks, p.tile_window)?;
         report["fracture_bake"] = quality;
         geometry
     } else {
         vec![raster.geometry()]
     };
-    let instance_count = pieces.len();
+    let mut shaded = vec![];
+    for geometry in pieces {
+        if p.recipe.materials.mode == materials::Mode::LayerGroups {
+            shaded.extend(materials::layer_groups(geometry, &raster, &p.recipe)?);
+        } else if p.recipe.rocks.is_none() {
+            shaded.push(materials::heightfield(geometry, &raster, &p.recipe)?);
+        } else {
+            shaded.push(materials::triangles(geometry, &raster, &p.recipe)?);
+        }
+    }
+    let instance_count = shaded.len();
     let mut edits = vec![];
     for old in old_instances {
         if scene.collision_meshes.contains(&old.id) {
@@ -506,12 +536,7 @@ pub fn publication(
     let mut texture_samples = 0usize;
     let mut vertices = 0;
     let mut triangles = 0;
-    for (i, geometry) in pieces.into_iter().enumerate() {
-        let (mut geometry, material) = if p.recipe.rocks.is_none() {
-            materials::heightfield(geometry, &raster, &p.recipe)?
-        } else {
-            materials::triangles(geometry, &raster, &p.recipe)?
-        };
+    for (i, (mut geometry, material)) in shaded.into_iter().enumerate() {
         if let Some(m) = &material.procedural
             && let Some(f) = &m.fixed
         {
@@ -568,6 +593,8 @@ pub fn publication(
     }
     report["vertices"] = serde_json::json!(vertices);
     report["triangles"] = serde_json::json!(triangles);
+    report["material_mode"] =
+        serde_json::to_value(p.recipe.materials.mode).map_err(|e| invalid(e.to_string()))?;
     report["texture_samples"] = serde_json::json!(texture_samples);
     report["instances"] = serde_json::json!(instance_count);
     report["collision"] = serde_json::json!(p.collision);
@@ -611,5 +638,18 @@ pub fn accesses(
     }
     Ok(
         serde_json::json!({"routes":routes,"independent_levels":settings.access_layout.is_some(),"surface_stage":"source_before_workshop_warp_and_erosion","automatic_navigation_proof":false,"note":"Traverse a tread to reach its next independently positioned ascent; routes are separate inspection guides."}),
+    )
+}
+
+pub fn derive_reference_walls(
+    recipe: &Recipe,
+    template: crate::rock_wall::Settings,
+    span: f64,
+    probe: f64,
+    min_drop: f64,
+) -> Result<serde_json::Value> {
+    let result = reference_walls::derive(recipe, template, span, probe, min_drop)?;
+    Ok(
+        serde_json::json!({"reference_walls":result,"source_unchanged":true,"world_changed":false,"placement_is_draft":true}),
     )
 }
