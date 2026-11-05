@@ -146,19 +146,29 @@ impl Document {
             ..Default::default()
         }
         .validate()?;
-        // Locomotion remains in-place in X/Z; the physical controller owns travel.
-        // Root Y translation is retained for authored weight shift and bounce.
+        // In-place means no net root travel. Cyclic lateral/fore-aft weight
+        // transfer remains available to the animator and is not actor travel.
         for clip in &self.clips {
             for track in &clip.tracks {
-                let bone = &self.bones[track.bone as usize];
-                if bone.parent.is_none()
-                    && track.keys.iter().any(|k| {
-                        (k.translation[0] - bone.translation[0]).abs() > 0.00001
-                            || (k.translation[2] - bone.translation[2]).abs() > 0.00001
+                if self.bones[track.bone as usize].parent.is_some() {
+                    continue;
+                }
+                let first = &track.keys[0];
+                let last = track.keys.last().unwrap();
+                let varies = track.keys.iter().any(|k| {
+                    [0, 2].iter().any(|&axis| {
+                        (k.translation[axis] - first.translation[axis]).abs() > 0.00001
                     })
+                });
+                if varies
+                    && (first.tick != 0
+                        || last.tick != clip.duration_ticks
+                        || [0, 2].iter().any(|&axis| {
+                            (last.translation[axis] - first.translation[axis]).abs() > 0.00001
+                        }))
                 {
                     return Err(invalid(
-                        "Motion libraries require in-place root X/Z translation",
+                        "In-place root X/Z motion must close at ticks 0 and duration",
                     ));
                 }
             }

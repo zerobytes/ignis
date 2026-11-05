@@ -88,8 +88,10 @@ Unreachable limbs do not stretch. Bounded or degenerate corrections are reported
 in `pose.ik_limited`; the returned foot positions expose remaining error.
 
 Support baking assumes an in-place cycle advancing along -Z over a flat plane
-at `floor_y`, with short contact-boundary blending. Root X/Z travel is rejected;
-root Y animation is retained, while non-root retargeting preserves target rest
+at `floor_y`, with short contact-boundary blending. Root X/Z animation may
+transfer weight cyclically; varying X/Z tracks must start at tick zero and end
+at duration with matching positions, so there is no net root travel. Root Y
+animation is retained, while non-root retargeting preserves target rest
 lengths. Calibration uses the declared support endpoints and is only as useful
 as the authored contacts. The starter contact windows are editable draft data.
 Bake explicitly: the original draft clips are not silently corrected on load.
