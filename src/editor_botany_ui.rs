@@ -7,6 +7,7 @@ pub(super) struct State {
     draft: Option<Recipe>,
     path: String,
     filter: String,
+    lod_settings: crate::botany::lod::Settings,
     edit: OrganEdit,
     organ: Option<String>,
     organ_revision: Option<u64>,
@@ -32,6 +33,7 @@ impl Default for State {
             draft: None,
             path: "assets/botany/palmeirinha.ignis-botany".into(),
             filter: String::new(),
+            lod_settings: Default::default(),
             edit: Default::default(),
             organ: None,
             organ_revision: None,
@@ -180,6 +182,33 @@ pub(super) fn properties(
             if !recipe.source.organs.iter().any(|o|o.id==state.root_stem&&o.parent.is_none()){state.root_stem=recipe.source.organs.iter().find(|o|o.parent.is_none()).map(|o|o.id.clone()).unwrap_or_default();}
             let system=recipe.source.root_systems.iter().find(|r|r.stem==state.root_stem);state.roots_enabled=system.is_some();state.roots=system.map(|s|s.settings.clone()).unwrap_or_default();
         }
+        ui.collapsing("LODs botânicos opcionais", |ui| {
+            ui.label("Representações visuais derivadas; fonte e colisão preservadas.");
+            for (i,tier) in state.lod_settings.tiers.iter_mut().enumerate() {
+                ui.horizontal(|ui| {ui.label(format!("Nível {}",i+1));ui.add(egui::DragValue::new(&mut tier.distance_m).prefix("Distância m "));ui.add(egui::DragValue::new(&mut tier.cell_fraction).speed(0.001).prefix("Agrupamento "));ui.add(egui::DragValue::new(&mut tier.wood_sections).prefix("Trechos "));ui.add(egui::DragValue::new(&mut tier.min_wood_radius_fraction).speed(0.0001).prefix("Raio mínimo relativo "));});
+            }
+            ui.horizontal(|ui| {
+                if state.lod_settings.tiers.len()<8 && ui.button("Adicionar nível").clicked(){let mut t=state.lod_settings.tiers.last().unwrap().clone();t.distance_m*=2.;t.cell_fraction=(t.cell_fraction*1.5).min(0.5);state.lod_settings.tiers.push(t);}
+                if state.lod_settings.tiers.len()>1 && ui.button("Remover último nível").clicked(){state.lod_settings.tiers.pop();}
+            });
+            ui.checkbox(&mut state.lod_settings.regenerate_on_edit,"Regenerar ao confirmar crescimento ou edição");
+            ui.add(egui::DragValue::new(&mut state.lod_settings.hysteresis).speed(0.01).range(0.0..=0.4).prefix("Margem de troca "));
+            if ui.button("Gerar LODs e ativar").clicked(){send(commands,Op::CompileLods{prefix:recipe.prefix.clone(),settings:state.lod_settings.clone()});}
+            if let Some(pack)=service.engine.botany_lods.packs.iter().find(|p|p.stored.prefix==recipe.prefix) {
+                let mut enabled=pack.stored.settings.enabled;
+                if ui.checkbox(&mut enabled,"Usar LODs por distância").changed(){send(commands,Op::SetLodsEnabled{prefix:recipe.prefix.clone(),enabled});}
+                if !pack.matches(&service.engine.scene.meshes){ui.label("Fonte alterada: gere novamente. Renderizando a árvore completa.");}
+                ui.horizontal(|ui| {
+                    if ui.selectable_label(pack.preview_level.is_none(),"Auto").clicked(){send(commands,Op::PreviewLod{prefix:recipe.prefix.clone(),level:None});}
+                    if ui.selectable_label(pack.preview_level==Some(0),"Completa").clicked(){send(commands,Op::PreviewLod{prefix:recipe.prefix.clone(),level:Some(0)});}
+                    for i in 1..=pack.stored.levels.len(){if ui.selectable_label(pack.preview_level==Some(i),format!("LOD {i}")).clicked(){send(commands,Op::PreviewLod{prefix:recipe.prefix.clone(),level:Some(i)});}}
+                });
+                for (i,l) in pack.stored.levels.iter().enumerate(){let count:usize=l.geometry.iter().map(|g|g.triangles.len()).sum();ui.label(format!("LOD {}: {} triângulos · a partir de {} m",i+1,count,pack.stored.settings.tiers[i].distance_m));}
+                if ui.button("Descartar LODs").clicked(){send(commands,Op::ClearLods{prefix:recipe.prefix.clone()});}
+                if ui.button("Salvar LODs").clicked(){send(commands,Op::SaveLods{prefix:recipe.prefix.clone(),path:format!("{}.ignis-botany-lods",state.path.trim_end_matches(".ignis-botany"))});}
+            }
+            if ui.button("Carregar LODs").clicked(){send(commands,Op::LoadLods{prefix:recipe.prefix.clone(),path:format!("{}.ignis-botany-lods",state.path.trim_end_matches(".ignis-botany"))});}
+        });
         if recipe.living.is_none() && ui.button("Adaptar fonte adulta ao desenvolvimento vivo").clicked() {send(commands,Op::AdoptLiving{prefix:recipe.prefix.clone(),timing:Default::default(),born:0});}
         let (detail_action,loss)=crate::botany::wood_details::ui::editor(ui,recipe,&mut state.wood_details,&mut state.loss_branch);
         if let Some(action)=detail_action {use crate::botany::wood_surface::ui::Action;

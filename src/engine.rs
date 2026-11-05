@@ -1090,6 +1090,7 @@ pub struct Engine {
     pub particle_preview: Option<u64>,
     pub(crate) mesh_lods: std::sync::Arc<crate::mesh_lods::Document>,
     pub mesh_lod_settings: crate::mesh_lods::Settings,
+    pub botany_lods: crate::botany::lod::Cache,
     selection: Option<Selected>,
     mesh_selection: Option<crate::mesh_topology::Selection>,
     live_edit: Option<(String, u64)>,
@@ -1140,6 +1141,7 @@ impl Engine {
             particle_preview: None,
             mesh_lods: Default::default(),
             mesh_lod_settings: Default::default(),
+            botany_lods: Default::default(),
             selection: None,
             mesh_selection: None,
             live_edit: None,
@@ -1724,6 +1726,20 @@ impl Engine {
             .planet
             .as_ref()
             .map_or(meshes, |w| &w.meshes);
+        let resolved_view = self.resolved_player_view();
+        let lod_camera = resolved_view
+            .as_ref()
+            .map_or(&self.scene.camera, |v| &v.camera);
+        let lod_document = if self.planet_active()
+            || self.mesh_selection.is_some()
+            || !self.simulation.wind.bodies.is_empty()
+        {
+            None
+        } else {
+            self.botany_lods
+                .render(meshes, lod_camera, &frame.meshes.source)
+        };
+        let meshes = lod_document.as_deref().unwrap_or(meshes);
         let scene = self.simulation.definitions();
         frame.meshes.update_aerodynamic(
             meshes,
@@ -1740,7 +1756,6 @@ impl Engine {
                 .apply_smooth_normals(&world.normals)
                 .expect("validated immutable planet normals");
         }
-        let resolved_view = self.resolved_player_view();
         let view_actor = resolved_view
             .as_ref()
             .filter(|v| v.hide_body)
