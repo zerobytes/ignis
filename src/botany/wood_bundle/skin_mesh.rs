@@ -1,7 +1,7 @@
 //! Sparse uniform-resolution boundary extraction. Empty/full octants are pruned;
 //! all intersecting cells share a lattice and tetrahedra, avoiding LOD cracks.
 use super::*;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 type Grid = [i32; 3];
 type Edge = (Grid, Grid);
 pub(crate) struct SurfaceMesh {
@@ -52,6 +52,7 @@ impl Skin {
         if e.mesh.triangles.is_empty() {
             return Err(invalid("Cable lattice has no surface; decrease cell size"));
         }
+        e.mesh.refine_knots(self)?;
         Ok(e.mesh)
     }
 }
@@ -70,14 +71,20 @@ impl Extract<'_> {
     fn cell(&mut self, start: Grid, size: u32) -> Result<()> {
         self.visited += 1;
         if self.visited > 2_000_000 {
-            return Err(invalid(
-                "Cable sparse lattice budget exceeded; increase cell size",
-            ));
+            return Err(invalid(format!(
+                "Cable sparse lattice budget exceeded (cell {}m, derivative bound {}); revise sampling or cell size",
+                self.field.cell, self.field.lipschitz
+            )));
         }
         let center = self.position(start) + DVec3::splat(size as f64 * self.field.cell * 0.5);
         let bound = size as f64 * self.field.cell * 0.8660254037844386 * self.field.lipschitz
             + self.field.error * 2.;
-        if self.field.sample(center).d.abs() > bound {
+        if self.field.sample(center).d.abs()
+            > bound
+                + self
+                    .field
+                    .detail_bound(center, size as f64 * self.field.cell * 0.5)
+        {
             return Ok(());
         }
         if size > 1 {
@@ -225,6 +232,77 @@ impl Extract<'_> {
             ));
         }
         self.mesh.triangles.push(f);
+        Ok(())
+    }
+}
+
+impl SurfaceMesh {
+    fn refine_knots(&mut self, field: &Skin) -> Result<()> {
+        for level in 0..3 {
+            let mut edges = BTreeMap::new();
+            for f in &self.triangles {
+                for [a, b] in [[f[0], f[1]], [f[1], f[2]], [f[2], f[0]]] {
+                    if field.detail_level(
+                        (self.positions[a as usize] + self.positions[b as usize]) * 0.5,
+                    ) > level
+                    {
+                        edges.entry((a.min(b), a.max(b))).or_insert(0u32);
+                    }
+                }
+            }
+            if edges.is_empty() {
+                break;
+            }
+            if self.positions.len() + edges.len() > 600_000 {
+                return Err(invalid(
+                    "Knot detail exceeds macro vertex budget; reduce local refinement",
+                ));
+            }
+            for (&(a, b), index) in &mut edges {
+                let p = field.project_detail(
+                    (self.positions[a as usize] + self.positions[b as usize]) * 0.5,
+                )?;
+                if !p.is_finite() || p.abs().max_element() > 10000. {
+                    return Err(invalid("Knot detail exceeds coordinate domain"));
+                }
+                let h = field.sample(p);
+                *index = self.positions.len() as u32;
+                self.positions.push(p);
+                self.sites.push((h.organ, h.u));
+                self.uv.push(h.uv);
+                let (a, b) = if self.keys[a as usize] < self.keys[b as usize] {
+                    (a, b)
+                } else {
+                    (b, a)
+                };
+                self.keys.push(format!(
+                    "bundle-knot-v1:{level}:{}",
+                    crate::character_editor::sha256(
+                        format!("{}\0{}", self.keys[a as usize], self.keys[b as usize]).as_bytes()
+                    )
+                ));
+            }
+            let faces = std::mem::take(&mut self.triangles);
+            for [a, b, c] in faces {
+                let edge = |x: u32, y: u32| edges.get(&(x.min(y), x.max(y))).copied();
+                let sub = match (edge(a, b), edge(b, c), edge(c, a)) {
+                    (None, None, None) => vec![[a, b, c]],
+                    (Some(x), None, None) => vec![[a, x, c], [x, b, c]],
+                    (None, Some(y), None) => vec![[b, y, a], [y, c, a]],
+                    (None, None, Some(z)) => vec![[c, z, b], [z, a, b]],
+                    (Some(x), Some(y), None) => vec![[b, y, x], [a, x, c], [x, y, c]],
+                    (Some(x), None, Some(z)) => vec![[a, x, z], [x, b, c], [x, c, z]],
+                    (None, Some(y), Some(z)) => vec![[c, z, y], [a, b, z], [b, y, z]],
+                    (Some(x), Some(y), Some(z)) => vec![[a, x, z], [x, b, y], [z, y, c], [x, y, z]],
+                };
+                self.triangles.extend(sub);
+                if self.triangles.len() > 1_200_000 {
+                    return Err(invalid(
+                        "Knot detail exceeds macro triangle budget; reduce local refinement",
+                    ));
+                }
+            }
+        }
         Ok(())
     }
 }

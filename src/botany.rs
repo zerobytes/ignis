@@ -28,7 +28,7 @@ pub mod roots;
 pub mod wood_bundle;
 pub mod wood_details;
 pub mod wood_surface;
-pub const VERSION: u16 = 14;
+pub const VERSION: u16 = 15;
 pub const LIVING_SCENE_VERSION: u32 = 121;
 fn one() -> f64 {
     1.
@@ -751,8 +751,10 @@ impl Recipe {
             let woody = woody_ids.contains(id.as_str()) || archived_edit;
             e.deformation.validate()?;
             if let Some(profile) = &e.wood_bundle {
-                if self.version < 14 || !woody {
-                    return Err(invalid("Cable anatomy requires recipe14 and a woody axis"));
+                if self.version < profile.required_version() || !woody {
+                    return Err(invalid(
+                        "Cable anatomy requires its declared recipe version and a woody axis",
+                    ));
                 }
                 profile.validate()?;
             }
