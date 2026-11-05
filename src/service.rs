@@ -634,6 +634,26 @@ impl Service {
                 let mut bytes=Vec::new();file.take((crate::volume_terrain::MAX_BYTES+1)as u64).read_to_end(&mut bytes).map_err(io_error)?;
                 json!({"document":crate::volume_terrain::decode(&bytes)?,"bytes":bytes.len(),"world_changed":false})
             }
+            Command::TerrainWorkshop {operation} if matches!(operation.as_ref(),crate::terrain_workshop::Operation::SaveRecipe{..}|crate::terrain_workshop::Operation::LoadRecipe{..})=>{
+                use crate::terrain_workshop::{self as w,Operation};
+                match operation.as_ref() {
+                    Operation::SaveRecipe{path,recipe}=>{
+                        recipe.validate()?;
+                        if !path.ends_with(".ignis-landscape") {return Err(invalid("Terrain workflow recipe requires .ignis-landscape"));}
+                        let bytes=serde_json::to_vec(recipe).map_err(io_error)?;
+                        if bytes.len()>w::MAX_RECIPE_BYTES {return Err(invalid("Landscape recipe exceeds8MiB"));}
+                        json!({"path":self.write(path,&bytes)?,"bytes":bytes.len(),"world_changed":false})
+                    },
+                    Operation::LoadRecipe{path}=>{
+                        if !path.ends_with(".ignis-landscape") {return Err(invalid("Terrain workflow recipe requires .ignis-landscape"));}
+                        let file=std::fs::File::open(self.resolve(path)?).map_err(io_error)?;let mut bytes=vec![];file.take((w::MAX_RECIPE_BYTES+1) as u64).read_to_end(&mut bytes).map_err(io_error)?;
+                        if bytes.len()>w::MAX_RECIPE_BYTES {return Err(invalid("Landscape recipe exceeds8MiB"));}
+                        let recipe:w::Recipe=serde_json::from_slice(&bytes).map_err(io_error)?;recipe.validate()?;
+                        json!({"recipe":recipe,"bytes":bytes.len(),"world_changed":false})
+                    },
+                    _=>unreachable!(),
+                }
+            }
             Command::SaveTerrain { path, document } => {
                 if !path.ends_with(".ignis-terrain") {return Err(invalid("Terrain path requires .ignis-terrain suffix"));}
                 let bytes=crate::terrain::encode(document)?;

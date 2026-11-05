@@ -88,3 +88,15 @@ The Scene is `artifacts/dual-rock/world.scene.json`; generation metadata is
 `artifacts/dual-rock/generation.json`. These current local outputs are overwritten
 by authoring again; no binary snapshots or alternative build folders were added.
 No new automated tests or verification scripts were created or executed.
+
+## Controlled patterns and plane-preserving extraction
+
+Optional `settings.pattern` now separates coverage, secondary-fracture density,
+main plate scale and relief intensity. Absence preserves the earlier model.
+`settings.extraction` defaults to the original `dual_contouring`; `planar_union`
+uses convex half-space hulls and native Boolean union to preserve fracture planes
+without voxel corner artifacts. It does not silently switch backends on failure.
+The generalized density workflow remains separate from this planar-model repair.
+See [creator guide](terrain-creator-guide.md) and the explicit controlled recipe
+in `examples/terrain-workshop/rock-controls.recipe.json`. Human appearance review
+of the newer mode is separate from approval of the earlier specimen.

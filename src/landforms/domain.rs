@@ -16,7 +16,7 @@ pub enum Domain {
     },
 }
 #[derive(Debug, Clone)]
-pub(super) struct Frame {
+pub(crate) struct Frame {
     sphere: Option<Sphere>,
 }
 #[derive(Debug, Clone)]

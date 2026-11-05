@@ -184,7 +184,9 @@ pub mod mesh_proxy;
 mod render_particles;
 pub mod surface_field;
 
+pub mod procedural_fields;
 pub mod rock_wall;
+pub mod terrain_workshop;
 pub mod volume_terrain;
 
 pub mod mesh_chamfer;

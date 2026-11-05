@@ -14,6 +14,7 @@ fn p(x: f64, z: f64) -> Position {
 }
 fn settings() -> Settings {
     Settings {
+        access_layout: None,
         seed: 2718,
         radius_meters: 240.,
         tread_meters: 40.,

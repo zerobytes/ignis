@@ -371,6 +371,36 @@ pub struct Compiled {
 pub fn compile(document: &Document, grid: &Grid) -> Result<Compiled> {
     extract::compile(document, grid)
 }
+/// Shared coordinate deformation adapter; legacy documents/GPU paths are unchanged.
+pub fn compile_warped(
+    document: &Document,
+    grid: &Grid,
+    warp: &crate::procedural_fields::DomainWarp,
+) -> Result<Compiled> {
+    warp.validate()?;
+    let sampler = Sampler::new(document)?;
+    let (n, count) = grid.dimensions()?;
+    let mut values = Vec::with_capacity(count);
+    for z in 0..n[2] {
+        for y in 0..n[1] {
+            for x in 0..n[0] {
+                let p = DVec3::from_array(std::array::from_fn(|i| {
+                    grid.origin[i] + [x, y, z][i] as f64 * grid.step(i)
+                }));
+                let q = warp.apply(p);
+                if !point(q.to_array()) {
+                    return Err(invalid(
+                        "Warped density point exceeds finite local source envelope",
+                    ));
+                }
+                values.push(sampler.value(q));
+            }
+        }
+    }
+    let mut c = extract::extract_values(document, grid, n, values, "cpu_shared_domain_warp")?;
+    c.report["warp"] = serde_json::to_value(warp).map_err(|e| invalid(e.to_string()))?;
+    Ok(c)
+}
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Publication {

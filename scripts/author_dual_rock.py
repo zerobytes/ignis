@@ -9,8 +9,9 @@ from open_earth_walk import init
 
 PREFIX = 'artifacts/dual-rock'
 
-def author(recipe_path):
+def author(recipe_path, prefix=PREFIX):
     recipe = json.loads(recipe_path.read_text())
+    PREFIX=prefix
     out = ROOT / PREFIX
     out.mkdir(parents=True, exist_ok=True)
     client = Client(ROOT / 'target/release/ignis', log_path=out / 'author.log')
@@ -52,4 +53,6 @@ def author(recipe_path):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('--recipe', type=Path, default=ROOT / 'examples/dual-rock.recipe.json')
-    author(parser.parse_args().recipe)
+    parser.add_argument('--output',default=PREFIX)
+    args=parser.parse_args()
+    author(args.recipe,args.output)

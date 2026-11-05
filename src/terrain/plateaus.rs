@@ -10,6 +10,12 @@ pub struct Connection {
 }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub struct AccessLayout {
+    pub seed: u64,
+    pub scatter_degrees: f64,
+}
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct Settings {
     pub seed: u64,
     pub radius_meters: f64,
@@ -24,6 +30,8 @@ pub struct Settings {
     pub top_detail_meters: f64,
     #[serde(deserialize_with = "connections")]
     pub connections: Vec<Connection>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub access_layout: Option<AccessLayout>,
 }
 fn connections<'de, D: serde::Deserializer<'de>>(
     d: D,
@@ -76,6 +84,9 @@ impl Settings {
             || !(0.01..=0.5).contains(&self.cliff_fraction)
             || self.top_detail_meters < 0.
             || self.top_detail_meters > 0.1 * (self.maximum_step_meters - self.minimum_step_meters)
+            || self.access_layout.as_ref().is_some_and(|a| {
+                !a.scatter_degrees.is_finite() || !(0. ..=180.).contains(&a.scatter_degrees)
+            })
             || self.connections.len() > 16
             || !finite_height(self.maximum_height())
         {
@@ -139,13 +150,31 @@ impl Settings {
             * (0.75 * value(2. * a.cos(), 2. * a.sin(), self.seed ^ 203)
                 + 0.25 * value(5. * a.cos(), 5. * a.sin(), self.seed ^ 251))
     }
-    fn angle(&self, r: f64, c: &Connection) -> f64 {
+    fn angle(&self, r: f64, c: &Connection, index: usize, level: i64) -> f64 {
+        let scatter = self.access_layout.as_ref().map_or(0., |a| {
+            a.scatter_degrees.to_radians()
+                * (2.
+                    * hash(
+                        a.seed
+                            ^ (level as u64).wrapping_mul(0x517cc1b727220a95)
+                            ^ (index as u64).wrapping_mul(1009),
+                    )
+                    - 1.)
+        });
         c.azimuth_degrees.to_radians()
+            + scatter
             + c.meander_radians
                 * ((r / c.meander_scale_meters + hash(self.seed) * 6.).sin()
                     + 0.25 * value(r / c.meander_scale_meters, 0., self.seed ^ 17))
     }
     pub fn route_point(&self, r: f64, connection: usize) -> Result<[f64; 2]> {
+        self.validate()?;
+        let level = ((self.radius_meters - r) / self.tread_meters)
+            .max(0.)
+            .floor() as i64;
+        self.route_point_for_level(r, connection, level)
+    }
+    pub fn route_point_for_level(&self, r: f64, connection: usize, level: i64) -> Result<[f64; 2]> {
         self.validate()?;
         let c = self
             .connections
@@ -154,7 +183,7 @@ impl Settings {
         if !r.is_finite() || r < 0. || r > self.support_radius() {
             return Err(invalid("Connection inspection radius outside source"));
         }
-        let a = self.angle(r, c);
+        let a = self.angle(r, c, connection, level);
         let radius = r / self.outline(a);
         let target = [radius * a.cos(), radius * a.sin() / self.aspect];
         let mut p = target;
@@ -180,8 +209,8 @@ impl Settings {
         let k = u.floor() as i64;
         let f = u - u.floor();
         let mut mask = 0f64;
-        for c in &self.connections {
-            let angle = (theta - self.angle(r, c) + std::f64::consts::PI)
+        for (index, c) in self.connections.iter().enumerate() {
+            let angle = (theta - self.angle(r, c, index, k) + std::f64::consts::PI)
                 .rem_euclid(std::f64::consts::TAU)
                 - std::f64::consts::PI;
             let rough = value(p[0] / 40., p[1] / 40., self.seed ^ 71);
