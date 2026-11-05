@@ -125,3 +125,40 @@ along either face. Maximum combined depth is width*(1+irregularity)+chip_depth,
 and must remain finite. Large cuts may remove entire plates, revealing the
 supporting core; no artistic size ratio is imposed. Finer features need a
 finer lattice, and output precision/manifold limitations remain unchanged.
+
+## Large blocks with continuous front coverage
+
+Optional `settings.continuous_cover=true` requires `pattern.coverage=1`.
+It enlarges the overlapping bedding supports and bounds each fracture plane's
+front excursion in units of `relief_meters`, independently of lateral block size.
+This prevents large inclined plates from simply retreating behind the flat core.
+Use `layer_meters`/`block_meters` to reduce block count, while retaining full
+incidence; masking coverage is a different operation.
+
+This mode keeps the same geological transform, seed and extraction options.
+Edge chipping is supplied by `edge_wear`; the legacy constant bevel planes are
+not added in this placement mode. Absent/false retains the prior placement and
+bevel path. Large user-selected cuts may still remove complete plates, and no
+universal manifold or arbitrary-cut coverage certificate is inferred.
+The option currently belongs to the isolated rock authoring tool, not the
+separate terrain fracture field. Example:
+`examples/terrain-workshop/large-block-cover.recipe.json`.
+
+Static performance review: the adjustment is cold per-slab O(planes) preparation,
+not per-density-sample or per-frame work; it allocates no new sampling buffers.
+Existing candidate, grid, geometry and material budgets remain unchanged. No
+profiling/FPS inference and no new automated test or harness accompanies it.
+
+Native authoring observation for the large-block recipe:12×8m wall,
+layer4.978m/block8.598m (1.6× the previous large-block preview), relief2m,
+coverage1 and unchanged edge-wear settings. MCP publication/capture returned
+31prepared cells (including off-crop supports),19317vertices/38660triangles,
+791154density samples and zero numerically degenerate triangles omitted.
+`artifacts/rock-edge-wear-larger-blocks/covered.png` uses the same close camera,
+neutral material and light as the preceding comparisons. Inspection shows larger
+connected rock faces in place of the former broad exposed core bands. This is
+visual inspection of one source/seed, not universal coverage/manifold or artistic
+acceptance. Collision uses final geometry; no physical traversal was performed.
+Release build and Clippy lib/bin completed (same pre-existing formatting-lint
+allowance); no automated tests/cases/harnesses were created or run. One current
+executable reused; unrelated work and game windows preserved.

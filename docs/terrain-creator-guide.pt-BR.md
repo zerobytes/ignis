@@ -160,3 +160,20 @@ Exemplos editáveis: `examples/terrain-workshop/edge-wear.ignis-landscape`
 (recorte do maciço) e `examples/terrain-workshop/edge-wear-rock.recipe.json`
 (pedra isolada). A quantidade das fraturas segue em `pattern.density`;
 `edge_wear` controla o desgaste dos encontros delas, separadamente.
+
+## Menos blocos, mas toda a parede coberta
+
+Para a pedra isolada, use `settings.continuous_cover=true` e mantenha
+`pattern.coverage=1`. Aumente `layer_meters` e `block_meters` para obter menos
+blocos e maiores, sem usar uma máscara que deixa a base lisa exposta.
+
+Esse modo limita a excursão dos planos inclinados conforme o relevo, de modo
+que aumentar a largura/altura das placas não faça suas faces recuarem para trás
+do núcleo. As camadas de suporte se sobrepõem. O desgaste é controlado por
+`edge_wear`; as antigas faces de bevel constante não são acrescentadas nesse
+modo. Ausência/false preserva o posicionamento anterior.
+
+Exemplo: `examples/terrain-workshop/large-block-cover.recipe.json`.
+É um controle da ferramenta de pedra isolada; não altera automaticamente o
+campo de fraturas do gerador de terreno. Cortes exagerados ainda podem apagar
+placas e revelar o suporte; a extração continua com seus limites de resolução.
