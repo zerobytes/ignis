@@ -24,9 +24,10 @@ mod reproduction;
 pub mod root_crown;
 pub mod root_sections;
 pub mod roots;
+pub mod wood_bundle;
 pub mod wood_details;
 pub mod wood_surface;
-pub const VERSION: u16 = 13;
+pub const VERSION: u16 = 14;
 pub const LIVING_SCENE_VERSION: u32 = 121;
 fn one() -> f64 {
     1.
@@ -195,6 +196,8 @@ pub struct OrganEdit {
     /// Opt-in implicit woody fusion; omitted keeps the legacy collar mesh.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub junction_flow: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wood_bundle: Option<wood_bundle::Profile>,
 }
 impl Default for OrganEdit {
     fn default() -> Self {
@@ -208,6 +211,7 @@ impl Default for OrganEdit {
             wood_surface: None,
             junction_refinement: None,
             junction_flow: None,
+            wood_bundle: None,
         }
     }
 }
@@ -720,6 +724,12 @@ impl Recipe {
             let archived_edit = !ids.contains(id.as_str()) && archived.contains(id.as_str());
             let woody = woody_ids.contains(id.as_str()) || archived_edit;
             e.deformation.validate()?;
+            if let Some(profile) = &e.wood_bundle {
+                if self.version < 14 || !woody {
+                    return Err(invalid("Cable anatomy requires recipe14 and a woody axis"));
+                }
+                profile.validate()?;
+            }
             if let Some(flow) = e.junction_flow
                 && (self.version < 13 || !woody || !flow.is_finite() || !(0. ..=1.).contains(&flow))
             {

@@ -91,3 +91,9 @@ No new automated tests, cases, verification harnesses or CI changes were made.
 The game scene, other tree experiments and independent catalog are preserved;
 this study is not installed into gameplay or published. One existing release
 output is updated in place; no additional executable/build history is created.
+
+## Recipe 14: fused cable anatomy
+
+The current study opts into `wood_bundle` on the trunk, inherited by descendants. Major wood now uses a directly extracted implicit macro surface rather than deformed collar patches. The 0.12 m lattice captures the broad intertwined volumes; fine axes remain embedded source skins. Native comparisons and complete source/material/scene are in `artifacts/ancestral-regeneration/bundle-review.html`. See `docs/botany-wood-bundles.md` for the contract and limits.
+
+The current full render has 2,949,340 vertices/5,769,645 triangles and 30,720 leaves. Detailed source loading took about 43 s in the observed headless authoring session; this is not a per-frame growth or FPS measurement. Broad branching shoulders, regularity of the cords, fine-branch fusion and reference matching remain open. No artistic acceptance, global C1/intersection-free/watertight certification, runtime growth throughput or game installation is implied.

@@ -29,7 +29,7 @@ def bark_recipe():
 
 def review():
  cards=''.join(f'<section><h2>{name}</h2><div><figure><img src="{name}-structure.png"><figcaption>Native geometry, no leaves or bark material</figcaption></figure><figure><img src="{name}-full.png"><figcaption>Same scaffold with individual closed leaves</figcaption></figure></div></section>' for name in ['front','side','back','top','base','arms'])
- (OUT/'review.html').write_text('''<!doctype html><meta charset="utf-8"><title>Ancestral tree study</title><style>body{background:#20252b;color:#eee;font:16px system-ui;max-width:1600px;margin:24px auto;padding:20px}img{width:100%;height:auto}div{display:flex;gap:16px}figure{margin:0;flex:1;min-width:0}figcaption{padding:12px}a{color:#abd9ff}section{margin:40px 0}@media(max-width:800px){div{display:block}}</style><h1>Ancestral tree · native Ignis study</h1><p>Editable seeded graph, native geometry, material and renderer. Authorial mature snapshot at 180 years; no live growth grammar or performance claim. Review study, not an accepted or installed game asset.</p><img src="hero.png"><p>Major arms now use connected forks, with implicit fusion on the central three joints. Geometry includes broad cords and inward historical sockets; the bark follows those cords. Remaining collar bands and the simplified central mass still differ from the reference. This is not a global botanical-plausibility guarantee.</p><p><a href="ancestral-study.ignis-botany">Editable source</a> · <a href="current.scene.json">Complete scene</a> · <a href="bark.ignis-material">Native bark material</a> · <a href="bark.recipe.json">Material recipe</a> · <a href="organic-study.json">Current native observations</a></p><h2>Approved concept reference</h2><img src="../../games/land-of-survivors/references/ancient-white-elven-tree.png"><p>The concept image above is a reference, not an Ignis render. The captures below are actual native renders.</p>'''+cards)
+ (OUT/'review.html').write_text('''<!doctype html><meta charset="utf-8"><title>Ancestral tree study</title><style>body{background:#20252b;color:#eee;font:16px system-ui;max-width:1600px;margin:24px auto;padding:20px}img{width:100%;height:auto}div{display:flex;gap:16px}figure{margin:0;flex:1;min-width:0}figcaption{padding:12px}a{color:#abd9ff}section{margin:40px 0}@media(max-width:800px){div{display:block}}</style><h1>Ancestral tree · native Ignis study</h1><p>Editable seeded graph, native geometry, material and renderer. Authorial mature snapshot at 180 years; no live growth grammar or performance claim. Review study, not an accepted or installed game asset.</p><img src="hero.png"><p>The recipe can opt into fused cable anatomy: thick independently curved volumes with connective tissue and a directly extracted macro surface. Fine axes remain embedded skins. Branch shoulders and cord regularity still differ from the reference; this is not a global botanical-plausibility or watertightness guarantee.</p><p><a href="ancestral-study.ignis-botany">Editable source</a> · <a href="current.scene.json">Complete scene</a> · <a href="bark.ignis-material">Native bark material</a> · <a href="bark.recipe.json">Material recipe</a> · <a href="organic-study.json">Current native observations</a></p><h2>Approved concept reference</h2><img src="../../games/land-of-survivors/references/ancient-white-elven-tree.png"><p>The concept image above is a reference, not an Ignis render. The captures below are actual native renders.</p>'''+cards)
 
 def graph(cfg,foliage):
  x=Builder('Árvore ancestral branca · estudo revisado',cfg['seed']);x.axis_samples=24;edits={}
@@ -56,6 +56,11 @@ def graph(cfg,foliage):
    relief.append(dict(id=f'cord{j}',enabled=True,path=[dict(u=u,angle=a+.65*u+.17*math.sin(6*u+j)) for u in [0,.2,.45,.75,1]],width=row['radius']*(.20+.15*jitter),height=row['cord_height']*strength*(.75+.5*jitter),end_fade=row.get('cord_fade',.1),follow_taper=True))
   if index==0:
    for j in range(4):relief.append(dict(id=f'valley{j}',enabled=True,path=[dict(u=u,angle=j*1.55+.45+.65*u) for u in [0,.4,.7,1]],width=.62,height=-row.get('valley_depth',.40)*strength,end_fade=row.get('cord_fade',.12),follow_taper=True))
+  if cfg.get('wood_bundle'):
+   relief=[]
+   for section in sections:
+    radius=sum(section['radii'])/len(section['radii'])
+    section.update(radii=[radius]*len(section['radii']),offset=[0,0],angle=0)
   edits[row['id']]=dict(wood_surface=dict(sections=sections,relief=relief,sides=32 if index<7 else 24,samples=128 if index==0 else 64),junction_refinement=row.get('junction_refinement',2))
   if row.get('junction_flow') is not None:edits[row['id']]['junction_flow']=row['junction_flow']
   if not row.get('surface',True):edits[row['id']].pop('wood_surface')
@@ -113,7 +118,8 @@ def graph(cfg,foliage):
    if foliage and cfg['interior_leaves']:foliate(ident,cfg['interior_leaves'],a)
  r=x.recipe(cfg['prefix'],bark_color=[.37,.37,.37],leaf_color=[.86,.88,.83])
  r=chronological(r,'figueira',cfg['age_years']);r['source']['development'].update(reference_age_years=cfg['age_years'],height_time_years=30,crown_time_years=40,radial_time_years=70,basal_flare=0,senescent_foliage_loss=0)
- r.update(version=13,edits=edits);r['source']['version']=9;r['settings'].update(axis_samples=12,sides=12,blade_samples=cfg.get('blade_samples',4))
+ if cfg.get('wood_bundle'):edits['trunk']['wood_bundle']=cfg['wood_bundle']
+ r.update(version=14 if cfg.get('wood_bundle') else 13,edits=edits);r['source']['version']=9;r['settings'].update(axis_samples=12,sides=12,blade_samples=cfg.get('blade_samples',4))
  return r
 
 def main():

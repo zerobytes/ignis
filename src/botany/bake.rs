@@ -1763,6 +1763,34 @@ fn lamina(b: &mut Builder, pose: &Pose, index: usize, recipe: &Recipe) -> Result
     }
     Ok(())
 }
+fn bundle_skin(
+    b: &mut Builder,
+    skin: &super::wood_bundle::Skin,
+    poses: &[Pose],
+    recipe: &Recipe,
+) -> Result<()> {
+    let surface = skin.mesh()?;
+    let mut indices = Vec::with_capacity(surface.positions.len());
+    for (j, point) in surface.positions.into_iter().enumerate() {
+        let (organ, u) = surface.sites[j];
+        let index = b.vertex(
+            organ,
+            &poses[organ],
+            u,
+            point,
+            surface.keys[j].clone(),
+            recipe,
+        )?;
+        b.flow_coordinates.insert(index, surface.uv[j]);
+        indices.push(index);
+    }
+    for face in surface.triangles {
+        let [a, c, d] = face.map(|i| indices[i as usize]);
+        b.face(a, c, d, b.vertices[a as usize].organ)?;
+    }
+    Ok(())
+}
+
 pub fn compile(recipe: &Recipe) -> Result<Compiled> {
     let poses = poses(recipe)?;
     let age = super::development::state(recipe)?;
@@ -1797,11 +1825,18 @@ pub fn compile(recipe: &Recipe) -> Result<Compiled> {
     if estimated > MAX_VERTICES {
         return Err(invalid("Botanical preflight exceeds vertex budget"));
     }
-    let joints = junctions(&poses, recipe)?;
+    let skin = super::wood_bundle::Skin::new(&poses, recipe)?;
+    let joints = if skin.is_some() {
+        vec![]
+    } else {
+        junctions(&poses, recipe)?
+    };
     let mut builders = [Builder::new(), Builder::new()];
     for (i, p) in poses.iter().enumerate() {
         if p.width == 0. {
-            tube(&mut builders[0], p, i, recipe, &joints)?;
+            if skin.as_ref().is_none_or(|s| !s.axes[i]) {
+                tube(&mut builders[0], p, i, recipe, &joints)?;
+            }
         } else {
             lamina(&mut builders[1], p, i, recipe)?;
         }
@@ -1826,6 +1861,9 @@ pub fn compile(recipe: &Recipe) -> Result<Compiled> {
                 vertex.local = frame.local(point - frame.p);
             }
         }
+    }
+    if let Some(skin) = &skin {
+        bundle_skin(&mut builders[0], skin, &poses, recipe)?;
     }
     if builders.iter().map(|b| b.positions.len()).sum::<usize>() > MAX_VERTICES
         || builders.iter().map(|b| b.triangles.len()).sum::<usize>() > MAX_TRIANGLES
