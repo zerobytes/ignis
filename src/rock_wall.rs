@@ -64,6 +64,10 @@ pub struct Settings {
     pub extraction: Extraction,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub edge_wear: Option<EdgeWear>,
+    /// Keep every fracture slab in front of the support core as block size changes.
+    /// Requires full pattern coverage. Legacy placement is retained when false.
+    #[serde(default)]
+    pub continuous_cover: bool,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -136,6 +140,11 @@ impl Settings {
                     "Spatially varying edge wear requires dual_contouring; planar_union supports constant planar cuts only",
                 ));
             }
+        }
+        if self.continuous_cover && self.pattern.as_ref().is_some_and(|p| p.coverage != 1.) {
+            return Err(invalid(
+                "continuous_cover requires pattern.coverage=1; use block/layer size to reduce block count",
+            ));
         }
         let length = |v: f64| v.is_finite() && (0.05..=1000.).contains(&v);
         if ![
@@ -231,6 +240,11 @@ pub fn compile(s: &Settings) -> Result<(Arc<crate::meshes::Geometry>, serde_json
             let tilt_y = (0.18 + (a - 0.5) * 0.8) * tilt_gain;
             let bottom = y + layer * (b - 0.5) * 0.8;
             let top = y + layer * (1.12 + 0.4 * c);
+            let (bottom, top) = if s.continuous_cover {
+                (bottom.min(y - 0.15 * layer), top.max(y + 1.2 * layer))
+            } else {
+                (bottom, top)
+            };
             let mid = (bottom + top) * 0.5;
             let mut planes = box_planes(
                 DVec3::new(x, bottom, -depth * 4.),
@@ -258,7 +272,10 @@ pub fn compile(s: &Settings) -> Result<(Arc<crate::meshes::Geometry>, serde_json
             }
             // Irregular chipped margins: bevels cut planes where front meets
             // cross joints and bedding. Different widths retain larger flat faces.
-            for (nx, ny) in [(1., 0.), (-1., 0.), (0., 1.), (0., -1.)] {
+            for (nx, ny) in [(1., 0.), (-1., 0.), (0., 1.), (0., -1.)]
+                .into_iter()
+                .filter(|_| !s.continuous_cover)
+            {
                 let u = hash(seed.wrapping_add((nx + 2. * ny + 8.) as u64));
                 let cut = s.bevel_meters * (0.35 + 1.3 * u);
                 let boundary = if nx > 0. {
@@ -272,6 +289,24 @@ pub fn compile(s: &Settings) -> Result<(Arc<crate::meshes::Geometry>, serde_json
                 };
                 let weight = 0.5 + u;
                 planes.push((DVec3::new(nx, ny, -weight), boundary - weight * front - cut));
+            }
+            if s.continuous_cover {
+                // Lateral block size must not amplify tilt until the front plane
+                // retreats behind the core. Bound front excursion in relief units
+                // over the entire slab, before the shared geological transform.
+                // Only fracture planes (not the box/support bounds) are adjusted.
+                for (index, (n, d)) in planes.iter_mut().enumerate().skip(6) {
+                    let span = n.x.abs() * width * 0.5 + n.y.abs() * (top - bottom) * 0.5;
+                    let gain = if span > 0. {
+                        (0.35 * s.relief_meters / span).min(1.)
+                    } else {
+                        1.
+                    };
+                    n.x *= gain;
+                    n.y *= gain;
+                    let projection = s.relief_meters * (0.65 + 0.1 * hash(seed ^ index as u64));
+                    *d = n.x * (x + width * 0.5) + n.y * mid + projection;
+                }
             }
             // Convert local q=(x-shear*y,y-bedding*x,z) planes to world.
             for (n, d) in &mut planes {
@@ -369,6 +404,7 @@ pub fn compile(s: &Settings) -> Result<(Arc<crate::meshes::Geometry>, serde_json
     report["generation_seconds"] = serde_json::json!(started.elapsed().as_secs_f64());
     report["fracture_cells"] = serde_json::json!(blocks.len());
     report["settings"] = serde_json::to_value(original).map_err(|e| invalid(e.to_string()))?;
+    report["continuous_cover"] = serde_json::json!(original.continuous_cover);
     report["model"] = serde_json::json!("union_of_oblique_bevelled_strata_with_connected_core");
     report["streaming"] = serde_json::json!(false);
     Ok((Arc::new(geometry), report))
