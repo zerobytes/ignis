@@ -1,5 +1,11 @@
 # Horizon birch landscape, 20 x 20 km
 
+**Current acceptance: rejected after the dense-forest trial.** The user reported
+a machine freeze on a 48 GiB M4 Pro and rejected the close canopy appearance.
+Do not present successful scene generation, neighbour spacing or distant triangle
+reduction as visual/performance acceptance. Do not reopen this large fixture as
+a routine diagnostic; first resolve the close-range path in a small scene.
+
 The separate scene in `artifacts/horizon-birch-world/world.scene.json` combines
 the existing seeded expanded terrain with the canonical Golden birch catalog
 mesh and its compiled IGL2 representations. It preserves the original terrain,
@@ -137,3 +143,47 @@ terrain collision, tree count, LOD package and rendering tolerances are unchange
 Python syntax checks and native authoring/capture were used; no new automated
 tests or verification harnesses were introduced. Human acceptance of the dense
 layout remains open.
+
+## Dense-scene incident: confirmed findings and unknowns
+
+The user screenshot is
+`/var/folders/d5/vm7cp1391sv3jnlkl0fvqxpm0000gn/T/codex-clipboard-1c18fe36-1733-4be3-bbd2-932dba7e48c3.png`.
+At inspection time the scene process had already exited. No new render or full
+scene launch was performed for this diagnosis. The saved window telemetry is
+the **initial** view, not the user's final close camera: approximately 8.02 million
+detailed triangles, 1,859 draw calls, generic selection preparation 14.02 ms,
+and GPU occlusion inactive. These numbers do not establish the final-frame cost
+or peak process/GPU/unified memory. No corresponding crash/OOM report was found
+in the inspected local diagnostic-report listing. Current memory availability
+cannot establish pressure at the earlier freeze.
+
+Source inspection confirms these separate gaps:
+
+- `render.rs` enables GPU occlusion only when `scene.clip.is_none()`. Inspection
+  flight sets a perspective clip override; enabling generic LOD under that clip
+  did not enable occlusion. Opaque occluder eligibility also excludes procedural
+  and alpha-masked materials. Neither guard can be removed without checking the
+  actual depth/coverage/projection contract.
+- `horizon_lod/selection.rs` selects a whole asset by projected bounding sphere.
+  Above the first tier's threshold it retains source: this specimen jumps from
+  about 10,201 to 721,264 tree triangles. There is no intermediate close tier or
+  visibility-bounded regional canopy work in this generic path. Wood/crown
+  components are selected independently; the object relationship is currently
+  used for visibility, not coherent appearance-LOD selection.
+- The dense fixture removes projected shadows and environment lighting to meet
+  the existing atmospheric shortcut's conservative eligibility. The isolated
+  source-tree review includes those lighting contributions. The two scenes are
+  therefore not a controlled visual comparison.
+- Cluster cards use approximate radial/plane vertex normals; their material
+  atlas does not retain the source normal field. Pixel-size thresholds are
+  heuristics, not certified appearance bounds. The screenshot alone cannot
+  identify its active tiers or attribute every angular leaf to a generated LOD;
+  the original source also contains explicit polygonal leaves.
+
+Next work must separate appearance from cost: inspect a small overlapping group
+under the same camera/light/source reference, retain its close pose and selected
+tiers, fix canopy normal/coverage/lighting and the source-to-first-tier gap, then
+resolve compatible visibility/occlusion before scaling the dense scene again.
+Preserve density and source; do not hide the problem by lowering resolution,
+loosening quality or reporting distant triangle savings as FPS. This diagnosis
+does not claim that any of those runtime defects has been fixed.

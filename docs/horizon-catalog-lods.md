@@ -68,6 +68,11 @@ selection contract. No100x level has been delivered by this clarification.
 
 ## First functional generic fallback (November 5)
 
+**Acceptance update:** the subsequent dense-forest close-view trial was rejected
+for appearance and a reported machine freeze. The counts below remain geometry
+measurements, not a visual/performance pass. See `horizon-birch-world.md`,
+"Dense-scene incident", before reusing the large fixture.
+
 The earlier empty result above is retained as the baseline. The application now
 supports additive **IGL2** packages through the existing `CompileMeshLods`,
 `LoadMeshLods`, `SetMeshLodSettings` and `InspectMeshLods` workflow. The native
