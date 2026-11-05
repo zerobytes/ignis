@@ -18,6 +18,7 @@ pub fn editor(ui: &mut egui::Ui, edit: &mut OrganEdit) -> Option<wood_surface::u
     let mut action = None;
     ui.collapsing("Resolução local das junções",|ui|{
         super::junction_flow::editor(ui, edit);
+        super::wood_bundle::editor(ui, edit);
         let mut enabled=edit.junction_refinement.is_some();
         if ui.checkbox(&mut enabled,"Sobrescrever resolução nas junções deste órgão").changed(){edit.junction_refinement=enabled.then_some(2);}
         if let Some(level)=&mut edit.junction_refinement {ui.add(egui::Slider::new(level,0..=3).text("Subdivisões interiores"));}

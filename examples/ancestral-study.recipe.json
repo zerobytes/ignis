@@ -804,5 +804,19 @@
         "cause": "historical"
       }
     ]
+  },
+  "wood_bundle": {
+    "strands": 7,
+    "spread": 0.7,
+    "strand_radius": 0.37,
+    "core_fill": 0.47,
+    "weave": 0.72,
+    "pitch_m": 38,
+    "fusion": 0.16,
+    "min_radius_m": 0.4,
+    "samples": 192,
+    "refinement": 0,
+    "surface_error_m": 0.002,
+    "surface_cell_m": 0.12
   }
 }
