@@ -388,6 +388,7 @@ pub struct Renderer {
     particles: crate::render_particles::Gpu,
     surface_field: Option<crate::surface_field::Gpu>,
     mesh_proxy: Option<crate::mesh_proxy::State>,
+    generic_lod: Option<crate::horizon_lod::State>,
     object_impostor: Option<object_impostor::State>,
     depth_layout: wgpu::BindGroupLayout,
     shadow_pipeline: wgpu::RenderPipeline,
@@ -1009,6 +1010,7 @@ impl Renderer {
             particles,
             surface_field: None,
             mesh_proxy: None,
+            generic_lod: Some(Default::default()),
             object_impostor: None,
             depth_layout,
             shadow_pipeline,
@@ -1276,7 +1278,7 @@ impl Renderer {
     }
     pub fn info(&self) -> serde_json::Value {
         let info = self.adapter.get_info();
-        serde_json::json!({"name":info.name,"backend":format!("{:?}",info.backend),"device_type":format!("{:?}",info.device_type),"environment_preparation":self.environment.stats(),"distant_selection":self.distant.stats,"mesh_lods":self.distant.lods.stats,"instancing":self.instanced.stats,"collective_lod":self.collective.as_ref().map(|g|&g.stats),"object_impostor":self.object_impostor_info(),"visibility":self.visibility.stats,"occlusion":self.instanced.occlusion.stats,"device_limits":{"max_buffer_bytes":self.device.limits().max_buffer_size,"max_material_binding_bytes":self.device.limits().max_storage_buffer_binding_size},"selection_outline":self.outline.info(),"atmospheric_edges":self.atmosphere_edges.info(),"transparency":self.transparency.info(),"particles":self.particles.inspect(),"procedural_materials":{"storage_bytes":self.procedural_buffer.size(),"uploads":self.procedural_uploads,"materials":self.material_source.iter().filter(|m|m.procedural.is_some()).count()}})
+        serde_json::json!({"name":info.name,"backend":format!("{:?}",info.backend),"device_type":format!("{:?}",info.device_type),"environment_preparation":self.environment.stats(),"distant_selection":self.distant.stats,"mesh_lods":self.distant.lods.stats,"generic_lod":self.generic_lod.as_ref().map(|g|&g.stats),"instancing":self.instanced.stats,"collective_lod":self.collective.as_ref().map(|g|&g.stats),"object_impostor":self.object_impostor_info(),"visibility":self.visibility.stats,"occlusion":self.instanced.occlusion.stats,"device_limits":{"max_buffer_bytes":self.device.limits().max_buffer_size,"max_material_binding_bytes":self.device.limits().max_storage_buffer_binding_size},"selection_outline":self.outline.info(),"atmospheric_edges":self.atmosphere_edges.info(),"transparency":self.transparency.info(),"particles":self.particles.inspect(),"procedural_materials":{"storage_bytes":self.procedural_buffer.size(),"uploads":self.procedural_uploads,"materials":self.material_source.iter().filter(|m|m.procedural.is_some()).count()}})
     }
     pub fn draw(
         &mut self,
@@ -1303,6 +1305,25 @@ impl Renderer {
         height: u32,
     ) -> Result<()> {
         anyhow::ensure!(width > 0 && height > 0, "Viewport cannot be empty");
+        if let Some(mut lod) = self.generic_lod.take() {
+            let result = lod
+                .prepare(scene, height)
+                .map_err(|e| anyhow::anyhow!(e.message))
+                .and_then(|selected| {
+                    self.draw_prepared(
+                        if selected {
+                            lod.frame.as_ref().unwrap()
+                        } else {
+                            scene
+                        },
+                        view,
+                        width,
+                        height,
+                    )
+                });
+            self.generic_lod = Some(lod);
+            return result;
+        }
         if let Some(mut proxy) = self.mesh_proxy.take() {
             let result = proxy.prepare(scene, width, height).and_then(|selected| {
                 self.draw_prepared(

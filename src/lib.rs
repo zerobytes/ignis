@@ -192,3 +192,5 @@ pub mod volume_terrain;
 pub mod mesh_chamfer;
 pub mod mesh_slope;
 pub mod mesh_wall_rock;
+
+pub mod horizon_lod;

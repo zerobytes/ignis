@@ -595,7 +595,13 @@ fn draw_editor(
                         ui.text_edit_singleline(&mut state.lod_path);
                         if ui.add_enabled(!service.engine.playing,egui::Button::new("Compilar em build time")).clicked(){commands.push(Command::CompileMeshLods{path:state.lod_path.clone()});}
                         if ui.add_enabled(!service.engine.playing,egui::Button::new("Carregar pacote")).clicked(){commands.push(Command::LoadMeshLods{path:state.lod_path.clone()});}
-                        ui.label("Fonte/colisão preservadas. Qualidade da imagem precisa de validação.");
+                        if service.engine.mesh_lods.generic.is_some() {
+                            ui.horizontal(|ui| {
+                                if ui.selectable_label(service.engine.mesh_lods.preview_level.is_none(),"Automático").clicked(){commands.push(Command::PreviewMeshLod{level:None});}
+                                for level in 0..3u8 {if ui.selectable_label(service.engine.mesh_lods.preview_level==Some(level as usize),format!("Prévia {}",level+1)).clicked(){commands.push(Command::PreviewMeshLod{level:Some(level)});}}
+                            });
+                        }
+                        ui.label("Fonte/colisão preservadas. Aglomerados IGL2 são aproximações visuais; pixels controlam a seleção, não certificam a aparência.");
                     });
                     ui.separator();
                     if ui.button("Restaurar câmera da cena").clicked() {

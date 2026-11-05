@@ -1260,16 +1260,33 @@ impl Service {
                 self.viewport_performance.inspect()
             }
             Command::InspectViewportPerformance => self.viewport_performance.inspect(),
+            Command::PreviewMeshLod {level} => {
+                if let Some(level)=level {
+                    let g=self.engine.mesh_lods.generic.as_ref().ok_or_else(||invalid("Load compiled IGL2 representations before previewing"))?;
+                    if !g.entries.iter().any(|e|e.levels.get(*level as usize).is_some()){return Err(invalid("LOD preview level unavailable"));}
+                    self.engine.mesh_lod_settings.enabled=true;
+                }
+                std::sync::Arc::make_mut(&mut self.engine.mesh_lods).preview_level=level.map(usize::from);
+                self.engine.view_revision+=1;self.session_revision+=1;
+                json!({"preview_level":level,"automatic":level.is_none(),"session_only":true,"source_unchanged":true})
+            }
             Command::CompileMeshLods {path} | Command::LoadMeshLods {path} => {
                 if self.engine.playing {return Err(invalid("Pause before compiling/loading mesh LODs"));}
                 if Path::new(path).extension().and_then(|x|x.to_str())!=Some("ignis-lod") {return Err(invalid("Mesh LOD sidecars require .ignis-lod extension"));}
                 let compiling=matches!(&request.command,Command::CompileMeshLods{..});
                 let started=std::time::Instant::now();
-                let document=if compiling {
-                    let d=crate::mesh_lods::compile(&self.engine.scene.meshes)?;
-                    // Certify the exact serialized representation before either file or
+                let mut provided=(*self.engine.mesh_lods).clone();
+                for p in &self.engine.botany_lods.packs {
+                    for id in p.source_asset_ids(){provided.unregister_external(id);}
+                    if p.matches(&self.engine.scene.meshes) {
+                        for id in p.source_asset_ids() {provided.register_external(self.engine.scene.meshes.asset(id)?);}
+                    }
+                }
+                let mut document=if compiling {
+                    let d=crate::mesh_lods::compile_fallbacks(&self.engine.scene.meshes,&provided)?;
+                    // Validate the exact serialized representation before either file or
                     // session publication. Failed candidates leave both untouched.
-                    if !d.packs.is_empty() {
+                    if !d.packs.is_empty() || d.generic.is_some() {
                         let bytes=d.encode();
                         let verified=crate::mesh_lods::Document::decode(&bytes,&self.engine.scene.meshes)?;
                         self.write(path,&bytes)?;verified
@@ -1279,7 +1296,11 @@ impl Service {
                     let mut bytes=Vec::new();file.take(crate::mesh_lods::MAX_BYTES as u64+1).read_to_end(&mut bytes).map_err(io_error)?;
                     crate::mesh_lods::Document::decode(&bytes,&self.engine.scene.meshes)?
                 };
-                let output_written=compiling&&!document.packs.is_empty();
+                for p in &self.engine.botany_lods.packs {
+                    for id in p.source_asset_ids(){document.unregister_external(id);}
+                    if p.matches(&self.engine.scene.meshes) {for id in p.source_asset_ids(){document.register_external(self.engine.scene.meshes.asset(id)?);}}
+                }
+                let output_written=compiling&&(!document.packs.is_empty()||document.generic.is_some());
                 let data=document.inspect();self.engine.mesh_lods=std::sync::Arc::new(document);
                 self.engine.view_revision+=1;self.session_revision+=1;
                 json!({"compiled":data,"output_written":output_written,"path":path,"preparation_ms":started.elapsed().as_secs_f64()*1000.,"session_only":true})
