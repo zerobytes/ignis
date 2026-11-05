@@ -563,6 +563,9 @@ pub enum Command {
         settings: crate::mesh_lods::Settings,
     },
     InspectMeshLods,
+    PreviewMeshLod {
+        level: Option<u8>,
+    },
     SelectEditorAt {
         x: f32,
         y: f32,

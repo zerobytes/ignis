@@ -65,3 +65,103 @@ Compile reusable data before gameplay, retain source/editing/physics, and avoid
 rules based on species, asset name or access to the botanical recipe. Both
 native generator LODs and generic compiled LODs should feed the same runtime
 selection contract. No100x level has been delivered by this clarification.
+
+## First functional generic fallback (November 5)
+
+The earlier empty result above is retained as the baseline. The application now
+supports additive **IGL2** packages through the existing `CompileMeshLods`,
+`LoadMeshLods`, `SetMeshLodSettings` and `InspectMeshLods` workflow. The native
+menu Exibir > LOD compilado uses the same operations. `PreviewMeshLod {level}`
+adds explicit authoring previews (0,1,2; null returns to automatic selection).
+A preview changes the session, not the scene, package, replay or physics.
+
+The generic compiler consumes mesh geometry and materials, without botanical
+organs, recipes, species or asset-name rules. Numerous small disconnected
+components are grouped spatially and rasterized into three oriented cutout cards
+per cluster. Deterministic varied orientations avoid the horizontal layers of
+the first aligned-plane draft. Build-time sampling retains source material
+coordinates, albedo, coverage, roughness, metalness, indirect occlusion, emission
+and thin-surface transmission. It does not bake the sun or shadows. Large
+connected surfaces use reduced source vertices, original material coordinates
+and transported source normals. This is an **approximate appearance LOD**;
+it does not inherit IGL1's surface/normal correspondence claim.
+
+Native MCP compilation and the same-camera previews produced:
+
+| Tree representation | Wood triangles | Crown triangles | Total | Reduction |
+|---|---:|---:|---:|---:|
+| Original |218,992|502,272|721,264|1x|
+| Level1 |6,265|3,936|10,201|70.7x|
+| Level2 |2,554|1,344|3,898|185.0x|
+| Level3 |919|300|1,219|591.7x|
+
+The crown has656/224/50clusters, respectively. At approximately101m in an800x880
+capture, automatic physical-pixel selection chose Level2; another camera/light
+pose also selected Level2. These are fixture results, not fixed global distance
+cutoffs. Full-size authoring previews deliberately expose the lost fine detail:
+Level2/3 must not be described as visually equivalent close to the tree.
+The source silhouette and crown structure remain recognizable at the intended
+small projected size; artistic acceptance and temporal transition quality remain
+separate. There is currently a discrete tier switch, not a crossfade.
+
+The first compilation took approximately782ms and wrote41,895,003bytes (about
+40MiB). The binary has a typed CBOR metadata/geometry envelope, SHA256 seals and
+packed12-byte material samples; no JSON or regeneration is performed per frame.
+Original IGL1 packages remain readable and retain their encoding. Source hashes,
+source triangle counts, conservative bounds, indices, finite attributes, normals,
+material data and package lengths are checked before publication. Unsupported
+sources retain their original geometry; failed preparation preserves the prior
+session/file. Neither a checksum nor a valid package certifies image error.
+
+Runtime caches the catalog and representations. In this one-object review,
+subsequent selection preparation was approximately0.006–0.026ms; first preparation
+was61.7ms, including source binding/catalog setup. These are not full-frame GPU
+times or FPS. The current native fixed-material GPU representation expands the
+packed samples: material buffers were about68MiB for Level1/2 and20MiB for Level3,
+versus8MiB for the source. These are material-buffer figures, not total memory.
+The maps and first-load/switch cost still need optimization before broad rollout.
+
+### Ownership and supported boundaries
+
+Existing IGL1/IGL2 representations loaded into the session are reused when
+compiling missing fallbacks. Native generators/import adapters can explicitly
+register source ownership with `mesh_lods::Document::register_external(&Asset)`
+and remove it with `unregister_external(id)`. Registration uses source ID+hash;
+these external assets are skipped by both the fallback compiler and selector.
+The provider owns persistence/restoring its registration. The native plant package interface now exposes source ownership IDs read-only.
+The shared Compile/LoadMeshLods service registers matching native packages
+automatically, including packages deliberately disabled by their owner, and clears
+stale native registrations. No botanical generation algorithm is changed. Other
+import adapters can use the same registration hook. Already-selected runtime tiers also
+retain priority because the generic packet cannot match/replace their altered
+asset identity or geometry.
+
+This first path is for compatible static, smooth meshes with constant or native
+procedural/fixed materials. Rigs, clips, view-dependent parallax, unsupported
+legacy detail/patterns, transparent blend/glass and incompatible deformation
+retain source. Planetary, selected/edited, particle/animated-tail and wind frames
+use conservative fallback. The original physics and source catalog remain
+resident. Automatic detection of arbitrary external file-format LOD conventions,
+streaming, alpha-to-coverage/TAA, certified visibility error and60FPS are not
+implemented by this unit. Camera-selected LOD geometry is currently also used in
+the shadow pass: shadow quality is approximate, not a separate guaranteed bound.
+
+### Review
+
+`artifacts/horizon-birch-lods/index.html` contains the native source, all enlarged
+previews and actual-distance views; `appearance.json` records capture cameras,
+selection counters and the executable/source-scene hashes. `compiled.json`
+records the build-time result. The catalog source and original materials were
+not reauthored. Reopen the native authoring view with:
+
+```sh
+python3 scripts/open_horizon_birch.py
+# Optional: start at a chosen distance or in an explicit enlarged tier preview.
+python3 scripts/open_horizon_birch.py --distance 160
+python3 scripts/open_horizon_birch.py --preview 1
+```
+
+Compilation/static analysis and direct application/MCP inspection are used for
+this increment. No new tests, suites, test cases or verification harnesses were
+created or run. EAF-215 remains InProgress pending human visual acceptance,
+transition/memory refinements and representative performance evidence.

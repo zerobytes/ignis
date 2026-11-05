@@ -8,7 +8,7 @@ use anyhow::{Context, Result, ensure};
 use glam::{Mat4, Quat, Vec3};
 use std::{collections::BTreeSet, sync::Arc};
 const MAGIC: &[u8; 8] = b"IGPRX1\0\0";
-mod sanitize;
+pub(crate) mod sanitize;
 const MAX_BYTES: usize = 256 * 1024 * 1024;
 pub struct Level {
     pub error: f32,

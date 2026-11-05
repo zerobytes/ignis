@@ -73,10 +73,34 @@ impl Pack {
 #[derive(Clone, Default)]
 pub struct Document {
     pub packs: Vec<Arc<Pack>>,
+    pub(crate) generic: Option<Arc<crate::horizon_lod::Pack>>,
+    pub(crate) preview_level: Option<usize>,
+    pub(crate) external_sources: BTreeMap<String, [u8; 32]>,
 }
 impl Document {
+    /// Native/import adapters register their own LOD ownership explicitly. A
+    /// generated fallback never replaces that provider's source geometry.
+    pub fn register_external(&mut self, source: &Asset) {
+        self.external_sources
+            .insert(source.id.clone(), crate::distant::digest(source));
+    }
+    pub fn unregister_external(&mut self, asset: &str) {
+        self.external_sources.remove(asset);
+    }
     pub fn filtered(&self, m: &Meshes) -> Self {
         Self {
+            generic: self.generic.as_ref().map(|g| Arc::new(g.filtered(m))),
+            preview_level: None,
+            external_sources: self
+                .external_sources
+                .iter()
+                .filter(|(id, hash)| {
+                    m.assets
+                        .iter()
+                        .any(|a| &a.id == *id && crate::distant::digest(a) == **hash)
+                })
+                .map(|(id, hash)| (id.clone(), *hash))
+                .collect(),
             packs: self
                 .packs
                 .iter()
@@ -86,9 +110,22 @@ impl Document {
         }
     }
     pub fn inspect(&self) -> serde_json::Value {
-        serde_json::json!({"format":"IGL1","bytes":self.byte_len(),"assets":self.packs.iter().map(|p|serde_json::json!({"asset":p.asset,"source_triangles":p.geometry.triangles.len(),"levels":p.levels.iter().map(|l|serde_json::json!({"triangles":l.triangles.len(),"vertices":l.corners.len(),"surface_error":l.error,"normal_correspondence_error":l.normal_error})).collect::<Vec<_>>()})).collect::<Vec<_>>(),"physics":"source_unchanged","image_error_is_not_certified":true})
+        let generic = self.generic.as_ref().map(|g| g.inspect());
+        serde_json::json!({"format":if self.generic.is_some(){"IGL2"}else{"IGL1"},"generic":generic,"preview_level":self.preview_level,"external_lod_assets":self.external_sources.keys().collect::<Vec<_>>(),"bytes":self.byte_len(),"assets":self.packs.iter().map(|p|serde_json::json!({"asset":p.asset,"source_triangles":p.geometry.triangles.len(),"levels":p.levels.iter().map(|l|serde_json::json!({"triangles":l.triangles.len(),"vertices":l.corners.len(),"surface_error":l.error,"normal_correspondence_error":l.normal_error})).collect::<Vec<_>>()})).collect::<Vec<_>>(),"physics":"source_unchanged","image_error_is_not_certified":true})
     }
     pub fn byte_len(&self) -> usize {
+        if let Some(g) = &self.generic {
+            return 12
+                + Self {
+                    packs: self.packs.clone(),
+                    generic: None,
+                    preview_level: None,
+                    external_sources: Default::default(),
+                }
+                .byte_len()
+                + g.byte_len()
+                + 32;
+        }
         44 + self
             .packs
             .iter()
@@ -102,6 +139,16 @@ impl Document {
             .sum::<usize>()
     }
     pub fn encode(&self) -> Vec<u8> {
+        if let Some(g) = &self.generic {
+            let legacy = Self {
+                packs: self.packs.clone(),
+                generic: None,
+                preview_level: None,
+                external_sources: Default::default(),
+            }
+            .encode();
+            return crate::horizon_lod::codec::wrap(&legacy, g);
+        }
         let mut out = MAGIC.to_vec();
         put(&mut out, self.packs.len() as u32);
         for p in &self.packs {
@@ -129,6 +176,11 @@ impl Document {
         out
     }
     pub fn decode(bytes: &[u8], meshes: &Meshes) -> Result<Self> {
+        if bytes.starts_with(b"IGLOD2\0\0") {
+            let (mut d, g) = crate::horizon_lod::codec::unwrap(bytes, meshes)?;
+            d.generic = Some(Arc::new(g));
+            return Ok(d);
+        }
         if bytes.len() < 44 || bytes.len() > MAX_BYTES || &bytes[..8] != MAGIC {
             return Err(invalid("Invalid IGL1 header/size"));
         }
@@ -532,6 +584,38 @@ fn generate_level(
         );
     }
     Ok(level)
+}
+pub fn compile_fallbacks(meshes: &Meshes, existing: &Document) -> Result<Document> {
+    let mut d = existing.filtered(meshes);
+    let mut skip = d
+        .packs
+        .iter()
+        .map(|p| p.asset.clone())
+        .collect::<BTreeSet<_>>();
+    if let Some(g) = &d.generic {
+        skip.extend(g.entries.iter().map(|e| e.source.clone()));
+    }
+    skip.extend(d.external_sources.keys().cloned());
+    let mut legacy_input = meshes.clone();
+    legacy_input.assets.retain(|a| !skip.contains(&a.id));
+    legacy_input.instances.clear();
+    legacy_input.objects = Default::default();
+    let legacy = compile(&legacy_input)?;
+    skip.extend(legacy.packs.iter().map(|p| p.asset.clone()));
+    d.packs.extend(legacy.packs);
+    let mut g = d
+        .generic
+        .as_ref()
+        .map_or_else(crate::horizon_lod::Pack::default, |g| (**g).clone());
+    g.entries
+        .extend(crate::horizon_lod::compile(meshes, &skip)?.entries);
+    if !g.entries.is_empty() {
+        d.generic = Some(Arc::new(g));
+    }
+    if d.encode().len() > MAX_BYTES {
+        return Err(invalid("Compiled LOD packet exceeds byte budget"));
+    }
+    Ok(d)
 }
 pub fn compile(meshes: &Meshes) -> Result<Document> {
     meshes.validate()?;

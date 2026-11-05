@@ -526,6 +526,10 @@ impl Pack {
             names,
         }
     }
+    /// Read-only ownership metadata for render-LOD provider integration.
+    pub fn source_asset_ids(&self) -> impl Iterator<Item = &str> {
+        self.source.iter().map(|(id, _)| id.as_str())
+    }
     pub fn matches(&self, source: &meshes::Document) -> bool {
         self.source.iter().all(|(id, g)| {
             source.assets.iter().any(|a| {
