@@ -1,0 +1,63 @@
+{
+  "seed": 32510,
+  "axis_samples": 20,
+  "blade_samples": 4,
+  "sides": 8,
+  "primary_branches": 6,
+  "fork_depth": 3,
+  "shoots_per_tip": 4,
+  "leaves_per_shoot": 40,
+  "leaf_length_m": 0.2,
+  "leaf_width_m": 0.13,
+  "variants": [
+    {
+      "id": "cuihua_0",
+      "name": "Rounded orchard crown",
+      "height_m": 4.2,
+      "reach_m": 1.8,
+      "trunk_radius_m": 0.14,
+      "lean": [
+        0.15,
+        -0.08
+      ],
+      "crown_base": 0.4,
+      "phase": 0
+    },
+    {
+      "id": "cuihua_1",
+      "name": "Upright fruit crown",
+      "height_m": 4.8,
+      "reach_m": 1.7,
+      "trunk_radius_m": 0.15,
+      "lean": [
+        -0.2,
+        0.1
+      ],
+      "crown_base": 0.38,
+      "phase": 1.1
+    },
+    {
+      "id": "cuihua_2",
+      "name": "Broad leaning orchard",
+      "height_m": 3.9,
+      "reach_m": 2.05,
+      "trunk_radius_m": 0.16,
+      "lean": [
+        0.38,
+        0.14
+      ],
+      "crown_base": 0.42,
+      "phase": 2.5
+    }
+  ],
+  "timing": {
+    "reference_years": 20,
+    "seedling_height_m": 0.5,
+    "height_time_years": 35,
+    "crown_time_years": 35,
+    "radial_time_years": 35,
+    "branch_interval_days": 200,
+    "order_delay_days": 120,
+    "expansion_days": 730
+  }
+}

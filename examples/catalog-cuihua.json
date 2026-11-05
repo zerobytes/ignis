@@ -1,0 +1,29 @@
+[
+  {
+    "id": "ignis.mesh.tree.cuihua-0",
+    "name": "Cuihua-inspired fruit tree \u2014 Rounded orchard crown",
+    "path": "assets/botany/genshin-cuihua/cuihua_0.ignis-botany",
+    "materials": {
+      "cuihua_0_wood": "assets/botany/genshin-cuihua/cuihua_0_wood.ignis-material",
+      "cuihua_0_leaves": "assets/botany/genshin-cuihua/cuihua_0_leaves.ignis-material"
+    }
+  },
+  {
+    "id": "ignis.mesh.tree.cuihua-1",
+    "name": "Cuihua-inspired fruit tree \u2014 Upright fruit crown",
+    "path": "assets/botany/genshin-cuihua/cuihua_1.ignis-botany",
+    "materials": {
+      "cuihua_1_wood": "assets/botany/genshin-cuihua/cuihua_1_wood.ignis-material",
+      "cuihua_1_leaves": "assets/botany/genshin-cuihua/cuihua_1_leaves.ignis-material"
+    }
+  },
+  {
+    "id": "ignis.mesh.tree.cuihua-2",
+    "name": "Cuihua-inspired fruit tree \u2014 Broad leaning orchard",
+    "path": "assets/botany/genshin-cuihua/cuihua_2.ignis-botany",
+    "materials": {
+      "cuihua_2_wood": "assets/botany/genshin-cuihua/cuihua_2_wood.ignis-material",
+      "cuihua_2_leaves": "assets/botany/genshin-cuihua/cuihua_2_leaves.ignis-material"
+    }
+  }
+]
