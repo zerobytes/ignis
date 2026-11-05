@@ -15,6 +15,7 @@ use std::{
 fn main() -> anyhow::Result<()> {
     let mut root = default_root()?;
     let mut scene = None;
+    let mut mesh_lods = None;
     let mut mcp = false;
     let mut window = false;
     let mut editor = false;
@@ -41,6 +42,11 @@ fn main() -> anyhow::Result<()> {
                 )
             }
             "--mcp" => mcp = true,
+            "--mesh-lods" => {
+                mesh_lods = Some(args.next().ok_or_else(|| {
+                    anyhow::anyhow!("--mesh-lods requires a relative .ignis-lod path")
+                })?)
+            }
             "--server" => {
                 server = Some(
                     args.next()
@@ -87,7 +93,7 @@ fn main() -> anyhow::Result<()> {
             }
             "--help" | "-h" => {
                 println!(
-                    "ignis [--root DIRECTORY] [--scene RELATIVE_JSON] [--window | --editor] [--mcp]\nignis [--root DIRECTORY] [--scene RELATIVE_JSON] --command '{{\"command\":{{\"op\":\"inspect\"}}}}'\n\n--server IP:port: authoritative headless QUIC host; default roster comes from --scene.\n--mcp: newline-delimited MCP stdio. Combine with --window to see the same world.\n--editor: native editor with menus, workspaces and dockable areas.\n--continuous: unbounded offline runtime without recording input history.\n--planet-runtime CONFIG: offline single-player transported surface runtime (requires --continuous).\n--planet-view-distance METRES: surface-to-globe session camera (requires planet runtime).\n--first-person PLAYER: session camera at the player eyes; click to look, Esc releases mouse.\n--third-person PLAYER: orbital player camera with physical obstruction handling.\nNative planet: wheel continuous zoom; G globe/surface; mouse look.\nNative: F toggles player view; Tab first/third; wheel zooms third; C execution mode at paused tick0.\nDefault: native playable window, paused. WASD/arrows move; P play/pause; R reset; Esc close.\nAll game controls use the same command API exposed by MCP.\nFile paths are confined to --root. Closing stdin does not close an open window."
+                    "ignis [--root DIRECTORY] [--scene RELATIVE_JSON] [--window | --editor] [--mcp]\nignis [--root DIRECTORY] [--scene RELATIVE_JSON] --command '{{\"command\":{{\"op\":\"inspect\"}}}}'\n\n--server IP:port: authoritative headless QUIC host; default roster comes from --scene.\n--mcp: newline-delimited MCP stdio. Combine with --window to see the same world.\n--editor: native editor with menus, workspaces and dockable areas.\n--mesh-lods PATH: load and enable a compiled .ignis-lod package before the first frame.\n--continuous: unbounded offline runtime without recording input history.\n--planet-runtime CONFIG: offline single-player transported surface runtime (requires --continuous).\n--planet-view-distance METRES: surface-to-globe session camera (requires planet runtime).\n--first-person PLAYER: session camera at the player eyes; click to look, Esc releases mouse.\n--third-person PLAYER: orbital player camera with physical obstruction handling.\nNative planet: wheel continuous zoom; G globe/surface; mouse look.\nNative: F toggles player view; Tab first/third; wheel zooms third; C execution mode at paused tick0.\nDefault: native playable window, paused. WASD/arrows move; P play/pause; R reset; Esc close.\nAll game controls use the same command API exposed by MCP.\nFile paths are confined to --root. Closing stdin does not close an open window."
                 );
                 return Ok(());
             }
@@ -122,6 +128,20 @@ fn main() -> anyhow::Result<()> {
     }
     if let Some(path) = scene {
         service.execute(Command::LoadScene { path }.into())?;
+    }
+    // Load compiled representations before creating any visible render surface.
+    // Dense scenes must not submit their full source during startup negotiation.
+    if let Some(path) = mesh_lods {
+        service.execute(Command::LoadMeshLods { path }.into())?;
+        service.execute(
+            Command::SetMeshLodSettings {
+                settings: ignis::mesh_lods::Settings {
+                    enabled: true,
+                    ..Default::default()
+                },
+            }
+            .into(),
+        )?;
     }
     if continuous {
         service.execute(
