@@ -1,0 +1,62 @@
+{
+  "recipe": "examples/genshin-cuihua.recipe.json",
+  "entries": [
+    {
+      "id": "cuihua_0",
+      "name": "Rounded orchard crown",
+      "height_m": 4.2,
+      "reach_m": 1.8,
+      "trunk_radius_m": 0.14,
+      "lean": [
+        0.15,
+        -0.08
+      ],
+      "crown_base": 0.4,
+      "phase": 0,
+      "seed": 32510,
+      "path": "cuihua_0.ignis-botany",
+      "materials": {
+        "cuihua_0_wood": "cuihua_0_wood.ignis-material",
+        "cuihua_0_leaves": "cuihua_0_leaves.ignis-material"
+      }
+    },
+    {
+      "id": "cuihua_1",
+      "name": "Upright fruit crown",
+      "height_m": 4.8,
+      "reach_m": 1.7,
+      "trunk_radius_m": 0.15,
+      "lean": [
+        -0.2,
+        0.1
+      ],
+      "crown_base": 0.38,
+      "phase": 1.1,
+      "seed": 33519,
+      "path": "cuihua_1.ignis-botany",
+      "materials": {
+        "cuihua_1_wood": "cuihua_1_wood.ignis-material",
+        "cuihua_1_leaves": "cuihua_1_leaves.ignis-material"
+      }
+    },
+    {
+      "id": "cuihua_2",
+      "name": "Broad leaning orchard",
+      "height_m": 3.9,
+      "reach_m": 2.05,
+      "trunk_radius_m": 0.16,
+      "lean": [
+        0.38,
+        0.14
+      ],
+      "crown_base": 0.42,
+      "phase": 2.5,
+      "seed": 34528,
+      "path": "cuihua_2.ignis-botany",
+      "materials": {
+        "cuihua_2_wood": "cuihua_2_wood.ignis-material",
+        "cuihua_2_leaves": "cuihua_2_leaves.ignis-material"
+      }
+    }
+  ]
+}

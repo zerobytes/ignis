@@ -87,8 +87,8 @@ Credit: "{item['name']} by Guilherme Oliveira / Zerobytes, CC BY 4.0 — https:/
 Open tree.scene.json in a compatible Ignis editor for the full native mesh,
 botanical source binding, original settings and native materials. The separate
 .ignis-botany file is the original editable recipe and organ graph, unchanged.
-Birch includes its original .ignis-material files. No reference images or vendor
-geometry are included. These are authored procedural assets, not botanical simulations.
+Material files supplied with this asset remain editable. No reference images or vendor
+geometry are included. Development profiles, where supplied, are authorial models rather than field-calibrated botanical simulations.
 
 mesh.glb contains full positions, smooth normals, indices, transforms and simple
 portable PBR colors. Native procedural surface patterns remain in the Ignis scene
