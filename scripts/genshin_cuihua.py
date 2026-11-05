@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Author three original, living, apple-bearing Cuihua-inspired catalog assets."""
-import json,math
+import argparse,json,math
 from pathlib import Path
 import botany_math as b
 from botany_exemplars import Builder,curved,radius_at
@@ -16,7 +16,7 @@ def graph(cfg, variant, index):
     x.axis_samples = cfg['axis_samples']
     height, reach = variant['height_m'], variant['reach_m']
     lean = variant['lean']
-    first = (lean[0], height * .30, lean[1])
+    first = (lean[0], height * cfg['first_fork_fraction'], lean[1])
     targets = []
     # Fill the body, not just independent spheres at the old branch tips.
     for k in range(cfg['crown_sites']):
@@ -48,7 +48,7 @@ def graph(cfg, variant, index):
             target=mean(group)
             proposed=b.sub(target,end)
             r=radius*(.78 if depth<2 else .55)*(len(group)/len(points))**.5
-            takeoff=b.add(b.mul(incoming,.76),b.mul(split,(1 if side else -1)*math.sqrt(1-.76**2)))
+            takeoff=b.add(b.mul(incoming,cfg['branch_forward']),b.mul(split,(1 if side else -1)*math.sqrt(1-cfg['branch_forward']**2)))
             takeoff=b.unit(b.lerp(takeoff,b.unit(proposed),.40))
             length=max(8*r,min(b.norm(proposed)*.65,reach*.48*.75**depth))
             length*=.84+.32*b.uniform(seed,ident+str(side),'internode')
@@ -109,9 +109,16 @@ def graph(cfg, variant, index):
     r['settings'].update(axis_samples=cfg['axis_samples'],sides=cfg['sides'],blade_samples=cfg['blade_samples'])
     return r
 
+def material_recipe(cfg, index, part):
+    common=dict(seed=cfg['seed']+index,unique_instances=False,plane='xy',normal_filter='pixel',view_steps=8,shadow_steps=0,relief='bump')
+    if part=='wood':
+        return dict(common,tile_size=[1.5,2.5],height_m=.008,base=sample(cfg['bark_base'],.95),layers=[layer('ridged',[16,2],[.055,.033,.018],111,threshold=(.44,.8),warp=.45),layer('noise',[6,3],cfg['bark_high'],112,strength=.5),layer('noise',[3,2],[.075,.11,.025],113,threshold=(.68,.9),strength=.45)])
+    return dict(common,tile_size=[1.2,1.2],height_m=.0003,base=sample(cfg['foliage_base'],.83,transmission=.12),layers=[layer('noise',[3,3],cfg['foliage_high'],121,strength=1,warp=.35),layer('noise',[13,15],cfg['foliage_detail'],122,strength=.45)])
+
 
 def main():
  cfg=json.loads((ROOT/'examples/genshin-cuihua.recipe.json').read_text());DEST.mkdir(parents=True,exist_ok=True);OUT.mkdir(parents=True,exist_ok=True)
+ parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--only',choices=[v['id'] for v in cfg['variants']]);args=parser.parse_args()
  c=Client(ROOT/'target/release/ignis',log_path=OUT/'author.log')
  def bot(**o):return c.call('botany',operation=o)
  try:
@@ -120,6 +127,7 @@ def main():
   (OUT/'empty.scene.json').write_text(json.dumps(scene));c.call('load_scene',path='artifacts/cuihua/empty.scene.json')
   entries=[]
   for i,v in enumerate(cfg['variants']):
+   if args.only and v['id']!=args.only:continue
    r=graph(cfg,v,i);prefix=v['id'];candidate=OUT/'candidate.ignis-botany';candidate.write_text(json.dumps(r,separators=(',',':')))
    bot(kind='load',path='artifacts/cuihua/candidate.ignis-botany',publish=True)
    bot(kind='adopt_living',prefix=prefix,timing=cfg['timing'],born=0)
@@ -129,9 +137,7 @@ def main():
    candidate.write_text(json.dumps(r,separators=(',',':')));bot(kind='load',path='artifacts/cuihua/candidate.ignis-botany',publish=True)
    bot(kind='living',prefix=prefix,action=dict(kind='advance',time=7420))
    for part in ['wood','leaves']:
-    common=dict(seed=cfg['seed']+i,unique_instances=False,plane='xy',normal_filter='pixel',view_steps=8,shadow_steps=0,relief='bump')
-    if part=='wood':m=dict(common,tile_size=[1.5,2.5],height_m=.008,base=sample([.10,.095,.065],.95),layers=[layer('ridged',[16,2],[.055,.033,.018],111,threshold=(.44,.8),warp=.45),layer('noise',[6,3],[.19,.18,.12],112,strength=.5),layer('noise',[3,2],[.075,.11,.025],113,threshold=(.68,.9),strength=.45)])
-    else:m=dict(common,tile_size=[1.2,1.2],height_m=.0003,base=sample([.035,.12,.012],.83,transmission=.12),layers=[layer('noise',[3,3],[.19,.36,.035],121,strength=1,warp=.35),layer('noise',[13,15],[.08,.22,.018],122,strength=.45)])
+    m=material_recipe(cfg,i,part)
     c.call('material',operation=dict(kind='generate',asset=prefix+'_'+part,recipe=m,execution=dict(fixed=dict(resolution=256))))
     c.call('material',operation=dict(kind='save',asset=prefix+'_'+part,path=f'assets/botany/genshin-cuihua/{prefix}_{part}.ignis-material'))
    bot(kind='save',prefix=prefix,path=f'assets/botany/genshin-cuihua/{prefix}.ignis-botany')
@@ -143,6 +149,9 @@ def main():
    c.call('set_camera',camera=dict(position=[-10,5,5],target=[0,2.8,0],fov_degrees=40));c.call('capture',path=f'artifacts/cuihua/{prefix}-side.png',width=1200,height=1100)
    entries.append(dict(**v,seed=r['source']['seed'],path=f'{prefix}.ignis-botany',materials={f'{prefix}_{p}':f'{prefix}_{p}.ignis-material' for p in ['wood','leaves']}))
    print(f'Authored {prefix}',flush=True);c.call('load_scene',path='artifacts/cuihua/empty.scene.json')
-  candidate.unlink(missing_ok=True);(DEST/'library.json').write_text(json.dumps(dict(recipe='examples/genshin-cuihua.recipe.json',entries=entries),indent=2)+'\n')
+  candidate.unlink(missing_ok=True)
+  if args.only:
+   previous=json.loads((DEST/'library.json').read_text())['entries'];entries=[next((new for new in entries if new['id']==old['id']),old) for old in previous]
+  (DEST/'library.json').write_text(json.dumps(dict(recipe='examples/genshin-cuihua.recipe.json',entries=entries),indent=2)+'\n')
  finally:c.close()
 if __name__=='__main__':main()

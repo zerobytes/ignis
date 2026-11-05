@@ -107,3 +107,46 @@ No alignment, silhouette similarity percentage or artistic acceptance is claimed
 U7: three distinct spatial variants retain the native living sources and cohort
 calendar. Front/side coherent volume is directly inspected, not inferred from
 ZIP validity. Original1.0.0 rejection remains recorded, not replaced by acceptance.
+
+## Resumption after botanical LOD — user rejects1.1.0
+
+The user explicitly requests a broader/more frondose crown, thicker trunk and
+branch takeoffs about15% lower than1.1.0. Reopened the original640×360 screenshot
+and native1.1.0 front capture. Reuse actually inspected crown/fork crops U1..U7;
+the yellow crown behind the green tree remains excluded. The new model is not
+built/inspected at this checkpoint.
+
+| ID | Evidence / requirement | Correction and criterion before catalog update |
+|---|---|---|
+| R1 / U1 | User: wider crown; screenshot green crown broad across upper/middle body | Increase lateral reach and reduce strong top taper; broad rounded canopy rather than pear/conical top |
+| R2 / U2/U6 | User: thicker trunk, visible heavy ascending forks | Increase trunk/primary section; compare stem/crown proportion, not texture darkness |
+| R3 / U2 | User: branches begin15% lower than prior asset | First-fork fraction0.30→0.255; retain real limbs connecting that fork to canopy, inspect exposed scaffold |
+| R4 / U3 | User: more frondose | More leaf-bearing sprays/leaves to compensate for larger area; no random sparsening or LOD used for comparison |
+| R5 / U7 | Existing minimum3 variations/living system | Preserve three seeds, full native living sources and periodic cohorts; regenerate optional LODs after final geometry |
+
+Working metre dimensions remain authored, not measured from the game screenshot.
+Frontal and auxiliary side captures must be opened before distribution. Material
+and fruit limits from U4/U5 remain explicit; no lighting-engine changes belong
+here. No new automated tests or verification scripts.
+
+## Broad-crown correction, 1.2.0
+
+The user rejected1.1.0. Native front and side images of all three new variants
+were directly opened before packaging (artifacts/cuihua/cuihua_0..2*.png).
+R1: lateral reach increases about26–27%; upper taper0.58→0.20 retains a broad
+upper body. R2: trunk radius increases about39–43%, with heavier primary forks.
+R3: first fork0.30→0.255 is15% lower. R4: five sprays with40 leaves each yield
+51,200 leaves per variant, versus28,672; darker green replaces the yellowish
+palette. R5: all three sources retain grammar9 growth and periodic reproduction.
+The side views confirm canopy volume rather than a frontal silhouette only.
+
+Remaining differences include the generic red ellipsoid fruit, concealed lower
+scaffold, leaf shading and the reference game's lighting. Backside/metres are
+authored hypotheses; no exact match or human acceptance is claimed. An auxiliary
+cuihua_0-lit.png uses native shadows; baseline comparison scenes keep their
+original lighting. No renderer changes or automated tests were made.
+
+Optional native LOD sidecars are exported with --botanical-lods in the existing
+catalog packager. Load the sidecar explicitly after its source/scene; it preserves
+the full source and physical geometry. WebGPU/GLB previews remain static and do
+not automatically switch these native levels.

@@ -5,8 +5,8 @@
       "id": "cuihua_0",
       "name": "Rounded orchard crown",
       "height_m": 5.2,
-      "reach_m": 2.15,
-      "trunk_radius_m": 0.21,
+      "reach_m": 2.72,
+      "trunk_radius_m": 0.3,
       "lean": [
         0.15,
         -0.08
@@ -23,8 +23,8 @@
       "id": "cuihua_1",
       "name": "Upright fruit crown",
       "height_m": 5.5,
-      "reach_m": 2.05,
-      "trunk_radius_m": 0.22,
+      "reach_m": 2.58,
+      "trunk_radius_m": 0.31,
       "lean": [
         -0.2,
         0.1
@@ -41,8 +41,8 @@
       "id": "cuihua_2",
       "name": "Broad leaning orchard",
       "height_m": 5.0,
-      "reach_m": 2.35,
-      "trunk_radius_m": 0.23,
+      "reach_m": 2.93,
+      "trunk_radius_m": 0.32,
       "lean": [
         0.38,
         0.14
