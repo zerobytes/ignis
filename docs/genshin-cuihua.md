@@ -44,3 +44,24 @@ contains a complete editable source, native scene/materials, portable full GLB,
 license/attribution and a separately identified reduced-tessellation WebGPU
 preview. Large ZIP/preview payloads live in versioned catalog Releases; compact
 manifests and thumbnails live in the independent `ignis-catalog` repository.
+
+
+## Dense-crown correction, 1.1.0 candidate
+
+The user explicitly rejected the1.0.0 silhouette. The supplied screenshot is now
+the primary reference (U1..U7 in the analysis). A seeded point distribution fills
+an irregular ellipsoidal crown. Recursive spatial partitions produce a connected
+fork graph; foliage-bearing sprays occupy the entire body instead of separate
+packets at six widely spaced limbs. Trunk height to first fork is30% of the
+working height, with a thicker section. Four sprays per terminal cell and small
+pointed blades produce overlapping layers. Three dedicated low productive axes
+place the living cohort supports below low canopy terminals. No image pixels or
+reference mesh are used to generate geometry. Metric size/backside remain
+hypotheses, and the existing fruit body/color are still a generic approximation.
+
+The upper crown taper is explicit recipe data (`taper_start`, `upper_taper`),
+acting continuously on all centerlines. It narrows the upper mass while retaining
+the large overlapping middle crown. Productive branches are primary axes because
+that is the existing authored-growth contract; their curved ends descend below
+the foliage. Thin foliage sprays use the existing separate sheath connection;
+structural forks retain native continuous junctions.
