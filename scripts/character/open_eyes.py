@@ -10,7 +10,7 @@ def main():
  if any(b['recipe']['source_path'].endswith(('/human-face.ignis-character','/human-spherical.ignis-character','/human-soft.ignis-character')) for b in json.loads((ROOT/scene).read_text()).get('characters',[])):
   from open_face import main as open_current
   return open_current()
- binary=Path.home()/'Applications/Ignis Editor.app/Contents/MacOS/ignis'
+ binary=Path('/Applications/Ignis.app/Contents/MacOS/ignis')
  if not binary.is_symlink() or binary.resolve()!=(ROOT/'target/release/ignis').resolve():
   binary=ROOT/'target/release/ignis'
  launch=out/'launch.json'

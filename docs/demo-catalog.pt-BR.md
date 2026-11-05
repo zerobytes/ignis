@@ -212,7 +212,7 @@ O executável funciona sem Cargo, agente ou conexão de rede. `--root` identific
 ./target/release/ignis --root . --scene examples/lab.scene.json --window
 ```
 
-No macOS, `python3 scripts/package_macos.py --editor --install` instala **Ignis Editor.app** em `~/Applications`, para abrir com dois cliques. Abre o editor com a cena de laboratório. Sem flags, o script mantém a demo em `artifacts/Ignis.app`. O app usa o build corrente por hardlink ou link simbólico entre volumes; reexecute após substituir o build. É um app local dependente desta pasta de projeto e do volume do build, sem cópia do binário nem instalador de distribuição.
+No macOS, `python3 scripts/package_macos.py` instala um único **Ignis.app** em `/Applications`, para abrir com dois cliques na tela de projetos do editor. O link simbólico acompanha automaticamente cada compilação bem-sucedida de `target/release/ignis`; uma janela já aberta precisa ser reaberta para usar código novo. Play e Wind usam o mesmo app. É uma instalação local dependente deste checkout e do volume do build, sem cópia do binário nem instalador de distribuição.
 
 ## Laboratório de território
 

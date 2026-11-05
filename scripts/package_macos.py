@@ -1,71 +1,124 @@
 #!/usr/bin/env python3
-"""Package the current local build without duplicating the binary's contents."""
+"""Install one local Ignis.app linked to this checkout's current release build."""
 import argparse
-import errno
 import os
 from pathlib import Path
 import plistlib
 import shlex
+import shutil
+import subprocess
+import sys
+
+
+APP = Path('/Applications/Ignis.app')
+IDENTIFIER = 'dev.ignisengine.editor'
+LSREGISTER = Path('/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister')
+
+
+def install(root=None):
+    root = Path(root or Path(__file__).resolve().parents[1]).resolve()
+    binary = root / 'target/release/ignis'
+    if sys.platform != 'darwin':
+        raise RuntimeError('The application bundle installer requires macOS')
+    if not binary.is_file():
+        raise RuntimeError('Run cargo build --locked --release --bin ignis first')
+    contents = APP / 'Contents'
+    macos = contents / 'MacOS'
+    info = contents / 'Info.plist'
+    if APP.exists() or APP.is_symlink():
+        if APP.is_symlink() or not info.is_file():
+            raise RuntimeError(f'Refusing to replace an unrecognized app: {APP}')
+        metadata = plistlib.loads(info.read_bytes())
+        if metadata.get('CFBundleIdentifier') != IDENTIFIER:
+            raise RuntimeError(f'Another application already occupies {APP}')
+        if metadata.get('IgnisSourceRoot') != str(root):
+            raise RuntimeError(f'{APP} belongs to another checkout; inspect it before replacing it')
+    macos.mkdir(parents=True, exist_ok=True)
+    temporary = macos / '.ignis-link'
+    temporary.unlink(missing_ok=True)
+    # Always use a symbolic link: Cargo replaces the executable's inode on a
+    # successful build, so a hard link would silently retain the previous build.
+    temporary.symlink_to(binary)
+    os.replace(temporary, macos / 'ignis')
+    temporary = macos / '.launch'
+    temporary.write_text(
+        '#!/bin/sh\n'
+        'if [ "$#" -eq 0 ]; then set -- --editor; fi\n'
+        'exec "$(dirname "$0")/ignis" --root '
+        + shlex.quote(str(root)) + ' "$@"\n', encoding='utf-8'
+    )
+    temporary.chmod(0o755)
+    os.replace(temporary, macos / 'launch')
+    temporary = contents / '.Info.plist'
+    with temporary.open('wb') as file:
+        plistlib.dump({
+            'CFBundleIdentifier': IDENTIFIER,
+            'CFBundleName': 'Ignis',
+            'CFBundleDisplayName': 'Ignis',
+            'CFBundleExecutable': 'launch',
+            'CFBundlePackageType': 'APPL',
+            'CFBundleShortVersionString': '0.1.0',
+            'CFBundleVersion': '1',
+            'NSHighResolutionCapable': True,
+            'IgnisSourceRoot': str(root),
+            'IgnisBuildPath': str(binary),
+        }, file)
+    os.replace(temporary, info)
+    if LSREGISTER.is_file():
+        subprocess.run([str(LSREGISTER), '-f', str(APP)], check=True)
+    return APP
+
+
+def remove_legacy_apps(root):
+    """Remove only recognized launchers for this checkout, never user projects."""
+    root = Path(root).resolve()
+    binary = root / 'target/release/ignis'
+    running = subprocess.run(['ps', '-axo', 'command='], capture_output=True,
+                             text=True, check=True).stdout.splitlines()
+    identities = {
+        'Ignis Editor': ('dev.ignisengine.editor', 'ignis'),
+        'Ignis Play': ('dev.ignisengine.play', 'ignis'),
+        'Ignis Wind': ('dev.ignisengine.wind', 'ignis-wind'),
+        'Ignis': ('dev.ignisengine.laboratory', 'ignis'),
+    }
+    for directory in (Path.home() / 'Applications', Path('/Applications'), root / 'artifacts'):
+        for name, (identifier, executable) in identities.items():
+            app = directory / f'{name}.app'
+            if app == APP or not app.exists() or app.is_symlink():
+                continue
+            info = app / 'Contents/Info.plist'
+            entry = app / 'Contents/MacOS' / executable
+            if not info.is_file():
+                continue
+            metadata = plistlib.loads(info.read_bytes())
+            if metadata.get('CFBundleIdentifier') != identifier or not entry.is_symlink() or entry.resolve() != binary:
+                print(f'Preserved unrecognized or independent app: {app}')
+                continue
+            if any(str(app) + '/' in command for command in running):
+                print(f'Preserved running app; close it and reinstall: {app}')
+                continue
+            # Old local bundles contain launchers and metadata only. Preserve
+            # anything unexpected rather than deleting an imported project.
+            allowed = {'Contents/Info.plist', f'Contents/MacOS/{executable}',
+                       'Contents/MacOS/launch', 'Contents/MacOS/laboratory'}
+            if any(str(path.relative_to(app)) not in allowed
+                   for path in app.rglob('*') if not path.is_dir()):
+                print(f'Preserved app with additional contents: {app}')
+                continue
+            if LSREGISTER.is_file():
+                subprocess.run([str(LSREGISTER), '-u', str(app)], check=True)
+            shutil.rmtree(app)
+            print(f'Removed obsolete launcher: {app}')
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--editor", action="store_true", help="Open the native editor")
-    parser.add_argument("--install", action="store_true", help="Use ~/Applications directly")
-    args = parser.parse_args()
+    parser.add_argument("--editor", action="store_true", help="Compatibility flag; editor is already the default")
+    parser.add_argument("--install", action="store_true", help="Compatibility flag; always installs /Applications/Ignis.app")
+    parser.parse_args()
     root = Path(__file__).resolve().parents[1]
-    binary = (root / "target/release/ignis").resolve()
-    if not binary.is_file():
-        parser.error("Run cargo build --locked --release first")
-    name = "Ignis Editor" if args.editor else "Ignis"
-    identifier = "dev.ignisengine.editor" if args.editor else "dev.ignisengine.laboratory"
-    destination = Path.home() / "Applications" if args.install else root / "artifacts"
-    app = destination / f"{name}.app"
-    contents = app / "Contents"
-    macos = contents / "MacOS"
-    info = contents / "Info.plist"
-    if app.exists():
-        if app.is_symlink() or not info.is_file():
-            parser.error(f"Refusing to replace an unrecognized app: {app}")
-        with info.open("rb") as file:
-            if plistlib.load(file).get("CFBundleIdentifier") != identifier:
-                parser.error(f"Another application already occupies {app}")
-    macos.mkdir(parents=True, exist_ok=True)
-    temporary = macos / ".ignis-link"
-    temporary.unlink(missing_ok=True)
-    try:
-        os.link(binary, temporary)
-    except OSError as error:
-        if error.errno != errno.EXDEV:
-            raise
-        # A local worktree may keep its current build on another mounted volume.
-        temporary.symlink_to(binary)
-    os.replace(temporary, macos / "ignis")
-    options = ["--root", str(root)]
-    if args.editor:
-        options += ["--editor"]
-    launcher = macos / "launch"
-    temporary = macos / ".launch"
-    temporary.write_text(
-        '#!/bin/sh\nexec "$(dirname "$0")/ignis" '
-        + shlex.join(options) + ' "$@"\n', encoding="utf-8"
-    )
-    temporary.chmod(0o755)
-    os.replace(temporary, launcher)
-    temporary = contents / ".Info.plist"
-    with temporary.open("wb") as file:
-        plistlib.dump({
-            "CFBundleIdentifier": identifier,
-            "CFBundleName": name,
-            "CFBundleDisplayName": name,
-            "CFBundleExecutable": "launch",
-            "CFBundlePackageType": "APPL",
-            "CFBundleShortVersionString": "0.1.0",
-            "CFBundleVersion": "1",
-            "NSHighResolutionCapable": True,
-        }, file)
-    os.replace(temporary, info)
-    (macos / "laboratory").unlink(missing_ok=True)
+    app = install(root)
+    remove_legacy_apps(root)
     print(app)
 
 

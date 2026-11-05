@@ -81,7 +81,7 @@ Câmera de inspeção opcional por workspace, independente da câmera autorada: 
 
 ## Uso e fronteiras do primeiro incremento
 
-App local para Finder: `python3 scripts/package_macos.py --editor --install` instala `~/Applications/Ignis Editor.app`, com a tela inicial de projetos. O launcher fixa a raiz do projeto, independentemente da pasta de trabalho do Finder; usa hardlink ou symlink ao build corrente entre volumes, sem cópia histórica. Não precisa de terminal para abrir. Reempacotar após substituir o build; projeto e volume precisam continuar disponíveis.
+App local para Finder: `python3 scripts/package_macos.py` instala somente `/Applications/Ignis.app`, com a tela inicial de projetos. O launcher fixa a raiz do projeto, independentemente da pasta de trabalho do Finder. Um link simbólico acompanha `target/release/ignis` após cada compilação bem-sucedida, sem reempacotar ou copiar o binário. Projeto e volume precisam continuar disponíveis. Feche e reabra uma janela já em execução para carregar o novo código. As antigas flags `--editor --install` continuam aceitas, com o mesmo destino único. Play e Wind usam esse app, sem identidades instaladas separadas. Detalhes em [development.md](development.md#local-macos-application).
 
 `./target/release/ignis --editor --root "$PWD" --scene examples/stealth-lab.scene.json`
 
