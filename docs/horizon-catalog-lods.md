@@ -33,3 +33,35 @@ Future support needs to retain the original material domain and procedural
 appearance while reducing geometry, and support the asset size or compile by
 regions. Do not remove catalog materials or bypass eligibility silently in order
 to label an image as a generated production LOD.
+
+## Target clarified by the user
+
+The native Ignis plant generator is developing authored/generated LODs in a
+parallel effort. Horizon must consume those representations when available;
+this review does not duplicate or modify that generator work. The catalog birch
+remains the specimen for the generic mesh path, which must also serve objects
+without botanical source semantics.
+
+The requested distant target is at least100x fewer triangles than the complete
+721,264-triangle tree: at most7,212triangles across wood and foliage combined.
+More aggressive levels may be investigated beyond that (a1000x target would
+mean at most721triangles), but these numbers are targets, not generated results.
+The ground is excluded from the tree count. Camera and shadow representations
+must be counted separately so retaining the expensive source for shadows does
+not masquerade as an equivalent total-work reduction.
+
+Near views retain resolved detail. Intermediate and distant choices must follow
+physical pixel projection and visual contribution, not a universal fixed metre
+cutoff or a forced100x reduction at every distance. The comparison must retain
+silhouette, crown volume, visible gaps, material appearance and coherent changes
+under camera/light motion. Triangle counts alone do not establish visual
+acceptance or an FPS gain.
+
+Keeping every original leaf as an independent mandatory component imposes a
+geometric floor. The distant path therefore needs aggregate coverage/apparent
+surface regions; adding more subdivisions of the same per-leaf reducer cannot
+by itself deliver the requested reduction while preserving the whole canopy.
+Compile reusable data before gameplay, retain source/editing/physics, and avoid
+rules based on species, asset name or access to the botanical recipe. Both
+native generator LODs and generic compiled LODs should feed the same runtime
+selection contract. No100x level has been delivered by this clarification.
