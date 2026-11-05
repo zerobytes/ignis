@@ -119,7 +119,9 @@ def graph(cfg,foliage):
  r=x.recipe(cfg['prefix'],bark_color=[.37,.37,.37],leaf_color=[.86,.88,.83])
  r=chronological(r,'figueira',cfg['age_years']);r['source']['development'].update(reference_age_years=cfg['age_years'],height_time_years=30,crown_time_years=40,radial_time_years=70,basal_flare=0,senescent_foliage_loss=0)
  if cfg.get('wood_bundle'):edits['trunk']['wood_bundle']=cfg['wood_bundle']
- r.update(version=14 if cfg.get('wood_bundle') else 13,edits=edits);r['source']['version']=9;r['settings'].update(axis_samples=12,sides=12,blade_samples=cfg.get('blade_samples',4))
+ for ident,override in cfg.get('wood_bundle_overrides',{}).items():edits[ident]['wood_bundle']=dict(cfg['wood_bundle'],**override)
+ bundles=[e['wood_bundle'] for e in edits.values() if e.get('wood_bundle')]
+ r.update(version=15 if any(v.get(k) is not None for v in bundles for k in ['root_flow','knot_surface']) else 14 if bundles else 13,edits=edits);r['source']['version']=9;r['settings'].update(axis_samples=12,sides=12,blade_samples=cfg.get('blade_samples',4))
  return r
 
 def main():

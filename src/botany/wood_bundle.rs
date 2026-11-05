@@ -3,6 +3,10 @@
 use super::bake::{Frame, Pose};
 use super::*;
 use std::f64::consts::TAU;
+mod knot_surface;
+mod root_flow;
+pub use knot_surface::KnotSurface;
+pub use root_flow::RootFlow;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
@@ -22,6 +26,10 @@ pub struct Profile {
     pub refinement: u8,
     pub surface_error_m: f64,
     pub surface_cell_m: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub root_flow: Option<RootFlow>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub knot_surface: Option<KnotSurface>,
 }
 impl Default for Profile {
     fn default() -> Self {
@@ -40,11 +48,26 @@ impl Default for Profile {
             refinement: 0,
             surface_error_m: 0.002,
             surface_cell_m: 0.16,
+            root_flow: None,
+            knot_surface: None,
         }
     }
 }
 impl Profile {
+    pub fn required_version(&self) -> u16 {
+        if self.root_flow.is_some() || self.knot_surface.is_some() {
+            15
+        } else {
+            14
+        }
+    }
     pub fn validate(&self) -> Result<()> {
+        if let Some(f) = &self.root_flow {
+            f.validate()?;
+        }
+        if let Some(k) = &self.knot_surface {
+            k.validate()?;
+        }
         if !(3..=16).contains(&self.strands)
             || !(16..=256).contains(&self.samples)
             || self.refinement > 2
@@ -155,6 +178,9 @@ struct Wound {
     frame: Frame,
     center: DVec3,
     size: DVec3,
+    surface: Option<KnotSurface>,
+    phase: f64,
+    raised: f64,
 }
 pub(super) struct Skin {
     wounds: Vec<Wound>,
@@ -251,7 +277,11 @@ impl Skin {
                     p.surface_cell_m * pose.surface_scale / 2_f64.powi(i32::from(p.refinement)),
                 )
             }
-            let strand_count = if active > 0. {
+            let root_cable =
+                super::roots::system_for(&recipe.source, &recipe.source.organs[pose.source].id)
+                    .is_some()
+                    && profile.as_ref().is_some_and(|p| p.root_flow.is_some());
+            let strand_count = if active > 0. && !root_cable {
                 profile.as_ref().unwrap().strands as usize
             } else {
                 0
@@ -275,7 +305,9 @@ impl Skin {
                         weight = smooth((r / pose.surface_scale - p.min_radius_m) / p.min_radius_m);
                         blend = p.fusion * r * weight;
                         if strand == 0 {
-                            radius = r * (1. - weight + weight * p.core_fill);
+                            if !root_cable {
+                                radius = r * (1. - weight + weight * p.core_fill);
+                            }
                         } else {
                             let seed = recipe.source.seed as f64 * 0.00013;
                             let phase = TAU * arc / (p.pitch_m * pose.surface_scale) + phases[i];
@@ -342,15 +374,17 @@ impl Skin {
         if skin.capsules.is_empty() {
             return Ok(None);
         }
+        root_flow::route(&mut skin, poses, recipe, &profiles)?;
         skin.tree(0, skin.capsules.len());
         if let Some(details) = &recipe.wood_details {
             for scar in &details.scars {
                 if !scar.visible || scar.year > super::wood_details::age(recipe) {
                     continue;
                 }
-                let Some(pose) = poses
+                let Some((pose_index, pose)) = poses
                     .iter()
-                    .find(|p| recipe.source.organs[p.source].id == scar.parent)
+                    .enumerate()
+                    .find(|(_, p)| recipe.source.organs[p.source].id == scar.parent)
                 else {
                     continue;
                 };
@@ -390,6 +424,19 @@ impl Skin {
                     },
                     center: f.p + n * hi,
                     size: DVec3::new(width * 1.3, depth, width * 0.8),
+                    surface: profiles[pose_index]
+                        .as_ref()
+                        .and_then(|p| p.knot_surface.clone()),
+                    phase: knot_surface::phase(
+                        details.seed
+                            ^ recipe.source.seed
+                            ^ profiles[pose_index]
+                                .as_ref()
+                                .and_then(|p| p.knot_surface.as_ref())
+                                .map_or(0, |p| p.seed),
+                        &scar.id,
+                    ),
+                    raised: scar.raised_m * pose.surface_scale * healing,
                 });
             }
         }
@@ -493,18 +540,9 @@ impl Skin {
             };
         }
         for w in &self.wounds {
-            let q = w.frame.local(p - w.center);
-            let scaled = q / w.size;
-            let len = scaled.length();
-            let cut = (1. - len) * w.size.min_element();
-            let k = w.size.min_element() * 0.12;
-            let t = (0.5 + 0.5 * (out.d - cut) / k).clamp(0., 1.);
-            if t < 1. {
-                let g = w.frame.vector(-scaled / w.size / len.max(1e-12)) * w.size.min_element();
-                out.g = g.lerp(out.g, t);
-                out.d = cut * (1. - t) + out.d * t + k * t * (1. - t);
-            }
+            out = w.apply(out, p);
         }
+
         out
     }
     pub fn active(&self, p: DVec3) -> bool {
@@ -523,6 +561,8 @@ pub fn editor(ui: &mut egui::Ui, edit: &mut OrganEdit) {
             ui.add(egui::Slider::new(&mut p.weave,0. ..=1.).text("Entrelaçamento"));
             ui.add(egui::Slider::new(&mut p.samples,16..=256).text("Amostras das curvas"));
             ui.add(egui::Slider::new(&mut p.refinement,0..=2).text("Refino da pele"));
+            root_flow::editor(ui,p);
+            knot_surface::editor(ui,p);
             ui.label("Os feixes determinam a seção externa dos eixos ativos. Espécies com outro tipo de tronco podem usar as seções convencionais. Coordenadas, amostragem e orçamento da malha são validados.");
         }
     });

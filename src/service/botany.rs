@@ -748,8 +748,8 @@ impl Service {
                 if edit.junction_flow.is_some() {
                     recipe.version = recipe.version.max(13);
                 }
-                if edit.wood_bundle.is_some() {
-                    recipe.version = recipe.version.max(14);
+                if let Some(profile) = &edit.wood_bundle {
+                    recipe.version = recipe.version.max(profile.required_version());
                 }
                 if edit.wood_surface.is_some() {
                     recipe.version = recipe.version.max(10);
