@@ -174,6 +174,8 @@ do núcleo. As camadas de suporte se sobrepõem. O desgaste é controlado por
 modo. Ausência/false preserva o posicionamento anterior.
 
 Exemplo: `examples/terrain-workshop/large-block-cover.recipe.json`.
-É um controle da ferramenta de pedra isolada; não altera automaticamente o
-campo de fraturas do gerador de terreno. Cortes exagerados ainda podem apagar
+O gerador de terreno também aceita `rocks.continuous_cover=true`, com
+`rocks.pattern.coverage=1`, usando placas sobrepostas e excursão frontal limitada
+pelo relevo. A parametrização é adaptada ao campo do terreno, não uma cópia
+de malhas da pedra isolada. Cortes exagerados ainda podem apagar
 placas e revelar o suporte; a extração continua com seus limites de resolução.

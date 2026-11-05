@@ -539,3 +539,89 @@ pub(crate) fn plates_density(
     }
     solid
 }
+
+/// Complete overlapping support in fracture coordinates. Plane excursion is
+/// bounded by relief, so increasing block size does not reveal a flat substrate.
+/// This remains an authoring field; sampling and output quotas belong to caller.
+pub(crate) fn continuous_plates_density(
+    point: DVec3,
+    seed: u64,
+    layer: f64,
+    block: f64,
+    relief: f64,
+    density: f64,
+    wear: Option<&EdgeWear>,
+) -> f64 {
+    let [u, v, distance] = point.to_array();
+    let ix = (u / block).floor() as i64;
+    let iy = (v / layer).floor() as i64;
+    let mut solid = distance - 0.35 * relief;
+    for dy in -1i64..=1 {
+        for dx in -1i64..=1 {
+            let x = ix.wrapping_add(dx);
+            let y = iy.wrapping_add(dy);
+            let key = seed
+                ^ (x as u64).wrapping_mul(0x517cc1b727220a95)
+                ^ (y as u64).wrapping_mul(0x85ebca6b);
+            let a = hash(key);
+            let b = hash(key.wrapping_add(1));
+            let c = hash(key.wrapping_add(2));
+            let cx = (x as f64 + 0.5 + (a - 0.5) * 0.4) * block;
+            let cy = (y as f64 + 0.5 + (b - 0.5) * 0.4) * layer;
+            // Centers can drift at most0.2cells: these footprints overlap even
+            // before the next neighboring support is considered.
+            let hu = block * (0.8 + 0.15 * b);
+            let hv = layer * (0.8 + 0.15 * c);
+            let mut plate = (hu - (u - cx).abs()).min(hv - (v - cy).abs());
+            if plate <= solid {
+                continue;
+            }
+            let mut planes = [(DVec3::ZERO, 0.); 21];
+            planes[..4].copy_from_slice(&[
+                (DVec3::X, cx + hu),
+                (-DVec3::X, hu - cx),
+                (DVec3::Y, cy + hv),
+                (-DVec3::Y, hv - cy),
+            ]);
+            let count = (2. * density).round() as usize;
+            for j in 0..=count {
+                let (ax, ay, projection) = if j == 0 {
+                    (
+                        relief * (c - 0.5) * 0.9 / block,
+                        relief * (0.18 + (a - 0.5) * 0.8) / layer,
+                        relief * (0.65 + 0.1 * a),
+                    )
+                } else {
+                    let n = j as u64 - 1;
+                    (
+                        relief * (hash(key.wrapping_add(100 + n * 3)) - 0.5) * 1.5 / block,
+                        relief * (hash(key.wrapping_add(101 + n * 3)) - 0.5) * 1.3 / layer,
+                        relief * (0.65 + 0.1 * c),
+                    )
+                };
+                let span = ax.abs() * hu + ay.abs() * hv;
+                let gain = if span > 0. {
+                    (0.35 * relief / span).min(1.)
+                } else {
+                    1.
+                };
+                let (ax, ay) = (ax * gain, ay * gain);
+                let n = DVec3::new(-ax, -ay, -1.);
+                let len = n.length();
+                let plane = (n / len, (projection - ax * cx - ay * cy) / len);
+                planes[4 + j] = plane;
+                plate = plate.min(plane.1 - plane.0.dot(point));
+                if plate <= solid {
+                    break;
+                }
+            }
+            if plate > solid
+                && let Some(wear) = wear.filter(|w| w.active())
+            {
+                plate = wear.cut(point, key, &planes[..5 + count], plate);
+            }
+            solid = solid.max(plate);
+        }
+    }
+    solid
+}

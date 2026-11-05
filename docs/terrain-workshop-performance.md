@@ -58,3 +58,22 @@ change does not introduce a new incremental GPU material allocator.
   Uniform DC still cannot guarantee sub-grid detail or manifold output.
 - This is static code review, not a profiling or FPS claim. No automated tests,
   cases, harnesses or verification scripts were added.
+
+## Continuous terrain rock coverage
+
+The opt-in continuous plate sampler visits the same3×3local candidates, with
+at most21normalized planes in a fixed stack array. Support-distance rejection
+runs before front planes/chipping; the plane loop stops when it cannot beat the
+current solid. It has no per-sample heap allocation, no global mesh search or
+frame-time processing. Absent/false keeps the old sampler path. This mode trades
+some additional plane normalization at bake time for metric truncation and
+front excursion independent of block dimensions. Existing sample/output/atlas
+budgets and separate collision/rendering costs remain unchanged. This is a static
+review; no new profiling campaign or automated tests were introduced.
+
+The continuous terrain mode uses an affine geological chart
+`u=(x+z)/sqrt(2)-joint_shear*y`, `v=y-bedding_slope*x`, shared across the
+publication. It does not rebuild that coordinate from each interpolated wall
+normal, which previously introduced rapid phase changes as the wall turned.
+Legacy mode retains its previous coordinates. This keeps block frequency tied
+to authored dimensions instead of changes of local wall direction.

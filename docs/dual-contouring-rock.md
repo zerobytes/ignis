@@ -140,8 +140,10 @@ Edge chipping is supplied by `edge_wear`; the legacy constant bevel planes are
 not added in this placement mode. Absent/false retains the prior placement and
 bevel path. Large user-selected cuts may still remove complete plates, and no
 universal manifold or arbitrary-cut coverage certificate is inferred.
-The option currently belongs to the isolated rock authoring tool, not the
-separate terrain fracture field. Example:
+The terrain fracture field now also accepts `rocks.continuous_cover=true`
+with coverage1. Its local nine-candidate slab field uses overlapping supports
+and bounded front-plane excursion with the same edge-wear operator. Legacy
+terrain fields remain unchanged when the option is absent/false. Example:
 `examples/terrain-workshop/large-block-cover.recipe.json`.
 
 Static performance review: the adjustment is cold per-slab O(planes) preparation,
@@ -162,3 +164,10 @@ acceptance. Collision uses final geometry; no physical traversal was performed.
 Release build and Clippy lib/bin completed (same pre-existing formatting-lint
 allowance); no automated tests/cases/harnesses were created or run. One current
 executable reused; unrelated work and game windows preserved.
+
+Continuous terrain coverage uses a publication-local affine geological chart
+(u=(x+z)/sqrt(2)-shear*y, v=y-bedding*x). Rebuilding u from each wall's local
+normal caused phase changes that resembled many extra fractures; the continuous
+mode no longer does so. It still shares the original terrain's processed height
+field, wall-angle transition and physical publication. The coordinate chart is
+local to the publication, not a new global streaming/planetary geology service.
