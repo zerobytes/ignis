@@ -34,7 +34,6 @@ impl State {
         };
         if !source.mesh_lod_settings.enabled
             || source.mesh_lod_settings.error_px <= 0.
-            || source.clip.is_some()
             || source.planet_air.is_some()
             || source.selection.is_some()
             || source.selection_mesh.is_some()
@@ -131,7 +130,7 @@ impl State {
         }
         let frame = self.frame.get_or_insert_with(|| {
             Box::new(RenderFrame {
-                clip: None,
+                clip: source.clip,
                 planet_air: None,
                 suppress_diagnostic_grid: source.suppress_diagnostic_grid,
                 meshes: Default::default(),
@@ -153,6 +152,7 @@ impl State {
             })
         });
         frame.camera = source.camera.clone();
+        frame.clip = source.clip;
         frame.light = source.light.clone();
         frame.suppress_diagnostic_grid = source.suppress_diagnostic_grid;
         frame.distant_meshes = source.distant_meshes.clone();
