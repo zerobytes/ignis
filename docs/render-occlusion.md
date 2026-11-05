@@ -1,5 +1,12 @@
 # Oclusão GPU corrente — EAF-177
 
+Atualização EAF-215 (05/11): clipping perspectivo convencional explícito agora
+usa os coeficientes reais da câmera, e consultas grandes podem visitar até65×65
+tiles com saída antecipada no primeiro ponto inconclusivo. Os limites e ensaios
+abaixo descrevem a entrega histórica EAF-177. O backend regional experimental,
+os novos custos e as evidências atuais estão em
+[horizon-regional-visibility.md](horizon-regional-visibility.md).
+
 Incremento nativo após176; pesquisa82 permanece isolada. Objetivo: evitar
 geometria completamente oculta sem modificar pixels. Não alterar LOD/material,
 resolução, cena, simulação ou formatos. Usar oclusores opacos do frame atual,

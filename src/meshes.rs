@@ -1556,6 +1556,23 @@ impl Frame {
                 .iter()
                 .all(|a| a.rig.is_none() && a.clips.is_empty())
     }
+    pub(crate) fn regional_visibility_compatible(&self) -> bool {
+        !self.canonical_planet
+            && !self.legacy_unique_static
+            && self.wind_residency.is_empty()
+            && self.wind_draws.is_empty()
+            && self.drawn_avatars.is_empty()
+            && self
+                .source
+                .assets
+                .iter()
+                .all(|a| a.rig.is_none() && a.clips.is_empty())
+            && self
+                .source
+                .instances
+                .iter()
+                .all(|i| i.attachment.is_none() && i.playback.is_none())
+    }
     pub(crate) fn apply_proxy_normals(
         &mut self,
         overrides: &[(usize, Arc<Vec<[f32; 3]>>)],

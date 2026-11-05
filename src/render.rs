@@ -1041,7 +1041,7 @@ impl Renderer {
             collective: None,
             visibility: Default::default(),
             visibility_enabled: true,
-            occlusion_enabled: true,
+            occlusion_enabled: !std::env::var("IGNIS_HORIZON_OCCLUSION").is_ok_and(|v| v == "0"),
             guides: GuideCache::default(),
             outline,
             atmosphere_edges: Default::default(),
@@ -1278,7 +1278,7 @@ impl Renderer {
     }
     pub fn info(&self) -> serde_json::Value {
         let info = self.adapter.get_info();
-        serde_json::json!({"name":info.name,"backend":format!("{:?}",info.backend),"device_type":format!("{:?}",info.device_type),"environment_preparation":self.environment.stats(),"distant_selection":self.distant.stats,"mesh_lods":self.distant.lods.stats,"generic_lod":self.generic_lod.as_ref().map(|g|&g.stats),"instancing":self.instanced.stats,"collective_lod":self.collective.as_ref().map(|g|&g.stats),"object_impostor":self.object_impostor_info(),"visibility":self.visibility.stats,"occlusion":self.instanced.occlusion.stats,"device_limits":{"max_buffer_bytes":self.device.limits().max_buffer_size,"max_material_binding_bytes":self.device.limits().max_storage_buffer_binding_size},"selection_outline":self.outline.info(),"atmospheric_edges":self.atmosphere_edges.info(),"transparency":self.transparency.info(),"particles":self.particles.inspect(),"procedural_materials":{"storage_bytes":self.procedural_buffer.size(),"uploads":self.procedural_uploads,"materials":self.material_source.iter().filter(|m|m.procedural.is_some()).count()}})
+        serde_json::json!({"name":info.name,"backend":format!("{:?}",info.backend),"device_type":format!("{:?}",info.device_type),"environment_preparation":self.environment.stats(),"distant_selection":self.distant.stats,"mesh_lods":self.distant.lods.stats,"generic_lod":self.generic_lod.as_ref().map(|g|&g.stats),"instancing":self.instanced.stats,"collective_lod":self.collective.as_ref().map(|g|&g.stats),"object_impostor":self.object_impostor_info(),"visibility":self.visibility.stats,"occlusion":self.instanced.occlusion.stats,"regional_visibility":self.instanced.regions.stats,"device_limits":{"max_buffer_bytes":self.device.limits().max_buffer_size,"max_material_binding_bytes":self.device.limits().max_storage_buffer_binding_size},"selection_outline":self.outline.info(),"atmospheric_edges":self.atmosphere_edges.info(),"transparency":self.transparency.info(),"particles":self.particles.inspect(),"procedural_materials":{"storage_bytes":self.procedural_buffer.size(),"uploads":self.procedural_uploads,"materials":self.material_source.iter().filter(|m|m.procedural.is_some()).count()}})
     }
     pub fn draw(
         &mut self,
@@ -1466,7 +1466,10 @@ impl Renderer {
             &self.visibility,
             width,
             height,
-            self.occlusion_enabled && scene.clip.is_none(),
+            self.occlusion_enabled
+                && !reverse
+                && !scene.meshes.canonical_planet
+                && scene.planet_air.is_none(),
             self.collective
                 .as_ref()
                 .map_or(0, |g| g.stats.candidate_triangles_replaced),
@@ -1621,7 +1624,7 @@ impl Renderer {
                     camera.position[0],
                     camera.position[1],
                     camera.position[2],
-                    0.,
+                    crate::render_occlusion::depth_parameters(scene.clip)[2],
                 ],
                 atmosphere: atmosphere
                     .map_or([0.; 4], |a| [a.color[0], a.color[1], a.color[2], a.density]),
@@ -2147,7 +2150,22 @@ impl Renderer {
             width,
             height,
         )?;
-        self.read_texture_png(&texture, width, height)
+        let png = self.read_texture_png(&texture, width, height)?;
+        if self.instanced.occlusion.stats.active {
+            self.instanced.occlusion.stats.last_capture = Some(
+                self.instanced
+                    .occlusion
+                    .diagnostic(&self.device, &self.queue)?,
+            );
+        }
+        if self.instanced.regions.stats.active {
+            self.instanced.regions.stats.last_capture = Some(
+                self.instanced
+                    .regions
+                    .diagnostic(&self.device, &self.queue)?,
+            );
+        }
+        Ok(png)
     }
     pub fn read_texture_png(
         &self,

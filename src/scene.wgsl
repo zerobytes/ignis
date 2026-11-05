@@ -1014,7 +1014,7 @@ struct OcclusionOut {
     return out;
 }
 @fragment fn fs_occlusion(in: OcclusionOut) -> @builtin(frag_depth) f32 {
-    return 0.05001 / in.eye_depth;
+    return globals.view_position.w / in.eye_depth;
 }
 
 @vertex fn vs_occlusion(@location(0) position: vec3<f32>) -> OcclusionOut {
@@ -1022,6 +1022,29 @@ struct OcclusionOut {
     out.clip = globals.view_projection * vec4<f32>(position,1.0);
     out.eye_depth = out.clip.w;
     return out;
+}
+struct CoverageDepthOut {
+    @builtin(position) clip:vec4<f32>,
+    @location(0) rest:vec3<f32>,
+    @location(1) @interpolate(flat) material:u32,
+    @location(2) eye_depth:f32,
+};
+fn coverage_depth(position:vec3<f32>,rest:vec3<f32>,i:StaticInstance)->CoverageDepthOut{
+    var out:CoverageDepthOut;
+    out.clip=globals.view_projection*vec4<f32>(shared_world(i,position),1.0);
+    out.rest=rest;out.material=i.material;out.eye_depth=out.clip.w;return out;
+}
+@vertex fn vs_shared_coverage_depth(@location(0) position:vec3<f32>,@location(3) rest:vec3<f32>,i:StaticInstance)->CoverageDepthOut{
+    return coverage_depth(position,rest,i);
+}
+@vertex fn vs_shared_position_depth(@location(0) position:vec3<f32>,i:StaticInstance)->CoverageDepthOut{
+    return coverage_depth(position,position,i);
+}
+@fragment fn fs_coverage_depth(in:CoverageDepthOut)->@builtin(frag_depth) f32{
+    let material=materials.items[in.material];
+    let opacity=surface_opacity(in.rest,material);
+    if material.surface.x>=2.0 || (material.surface.x==1.0 && opacity<material.surface.z){discard;}
+    return globals.view_position.w/in.eye_depth;
 }
 
 // Material eligibility is validated before upload. Retain full-precision position

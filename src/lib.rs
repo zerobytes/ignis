@@ -194,3 +194,4 @@ pub mod mesh_slope;
 pub mod mesh_wall_rock;
 
 pub mod horizon_lod;
+mod render_regions;

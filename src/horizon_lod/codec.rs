@@ -3,6 +3,8 @@ use super::*;
 #[serde(deny_unknown_fields)]
 struct WirePack {
     entries: Vec<WireEntry>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    regions: Vec<RegionSource>,
 }
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -112,8 +114,14 @@ impl Pack {
             })
             .collect();
         let mut bytes = vec![];
-        ciborium::into_writer(&WirePack { entries }, &mut bytes)
-            .expect("finite typed IGL2 data serialize to Vec");
+        ciborium::into_writer(
+            &WirePack {
+                entries,
+                regions: self.regions.clone(),
+            },
+            &mut bytes,
+        )
+        .expect("finite typed IGL2 data serialize to Vec");
         bytes
     }
     pub(crate) fn decode(bytes: &[u8], doc: &meshes::Document) -> Result<Self> {
@@ -183,6 +191,7 @@ impl Pack {
         }
         let p = Self {
             entries,
+            regions: wire.regions,
             ..Default::default()
         };
         p.validate(doc)?;

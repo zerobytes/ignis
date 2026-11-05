@@ -252,6 +252,11 @@ impl Material {
                 .as_ref()
                 .is_none_or(|s| s.mode == BlendMode::Opaque)
     }
+    /// The coverage prepass evaluates the same mask as fs_main; procedural
+    /// materials and cutouts are not replaced by opaque bounds.
+    pub(crate) fn coverage_occluder(&self) -> bool {
+        !self.transparent() && self.surface.as_ref().is_none_or(|s| s.glass.is_none())
+    }
     pub fn has_coverage(&self) -> bool {
         self.procedural.is_some() || self.surface.as_ref().is_some_and(|s| s.coverage.is_some())
     }

@@ -26,25 +26,19 @@ fn visible(b:Bound)->bool {
             lo=fine_lo; hi=fine_hi; use_fine=true;
         }
     }
-    if !all(lo<=hi) || any(hi-lo>vec2<f32>(8.0)) { return true; }
-    var farthest=1.0;
+    if !all(lo<=hi) || any(hi-lo>vec2<f32>(64.0)) { return true; }
+    let candidate=b.a-b.b*b.nearest;
     for(var y=i32(lo.y); y<=i32(hi.y); y++) { for(var x=i32(lo.x); x<=i32(hi.x); x++) {
         var d=0.0;
         if use_fine {d=textureLoad(fine,vec2<i32>(x,y),0).x;}
         else {d=textureLoad(tiles,vec2<i32>(x,y),0).x;}
-        farthest=min(farthest,d);
+        // Stop at the first uncovered or ambiguous tile. Large close bounds
+        // usually fail immediately; fully covered objects can now be rejected.
+        if b.nearest*1.00001>=d || candidate<=b.a-b.b*d+0.00000048 {return true;}
     }}
     // Relative depth guard works with reverse-Z, unlike a fixed normal-Z epsilon.
-    if b.nearest*1.00001 >= farthest { return true; }
-    // The main pass still uses conventional float depth. Preserve its distant
-    // coplanar/quantization ties, even if reverse-Z could distinguish surfaces.
-    let near=0.05;
-    let far=30000.0;
-    let a=far/(far-near);
-    let scale=(near*a)/0.05001;
-    let candidate=a-scale*b.nearest;
-    let occluder=a-scale*farthest;
-    return candidate <= occluder+0.00000048;
+    // Every tile passed both reciprocal and actual main-depth tie guards.
+    return false;
 }
 var<workgroup> flags:array<u32,32>;
 var<workgroup> count:u32;
