@@ -609,7 +609,8 @@ pub fn compile_fallbacks(meshes: &Meshes, existing: &Document) -> Result<Documen
         .map_or_else(crate::horizon_lod::Pack::default, |g| (**g).clone());
     g.entries
         .extend(crate::horizon_lod::compile(meshes, &skip)?.entries);
-    if !g.entries.is_empty() {
+    g.compile_regions(meshes);
+    if !g.entries.is_empty() || !g.regions.is_empty() {
         d.generic = Some(Arc::new(g));
     }
     if d.encode().len() > MAX_BYTES {

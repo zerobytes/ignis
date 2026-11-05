@@ -162,7 +162,7 @@ struct Rect {
     nearest: f32,
 }
 impl Rect {
-    fn project(b: Bounds, view: Mat4, world: Mat4, padding: glam::Vec2) -> Self {
+    fn project(b: Bounds, view: Mat4, world: Mat4, padding: glam::Vec2, metric: f32) -> Self {
         let clip = view * world;
         let magnitude = absolute(view) * absolute(world);
         let full = Self {
@@ -187,7 +187,7 @@ impl Rect {
                     if p.w <= error.w || p.z <= error.z {
                         return full;
                     }
-                    rect.nearest = rect.nearest.max(0.05001 / (p.w - error.w));
+                    rect.nearest = rect.nearest.max(metric / (p.w - error.w));
                     for sign in [-1., 1.] {
                         let denominator = p.w + sign * error.w;
                         rect.lo = rect
@@ -239,6 +239,7 @@ pub(crate) struct Visibility {
     object_membership: Vec<u32>,
     object_relations: Vec<[Relation; 2]>,
     viewport: glam::Vec2,
+    depth_parameters: [f32; 3],
     generation: Option<u64>,
     local_geometry_generation: Option<u64>,
     packs: Option<Arc<Vec<crate::distant::Pack>>>,
@@ -260,6 +261,34 @@ fn append_range(ranges: &mut Vec<Range<u32>>, range: Range<u32>) {
         last.end = range.end;
     } else {
         ranges.push(range);
+    }
+}
+pub(crate) fn region_bound(
+    r: &crate::horizon_lod::Region,
+    world: Mat4,
+    vp: Mat4,
+    width: u32,
+    height: u32,
+    clip: Option<crate::render::Clip>,
+) -> crate::render_occlusion::Bound {
+    let p = crate::render_occlusion::depth_parameters(clip);
+    let r = Rect::project(
+        Bounds {
+            lo: r.lo.into(),
+            hi: r.hi.into(),
+        },
+        vp,
+        world,
+        glam::Vec2::new(4. / width as f32, 4. / height as f32),
+        p[2],
+    );
+    let size = glam::Vec2::new(width as f32, height as f32);
+    let lo = glam::Vec2::new(r.lo.x * 0.5 + 0.5, 0.5 - r.hi.y * 0.5) * size;
+    let hi = glam::Vec2::new(r.hi.x * 0.5 + 0.5, 0.5 - r.lo.y * 0.5) * size;
+    crate::render_occlusion::Bound {
+        rect: [lo.x.floor(), lo.y.floor(), hi.x.ceil(), hi.y.ceil()],
+        nearest: r.nearest,
+        pad: p,
     }
 }
 impl Visibility {
@@ -350,7 +379,7 @@ impl Visibility {
         crate::render_occlusion::Bound {
             rect: [lo.x.floor(), lo.y.floor(), hi.x.ceil(), hi.y.ceil()],
             nearest: r.nearest,
-            pad: [0.; 3],
+            pad: self.depth_parameters,
         }
     }
     /// Conservative longest projected AABB edge; remove only the explicit
@@ -382,6 +411,7 @@ impl Visibility {
         enabled: bool,
     ) {
         self.viewport = glam::Vec2::new(width as f32, height as f32);
+        self.depth_parameters = crate::render_occlusion::depth_parameters(frame.clip);
         let packs_changed = self
             .packs
             .as_ref()
@@ -565,6 +595,7 @@ impl Visibility {
                     vp,
                     world,
                     glam::Vec2::new(4. / width as f32, 4. / height as f32),
+                    self.depth_parameters[2],
                 )
             } else {
                 Rect {
@@ -579,6 +610,7 @@ impl Visibility {
                     shadow.unwrap(),
                     world,
                     glam::Vec2::splat(4. / frame.light.shadow.as_ref().unwrap().resolution as f32),
+                    self.depth_parameters[2],
                 )
             } else {
                 Rect {

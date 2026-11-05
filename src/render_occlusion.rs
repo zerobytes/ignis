@@ -2,6 +2,14 @@
 //! Readback is an explicit benchmark diagnostic, never a rendering dependency.
 use anyhow::Result;
 use bytemuck::{Pod, Zeroable};
+/// Auxiliary depth is reciprocal eye distance; the tie guard must reconstruct
+/// the actual main perspective depth, including inspection-flight clipping.
+pub(crate) fn depth_parameters(clip: Option<crate::render::Clip>) -> [f32; 3] {
+    let (near, far) = clip.map_or((0.05, 30000.), |c| (c.near, c.far));
+    let metric = 0.05001 * (near / 0.05).min(1.);
+    let a = far / (far - near);
+    [a, near * a / metric, metric]
+}
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub(crate) struct Bound {
@@ -41,6 +49,7 @@ pub(crate) struct Stats {
     pub fine_tiles: bool,
     pub occluder_instances: usize,
     pub occluder_triangles: usize,
+    pub seed_regions: usize,
     pub candidate_instances: usize,
     pub batches: usize,
     pub image_bytes: u64,
@@ -48,6 +57,7 @@ pub(crate) struct Stats {
     /// Referenced instance buffer, usually shared with the main path; do not add twice.
     pub source_buffer_bytes: u64,
     pub depth_frame: &'static str,
+    pub last_capture: Option<serde_json::Value>,
 }
 pub(crate) struct Gpu {
     reduce: wgpu::ComputePipeline,
@@ -407,6 +417,8 @@ impl Gpu {
             buffer_bytes: r.bounds.size() + r.job_buffer.size() + r.output.size() + r.args.size(),
             source_buffer_bytes: r.input.size(),
             depth_frame: "current",
+            seed_regions: 0,
+            last_capture: None,
         };
     }
     #[allow(clippy::too_many_arguments)]
@@ -507,6 +519,12 @@ impl Gpu {
     }
     pub fn args(&self) -> &wgpu::Buffer {
         &self.resources.as_ref().unwrap().args
+    }
+    pub fn fine_depth(&self) -> &wgpu::TextureView {
+        &self.resources.as_ref().unwrap().fine
+    }
+    pub fn coarse_depth(&self) -> &wgpu::TextureView {
+        &self.resources.as_ref().unwrap().tiles
     }
     pub fn diagnostic(
         &self,

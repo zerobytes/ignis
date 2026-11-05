@@ -81,6 +81,8 @@ struct Geometry {
     bytes: usize,
     index_bytes: usize,
     triangles: usize,
+    regions: Option<crate::render_regions::Compiled>,
+    region_pack: Option<Arc<crate::horizon_lod::Pack>>,
     compact: bool,
     minimal: bool,
     position_coordinates: bool,
@@ -139,6 +141,7 @@ pub(crate) struct Stats {
     pub allocated_geometry_bytes: usize,
     pub selected_index_bytes: usize,
     pub allocated_index_bytes: usize,
+    pub regional_compiled_bytes: u64,
     pub selected_vertices: usize,
     pub selected_indices: usize,
     /// Camera bounds: <=1, <=2, <=4, <=16, <=64, >64 pixels (or unknown).
@@ -158,6 +161,9 @@ pub(crate) enum Pass {
 pub(crate) struct Gpu {
     occluder_pipelines: [wgpu::RenderPipeline; 6],
     pub occlusion: crate::render_occlusion::Gpu,
+    coverage_pipelines: [wgpu::RenderPipeline; 3],
+    regional_occluders: Vec<(usize, usize, u32, u32)>,
+    pub regions: crate::render_regions::Gpu,
     occluders: Vec<(usize, usize)>,
     legacy_occluders: Vec<(bool, Range<u32>)>,
     occlusion_bounds: Vec<crate::render_occlusion::Bound>,
@@ -356,6 +362,58 @@ impl Gpu {
                 cache: None,
             })
         };
+        let coverage_pipelines =
+            [(64, false), (48, false), (24, true)].map(|(stride, position)| {
+                let attributes = if position {
+                    vec![attrs[0]]
+                } else if stride == 48 {
+                    vec![compact_attrs[0], compact_attrs[2]]
+                } else {
+                    vec![attrs[0], attrs[3]]
+                };
+                device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                    label: Some("coverage-exact depth seed"),
+                    layout: Some(layout),
+                    vertex: wgpu::VertexState {
+                        module: shader,
+                        entry_point: Some(if position {
+                            "vs_shared_position_depth"
+                        } else {
+                            "vs_shared_coverage_depth"
+                        }),
+                        compilation_options: Default::default(),
+                        buffers: &[
+                            wgpu::VertexBufferLayout {
+                                array_stride: stride,
+                                step_mode: wgpu::VertexStepMode::Vertex,
+                                attributes: &attributes,
+                            },
+                            wgpu::VertexBufferLayout {
+                                array_stride: 80,
+                                step_mode: wgpu::VertexStepMode::Instance,
+                                attributes: &transforms,
+                            },
+                        ],
+                    },
+                    fragment: Some(wgpu::FragmentState {
+                        module: shader,
+                        entry_point: Some("fs_coverage_depth"),
+                        compilation_options: Default::default(),
+                        targets: &[],
+                    }),
+                    primitive: Default::default(),
+                    depth_stencil: Some(wgpu::DepthStencilState {
+                        format: wgpu::TextureFormat::Depth32Float,
+                        depth_write_enabled: true,
+                        depth_compare: wgpu::CompareFunction::Greater,
+                        stencil: Default::default(),
+                        bias: Default::default(),
+                    }),
+                    multisample: Default::default(),
+                    multiview: None,
+                    cache: None,
+                })
+            });
         let occluder_pipelines = [
             (64, true),
             (48, true),
@@ -414,6 +472,9 @@ impl Gpu {
         Self {
             occluder_pipelines,
             occlusion: crate::render_occlusion::Gpu::new(device),
+            regions: crate::render_regions::Gpu::new(device),
+            coverage_pipelines,
+            regional_occluders: vec![],
             occluders: Vec::new(),
             legacy_occluders: Vec::new(),
             occlusion_bounds: Vec::new(),
@@ -1028,6 +1089,8 @@ impl Gpu {
                     } else {
                         compiled_indices.map_or(bytes.len() / stride / 3, |i| i.len())
                     },
+                    regions: None,
+                    region_pack: None,
                     compact,
                     minimal,
                     position_coordinates: position_coordinates && minimal,
@@ -1035,7 +1098,24 @@ impl Gpu {
                 });
                 self.stats.geometry_uploads += 1;
             }
-            let geometry = &self.geometry[&key];
+            let geometry = self.geometry.get_mut(&key).unwrap();
+            if self.regions.enabled
+                && !key.cheap
+                && key.level.is_none()
+                && !match (&geometry.region_pack, &frame.mesh_lods.generic) {
+                    (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                    (None, None) => true,
+                    _ => false,
+                }
+            {
+                geometry.regions = frame.mesh_lods.generic.as_ref().and_then(|p| {
+                    p.regions
+                        .iter()
+                        .find(|r| r.asset == asset.id && r.matches(asset))
+                        .and_then(|r| crate::render_regions::Compiled::new(device, r))
+                });
+                geometry.region_pack = frame.mesh_lods.generic.clone();
+            }
             if geometry.minimal {
                 self.stats.minimal_instances += 1;
                 self.stats.minimal_triangles += geometry.triangles;
@@ -1153,6 +1233,12 @@ impl Gpu {
         self.stats.selected_index_bytes =
             used.iter().map(|key| self.geometry[key].index_bytes).sum();
         self.stats.allocated_index_bytes = self.geometry.values().map(|g| g.index_bytes).sum();
+        self.stats.regional_compiled_bytes = self
+            .geometry
+            .values()
+            .filter_map(|g| g.regions.as_ref())
+            .map(|r| r.bytes())
+            .sum();
         for batch in &batches {
             let pages = self.geometry[&batch.key].pages.len();
             self.stats.draw_calls += if pages > 1 {
@@ -1182,6 +1268,8 @@ impl Gpu {
         extra_work: usize,
     ) {
         self.occlusion.reset();
+        self.regions.begin();
+        self.regional_occluders.clear();
         self.occluders.clear();
         self.legacy_occluders.clear();
         self.occlusion_bounds.clear();
@@ -1196,7 +1284,11 @@ impl Gpu {
             .saturating_add(self.stats.cheap_triangles)
             .saturating_add(extra_work);
         let adaptive = self.adaptive_occluders && work > 262_144 * 64;
-        let budget = if adaptive {
+        let budget = if self.regions.enabled {
+            // Experimental region backend can amortize an exact canopy seed
+            // over the larger native stream. Charge this work to its budget.
+            262_144.max(work / 4)
+        } else if adaptive {
             262_144.max(work / 64)
         } else {
             262_144
@@ -1221,6 +1313,7 @@ impl Gpu {
                 .iter()
                 .any(|b| self.geometry[&b.key].pages.len() != 1)
         {
+            self.regions.finish();
             return;
         }
         self.occlusion_bounds.extend(
@@ -1274,7 +1367,7 @@ impl Gpu {
                 || batch.mask & crate::render_visibility::CAMERA == 0
                 || !frame.meshes.source.assets[batch.asset]
                     .material
-                    .opaque_occluder()
+                    .coverage_occluder()
             {
                 continue;
             }
@@ -1297,7 +1390,93 @@ impl Gpu {
                 }
             }
         }
-        if self.occluders.is_empty() && self.legacy_occluders.is_empty() {
+        let vp = crate::picking::view_projection_clip(&frame.camera, width, height, frame.clip);
+        if self.regions.enabled
+            && frame.mesh_lod_settings.enabled
+            && frame.meshes.regional_visibility_compatible()
+            && frame.mesh_lods.generic.is_some()
+        {
+            let mut candidates = Vec::new();
+            for (b, batch) in self.batches.iter().enumerate() {
+                let g = &self.geometry[&batch.key];
+                let asset = &frame.meshes.source.assets[batch.asset];
+                if batch.key.cheap
+                    || batch.key.level.is_some()
+                    || g.pages.len() != 1
+                    || g.pages[0].indices.is_some()
+                    || !asset.material.coverage_occluder()
+                    || batch.mask & crate::render_visibility::CAMERA == 0
+                {
+                    continue;
+                }
+                let Some(regions) = g.regions.as_ref() else {
+                    continue;
+                };
+                for i in batch.instances.clone() {
+                    if self.occluders.contains(&(b, i)) {
+                        continue;
+                    }
+                    let parent = &self.occlusion_bounds[i];
+                    if parent.nearest > 0.
+                        && parent.rect[2] - parent.rect[0] >= 32.
+                        && parent.rect[3] - parent.rect[1] >= 32.
+                    {
+                        candidates.push((parent.nearest, b, i, regions));
+                    }
+                }
+            }
+            candidates.sort_by(|a, b| b.0.total_cmp(&a.0));
+            // A small, exact front sample. This is a seed-work policy, not an
+            // authored object cap and never a visibility decision.
+            let mut seeds = Vec::new();
+            let initial_seeds = self.occluders.len();
+            for (_, b, i, regions) in candidates.into_iter().take(8) {
+                let count = self.geometry[&self.batches[b].key].triangles;
+                if triangles + count <= budget {
+                    self.occluders.push((b, i));
+                    triangles += count;
+                    self.occlusion_bounds[i].nearest = 1.;
+                    continue;
+                }
+                // Once a complete close surface is available, avoid a CPU
+                // projection/sort of thousands of additional regional seeds.
+                if self.occluders.len() > initial_seeds {
+                    continue;
+                }
+                let world = glam::Mat4::from_cols_array_2d(&self.instances[i].world);
+                for r in regions.nodes.iter() {
+                    let bound = crate::render_visibility::region_bound(
+                        r, world, vp, width, height, frame.clip,
+                    );
+                    let w = bound.rect[2].min(width as f32) - bound.rect[0].max(0.);
+                    let h = bound.rect[3].min(height as f32) - bound.rect[1].max(0.);
+                    if bound.nearest > 0. && bound.nearest < 1. && w >= 4. && h >= 4. {
+                        seeds.push((bound.nearest, b, i, r.first, r.count));
+                    }
+                }
+            }
+            seeds.sort_by(|a, b| b.0.total_cmp(&a.0));
+            for (_, b, i, first, count) in
+                seeds
+                    .into_iter()
+                    .take(if self.occluders.len() > initial_seeds {
+                        0
+                    } else {
+                        512
+                    })
+            {
+                if triangles + count as usize / 3 > budget {
+                    continue;
+                }
+                self.regional_occluders.push((b, i, first, count));
+                triangles += count as usize / 3;
+            }
+        }
+        if self.occluders.is_empty()
+            && self.legacy_occluders.is_empty()
+            && self.regional_occluders.is_empty()
+        {
+            self.regions.finish();
             return;
         }
         if self.instance_pages.is_empty() && self.empty_occlusion_input.is_none() {
@@ -1324,6 +1503,77 @@ impl Gpu {
             self.occluders.len() + self.legacy_occluders.len(),
             triangles,
         );
+        self.occlusion.stats.seed_regions = self.regional_occluders.len();
+        if self.regions.enabled
+            && frame
+                .mesh_lods
+                .generic
+                .as_ref()
+                .is_some_and(|p| !p.regions.is_empty())
+        {
+            self.occlusion.stats.fine_tiles = self.occlusion.fine_enabled;
+        }
+        if self.regions.enabled
+            && frame.meshes.regional_visibility_compatible()
+            && frame.mesh_lod_settings.enabled
+            && frame.mesh_lods.generic.is_some()
+        {
+            let mut used: BTreeMap<Key, usize> = BTreeMap::new();
+            for (b, batch) in self.batches.iter().enumerate() {
+                let g = &self.geometry[&batch.key];
+                let count = batch.instances.len();
+                if batch.key.cheap
+                    || batch.key.level.is_some()
+                    || batch.transparent
+                    || g.pages.len() != 1
+                    || g.pages[0].indices.is_some()
+                    || g.triangles < 16384
+                    || batch.mask & crate::render_visibility::CAMERA == 0
+                {
+                    continue;
+                }
+                let Some(regions) = g.regions.as_ref() else {
+                    continue;
+                };
+                let Some(bytes) = count
+                    .checked_mul(g.pages[0].count as usize)
+                    .and_then(|n| n.checked_mul(4))
+                else {
+                    continue;
+                };
+                let bytes = bytes
+                    + count * (g.pages[0].count as usize / 3) * 4
+                    + count * regions.nodes.len() * 4
+                    + count * (g.pages[0].count as usize / 3).div_ceil(128) * 4;
+                let previous = *used.get(&batch.key).unwrap_or(&0);
+                // Scratch must fit within this geometry's resident allocation;
+                // fallback preserves the source when the optional path cannot pay.
+                if previous.saturating_add(bytes) > g.bytes {
+                    continue;
+                }
+                if self.regions.prepare(
+                    device,
+                    queue,
+                    b,
+                    regions,
+                    input,
+                    self.occlusion.depth(),
+                    self.occlusion.fine_depth(),
+                    self.occlusion.coarse_depth(),
+                    self.occlusion.stats.fine_tiles,
+                    batch.instances.start,
+                    count,
+                    g.pages[0].count,
+                    vp,
+                    width,
+                    height,
+                    crate::render_occlusion::depth_parameters(frame.clip),
+                ) {
+                    used.insert(batch.key, previous + bytes);
+                }
+            }
+        }
+        self.regions.finish();
     }
     pub fn encode_occlusion(
         &self,
@@ -1370,17 +1620,17 @@ impl Gpu {
                 let batch = &self.batches[b];
                 let geometry = &self.geometry[&batch.key];
                 let page = &geometry.pages[0];
-                pass.set_pipeline(
-                    &self.occluder_pipelines[if batch.key.cheap {
+                pass.set_pipeline(if batch.key.cheap {
+                    &self.occluder_pipelines[2]
+                } else {
+                    &self.coverage_pipelines[if geometry.minimal {
                         2
-                    } else if geometry.minimal {
-                        5
                     } else if geometry.compact {
                         1
                     } else {
                         0
-                    }],
-                );
+                    }]
+                });
                 pass.set_vertex_buffer(0, page.vertices.slice(..));
                 if let Some(index) = &page.indices {
                     pass.set_index_buffer(index.buffer.slice(..), index.format);
@@ -1389,8 +1639,28 @@ impl Gpu {
                     pass.draw(0..page.count, i as u32..i as u32 + 1);
                 }
             }
+            for &(b, i, first, count) in &self.regional_occluders {
+                let batch = &self.batches[b];
+                let g = &self.geometry[&batch.key];
+                pass.set_pipeline(
+                    &self.coverage_pipelines[if g.minimal {
+                        2
+                    } else if g.compact {
+                        1
+                    } else {
+                        0
+                    }],
+                );
+                pass.set_vertex_buffer(0, g.pages[0].vertices.slice(..));
+                pass.set_index_buffer(
+                    g.regions.as_ref().unwrap().seed.slice(..),
+                    wgpu::IndexFormat::Uint32,
+                );
+                pass.draw_indexed(first..first + count, 0, i as u32..i as u32 + 1);
+            }
         }
         self.occlusion.encode(encoder);
+        self.regions.encode(encoder);
     }
     pub fn transparent_draw_units(&self) -> usize {
         self.commands
@@ -1496,6 +1766,18 @@ impl Gpu {
                 &self.full
             });
             let pages = &self.geometry[&batch.key].pages;
+            if !shadow && !transparent && self.regions.stats.active {
+                let Command::Shared(index) = command else {
+                    unreachable!()
+                };
+                pass.set_vertex_buffer(0, pages[0].vertices.slice(..));
+                if self
+                    .regions
+                    .draw(pass, *index, &self.instance_pages[0], batch.instances.start)
+                {
+                    continue;
+                }
+            }
             if !shadow && self.occlusion.stats.active {
                 let Command::Shared(index) = command else {
                     unreachable!()

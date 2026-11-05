@@ -14,7 +14,9 @@ use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, sync::Arc};
 pub(crate) mod codec;
 mod compiler;
+mod regions;
 mod selection;
+pub use regions::{Region, RegionSource};
 pub(crate) use selection::State;
 const MAGIC: &[u8; 8] = b"IGLOD2\0\0";
 #[derive(Clone, Serialize, Deserialize)]
@@ -36,6 +38,8 @@ pub struct Entry {
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct Pack {
     pub entries: Vec<Entry>,
+    #[serde(default)]
+    pub regions: Vec<RegionSource>,
     #[serde(skip)]
     cached_bytes: std::sync::OnceLock<usize>,
 }
@@ -44,20 +48,37 @@ impl Pack {
         *self.cached_bytes.get_or_init(|| self.encode().len())
     }
     pub fn inspect(&self) -> serde_json::Value {
-        serde_json::json!({"format":"IGL2","appearance_is_approximate":true,"assets":self.entries.iter().map(|e|serde_json::json!({"asset":e.source,"source_triangles":e.triangles,"levels":e.levels.iter().map(|l|serde_json::json!({"triangles":l.asset.geometry.triangles.len(),"clusters":l.clusters,"maximum_diameter_px":l.diameter_px})).collect::<Vec<_>>()})).collect::<Vec<_>>()})
+        serde_json::json!({"format":"IGL2","appearance_is_approximate":true,"visibility_regions":self.regions.iter().map(|r|serde_json::json!({"asset":r.asset,"triangles":r.triangles,"regions":r.nodes.len()})).collect::<Vec<_>>(),"assets":self.entries.iter().map(|e|serde_json::json!({"asset":e.source,"source_triangles":e.triangles,"levels":e.levels.iter().map(|l|serde_json::json!({"triangles":l.asset.geometry.triangles.len(),"clusters":l.clusters,"maximum_diameter_px":l.diameter_px})).collect::<Vec<_>>()})).collect::<Vec<_>>()})
     }
     pub fn filtered(&self, doc: &meshes::Document) -> Self {
+        let entries: Vec<_> = self
+            .entries
+            .iter()
+            .filter(|e| {
+                doc.assets
+                    .iter()
+                    .any(|a| a.id == e.source && crate::distant::digest(a) == e.hash)
+            })
+            .cloned()
+            .collect();
+        let regions = self
+            .regions
+            .iter()
+            .filter(|r| {
+                doc.assets
+                    .iter()
+                    .chain(
+                        entries
+                            .iter()
+                            .flat_map(|e| e.levels.iter().map(|l| &l.asset)),
+                    )
+                    .any(|a| a.id == r.asset && r.matches(a))
+            })
+            .cloned()
+            .collect();
         Self {
-            entries: self
-                .entries
-                .iter()
-                .filter(|e| {
-                    doc.assets
-                        .iter()
-                        .any(|a| a.id == e.source && crate::distant::digest(a) == e.hash)
-                })
-                .cloned()
-                .collect(),
+            entries,
+            regions,
             ..Default::default()
         }
     }
@@ -112,7 +133,37 @@ impl Pack {
                 .validate()?;
             }
         }
+        let mut names = std::collections::BTreeSet::new();
+        for r in &self.regions {
+            if !names.insert(&r.asset) {
+                return Err(invalid("Duplicate visibility region source"));
+            }
+            let a = doc
+                .assets
+                .iter()
+                .chain(
+                    self.entries
+                        .iter()
+                        .flat_map(|e| e.levels.iter().map(|l| &l.asset)),
+                )
+                .find(|a| a.id == r.asset)
+                .ok_or_else(|| invalid("Visibility region source missing"))?;
+            r.validate(a)?;
+        }
         Ok(())
+    }
+    pub(crate) fn compile_regions(&mut self, doc: &meshes::Document) {
+        self.regions = doc
+            .assets
+            .iter()
+            .chain(
+                self.entries
+                    .iter()
+                    .flat_map(|e| e.levels.iter().map(|l| &l.asset)),
+            )
+            .filter_map(RegionSource::compile)
+            .collect();
+        self.cached_bytes.take();
     }
 }
 pub fn compile(doc: &meshes::Document, skip: &std::collections::BTreeSet<String>) -> Result<Pack> {
