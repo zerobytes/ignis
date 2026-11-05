@@ -14,10 +14,15 @@ pub struct RockSurface {
     pub wall_full_degrees: f64,
     pub resolution_meters: f64,
     pub tile_cells: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edge_wear: Option<crate::rock_wall::EdgeWear>,
 }
 impl RockSurface {
     pub(super) fn validate(&self) -> Result<()> {
         self.pattern.validate()?;
+        if let Some(wear) = &self.edge_wear {
+            wear.validate()?;
+        }
         if [self.layer_meters, self.block_meters]
             .iter()
             .any(|v| !v.is_finite() || !(0.1..=1000.).contains(v))
@@ -90,6 +95,7 @@ impl RockSurface {
             self.block_meters * scale,
             self.relief_meters * self.pattern.intensity,
             self.pattern.density,
+            self.edge_wear.as_ref(),
         );
         base + wall * cover * (stone - base)
     }
@@ -205,6 +211,6 @@ pub(super) fn compile(
     }
     Ok((
         output,
-        serde_json::json!({"tiles":tile_count,"density_samples":total_work,"triangles":triangles,"degenerate_triangles_omitted":removed,"extraction":"dual_contouring_uniform_qef","manifold_guarantee":false,"sampling_interval_meters":step}),
+        serde_json::json!({"tiles":tile_count,"density_samples":total_work,"triangles":triangles,"degenerate_triangles_omitted":removed,"extraction":"dual_contouring_uniform_qef","manifold_guarantee":false,"sampling_interval_meters":step,"edge_wear":c.edge_wear}),
     ))
 }

@@ -6,7 +6,9 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 pub(crate) mod dual;
+mod edge_wear;
 mod planar;
+pub use edge_wear::EdgeWear;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -60,6 +62,8 @@ pub struct Settings {
     pub pattern: Option<Pattern>,
     #[serde(default)]
     pub extraction: Extraction,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edge_wear: Option<EdgeWear>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -124,6 +128,14 @@ impl Settings {
     pub fn validate(&self) -> Result<()> {
         if let Some(p) = &self.pattern {
             p.validate()?;
+        }
+        if let Some(wear) = &self.edge_wear {
+            wear.validate()?;
+            if wear.active() && self.extraction == Extraction::PlanarUnion {
+                return Err(invalid(
+                    "Spatially varying edge wear requires dual_contouring; planar_union supports constant planar cuts only",
+                ));
+            }
         }
         let length = |v: f64| v.is_finite() && (0.05..=1000.).contains(&v);
         if ![
@@ -295,11 +307,17 @@ pub fn compile(s: &Settings) -> Result<(Arc<crate::meshes::Geometry>, serde_json
             DVec3::new(w * 0.5, h, depth),
         ),
     };
+    let wear = original.edge_wear.as_ref().filter(|w| w.active());
     let field = |p: DVec3| {
         let mut v = core.value(p);
-        for b in &blocks {
-            if let Some(candidate) = b.above(p, v.0) {
-                v = candidate;
+        for (index, b) in blocks.iter().enumerate() {
+            if let Some(mut candidate) = b.above(p, v.0) {
+                if let Some(wear) = wear {
+                    candidate.0 = wear.cut(p, index as u64, &b.planes, candidate.0);
+                }
+                if candidate.0 > v.0 {
+                    v = candidate;
+                }
             }
         }
         let bound = clip.value(p);
@@ -318,13 +336,36 @@ pub fn compile(s: &Settings) -> Result<(Arc<crate::meshes::Geometry>, serde_json
         .map(|v| (v / s.spacing_meters).ceil() as usize);
     let started = std::time::Instant::now();
     let (geometry, mut report) = match s.extraction {
-        Extraction::DualContouring => dual::extract(field, lo, cells, s.spacing_meters)?,
+        Extraction::DualContouring => {
+            if wear.is_some() {
+                let eps = s.spacing_meters / 128.;
+                dual::extract_density(
+                    |p| field(p).0,
+                    |p| {
+                        DVec3::new(
+                            field(p - DVec3::X * eps).0 - field(p + DVec3::X * eps).0,
+                            field(p - DVec3::Y * eps).0 - field(p + DVec3::Y * eps).0,
+                            field(p - DVec3::Z * eps).0 - field(p + DVec3::Z * eps).0,
+                        )
+                        .try_normalize()
+                        .unwrap_or(DVec3::Y)
+                    },
+                    lo,
+                    cells,
+                    s.spacing_meters,
+                    None,
+                )?
+            } else {
+                dual::extract(field, lo, cells, s.spacing_meters)?
+            }
+        }
         Extraction::PlanarUnion => {
             let geometry = planar::extract(&blocks, &core, &clip)?;
             let report = serde_json::json!({"extraction":"planar_boolean_union","vertices":geometry.positions.len(),"triangles":geometry.triangles.len(),"voxel_junctions":false,"manifold_guarantee":false});
             (geometry, report)
         }
     };
+    report["edge_wear"] = serde_json::json!({"settings":original.edge_wear,"subtractive":true,"resolution_warning":wear.is_some_and(|w| w.width_meters < 2.*s.spacing_meters || (w.chip_frequency>0. && w.chip_size_meters < 2.*s.spacing_meters)),"concave_junction_repair":false});
     report["generation_seconds"] = serde_json::json!(started.elapsed().as_secs_f64());
     report["fracture_cells"] = serde_json::json!(blocks.len());
     report["settings"] = serde_json::to_value(original).map_err(|e| invalid(e.to_string()))?;
@@ -371,6 +412,7 @@ pub(crate) fn plates_density(
     block: f64,
     relief: f64,
     density: f64,
+    wear: Option<&EdgeWear>,
 ) -> f64 {
     let [u, v, distance] = point.to_array();
     let ix = (u / block).floor() as i64;
@@ -422,6 +464,39 @@ pub(crate) fn plates_density(
                 if plate <= solid {
                     break;
                 }
+            }
+            if let Some(wear) = wear.filter(|w| w.active())
+                && plate > solid
+            {
+                // Distances used for metric chamfers are normalized independently
+                // of the legacy (non-distance) min field, which stays unchanged.
+                let mut planes = [(DVec3::ZERO, 0.); 21];
+                planes[0] = (DVec3::X, cx + hu);
+                planes[1] = (-DVec3::X, hu - cx);
+                planes[2] = (DVec3::Y, cy + hv);
+                planes[3] = (-DVec3::Y, hv - cy);
+                let ax = relief * (c - 0.5) * 0.9 / block;
+                let ay = relief * (0.18 + (a - 0.5) * 0.8) / layer;
+                let n = DVec3::new(-ax, -ay, -1.);
+                let len = n.length();
+                planes[4] = (
+                    n / len,
+                    (relief * (0.25 + 0.75 * a) - ax * cx - ay * cy) / len,
+                );
+                let count = (2. * density).round() as usize;
+                for j in 0..count {
+                    let a = hash(seed.wrapping_add(100 + j as u64 * 3));
+                    let b = hash(seed.wrapping_add(101 + j as u64 * 3));
+                    let ax = relief * (a - 0.5) * 1.5 / block;
+                    let ay = relief * (b - 0.5) * 1.3 / layer;
+                    let n = DVec3::new(-ax, -ay, -1.);
+                    let len = n.length();
+                    planes[5 + j] = (
+                        n / len,
+                        (relief * (0.3 + 0.8 * c) - ax * cx - ay * cy) / len,
+                    );
+                }
+                plate = wear.cut(point, seed, &planes[..5 + count], plate);
             }
             solid = solid.max(plate);
         }
