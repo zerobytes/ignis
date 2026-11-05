@@ -3615,6 +3615,19 @@ impl Engine {
                 use crate::terrain_workshop::{self as w, Operation};
                 return match *operation {
                     Operation::Describe => Ok(w::describe()),
+                    Operation::DeriveReferenceWalls {
+                        recipe,
+                        template,
+                        span_meters,
+                        probe_meters,
+                        minimum_drop_meters,
+                    } => w::derive_reference_walls(
+                        &recipe,
+                        *template,
+                        span_meters,
+                        probe_meters,
+                        minimum_drop_meters,
+                    ),
                     Operation::SampleSurface { recipe, points } => {
                         w::sample_surface(&recipe, points)
                     }

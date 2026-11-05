@@ -77,3 +77,39 @@ publication. It does not rebuild that coordinate from each interpolated wall
 normal, which previously introduced rapid phase changes as the wall turned.
 Legacy mode retains its previous coordinates. This keeps block frequency tied
 to authored dimensions instead of changes of local wall direction.
+
+## Rigid reference-wall integration
+
+- The approved convex planes are prepared once per placement and reused for
+  lattice samples and Hermite normals. Translation/yaw are rigid; no per-sample
+  geometry construction. Candidate planes retain their short-circuit bounds.
+- An8mspatial index selects nearby patches. The per-point CSG loop allocates no
+  heap memory. The index/template preparation and material face grouping are cold.
+- `layer_groups` uses per-face geographic selection and vertex remapping; it
+  removes fixed atlas storage, but exposes the existing procedural shader cost.
+  No performance gain/FPS is asserted. Sharp material boundaries are a separate
+  visual tradeoff, with legacy baked blending retained as default.
+- Tile windows reuse the full raster/field and the same global lattice. Bounds,
+  halos and ownership are not reset per batch. Processing is bounded per command;
+  source/patch preparation currently repeats across commands rather than adding
+  a hidden cross-session cache. Multiple batches are not one atomic transaction.
+- Same16Msample/1.2Mtriangle/4Mfixed-material-sample budgets per publication;
+  larger scenes are explicit authoring batches, not raised caps or runtime
+  streaming. Source/undo/collider/GPU memory still grows with the actual scene.
+- Direct MCP authoring, captures and image comparison are manual inspection.
+  No automated test cases, harnesses or regression scripts were created/run.
+
+### Terrain envelope at rigid-wall joins
+
+The whole-scene review exposed visible rectangular placement bounds. Integration
+now retains an eroded source core and clips added rock by a metric source-surface
+envelope, rather than deleting a whole placement box. Its source distance is f64
+point-to-triangle distance on the unchanged height mesh, accelerated by a cold
+binary grid BVH. Leaves contain at most16cells; query traversal uses a fixed
+64-entry stack (source axes areu16, split depth<=32). Queries are truncated beyond
+the largest envelope distance plus1m, and only run near candidate wall bounds.
+No per-query heap allocation or f32 physics-query conversion is used. Worst-case
+query work can still visit many BVH leaves; no constant-cost or FPS claim is made.
+Top intersections use a source-backed ceiling; fracture coordinates remain rigid.
+The BVH and placements currently rebuild per authoring batch. Runtime physics,
+GPU layouts and the source simulation are unchanged.
