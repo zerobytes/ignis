@@ -37,3 +37,24 @@ upload cost on material-list changes (including other material users); this
 change does not introduce a new incremental GPU material allocator.
 
 [Local implementation/inspection evidence](terrain-workshop-inspection.md).
+
+## Edge wear review
+
+- Work happens at authoring/bake time, not per gameplay tick. MCP consumes typed
+  optional fields; no JSON parsing is added to the density loop.
+- Disabled/absent wear skips pair/noise/chip work and retains the former field.
+- Terrain planes use a fixed21-entry stack array (5 primary + at most16secondary).
+  Standalone stone uses its already prepared normalized plane vectors. No per-sample
+  heap allocation is introduced.
+- Pair work is quadratic only in the bounded local plane count (up to210pairs
+  per eligible terrain candidate). It is not a search across the world mesh.
+  Distance lower bounds, pair angles and seeded incidence skip noise/chip work.
+  Chip sampling visits three neighboring intervals, independently of world size.
+- Terrain normals were already finite differences at Hermite crossings. Worn
+  standalone stone also uses finite differences at crossings, since the old
+  analytic normal would ignore variable cuts. This increases authoring cost.
+- Existing sample/geometry/material budgets remain unchanged. Cut-only wear
+  cannot extend the sampling domain, but can increase crossings/triangle counts.
+  Uniform DC still cannot guarantee sub-grid detail or manifold output.
+- This is static code review, not a profiling or FPS claim. No automated tests,
+  cases, harnesses or verification scripts were added.

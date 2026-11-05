@@ -100,3 +100,28 @@ The generalized density workflow remains separate from this planar-model repair.
 See [creator guide](terrain-creator-guide.md) and the explicit controlled recipe
 in `examples/terrain-workshop/rock-controls.recipe.json`. Human appearance review
 of the newer mode is separate from approval of the earlier specimen.
+
+## Metric irregular edge wear
+
+Optional `settings.edge_wear` (also `rocks.edge_wear` in terrain workshop) cuts
+convex plane intersections. It takes seed, width_meters, irregularity0..1,
+period_meters, incidence0..1, chip_frequency0..1, chip_size_meters and
+chip_depth_meters. Spatially varying wear requires `dual_contouring`; active wear
+with `planar_union` is explicitly refused. Absent/disabled wear retains the old
+field path. No renderer/normal smoothing substitution is used.
+
+For normalized outward planes, let positive interior distances be `a` and `b`.
+The additional chamfer is `(a+b)/|n_a+n_b| - width(s) - chip(s)`, intersected
+with the original solid; s is the coordinate along the edge. Width uses coherent
+seeded noise; chips use compact triangular cuts with seeded positions/radii.
+All eligible pairs are intersected rather than switching the nearest pair, so
+pair changes do not introduce discontinuous density seams. Parallel/almost-opposed
+pairs are excluded. Each plate is worn before the original union, retaining its
+supporting core; hidden cuts can therefore be occluded by neighboring plates.
+This models convex chipped edges, not full weathering or concave junction repair.
+
+The width is perpendicular to the truncation plane, not a guaranteed distance
+along either face. Maximum combined depth is width*(1+irregularity)+chip_depth,
+and must remain finite. Large cuts may remove entire plates, revealing the
+supporting core; no artistic size ratio is imposed. Finer features need a
+finer lattice, and output precision/manifold limitations remain unchanged.

@@ -329,6 +329,17 @@ impl Recipe {
         if self.rocks.is_some() {
             out.push("Volumetric fracture detail is a finite authoring bake; grid interval limits the smallest resolvable flake.");
         }
+        if let Some(r) = &self.rocks
+            && let Some(wear) = &r.edge_wear
+            && wear.active()
+        {
+            out.push("Edge wear is subtractive convex-edge geometry, not global geological erosion or a concave-junction repair.");
+            if wear.width_meters < 2. * r.resolution_meters
+                || (wear.chip_frequency > 0. && wear.chip_size_meters < 2. * r.resolution_meters)
+            {
+                out.push("Edge wear width/chip size is below two grid intervals; fine cuts can alias or disappear. Refine a smaller authoring crop instead of increasing the world budget.");
+            }
+        }
         out
     }
 }
@@ -418,7 +429,7 @@ pub fn warped_volume(
     Ok((edits, report))
 }
 pub fn describe() -> serde_json::Value {
-    serde_json::json!({"version":1,"guide":"docs/terrain-creator-guide.md","stages":["source","domain_warp","thermal_transport","fluvial_transport","drainage_and_climate","optional_volumetric_fractures","geographic_material_bake","plane_or_sphere_publication"],"units":"metres, degrees, square metres; explicit dimensionless rates","source_of_truth":"recipe, not the generated scene","control_help":{"ridge.width_meters":"full longitudinal length along the azimuth axis","ridge.depth_meters":"full transverse span across the ridge","sample_surface":"processed raster and interpolated source gradients, before volumetric detail; query_ground_traversal inspects final actor traversal"},"operations":["describe","inspect","process","publish","save_recipe","load_recipe","inspect_accesses","sample_warped_volume","publish_warped_volume","sample_surface"],"budgets":{"recipe_bytes":MAX_RECIPE_BYTES,"erosion_work":64000000,"volume_samples_per_tile":2200000,"volume_samples_per_publication":16000000,"texture_samples_per_publication":4000000},"warning":"No planet runtime or global watershed streaming is inferred from a local publication."})
+    serde_json::json!({"version":1,"guide":"docs/terrain-creator-guide.md","stages":["source","domain_warp","thermal_transport","fluvial_transport","drainage_and_climate","optional_volumetric_fractures","geographic_material_bake","plane_or_sphere_publication"],"units":"metres, degrees, square metres; explicit dimensionless rates","source_of_truth":"recipe, not the generated scene","control_help":{"rocks.edge_wear":"optional metric convex-edge chamfers and seeded chips; see docs/terrain-creator-guide.pt-BR.md; keep width/chip size at least two sampling intervals","ridge.width_meters":"full longitudinal length along the azimuth axis","ridge.depth_meters":"full transverse span across the ridge","sample_surface":"processed raster and interpolated source gradients, before volumetric detail; query_ground_traversal inspects final actor traversal"},"operations":["describe","inspect","process","publish","save_recipe","load_recipe","inspect_accesses","sample_warped_volume","publish_warped_volume","sample_surface"],"budgets":{"recipe_bytes":MAX_RECIPE_BYTES,"erosion_work":64000000,"volume_samples_per_tile":2200000,"volume_samples_per_publication":16000000,"texture_samples_per_publication":4000000},"warning":"No planet runtime or global watershed streaming is inferred from a local publication."})
 }
 pub fn publication(
     p: Publication,

@@ -110,3 +110,53 @@ planeta. Aparência final e performance de jogo continuam exigindo inspeção no
 contexto do jogo; não decorrem apenas da ferramenta conseguir gerar a malha.
 
 [Checklist estático de performance](terrain-workshop-performance.md).
+
+## Quebrar os cantos das pedras
+
+`rocks.edge_wear` é opcional. Ele remove material dos encontros convexos entre
+planos das placas, criando faixas de corte e lascas. Não é apenas suavização de
+normais e não arredonda toda a pedra. As áreas planas maiores continuam presentes.
+A ferramenta isolada `publish_fractured_rock` aceita o mesmo objeto em
+`settings.edge_wear`, usando `extraction="dual_contouring"`.
+
+```json
+"edge_wear": {
+  "seed": 81477,
+  "width_meters": 0.8,
+  "irregularity": 0.65,
+  "period_meters": 2.8,
+  "incidence": 0.9,
+  "chip_frequency": 0.65,
+  "chip_size_meters": 1.2,
+  "chip_depth_meters": 0.65
+}
+```
+
+- `width_meters`: profundidade normal do plano que trunca a aresta; a largura
+  aparente na face depende do ângulo entre as faces.
+- `irregularity` (0..1): variação contínua desse corte; `period_meters` controla
+  a extensão dessa variação ao longo da aresta.
+- `incidence` (0..1): seleção determinística dos pares de faces que recebem corte.
+  Não representa uma porcentagem exata da área visível.
+- `chip_frequency` (0..1): chance de haver uma lasca por intervalo de comprimento
+  `2*chip_size_meters`; não é quantidade por metro. Zero remove apenas as lascas.
+- `chip_size_meters`: meia extensão máxima da lasca ao longo da aresta.
+- `chip_depth_meters`: profundidade adicional máxima; a profundidade total pode chegar a
+  `width_meters*(1+irregularity)+chip_depth_meters`. Cortes maiores podem apagar
+  placas inteiras e revelar o núcleo de suporte; isso é uma escolha de autoria.
+- `seed`: mantém a escolha de arestas, a variação e as lascas reproduzíveis.
+
+Comece com corte largo e pouca irregularidade. Depois acrescente lascas. Use um
+recorte pequeno com resolução de no máximo metade da largura do corte e do
+raio das lascas. Abaixo disso, elas podem desaparecer ou ficar serrilhadas; a
+ferramenta avisa, sem aumentar silenciosamente a resolução ou os orçamentos.
+
+Ausência do objeto ou `incidence=0` conserva o campo anterior. Não use
+`planar_union` com desgaste espacial ativo: essa modalidade é recusada, pois o
+corte varia ao longo da aresta. O corte não corrige frestas entre peças nem
+interseções côncavas, e não certifica a topologia da extração volumétrica.
+
+Exemplos editáveis: `examples/terrain-workshop/edge-wear.ignis-landscape`
+(recorte do maciço) e `examples/terrain-workshop/edge-wear-rock.recipe.json`
+(pedra isolada). A quantidade das fraturas segue em `pattern.density`;
+`edge_wear` controla o desgaste dos encontros delas, separadamente.
