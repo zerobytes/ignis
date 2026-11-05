@@ -27,9 +27,14 @@ python3 scripts/open_horizon_birch_world.py
 The build recipe is `examples/horizon-birch-world.recipe.json`. `--trees` and
 `--seed` override its population settings; there is no new engine instance cap.
 Space, authoring constraints and hardware still constrain a requested population.
-The default is **30,000 trees / 60,000 mesh components**, with 8 m minimum trunk
-spacing, 10–18 m heights, seeded yaw/tint variation and broad woodland patches
-distributed over the full domain. It is one tree geometry, not multiple species,
+The default is **30,000 trees / 60,000 mesh components**, with 10–18 m heights
+and seeded yaw/tint variation. Six compact woodland areas have **3–8 m nearest
+trunk-base spacing**, with broad open meadows and irregular clearings. Growth
+starts from paired points and rejects horizontal overlaps and isolated roots;
+the upper bound uses 3D terrain distances, including slope. Several scattered
+growth fronts and overlapping, warped clearing shapes avoid uniform rows and
+repeated forest rings. Woodland populations vary with the seed; camera position
+does not influence placement. It is one tree geometry, not multiple species,
 and does not claim continuous forest coverage across all 400 km². Water, steep
 slopes, the configured tree line and existing clearings exclude placement.
 Population is independent of the camera. Roots use the actual triangle diagonal
@@ -65,7 +70,10 @@ fallbacks. Near trees retain source geometry; progressively smaller physical
 projections select the three compiled levels. There is no distance-only deletion
 of trees, no forced preview tier, and no camera-dependent population change.
 
-The initial view is above the terrain in first-person inspection flight:
+The initial view frames a generated woodland/clearing in first-person inspection
+flight. The observer hint chooses a woodland after population generation, then
+frames it from outside its canopy bounds. This camera differs from the older
+sparse-distribution view and must not be used as an unchanged FPS comparison:
 
 - Click and move the mouse to look; **WASD** moves.
 - **Space / C** goes up/down; **Shift** moves faster; **Ctrl** moves slowly.
@@ -94,14 +102,38 @@ maps, memory use, discrete transitions and shadows still have the limitations
 documented in `horizon-catalog-lods.md`. No new visual-error certificate or FPS
 target is claimed here.
 
-The opened native window used a 2200 x 1520 physical viewport. Its title was
+The earlier sparse-distribution native window used a 2200 x 1520 physical viewport. Its title was
 observed at approximately 9.9–12.3 FPS in the initial wide view on Apple M4 Pro /
 Metal. This is a point observation, not a warmed A/B or an isolated GPU timing;
 the launcher may record no initial FPS while its presentation ring is filling.
 The scene is available for human exploration, but its remaining cost is still
-substantial. Population and resolution were not reduced after this observation.
+substantial. The later dense distribution retains the population and resolution but changes placement and the initial camera; these old FPS values do not describe its cost.
 
 This increment uses release compilation, Python syntax checks and direct native
 application/MCP inspection. No automated tests, cases, suites, verification
 scripts or regression harnesses were added or run. Human visual/navigation
 acceptance remains separate from successful generation and opening the scene.
+
+## Dense woodland distribution (November 5)
+
+`woodlands` in the recipe controls stand count, nearest-neighbour distances and
+clearing radii. `scripts/woodland_distribution.py` is a reusable build-time point
+distributor with a terrain/habitat callback, independent of the tree mesh. The
+recorded 30,000-root distribution has nearest-neighbour distances of
+3.0007–7.9782 m (mean 3.4417 m). These distances are maintained by the spatial
+placement index as roots are admitted; invalid overlapping/isolated populations
+are refused before scene publication. They are not a separate regression suite.
+Six stand populations are 6,125 / 4,860 / 6,494 / 4,822 / 3,792 / 3,907. Eighteen
+overlapping clearing lobes form open areas/passages; they are not eighteen
+necessarily disjoint meadows. The nominal lobe radius range is 65–130 m with
+seeded elongation and boundary variation. Large open spaces also separate the
+woodlands across the 20 km region; this remains a finite population rather than
+blanket tree cover of 400 km².
+
+Direct native use confirms automatic IGL2 selection and atmospheric data loaded
+in the updated scene. The final 1400 x 900 capture reports 24 atmospheric material
+substitutions and IGL2 tiers 2/3 in this initial view. Source geometry/materials,
+terrain collision, tree count, LOD package and rendering tolerances are unchanged.
+Python syntax checks and native authoring/capture were used; no new automated
+tests or verification harnesses were introduced. Human acceptance of the dense
+layout remains open.

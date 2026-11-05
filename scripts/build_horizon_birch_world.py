@@ -5,7 +5,7 @@ Cold scene construction only. Tree source/LOD packages and terrain physics are
 reused; this does not create a streaming system or run a validation suite.
 """
 import argparse
-from collections import Counter, defaultdict
+from collections import Counter
 import hashlib
 import json
 import math
@@ -13,7 +13,8 @@ from pathlib import Path
 import random
 import time
 
-from build_representative_forest import Grid, grove
+from build_representative_forest import Grid
+from woodland_distribution import distribute
 from verify_lab import Client, ROOT, SCENE_VERSION
 
 
@@ -73,9 +74,8 @@ def build(recipe, compile_native=True):
     if any(not path.is_relative_to(ROOT) for path in paths.values()):
         raise ValueError('Scene inputs/output must belong to this checkout')
     count = recipe['trees']
-    spacing = recipe['minimum_spacing_meters']
     heights = recipe['height_range_meters']
-    if (type(count) is not int or count < 1 or not math.isfinite(spacing) or spacing <= 0
+    if (type(count) is not int or count < 1
             or len(heights) != 2 or not 0 < heights[0] <= heights[1]
             or not 0 <= recipe['maximum_slope_degrees'] < 85):
         raise ValueError('Invalid population, spacing, height or slope')
@@ -114,37 +114,24 @@ def build(recipe, compile_native=True):
     source_height = ymax - ymin
     minimum_cos = math.cos(math.radians(recipe['maximum_slope_degrees']))
     rng = random.Random(recipe['seed'])
-    occupied = defaultdict(list)
     objects = scene['meshes'].setdefault('objects', [])
     scene['meshes']['assets'].extend(tree_assets)
     bins = Counter()
-    accepted = attempts = 0
-    while accepted < count:
-        attempts += 1
-        if attempts > max(100000, count * 500):
-            raise ValueError('Requested population does not fit the recipe; adjust spacing/slope/density')
-        x, z = rng.uniform(lower[0] + 20, upper[0] - 20), rng.uniform(lower[1] + 20, upper[1] - 20)
-        # Broad, continuous seeded woodland patches across the entire domain.
-        # There is no camera-dependent density or separately populated centre square.
-        field = grove(x * .16, z * .16, recipe['seed'])
-        probability = .015 + .985 * max(0, min(1, (field - .37) / .4)) ** 2
-        if rng.random() > probability:
-            continue
+
+    def habitat(x, z):
         surface = sample(x, z)
         if surface is None:
-            continue
+            return None
         y, cosine = surface
         if y <= 3 or y > recipe['tree_line_meters'] or cosine < minimum_cos:
-            continue
+            return None
         if any((x-c['center'][0])**2+(z-c['center'][1])**2 < c['radius_meters']**2
                for c in placement.get('clearings', [])):
-            continue
-        cell = math.floor(x / spacing), math.floor(z / spacing)
-        if any((x-px)**2+(z-pz)**2 < spacing**2
-               for dx in (-1, 0, 1) for dz in (-1, 0, 1)
-               for px, pz in occupied.get((cell[0]+dx, cell[1]+dz), ())):
-            continue
-        occupied[cell].append((x, z))
+            return None
+        return y
+
+    roots, woodland = distribute(count, recipe['seed'], [lower, upper], habitat, recipe['woodlands'])
+    for accepted, (x, y, z) in enumerate(roots):
         scale = rng.uniform(*heights) / source_height
         yaw = rng.uniform(0, math.tau)
         position = [round(x, 4), round(y - ymin * scale - .1, 4), round(z, 4)]
@@ -160,20 +147,29 @@ def build(recipe, compile_native=True):
                 color=[c*tint for c in source['color']], playback=None))
         objects.append(dict(id=f'birch-{accepted:06d}', members=members))
         bins[math.floor(x / 1000), math.floor(z / 1000)] += 1
-        accepted += 1
 
     terrain_tiles = tile_terrain(scene, grids, assets, recipe['terrain_tile_meters'])
     scene['version'] = SCENE_VERSION
-    x, z = recipe['observer_xz']
+    # Frame a clearing that was generated independently of the camera.
+    # Distribution is unchanged by the choice of inspection viewpoint.
+    forest = min(woodland['stands'], key=lambda f: math.dist(f['center'], recipe['observer_xz']))
+    target_x, target_z = forest['clearings'][0]['center']
+    heading = math.radians(recipe['view_yaw_degrees'])
+    span = max(b-a for a, b in zip(*forest['bounds_xz']))
+    distance = span*.95+80
+    x = max(lower[0]+20, min(upper[0]-20, target_x-math.sin(heading)*distance))
+    z = max(lower[1]+20, min(upper[1]-20, target_z+math.cos(heading)*distance))
     ground = sample(x, z)
     if ground is None:
         raise ValueError('Observer lies outside the physical terrain')
-    eye = [x, ground[0] + recipe['observer_clearance_meters'], z]
+    canopy_ground = max(p[1] for p in roots[forest['first_tree']:forest['first_tree']+forest['trees']])
+    eye = [x, max(ground[0], canopy_ground) + recipe['observer_clearance_meters'], z]
     player = next(e for e in scene['entities'] if e.get('body') == 'player')
     player['transform']['position'] = [eye[0], eye[1] - 1.65 + player['transform']['size'][1]/2, eye[2]]
-    yaw, pitch = map(math.radians, (recipe['view_yaw_degrees'], recipe['view_pitch_degrees']))
-    forward = [math.sin(yaw)*math.cos(pitch), math.sin(pitch), -math.cos(yaw)*math.cos(pitch)]
-    scene['camera'] = dict(position=eye, target=[p+f*1000 for p, f in zip(eye, forward)],
+    target = [target_x, sample(target_x, target_z)[0]+sum(heights)/4, target_z]
+    yaw = math.degrees(math.atan2(target[0]-eye[0], eye[2]-target[2]))
+    pitch = math.degrees(math.atan2(target[1]-eye[1], math.hypot(target[0]-eye[0], target[2]-eye[2])))
+    scene['camera'] = dict(position=eye, target=target,
                            fov_degrees=recipe['fov_degrees'])
     # Warm directional response and layered blue distance, without background blur.
     # Existing atmospheric shortcuts currently require no environment/shadow pass.
@@ -191,7 +187,8 @@ def build(recipe, compile_native=True):
         json.dump(scene, stream, separators=(',', ':'))
     temporary.replace(destination)
     report = dict(extent_meters=[20000, 20000], area_square_kilometers=400, trees=count,
-        tree_components=count*len(tree_instances), seed=recipe['seed'], placement_attempts=attempts,
+        tree_components=count*len(tree_instances), seed=recipe['seed'], placement_attempts=woodland['candidate_attempts'],
+        woodlands=woodland,
         source_tree_triangles=sum(len(a['geometry']['triangles']) for a in tree_assets),
         terrain_triangles=sum(len(assets[instances[i]['asset']]['geometry']['triangles'])
                               for i in placement['terrain_instances']),
@@ -202,7 +199,7 @@ def build(recipe, compile_native=True):
         terrain_tiles=len(terrain_tiles),
         streaming=False, initial_camera=scene['camera'],
         view=dict(actor=player['id'], mode='first_person', eye_height=1.65,
-            yaw_degrees=recipe['view_yaw_degrees'], pitch_degrees=recipe['view_pitch_degrees'],
+            yaw_degrees=yaw, pitch_degrees=pitch,
             fov_degrees=recipe['fov_degrees']),
         flight=dict(speed=100., fast_speed=600., follow_pitch=True, near_clip=1.),
         population_per_square_kilometer={f'{x},{z}': n for (x, z), n in sorted(bins.items())},

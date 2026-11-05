@@ -6,14 +6,29 @@
   "output": "artifacts/horizon-birch-world",
   "seed": 2152026,
   "trees": 30000,
-  "minimum_spacing_meters": 8,
   "terrain_tile_meters": 1000,
   "maximum_slope_degrees": 38,
   "tree_line_meters": 1250,
-  "height_range_meters": [10, 18],
-  "observer_xz": [650, 1850],
-  "observer_clearance_meters": 220,
+  "height_range_meters": [
+    10,
+    18
+  ],
+  "observer_xz": [
+    650,
+    1850
+  ],
+  "observer_clearance_meters": 85,
   "view_yaw_degrees": -18,
-  "view_pitch_degrees": -7,
-  "fov_degrees": 65
+  "fov_degrees": 65,
+  "woodlands": {
+    "stands": 6,
+    "neighbor_distance_meters": [
+      3,
+      8
+    ],
+    "clearing_radius_meters": [
+      65,
+      130
+    ]
+  }
 }
