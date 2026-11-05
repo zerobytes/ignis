@@ -16,10 +16,18 @@ pub struct RockSurface {
     pub tile_cells: u16,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub edge_wear: Option<crate::rock_wall::EdgeWear>,
+    /// Keep overlapping fracture support across the wall as blocks grow.
+    #[serde(default)]
+    pub continuous_cover: bool,
 }
 impl RockSurface {
     pub(super) fn validate(&self) -> Result<()> {
         self.pattern.validate()?;
+        if self.continuous_cover && self.pattern.coverage != 1. {
+            return Err(invalid(
+                "continuous_cover requires pattern.coverage=1; reduce block count through layer/block size",
+            ));
+        }
         if let Some(wear) = &self.edge_wear {
             wear.validate()?;
         }
@@ -85,10 +93,22 @@ impl RockSurface {
         let tangent = glam::DVec2::new(grad[1], -grad[0])
             .try_normalize()
             .unwrap_or(glam::DVec2::X);
-        let u = tangent.x * p.x + tangent.y * p.z - self.joint_shear * p.y;
+        // A frame rebuilt from each local gradient makes u jump by metres as
+        // the wall turns, inventing high-frequency fractures. Continuous cover
+        // uses one affine geological chart instead, independent of tessellation.
+        let u = if self.continuous_cover {
+            (p.x + p.z) * std::f64::consts::FRAC_1_SQRT_2 - self.joint_shear * p.y
+        } else {
+            tangent.x * p.x + tangent.y * p.z - self.joint_shear * p.y
+        };
         let v = p.y - self.bedding_slope * p.x;
         let base = (h - p.y) / norm;
-        let stone = crate::rock_wall::plates_density(
+        let sampler = if self.continuous_cover {
+            crate::rock_wall::continuous_plates_density
+        } else {
+            crate::rock_wall::plates_density
+        };
+        let stone = sampler(
             DVec3::new(u, v, base),
             self.seed,
             self.layer_meters * scale,
@@ -211,6 +231,6 @@ pub(super) fn compile(
     }
     Ok((
         output,
-        serde_json::json!({"tiles":tile_count,"density_samples":total_work,"triangles":triangles,"degenerate_triangles_omitted":removed,"extraction":"dual_contouring_uniform_qef","manifold_guarantee":false,"sampling_interval_meters":step,"edge_wear":c.edge_wear}),
+        serde_json::json!({"tiles":tile_count,"density_samples":total_work,"triangles":triangles,"degenerate_triangles_omitted":removed,"extraction":"dual_contouring_uniform_qef","manifold_guarantee":false,"sampling_interval_meters":step,"edge_wear":c.edge_wear,"continuous_cover":c.continuous_cover}),
     ))
 }
