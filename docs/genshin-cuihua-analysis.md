@@ -44,3 +44,15 @@ operator or renderer feature is required for this asset increment. Exact fruit
 sculpture, game shading and botanical calibration are not claimed. No automated
 verification harness will be added or run; inspect native renders and use the
 product's existing admission guards.
+
+## Construction review
+
+Native front/side images were opened for all variants. First-pass CUI3 had
+isolated crown packets and long exposed primary segments. Reducing primary
+reach to0.6 of its profile and adding three interior shoots connected the masses.
+Dense grafts were resolved by6primaries, smaller radii and shifted interior
+insertions, keeping the kernel's guards. The final crown remains more lobed/open
+than C1 and individual leaves are coarser; no numerical similarity is asserted.
+CUI1/2/4/5/6/8/9 are constructed and directly inspected. CUI7 is partial: the
+released red apple-like fruit uses generic geometry, not the exact orange
+Sunsettia neck/lobes/nub. Rear geometry and metric scale remain hypotheses.
