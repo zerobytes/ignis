@@ -34,6 +34,7 @@ def main():
     parser.add_argument('--only', help='Export only this stable asset id')
     parser.add_argument('--asset-version', default='1.0.0')
     parser.add_argument('--release-tag', default=TAG)
+    parser.add_argument('--botanical-lods', action='store_true', help='Include optional native botanical render LOD sidecar')
     args = parser.parse_args()
     if not re.fullmatch(r'\d+\.\d+\.\d+', args.asset_version):
         parser.error('Expected a semantic asset version')
@@ -48,6 +49,7 @@ def main():
             parser.error('Asset id is not in the input manifest')
     for item in entries:
         asset_id = item['id']
+        if args.botanical_lods: item['botanical_lods'] = True
         item['path'] = str((ROOT / item['path']).resolve())
         item['materials'] = {k: str((ROOT / p).resolve()) for k, p in item['materials'].items()}
         source = Path(item['path'])
@@ -77,6 +79,10 @@ def main():
         preview_record['url'] = base + packed.name
         files = {p.name: p for p in originals}
         files.update({p: directory / p for p in ['mesh.glb', 'tree.scene.json']})
+        lods = None
+        if args.botanical_lods:
+            files[source.stem + '.ignis-botany-lods'] = directory / 'tree.ignis-botany-lods'
+            lods = json.loads((directory / 'botanical-lods.json').read_text())
         files['LICENSE.txt'] = CATALOG / 'LICENSES/CC-BY-4.0.txt'
         package_hashes = {name: record(p, 'source', 'application/octet-stream') for name, p in files.items()}
         readme = f'''# {item['name']}
@@ -103,6 +109,11 @@ Botanical recipe format {json.loads(source.read_text())['version']}; use an Igni
 that supports this format to regenerate or edit the native botanical binding.
 Browser preview and portable GLB do not execute botanical growth.
 The code/editor has its own license; this asset's CC BY license does not relicense it.
+
+An optional .ignis-botany-lods sidecar, when included, contains multiple native render
+levels for this exact source/state. Load it explicitly with Botany.load_lods after
+opening the scene/source. It never replaces the living source or collision mesh.
+The static browser preview and GLB do not select these levels automatically.
 '''
         archive = OUTPUT / f'{asset_id}.zip'
         with zipfile.ZipFile(archive, 'w', zipfile.ZIP_DEFLATED, compresslevel=6) as out:
@@ -129,6 +140,7 @@ The code/editor has its own license; this asset's CC BY license does not relicen
         def stats(metadata):
             return dict(vertices=sum(p['vertices'] for p in metadata['parts']), triangles=sum(p['indices']//3 for p in metadata['parts']), bounds=metadata['bounds'])
         manifest = dict(format_version=1, id=asset_id, version=args.asset_version, kind='mesh', name=item['name'], summary='Editable native botanical tree with full mesh, source recipe and materials.', author=dict(name='Guilherme Oliveira / Zerobytes', url='https://github.com/zerobytes'), license='CC-BY-4.0', attribution=f"{item['name']} by Guilherme Oliveira / Zerobytes — CC BY 4.0 — https://github.com/zerobytes/ignis-catalog", tags=['trees','mesh','botany',asset_id.rsplit('.',1)[-1]], provenance=dict(repository='https://github.com/zerobytes/ignis',commit=revision,path=source.relative_to(ROOT).as_posix(),source_sha256=before[str(source)],availability='local-unpublished',note='The tracked source snapshot was local at transfer time; this release includes its complete licensed source. No reference images included.'), compatibility=dict(engine='ignis',runtime_validation='Native bake, scene validation and native renderer capture. Static preview only; botanical physics is not run in the browser.',botany_recipe_version=json.loads(source.read_text())['version']), mesh=stats(full), native_preview=dict(format='IGMP1+gzip',quality='reduced-tessellation',tessellation=preview['tessellation'],decoded_bytes=decoded['bytes'],decoded_sha256=decoded['sha256'],**stats(preview)), files=[download,preview_record,thumb])
+        if lods is not None: manifest['botanical_lods'] = dict(format_version=1, levels=lods['levels'], source_triangles=lods['source_triangles'], automatic_in_browser=False, load_explicitly=True)
         (target / 'asset.json').write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + '\n')
         print(f'Packaged {asset_id}: zip={download["bytes"]:,} preview={preview_record["bytes"]:,} full={manifest["mesh"]} preview_mesh={stats(preview)}', flush=True)
         shutil.rmtree(directory)  # Retain one current ZIP and web packet; no redundant raw build copies.

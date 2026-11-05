@@ -36,6 +36,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let packet = meshes::preview::prepare(&document)?;
         let directory = output.join(id);
         fs::create_dir_all(&directory)?;
+        if input["botanical_lods"].as_bool().unwrap_or(false) {
+            let lods = botany::lod::compile(&recipe, &document, Default::default())?;
+            let bytes = serde_json::to_vec(&lods.stored)?;
+            if bytes.len() > botany::MAX_SOURCE_BYTES {
+                return Err("Botanical LOD sidecar exceeds byte budget".into());
+            }
+            fs::write(directory.join("tree.ignis-botany-lods"), bytes)?;
+            fs::write(
+                directory.join("botanical-lods.json"),
+                serde_json::to_vec_pretty(&lods.inspect(&document))?,
+            )?;
+        }
 
         fs::write(directory.join("mesh.glb"), packet.glb())?;
         let metadata = packet.metadata.clone();

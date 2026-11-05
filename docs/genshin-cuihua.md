@@ -65,3 +65,25 @@ the large overlapping middle crown. Productive branches are primary axes because
 that is the existing authored-growth contract; their curved ends descend below
 the foliage. Thin foliage sprays use the existing separate sheath connection;
 structural forks retain native continuous junctions.
+
+## Broad-crown correction, 1.2.0
+
+The user rejected1.1.0. Native front and side images of all three new variants
+were directly opened before packaging (artifacts/cuihua/cuihua_0..2*.png).
+R1: lateral reach increases about26–27%; upper taper0.58→0.20 retains a broad
+upper body. R2: trunk radius increases about39–43%, with heavier primary forks.
+R3: first fork0.30→0.255 is15% lower. R4: five sprays with40 leaves each yield
+51,200 leaves per variant, versus28,672; darker green replaces the yellowish
+palette. R5: all three sources retain grammar9 growth and periodic reproduction.
+The side views confirm canopy volume rather than a frontal silhouette only.
+
+Remaining differences include the generic red ellipsoid fruit, concealed lower
+scaffold, leaf shading and the reference game's lighting. Backside/metres are
+authored hypotheses; no exact match or human acceptance is claimed. An auxiliary
+cuihua_0-lit.png uses native shadows; baseline comparison scenes keep their
+original lighting. No renderer changes or automated tests were made.
+
+Optional native LOD sidecars are exported with --botanical-lods in the existing
+catalog packager. Load the sidecar explicitly after its source/scene; it preserves
+the full source and physical geometry. WebGPU/GLB previews remain static and do
+not automatically switch these native levels.

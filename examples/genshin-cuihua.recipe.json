@@ -3,8 +3,8 @@
   "axis_samples": 20,
   "blade_samples": 4,
   "sides": 8,
-  "shoots_per_tip": 4,
-  "leaves_per_shoot": 28,
+  "shoots_per_tip": 5,
+  "leaves_per_shoot": 40,
   "leaf_length_m": 0.18,
   "leaf_width_m": 0.115,
   "variants": [
@@ -12,8 +12,8 @@
       "id": "cuihua_0",
       "name": "Rounded orchard crown",
       "height_m": 5.2,
-      "reach_m": 2.15,
-      "trunk_radius_m": 0.21,
+      "reach_m": 2.72,
+      "trunk_radius_m": 0.3,
       "lean": [
         0.15,
         -0.08
@@ -24,8 +24,8 @@
       "id": "cuihua_1",
       "name": "Upright fruit crown",
       "height_m": 5.5,
-      "reach_m": 2.05,
-      "trunk_radius_m": 0.22,
+      "reach_m": 2.58,
+      "trunk_radius_m": 0.31,
       "lean": [
         -0.2,
         0.1
@@ -36,8 +36,8 @@
       "id": "cuihua_2",
       "name": "Broad leaning orchard",
       "height_m": 5.0,
-      "reach_m": 2.35,
-      "trunk_radius_m": 0.23,
+      "reach_m": 2.93,
+      "trunk_radius_m": 0.32,
       "lean": [
         0.38,
         0.14
@@ -56,6 +56,33 @@
     "expansion_days": 730
   },
   "crown_sites": 256,
-  "taper_start": 0.52,
-  "upper_taper": 0.58
+  "taper_start": 0.6,
+  "upper_taper": 0.2,
+  "first_fork_fraction": 0.255,
+  "branch_forward": 0.68,
+  "foliage_base": [
+    0.025,
+    0.09,
+    0.016
+  ],
+  "foliage_high": [
+    0.105,
+    0.25,
+    0.032
+  ],
+  "foliage_detail": [
+    0.045,
+    0.16,
+    0.018
+  ],
+  "bark_base": [
+    0.065,
+    0.06,
+    0.043
+  ],
+  "bark_high": [
+    0.13,
+    0.12,
+    0.08
+  ]
 }
