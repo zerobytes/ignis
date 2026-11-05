@@ -250,6 +250,9 @@ pub enum Command {
     PlanWorldRegions {
         query: Box<crate::world_regions::Query>,
     },
+    TerrainWorkshop {
+        operation: Box<crate::terrain_workshop::Operation>,
+    },
     PublishFracturedRock {
         publication: Box<crate::rock_wall::Publication>,
     },
@@ -3589,6 +3592,66 @@ impl Engine {
             Command::PlanWorldRegions { query } => {
                 let plan = crate::world_regions::plan(*query).map_err(invalid)?;
                 return serde_json::to_value(plan).map_err(|e| invalid(e.to_string()));
+            }
+            Command::TerrainWorkshop { operation } => {
+                use crate::terrain_workshop::{self as w, Operation};
+                return match *operation {
+                    Operation::Describe => Ok(w::describe()),
+                    Operation::SampleSurface { recipe, points } => {
+                        w::sample_surface(&recipe, points)
+                    }
+                    Operation::PublishWarpedVolume { publication, warp } => {
+                        if self.playing {
+                            return Err(invalid("Pause before publishing warped volume"));
+                        }
+                        let (edits, report) = w::warped_volume(*publication, warp)?;
+                        self.apply_edits(edits.into_iter())?;
+                        Ok(
+                            json!({"revision":self.revision,"terrain":report,"source_embedded_in_scene":false}),
+                        )
+                    }
+                    Operation::Inspect { recipe } => w::inspect(&recipe, false),
+                    Operation::Process { recipe } => w::inspect(&recipe, true),
+                    Operation::InspectAccesses {
+                        document,
+                        operation,
+                        first_level,
+                        levels,
+                    } => w::accesses(&document, operation, first_level, levels),
+                    Operation::SampleWarpedVolume {
+                        document,
+                        warp,
+                        points,
+                    } => {
+                        warp.validate()?;
+                        if points.len() > 4096
+                            || points
+                                .iter()
+                                .flatten()
+                                .any(|v| !v.is_finite() || v.abs() > 1e12)
+                        {
+                            return Err(invalid(
+                                "Warp samples require at most4096 finite local points within1e12m",
+                            ));
+                        }
+                        let sampler = crate::volume_terrain::Sampler::new(&document)?;
+                        let samples=points.into_iter().map(|point|{let warped=warp.apply(glam::DVec3::from_array(point)).to_array();Ok(json!({"point":point,"warped":warped,"density":sampler.sample(warped)?}))}).collect::<Result<Vec<_>>>()?;
+                        Ok(json!({"samples":samples,"positive_is_solid":true}))
+                    }
+                    Operation::Publish { publication } => {
+                        if self.playing {
+                            return Err(invalid("Pause before publishing a terrain workflow"));
+                        }
+                        let (edits, report) = w::publication(*publication, &self.scene)?;
+                        self.apply_edits(edits.into_iter())?;
+                        Ok(
+                            json!({"revision":self.revision,"terrain":report,"source_embedded_in_scene":false}),
+                        )
+                    }
+                    Operation::SaveRecipe { .. } | Operation::LoadRecipe { .. } => Err(invalid(
+                        "Terrain recipe files require the service interface",
+                    )),
+                };
             }
             Command::PublishFracturedRock { publication } => {
                 if self.playing {

@@ -12,7 +12,7 @@ pub mod plateaus;
 pub(crate) mod position_codec;
 pub mod region;
 pub mod surface;
-pub const VERSION: u16 = 4;
+pub const VERSION: u16 = 5;
 pub const MAX_SAMPLES: usize = 66_049;
 pub const MAX_OPERATIONS: usize = 64;
 pub const MAX_WORK: usize = 16_000_000;
@@ -284,7 +284,7 @@ impl Document {
             let valid = match op {
                 Operation::NaturalTerraces { settings, .. } => {
                     settings.validate()?;
-                    self.version >= 4
+                    self.version >= 4 && (settings.access_layout.is_none() || self.version >= 5)
                 }
                 Operation::Ridge {
                     azimuth_degrees,
@@ -396,7 +396,7 @@ impl Document {
         }
         Ok(())
     }
-    fn work_per_point(&self) -> usize {
+    pub(crate) fn work_per_point(&self) -> usize {
         1 + self
             .operations
             .iter()
@@ -1068,7 +1068,7 @@ pub fn query(query: Query) -> Result<serde_json::Value> {
                 .map(|k| settings.level_height(k + 1) - settings.level_height(k))
                 .collect::<Vec<_>>();
             Ok(
-                serde_json::json!({"points":points,"steps":steps,"total_levels":n,"maximum_height_meters":settings.maximum_height(),"route_is_inspection_not_geometry":true}),
+                serde_json::json!({"points":points,"steps":steps,"total_levels":n,"maximum_height_meters":settings.maximum_height(),"route_is_inspection_not_geometry":true,"continuous_corridor":settings.access_layout.is_none()}),
             )
         }
         Query::PrepareSurface { draft } => Ok(serde_json::json!({"program":draft.prepare()?})),

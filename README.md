@@ -176,3 +176,5 @@ Read the [calculation examples and full policy](docs/licensing.md) and
 [private reporting guide](docs/royalty-reporting.md). Third-party components
 retain [their own licenses](THIRD_PARTY_NOTICES.md). Earlier Apache-2.0 grants
 for previously published copies are not revoked by this repository replacement.
+
+Terrain authoring: [creator guide](docs/terrain-creator-guide.md) · [Português](docs/terrain-creator-guide.pt-BR.md).

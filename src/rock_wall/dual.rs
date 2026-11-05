@@ -119,11 +119,37 @@ fn vertex(h: &[(DVec3, DVec3)], lo: DVec3, size: f64) -> DVec3 {
     lo + best
 }
 
-pub(super) fn extract(
+pub(crate) fn extract(
     field: impl Fn(DVec3) -> (f64, DVec3),
     origin: DVec3,
     cells: [usize; 3],
     spacing: f64,
+) -> Result<(crate::meshes::Geometry, serde_json::Value)> {
+    extract_region(field, origin, cells, spacing, None)
+}
+pub(crate) fn extract_region(
+    field: impl Fn(DVec3) -> (f64, DVec3),
+    origin: DVec3,
+    cells: [usize; 3],
+    spacing: f64,
+    owner: Option<[f64; 4]>,
+) -> Result<(crate::meshes::Geometry, serde_json::Value)> {
+    extract_density(
+        |p| field(p).0,
+        |p| field(p).1,
+        origin,
+        cells,
+        spacing,
+        owner,
+    )
+}
+pub(crate) fn extract_density(
+    density: impl Fn(DVec3) -> f64,
+    normal: impl Fn(DVec3) -> DVec3,
+    origin: DVec3,
+    cells: [usize; 3],
+    spacing: f64,
+    owner: Option<[f64; 4]>,
 ) -> Result<(crate::meshes::Geometry, serde_json::Value)> {
     let n = cells.map(|v| v + 1);
     let count = n.iter().product::<usize>();
@@ -137,7 +163,7 @@ pub(super) fn extract(
     for z in 0..n[2] {
         for y in 0..n[1] {
             for x in 0..n[0] {
-                let v = field(world([x, y, z])).0;
+                let v = density(world([x, y, z]));
                 if !v.is_finite() {
                     return Err(invalid("Nonfinite density"));
                 }
@@ -167,14 +193,14 @@ pub(super) fn extract(
                     let sign = values[index(a)] > 0.;
                     for _ in 0..28 {
                         let mid = (low + high) * 0.5;
-                        if (field(mid).0 > 0.) == sign {
+                        if (density(mid) > 0.) == sign {
                             low = mid;
                         } else {
                             high = mid;
                         }
                     }
                     let p = (low + high) * 0.5;
-                    let normal = field(p).1;
+                    let normal = normal(p);
                     if !normal.is_finite() || normal.length_squared() < 1e-20 {
                         return Err(invalid("Undefined Hermite normal"));
                     }
@@ -225,9 +251,22 @@ pub(super) fn extract(
                     if edge == u32::MAX {
                         continue;
                     }
+                    if let Some([x0, z0, x1, z1]) = owner {
+                        let anchor = world(p);
+                        if anchor.x < x0 - 1e-10
+                            || anchor.z < z0 - 1e-10
+                            || anchor.x >= x1 - 1e-10
+                            || anchor.z >= z1 - 1e-10
+                        {
+                            continue;
+                        }
+                    }
                     let u = (axis + 1) % 3;
                     let v = (axis + 2) % 3;
                     if p[u] == 0 || p[v] == 0 || p[u] >= cells[u] || p[v] >= cells[v] {
+                        if owner.is_some() {
+                            continue;
+                        }
                         return Err(invalid(
                             "Surface touches dual contour boundary; pad the grid",
                         ));
@@ -258,7 +297,13 @@ pub(super) fn extract(
                     };
                     for t in ts {
                         let ps = t.map(|i| DVec3::from_array(positions[i as usize].map(f64::from)));
-                        if (ps[1] - ps[0]).cross(ps[2] - ps[0]).length_squared() < 1e-20 {
+                        let raster = t.map(|i| glam::Vec3::from_array(positions[i as usize]));
+                        if (ps[1] - ps[0]).cross(ps[2] - ps[0]).length_squared() < 1e-20
+                            || (raster[1] - raster[0])
+                                .cross(raster[2] - raster[0])
+                                .length_squared()
+                                <= 0.
+                        {
                             degenerate += 1;
                             continue;
                         }

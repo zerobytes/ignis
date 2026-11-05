@@ -1,0 +1,112 @@
+# Criar terrenos com as ferramentas da Ignis
+
+[Contrato completo e limites técnicos](terrain-creator-guide.md).
+
+A receita `.ignis-landscape` guarda a autoria. A cena guarda o resultado gerado.
+Podemos partir de alturas esculpidas/manuais ou das operações procedurais existentes.
+Tudo abaixo está disponível pelo MCP; um painel visual específico ainda não existe.
+
+## Ordem de trabalho
+
+1. **Escala e composição:** defina a área em metros, alturas e a direção das cadeias.
+   Em `Ridge`, `width_meters` é o comprimento ao longo do azimute;
+   `depth_meters` é a largura transversal.
+   Use cristas, depressões, canais e máscaras antes de acrescentar ruído fino.
+2. **Deformação:** `warp` curva o desenho. Comece com amplitude pequena em relação
+   ao período; muita deformação pode estreitar ou dobrar os acessos pretendidos.
+3. **Drenagem e erosão:** inspecione bacias e escoamento. Comece com poucas passagens.
+   Proteja os paredões se quiser preservar patamares; processe uma região com margem.
+4. **Pedras:** escolha o tamanho das placas e a incidência. Só depois escolha a
+   resolução necessária para representar a menor lasca desejada.
+5. **Materiais:** misture camadas gradualmente pela inclinação, altura, umidade
+   e temperatura. Consulte os pesos, em vez de tentar acertar tudo apenas pela cor.
+6. **Publicação:** escolha plano ou esfera, posição, colisão e um prefixo exclusivo.
+   Guarde a receita e inspecione também da altura do personagem.
+
+## Controles principais
+
+| Quero alterar | Controle |
+|---|---|
+| Quanto da parede tem o padrão | `pattern.coverage` (0..1; incidência, não porcentagem exata de área final) |
+| Quantidade de fraturas secundárias | `pattern.density` |
+| Tamanho das placas principais | `pattern.scale`, `layer_meters`, `block_meters` |
+| Profundidade do relevo | `pattern.intensity`, `relief_meters` |
+| Direção estrutural | `bedding_slope`, `joint_shear` |
+| Onde o detalhe rochoso começa | `wall_start_degrees`, `wall_full_degrees` |
+| Menor detalhe geométrico representável | `resolution_meters` |
+| Curvas do terreno em grande escala | `warp.amplitude_meters`, `period_meters` |
+| Desgaste das encostas | `thermal_iterations`, `thermal_rate`, `talus_degrees` |
+| Incisão e deposição nos canais | `fluvial_iterations`, `erodibility`, `sediment_capacity`, `deposition_rate` |
+| Preservar paredes dos patamares | `cliff_protection_degrees` |
+| Transições de materiais | Janelas e `feather` de cada camada |
+
+`coverage=0` mantém o sólido base. `intensity=0` suprime o relevo.
+`density=0` desliga os cortes secundários.
+Aumentar densidade não é a mesma coisa que aumentar a resolução: uma cria cortes;
+a outra permite representá-los. Células pequenas demais aumentam bastante o custo.
+
+Nas pedras planas isoladas, `extraction="planar_union"` preserva os planos por
+união geométrica, eliminando os artefatos de grade daquele modelo. A alternativa
+`dual_contouring` mantém o experimento anterior. Terrenos volumétricos gerais
+continuam tendo limitações em junções complicadas e detalhes menores que a grade.
+
+## Patamares e acessos
+
+As alturas3–15m continuam relativas ao nível anterior. Para acessos independentes,
+use Terrain5 e `settings.access_layout={"seed":991,"scatter_degrees":180}`.
+Cada ligação pode aparecer em outro lado ou coincidir com a anterior. O terreno
+não precisa formar uma única subida contínua. A opção ausente mantém a lógica antiga. Os caminhos consultados são da fonte,
+antes de uma deformação/erosão externa do workflow.
+
+A largura lateral da passagem não é a distância disponível para subir. Um desnível
+alto precisa de uma encosta longa para ficar transitável. `inspect_accesses` mostra
+cada ligação; `sample_surface` permite consultar inclinação e altura. Isso não
+certifica automaticamente o caminho de um NPC com uma capacidade específica.
+
+## Exemplos prontos para editar
+
+```sh
+python3 scripts/author_terrain_workshop.py --recipe examples/terrain-workshop/valley.ignis-landscape --output artifacts/terrain-workshop/valley
+python3 scripts/author_terrain_workshop.py --recipe examples/terrain-workshop/terraces.ignis-landscape --output artifacts/terrain-workshop/terraces
+python3 scripts/author_dual_rock.py --recipe examples/terrain-workshop/rock-controls.recipe.json --output artifacts/rock-controls
+```
+
+Posições usam células de1024m e offsets em `[0,1024)`. Por exemplo, x=-72m
+é célula=-1 e offset=952, nunca offset negativo na célula0.
+
+O primeiro exemplo cobre2×2km, com cadeias e drenagem. O segundo é um recorte
+local de96×96m para inspecionar pedras e patamares; não é limite de tamanho do mundo.
+`--inspect` calcula o relatório e salva a receita sem publicar a malha.
+Os comandos geram capturas sem abrir nem trazer o jogo para o primeiro plano.
+
+No MCP, comece por:
+
+```json
+{"op":"terrain_workshop","operation":{"kind":"describe"}}
+```
+
+Use `inspect` para o relatório; `sample_surface` para alturas, inclinações, bacias
+e pesos; `process` para obter uma fonte Terrain compatível com as ferramentas
+existentes. Os valores de `sample_surface` são do raster processado, antes do
+detalhe volumétrico; não são normais finais de colisão. `query_ground_traversal`
+inspeciona o trajeto do ator na geometria final. `save_recipe` e `load_recipe` mantêm a autoria editável.
+`publish` aplica o resultado em uma transação com undo. Para refazer uma publicação,
+`replace_existing=true` substitui as peças daquele prefixo, incluindo colisões.
+
+## O que significa “realista” aqui
+
+A drenagem respeita relações de escoamento da região e transporta sedimento; não é
+uma simulação completa de água, tectônica ou de milhares de anos. As bordas da
+região são saídas de drenagem: não processe chunks independentes fingindo que
+seus rios se conectarão sozinhos. Use a mesma região de análise com margem.
+
+Os materiais são misturados e assados em mapas de amostras PBR. Não é mistura
+arbitrária de shaders em tempo real nem mistura de micro-normais. Resolução do
+material e da geometria são controles distintos; ambas têm custo de memória.
+
+Plano e esfera usam o mesmo fluxo de autoria e depois o mesmo adaptador radial
+já existente. Isso ainda não liga o novo processamento ao streaming global do
+planeta. Aparência final e performance de jogo continuam exigindo inspeção no
+contexto do jogo; não decorrem apenas da ferramenta conseguir gerar a malha.
+
+[Checklist estático de performance](terrain-workshop-performance.md).

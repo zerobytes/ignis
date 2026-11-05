@@ -1,0 +1,210 @@
+//! Fracture density overlays on the same processed terrain field, not detached rocks.
+use super::*;
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RockSurface {
+    pub seed: u64,
+    pub pattern: crate::rock_wall::Pattern,
+    pub layer_meters: f64,
+    pub block_meters: f64,
+    pub relief_meters: f64,
+    pub bedding_slope: f64,
+    pub joint_shear: f64,
+    pub wall_start_degrees: f64,
+    pub wall_full_degrees: f64,
+    pub resolution_meters: f64,
+    pub tile_cells: u16,
+}
+impl RockSurface {
+    pub(super) fn validate(&self) -> Result<()> {
+        self.pattern.validate()?;
+        if [self.layer_meters, self.block_meters]
+            .iter()
+            .any(|v| !v.is_finite() || !(0.1..=1000.).contains(v))
+            || !self.relief_meters.is_finite()
+            || !(0. ..=32.).contains(&self.relief_meters)
+            || [self.bedding_slope, self.joint_shear]
+                .iter()
+                .any(|v| !v.is_finite() || v.abs() > 0.75)
+            || !self.wall_start_degrees.is_finite()
+            || !self.wall_full_degrees.is_finite()
+            || self.wall_start_degrees < 0.
+            || self.wall_start_degrees >= self.wall_full_degrees
+            || self.wall_full_degrees > 90.
+            || !self.resolution_meters.is_finite()
+            || !(0.05..=32.).contains(&self.resolution_meters)
+            || !(4..=64).contains(&self.tile_cells)
+            || self.layer_meters.min(self.block_meters) * self.pattern.scale
+                / (1.2 + 1.4 * self.pattern.density)
+                < 2. * self.resolution_meters
+        {
+            return Err(invalid(
+                "Rock surface needs positive resolvable layers/blocks, relief0..32m, ordered wall angles0..90, resolution0.05..32m, tile_cells4..64",
+            ));
+        }
+        Ok(())
+    }
+    fn density(&self, p: DVec3, g: &Raster) -> f64 {
+        let (h, grad) = g.sample(p.x, p.z);
+        let norm = (1. + grad[0] * grad[0] + grad[1] * grad[1]).sqrt();
+        let slope = norm.recip().acos().to_degrees();
+        let t = ((slope - self.wall_start_degrees)
+            / (self.wall_full_degrees - self.wall_start_degrees))
+            .clamp(0., 1.);
+        let wall = t * t * (3. - 2. * t);
+        if wall == 0.
+            || self.pattern.intensity == 0.
+            || self.pattern.coverage == 0.
+            || self.relief_meters == 0.
+        {
+            return (h - p.y) / norm;
+        }
+        let scale = self.pattern.scale;
+        let cover = if self.pattern.coverage == 1. {
+            1.
+        } else if self.pattern.coverage == 0. {
+            0.
+        } else {
+            let n = 0.5
+                + 0.5
+                    * noise(
+                        DVec3::new(p.x, 0., p.z) / (self.block_meters * scale * 4.),
+                        self.seed ^ 771,
+                    );
+            let a = ((self.pattern.coverage - n) / 0.12 + 0.5).clamp(0., 1.);
+            a * a * (3. - 2. * a)
+        };
+        if cover == 0. {
+            return (h - p.y) / norm;
+        }
+        let tangent = glam::DVec2::new(grad[1], -grad[0])
+            .try_normalize()
+            .unwrap_or(glam::DVec2::X);
+        let u = tangent.x * p.x + tangent.y * p.z - self.joint_shear * p.y;
+        let v = p.y - self.bedding_slope * p.x;
+        let base = (h - p.y) / norm;
+        let stone = crate::rock_wall::plates_density(
+            DVec3::new(u, v, base),
+            self.seed,
+            self.layer_meters * scale,
+            self.block_meters * scale,
+            self.relief_meters * self.pattern.intensity,
+            self.pattern.density,
+        );
+        base + wall * cover * (stone - base)
+    }
+}
+pub(super) fn compile(
+    g: &Raster,
+    c: &RockSurface,
+) -> Result<(Vec<crate::meshes::Geometry>, serde_json::Value)> {
+    c.validate()?;
+    let step = c.resolution_meters;
+    let extent = g.extent();
+    let total_x = (extent[0] / step).ceil() as usize;
+    let total_z = (extent[1] / step).ceil() as usize;
+    let side = usize::from(c.tile_cells);
+    if total_x
+        .div_ceil(side)
+        .saturating_mul(total_z.div_ceil(side))
+        > 256
+    {
+        return Err(invalid(
+            "Fracture publication exceeds256 local tiles; increase tile_cells/resolution or author a smaller region",
+        ));
+    }
+    let mut domains = vec![];
+    let mut total_work = 0usize;
+    for z in (0..total_z).step_by(side) {
+        for x in (0..total_x).step_by(side) {
+            let nx = side.min(total_x - x);
+            let nz = side.min(total_z - z);
+            let mut low = f64::INFINITY;
+            let mut high = f64::NEG_INFINITY;
+            let mut gradient = 1f64;
+            // Sample bounds at the canonical raster vertices in/around this tile,
+            // not at a coarser output grid which could miss a narrow authored peak.
+            let rs = g.patch.spacing_meters;
+            let w = g.width();
+            let x0 = ((x as f64 * step - step) / rs).floor().max(0.) as usize;
+            let x1 = (((x + nx) as f64 * step + step) / rs)
+                .ceil()
+                .min(f64::from(g.patch.cells[0])) as usize;
+            let z0 = ((z as f64 * step - step) / rs).floor().max(0.) as usize;
+            let z1 = (((z + nz) as f64 * step + step) / rs)
+                .ceil()
+                .min(f64::from(g.patch.cells[1])) as usize;
+            for rz in z0..=z1 {
+                for rx in x0..=x1 {
+                    let i = rz * w + rx;
+                    low = low.min(g.heights[i]);
+                    high = high.max(g.heights[i]);
+                    gradient = gradient
+                        .max((1. + g.gradients[i][0].powi(2) + g.gradients[i][1].powi(2)).sqrt());
+                }
+            }
+            let margin = 2. * c.relief_meters * c.pattern.intensity * gradient + 3. * step;
+            let bottom = ((low - margin) / step).floor() * step;
+            let top = ((high + margin) / step).ceil() * step;
+            let cells = [nx + 2, ((top - bottom) / step).round() as usize, nz + 2];
+            let count = cells
+                .iter()
+                .map(|v| v + 1)
+                .try_fold(1usize, |a, b| a.checked_mul(b))
+                .ok_or_else(|| invalid("Volume tile sample count overflow"))?;
+            total_work = total_work.saturating_add(count);
+            if count > crate::volume_terrain::MAX_POINTS || total_work > 16_000_000 {
+                return Err(invalid(
+                    "Fracture sample budget exceeded; coarsen resolution, reduce relief or choose a smaller authoring region",
+                ));
+            }
+            domains.push((
+                DVec3::new((x as f64 - 1.) * step, bottom, (z as f64 - 1.) * step),
+                cells,
+                [
+                    x as f64 * step,
+                    z as f64 * step,
+                    (x + nx) as f64 * step,
+                    (z + nz) as f64 * step,
+                ],
+            ));
+        }
+    }
+    let eps = step / 128.;
+    let normal = |p: DVec3| {
+        let n = DVec3::new(
+            c.density(p - DVec3::X * eps, g) - c.density(p + DVec3::X * eps, g),
+            c.density(p - DVec3::Y * eps, g) - c.density(p + DVec3::Y * eps, g),
+            c.density(p - DVec3::Z * eps, g) - c.density(p + DVec3::Z * eps, g),
+        );
+        n.try_normalize().unwrap_or(DVec3::Y)
+    };
+    let mut output = vec![];
+    let mut triangles = 0usize;
+    let mut removed = 0u64;
+    let tile_count = domains.len();
+    for (origin, cells, owner) in domains {
+        let (geometry, tile_report) = crate::rock_wall::dual::extract_density(
+            |p| c.density(p, g),
+            normal,
+            origin,
+            cells,
+            step,
+            Some(owner),
+        )?;
+        removed += tile_report["degenerate_triangles_omitted"]
+            .as_u64()
+            .unwrap_or(0);
+        triangles += geometry.triangles.len();
+        if triangles > 1_200_000 {
+            return Err(invalid(
+                "Fracture publication exceeds1.2M triangles; coarsen the authoring resolution",
+            ));
+        }
+        output.push(geometry);
+    }
+    Ok((
+        output,
+        serde_json::json!({"tiles":tile_count,"density_samples":total_work,"triangles":triangles,"degenerate_triangles_omitted":removed,"extraction":"dual_contouring_uniform_qef","manifold_guarantee":false,"sampling_interval_meters":step}),
+    ))
+}

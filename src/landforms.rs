@@ -12,7 +12,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
 };
-mod domain;
+pub(crate) mod domain;
 mod presets;
 mod shaping;
 mod triangulate;

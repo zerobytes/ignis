@@ -59,3 +59,14 @@ allowed passed. Focused format/Python/whitespace checks passed. Other botany,
 lighting and game-UI changes were preserved. This remains an experimental height
 field: not volumetric overhang reproduction, erosion, a new nav graph or planetary
 runtime integration. The approved volumetric scene and recipe are preserved.
+
+## Independent access locations (Terrain5)
+
+The optional `settings.access_layout` supplies its own seed and angular scatter
+in degrees. The chosen offset is keyed by level pair and connection index; it
+may coincide with another level's offset. Absence preserves the previous formula.
+A source4 document cannot declare this new option; readers preserve older sources.
+`terrain_workshop.inspect_accesses` returns separate paths per adjacent pair.
+The old route query now exposes `continuous_corridor`; do not walk its sampled
+polyline across independent-level jumps as though it were a single corridor.
+See [creator guide](terrain-creator-guide.md) for metric access design and scope.
