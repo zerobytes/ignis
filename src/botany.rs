@@ -19,6 +19,7 @@ pub mod growth;
 pub mod junction_flow;
 pub mod junction_quality;
 pub mod lifecycle;
+pub mod lod;
 pub mod production;
 mod reproduction;
 pub mod root_crown;
@@ -247,6 +248,31 @@ pub enum ManualPolicy {
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Operation {
+    CompileLods {
+        prefix: String,
+        #[serde(default)]
+        settings: lod::Settings,
+    },
+    InspectLods,
+    PreviewLod {
+        prefix: String,
+        level: Option<usize>,
+    },
+    SetLodsEnabled {
+        prefix: String,
+        enabled: bool,
+    },
+    ClearLods {
+        prefix: String,
+    },
+    SaveLods {
+        prefix: String,
+        path: String,
+    },
+    LoadLods {
+        prefix: String,
+        path: String,
+    },
     AdoptLiving {
         prefix: String,
         #[serde(default)]

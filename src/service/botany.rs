@@ -187,6 +187,16 @@ impl Service {
         let recipe = self.botanical_preserve(recipe, policy)?;
         let mut compiled = bake::compile(&recipe)?;
         compiled.document = self.botanical_materials(compiled.document, policy);
+        let lod_settings = self
+            .engine
+            .botany_lods
+            .packs
+            .iter()
+            .find(|p| p.stored.prefix == recipe.prefix && p.stored.settings.regenerate_on_edit)
+            .map(|p| p.stored.settings.clone());
+        let derived_lods = lod_settings.map(|settings| {
+            b::lod::compile_prepared(&recipe, &compiled.document, settings, &compiled)
+        });
         let (minimum, maximum) = compiled
             .document
             .assets
@@ -223,6 +233,18 @@ impl Service {
         );
         edits.push(SceneEdit::SetBotany { recipes });
         let result = self.engine.execute(Command::EditScene { edits }.into())?;
+        let lod_report = match derived_lods {
+            Some(Ok(pack)) => {
+                let report = pack.inspect(&self.engine.scene.meshes);
+                self.engine.botany_lods.insert(pack);
+                Some(report)
+            }
+            Some(Err(error)) => {
+                self.engine.botany_lods.remove(&recipe.prefix);
+                Some(json!({"fallback":"full_source","generation_error":error.message}))
+            }
+            None => None,
+        };
         if self.botany.selected.as_ref() != Some(&recipe.prefix) {
             self.botany.organ = None;
         }
@@ -232,7 +254,7 @@ impl Service {
         self.botany.overlay = None;
         self.botany.physics = None;
         Ok(
-            json!({"revision":result["revision"],"compiled":report,"source_embedded":true,"manual_points":recipe.manual.len()}),
+            json!({"revision":result["revision"],"compiled":report,"source_embedded":true,"manual_points":recipe.manual.len(),"lods":lod_report}),
         )
     }
     fn botanical_basis(&self, prefix: &str) -> (Option<Recipe>, meshes::Document) {
@@ -344,6 +366,78 @@ impl Service {
     }
     pub(super) fn botany_command(&mut self, operation: &Op) -> Result<Value> {
         match operation {
+            Op::CompileLods { prefix, settings } => {
+                if self.engine.playing || self.botany.preview.is_some() {
+                    return Err(invalid(
+                        "Pause and close botanical preview before compiling LODs",
+                    ));
+                }
+                let recipe = self.botanical_recipe(prefix)?;
+                let pack = b::lod::compile(&recipe, &self.engine.scene.meshes, settings.clone())?;
+                let result = pack.inspect(&self.engine.scene.meshes);
+                self.engine.botany_lods.insert(pack);
+                self.engine.view_revision += 1;
+                Ok(result)
+            }
+            Op::PreviewLod { prefix, level } => {
+                self.engine.botany_lods.preview(prefix, *level)?;
+                self.engine.view_revision += 1;
+                Ok(self.engine.botany_lods.inspect(&self.engine.scene.meshes))
+            }
+            Op::InspectLods => Ok(self.engine.botany_lods.inspect(&self.engine.scene.meshes)),
+            Op::SetLodsEnabled { prefix, enabled } => {
+                self.engine.botany_lods.set_enabled(prefix, *enabled)?;
+                self.engine.view_revision += 1;
+                Ok(self.engine.botany_lods.inspect(&self.engine.scene.meshes))
+            }
+            Op::ClearLods { prefix } => {
+                self.engine.botany_lods.remove(prefix);
+                self.engine.view_revision += 1;
+                Ok(json!({"cleared":prefix}))
+            }
+            Op::SaveLods { prefix, path } => {
+                if !path.ends_with(".ignis-botany-lods") {
+                    return Err(invalid("LOD sidecar requires .ignis-botany-lods"));
+                }
+                let p = self
+                    .engine
+                    .botany_lods
+                    .packs
+                    .iter()
+                    .find(|p| p.stored.prefix == *prefix)
+                    .ok_or_else(|| invalid("Compile botanical LODs first"))?;
+                if !p.matches(&self.engine.scene.meshes) {
+                    return Err(invalid(
+                        "Botanical LODs are stale; regenerate before saving",
+                    ));
+                }
+                let bytes = serde_json::to_vec(&p.stored).map_err(io_error)?;
+                if bytes.len() > b::MAX_SOURCE_BYTES {
+                    return Err(invalid("Botanical LOD sidecar exceeds resource budget"));
+                }
+                let output = self.write(path, &bytes)?;
+                Ok(json!({"path":output,"bytes":bytes.len()}))
+            }
+            Op::LoadLods { prefix, path } => {
+                if !path.ends_with(".ignis-botany-lods") {
+                    return Err(invalid("LOD sidecar requires .ignis-botany-lods"));
+                }
+                let input = self.resolve(path)?;
+                if std::fs::metadata(&input).map_err(io_error)?.len() > b::MAX_SOURCE_BYTES as u64 {
+                    return Err(invalid("Botanical LOD sidecar exceeds resource budget"));
+                }
+                let bytes = std::fs::read(input).map_err(io_error)?;
+                if bytes.len() > b::MAX_SOURCE_BYTES {
+                    return Err(invalid("Botanical LOD sidecar exceeds resource budget"));
+                }
+                let stored = serde_json::from_slice(&bytes).map_err(io_error)?;
+                let recipe = self.botanical_recipe(prefix)?;
+                self.engine
+                    .botany_lods
+                    .load(stored, &recipe, &self.engine.scene.meshes)?;
+                self.engine.view_revision += 1;
+                Ok(self.engine.botany_lods.inspect(&self.engine.scene.meshes))
+            }
             Op::AdoptLiving {
                 prefix,
                 timing,
