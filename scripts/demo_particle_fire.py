@@ -255,5 +255,5 @@ if __name__ == '__main__':
     if not args.open_only:
         build(args.binary.resolve())
     if args.open or args.open_only:
-        app = Path.home()/'Applications/Ignis Editor.app/Contents/MacOS/ignis'
+        app = Path('/Applications/Ignis.app/Contents/MacOS/ignis')
         open_gallery(app if app.is_symlink() and app.resolve() == args.binary.resolve() else args.binary.resolve())

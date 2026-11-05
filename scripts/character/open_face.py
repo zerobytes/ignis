@@ -13,7 +13,7 @@ def main():
    if probe.returncode==0 and '--scene '+scene in probe.stdout:
     if receipt==out/'launch.json':print(json.dumps({'pid':pid,'already_running':True}));return
     raise RuntimeError('Save and close the previous human editor before replacing its executable session')
- binary=Path.home()/'Applications/Ignis Editor.app/Contents/MacOS/ignis'
+ binary=Path('/Applications/Ignis.app/Contents/MacOS/ignis')
  if not binary.is_symlink() or binary.resolve()!=(ROOT/'target/release/ignis').resolve():binary=ROOT/'target/release/ignis'
  c=Client(binary,window=True,detached=True,log_path=out/'native.log',startup_args=('--editor','--scene',scene))
  try:

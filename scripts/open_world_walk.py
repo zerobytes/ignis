@@ -2,7 +2,6 @@
 """Open the current native world independently of this terminal/MCP client."""
 import argparse
 import json
-import plistlib
 import subprocess
 import sys
 import time
@@ -16,26 +15,8 @@ def native_entry():
         raise RuntimeError('Build target/release/ignis before opening the demo')
     if sys.platform != 'darwin':
         return binary
-    # Separate GUI identity for gameplay and editor; both point to the ONE
-    # current executable. No copied binary, historical build or alternate cache.
-    contents = Path.home()/'Applications/Ignis Play.app/Contents'
-    info = contents/'Info.plist'
-    bundle_id = 'dev.ignisengine.play'
-    if info.exists() and plistlib.loads(info.read_bytes()).get('CFBundleIdentifier') != bundle_id:
-        raise RuntimeError('An unrelated Ignis Play.app already exists; use --binary explicitly')
-    entry = contents/'MacOS/ignis'
-    entry.parent.mkdir(parents=True, exist_ok=True)
-    if entry.is_symlink():
-        if entry.readlink() != binary:
-            entry.unlink()
-    elif entry.exists():
-        raise RuntimeError('Refusing to replace a non-symlink executable in Ignis Play.app')
-    if not entry.is_symlink():
-        entry.symlink_to(binary)
-    info.write_bytes(plistlib.dumps(dict(CFBundleDisplayName='Ignis Play',CFBundleExecutable='ignis',
-        CFBundleIdentifier=bundle_id,CFBundleName='Ignis Play',CFBundlePackageType='APPL',
-        CFBundleShortVersionString='0.1.0',CFBundleVersion='1',NSHighResolutionCapable=True)))
-    return entry
+    from package_macos import install
+    return install(ROOT)/'Contents/MacOS/ignis'
 
 
 def main():

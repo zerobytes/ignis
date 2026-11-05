@@ -52,6 +52,39 @@ Follow [CONTRIBUTING.md](../CONTRIBUTING.md) and the
 and pull requests. Use public commits and tags for releases; do not create a
 parallel private version sequence.
 
+## Local macOS application
+
+The single local application is **`/Applications/Ignis.app`**, shown as **Ignis**
+in Finder. Build and install from the canonical checkout:
+
+```sh
+cargo build --locked --release --bin ignis
+python3 scripts/package_macos.py
+open /Applications/Ignis.app
+```
+
+The app opens the editor's project browser by default. Its executable is always
+a symbolic link to this checkout's `target/release/ignis`, so every successful
+release build becomes the installed version immediately; repackaging is not
+needed after each build. A running process retains its loaded code: save work,
+close its window, and reopen Ignis to use the new build. Source changes become
+available only after compilation succeeds. The checkout and build volume must
+remain accessible; this is a local development installation, not a portable
+distribution bundle.
+
+Do not create additional installed apps for demos or modes. The Play and Wind
+launchers use the same bundle and pass their scene/mode as arguments. Explicit
+launcher arguments are passed through unchanged, with the checkout root set;
+an invocation without arguments adds `--editor`. Legacy `--editor --install`
+packaging flags remain compatible and install to the same single path.
+
+The installer unregisters and removes recognized obsolete Editor/Play/Wind
+launchers for this checkout, preserving running apps and unexpected contents.
+It refuses to overwrite another checkout's canonical installation. Keep one
+current release executable and incremental compiler state; do not retain old
+bundles, versioned installers, or duplicate binaries. Deliveries involving the
+engine must leave this installation pointing to their current successful build.
+
 ## Website publication
 
 Website source and generated `website/dist` files use this same Git history.
