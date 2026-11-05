@@ -4,14 +4,13 @@
     {
       "id": "cuihua_0",
       "name": "Rounded orchard crown",
-      "height_m": 4.2,
-      "reach_m": 1.8,
-      "trunk_radius_m": 0.14,
+      "height_m": 5.2,
+      "reach_m": 2.15,
+      "trunk_radius_m": 0.21,
       "lean": [
         0.15,
         -0.08
       ],
-      "crown_base": 0.4,
       "phase": 0,
       "seed": 32510,
       "path": "cuihua_0.ignis-botany",
@@ -23,14 +22,13 @@
     {
       "id": "cuihua_1",
       "name": "Upright fruit crown",
-      "height_m": 4.8,
-      "reach_m": 1.7,
-      "trunk_radius_m": 0.15,
+      "height_m": 5.5,
+      "reach_m": 2.05,
+      "trunk_radius_m": 0.22,
       "lean": [
         -0.2,
         0.1
       ],
-      "crown_base": 0.38,
       "phase": 1.1,
       "seed": 33519,
       "path": "cuihua_1.ignis-botany",
@@ -42,14 +40,13 @@
     {
       "id": "cuihua_2",
       "name": "Broad leaning orchard",
-      "height_m": 3.9,
-      "reach_m": 2.05,
-      "trunk_radius_m": 0.16,
+      "height_m": 5.0,
+      "reach_m": 2.35,
+      "trunk_radius_m": 0.23,
       "lean": [
         0.38,
         0.14
       ],
-      "crown_base": 0.42,
       "phase": 2.5,
       "seed": 34528,
       "path": "cuihua_2.ignis-botany",

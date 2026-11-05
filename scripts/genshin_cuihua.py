@@ -9,103 +9,104 @@ from genshin_birch import sample,layer
 DEST=ROOT/'assets/botany/genshin-cuihua'
 OUT=ROOT/'artifacts/cuihua'
 def graph(cfg, variant, index):
+    """A spatially partitioned leaf volume, supported by a real fork graph."""
+    from botany_exemplars import mean, partition
     seed = cfg['seed'] + index * 1009
-    x = Builder('Cuihua study · ' + variant['name'], seed)
+    x = Builder('Cuihua · ' + variant['name'], seed)
     x.axis_samples = cfg['axis_samples']
     height, reach = variant['height_m'], variant['reach_m']
     lean = variant['lean']
-    curved(x, 'trunk', None, 0., (lean[0], height * .97, lean[1]),
-           (0., 1., 0.), variant['trunk_radius_m'], tip=.075,
-           end_direction=(lean[0] * .2, 1., lean[1] * .2), arch=0.,
-           noise=.055, taper=1.15)
-    tips = []
-    inner_sprays = []
-    core_shoots = []
-
-    def fork(host, depth, azimuth, lobe_radius):
-        if depth == cfg['fork_depth']:
-            tips.append((host, azimuth))
-            return
-        f = x.sample(host, 1.)
-        for side in range(2):
-            ident = f'{host}/f{side}'
-            a = azimuth + (1 if side else -1) * (.63 + .32 * b.uniform(seed, ident, 'splay'))
-            length = max(.24, lobe_radius * (.46 + .17 * b.uniform(seed, ident, 'fork_length')))
-            direction = b.unit((math.cos(a), .28 + .55 * b.uniform(seed, ident, 'lift'), math.sin(a)))
-            direction = b.unit(b.lerp(f.t, direction, .70))
-            endpoint = b.add(f.p, b.mul(direction, length))
-            radius = radius_at(x, host, 1.) * .69
-            curved(x, ident, host, 1., endpoint, direction, radius,
-                   tip=.79 if depth + 1 < cfg['fork_depth'] else .25,
-                   arch=.025, noise=.014, taper=1.15)
+    first = (lean[0], height * .30, lean[1])
+    targets = []
+    # Fill the body, not just independent spheres at the old branch tips.
+    for k in range(cfg['crown_sites']):
+        key = str(k)
+        y = 1. - 2. * (k + .5) / cfg['crown_sites']
+        a = k * 2.3999632297 + variant['phase']
+        radial = (.16 + .84 * b.uniform(seed, key, 'body_radius')) ** (1./3.)
+        disk = math.sqrt(1. - y*y)
+        lobe = 1. + .055 * math.sin(3*a + .7) + .035 * math.sin(5*a - y)
+        targets.append((lean[0] + reach * disk * math.cos(a) * radial * lobe,
+                        height * (.66 + .29*y*radial),
+                        lean[1] + reach * .91 * disk * math.sin(a) * radial * lobe))
+    terminal = []
+    def grow(ident, parent, points, end, radius, depth):
+        start = x.sample(parent, 1.).p if parent else (0., 0., 0.)
+        d = b.sub(end, start)
+        curved(x, ident, parent, 1. if parent else 0., end,
+               d if parent else b.UP, radius, tip=.80 if len(points)>1 else .30,
+               taper=1., arch=min(.018,.025*b.norm(d)), noise=min(.018,.02*b.norm(d)))
+        if parent:
             x.by_id[ident]['connection'] = 'fork'
-            if depth < 2:
-                inner_sprays.append((ident, a))
-            fork(ident, depth + 1, a, lobe_radius * .74)
-
-    n = cfg['primary_branches']
-    for j in range(n):
-        v = j / (n - 1)
-        ident = f'branch{j:02d}'
-        # No identical rings: golden-angle insertion, independent height and reach.
-        u = variant['crown_base'] + (.945 - variant['crown_base']) * v
-        u += .012 * (b.uniform(seed, ident, 'height') - .5)
-        f = x.sample('trunk', u)
-        a = j * 2.3999632297 + variant['phase'] + .36 * (b.uniform(seed, ident, 'azimuth') - .5)
-        spread = reach * .60 * math.sqrt(max(.15,1.-((v-.48)/.73)**2)) * (.86 + .22 * b.uniform(seed, ident, 'reach'))
-        lift = .38 + .48*math.sin(math.pi*v) + .22*b.uniform(seed, ident, 'upturn')
-        endpoint = b.add(f.p, (spread * math.cos(a), lift, spread * math.sin(a)))
-        r = min(radius_at(x, 'trunk', u) * .46, .055 * (1. - .45 * v))
-        curved(x, ident, 'trunk', u, endpoint, (math.cos(a), .48, math.sin(a)),
-               r, end_direction=(math.cos(a) * .52, 1., math.sin(a) * .52),
-               tip=.42, arch=.07, noise=.035, taper=1.25)
-        fork(ident, 0, a, .70 * (1. - .62 * v))
-        # Interior ascending shoots connect the outer sprays visually and botanically.
-        for inner,at in enumerate([.40,.62,.80]):
-            f=x.sample(ident,at)
-            direction=b.unit(b.add(b.mul(b.UP,.75),b.add(b.mul(f.n,.4*math.cos(inner*2.4)),b.mul(f.b,.4*math.sin(inner*2.4)))))
-            shoot=f'{ident}/interior{inner}'
-            curved(x,shoot,ident,at,b.add(f.p,b.mul(direction,1.05)),direction,.003,tip=.40,arch=.025,noise=.012)
-            core_shoots.append((shoot,a+inner*1.4))
-
-    def leaves(host, phase, count):
-        for k in range(count):
-            lid = f'{host}/leaf{k:02d}'
-            lu = .06 + .92 * k / (count - 1)
-            lf = x.sample(host, lu)
-            angle = phase + k * 2.399963 + .7 * b.uniform(seed, lid, 'azimuth')
-            d = b.unit(b.add(b.add(b.mul(lf.n, math.cos(angle)), b.mul(lf.b, math.sin(angle))), b.mul(lf.t, .37)))
-            normal = b.normal_to(d, b.cross(b.UP, d))
-            normal = b.rotate(normal, b.mul(d, .7 * (b.uniform(seed, lid, 'roll') - .5)))
-            size = .68 + .50 * b.uniform(seed, lid, 'size')
-            x.leaf(lid, host, lu, d, cfg['leaf_length_m'] * size,
-                   cfg['leaf_width_m'] * size, normal=normal, bend=-.08,
-                   target=(0., -1., 0.), attraction=.6)
-            shape = x.by_id[lid]['shape']
-            shape.update(fold=.055, cup=.055)
-            shape['outline'].update(base_power=.5, tip_power=1.1)
-
-    for host, phase in inner_sprays:
-        leaves(host, phase, 16)
-    for host, phase in core_shoots:
-        leaves(host, phase, 48)
-
-    for host, phase in tips:
+        if len(points)==1:
+            terminal.append(ident)
+            return
+        groups=partition(points)
+        incoming=x.sample(ident,1.).t
+        split=b.normal_to(incoming,b.sub(mean(groups[1]),mean(groups[0])))
+        for side,group in enumerate(groups):
+            target=mean(group)
+            proposed=b.sub(target,end)
+            r=radius*(.78 if depth<2 else .55)*(len(group)/len(points))**.5
+            takeoff=b.add(b.mul(incoming,.76),b.mul(split,(1 if side else -1)*math.sqrt(1-.76**2)))
+            takeoff=b.unit(b.lerp(takeoff,b.unit(proposed),.40))
+            length=max(8*r,min(b.norm(proposed)*.65,reach*.48*.75**depth))
+            length*=.84+.32*b.uniform(seed,ident+str(side),'internode')
+            finish=b.add(end,b.mul(takeoff,length))
+            grow(f'{ident}/f{side}',ident,group,finish,r,depth+1)
+    grow('trunk', None, targets, first, variant['trunk_radius_m'], 0)
+    for host in terminal:
+        # Paired sprays overlap adjacent cells and fill every crown layer.
         for j in range(cfg['shoots_per_tip']):
             ident = f'{host}/shoot{j}'
-            u = .22 + .72 * (j + .5) / cfg['shoots_per_tip']
-            f = x.sample(host, u)
-            a = phase + j * 2.39996 + .45 * b.uniform(seed, ident, 'rotation')
-            lateral = b.add(b.mul(f.n, math.cos(a)), b.mul(f.b, math.sin(a)))
-            direction = b.unit(b.add(b.mul(f.t, .22), b.mul(lateral, .98)))
-            length = .62 + .38 * b.uniform(seed, ident, 'length')
-            curved(x, ident, host, u, b.add(f.p, b.mul(direction, length)), direction,
-                   min(.0024, radius_at(x, host, u) * .42), tip=.47,
-                   arch=.016, noise=.012, taper=1.15)
-            leaves(ident, phase, cfg['leaves_per_shoot'])
-    r = x.recipe(variant['id'], bark_color=[1., 1., 1.], leaf_color=[1., 1., 1.])
-    r['version'] = r['source']['version'] = 7
-    r['settings'].update(axis_samples=cfg['axis_samples'], sides=cfg['sides'], blade_samples=cfg['blade_samples'])
+            u = .38 + .55 * (j+.5)/cfg['shoots_per_tip']
+            f = x.sample(host,u)
+            a = j*2.399963 + math.tau*b.uniform(seed,host,'spray_phase')
+            d = b.unit(b.add(b.add(b.mul(f.n,math.cos(a)),b.mul(f.b,math.sin(a))),b.mul(f.t,.3)))
+            length = .32 + .20*b.uniform(seed,ident,'length')
+            curved(x,ident,host,u,b.add(f.p,b.mul(d,length)),d,.0013,
+                   tip=.85,arch=.012,noise=.006)
+            x.by_id[ident]['connection']='sheath'
+            for k in range(cfg['leaves_per_shoot']):
+                lid = f'{ident}/leaf{k:02d}'
+                lu = .06 + .92*k/(cfg['leaves_per_shoot']-1)
+                lf = x.sample(ident,lu)
+                angle = a + k*2.399963
+                outward = b.unit(b.add(b.add(b.mul(lf.n,math.cos(angle)),b.mul(lf.b,math.sin(angle))),b.mul(lf.t,.45)))
+                # Broad surfaces incline toward sky, with varied rolls.
+                normal = b.normal_to(outward,b.UP)
+                normal = b.rotate(normal,b.mul(outward,.85*(b.uniform(seed,lid,'roll')-.5)))
+                size = .72+.48*b.uniform(seed,lid,'size')
+                x.leaf(lid,ident,lu,outward,cfg['leaf_length_m']*size,
+                       cfg['leaf_width_m']*size,normal=normal,bend=-.05,
+                       target=(0.,-1.,0.),attraction=.4)
+                shape=x.by_id[lid]['shape']
+                shape.update(fold=.035,cup=.04)
+                shape['outline'].update(base_power=.55,tip_power=1.1)
+    # Dedicated living reproduction sites descend from low canopy twigs.
+    # Their positions are spatial, not tied to the render camera.
+    for j,angle in enumerate([.2,2.3,4.45]):
+        target=(lean[0]+reach*.65*math.cos(angle),height*.39,
+                lean[1]+reach*.65*math.sin(angle))
+        # Authored grammar9 production sites are primary axes. Curve each
+        # support from the trunk through the low canopy, ending downwards.
+        curved(x,f'fruit_support{j}','trunk',.84+.05*j,target,
+               (math.cos(angle),.65,math.sin(angle)),.025,
+               end_direction=(.05,-1.,.05),tip=.055,arch=.45,
+               noise=.012,young=4e8)
+        x.by_id[f'fruit_support{j}']['connection']='sheath'
+    # A smooth height-dependent crown envelope acts on all centerlines,
+    # including supporting wood, rather than trimming a flat foliage shell.
+    for organ in x.organs:
+        shaped=[]
+        for px,py,pz in organ['path']:
+            q=max(0.,min(1.,(py/height-cfg['taper_start'])/(1.-cfg['taper_start'])))
+            scale=1.-cfg['upper_taper']*q*q*(3.-2.*q)
+            shaped.append((lean[0]+(px-lean[0])*scale,py,lean[1]+(pz-lean[1])*scale))
+        organ['path']=shaped
+    r=x.recipe(variant['id'],bark_color=[1.,1.,1.],leaf_color=[1.,1.,1.])
+    r['version']=r['source']['version']=7
+    r['settings'].update(axis_samples=cfg['axis_samples'],sides=cfg['sides'],blade_samples=cfg['blade_samples'])
     return r
 
 
@@ -123,13 +124,13 @@ def main():
    bot(kind='load',path='artifacts/cuihua/candidate.ignis-botany',publish=True)
    bot(kind='adopt_living',prefix=prefix,timing=cfg['timing'],born=0)
    r=next(r for r in bot(kind='inspect')['recipes'] if r['prefix']==prefix)
-   d=r['living']['definition'];sites=d['authored']['sites'];d['authored']['sites']={k:sites[k] for k in ['branch00','branch02','branch05']};d['maximum_nodes']=3
+   d=r['living']['definition'];sites=d['authored']['sites'];d['authored']['sites']={k:sites[k] for k in ['fruit_support0','fruit_support1','fruit_support2']};d['maximum_nodes']=3
    d['schedule']=dict(period=365,phase=0,maturity=1095,flower_duration=30,fruit_duration=60,ripe_duration=90)
    candidate.write_text(json.dumps(r,separators=(',',':')));bot(kind='load',path='artifacts/cuihua/candidate.ignis-botany',publish=True)
    bot(kind='living',prefix=prefix,action=dict(kind='advance',time=7420))
    for part in ['wood','leaves']:
     common=dict(seed=cfg['seed']+i,unique_instances=False,plane='xy',normal_filter='pixel',view_steps=8,shadow_steps=0,relief='bump')
-    if part=='wood':m=dict(common,tile_size=[1.5,2.5],height_m=.008,base=sample([.17,.085,.032],.95),layers=[layer('ridged',[16,2],[.055,.033,.018],111,threshold=(.44,.8),warp=.45),layer('noise',[6,3],[.29,.17,.065],112,strength=.5),layer('noise',[3,2],[.075,.11,.025],113,threshold=(.68,.9),strength=.45)])
+    if part=='wood':m=dict(common,tile_size=[1.5,2.5],height_m=.008,base=sample([.10,.095,.065],.95),layers=[layer('ridged',[16,2],[.055,.033,.018],111,threshold=(.44,.8),warp=.45),layer('noise',[6,3],[.19,.18,.12],112,strength=.5),layer('noise',[3,2],[.075,.11,.025],113,threshold=(.68,.9),strength=.45)])
     else:m=dict(common,tile_size=[1.2,1.2],height_m=.0003,base=sample([.035,.12,.012],.83,transmission=.12),layers=[layer('noise',[3,3],[.19,.36,.035],121,strength=1,warp=.35),layer('noise',[13,15],[.08,.22,.018],122,strength=.45)])
     c.call('material',operation=dict(kind='generate',asset=prefix+'_'+part,recipe=m,execution=dict(fixed=dict(resolution=256))))
     c.call('material',operation=dict(kind='save',asset=prefix+'_'+part,path=f'assets/botany/genshin-cuihua/{prefix}_{part}.ignis-material'))
