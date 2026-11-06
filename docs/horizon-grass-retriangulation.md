@@ -98,3 +98,48 @@ No new FPS claim is made for this increment; the30FPS target remains pending.
 Open the candidate with `python3 scripts/open_horizon_grass_retriangulation.py --coarse`.
 The launcher preserves existing windows; close your experiment window yourself
 before switching modes. Both experimental flags remain off by default.
+
+## GPU profiling of Mundo — 06 November 2026
+
+Optional `IGNIS_HORIZON_PROFILE=1` enables the existing GPU pass queries in the
+MCP capture renderer. The capture reply adds nullable `profiling`: GPU named-pass
+milliseconds, capture draw CPU wall time, and total capture wall time. Ordinary
+renderers request no new timestamp feature. Unsupported devices return null.
+`capture_draw_cpu_ms` is draw preparation/submission wall time, not a CPU-cycle
+measurement; driver stalls may be included. `capture_wall_ms` includes readback
+and PNG encoding and MUST NOT be treated as frame time. Timestamp sum excludes
+auxiliary compute/transfers/composition/outline/presentation; it is not FPS.
+
+Direct native MCP observations on Apple M4 Pro/Metal, release current build,
+frozen retri-input, identical paused first-person camera/FOV75, shadows0:
+
+| Resolution | Previous reducer GPU scene | Sampled support GPU scene | Terrain without grass GPU scene | Previous / sampled candidate triangles |
+| --- | --- | --- | --- | --- |
+|800×600|62.42–67.66ms|22.37–23.81ms|0.20–0.28ms|205693440 / 66937344|
+|1600×1200|71.54–76.30ms|43.98–50.76ms|0.36–0.45ms|271161344 / 143486464|
+|2000×1500|79.05–80.80ms|60.98–62.49ms|1.76–1.78ms|275275008 / 178675712|
+
+Two warm observations per row; first capture at each size excluded. This is a
+small diagnostic sample, not a statistical benchmark or live gameplay A/B.
+Raw records: artifacts/horizon-visibility/profile-results.json and
+profile-previous-results.json. No existing interactive window was terminated;
+its previously recorded PID was already absent before this collection.
+Frozen population921600 unchanged. Resolution changes the projected-detail
+selector AND pixel count, so these rows do not isolate pixel shading alone.
+At2000×1500 the sampled path selects163072sites,637blocks,5draws; grass CPU
+prepare0.035–0.055ms, total capture draw preparation/submission0.52–0.75ms.
+Cold800 capture draw33.74ms includes initial resource creation; exclude it from
+steady-state reasoning. Capture PNG wall time is much larger, up to260ms.
+
+Conclusion: steady render submission is not the dominant measured cost; the
+GPU scene with vegetation is. At2000×1500 sampled support saves about22.8% of
+GPU scene time against the previous reducer, rather than the67.5% candidate
+reduction quoted at800×600. The actual interactive size was not measured here.
+Candidate counts include vertices later hidden by the shader. Code inspection
+shows planting/terrain interpolation, hash/LOD selection and transforms repeated
+per vertex, including eventual hidden geometry. This is a concrete next target:
+prepare per-plant state once and compact selected plants before mesh expansion,
+then inspect simpler near/intermediate representations. Fragment shading versus
+vertex processing is NOT separately timed by these pass-boundary queries; a
+further controlled shader diagnostic is needed before assigning exact shares.
+No population/source/physics changes, automated tests, or new harnesses.

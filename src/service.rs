@@ -1712,14 +1712,27 @@ impl Service {
         if self.capture_renderer.is_none() {
             let instance = wgpu::Instance::new(&Default::default());
             self.capture_renderer = Some(
-                pollster::block_on(Renderer::new(&instance, None)).map_err(|e| Error {
+                pollster::block_on(async {
+                    if std::env::var("IGNIS_HORIZON_PROFILE").is_ok_and(|v| v == "1") {
+                        Renderer::new_profiled(&instance, None).await
+                    } else {
+                        Renderer::new(&instance, None).await
+                    }
+                })
+                .map_err(|e| Error {
                     code: "graphics_unavailable",
                     message: e.to_string(),
                 })?,
             );
         }
         let renderer = self.capture_renderer.as_mut().unwrap();
+        let started = std::time::Instant::now();
         let bytes = renderer.capture(frame, width, height).map_err(|e| Error {
+            code: "capture_failed",
+            message: e.to_string(),
+        })?;
+        let capture_wall_ms = started.elapsed().as_secs_f64() * 1000.;
+        let gpu_timing = renderer.read_gpu_timing().map_err(|e| Error {
             code: "capture_failed",
             message: e.to_string(),
         })?;
@@ -1727,6 +1740,8 @@ impl Service {
         let dest = self.write(path, &bytes)?;
         let data = json!({"path":dest,"mime_type":"image/png","width":width,"height":height,
             "adapter":adapter,"camera":frame.camera,"entity_count":frame.boxes.len(),
+            "profiling":gpu_timing.map(|gpu|json!({"gpu":gpu,"capture_wall_ms":capture_wall_ms,
+                "method":"Offscreen GPU pass timestamps; capture wall includes draw, readback and PNG encoding, not gameplay FPS"})),
             "mesh_vertex_count":frame.meshes.triangle_count()*3,"mesh_triangle_count":frame.meshes.triangle_count(),"mesh_resident_vertex_count":frame.meshes.resident_vertex_count(),
             "vision_guide_count":frame.vision_guides.len(),"hearing_guide_count":frame.hearing_guides.len(),
             "noise_guide_count":frame.noise_guides.len(),"route_guide_count":frame.route_guides.len(),
