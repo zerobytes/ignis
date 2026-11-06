@@ -1864,6 +1864,7 @@ pub fn compile(recipe: &Recipe) -> Result<Compiled> {
         return Err(invalid("Botanical preflight exceeds vertex budget"));
     }
     let skin = super::wood_bundle::Skin::new(&poses, recipe)?;
+    let surface = super::surface::build(recipe, &poses, skin.as_ref())?;
     let joints = if skin.is_some() {
         vec![]
     } else {
@@ -1920,10 +1921,13 @@ pub fn compile(recipe: &Recipe) -> Result<Compiled> {
     let mut owners = [vec![], vec![]];
     for (i, b) in builders.into_iter().enumerate() {
         let id = recipe.parts()[i].clone();
+        let anatomical_coordinates = (i==0 && surface.is_some()).then(||b.positions.clone());
         let geometry = meshes::Geometry {
             positions: b.positions,
             triangles: b.triangles,
-            material_coordinates: if !b.flow_coordinates.is_empty()
+            material_coordinates: if i==0 && surface.is_some() {
+                anatomical_coordinates
+            } else if !b.flow_coordinates.is_empty()
                 || recipe.wood_details.is_some()
                 || recipe
                     .living
@@ -2023,6 +2027,7 @@ pub fn compile(recipe: &Recipe) -> Result<Compiled> {
             crate::materials::library::Execution::Runtime,
         )?;
     }
+    if let Some(surface)=surface {document.assets[0].material=crate::materials::Material{procedural:Some(Arc::new(surface)),..Default::default()};}
     super::reproduction::append(recipe, &poses, &mut document)?;
     for asset in &mut document.assets {
         asset.material.shadows = recipe.settings.shadows;

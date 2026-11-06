@@ -570,6 +570,69 @@ fn recipe_sample(info:vec4<u32>,uv:vec2<f32>,footprint:f32)->SurfaceSample {
     }
     return sample;
 }
+struct AnatomyHits { ids:vec4<u32>,groups:vec4<u32>,distances:vec4<f32>,count:u32, };
+fn anatomy_hits(at:u32,p:vec3<f32>)->AnatomyHits {
+    let header=procedural_data.items[at];let nodes=u32(header.x);let capsules=at+5u+3u*nodes;
+    var result=AnatomyHits(vec4<u32>(0u),vec4<u32>(0u),vec4<f32>(1e30),0u);
+    var node=0u;var best=1e30;
+    loop {
+        if node>=nodes {break;}
+        let lo=procedural_data.items[at+5u+3u*node];let hi=procedural_data.items[at+6u+3u*node];let leaf=procedural_data.items[at+7u+3u*node];
+        let bound=length(max(max(lo.xyz-p,p-hi.xyz),vec3<f32>(0.0)))-hi.w;
+        if bound>best+4.0*header.z {node=u32(lo.w);continue;}
+        for(var i=0u;i<u32(leaf.y);i++) {
+            let id=u32(leaf.x)+i;let base=capsules+5u*id;let a=procedural_data.items[base];let b=procedural_data.items[base+1u];let frame=procedural_data.items[base+2u];
+            let ab=b.xyz-a.xyz;let t=clamp(dot(p-a.xyz,ab)/dot(ab,ab),0.0,1.0);let d=length(p-a.xyz-ab*t)-mix(a.w,b.w,t);best=min(best,d);
+            var slot=result.count;
+            for(var j=0u;j<result.count;j++) {if result.groups[j]==u32(frame.w) {slot=j;break;}}
+            if slot<result.count && d>=result.distances[slot] {continue;}
+            if slot==result.count && result.count==3u && d>=result.distances[2] {continue;}
+            result.ids[slot]=id;result.groups[slot]=u32(frame.w);result.distances[slot]=d;
+            result.count=min(3u,max(result.count,slot+1u));
+            loop {
+                if slot==0u {break;}
+                if result.distances[slot]>=result.distances[slot-1u] {break;}
+                let distance=result.distances[slot-1u];let ident=result.ids[slot-1u];let group=result.groups[slot-1u];
+                result.distances[slot-1u]=result.distances[slot];result.ids[slot-1u]=result.ids[slot];result.groups[slot-1u]=result.groups[slot];
+                result.distances[slot]=distance;result.ids[slot]=ident;result.groups[slot]=group;slot-=1u;
+            }
+        }
+        node+=1u;
+    }
+    return result;
+}
+fn anatomy_grid(uv:vec2<f32>,footprint:f32)->f32 {
+    let q=abs(fract(uv/0.25)-0.5);let edge=max(q.x,q.y);let aa=min(0.04,footprint/0.25);
+    return mix(0.85,0.08,smoothstep(0.46-aa,0.48+aa,edge));
+}
+fn anatomy_sample(info:vec4<u32>,p:vec3<f32>,dx:vec3<f32>,dy:vec3<f32>,hits:AnatomyHits)->SurfaceSample {
+    let at=info.w;let header=procedural_data.items[at];let capsules=at+5u+3u*u32(header.x);let tile=procedural_data.items[info.y].xy;
+    let young=procedural_data.items[at+1u];let mature=procedural_data.items[at+2u];let evolution=procedural_data.items[at+3u];let growth_response=procedural_data.items[at+4u].x;
+    var result=SurfaceSample(vec4<f32>(0.0),vec4<f32>(0.0),vec4<f32>(0.0));var total=0.0;
+    for(var i=0u;i<hits.count;i++) {
+        let base=capsules+5u*hits.ids[i];let a=procedural_data.items[base];let b=procedural_data.items[base+1u];let frame=procedural_data.items[base+2u];let arc=procedural_data.items[base+3u];let clocks=procedural_data.items[base+4u];
+        let ab=b.xyz-a.xyz;let tangent=normalize(ab);let n=frame.xyz;let binormal=cross(tangent,n);let delta=p-a.xyz;let t=clamp(dot(delta,ab)/dot(ab,ab),0.0,1.0);
+        let arc_gain=(arc.y-arc.x)/length(ab);
+        let q=vec2<f32>(dot(delta,n),dot(delta,binormal));let v=arc.x+dot(delta,tangent)*arc_gain;let powers=q*q*q*q;let w=powers.y/max(powers.x+powers.y,1e-16);
+        let du=vec2<f32>(dot(dx,n),dot(dx,tangent)*arc_gain)/tile;let dv=vec2<f32>(dot(dy,n),dot(dy,tangent)*arc_gain)/tile;
+        let du2=vec2<f32>(dot(dx,binormal),dot(dx,tangent)*arc_gain)/tile;let dv2=vec2<f32>(dot(dy,binormal),dot(dy,tangent)*arc_gain)/tile;
+        let fp=max(length(du),length(dv));let fp2=max(length(du2),length(dv2));
+        var sample=sample_mix(recipe_sample(info,vec2<f32>(q.x,v)/tile,fp),recipe_sample(info,vec2<f32>(q.y,v)/tile,fp2),1.0-w);
+        if header.w>0.5 {
+            let footprint=max(length(dx),length(dy));let g=mix(anatomy_grid(vec2<f32>(q.y,v),footprint),anatomy_grid(vec2<f32>(q.x,v),footprint),w);
+            sample=SurfaceSample(vec4<f32>(vec3<f32>(g),0.9),vec4<f32>(0.0,0.5,1.0,1.0),vec4<f32>(0.0));
+        } else {
+            let age=max(0.0,mix(clocks.z,clocks.w,t));let m=1.0-exp(-age/evolution.x);let growth=max(0.0,mix(arc.z,arc.w,t));
+            let gain=mix(young.w,mature.w,m)+growth_response*growth/(1.0+growth);
+            sample.color=vec4<f32>(sample.color.xyz*mix(young.xyz,mature.xyz,m)*(1.0-0.35*evolution.w),clamp(sample.color.w-evolution.z+mix(evolution.y,evolution.z,m)-0.2*evolution.w,0.2,1.0));
+            sample.response.y=clamp(0.5+(sample.response.y-0.5)*gain,0.0,1.0);
+        }
+        let distance=length(delta-ab*t)-mix(a.w,b.w,t);let weight=exp(-(distance-hits.distances.x)/header.z);
+        result.color+=sample.color*weight;result.response+=sample.response*weight;result.emission+=sample.emission*weight;total+=weight;
+    }
+    return SurfaceSample(result.color/max(total,1e-20),result.response/max(total,1e-20),result.emission/max(total,1e-20));
+}
+
 fn recipe_uv(rest:vec3<f32>,domain:vec4<f32>)->vec2<f32> {
     if domain.z>2.5 {
         var angle=0.5;
@@ -634,10 +697,18 @@ fn shade_surface(in: VertexOut, front: bool) -> ShadedSurface {
         let r1=cross(py,geometric_normal);let r2=cross(geometric_normal,px);let determinant=dot(px,r1);
         var du=vec3<f32>(0.0);var dv=vec3<f32>(0.0);
         if abs(determinant)>1e-12 {du=(dx.x*r1+dy.x*r2)/determinant;dv=(dx.y*r1+dy.y*r2)/determinant;}
-        let result=recipe_relief(info,uv,max(length(dx),length(dy)),du,dv,geometric_normal,in.world,max(length(px),length(py)));
+        var result:ReliefSample;
+        if info.w>0u {
+            let hits=anatomy_hits(info.w,in.rest);let sample=anatomy_sample(info,in.rest,rest_dx,rest_dy,hits);
+            result=ReliefSample(sample,1.0,uv);
+            let height=procedural_data.items[info.y+1u].x;
+            pixel_gradient=vec2<f32>(anatomy_sample(info,in.rest+rest_dx,rest_dx,rest_dy,hits).response.y-sample.response.y,
+                anatomy_sample(info,in.rest+rest_dy,rest_dx,rest_dy,hits).response.y-sample.response.y)*height;
+            pixel_normals=true;
+        } else {result=recipe_relief(info,uv,max(length(dx),length(dy)),du,dv,geometric_normal,in.world,max(length(px),length(py)));}
         recipe_color=result.sample.color.xyz;recipe_height=result.sample.response.y*procedural_data.items[info.y+1u].x;
         let relief=procedural_data.items[info.y+1u];
-        if relief.w>0.5 && relief.x>0.0 {
+        if info.w==0u && relief.w>0.5 && relief.x>0.0 {
             let fp=max(length(dx),length(dy));
             pixel_gradient=vec2<f32>(recipe_sample(info,result.uv+dx,fp).response.y-result.sample.response.y,
                 recipe_sample(info,result.uv+dy,fp).response.y-result.sample.response.y)*relief.x;
@@ -806,12 +877,16 @@ fn surface_opacity(rest: vec3<f32>, material: SurfaceMaterial) -> f32 {
     let domain0=procedural_data.items[material.procedural.y];
     let domain=vec4<f32>(max(domain0.xy,vec2<f32>(0.000001)),domain0.zw);
     let uv=recipe_uv(rest,domain);
-    let dx=recipe_delta(rest,dpdx(rest),domain);let dy=recipe_delta(rest,dpdy(rest),domain);
+    let rest_dx=dpdx(rest);let rest_dy=dpdy(rest);
+    let dx=recipe_delta(rest,rest_dx,domain);let dy=recipe_delta(rest,rest_dy,domain);
     var opacity = material.surface.y;
     // Opaque is validated to full coverage. Derivatives above remain quad-uniform;
     // skip a second mineral evaluation in the color pass and all opaque shadows.
     if material.surface.x==0.0 {return opacity;}
-    if material.procedural.x>0u {opacity*=recipe_sample(material.procedural,uv,max(length(dx),length(dy))).response.z;}
+    if material.procedural.x>0u {
+        if material.procedural.w>0u {opacity*=anatomy_sample(material.procedural,rest,rest_dx,rest_dy,anatomy_hits(material.procedural.w,rest)).response.z;}
+        else {opacity*=recipe_sample(material.procedural,uv,max(length(dx),length(dy))).response.z;}
+    }
     if material.coverage.frequency.w > 0.5 {
         let field = pattern_field(p, footprint, material.coverage.control, material.coverage.response);
         opacity *= mix(material.coverage.low.x, material.coverage.high.x, field);

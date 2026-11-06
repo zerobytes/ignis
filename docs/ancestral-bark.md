@@ -16,6 +16,11 @@ an increase in the geometric cable or cavity dimensions. Inspection rejected
 the trial parallax setting because it exaggerated artifacts in distorted charts;
 the delivered revision retains bump relief.
 
+The newer [source-owned surface tools](botany-surface-evolution.md) replace mixed
+angular coordinates with independently evaluated metric charts and bind
+appearance to organ/surface clocks. Use that workflow for growth and renewal.
+The commands below describe the earlier static material study.
+
 ## Reapply without remeshing
 
 With the existing complete study scene available, run:

@@ -1,4 +1,4 @@
-//! Bounded library2/3 envelope. PNG stores canonical float bytes losslessly, not
+//! Bounded library2/3/4 envelope. PNG stores canonical float bytes losslessly, not
 //! quantized colors; decoding reconstructs precisely the authored mip samples.
 use super::{
     Material,
@@ -8,6 +8,38 @@ use crate::model::{Result, invalid};
 use serde::{Deserialize, Serialize};
 use std::{io::Cursor, sync::Arc};
 const MAGIC: &[u8; 9] = b"IGNISMAT2";
+const ANATOMY_MAGIC: &[u8; 9] = b"IGNISMAT4";
+const ANATOMY_METADATA_BYTES: usize = 32 * 1024 * 1024;
+pub(super) fn version(material: &Material) -> u16 {
+    if material
+        .procedural
+        .as_ref()
+        .is_some_and(|p| p.recipe.anatomy.is_some())
+    {
+        4
+    } else if material.shadows.is_default() {
+        2
+    } else {
+        3
+    }
+}
+fn validate_version(f: &File) -> Result<()> {
+    if !(1..=4).contains(&f.version) {
+        return Err(invalid("Unsupported material library version"));
+    }
+    if f.version < 3 && !f.material.shadows.is_default() {
+        return Err(invalid("Shadow participation requires material library3"));
+    }
+    if (f.version == 4)
+        != f.material
+            .procedural
+            .as_ref()
+            .is_some_and(|p| p.recipe.anatomy.is_some())
+    {
+        return Err(invalid("Anatomical material domains require library4"));
+    }
+    Ok(())
+}
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct File {
@@ -25,7 +57,7 @@ pub(super) fn encode(material: &Material) -> Result<Vec<u8>> {
         Arc::make_mut(p).fixed = None;
     }
     let json = serde_json::to_vec(&File {
-        version: if material.shadows.is_default() { 2 } else { 3 },
+        version: version(material),
         material: metadata,
     })
     .map_err(error)?;
@@ -35,8 +67,17 @@ pub(super) fn encode(material: &Material) -> Result<Vec<u8>> {
         }
         return Ok(json);
     };
-    if json.len() > 1024 * 1024 {
-        return Err(invalid("Material metadata exceeds1MiB"));
+    let anatomical = version(material) == 4;
+    if json.len()
+        > if anatomical {
+            ANATOMY_METADATA_BYTES
+        } else {
+            1024 * 1024
+        }
+    {
+        return Err(invalid(
+            "Material metadata exceeds its library budget (1MiB legacy /32MiB anatomy)",
+        ));
     }
     let width = u32::from(fixed.resolution) * 12;
     let height = fixed.samples.len().div_ceil(usize::from(fixed.resolution)) as u32;
@@ -62,7 +103,7 @@ pub(super) fn encode(material: &Material) -> Result<Vec<u8>> {
         writer.write_image_data(&pixels).map_err(error)?;
     }
     let mut out = Vec::with_capacity(MAGIC.len() + 6 + json.len() + encoded.len());
-    out.extend(MAGIC);
+    out.extend(if anatomical { ANATOMY_MAGIC } else { MAGIC });
     out.extend((json.len() as u32).to_le_bytes());
     out.extend(fixed.resolution.to_le_bytes());
     out.extend(json);
@@ -76,11 +117,10 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Material> {
     if bytes.len() > MAX_FILE_BYTES {
         return Err(invalid("Material exceeds96MiB"));
     }
-    if !bytes.starts_with(MAGIC) {
+    let anatomical = bytes.starts_with(ANATOMY_MAGIC);
+    if !bytes.starts_with(MAGIC) && !anatomical {
         let f: File = serde_json::from_slice(bytes).map_err(error)?;
-        if !(1..=3).contains(&f.version) {
-            return Err(invalid("Unsupported material library version"));
-        }
+        validate_version(&f)?;
         f.material.validate()?;
         if f.version < 3 && !f.material.shadows.is_default() {
             return Err(invalid("Shadow participation requires material library3"));
@@ -92,15 +132,23 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Material> {
     }
     let size = u32::from_le_bytes(bytes[9..13].try_into().unwrap()) as usize;
     let resolution = u16::from_le_bytes(bytes[13..15].try_into().unwrap());
-    if size > 1024 * 1024
+    if size
+        > if anatomical {
+            ANATOMY_METADATA_BYTES
+        } else {
+            1024 * 1024
+        }
         || !matches!(resolution, 16 | 32 | 64 | 128 | 256 | 512 | 1024)
         || size > bytes.len() - 15
     {
         return Err(invalid("Invalid binary material metadata/resolution"));
     }
     let mut f: File = serde_json::from_slice(&bytes[15..15 + size]).map_err(error)?;
-    if !(2..=3).contains(&f.version) {
-        return Err(invalid("Binary material requires library2/3 metadata"));
+    validate_version(&f)?;
+    if (f.version == 4) != anatomical || f.version < 2 {
+        return Err(invalid(
+            "Binary material envelope does not match its library version",
+        ));
     }
     f.material.validate()?;
     if f.version < 3 && !f.material.shadows.is_default() {

@@ -153,6 +153,8 @@ fn screen_normals(filter: &NormalFilter) -> bool {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Recipe {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anatomy: Option<Arc<super::anatomy::Domain>>,
     #[serde(default, skip_serializing_if = "Mapping::is_planar")]
     pub mapping: Mapping,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -177,6 +179,7 @@ pub struct Recipe {
 impl Default for Recipe {
     fn default() -> Self {
         Self {
+            anatomy: None,
             mapping: Mapping::Planar,
             marble: None,
             rock: None,
@@ -219,6 +222,14 @@ impl Procedural {
     }
     pub fn validate(&self) -> Result<()> {
         let r = &self.recipe;
+        if let Some(domain) = &r.anatomy {
+            domain.validate()?;
+            if r.relief != Relief::Bump || !r.mapping.is_planar() {
+                return Err(invalid(
+                    "Anatomical charts require bump relief and planar local fields",
+                ));
+            }
+        }
         if matches!(r.mapping, Mapping::Fiber { repeats: 0 }) {
             return Err(invalid(
                 "Fiber mapping requires a positive integer repeat count",
@@ -362,6 +373,12 @@ impl Procedural {
             self.recipe.evaluate(uv, footprint)
         }
     }
+    pub fn sample_rest(&self, rest: [f32; 3], footprint: f32) -> Sample {
+        self.recipe.anatomy.as_ref().map_or_else(
+            || self.sample(self.recipe.coordinate(rest), footprint),
+            |d| d.sample(self, glam::Vec3::from(rest), footprint),
+        )
+    }
     pub fn instance(&self, id: &str) -> Option<Self> {
         if self.fixed.is_some() || !self.recipe.unique_instances {
             return None;
@@ -476,7 +493,9 @@ fn field(uv: [f32; 2], n: [i32; 2], seed: u32, kind: Field, aa: f32) -> f32 {
 }
 impl Recipe {
     pub(crate) fn required_scene_version(&self) -> u32 {
-        if !self.mapping.is_planar()
+        if self.anatomy.is_some() {
+            super::anatomy::SCENE_VERSION
+        } else if !self.mapping.is_planar()
             || self
                 .layers
                 .iter()
@@ -613,6 +632,9 @@ pub(crate) fn storage_bytes(source: &[super::Material]) -> u64 {
                     (p.recipe.layers.len() * 96 + p.recipe.program_words() * 16) as u64,
                     |f| (f.samples.len() * 48) as u64,
                 ));
+            if let Some(d) = &p.recipe.anatomy {
+                bytes = bytes.saturating_add(d.storage_words() as u64 * 16);
+            }
         }
     }
     bytes.max(16)
@@ -625,7 +647,7 @@ pub(crate) fn pack(source: &[super::Material]) -> (Vec<super::GpuMaterial>, Vec<
         let mut gpu = super::GpuMaterial::from(material);
         if let Some(p) = &material.procedural {
             let key = Arc::as_ptr(p) as usize;
-            let offset = *offsets.entry(key).or_insert_with(|| {
+            let (offset, anatomy) = *offsets.entry(key).or_insert_with(|| {
                 let offset = data.len() as u32;
                 let r = &p.recipe;
                 data.push([
@@ -707,13 +729,20 @@ pub(crate) fn pack(source: &[super::Material]) -> (Vec<super::GpuMaterial>, Vec<
                         ]);
                     }
                 }
-                offset
+                let anatomy = if let Some(d) = &r.anatomy {
+                    let at = data.len() as u32;
+                    data.extend(d.packed());
+                    at
+                } else {
+                    0
+                };
+                (offset, anatomy)
             });
             gpu.procedural = [
                 if p.fixed.is_some() { 2 } else { 1 },
                 offset,
                 p.fixed.as_ref().map_or(0, |f| u32::from(f.resolution)),
-                0,
+                anatomy,
             ];
         }
         table.push(gpu);
