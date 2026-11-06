@@ -1,4 +1,4 @@
-//! Bounded library2 envelope. PNG stores canonical float bytes losslessly, not
+//! Bounded library2/3 envelope. PNG stores canonical float bytes losslessly, not
 //! quantized colors; decoding reconstructs precisely the authored mip samples.
 use super::{
     Material,
@@ -25,7 +25,7 @@ pub(super) fn encode(material: &Material) -> Result<Vec<u8>> {
         Arc::make_mut(p).fixed = None;
     }
     let json = serde_json::to_vec(&File {
-        version: 2,
+        version: if material.shadows.is_default() { 2 } else { 3 },
         material: metadata,
     })
     .map_err(error)?;
@@ -78,10 +78,13 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Material> {
     }
     if !bytes.starts_with(MAGIC) {
         let f: File = serde_json::from_slice(bytes).map_err(error)?;
-        if !(1..=2).contains(&f.version) {
+        if !(1..=3).contains(&f.version) {
             return Err(invalid("Unsupported material library version"));
         }
         f.material.validate()?;
+        if f.version < 3 && !f.material.shadows.is_default() {
+            return Err(invalid("Shadow participation requires material library3"));
+        }
         return Ok(f.material);
     }
     if bytes.len() < 15 {
@@ -96,10 +99,13 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Material> {
         return Err(invalid("Invalid binary material metadata/resolution"));
     }
     let mut f: File = serde_json::from_slice(&bytes[15..15 + size]).map_err(error)?;
-    if f.version != 2 {
-        return Err(invalid("Binary material requires library2 metadata"));
+    if !(2..=3).contains(&f.version) {
+        return Err(invalid("Binary material requires library2/3 metadata"));
     }
     f.material.validate()?;
+    if f.version < 3 && !f.material.shadows.is_default() {
+        return Err(invalid("Shadow participation requires material library3"));
+    }
     let p = f
         .material
         .procedural

@@ -12,9 +12,33 @@ pub mod rock;
 mod surface;
 pub use surface::{BlendMode, Coverage, Glass, Surface};
 
+/// Directional shadow participation, independent of surface coverage and AO.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct Shadows {
+    pub cast: bool,
+    pub receive: bool,
+}
+impl Default for Shadows {
+    fn default() -> Self {
+        Self {
+            cast: true,
+            receive: true,
+        }
+    }
+}
+impl Shadows {
+    pub fn is_default(&self) -> bool {
+        self.cast && self.receive
+    }
+}
+pub const SHADOW_SCENE_VERSION: u32 = 122;
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Material {
+    #[serde(default, skip_serializing_if = "Shadows::is_default")]
+    pub shadows: Shadows,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub procedural: Option<Arc<recipe::Procedural>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -37,7 +61,8 @@ impl PartialEq for Material {
             (None, None) => true,
             (Some(a), Some(b)) => Arc::ptr_eq(a, b) || a == b,
             _ => false,
-        }) && self.surface == other.surface
+        }) && self.shadows == other.shadows
+            && self.surface == other.surface
             && self.pattern == other.pattern
             && self.secondary_pattern == other.secondary_pattern
             && self.transmission == other.transmission
@@ -534,6 +559,10 @@ impl From<&Material> for GpuMaterial {
                 });
             }
         }
+        // Keep legacy padding value1 and use higher opt-out bits; no layout growth.
+        out.attenuation[3] = (1
+            | (u8::from(!material.shadows.cast) << 1)
+            | (u8::from(!material.shadows.receive) << 2)) as f32;
         out
     }
 }

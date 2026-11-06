@@ -704,7 +704,9 @@ fn shade_surface(in: VertexOut, front: bool) -> ShadedSurface {
     let light = -normalize(globals.light.xyz);
     let diffuse = max(dot(normal, light), 0.0) + material.response.x * max(dot(-normal, light), 0.0);
     var visible: f32;
-    if cull_zero_light_shadow {
+    if (u32(material.attenuation.w) & 4u) != 0u {
+        visible = recipe_shadow;
+    } else if cull_zero_light_shadow {
         // Test the bumped/flipped normal and retain thin-sheet backlighting.
         let needed = dot(normal, light)>0.0 || (material.response.x>0.0 && dot(-normal,light)>0.0);
         visible = selected_visibility(in.world, needed)*recipe_shadow;
@@ -811,6 +813,7 @@ fn surface_opacity(rest: vec3<f32>, material: SurfaceMaterial) -> f32 {
 }
 @fragment fn fs_shadow(in: ShadowOut) {
     let material = materials.items[in.material];
+    if (u32(material.attenuation.w) & 2u) != 0u { discard; }
     let opacity = surface_opacity(in.rest, material);
     if material.surface.x >= 2.0 || (material.surface.x == 1.0 && opacity < material.surface.z) { discard; }
 }

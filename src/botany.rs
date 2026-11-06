@@ -28,7 +28,7 @@ pub mod roots;
 pub mod wood_bundle;
 pub mod wood_details;
 pub mod wood_surface;
-pub const VERSION: u16 = 15;
+pub const VERSION: u16 = 16;
 pub const LIVING_SCENE_VERSION: u32 = 121;
 fn one() -> f64 {
     1.
@@ -131,6 +131,8 @@ pub enum Outline {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
+    #[serde(default, skip_serializing_if = "crate::materials::Shadows::is_default")]
+    pub shadows: crate::materials::Shadows,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub age_years: Option<f64>,
     #[serde(default = "one", skip_serializing_if = "is_one")]
@@ -159,6 +161,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            shadows: Default::default(),
             age_years: None,
             vigor: 1.,
             scale: 1.,
@@ -248,6 +251,10 @@ pub enum ManualPolicy {
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Operation {
+    SetShadows {
+        prefix: String,
+        shadows: crate::materials::Shadows,
+    },
     CompileLods {
         prefix: String,
         #[serde(default)]
@@ -633,6 +640,9 @@ impl Recipe {
             if plant.recipe()?.source != self.source {
                 return Err(invalid("Living source does not match its canonical state"));
             }
+        }
+        if self.version < 16 && !self.settings.shadows.is_default() {
+            return Err(invalid("Botanical shadow settings require recipe16"));
         }
         self.source.validate()?;
         if self.version < 4

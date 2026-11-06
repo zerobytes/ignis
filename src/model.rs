@@ -3,7 +3,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
-pub const SCENE_VERSION: u32 = 121;
+pub const SCENE_VERSION: u32 = 122;
 pub const DIRECT_COLOR_SCENE_VERSION: u32 = 120;
 pub const FIXED_DT: f32 = 1.0 / 60.0;
 pub const MAX_ENTITIES: usize = 4096;
@@ -738,6 +738,21 @@ impl Scene {
             return Err(invalid(
                 "Receiver-plane shadow bias requires scene version111",
             ));
+        }
+        if self.version < crate::materials::SHADOW_SCENE_VERSION {
+            let configured = |a: &crate::meshes::Asset| !a.material.shadows.is_default();
+            if self.meshes.assets.iter().any(configured)
+                || self.botany.iter().any(|r| !r.settings.shadows.is_default())
+                || self.plants.entries.iter().any(|e| {
+                    configured(&e.source)
+                        || e.assembly.as_ref().is_some_and(|a| {
+                            configured(&a.context)
+                                || a.context_grafts.iter().any(|g| configured(&g.source))
+                        })
+                })
+            {
+                return Err(invalid("Shadow participation requires scene122"));
+            }
         }
         if self.version < 110 {
             let surface = |a: &crate::meshes::Asset| a.material.surface.is_some();

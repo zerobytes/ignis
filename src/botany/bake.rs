@@ -1986,6 +1986,9 @@ pub fn compile(recipe: &Recipe) -> Result<Compiled> {
         )?;
     }
     super::reproduction::append(recipe, &poses, &mut document)?;
+    for asset in &mut document.assets {
+        asset.material.shadows = recipe.settings.shadows;
+    }
     document.validate()?;
     Ok(Compiled {
         document,
