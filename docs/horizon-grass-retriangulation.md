@@ -66,3 +66,10 @@ Build coordination: transient Procedural::new and editor tile-size borrow errors
 in the parallel botanical/material work were reported, corrected by that front,
 and followed by a successful release of the combined checkout. Horizon did not
 edit or commit those files. Only grass.rs and this document belong to this unit.
+
+For human walkthrough, run `python3 scripts/open_horizon_grass_retriangulation.py`.
+It opens the single installed Ignis app using current game recipes, enables
+continuous gameplay and the existing FPS display. It does not capture images,
+compare results, run a benchmark or change source files. Close that experiment
+window before reopening with `--source` for the previous template path. The
+launcher does not kill existing sessions, copy executables or create app bundles.
