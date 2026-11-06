@@ -22,6 +22,16 @@ pub struct Manifest {
     pub entry_scene: String,
     pub scenes: Vec<String>,
 }
+/// Optional project-local companion, keeping Scene/replay formats unchanged.
+/// Runtime primaries remain transient; only their authored configuration is linked.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SceneRuntime {
+    version: u32,
+    kind: String,
+    runtime_path: String,
+    view_path: String,
+}
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum ObjectKind {
@@ -147,7 +157,13 @@ impl Service {
         Ok(())
     }
     fn install_project_scene(&mut self, mut engine: Engine, path: String) -> Result<()> {
-        engine.set_execution_mode(self.engine.execution_mode())?;
+        if engine.planet_active() {
+            if self.network_active() {
+                return Err(invalid("Stop multiplayer before opening a planetary scene"));
+            }
+        } else {
+            engine.set_execution_mode(self.engine.execution_mode())?;
+        }
         engine.revision = self
             .engine
             .revision
@@ -160,6 +176,31 @@ impl Service {
             w.camera = None;
         }
         Ok(())
+    }
+    fn read_project_engine(&self, path: &str) -> Result<Engine> {
+        let mut engine = Engine::new(self.read_scene(path)?)?;
+        let companion = format!(
+            "{}.runtime.json",
+            path.strip_suffix(".scene.json")
+                .ok_or_else(|| invalid("Project scenes require .scene.json suffix"))?
+        );
+        if self.resolve(&companion)?.is_file() {
+            let link: SceneRuntime = self.read(&companion)?;
+            if link.version != 1 || link.kind != "planet" {
+                return Err(invalid("Unsupported scene runtime companion"));
+            }
+            let config: crate::planet::runtime::Config = self.read(&link.runtime_path)?;
+            let view: crate::planet::orbit::Settings = self.read(&link.view_path)?;
+            engine.set_execution_mode(crate::engine::ExecutionMode::Continuous)?;
+            engine.execute(
+                Command::SetPlanetRuntime {
+                    config: Some(Box::new(config)),
+                }
+                .into(),
+            )?;
+            engine.execute(Command::SetPlanetView { view: Some(view) }.into())?;
+        }
+        Ok(engine)
     }
     pub(crate) fn create_project(
         &mut self,
@@ -224,8 +265,7 @@ impl Service {
                 return Err(invalid(format!("Scene missing: {p}")));
             }
         }
-        let scene = next.read_scene(&manifest.entry_scene)?;
-        let engine = Engine::new(scene)?;
+        let engine = next.read_project_engine(&manifest.entry_scene)?;
         self.install_project_scene(engine, manifest.entry_scene.clone())?;
         self.root = std::mem::take(&mut next.root);
         self.project = Some(manifest);
@@ -272,8 +312,7 @@ impl Service {
         {
             return Err(invalid("Scene is not registered in this project"));
         }
-        let scene = self.read_scene(path)?;
-        let engine = Engine::new(scene)?;
+        let engine = self.read_project_engine(path)?;
         self.install_project_scene(engine, path.into())?;
         Ok(self.project_status())
     }

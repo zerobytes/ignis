@@ -92,6 +92,9 @@ fn destination_key(dest: &Path) -> Result<PathBuf> {
 }
 
 impl Service {
+    pub(crate) fn network_active(&self) -> bool {
+        self.network_host.is_some() || self.network_client.is_some()
+    }
     fn remote_state(
         &self,
     ) -> Result<std::sync::Arc<std::sync::Mutex<crate::network::client::State>>> {
@@ -478,14 +481,11 @@ impl Service {
                     | Command::ConnectMultiplayer { .. }
                     | Command::LoadCheckpoint { .. }
                     | Command::LoadPortableSave { .. }
-                    | Command::EditEditor { .. }
                     | Command::CaptureEditor { .. }
                     | Command::LoadEditor { .. }
                     | Command::SaveEditor { .. }
                     | Command::CreateProject { .. }
-                    | Command::OpenProject { .. }
                     | Command::NewProjectScene { .. }
-                    | Command::OpenProjectScene { .. }
                     | Command::SetProjectEntry { .. }
             )
         {
@@ -1309,6 +1309,13 @@ impl Service {
                 action,
                 expected_editor_revision,
             } => {
+                if self.engine.planet_active()
+                    && matches!(action, crate::editor::Action::Camera { .. }
+                        | crate::editor::Action::Lighting { .. }
+                        | crate::editor::Action::Sculpt { .. })
+                {
+                    return Err(invalid("Use planetary view controls; local authoring tools are unavailable"));
+                }
                 if expected_editor_revision.is_some_and(|r| r != self.editor.revision) {
                     return Err(invalid("Editor revision conflict"));
                 }

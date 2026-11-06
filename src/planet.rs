@@ -16,6 +16,10 @@ pub mod view;
 pub const VERSION: u16 = 2;
 pub const MAX_OPERATIONS: usize = 32;
 pub const MAX_WORK: usize = 16_000_000;
+// Orbital tiles are already bounded by subdivisions, tile count and resident
+// vertices, and reuse one prepared sampler. Rich Surface programs need a larger
+// per-tile authoring allowance than arbitrary external sampling/publication.
+pub(crate) const MAX_ORBIT_TILE_WORK: usize = 128_000_000;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -214,6 +218,12 @@ impl Document {
         Ok(())
     }
     pub fn budget(&self, count: usize) -> Result<()> {
+        self.budget_with_limit(count, MAX_WORK)
+    }
+    pub(crate) fn orbit_tile_budget(&self, count: usize) -> Result<()> {
+        self.budget_with_limit(count, MAX_ORBIT_TILE_WORK)
+    }
+    fn budget_with_limit(&self, count: usize, limit: usize) -> Result<()> {
         self.validate()?;
         let work = 1 + self
             .operations
@@ -224,8 +234,11 @@ impl Document {
                 Relief::Surface { program } => program.work_per_point(),
             })
             .sum::<usize>();
-        if count.saturating_mul(work) > MAX_WORK {
-            return Err(invalid("Planet sample/work budget exceeded"));
+        let requested = count.saturating_mul(work);
+        if requested > limit {
+            return Err(invalid(format!(
+                "Planet sample/work budget exceeded: {count} samples × {work} units = {requested}, limit {limit}"
+            )));
         }
         Ok(())
     }
