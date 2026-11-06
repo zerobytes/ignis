@@ -231,6 +231,9 @@ impl Pack {
 }
 
 fn eligible(a: &crate::meshes::Asset) -> bool {
+    if !a.material.shadows.is_default() {
+        return false;
+    }
     a.rig.is_none()
         && a.clips.is_empty()
         && a.shading == crate::meshes::Shading::Smooth

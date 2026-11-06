@@ -215,6 +215,13 @@ pub(super) fn properties(
             if matches!(action,Action::Cancel){state.wood_details=recipe.wood_details.clone();send(commands,Op::CancelPreview);}else{send(commands,Op::SetWoodDetails{prefix:recipe.prefix.clone(),details:state.wood_details.clone(),preview:matches!(action,Action::Preview),policy:ManualPolicy::Preserve});}
         }
         if let Some(cause)=loss {send(commands,Op::LoseBranch{prefix:recipe.prefix.clone(),organ:state.loss_branch.clone(),cause,policy:ManualPolicy::Preserve});}
+        ui.collapsing("Sombras da planta",|ui|{
+            let mut shadows=recipe.settings.shadows;
+            let mut changed=ui.checkbox(&mut shadows.cast,"Projetar sombras").changed();
+            changed|=ui.checkbox(&mut shadows.receive,"Receber sombras").changed();
+            ui.label("Grama só recebe: desative Projetar e mantenha Receber.");
+            if changed {send(commands,Op::SetShadows{prefix:recipe.prefix.clone(),shadows});}
+        });
         if let Some(plant)=&recipe.living {
             ui.separator();ui.heading("Desenvolvimento vivo · experimental");
             ui.label(format!("Dia {} · {} ramos produzidos",plant.production.plant.time,plant.production.sites.len()));

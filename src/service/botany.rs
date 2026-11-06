@@ -154,7 +154,9 @@ impl Service {
                     .find(|a| a.id == asset.id)
                     && current.material.procedural.is_some()
                 {
+                    let shadows = asset.material.shadows;
                     asset.material = current.material.clone();
+                    asset.material.shadows = shadows;
                 }
             }
         }
@@ -366,6 +368,12 @@ impl Service {
     }
     pub(super) fn botany_command(&mut self, operation: &Op) -> Result<Value> {
         match operation {
+            Op::SetShadows { prefix, shadows } => {
+                let mut recipe = self.botanical_recipe(prefix)?;
+                recipe.version = b::VERSION;
+                recipe.settings.shadows = *shadows;
+                self.botanical_publish(recipe, Policy::Preserve)
+            }
             Op::CompileLods { prefix, settings } => {
                 if self.engine.playing || self.botany.preview.is_some() {
                     return Err(invalid(

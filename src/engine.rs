@@ -1006,7 +1006,7 @@ impl From<Command> for Request {
     }
 }
 
-pub const REPLAY_VERSION: u32 = 131;
+pub const REPLAY_VERSION: u32 = 132;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1324,6 +1324,11 @@ impl Engine {
                     }
                     for asset in edit.changed_assets().into_iter().flatten() {
                         changed_meshes.insert(asset.to_owned());
+                    }
+                    if matches!(&edit, crate::meshes::Edit::SetMaterial { material, .. } if !material.shadows.is_default())
+                        || matches!(&edit, crate::meshes::Edit::PutAsset { asset } if !asset.material.shadows.is_default())
+                    {
+                        scene.version = scene.version.max(crate::materials::SHADOW_SCENE_VERSION);
                     }
                     if matches!(&edit, crate::meshes::Edit::SetMaterial { material, .. } if material.surface.is_some())
                         || matches!(&edit, crate::meshes::Edit::PutAsset { asset } if asset.material.surface.is_some())

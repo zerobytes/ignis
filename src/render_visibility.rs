@@ -572,16 +572,22 @@ impl Visibility {
             } else {
                 !enabled || b.visible(vp, world)
             };
-            let light = shadow.is_some_and(|view| {
-                if let Some(r) = relation
-                    && r[1] != Relation::Partial
-                {
-                    self.stats.object_shadow_tests_saved += 1;
-                    r[1] == Relation::Inside
-                } else {
-                    !enabled || b.visible(view, world)
-                }
-            });
+            let casts = frame
+                .meshes
+                .materials
+                .get(draw.material as usize)
+                .is_none_or(|material| material.shadows.cast);
+            let light = casts
+                && shadow.is_some_and(|view| {
+                    if let Some(r) = relation
+                        && r[1] != Relation::Partial
+                    {
+                        self.stats.object_shadow_tests_saved += 1;
+                        r[1] == Relation::Inside
+                    } else {
+                        !enabled || b.visible(view, world)
+                    }
+                });
             let mask = (u8::from(camera) * CAMERA) | (u8::from(light) * SHADOW);
             self.masks.push(mask);
             let world = if draw.shared {
