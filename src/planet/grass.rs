@@ -181,6 +181,60 @@ pub(crate) struct Templates {
     pub metadata: [Vec<BladeVertex>; 6],
     pub source_hash: [u8; 32],
 }
+// Aggressive far representation: sample support points around the longest chord.
+// Indices still address original vertices, preserving planting/deformation data.
+fn sampled_support(positions: &[[f32; 3]]) -> Option<Vec<u32>> {
+    let farthest = |origin: Vec3| {
+        positions
+            .iter()
+            .enumerate()
+            .max_by(|a, b| {
+                Vec3::from(*a.1)
+                    .distance_squared(origin)
+                    .total_cmp(&Vec3::from(*b.1).distance_squared(origin))
+            })
+            .map(|(i, _)| i)?
+            .try_into()
+            .ok()
+    };
+    let a: u32 = farthest(Vec3::from(*positions.first()?))?;
+    let b: u32 = farthest(Vec3::from(positions[a as usize]))?;
+    let origin = Vec3::from(positions[a as usize]);
+    let axis = Vec3::from(positions[b as usize]) - origin;
+    let length = axis.length_squared();
+    if !length.is_finite() || length <= f32::MIN_POSITIVE {
+        return None;
+    }
+    let side = positions
+        .iter()
+        .map(|p| {
+            let v = Vec3::from(*p) - origin;
+            v - axis * (v.dot(axis) / length)
+        })
+        .max_by(|a, b| a.length_squared().total_cmp(&b.length_squared()))?;
+    if side.length_squared() <= f32::MIN_POSITIVE {
+        return None;
+    }
+    let mut output = Vec::new();
+    for direction in [side, axis.cross(side)] {
+        for sign in [-1., 1.] {
+            let direction = direction * sign;
+            let (c, _) = positions.iter().enumerate().max_by(|a, b| {
+                (Vec3::from(*a.1) - origin)
+                    .dot(direction)
+                    .total_cmp(&(Vec3::from(*b.1) - origin).dot(direction))
+            })?;
+            let area = axis
+                .cross(Vec3::from(positions[c]) - origin)
+                .length_squared();
+            if area.is_finite() && area > f32::MIN_POSITIVE {
+                output.extend([a, b, c as u32, b, a, c as u32]);
+            }
+        }
+    }
+    (!output.is_empty()).then_some(output)
+}
+
 impl Templates {
     pub fn compile(sources: &[Source], config: Config) -> Result<Self> {
         if sources.is_empty() || sources.len() > 16 {
@@ -208,6 +262,7 @@ impl Templates {
         }
         let retriangulate =
             std::env::var("IGNIS_HORIZON_GRASS_RETRIANGULATE").is_ok_and(|v| v == "1");
+        let coarse_support = std::env::var("IGNIS_HORIZON_GRASS_COARSE").is_ok_and(|v| v == "1");
         let mut levels: [Level; 6] = std::array::from_fn(|_| Level {
             vertices: Vec::new(),
             stride: 1,
@@ -338,6 +393,13 @@ impl Templates {
                                     && (result.is_empty() || candidate.len() < result.len())
                                 {
                                     result = candidate;
+                                }
+                            }
+                            if coarse_support && level >= 3 {
+                                if let Some(sampled) = sampled_support(&positions) {
+                                    if result.is_empty() || sampled.len() < result.len() {
+                                        result = sampled;
+                                    }
                                 }
                             }
                             if result.is_empty() {
