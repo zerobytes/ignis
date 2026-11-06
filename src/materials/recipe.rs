@@ -373,6 +373,16 @@ impl Procedural {
             self.recipe.evaluate(uv, footprint)
         }
     }
+    pub fn height_m(&self) -> f32 {
+        self.recipe
+            .anatomy
+            .as_ref()
+            .and_then(|d| d.moss.as_ref())
+            .filter(|m| m.coverage > 0.)
+            .map_or(self.recipe.height_m, |m| {
+                self.recipe.height_m.max(m.micro_height_m)
+            })
+    }
     pub fn sample_rest(&self, rest: [f32; 3], footprint: f32) -> Sample {
         self.recipe.anatomy.as_ref().map_or_else(
             || self.sample(self.recipe.coordinate(rest), footprint),
@@ -494,7 +504,9 @@ fn field(uv: [f32; 2], n: [i32; 2], seed: u32, kind: Field, aa: f32) -> f32 {
 impl Recipe {
     pub(crate) fn required_scene_version(&self) -> u32 {
         if let Some(domain) = &self.anatomy {
-            if domain.continuous_frames {
+            if domain.moss.is_some() {
+                super::moss::SCENE_VERSION
+            } else if domain.continuous_frames {
                 super::anatomy::FRAMED_SCENE_VERSION
             } else {
                 super::anatomy::SCENE_VERSION
@@ -673,7 +685,7 @@ pub(crate) fn pack(source: &[super::Material]) -> (Vec<super::GpuMaterial>, Vec<
                     u8::from(r.relief == Relief::Parallax) as f32,
                 ]);
                 data.push([
-                    r.height_m,
+                    p.height_m(),
                     f32::from(r.view_steps),
                     f32::from(r.shadow_steps),
                     u8::from(r.normal_filter == NormalFilter::Pixel) as f32,
@@ -735,7 +747,7 @@ pub(crate) fn pack(source: &[super::Material]) -> (Vec<super::GpuMaterial>, Vec<
                 }
                 let anatomy = if let Some(d) = &r.anatomy {
                     let at = data.len() as u32;
-                    data.extend(d.packed());
+                    data.extend(d.packed(r.height_m));
                     at
                 } else {
                     0

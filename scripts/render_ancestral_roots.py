@@ -130,24 +130,43 @@ def bark_material():
             links.new(value, node.inputs[1])
             result = node.outputs[0]
         return result
+    color_socket = add(colors, True)
+    height_socket = add(heights)
+    roughness_socket = add(roughness) if roughness else None
+    moss = cfg.get('moss')
+    bump_distance = cfg['height_m'] * 1.09
+    if moss and moss['coverage'] > 0:
+        attr = n.new('ShaderNodeAttribute'); attr.attribute_name = 'NativeMossField'
+        components = n.new('ShaderNodeSeparateXYZ'); links.new(attr.outputs['Vector'], components.inputs[0])
+        mask, variation, micro = components.outputs['X'], components.outputs['Y'], components.outputs['Z']
+        def math_node(operation, a, b):
+            node = n.new('ShaderNodeMath'); node.operation = operation
+            for index, value in enumerate([a, b]):
+                if isinstance(value, (float, int)): node.inputs[index].default_value = value
+                else: links.new(value, node.inputs[index])
+            return node.outputs[0]
+        pigment = n.new('ShaderNodeMixRGB'); pigment.blend_type = 'MIX'
+        links.new(variation, pigment.inputs[0]); pigment.inputs[1].default_value = (*moss['dark'], 1); pigment.inputs[2].default_value = (*moss['light'], 1)
+        coat = n.new('ShaderNodeMixRGB'); coat.blend_type = 'MIX'
+        links.new(mask, coat.inputs[0]); links.new(color_socket, coat.inputs[1]); links.new(pigment.outputs[0], coat.inputs[2]); color_socket = coat.outputs[0]
+        inverse = math_node('SUBTRACT', 1., mask)
+        carrier = max(cfg['height_m'], 1e-12)
+        bark = math_node('MULTIPLY', math_node('SUBTRACT', height_socket, .5), cfg['bark_height_m'] * 1.09 / carrier)
+        fine = math_node('MULTIPLY', math_node('SUBTRACT', micro, .5), moss['micro_height_m'] / carrier)
+        height_socket = math_node('ADD', .5, math_node('ADD', math_node('MULTIPLY', bark, inverse), math_node('MULTIPLY', fine, mask)))
+        base_rough = roughness_socket if roughness_socket is not None else cfg['roughness']
+        roughness_socket = math_node('ADD', math_node('MULTIPLY', base_rough, inverse), math_node('MULTIPLY', moss['roughness'], mask))
+        bump_distance = cfg['height_m']
     principled = n.new('ShaderNodeBsdfPrincipled')
-    tint = n.new('ShaderNodeVectorMath')
-    tint.operation = 'MULTIPLY'
-    links.new(add(colors, True), tint.inputs[0])
-    source = json.loads((OUT/'current.ignis-botany').read_text())
-    tint.inputs[1].default_value = source['settings']['bark_color']
+    tint = n.new('ShaderNodeVectorMath'); tint.operation = 'MULTIPLY'
+    links.new(color_socket, tint.inputs[0])
+    source = json.loads((OUT/'current.ignis-botany').read_text()); tint.inputs[1].default_value = source['settings']['bark_color']
     links.new(tint.outputs[0], principled.inputs['Base Color'])
-    if roughness:
-        links.new(add(roughness), principled.inputs['Roughness'])
-    else:
-        principled.inputs['Roughness'].default_value = cfg['roughness']
+    if roughness_socket is not None: links.new(roughness_socket, principled.inputs['Roughness'])
+    else: principled.inputs['Roughness'].default_value = cfg['roughness']
     principled.inputs['Specular IOR Level'].default_value = .28
-    bump = n.new('ShaderNodeBump')
-    bump.inputs['Distance'].default_value = cfg['height_m'] * 1.09
-    bump.inputs['Strength'].default_value = .8
-    links.new(add(heights), bump.inputs['Height'])
-    links.new(bump.outputs['Normal'], principled.inputs['Normal'])
-    links.new(principled.outputs[0], output.inputs['Surface'])
+    bump = n.new('ShaderNodeBump'); bump.inputs['Distance'].default_value = bump_distance; bump.inputs['Strength'].default_value = .8
+    links.new(height_socket, bump.inputs['Height']); links.new(bump.outputs['Normal'], principled.inputs['Normal']); links.new(principled.outputs[0], output.inputs['Surface'])
     return mat
 
 
@@ -267,6 +286,10 @@ def import_native():
             for index in range(6):
                 attr = mesh.attributes.new(f'AnatomicalChart{index}', 'FLOAT_VECTOR', 'CORNER')
                 attr.data.foreach_set('vector', np.asarray(data[:, index, :]).ravel())
+            if (OUT / 'wood.moss').exists():
+                moss_field = np.fromfile(OUT / 'wood.moss', dtype='<f4')
+                attr = mesh.attributes.new('NativeMossField', 'FLOAT_VECTOR', 'POINT')
+                attr.data.foreach_set('vector', moss_field)
             mesh.materials.append(bark_material())
         else:
             mesh.materials.append(leaves_material())

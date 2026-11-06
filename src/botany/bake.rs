@@ -1919,9 +1919,16 @@ pub fn compile(recipe: &Recipe) -> Result<Compiled> {
     let mut document = meshes::Document::default();
     let mut vertices = [vec![], vec![]];
     let mut owners = [vec![], vec![]];
-    for (i, b) in builders.into_iter().enumerate() {
+    for (i, mut b) in builders.into_iter().enumerate() {
         let id = recipe.parts()[i].clone();
         let anatomical_coordinates = (i==0 && surface.is_some()).then(||b.positions.clone());
+        if i==0 && let Some(moss)=recipe.settings.surface.as_ref().and_then(|s|s.moss.as_ref()) && moss.coverage>0. && moss.thickness_m>0. {
+            let normals:Vec<_>=b.positions.iter().zip(&b.vertices).map(|(p,v)|skin.as_ref().filter(|s|s.axes[v.organ]).map_or(glam::Vec3::ZERO,|s|s.normal_at(DVec3::from_array(p.map(f64::from))).as_vec3())).collect();
+            b.positions=crate::materials::moss::displace(&b.positions,&b.triangles,moss,&normals)?;
+            for (point,vertex) in b.positions.iter().zip(&mut b.vertices) {
+                let frame=poses[vertex.organ].at(vertex.u);vertex.local=frame.local(DVec3::from_array(point.map(f64::from))-frame.p);
+            }
+        }
         let geometry = meshes::Geometry {
             positions: b.positions,
             triangles: b.triangles,

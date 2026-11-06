@@ -1,0 +1,277 @@
+//! Source-owned 3D moss field shared by coating geometry and material shading.
+use crate::model::{Result, invalid};
+use glam::Vec3;
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+pub const SCENE_VERSION: u32 = 127;
+pub const WORDS: usize = 5;
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct Moss {
+    pub seed: u32,
+    /// Monotonic density control; exact none/full endpoints, not measured area.
+    pub coverage: f32,
+    pub patch_size_m: f32,
+    pub fragmentation: f32,
+    pub edge_softness: f32,
+    pub thickness_m: f32,
+    pub relief_scale_m: f32,
+    pub micro_scale_m: f32,
+    pub micro_height_m: f32,
+    pub roughness: f32,
+    /// Linear material multipliers, using the plant's existing wood tint.
+    pub dark: [f32; 3],
+    pub light: [f32; 3],
+}
+impl Default for Moss {
+    fn default() -> Self {
+        Self {
+            seed: 38491,
+            coverage: 0.4,
+            patch_size_m: 2.,
+            fragmentation: 0.65,
+            edge_softness: 0.07,
+            thickness_m: 0.0025,
+            relief_scale_m: 0.85,
+            micro_scale_m: 0.015,
+            micro_height_m: 0.0015,
+            roughness: 0.99,
+            dark: [0.07, 0.15, 0.018],
+            light: [0.3, 0.46, 0.055],
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, Serialize)]
+pub struct Fields {
+    pub mask: f32,
+    pub offset_m: f32,
+    pub micro: f32,
+    pub variation: f32,
+}
+fn smooth(a: f32, b: f32, x: f32) -> f32 {
+    let t = ((x - a) / (b - a)).clamp(0., 1.);
+    t * t * (3. - 2. * t)
+}
+fn hash(p: [i32; 3], seed: u32) -> f32 {
+    let mut h = (p[0] as u32).wrapping_mul(1597334677)
+        ^ (p[1] as u32).wrapping_mul(3812015801)
+        ^ (p[2] as u32).wrapping_mul(2798796415)
+        ^ seed;
+    h = (h ^ (h >> 16)).wrapping_mul(2246822519);
+    h = (h ^ (h >> 13)).wrapping_mul(3266489917);
+    h ^= h >> 16;
+    (h & 16777215) as f32 / 16777215.
+}
+fn noise(p: Vec3, seed: u32) -> f32 {
+    let cell = p.floor().as_ivec3();
+    let f = p - p.floor();
+    let w = f * f * (Vec3::splat(3.) - 2. * f);
+    let at = |x, y, z| {
+        hash(
+            [
+                cell.x.wrapping_add(x),
+                cell.y.wrapping_add(y),
+                cell.z.wrapping_add(z),
+            ],
+            seed,
+        )
+    };
+    let a = at(0, 0, 0) + (at(1, 0, 0) - at(0, 0, 0)) * w.x;
+    let b = at(0, 1, 0) + (at(1, 1, 0) - at(0, 1, 0)) * w.x;
+    let c = at(0, 0, 1) + (at(1, 0, 1) - at(0, 0, 1)) * w.x;
+    let d = at(0, 1, 1) + (at(1, 1, 1) - at(0, 1, 1)) * w.x;
+    let e = a + (b - a) * w.y;
+    let f = c + (d - c) * w.y;
+    e + (f - e) * w.z
+}
+impl Moss {
+    pub fn validate(&self) -> Result<()> {
+        if ![
+            self.coverage,
+            self.fragmentation,
+            self.edge_softness,
+            self.thickness_m,
+            self.micro_height_m,
+            self.roughness,
+        ]
+        .iter()
+        .all(|v| v.is_finite())
+            || !(0. ..=1.).contains(&self.coverage)
+            || !(0. ..=1.).contains(&self.fragmentation)
+            || !(0.001..=0.3).contains(&self.edge_softness)
+            || !(0. ..=10000.).contains(&self.thickness_m)
+            || !(0. ..=0.25).contains(&self.micro_height_m)
+            || !(0.2..=1.).contains(&self.roughness)
+            || [self.patch_size_m, self.relief_scale_m, self.micro_scale_m]
+                .iter()
+                .any(|v| !v.is_finite() || !(0.001..=10000.).contains(v))
+            || self
+                .dark
+                .iter()
+                .chain(&self.light)
+                .any(|v| !v.is_finite() || !(0. ..=2.).contains(v))
+        {
+            return Err(invalid(
+                "Moss requires coverage/fragmentation0..1, finite positive scales, softness0.001..0.3, valid channels and finite nonnegative relief",
+            ));
+        }
+        Ok(())
+    }
+    fn mask(&self, p: Vec3, footprint: f32) -> f32 {
+        if self.coverage == 0. {
+            return 0.;
+        }
+        if self.coverage == 1. {
+            return 1.;
+        }
+        let mut q = p / self.patch_size_m;
+        if self.fragmentation > 0. {
+            let low = q * 0.6;
+            q += (Vec3::new(
+                noise(low, self.seed.wrapping_add(11)),
+                noise(low, self.seed.wrapping_add(23)),
+                noise(low, self.seed.wrapping_add(37)),
+            ) - Vec3::splat(0.5))
+                * (self.fragmentation * 0.9);
+        }
+        let a = noise(q, self.seed);
+        let b = noise(q * 2., self.seed.wrapping_add(53));
+        let density = a + (b - a) * (0.4 * self.fragmentation);
+        let score = smooth(0.15, 0.85, density);
+        let edge = self.edge_softness + (footprint / self.patch_size_m).min(0.3);
+        let threshold = (1. + edge) - (1. + 2. * edge) * self.coverage;
+        smooth(threshold - edge, threshold + edge, score)
+    }
+    fn lump(&self, p: Vec3) -> f32 {
+        let q = p / self.relief_scale_m;
+        0.65 * noise(q, self.seed.wrapping_add(101))
+            + 0.35 * noise(q * 2., self.seed.wrapping_add(173))
+    }
+    pub fn offset(&self, p: Vec3) -> f32 {
+        if self.coverage == 0. || self.thickness_m == 0. {
+            return 0.;
+        }
+        self.mask(p, 0.) * self.thickness_m * (0.3 + 0.7 * self.lump(p))
+    }
+    pub fn sample(&self, p: Vec3, footprint: f32) -> Fields {
+        let mask = self.mask(p, footprint);
+        if mask == 0. {
+            return Fields {
+                mask: 0.,
+                offset_m: 0.,
+                micro: 0.5,
+                variation: 0.5,
+            };
+        }
+        let lump = self.lump(p);
+        let raw = noise(p / self.micro_scale_m, self.seed.wrapping_add(307));
+        let grain = 1. - (2. * raw - 1.).abs();
+        let fade = 1. - smooth(0.35, 0.8, footprint / self.micro_scale_m);
+        let micro = 0.5 + (grain - 0.5) * fade;
+        Fields {
+            mask,
+            offset_m: mask * self.thickness_m * (0.3 + 0.7 * lump),
+            micro,
+            variation: (0.2 + 0.55 * micro + 0.25 * lump).clamp(0., 1.),
+        }
+    }
+    pub fn geometry_eq(a: Option<&Self>, b: Option<&Self>) -> bool {
+        let active = |m: &&Self| m.coverage > 0. && m.thickness_m > 0.;
+        match (a.filter(active), b.filter(active)) {
+            (None, None) => true,
+            (Some(a), Some(b)) => {
+                a.seed == b.seed
+                    && a.coverage == b.coverage
+                    && a.patch_size_m == b.patch_size_m
+                    && a.fragmentation == b.fragmentation
+                    && a.edge_softness == b.edge_softness
+                    && a.thickness_m == b.thickness_m
+                    && a.relief_scale_m == b.relief_scale_m
+            }
+            _ => false,
+        }
+    }
+    pub fn packed(&self) -> [[f32; 4]; WORDS] {
+        [
+            [
+                self.coverage,
+                self.patch_size_m,
+                (self.seed & 65535) as f32,
+                (self.seed >> 16) as f32,
+            ],
+            [
+                self.fragmentation,
+                self.edge_softness,
+                self.thickness_m,
+                self.relief_scale_m,
+            ],
+            [self.micro_scale_m, self.micro_height_m, self.roughness, 0.],
+            [self.dark[0], self.dark[1], self.dark[2], 0.],
+            [self.light[0], self.light[1], self.light[2], 0.],
+        ]
+    }
+}
+
+/// Source geometry changes once per requested bake, not per frame. Shared rest
+/// positions use a common outward direction to avoid opening duplicated seams.
+pub(crate) fn displace(
+    positions: &[[f32; 3]],
+    triangles: &[[u32; 3]],
+    moss: &Moss,
+    surface_normals: &[Vec3],
+) -> Result<Vec<[f32; 3]>> {
+    let scale = moss
+        .patch_size_m
+        .min(moss.relief_scale_m)
+        .min(moss.micro_scale_m);
+    if positions
+        .iter()
+        .any(|p| Vec3::from(*p).abs().max_element() / scale > 1e9)
+    {
+        return Err(invalid("Moss scale is below source-coordinate precision"));
+    }
+    let mut normals = vec![Vec3::ZERO; positions.len()];
+    crate::mesh_normals::accumulate(triangles, positions, &mut normals);
+    fn key(p: [f32; 3]) -> [u32; 3] {
+        p.map(|v| if v == 0. { 0 } else { v.to_bits() })
+    }
+    let mut shared = std::collections::HashMap::<[u32; 3], Vec3>::with_capacity(positions.len());
+    for (&p, &n) in positions.iter().zip(&normals) {
+        *shared.entry(key(p)).or_default() += n;
+    }
+    // Analytic normals of the procedural skin take priority over triangle
+    // averages. Sliver triangles can otherwise make a smooth coating fold.
+    for (&p, &n) in positions.iter().zip(surface_normals) {
+        if n != Vec3::ZERO {
+            shared.insert(key(p), n);
+        }
+    }
+    let out: Vec<_> = positions
+        .iter()
+        .map(|&p| {
+            let point = Vec3::from(p);
+            let n = shared[&key(p)].normalize_or_zero();
+            let result = point + n * moss.offset(point);
+            if !result.is_finite() || result.abs().max_element() > 10000. {
+                Err(invalid("Moss relief exceeds the finite geometry domain"))
+            } else {
+                Ok(result.to_array())
+            }
+        })
+        .collect::<Result<_>>()?;
+    for (face, t) in triangles.iter().enumerate() {
+        let a = t.map(|i| Vec3::from(positions[i as usize]).as_dvec3());
+        let b = t.map(|i| Vec3::from(out[i as usize]).as_dvec3());
+        let before = (a[1] - a[0]).cross(a[2] - a[0]);
+        let after = (b[1] - b[0]).cross(b[2] - b[0]);
+        if before.length_squared() > 1e-18
+            && (after.length_squared() < 1e-18 || before.dot(after) <= 0.)
+        {
+            return Err(invalid(format!(
+                "Moss relief would invert/collapse face {face} at vertices {t:?}; reduce thickness or refine the source"
+            )));
+        }
+    }
+    Ok(out)
+}

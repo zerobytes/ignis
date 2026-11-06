@@ -609,6 +609,25 @@ fn anatomy_grid(uv:vec2<f32>,footprint:f32)->f32 {
 fn anatomy_rotate(q:vec4<f32>,p:vec3<f32>)->vec3<f32> {
     return p+2.0*cross(q.xyz,cross(q.xyz,p)+q.w*p);
 }
+// Coating is evaluated in the undeformed source rest space, outside chart blending.
+// x=coverage, y=geometric offset, z=micro height, w=color variation.
+fn moss_field(at:u32,p:vec3<f32>,footprint:f32)->vec4<f32> {
+    let a=procedural_data.items[at];let b=procedural_data.items[at+1u];let c=procedural_data.items[at+2u];
+    if a.x<=0.0 {return vec4<f32>(0.0,0.0,0.5,0.5);}
+    let seed=u32(a.z)|(u32(a.w)<<16u);var mask=1.0;
+    if a.x<1.0 {
+        var q=p/a.y;
+        if b.x>0.0 {let low=q*0.6;q+=(vec3<f32>(value_noise(low,seed+11u),value_noise(low,seed+23u),value_noise(low,seed+37u))-0.5)*(b.x*0.9);}
+        let density=mix(value_noise(q,seed),value_noise(q*2.0,seed+53u),0.4*b.x);
+        let score=smoothstep(0.15,0.85,density);let edge=b.y+min(0.3,footprint/a.y);
+        let threshold=(1.0+edge)-(1.0+2.0*edge)*a.x;mask=smoothstep(threshold-edge,threshold+edge,score);
+    }
+    if mask==0.0 {return vec4<f32>(0.0,0.0,0.5,0.5);}
+    let q=p/b.w;let lump=0.65*value_noise(q,seed+101u)+0.35*value_noise(q*2.0,seed+173u);
+    let raw=value_noise(p/c.x,seed+307u);let grain=1.0-abs(2.0*raw-1.0);let fade=1.0-smoothstep(0.35,0.8,footprint/c.x);
+    let micro=mix(0.5,grain,fade);
+    return vec4<f32>(mask,mask*b.z*(0.3+0.7*lump),micro,clamp(0.2+0.55*micro+0.25*lump,0.0,1.0));
+}
 fn anatomy_sample(info:vec4<u32>,p:vec3<f32>,dx:vec3<f32>,dy:vec3<f32>,hits:AnatomyHits)->SurfaceSample {
     let at=info.w;let header=procedural_data.items[at];let capsules=at+5u+3u*u32(header.x);let tile=procedural_data.items[info.y].xy;
     let young=procedural_data.items[at+1u];let mature=procedural_data.items[at+2u];let evolution=procedural_data.items[at+3u];let growth_response=procedural_data.items[at+4u].x;
@@ -654,7 +673,18 @@ fn anatomy_sample(info:vec4<u32>,p:vec3<f32>,dx:vec3<f32>,dy:vec3<f32>,hits:Anat
         }
         result.color+=sample.color*weight;result.response+=sample.response*weight;result.emission+=sample.emission*weight;total+=weight;
     }
-    return SurfaceSample(result.color/max(total,1e-20),result.response/max(total,1e-20),result.emission/max(total,1e-20));
+    var surface=SurfaceSample(result.color/max(total,1e-20),result.response/max(total,1e-20),result.emission/max(total,1e-20));
+    let coating=u32(procedural_data.items[at+4u].z);
+    if coating>0u && header.w<0.5 && procedural_data.items[at+coating].x>0.0 {
+        let field=moss_field(at+coating,p,max(length(dx),length(dy)));let properties=procedural_data.items[at+coating+2u];
+        let dark=procedural_data.items[at+coating+3u].xyz;let light=procedural_data.items[at+coating+4u].xyz;
+        surface.color=vec4<f32>(mix(surface.color.xyz,mix(dark,light,field.w),field.x),mix(surface.color.w,properties.z,field.x));
+        let bark=(surface.response.y-0.5)*procedural_data.items[at+4u].w;
+        let height=mix(bark,(field.z-0.5)*properties.y,field.x);
+        surface.response.y=clamp(0.5+height/max(procedural_data.items[info.y+1u].x,1e-12),0.0,1.0);
+        surface.response.x*=1.0-field.x;surface.response.w=mix(surface.response.w,0.97,field.x);surface.emission*=1.0-field.x;
+    }
+    return surface;
 }
 
 fn recipe_uv(rest:vec3<f32>,domain:vec4<f32>)->vec2<f32> {
