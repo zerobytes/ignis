@@ -72,6 +72,12 @@ available only after compilation succeeds. The checkout and build volume must
 remain accessible; this is a local development installation, not a portable
 distribution bundle.
 
+When `land_of_survivors_app` has been built, the same installer links its current
+example executable inside this bundle. `open -n /Applications/Ignis.app --args --game`
+opens the game's title/character flow; `--game --play` enters with the
+selected character. No second installed app or binary copy is created. The game
+launcher `games/land-of-survivors/app.py` uses this installed entry when available.
+
 Do not create additional installed apps for demos or modes. The Play and Wind
 launchers use the same bundle and pass their scene/mode as arguments. Explicit
 launcher arguments are passed through unchanged, with the checkout root set;

@@ -40,9 +40,19 @@ def install(root=None):
     # successful build, so a hard link would silently retain the previous build.
     temporary.symlink_to(binary)
     os.replace(temporary, macos / 'ignis')
+    game = root / 'target/release/examples/land_of_survivors_app'
+    if game.is_file():
+        temporary = macos / '.game-link'
+        temporary.unlink(missing_ok=True)
+        temporary.symlink_to(game)
+        os.replace(temporary, macos / 'land-of-survivors')
     temporary = macos / '.launch'
     temporary.write_text(
         '#!/bin/sh\n'
+        'if [ "$1" = "--game" ]; then\n'
+        '  shift\n'
+        '  exec "$(dirname "$0")/land-of-survivors" "$@"\n'
+        'fi\n'
         'if [ "$#" -eq 0 ]; then set -- --editor; fi\n'
         'exec "$(dirname "$0")/ignis" --root '
         + shlex.quote(str(root)) + ' "$@"\n', encoding='utf-8'
