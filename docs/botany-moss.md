@@ -183,3 +183,12 @@ Current direct authoring on release `f87116a5287c3d65` returned
 41.7736961% sampled coverage and 2.4585759 mm maximum vertex offset. Native
 close/overview images were inspected. Release build and Clippy completed; the
 same five unrelated style warnings remain. No tests or harnesses were added.
+
+## Reference-driven colony geometry
+
+The user's later reference2/reference3 rejected the material-only appearance.
+Optional source-owned cushions, shoots and blades are now documented in
+[botany-moss-tufts.md](botany-moss-tufts.md), with the reference inventory in
+[botany-moss-reference.md](botany-moss-reference.md). Those additions require
+Recipe25 / Scene129 / replay139. Earlier captures and measurements above describe
+the earlier material study; they are not evidence of final reference fidelity.
