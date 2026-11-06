@@ -71,9 +71,20 @@ pub fn export(scene: &Scene, out: &Path) -> Result<(), Box<dyn std::error::Error
         }
         tex.flush()?;
         pbr.flush()?;
+        let rest = g.material_coordinates.as_ref().unwrap_or(&g.positions);
+        if let Some(moss) = &domain.moss {
+            let mut file = BufWriter::new(fs::File::create(out.join("wood.moss"))?);
+            for p in rest {
+                let field = moss.sample(Vec3::from(*p), 0.);
+                floats(&mut file, [field.mask, field.variation, field.micro])?;
+            }
+            file.flush()?;
+        } else if out.join("wood.moss").exists() {
+            fs::remove_file(out.join("wood.moss"))?;
+        }
         let mut charts = BufWriter::new(fs::File::create(out.join("wood.charts"))?);
         for (face, tri) in g.triangles.iter().enumerate() {
-            let points = tri.map(|i| Vec3::from(g.positions[i as usize]));
+            let points = tri.map(|i| Vec3::from(rest[i as usize]));
             let hits = domain.hits((points[0] + points[1] + points[2]) / 3.);
             for point in points {
                 let mut data = [[0f32; 3]; 6];
@@ -102,7 +113,7 @@ pub fn export(scene: &Scene, out: &Path) -> Result<(), Box<dyn std::error::Error
         fs::write(
             out.join("bark.json"),
             serde_json::to_vec_pretty(
-                &serde_json::json!({"resolution":fixed.resolution,"height_m":material.recipe.height_m,"roughness":0.93,"pbr_map":"bark.pbr32f","bridge":"native fixed base field; six anatomical projections evaluated from face-local frames; mature appearance approximation"}),
+                &serde_json::json!({"resolution":fixed.resolution,"height_m":material.height_m(),"bark_height_m":material.recipe.height_m,"moss":domain.moss,"roughness":0.93,"pbr_map":"bark.pbr32f","bridge":"native fixed base field; six anatomical projections evaluated from face-local frames; mature appearance approximation"}),
             )?,
         )?;
     }

@@ -18,6 +18,7 @@ def profile(config=CONFIG):
     material['relief']='bump'
     result=dict(material=material,evolution=cfg['evolution'],blend_m=cfg['blend_m'],initial_radius_m=cfg['initial_radius_m'],resolution=cfg['resolution'],diagnostic=False,renewals=[])
     if cfg.get('continuous_frames',False):result['continuous_frames']=True
+    if cfg.get('moss') is not None:result['moss']=cfg['moss']
     return result
 
 def main():
@@ -26,6 +27,7 @@ def main():
     parser.add_argument('--scene',default='artifacts/ancestral-regeneration/ramified-current.scene.json')
     parser.add_argument('--config',type=Path,default=CONFIG)
     parser.add_argument('--output',type=Path,default=OUT)
+    parser.add_argument('--moss-coverage',type=float,help='Override source moss density, from 0 to 1')
     parser.add_argument('--age',type=float,default=180.)
     parser.add_argument('--label',default='adult')
     parser.add_argument('--skip-grid',action='store_true',help='Skip the additional diagnostic-surface extraction')
@@ -40,7 +42,11 @@ def main():
     recipe['settings']['surface']=profile(config)
     recipe['settings']['surface']['renewals']=previous_surface.get('renewals',[])
     recipe['settings']['age_years']=args.age
+    if args.moss_coverage is not None:
+        if not 0<=args.moss_coverage<=1:parser.error('moss coverage requires 0..1')
+        recipe['settings']['surface'].setdefault('moss',{})['coverage']=args.moss_coverage
     if recipe['settings']['surface'].get('continuous_frames',False):recipe['version']=max(recipe['version'],22)
+    if recipe['settings']['surface'].get('moss') is not None:recipe['version']=max(recipe['version'],23)
     if recipe.get('wood_details'):recipe['wood_details']['age_years']=args.age
     # Keep the existing presentation and ground, start a fresh native individual.
     scene=json.loads((ROOT/args.scene).read_text());parts={recipe['prefix']+'_wood',recipe['prefix']+'_leaves'}

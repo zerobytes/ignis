@@ -83,6 +83,8 @@ pub struct Segment {
 pub struct Domain {
     #[serde(default, skip_serializing_if = "is_false")]
     pub continuous_frames: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub moss: Option<super::moss::Moss>,
     pub segments: Vec<Segment>,
     pub blend_m: f32,
     pub evolution: Evolution,
@@ -93,7 +95,8 @@ pub struct Domain {
 }
 impl PartialEq for Domain {
     fn eq(&self, b: &Self) -> bool {
-        self.continuous_frames == b.continuous_frames
+        self.moss == b.moss
+            && self.continuous_frames == b.continuous_frames
             && self.segments == b.segments
             && self.blend_m == b.blend_m
             && self.evolution == b.evolution
@@ -130,6 +133,7 @@ impl Domain {
     ) -> Self {
         Self {
             continuous_frames: false,
+            moss: None,
             segments,
             blend_m,
             evolution,
@@ -139,6 +143,9 @@ impl Domain {
     }
     pub fn validate(&self) -> Result<()> {
         self.evolution.validate()?;
+        if let Some(m) = &self.moss {
+            m.validate()?;
+        }
         if self.segments.is_empty()
             || self.segments.len() > MAX_SEGMENTS
             || !self.blend_m.is_finite()
@@ -391,9 +398,31 @@ impl Domain {
                 out.emission[i] /= total;
             }
         }
+        if !self.diagnostic
+            && let Some(moss) = &self.moss
+            && moss.coverage > 0.
+        {
+            let f = moss.sample(p, footprint);
+            let carrier = material.height_m().max(1e-12);
+            let bark = (out.response[1] - 0.5) * material.recipe.height_m;
+            out.response[1] = (0.5
+                + (bark * (1. - f.mask) + (f.micro - 0.5) * moss.micro_height_m * f.mask)
+                    / carrier)
+                .clamp(0., 1.);
+            for c in 0..3 {
+                let color = moss.dark[c] + (moss.light[c] - moss.dark[c]) * f.variation;
+                out.color_roughness[c] += (color - out.color_roughness[c]) * f.mask;
+            }
+            out.color_roughness[3] += (moss.roughness - out.color_roughness[3]) * f.mask;
+            out.response[0] *= 1. - f.mask;
+            out.response[3] += (0.97 - out.response[3]) * f.mask;
+            for e in &mut out.emission {
+                *e *= 1. - f.mask;
+            }
+        }
         out
     }
-    pub fn packed(&self) -> Vec<[f32; 4]> {
+    pub fn packed(&self, base_height_m: f32) -> Vec<[f32; 4]> {
         let index = self.index();
         let e = &self.evolution;
         let mut data = vec![
@@ -424,8 +453,18 @@ impl Domain {
             [
                 e.growth_response,
                 u8::from(self.continuous_frames) as f32,
-                0.,
-                0.,
+                if self.moss.is_some() {
+                    (5 + self.index().nodes.len() * 3
+                        + self.segments.len() * if self.continuous_frames { 7 } else { 5 })
+                        as f32
+                } else {
+                    0.
+                },
+                if self.moss.is_some() {
+                    base_height_m
+                } else {
+                    0.
+                },
             ],
         ];
         for n in &index.nodes {
@@ -450,11 +489,19 @@ impl Domain {
                 }
             }
         }
+        if let Some(moss) = &self.moss {
+            data.extend(moss.packed());
+        }
         data
     }
     pub fn storage_words(&self) -> usize {
         5 + self.index().nodes.len() * 3
             + self.segments.len() * if self.continuous_frames { 7 } else { 5 }
+            + if self.moss.is_some() {
+                super::moss::WORDS
+            } else {
+                0
+            }
     }
 }
 impl Index {

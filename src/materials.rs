@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 mod asset_file;
 pub mod anatomy;
+pub mod moss;
 pub mod library;
 pub mod marble;
 pub mod preview;

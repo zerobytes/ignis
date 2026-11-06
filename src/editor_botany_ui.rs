@@ -235,11 +235,27 @@ pub(super) fn properties(
                 && let Ok(asset)=service.engine.scene.meshes.asset(&recipe.parts()[0])
                 && let Some(material)=&asset.material.procedural {
                         let mut base=material.recipe.clone();base.anatomy=None;base.mapping=Default::default();base.relief=crate::materials::recipe::Relief::Bump;base.tile_size=[2.,3.];
-                        state.surface=Some(crate::botany::surface::Profile{continuous_frames:false,material:base,evolution:Default::default(),blend_m:0.15,initial_radius_m:0.005,resolution:Some(1024),diagnostic:false,renewals:vec![]});
+                        state.surface=Some(crate::botany::surface::Profile{moss:None,continuous_frames:false,material:base,evolution:Default::default(),blend_m:0.15,initial_radius_m:0.005,resolution:Some(1024),diagnostic:false,renewals:vec![]});
             }
             if let Some(surface)=&mut state.surface {
                 ui.checkbox(&mut surface.diagnostic,"Grade métrica de inspeção");
                 ui.checkbox(&mut surface.continuous_frames,"Orientação contínua dos veios");
+                ui.collapsing("Musgo procedural",|ui| {
+                    let mut enabled=surface.moss.is_some();if ui.checkbox(&mut enabled,"Adicionar musgo à casca").changed(){surface.moss=enabled.then(Default::default);}
+                    if let Some(m)=&mut surface.moss {
+                        let mut percent=m.coverage*100.;if ui.add(egui::Slider::new(&mut percent,0. ..=100.).text("Cobertura de musgo (%)")).changed(){m.coverage=percent/100.;}
+                        ui.add(egui::Slider::new(&mut m.fragmentation,0. ..=1.).text("Fragmentação das manchas"));
+                        ui.add(egui::Slider::new(&mut m.edge_softness,0.001..=0.3).text("Suavidade das bordas"));
+                        for (label,value) in [("Tamanho das manchas (m)",&mut m.patch_size_m),("Escala dos tufos (m)",&mut m.relief_scale_m),("Escala fina (m)",&mut m.micro_scale_m)] {ui.horizontal(|ui|{ui.label(label);ui.add(egui::DragValue::new(value).range(0.001..=10000.).speed(0.01));});}
+                        ui.horizontal(|ui|{ui.label("Espessura geométrica (m)");ui.add(egui::DragValue::new(&mut m.thickness_m).range(0. ..=10000.).speed(0.001));});
+                        ui.add(egui::Slider::new(&mut m.micro_height_m,0. ..=0.25).text("Microrelevo (m)"));
+                        ui.add(egui::Slider::new(&mut m.roughness,0.2..=1.).text("Rugosidade do musgo"));
+                        ui.horizontal(|ui|{ui.label("Semente do musgo");ui.add(egui::DragValue::new(&mut m.seed));});
+                        for (label,color) in [("Musgo escuro",&mut m.dark),("Musgo claro",&mut m.light)] {ui.horizontal(|ui|{ui.label(label);for value in color {ui.add(egui::DragValue::new(value).range(0. ..=2.).speed(0.01));}});}
+                        if ui.button("Inspecionar cobertura do musgo").clicked(){send(commands,Op::InspectMoss{prefix:recipe.prefix.clone()});}
+                        ui.small("Use Prévia/Aplicar abaixo. Relevo geométrico depende da resolução da fonte; cobertura intermediária é densidade, não área exata.");
+                    }
+                });
                 let [width,length]=&mut surface.material.tile_size;
                 for (label,value) in [("Largura da repetição (m)",width),("Comprimento da repetição (m)",length),("Fusão dos materiais (m)",&mut surface.blend_m),("Raio inicial de referência (m)",&mut surface.initial_radius_m),("Tempo da casca (anos)",&mut surface.evolution.maturity_years)] {
                     ui.horizontal(|ui|{ui.label(label);ui.add(egui::DragValue::new(value).range(0.001..=10000.).speed(0.01));});

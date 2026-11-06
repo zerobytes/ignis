@@ -6,6 +6,32 @@ use crate::materials::{
 };
 use std::sync::{Mutex, OnceLock};
 
+type FieldCache = Vec<(String, Procedural)>;
+static FIELD_CACHE: OnceLock<Mutex<FieldCache>> = OnceLock::new();
+/// Reuse a validated, loaded fixed field when only the 3D coating changes.
+pub(crate) fn remember_field(profile: &Profile, current: &Procedural) -> Result<()> {
+    let mut base = current.clone();
+    base.recipe.anatomy = None;
+    if base.recipe != profile.material
+        || base.fixed.as_ref().map(|f| f.resolution) != profile.resolution
+    {
+        return Ok(());
+    }
+    let key = serde_json::to_string(&(&profile.material, profile.resolution))
+        .map_err(|e| invalid(e.to_string()))?;
+    let mut cache = FIELD_CACHE
+        .get_or_init(|| Mutex::new(vec![]))
+        .lock()
+        .map_err(|_| invalid("Surface cache unavailable"))?;
+    if !cache.iter().any(|(k, _)| k == &key) {
+        if cache.len() >= 2 {
+            cache.remove(0);
+        }
+        cache.push((key, base));
+    }
+    Ok(())
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Renewal {
@@ -17,6 +43,8 @@ pub struct Renewal {
 #[serde(deny_unknown_fields)]
 pub struct Profile {
     pub material: MaterialRecipe,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub moss: Option<crate::materials::moss::Moss>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub continuous_frames: bool,
     pub evolution: Evolution,
@@ -41,6 +69,9 @@ impl Profile {
             ));
         }
         Procedural::runtime(self.material.clone()).validate()?;
+        if let Some(moss) = &self.moss {
+            moss.validate()?;
+        }
         if self.material.relief != crate::materials::recipe::Relief::Bump
             || !self.initial_radius_m.is_finite()
             || self.initial_radius_m <= 0.
@@ -150,13 +181,12 @@ pub(super) fn build(
         profile.diagnostic,
     );
     domain.continuous_frames = profile.continuous_frames;
+    domain.moss = profile.moss.clone();
     domain.validate()?;
     // Cache only the reusable 2D field. Derived anatomy/clocks belong to this snapshot.
-    type Cache = Vec<(String, Procedural)>;
-    static CACHE: OnceLock<Mutex<Cache>> = OnceLock::new();
     let key = serde_json::to_string(&(&profile.material, profile.resolution))
         .map_err(|e| invalid(e.to_string()))?;
-    let mutex = CACHE.get_or_init(|| Mutex::new(vec![]));
+    let mutex = FIELD_CACHE.get_or_init(|| Mutex::new(vec![]));
     let cached = mutex
         .lock()
         .map_err(|_| invalid("Surface cache unavailable"))?

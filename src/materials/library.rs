@@ -244,6 +244,15 @@ pub fn displace(
         .procedural
         .as_ref()
         .ok_or_else(|| invalid("Source has no material recipe"))?;
+    if p.recipe
+        .anatomy
+        .as_ref()
+        .is_some_and(|d| d.moss.as_ref().is_some_and(|m| m.coverage > 0.))
+    {
+        return Err(invalid(
+            "Moss relief belongs to the botanical source; change its coating settings instead of baking it a second time",
+        ));
+    }
     let unique = p.instance(instance);
     let p = unique.as_ref().unwrap_or(p);
     if p.recipe.height_m == 0. {

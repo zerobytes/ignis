@@ -620,6 +620,7 @@ impl Skin {
 
         out
     }
+    pub(super) fn normal_at(&self,p:DVec3)->DVec3 {self.sample(p).g.normalize_or_zero()}
     pub fn active(&self, p: DVec3) -> bool {
         self.sample(p).active > 0.001
     }
