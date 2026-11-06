@@ -307,6 +307,8 @@ pub(super) fn properties(
         changed|=ui.add(egui::Slider::new(&mut draft.settings.leaf_length,0.1..=5.).text("Comprimento das folhas")).changed();
         changed|=ui.add(egui::Slider::new(&mut draft.settings.leaf_width,0.1..=5.).text("Largura das folhas")).changed();
         changed|=ui.add(egui::Slider::new(&mut draft.settings.leaf_density,0. ..=1.).text("Densidade de folhas")).changed();
+        ui.label(format!("{} órgãos sem pai",draft.source.organs.iter().filter(|o|o.parent.is_none()).count()));
+        if ui.checkbox(&mut draft.settings.require_single_root,"Exigir estrutura com um único órgão raiz").changed(){draft.version=draft.version.max(19);changed=true;}
         ui.collapsing("Resolução das lâminas", |ui| {
             let along=ui.add(egui::Slider::new(&mut draft.settings.blade_samples,4..=32).text("Amostras do contorno"));
             let across=ui.add(egui::Slider::new(&mut draft.settings.blade_columns,2..=64).text("Divisões transversais"));
@@ -388,6 +390,32 @@ pub(super) fn properties(
             ui.add(egui::Slider::new(&mut state.edit.length,0.1..=5.).text("Comprimento do órgão"));
             ui.add(egui::Slider::new(&mut state.edit.width,0.1..=5.).text("Largura do órgão"));
             ui.add(egui::DragValue::new(&mut state.edit.radius).range(f64::MIN_POSITIVE..=f64::MAX).speed(0.02).prefix("Multiplicador de raio / espessura "));
+            if let Some(parent)=recipe.source.organs.iter().find(|o|o.id==*id).and_then(|o|o.parent.as_ref()) {
+                ui.label(format!("Suporte: {parent}"));
+                ui.checkbox(&mut state.edit.snap_to_parent,"Ancorar base no suporte (deslocamento deve ser zero)");
+            }
+            if recipe.source.organs.iter().any(|o|o.id==*id && matches!(o.shape,crate::botany::Shape::Axis{..})) {
+                ui.collapsing("Perfil longitudinal de raio",|ui|{
+                    let mut enabled=!state.edit.radius_profile.is_empty();
+                    if ui.checkbox(&mut enabled,"Usar raio por pontos de controle").changed(){state.edit.radius_profile=if enabled {vec![[0.,1.],[1.,1.]]}else{vec![]};}
+                    let count=state.edit.radius_profile.len();let mut remove=None;
+                    for (index,key) in state.edit.radius_profile.iter_mut().enumerate(){ui.horizontal(|ui|{
+                        if index!=0 && index+1!=count {ui.add(egui::DragValue::new(&mut key[0]).speed(0.005).range(0. ..=1.).prefix("Posição "));}else{ui.label(format!("Posição {}",key[0]));}
+                        ui.add(egui::DragValue::new(&mut key[1]).speed(0.02).range(f64::MIN_POSITIVE..=f64::MAX).prefix("Raio relativo "));
+                        if index!=0 && index+1!=count && ui.button("Remover ponto").clicked(){remove=Some(index);}
+                    });}
+                    if let Some(index)=remove{state.edit.radius_profile.remove(index);}
+                    if enabled && count<32 && ui.button("Inserir ponto no maior intervalo").clicked(){
+                        if let Some(index)=state.edit.radius_profile.windows(2).enumerate().max_by(|(_,a),(_,b)|(a[1][0]-a[0][0]).total_cmp(&(b[1][0]-b[0][0]))).map(|(i,_)|i){let a=state.edit.radius_profile[index];let b=state.edit.radius_profile[index+1];state.edit.radius_profile.insert(index+1,[(a[0]+b[0])*0.5,(a[1]+b[1])*0.5]);}
+                    }
+                    ui.label("Os pontos devem permanecer em ordem. Aplicar ajuste ao órgão publica o perfil.");
+                });
+            }
+            if state.edit.snap_to_parent || !state.edit.radius_profile.is_empty(){ui.horizontal(|ui|{
+                if ui.button("Prévia do encaixe / perfil").clicked(){let mut r=recipe.clone();r.version=r.version.max(19);r.edits.insert(id.clone(),state.edit.clone());send(commands,Op::Preview{recipe:Box::new(r),policy:ManualPolicy::Preserve});}
+                if ui.button("Aplicar encaixe / perfil").clicked(){send(commands,Op::EditOrgan{prefix:recipe.prefix.clone(),organ:id.clone(),edit:state.edit.clone()});}
+                if ui.button("Cancelar encaixe / perfil").clicked(){state.edit=recipe.edits.get(id).cloned().unwrap_or_default();send(commands,Op::CancelPreview);}
+            });}
             if let Some(crate::botany::Shape::Axis{radius,tip_ratio,..})=recipe.source.organs.iter().find(|o|o.id==*id).map(|o|&o.shape)
                 && let Some(action)=crate::botany::wood_surface::ui::editor(ui,&mut state.edit,*radius,*tip_ratio) {
                 use crate::botany::wood_surface::ui::Action;

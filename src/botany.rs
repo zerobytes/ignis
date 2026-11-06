@@ -29,7 +29,7 @@ pub mod roots;
 pub mod wood_bundle;
 pub mod wood_details;
 pub mod wood_surface;
-pub const VERSION: u16 = 18;
+pub const VERSION: u16 = 19;
 pub const LIVING_SCENE_VERSION: u32 = 121;
 fn one() -> f64 {
     1.
@@ -39,6 +39,9 @@ fn is_zero(v: &f64) -> bool {
 }
 fn is_one(v: &f64) -> bool {
     *v == 1.
+}
+fn is_false(v: &bool) -> bool {
+    !*v
 }
 pub const MAX_SOURCE_BYTES: usize = 96 * 1024 * 1024;
 pub const MAX_ORGANS: usize = 65536;
@@ -132,6 +135,8 @@ pub enum Outline {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub require_single_root: bool,
     #[serde(default, skip_serializing_if = "crate::materials::Shadows::is_default")]
     pub shadows: crate::materials::Shadows,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -168,6 +173,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            require_single_root: false,
             shadows: Default::default(),
             age_years: None,
             vigor: 1.,
@@ -199,6 +205,11 @@ fn is_default_blade_columns(v: &u8) -> bool {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct OrganEdit {
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub snap_to_parent: bool,
+    /// Explicit [longitudinal parameter, radius multiplier] keys for axes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub radius_profile: Vec<[f64; 2]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub blade_surface: Option<blade_surface::Surface>,
     pub offset: [f64; 3],
@@ -222,6 +233,8 @@ pub struct OrganEdit {
 impl Default for OrganEdit {
     fn default() -> Self {
         Self {
+            snap_to_parent: false,
+            radius_profile: vec![],
             blade_surface: None,
             offset: [0.; 3],
             rotation: [0.; 3],
@@ -662,6 +675,23 @@ impl Recipe {
             return Err(invalid("Botanical shadow settings require recipe16"));
         }
         self.source.validate()?;
+        if self.settings.require_single_root {
+            if self.version < 19 {
+                return Err(invalid("Connected botanical structures require recipe19"));
+            }
+            if self
+                .source
+                .organs
+                .iter()
+                .filter(|o| o.parent.is_none())
+                .count()
+                != 1
+            {
+                return Err(invalid(
+                    "This botanical structure requires exactly one root organ; connect its independent organs to their supports",
+                ));
+            }
+        }
         if self.version < 4
             && self
                 .source
@@ -786,6 +816,38 @@ impl Recipe {
             let archived_edit = !ids.contains(id.as_str()) && archived.contains(id.as_str());
             let woody = woody_ids.contains(id.as_str()) || archived_edit;
             e.deformation.validate()?;
+            if e.snap_to_parent
+                && (self.version < 19
+                    || e.offset != [0.; 3]
+                    || !self
+                        .source
+                        .organs
+                        .iter()
+                        .any(|o| o.id == *id && o.parent.is_some()))
+            {
+                return Err(invalid(
+                    "Pinned botanical bases require recipe19, an existing parent and zero translation offset",
+                ));
+            }
+            if !e.radius_profile.is_empty() {
+                if self.version < 19
+                    || !woody
+                    || e.wood_surface.is_some()
+                    || e.wood_bundle.is_some()
+                    || e.radius_profile.len() < 2
+                    || e.radius_profile.len() > 32
+                    || e.radius_profile[0][0] != 0.
+                    || e.radius_profile.last().unwrap()[0] != 1.
+                    || e.radius_profile
+                        .iter()
+                        .any(|k| !finite(k) || !(0. ..=1.).contains(&k[0]) || k[1] <= 0.)
+                    || e.radius_profile.windows(2).any(|k| k[1][0] <= k[0][0])
+                {
+                    return Err(invalid(
+                        "Axis radius profiles require recipe19, 2..32 increasing positive keys spanning0..1, and no competing wood surface or cable volume",
+                    ));
+                }
+            }
             if let Some(surface) = &e.blade_surface {
                 if self.version < 18 || woody {
                     return Err(invalid("Blade surface requires recipe18 and a blade organ"));

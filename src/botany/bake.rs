@@ -28,6 +28,7 @@ pub struct Pose {
     pub samples: Vec<Frame>,
     pub length: f64,
     pub radius: f64,
+    pub radius_profile: Vec<[f64; 2]>,
     pub width: f64,
     pub flare: f64,
     pub stiffness: f64,
@@ -80,9 +81,20 @@ impl Pose {
                 ellipticity,
                 ..
             } => {
-                let r = self.radius
-                    * (tip_ratio
-                        + (1. - tip_ratio) * (1. - u).powf(source.organs[self.source].taper_power));
+                let taper = if self.radius_profile.is_empty() {
+                    tip_ratio
+                        + (1. - tip_ratio) * (1. - u).powf(source.organs[self.source].taper_power)
+                } else {
+                    let i = self
+                        .radius_profile
+                        .partition_point(|k| k[0] < u)
+                        .saturating_sub(1)
+                        .min(self.radius_profile.len() - 2);
+                    let [a, b] = [self.radius_profile[i], self.radius_profile[i + 1]];
+                    let t = ((u - a[0]) / (b[0] - a[0])).clamp(0., 1.);
+                    a[1] + (b[1] - a[1]) * t * t * (3. - 2. * t)
+                };
+                let r = self.radius * taper;
                 let r = r * (1. + self.flare * (1. - u).powi(6));
                 (r, r * ellipticity)
             }
@@ -233,8 +245,12 @@ fn poses_impl(recipe: &Recipe, detailed_surfaces: bool) -> Result<Vec<Pose>> {
             if o.connection == Connection::Basal {
                 transform = DMat3::IDENTITY;
             }
-            origin = new.p + transform * (origin - old_frame.p);
-            if matches!(o.shape, Shape::Blade { .. }) {
+            origin = if edit.snap_to_parent {
+                new.p
+            } else {
+                new.p + transform * (origin - old_frame.p)
+            };
+            if !edit.snap_to_parent && matches!(o.shape, Shape::Blade { .. }) {
                 let direction = transform * initial[0].t;
                 let radial = direction - new.t * direction.dot(new.t);
                 if radial.length_squared() > 1e-12 {
@@ -438,6 +454,7 @@ fn poses_impl(recipe: &Recipe, detailed_surfaces: bool) -> Result<Vec<Pose>> {
             samples,
             length,
             radius,
+            radius_profile: edit.radius_profile.clone(),
             width,
             flare,
             stiffness,
@@ -1314,7 +1331,12 @@ fn tube(
         .chain(windows.iter().flat_map(|(a, c)| [*a, *c]))
         .map(metric)
         .collect();
-    let detail_coordinates = super::wood_details::coordinates(pose);
+    let mut detail_coordinates = super::wood_details::coordinates(pose);
+    // Radius landmarks describe anatomy, rather than optional display detail.
+    // Preserve their rings even when an LOD lowers ordinary axial sampling.
+    detail_coordinates.extend(pose.radius_profile.iter().map(|k| k[0]));
+    detail_coordinates.sort_by(f64::total_cmp);
+    detail_coordinates.dedup();
     let mut coordinates: Vec<_> = (0..=steps)
         .map(|i| i as f64 / steps as f64)
         .filter(|u| *u >= start && *u <= end && !windows.iter().any(|(a, c)| *u > *a && *u < *c))
