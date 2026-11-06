@@ -235,10 +235,11 @@ pub(super) fn properties(
                 && let Ok(asset)=service.engine.scene.meshes.asset(&recipe.parts()[0])
                 && let Some(material)=&asset.material.procedural {
                         let mut base=material.recipe.clone();base.anatomy=None;base.mapping=Default::default();base.relief=crate::materials::recipe::Relief::Bump;base.tile_size=[2.,3.];
-                        state.surface=Some(crate::botany::surface::Profile{material:base,evolution:Default::default(),blend_m:0.15,initial_radius_m:0.005,resolution:Some(1024),diagnostic:false,renewals:vec![]});
+                        state.surface=Some(crate::botany::surface::Profile{continuous_frames:false,material:base,evolution:Default::default(),blend_m:0.15,initial_radius_m:0.005,resolution:Some(1024),diagnostic:false,renewals:vec![]});
             }
             if let Some(surface)=&mut state.surface {
                 ui.checkbox(&mut surface.diagnostic,"Grade métrica de inspeção");
+                ui.checkbox(&mut surface.continuous_frames,"Orientação contínua dos veios");
                 let [width,length]=&mut surface.material.tile_size;
                 for (label,value) in [("Largura da repetição (m)",width),("Comprimento da repetição (m)",length),("Fusão dos materiais (m)",&mut surface.blend_m),("Raio inicial de referência (m)",&mut surface.initial_radius_m),("Tempo da casca (anos)",&mut surface.evolution.maturity_years)] {
                     ui.horizontal(|ui|{ui.label(label);ui.add(egui::DragValue::new(value).range(0.001..=10000.).speed(0.01));});

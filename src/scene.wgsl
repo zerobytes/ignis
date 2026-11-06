@@ -573,6 +573,7 @@ fn recipe_sample(info:vec4<u32>,uv:vec2<f32>,footprint:f32)->SurfaceSample {
 struct AnatomyHits { ids:vec4<u32>,groups:vec4<u32>,distances:vec4<f32>,count:u32, };
 fn anatomy_hits(at:u32,p:vec3<f32>)->AnatomyHits {
     let header=procedural_data.items[at];let nodes=u32(header.x);let capsules=at+5u+3u*nodes;
+    let continuous=procedural_data.items[at+4u].y>0.5;let stride=select(5u,7u,continuous);
     var result=AnatomyHits(vec4<u32>(0u),vec4<u32>(0u),vec4<f32>(1e30),0u);
     var node=0u;var best=1e30;
     loop {
@@ -581,7 +582,7 @@ fn anatomy_hits(at:u32,p:vec3<f32>)->AnatomyHits {
         let bound=length(max(max(lo.xyz-p,p-hi.xyz),vec3<f32>(0.0)))-hi.w;
         if bound>best+4.0*header.z {node=u32(lo.w);continue;}
         for(var i=0u;i<u32(leaf.y);i++) {
-            let id=u32(leaf.x)+i;let base=capsules+5u*id;let a=procedural_data.items[base];let b=procedural_data.items[base+1u];let frame=procedural_data.items[base+2u];
+            let id=u32(leaf.x)+i;let base=capsules+stride*id;let a=procedural_data.items[base];let b=procedural_data.items[base+1u];let frame=procedural_data.items[base+2u];
             let ab=b.xyz-a.xyz;let t=clamp(dot(p-a.xyz,ab)/dot(ab,ab),0.0,1.0);let d=length(p-a.xyz-ab*t)-mix(a.w,b.w,t);best=min(best,d);
             var slot=result.count;
             for(var j=0u;j<result.count;j++) {if result.groups[j]==u32(frame.w) {slot=j;break;}}
@@ -605,15 +606,34 @@ fn anatomy_grid(uv:vec2<f32>,footprint:f32)->f32 {
     let q=abs(fract(uv/0.25)-0.5);let edge=max(q.x,q.y);let aa=min(0.04,footprint/0.25);
     return mix(0.85,0.08,smoothstep(0.46-aa,0.48+aa,edge));
 }
+fn anatomy_rotate(q:vec4<f32>,p:vec3<f32>)->vec3<f32> {
+    return p+2.0*cross(q.xyz,cross(q.xyz,p)+q.w*p);
+}
 fn anatomy_sample(info:vec4<u32>,p:vec3<f32>,dx:vec3<f32>,dy:vec3<f32>,hits:AnatomyHits)->SurfaceSample {
     let at=info.w;let header=procedural_data.items[at];let capsules=at+5u+3u*u32(header.x);let tile=procedural_data.items[info.y].xy;
     let young=procedural_data.items[at+1u];let mature=procedural_data.items[at+2u];let evolution=procedural_data.items[at+3u];let growth_response=procedural_data.items[at+4u].x;
+    let continuous=procedural_data.items[at+4u].y>0.5;let stride=select(5u,7u,continuous);
+    var distances=hits.distances;var nearest=hits.distances.x;var farthest=nearest;
+    if continuous {
+        nearest=1e30;farthest=-1e30;
+        for(var i=0u;i<hits.count;i++) {
+            let base=capsules+stride*hits.ids[i];let a=procedural_data.items[base];let b=procedural_data.items[base+1u];
+            let ab=b.xyz-a.xyz;let t=clamp(dot(p-a.xyz,ab)/dot(ab,ab),0.0,1.0);
+            let d=length(p-a.xyz-ab*t)-mix(a.w,b.w,t);distances[i]=d;nearest=min(nearest,d);farthest=max(farthest,d);
+        }
+    }
     var result=SurfaceSample(vec4<f32>(0.0),vec4<f32>(0.0),vec4<f32>(0.0));var total=0.0;
     for(var i=0u;i<hits.count;i++) {
-        let base=capsules+5u*hits.ids[i];let a=procedural_data.items[base];let b=procedural_data.items[base+1u];let frame=procedural_data.items[base+2u];let arc=procedural_data.items[base+3u];let clocks=procedural_data.items[base+4u];
-        let ab=b.xyz-a.xyz;let tangent=normalize(ab);let n=frame.xyz;let binormal=cross(tangent,n);let delta=p-a.xyz;let t=clamp(dot(delta,ab)/dot(ab,ab),0.0,1.0);
+        let base=capsules+stride*hits.ids[i];let a=procedural_data.items[base];let b=procedural_data.items[base+1u];let frame=procedural_data.items[base+2u];let arc=procedural_data.items[base+3u];let clocks=procedural_data.items[base+4u];
+        let ab=b.xyz-a.xyz;var tangent=normalize(ab);var n=frame.xyz;var binormal=cross(tangent,n);let delta=p-a.xyz;let t=clamp(dot(delta,ab)/dot(ab,ab),0.0,1.0);
         let arc_gain=(arc.y-arc.x)/length(ab);
-        let q=vec2<f32>(dot(delta,n),dot(delta,binormal));let v=arc.x+dot(delta,tangent)*arc_gain;let powers=q*q*q*q;let w=powers.y/max(powers.x+powers.y,1e-16);
+        var q=vec2<f32>(dot(delta,n),dot(delta,binormal));var v=arc.x+dot(delta,tangent)*arc_gain;
+        if continuous {
+            let rotation=normalize(mix(procedural_data.items[base+5u],procedural_data.items[base+6u],t));
+            n=anatomy_rotate(rotation,vec3<f32>(1.0,0.0,0.0));binormal=anatomy_rotate(rotation,vec3<f32>(0.0,1.0,0.0));tangent=anatomy_rotate(rotation,vec3<f32>(0.0,0.0,1.0));
+            let radial=delta-ab*t;q=vec2<f32>(dot(radial,n),dot(radial,binormal));v=mix(arc.x,arc.y,t)+dot(radial,tangent)*arc_gain;
+        }
+        let powers=q*q*q*q;let w=powers.y/max(powers.x+powers.y,1e-16);
         let du=vec2<f32>(dot(dx,n),dot(dx,tangent)*arc_gain)/tile;let dv=vec2<f32>(dot(dy,n),dot(dy,tangent)*arc_gain)/tile;
         let du2=vec2<f32>(dot(dx,binormal),dot(dx,tangent)*arc_gain)/tile;let dv2=vec2<f32>(dot(dy,binormal),dot(dy,tangent)*arc_gain)/tile;
         let fp=max(length(du),length(dv));let fp2=max(length(du2),length(dv2));
@@ -627,7 +647,11 @@ fn anatomy_sample(info:vec4<u32>,p:vec3<f32>,dx:vec3<f32>,dy:vec3<f32>,hits:Anat
             sample.color=vec4<f32>(sample.color.xyz*mix(young.xyz,mature.xyz,m)*(1.0-0.35*evolution.w),clamp(sample.color.w-evolution.z+mix(evolution.y,evolution.z,m)-0.2*evolution.w,0.2,1.0));
             sample.response.y=clamp(0.5+(sample.response.y-0.5)*gain,0.0,1.0);
         }
-        let distance=length(delta-ab*t)-mix(a.w,b.w,t);let weight=exp(-(distance-hits.distances.x)/header.z);
+        let distance=length(delta-ab*t)-mix(a.w,b.w,t);var weight=exp(-(distance-hits.distances.x)/header.z);
+        if continuous {
+            weight=exp(-(distances[i]-nearest)/header.z);
+            if hits.count==3u && farthest-nearest>1e-5 {let window=clamp((farthest-distances[i])/(farthest-nearest),0.0,1.0);weight*=window*window*(3.0-2.0*window);}
+        }
         result.color+=sample.color*weight;result.response+=sample.response*weight;result.emission+=sample.emission*weight;total+=weight;
     }
     return SurfaceSample(result.color/max(total,1e-20),result.response/max(total,1e-20),result.emission/max(total,1e-20));

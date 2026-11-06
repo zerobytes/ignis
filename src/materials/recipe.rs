@@ -493,8 +493,12 @@ fn field(uv: [f32; 2], n: [i32; 2], seed: u32, kind: Field, aa: f32) -> f32 {
 }
 impl Recipe {
     pub(crate) fn required_scene_version(&self) -> u32 {
-        if self.anatomy.is_some() {
-            super::anatomy::SCENE_VERSION
+        if let Some(domain) = &self.anatomy {
+            if domain.continuous_frames {
+                super::anatomy::FRAMED_SCENE_VERSION
+            } else {
+                super::anatomy::SCENE_VERSION
+            }
         } else if !self.mapping.is_planar()
             || self
                 .layers

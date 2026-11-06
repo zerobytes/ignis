@@ -81,7 +81,14 @@ def bark_material():
     image.pack()
     mat, tree, output = material('Native bark field · anatomical render bridge')
     n, links = tree.nodes, tree.links
-    colors, heights = [], []
+    pbr_image = None
+    if cfg.get('pbr_map'):
+        pbr_image = bpy.data.images.new('Native roughness occlusion metalness', width=resolution, height=resolution, alpha=True, float_buffer=True)
+        pbr_image.colorspace_settings.name = 'Non-Color'
+        pbr_image.alpha_mode = 'CHANNEL_PACKED'
+        pbr_image.pixels.foreach_set(np.fromfile(OUT / cfg['pbr_map'], dtype='<f4'))
+        pbr_image.pack()
+    colors, heights, roughness = [], [], []
     for index in range(6):
         attr = n.new('ShaderNodeAttribute')
         attr.attribute_name = f'AnatomicalChart{index}'
@@ -102,6 +109,18 @@ def bark_material():
         links.new(tex.outputs['Alpha'], height.inputs[0])
         links.new(uv.outputs['Z'], height.inputs[1])
         heights.append(height.outputs[0])
+        if pbr_image is not None:
+            pbr = n.new('ShaderNodeTexImage')
+            pbr.image = pbr_image
+            pbr.extension = 'REPEAT'
+            links.new(attr.outputs['Vector'], pbr.inputs['Vector'])
+            channels = n.new('ShaderNodeSeparateColor')
+            links.new(pbr.outputs['Color'], channels.inputs[0])
+            weighted_roughness = n.new('ShaderNodeMath')
+            weighted_roughness.operation = 'MULTIPLY'
+            links.new(channels.outputs[0], weighted_roughness.inputs[0])
+            links.new(uv.outputs['Z'], weighted_roughness.inputs[1])
+            roughness.append(weighted_roughness.outputs[0])
     def add(sockets, vector=False):
         result = sockets[0]
         for value in sockets[1:]:
@@ -118,7 +137,10 @@ def bark_material():
     source = json.loads((OUT/'current.ignis-botany').read_text())
     tint.inputs[1].default_value = source['settings']['bark_color']
     links.new(tint.outputs[0], principled.inputs['Base Color'])
-    principled.inputs['Roughness'].default_value = cfg['roughness']
+    if roughness:
+        links.new(add(roughness), principled.inputs['Roughness'])
+    else:
+        principled.inputs['Roughness'].default_value = cfg['roughness']
     principled.inputs['Specular IOR Level'].default_value = .28
     bump = n.new('ShaderNodeBump')
     bump.inputs['Distance'].default_value = cfg['height_m'] * 1.09
@@ -127,6 +149,41 @@ def bark_material():
     links.new(bump.outputs['Normal'], principled.inputs['Normal'])
     links.new(principled.outputs[0], output.inputs['Surface'])
     return mat
+
+
+
+def export_material_maps(scene):
+    """Export the native fixed field; no new texture synthesis in Blender."""
+    source = json.loads((OUT / 'current.ignis-botany').read_text())
+    cfg = json.loads((OUT / 'bark.json').read_text())
+    size = cfg['resolution']
+    field = np.fromfile(OUT / 'bark.rgba32f', dtype='<f4').reshape(size, size, 4)
+    linear = np.clip(field[:, :, :3] * source['settings']['bark_color'], 0, 1)
+    srgb = np.where(linear <= .0031308, linear * 12.92, 1.055 * linear ** (1 / 2.4) - .055)
+    channels = {'basecolor': srgb, 'height': np.repeat(field[:, :, 3:4], 3, axis=2)}
+    if cfg.get('pbr_map'):
+        pbr = np.fromfile(OUT / cfg['pbr_map'], dtype='<f4').reshape(size, size, 4)
+        channels['roughness'] = np.repeat(pbr[:, :, 0:1], 3, axis=2)
+        channels['occlusion'] = np.repeat(pbr[:, :, 1:2], 3, axis=2)
+    view = scene.view_settings
+    transform, look, exposure = view.view_transform, view.look, view.exposure
+    view.view_transform = 'Raw'
+    view.look = 'None'
+    view.exposure = 0
+    scene.render.image_settings.file_format = 'PNG'
+    scene.render.image_settings.color_depth = '16'
+    for name, rgb in channels.items():
+        rgba = np.concatenate((rgb, np.ones((size, size, 1), dtype=np.float32)), axis=2)
+        image = bpy.data.images.new(f'Export {name}', width=size, height=size, alpha=True, float_buffer=True)
+        image.colorspace_settings.name = 'Non-Color'
+        image.pixels.foreach_set(np.asarray(rgba, dtype=np.float32).ravel())
+        image.save_render(str(OUT / f'{name}.png'), scene=scene)
+        bpy.data.images.remove(image)
+    view.view_transform = transform
+    view.look = look
+    view.exposure = exposure
+    report = dict(resolution=size, tile_size_m=source['settings']['surface']['material']['tile_size'], height_m=cfg['height_m'], basecolor='sRGB including instance bark tint', data_maps='linear 16-bit PNG; height normalized, roughness and authored indirect occlusion', evolution='template field; surface age/growth remain in native procedural source', files=[f'{name}.png' for name in channels])
+    (OUT / 'maps.json').write_text(json.dumps(report, indent=2) + '\n')
 
 
 def leaves_material():
@@ -254,6 +311,7 @@ def build():
     scene.world.node_tree.nodes['Background'].inputs['Color'].default_value = (.32, .43, .57, 1)
     scene.world.node_tree.nodes['Background'].inputs['Strength'].default_value = .28
     plant, bounds = import_native()
+    export_material_maps(scene)
     bpy.ops.mesh.primitive_plane_add(size=2200, location=(0, 0, -.04))
     ground = bpy.context.object
     ground.name = 'Presentation ground'
@@ -304,7 +362,7 @@ def build():
     return scene
 
 
-def render(scene, final=False, detail=False):
+def render(scene, final=False, detail=False, output_name=None):
     devices = render_device(scene)
     atmosphere(scene)
     if not detail:
@@ -323,13 +381,14 @@ def render(scene, final=False, detail=False):
     image = bpy.data.images['Render Result']
     scene.render.image_settings.file_format = 'PNG'
     scene.render.image_settings.color_depth = '16'
-    image.save_render(str(OUT/('roots-detail.png' if detail else 'hero.png' if final else 'preview.png')), scene=scene)
+    stem = output_name or ('roots-detail' if detail else 'hero' if final else 'preview')
+    image.save_render(str(OUT/f'{stem}.png'), scene=scene)
     if final:
         scene.render.image_settings.file_format = 'OPEN_EXR'
         scene.render.image_settings.color_depth = '32'
         scene.render.image_settings.exr_codec = 'ZIP'
-        image.save_render(str(OUT/('roots-detail.exr' if detail else 'hero.exr')), scene=scene)
-    result = dict(render='detail' if detail else 'final' if final else 'preview', seconds=time.monotonic()-start, samples=scene.cycles.samples, adaptive_threshold=scene.cycles.adaptive_threshold, resolution_percentage=scene.render.resolution_percentage)
+        image.save_render(str(OUT/f'{stem}.exr'), scene=scene)
+    result = dict(render=output_name or ('detail' if detail else 'final' if final else 'preview'), seconds=time.monotonic()-start, samples=scene.cycles.samples, adaptive_threshold=scene.cycles.adaptive_threshold, resolution_percentage=scene.render.resolution_percentage)
     report = json.loads((OUT/'render.json').read_text())
     report.setdefault('renders', {})[result['render']] = result
     report['devices'] = devices
@@ -340,12 +399,27 @@ def render(scene, final=False, detail=False):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--stage', choices=['build', 'preview', 'final', 'detail'], default='build')
+    parser.add_argument('--stage', choices=['build', 'preview', 'final', 'detail', 'bark', 'all'], default='build')
     parser.add_argument('--directory', type=Path, default=OUT)
     args = parser.parse_args(sys.argv[sys.argv.index('--')+1:] if '--' in sys.argv else [])
     OUT = args.directory.resolve()
-    if args.stage == 'build':
-        render(build())
+    if args.stage in ['build', 'all']:
+        scene = build()
+        render(scene)
+        if args.stage == 'all':
+            render(scene, True)
+            scene.camera.location = (20, -45, 20)
+            aim(scene.camera, (0, 0, 3))
+            scene.camera.data.lens = 38
+            scene.render.resolution_x = 3000
+            scene.render.resolution_y = 2000
+            render(scene, True, True)
+            scene.camera.location = (-7, -15, 8)
+            aim(scene.camera, (-1, 0, 4.5))
+            scene.camera.data.lens = 60
+            scene.render.resolution_x = 2400
+            scene.render.resolution_y = 1800
+            render(scene, True, True, 'bark-close')
     else:
         bpy.ops.wm.open_mainfile(filepath=str(OUT/'current.blend'))
         scene = bpy.context.scene
@@ -355,4 +429,12 @@ if __name__ == '__main__':
             scene.camera.data.lens = 38
             scene.render.resolution_x = 3000
             scene.render.resolution_y = 2000
-        render(scene, args.stage in ['final', 'detail'], args.stage == 'detail')
+        if args.stage == 'bark':
+            scene.camera.location = (-7, -15, 8)
+            aim(scene.camera, (-1, 0, 4.5))
+            scene.camera.data.lens = 60
+            scene.render.resolution_x = 2400
+            scene.render.resolution_y = 1800
+            render(scene, True, True, 'bark-close')
+        else:
+            render(scene, args.stage in ['final', 'detail'], args.stage == 'detail')

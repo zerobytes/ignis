@@ -22,7 +22,7 @@ impl Service {
             let current=asset.material.procedural.as_ref().ok_or_else(||invalid("Source appearance binding was replaced; undo the independent material edit"))?;
             let mut template=current.recipe.clone();template.anatomy=None;
             let domain=current.recipe.anatomy.as_ref().ok_or_else(||invalid("Source appearance domain was replaced"))?;
-            if template!=previous.material || domain.evolution!=previous.evolution || domain.blend_m!=previous.blend_m || domain.diagnostic!=previous.diagnostic {return Err(invalid("Source-owned appearance was edited independently; change its botanical profile or undo"));}
+            if template!=previous.material || domain.evolution!=previous.evolution || domain.blend_m!=previous.blend_m || domain.diagnostic!=previous.diagnostic || domain.continuous_frames!=previous.continuous_frames {return Err(invalid("Source-owned appearance was edited independently; change its botanical profile or undo"));}
         } else {
             let positions=asset.geometry.positions.clone();std::sync::Arc::make_mut(&mut asset.geometry).material_coordinates=Some(positions);
         }
@@ -506,7 +506,7 @@ impl Service {
                 let mut recipe=self.botanical_recipe(prefix)?;
                 if let Some(old)=&recipe.settings.surface
                     && old.renewals.iter().any(|e|settings.as_ref().is_none_or(|p|!p.renewals.contains(e))) {return Err(invalid("Surface renewal history cannot be dropped; use undo"));}
-                recipe.version=recipe.version.max(20);recipe.settings.surface=settings.clone();
+                recipe.version=recipe.version.max(if settings.as_ref().is_some_and(|s|s.continuous_frames) {22} else {20});recipe.settings.surface=settings.clone();
                 self.botanical_surface_update(recipe,*preview,*policy)
             }
             Op::RenewSurface {prefix,event,policy} => {
