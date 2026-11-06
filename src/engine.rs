@@ -1747,7 +1747,7 @@ impl Engine {
         frame.meshes.horizon_distance = None;
         frame.meshes.planet_grass = None;
         frame.suppress_diagnostic_grid = self.planet_active();
-        if let Some(view) = &self.planet_view {
+        if let Some(view) = self.planet_view.as_ref().filter(|v| v.render_ready()) {
             frame.light = self.scene.light.clone();
             frame.light.direction = self
                 .simulation
@@ -3253,7 +3253,7 @@ impl Engine {
                 } else {
                     ((view.distance_meters + 1.) * factor - 1.).max(0.)
                 };
-                self.set_planet_view(Some(view))?;
+                self.set_planet_view_paced(Some(view), true)?;
                 return Ok(self.inspect_planet_view());
             }
             Command::LookPlanetView {
