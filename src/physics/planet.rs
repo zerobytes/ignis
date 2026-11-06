@@ -47,6 +47,9 @@ impl Simulation {
             self.sync_planet_surfaces();
             self.publish_planet_aabbs();
         }
+        if let Some(world) = self.planet.as_mut() {
+            world.prepare_grass()?;
+        }
         Ok(())
     }
     fn sync_planet_surfaces(&mut self) {
