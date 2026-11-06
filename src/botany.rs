@@ -25,11 +25,13 @@ pub mod production;
 mod reproduction;
 pub mod root_crown;
 pub mod root_sections;
+pub mod surface;
+pub(crate) mod surface_clocks;
 pub mod roots;
 pub mod wood_bundle;
 pub mod wood_details;
 pub mod wood_surface;
-pub const VERSION: u16 = 19;
+pub const VERSION: u16 = 20;
 pub const LIVING_SCENE_VERSION: u32 = 121;
 fn one() -> f64 {
     1.
@@ -135,6 +137,8 @@ pub enum Outline {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub surface: Option<surface::Profile>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub require_single_root: bool,
     #[serde(default, skip_serializing_if = "crate::materials::Shadows::is_default")]
@@ -173,6 +177,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            surface: None,
             require_single_root: false,
             shadows: Default::default(),
             age_years: None,
@@ -281,6 +286,14 @@ pub enum ManualPolicy {
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Operation {
+    SetSurface {
+        prefix: String,
+        settings: Option<surface::Profile>,
+        #[serde(default)] preview: bool,
+        #[serde(default)] policy: ManualPolicy,
+    },
+    RenewSurface { prefix: String, event: surface::Renewal, #[serde(default)] policy: ManualPolicy },
+    InspectSurface { prefix: String, points: Vec<[f32;3]> },
     SetShadows {
         prefix: String,
         shadows: crate::materials::Shadows,
@@ -735,6 +748,10 @@ impl Recipe {
             return Err(invalid("Valley crowns require recipe7"));
         }
         let s = &self.settings;
+        if let Some(surface)=&s.surface {
+            if self.version<20 {return Err(invalid("Source-owned anatomical appearance requires botanical recipe20"));}
+            surface.validate(&self.source)?;
+        }
         if self.source.version >= 9 && self.version < 9 {
             return Err(invalid("Frond growth source9 requires recipe9"));
         }
@@ -930,6 +947,7 @@ pub fn validate_scene(scene: &crate::model::Scene) -> Result<()> {
     let mut owned = BTreeSet::new();
     for recipe in &scene.botany {
         recipe.validate()?;
+        if recipe.settings.surface.is_some() && scene.version<crate::materials::anatomy::SCENE_VERSION {return Err(invalid("Anatomical surface sources require scene124"));}
         if recipe.living.is_some() && scene.version < LIVING_SCENE_VERSION {
             return Err(invalid("Living plants require scene121"));
         }

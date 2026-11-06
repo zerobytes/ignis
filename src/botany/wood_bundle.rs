@@ -210,6 +210,14 @@ pub(super) struct Skin {
     flowing_grain: bool,
 }
 impl Skin {
+    pub(super) fn material_segments(&self,poses:&[Pose],recipe:&Recipe,profile:&super::surface::Profile,clocks:&super::surface_clocks::Clocks)->Vec<crate::materials::anatomy::Segment> {
+        self.capsules.iter().map(|c| {
+            let p=&poses[c.organ];let start=c.a.as_vec3();let end=(c.a+c.ab).as_vec3();let t=(end-start).normalize();let original=c.frame.n.as_vec3();let n=(original-t*original.dot(t)).normalize();
+            let (a,g0)=super::surface::clock(recipe,p.source,c.u,c.r,profile,clocks);
+            let (b,g1)=super::surface::clock(recipe,p.source,c.u+c.du,c.r+c.dr,profile,clocks);
+            crate::materials::anatomy::Segment{organ:recipe.source.organs[p.source].id.clone(),group:c.group as u32,a:c.a.as_vec3().to_array(),b:(c.a+c.ab).as_vec3().to_array(),normal:n.to_array(),radii:[c.r as f32,(c.r+c.dr) as f32],arc:[c.arc as f32,(c.arc+c.length) as f32],age:[a[0],b[0]],surface_age:[a[1],b[1]],growth:[g0,g1]}
+        }).collect()
+    }
     pub fn new(poses: &[Pose], recipe: &Recipe) -> Result<Option<Self>> {
         if !recipe
             .edits

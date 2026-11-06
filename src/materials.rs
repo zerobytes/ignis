@@ -4,6 +4,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 mod asset_file;
+pub mod anatomy;
 pub mod library;
 pub mod marble;
 pub mod preview;

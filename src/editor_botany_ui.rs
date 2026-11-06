@@ -20,6 +20,7 @@ pub(super) struct State {
     living_continuous: crate::botany::growth::continuous::Profile,
     living_volume: crate::botany::growth::woody_volume::Profile,
     wood_details: Option<crate::botany::wood_details::Details>,
+    surface: Option<crate::botany::surface::Profile>,
     loss_branch: String,
     living_age_years: f64,
     living_observed: Option<(String, u64, u64, Option<u64>)>,
@@ -46,6 +47,7 @@ impl Default for State {
             living_continuous: Default::default(),
             living_volume: Default::default(),
             wood_details: None,
+            surface: None,
             loss_branch: String::new(),
             living_age_years: 0.,
             living_observed: None,
@@ -176,6 +178,7 @@ pub(super) fn properties(
         }
         if state.key!=key{state.draft=Some(recipe.clone());state.key=key;
             state.wood_details=recipe.wood_details.clone();
+            state.surface=recipe.settings.surface.clone();
             state.living_volume=recipe.living.as_ref().and_then(|p|p.definition.wood_volume.clone()).unwrap_or_default();
             state.living_stature=recipe.living.as_ref().and_then(|p|p.definition.stature.clone()).unwrap_or_default();
             state.living_continuous=recipe.living.as_ref().and_then(|p|p.definition.continuous.clone()).unwrap_or_default();
@@ -210,6 +213,41 @@ pub(super) fn properties(
             if ui.button("Carregar LODs").clicked(){send(commands,Op::LoadLods{prefix:recipe.prefix.clone(),path:format!("{}.ignis-botany-lods",state.path.trim_end_matches(".ignis-botany"))});}
         });
         if recipe.living.is_none() && ui.button("Adaptar fonte adulta ao desenvolvimento vivo").clicked() {send(commands,Op::AdoptLiving{prefix:recipe.prefix.clone(),timing:Default::default(),born:0});}
+        ui.collapsing("Superfície viva · casca e envelhecimento",|ui| {
+            if state.surface.is_none() && ui.button("Configurar a partir do material atual").clicked()
+                && let Ok(asset)=service.engine.scene.meshes.asset(&recipe.parts()[0])
+                && let Some(material)=&asset.material.procedural {
+                        let mut base=material.recipe.clone();base.anatomy=None;base.mapping=Default::default();base.relief=crate::materials::recipe::Relief::Bump;base.tile_size=[2.,3.];
+                        state.surface=Some(crate::botany::surface::Profile{material:base,evolution:Default::default(),blend_m:0.15,initial_radius_m:0.005,resolution:Some(1024),diagnostic:false,renewals:vec![]});
+            }
+            if let Some(surface)=&mut state.surface {
+                ui.checkbox(&mut surface.diagnostic,"Grade métrica de inspeção");
+                let [width,length]=&mut surface.material.tile_size;
+                for (label,value) in [("Largura da repetição (m)",width),("Comprimento da repetição (m)",length),("Fusão dos materiais (m)",&mut surface.blend_m),("Raio inicial de referência (m)",&mut surface.initial_radius_m),("Tempo da casca (anos)",&mut surface.evolution.maturity_years)] {
+                    ui.horizontal(|ui|{ui.label(label);ui.add(egui::DragValue::new(value).range(0.001..=10000.).speed(0.01));});
+                }
+                ui.add(egui::Slider::new(&mut surface.material.height_m,0. ..=0.25).text("Relevo máximo (m)"));
+                ui.add(egui::Slider::new(&mut surface.evolution.young_height,0. ..=2.).text("Relevo jovem"));
+                ui.add(egui::Slider::new(&mut surface.evolution.mature_height,0. ..=2.).text("Relevo maduro"));
+                ui.add(egui::Slider::new(&mut surface.evolution.growth_response,0. ..=2.).text("Resposta ao crescimento radial"));
+                ui.add(egui::Slider::new(&mut surface.evolution.wetness,0. ..=1.).text("Umidade autoral"));
+                for (label,color) in [("Cor jovem (multiplicador linear)",&mut surface.evolution.young_color),("Cor madura (multiplicador linear)",&mut surface.evolution.mature_color)] {ui.horizontal(|ui|{ui.label(label);for value in color {ui.add(egui::DragValue::new(value).range(0. ..=2.).speed(0.01));}});}
+                ui.add(egui::Slider::new(&mut surface.evolution.young_roughness,0.2..=1.).text("Rugosidade jovem"));
+                ui.add(egui::Slider::new(&mut surface.evolution.mature_roughness,0.2..=1.).text("Rugosidade madura"));
+                ui.horizontal(|ui|{ui.label("Seed do material");ui.add(egui::DragValue::new(&mut surface.material.seed));});
+                ui.label(format!("{} renovações persistidas. A idade dos órgãos vem da fonte.",surface.renewals.len()));
+                if ui.button("Renovar a casca do órgão selecionado").clicked() && let Some(organ)=&state.organ {
+                        let year=crate::botany::surface_clocks::current_age(recipe);
+                        send(commands,Op::RenewSurface{prefix:recipe.prefix.clone(),event:crate::botany::surface::Renewal{id:format!("surface-renewal-{}",surface.renewals.len()+1),organ:organ.clone(),year},policy:ManualPolicy::Preserve});
+                }
+                ui.horizontal(|ui| {
+                    if ui.button("Prévia da superfície").clicked(){send(commands,Op::SetSurface{prefix:recipe.prefix.clone(),settings:Some(surface.clone()),preview:true,policy:ManualPolicy::Preserve});}
+                    if ui.button("Aplicar superfície").clicked(){send(commands,Op::SetSurface{prefix:recipe.prefix.clone(),settings:Some(surface.clone()),preview:false,policy:ManualPolicy::Preserve});}
+                });
+                ui.small("Renovação explícita de todo o órgão; não simula câmbio, incêndio ou umidade ambiental.");
+            } else {ui.small("A ferramenta usa um material procedural do gerador como campo local.");}
+            if ui.button("Cancelar prévia da superfície").clicked(){state.surface=recipe.settings.surface.clone();send(commands,Op::CancelPreview);}
+        });
         let (detail_action,loss)=crate::botany::wood_details::ui::editor(ui,recipe,&mut state.wood_details,&mut state.loss_branch);
         if let Some(action)=detail_action {use crate::botany::wood_surface::ui::Action;
             if matches!(action,Action::Cancel){state.wood_details=recipe.wood_details.clone();send(commands,Op::CancelPreview);}else{send(commands,Op::SetWoodDetails{prefix:recipe.prefix.clone(),details:state.wood_details.clone(),preview:matches!(action,Action::Preview),policy:ManualPolicy::Preserve});}

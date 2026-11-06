@@ -213,7 +213,7 @@ pub fn decode(bytes: &[u8]) -> Result<Material> {
 }
 pub fn inspect(m: &Material) -> serde_json::Value {
     if let Some(p) = &m.procedural {
-        serde_json::json!({"format":VERSION,"library_format":if m.shadows.is_default(){2}else{3},"execution":if p.fixed.is_some(){"fixed"}else{"runtime"},"recipe":p.recipe,"resolution":p.fixed.as_ref().map(|f|f.resolution),"sample_bytes":p.fixed.as_ref().map_or(0,|f|f.samples.len()*std::mem::size_of::<Sample>()),"surface":m.surface,"shadows":m.shadows,"world_changed":false})
+        serde_json::json!({"format":VERSION,"library_format":super::asset_file::version(m),"execution":if p.fixed.is_some(){"fixed"}else{"runtime"},"recipe":p.recipe,"resolution":p.fixed.as_ref().map(|f|f.resolution),"sample_bytes":p.fixed.as_ref().map_or(0,|f|f.samples.len()*std::mem::size_of::<Sample>()),"surface":m.surface,"shadows":m.shadows,"world_changed":false})
     } else {
         serde_json::json!({"execution":"legacy","material":m,"world_changed":false})
     }
@@ -261,7 +261,7 @@ pub fn displace(
         .zip(&normals)
         .zip(coordinates)
         .map(|((&position, normal), &rest)| {
-            let height = p.sample(p.recipe.coordinate(rest), 0.).response[1];
+            let height = p.sample_rest(rest, 0.).response[1];
             (Vec3::from(position)
                 + normal.normalize_or_zero() * ((height - 1.) * p.recipe.height_m / world_scale))
                 .to_array()
