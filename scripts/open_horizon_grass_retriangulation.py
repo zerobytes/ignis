@@ -13,7 +13,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--source', action='store_true',
                         help='Use the previous recipe-derived templates instead')
+    parser.add_argument('--coarse', action='store_true',
+                        help='Use sampled support triangles for distant levels')
     args = parser.parse_args()
+    if args.source and args.coarse:
+        parser.error('--source and --coarse are mutually exclusive')
     project = ROOT / 'games/land-of-survivors'
     out = ROOT / 'artifacts/horizon-visibility'
     out.mkdir(parents=True, exist_ok=True)
@@ -32,6 +36,7 @@ def main():
         if key.startswith('IGNIS_HORIZON_'):
             os.environ.pop(key)
     os.environ['IGNIS_HORIZON_GRASS_RETRIANGULATE'] = '0' if args.source else '1'
+    os.environ['IGNIS_HORIZON_GRASS_COARSE'] = '1' if args.coarse else '0'
     manifest = json.loads((project / 'world/mundo.grass-sources.json').read_text())
     sources = []
     for part in manifest['components']:
@@ -54,6 +59,7 @@ def main():
         c.call('set_viewport_performance', settings={'enabled': True, 'vsync': False})
         c.call('play')
         result = {'pid': c.process.pid, 'retriangulation': not args.source,
+                  'coarse': args.coarse,
                   'controls': 'Click to look; WASD walk; Shift run; P pause; F3 FPS; Esc release'}
         stamp.write_text(json.dumps(result, indent=2) + '\n')
         print(json.dumps(result))

@@ -73,3 +73,28 @@ continuous gameplay and the existing FPS display. It does not capture images,
 compare results, run a benchmark or change source files. Close that experiment
 window before reopening with `--source` for the previous template path. The
 launcher does not kill existing sessions, copy executables or create app bundles.
+
+## Sampled distant support (opt-in)
+
+`IGNIS_HORIZON_GRASS_COARSE=1`, together with retriangulation, enables a more
+aggressive approximation at levels3–5. Each reduction group samples endpoints
+of a long chord and perpendicular support points from original vertices. Two
+intersecting triangle fans, with both windings, replace the interior. Degenerate
+groups keep the existing reducer. Levels0–2 are unchanged. This is deliberately
+approximate: it does not certify volume, silhouette or coverage, and inherited
+normals can alter shading. It is not yet a universal arbitrary-mesh reducer.
+
+The successfully built release captured the same frozen Mundo pose/population:
+19584/4612/1059/118/118/118 template triangles;66937344 submitted triangles,
+compared with205693440 for the first retriangulation (67.46% fewer). Both select
+161536sites from921600,631blocks,6draws and zero shadow triangles. Field GPU
+buffers92716080→83966640bytes. Captures: artifacts/horizon-visibility/coarse-mundo
+PNG/JSON. Direct visual inspection at800x600 shows similar distant coverage;
+this does not establish stability while walking or native-resolution acceptance.
+
+The user reported roughly5→15FPS for the PREVIOUS retriangulation window. That
+is human feedback, not a controlled A/B or an FPS result for sampled support.
+No new FPS claim is made for this increment; the30FPS target remains pending.
+Open the candidate with `python3 scripts/open_horizon_grass_retriangulation.py --coarse`.
+The launcher preserves existing windows; close your experiment window yourself
+before switching modes. Both experimental flags remain off by default.
