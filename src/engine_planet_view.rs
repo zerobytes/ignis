@@ -2,6 +2,9 @@
 use super::*;
 use crate::planet::orbit::{ActorView, Atlas, Settings};
 impl Engine {
+    pub fn planet_view_active(&self) -> bool {
+        self.planet_view.is_some()
+    }
     pub fn inspect_planet_view(&self) -> Value {
         self.planet_view
             .as_ref()

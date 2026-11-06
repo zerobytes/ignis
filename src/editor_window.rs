@@ -172,7 +172,7 @@ impl App {
             size.height,
         )?;
         frame.present();
-        if settings.enabled && !self.occluded {
+        if !self.occluded {
             let mut s = self.service.lock().unwrap();
             let optimized = s
                 .engine

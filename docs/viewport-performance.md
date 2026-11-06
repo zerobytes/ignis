@@ -1,5 +1,21 @@
 # FPS da paisagem navegável — EAF-171
 
+## Atualização de06/11/2026
+
+FPS e telemetrias permanecem visíveis no editor, mesmo com medição contínua
+desligada. Todo present da janela não oclusa alimenta a amostra; Contínuo continua
+sendo opt-in e controla redesenho/uso de Poll, sem obrigar renderização ociosa.
+Intervalos gastos esperando entrada são descartados na coleta sob demanda; um
+redraw realmente lento continua mensurável. O primeiro quadro já expõe seu tempo
+de redraw, mesmo sem intervalos suficientes para FPS.
+
+A segunda linha de status mostra intervalo, redraw, resolução física, modo de
+apresentação, malhas e bytes dos buffers geométricos. Um campo planetário ativo
+também expõe seus triângulos candidatos, draws e bytes próprios. Memória parcial
+não é total GPU; candidatos ocultados no shader não são triângulos visíveis.
+Nenhum readback ou espera GPU foi adicionado à coleta. Os dados abaixo descrevem
+o modo e as medições históricas anteriores; não são novas medições desta mudança.
+
 Pedido: abrir a paisagem sem blur para navegação humana e comparar FPS reais
 da janela. A medida anterior era draw CPU + espera pela GPU; 3,60ms contra3,43ms
 é regressão de tempo total, não medida isolada de CPU nem FPS de apresentação.
