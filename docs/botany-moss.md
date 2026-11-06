@@ -1,4 +1,12 @@
-# Source-owned procedural moss
+# Legacy source-owned procedural moss
+
+For the current separate coating above intact bark with its own material and
+area coverage control, use [Independent moss layer](botany-moss-layer.md).
+The tools below remain available for existing sources.
+
+Optional rounded pigment/height detail and its independent controls are documented
+in [botany-moss-granules.md](botany-moss-granules.md). This preserves the coating
+and optional real tuft geometry described below and in `botany-moss-tufts.md`.
 
 Moss is a separate optional coating in `botany::surface::Profile.moss`. The bark
 recipe remains the substrate. One seeded, warped 3D field in plant rest space

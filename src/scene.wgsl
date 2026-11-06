@@ -362,7 +362,26 @@ fn periodic_noise(uv:vec2<f32>,n:vec2<i32>,seed:u32)->f32 {
     return mix(mix(periodic_hash(b,n,seed),periodic_hash(b+vec2<i32>(1,0),n,seed),w.x),
         mix(periodic_hash(b+vec2<i32>(0,1),n,seed),periodic_hash(b+vec2<i32>(1,1),n,seed),w.x),w.y);
 }
+fn moss_fibres(uv:vec2<f32>,n:vec2<i32>,seed:u32,aa:f32)->f32 {
+    let p=uv*vec2<f32>(n);let base=vec2<i32>(floor(p));var value=0.0;
+    for(var y=-1;y<=1;y++){for(var x=-1;x<=1;x++){
+        let c=base+vec2<i32>(x,y);let d=p-vec2<f32>(c)-vec2<f32>(periodic_hash(c,n,seed+11u),periodic_hash(c,n,seed+23u));
+        if max(abs(d.x),abs(d.y))>0.8 {continue;}
+        let phase=periodic_hash(c,n,seed+37u)*6.28318530718;let si=sin(phase);let co=cos(phase);let q=vec2<f32>(d.x*co+d.y*si,-d.x*si+d.y*co);
+        let u=q.x+0.4;let axis_y=0.08*sin(u*3.14159265359);
+        var shoot=(1.0-smoothstep(0.012-aa,0.025+aa,abs(q.y-axis_y)))*smoothstep(0.0,0.08,u)*(1.0-smoothstep(0.72,0.8,u))*0.55;
+        for(var k=0;k<4;k++){for(var side=-1;side<=1;side+=2){
+            let t=0.12+f32(k)*0.17;let root=vec2<f32>(t-0.4,0.08*sin(t*3.14159265359));let dir=vec2<f32>(0.38,f32(side)*0.925);let across=vec2<f32>(-dir.y,dir.x);let v=q-root;
+            let extent=0.20+0.09*sin(3.14159265359*t/0.8);let along=dot(v,dir)/extent;
+            if along<0.0 || along>1.0 {continue;}
+            let width=0.045*sqrt(max(0.0,sin(3.14159265359*along)));
+            let blade=(1.0-smoothstep(width-aa,width+0.012+aa,abs(dot(v,across))))*smoothstep(0.0,0.08,along)*(1.0-smoothstep(0.88,1.0,along));
+            shoot=max(shoot,blade*(0.65+0.35*periodic_hash(c,n,seed+53u+u32(k)*13u)));
+        }}value=max(value,shoot*(0.65+0.35*periodic_hash(c,n,seed+97u)));
+    }}return clamp(value,0.0,1.0);
+}
 fn recipe_field(uv:vec2<f32>,n:vec2<i32>,seed:u32,kind:f32,aa:f32)->f32 {
+    if kind>4.5 {return moss_fibres(uv,n,seed,aa);}
     if kind<0.5 {return periodic_noise(uv,n,seed);}
     if kind<1.5 {return 1.0-abs(2.0*periodic_noise(uv,n,seed)-1.0);}
     if kind>3.5 {return 0.5+0.5*sin(6.28318530718*(uv.x*f32(n.x)+periodic_noise(uv,vec2<i32>(2),seed)));}
@@ -610,10 +629,10 @@ fn anatomy_rotate(q:vec4<f32>,p:vec3<f32>)->vec3<f32> {
     return p+2.0*cross(q.xyz,cross(q.xyz,p)+q.w*p);
 }
 // Coating is evaluated in the undeformed source rest space, outside chart blending.
-// x=coverage, y=geometric offset, z=micro height, w=color variation.
+// x=coverage, y=geometric offset, z=shaded height in metres, w=color variation.
 fn moss_field(at:u32,p:vec3<f32>,footprint:f32)->vec4<f32> {
     let a=procedural_data.items[at];let b=procedural_data.items[at+1u];let c=procedural_data.items[at+2u];
-    if a.x<=0.0 {return vec4<f32>(0.0,0.0,0.5,0.5);}
+    if a.x<=0.0 {return vec4<f32>(0.0,0.0,0.0,0.5);}
     let seed=u32(a.z)|(u32(a.w)<<16u);var mask=1.0;
     if a.x<1.0 {
         var q=p/a.y;
@@ -622,7 +641,7 @@ fn moss_field(at:u32,p:vec3<f32>,footprint:f32)->vec4<f32> {
         let score=smoothstep(0.15,0.85,density);let edge=b.y+min(0.3,footprint/a.y);
         let threshold=(1.0+edge)-(1.0+2.0*edge)*a.x;mask=smoothstep(threshold-edge,threshold+edge,score);
     }
-    if mask==0.0 {return vec4<f32>(0.0,0.0,0.5,0.5);}
+    if mask==0.0 {return vec4<f32>(0.0,0.0,0.0,0.5);}
     let q=p/b.w;let lump=0.65*value_noise(q,seed+101u)+0.35*value_noise(q*2.0,seed+173u);
     let raw=value_noise(p/c.x,seed+307u);let grain=1.0-abs(2.0*raw-1.0);let fade=1.0-smoothstep(0.35,0.8,footprint/c.x);
     let micro=mix(0.5,grain,fade);
@@ -640,7 +659,24 @@ fn moss_field(at:u32,p:vec3<f32>,footprint:f32)->vec4<f32> {
         let visible=1.0-smoothstep(0.25,0.8,footprint/c.x);
         variation=mix(variation,mix(background,pigment,shape),c.w*visible);
     }
-    return vec4<f32>(mask,mask*b.z*(0.3+0.7*lump),micro,variation);
+    var height=(micro-0.5)*c.y;
+    let granules=procedural_data.items[at+5u];
+    if granules.x>0.0 && footprint<0.8*granules.x {
+        var qgran=p/granules.x;let low=qgran*0.37;
+        qgran+=(vec3<f32>(value_noise(low,seed+509u),value_noise(low,seed+521u),value_noise(low,seed+541u))-0.5)*0.65;
+        let cell=vec3<i32>(floor(qgran));let local=qgran-floor(qgran)-0.5;let edge=abs(local);
+        let window=(1.0-smoothstep(0.43,0.5,edge.x))*(1.0-smoothstep(0.43,0.5,edge.y))*(1.0-smoothstep(0.43,0.5,edge.z));
+        let jitter=(vec3<f32>(hash_cell(cell,seed+577u),hash_cell(cell,seed+587u),hash_cell(cell,seed+599u))-0.5)*0.24;
+        let radius=0.25+0.1*hash_cell(cell,seed+607u);
+        let mound=1.0-smoothstep(0.08,1.0,length((local-jitter)*vec3<f32>(1.0,1.1,1.0))/radius);
+        let tint=hash_cell(cell,seed+557u);let selected=select(0.0,1.0,granules.w==1.0 || hash_cell(cell,seed+569u)<granules.w);
+        let visible=1.0-smoothstep(0.25,0.8,footprint/granules.x);
+        let delta=granules.z*((mound-0.5)*0.5+(tint-0.5)*0.3*window)*visible;
+        let dark=selected*mound*procedural_data.items[at+3u].w*visible;
+        variation=clamp(variation+delta,0.0,1.0)*(1.0-dark);
+        height+=(mound*(0.7+0.3*tint)-0.5)*granules.y*visible;
+    }
+    return vec4<f32>(mask,mask*b.z*(0.3+0.7*lump),height,variation);
 }
 fn anatomy_sample(info:vec4<u32>,p:vec3<f32>,dx:vec3<f32>,dy:vec3<f32>,hits:AnatomyHits)->SurfaceSample {
     let at=info.w;let header=procedural_data.items[at];let capsules=at+5u+3u*u32(header.x);let tile=procedural_data.items[info.y].xy;
@@ -694,7 +730,7 @@ fn anatomy_sample(info:vec4<u32>,p:vec3<f32>,dx:vec3<f32>,dy:vec3<f32>,hits:Anat
         let dark=procedural_data.items[at+coating+3u].xyz;let light=procedural_data.items[at+coating+4u].xyz;
         surface.color=vec4<f32>(mix(surface.color.xyz,mix(dark,light,field.w),field.x),mix(surface.color.w,properties.z,field.x));
         let bark=(surface.response.y-0.5)*procedural_data.items[at+4u].w;
-        let height=mix(bark,(field.z-0.5)*properties.y,field.x);
+        let height=mix(bark,field.z,field.x);
         surface.response.y=clamp(0.5+height/max(procedural_data.items[info.y+1u].x,1e-12),0.0,1.0);
         surface.response.x*=1.0-field.x;surface.response.w=mix(surface.response.w,0.97,field.x);surface.emission*=1.0-field.x;
     }
@@ -702,7 +738,7 @@ fn anatomy_sample(info:vec4<u32>,p:vec3<f32>,dx:vec3<f32>,dy:vec3<f32>,hits:Anat
 }
 
 fn recipe_uv(rest:vec3<f32>,domain:vec4<f32>)->vec2<f32> {
-    if domain.z>2.5 {
+    if domain.z>2.5 && domain.z<3.5 {
         var angle=0.5;
         if dot(rest.xz,rest.xz)>1e-12 {angle=atan2(rest.x,rest.z)/6.283185307179586+0.5;}
         return vec2<f32>(angle,rest.y)/domain.xy;
@@ -710,12 +746,16 @@ fn recipe_uv(rest:vec3<f32>,domain:vec4<f32>)->vec2<f32> {
     return detail_coordinate(rest,domain.z)/domain.xy;
 }
 fn recipe_delta(rest:vec3<f32>,delta:vec3<f32>,domain:vec4<f32>)->vec2<f32> {
-    if domain.z>2.5 {
+    if domain.z>2.5 && domain.z<3.5 {
         let radius2=max(dot(rest.xz,rest.xz),1e-12);
         let angular=(rest.z*delta.x-rest.x*delta.z)/(6.283185307179586*radius2);
         return vec2<f32>(angular,delta.y)/domain.xy;
     }
     return recipe_uv(delta,domain);
+}
+fn triplanar_sample(info:vec4<u32>,p:vec3<f32>,w:vec3<f32>,footprint:f32)->SurfaceSample {
+    let tile=procedural_data.items[info.y].xy;let a=recipe_sample(info,p.yz/tile,footprint);let b=recipe_sample(info,p.xz/tile,footprint);let c=recipe_sample(info,p.xy/tile,footprint);
+    return SurfaceSample(a.color*w.x+b.color*w.y+c.color*w.z,a.response*w.x+b.response*w.y+c.response*w.z,a.emission*w.x+b.emission*w.y+c.emission*w.z);
 }
 struct ReliefSample { sample:SurfaceSample, shadow:f32, uv:vec2<f32>, };
 fn recipe_relief(info:vec4<u32>,uv:vec2<f32>,footprint:f32,du:vec3<f32>,dv:vec3<f32>,normal:vec3<f32>,world:vec3<f32>,geometric_pixel:f32)->ReliefSample {
@@ -773,10 +813,17 @@ fn shade_surface(in: VertexOut, front: bool) -> ShadedSurface {
             pixel_gradient=vec2<f32>(anatomy_sample(info,in.rest+rest_dx,rest_dx,rest_dy,hits).response.y-sample.response.y,
                 anatomy_sample(info,in.rest+rest_dy,rest_dx,rest_dy,hits).response.y-sample.response.y)*height;
             pixel_normals=true;
+        } else if domain.z>3.5 {
+            var rest_normal=abs(cross(rest_dx,rest_dy));if max(rest_normal.x,max(rest_normal.y,rest_normal.z))<1e-25 {rest_normal=abs(geometric_normal);}let scaled=rest_normal/max(max(rest_normal.x,max(rest_normal.y,rest_normal.z)),1e-30);let powers=scaled*scaled*scaled*scaled;let weights=powers/max(dot(powers,vec3<f32>(1.0)),1e-30);
+            let fp=max(length(rest_dx),length(rest_dy))/min(domain.x,domain.y);
+            let sample=triplanar_sample(info,in.rest,weights,fp);result=ReliefSample(sample,1.0,uv);
+            let depth=procedural_data.items[info.y+1u].x;
+            pixel_gradient=vec2<f32>(triplanar_sample(info,in.rest+rest_dx,weights,fp).response.y-sample.response.y,triplanar_sample(info,in.rest+rest_dy,weights,fp).response.y-sample.response.y)*depth;
+            pixel_normals=true;
         } else {result=recipe_relief(info,uv,max(length(dx),length(dy)),du,dv,geometric_normal,in.world,max(length(px),length(py)));}
         recipe_color=result.sample.color.xyz;recipe_height=result.sample.response.y*procedural_data.items[info.y+1u].x;
         let relief=procedural_data.items[info.y+1u];
-        if info.w==0u && relief.w>0.5 && relief.x>0.0 {
+        if info.w==0u && domain.z<3.5 && relief.w>0.5 && relief.x>0.0 {
             let fp=max(length(dx),length(dy));
             pixel_gradient=vec2<f32>(recipe_sample(info,result.uv+dx,fp).response.y-result.sample.response.y,
                 recipe_sample(info,result.uv+dy,fp).response.y-result.sample.response.y)*relief.x;

@@ -1,6 +1,7 @@
 //! Native spline/frame compiler; stable material addresses precede triangles.
 use super::*;
 mod moss_growth;
+mod moss_layer;
 use glam::{DMat3, DQuat};
 use std::f64::consts::{PI, TAU};
 
@@ -112,6 +113,7 @@ pub struct Vertex {
 }
 #[derive(Clone)]
 pub struct Compiled {
+    pub moss_layer: Option<moss_layer::Derived>,
     pub document: meshes::Document,
     pub poses: Vec<Pose>,
     pub vertices: [Vec<Vertex>; 2],
@@ -1910,18 +1912,61 @@ pub fn compile(recipe: &Recipe) -> Result<Compiled> {
     {
         return Err(invalid("Botanical total mesh budget exceeded"));
     }
-    let mut anatomical_coordinates=surface.as_ref().map(|_|builders[0].positions.clone());
-    if let Some(moss)=recipe.settings.surface.as_ref().and_then(|s|s.moss.as_ref()) && moss.coverage>0. {
-        let [wood,leaves]=&mut builders;
-        if moss.thickness_m>0. {
-            let normals:Vec<_>=wood.positions.iter().zip(&wood.vertices).map(|(p,v)|skin.as_ref().filter(|s|s.axes[v.organ]).map_or(glam::Vec3::ZERO,|s|s.normal_at(DVec3::from_array(p.map(f64::from))).as_vec3())).collect();
-            wood.positions=crate::materials::moss::displace(&wood.positions,&wood.triangles,moss,&normals)?;
-            for (point,vertex) in wood.positions.iter().zip(&mut wood.vertices) {let frame=poses[vertex.organ].at(vertex.u);vertex.local=frame.local(DVec3::from_array(point.map(f64::from))-frame.p);}
+    let mut layer_document = meshes::Document::default();
+    let mut moss_layer = moss_layer::append(
+        &builders[0],
+        &poses,
+        recipe,
+        skin.as_ref(),
+        &mut layer_document,
+    )?;
+    let mut anatomical_coordinates = surface.as_ref().map(|_| builders[0].positions.clone());
+    if let Some(moss) = recipe
+        .settings
+        .surface
+        .as_ref()
+        .and_then(|s| s.moss.as_ref())
+        && moss.coverage > 0.
+    {
+        let [wood, leaves] = &mut builders;
+        if moss.thickness_m > 0. {
+            let normals: Vec<_> = wood
+                .positions
+                .iter()
+                .zip(&wood.vertices)
+                .map(|(p, v)| {
+                    skin.as_ref()
+                        .filter(|s| s.axes[v.organ])
+                        .map_or(glam::Vec3::ZERO, |s| {
+                            s.normal_at(DVec3::from_array(p.map(f64::from))).as_vec3()
+                        })
+                })
+                .collect();
+            wood.positions =
+                crate::materials::moss::displace(&wood.positions, &wood.triangles, moss, &normals)?;
+            for (point, vertex) in wood.positions.iter().zip(&mut wood.vertices) {
+                let frame = poses[vertex.organ].at(vertex.u);
+                vertex.local = frame.local(DVec3::from_array(point.map(f64::from)) - frame.p);
+            }
         }
-        if let Some(rest)=&mut anatomical_coordinates {moss_growth::grow(wood,rest,&poses,recipe,moss,skin.as_ref(),(leaves.positions.len(),leaves.triangles.len()))?;}
+        if let Some(rest) = &mut anatomical_coordinates {
+            moss_growth::grow(
+                wood,
+                rest,
+                &poses,
+                recipe,
+                moss,
+                skin.as_ref(),
+                (leaves.positions.len(), leaves.triangles.len()),
+            )?;
+        }
     }
     for key in recipe.manual.keys() {
-        if !builders.iter().any(|b| b.keys.contains_key(key)) {return Err(invalid(format!("Regeneration would lose adjusted material point: {key}")));}
+        if !builders.iter().any(|b| b.keys.contains_key(key)) {
+            return Err(invalid(format!(
+                "Regeneration would lose adjusted material point: {key}"
+            )));
+        }
     }
     let mut document = meshes::Document::default();
     let mut vertices = [vec![], vec![]];
@@ -1931,7 +1976,7 @@ pub fn compile(recipe: &Recipe) -> Result<Compiled> {
         let geometry = meshes::Geometry {
             positions: b.positions,
             triangles: b.triangles,
-            material_coordinates: if i==0 && surface.is_some() {
+            material_coordinates: if i == 0 && surface.is_some() {
                 anatomical_coordinates.take()
             } else if !b.flow_coordinates.is_empty()
                 || recipe.wood_details.is_some()
@@ -2033,13 +2078,24 @@ pub fn compile(recipe: &Recipe) -> Result<Compiled> {
             crate::materials::library::Execution::Runtime,
         )?;
     }
-    if let Some(surface)=surface {document.assets[0].material=crate::materials::Material{procedural:Some(Arc::new(surface)),..Default::default()};}
+    if let Some(surface) = surface {
+        document.assets[0].material = crate::materials::Material {
+            procedural: Some(Arc::new(surface)),
+            ..Default::default()
+        };
+    }
     super::reproduction::append(recipe, &poses, &mut document)?;
+    if let Some(layer) = &mut moss_layer {
+        layer.asset = document.assets.len();
+        document.assets.extend(layer_document.assets);
+        document.instances.extend(layer_document.instances);
+    }
     for asset in &mut document.assets {
         asset.material.shadows = recipe.settings.shadows;
     }
     document.validate()?;
     Ok(Compiled {
+        moss_layer,
         document,
         poses,
         vertices,

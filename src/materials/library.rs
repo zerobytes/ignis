@@ -21,15 +21,23 @@ pub enum Preset {
     Wood,
     PaintedMetal,
     Ceramic,
+    Moss,
 }
 impl Preset {
-    pub const ALL: [Self; 4] = [Self::Stone, Self::Wood, Self::PaintedMetal, Self::Ceramic];
+    pub const ALL: [Self; 5] = [
+        Self::Stone,
+        Self::Wood,
+        Self::PaintedMetal,
+        Self::Ceramic,
+        Self::Moss,
+    ];
     pub fn label(self) -> &'static str {
         match self {
             Self::Stone => "Pedra",
             Self::Wood => "Madeira",
             Self::PaintedMetal => "Metal pintado",
             Self::Ceramic => "Cerâmica",
+            Self::Moss => "Musgo florestal",
         }
     }
     pub fn recipe(self) -> Recipe {
@@ -46,6 +54,50 @@ impl Preset {
             ..Default::default()
         };
         match self {
+            Self::Moss => {
+                r.plane = super::Plane::Xz;
+                r.tile_size = [0.25; 2];
+                r.height_m = 0.002;
+                r.relief = Relief::Bump;
+                r.normal_filter = NormalFilter::Pixel;
+                r.base = surface([0.014, 0.022, 0.004], 0.97, 0., 0.1);
+                r.base.response[3] = 0.5;
+                r.layers.push(Layer {
+                    frequency: [5, 5],
+                    warp: 0.2,
+                    threshold: [0.2, 0.8],
+                    target: surface([0.035, 0.06, 0.008], 0.92, 0., 0.35),
+                    ..Default::default()
+                });
+                r.layers.push(Layer {
+                    field: Field::Moss,
+                    frequency: [32, 32],
+                    octaves: 1,
+                    warp: 0.08,
+                    threshold: [0.03, 0.7],
+                    target: surface([0.12, 0.20, 0.025], 0.88, 0., 0.9),
+                    ..Default::default()
+                });
+                r.layers.push(Layer {
+                    field: Field::Moss,
+                    frequency: [56, 56],
+                    seed: 1723,
+                    octaves: 1,
+                    warp: 0.06,
+                    threshold: [0.1, 0.8],
+                    strength: 0.65,
+                    target: surface([0.18, 0.25, 0.038], 0.91, 0., 0.95),
+                    ..Default::default()
+                });
+                r.layers.push(Layer {
+                    frequency: [18, 18],
+                    seed: 431,
+                    threshold: [0.25, 0.75],
+                    strength: 0.18,
+                    target: surface([0.025, 0.05, 0.008], 0.98, 0., 0.3),
+                    ..Default::default()
+                });
+            }
             Self::Stone => {
                 r.base = surface([0.12, 0.105, 0.085], 0.95, 0., 0.05);
                 r.layers.push(Layer {

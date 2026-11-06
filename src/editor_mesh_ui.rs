@@ -2441,6 +2441,8 @@ fn material_recipe_ui(
             ui.add(egui::DragValue::new(&mut r.seed));
         });
         ui.checkbox(&mut r.unique_instances, "Variação estável por objeto");
+        let mut triplanar=r.mapping==crate::materials::recipe::Mapping::Triplanar;
+        if ui.checkbox(&mut triplanar,"Projeção triplanar sem costuras").changed(){r.mapping=if triplanar{crate::materials::recipe::Mapping::Triplanar}else{Default::default()};if triplanar{r.relief=crate::materials::recipe::Relief::Bump;}}
         let mut fiber = matches!(r.mapping, crate::materials::recipe::Mapping::Fiber { .. });
         if ui.checkbox(&mut fiber, "Seguir fibras circulares da fonte").changed() {
             r.mapping = if fiber {
@@ -2514,6 +2516,7 @@ fn material_recipe_ui(
                                 Field::Cells,
                                 Field::Bricks,
                                 Field::Waves,
+                                Field::Moss,
                             ] {
                                 ui.selectable_value(&mut layer.field, field, format!("{field:?}"));
                             }

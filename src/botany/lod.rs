@@ -306,6 +306,11 @@ pub(crate) fn compile_prepared(
     full: &bake::Compiled,
 ) -> Result<Pack> {
     settings.validate()?;
+    if recipe.settings.moss_layer.is_some() {
+        return Err(invalid(
+            "Independent moss coating requires its matching full bark surface; coating-aware LOD compilation is not available",
+        ));
+    }
     let mut references = vec![];
     let mut lo = Vec3::splat(f32::INFINITY);
     let mut hi = Vec3::splat(f32::NEG_INFINITY);
