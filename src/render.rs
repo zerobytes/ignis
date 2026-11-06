@@ -477,11 +477,17 @@ impl Renderer {
             .await
             .context("No compatible graphics adapter")?;
         let timed = profile && adapter.features().contains(wgpu::Features::TIMESTAMP_QUERY);
+        let quad_probe = std::env::var("IGNIS_HORIZON_QUAD_PROBE").is_ok_and(|v| v == "1")
+            && adapter.features().contains(wgpu::Features::SUBGROUP);
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
                 label: Some("Ignis device"),
-                required_features: if timed {
+                required_features: (if timed {
                     wgpu::Features::TIMESTAMP_QUERY
+                } else {
+                    wgpu::Features::empty()
+                }) | if quad_probe {
+                    wgpu::Features::SUBGROUP
                 } else {
                     wgpu::Features::empty()
                 },
