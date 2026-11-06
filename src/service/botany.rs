@@ -533,7 +533,7 @@ impl Service {
                 let mut recipe=self.botanical_recipe(prefix)?;
                 if let Some(old)=&recipe.settings.surface
                     && old.renewals.iter().any(|e|settings.as_ref().is_none_or(|p|!p.renewals.contains(e))) {return Err(invalid("Surface renewal history cannot be dropped; use undo"));}
-                recipe.version=recipe.version.max(if settings.as_ref().is_some_and(|s|s.moss.is_some()) {23} else if settings.as_ref().is_some_and(|s|s.continuous_frames) {22} else {20});recipe.settings.surface=settings.clone();
+                recipe.version=recipe.version.max(if settings.as_ref().and_then(|s|s.moss.as_ref()).is_some_and(|m|m.leaflet_contrast>0.) {24} else if settings.as_ref().is_some_and(|s|s.moss.is_some()) {23} else if settings.as_ref().is_some_and(|s|s.continuous_frames) {22} else {20});recipe.settings.surface=settings.clone();
                 self.botanical_surface_update(recipe,*preview,*policy)
             }
             Op::RenewSurface {prefix,event,policy} => {

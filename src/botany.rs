@@ -32,7 +32,7 @@ pub mod wood_bundle;
 pub mod cable_network;
 pub mod wood_details;
 pub mod wood_surface;
-pub const VERSION: u16 = 23;
+pub const VERSION: u16 = 24;
 pub const LIVING_SCENE_VERSION: u32 = 121;
 fn one() -> f64 {
     1.
@@ -772,6 +772,7 @@ impl Recipe {
             if self.version<20 {return Err(invalid("Source-owned anatomical appearance requires botanical recipe20"));}
             if surface.continuous_frames && self.version<22 {return Err(invalid("Continuous surface frames require botanical recipe22"));}
             if surface.moss.is_some() && self.version<23 {return Err(invalid("Source moss requires botanical recipe23"));}
+            if surface.moss.as_ref().is_some_and(|m|m.leaflet_contrast>0.) && self.version<24 {return Err(invalid("Moss microleaf pigment requires botanical recipe24"));}
             surface.validate(&self.source)?;
         }
         if self.source.version >= 9 && self.version < 9 {
@@ -970,7 +971,7 @@ pub fn validate_scene(scene: &crate::model::Scene) -> Result<()> {
     for recipe in &scene.botany {
         recipe.validate()?;
         if recipe.settings.cable_network.is_some() && scene.version<cable_network::SCENE_VERSION {return Err(invalid("Structural cable networks require scene125"));}
-        if recipe.settings.surface.as_ref().is_some_and(|s|s.moss.is_some()) && scene.version<crate::materials::moss::SCENE_VERSION {return Err(invalid("Source moss requires scene127"));}
+        if let Some(moss)=recipe.settings.surface.as_ref().and_then(|s|s.moss.as_ref()) && scene.version<moss.required_scene_version() {return Err(invalid("Source moss configuration requires a newer scene version"));}
         if recipe.settings.surface.as_ref().is_some_and(|s|s.continuous_frames) && scene.version<crate::materials::anatomy::FRAMED_SCENE_VERSION {return Err(invalid("Continuous surface frames require scene126"));}
         if recipe.settings.surface.is_some() && scene.version<crate::materials::anatomy::SCENE_VERSION {return Err(invalid("Anatomical surface sources require scene124"));}
         if recipe.living.is_some() && scene.version < LIVING_SCENE_VERSION {

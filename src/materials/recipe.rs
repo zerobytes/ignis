@@ -504,8 +504,8 @@ fn field(uv: [f32; 2], n: [i32; 2], seed: u32, kind: Field, aa: f32) -> f32 {
 impl Recipe {
     pub(crate) fn required_scene_version(&self) -> u32 {
         if let Some(domain) = &self.anatomy {
-            if domain.moss.is_some() {
-                super::moss::SCENE_VERSION
+            if let Some(moss)=&domain.moss {
+                moss.required_scene_version()
             } else if domain.continuous_frames {
                 super::anatomy::FRAMED_SCENE_VERSION
             } else {

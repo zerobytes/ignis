@@ -35,18 +35,19 @@
     "edge_softness": 0.07,
     "thickness_m": 0.0025,
     "relief_scale_m": 0.85,
-    "micro_scale_m": 0.015,
-    "micro_height_m": 0.0015,
+    "micro_scale_m": 0.003,
+    "micro_height_m": 0.0002,
     "roughness": 0.99,
     "dark": [
-      0.07,
-      0.15,
-      0.018
+      0.018,
+      0.045,
+      0.009
     ],
     "light": [
-      0.3,
-      0.46,
-      0.055
-    ]
+      0.11,
+      0.23,
+      0.035
+    ],
+    "leaflet_contrast": 0.9
   }
 }
