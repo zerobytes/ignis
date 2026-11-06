@@ -33,3 +33,52 @@ Two optional fields on `wood_bundle` opt into Recipe 15; omitted fields preserve
 Wound neighborhoods use cell-local bounds on the rim and wall displacements during homogeneous-space pruning. Shared-edge local refinement adds resolution only near the wounds, projects new sites onto the detailed field, and respects the existing macro and combined plant budgets. This does not raise the global whole-tree resolution. New local addresses have their own `bundle-knot-v1` domain. Legacy manual sites continue to use the normal preservation/refusal policy.
 
 This increment targets primary-root continuity and geometric wound identity. It is not general vascular routing through every fork, a constitutive cambium/healing model or a global C1/watertightness certification. Native neutral and complete-tree renders are the visual acceptance artifacts; no new automated tests or verification harnesses are introduced.
+
+## Recipe 17: wound growth and surrounding cable flow
+
+`knot_surface.growth` is optional. Omission retains the Recipe 15 construction;
+Recipe 16 botanical shadow settings remain independent. `WoundGrowth` exposes
+`elongation`, `shoulder_width`, `swelling`, `cable_flow` and `asymmetry` through
+the same EditOrgan MCP data and native knot editor. Values describe authorial
+rest anatomy, not measured cambium growth or a biological healing simulation.
+
+Before surface extraction, existing non-core cable guides bend sideways around
+the opening with a compact smooth displacement. Guide component IDs, endpoint
+sharing and original longitudinal material arcs are retained. Single-cable root
+continuations remain eligible; they are not treated as new connective cores.
+The BVH is rebuilt and segment derivative/coordinate guards are updated. This
+changes actual woody volumes and their grain mapping, rather than placing a
+separate raised ring on a finished mesh.
+
+The cavity follows the host's longitudinal frame and an asymmetric, meandering
+elongated opening. Broad wound-wood shoulders merge into the shared field,
+stronger along the sides and fading toward the ends, with irregular wall relief.
+Shoulder width and volume are independent of cavity depth. Seeded phases remain
+stable by wound/plant identity. Cell-local bounds include shoulder, relief and
+opening distortion; local refinement and the existing overall resource guards
+still apply. Old `rim_ratio` describes the legacy narrow-rim style; grown wounds
+use the new `swelling` and `shoulder_width` controls.
+
+This is a rest-shape improvement. It does not reconstruct severed branch cores,
+rot networks or through-tunnels, certify global nonintersection/C1 continuity,
+or update the biological skeleton to simulate vascular tissue. A source with
+manual geometry is still subject to normal preservation/refusal when its mesh
+addresses or topology change.
+
+## Transverse blade sampling
+
+Recipe 17 also exposes `settings.blade_columns` (default 4, range 2–16) alongside
+`blade_samples`. Default 4 is omitted on serialization; older recipes retain their
+original subdivision. The ancestral study uses two transverse divisions while
+keeping all eight longitudinal samples, rounded edge points and closed thickness.
+For a strip blade that changes the vertex count from 74 to 46. It approximates
+transverse cup/fold with fewer faces; it is not identical interior tessellation or
+an image-equivalence claim. Palmate leaves retain their existing contour mesh.
+This allows a denser source graph within the unchanged 3M-vertex/6M-triangle budget.
+
+Grown-wound anatomy also opts into circular Cartesian grain coordinates and
+interpolates grain with the same smooth-union weights as the cable field. This
+removes the angular wrap and hard coordinate switch between overlapping macro
+cables. Source-organ ownership for editing is still selected independently.
+Recipes without grown-wound anatomy retain their original material chart. This
+is not a global parameterization guarantee for all fine-skin/branch interfaces.

@@ -5,7 +5,7 @@ use super::*;
 use std::f64::consts::TAU;
 mod knot_surface;
 mod root_flow;
-pub use knot_surface::KnotSurface;
+pub use knot_surface::{KnotSurface, WoundGrowth};
 pub use root_flow::RootFlow;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -55,7 +55,13 @@ impl Default for Profile {
 }
 impl Profile {
     pub fn required_version(&self) -> u16 {
-        if self.root_flow.is_some() || self.knot_surface.is_some() {
+        if self
+            .knot_surface
+            .as_ref()
+            .is_some_and(|s| s.growth.is_some())
+        {
+            17
+        } else if self.root_flow.is_some() || self.knot_surface.is_some() {
             15
         } else {
             14
@@ -133,7 +139,7 @@ struct Capsule {
     du: f64,
 }
 impl Capsule {
-    fn sample(&self, p: DVec3) -> Hit {
+    fn sample(&self, p: DVec3, flowing_grain: bool) -> Hit {
         let t = ((p - self.a).dot(self.ab) * self.inv).clamp(0., 1.);
         let v = p - self.a - self.ab * t;
         let length = v.length();
@@ -152,11 +158,21 @@ impl Capsule {
             active: self.active + self.da * t,
             organ: self.organ,
             u: self.u + self.du * t,
-            uv: [
-                (angle * (self.r + self.dr * t)) as f32,
-                (self.arc + self.length * t) as f32,
-                0.,
-            ],
+            uv: if flowing_grain {
+                // A Cartesian circular chart has no +/-pi texture seam.
+                let r = self.r + self.dr * t;
+                [
+                    (angle.sin() * r) as f32,
+                    (self.arc + self.length * t) as f32,
+                    (angle.cos() * r) as f32,
+                ]
+            } else {
+                [
+                    (angle * (self.r + self.dr * t)) as f32,
+                    (self.arc + self.length * t) as f32,
+                    0.,
+                ]
+            },
         }
     }
 }
@@ -191,6 +207,7 @@ pub(super) struct Skin {
     pub axes: Vec<bool>,
     cell: f64,
     lipschitz: f64,
+    flowing_grain: bool,
 }
 impl Skin {
     pub fn new(poses: &[Pose], recipe: &Recipe) -> Result<Option<Self>> {
@@ -223,6 +240,11 @@ impl Skin {
             axes: vec![false; poses.len()],
             cell: f64::INFINITY,
             lipschitz: 2.,
+            flowing_grain: recipe
+                .edits
+                .values()
+                .filter_map(|e| e.wood_bundle.as_ref())
+                .any(|p| p.enabled && p.knot_surface.as_ref().is_some_and(|s| s.growth.is_some())),
         };
         let mut group = 0;
         for (i, pose) in poses.iter().enumerate() {
@@ -416,17 +438,28 @@ impl Skin {
                 if depth <= 0. || width <= 0. {
                     continue;
                 }
-                skin.wounds.push(Wound {
+                let surface = profiles[pose_index]
+                    .as_ref()
+                    .and_then(|p| p.knot_surface.clone());
+                let elongation = surface
+                    .as_ref()
+                    .and_then(|s| s.growth.as_ref())
+                    .map_or(1., |g| g.elongation);
+                if !elongation.is_finite()
+                    || !(width * elongation).is_finite()
+                    || width * elongation > 10000.
+                {
+                    return Err(invalid("Wound growth exceeds finite coordinate domain"));
+                }
+                let wound = Wound {
                     frame: Frame {
                         p: DVec3::ZERO,
                         t: f.t,
                         n,
                     },
                     center: f.p + n * hi,
-                    size: DVec3::new(width * 1.3, depth, width * 0.8),
-                    surface: profiles[pose_index]
-                        .as_ref()
-                        .and_then(|p| p.knot_surface.clone()),
+                    size: DVec3::new(width * 1.3 * elongation, depth, width * 0.8),
+                    surface,
                     phase: knot_surface::phase(
                         details.seed
                             ^ recipe.source.seed
@@ -437,7 +470,21 @@ impl Skin {
                         &scar.id,
                     ),
                     raised: scar.raised_m * pose.surface_scale * healing,
-                });
+                };
+                if let Some(g) = wound.surface.as_ref().and_then(|s| s.growth.as_ref()) {
+                    let reach =
+                        (wound.raised + g.swelling * wound.size.z) * (1. + 0.3 * g.asymmetry) * 1.1
+                            + g.cable_flow * wound.size.z;
+                    if !reach.is_finite()
+                        || reach > 10000.
+                        || !(g.shoulder_width * wound.size.max_element()).is_finite()
+                    {
+                        return Err(invalid("Wound shoulder exceeds finite coordinate domain"));
+                    }
+                    skin.margin = skin.margin.max(reach);
+                }
+                skin.route_wound(&wound)?;
+                skin.wounds.push(wound);
             }
         }
         Ok(Some(skin))
@@ -496,7 +543,7 @@ impl Skin {
             self.visit(b, p, best, hits);
         } else {
             for c in &self.capsules[node.start..node.end] {
-                let hit = c.sample(p);
+                let hit = c.sample(p, self.flowing_grain);
                 *best = best.min(hit.d);
                 if hit.d > *best + self.margin {
                     continue;
@@ -534,7 +581,13 @@ impl Skin {
                 g: h.g.lerp(out.g, t),
                 k: nearest.k,
                 active: h.active.max(out.active),
-                uv: nearest.uv,
+                uv: if self.flowing_grain {
+                    // The same smooth union weights carry grain through fused
+                    // cables instead of switching coordinates at ownership edges.
+                    std::array::from_fn(|i| h.uv[i] * (1. - t) as f32 + out.uv[i] * t as f32)
+                } else {
+                    nearest.uv
+                },
                 organ: nearest.organ,
                 u: nearest.u,
             };

@@ -1667,7 +1667,10 @@ fn lamina(b: &mut Builder, pose: &Pose, index: usize, recipe: &Recipe) -> Result
     let (nu, nv) = if matches!(outline, Outline::Palmate { .. }) {
         (4, 48)
     } else {
-        (recipe.settings.blade_samples as usize, 4)
+        (
+            recipe.settings.blade_samples as usize,
+            recipe.settings.blade_columns as usize,
+        )
     };
     let contour = matches!(outline, Outline::Palmate { .. }).then(|| PalmateContour::new(outline));
     let mut layers = vec![];
@@ -1817,7 +1820,10 @@ pub fn compile(recipe: &Recipe) -> Result<Compiled> {
                 ) {
                     386
                 } else {
-                    (recipe.settings.blade_samples as usize + 1) * 10 - 16
+                    (recipe.settings.blade_samples as usize - 1)
+                        * (recipe.settings.blade_columns as usize + 1)
+                        * 2
+                        + 4
                 }
             }
         })

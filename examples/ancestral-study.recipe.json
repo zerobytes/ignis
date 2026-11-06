@@ -1004,7 +1004,7 @@
         "angle": 1.1,
         "radius_m": 0.85,
         "raised_m": 0.08,
-        "depth_m": 0.65,
+        "depth_m": 0.8125,
         "year": 175,
         "closing_years": 160,
         "cause": "historical"
@@ -1017,7 +1017,7 @@
         "angle": -1.3,
         "radius_m": 0.48,
         "raised_m": 0.05,
-        "depth_m": 0.32,
+        "depth_m": 0.4,
         "year": 166,
         "closing_years": 130,
         "cause": "historical"
@@ -1030,7 +1030,7 @@
         "angle": 1.4,
         "radius_m": 0.65,
         "raised_m": 0.065,
-        "depth_m": 0.45,
+        "depth_m": 0.5625,
         "year": 178,
         "closing_years": 120,
         "cause": "historical"
@@ -1058,10 +1058,17 @@
     "knot_surface": {
       "seed": 41,
       "coils": 1.6,
-      "relief_ratio": 0.08,
+      "relief_ratio": 0.12,
       "rim_ratio": 0.04,
       "irregularity": 0.4,
-      "refinement": 1
+      "refinement": 1,
+      "growth": {
+        "elongation": 2.2,
+        "shoulder_width": 0.72,
+        "swelling": 0.85,
+        "cable_flow": 0.9,
+        "asymmetry": 0.6
+      }
     }
   },
   "wood_bundle_overrides": {
@@ -1069,11 +1076,35 @@
       "knot_surface": {
         "seed": 41,
         "coils": 1.6,
-        "relief_ratio": 0.08,
+        "relief_ratio": 0.12,
         "rim_ratio": 0.04,
         "irregularity": 0.4,
-        "refinement": 2
+        "refinement": 2,
+        "growth": {
+          "elongation": 2.2,
+          "shoulder_width": 0.72,
+          "swelling": 0.85,
+          "cable_flow": 0.9,
+          "asymmetry": 0.6
+        }
       }
     }
+  },
+  "blade_columns": 2,
+  "primary_ramification": {
+    "multiplier": 3,
+    "minimum_children": 3,
+    "reach_m": 5.2,
+    "fan_m": 4.7,
+    "rise_m": 5.8,
+    "radius_ratio": 0.42,
+    "tip_ratio": 0.2,
+    "lobe_radii_m": [
+      5.5,
+      4.2,
+      5.5
+    ],
+    "attractors": 16,
+    "leaves_per_shoot": 36
   }
 }

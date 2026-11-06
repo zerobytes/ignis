@@ -28,7 +28,7 @@ pub mod roots;
 pub mod wood_bundle;
 pub mod wood_details;
 pub mod wood_surface;
-pub const VERSION: u16 = 16;
+pub const VERSION: u16 = 17;
 pub const LIVING_SCENE_VERSION: u32 = 121;
 fn one() -> f64 {
     1.
@@ -149,6 +149,12 @@ pub struct Settings {
     pub axis_samples: u16,
     /// Longitudinal tessellation of strip blades; independent of axis/physics sampling.
     pub blade_samples: u8,
+    /// Transverse tessellation, independently of the rounded longitudinal outline.
+    #[serde(
+        default = "default_blade_columns",
+        skip_serializing_if = "is_default_blade_columns"
+    )]
+    pub blade_columns: u8,
     pub sides: u8,
     pub bark_color: [f32; 3],
     pub leaf_color: [f32; 3],
@@ -173,6 +179,7 @@ impl Default for Settings {
             frond_growth_variation: 0.,
             axis_samples: 12,
             blade_samples: 12,
+            blade_columns: 4,
             sides: 8,
             bark_color: [0.34, 0.23, 0.12],
             leaf_color: [0.16, 0.38, 0.10],
@@ -181,6 +188,12 @@ impl Default for Settings {
             leaf_pattern: None,
         }
     }
+}
+fn default_blade_columns() -> u8 {
+    4
+}
+fn is_default_blade_columns(v: &u8) -> bool {
+    *v == 4
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
@@ -657,6 +670,9 @@ impl Recipe {
         if self.version < 4 && self.settings.blade_samples != 12 {
             return Err(invalid("Blade resolution requires botanical recipe4"));
         }
+        if self.version < 17 && self.settings.blade_columns != 4 {
+            return Err(invalid("Transverse blade resolution requires recipe17"));
+        }
         if self.version < 5 && !self.source.root_systems.is_empty() {
             return Err(invalid("Root systems require recipe5"));
         }
@@ -724,6 +740,7 @@ impl Recipe {
             || !(0. ..=1.).contains(&s.leaf_density)
             || !(4..=64).contains(&s.axis_samples)
             || !(4..=32).contains(&s.blade_samples)
+            || !(2..=16).contains(&s.blade_columns)
             || !(6..=16).contains(&s.sides)
             || s.position
                 .iter()
