@@ -377,3 +377,40 @@ modules. No test cases, test scripts, regression harness or test suite was creat
 or run. The canonical Ignis launcher still links to this checkout's current
 release binary; existing human windows were left untouched. The feature remains
 off by default.
+
+## Continuation: conservative camera block rejection
+
+`IGNIS_HORIZON_MICRO_FRUSTUM=1` optionally rejects dictionary occurrence spheres
+wholly outside one of the six homogeneous camera clip half-spaces before LOD
+selection/reference upload. Boundary spheres remain. The compiled radius contains
+source and reconstructed vertices; model LODs index those same vertices. Current
+owners use rotation/uniform scale; the maximum world-axis length scales radius.
+Numerical support margins retain ambiguous boundaries. Shadow selection remains
+unchanged: off-camera blocks can still cast shadows. No depth occlusion, hierarchy,
+planetary grass support or factoring of per-owner reference lists is claimed.
+The feature remains off by default inside the already opt-in dictionary path.
+Counters add camera_rejected_blocks and prepare_wall_ms (cached and cold paths).
+
+Current release/direct native MCP, birch source and full dictionary topology
+forced with MICRO_LEVEL=0,1200×1200, same light/shadows. Full pose is unchanged;
+partial pose eye(1.5,6.2,8),target(2.5,6.2,0),FOV36. Each mode/pose used three
+captures, first excluded for GPU timing. No new tests or harnesses were added.
+Raw observations: artifacts/horizon-microgeometry/frustum-observations.json;
+frustum-{previous,frustum}-{full,crop}.png are native captures.
+
+Partial view: camera leaf triangles502272→200448 (60.09% fewer),4716/7848blocks
+rejected; camera groups33→31,shadow502272triangles unchanged. Rebuild preparation
+0.313ms versus0.333ms before; total warm draw CPU0.97–1.01ms versus0.95–1.00ms.
+Allocated reference buffer remains125568B because previous larger capacity is
+retained; fewer active references does not imply freed allocation.
+GPU shadow+scene13.22–15.31ms versus16.12–16.17ms, but full view with identical
+502272triangles also varied14.03–14.47 versus16.24–19.47ms. Therefore these small
+sequential samples do NOT isolate a reliable GPU speedup. Visual inspection of
+the cropped captures shows similar leaf coverage; no pixel equality, temporal
+acceptance or forest FPS claim. Release built successfully. Population/source,
+physics and existing human sessions preserved. Do not enable by default yet.
+
+This continuation confirms the prototype can reject before expansion, but still
+visits each owner/block on camera changes. Next scaling work remains shared
+block/owner lists, cost-aware LOD grouping and occlusion compatibility. Mundo's
+planetary grass is a different backend and receives none of these savings yet.

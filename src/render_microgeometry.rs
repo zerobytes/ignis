@@ -67,6 +67,8 @@ pub(crate) struct Stats {
     pub reference_bytes: u64,
     pub levels: [usize; 4],
     pub uploads: u64,
+    pub camera_rejected_blocks: usize,
+    pub prepare_wall_ms: f64,
 }
 pub(crate) struct Gpu {
     pack: Pack,
@@ -88,6 +90,7 @@ pub(crate) struct Gpu {
     compatible: bool,
     matches: BTreeMap<usize, (std::sync::Arc<crate::meshes::Geometry>, bool)>,
     forced_level: Option<usize>,
+    cull_blocks: bool,
     vp: Mat4,
     size: [u32; 2],
     pub stats: Stats,
@@ -331,6 +334,7 @@ impl Gpu {
             compatible: false,
             matches: BTreeMap::new(),
             forced_level,
+            cull_blocks: std::env::var("IGNIS_HORIZON_MICRO_FRUSTUM").is_ok_and(|v| v == "1"),
             vp: Mat4::IDENTITY,
             size: [1, 1],
             stats,
@@ -453,8 +457,10 @@ impl Gpu {
         ex.max(ey)
     }
     pub fn finish(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) -> Result<()> {
+        let started = std::time::Instant::now();
         let signature = (self.vp.to_cols_array_2d(), self.size[0], self.size[1]);
         if self.pending == self.previous && self.previous_vp == Some(signature) {
+            self.stats.prepare_wall_ms = started.elapsed().as_secs_f64() * 1000.;
             return Ok(());
         }
         let mut refs = Vec::new();
@@ -467,11 +473,21 @@ impl Gpu {
         self.stats.camera_draws = 0;
         self.stats.shadow_draws = 0;
         self.stats.levels = [0; 4];
+        self.stats.camera_rejected_blocks = 0;
         self.stats.source_triangles = self.pack.source_triangles as usize * self.pending.len();
         // Batch models across owners as well as within each owner. A forest must
         // not multiply model-group draw calls by its object count.
         let mut main: BTreeMap<(usize, usize), Vec<Reference>> = BTreeMap::new();
         let mut shadow: BTreeMap<usize, Vec<Reference>> = BTreeMap::new();
+        let rows = self.vp.transpose();
+        let planes = [
+            rows.w_axis + rows.x_axis,
+            rows.w_axis - rows.x_axis,
+            rows.w_axis + rows.y_axis,
+            rows.w_axis - rows.y_axis,
+            rows.z_axis,
+            rows.w_axis - rows.z_axis,
+        ];
         for (object, p) in self.pending.iter().enumerate() {
             let world = Mat4::from_cols_array_2d(&p.object.world);
             let scale = world
@@ -493,21 +509,38 @@ impl Gpu {
                         b.center_error[2],
                     ));
                     let radius = b.radius_stretch[0] * scale;
-                    let mut level = 0;
-                    for (l, model) in self.pack.templates[t].levels.iter().enumerate().skip(1) {
-                        let error = (model.error * b.radius_stretch[1] + b.center_error[3]) * scale;
-                        if self.projected_error(center, radius, error) <= 0.5 {
-                            level = l;
+                    // Reject only spheres wholly outside a homogeneous clip
+                    // half-space. No perspective divide or near-plane guess.
+                    let outside = self.cull_blocks
+                        && planes.iter().any(|plane| {
+                            let support =
+                                plane.dot(center.extend(1.)) + plane.truncate().length() * radius;
+                            let margin = 1e-5
+                                * (plane.dot(center.extend(1.)).abs()
+                                    + plane.truncate().length() * radius
+                                    + 1.);
+                            support < -margin
+                        });
+                    if outside {
+                        self.stats.camera_rejected_blocks += 1;
+                    } else {
+                        let mut level = 0;
+                        for (l, model) in self.pack.templates[t].levels.iter().enumerate().skip(1) {
+                            let error =
+                                (model.error * b.radius_stretch[1] + b.center_error[3]) * scale;
+                            if self.projected_error(center, radius, error) <= 0.5 {
+                                level = l;
+                            }
                         }
+                        if let Some(l) = self.forced_level {
+                            level = l.min(self.levels[t].len() - 1);
+                        }
+                        self.stats.levels[level] += 1;
+                        self.stats.blocks += 1;
+                        self.stats.camera_triangles +=
+                            self.pack.templates[t].levels[level].indices.len() / 3;
+                        main.entry((t, level)).or_default().push(reference);
                     }
-                    if let Some(l) = self.forced_level {
-                        level = l.min(self.levels[t].len() - 1);
-                    }
-                    self.stats.levels[level] += 1;
-                    self.stats.blocks += 1;
-                    self.stats.camera_triangles +=
-                        self.pack.templates[t].levels[level].indices.len() / 3;
-                    main.entry((t, level)).or_default().push(reference);
                 }
                 if p.mask & crate::render_visibility::SHADOW != 0 {
                     shadow.entry(t).or_default().push(reference);
@@ -577,6 +610,7 @@ impl Gpu {
         self.stats.uploads += 1;
         self.previous.clone_from(&self.pending);
         self.previous_vp = Some(signature);
+        self.stats.prepare_wall_ms = started.elapsed().as_secs_f64() * 1000.;
         Ok(())
     }
     pub fn draw<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, index: usize, shadow: bool) {
