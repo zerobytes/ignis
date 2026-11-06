@@ -387,6 +387,11 @@ pub struct Renderer {
     transparency: crate::render_transparency::Transparency,
     particles: crate::render_particles::Gpu,
     surface_field: Option<crate::surface_field::Gpu>,
+    planet_grass: Option<(
+        [u8; 32],
+        crate::planet::grass::Config,
+        crate::surface_field::Gpu,
+    )>,
     mesh_proxy: Option<crate::mesh_proxy::State>,
     generic_lod: Option<crate::horizon_lod::State>,
     object_impostor: Option<object_impostor::State>,
@@ -1009,6 +1014,7 @@ impl Renderer {
             transparency: Default::default(),
             particles,
             surface_field: None,
+            planet_grass: None,
             mesh_proxy: None,
             generic_lod: Some(Default::default()),
             object_impostor: None,
@@ -1278,7 +1284,7 @@ impl Renderer {
     }
     pub fn info(&self) -> serde_json::Value {
         let info = self.adapter.get_info();
-        serde_json::json!({"name":info.name,"backend":format!("{:?}",info.backend),"device_type":format!("{:?}",info.device_type),"environment_preparation":self.environment.stats(),"distant_selection":self.distant.stats,"mesh_lods":self.distant.lods.stats,"generic_lod":self.generic_lod.as_ref().map(|g|&g.stats),"instancing":self.instanced.stats,"collective_lod":self.collective.as_ref().map(|g|&g.stats),"object_impostor":self.object_impostor_info(),"visibility":self.visibility.stats,"occlusion":self.instanced.occlusion.stats,"regional_visibility":self.instanced.regions.stats,"device_limits":{"max_buffer_bytes":self.device.limits().max_buffer_size,"max_material_binding_bytes":self.device.limits().max_storage_buffer_binding_size},"selection_outline":self.outline.info(),"atmospheric_edges":self.atmosphere_edges.info(),"transparency":self.transparency.info(),"particles":self.particles.inspect(),"procedural_materials":{"storage_bytes":self.procedural_buffer.size(),"uploads":self.procedural_uploads,"materials":self.material_source.iter().filter(|m|m.procedural.is_some()).count()}})
+        serde_json::json!({"name":info.name,"backend":format!("{:?}",info.backend),"device_type":format!("{:?}",info.device_type),"environment_preparation":self.environment.stats(),"distant_selection":self.distant.stats,"mesh_lods":self.distant.lods.stats,"generic_lod":self.generic_lod.as_ref().map(|g|&g.stats),"instancing":self.instanced.stats,"collective_lod":self.collective.as_ref().map(|g|&g.stats),"object_impostor":self.object_impostor_info(),"planet_grass":self.planet_grass.as_ref().map(|(_,_,g)|&g.stats),"visibility":self.visibility.stats,"occlusion":self.instanced.occlusion.stats,"regional_visibility":self.instanced.regions.stats,"device_limits":{"max_buffer_bytes":self.device.limits().max_buffer_size,"max_material_binding_bytes":self.device.limits().max_storage_buffer_binding_size},"selection_outline":self.outline.info(),"atmospheric_edges":self.atmosphere_edges.info(),"transparency":self.transparency.info(),"particles":self.particles.inspect(),"procedural_materials":{"storage_bytes":self.procedural_buffer.size(),"uploads":self.procedural_uploads,"materials":self.material_source.iter().filter(|m|m.procedural.is_some()).count()}})
     }
     pub fn draw(
         &mut self,
@@ -1603,6 +1609,7 @@ impl Renderer {
                 forward,
             )
         };
+        let grass = scene.meshes.planet_grass.as_ref();
         self.queue.write_buffer(
             &self.uniform,
             0,
@@ -1650,14 +1657,17 @@ impl Renderer {
                         l.influence,
                     ]
                 }),
-                atmosphere_detail: atmosphere.and_then(|a| a.layers).map_or([0.; 4], |l| {
-                    [
-                        l.detail_start,
-                        l.detail_end,
-                        scene.meshes.horizon_distance.unwrap_or(0.),
-                        0.,
-                    ]
-                }),
+                atmosphere_detail: atmosphere.and_then(|a| a.layers).map_or(
+                    [0., 0., 0., f32::from(grass.is_some())],
+                    |l| {
+                        [
+                            l.detail_start,
+                            l.detail_end,
+                            scene.meshes.horizon_distance.unwrap_or(0.),
+                            f32::from(grass.is_some()),
+                        ]
+                    },
+                ),
                 planet_optics: scene.planet_air.map_or([0.; 4], |p| {
                     [
                         1.,
@@ -1666,38 +1676,82 @@ impl Renderer {
                         (p.optical_depth * p.radius / p.height) as f32,
                     ]
                 }),
-                planet_radial: scene.planet_air.map_or([0.; 4], |p| {
-                    [p.radial[0], p.radial[1], p.radial[2], p.radius as f32]
-                }),
-                planet_space: scene.planet_air.map_or([0.; 4], |p| {
-                    [
-                        p.space_color[0],
-                        p.space_color[1],
-                        p.space_color[2],
-                        p.terrain_materials as f32,
-                    ]
-                }),
-                planet_eye_high: scene.planet_air.map_or([0.; 4], |p| {
-                    [
-                        p.eye.high[0],
-                        p.eye.high[1],
-                        p.eye.high[2],
-                        (crate::atmosphere::transport::correction_limit(p.radius, p.altitude)
-                            / p.radius) as f32,
-                    ]
-                }),
+                planet_radial: scene.planet_air.map_or_else(
+                    || {
+                        grass.map_or([0.; 4], |g| {
+                            [
+                                g.config.center.altitude_meters as f32,
+                                g.config.height_limit_meters,
+                                g.config.region_radius_meters,
+                                g.radius,
+                            ]
+                        })
+                    },
+                    |p| [p.radial[0], p.radial[1], p.radial[2], p.radius as f32],
+                ),
+                planet_space: scene.planet_air.map_or_else(
+                    || {
+                        grass.map_or([0.; 4], |g| {
+                            [
+                                g.config.color[0],
+                                g.config.color[1],
+                                g.config.color[2],
+                                g.terrain_materials as f32,
+                            ]
+                        })
+                    },
+                    |p| {
+                        [
+                            p.space_color[0],
+                            p.space_color[1],
+                            p.space_color[2],
+                            p.terrain_materials as f32,
+                        ]
+                    },
+                ),
+                planet_eye_high: scene.planet_air.map_or_else(
+                    || grass.map_or([0.; 4], |g| g.transform.w_axis.to_array()),
+                    |p| {
+                        [
+                            p.eye.high[0],
+                            p.eye.high[1],
+                            p.eye.high[2],
+                            (crate::atmosphere::transport::correction_limit(p.radius, p.altitude)
+                                / p.radius) as f32,
+                        ]
+                    },
+                ),
                 planet_eye_low: scene
                     .planet_air
                     .map_or([0.; 4], |p| [p.eye.low[0], p.eye.low[1], p.eye.low[2], 0.]),
-                planet_axis0: scene
-                    .planet_air
-                    .map_or([0.; 4], |p| [p.axes[0][0], p.axes[0][1], p.axes[0][2], 0.]),
-                planet_axis1: scene
-                    .planet_air
-                    .map_or([0.; 4], |p| [p.axes[1][0], p.axes[1][1], p.axes[1][2], 0.]),
-                planet_axis2: scene
-                    .planet_air
-                    .map_or([0.; 4], |p| [p.axes[2][0], p.axes[2][1], p.axes[2][2], 0.]),
+                planet_axis0: scene.planet_air.map_or_else(
+                    || {
+                        grass.map_or([0.; 4], |g| {
+                            g.transform
+                                .x_axis
+                                .truncate()
+                                .extend(g.config.slope_start_degrees.to_radians().cos())
+                                .to_array()
+                        })
+                    },
+                    |p| [p.axes[0][0], p.axes[0][1], p.axes[0][2], 0.],
+                ),
+                planet_axis1: scene.planet_air.map_or_else(
+                    || {
+                        grass.map_or([0.; 4], |g| {
+                            g.transform
+                                .y_axis
+                                .truncate()
+                                .extend(g.config.slope_end_degrees.to_radians().cos())
+                                .to_array()
+                        })
+                    },
+                    |p| [p.axes[1][0], p.axes[1][1], p.axes[1][2], 0.],
+                ),
+                planet_axis2: scene.planet_air.map_or_else(
+                    || grass.map_or([0.; 4], |g| g.transform.z_axis.to_array()),
+                    |p| [p.axes[2][0], p.axes[2][1], p.axes[2][2], 0.],
+                ),
                 direct_light: [
                     scene.light.direct_color[0] * scene.light.direct_intensity,
                     scene.light.direct_color[1] * scene.light.direct_intensity,
@@ -1909,6 +1963,32 @@ impl Renderer {
             );
             field.prepare(&self.queue, &scene.camera, width, height, &scene.light);
         }
+        if let Some(grass) = &scene.meshes.planet_grass {
+            anyhow::ensure!(!reverse, "Regional grass uses the transported local view");
+            if self
+                .planet_grass
+                .as_ref()
+                .is_none_or(|(hash, c, _)| *hash != grass.source_hash || *c != grass.config)
+            {
+                self.planet_grass = Some((
+                    grass.source_hash,
+                    grass.config,
+                    crate::surface_field::Gpu::new(
+                        &self.device,
+                        &self.queue,
+                        &self.shadow_layout,
+                        &self.depth_layout,
+                        self.format,
+                        grass.pack.clone(),
+                    )?,
+                ));
+            }
+            let field = &mut self.planet_grass.as_mut().unwrap().2;
+            field.update_planet(&self.queue, grass)?;
+            field.prepare(&self.queue, &scene.camera, width, height, &scene.light);
+        } else {
+            self.planet_grass = None;
+        }
         let mut encoder = self.device.create_command_encoder(&Default::default());
         if let Some(timer) = &mut self.gpu_timing {
             timer.reset();
@@ -1951,6 +2031,9 @@ impl Renderer {
                 &self.distant_index_buffer,
             );
             if let Some(field) = &self.surface_field {
+                field.draw(&mut pass, &self.shadow_bind_group, true);
+            }
+            if let Some((_, _, field)) = &self.planet_grass {
                 field.draw(&mut pass, &self.shadow_bind_group, true);
             }
             if let Some(objects) = &self.object_impostor {
@@ -2009,6 +2092,9 @@ impl Renderer {
                 &self.distant_index_buffer,
             );
             if let Some(field) = &self.surface_field {
+                field.draw(&mut pass, &self.bind_group, false);
+            }
+            if let Some((_, _, field)) = &self.planet_grass {
                 field.draw(&mut pass, &self.bind_group, false);
             }
             if let Some(gpu) = &self.collective

@@ -8,6 +8,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+pub mod grass;
 pub mod horizon;
 pub mod mesh;
 pub mod orbit;
@@ -63,7 +64,7 @@ pub enum Relief {
         height_meters: f64,
     },
 }
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Pose {
     pub direction: [f64; 3],

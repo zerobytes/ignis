@@ -721,6 +721,11 @@ pub enum Command {
     SetPlanetHorizon {
         horizon: Option<crate::planet::horizon::Horizon>,
     },
+    SetPlanetGrass {
+        config: Option<crate::planet::grass::Config>,
+        #[serde(default)]
+        sources: Vec<crate::planet::grass::Source>,
+    },
     SetPlanetView {
         view: Option<crate::planet::orbit::Settings>,
     },
@@ -1489,6 +1494,11 @@ impl Engine {
         self.planet_view = None;
         let planet = self.simulation.planet.as_ref().map(|w| w.config.clone());
         let horizon = self.simulation.planet.as_ref().and_then(|w| w.horizon);
+        let grass = self
+            .simulation
+            .planet
+            .as_ref()
+            .and_then(|w| w.grass.as_ref().map(|g| (g.config, g.sources.clone())));
         let planet_view = planet
             .as_ref()
             .and_then(|_| self.player_view.as_ref().map(|v| v.config.clone()));
@@ -1540,6 +1550,14 @@ impl Engine {
                 self.simulation
                     .set_planet_horizon(Some(horizon))
                     .expect("previously validated planet horizon");
+            }
+            if let Some((grass, sources)) = grass {
+                self.simulation
+                    .planet
+                    .as_mut()
+                    .unwrap()
+                    .set_grass(Some(grass), sources.as_ref().clone())
+                    .expect("previously validated grass");
             }
             if let Some(view) = planet_view {
                 self.execute(Command::SetPlayerView { view: Some(view) }.into())
@@ -1722,6 +1740,7 @@ impl Engine {
         frame.clip = self.inspection_clip();
         frame.planet_air = None;
         frame.meshes.horizon_distance = None;
+        frame.meshes.planet_grass = None;
         frame.suppress_diagnostic_grid = self.planet_active();
         if let Some(view) = &self.planet_view {
             frame.light = self.scene.light.clone();
@@ -1802,6 +1821,10 @@ impl Engine {
         frame.light = self.scene.light.clone();
         if let Some(world) = &self.simulation.planet {
             frame.light.direction = world.local_light();
+            frame.meshes.planet_grass = world
+                .grass
+                .as_ref()
+                .map(|g| g.frame(world.anchor, world.meshes.assets.len()));
             if let Some(horizon) = world.horizon {
                 horizon.apply(&mut frame.light);
                 frame.meshes.horizon_distance = Some(horizon.distance_meters);
@@ -3287,6 +3310,20 @@ impl Engine {
                     ));
                 }
                 self.simulation.set_planet_horizon(horizon)?;
+                self.view_revision += 1;
+                return Ok(self.inspect_planet_runtime());
+            }
+            Command::SetPlanetGrass { config, sources } => {
+                if self.playing || self.recording() || self.planet_view.is_some() {
+                    return Err(invalid(
+                        "Pause the local planetary view before changing grass",
+                    ));
+                }
+                self.simulation
+                    .planet
+                    .as_mut()
+                    .ok_or_else(|| invalid("Planet runtime required for grass"))?
+                    .set_grass(config, sources)?;
                 self.view_revision += 1;
                 return Ok(self.inspect_planet_runtime());
             }

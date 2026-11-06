@@ -709,7 +709,20 @@ fn shade_surface(in: VertexOut, front: bool) -> ShadedSurface {
         let needed = dot(normal, light)>0.0 || (material.response.x>0.0 && dot(-normal,light)>0.0);
         visible = selected_visibility(in.world, needed)*recipe_shadow;
     } else { visible = visibility(in.world)*recipe_shadow; }
-    let base = in.color * tint;
+    var base = in.color * tint;
+    if globals.atmosphere_detail.w>0.0 && globals.planet_optics.x==0.0 && in.material>0u && in.material<=u32(globals.planet_space.w) {
+        let rel=in.world-globals.planet_eye_high.xyz;
+        let p=vec3<f32>(dot(rel,globals.planet_axis0.xyz),dot(rel,globals.planet_axis1.xyz),dot(rel,globals.planet_axis2.xyz));
+        let radius=globals.planet_radial.w;
+        let altitude=p.y+globals.planet_radial.x+dot(p.xz,p.xz)/(2.0*radius);
+        let up=normalize(globals.planet_axis1.xyz+(p.x*globals.planet_axis0.xyz+p.z*globals.planet_axis2.xyz)/radius);
+        let slope=smoothstep(globals.planet_axis1.w,globals.planet_axis0.w,abs(dot(normal,up)));
+        let region=1.0-smoothstep(globals.planet_radial.z*0.9,globals.planet_radial.z,length(p.xz));
+        let height=1.0-smoothstep(globals.planet_radial.y-200.0,globals.planet_radial.y,altitude);
+        // Distant meadow coverage uses the same regional mask as the root field.
+        // Individual leaves remain geometry near the player; no opaque grass wall.
+        base=mix(base,globals.planet_space.xyz,slope*region*height);
+    }
     var color = base * (globals.light.w + (1.0 - globals.light.w) * diffuse * visible);
     if material.high.w > 0.0 {
         // F0=1 obtains NoL, GGX factor and Schlick weight from the common kernel.

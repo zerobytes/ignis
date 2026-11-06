@@ -588,6 +588,9 @@ struct Params {
     color: [f32; 4],
     levels: [[u32; 4]; LEVELS],
     profile: [[f32; 4]; 2],
+    transform: [[f32; 4]; 4],
+    domain: [u32; 4],
+    shape: [[f32; 4]; 2],
 }
 #[derive(Default, serde::Serialize)]
 pub struct Stats {
@@ -623,6 +626,8 @@ pub(crate) struct Gpu {
     uniform: wgpu::Buffer,
     indices: Option<wgpu::Buffer>,
     index_ranges: [std::ops::Range<u32>; LEVELS],
+    heights_buffer: wgpu::Buffer,
+    mask_buffer: wgpu::Buffer,
 }
 fn visible(lo: Vec3, hi: Vec3, vp: Mat4) -> bool {
     let row = vp.transpose();
@@ -638,6 +643,125 @@ fn visible(lo: Vec3, hi: Vec3, vp: Mat4) -> bool {
     ]
     .iter()
     .all(|p| p.dot(c) + p.truncate().abs().dot(e) >= 0.)
+}
+fn field_bounds(pack: &Pack) -> Vec<Option<(Vec3, Vec3)>> {
+    let width = pack.spacing * SIDE as f32;
+    let radius = if let Some(c) = &pack.continuous {
+        pack.levels
+            .iter()
+            .zip(&c.vertices)
+            .flat_map(|(l, a)| {
+                l.vertices.iter().zip(a).map(move |(v, b)| {
+                    ((b.center[0] - b.root[0]).hypot(b.center[2] - b.root[2]))
+                        + 8. * (v.position[0] - b.center[0]).hypot(v.position[2] - b.center[2])
+                    // Root hashes remain inside their spatial cell,
+                    // which is already contained by the block AABB.
+                })
+            })
+            .fold(0., f32::max)
+    } else {
+        pack.levels
+            .iter()
+            .flat_map(|l| {
+                l.vertices.iter().map(move |v| {
+                    (v.position[0] * v.position[0] + v.position[2] * v.position[2]).sqrt()
+                        * l.stride as f32
+                })
+            })
+            .fold(0., f32::max)
+    };
+    let min_y = if let Some(c) = &pack.continuous {
+        pack.levels
+            .iter()
+            .zip(&c.vertices)
+            .flat_map(|(l, a)| {
+                l.vertices.iter().zip(a).map(|(v, b)| {
+                    (v.position[1] - b.root[1])
+                        .min(b.center[1] - b.root[1] + 8. * (v.position[1] - b.center[1]))
+                        - 0.002
+                })
+            })
+            .fold(0., f32::min)
+    } else {
+        pack.levels
+            .iter()
+            .flat_map(|l| l.vertices.iter().map(|v| v.position[1]))
+            .fold(0., f32::min)
+    };
+    let max_y = if let Some(c) = &pack.continuous {
+        pack.levels
+            .iter()
+            .zip(&c.vertices)
+            .flat_map(|(l, a)| {
+                l.vertices.iter().zip(a).map(|(v, b)| {
+                    (v.position[1] - b.root[1])
+                        .max(b.center[1] - b.root[1] + 8. * (v.position[1] - b.center[1]))
+                        - 0.002
+                })
+            })
+            .fold(0., f32::max)
+    } else {
+        pack.levels
+            .iter()
+            .flat_map(|l| l.vertices.iter().map(|v| v.position[1]))
+            .fold(0., f32::max)
+    };
+    // A procedural field may vary height up to its declared profile envelope.
+    let max_y = max_y.max(pack.continuous.as_ref().map_or(0., |c| c.blade_height));
+    let bounds = pack
+        .heights
+        .chunks_exact((SIDE * SIDE) as usize)
+        .enumerate()
+        .map(|(i, h)| {
+            if let Some(mask) = pack.continuous.as_ref().and_then(|c| c.plant_mask.as_ref()) {
+                let start = i * (SIDE * SIDE) as usize / 32;
+                if mask[start..start + (SIDE * SIDE) as usize / 32]
+                    .iter()
+                    .all(|v| *v == 0)
+                {
+                    return None;
+                }
+            }
+            let mut lo = h
+                .iter()
+                .copied()
+                .filter(|v| *v != ABSENT)
+                .reduce(f32::min)?;
+            let mut hi = h
+                .iter()
+                .copied()
+                .filter(|v| *v != ABSENT)
+                .reduce(f32::max)?;
+            if pack.continuous.is_some() {
+                let bx = (i as u32 % pack.tiles[0]) * SIDE;
+                let bz = (i as u32 / pack.tiles[0]) * SIDE;
+                let w = pack.tiles[0] * SIDE;
+                let d = pack.tiles[1] * SIDE;
+                for z in -1..=SIDE as i64 {
+                    for x in -1..=SIDE as i64 {
+                        if x >= 0 && x < SIDE as i64 && z >= 0 && z < SIDE as i64 {
+                            continue;
+                        }
+                        let x = (bx as i64 + x).clamp(0, w as i64 - 1) as u32;
+                        let z = (bz as i64 + z).clamp(0, d as i64 - 1) as u32;
+                        let k = ((z / SIDE) * pack.tiles[0] + x / SIDE) * SIDE * SIDE
+                            + (z % SIDE) * SIDE
+                            + x % SIDE;
+                        let y = pack.heights[k as usize];
+                        lo = lo.min(y);
+                        hi = hi.max(y);
+                    }
+                }
+            }
+            let x = pack.origin[0] + (i as u32 % pack.tiles[0]) as f32 * width;
+            let z = pack.origin[1] + (i as u32 / pack.tiles[0]) as f32 * width;
+            Some((
+                Vec3::new(x - radius, lo + min_y, z - radius),
+                Vec3::new(x + width + radius, hi + max_y, z + width + radius),
+            ))
+        })
+        .collect();
+    bounds
 }
 impl Gpu {
     pub fn new(
@@ -656,6 +780,9 @@ impl Gpu {
             color: [pack.color[0], pack.color[1], pack.color[2], 1.],
             levels: [[0; 4]; LEVELS],
             profile: [[0.; 4]; 2],
+            transform: Mat4::IDENTITY.to_cols_array_2d(),
+            domain: [0; 4],
+            shape: [[0.; 4]; 2],
         };
         if let Some(c) = &pack.continuous {
             params.grid[3] = 1 | if c.plant_mask.is_some() { 2 } else { 0 };
@@ -708,7 +835,7 @@ impl Gpu {
         let heights = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("IGFLD1 resident planting heights"),
             contents: bytemuck::cast_slice(&pack.heights),
-            usage: wgpu::BufferUsages::STORAGE,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
         });
         let occupancy = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("IGFLD3 planting occupancy"),
@@ -718,7 +845,7 @@ impl Gpu {
                     .and_then(|c| c.plant_mask.as_deref())
                     .unwrap_or(&[u32::MAX]),
             ),
-            usage: wgpu::BufferUsages::STORAGE,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
         });
         let template = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("IGFLD1 compiled mesh scales"),
@@ -774,7 +901,7 @@ impl Gpu {
                 },
                 wgpu::BindGroupLayoutEntry {
                     binding: 2,
-                    visibility: wgpu::ShaderStages::VERTEX,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
                     ty: wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Uniform,
                         has_dynamic_offset: false,
@@ -934,120 +1061,7 @@ impl Gpu {
         };
         let blocks = create();
         let shadow_blocks = create();
-        let width = pack.spacing * SIDE as f32;
-        let radius = if let Some(c) = &pack.continuous {
-            pack.levels
-                .iter()
-                .zip(&c.vertices)
-                .flat_map(|(l, a)| {
-                    l.vertices.iter().zip(a).map(move |(v, b)| {
-                        ((b.center[0] - b.root[0]).hypot(b.center[2] - b.root[2]))
-                            + 8. * (v.position[0] - b.center[0]).hypot(v.position[2] - b.center[2])
-                        // Root hashes remain inside their spatial cell,
-                        // which is already contained by the block AABB.
-                    })
-                })
-                .fold(0., f32::max)
-        } else {
-            pack.levels
-                .iter()
-                .flat_map(|l| {
-                    l.vertices.iter().map(move |v| {
-                        (v.position[0] * v.position[0] + v.position[2] * v.position[2]).sqrt()
-                            * l.stride as f32
-                    })
-                })
-                .fold(0., f32::max)
-        };
-        let min_y = if let Some(c) = &pack.continuous {
-            pack.levels
-                .iter()
-                .zip(&c.vertices)
-                .flat_map(|(l, a)| {
-                    l.vertices.iter().zip(a).map(|(v, b)| {
-                        (v.position[1] - b.root[1])
-                            .min(b.center[1] - b.root[1] + 8. * (v.position[1] - b.center[1]))
-                            - 0.002
-                    })
-                })
-                .fold(0., f32::min)
-        } else {
-            pack.levels
-                .iter()
-                .flat_map(|l| l.vertices.iter().map(|v| v.position[1]))
-                .fold(0., f32::min)
-        };
-        let max_y = if let Some(c) = &pack.continuous {
-            pack.levels
-                .iter()
-                .zip(&c.vertices)
-                .flat_map(|(l, a)| {
-                    l.vertices.iter().zip(a).map(|(v, b)| {
-                        (v.position[1] - b.root[1])
-                            .max(b.center[1] - b.root[1] + 8. * (v.position[1] - b.center[1]))
-                            - 0.002
-                    })
-                })
-                .fold(0., f32::max)
-        } else {
-            pack.levels
-                .iter()
-                .flat_map(|l| l.vertices.iter().map(|v| v.position[1]))
-                .fold(0., f32::max)
-        };
-        let bounds = pack
-            .heights
-            .chunks_exact((SIDE * SIDE) as usize)
-            .enumerate()
-            .map(|(i, h)| {
-                if let Some(mask) = pack.continuous.as_ref().and_then(|c| c.plant_mask.as_ref()) {
-                    let start = i * (SIDE * SIDE) as usize / 32;
-                    if mask[start..start + (SIDE * SIDE) as usize / 32]
-                        .iter()
-                        .all(|v| *v == 0)
-                    {
-                        return None;
-                    }
-                }
-                let mut lo = h
-                    .iter()
-                    .copied()
-                    .filter(|v| *v != ABSENT)
-                    .reduce(f32::min)?;
-                let mut hi = h
-                    .iter()
-                    .copied()
-                    .filter(|v| *v != ABSENT)
-                    .reduce(f32::max)?;
-                if pack.continuous.is_some() {
-                    let bx = (i as u32 % pack.tiles[0]) * SIDE;
-                    let bz = (i as u32 / pack.tiles[0]) * SIDE;
-                    let w = pack.tiles[0] * SIDE;
-                    let d = pack.tiles[1] * SIDE;
-                    for z in -1..=SIDE as i64 {
-                        for x in -1..=SIDE as i64 {
-                            if x >= 0 && x < SIDE as i64 && z >= 0 && z < SIDE as i64 {
-                                continue;
-                            }
-                            let x = (bx as i64 + x).clamp(0, w as i64 - 1) as u32;
-                            let z = (bz as i64 + z).clamp(0, d as i64 - 1) as u32;
-                            let k = ((z / SIDE) * pack.tiles[0] + x / SIDE) * SIDE * SIDE
-                                + (z % SIDE) * SIDE
-                                + x % SIDE;
-                            let y = pack.heights[k as usize];
-                            lo = lo.min(y);
-                            hi = hi.max(y);
-                        }
-                    }
-                }
-                let x = pack.origin[0] + (i as u32 % pack.tiles[0]) as f32 * width;
-                let z = pack.origin[1] + (i as u32 / pack.tiles[0]) as f32 * width;
-                Some((
-                    Vec3::new(x - radius, lo + min_y, z - radius),
-                    Vec3::new(x + width + radius, hi + max_y, z + width + radius),
-                ))
-            })
-            .collect();
+        let bounds = field_bounds(&pack);
         let population = pack
             .continuous
             .as_ref()
@@ -1090,7 +1104,61 @@ impl Gpu {
             uniform,
             indices: index_buffer,
             index_ranges,
+            heights_buffer: heights,
+            mask_buffer: occupancy,
         })
+    }
+    pub fn update_planet(
+        &mut self,
+        queue: &wgpu::Queue,
+        frame: &crate::planet::grass::Frame,
+    ) -> Result<()> {
+        if !Arc::ptr_eq(&self.pack, &frame.pack) {
+            ensure!(
+                self.pack.tiles == frame.pack.tiles
+                    && self.pack.heights.len() == frame.pack.heights.len(),
+                "Grass resident grid changed without rebuilding GPU state"
+            );
+            queue.write_buffer(
+                &self.heights_buffer,
+                0,
+                bytemuck::cast_slice(&frame.pack.heights),
+            );
+            let mask = frame
+                .pack
+                .continuous
+                .as_ref()
+                .and_then(|c| c.plant_mask.as_ref())
+                .ok_or_else(|| anyhow::anyhow!("Grass mask missing"))?;
+            queue.write_buffer(&self.mask_buffer, 0, bytemuck::cast_slice(mask));
+            self.bounds = field_bounds(&frame.pack);
+            self.stats.population = mask.iter().map(|m| m.count_ones() as usize).sum();
+            self.pack = frame.pack.clone();
+            self.params.metric[0] = self.pack.origin[0];
+            self.params.metric[1] = self.pack.origin[1];
+        }
+        self.params.transform = frame.transform.to_cols_array_2d();
+        self.params.domain = [
+            frame.config.seed,
+            1,
+            crate::planet::grass::STEM_ID as u32,
+            0,
+        ];
+        self.params.shape = [
+            [
+                frame.config.blade_height_meters[0],
+                frame.config.blade_height_meters[1],
+                frame.config.stalk_height_meters[0],
+                frame.config.stalk_height_meters[1],
+            ],
+            [
+                crate::planet::grass::FADE_START,
+                crate::planet::grass::FADE_END,
+                frame.config.stalk_fraction(),
+                0.,
+            ],
+        ];
+        Ok(())
     }
     pub fn prepare(
         &mut self,
@@ -1101,13 +1169,20 @@ impl Gpu {
         light: &crate::model::Light,
     ) {
         let started = std::time::Instant::now();
-        let eye = Vec3::from(camera.position);
+        let transform = Mat4::from_cols_array_2d(&self.params.transform);
+        let eye = transform
+            .inverse()
+            .transform_point3(Vec3::from(camera.position));
         let vp = Mat4::perspective_rh(
             camera.fov_degrees.to_radians(),
             width as f32 / height as f32,
             0.05,
             10000.,
-        ) * Mat4::look_at_rh(eye, Vec3::from(camera.target), Vec3::Y);
+        ) * Mat4::look_at_rh(
+            Vec3::from(camera.position),
+            Vec3::from(camera.target),
+            Vec3::Y,
+        ) * transform;
         let focal = height as f32 / (2. * (camera.fov_degrees.to_radians() * 0.5).tan());
         if self.pack.continuous.is_some() {
             self.params.metric[3] = focal;
@@ -1115,12 +1190,15 @@ impl Gpu {
         }
         let mut groups: [Vec<[u32; 4]>; LEVELS] = Default::default();
         let mut shadows: [Vec<[u32; 4]>; LEVELS] = Default::default();
-        let shadow_vp = crate::render::shadow_view_projection(light);
+        let shadow_vp = crate::render::shadow_view_projection(light).map(|m| m * transform);
         for (i, b) in self.bounds.iter().enumerate() {
             let Some((lo, hi)) = b else { continue };
             let in_view = visible(*lo, *hi, vp);
             // This diagnostic selection is approximate, not a certified appearance bound.
             let d = (eye - eye.clamp(*lo, *hi)).length().max(0.1);
+            if self.params.domain[1] > 0 && d > self.params.shape[1][1] {
+                continue;
+            }
             let metric = d / focal;
             let level = if metric < 0.002 {
                 0

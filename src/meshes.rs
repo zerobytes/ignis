@@ -1489,6 +1489,7 @@ fn next_frame_generation() -> u64 {
 pub struct Frame {
     /// Explicit finite planetary presentation; zero/absent retains legacy coverage.
     pub(crate) horizon_distance: Option<f32>,
+    pub(crate) planet_grass: Option<crate::planet::grass::Frame>,
     wind_residency: Vec<String>,
     wind_draws: Vec<usize>,
     // Aerodynamic draw indices are checked against their instance IDs.
@@ -1968,6 +1969,7 @@ impl Frame {
         consumed: impl Iterator<Item = &'a str> + Clone,
     ) {
         self.horizon_distance = None;
+        self.planet_grass = None;
         let leaving_canonical = self.canonical_planet;
         if leaving_canonical {
             self.canonical_planet = false;

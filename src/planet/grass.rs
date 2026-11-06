@@ -1,0 +1,373 @@
+//! Seeded regional groundcover. Plant roots follow resident terrain triangles;
+//! the regional definition and planting identities do not follow the camera.
+use super::{Pose, residency::Anchor};
+use crate::{
+    model::{Result, invalid},
+    surface_field::{self, BladeVertex, Continuous, Level, Pack, SampleVertex},
+};
+use glam::{DVec3, Mat4, Vec3};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use std::sync::Arc;
+
+pub const LEAVES: usize = 24;
+pub const STEM_ID: usize = 4095;
+pub const FADE_START: f32 = 55.;
+pub const FADE_END: f32 = 90.;
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Config {
+    pub seed: u32,
+    pub center: Pose,
+    pub region_radius_meters: f32,
+    pub height_limit_meters: f32,
+    pub slope_start_degrees: f32,
+    pub slope_end_degrees: f32,
+    pub blade_height_meters: [f32; 2],
+    pub blade_width_meters: f32,
+    pub blades_per_square_meter: f32,
+    pub stalk_height_meters: [f32; 2],
+    pub stalks_per_square_meter: f32,
+    pub color: [f32; 3],
+}
+impl Config {
+    pub fn validate(self) -> Result<()> {
+        self.center.frame()?;
+        let numbers = [
+            self.region_radius_meters,
+            self.height_limit_meters,
+            self.slope_start_degrees,
+            self.slope_end_degrees,
+            self.blade_width_meters,
+            self.blades_per_square_meter,
+            self.stalks_per_square_meter,
+        ];
+        if numbers
+            .iter()
+            .chain(&self.blade_height_meters)
+            .chain(&self.stalk_height_meters)
+            .any(|v| !v.is_finite())
+            || !self.center.altitude_meters.is_finite()
+            || self.center.altitude_meters.abs() > 100000.
+            || !(128. ..=100000.).contains(&self.region_radius_meters)
+            || self.height_limit_meters.abs() > 100000.
+            || self.slope_start_degrees < 0.
+            || self.slope_end_degrees <= self.slope_start_degrees
+            || self.slope_end_degrees >= 85.
+            || self.blade_height_meters[0] <= 0.
+            || self.blade_height_meters[1] < self.blade_height_meters[0]
+            || self.stalk_height_meters[0] <= 0.
+            || self.stalk_height_meters[1] < self.stalk_height_meters[0]
+            || self.blade_height_meters[1].max(self.stalk_height_meters[1]) > 10.
+            || !(0.00001..=1.).contains(&self.blade_width_meters)
+            || self.blades_per_square_meter <= 0.
+            || !self.spacing().is_finite()
+            || self.stalks_per_square_meter < 0.
+            || self.stalks_per_square_meter > self.blades_per_square_meter / LEAVES as f32
+            || self
+                .color
+                .iter()
+                .any(|v| !v.is_finite() || !(0. ..=1.).contains(v))
+        {
+            return Err(invalid(
+                "Invalid regional grass dimensions, density, slope, height or RGB",
+            ));
+        }
+        let side = self
+            .half_cells()
+            .checked_mul(2)
+            .ok_or_else(|| invalid("Grass grid overflow"))?;
+        if side == 0 || u64::from(side) * u64::from(side) > 4_194_304 {
+            return Err(invalid(
+                "Regional grass exceeds the 4M resident-root height budget",
+            ));
+        }
+        Ok(())
+    }
+    pub fn spacing(self) -> f32 {
+        (LEAVES as f32 / self.blades_per_square_meter).sqrt()
+    }
+    pub fn half_cells(self) -> u32 {
+        ((128. / (self.spacing() * surface_field::SIDE as f32)).ceil() as u32)
+            .saturating_mul(surface_field::SIDE)
+    }
+    pub fn stalk_fraction(self) -> f32 {
+        self.stalks_per_square_meter * self.spacing().powi(2)
+    }
+    pub(crate) fn coverage(self, radius: f32, altitude: f32, cosine: f32) -> f32 {
+        let smooth = |a: f32, b: f32, x: f32| {
+            let t = ((x - a) / (b - a)).clamp(0., 1.);
+            t * t * (3. - 2. * t)
+        };
+        (1. - smooth(
+            self.region_radius_meters * 0.9,
+            self.region_radius_meters,
+            radius,
+        )) * (1.
+            - smooth(
+                self.height_limit_meters - 200.,
+                self.height_limit_meters,
+                altitude,
+            ))
+            * smooth(
+                self.slope_end_degrees.to_radians().cos(),
+                self.slope_start_degrees.to_radians().cos(),
+                cosine,
+            )
+    }
+}
+
+pub(crate) struct State {
+    pub config: Config,
+    pub anchor: Anchor,
+    pub origin_cells: [i32; 2],
+    pub pack: Arc<Pack>,
+    pub templates: Arc<Templates>,
+    pub sources: Arc<Vec<Source>>,
+}
+pub(crate) struct Frame {
+    pub config: Config,
+    pub pack: Arc<Pack>,
+    pub source_hash: [u8; 32],
+    pub transform: Mat4,
+    pub radius: f32,
+    pub terrain_materials: u32,
+}
+impl State {
+    pub fn desired_origin(config: Config, region: Anchor, current: Anchor) -> [i32; 2] {
+        let p = current.origin_in(region);
+        let half = config.half_cells() as i32;
+        [p.x, p.z].map(|v| ((v / f64::from(config.spacing()) / 16.).floor() as i32) * 16 - half)
+    }
+    pub fn frame(&self, current: Anchor, materials: usize) -> Frame {
+        let q = self.anchor.rotation_to(current).as_quat();
+        Frame {
+            config: self.config,
+            source_hash: self.templates.source_hash,
+            pack: self.pack.clone(),
+            transform: Mat4::from_rotation_translation(q, self.anchor.origin_in(current).as_vec3()),
+            radius: self.anchor.radius as f32,
+            terrain_materials: materials as u32,
+        }
+    }
+}
+
+fn packed_color(rgb: [f32; 3]) -> f32 {
+    let [r, g, b] = rgb.map(|v| (v * 255.).round() as u32);
+    ((r << 16) | (g << 8) | b) as f32
+}
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Role {
+    Foliage,
+    Stem,
+    Plume,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Source {
+    pub role: Role,
+    pub recipe: Box<crate::botany::Recipe>,
+}
+
+pub(crate) struct Templates {
+    pub levels: [Level; 6],
+    pub metadata: [Vec<BladeVertex>; 6],
+    pub source_hash: [u8; 32],
+}
+impl Templates {
+    pub fn compile(sources: &[Source], config: Config) -> Result<Self> {
+        if sources.is_empty() || sources.len() > 16 {
+            return Err(invalid("Regional grass needs native botanical sources"));
+        }
+        for s in sources {
+            s.recipe.validate()?;
+        }
+        let source_hash: [u8; 32] = ring::digest::digest(
+            &ring::digest::SHA256,
+            &serde_json::to_vec(sources).map_err(|e| invalid(e.to_string()))?,
+        )
+        .as_ref()
+        .try_into()
+        .unwrap();
+        let foliage: usize = sources
+            .iter()
+            .filter(|s| s.role == Role::Foliage)
+            .map(|s| s.recipe.source.organs.len())
+            .sum();
+        if foliage != LEAVES {
+            return Err(invalid(
+                "This grass preset requires 24 native foliage organs per planting site",
+            ));
+        }
+        let mut levels: [Level; 6] = std::array::from_fn(|_| Level {
+            vertices: Vec::new(),
+            stride: 1,
+        });
+        let mut metadata: [Vec<BladeVertex>; 6] = Default::default();
+        for level in 0..6 {
+            let mut first_leaf = 0;
+            for source in sources {
+                let mut recipe = *source.recipe.clone();
+                // Every representation is evaluated by the native botanical
+                // compiler from the same curves. Close geometry keeps the full
+                // authored source and resolution; no hand-built ribbons/cards.
+                if level > 1 {
+                    recipe.settings.blade_samples = [16, 16, 10, 8, 6, 4][level];
+                    recipe.settings.leaf_density = [1., 1., 0.65, 0.32, 0.14, 0.07][level];
+                }
+                let compiled = match crate::botany::bake::compile(&recipe) {
+                    Err(error)
+                        if level > 1 && error.message == "Recipe excludes every botanical root" =>
+                    {
+                        // A small native source can have no surviving roots at
+                        // a coarse density. Preserve its full source instead.
+                        recipe.settings.leaf_density = source.recipe.settings.leaf_density;
+                        crate::botany::bake::compile(&recipe)?
+                    }
+                    result => result?,
+                };
+                for part in 0..2 {
+                    if compiled.vertices[part].is_empty() {
+                        continue;
+                    }
+                    let geometry = &compiled.document.assets[part].geometry;
+                    let color = packed_color(compiled.document.instances[part].color);
+                    let mut normals = vec![Vec3::ZERO; geometry.positions.len()];
+                    crate::mesh_normals::accumulate(
+                        &geometry.triangles,
+                        &geometry.positions,
+                        &mut normals,
+                    );
+                    let mut peaks = vec![0f32; compiled.poses.len()];
+                    for (p, binding) in geometry.positions.iter().zip(&compiled.vertices[part]) {
+                        let base = compiled.poses[binding.organ].at(0.).p;
+                        peaks[binding.organ] = peaks[binding.organ].max(p[1] - base.y as f32);
+                    }
+                    for triangle in &geometry.triangles {
+                        let face = crate::mesh_normals::face(
+                            triangle.map(|i| Vec3::from(geometry.positions[i as usize])),
+                        )
+                        .0;
+                        for &i in triangle {
+                            let binding = &compiled.vertices[part][i as usize];
+                            let pose = &compiled.poses[binding.organ];
+                            let p = geometry.positions[i as usize];
+                            let n = crate::mesh_normals::corner(true, normals[i as usize], face);
+                            let (root, id, center, height) = if source.role == Role::Foliage {
+                                (
+                                    pose.at(0.).p,
+                                    first_leaf + pose.source,
+                                    pose.at(binding.u).p,
+                                    peaks[binding.organ],
+                                )
+                            } else {
+                                (
+                                    DVec3::ZERO,
+                                    STEM_ID,
+                                    DVec3::from(p.map(f64::from)),
+                                    (config.stalk_height_meters[0] + config.stalk_height_meters[1])
+                                        * 0.5,
+                                )
+                            };
+                            levels[level].vertices.push(SampleVertex {
+                                position: [p[0], p[1], p[2], color],
+                                normal: [n.x, n.y, n.z, 0.],
+                            });
+                            metadata[level].push(BladeVertex {
+                                root: [root.x as f32, root.y as f32, root.z as f32, id as f32],
+                                center: [center.x as f32, center.y as f32, center.z as f32, height],
+                            });
+                        }
+                    }
+                }
+                if source.role == Role::Foliage {
+                    first_leaf += source.recipe.source.organs.len();
+                }
+            }
+        }
+        Ok(Self {
+            levels,
+            metadata,
+            source_hash,
+        })
+    }
+}
+
+pub(crate) fn pack(
+    config: Config,
+    origin_cells: [i32; 2],
+    heights: Vec<f32>,
+    mask: Vec<u32>,
+    templates: &Templates,
+) -> Arc<Pack> {
+    let side = config.half_cells() * 2;
+    let levels = std::array::from_fn(|i| Level {
+        vertices: templates.levels[i].vertices.clone(),
+        stride: templates.levels[i].stride,
+    });
+    let metadata = templates.metadata.clone();
+    Arc::new(Pack {
+        origin: origin_cells.map(|v| v as f32 * config.spacing()),
+        spacing: config.spacing(),
+        tiles: [side / 16; 2],
+        heights,
+        levels,
+        color: config.color,
+        continuous: Some(Continuous {
+            plant_mask: Some(mask),
+            thresholds: [0.01, 0.022, 0.05, 0.12, 0.3],
+            blend: 0.25,
+            blade_width: config.blade_width_meters,
+            blade_height: config.stalk_height_meters[1],
+            vertices: metadata,
+        }),
+    })
+}
+
+/// Rasterize the *rendered triangles*, rather than floating plants on an
+/// analytical height that the current terrain sampling does not contain.
+pub(crate) fn raster_triangle(
+    p: [DVec3; 3],
+    origin: [f32; 2],
+    spacing: f32,
+    side: usize,
+    rows: &mut [f32],
+    slopes: &mut [f32],
+    radial: Vec3,
+) {
+    let p = p.map(|v| v.as_vec3());
+    let v1 = p[1] - p[0];
+    let v2 = p[2] - p[0];
+    let det = v1.x * v2.z - v1.z * v2.x;
+    if det.abs() < 1e-10 {
+        return;
+    }
+    let min = Vec3::min(p[0], Vec3::min(p[1], p[2]));
+    let max = Vec3::max(p[0], Vec3::max(p[1], p[2]));
+    let x0 = (((min.x - origin[0]) / spacing - 0.5).ceil() as i32).max(0) as usize;
+    let z0 = (((min.z - origin[1]) / spacing - 0.5).ceil() as i32).max(0) as usize;
+    let x1 = (((max.x - origin[0]) / spacing - 0.5).floor() as i32).min(side as i32 - 1);
+    let z1 = (((max.z - origin[1]) / spacing - 0.5).floor() as i32).min(side as i32 - 1);
+    if x1 < 0 || z1 < 0 || x0 >= side || z0 >= side {
+        return;
+    }
+    let cosine = v1.cross(v2).normalize().dot(radial).abs();
+    for z in z0..=z1 as usize {
+        for x in x0..=x1 as usize {
+            let dx = origin[0] + (x as f32 + 0.5) * spacing - p[0].x;
+            let dz = origin[1] + (z as f32 + 0.5) * spacing - p[0].z;
+            let u = (dx * v2.z - dz * v2.x) / det;
+            let v = (v1.x * dz - v1.z * dx) / det;
+            if u >= -1e-4 && v >= -1e-4 && u + v <= 1.0001 {
+                let y = p[0].y + u * v1.y + v * v2.y;
+                let i = z * side + x;
+                if !rows[i].is_finite() || y > rows[i] {
+                    rows[i] = y;
+                    slopes[i] = cosine;
+                }
+            }
+        }
+    }
+}

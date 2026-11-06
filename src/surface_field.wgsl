@@ -1,5 +1,5 @@
 struct FieldVertex { p: vec4<f32>, n: vec4<f32> };
-struct FieldParams {metric:vec4<f32>,grid:vec4<u32>,color:vec4<f32>,levels:array<vec4<u32>,6>,profile:array<vec4<f32>,2>};
+struct FieldParams {metric:vec4<f32>,grid:vec4<u32>,color:vec4<f32>,levels:array<vec4<u32>,6>,profile:array<vec4<f32>,2>,transform:mat4x4<f32>,domain:vec4<u32>,shape:array<vec4<f32>,2>};
 struct BladeVertex {root:vec4<f32>,center:vec4<f32>};
 @group(1) @binding(0) var<storage,read> field_heights:array<f32>;
 @group(1) @binding(1) var<storage,read> field_vertices:array<FieldVertex>;
@@ -39,7 +39,12 @@ fn field_surface(block:vec4<u32>,vertex:u32,shadow:bool)->VertexOut{
     var excluded=false;
     if field.grid.w>0u {
         let aux=blade_vertices[level.x+vertex%level.y];
-        let seed=field_hash(source^(u32(aux.root.w)*0x9e3779b9u));
+        var root_id=source;
+        if field.domain.y>0u {
+            let cell=vec2<i32>(round(field.metric.xy/field.metric.z))+vec2<i32>(i32(block.y*side+lx),i32(block.z*side+lz));
+            root_id=field_hash(bitcast<u32>(cell.x)^(bitcast<u32>(cell.y)*0x9e3779b9u)^field.domain.x);
+        }
+        let seed=field_hash(root_id^(u32(aux.root.w)*0x9e3779b9u));
         let h2=field_hash(seed^0x85ebca6bu);
         let uv=vec2<f32>(f32(seed&65535u),f32(seed>>16u))/65536.0;
         let xz=field.metric.xy+(vec2<f32>(vec2<u32>(block.y*side+lx,block.z*side+lz))+uv*f32(level.z))*field.metric.z;
@@ -49,7 +54,9 @@ fn field_surface(block:vec4<u32>,vertex:u32,shadow:bool)->VertexOut{
             let k=((cell.y/side)*field.grid.x+cell.x/side)*side*side+(cell.y%side)*side+cell.x%side;
             excluded=(planting_mask[k/32u]&(1u<<(k%32u)))==0u;
         }
-        let metric=distance(base,globals.view_position.xyz)/max(field.metric.w,1.0);
+        var world_base=base;
+        if field.domain.y>0u {world_base=(field.transform*vec4<f32>(base,1.0)).xyz;}
+        let metric=distance(world_base,globals.view_position.xyz)/max(field.metric.w,1.0);
         let choice=f32(h2&65535u)/65536.0;
         var selected=0u;
         for(var i=0u;i<5u;i+=1u){
@@ -58,15 +65,38 @@ fn field_surface(block:vec4<u32>,vertex:u32,shadow:bool)->VertexOut{
         }
         hidden=!shadow && selected!=block.w;
         let ideal=field.color.w*f32(level.z*level.z)/f32(max(level.w,1u));
-        let width=min(8.0,min(ideal,max(1.0,0.8*metric/field.profile[1].z)));
-        let p=(aux.center.xyz-aux.root.xyz)+(v.p.xyz-aux.center.xyz)*width;
+        var width=min(8.0,min(ideal,max(1.0,0.8*metric/field.profile[1].z)));
+        if field.domain.y>0u {width=1.0;}
+        var p=(aux.center.xyz-aux.root.xyz)+(v.p.xyz-aux.center.xyz)*width;
+        if field.domain.y>0u {
+            let t=f32(field_hash(h2^0xa341316cu)&65535u)/65536.0;
+            let stalk=u32(aux.root.w)==field.domain.z;
+            let limits=select(field.shape[0].xy,field.shape[0].zw,stalk);
+            p.y*=mix(limits.x,limits.y,t)/aux.center.w;
+            if stalk && f32(field_hash(h2^0xc8013ea4u)&65535u)/65536.0>=field.shape[1].z {excluded=true;}
+            let fade=smoothstep(field.shape[1].x,field.shape[1].y,distance(world_base,globals.view_position.xyz));
+            if f32(field_hash(h2^0xad90777du)&65535u)/65536.0<fade {hidden=true;}
+        }
         let angle2=f32(h2>>16u)/65536.0*6.2831853;let c2=cos(angle2);let s2=sin(angle2);
         position=base+vec3<f32>(c2*p.x-s2*p.z,p.y,s2*p.x+c2*p.z);
         normal=normalize(vec3<f32>(c2*v.n.x-s2*v.n.z,v.n.y,s2*v.n.x+c2*v.n.z));
         let height=clamp((v.p.y-aux.root.y)/field.profile[1].w,0.0,1.0);
         color=field.color.xyz*aux.center.w*(0.94+f32(seed&255u)/255.0*0.12)*mix(0.68,1.06,sqrt(height));
+        if field.domain.y>0u && v.p.w>0.0 {
+            let rgb=u32(v.p.w);
+            color=vec3<f32>(f32((rgb>>16u)&255u),f32((rgb>>8u)&255u),f32(rgb&255u))/255.0;
+            color*=0.94+f32(seed&255u)/255.0*0.12;
+            if u32(aux.root.w)!=field.domain.z {
+                let along=clamp((v.p.y-aux.root.y)/aux.center.w,0.0,1.0);
+                color*=mix(0.70,1.08,sqrt(along));
+            }
+        }
     }
     if excluded {position.y=-1000000.0;hidden=true;}
+    if field.domain.y>0u {
+        position=(field.transform*vec4<f32>(position,1.0)).xyz;
+        normal=normalize((field.transform*vec4<f32>(normal,0.0)).xyz);
+    }
     var out:VertexOut;out.clip=globals.view_projection*vec4<f32>(position,1.0);out.world=position;
     out.normal=normal;
     out.color=color;out.rest=position;out.material=0u;out.material_projection_weights=abs(out.normal);if hidden {out.clip=vec4<f32>(2.0,2.0,2.0,1.0);}return out;
@@ -74,6 +104,11 @@ fn field_surface(block:vec4<u32>,vertex:u32,shadow:bool)->VertexOut{
 @vertex fn vs_field(@location(0) block:vec4<u32>,@builtin(vertex_index) vertex:u32)->VertexOut{return field_surface(block,vertex,false);}
 @vertex fn vs_field_shadow(@location(0) block:vec4<u32>,@builtin(vertex_index) vertex:u32)->ShadowOut{let v=field_surface(block,vertex,true);var out:ShadowOut;out.clip=globals.shadow_projection*vec4<f32>(v.world,1.0);out.rest=v.rest;out.material=0u;if v.world.y < -900000.0 {out.clip=vec4<f32>(2.0,2.0,2.0,1.0);}return out;}
 @fragment fn fs_field(in:VertexOut,@builtin(front_facing)front:bool)->@location(0)vec4<f32>{
+    // Native botanical blades are closed skins. Their near-coincident back
+    // skins must not compete with the visible front skin in the depth buffer.
+    if field.domain.y>0u && !front {discard;}
     var v=in;if !front {v.normal=-v.normal;}
-    return vec4<f32>(shade_surface(v,true).color,1.0);
+    let color=shade_surface(v,true).color;
+    if outside_horizon(in.world){discard;}
+    return vec4<f32>(color,1.0);
 }

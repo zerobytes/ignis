@@ -63,6 +63,7 @@ pub(crate) struct World {
     pub visual_radius: f64,
     atmosphere_radius: f64,
     pub horizon: Option<super::horizon::Horizon>,
+    pub grass: Option<super::grass::State>,
     initial_up: DVec3,
     initial_forward: DVec3,
     principal_angle: f64,
@@ -197,6 +198,7 @@ impl World {
             visual_radius,
             atmosphere_radius: visual_radius,
             horizon: None,
+            grass: None,
             initial_up,
             initial_forward,
             principal_angle: 0.,
@@ -233,6 +235,132 @@ impl World {
             return Err(error);
         }
         Ok(())
+    }
+    pub fn set_grass(
+        &mut self,
+        config: Option<super::grass::Config>,
+        sources: Vec<super::grass::Source>,
+    ) -> Result<()> {
+        if let Some(config) = config {
+            config.validate()?;
+            let anchor = Anchor::new(&self.config.document, config.center)?;
+            let templates = Arc::new(super::grass::Templates::compile(&sources, config)?);
+            let origin = super::grass::State::desired_origin(config, anchor, self.anchor);
+            let pack = self.grass_pack(config, anchor, origin, &templates)?;
+            self.grass = Some(super::grass::State {
+                config,
+                anchor,
+                origin_cells: origin,
+                pack,
+                templates,
+                sources: Arc::new(sources),
+            });
+        } else {
+            self.grass = None;
+        }
+        Ok(())
+    }
+    pub fn prepare_grass(&mut self) -> Result<()> {
+        let Some(grass) = &self.grass else {
+            return Ok(());
+        };
+        let origin = super::grass::State::desired_origin(grass.config, grass.anchor, self.anchor);
+        if origin == grass.origin_cells {
+            return Ok(());
+        }
+        let pack = self.grass_pack(grass.config, grass.anchor, origin, &grass.templates)?;
+        let grass = self.grass.as_mut().unwrap();
+        grass.pack = pack;
+        grass.origin_cells = origin;
+        Ok(())
+    }
+    fn grass_pack(
+        &self,
+        config: super::grass::Config,
+        region: Anchor,
+        origin_cells: [i32; 2],
+        templates: &super::grass::Templates,
+    ) -> Result<Arc<crate::surface_field::Pack>> {
+        let spacing = config.spacing();
+        let side = (config.half_cells() * 2) as usize;
+        let origin = origin_cells.map(|v| v as f32 * spacing);
+        let mut rows = vec![f32::NAN; side * side];
+        let mut slopes = vec![0f32; side * side];
+        let viewer = DVec3::from(self.actor_pose.direction);
+        for (tile, resource) in &self.cache {
+            let (center, cone) = tile.cone();
+            if viewer.dot(center) < (cone + 400. / self.config.document.radius()).cos() {
+                continue;
+            }
+            let q = resource.anchor.rotation_to(region);
+            let offset = resource.anchor.origin_in(region);
+            let positions: Vec<_> = resource
+                .asset
+                .geometry
+                .positions
+                .iter()
+                .map(|p| q * DVec3::from(p.map(f64::from)) + offset)
+                .collect();
+            let radial = (region.basis.transpose() * viewer).as_vec3();
+            for t in &resource.asset.geometry.triangles {
+                super::grass::raster_triangle(
+                    t.map(|i| positions[i as usize]),
+                    origin,
+                    spacing,
+                    side,
+                    &mut rows,
+                    &mut slopes,
+                    radial,
+                );
+            }
+        }
+        let mut heights = vec![0.; side * side];
+        let mut mask = vec![0u32; (side * side).div_ceil(32)];
+        for z in 0..side {
+            for x in 0..side {
+                let i = z * side + x;
+                let xz = [
+                    origin[0] + (x as f32 + 0.5) * spacing,
+                    origin[1] + (z as f32 + 0.5) * spacing,
+                ];
+                let k = ((z / 16) * (side / 16) + x / 16) * 256 + (z % 16) * 16 + x % 16;
+                if !rows[i].is_finite() {
+                    // Finite interpolation data outside the occupied field. Missing
+                    // roots near the player are an error, never silently floated.
+                    let player = self.anchor.origin_in(region);
+                    if (f64::from(xz[0]) - player.x).hypot(f64::from(xz[1]) - player.z) < 112. {
+                        return Err(invalid(
+                            "Resident terrain does not cover the nearby grass roots",
+                        ));
+                    }
+                    heights[k] = 0.;
+                    continue;
+                }
+                heights[k] = rows[i];
+                let (unit, altitude) = region.unproject(DVec3::new(
+                    f64::from(xz[0]),
+                    f64::from(rows[i]),
+                    f64::from(xz[1]),
+                ));
+                let angle = DVec3::from(config.center.direction)
+                    .cross(unit)
+                    .length()
+                    .atan2(DVec3::from(config.center.direction).dot(unit));
+                let coverage =
+                    config.coverage((angle * region.radius) as f32, altitude as f32, slopes[i]);
+                let seed = crate::surface_field::hash(
+                    (origin_cells[0] + x as i32) as u32
+                        ^ ((origin_cells[1] + z as i32) as u32).wrapping_mul(0x9e3779b9)
+                        ^ config.seed,
+                );
+                if (seed & 65535) as f32 / 65536. < coverage {
+                    mask[k / 32] |= 1u32 << (k % 32);
+                }
+            }
+        }
+        let pack = super::grass::pack(config, origin_cells, heights, mask, templates);
+        pack.validate().map_err(|e| invalid(e.to_string()))?;
+        Ok(pack)
     }
     fn resource(&self, tile: Tile) -> Result<Resource> {
         let unit = tile.direction([0.5, 0.5]);
@@ -518,6 +646,7 @@ impl World {
             "diameter_meters":self.config.document.diameter_meters,"source_id":self.config.document.id,"source_revision":self.config.document.revision,
             "visual_radius_meters":self.visual_radius,"visual_tiles":self.visual.len(),"physical_tiles":self.physical.len(),
             "horizon":self.horizon,"coverage_mode":if self.horizon.is_some(){"finite_horizon"}else{"atmospheric_omission"},
+            "grass":self.grass.as_ref().map(|g|serde_json::json!({"config":g.config,"resident_sites":g.pack.heights.len(),"root_cells":g.origin_cells,"native_botanical_sources":g.sources.len(),"template_triangles":g.templates.levels.iter().map(|l|l.vertices.len()/3).collect::<Vec<_>>(),"geometry_fade_meters":[super::grass::FADE_START,super::grass::FADE_END]})),
             "last_prepare_ms":self.last_prepare_ms,
             "rebases":self.rebases,"tile_births":self.births,"tile_retirements":self.retirements,"actual_path_meters":self.distance,
             "angular_path_radians":self.angular_path,"distance_from_spawn_meters":self.config.document.radius()*unit.cross(self.initial_up).length().atan2(unit.dot(self.initial_up)),
