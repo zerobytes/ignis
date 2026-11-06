@@ -22,6 +22,53 @@ The default detail sphere is a starting authoring value, not a restriction on wh
 moss may grow. Density and dimensions are subject to finite-coordinate/precision
 and resource admission, not a fixed artistic upper count of tufts.
 
+### Whole-tree controls
+
+In Vegetation → Living surface → Procedural moss, **Tufos na árvore inteira ·
+início esparso** selects a reusable whole-tree starting profile. It changes only
+the tuft configuration, preserving the authored patch mask and colors. The
+positive **Distribuir por toda a árvore** checkbox switches between the whole
+woody surface (`region: null`) and a local anchor sphere. This includes roots,
+trunk and branches, not the tree's foliage blades. **Somente camada de superfície**
+removes the additional tuft geometry while retaining the moss material/coating.
+Use the existing Preview / Apply surface actions to generate the draft.
+
+`examples/ancestral-moss-global.surface.json` starts at .2 candidate colonies per
+square metre, two shoots and three leaf pairs per colony, with a .65 compact
+cushion. It is deliberately sparse geometry distributed across the tree; it
+does not reproduce the dense hero study everywhere. Every admitted colony costs
+194 vertices / 328 triangles. The UI reports this exact per-colony cost and the
+cost of 1,000 colonies using the same calculation as native mesh admission.
+It does not present those 1,000 colonies as a prediction of actual population.
+
+Coverage, patch size, fragmentation and seed control the noise mask. Geometric
+density, shoots and leaf pairs independently control additional mesh cost. With
+the same seed, increasing coverage expands the same mask; zero removes moss and
+one covers all wood. Intermediate coverage is a density setting, not an exact
+percentage of measured surface area. Tuft admission uses the mask cubed and is
+therefore sparser at patch edges. Changing the seed creates another distribution.
+These are deterministic source-local 3D patches, not UV tiles or a texture painted
+onto one fixed mesh.
+
+Surface-only mode adds no vertices or triangles, but shading and generation still
+have a cost. Actual tufts add geometry; the existing whole-plant resource guard
+refuses excessive requests. Neither the sparse preset nor those guards establish
+runtime FPS. No automatic moss atlas, colony instancing or distance LOD is added
+by these controls. Large-area dense hero detail still needs a cheaper visual
+representation before population-scale use.
+
+Native whole-tree authoring with that profile and coverage overridden to one
+produced 1,345 colonies: 260,930 extra vertices / 441,160 extra triangles. The
+complete tree contains 2,890,936 vertices / 5,504,331 triangles and the same 49,354
+source organs. Release `e277e71f6cf2aa24` published the source in 34.37 s, saved
+the scene/source/material and captured base, overview, knot and trunk views in
+`artifacts/moss-global/`. Generation time is not runtime frame timing. The whole
+wood surface becomes green at full coverage; the small, sparse colonies do not
+read as the dense reference carpet in an overview. This is functional acceptance
+of global distribution/resource accounting, not final visual or FPS acceptance.
+The saved source contains coverage one; the reusable example keeps .45 as its
+starting patch setting. No new automated tests or verification scripts were added.
+
 ## Construction
 
 Surface anchors are sampled by triangle area with seeded stochastic rounding and

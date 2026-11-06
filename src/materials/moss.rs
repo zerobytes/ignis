@@ -42,6 +42,34 @@ impl Default for Tufts {
     }
 }
 impl Tufts {
+    /// A sparse whole-tree starting point, not an automatic density limit or LOD.
+    pub fn whole_tree() -> Self {
+        Self {
+            density_per_m2: 0.2,
+            height_m: 0.02,
+            spread_m: 0.025,
+            shoots: 2,
+            leaf_pairs: 3,
+            cushion_fraction: 0.65,
+            region: None,
+            ..Self::default()
+        }
+    }
+
+    /// Shared by authoring cost display and mesh admission; safe for all u16 counts.
+    pub fn mesh_cost(&self) -> (u64, u64) {
+        let shoots = if self.cushion_fraction == 1. {
+            0
+        } else {
+            u64::from(self.shoots)
+        };
+        let body = u64::from(self.cushion_fraction > 0.);
+        (
+            shoots * (12 + 12 * u64::from(self.leaf_pairs)) + body * 98,
+            shoots * (20 + 16 * u64::from(self.leaf_pairs)) + body * 192,
+        )
+    }
+
     pub fn validate(&self) -> Result<()> {
         if !self.density_per_m2.is_finite()
             || self.density_per_m2 <= 0.

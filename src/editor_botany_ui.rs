@@ -253,6 +253,11 @@ pub(super) fn properties(
                         ui.add(egui::Slider::new(&mut m.roughness,0.2..=1.).text("Rugosidade do musgo"));
                         ui.horizontal(|ui|{ui.label("Semente do musgo");ui.add(egui::DragValue::new(&mut m.seed));});
                         for (label,color) in [("Musgo escuro",&mut m.dark),("Musgo claro",&mut m.light)] {ui.horizontal(|ui|{ui.label(label);for value in color {ui.add(egui::DragValue::new(value).range(0. ..=2.).speed(0.01));}});}
+                        ui.small("As manchas usam noise 3D no espaço da árvore: a mesma máscara controla cor, relevo e distribuição dos tufos. 0% remove; 100% cobre toda a madeira.");
+                        ui.horizontal_wrapped(|ui| {
+                            if ui.button("Somente camada de superfície").clicked(){m.tufts=None;}
+                            if ui.button("Tufos na árvore inteira · início esparso").clicked(){m.tufts=Some(crate::materials::moss::Tufts::whole_tree());}
+                        });
                         ui.collapsing("Tufos e folhas em geometria",|ui| {
                             let mut enabled=m.tufts.is_some();if ui.checkbox(&mut enabled,"Adicionar tufos de detalhe").changed(){m.tufts=enabled.then(Default::default);}
                             if let Some(t)=&mut m.tufts {
@@ -260,9 +265,12 @@ pub(super) fn properties(
                                 ui.horizontal(|ui|{ui.label("Hastes por tufo");ui.add(egui::DragValue::new(&mut t.shoots).range(1..=u16::MAX));ui.label("Pares de folhas");ui.add(egui::DragValue::new(&mut t.leaf_pairs).range(1..=u16::MAX));});
                                 ui.add(egui::Slider::new(&mut t.cushion_fraction,0. ..=1.).text("Volume compacto do tufo"));
                                 ui.add(egui::Slider::new(&mut t.pendant,0. ..=1.).text("Pendência"));
-                                let mut local=t.region.is_some();if ui.checkbox(&mut local,"Limitar a esfera local de detalhe").changed(){t.region=local.then_some([0.,1.,0.,0.35]);}
+                                let mut whole=t.region.is_none();if ui.checkbox(&mut whole,"Distribuir por toda a árvore (raízes, tronco e galhos)").changed(){t.region=if whole{None}else{Some([0.,1.,0.,0.35])};}
                                 if let Some(r)=&mut t.region {ui.horizontal(|ui|{ui.label("Centro XYZ e raio (m)");for value in r {ui.add(egui::DragValue::new(value).speed(0.01));}});}
-                                ui.small("Geometria real anexada à madeira. Sem região, toda a fonte é solicitada; densidade excessiva é recusada pelo orçamento.");
+                                let (vertices,triangles)=t.mesh_cost();
+                                ui.label(format!("Por tufo: {vertices} vértices / {triangles} triângulos"));
+                                ui.small(format!("1.000 tufos acrescentariam {} vértices / {} triângulos. A quantidade efetiva depende da área, densidade e máscara.",vertices*1000,triangles*1000));
+                                ui.small("A cobertura das manchas e a densidade geométrica são independentes. Sem LOD automático do musgo; excesso de geometria é recusado pelo orçamento da planta.");
                             }
                         });
                         if ui.button("Inspecionar cobertura do musgo").clicked(){send(commands,Op::InspectMoss{prefix:recipe.prefix.clone()});}

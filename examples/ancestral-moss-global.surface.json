@@ -1,0 +1,65 @@
+{
+  "material_recipe": "examples/ancestral-grey-bark.recipe.json",
+  "tile_size_m": [
+    2,
+    5
+  ],
+  "resolution": 1024,
+  "blend_m": 0.1,
+  "initial_radius_m": 0.005,
+  "evolution": {
+    "maturity_years": 25.0,
+    "young_color": [
+      1.25,
+      1.15,
+      1.05
+    ],
+    "mature_color": [
+      1.0,
+      1.0,
+      1.0
+    ],
+    "young_height": 0.15,
+    "mature_height": 1.0,
+    "young_roughness": 0.65,
+    "mature_roughness": 0.95,
+    "wetness": 0.0,
+    "growth_response": 0.1
+  },
+  "continuous_frames": true,
+  "moss": {
+    "seed": 38491,
+    "coverage": 0.45,
+    "patch_size_m": 2.0,
+    "fragmentation": 0.65,
+    "edge_softness": 0.07,
+    "thickness_m": 0.0025,
+    "relief_scale_m": 0.85,
+    "micro_scale_m": 0.003,
+    "micro_height_m": 0.00015,
+    "roughness": 0.9,
+    "dark": [
+      0.025,
+      0.06,
+      0.008
+    ],
+    "light": [
+      0.28,
+      0.6,
+      0.045
+    ],
+    "leaflet_contrast": 0.0,
+    "tufts": {
+      "density_per_m2": 0.2,
+      "height_m": 0.02,
+      "spread_m": 0.025,
+      "leaf_length_m": 0.0035,
+      "leaf_width_m": 0.0008,
+      "shoots": 2,
+      "leaf_pairs": 3,
+      "pendant": 0.25,
+      "region": null,
+      "cushion_fraction": 0.65
+    }
+  }
+}
