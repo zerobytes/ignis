@@ -225,6 +225,7 @@ pub(super) fn route(
                 .max(2. + (r - previous.1).abs() / span + 4. * (k - previous.2).abs() / span);
             skin.margin = skin.margin.max(2. * k.max(previous.2));
             skin.capsules.push(Capsule {
+                section: None,
                 a: previous.0,
                 ab: point - previous.0,
                 inv: 1. / span.powi(2),

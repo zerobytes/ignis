@@ -79,6 +79,9 @@ impl Service {
         if policy == Policy::Discard {
             return Ok(next);
         }
+        if old.settings.cable_network != next.settings.cable_network && !old.manual.is_empty() {
+            return Err(invalid("Changing structural cord topology cannot remap sculpted points; explicitly discard sculpture or cancel"));
+        }
         let baseline = bake::compile(old)?;
         let mut recovered = old.manual.clone();
         for part in 0..2 {
@@ -489,6 +492,15 @@ impl Service {
                 let old = self.botanical_recipe(prefix)?;
                 let plant = b::growth::authored::adopt(&old, timing, *born)?;
                 self.botanical_publish(plant.bound_recipe()?, Policy::Preserve)
+            }
+            Op::SetCableNetwork {prefix,settings,preview,policy} => {
+                let mut recipe=self.botanical_recipe(prefix)?;
+                recipe.version=recipe.version.max(21);recipe.settings.cable_network=settings.clone();
+                if *preview {self.botany_command(&Op::Preview{recipe:Box::new(recipe),policy:*policy})}
+                else {self.botanical_publish(recipe,*policy)}
+            }
+            Op::InspectCableNetwork {prefix,include_graph} => {
+                let recipe=self.botanical_recipe(prefix)?;b::cable_network::inspect(&recipe,*include_graph)
             }
             Op::SetSurface {prefix,settings,preview,policy} => {
                 let mut recipe=self.botanical_recipe(prefix)?;

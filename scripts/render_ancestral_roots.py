@@ -341,7 +341,9 @@ def render(scene, final=False, detail=False):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--stage', choices=['build', 'preview', 'final', 'detail'], default='build')
+    parser.add_argument('--directory', type=Path, default=OUT)
     args = parser.parse_args(sys.argv[sys.argv.index('--')+1:] if '--' in sys.argv else [])
+    OUT = args.directory.resolve()
     if args.stage == 'build':
         render(build())
     else:

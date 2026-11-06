@@ -5,6 +5,7 @@ use super::*;
 use std::f64::consts::TAU;
 mod knot_surface;
 mod root_flow;
+mod network;
 pub use knot_surface::{KnotSurface, WoundGrowth};
 pub use root_flow::RootFlow;
 
@@ -121,6 +122,7 @@ struct Hit {
 }
 #[derive(Clone)]
 struct Capsule {
+    section: Option<Arc<network::Section>>,
     a: DVec3,
     ab: DVec3,
     inv: f64,
@@ -139,6 +141,7 @@ struct Capsule {
     du: f64,
 }
 impl Capsule {
+    fn envelope(&self)->f64 {self.r.max(self.r+self.dr)*self.section.as_ref().map_or(1.,|s|s.envelope())}
     fn sample(&self, p: DVec3, flowing_grain: bool) -> Hit {
         let t = ((p - self.a).dot(self.ab) * self.inv).clamp(0., 1.);
         let v = p - self.a - self.ab * t;
@@ -151,8 +154,9 @@ impl Capsule {
                 DVec3::ZERO
             };
         let angle = radial.dot(self.frame.b()).atan2(radial.dot(self.frame.n));
+        let (d,g)=self.section.as_ref().map_or((length-self.r-self.dr*t,g),|s|s.sample(self,p,t));
         Hit {
-            d: length - self.r - self.dr * t,
+            d,
             g,
             k: self.k + self.dk * t,
             active: self.active + self.da * t,
@@ -199,6 +203,7 @@ struct Wound {
     raised: f64,
 }
 pub(super) struct Skin {
+    address: Option<String>,
     wounds: Vec<Wound>,
     capsules: Vec<Capsule>,
     nodes: Vec<Node>,
@@ -210,6 +215,9 @@ pub(super) struct Skin {
     flowing_grain: bool,
 }
 impl Skin {
+    pub(super) fn void_samples(&self,points:&[[f64;3]])->Vec<[f64;4]> {
+        points.iter().map(|p|[p[0],p[1],p[2],self.sample(DVec3::from_array(*p)).d]).collect()
+    }
     pub(super) fn material_segments(&self,poses:&[Pose],recipe:&Recipe,profile:&super::surface::Profile,clocks:&super::surface_clocks::Clocks)->Vec<crate::materials::anatomy::Segment> {
         self.capsules.iter().map(|c| {
             let p=&poses[c.organ];let start=c.a.as_vec3();let end=(c.a+c.ab).as_vec3();let t=(end-start).normalize();let original=c.frame.n.as_vec3();let n=(original-t*original.dot(t)).normalize();
@@ -219,7 +227,7 @@ impl Skin {
         }).collect()
     }
     pub fn new(poses: &[Pose], recipe: &Recipe) -> Result<Option<Self>> {
-        if !recipe
+        if recipe.settings.cable_network.is_none() && !recipe
             .edits
             .values()
             .any(|e| e.wood_bundle.as_ref().is_some_and(|p| p.enabled))
@@ -240,6 +248,7 @@ impl Skin {
             })
             .collect();
         let mut skin = Self {
+            address: None,
             wounds: vec![],
             capsules: vec![],
             nodes: vec![],
@@ -254,6 +263,7 @@ impl Skin {
                 .filter_map(|e| e.wood_bundle.as_ref())
                 .any(|p| p.enabled && p.knot_surface.as_ref().is_some_and(|s| s.growth.is_some())),
         };
+        let network_graph=super::cable_network::generate(recipe,poses)?;
         let mut group = 0;
         for (i, pose) in poses.iter().enumerate() {
             if pose.width > 0. {
@@ -269,6 +279,7 @@ impl Skin {
                 .and_then(|e| e.wood_bundle.clone())
                 .or(inherited);
             profiles[i] = profile.clone();
+            if network_graph.as_ref().is_some_and(|g|g.covered.contains(&recipe.source.organs[pose.source].id)) {continue;}
             let profile = profile.filter(|p| p.enabled);
             if let Some(parent) = pose.parent {
                 let table = &tables[parent];
@@ -374,6 +385,7 @@ impl Skin {
                                     + 4. * (blend - k0).abs() / length,
                             );
                             skin.capsules.push(Capsule {
+                                section: None,
                                 a,
                                 ab,
                                 inv: 1. / ab.length_squared(),
@@ -401,10 +413,11 @@ impl Skin {
                 return Err(invalid("Cable anatomy capsule sampling budget exceeded"));
             }
         }
-        if skin.capsules.is_empty() {
-            return Ok(None);
-        }
         root_flow::route(&mut skin, poses, recipe, &profiles)?;
+        if let (Some(graph),Some(cfg))=(&network_graph,&recipe.settings.cable_network) {
+            network::append(&mut skin,graph,cfg,poses,recipe,group)?;
+        }
+        if skin.capsules.is_empty() {return Ok(None);}
         skin.tree(0, skin.capsules.len());
         if let Some(details) = &recipe.wood_details {
             for scar in &details.scars {
@@ -418,6 +431,7 @@ impl Skin {
                 else {
                     continue;
                 };
+                if network_graph.as_ref().is_some_and(|g|g.covered.contains(&scar.parent)) {continue;}
                 let u = pose.offset(0., scar.distance_m * pose.surface_scale);
                 let f = pose.at(u);
                 let n = f.n * scar.angle.cos() + f.b() * scar.angle.sin();
@@ -504,7 +518,7 @@ impl Skin {
         for c in &self.capsules[start..end] {
             lo = lo.min(c.a).min(c.a + c.ab);
             hi = hi.max(c.a).max(c.a + c.ab);
-            radius = radius.max(c.r.max(c.r + c.dr));
+            radius = radius.max(c.envelope());
         }
         let index = self.nodes.len();
         self.nodes.push(Node {

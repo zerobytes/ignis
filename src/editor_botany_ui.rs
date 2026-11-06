@@ -21,6 +21,7 @@ pub(super) struct State {
     living_volume: crate::botany::growth::woody_volume::Profile,
     wood_details: Option<crate::botany::wood_details::Details>,
     surface: Option<crate::botany::surface::Profile>,
+    cable_network: Option<crate::botany::cable_network::Network>,
     loss_branch: String,
     living_age_years: f64,
     living_observed: Option<(String, u64, u64, Option<u64>)>,
@@ -48,6 +49,7 @@ impl Default for State {
             living_volume: Default::default(),
             wood_details: None,
             surface: None,
+            cable_network: None,
             loss_branch: String::new(),
             living_age_years: 0.,
             living_observed: None,
@@ -179,12 +181,27 @@ pub(super) fn properties(
         if state.key!=key{state.draft=Some(recipe.clone());state.key=key;
             state.wood_details=recipe.wood_details.clone();
             state.surface=recipe.settings.surface.clone();
+            state.cable_network=recipe.settings.cable_network.clone();
             state.living_volume=recipe.living.as_ref().and_then(|p|p.definition.wood_volume.clone()).unwrap_or_default();
             state.living_stature=recipe.living.as_ref().and_then(|p|p.definition.stature.clone()).unwrap_or_default();
             state.living_continuous=recipe.living.as_ref().and_then(|p|p.definition.continuous.clone()).unwrap_or_default();
             if !recipe.source.organs.iter().any(|o|o.id==state.root_stem&&o.parent.is_none()){state.root_stem=recipe.source.organs.iter().find(|o|o.parent.is_none()).map(|o|o.id.clone()).unwrap_or_default();}
             let system=recipe.source.root_systems.iter().find(|r|r.stem==state.root_stem);state.roots_enabled=system.is_some();state.roots=system.map(|s|s.settings.clone()).unwrap_or_default();
         }
+        ui.collapsing("Rede contínua de cordões",|ui| {
+            ui.label("Cordões da raiz à copa. Sem núcleo obrigatório; vãos do entrelaçamento. Bifurcações e reencontros conservam a divisão de área.");
+            let mut enabled=state.cable_network.is_some();
+            if ui.checkbox(&mut enabled,"Configurar rede estrutural").changed() {
+                state.cable_network=enabled.then(||crate::botany::cable_network::Network{stem:state.root_stem.clone(),..Default::default()});
+            }
+            if let Some(cfg)=&mut state.cable_network {crate::botany::cable_network::editor(ui,cfg);}
+            ui.label("Substitui feixes e cavidades escavadas dos suportes cobertos. Escultura incompatível é recusada.");
+            if ui.button("Prévia da rede").clicked() {send(commands,Op::SetCableNetwork{prefix:recipe.prefix.clone(),settings:state.cable_network.clone(),preview:true,policy:ManualPolicy::Preserve});}
+            if ui.button("Aplicar rede").clicked() {send(commands,Op::SetCableNetwork{prefix:recipe.prefix.clone(),settings:state.cable_network.clone(),preview:false,policy:ManualPolicy::Preserve});}
+            if ui.button("Cancelar prévia da rede").clicked() {state.cable_network=recipe.settings.cable_network.clone();send(commands,Op::CancelPreview);}
+            if ui.button("Inspecionar topologia e vãos").clicked() {send(commands,Op::InspectCableNetwork{prefix:recipe.prefix.clone(),include_graph:false});}
+            ui.collapsing("Substituir rede e descartar escultura",|ui|{if ui.button("Aplicar rede descartando escultura").clicked(){send(commands,Op::SetCableNetwork{prefix:recipe.prefix.clone(),settings:state.cable_network.clone(),preview:false,policy:ManualPolicy::Discard});}});
+        });
         ui.collapsing("LODs botânicos opcionais", |ui| {
             ui.label("Representações visuais derivadas; fonte e colisão preservadas.");
             for (i,tier) in state.lod_settings.tiers.iter_mut().enumerate() {
