@@ -6,7 +6,70 @@ use serde::{Deserialize, Serialize};
 
 pub const SCENE_VERSION: u32 = 127;
 pub const LEAFLETS_SCENE_VERSION: u32 = 128;
+pub const TUFTS_SCENE_VERSION: u32 = 129;
 pub const WORDS: usize = 5;
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct Tufts {
+    pub density_per_m2: f64,
+    pub height_m: f64,
+    pub spread_m: f64,
+    pub leaf_length_m: f64,
+    pub leaf_width_m: f64,
+    pub shoots: u16,
+    pub leaf_pairs: u16,
+    pub pendant: f64,
+    /// Fraction of height occupied by a compact cushion under the short shoots.
+    #[serde(default)]
+    pub cushion_fraction: f64,
+    /// Source-local sphere; None requests the entire woody surface.
+    pub region: Option<[f64; 4]>,
+}
+impl Default for Tufts {
+    fn default() -> Self {
+        Self {
+            density_per_m2: 700.,
+            height_m: 0.02,
+            spread_m: 0.012,
+            leaf_length_m: 0.0035,
+            leaf_width_m: 0.0008,
+            shoots: 5,
+            leaf_pairs: 4,
+            pendant: 0.25,
+            cushion_fraction: 0.,
+            region: Some([0., 1., 0., 0.35]),
+        }
+    }
+}
+impl Tufts {
+    pub fn validate(&self) -> Result<()> {
+        if !self.density_per_m2.is_finite()
+            || self.density_per_m2 <= 0.
+            || [
+                self.height_m,
+                self.spread_m,
+                self.leaf_length_m,
+                self.leaf_width_m,
+            ]
+            .iter()
+            .any(|v| !v.is_finite() || *v <= 0. || *v > 10000.)
+            || self.shoots == 0
+            || self.leaf_pairs == 0
+            || !self.pendant.is_finite()
+            || !(0. ..=1.).contains(&self.pendant)
+            || !self.cushion_fraction.is_finite()
+            || !(0. ..=1.).contains(&self.cushion_fraction)
+            || self
+                .region
+                .is_some_and(|r| r.iter().any(|v| !v.is_finite() || v.abs() > 10000.) || r[3] <= 0.)
+        {
+            return Err(invalid(
+                "Moss tufts require finite positive density/dimensions/counts, pendant0..1 and a finite positive local region radius",
+            ));
+        }
+        Ok(())
+    }
+}
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct Moss {
@@ -23,6 +86,8 @@ pub struct Moss {
     /// Optional pigmented microleaf motifs; zero preserves the original field.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub leaflet_contrast: f32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tufts: Option<Tufts>,
     pub roughness: f32,
     /// Linear material multipliers, using the plant's existing wood tint.
     pub dark: [f32; 3],
@@ -44,6 +109,7 @@ impl Default for Moss {
             dark: [0.018, 0.045, 0.009],
             light: [0.08, 0.17, 0.028],
             leaflet_contrast: 0.,
+            tufts: None,
         }
     }
 }
@@ -95,6 +161,9 @@ fn noise(p: Vec3, seed: u32) -> f32 {
 }
 impl Moss {
     pub fn validate(&self) -> Result<()> {
+        if let Some(t) = &self.tufts {
+            t.validate()?;
+        }
         if ![
             self.coverage,
             self.fragmentation,
@@ -218,7 +287,7 @@ impl Moss {
         }
     }
     pub fn geometry_eq(a: Option<&Self>, b: Option<&Self>) -> bool {
-        let active = |m: &&Self| m.coverage > 0. && m.thickness_m > 0.;
+        let active = |m: &&Self| m.coverage > 0. && (m.thickness_m > 0. || m.tufts.is_some());
         match (a.filter(active), b.filter(active)) {
             (None, None) => true,
             (Some(a), Some(b)) => {
@@ -229,6 +298,7 @@ impl Moss {
                     && a.edge_softness == b.edge_softness
                     && a.thickness_m == b.thickness_m
                     && a.relief_scale_m == b.relief_scale_m
+                    && a.tufts == b.tufts
             }
             _ => false,
         }
@@ -258,7 +328,9 @@ impl Moss {
         ]
     }
     pub(crate) fn required_scene_version(&self) -> u32 {
-        if self.leaflet_contrast > 0. {
+        if self.tufts.is_some() {
+            TUFTS_SCENE_VERSION
+        } else if self.leaflet_contrast > 0. {
             LEAFLETS_SCENE_VERSION
         } else {
             SCENE_VERSION

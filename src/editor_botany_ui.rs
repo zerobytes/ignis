@@ -253,6 +253,18 @@ pub(super) fn properties(
                         ui.add(egui::Slider::new(&mut m.roughness,0.2..=1.).text("Rugosidade do musgo"));
                         ui.horizontal(|ui|{ui.label("Semente do musgo");ui.add(egui::DragValue::new(&mut m.seed));});
                         for (label,color) in [("Musgo escuro",&mut m.dark),("Musgo claro",&mut m.light)] {ui.horizontal(|ui|{ui.label(label);for value in color {ui.add(egui::DragValue::new(value).range(0. ..=2.).speed(0.01));}});}
+                        ui.collapsing("Tufos e folhas em geometria",|ui| {
+                            let mut enabled=m.tufts.is_some();if ui.checkbox(&mut enabled,"Adicionar tufos de detalhe").changed(){m.tufts=enabled.then(Default::default);}
+                            if let Some(t)=&mut m.tufts {
+                                for (label,value) in [("Tufos por m²",&mut t.density_per_m2),("Altura (m)",&mut t.height_m),("Abertura (m)",&mut t.spread_m),("Comprimento da folha (m)",&mut t.leaf_length_m),("Largura da folha (m)",&mut t.leaf_width_m)] {ui.horizontal(|ui|{ui.label(label);ui.add(egui::DragValue::new(value).speed(0.001));});}
+                                ui.horizontal(|ui|{ui.label("Hastes por tufo");ui.add(egui::DragValue::new(&mut t.shoots).range(1..=u16::MAX));ui.label("Pares de folhas");ui.add(egui::DragValue::new(&mut t.leaf_pairs).range(1..=u16::MAX));});
+                                ui.add(egui::Slider::new(&mut t.cushion_fraction,0. ..=1.).text("Volume compacto do tufo"));
+                                ui.add(egui::Slider::new(&mut t.pendant,0. ..=1.).text("Pendência"));
+                                let mut local=t.region.is_some();if ui.checkbox(&mut local,"Limitar a esfera local de detalhe").changed(){t.region=local.then_some([0.,1.,0.,0.35]);}
+                                if let Some(r)=&mut t.region {ui.horizontal(|ui|{ui.label("Centro XYZ e raio (m)");for value in r {ui.add(egui::DragValue::new(value).speed(0.01));}});}
+                                ui.small("Geometria real anexada à madeira. Sem região, toda a fonte é solicitada; densidade excessiva é recusada pelo orçamento.");
+                            }
+                        });
                         if ui.button("Inspecionar cobertura do musgo").clicked(){send(commands,Op::InspectMoss{prefix:recipe.prefix.clone()});}
                         ui.small("Use Prévia/Aplicar abaixo. Relevo geométrico depende da resolução da fonte; cobertura intermediária é densidade, não área exata.");
                     }

@@ -527,13 +527,13 @@ impl Service {
                 let mut area=0.;let mut coated=0.;let mut max_offset:f64=0.;
                 for (p,q) in rest.iter().zip(&g.positions) {max_offset=max_offset.max(glam::Vec3::from(*p).distance(glam::Vec3::from(*q)) as f64);}
                 for t in &g.triangles {let p=t.map(|i|glam::DVec3::from_array(rest[i as usize].map(f64::from)));let a=(p[1]-p[0]).cross(p[2]-p[0]).length()*0.5;area+=a;coated+=a*(masks[t[0] as usize]+masks[t[1] as usize]+masks[t[2] as usize])/3.;}
-                Ok(json!({"settings":moss,"wood_vertices":rest.len(),"rest_area_m2":area,"sampled_area_fraction":if area>0. {coated/area} else {0.},"maximum_vertex_offset_m":max_offset,"geometry_resolution":"existing source vertices; no automatic tessellation","world_changed":false}))
+                Ok(json!({"settings":moss,"wood_vertices":rest.len(),"rest_area_m2":area,"sampled_area_fraction":if area>0. {coated/area} else {0.},"maximum_vertex_offset_m":max_offset,"offset_measure":"uncoated material coordinates; tuft shoot height is separate","geometry_resolution":"source coating plus optional generated tufts; no automatic substrate tessellation","world_changed":false}))
             }
             Op::SetSurface {prefix,settings,preview,policy} => {
                 let mut recipe=self.botanical_recipe(prefix)?;
                 if let Some(old)=&recipe.settings.surface
                     && old.renewals.iter().any(|e|settings.as_ref().is_none_or(|p|!p.renewals.contains(e))) {return Err(invalid("Surface renewal history cannot be dropped; use undo"));}
-                recipe.version=recipe.version.max(if settings.as_ref().and_then(|s|s.moss.as_ref()).is_some_and(|m|m.leaflet_contrast>0.) {24} else if settings.as_ref().is_some_and(|s|s.moss.is_some()) {23} else if settings.as_ref().is_some_and(|s|s.continuous_frames) {22} else {20});recipe.settings.surface=settings.clone();
+                recipe.version=recipe.version.max(if settings.as_ref().and_then(|s|s.moss.as_ref()).is_some_and(|m|m.tufts.is_some()) {25} else if settings.as_ref().and_then(|s|s.moss.as_ref()).is_some_and(|m|m.leaflet_contrast>0.) {24} else if settings.as_ref().is_some_and(|s|s.moss.is_some()) {23} else if settings.as_ref().is_some_and(|s|s.continuous_frames) {22} else {20});recipe.settings.surface=settings.clone();
                 self.botanical_surface_update(recipe,*preview,*policy)
             }
             Op::RenewSurface {prefix,event,policy} => {

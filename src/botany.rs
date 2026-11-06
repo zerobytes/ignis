@@ -32,7 +32,7 @@ pub mod wood_bundle;
 pub mod cable_network;
 pub mod wood_details;
 pub mod wood_surface;
-pub const VERSION: u16 = 24;
+pub const VERSION: u16 = 25;
 pub const LIVING_SCENE_VERSION: u32 = 121;
 fn one() -> f64 {
     1.
@@ -773,6 +773,7 @@ impl Recipe {
             if surface.continuous_frames && self.version<22 {return Err(invalid("Continuous surface frames require botanical recipe22"));}
             if surface.moss.is_some() && self.version<23 {return Err(invalid("Source moss requires botanical recipe23"));}
             if surface.moss.as_ref().is_some_and(|m|m.leaflet_contrast>0.) && self.version<24 {return Err(invalid("Moss microleaf pigment requires botanical recipe24"));}
+            if surface.moss.as_ref().is_some_and(|m|m.tufts.is_some()) && self.version<25 {return Err(invalid("Moss tuft geometry requires botanical recipe25"));}
             surface.validate(&self.source)?;
         }
         if self.source.version >= 9 && self.version < 9 {
