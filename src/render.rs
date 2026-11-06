@@ -2241,12 +2241,16 @@ impl Renderer {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
         });
+        let draw_started = std::time::Instant::now();
         self.draw(
             scene,
             &texture.create_view(&Default::default()),
             width,
             height,
         )?;
+        if let Some(timing) = &mut self.gpu_timing {
+            timing.capture_draw_cpu_ms = Some(draw_started.elapsed().as_secs_f64() * 1000.);
+        }
         let png = self.read_texture_png(&texture, width, height)?;
         if self.instanced.occlusion.stats.active {
             self.instanced.occlusion.stats.last_capture = Some(

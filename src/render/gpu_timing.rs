@@ -2,6 +2,7 @@
 use anyhow::Result;
 
 pub(super) struct Timing {
+    pub capture_draw_cpu_ms: Option<f64>,
     queries: wgpu::QuerySet,
     resolve: wgpu::Buffer,
     readback: wgpu::Buffer,
@@ -10,6 +11,7 @@ pub(super) struct Timing {
 impl Timing {
     pub fn new(device: &wgpu::Device) -> Self {
         Self {
+            capture_draw_cpu_ms: None,
             queries: device.create_query_set(&wgpu::QuerySetDescriptor {
                 label: Some("diagnostic render timestamps"),
                 ty: wgpu::QueryType::Timestamp,
@@ -93,6 +95,9 @@ impl Timing {
             .collect();
         drop(mapped);
         self.readback.unmap();
-        Ok(serde_json::json!({"passes":passes,"sum_ms":sum,"timestamp_period_ns":period}))
+        Ok(
+            serde_json::json!({"passes":passes,"sum_ms":sum,"timestamp_period_ns":period,
+            "capture_draw_cpu_ms":self.capture_draw_cpu_ms}),
+        )
     }
 }
