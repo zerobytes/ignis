@@ -28,11 +28,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     let structure = args.iter().any(|s| s == "--structure");
     let graph_only = args.iter().any(|s| s == "--graph");
-    let out = Path::new(if structure {
+    let default_out = if structure {
         "artifacts/cable-network/structure"
     } else {
         "artifacts/cable-network"
-    });
+    };
+    let out = args
+        .windows(2)
+        .find(|a| a[0] == "--directory")
+        .map_or(Path::new(default_out), |a| Path::new(&a[1]));
     fs::create_dir_all(out)?;
     if args.iter().any(|s| s == "--export") {
         let scene: Scene = serde_json::from_reader(BufReader::new(fs::File::open(
@@ -45,7 +49,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     )?))?;
     let mut recipe: botany::Recipe =
         serde_json::from_reader(BufReader::new(fs::File::open(cfg.source)?))?;
-    recipe.version = 21;
+    recipe.version = recipe.version.max(21);
     recipe.settings.cable_network = Some(cfg.network.clone());
     if structure {
         let stem = recipe
@@ -105,7 +109,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("Extracting native skin");
     let compiled = botany::bake::compile(&recipe)?;
     let mut scene: Scene = serde_json::from_reader(BufReader::new(fs::File::open(cfg.stage)?))?;
-    scene.version = 125;
+    scene.version = ignis::model::SCENE_VERSION;
     scene.meshes.assets.extend(compiled.document.assets);
     scene.meshes.instances.extend(compiled.document.instances);
     scene.botany = vec![recipe.clone()];

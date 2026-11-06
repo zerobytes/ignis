@@ -1,12 +1,17 @@
 //! Independent metric charts. Blend evaluated samples, never their coordinates.
 use super::recipe::{Procedural, Sample};
 use crate::model::{Result, invalid};
-use glam::Vec3;
+use glam::{Mat3, Quat, Vec3};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
 pub const SCENE_VERSION: u32 = 124;
+pub const FRAMED_SCENE_VERSION: u32 = 126;
+fn is_false(value: &bool) -> bool {
+    !*value
+}
 pub const MAX_SEGMENTS: usize = 131_072;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
@@ -76,6 +81,8 @@ pub struct Segment {
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Domain {
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub continuous_frames: bool,
     pub segments: Vec<Segment>,
     pub blend_m: f32,
     pub evolution: Evolution,
@@ -86,7 +93,8 @@ pub struct Domain {
 }
 impl PartialEq for Domain {
     fn eq(&self, b: &Self) -> bool {
-        self.segments == b.segments
+        self.continuous_frames == b.continuous_frames
+            && self.segments == b.segments
             && self.blend_m == b.blend_m
             && self.evolution == b.evolution
             && self.diagnostic == b.diagnostic
@@ -103,6 +111,7 @@ struct Node {
 }
 #[derive(Clone, Debug)]
 struct Index {
+    frames: Vec<[Quat; 2]>,
     order: Vec<usize>,
     nodes: Vec<Node>,
 }
@@ -120,6 +129,7 @@ impl Domain {
         diagnostic: bool,
     ) -> Self {
         Self {
+            continuous_frames: false,
             segments,
             blend_m,
             evolution,
@@ -178,12 +188,46 @@ impl Domain {
     fn index(&self) -> &Index {
         self.index.get_or_init(|| {
             let mut i = Index {
+                frames: if self.continuous_frames {
+                    shared_frames(&self.segments)
+                } else {
+                    vec![]
+                },
                 order: (0..self.segments.len()).collect(),
                 nodes: vec![],
             };
             i.build(&self.segments, 0, self.segments.len());
             i
         })
+    }
+    /// Cross-section coordinates, metric arc and local N/B/T. The opt-in path
+    /// uses endpoint frames shared by incident segments of the same cord group.
+    pub fn coordinates(&self, segment: usize, p: Vec3) -> ([f32; 2], f32, [Vec3; 3]) {
+        let s = &self.segments[segment];
+        let a = Vec3::from(s.a);
+        let ab = Vec3::from(s.b) - a;
+        let delta = p - a;
+        let gain = (s.arc[1] - s.arc[0]) / ab.length();
+        if self.continuous_frames {
+            let t = (delta.dot(ab) / ab.length_squared()).clamp(0., 1.);
+            let [q0, q1] = self.index().frames[segment];
+            let q = q0.lerp(q1, t).normalize();
+            let n = q * Vec3::X;
+            let b = q * Vec3::Y;
+            let tangent = q * Vec3::Z;
+            let radial = delta - ab * t;
+            let arc = s.arc[0] + (s.arc[1] - s.arc[0]) * t + radial.dot(tangent) * gain;
+            ([radial.dot(n), radial.dot(b)], arc, [n, b, tangent])
+        } else {
+            let tangent = ab.normalize();
+            let n = Vec3::from(s.normal);
+            let b = tangent.cross(n);
+            (
+                [delta.dot(n), delta.dot(b)],
+                s.arc[0] + delta.dot(tangent) * gain,
+                [n, b, tangent],
+            )
+        }
     }
     pub fn hits(&self, p: Vec3) -> Vec<Hit> {
         let index = self.index();
@@ -230,6 +274,39 @@ impl Domain {
         }
         hits
     }
+    /// Compact support at the third-nearest guide prevents a nonzero sample
+    /// from disappearing abruptly when the bounded candidate set changes.
+    pub fn blend_weights(&self, p: Vec3, hits: &[Hit]) -> [f32; 3] {
+        let mut distances = [0.; 3];
+        let mut lo = f32::INFINITY;
+        let mut hi = f32::NEG_INFINITY;
+        for (i, h) in hits.iter().enumerate() {
+            let s = &self.segments[h.segment];
+            let a = Vec3::from(s.a);
+            let ab = Vec3::from(s.b) - a;
+            let t = ((p - a).dot(ab) / ab.length_squared()).clamp(0., 1.);
+            let d = (p - a - ab * t).length() - (s.radii[0] + (s.radii[1] - s.radii[0]) * t);
+            distances[i] = d;
+            lo = lo.min(d);
+            hi = hi.max(d);
+        }
+        let span = hi - lo;
+        let mut weights = [0.; 3];
+        let mut total = 0.;
+        for i in 0..hits.len() {
+            let mut w = (-(distances[i] - lo) / self.blend_m).exp();
+            if self.continuous_frames && hits.len() == 3 && span > 1e-5 {
+                let t = ((hi - distances[i]) / span).clamp(0., 1.);
+                w *= t * t * (3. - 2. * t);
+            }
+            weights[i] = w;
+            total += w;
+        }
+        for w in &mut weights {
+            *w /= total.max(1e-20);
+        }
+        weights
+    }
     pub fn sample(&self, material: &Procedural, p: Vec3, footprint: f32) -> Sample {
         let hits = self.hits(p);
         self.sample_hits(material, p, footprint, &hits)
@@ -247,17 +324,15 @@ impl Domain {
             response: [0.; 4],
             emission: [0.; 4],
         };
-        for h in hits {
+        let weights = if self.continuous_frames {
+            self.blend_weights(p, hits)
+        } else {
+            [0.; 3]
+        };
+        for (i, h) in hits.iter().enumerate() {
             let s = &self.segments[h.segment];
-            let a = Vec3::from(s.a);
-            let delta = p - a;
-            let tangent = (Vec3::from(s.b) - a).normalize();
-            let n = Vec3::from(s.normal);
-            let b = tangent.cross(n);
-            let q = [delta.dot(n), delta.dot(b)];
+            let (q, v, _) = self.coordinates(h.segment, p);
             let w = q[1].powi(4) / (q[0].powi(4) + q[1].powi(4)).max(1e-16);
-            let v = s.arc[0]
-                + delta.dot(tangent) * (s.arc[1] - s.arc[0]) / (Vec3::from(s.b) - a).length();
             let tile = material.recipe.tile_size;
             let mut sample = material
                 .sample([q[0] / tile[0], v / tile[1]], footprint)
@@ -272,7 +347,7 @@ impl Domain {
                     let b = ((v / 0.25).fract().abs() - 0.5).abs();
                     if a > 0.46 || b > 0.46 { 0.08 } else { 0.85 }
                 }
-                let g = grid(delta.dot(n), v) * w + grid(delta.dot(b), v) * (1. - w);
+                let g = grid(q[0], v) * w + grid(q[1], v) * (1. - w);
                 sample = Sample {
                     color_roughness: [g, g, g, 0.9],
                     response: [0., 0.5, 1., 1.],
@@ -297,7 +372,11 @@ impl Domain {
                     .clamp(0.2, 1.);
                 sample.response[1] = (0.5 + (sample.response[1] - 0.5) * gain).clamp(0., 1.);
             }
-            let weight = (-(h.distance - hits[0].distance) / self.blend_m).exp();
+            let weight = if self.continuous_frames {
+                weights[i]
+            } else {
+                (-(h.distance - hits[0].distance) / self.blend_m).exp()
+            };
             total += weight;
             for i in 0..4 {
                 out.color_roughness[i] += sample.color_roughness[i] * weight;
@@ -342,7 +421,12 @@ impl Domain {
                 e.mature_roughness,
                 e.wetness,
             ],
-            [e.growth_response, 0., 0., 0.],
+            [
+                e.growth_response,
+                u8::from(self.continuous_frames) as f32,
+                0.,
+                0.,
+            ],
         ];
         for n in &index.nodes {
             data.extend([
@@ -360,11 +444,17 @@ impl Domain {
                 [s.arc[0], s.arc[1], s.growth[0], s.growth[1]],
                 [s.age[0], s.age[1], s.surface_age[0], s.surface_age[1]],
             ]);
+            if self.continuous_frames {
+                for q in index.frames[i] {
+                    data.push(q.to_array());
+                }
+            }
         }
         data
     }
     pub fn storage_words(&self) -> usize {
-        5 + self.index().nodes.len() * 3 + self.segments.len() * 5
+        5 + self.index().nodes.len() * 3
+            + self.segments.len() * if self.continuous_frames { 7 } else { 5 }
     }
 }
 impl Index {
@@ -409,4 +499,49 @@ impl Index {
         }
         self.nodes[at].escape = self.nodes.len();
     }
+}
+
+// Constructed once with the spatial index, never per sample or rendered frame.
+fn shared_frames(segments: &[Segment]) -> Vec<[Quat; 2]> {
+    fn key(group: u32, p: [f32; 3]) -> [u32; 4] {
+        [
+            group,
+            if p[0] == 0. { 0 } else { p[0].to_bits() },
+            if p[1] == 0. { 0 } else { p[1].to_bits() },
+            if p[2] == 0. { 0 } else { p[2].to_bits() },
+        ]
+    }
+    let mut endpoints: BTreeMap<[u32; 4], (Vec3, Vec3)> = BTreeMap::new();
+    for s in segments {
+        let t = (Vec3::from(s.b) - Vec3::from(s.a)).normalize();
+        for p in [s.a, s.b] {
+            let e = endpoints
+                .entry(key(s.group, p))
+                .or_insert((Vec3::ZERO, Vec3::ZERO));
+            e.0 += t;
+            e.1 += Vec3::from(s.normal);
+        }
+    }
+    segments
+        .iter()
+        .map(|s| {
+            let chord = (Vec3::from(s.b) - Vec3::from(s.a)).normalize();
+            let mut pair = [Quat::IDENTITY; 2];
+            for (i, p) in [s.a, s.b].into_iter().enumerate() {
+                let (sum_t, sum_n) = endpoints[&key(s.group, p)];
+                let t = sum_t.try_normalize().unwrap_or(chord);
+                let n = (sum_n - t * sum_n.dot(t))
+                    .try_normalize()
+                    .unwrap_or_else(|| {
+                        let axis = if t.x.abs() < 0.8 { Vec3::X } else { Vec3::Y };
+                        (axis - t * axis.dot(t)).normalize()
+                    });
+                pair[i] = Quat::from_mat3(&Mat3::from_cols(n, t.cross(n), t)).normalize();
+            }
+            if pair[0].dot(pair[1]) < 0. {
+                pair[1] = -pair[1];
+            }
+            pair
+        })
+        .collect()
 }

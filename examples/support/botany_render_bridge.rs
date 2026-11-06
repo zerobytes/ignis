@@ -49,6 +49,7 @@ pub fn export(scene: &Scene, out: &Path) -> Result<(), Box<dyn std::error::Error
             .ok_or("Missing anatomical charts")?;
         let fixed = material.fixed.as_ref().ok_or("Missing fixed field")?;
         let mut tex = BufWriter::new(fs::File::create(out.join("bark.rgba32f"))?);
+        let mut pbr = BufWriter::new(fs::File::create(out.join("bark.pbr32f"))?);
         for s in fixed
             .samples
             .iter()
@@ -63,8 +64,13 @@ pub fn export(scene: &Scene, out: &Path) -> Result<(), Box<dyn std::error::Error
                     s.response[1],
                 ],
             )?;
+            floats(
+                &mut pbr,
+                [s.color_roughness[3], s.response[3], s.response[0], 1.],
+            )?;
         }
         tex.flush()?;
+        pbr.flush()?;
         let mut charts = BufWriter::new(fs::File::create(out.join("wood.charts"))?);
         for (face, tri) in g.triangles.iter().enumerate() {
             let points = tri.map(|i| Vec3::from(g.positions[i as usize]));
@@ -72,25 +78,13 @@ pub fn export(scene: &Scene, out: &Path) -> Result<(), Box<dyn std::error::Error
             for point in points {
                 let mut data = [[0f32; 3]; 6];
                 let mut sum = 0.;
+                let weights = domain.blend_weights(point, &hits);
                 for (i, h) in hits.iter().enumerate() {
-                    let s = &domain.segments[h.segment];
-                    let a = Vec3::from(s.a);
-                    let ab = Vec3::from(s.b) - a;
-                    let t = ab.normalize();
-                    let n = Vec3::from(s.normal);
-                    let b = t.cross(n);
-                    let delta = point - a;
-                    let u = (delta.dot(ab) / ab.length_squared()).clamp(0., 1.);
-                    let distance = (point - a - ab * u).length()
-                        - (s.radii[0] + (s.radii[1] - s.radii[0]) * u);
-                    let weight = (-(distance - hits[0].distance) / domain.blend_m)
-                        .clamp(-60., 60.)
-                        .exp();
+                    let weight = weights[i];
                     sum += weight;
-                    let x = delta.dot(n);
-                    let z = delta.dot(b);
+                    let (q, v, _) = domain.coordinates(h.segment, point);
+                    let [x, z] = q;
                     let projection = z.powi(4) / (x.powi(4) + z.powi(4)).max(1e-16);
-                    let v = s.arc[0] + delta.dot(t) * (s.arc[1] - s.arc[0]) / ab.length();
                     let tile = material.recipe.tile_size;
                     data[i * 2] = [x / tile[0], v / tile[1], weight * projection];
                     data[i * 2 + 1] = [z / tile[0], v / tile[1], weight * (1. - projection)];
@@ -108,7 +102,7 @@ pub fn export(scene: &Scene, out: &Path) -> Result<(), Box<dyn std::error::Error
         fs::write(
             out.join("bark.json"),
             serde_json::to_vec_pretty(
-                &serde_json::json!({"resolution":fixed.resolution,"height_m":material.recipe.height_m,"roughness":0.93,"bridge":"native fixed base field; six anatomical projections evaluated from face-local frames; mature appearance approximation"}),
+                &serde_json::json!({"resolution":fixed.resolution,"height_m":material.recipe.height_m,"roughness":0.93,"pbr_map":"bark.pbr32f","bridge":"native fixed base field; six anatomical projections evaluated from face-local frames; mature appearance approximation"}),
             )?,
         )?;
     }

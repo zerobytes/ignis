@@ -1,0 +1,339 @@
+{
+  "seed": 58391,
+  "unique_instances": false,
+  "plane": "xy",
+  "tile_size": [
+    2,
+    5
+  ],
+  "normal_filter": "pixel",
+  "height_m": 0.11,
+  "relief": "bump",
+  "view_steps": 32,
+  "shadow_steps": 12,
+  "base": {
+    "color_roughness": [
+      0.48,
+      0.43,
+      0.35,
+      0.95
+    ],
+    "response": [
+      0,
+      0.72,
+      1,
+      1
+    ],
+    "emission": [
+      0,
+      0,
+      0,
+      0
+    ]
+  },
+  "layers": [
+    {
+      "field": "noise",
+      "frequency": [
+        7,
+        9
+      ],
+      "seed": 19,
+      "octaves": 3,
+      "warp": 0.04,
+      "threshold": [
+        0.35,
+        0.75
+      ],
+      "strength": 0.65,
+      "invert": false,
+      "target": {
+        "color_roughness": [
+          0.26,
+          0.24,
+          0.2,
+          0.97
+        ],
+        "response": [
+          0,
+          0.55,
+          1,
+          1
+        ],
+        "emission": [
+          0,
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "field": "ridged",
+      "frequency": [
+        28,
+        10
+      ],
+      "seed": 31,
+      "octaves": 2,
+      "warp": 0.04,
+      "threshold": [
+        0.45,
+        0.85
+      ],
+      "strength": 0.65,
+      "invert": false,
+      "target": {
+        "color_roughness": [
+          0.62,
+          0.58,
+          0.5,
+          0.89
+        ],
+        "response": [
+          0,
+          0.88,
+          1,
+          1
+        ],
+        "emission": [
+          0,
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "field": "noise",
+      "frequency": [
+        64,
+        48
+      ],
+      "seed": 5,
+      "octaves": 3,
+      "warp": 0.05,
+      "threshold": [
+        0.57,
+        0.8
+      ],
+      "strength": 0.38,
+      "invert": false,
+      "target": {
+        "color_roughness": [
+          0.58,
+          0.55,
+          0.47,
+          0.94
+        ],
+        "response": [
+          0,
+          0.75,
+          1,
+          1
+        ],
+        "emission": [
+          0,
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "field": "cells",
+      "frequency": [
+        22,
+        4
+      ],
+      "seed": 73,
+      "octaves": 1,
+      "warp": 0.03,
+      "threshold": [
+        0.08,
+        0.85
+      ],
+      "strength": 0.92,
+      "invert": true,
+      "target": {
+        "color_roughness": [
+          0.12,
+          0.1,
+          0.075,
+          0.99
+        ],
+        "response": [
+          0,
+          0.02,
+          1,
+          0.45
+        ],
+        "emission": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      "warp_frequency": [
+        30,
+        24
+      ]
+    },
+    {
+      "field": "cells",
+      "frequency": [
+        44,
+        9
+      ],
+      "seed": 81,
+      "octaves": 1,
+      "warp": 0.025,
+      "threshold": [
+        0.05,
+        0.6
+      ],
+      "strength": 0.45,
+      "invert": true,
+      "target": {
+        "color_roughness": [
+          0.24,
+          0.22,
+          0.17,
+          0.97
+        ],
+        "response": [
+          0,
+          0.22,
+          1,
+          0.8
+        ],
+        "emission": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      "warp_frequency": [
+        48,
+        40
+      ]
+    },
+    {
+      "field": "noise",
+      "frequency": [
+        48,
+        32
+      ],
+      "seed": 92,
+      "octaves": 4,
+      "warp": 0.04,
+      "threshold": [
+        0.48,
+        0.73
+      ],
+      "strength": 0.35,
+      "invert": false,
+      "target": {
+        "color_roughness": [
+          0.62,
+          0.6,
+          0.52,
+          0.94
+        ],
+        "response": [
+          0,
+          0.76,
+          1,
+          1
+        ],
+        "emission": [
+          0,
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "field": "noise",
+      "frequency": [
+        6,
+        9
+      ],
+      "seed": 204,
+      "octaves": 4,
+      "warp": 0.07,
+      "threshold": [
+        0.53,
+        0.71
+      ],
+      "strength": 0.8,
+      "invert": false,
+      "target": {
+        "color_roughness": [
+          0.16,
+          0.25,
+          0.05,
+          1.0
+        ],
+        "response": [
+          0,
+          0.8,
+          1,
+          0.9
+        ],
+        "emission": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      "warp_frequency": [
+        16,
+        24
+      ]
+    },
+    {
+      "field": "noise",
+      "frequency": [
+        64,
+        64
+      ],
+      "seed": 518,
+      "octaves": 4,
+      "warp": 0.07,
+      "threshold": [
+        0.43,
+        0.7
+      ],
+      "strength": 0.15,
+      "invert": false,
+      "target": {
+        "color_roughness": [
+          0.45,
+          0.42,
+          0.34,
+          0.98
+        ],
+        "response": [
+          0,
+          0.68,
+          1,
+          1
+        ],
+        "emission": [
+          0,
+          0,
+          0,
+          0
+        ]
+      }
+    }
+  ],
+  "mapping": {
+    "kind": "planar"
+  }
+}

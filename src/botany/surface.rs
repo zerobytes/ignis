@@ -17,6 +17,8 @@ pub struct Renewal {
 #[serde(deny_unknown_fields)]
 pub struct Profile {
     pub material: MaterialRecipe,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub continuous_frames: bool,
     pub evolution: Evolution,
     pub blend_m: f32,
     pub initial_radius_m: f32,
@@ -25,6 +27,9 @@ pub struct Profile {
     pub diagnostic: bool,
     #[serde(default)]
     pub renewals: Vec<Renewal>,
+}
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 impl Profile {
     pub fn validate(&self, source: &Source) -> Result<()> {
@@ -138,12 +143,13 @@ pub(super) fn build(
         }
         group += 1;
     }
-    let domain = Domain::new(
+    let mut domain = Domain::new(
         segments,
         profile.blend_m,
         profile.evolution.clone(),
         profile.diagnostic,
     );
+    domain.continuous_frames = profile.continuous_frames;
     domain.validate()?;
     // Cache only the reusable 2D field. Derived anatomy/clocks belong to this snapshot.
     type Cache = Vec<(String, Procedural)>;

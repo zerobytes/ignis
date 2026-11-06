@@ -32,7 +32,7 @@ pub mod wood_bundle;
 pub mod cable_network;
 pub mod wood_details;
 pub mod wood_surface;
-pub const VERSION: u16 = 21;
+pub const VERSION: u16 = 22;
 pub const LIVING_SCENE_VERSION: u32 = 121;
 fn one() -> f64 {
     1.
@@ -768,6 +768,7 @@ impl Recipe {
         }
         if let Some(surface)=&s.surface {
             if self.version<20 {return Err(invalid("Source-owned anatomical appearance requires botanical recipe20"));}
+            if surface.continuous_frames && self.version<22 {return Err(invalid("Continuous surface frames require botanical recipe22"));}
             surface.validate(&self.source)?;
         }
         if self.source.version >= 9 && self.version < 9 {
@@ -966,6 +967,7 @@ pub fn validate_scene(scene: &crate::model::Scene) -> Result<()> {
     for recipe in &scene.botany {
         recipe.validate()?;
         if recipe.settings.cable_network.is_some() && scene.version<cable_network::SCENE_VERSION {return Err(invalid("Structural cable networks require scene125"));}
+        if recipe.settings.surface.as_ref().is_some_and(|s|s.continuous_frames) && scene.version<crate::materials::anatomy::FRAMED_SCENE_VERSION {return Err(invalid("Continuous surface frames require scene126"));}
         if recipe.settings.surface.is_some() && scene.version<crate::materials::anatomy::SCENE_VERSION {return Err(invalid("Anatomical surface sources require scene124"));}
         if recipe.living.is_some() && scene.version < LIVING_SCENE_VERSION {
             return Err(invalid("Living plants require scene121"));

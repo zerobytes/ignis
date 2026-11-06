@@ -1,0 +1,30 @@
+{
+  "material_recipe": "examples/ancestral-bark-moss.recipe.json",
+  "tile_size_m": [
+    2,
+    5
+  ],
+  "resolution": 1024,
+  "blend_m": 0.1,
+  "initial_radius_m": 0.005,
+  "evolution": {
+    "maturity_years": 25.0,
+    "young_color": [
+      1.25,
+      1.15,
+      1.05
+    ],
+    "mature_color": [
+      1.0,
+      1.0,
+      1.0
+    ],
+    "young_height": 0.15,
+    "mature_height": 1.0,
+    "young_roughness": 0.65,
+    "mature_roughness": 0.95,
+    "wetness": 0.0,
+    "growth_response": 0.1
+  },
+  "continuous_frames": true
+}
