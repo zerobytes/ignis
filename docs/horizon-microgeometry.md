@@ -79,3 +79,100 @@ attributes and seams, inspect the native image, and measure total frame cost.
 Exact transformed shapes need a richer partition/matching study before claiming
 that their geometry calculations can be replaced by reads. Retrieving cached
 topology alone does not remove per-occurrence transforms or visibility decisions.
+
+## Second experiment: approximate reusable shapes
+
+The user authorized approximate reuse after the exact census. On the **same
+source hash**, this experiment isolates the leaf component and its 7,848
+64-triangle/34-vertex blocks. The matching algorithm uses topology and positions,
+not organ IDs or species rules; however, only this component has been measured.
+Cross-asset reuse, imported topology and wood are not demonstrated here.
+
+The important change from the first candidate search is independent scaling
+along three local axes, plus explicit geometric distance checks instead of exact
+rounded-coordinate buckets. A block origin is its first vertex. The longest
+origin-relative vector supplies X; the largest cross product with X supplies Z;
+Y is Z cross X. Projected coordinates are divided by the maximum absolute
+coordinate on each axis. A corresponding affine transform retains those three
+scales, orientation and original position. No identity requirement is imposed on
+the owning object.
+
+Build-time grouping scans representatives of the same topology in source order
+and accepts the first whose **maximum corresponding-vertex displacement** fits
+the configured fraction of the original block's world AABB diagonal. Otherwise
+the block creates a new representative. This is greedy clustering, not an optimal
+dictionary or a complete geometric equivalence recognizer. A representative has
+the original number of vertices and triangles; this does not simplify topology.
+
+### Serialized results
+
+Actual experimental little-endian binary payloads, not JSON runtime data, are in
+`artifacts/horizon-microgeometry/similarity-*.bin`. Observations and hashes are in
+`similarity.json` beside them.
+
+| Allowed displacement / block diagonal | Models | Binary bytes | Maximum decoded displacement, source units | Maximum face-normal angle |
+| --- | ---: | ---: | ---: | ---: |
+| 0.5% | 33 | 528,968 | 0.00190119 | 5.49 degrees |
+| 1% | 11 | 511,192 | 0.00375160 | 10.02 degrees |
+| 2% | 5 | 506,344 | 0.00727745 | 17.88 degrees |
+| 5% | 2 | 503,920 | 0.01538669 | 17.88 degrees |
+
+A 10% allowance produces the same two-model payload as 5%. In all cases measured,
+no reconstructed face normal points into the opposite hemisphere from its
+corresponding original face normal. This is a numerical observation, not a
+manifold, intersection, shading or animation certificate.
+
+The leaf source has 9,229,248 B of f32 positions and u32 indices. At 0.5%, the
+experimental payload is 94.27% smaller than that baseline, or 83.80% smaller than
+the previous 3,265,160 B topology-sharing model for this component. These compare
+**position/topology data only**, not total asset size or resident RAM/VRAM. The
+0.5% option already captures most of the byte saving while producing smaller
+geometric and face-normal changes than the more permissive options.
+
+### Experimental data layout
+
+`HZMICRO1` is an offline experiment, not a supported Ignis import format or a GPU
+ABI. It has a 32 B header: magic[8], version u32=1, template_count u32,
+occurrence_count u32, nominal_block_triangles u32=64,
+nominal_block_vertices u32=34, reserved u32=0. Each template has a 16 B header
+(vertex_count, index_count, two reserved u32), followed by local f32 XYZ vertices
+and u16 indices. Each occurrence is 64 B: affine matrix as three f32 rows of
+four values, template ID u32 and three reserved u32. It reconstructs a position
+as `row.xyz dot local_position + row.w`.
+
+At 0.5%, occurrence records account for 502,272 B of the 528,968 B payload.
+Further reducing the number of models thus saves little compared with reducing
+the reference layout. Any quantized reference experiment must charge its own
+reconstruction error before being accepted.
+
+The serialized f32 representatives and matrices were read back for CPU numerical
+reconstruction. Reported maximum displacements include their rounding, but do
+not emulate native GPU floating-point evaluation. No new automated test,
+verification script or regression harness was created. This was an offline
+numerical authoring experiment; the renderer and executable remain unchanged.
+
+Geometry-only wire overlays of the worst relative-error block from three
+orthographic views are in `similarity-0050.svg` (and analogous files for other
+tolerances). Cyan is original and orange is reconstructed. They are not native
+engine renders or visual acceptance of the complete tree. At 0.5%, mean geometric
+face-normal deviation is 0.53 degrees; even small positional error can alter
+lighting, so a close wire overlay alone is insufficient evidence of final quality.
+
+### What this establishes, and what remains
+
+The same source that had no exactly repeated 64-triangle shapes under translation
+does admit a compact approximate dictionary under local anisotropic transforms.
+This establishes reusable **local shape data**, not cached final pixels or saved
+per-occurrence visibility/lighting calculations. Every original triangle remains
+represented: consuming this payload alone does not reduce triangle count.
+
+The next GPU experiment should start with the 0.5%/33-model option, keep the
+original source available, and consume shared models in grouped draws. It must
+preserve or explicitly budget normals, material coordinates, cutout masks and
+deformation data. Transforming normals under nonuniform scale needs the correct
+inverse-transpose treatment, whose data/arithmetic must also be counted.
+Per-occurrence affine lookup and evaluation may add GPU cost relative to baked
+positions. There is **no FPS or GPU-memory gain measured yet**, and no reason to
+promote the representation before a native image and total-frame comparison.
+An eventual distance policy needs a projected-error bound including perspective
+and depth; a percentage of the block diagonal is not automatically a pixel bound.
