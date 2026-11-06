@@ -1911,6 +1911,12 @@ impl Frame {
     pub fn resident_vertex_count(&self) -> usize {
         self.vertices.len() + self.shared_vertices.len()
     }
+    /// Reset game-owned material tails while retaining every source/instance
+    /// material. Call before appending derived character visuals to a frame.
+    pub fn reset_external_materials(&mut self) {
+        self.materials
+            .truncate(1 + self.source.assets.len() + self.material_instances.len());
+    }
     pub(crate) fn draw_positions(
         &self,
         draw: &crate::distant::selection::Draw,
