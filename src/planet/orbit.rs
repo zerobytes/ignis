@@ -508,6 +508,7 @@ struct Group {
     material: crate::materials::Material,
 }
 pub(crate) struct Atlas {
+    render_ready: bool,
     pending: Option<generation::Pending>,
     last_generated_tiles: usize,
     forced_synchronous: bool,
@@ -554,6 +555,34 @@ impl Atlas {
         fraction: f64,
         sampler: Sampler,
     ) -> Result<Self> {
+        Self::new_mode(
+            config, settings, anchor, actor, light, fraction, sampler, false,
+        )
+    }
+    pub fn new_paced(
+        config: &super::runtime::Config,
+        settings: Settings,
+        anchor: Anchor,
+        actor: ActorView,
+        light: &crate::model::Light,
+        fraction: f64,
+        sampler: Sampler,
+    ) -> Result<Self> {
+        Self::new_mode(
+            config, settings, anchor, actor, light, fraction, sampler, true,
+        )
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn new_mode(
+        config: &super::runtime::Config,
+        settings: Settings,
+        anchor: Anchor,
+        actor: ActorView,
+        light: &crate::model::Light,
+        fraction: f64,
+        sampler: Sampler,
+        paced: bool,
+    ) -> Result<Self> {
         let ActorView { size, color, eye } = actor;
         let scene_air = light.atmosphere.unwrap_or(crate::atmosphere::Atmosphere {
             density: 0.,
@@ -578,6 +607,7 @@ impl Atlas {
         let view = View::new(doc, anchor, &settings, eye, outer, fraction, &source)?;
         let body = Arc::new(topology::body(doc, anchor, size, color)?);
         let mut a = Self {
+            render_ready: true,
             pending: None,
             last_generated_tiles: 0,
             forced_synchronous: false,
@@ -615,7 +645,17 @@ impl Atlas {
             body_color: color,
             show_body: false,
         };
-        a.update(doc, config, anchor, eye, fraction)?;
+        if paced && a.settings.incremental_generation {
+            // Install closed six-face coverage first. Full refinement must never
+            // run synchronously just because the wheel activated the atlas.
+            let target = a.settings.max_tiles;
+            a.settings.max_tiles = 6;
+            a.update(doc, config, anchor, eye, fraction)?;
+            a.settings.max_tiles = target;
+            a.render_ready = target == 6;
+        } else {
+            a.update(doc, config, anchor, eye, fraction)?;
+        }
         Ok(a)
     }
     pub fn update(
@@ -726,10 +766,10 @@ impl Atlas {
             .pending
             .take()
             .unwrap_or_else(|| self.plan(doc, anchor, &view));
-        // Defer only while the installed source still meets the declared pixel
-        // budget for THIS eye. Closed coverage alone cannot preserve detail.
-        let defer =
-            paced && !self.resources.is_empty() && retained_error <= self.settings.max_error_pixels;
+        // Interactive requests preserve closed coverage while detail catches up.
+        // An exceeded pixel target is exposed by place_current, never permission
+        // to drain the entire pending queue on the UI thread.
+        let defer = paced && !self.resources.is_empty();
         self.forced_synchronous = paced && !defer;
         if !defer && pending.outdated(&self.settings, anchor, &view) {
             pending = self.rebase(doc, anchor, &view, pending)?;
@@ -790,6 +830,7 @@ impl Atlas {
             .map(|(_, r)| projected_bounds(&r.bounds, r.error, anchor, &self.view, &self.settings))
             .fold(maximum, f64::max);
         self.limited = self.maximum_error > self.settings.max_error_pixels;
+        self.render_ready = true;
         self.plans += 1;
         self.builds += born;
         self.retired += retired;
@@ -1041,8 +1082,11 @@ impl Atlas {
     fn body_color(&self) -> [f32; 3] {
         self.body_color
     }
+    pub fn render_ready(&self) -> bool {
+        self.render_ready
+    }
     pub fn inspect(&self) -> serde_json::Value {
-        serde_json::json!({"active":true,"session_only":true,"settings":self.settings,"eye_position":self.view.position,"camera_altitude_meters":self.view.altitude,
+        serde_json::json!({"active":true,"render_ready":self.render_ready,"session_only":true,"settings":self.settings,"eye_position":self.view.position,"camera_altitude_meters":self.view.altitude,
             "planet_center_view_meters":self.view.center.to_array(),"render_origin":"camera","render_units":"meters","clip":self.view.clip,"resident_tiles":self.resources.len(),"vertices":self.resources.values().map(|r|r.asset.geometry.positions.len()).sum::<usize>(),
             "triangles":self.resources.values().map(|r|r.asset.geometry.triangles.len()).sum::<usize>(),"geometry_builds":self.builds,"residence_plans":self.plans,"retired_tiles":self.retired,
             "last_update_ms":self.last_update_ms,"reused_vertex_samples":self.reused_samples,

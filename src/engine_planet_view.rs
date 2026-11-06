@@ -121,7 +121,8 @@ impl Engine {
             }
         } else {
             let entity = &self.scene.entities[0];
-            self.planet_view = Some(Atlas::new(
+            let constructor = if paced { Atlas::new_paced } else { Atlas::new };
+            self.planet_view = Some(constructor(
                 &world.config,
                 settings,
                 world.anchor,
@@ -163,7 +164,7 @@ impl Engine {
         {
             let mut settings = view.settings.clone();
             settings.viewport = [width, height];
-            self.set_planet_view(Some(settings))?;
+            self.set_planet_view_paced(Some(settings), true)?;
         }
         Ok(())
     }

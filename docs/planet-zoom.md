@@ -274,3 +274,45 @@ Build corrente `8195d0e3b6ac04bf`; launcher continua apontando ao único
 `target/release/ignis`. Evidência funcional em `artifacts/planet-performance/mcp.json`
 e `artifacts/planet-zoom/verification.json`; medições permanecem no snapshot
 explicitado acima. FPS apresentado continua um gate separado.
+
+## Scroll pacing correction — 2026-11-06
+
+The scroll/MCP `ZoomPlanetView` path now requests incremental generation, as does
+viewport resizing. Previously scroll invoked a synchronous atlas rebuild, and
+paced updates also drained the queue synchronously whenever the current pixel
+error exceeded the target. Thus a small camera input could run the full source
+sampling/extraction on the window thread, independent of vegetation triangle LOD.
+
+Interactive activation seeds six closed root faces before refinement, retaining
+local terrain/player rendering until the first refined atlas is published
+(`render_ready=false`). This avoids replacing a close-up terrain view with an
+unusable global root mesh. While refining an already active atlas, installed coverage remains visible and `quality_limited` plus the
+geometric error bound report the temporary loss of detail. No regions are
+intentionally omitted. This is a coarse fallback, not an assertion that target
+quality is met during camera motion. Explicit `SetPlanetView` retains synchronous
+semantics; `incremental_generation=false` also explicitly opts out of pacing.
+
+Static performance review: source and sampler stay shared; existing tile/time
+budgets bound each refinement batch without allocating a new full atlas per wheel
+event. Coarse initialization still builds six tiles synchronously; one tile,
+planning, seam processing and final publication remain indivisible work, so the
+4ms default is a soft generation budget, not a frame-time guarantee. The scroll
+fix does not establish a vegetation FPS improvement or asynchronous generation.
+
+Current direct MCP observation used Mundo.runtime.json and the native Mundo grass
+sources/config with retriangulation+coarse enabled, headless Metal capture. First
+zoom activation49.97ms, viewport2000×1500 update27.24ms, subsequent zooms8.34/8.47ms.
+The first command installed six roots; following commands generated3/1/1 tiles,
+leaving765/764/763 pending rather than draining the queue. `render_ready=false`
+kept the actual local terrain/grass visible (capture inspected). Evidence:
+`artifacts/planet-zoom/scroll-observation.json`, `scroll-current.png` and
+`scroll-session.log`. This observation covers initial interactive responsiveness,
+not a full refinement completion, native scroll acceptance, or FPS benchmark.
+The original hung process had exited before a stack sample could be obtained;
+source-level synchronous work is confirmed, sole causality is not proven.
+
+Release build succeeded. Clippy lib/bin succeeded with allowances for existing
+concurrent `collapsible_if` and `let_and_return` lints; no automated test battery,
+new tests or regression harness was created/run. One current release binary is
+used through the existing Ignis.app symlink. Existing human sessions were not
+closed; save/reopen is required to load the new executable into those sessions.
