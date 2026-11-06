@@ -206,6 +206,8 @@ impl Templates {
                 "This grass preset requires 24 native foliage organs per planting site",
             ));
         }
+        let retriangulate =
+            std::env::var("IGNIS_HORIZON_GRASS_RETRIANGULATE").is_ok_and(|v| v == "1");
         let mut levels: [Level; 6] = std::array::from_fn(|_| Level {
             vertices: Vec::new(),
             stride: 1,
@@ -218,7 +220,7 @@ impl Templates {
                 // Every representation is evaluated by the native botanical
                 // compiler from the same curves. Close geometry keeps the full
                 // authored source and resolution; no hand-built ribbons/cards.
-                if level > 1 {
+                if level > 1 && !retriangulate {
                     if source.role == Role::Plume {
                         recipe.version = recipe.version.max(17);
                         // Wide floral bracts need transverse curvature too.
@@ -274,7 +276,87 @@ impl Templates {
                         let base = compiled.poses[binding.organ].at(0.).p;
                         peaks[binding.organ] = peaks[binding.organ].max(p[1] - base.y as f32);
                     }
-                    for triangle in &geometry.triangles {
+                    let reduced;
+                    let triangles = if retriangulate && level > 0 {
+                        // Never reconnect independently moving organs to each other.
+                        let mut groups = std::collections::BTreeMap::<usize, Vec<u32>>::new();
+                        let mut keep = Vec::new();
+                        for t in &geometry.triangles {
+                            let organ = if source.role == Role::Foliage {
+                                compiled.vertices[part][t[0] as usize].organ
+                            } else {
+                                0
+                            };
+                            if source.role != Role::Foliage
+                                || t.iter()
+                                    .all(|&i| compiled.vertices[part][i as usize].organ == organ)
+                            {
+                                groups.entry(organ).or_default().extend(t);
+                            } else {
+                                keep.push(*t);
+                            }
+                        }
+                        let divisor = [1, 4, 16, 64, 128, 256][level];
+                        for indices in groups.values() {
+                            let mut remap = std::collections::BTreeMap::new();
+                            let mut originals = Vec::new();
+                            let local: Vec<u32> = indices
+                                .iter()
+                                .map(|&i| {
+                                    *remap.entry(i).or_insert_with(|| {
+                                        let next = originals.len() as u32;
+                                        originals.push(i);
+                                        next
+                                    })
+                                })
+                                .collect();
+                            let positions: Vec<[f32; 3]> = originals
+                                .iter()
+                                .map(|&i| geometry.positions[i as usize])
+                                .collect();
+                            let adapter = meshopt::VertexDataAdapter::new(
+                                bytemuck::cast_slice(&positions),
+                                12,
+                                0,
+                            )
+                            .map_err(|e| invalid(e.to_string()))?;
+                            let target =
+                                (indices.len() / 3 / divisor).max(2).min(indices.len() / 3) * 3;
+                            let mut result =
+                                meshopt::simplify_sloppy(&local, &adapter, target, 1., None);
+                            if result.is_empty() || result.len() > target {
+                                let candidate = meshopt::simplify(
+                                    &local,
+                                    &adapter,
+                                    target,
+                                    1.,
+                                    meshopt::SimplifyOptions::Permissive
+                                        | meshopt::SimplifyOptions::Prune,
+                                    None,
+                                );
+                                if !candidate.is_empty()
+                                    && (result.is_empty() || candidate.len() < result.len())
+                                {
+                                    result = candidate;
+                                }
+                            }
+                            if result.is_empty() {
+                                result = local.clone();
+                            }
+                            keep.extend(result.chunks_exact(3).map(|t| {
+                                [
+                                    originals[t[0] as usize],
+                                    originals[t[1] as usize],
+                                    originals[t[2] as usize],
+                                ]
+                            }));
+                        }
+                        reduced = keep;
+                        &reduced
+                    } else {
+                        &geometry.triangles
+                    };
+                    for triangle in triangles {
                         let face = crate::mesh_normals::face(
                             triangle.map(|i| Vec3::from(geometry.positions[i as usize])),
                         )
@@ -313,6 +395,14 @@ impl Templates {
                 }
                 if source.role == Role::Foliage {
                     first_leaf += source.recipe.source.organs.len();
+                }
+            }
+        }
+        if retriangulate {
+            for level in 1..6 {
+                if levels[level].vertices.len() > levels[level - 1].vertices.len() {
+                    levels[level].vertices = levels[level - 1].vertices.clone();
+                    metadata[level] = metadata[level - 1].clone();
                 }
             }
         }
