@@ -556,11 +556,12 @@ fn recipe_sample(info:vec4<u32>,uv:vec2<f32>,footprint:f32)->SurfaceSample {
         if layer>=u32(metadata.y) {break;}
         let at=info.y+6u+words+6u*layer;let f=procedural_data.items[at];let settings=procedural_data.items[at+1u];let mask=procedural_data.items[at+2u];
         let seed=(u32(metadata.x)|(u32(metadata.z)<<16u))+(u32(f.w)|(u32(settings.z)<<16u));var q=uv0;
-        if settings.y>0.0 {q+=settings.y*(vec2<f32>(periodic_noise(uv0,vec2<i32>(2),seed+11u),periodic_noise(uv0,vec2<i32>(2),seed+23u))-0.5);}
+        let packed_warp=u32(settings.w);let warp_n=vec2<i32>(i32(packed_warp>>8u),i32(packed_warp&255u));
+        if settings.y>0.0 {q+=settings.y*(vec2<f32>(periodic_noise(uv0,warp_n,seed+11u),periodic_noise(uv0,warp_n,seed+23u))-0.5);}
         var value=0.0;var total=0.0;var weight=0.5;var n=vec2<i32>(f.yz);
         for(var octave=0u;octave<4u;octave++) {
             if octave>=u32(settings.x) {break;}
-            let fp=footprint*f32(max(n.x,n.y))*(1.0+settings.y*4.0);let coverage=1.0-smoothstep(0.25,0.75,fp);
+            let fp=footprint*f32(max(n.x,n.y))*(1.0+settings.y*2.0*f32(max(warp_n.x,warp_n.y)));let coverage=1.0-smoothstep(0.25,0.75,fp);
             var v=0.5;if coverage>0.0 {v=recipe_field(q,n,seed+octave*1013u,f.x,fp*0.5);}
             value+=weight*mix(0.5,v,coverage);total+=weight;weight*=0.5;n*=2;
         }
@@ -570,15 +571,29 @@ fn recipe_sample(info:vec4<u32>,uv:vec2<f32>,footprint:f32)->SurfaceSample {
     return sample;
 }
 fn recipe_uv(rest:vec3<f32>,domain:vec4<f32>)->vec2<f32> {
+    if domain.z>2.5 {
+        var angle=0.5;
+        if dot(rest.xz,rest.xz)>1e-12 {angle=atan2(rest.x,rest.z)/6.283185307179586+0.5;}
+        return vec2<f32>(angle,rest.y)/domain.xy;
+    }
     return detail_coordinate(rest,domain.z)/domain.xy;
 }
+fn recipe_delta(rest:vec3<f32>,delta:vec3<f32>,domain:vec4<f32>)->vec2<f32> {
+    if domain.z>2.5 {
+        let radius2=max(dot(rest.xz,rest.xz),1e-12);
+        let angular=(rest.z*delta.x-rest.x*delta.z)/(6.283185307179586*radius2);
+        return vec2<f32>(angular,delta.y)/domain.xy;
+    }
+    return recipe_uv(delta,domain);
+}
 struct ReliefSample { sample:SurfaceSample, shadow:f32, uv:vec2<f32>, };
-fn recipe_relief(info:vec4<u32>,uv:vec2<f32>,footprint:f32,du:vec3<f32>,dv:vec3<f32>,normal:vec3<f32>,world:vec3<f32>)->ReliefSample {
+fn recipe_relief(info:vec4<u32>,uv:vec2<f32>,footprint:f32,du:vec3<f32>,dv:vec3<f32>,normal:vec3<f32>,world:vec3<f32>,geometric_pixel:f32)->ReliefSample {
     let domain=procedural_data.items[info.y];let relief=procedural_data.items[info.y+1u];
     var q=uv;var depth=0.0;var shadow=1.0;
     let delta=globals.view_position.xyz-world;let view=delta/max(length(delta),0.000001);let no_v=dot(normal,view);
     // Bound grazing offsets and fade when the relief becomes subpixel.
-    let world_pixel=footprint*max(domain.x,domain.y);
+    var world_pixel=footprint*max(domain.x,domain.y);
+    if domain.z>2.5 {world_pixel=geometric_pixel;}
     let depth_scale=max(relief.x,1e-8);
     let fade=smoothstep(0.05,0.2,no_v)*(1.0-smoothstep(depth_scale*0.5,depth_scale*2.0,max(world_pixel,1e-8)));
     if domain.w>0.5 && relief.x>0.0 && fade>0.0 {
@@ -615,11 +630,11 @@ fn shade_surface(in: VertexOut, front: bool) -> ShadedSurface {
     let rest_dx=dpdx(in.rest);let rest_dy=dpdy(in.rest);
     if material.procedural.x>0u {
         let info=material.procedural;let domain=procedural_data.items[info.y];
-        let uv=recipe_uv(in.rest,domain);let dx=recipe_uv(rest_dx,domain);let dy=recipe_uv(rest_dy,domain);
+        let uv=recipe_uv(in.rest,domain);let dx=recipe_delta(in.rest,rest_dx,domain);let dy=recipe_delta(in.rest,rest_dy,domain);
         let r1=cross(py,geometric_normal);let r2=cross(geometric_normal,px);let determinant=dot(px,r1);
         var du=vec3<f32>(0.0);var dv=vec3<f32>(0.0);
         if abs(determinant)>1e-12 {du=(dx.x*r1+dy.x*r2)/determinant;dv=(dx.y*r1+dy.y*r2)/determinant;}
-        let result=recipe_relief(info,uv,max(length(dx),length(dy)),du,dv,geometric_normal,in.world);
+        let result=recipe_relief(info,uv,max(length(dx),length(dy)),du,dv,geometric_normal,in.world,max(length(px),length(py)));
         recipe_color=result.sample.color.xyz;recipe_height=result.sample.response.y*procedural_data.items[info.y+1u].x;
         let relief=procedural_data.items[info.y+1u];
         if relief.w>0.5 && relief.x>0.0 {
@@ -791,7 +806,7 @@ fn surface_opacity(rest: vec3<f32>, material: SurfaceMaterial) -> f32 {
     let domain0=procedural_data.items[material.procedural.y];
     let domain=vec4<f32>(max(domain0.xy,vec2<f32>(0.000001)),domain0.zw);
     let uv=recipe_uv(rest,domain);
-    let dx=recipe_uv(dpdx(rest),domain);let dy=recipe_uv(dpdy(rest),domain);
+    let dx=recipe_delta(rest,dpdx(rest),domain);let dy=recipe_delta(rest,dpdy(rest),domain);
     var opacity = material.surface.y;
     // Opaque is validated to full coverage. Derivatives above remain quad-uniform;
     // skip a second mineral evaluation in the color pass and all opaque shadows.

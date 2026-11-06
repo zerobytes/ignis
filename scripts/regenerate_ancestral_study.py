@@ -20,7 +20,8 @@ def integrity(scene,prefix):
  assert volume>0 and minimum_area>0 and all(n==2 and sign[e]==0 for e,n in edges.items())
  return dict(vertices=len(g['positions']),triangles=len(g['triangles']),closed_oriented=True,signed_volume_m3=volume,minimum_triangle_area_m2=minimum_area,global_self_intersection_tested=False)
 
-def bark_recipe():
+def bark_recipe(path=None):
+ if path:return json.loads((ROOT/path).read_text())
  def sample(color,height):return dict(color_roughness=color+[.96],response=[0,height,1,1],emission=[0,0,0,0])
  layers=[]
  for seed,field,freq,color,height,strength in [(12,'noise',[6,2],[.23,.205,.17],.25,.8),(33,'ridged',[6,1],[.40,.36,.29],.75,.85),(51,'noise',[48,8],[.5,.46,.38],.6,.18)]:
@@ -149,8 +150,41 @@ def graph(cfg,foliage):
  if 'blade_columns' in cfg:r['settings']['blade_columns']=cfg['blade_columns']
  return r
 
+def author_bark(scene):
+ """Apply the editable material to an existing tree without rebuilding its geometry."""
+ cfg=json.loads(CONFIG.read_text());prefix=cfg['prefix'];asset=prefix+'_wood'
+ c=Client(ROOT/'target/release/ignis',log_path=OUT/'bark-runtime.log')
+ def capture(name,eye,target,fov):
+  c.call('set_camera',camera=dict(position=eye,target=target,fov_degrees=fov))
+  c.call('capture',path=f'artifacts/ancestral-regeneration/bark-{name}.png',width=2048,height=1365)
+  print(f'Rendered {name}',flush=True)
+ try:
+  c.request('initialize',dict(protocolVersion='2025-11-25',capabilities={},clientInfo=dict(name='ancestral-bark-authoring',version='1')));c.request('notifications/initialized',notification=True)
+  c.call('load_scene',path=scene)
+  material=bark_recipe(cfg['bark_material_recipe'])
+  result=c.call('material',operation=dict(kind='generate',asset=asset,recipe=material,execution=dict(fixed=dict(resolution=cfg.get('bark_material_resolution',1024)))))
+  c.call('material',operation=dict(kind='save',asset=asset,path='artifacts/ancestral-regeneration/ancestral-bark.ignis-material'))
+  capture('base',[20,11,33],[0,7,0],45)
+  capture('hero',[3,17,76],[0,16,0],42)
+  c.call('save_scene',path='artifacts/ancestral-regeneration/bark-current.scene.json')
+  leaves=dict(id=prefix+'_leaves',asset=prefix+'_leaves',position=[0,-1000,0],rotation=[0,0,0,1],scale=1,color=[.86,.88,.83])
+  c.call('edit_scene',edits=[dict(op='mesh',edit=dict(kind='put_instance',instance=leaves))])
+  capture('knot',[3.2,14,4.5],[3.6,12.8,1],70)
+  capture('trunk',[-12,5,16],[-4,2.7,5.1],32)
+  # Independent planar display of the same periodic field, not a fitted tree UV.
+  panel='ancestral_bark_swatch'
+  c.call('edit_scene',edits=[dict(op='mesh',edit=dict(kind='put_asset',asset=dict(id=panel,geometry=dict(positions=[[-1.5,0,0],[1.5,0,0],[-1.5,3,0],[1.5,3,0]],triangles=[[0,1,2],[1,3,2]])))),dict(op='mesh',edit=dict(kind='put_instance',instance=dict(id=panel,asset=panel,position=[60,0,0],rotation=[0,0,0,1],scale=1,color=[.37]*3)))])
+  preview=dict(material,mapping=dict(kind='planar'),tile_size=[3,material['tile_size'][1]])
+  c.call('material',operation=dict(kind='generate',asset=panel,recipe=preview,execution=dict(fixed=dict(resolution=cfg.get('bark_material_resolution',1024)))))
+  c.call('set_camera',camera=dict(position=[60,1.5,4],target=[60,1.5,0],fov_degrees=50))
+  c.call('capture',path='artifacts/ancestral-regeneration/bark-swatch.png',width=1200,height=1200)
+  (OUT/'bark-observations.json').write_text(json.dumps(dict(build=c.call('inspect')['build_id'],material=result,source_scene=scene,geometry_regenerated=False,installed_in_game=False,artistic_acceptance='pending',limitations=['Fused cable charts still stretch locally','Moss is a periodic surface mask, not an ecological simulation','Bump does not change silhouette or cavity geometry']),indent=2)+'\n')
+ finally:c.close()
+
 def main():
- p=argparse.ArgumentParser(description=__doc__);p.add_argument('--structure',action='store_true');p.add_argument('--open',action='store_true');p.add_argument('--scene',default='artifacts/ancestral-regeneration/current.scene.json');args=p.parse_args();OUT.mkdir(parents=True,exist_ok=True)
+ p=argparse.ArgumentParser(description=__doc__);p.add_argument('--structure',action='store_true');p.add_argument('--open',action='store_true');p.add_argument('--bark-only',action='store_true',help='Apply and render the bark recipe on --scene without regenerating the tree');p.add_argument('--scene',default='artifacts/ancestral-regeneration/current.scene.json');args=p.parse_args();OUT.mkdir(parents=True,exist_ok=True)
+ if args.bark_only:
+  author_bark(args.scene);return
  if args.open:
   c=Client(ROOT/'target/release/ignis',window=True,detached=True,log_path=OUT/'window.log',startup_args=('--editor','--scene',args.scene))
   try:
@@ -186,12 +220,12 @@ def main():
   report.update(save_load_png_exact=True,cameras=views,source_bytes=(OUT/f'{suffix}.ignis-botany').stat().st_size)
   report['wood_integrity']=integrity(json.loads((OUT/scene_name).read_text()),cfg['prefix'])
   if not args.structure:
-   appearance=json.loads((OUT/'full.ignis-botany').read_text());appearance['settings']['bark_color']=[1,1,1]
+   appearance=json.loads((OUT/'full.ignis-botany').read_text());appearance['settings']['bark_color']=[.37]*3 if cfg.get('bark_material_recipe') else [1,1,1]
    # Full source exceeds the MCP command envelope; use the native local loader.
    (OUT/'appearance.ignis-botany').write_text(json.dumps(appearance,separators=(',',':'))+'\n')
    bot(kind='load',path='artifacts/ancestral-regeneration/appearance.ignis-botany',publish=True)
-   material=bark_recipe();(OUT/'bark.recipe.json').write_text(json.dumps(material,indent=2)+'\n')
-   c.call('material',operation=dict(kind='generate',asset=cfg['prefix']+'_wood',recipe=material,execution=dict(fixed=dict(resolution=512))))
+   material=bark_recipe(cfg.get('bark_material_recipe'));(OUT/'bark.recipe.json').write_text(json.dumps(material,indent=2)+'\n')
+   c.call('material',operation=dict(kind='generate',asset=cfg['prefix']+'_wood',recipe=material,execution=dict(fixed=dict(resolution=cfg.get('bark_material_resolution',512)))))
    c.call('material',operation=dict(kind='save',asset=cfg['prefix']+'_wood',path='artifacts/ancestral-regeneration/bark.ignis-material'))
    bot(kind='save',prefix=cfg['prefix'],path='artifacts/ancestral-regeneration/ancestral-study.ignis-botany')
    c.call('set_light',light=dict(direction=[-.55,-.72,-.42],ambient=.20,direct_intensity=1.1,direct_color=[1,.95,.84],environment=dict(sky=[.48,.6,.77],horizon=[.56,.6,.63],ground=[.16,.20,.11],axis=[0,1,0],intensity=.45),atmosphere=dict(density=.0005,reduce_details=False,color=[.35,.47,.62],sun_color=[1,.92,.78],sun_strength=.1),shadow=dict(center=[0,10,0],extent=42,resolution=2048,bias=.0008)))

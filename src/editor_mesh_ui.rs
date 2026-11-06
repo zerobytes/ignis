@@ -2441,22 +2441,40 @@ fn material_recipe_ui(
             ui.add(egui::DragValue::new(&mut r.seed));
         });
         ui.checkbox(&mut r.unique_instances, "Variação estável por objeto");
-        egui::ComboBox::from_id_salt("recipe_plane")
-            .selected_text(format!("{:?}", r.plane))
-            .show_ui(ui, |ui| {
-                for plane in [
-                    crate::materials::Plane::Xy,
-                    crate::materials::Plane::Xz,
-                    crate::materials::Plane::Yz,
-                ] {
-                    ui.selectable_value(&mut r.plane, plane, format!("{plane:?}"));
+        let mut fiber = matches!(r.mapping, crate::materials::recipe::Mapping::Fiber { .. });
+        if ui.checkbox(&mut fiber, "Seguir fibras circulares da fonte").changed() {
+            r.mapping = if fiber {
+                crate::materials::recipe::Mapping::Fiber { repeats: 1 }
+            } else {
+                Default::default()
+            };
+        }
+        if let crate::materials::recipe::Mapping::Fiber { repeats } = &mut r.mapping {
+            ui.small("Usa a orientação da madeira fornecida pela anatomia em feixes.");
+            design_ui::field(ui, "Repetições ao redor da fibra", |ui| {
+                ui.add(egui::DragValue::new(repeats).range(1..=u16::MAX));
+            });
+            design_ui::field(ui, "Comprimento do padrão", |ui| {
+                ui.add(egui::DragValue::new(&mut r.tile_size[1]).range(0.001..=10000.).speed(0.01));
+            });
+        } else {
+            egui::ComboBox::from_id_salt("recipe_plane")
+                .selected_text(format!("{:?}", r.plane))
+                .show_ui(ui, |ui| {
+                    for plane in [
+                        crate::materials::Plane::Xy,
+                        crate::materials::Plane::Xz,
+                        crate::materials::Plane::Yz,
+                    ] {
+                        ui.selectable_value(&mut r.plane, plane, format!("{plane:?}"));
+                    }
+                });
+            design_ui::field(ui, "Tamanho do padrão", |ui| {
+                for v in &mut r.tile_size {
+                    ui.add(egui::DragValue::new(v).range(0.001..=10000.).speed(0.01));
                 }
             });
-        design_ui::field(ui, "Tamanho do padrão", |ui| {
-            for v in &mut r.tile_size {
-                ui.add(egui::DragValue::new(v).range(0.001..=10000.).speed(0.01));
-            }
-        });
+        }
         ui.add(egui::Slider::new(&mut r.height_m, 0. ..=0.25).text("Profundidade · m"));
         ui.horizontal(|ui| {
             ui.selectable_value(&mut r.relief, Relief::Bump, "Bump");
@@ -2510,6 +2528,11 @@ fn material_recipe_ui(
                     });
                     ui.add(egui::Slider::new(&mut layer.octaves, 1..=4).text("Oitavas"));
                     ui.add(egui::Slider::new(&mut layer.warp, 0. ..=1.).text("Distorção"));
+                    design_ui::field(ui, "Frequência da distorção", |ui| {
+                        for v in &mut layer.warp_frequency {
+                            ui.add(egui::DragValue::new(v).range(1..=64));
+                        }
+                    });
                     let high = layer.threshold[1];
                     ui.add(
                         egui::Slider::new(&mut layer.threshold[0], 0. ..=(high - 0.001).max(0.))
