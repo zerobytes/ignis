@@ -405,10 +405,8 @@ impl Domain {
             let f = moss.sample(p, footprint);
             let carrier = material.height_m().max(1e-12);
             let bark = (out.response[1] - 0.5) * material.recipe.height_m;
-            out.response[1] = (0.5
-                + (bark * (1. - f.mask) + (f.micro - 0.5) * moss.micro_height_m * f.mask)
-                    / carrier)
-                .clamp(0., 1.);
+            out.response[1] =
+                (0.5 + (bark * (1. - f.mask) + f.height_m * f.mask) / carrier).clamp(0., 1.);
             for c in 0..3 {
                 let color = moss.dark[c] + (moss.light[c] - moss.dark[c]) * f.variation;
                 out.color_roughness[c] += (color - out.color_roughness[c]) * f.mask;

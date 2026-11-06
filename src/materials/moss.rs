@@ -7,7 +7,91 @@ use serde::{Deserialize, Serialize};
 pub const SCENE_VERSION: u32 = 127;
 pub const LEAFLETS_SCENE_VERSION: u32 = 128;
 pub const TUFTS_SCENE_VERSION: u32 = 129;
-pub const WORDS: usize = 5;
+pub const GRANULES_SCENE_VERSION: u32 = 130;
+pub const WORDS: usize = 6;
+
+/// Shaded cellular cushions; independent of source coating and tuft geometry.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct Granules {
+    pub scale_m: f32,
+    pub height_m: f32,
+    pub color_variation: f32,
+    /// Seeded fraction of dark cells, not an exact percentage of visible pixels.
+    pub dark_fraction: f32,
+    pub dark_strength: f32,
+}
+impl Default for Granules {
+    fn default() -> Self {
+        Self {
+            scale_m: 0.008,
+            height_m: 0.0008,
+            color_variation: 0.3,
+            dark_fraction: 0.05,
+            dark_strength: 0.9,
+        }
+    }
+}
+impl Granules {
+    fn validate(&self) -> Result<()> {
+        if !self.scale_m.is_finite()
+            || !(0.001..=10000.).contains(&self.scale_m)
+            || !self.height_m.is_finite()
+            || !(0. ..=0.25).contains(&self.height_m)
+            || [self.color_variation, self.dark_fraction, self.dark_strength]
+                .iter()
+                .any(|v| !v.is_finite() || !(0. ..=1.).contains(v))
+        {
+            return Err(invalid(
+                "Moss granules require finite scale0.001..10000m, height0..0.25m and color/fraction/strength0..1",
+            ));
+        }
+        Ok(())
+    }
+    fn sample(&self, p: Vec3, footprint: f32, seed: u32) -> (f32, f32, f32) {
+        let visible = 1. - smooth(0.25, 0.8, footprint / self.scale_m);
+        if visible == 0. {
+            return (0., 0., 0.);
+        }
+        let mut q = p / self.scale_m;
+        let low = q * 0.37;
+        q += (Vec3::new(
+            noise(low, seed.wrapping_add(509)),
+            noise(low, seed.wrapping_add(521)),
+            noise(low, seed.wrapping_add(541)),
+        ) - Vec3::splat(0.5))
+            * 0.65;
+        let cell = q.floor().as_ivec3().to_array();
+        let local = q - q.floor() - Vec3::splat(0.5);
+        // Both profiles vanish smoothly at cell boundaries despite random amplitudes.
+        let jitter = (Vec3::new(
+            hash(cell, seed.wrapping_add(577)),
+            hash(cell, seed.wrapping_add(587)),
+            hash(cell, seed.wrapping_add(599)),
+        ) - Vec3::splat(0.5))
+            * 0.24;
+        let radius = 0.25 + 0.1 * hash(cell, seed.wrapping_add(607));
+        let r = ((local - jitter) * Vec3::new(1., 1.1, 1.)).length() / radius;
+        let edge = local.abs();
+        let window = (1. - smooth(0.43, 0.5, edge.x))
+            * (1. - smooth(0.43, 0.5, edge.y))
+            * (1. - smooth(0.43, 0.5, edge.z));
+        let mound = 1. - smooth(0.08, 1., r);
+        let tint = hash(cell, seed.wrapping_add(557));
+        let selected = if self.dark_fraction == 1.
+            || hash(cell, seed.wrapping_add(569)) < self.dark_fraction
+        {
+            1.
+        } else {
+            0.
+        };
+        let color_delta =
+            self.color_variation * ((mound - 0.5) * 0.5 + (tint - 0.5) * 0.3 * window) * visible;
+        let dark = selected * mound * self.dark_strength * visible;
+        let height = (mound * (0.7 + 0.3 * tint) - 0.5) * self.height_m * visible;
+        (color_delta, dark, height)
+    }
+}
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct Tufts {
@@ -116,6 +200,8 @@ pub struct Moss {
     pub leaflet_contrast: f32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tufts: Option<Tufts>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub granules: Option<Granules>,
     pub roughness: f32,
     /// Linear material multipliers, using the plant's existing wood tint.
     pub dark: [f32; 3],
@@ -138,6 +224,7 @@ impl Default for Moss {
             light: [0.08, 0.17, 0.028],
             leaflet_contrast: 0.,
             tufts: None,
+            granules: None,
         }
     }
 }
@@ -150,6 +237,7 @@ pub struct Fields {
     pub offset_m: f32,
     pub micro: f32,
     pub variation: f32,
+    pub height_m: f32,
 }
 fn smooth(a: f32, b: f32, x: f32) -> f32 {
     let t = ((x - a) / (b - a)).clamp(0., 1.);
@@ -189,6 +277,9 @@ fn noise(p: Vec3, seed: u32) -> f32 {
 }
 impl Moss {
     pub fn validate(&self) -> Result<()> {
+        if let Some(g) = &self.granules {
+            g.validate()?;
+        }
         if let Some(t) = &self.tufts {
             t.validate()?;
         }
@@ -224,6 +315,21 @@ impl Moss {
             ));
         }
         Ok(())
+    }
+    pub(crate) fn patch_density(&self, p: Vec3) -> f32 {
+        let mut q = p / self.patch_size_m;
+        if self.fragmentation > 0. {
+            let low = q * 0.6;
+            q += (Vec3::new(
+                noise(low, self.seed.wrapping_add(11)),
+                noise(low, self.seed.wrapping_add(23)),
+                noise(low, self.seed.wrapping_add(37)),
+            ) - Vec3::splat(0.5))
+                * (self.fragmentation * 0.9);
+        }
+        let a = noise(q, self.seed);
+        let b = noise(q * 2., self.seed.wrapping_add(53));
+        a + (b - a) * (0.4 * self.fragmentation)
     }
     fn mask(&self, p: Vec3, footprint: f32) -> f32 {
         if self.coverage == 0. {
@@ -269,6 +375,7 @@ impl Moss {
                 offset_m: 0.,
                 micro: 0.5,
                 variation: 0.5,
+                height_m: 0.,
             };
         }
         let lump = self.lump(p);
@@ -307,12 +414,22 @@ impl Moss {
             let visible = 1. - smooth(0.25, 0.8, footprint / self.micro_scale_m);
             variation += (detail - variation) * self.leaflet_contrast * visible;
         }
+        let mut height_m = (micro - 0.5) * self.micro_height_m;
+        if let Some(g) = &self.granules {
+            let (delta, dark, height) = g.sample(p, footprint, self.seed);
+            variation = (variation + delta).clamp(0., 1.) * (1. - dark);
+            height_m += height;
+        }
         Fields {
             mask,
             offset_m: mask * self.thickness_m * (0.3 + 0.7 * lump),
             micro,
             variation,
+            height_m,
         }
+    }
+    pub fn height_span_m(&self) -> f32 {
+        self.micro_height_m + self.granules.as_ref().map_or(0., |g| g.height_m)
     }
     pub fn geometry_eq(a: Option<&Self>, b: Option<&Self>) -> bool {
         let active = |m: &&Self| m.coverage > 0. && (m.thickness_m > 0. || m.tufts.is_some());
@@ -351,12 +468,22 @@ impl Moss {
                 self.roughness,
                 self.leaflet_contrast,
             ],
-            [self.dark[0], self.dark[1], self.dark[2], 0.],
+            [
+                self.dark[0],
+                self.dark[1],
+                self.dark[2],
+                self.granules.as_ref().map_or(0., |g| g.dark_strength),
+            ],
             [self.light[0], self.light[1], self.light[2], 0.],
+            self.granules.as_ref().map_or([0.; 4], |g| {
+                [g.scale_m, g.height_m, g.color_variation, g.dark_fraction]
+            }),
         ]
     }
     pub(crate) fn required_scene_version(&self) -> u32 {
-        if self.tufts.is_some() {
+        if self.granules.is_some() {
+            GRANULES_SCENE_VERSION
+        } else if self.tufts.is_some() {
             TUFTS_SCENE_VERSION
         } else if self.leaflet_contrast > 0. {
             LEAFLETS_SCENE_VERSION

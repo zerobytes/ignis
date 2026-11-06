@@ -8,42 +8,216 @@ use crate::{
 use glam::DVec3;
 
 impl Service {
-    /// Appearance-only revisions retain source geometry and addresses exactly.
-    fn botanical_surface_update(&mut self, mut recipe:Recipe, preview:bool, policy:Policy)->Result<Value> {
-        let old=self.botanical_recipe(&recipe.prefix)?;
-        let old_moss=old.settings.surface.as_ref().and_then(|s|s.moss.as_ref());
-        let next_moss=recipe.settings.surface.as_ref().and_then(|s|s.moss.as_ref());
-        let geometry_changed=!crate::materials::moss::Moss::geometry_eq(old_moss,next_moss);
-        if recipe.settings.surface.is_none() || (old.settings.surface.is_none() && policy==Policy::Discard) {
-            return if preview {self.botany_command(&Op::Preview{recipe:Box::new(recipe),policy})}else{self.botanical_publish(recipe,policy)};
+    fn botanical_moss_layer_update(
+        &mut self,
+        prefix: &str,
+        settings: Option<b::moss_layer::Layer>,
+        preview: bool,
+        policy: Policy,
+    ) -> Result<Value> {
+        if self.engine.playing || self.remote_client() {
+            return Err(invalid(
+                "Pause the local editor before changing moss layers",
+            ));
         }
-        if self.engine.playing || self.remote_client() {return Err(invalid("Pause the local editor before changing source appearance"));}
-        if old.settings.surface.is_none() {recipe=self.botanical_preserve(recipe,policy)?;}
+        let old = self.botanical_recipe(prefix)?;
+        let mut next = old.clone();
+        next.version = next.version.max(27);
+        next.settings.moss_layer = settings;
+        if next.settings.moss_layer.is_some()
+            && let Some(p) = &mut next.settings.surface
+        {
+            p.moss = None;
+        }
+        next.validate()?;
+        if let Some(profile) = &old.settings.surface
+            && let Some(p) = &self
+                .engine
+                .scene
+                .meshes
+                .asset(&old.parts()[0])?
+                .material
+                .procedural
+        {
+            b::surface::remember_field(profile, p)?;
+        }
+        if !b::moss_layer::Layer::geometry_eq(
+            old.settings.moss_layer.as_ref(),
+            next.settings.moss_layer.as_ref(),
+        ) || old.settings.surface != next.settings.surface
+        {
+            return if preview {
+                self.botany_command(&Op::Preview {
+                    recipe: Box::new(next),
+                    policy,
+                })
+            } else {
+                self.botanical_publish(next, policy)
+            };
+        }
+        let Some(layer) = &next.settings.moss_layer else {
+            return Ok(json!({"world_changed":false,"geometry_rebuilt":false}));
+        };
+        let id = format!("{prefix}_moss_layer");
+        let mut asset = self.engine.scene.meshes.asset(&id)?.clone();
+        let mut expected = old.settings.moss_layer.as_ref().unwrap().material()?;
+        expected.shadows = old.settings.shadows;
+        if asset.material != expected {
+            return Err(invalid(
+                "Source-owned moss material was edited independently; undo or configure its layer material",
+            ));
+        }
+        asset.material = layer.material()?;
+        asset.material.shadows = next.settings.shadows;
+        if preview {
+            let mut overlay = self.engine.scene.meshes.clone();
+            overlay.apply(meshes::Edit::PutAsset { asset })?;
+            overlay.validate()?;
+            self.botany.basis = Some(self.botanical_basis(prefix));
+            self.botany.overlay = Some(overlay);
+            self.botany.preview = Some(next);
+            self.botany.physics = None;
+            self.botany.revision = Some(self.engine.revision);
+            return Ok(json!({"preview":true,"geometry_rebuilt":false,"bark_changed":false}));
+        }
+        let mut recipes = self.engine.scene.botany.clone();
+        recipes.retain(|r| r.prefix != prefix);
+        recipes.push(next);
+        let result = self.engine.execute(
+            Command::EditScene {
+                edits: vec![
+                    SceneEdit::Mesh {
+                        edit: meshes::Edit::PutAsset { asset },
+                    },
+                    SceneEdit::SetBotany { recipes },
+                ],
+            }
+            .into(),
+        )?;
+        self.engine.botany_lods.remove(prefix);
+        self.botany.preview = None;
+        self.botany.overlay = None;
+        self.botany.physics = None;
+        self.botany.revision = None;
+        Ok(
+            json!({"edit":result,"geometry_rebuilt":false,"bark_changed":false,"world_changed":true}),
+        )
+    }
+    /// Appearance-only revisions retain source geometry and addresses exactly.
+    fn botanical_surface_update(
+        &mut self,
+        mut recipe: Recipe,
+        preview: bool,
+        policy: Policy,
+    ) -> Result<Value> {
+        let old = self.botanical_recipe(&recipe.prefix)?;
+        let old_moss = old.settings.surface.as_ref().and_then(|s| s.moss.as_ref());
+        let next_moss = recipe
+            .settings
+            .surface
+            .as_ref()
+            .and_then(|s| s.moss.as_ref());
+        let geometry_changed = !crate::materials::moss::Moss::geometry_eq(old_moss, next_moss);
+        if recipe.settings.surface.is_none()
+            || (old.settings.surface.is_none() && policy == Policy::Discard)
+        {
+            return if preview {
+                self.botany_command(&Op::Preview {
+                    recipe: Box::new(recipe),
+                    policy,
+                })
+            } else {
+                self.botanical_publish(recipe, policy)
+            };
+        }
+        if self.engine.playing || self.remote_client() {
+            return Err(invalid(
+                "Pause the local editor before changing source appearance",
+            ));
+        }
+        if old.settings.surface.is_none() {
+            recipe = self.botanical_preserve(recipe, policy)?;
+        }
         recipe.validate()?;
-        let mut asset=self.engine.scene.meshes.asset(&recipe.parts()[0])?.clone();
-        if let Some(previous)=&old.settings.surface {
-            let current=asset.material.procedural.as_ref().ok_or_else(||invalid("Source appearance binding was replaced; undo the independent material edit"))?;
-            let mut template=current.recipe.clone();template.anatomy=None;
-            let domain=current.recipe.anatomy.as_ref().ok_or_else(||invalid("Source appearance domain was replaced"))?;
-            if template!=previous.material || domain.evolution!=previous.evolution || domain.blend_m!=previous.blend_m || domain.diagnostic!=previous.diagnostic || domain.continuous_frames!=previous.continuous_frames || domain.moss!=previous.moss {return Err(invalid("Source-owned appearance was edited independently; change its botanical profile or undo"));}
-            b::surface::remember_field(previous,current)?;
+        let mut asset = self.engine.scene.meshes.asset(&recipe.parts()[0])?.clone();
+        if let Some(previous) = &old.settings.surface {
+            let current = asset.material.procedural.as_ref().ok_or_else(|| {
+                invalid(
+                    "Source appearance binding was replaced; undo the independent material edit",
+                )
+            })?;
+            let mut template = current.recipe.clone();
+            template.anatomy = None;
+            let domain = current
+                .recipe
+                .anatomy
+                .as_ref()
+                .ok_or_else(|| invalid("Source appearance domain was replaced"))?;
+            if template != previous.material
+                || domain.evolution != previous.evolution
+                || domain.blend_m != previous.blend_m
+                || domain.diagnostic != previous.diagnostic
+                || domain.continuous_frames != previous.continuous_frames
+                || domain.moss != previous.moss
+            {
+                return Err(invalid(
+                    "Source-owned appearance was edited independently; change its botanical profile or undo",
+                ));
+            }
+            b::surface::remember_field(previous, current)?;
         } else {
-            let positions=asset.geometry.positions.clone();std::sync::Arc::make_mut(&mut asset.geometry).material_coordinates=Some(positions);
+            let positions = asset.geometry.positions.clone();
+            std::sync::Arc::make_mut(&mut asset.geometry).material_coordinates = Some(positions);
         }
         if geometry_changed {
-            return if preview {self.botany_command(&Op::Preview{recipe:Box::new(recipe),policy})}else{self.botanical_publish(recipe,policy)};
+            return if preview {
+                self.botany_command(&Op::Preview {
+                    recipe: Box::new(recipe),
+                    policy,
+                })
+            } else {
+                self.botanical_publish(recipe, policy)
+            };
         }
-        let shadows=asset.material.shadows;
-        asset.material=crate::materials::Material{procedural:Some(std::sync::Arc::new(b::surface::compile_material(&recipe)?)),shadows,..Default::default()};
+        let shadows = asset.material.shadows;
+        asset.material = crate::materials::Material {
+            procedural: Some(std::sync::Arc::new(b::surface::compile_material(&recipe)?)),
+            shadows,
+            ..Default::default()
+        };
         if preview {
-            let mut overlay=self.engine.scene.meshes.clone();overlay.apply(meshes::Edit::PutAsset{asset})?;overlay.validate()?;
-            self.botany.basis=Some(self.botanical_basis(&recipe.prefix));self.botany.overlay=Some(overlay);self.botany.preview=Some(recipe);self.botany.physics=None;self.botany.revision=Some(self.engine.revision);
+            let mut overlay = self.engine.scene.meshes.clone();
+            overlay.apply(meshes::Edit::PutAsset { asset })?;
+            overlay.validate()?;
+            self.botany.basis = Some(self.botanical_basis(&recipe.prefix));
+            self.botany.overlay = Some(overlay);
+            self.botany.preview = Some(recipe);
+            self.botany.physics = None;
+            self.botany.revision = Some(self.engine.revision);
             return Ok(json!({"preview":true,"world_changed":false,"geometry_rebuilt":false}));
         }
-        let mut recipes=self.engine.scene.botany.clone();recipes.retain(|r|r.prefix!=recipe.prefix);recipes.push(recipe.clone());
-        let result=self.engine.execute(Command::EditScene{edits:vec![SceneEdit::Mesh{edit:meshes::Edit::PutAsset{asset}},SceneEdit::SetBotany{recipes}]}.into())?;
-        self.engine.botany_lods.remove(&recipe.prefix);self.botany.preview=None;self.botany.overlay=None;self.botany.physics=None;self.botany.revision=None;
-        Ok(json!({"edit":result,"world_changed":true,"geometry_rebuilt":false,"derived_lods_invalidated":true}))
+        let mut recipes = self.engine.scene.botany.clone();
+        recipes.retain(|r| r.prefix != recipe.prefix);
+        recipes.push(recipe.clone());
+        let result = self.engine.execute(
+            Command::EditScene {
+                edits: vec![
+                    SceneEdit::Mesh {
+                        edit: meshes::Edit::PutAsset { asset },
+                    },
+                    SceneEdit::SetBotany { recipes },
+                ],
+            }
+            .into(),
+        )?;
+        self.engine.botany_lods.remove(&recipe.prefix);
+        self.botany.preview = None;
+        self.botany.overlay = None;
+        self.botany.physics = None;
+        self.botany.revision = None;
+        Ok(
+            json!({"edit":result,"world_changed":true,"geometry_rebuilt":false,"derived_lods_invalidated":true}),
+        )
     }
     fn botanical_recipe(&self, prefix: &str) -> Result<Recipe> {
         self.engine
@@ -87,7 +261,9 @@ impl Service {
             return Ok(next);
         }
         if old.settings.cable_network != next.settings.cable_network && !old.manual.is_empty() {
-            return Err(invalid("Changing structural cord topology cannot remap sculpted points; explicitly discard sculpture or cancel"));
+            return Err(invalid(
+                "Changing structural cord topology cannot remap sculpted points; explicitly discard sculpture or cancel",
+            ));
         }
         let baseline = bake::compile(old)?;
         let mut recovered = old.manual.clone();
@@ -95,8 +271,10 @@ impl Service {
             let id = &old.parts()[part];
             let current = self.engine.scene.meshes.asset(id)?;
             let reference = &baseline.document.assets[part];
-            if old.settings.surface.is_some() && current.material!=reference.material {
-                return Err(invalid("Source-owned appearance was edited independently; edit the botanical surface profile or undo"));
+            if old.settings.surface.is_some() && current.material != reference.material {
+                return Err(invalid(
+                    "Source-owned appearance was edited independently; edit the botanical surface profile or undo",
+                ));
             }
             if current.rig != reference.rig
                 || current.clips != reference.clips
@@ -154,7 +332,10 @@ impl Service {
             let reference = &baseline.document.assets[part];
             let current = self.engine.scene.meshes.asset(&reference.id)?;
             let mut comparison = current.clone();
-            if policy == Policy::Preserve && current.material.procedural.is_some() {
+            if policy == Policy::Preserve
+                && current.material.procedural.is_some()
+                && !reference.id.ends_with("_moss_layer")
+            {
                 comparison.material = reference.material.clone();
             }
             if comparison != *reference
@@ -167,7 +348,7 @@ impl Service {
                     .any(|i| i == &baseline.document.instances[part])
             {
                 return Err(invalid(
-                    "Manual reproductive geometry edits cannot be transported",
+                    "Manual derived botanical geometry/material edits cannot be transported",
                 ));
             }
         }
@@ -188,6 +369,9 @@ impl Service {
     ) -> meshes::Document {
         if policy == Policy::Preserve {
             for asset in &mut document.assets {
+                if asset.id.ends_with("_moss_layer") {
+                    continue;
+                }
                 if let Some(current) = self
                     .engine
                     .scene
@@ -196,8 +380,16 @@ impl Service {
                     .iter()
                     .find(|a| a.id == asset.id)
                     && current.material.procedural.is_some()
-                    && current.material.procedural.as_ref().is_none_or(|p|p.recipe.anatomy.is_none())
-                    && asset.material.procedural.as_ref().is_none_or(|p|p.recipe.anatomy.is_none())
+                    && current
+                        .material
+                        .procedural
+                        .as_ref()
+                        .is_none_or(|p| p.recipe.anatomy.is_none())
+                    && asset
+                        .material
+                        .procedural
+                        .as_ref()
+                        .is_none_or(|p| p.recipe.anatomy.is_none())
                 {
                     let shadows = asset.material.shadows;
                     asset.material = current.material.clone();
@@ -214,6 +406,21 @@ impl Service {
     ) -> Result<meshes::Document> {
         let document = self.botanical_materials(document, policy);
         let mut merged = self.engine.scene.meshes.clone();
+        if let Some(first) = document.assets.first()
+            && let Some(old) = self
+                .engine
+                .scene
+                .botany
+                .iter()
+                .find(|r| r.parts()[0] == first.id)
+        {
+            for id in old.all_parts() {
+                if !document.assets.iter().any(|a| a.id == id) {
+                    merged.apply(meshes::Edit::RemoveInstance { id: id.clone() })?;
+                    merged.apply(meshes::Edit::RemoveAsset { id })?;
+                }
+            }
+        }
         for asset in document.assets {
             merged.apply(meshes::Edit::PutAsset { asset })?;
         }
@@ -269,6 +476,24 @@ impl Service {
                 edit: meshes::Edit::PutAsset { asset },
             })
             .collect();
+        if let Some(old) = self
+            .engine
+            .scene
+            .botany
+            .iter()
+            .find(|r| r.prefix == recipe.prefix)
+        {
+            for id in old.all_parts() {
+                if !recipe.all_parts().contains(&id) {
+                    edits.push(SceneEdit::Mesh {
+                        edit: meshes::Edit::RemoveInstance { id: id.clone() },
+                    });
+                    edits.push(SceneEdit::Mesh {
+                        edit: meshes::Edit::RemoveAsset { id },
+                    });
+                }
+            }
+        }
         edits.extend(
             compiled
                 .document
@@ -500,55 +725,216 @@ impl Service {
                 let plant = b::growth::authored::adopt(&old, timing, *born)?;
                 self.botanical_publish(plant.bound_recipe()?, Policy::Preserve)
             }
-            Op::SetCableNetwork {prefix,settings,preview,policy} => {
-                let mut recipe=self.botanical_recipe(prefix)?;
-                recipe.version=recipe.version.max(21);recipe.settings.cable_network=settings.clone();
-                if *preview {self.botany_command(&Op::Preview{recipe:Box::new(recipe),policy:*policy})}
-                else {self.botanical_publish(recipe,*policy)}
+            Op::SetCableNetwork {
+                prefix,
+                settings,
+                preview,
+                policy,
+            } => {
+                let mut recipe = self.botanical_recipe(prefix)?;
+                recipe.version = recipe.version.max(21);
+                recipe.settings.cable_network = settings.clone();
+                if *preview {
+                    self.botany_command(&Op::Preview {
+                        recipe: Box::new(recipe),
+                        policy: *policy,
+                    })
+                } else {
+                    self.botanical_publish(recipe, *policy)
+                }
             }
-            Op::InspectCableNetwork {prefix,include_graph} => {
-                let recipe=self.botanical_recipe(prefix)?;b::cable_network::inspect(&recipe,*include_graph)
+            Op::InspectCableNetwork {
+                prefix,
+                include_graph,
+            } => {
+                let recipe = self.botanical_recipe(prefix)?;
+                b::cable_network::inspect(&recipe, *include_graph)
             }
-            Op::SetMoss {prefix,settings,preview,policy} => {
-                let recipe=self.botanical_recipe(prefix)?;
-                let mut profile=recipe.settings.surface.clone().ok_or_else(||invalid("Configure a source-owned bark surface before adding moss"))?;
-                profile.moss=settings.clone();
-                self.botany_command(&Op::SetSurface{prefix:prefix.clone(),settings:Some(profile),preview:*preview,policy:*policy})
+            Op::SetMossLayer {
+                prefix,
+                settings,
+                preview,
+                policy,
+            } => self.botanical_moss_layer_update(prefix, settings.clone(), *preview, *policy),
+            Op::InspectMossLayer { prefix } => {
+                let active = self.botany.preview.as_ref().filter(|r| r.prefix == *prefix);
+                let recipe = active
+                    .cloned()
+                    .map_or_else(|| self.botanical_recipe(prefix), Ok)?;
+                let document = if active.is_some() {
+                    self.botany
+                        .overlay
+                        .as_ref()
+                        .unwrap_or(&self.engine.scene.meshes)
+                } else {
+                    &self.engine.scene.meshes
+                };
+                b::moss_layer::inspect(&recipe, document)
             }
-            Op::InspectMoss {prefix} => {
-                let active=self.botany.preview.as_ref().filter(|r|r.prefix==*prefix);
-                let recipe=active.cloned().map_or_else(||self.botanical_recipe(prefix),Ok)?;
-                if recipe.settings.surface.is_none() {return Err(invalid("Moss inspection requires a source-owned surface"));}
-                let moss=recipe.settings.surface.as_ref().and_then(|s|s.moss.as_ref());
-                let meshes=if active.is_some() {self.botany.overlay.as_ref().unwrap_or(&self.engine.scene.meshes)} else {&self.engine.scene.meshes};
-                let asset=meshes.asset(&recipe.parts()[0])?;let g=&asset.geometry;
-                let rest=g.material_coordinates.as_ref().unwrap_or(&g.positions);
-                let masks:Vec<f64>=rest.iter().map(|p|moss.map_or(0.,|m|m.sample(glam::Vec3::from(*p),0.).mask) as f64).collect();
-                let mut area=0.;let mut coated=0.;let mut max_offset:f64=0.;
-                for (p,q) in rest.iter().zip(&g.positions) {max_offset=max_offset.max(glam::Vec3::from(*p).distance(glam::Vec3::from(*q)) as f64);}
-                for t in &g.triangles {let p=t.map(|i|glam::DVec3::from_array(rest[i as usize].map(f64::from)));let a=(p[1]-p[0]).cross(p[2]-p[0]).length()*0.5;area+=a;coated+=a*(masks[t[0] as usize]+masks[t[1] as usize]+masks[t[2] as usize])/3.;}
-                Ok(json!({"settings":moss,"wood_vertices":rest.len(),"rest_area_m2":area,"sampled_area_fraction":if area>0. {coated/area} else {0.},"maximum_vertex_offset_m":max_offset,"offset_measure":"uncoated material coordinates; tuft shoot height is separate","geometry_resolution":"source coating plus optional generated tufts; no automatic substrate tessellation","world_changed":false}))
+            Op::SetMoss {
+                prefix,
+                settings,
+                preview,
+                policy,
+            } => {
+                let recipe = self.botanical_recipe(prefix)?;
+                let mut profile = recipe.settings.surface.clone().ok_or_else(|| {
+                    invalid("Configure a source-owned bark surface before adding moss")
+                })?;
+                profile.moss = settings.clone();
+                self.botany_command(&Op::SetSurface {
+                    prefix: prefix.clone(),
+                    settings: Some(profile),
+                    preview: *preview,
+                    policy: *policy,
+                })
             }
-            Op::SetSurface {prefix,settings,preview,policy} => {
-                let mut recipe=self.botanical_recipe(prefix)?;
-                if let Some(old)=&recipe.settings.surface
-                    && old.renewals.iter().any(|e|settings.as_ref().is_none_or(|p|!p.renewals.contains(e))) {return Err(invalid("Surface renewal history cannot be dropped; use undo"));}
-                recipe.version=recipe.version.max(if settings.as_ref().and_then(|s|s.moss.as_ref()).is_some_and(|m|m.tufts.is_some()) {25} else if settings.as_ref().and_then(|s|s.moss.as_ref()).is_some_and(|m|m.leaflet_contrast>0.) {24} else if settings.as_ref().is_some_and(|s|s.moss.is_some()) {23} else if settings.as_ref().is_some_and(|s|s.continuous_frames) {22} else {20});recipe.settings.surface=settings.clone();
-                self.botanical_surface_update(recipe,*preview,*policy)
+            Op::InspectMoss { prefix } => {
+                let active = self.botany.preview.as_ref().filter(|r| r.prefix == *prefix);
+                let recipe = active
+                    .cloned()
+                    .map_or_else(|| self.botanical_recipe(prefix), Ok)?;
+                if recipe.settings.surface.is_none() {
+                    return Err(invalid("Moss inspection requires a source-owned surface"));
+                }
+                let moss = recipe
+                    .settings
+                    .surface
+                    .as_ref()
+                    .and_then(|s| s.moss.as_ref());
+                let meshes = if active.is_some() {
+                    self.botany
+                        .overlay
+                        .as_ref()
+                        .unwrap_or(&self.engine.scene.meshes)
+                } else {
+                    &self.engine.scene.meshes
+                };
+                let asset = meshes.asset(&recipe.parts()[0])?;
+                let g = &asset.geometry;
+                let rest = g.material_coordinates.as_ref().unwrap_or(&g.positions);
+                let masks: Vec<f64> = rest
+                    .iter()
+                    .map(|p| moss.map_or(0., |m| m.sample(glam::Vec3::from(*p), 0.).mask) as f64)
+                    .collect();
+                let mut area = 0.;
+                let mut coated = 0.;
+                let mut max_offset: f64 = 0.;
+                for (p, q) in rest.iter().zip(&g.positions) {
+                    max_offset =
+                        max_offset.max(glam::Vec3::from(*p).distance(glam::Vec3::from(*q)) as f64);
+                }
+                for t in &g.triangles {
+                    let p = t.map(|i| glam::DVec3::from_array(rest[i as usize].map(f64::from)));
+                    let a = (p[1] - p[0]).cross(p[2] - p[0]).length() * 0.5;
+                    area += a;
+                    coated += a
+                        * (masks[t[0] as usize] + masks[t[1] as usize] + masks[t[2] as usize])
+                        / 3.;
+                }
+                Ok(
+                    json!({"settings":moss,"wood_vertices":rest.len(),"rest_area_m2":area,"sampled_area_fraction":if area>0. {coated/area} else {0.},"maximum_vertex_offset_m":max_offset,"offset_measure":"uncoated material coordinates; tuft shoot height is separate","geometry_resolution":"source coating plus optional generated tufts; no automatic substrate tessellation","world_changed":false}),
+                )
             }
-            Op::RenewSurface {prefix,event,policy} => {
-                let mut recipe=self.botanical_recipe(prefix)?;
-                if !recipe.source.organs.iter().any(|o|o.id==event.organ && matches!(o.shape,b::Shape::Axis{..})) {return Err(invalid("A new surface renewal requires an existing woody organ"));}
-                let surface=recipe.settings.surface.as_mut().ok_or_else(||invalid("Configure source appearance before recording a surface renewal"))?;
-                surface.renewals.push(event.clone());self.botanical_surface_update(recipe,false,*policy)
+            Op::SetSurface {
+                prefix,
+                settings,
+                preview,
+                policy,
+            } => {
+                let mut recipe = self.botanical_recipe(prefix)?;
+                if let Some(old) = &recipe.settings.surface
+                    && old
+                        .renewals
+                        .iter()
+                        .any(|e| settings.as_ref().is_none_or(|p| !p.renewals.contains(e)))
+                {
+                    return Err(invalid(
+                        "Surface renewal history cannot be dropped; use undo",
+                    ));
+                }
+                recipe.version = recipe.version.max(
+                    if settings
+                        .as_ref()
+                        .and_then(|s| s.moss.as_ref())
+                        .is_some_and(|m| m.granules.is_some())
+                    {
+                        26
+                    } else if settings
+                        .as_ref()
+                        .and_then(|s| s.moss.as_ref())
+                        .is_some_and(|m| m.tufts.is_some())
+                    {
+                        25
+                    } else if settings
+                        .as_ref()
+                        .and_then(|s| s.moss.as_ref())
+                        .is_some_and(|m| m.leaflet_contrast > 0.)
+                    {
+                        24
+                    } else if settings.as_ref().is_some_and(|s| s.moss.is_some()) {
+                        23
+                    } else if settings.as_ref().is_some_and(|s| s.continuous_frames) {
+                        22
+                    } else {
+                        20
+                    },
+                );
+                recipe.settings.surface = settings.clone();
+                self.botanical_surface_update(recipe, *preview, *policy)
             }
-            Op::InspectSurface {prefix,points} => {
-                if points.len()>256 || points.iter().flatten().any(|v|!v.is_finite() || v.abs()>1e8) {return Err(invalid("Surface inspection requires at most256 finite plant-local points within1e8m"));}
-                let recipe=self.botanical_recipe(prefix)?;
-                let material=self.engine.scene.meshes.asset(&recipe.parts()[0])?.material.procedural.as_ref().ok_or_else(||invalid("No procedural surface"))?;
-                let domain=material.recipe.anatomy.as_ref().ok_or_else(||invalid("No anatomical surface domain"))?;
+            Op::RenewSurface {
+                prefix,
+                event,
+                policy,
+            } => {
+                let mut recipe = self.botanical_recipe(prefix)?;
+                if !recipe
+                    .source
+                    .organs
+                    .iter()
+                    .any(|o| o.id == event.organ && matches!(o.shape, b::Shape::Axis { .. }))
+                {
+                    return Err(invalid(
+                        "A new surface renewal requires an existing woody organ",
+                    ));
+                }
+                let surface = recipe.settings.surface.as_mut().ok_or_else(|| {
+                    invalid("Configure source appearance before recording a surface renewal")
+                })?;
+                surface.renewals.push(event.clone());
+                self.botanical_surface_update(recipe, false, *policy)
+            }
+            Op::InspectSurface { prefix, points } => {
+                if points.len() > 256
+                    || points
+                        .iter()
+                        .flatten()
+                        .any(|v| !v.is_finite() || v.abs() > 1e8)
+                {
+                    return Err(invalid(
+                        "Surface inspection requires at most256 finite plant-local points within1e8m",
+                    ));
+                }
+                let recipe = self.botanical_recipe(prefix)?;
+                let material = self
+                    .engine
+                    .scene
+                    .meshes
+                    .asset(&recipe.parts()[0])?
+                    .material
+                    .procedural
+                    .as_ref()
+                    .ok_or_else(|| invalid("No procedural surface"))?;
+                let domain = material
+                    .recipe
+                    .anatomy
+                    .as_ref()
+                    .ok_or_else(|| invalid("No anatomical surface domain"))?;
                 let probes:Vec<_>=points.iter().map(|p|{let hits=domain.hits(glam::Vec3::from(*p));json!({"point":p,"sample":material.sample_rest(*p,0.),"regions":hits.iter().map(|h|{let s=&domain.segments[h.segment];json!({"organ":s.organ,"group":s.group,"distance":h.distance,"organ_age_years":s.age[0]+(s.age[1]-s.age[0])*h.t,"surface_age_years":s.surface_age[0]+(s.surface_age[1]-s.surface_age[0])*h.t})}).collect::<Vec<_>>()})}).collect();
-                Ok(json!({"segments":domain.segments.len(),"storage_bytes":domain.storage_words()*16,"renewals":recipe.settings.surface.as_ref().map(|s|&s.renewals),"probes":probes,"world_changed":false}))
+                Ok(
+                    json!({"segments":domain.segments.len(),"storage_bytes":domain.storage_words()*16,"renewals":recipe.settings.surface.as_ref().map(|s|&s.renewals),"probes":probes,"world_changed":false}),
+                )
             }
             Op::SetWoodDetails {
                 prefix,
@@ -914,7 +1300,7 @@ impl Service {
                 }
                 let recipe = self.botanical_recipe(prefix)?;
                 if recipe
-                    .parts()
+                    .all_parts()
                     .iter()
                     .any(|id| self.engine.scene.collision_meshes.contains(id))
                 {

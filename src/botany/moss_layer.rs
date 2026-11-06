@@ -1,0 +1,176 @@
+//! Independent source-owned coating. Bark geometry/material remain the substrate.
+use super::*;
+use crate::materials::{
+    Material, library,
+    recipe::{Mapping, Procedural, Recipe as MaterialRecipe},
+};
+use serde_json::Value;
+use std::sync::{Mutex, OnceLock};
+pub const SCENE_VERSION: u32 = 131;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct Layer {
+    pub coverage: f64,
+    pub seed: u32,
+    pub patch_size_m: f64,
+    pub fragmentation: f64,
+    pub thickness_m: f64,
+    pub edge_width_m: f64,
+    pub textured: bool,
+    pub resolution: u16,
+    pub material: MaterialRecipe,
+}
+impl Default for Layer {
+    fn default() -> Self {
+        let mut material = library::Preset::Moss.recipe();
+        material.mapping = Mapping::Triplanar;
+        Self {
+            coverage: 0.4,
+            seed: 38491,
+            patch_size_m: 0.8,
+            fragmentation: 0.8,
+            thickness_m: 0.0075,
+            edge_width_m: 0.025,
+            textured: true,
+            resolution: 512,
+            material,
+        }
+    }
+}
+type CachedTextures = Mutex<Vec<(String, Arc<Procedural>)>>;
+static CACHE: OnceLock<CachedTextures> = OnceLock::new();
+impl Layer {
+    pub fn validate(&self) -> Result<()> {
+        if !self.coverage.is_finite()
+            || !(0. ..=1.).contains(&self.coverage)
+            || !self.fragmentation.is_finite()
+            || !(0. ..=1.).contains(&self.fragmentation)
+            || !self.patch_size_m.is_finite()
+            || !(0.01..=10000.).contains(&self.patch_size_m)
+            || !self.edge_width_m.is_finite()
+            || !(0.001..=10000.).contains(&self.edge_width_m)
+            || !self.thickness_m.is_finite()
+            || !(0.005..=0.01).contains(&self.thickness_m)
+            || !matches!(self.resolution, 16 | 32 | 64 | 128 | 256 | 512 | 1024)
+            || self.material.anatomy.is_some()
+            || self.material.mapping != Mapping::Triplanar
+        {
+            return Err(invalid(
+                "Independent moss requires coverage/fragmentation0..1, positive finite scales, thickness5..10mm and a triplanar material",
+            ));
+        }
+        Procedural::runtime(self.material.clone()).validate()
+    }
+    pub fn geometry_eq(a: Option<&Self>, b: Option<&Self>) -> bool {
+        match (a, b) {
+            (None, None) => true,
+            (Some(a), Some(b)) => {
+                a.coverage == b.coverage
+                    && a.seed == b.seed
+                    && a.patch_size_m == b.patch_size_m
+                    && a.fragmentation == b.fragmentation
+                    && a.thickness_m == b.thickness_m
+                    && a.edge_width_m == b.edge_width_m
+            }
+            _ => false,
+        }
+    }
+    pub fn material(&self) -> Result<Material> {
+        if self.coverage == 0. {
+            return Ok(Material {
+                surface: Some(crate::materials::Surface {
+                    mode: crate::materials::BlendMode::Mask,
+                    opacity: 0.,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            });
+        }
+        if !self.textured {
+            let mut r = MaterialRecipe::default();
+            r.base.color_roughness = [0.45, 0.45, 0.45, 0.95];
+            return Ok(Material {
+                procedural: Some(Arc::new(Procedural::runtime(r))),
+                ..Default::default()
+            });
+        }
+        let key = serde_json::to_string(&(&self.material, self.resolution))
+            .map_err(|e| invalid(e.to_string()))?;
+        if let Some((_, p)) = CACHE
+            .get_or_init(|| Mutex::new(vec![]))
+            .lock()
+            .map_err(|_| invalid("Moss texture cache unavailable"))?
+            .iter()
+            .find(|(k, _)| k == &key)
+        {
+            return Ok(Material {
+                procedural: Some(p.clone()),
+                ..Default::default()
+            });
+        }
+        let p = Arc::new(Procedural::runtime(self.material.clone()).bake(self.resolution)?);
+        let mut cache = CACHE
+            .get()
+            .unwrap()
+            .lock()
+            .map_err(|_| invalid("Moss texture cache unavailable"))?;
+        if cache.len() >= 4 {
+            cache.remove(0);
+        }
+        cache.push((key, p.clone()));
+        Ok(Material {
+            procedural: Some(p),
+            ..Default::default()
+        })
+    }
+    pub fn noise(&self) -> crate::materials::moss::Moss {
+        crate::materials::moss::Moss {
+            seed: self.seed,
+            patch_size_m: self.patch_size_m as f32,
+            fragmentation: self.fragmentation as f32,
+            ..Default::default()
+        }
+    }
+}
+
+pub fn inspect(recipe: &Recipe, document: &meshes::Document) -> Result<Value> {
+    let Some(settings) = &recipe.settings.moss_layer else {
+        return Ok(serde_json::json!({"settings":null,"world_changed":false}));
+    };
+    let wood = &document.asset(&recipe.parts()[0])?.geometry;
+    let coat = document.asset(&format!("{}_moss_layer", recipe.prefix))?;
+    let g = &coat.geometry;
+    fn area(p: &[[f32; 3]], tri: &[[u32; 3]]) -> f64 {
+        tri.iter()
+            .map(|t| {
+                let [a, b, c] = t.map(|i| DVec3::from_array(p[i as usize].map(f64::from)));
+                (b - a).cross(c - a).length() * 0.5
+            })
+            .sum()
+    }
+    let total = area(&wood.positions, &wood.triangles);
+    let covered = if settings.coverage == 0. {
+        0.
+    } else {
+        area(
+            g.material_coordinates.as_ref().unwrap_or(&g.positions),
+            &g.triangles,
+        )
+    };
+    let max_height = g.material_coordinates.as_ref().map_or(0., |rest| {
+        rest.iter()
+            .zip(&g.positions)
+            .map(|(a, b)| {
+                DVec3::from_array(a.map(f64::from)).distance(DVec3::from_array(b.map(f64::from)))
+            })
+            .fold(0f64, f64::max)
+    });
+    let edge_example=g.material_coordinates.as_ref().and_then(|rest|rest.iter().zip(&g.positions).filter_map(|(a,b)|{
+        let p=DVec3::from_array(a.map(f64::from));let q=DVec3::from_array(b.map(f64::from));let delta=q-p;let h=delta.length();
+        (h>0.0001&&h<settings.thickness_m*0.85).then(||(p.length_squared(),serde_json::json!({"position":q.to_array(),"support_position":p.to_array(),"normal":(delta/h).to_array(),"offset_m":h})))
+    }).min_by(|a,b|a.0.total_cmp(&b.0)).map(|v|v.1));
+    Ok(
+        serde_json::json!({"settings":settings,"bark_area_m2":total,"covered_bark_area_m2":covered,"covered_fraction":if total>0.{covered/total}else{0.},"coating_vertices":g.positions.len(),"coating_triangles":g.triangles.len(),"maximum_offset_m":max_height,"edge_example":edge_example,"bark_geometry_preserved":true,"texture_independent":true,"world_changed":false}),
+    )
+}

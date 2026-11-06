@@ -21,6 +21,7 @@ pub(super) struct State {
     living_volume: crate::botany::growth::woody_volume::Profile,
     wood_details: Option<crate::botany::wood_details::Details>,
     surface: Option<crate::botany::surface::Profile>,
+    moss_layer: Option<crate::botany::moss_layer::Layer>,
     cable_network: Option<crate::botany::cable_network::Network>,
     loss_branch: String,
     living_age_years: f64,
@@ -49,6 +50,7 @@ impl Default for State {
             living_volume: Default::default(),
             wood_details: None,
             surface: None,
+            moss_layer: None,
             cable_network: None,
             loss_branch: String::new(),
             living_age_years: 0.,
@@ -181,6 +183,7 @@ pub(super) fn properties(
         if state.key!=key{state.draft=Some(recipe.clone());state.key=key;
             state.wood_details=recipe.wood_details.clone();
             state.surface=recipe.settings.surface.clone();
+            state.moss_layer=recipe.settings.moss_layer.clone();
             state.cable_network=recipe.settings.cable_network.clone();
             state.living_volume=recipe.living.as_ref().and_then(|p|p.definition.wood_volume.clone()).unwrap_or_default();
             state.living_stature=recipe.living.as_ref().and_then(|p|p.definition.stature.clone()).unwrap_or_default();
@@ -230,6 +233,27 @@ pub(super) fn properties(
             if ui.button("Carregar LODs").clicked(){send(commands,Op::LoadLods{prefix:recipe.prefix.clone(),path:format!("{}.ignis-botany-lods",state.path.trim_end_matches(".ignis-botany"))});}
         });
         if recipe.living.is_none() && ui.button("Adaptar fonte adulta ao desenvolvimento vivo").clicked() {send(commands,Op::AdoptLiving{prefix:recipe.prefix.clone(),timing:Default::default(),born:0});}
+        ui.collapsing("Camada independente de musgo",|ui| {
+            let mut enabled=state.moss_layer.is_some();if ui.checkbox(&mut enabled,"Cobrir a casca com uma camada própria").changed(){state.moss_layer=enabled.then(Default::default);}
+            if let Some(layer)=&mut state.moss_layer {
+                let mut percent=layer.coverage*100.;if ui.add(egui::Slider::new(&mut percent,0. ..=100.).text("Área da casca coberta (%)")).changed(){layer.coverage=percent/100.;}
+                let mut mm=layer.thickness_m*1000.;if ui.add(egui::Slider::new(&mut mm,5. ..=10.).text("Espessura interior (mm)")).changed(){layer.thickness_m=mm/1000.;}
+                ui.add(egui::Slider::new(&mut layer.fragmentation,0. ..=1.).text("Irregularidade das manchas"));
+                ui.add(egui::DragValue::new(&mut layer.patch_size_m).range(0.01..=10000.).speed(0.01).prefix("Escala das manchas (m) "));
+                ui.add(egui::DragValue::new(&mut layer.edge_width_m).range(0.001..=10000.).speed(0.001).prefix("Borda arredondada (m) "));
+                ui.add(egui::DragValue::new(&mut layer.seed).prefix("Semente "));
+                ui.checkbox(&mut layer.textured,"Mostrar a textura própria do musgo");
+                ui.add(egui::DragValue::new(&mut layer.material.seed).prefix("Semente da textura "));
+                for value in &mut layer.material.tile_size{ui.add(egui::DragValue::new(value).range(0.001..=10000.).speed(0.01).prefix("Repetição da textura (m) "));}
+                ui.add(egui::Slider::new(&mut layer.material.height_m,0. ..=0.01).text("Height map fino (m)"));
+                egui::ComboBox::from_id_salt("moss_layer_resolution").selected_text(format!("{} px",layer.resolution)).show_ui(ui,|ui|{for n in [128,256,512,1024]{ui.selectable_value(&mut layer.resolution,n,format!("{n} px"));}});
+            }
+            ui.small("Casca preservada por baixo. Sem textura, veja o volume neutro. Ativar migra o musgo legado para esta camada; os recursos legados continuam disponíveis.");
+            if ui.button("Prévia da camada de musgo").clicked(){send(commands,Op::SetMossLayer{prefix:recipe.prefix.clone(),settings:state.moss_layer.clone(),preview:true,policy:ManualPolicy::Preserve});}
+            if ui.button("Aplicar camada de musgo").clicked(){send(commands,Op::SetMossLayer{prefix:recipe.prefix.clone(),settings:state.moss_layer.clone(),preview:false,policy:ManualPolicy::Preserve});}
+            if ui.button("Cancelar prévia da camada").clicked(){state.moss_layer=recipe.settings.moss_layer.clone();send(commands,Op::CancelPreview);}
+            if ui.button("Inspecionar camada e área coberta").clicked(){send(commands,Op::InspectMossLayer{prefix:recipe.prefix.clone()});}
+        });
         ui.collapsing("Superfície viva · casca e envelhecimento",|ui| {
             if state.surface.is_none() && ui.button("Configurar a partir do material atual").clicked()
                 && let Ok(asset)=service.engine.scene.meshes.asset(&recipe.parts()[0])
@@ -250,6 +274,17 @@ pub(super) fn properties(
                         ui.horizontal(|ui|{ui.label("Espessura geométrica (m)");ui.add(egui::DragValue::new(&mut m.thickness_m).range(0. ..=10000.).speed(0.001));});
                         ui.add(egui::Slider::new(&mut m.micro_height_m,0. ..=0.25).text("Microrelevo (m)"));
                         ui.add(egui::Slider::new(&mut m.leaflet_contrast,0. ..=1.).text("Contraste das microfolhinhas"));
+                        ui.collapsing("Grânulos · cor e height map",|ui| {
+                            let mut enabled=m.granules.is_some();if ui.checkbox(&mut enabled,"Adicionar profundidade pontilhada").changed(){m.granules=enabled.then(Default::default);}
+                            if let Some(g)=&mut m.granules {
+                                ui.horizontal(|ui|{ui.label("Tamanho dos grânulos (m)");ui.add(egui::DragValue::new(&mut g.scale_m).range(0.001..=10000.).speed(0.001));});
+                                ui.horizontal(|ui|{ui.label("Altura sombreada (m)");ui.add(egui::DragValue::new(&mut g.height_m).range(0. ..=0.25).speed(0.0001));});
+                                ui.add(egui::Slider::new(&mut g.color_variation,0. ..=1.).text("Variação suave do verde"));
+                                let mut percent=g.dark_fraction*100.;if ui.add(egui::Slider::new(&mut percent,0. ..=100.).text("Frequência de pontos escuros (%)")).changed(){g.dark_fraction=percent/100.;}
+                                ui.add(egui::Slider::new(&mut g.dark_strength,0. ..=1.).text("Intensidade dos pontos escuros"));
+                                ui.small("Só material: mantém tufos e relevo geométrico. Altura zero usa apenas cor; pontos finos suavizam à distância. A frequência conta células do padrão, não área exata de pixels.");
+                            }
+                        });
                         ui.add(egui::Slider::new(&mut m.roughness,0.2..=1.).text("Rugosidade do musgo"));
                         ui.horizontal(|ui|{ui.label("Semente do musgo");ui.add(egui::DragValue::new(&mut m.seed));});
                         for (label,color) in [("Musgo escuro",&mut m.dark),("Musgo claro",&mut m.light)] {ui.horizontal(|ui|{ui.label(label);for value in color {ui.add(egui::DragValue::new(value).range(0. ..=2.).speed(0.01));}});}

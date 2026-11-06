@@ -1080,6 +1080,32 @@ impl Session {
             }
             result.assets[part].geometry = Arc::new(geometry);
         }
+        if let Some(layer) = &self.compiled.moss_layer
+            && !layer.bindings.is_empty()
+        {
+            let mut geometry = (*self.compiled.document.assets[layer.asset].geometry).clone();
+            for (p, v) in geometry.positions.iter_mut().zip(&layer.bindings) {
+                let (f, a, b) = self.frame(v.organ, v.u);
+                *p = (f.p
+                    + f.t * (v.local.x * self.fractions[v.organ])
+                    + f.n * (v.local.y * a)
+                    + f.b() * (v.local.z * b))
+                    .as_vec3()
+                    .to_array();
+            }
+            geometry.triangles.retain(|t| {
+                let [a, b, c] = t.map(|i| glam::Vec3::from_array(geometry.positions[i as usize]));
+                (b - a).cross(c - a).length_squared() > 1e-20
+            });
+            if geometry.triangles.is_empty() {
+                geometry = meshes::Geometry {
+                    positions: vec![[0.; 3], [0.00001, 0., 0.], [0., 0.00001, 0.]],
+                    triangles: vec![[0, 1, 2]],
+                    material_coordinates: None,
+                };
+            }
+            result.assets[layer.asset].geometry = Arc::new(geometry);
+        }
         result
     }
     pub fn mass(&self) -> f64 {

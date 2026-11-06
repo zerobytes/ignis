@@ -17,6 +17,8 @@ pub enum Mapping {
     Planar,
     /// Rest X/Z encode a circular frame; rest Y is longitudinal distance.
     Fiber { repeats: u16 },
+    /// Seam-free source-rest projection, with weights from the rest surface normal.
+    Triplanar,
 }
 impl Mapping {
     fn is_planar(&self) -> bool {
@@ -92,6 +94,7 @@ pub enum Field {
     Cells,
     Bricks,
     Waves,
+    Moss,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -233,6 +236,16 @@ impl Procedural {
         if matches!(r.mapping, Mapping::Fiber { repeats: 0 }) {
             return Err(invalid(
                 "Fiber mapping requires a positive integer repeat count",
+            ));
+        }
+        if r.mapping == Mapping::Triplanar
+            && (r.anatomy.is_some()
+                || r.relief != Relief::Bump
+                || r.base.response[2] != 1.
+                || r.layers.iter().any(|l| l.target.response[2] != 1.))
+        {
+            return Err(invalid(
+                "Triplanar material mapping requires opaque bump relief without anatomical charts",
             ));
         }
         if let Some(m) = &r.marble {
@@ -380,14 +393,38 @@ impl Procedural {
             .and_then(|d| d.moss.as_ref())
             .filter(|m| m.coverage > 0.)
             .map_or(self.recipe.height_m, |m| {
-                self.recipe.height_m.max(m.micro_height_m)
+                self.recipe.height_m.max(m.height_span_m())
             })
     }
     pub fn sample_rest(&self, rest: [f32; 3], footprint: f32) -> Sample {
+        if self.recipe.mapping == Mapping::Triplanar {
+            return self.sample_triplanar(rest, [1.; 3], footprint);
+        }
         self.recipe.anatomy.as_ref().map_or_else(
             || self.sample(self.recipe.coordinate(rest), footprint),
             |d| d.sample(self, glam::Vec3::from(rest), footprint),
         )
+    }
+    /// Explicit normal for rest-space queries; sample_rest uses equal weights when absent.
+    pub fn sample_triplanar(&self, p: [f32; 3], normal: [f32; 3], footprint: f32) -> Sample {
+        let scale = normal
+            .iter()
+            .map(|n| n.abs())
+            .fold(0f32, f32::max)
+            .max(1e-30);
+        let w = normal.map(|n| (n.abs() / scale).powi(4));
+        let total = w.iter().sum::<f32>().max(1e-20);
+        let tile = self.recipe.tile_size;
+        let fp = footprint / tile[0].min(tile[1]);
+        let mut out = Sample::zeroed_value();
+        for (uv, weight) in [
+            ([p[1] / tile[0], p[2] / tile[1]], w[0]),
+            ([p[0] / tile[0], p[2] / tile[1]], w[1]),
+            ([p[0] / tile[0], p[1] / tile[1]], w[2]),
+        ] {
+            out.add_scaled(self.sample(uv, fp), weight / total);
+        }
+        out
     }
     pub fn instance(&self, id: &str) -> Option<Self> {
         if self.fixed.is_some() || !self.recipe.unique_instances {
@@ -461,7 +498,57 @@ pub(super) fn noise(uv: [f32; 2], n: [i32; 2], seed: u32) -> f32 {
         f[1],
     )
 }
+/// Periodic overlapping fernlike shoots. These are image fields, not mesh leaves.
+fn moss_fibres(uv: [f32; 2], n: [i32; 2], seed: u32, aa: f32) -> f32 {
+    use glam::Vec2;
+    let p = Vec2::new(uv[0] * n[0] as f32, uv[1] * n[1] as f32);
+    let base = p.floor().as_ivec2();
+    let mut value = 0f32;
+    for y in -1..=1 {
+        for x in -1..=1 {
+            let c = base + glam::IVec2::new(x, y);
+            let h = |s| hash(c.x, c.y, n, seed.wrapping_add(s));
+            let d = p - c.as_vec2() - Vec2::new(h(11), h(23));
+            if d.abs().max_element() > 0.8 {
+                continue;
+            }
+            let phase = h(37) * std::f32::consts::TAU;
+            let (sin, cos) = phase.sin_cos();
+            let q = Vec2::new(d.x * cos + d.y * sin, -d.x * sin + d.y * cos);
+            let u = q.x + 0.4;
+            let axis_y = 0.08 * (u * std::f32::consts::PI).sin();
+            let stem = (1. - smooth(0.012 - aa, 0.025 + aa, (q.y - axis_y).abs()))
+                * smooth(0., 0.08, u)
+                * (1. - smooth(0.72, 0.8, u));
+            let mut shoot = stem * 0.55;
+            for k in 0..4 {
+                for side in [-1., 1.] {
+                    let t = 0.12 + k as f32 * 0.17;
+                    let root = Vec2::new(t - 0.4, 0.08 * (t * std::f32::consts::PI).sin());
+                    let dir = Vec2::new(0.38, side * 0.925);
+                    let across = Vec2::new(-dir.y, dir.x);
+                    let v = q - root;
+                    let length = 0.20 + 0.09 * (std::f32::consts::PI * t / 0.8).sin();
+                    let along = v.dot(dir) / length;
+                    if !(0. ..=1.).contains(&along) {
+                        continue;
+                    }
+                    let width = 0.045 * (std::f32::consts::PI * along).sin().max(0.).sqrt();
+                    let blade = (1. - smooth(width - aa, width + 0.012 + aa, v.dot(across).abs()))
+                        * smooth(0., 0.08, along)
+                        * (1. - smooth(0.88, 1., along));
+                    shoot = shoot.max(blade * (0.65 + 0.35 * h(53 + k as u32 * 13)));
+                }
+            }
+            value = value.max(shoot * (0.65 + 0.35 * h(97)));
+        }
+    }
+    value.clamp(0., 1.)
+}
 fn field(uv: [f32; 2], n: [i32; 2], seed: u32, kind: Field, aa: f32) -> f32 {
+    if kind == Field::Moss {
+        return moss_fibres(uv, n, seed, aa);
+    }
     if kind == Field::Noise {
         return noise(uv, n, seed);
     }
@@ -503,8 +590,12 @@ fn field(uv: [f32; 2], n: [i32; 2], seed: u32, kind: Field, aa: f32) -> f32 {
 }
 impl Recipe {
     pub(crate) fn required_scene_version(&self) -> u32 {
+        if self.mapping == Mapping::Triplanar || self.layers.iter().any(|l| l.field == Field::Moss)
+        {
+            return 131;
+        }
         if let Some(domain) = &self.anatomy {
-            if let Some(moss)=&domain.moss {
+            if let Some(moss) = &domain.moss {
                 moss.required_scene_version()
             } else if domain.continuous_frames {
                 super::anatomy::FRAMED_SCENE_VERSION
@@ -673,7 +764,9 @@ pub(crate) fn pack(source: &[super::Material]) -> (Vec<super::GpuMaterial>, Vec<
                         r.tile_size[0]
                     },
                     r.tile_size[1],
-                    if !r.mapping.is_planar() {
+                    if r.mapping == Mapping::Triplanar {
+                        4.
+                    } else if !r.mapping.is_planar() {
                         3.
                     } else {
                         match r.plane {
@@ -722,6 +815,7 @@ pub(crate) fn pack(source: &[super::Material]) -> (Vec<super::GpuMaterial>, Vec<
                                     Field::Cells => 2.,
                                     Field::Bricks => 3.,
                                     Field::Waves => 4.,
+                                    Field::Moss => 5.,
                                 },
                                 f32::from(l.frequency[0]),
                                 f32::from(l.frequency[1]),

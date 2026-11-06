@@ -1,0 +1,10 @@
+{
+  "coverage": 0.4,
+  "seed": 38491,
+  "patch_size_m": 0.8,
+  "fragmentation": 0.8,
+  "thickness_m": 0.0075,
+  "edge_width_m": 0.025,
+  "textured": true,
+  "resolution": 512
+}

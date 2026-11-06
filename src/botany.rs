@@ -13,6 +13,7 @@ use std::{
 
 pub mod bake;
 pub mod blade_surface;
+pub mod cable_network;
 pub mod deformation;
 pub mod development;
 pub mod dynamics;
@@ -21,18 +22,18 @@ pub mod junction_flow;
 pub mod junction_quality;
 pub mod lifecycle;
 pub mod lod;
+pub mod moss_layer;
 pub mod production;
 mod reproduction;
 pub mod root_crown;
 pub mod root_sections;
+pub mod roots;
 pub mod surface;
 pub(crate) mod surface_clocks;
-pub mod roots;
 pub mod wood_bundle;
-pub mod cable_network;
 pub mod wood_details;
 pub mod wood_surface;
-pub const VERSION: u16 = 25;
+pub const VERSION: u16 = 27;
 pub const LIVING_SCENE_VERSION: u32 = 121;
 fn one() -> f64 {
     1.
@@ -139,6 +140,8 @@ pub enum Outline {
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub moss_layer: Option<moss_layer::Layer>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cable_network: Option<cable_network::Network>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub surface: Option<surface::Profile>,
@@ -181,6 +184,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             cable_network: None,
+            moss_layer: None,
             surface: None,
             require_single_root: false,
             shadows: Default::default(),
@@ -293,23 +297,56 @@ pub enum Operation {
     SetCableNetwork {
         prefix: String,
         settings: Option<cable_network::Network>,
-        #[serde(default)] preview: bool,
-        #[serde(default)] policy: ManualPolicy,
+        #[serde(default)]
+        preview: bool,
+        #[serde(default)]
+        policy: ManualPolicy,
     },
     InspectCableNetwork {
         prefix: String,
-        #[serde(default)] include_graph: bool,
+        #[serde(default)]
+        include_graph: bool,
     },
-    SetMoss { prefix:String, settings:Option<crate::materials::moss::Moss>, #[serde(default)] preview:bool, #[serde(default)] policy:ManualPolicy },
-    InspectMoss {prefix:String},
+    SetMoss {
+        prefix: String,
+        settings: Option<crate::materials::moss::Moss>,
+        #[serde(default)]
+        preview: bool,
+        #[serde(default)]
+        policy: ManualPolicy,
+    },
+    InspectMoss {
+        prefix: String,
+    },
+    SetMossLayer {
+        prefix: String,
+        settings: Option<moss_layer::Layer>,
+        #[serde(default)]
+        preview: bool,
+        #[serde(default)]
+        policy: ManualPolicy,
+    },
+    InspectMossLayer {
+        prefix: String,
+    },
     SetSurface {
         prefix: String,
         settings: Option<surface::Profile>,
-        #[serde(default)] preview: bool,
-        #[serde(default)] policy: ManualPolicy,
+        #[serde(default)]
+        preview: bool,
+        #[serde(default)]
+        policy: ManualPolicy,
     },
-    RenewSurface { prefix: String, event: surface::Renewal, #[serde(default)] policy: ManualPolicy },
-    InspectSurface { prefix: String, points: Vec<[f32;3]> },
+    RenewSurface {
+        prefix: String,
+        event: surface::Renewal,
+        #[serde(default)]
+        policy: ManualPolicy,
+    },
+    InspectSurface {
+        prefix: String,
+        points: Vec<[f32; 3]>,
+    },
     SetShadows {
         prefix: String,
         shadows: crate::materials::Shadows,
@@ -764,16 +801,57 @@ impl Recipe {
             return Err(invalid("Valley crowns require recipe7"));
         }
         let s = &self.settings;
-        if let Some(network)=&s.cable_network {
-            if self.version<21 {return Err(invalid("Structural cable networks require botanical recipe21"));}
+        if let Some(layer) = &s.moss_layer {
+            if self.version < 27 {
+                return Err(invalid(
+                    "Independent moss layers require botanical recipe27",
+                ));
+            }
+            layer.validate()?;
+            if s.surface.as_ref().is_some_and(|p| p.moss.is_some()) {
+                return Err(invalid(
+                    "Choose the independent moss layer or legacy bark coating, not both",
+                ));
+            }
+        }
+        if let Some(network) = &s.cable_network {
+            if self.version < 21 {
+                return Err(invalid(
+                    "Structural cable networks require botanical recipe21",
+                ));
+            }
             network.validate(&self.source)?;
         }
-        if let Some(surface)=&s.surface {
-            if self.version<20 {return Err(invalid("Source-owned anatomical appearance requires botanical recipe20"));}
-            if surface.continuous_frames && self.version<22 {return Err(invalid("Continuous surface frames require botanical recipe22"));}
-            if surface.moss.is_some() && self.version<23 {return Err(invalid("Source moss requires botanical recipe23"));}
-            if surface.moss.as_ref().is_some_and(|m|m.leaflet_contrast>0.) && self.version<24 {return Err(invalid("Moss microleaf pigment requires botanical recipe24"));}
-            if surface.moss.as_ref().is_some_and(|m|m.tufts.is_some()) && self.version<25 {return Err(invalid("Moss tuft geometry requires botanical recipe25"));}
+        if let Some(surface) = &s.surface {
+            if self.version < 20 {
+                return Err(invalid(
+                    "Source-owned anatomical appearance requires botanical recipe20",
+                ));
+            }
+            if surface.continuous_frames && self.version < 22 {
+                return Err(invalid(
+                    "Continuous surface frames require botanical recipe22",
+                ));
+            }
+            if surface.moss.is_some() && self.version < 23 {
+                return Err(invalid("Source moss requires botanical recipe23"));
+            }
+            if surface
+                .moss
+                .as_ref()
+                .is_some_and(|m| m.leaflet_contrast > 0.)
+                && self.version < 24
+            {
+                return Err(invalid(
+                    "Moss microleaf pigment requires botanical recipe24",
+                ));
+            }
+            if surface.moss.as_ref().is_some_and(|m| m.tufts.is_some()) && self.version < 25 {
+                return Err(invalid("Moss tuft geometry requires botanical recipe25"));
+            }
+            if surface.moss.as_ref().is_some_and(|m| m.granules.is_some()) && self.version < 26 {
+                return Err(invalid("Moss shaded granules require botanical recipe26"));
+            }
             surface.validate(&self.source)?;
         }
         if self.source.version >= 9 && self.version < 9 {
@@ -949,6 +1027,9 @@ impl Recipe {
                 ["flowers", "green_fruit", "ripe_fruit"].map(|p| format!("{}_{}", self.prefix, p)),
             );
         }
+        if self.settings.moss_layer.is_some() {
+            ids.push(format!("{}_moss_layer", self.prefix));
+        }
         ids
     }
     pub fn parts(&self) -> [String; 2] {
@@ -971,10 +1052,37 @@ pub fn validate_scene(scene: &crate::model::Scene) -> Result<()> {
     let mut owned = BTreeSet::new();
     for recipe in &scene.botany {
         recipe.validate()?;
-        if recipe.settings.cable_network.is_some() && scene.version<cable_network::SCENE_VERSION {return Err(invalid("Structural cable networks require scene125"));}
-        if let Some(moss)=recipe.settings.surface.as_ref().and_then(|s|s.moss.as_ref()) && scene.version<moss.required_scene_version() {return Err(invalid("Source moss configuration requires a newer scene version"));}
-        if recipe.settings.surface.as_ref().is_some_and(|s|s.continuous_frames) && scene.version<crate::materials::anatomy::FRAMED_SCENE_VERSION {return Err(invalid("Continuous surface frames require scene126"));}
-        if recipe.settings.surface.is_some() && scene.version<crate::materials::anatomy::SCENE_VERSION {return Err(invalid("Anatomical surface sources require scene124"));}
+        if recipe.settings.moss_layer.is_some() && scene.version < moss_layer::SCENE_VERSION {
+            return Err(invalid("Independent moss layers require scene131"));
+        }
+        if recipe.settings.cable_network.is_some() && scene.version < cable_network::SCENE_VERSION {
+            return Err(invalid("Structural cable networks require scene125"));
+        }
+        if let Some(moss) = recipe
+            .settings
+            .surface
+            .as_ref()
+            .and_then(|s| s.moss.as_ref())
+            && scene.version < moss.required_scene_version()
+        {
+            return Err(invalid(
+                "Source moss configuration requires a newer scene version",
+            ));
+        }
+        if recipe
+            .settings
+            .surface
+            .as_ref()
+            .is_some_and(|s| s.continuous_frames)
+            && scene.version < crate::materials::anatomy::FRAMED_SCENE_VERSION
+        {
+            return Err(invalid("Continuous surface frames require scene126"));
+        }
+        if recipe.settings.surface.is_some()
+            && scene.version < crate::materials::anatomy::SCENE_VERSION
+        {
+            return Err(invalid("Anatomical surface sources require scene124"));
+        }
         if recipe.living.is_some() && scene.version < LIVING_SCENE_VERSION {
             return Err(invalid("Living plants require scene121"));
         }
