@@ -144,3 +144,25 @@ native face stream and writes surviving indices, while substantial depth seeds
 are drawn in addition to the shaded source. A future backend must reduce this
 traffic and amortize or reuse depth preparation before increasing world scale.
 Fewer submitted triangles alone must not enable it.
+
+## Parent rejection increment — 2026-11-06
+
+The experimental regional classifier now uploads conservative parent bounds for
+blocks of 64 spatial leaves during cold GPU preparation. One lane classifies the
+parent and shares the result with the workgroup; an occluded parent bypasses all
+64 child projections/depth queries. Source triangle order and the existing
+material/depth guards are retained. Parent data adds 32 bytes per block.
+
+This is a first hierarchy level, not a completed GPU traversal: the downstream
+face scan/scatter still runs. Large or ambiguous parents fail open, so there is
+no promised gain. Parent bounds currently derive once when preparing resident
+GPU geometry, not from a new persisted build-time hierarchy. The backend stays
+experimental and OFF. Grass shadow defaults belong to the parallel plant work;
+this increment does not change any material's shadow participation.
+
+Release compilation and direct native capture of the parent classifier passed.
+The wall view retains 2,999,495 triangles and rejects 2,770,617, identical to the
+previous regional result; maximum RGBA8 difference versus the full source is zero.
+Evidence: parents-wall.png/json and parents.log. This confirms this view only;
+no new FPS gain or completed face-scan elimination is claimed. The existing
+human Ignis session was preserved and no additional app bundle was created.
