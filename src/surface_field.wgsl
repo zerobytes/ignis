@@ -1,5 +1,5 @@
 struct FieldVertex { p: vec4<f32>, n: vec4<f32> };
-struct FieldParams {metric:vec4<f32>,grid:vec4<u32>,color:vec4<f32>,levels:array<vec4<u32>,6>,profile:array<vec4<f32>,2>,transform:mat4x4<f32>,domain:vec4<u32>,shape:array<vec4<f32>,2>};
+struct FieldParams {metric:vec4<f32>,grid:vec4<u32>,color:vec4<f32>,levels:array<vec4<u32>,6>,profile:array<vec4<f32>,2>,transform:mat4x4<f32>,domain:vec4<u32>,shape:array<vec4<f32>,2>,gradient:vec4<f32>};
 struct BladeVertex {root:vec4<f32>,center:vec4<f32>};
 @group(1) @binding(0) var<storage,read> field_heights:array<f32>;
 @group(1) @binding(1) var<storage,read> field_vertices:array<FieldVertex>;
@@ -87,8 +87,13 @@ fn field_surface(block:vec4<u32>,vertex:u32,shadow:bool)->VertexOut{
             color=vec3<f32>(f32((rgb>>16u)&255u),f32((rgb>>8u)&255u),f32(rgb&255u))/255.0;
             color*=0.94+f32(seed&255u)/255.0*0.12;
             if u32(aux.root.w)!=field.domain.z {
-                let along=clamp((v.p.y-aux.root.y)/aux.center.w,0.0,1.0);
-                color*=mix(0.70,1.08,sqrt(along));
+                let along=clamp(v.n.w,0.0,1.0);
+                if field.gradient.w>0.0 {
+                    color=mix(field.gradient.xyz,color,smoothstep(0.0,1.0,along));
+                } else {
+                    let height=clamp((v.p.y-aux.root.y)/aux.center.w,0.0,1.0);
+                    color*=mix(0.70,1.08,sqrt(height));
+                }
             }
         }
     }
