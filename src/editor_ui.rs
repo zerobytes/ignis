@@ -809,7 +809,7 @@ fn draw_editor(
             });
         });
     egui::TopBottomPanel::bottom("status")
-        .exact_height(25.)
+        .exact_height(68.)
         .show(ctx, |ui| {
             ui.horizontal(|ui| {
                 if ui.small_button("Eventos").clicked() {
@@ -826,26 +826,6 @@ fn draw_editor(
                         .map(String::as_str)
                         .unwrap_or("Pronto"),
                 );
-                if service.viewport_performance.settings.enabled {
-                    let sample = &service.viewport_performance.sample;
-                    ui.separator();
-                    ui.strong(sample.fps.map_or_else(
-                        || "FPS: medindo…".into(),
-                        |fps| format!("{fps:.1} FPS · {:.2} ms", sample.frame_ms.unwrap_or(0.)),
-                    ));
-                    ui.small(format!(
-                        "{}×{} · {}",
-                        sample.viewport[0], sample.viewport[1], sample.present_mode
-                    ));
-                    if let Some(air) = service.engine.scene.light.atmosphere {
-                        let mut optimized = air.reduce_details;
-                        if ui.checkbox(&mut optimized, "Otimização").changed() {
-                            let mut light = service.engine.scene.light.clone();
-                            light.atmosphere.as_mut().unwrap().reduce_details = optimized;
-                            commands.push(Command::SetLight { light });
-                        }
-                    }
-                }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.small(if service.scene_dirty() {
                         "Alterações não salvas"
@@ -857,6 +837,25 @@ fn draw_editor(
                         service.engine.simulation.tick, service.engine.revision
                     ));
                 });
+            });
+            ui.horizontal(|ui| {
+                let sample=&service.viewport_performance.sample;
+                ui.strong(sample.fps.map_or_else(||"FPS: —".into(),|fps|format!("{fps:.1} FPS")))
+                    .on_hover_text("Cadência das apresentações da janela. Não é tempo GPU nem capacidade enquanto o editor está ocioso.");
+                if let Some(ms)=sample.frame_ms {ui.small(format!("intervalo {ms:.1} ms"));}
+                if let Some(ms)=sample.redraw_wall_ms {ui.small(format!("quadro {ms:.1} ms")).on_hover_text("Tempo de parede do redraw: UI, aquisição, submissão e esperas; não é tempo isolado de CPU/GPU.");}
+                ui.separator();
+                ui.small(format!("{}×{} · {}",sample.viewport[0],sample.viewport[1],sample.present_mode));
+                let r=&sample.renderer;
+                if let Some(meshes)=r["visibility"]["camera_mesh_instances"].as_u64(){ui.small(format!("{meshes} malhas"));}
+                if let Some(bytes)=r["distant_selection"]["allocated_geometry_bytes"].as_u64(){ui.small(format!("meshes {:.1} MiB",bytes as f64/1048576.)).on_hover_text("Buffers geométricos deste caminho; não é memória GPU total.");}
+                if let Some(tris)=r["planet_grass"]["triangles"].as_u64(){
+                    ui.separator();
+                    ui.small(format!("grama {:.2}M tris · {} draws · {:.1} MiB",tris as f64/1e6,r["planet_grass"]["draws"].as_u64().unwrap_or(0),r["planet_grass"]["gpu_bytes"].as_u64().unwrap_or(0) as f64/1048576.))
+                        .on_hover_text("Candidatos enviados ao campo antes das exclusões no shader; não são todos triângulos visíveis. Memória dos buffers do campo.");
+                }
+                let mut settings=service.viewport_performance.settings;
+                if ui.checkbox(&mut settings.enabled,"Contínuo").on_hover_text("Atualizar mesmo sem interação. Desligado: redesenho sob demanda, telemetria continua visível.").changed(){commands.push(Command::SetViewportPerformance{settings});}
             });
         });
     egui::CentralPanel::default()
@@ -1209,14 +1208,15 @@ fn draw_area(
                             egui::Sense::click_and_drag(),
                         );
                         if planet_mode {
-                            if response.dragged_by(egui::PointerButton::Secondary) {
+                            let orbital = service.engine.planet_view_active();
+                            if orbital && response.dragged_by(egui::PointerButton::Secondary) {
                                 let delta = ui.input(|i| i.pointer.delta());
                                 commands.push(Command::LookPlanetView {
                                     yaw_delta_degrees: f64::from(delta.x) * 0.2,
                                     tilt_delta_degrees: f64::from(delta.y) * 0.2,
                                 });
                             }
-                            if response.hovered() {
+                            if orbital && response.hovered() {
                                 let scroll = ui.input(|i| i.raw_scroll_delta.y);
                                 if scroll != 0. {
                                     commands.push(Command::ZoomPlanetView {
@@ -1224,7 +1224,7 @@ fn draw_area(
                                     });
                                 }
                             }
-                            if let Ok(view) = service.engine.planet_view_settings() {
+                            if orbital && let Ok(view) = service.engine.planet_view_settings() {
                                 let pixels = ui.ctx().pixels_per_point();
                                 let size = [
                                     (image.width() * pixels).round().clamp(64., 4096.) as u32,
@@ -1251,18 +1251,84 @@ fn draw_area(
                                             commands.push(Command::FramePlanetView);
                                         }
                                         if ui.button("Solo").clicked() {
-                                            let mut view = view.clone();
-                                            view.distance_meters = 0.;
-                                            view.tilt_degrees = 0.;
-                                            commands.push(Command::SetPlanetView { view: Some(view) });
+                                            commands.push(Command::SetPlanetView { view: None });
                                         }
                                         ui.label("Direito: orbitar · roda: zoom · edição do terreno indisponível");
                                     });
                                 });
                             }
-                            response.on_hover_text(
-                                "Botão direito: orbitar o planeta · roda: aproximar/afastar",
-                            );
+                            response.clone().on_hover_text(if orbital { "Botão direito: orbitar o planeta · roda: aproximar/afastar" } else { "Arrastar: olhar · meio/Shift+direito: deslocar a câmera · roda: zoom" });
+                            if !orbital
+                                && let Some(mut camera) = service.engine.player_view_config()
+                            {
+                                let pan = response.dragged_by(egui::PointerButton::Middle)
+                                    || response.drag_stopped_by(egui::PointerButton::Middle)
+                                    || (ui.input(|i| i.modifiers.shift)
+                                        && (response.dragged_by(egui::PointerButton::Secondary)
+                                            || response
+                                                .drag_stopped_by(egui::PointerButton::Secondary)));
+                                let look = response.dragged_by(egui::PointerButton::Primary)
+                                    || response.drag_stopped_by(egui::PointerButton::Primary)
+                                    || response.dragged_by(egui::PointerButton::Secondary)
+                                    || response.drag_stopped_by(egui::PointerButton::Secondary);
+                                let delta = ui.input(|i| i.pointer.delta());
+                                if pan && delta != Vec2::ZERO {
+                                    camera.mode = crate::player_view::Mode::ThirdPerson;
+                                    let scale = camera.third_person.distance_meters * 0.002;
+                                    camera.third_person.shoulder_offset =
+                                        (camera.third_person.shoulder_offset - delta.x * scale)
+                                            .clamp(-10., 10.);
+                                    camera.third_person.height_offset =
+                                        (camera.third_person.height_offset + delta.y * scale)
+                                            .clamp(-10., 10.);
+                                    commands.push(Command::SetPlayerView {
+                                        view: Some(camera.clone()),
+                                    });
+                                } else if look && delta != Vec2::ZERO {
+                                    commands.push(Command::LookPlayerView {
+                                        yaw_delta_degrees: delta.x * 0.2,
+                                        pitch_delta_degrees: -delta.y * 0.2,
+                                    });
+                                }
+                                if response.hovered() {
+                                    let scroll = ui.input(|i| i.raw_scroll_delta.y);
+                                    if scroll != 0. {
+                                        let distance = if camera.mode
+                                            == crate::player_view::Mode::FirstPerson
+                                        {
+                                            0.65
+                                        } else {
+                                            camera.third_person.distance_meters
+                                        };
+                                        let next =
+                                            (distance * (-scroll * 0.002).exp()).clamp(0.25, 100.);
+                                        camera.mode = if next < 0.65 {
+                                            crate::player_view::Mode::FirstPerson
+                                        } else {
+                                            crate::player_view::Mode::ThirdPerson
+                                        };
+                                        camera.third_person.distance_meters = next;
+                                        commands.push(Command::SetPlayerView {
+                                            view: Some(camera.clone()),
+                                        });
+                                    }
+                                }
+                                let mut bar = content.new_child(
+                                    egui::UiBuilder::new()
+                                        .id_salt("surface_camera_controls")
+                                        .max_rect(Rect::from_min_size(
+                                            image.min + Vec2::splat(8.),
+                                            Vec2::new(image.width() - 16., 35.),
+                                        )),
+                                );
+                                egui::Frame::new().fill(PANEL).inner_margin(6.).show(&mut bar, |ui| {
+                                    ui.horizontal(|ui| {
+                                        ui.label("Solo · câmera");
+                                        if ui.button("Globo").clicked(){commands.push(Command::FramePlanetView);}
+                                        ui.label("Arrastar: olhar · meio/Shift+direito: deslocar · roda: zoom");
+                                    });
+                                });
+                            }
                         } else {
                             let character_mode = character_gizmo::enabled(service);
                             let character_blocked = character_gizmo::viewport(
@@ -1326,6 +1392,7 @@ fn draw_area(
                             {
                                 let delta = ui.input(|i| i.pointer.delta());
                                 let pan = response.dragged_by(egui::PointerButton::Middle)
+                                    || response.drag_stopped_by(egui::PointerButton::Middle)
                                     || ui.input(|i| i.modifiers.shift);
                                 edit(
                                     commands,

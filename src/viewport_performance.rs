@@ -66,9 +66,6 @@ impl State {
         mode: &str,
         optimized: bool,
     ) -> bool {
-        if !self.settings.enabled {
-            return false;
-        }
         if self.sample.viewport != viewport
             || self.sample.present_mode != mode
             || self.sample.optimized != optimized
@@ -79,11 +76,18 @@ impl State {
             self.sample.optimized = optimized;
         }
         if let Some(last) = self.last.replace(now) {
-            if self.intervals.len() == 512 {
-                self.intervals.pop_front();
+            // Event-driven idle is not renderer capacity. Keep slow, busy redraws
+            // measurable, but discard the gap spent waiting for the next input.
+            let interval = now.duration_since(last).as_secs_f64();
+            if !self.settings.enabled && interval > cpu_ms / 1000. + 0.25 {
+                self.intervals.clear();
+            } else {
+                if self.intervals.len() == 512 {
+                    self.intervals.pop_front();
+                }
+                self.intervals
+                    .push_back((now, now.duration_since(last).as_secs_f64(), cpu_ms));
             }
-            self.intervals
-                .push_back((now, now.duration_since(last).as_secs_f64(), cpu_ms));
         }
         while self
             .intervals
@@ -105,8 +109,11 @@ impl State {
         self.sample.seconds = seconds;
         self.sample.fps = (n > 0 && seconds > 0.).then_some(n as f64 / seconds);
         self.sample.frame_ms = (n > 0).then_some(seconds * 1000. / n as f64);
-        self.sample.redraw_wall_ms =
-            (n > 0).then_some(self.intervals.iter().map(|s| s.2).sum::<f64>() / n as f64);
+        self.sample.redraw_wall_ms = Some(if n > 0 {
+            self.intervals.iter().map(|s| s.2).sum::<f64>() / n as f64
+        } else {
+            cpu_ms
+        });
         true
     }
     pub fn inspect(&self) -> serde_json::Value {
