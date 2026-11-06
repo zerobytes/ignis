@@ -98,6 +98,7 @@ struct Batch {
 }
 enum Command {
     Shared(usize),
+    Micro(usize),
     Legacy(bool, Range<u32>, u8, bool),
 }
 fn legacy(
@@ -130,6 +131,7 @@ pub(crate) struct Footprint {
 }
 #[derive(Default, serde::Serialize)]
 pub(crate) struct Stats {
+    pub microgeometry: crate::render_microgeometry::Stats,
     pub instances: usize,
     pub occluder_work_budget_triangles: usize,
     pub adaptive_occluder_budget: bool,
@@ -159,6 +161,7 @@ pub(crate) enum Pass {
     Transparent,
 }
 pub(crate) struct Gpu {
+    microgeometry: Option<crate::render_microgeometry::Gpu>,
     occluder_pipelines: [wgpu::RenderPipeline; 6],
     pub occlusion: crate::render_occlusion::Gpu,
     coverage_pipelines: [wgpu::RenderPipeline; 3],
@@ -469,7 +472,12 @@ impl Gpu {
                 cache: None,
             })
         });
+        let full = pipeline(false, false, false, 0, false, false, false);
+        let shadow = pipeline(false, true, false, 0, false, false, false);
+        let microgeometry =
+            crate::render_microgeometry::Gpu::from_env(device, &full, &shadow, format);
         Self {
+            microgeometry,
             occluder_pipelines,
             occlusion: crate::render_occlusion::Gpu::new(device),
             regions: crate::render_regions::Gpu::new(device),
@@ -486,7 +494,7 @@ impl Gpu {
                 pipeline(false, false, true, 0, true, false, false),
                 pipeline(false, false, true, 1, true, false, false),
             ],
-            full: pipeline(false, false, false, 0, false, false, false),
+            full,
             full_reverse: [
                 pipeline(false, false, false, 0, false, true, false),
                 pipeline(false, false, true, 0, false, true, false),
@@ -499,7 +507,7 @@ impl Gpu {
             full_minimal: pipeline(false, false, true, 1, false, false, false),
             full_position_coordinates: pipeline(false, false, true, 2, false, false, false),
             cheap: pipeline(true, false, false, 0, false, false, false),
-            shadow: pipeline(false, true, false, 0, false, false, false),
+            shadow,
             shadow_compact: pipeline(false, true, true, 0, false, false, false),
             shadow_minimal: pipeline(false, true, true, 1, false, false, false),
             geometry: BTreeMap::new(),
@@ -555,6 +563,7 @@ impl Gpu {
             self.compact_vertices = enabled;
         }
     }
+    #[allow(clippy::too_many_arguments)]
     pub fn prepare(
         &mut self,
         device: &wgpu::Device,
@@ -562,6 +571,8 @@ impl Gpu {
         frame: &RenderFrame,
         selected: &Selection,
         visibility: &crate::render_visibility::Visibility,
+        width: u32,
+        height: u32,
     ) -> Result<()> {
         self.reverse_z = frame.clip.is_some_and(|c| c.reverse_z);
         let lod_changed = self
@@ -650,6 +661,9 @@ impl Gpu {
             instance_uploads,
             ..Default::default()
         };
+        if let Some(micro) = &mut self.microgeometry {
+            micro.begin(frame, width, height);
+        }
         let mut instances = std::mem::take(&mut self.scratch);
         instances.clear();
         self.source_ids.clear();
@@ -713,6 +727,21 @@ impl Gpu {
                 } else {
                     u8::MAX
                 };
+            if mask != 0
+                && !transparent
+                && selected
+                    .plan
+                    .get(n)
+                    .is_none_or(|c| c.color.is_none() && c.geometric.is_none())
+                && let Some(micro) = &mut self.microgeometry
+                && let Some(index) = micro.push(frame, draw, mask)
+            {
+                if !draw.shared {
+                    end = draw.range.end;
+                }
+                self.commands.push(Command::Micro(index));
+                continue;
+            }
             if !draw.shared {
                 end = draw.range.end;
                 let (cheap, range) = if selected.active {
@@ -1252,6 +1281,16 @@ impl Gpu {
         }
         self.scratch = std::mem::replace(&mut self.instances, instances);
         self.batches = batches;
+        if let Some(micro) = &mut self.microgeometry {
+            micro.finish(device, queue)?;
+            self.stats.microgeometry = micro.stats.clone();
+            self.stats.draw_calls += micro.stats.camera_draws;
+            self.stats.detailed_triangles += micro.stats.camera_triangles;
+            self.stats.selected_geometry_bytes +=
+                (micro.stats.geometry_bytes + micro.stats.occurrence_bytes) as usize;
+            self.stats.allocated_geometry_bytes +=
+                (micro.stats.geometry_bytes + micro.stats.occurrence_bytes) as usize;
+        }
         Ok(())
     }
     #[allow(clippy::too_many_arguments)]
@@ -1703,6 +1742,12 @@ impl Gpu {
         };
         for command in &self.commands {
             let batch = match command {
+                Command::Micro(index) => {
+                    if !transparent && let Some(micro) = &self.microgeometry {
+                        micro.draw(pass, *index, shadow);
+                    }
+                    continue;
+                }
                 Command::Shared(index) => &self.batches[*index],
                 Command::Legacy(is_cheap, range, mask, is_transparent) => {
                     if *is_transparent != transparent || mask & view_mask == 0 {

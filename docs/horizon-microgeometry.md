@@ -204,3 +204,176 @@ the reconstructed mesh. The previous binary byte savings therefore do not descri
 the memory used by these expanded comparison scenes. No performance inference is
 made from capture latency. No executable/source changes, rebuild, new test or
 verification harness were needed, and no existing human window was manipulated.
+
+## Opt-in native GPU consumer and model LOD compiler
+
+The user authorized direct GPU consumption and reusable model LODs. New modules
+`src/microgeometry.rs`, `src/render_microgeometry.rs` and
+`src/microgeometry.wgsl` implement an experimental static path, off by default.
+The ordinary scene/replay formats, physics and authoring geometry are unchanged.
+This is not yet the production-wide Horizon representation.
+
+Compile the first census seed into an experimental `HZMICR02` binary:
+
+```sh
+cargo run --release --example compile_microgeometry -- \
+  artifacts/genshin-birch/birch_0.scene.json birch_0_leaves \
+  artifacts/horizon-microgeometry/similarity-0050.bin \
+  artifacts/horizon-microgeometry/birch.hzm
+```
+
+The offline compiler reads the authoring scene, validates the seed's corresponding
+source topology, computes model smooth normals and per-occurrence inverse-transpose
+normal transforms, and compiles meshopt index levels. There is no meshopt call or
+retriangulation in the frame loop. On this source all 33 models have 64/32/16/8
+triangle levels. Each level reuses the model's full vertex/normal array.
+The file is 1,182,172 B: it now includes normals, LOD indices, per-occurrence
+bounds, displacement budgets and source identity, so it is not the earlier
+528,968 B position/topology-only experiment.
+
+Start the native executable with `IGNIS_HORIZON_MICROGEOMETRY=path/to/pack.hzm`.
+`IGNIS_HORIZON_MICRO_LEVEL=0` forces the full model level to isolate direct reading;
+absence selects LODs automatically. Other numeric levels are forced inspection
+overrides and bypass projected-error selection. These are developer experiment
+options, not persisted gameplay controls or a completed editor/MCP configuration
+feature. The existing native capture command exposes counters under
+`adapter.instancing.microgeometry`.
+
+### Actual GPU data and shading
+
+Models are uploaded once as indexed 24 B position/normal vertices, sharing the
+same vertices across levels. An immutable 96 B record per source block stores
+affine and inverse-transpose rows. An 80 B object record retains world transform,
+tint and material ID; 8 B references select the object and block. References are
+grouped by model/level across owners, not one draw per block or one model group
+per tree. Shadow references always select level zero. Normals and the material's
+existing fragment/shadow shaders remain active; lighting is not baked or cached.
+
+The vertex shader reads the block/object records and evaluates the local affine
+transform; positions are **not expanded on the CPU into a resident per-occurrence
+vertex stream**. It still performs per-occurrence transforms. Material rest
+coordinates use the reconstructed local position. Projection weights approximate
+the unsigned area-based source weights with squared reconstructed normals.
+Consequently matching geometry alone is not a guarantee of identical material
+pixels, and CPU-reconstruction captures from the previous section are not the
+visual oracle for this new shader.
+
+The baseline author's CPU geometry and expanded frame source remain available
+for physics/fallback. The dictionary therefore does not establish reduced total
+CPU RAM. GPU model/block/reference counters are actual allocated buffer sizes;
+they exclude material textures, shadow/depth images, pipelines and unrelated
+geometry. On this one-tree scene the model vertex/index buffers total 50,688 B,
+block transforms 753,408 B and camera plus shadow references 125,568 B. The object
+record adds 80 B: 929,744 B of participating buffers. These figures differ from
+both offline binary sizes above.
+
+Immutable source identity is SHA-256 over counts and little-endian geometry bytes,
+independent of asset name/material/owner. Device limits are checked before upload;
+invalid/truncated packages fall back. Verified source Arcs are retained only while
+live, preventing pointer reuse and avoiding a content hash on every frame.
+Frame compatibility is checked once per prepare, rather than scanning the scene
+for each object. Unchanged camera/object/mask inputs reuse reference groups and
+GPU buffers. Camera movement rebuilds groups on the CPU; large-population CPU
+cost and reference traffic remain to be measured.
+
+### LOD geometric budget and integration boundary
+
+For each reduced model the compiler bounds **both directions** of surface
+distance. It subdivides source/coarse triangles twice; distance from each child
+centroid to the other mesh plus the child's radius bounds the full child by the
+1-Lipschitz property of distance. Numerical margins inflate the bound. This is
+more conservative than reporting sampled vertex error as a surface certificate.
+Runtime scales this bound by the occurrence's Frobenius stretch bound and object
+scale, adds dictionary reconstruction error, and bounds perspective screen
+displacement across the block's sphere. Only levels meeting a 0.5-pixel component
+bound are selected. Near-plane ambiguity keeps full detail. This does not bound
+normal/material/shadow appearance, or certify exact GPU raster equality.
+
+Source frustum/shadow masks are retained. The module declines planetary/reverse-Z,
+deformed/wind/avatar/legacy-unique frames, authoring selection, rigged/animated or
+attached draws, explicit material coordinates, overridden normals and unsupported
+surface coverage/glass/transparency. Invalid or mismatched geometry retains the
+ordinary path. Existing atmospheric/geometric selections take precedence.
+
+**Participating experimental draws do not yet enter the existing GPU object or
+regional occlusion compactor.** Other draws retain their path. Grouping changes
+opaque primitive order, including across owners; depth ties may differ. These are
+explicit integration limits, not a replacement or improvement of point-three
+visibility work. Native measurements here use one tree, where object GPU
+occlusion is inactive in all modes. Do not infer a dense-world speedup or enable
+the flag for a shipping forest before that compatibility and cost gate.
+
+### Native GPU observations
+
+Direct MCP capture on Apple M4 Pro/Metal, current release, 1200 by 1200 physical
+pixels, original birch materials, light and shadows. Three camera poses keep FOV
+36 degrees and target (0.144445,4.17674,-0.2808746): source near camera above,
+middle (6,12,80), far (24,35,280). Two runs reverse the mode order; each pose/mode
+excludes two captures for warming and retains three observations per run.
+`gpu-comparison.json` contains raw replies and first-pose-refresh captures;
+`gpu-summary.json` contains medians/ranges. No automated test or benchmark harness
+was added; these were direct operations on the native app through its existing
+MCP client. Source assets and human sessions were preserved.
+
+| Pose | Previous GPU passes median | Direct models, full topology | Models + automatic LOD |
+| --- | ---: | ---: | ---: |
+| Near | 22.862 ms | 15.603 ms | 17.803 ms |
+| Middle | 9.112 ms | 9.324 ms | 8.523 ms |
+| Far | 5.554 ms | 4.102 ms | 4.264 ms |
+
+These are summed shadow/scene GPU pass timestamps, **not gameplay FPS or total
+frame time**. Six warm observations per cell are a small diagnostic sample, not
+statistical confidence. Variance is substantial: far automatic spans
+3.282–14.299 ms, direct 3.500–6.048 ms. Near/middle automatic and direct actually
+select identical topology, so their timing differences illustrate that variance.
+The observed near direct median is 31.75% below the previous path; this does not
+establish a universal gain. Middle direct has no demonstrated speed benefit.
+
+Near/middle keep all 502,272 leaf triangles. Far automatic selects 209,912
+(-58.21%), with block levels [1552,810,5097,389]; unchanged wood/ground bring total
+main geometry to 428,906 versus 721,266 (-40.53%). Shadow leaf geometry stays
+502,272. Direct mode has 33 camera model groups; mixed far LODs have 81. The LOD
+implementation therefore demonstrates triangle reduction but **no consistent
+additional GPU-time improvement over direct reading**. Further cost selection
+must charge group/draw overhead and unchanged shadow/material work, not reward
+triangle count alone.
+
+Actual resident instanced geometry counters for wood plus leaves fall from
+103,862,016 B to 32,338,944 B, excluding per-instance/reference buffers, textures
+and images. Including participating leaf model/transform/reference/object buffers,
+the leaf part itself is 929,744 B versus 72,327,168 B of the previous expanded
+48 B vertex stream. This is different from the 12 B indexed-position storage
+baseline of the first census. Do not call these figures total app VRAM or RAM.
+
+The first native implementation accidentally invalidated verified source hashes
+on frame generation changes and spent about 17 ms in capture preparation.
+Owning/retaining unchanged geometry Arcs and hashing contiguous LE geometry on
+cold admission fixed that regression. Final warm draw preparation medians are
+0.90–1.00 ms, versus 0.93–0.95 ms in the previous path. After camera changes,
+noninitial preparation costs about 1.23–1.40 ms versus 0.90–0.97 ms; grouping is
+not free. These CPU wall times include submission/driver work. Raw initial
+observations are explicitly retained as `gpu-before-identity-cache.json` rather
+than confused with final results.
+
+`gpu-comparison-{near,far}.png` juxtaposes native previous/new captures. In these
+views inspection shows closely matching appearance with local changes; the new
+GPU shader is approximate and human acceptance remains pending. A second native
+scene with two owners, one rotated and scaled, reports 15,696 blocks and
+1,004,544 leaf triangles but still only 33 camera and 33 shadow groups, with the
+same 50,688 B model buffers. See `two-owners.png/json`.
+
+References currently scale with visible owner/block pairs: with camera and shadow
+both present they cost 125,568 B per full source occurrence, versus only 80 B per
+owner for conventional whole-mesh instancing. Around 570 simultaneously admitted
+copies of this same asset, that reference growth alone can erase the leaf-buffer
+saving compared with the previous shared asset. This is an important **remaining
+scaling limit of the prototype**, not an artistic object cap. Factoring shared
+block lists and owner lists, reducing grouping work during motion, and compatibility
+with existing GPU occlusion are prerequisites for dense-world promotion.
+
+Release bin/compiler build succeeded; Clippy lib/compiler completed with five
+existing warnings in botany/editor/grass/surface-field files, none in the new
+modules. No test cases, test scripts, regression harness or test suite was created
+or run. The canonical Ignis launcher still links to this checkout's current
+release binary; existing human windows were left untouched. The feature remains
+off by default.
