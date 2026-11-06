@@ -765,6 +765,9 @@ impl Service {
                 if edit.blade_surface.is_some() {
                     recipe.version = recipe.version.max(18);
                 }
+                if edit.snap_to_parent || !edit.radius_profile.is_empty() {
+                    recipe.version = recipe.version.max(19);
+                }
                 recipe.edits.insert(organ.clone(), edit.clone());
                 self.botanical_publish(recipe, Policy::Preserve)
             }
