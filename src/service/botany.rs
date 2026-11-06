@@ -762,6 +762,9 @@ impl Service {
                 if edit.wood_surface.is_some() {
                     recipe.version = recipe.version.max(10);
                 }
+                if edit.blade_surface.is_some() {
+                    recipe.version = recipe.version.max(18);
+                }
                 recipe.edits.insert(organ.clone(), edit.clone());
                 self.botanical_publish(recipe, Policy::Preserve)
             }

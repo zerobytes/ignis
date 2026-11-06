@@ -605,9 +605,14 @@ fn blade_point(
     u: f64,
     v: f64,
     contour: Option<&PalmateContour>,
+    surface: Option<&super::blade_surface::Surface>,
 ) -> (DVec3, f64) {
     let Shape::Blade {
-        outline, fold, cup, ..
+        outline,
+        fold,
+        cup,
+        width,
+        ..
     } = &organ.shape
     else {
         unreachable!()
@@ -624,11 +629,12 @@ fn blade_point(
     };
     let along = y.clamp(0., 1.);
     let f = pose.at(along);
-    let x = x * pose.width;
+    let x = x * pose.width * surface.map_or(1., |s| s.half_width(along, v));
+    let relief = surface.map_or(0., |s| s.relief(along, v) * pose.width / width);
     (
         f.p + f.t * ((y - along) * pose.length)
             + f.n * x
-            + f.b() * (fold * x.abs() + cup * x * x / pose.width),
+            + f.b() * (fold * x.abs() + cup * x * x / pose.width + relief),
         along,
     )
 }
@@ -1673,6 +1679,10 @@ fn lamina(b: &mut Builder, pose: &Pose, index: usize, recipe: &Recipe) -> Result
         )
     };
     let contour = matches!(outline, Outline::Palmate { .. }).then(|| PalmateContour::new(outline));
+    let surface = recipe
+        .edits
+        .get(&organ.id)
+        .and_then(|e| e.blade_surface.as_ref());
     let mut layers = vec![];
     for side in 0..2 {
         let mut grid = vec![];
@@ -1696,7 +1706,7 @@ fn lamina(b: &mut Builder, pose: &Pose, index: usize, recipe: &Recipe) -> Result
                 } else {
                     -1. + 2. * j as f64 / nv as f64
                 };
-                let (p, along) = blade_point(pose, organ, u, v, contour.as_ref());
+                let (p, along) = blade_point(pose, organ, u, v, contour.as_ref(), surface);
                 let f = pose.at(along);
                 let offset = if side == 0 { 0.5 } else { -0.5 };
                 let key = format!(
