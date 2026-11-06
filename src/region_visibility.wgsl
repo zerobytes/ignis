@@ -43,18 +43,16 @@ fn visible(r:Region, world:mat4x4<f32>)->bool {
     if tile==4.0 {size=vec2<i32>(textureDimensions(fine));}
     let a=clamp(vec2<i32>(floor(lower/tile)),vec2<i32>(0),size-1);
     let b=clamp(vec2<i32>(floor(upper/tile)),vec2<i32>(0),size-1);
-    var farthest=1.0;
+    let candidate=p.view.z-p.view.w*nearest;
     for(var y=a.y;y<=b.y;y++) {for(var x=a.x;x<=b.x;x++) {
         var d=0.0;
         if tile==1.0 {d=textureLoad(depth,vec2<i32>(x,y),0);}
         else if tile==4.0 {d=textureLoad(fine,vec2<i32>(x,y),0).x;}
         else {d=textureLoad(coarse,vec2<i32>(x,y),0).x;}
-        farthest=min(farthest,d);
+        // One uncovered tile already proves that this bound cannot be rejected.
+        if nearest*1.00001>=d || candidate<=p.view.z-p.view.w*d+0.00000048 {return true;}
     }}
-    if nearest*1.00001>=farthest {return true;}
-    let candidate=p.view.z-p.view.w*nearest;
-    let occluder=p.view.z-p.view.w*farthest;
-    return candidate<=occluder+0.00000048;
+    return false;
 }
 @compute @workgroup_size(64) fn classify(@builtin(global_invocation_id) id:vec3<u32>){
     if id.x>=p.config.z{return;}
