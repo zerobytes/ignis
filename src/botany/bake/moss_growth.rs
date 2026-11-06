@@ -230,19 +230,16 @@ pub(super) fn grow(
     if moss.coverage == 0. {
         return Ok(());
     }
-    let shoots = if cfg.cushion_fraction == 1. {
-        0
-    } else {
-        cfg.shoots
-    };
-    let vertices_per = (12usize + usize::from(cfg.leaf_pairs) * 12)
-        .checked_mul(usize::from(shoots))
-        .ok_or_else(|| invalid("Moss tuft budget overflow"))?;
-    let triangles_per = (20usize + usize::from(cfg.leaf_pairs) * 16)
-        .checked_mul(usize::from(shoots))
-        .ok_or_else(|| invalid("Moss tuft budget overflow"))?;
-    let vertices_per = vertices_per + if cfg.cushion_fraction > 0. { 98 } else { 0 };
-    let triangles_per = triangles_per + if cfg.cushion_fraction > 0. { 192 } else { 0 };
+    let (vertices_per, triangles_per) = cfg.mesh_cost();
+    let vertices_per =
+        usize::try_from(vertices_per).map_err(|_| invalid("Moss tuft budget overflow"))?;
+    let triangles_per =
+        usize::try_from(triangles_per).map_err(|_| invalid("Moss tuft budget overflow"))?;
+    if vertices_per > MAX_VERTICES || triangles_per > MAX_TRIANGLES {
+        return Err(invalid(
+            "A moss tuft exceeds the botanical mesh budget; simplify its shoots or leaves",
+        ));
+    }
     let original_faces = b.triangles.len();
     let mut candidates = 0usize;
     let mut identities = BTreeMap::new();
