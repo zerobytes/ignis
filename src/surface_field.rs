@@ -591,6 +591,7 @@ struct Params {
     transform: [[f32; 4]; 4],
     domain: [u32; 4],
     shape: [[f32; 4]; 2],
+    gradient: [f32; 4],
 }
 #[derive(Default, serde::Serialize)]
 pub struct Stats {
@@ -783,6 +784,7 @@ impl Gpu {
             transform: Mat4::IDENTITY.to_cols_array_2d(),
             domain: [0; 4],
             shape: [[0.; 4]; 2],
+            gradient: [0.; 4],
         };
         if let Some(c) = &pack.continuous {
             params.grid[3] = 1 | if c.plant_mask.is_some() { 2 } else { 0 };
@@ -1158,6 +1160,10 @@ impl Gpu {
                 0.,
             ],
         ];
+        self.params.gradient = frame
+            .config
+            .blade_root_color
+            .map_or([0.; 4], |rgb| [rgb[0], rgb[1], rgb[2], 1.]);
         Ok(())
     }
     pub fn prepare(

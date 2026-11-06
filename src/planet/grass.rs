@@ -30,6 +30,8 @@ pub struct Config {
     pub stalk_height_meters: [f32; 2],
     pub stalks_per_square_meter: f32,
     pub color: [f32; 3],
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blade_root_color: Option<[f32; 3]>,
 }
 impl Config {
     pub fn validate(self) -> Result<()> {
@@ -68,6 +70,7 @@ impl Config {
             || self
                 .color
                 .iter()
+                .chain(self.blade_root_color.iter().flatten())
                 .any(|v| !v.is_finite() || !(0. ..=1.).contains(v))
         {
             return Err(invalid(
@@ -217,7 +220,9 @@ impl Templates {
                 // authored source and resolution; no hand-built ribbons/cards.
                 if level > 1 {
                     recipe.settings.blade_samples = [16, 16, 10, 8, 6, 4][level];
-                    recipe.settings.leaf_density = [1., 1., 0.65, 0.32, 0.14, 0.07][level];
+                    if source.role == Role::Foliage {
+                        recipe.settings.leaf_density = [1., 1., 0.65, 0.32, 0.14, 0.07][level];
+                    }
                 }
                 let compiled = match crate::botany::bake::compile(&recipe) {
                     Err(error)
@@ -275,7 +280,7 @@ impl Templates {
                             };
                             levels[level].vertices.push(SampleVertex {
                                 position: [p[0], p[1], p[2], color],
-                                normal: [n.x, n.y, n.z, 0.],
+                                normal: [n.x, n.y, n.z, binding.u as f32],
                             });
                             metadata[level].push(BladeVertex {
                                 root: [root.x as f32, root.y as f32, root.z as f32, id as f32],
