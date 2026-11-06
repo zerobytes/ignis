@@ -369,30 +369,102 @@ impl Skin {
             .unwrap_or(0)
     }
     pub(super) fn project_detail(&self, mut p: DVec3) -> Result<DVec3> {
-        for _ in 0..32 {
-            let h = self.sample(p);
-            if h.d.abs() <= self.error.max(p.abs().max_element() * 2e-7) {
-                return Ok(p);
-            }
-            let n = h.g.length_squared();
-            if n < 1e-16 {
-                break;
-            }
-            let step = h.g * h.d / n;
-            let mut better = None;
-            for j in 0..10 {
-                let q = p - step * 0.5_f64.powi(j);
-                if self.sample(q).d.abs() < h.d.abs() {
-                    better = Some(q);
+        let origin = p;
+        // The blended guide normal is a useful first direction, but is not
+        // always the derivative of a deeply deformed wound field. Preserve the
+        // existing successful path, then retry with derivatives of the actual
+        // scalar field when that direction stalls. Never accept a point merely
+        // because the iteration budget was exhausted.
+        for numerical in [false, true] {
+            for _ in 0..32 {
+                let h = self.sample(p);
+                if h.d.abs() <= self.error.max(p.abs().max_element() * 2e-7) {
+                    return Ok(p);
+                }
+                let g = if numerical {
+                    let e = (self.cell * 0.001).max(1e-7);
+                    let derivative = |axis: DVec3| {
+                        (self.sample(p + axis * e).d - self.sample(p - axis * e).d) / (2. * e)
+                    };
+                    DVec3::new(
+                        derivative(DVec3::X),
+                        derivative(DVec3::Y),
+                        derivative(DVec3::Z),
+                    )
+                } else {
+                    h.g
+                };
+                let n = g.length_squared();
+                if n < 1e-16 {
                     break;
                 }
+                let mut step = g * h.d / n;
+                if numerical {
+                    step = step.clamp_length_max(self.cell * 2.);
+                }
+                let mut better = None;
+                for j in 0..10 {
+                    let q = p - step * 0.5_f64.powi(j);
+                    if self.sample(q).d.abs() < h.d.abs() {
+                        better = Some(q);
+                        break;
+                    }
+                }
+                let Some(q) = better else { break };
+                p = q;
             }
-            let Some(q) = better else { break };
-            p = q;
         }
-        Err(invalid(
-            "Knot relief projection did not converge; revise relief or resolution",
-        ))
+        // At a medial ridge both normals can vanish or point into a competing
+        // cable. Search only the immediate extraction neighborhood for a sign
+        // bracket, then solve the actual field. This retains the same surface
+        // tolerance and refuses patches with no nearby crossing.
+        let initial = self.sample(origin).d;
+        for radius in [0.125, 0.25, 0.5, 1., 2.] {
+            let mut nearest: Option<DVec3> = None;
+            for z in -1..=1 {
+                for y in -1..=1 {
+                    for x in -1..=1 {
+                        if x == 0 && y == 0 && z == 0 {
+                            continue;
+                        }
+                        let direction = DVec3::new(x as f64, y as f64, z as f64).normalize();
+                        let mut a = origin;
+                        let mut b = origin + direction * (self.cell * radius);
+                        let mut da = initial;
+                        if self.sample(b).d.is_sign_positive() == da.is_sign_positive() {
+                            continue;
+                        }
+                        for _ in 0..48 {
+                            let q = (a + b) * 0.5;
+                            let d = self.sample(q).d;
+                            if d.abs() <= self.error.max(q.abs().max_element() * 2e-7) {
+                                if nearest.is_none_or(|v| {
+                                    q.distance_squared(origin) < v.distance_squared(origin)
+                                }) {
+                                    nearest = Some(q);
+                                }
+                                break;
+                            }
+                            if d.is_sign_positive() == da.is_sign_positive() {
+                                a = q;
+                                da = d;
+                            } else {
+                                b = q;
+                            }
+                        }
+                    }
+                }
+            }
+            if let Some(q) = nearest {
+                return Ok(q);
+            }
+        }
+        Err(invalid(format!(
+            "Knot relief projection did not converge near {:?} (residual {}, cell {}m); revise relief or resolution",
+            origin.to_array(),
+            self.sample(p).d,
+            self.cell
+        )))
     }
 }
 pub(super) fn editor(ui: &mut egui::Ui, p: &mut Profile) {
