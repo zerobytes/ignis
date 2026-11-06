@@ -64,9 +64,30 @@ def graph(cfg,foliage):
   edits[row['id']]=dict(wood_surface=dict(sections=sections,relief=relief,sides=32 if index<7 else 24,samples=128 if index==0 else 64),junction_refinement=row.get('junction_refinement',2))
   if row.get('junction_flow') is not None:edits[row['id']]['junction_flow']=row['junction_flow']
   if not row.get('surface',True):edits[row['id']].pop('wood_surface')
+ hosts=list(cfg['hosts']);lobes=list(cfg['lobes']);host_profiles={}
+ # Lateral second-order growth is an authoring rule, not extra mesh instances.
+ # Every new axis belongs to the same native source and inherits its anatomy.
+ if rule:=cfg.get('primary_ramification'):
+  for primary in [r for r in cfg['scaffold'] if r['parent']=='trunk']:
+   children=[r for r in cfg['scaffold'] if r['parent']==primary['id']]
+   target=max(rule.get('minimum_children',3),math.ceil(len(children)*rule['multiplier']))
+   additional=target-len(children)
+   end=primary['path'][-1];outward=b.unit((end[0],0,end[2]));side=b.cross(b.UP,outward)
+   for j in range(additional):
+    ident=f"{primary['id']}/secondary{j}"
+    jitter=b.uniform(x.seed,ident,'insertion');u=.27+.42*(j+.3)/max(1,additional-0.4)+.05*(jitter-.5)
+    f=x.sample(primary['id'],u);hand=-1 if j%2==0 else 1
+    reach=rule['reach_m']*(.85+.30*b.uniform(x.seed,ident,'reach'))
+    goal=b.add(f.p,b.add(b.mul(outward,reach),b.add(b.mul(side,hand*rule['fan_m']),b.mul(b.UP,rule['rise_m']*(.8+.4*jitter)))))
+    aim=b.unit(b.sub(goal,f.p));direction=b.unit(b.add(b.mul(f.t,.65),b.mul(aim,.85)))
+    radius=radius_at(x,primary['id'],u)*rule['radius_ratio']
+    curved(x,ident,primary['id'],u,goal,direction,radius,tip=rule['tip_ratio'],arch=.3,noise=.13,handle=.34)
+    x.by_id[ident]['connection']='graft'
+    hosts.append(ident);lobes.append([goal,rule['lobe_radii_m']])
+    host_profiles[ident]=dict(attractors=rule['attractors'],leaves=rule['leaves_per_shoot'])
  tips=[]
- def grow(parent,points,depth=0):
-  if len(points)==1:tips.append(parent);return
+ def grow(parent,points,leaves,depth=0):
+  if len(points)==1:tips.append((parent,leaves));return
   groups=partition(points,.43+.14*b.uniform(x.seed,parent,'partition'));f=x.sample(parent,1)
   split=b.normal_to(f.t,b.sub(mean(groups[1]),mean(groups[0])))
   for j,group in enumerate(groups):
@@ -77,13 +98,15 @@ def graph(cfg,foliage):
    distance=b.norm(b.sub(goal,f.p));length=max(r*8,min(3.5,max(.8,distance*.62)))
    end=b.add(f.p,b.mul(d,length))
    curved(x,key,parent,1,end,d,r,tip=.78 if len(group)>1 else .27,taper=1.1,arch=.12,noise=.10,handle=.29)
-   x.by_id[key]['connection']='fork';grow(key,group,depth+1)
- for i,(host,lobe) in enumerate(zip(cfg['hosts'],cfg['lobes'])):
+   x.by_id[key]['connection']='fork';grow(key,group,leaves,depth+1)
+ for i,(host,lobe) in enumerate(zip(hosts,lobes)):
   center,radii=lobe;points=[]
-  for k in range(cfg['attractors_per_lobe']):
-   z=1-2*(k+.5)/cfg['attractors_per_lobe'];az=k*2.399963+i*.8;disk=math.sqrt(1-z*z);q=.7+.3*b.uniform(x.seed,f'{host}/{k}','cloud')
+  sites=host_profiles.get(host,{}).get('attractors',cfg['attractors_per_lobe'])
+  leaves=host_profiles.get(host,{}).get('leaves',cfg['leaves_per_shoot'])
+  for k in range(sites):
+   z=1-2*(k+.5)/sites;az=k*2.399963+i*.8;disk=math.sqrt(1-z*z);q=.7+.3*b.uniform(x.seed,f'{host}/{k}','cloud')
    points.append([center[0]+radii[0]*disk*math.cos(az)*q,center[1]+radii[1]*z*q,center[2]+radii[2]*disk*math.sin(az)*q])
-  grow(host,points)
+  grow(host,points,leaves)
  def foliate(shoot,count,phase):
   for k in range(count):
    t=.05+.9*(k+.5)/count;sf=x.sample(shoot,t);a=k*2.399963+phase
@@ -93,13 +116,13 @@ def graph(cfg,foliage):
    normal=b.normal_to(direction,b.add(b.UP,b.mul(sf.t,.3)))
    x.organs.append(dict(id=f'{shoot}/l{k}',parent=shoot,insertion=t,path=[sf.p,b.add(sf.p,b.mul(direction,length))],normal=normal,shape=dict(kind='blade',width=cfg['leaf_width_m']*size,thickness=.00025,fold=.05,cup=.06,outline=dict(kind='strip',base_power=cfg.get('leaf_base_power',.7),tip_power=cfg.get('leaf_tip_power',1.1))),birth=0,duration=1,density=850,young=2e7,shear=8e6))
  # Terminal shoots keep a complete native branch hierarchy.
- for parent in tips:
+ for parent,leaves in tips:
   phase=math.tau*b.uniform(x.seed,parent,'shoot_phase')
   for j in range(2):
    u=.48+.32*j;f=x.sample(parent,u);az=phase+j*2.4;d=b.unit(b.add(b.add(b.mul(f.n,math.cos(az)),b.mul(f.b,math.sin(az))),b.mul(f.t,.35)))
    length=.85+.45*b.uniform(x.seed,f'{parent}/{j}','shoot_length');shoot=f'{parent}/shoot{j}'
    curved(x,shoot,parent,u,b.add(f.p,b.mul(d,length)),d,min(.018,radius_at(x,parent,u)*.42),tip=.18,arch=.08,noise=.04)
-   if foliage:foliate(shoot,cfg['leaves_per_shoot'],phase)
+   if foliage:foliate(shoot,leaves,phase)
  # Epicormic shoots distributed along old arms fill the crown's interior.
  # Their basal closed shells overlap the support inside its bark, using the
  # native sheath attachment; this is not an anastomosed boolean union.
@@ -122,12 +145,14 @@ def graph(cfg,foliage):
  for ident,override in cfg.get('wood_bundle_overrides',{}).items():edits[ident]['wood_bundle']=dict(cfg['wood_bundle'],**override)
  bundles=[e['wood_bundle'] for e in edits.values() if e.get('wood_bundle')]
  r.update(version=15 if any(v.get(k) is not None for v in bundles for k in ['root_flow','knot_surface']) else 14 if bundles else 13,edits=edits);r['source']['version']=9;r['settings'].update(axis_samples=12,sides=12,blade_samples=cfg.get('blade_samples',4))
+ if cfg.get('blade_columns',4)!=4 or any(v.get('knot_surface',{}).get('growth') is not None for v in bundles):r['version']=17
+ if 'blade_columns' in cfg:r['settings']['blade_columns']=cfg['blade_columns']
  return r
 
 def main():
- p=argparse.ArgumentParser(description=__doc__);p.add_argument('--structure',action='store_true');p.add_argument('--open',action='store_true');args=p.parse_args();OUT.mkdir(parents=True,exist_ok=True)
+ p=argparse.ArgumentParser(description=__doc__);p.add_argument('--structure',action='store_true');p.add_argument('--open',action='store_true');p.add_argument('--scene',default='artifacts/ancestral-regeneration/current.scene.json');args=p.parse_args();OUT.mkdir(parents=True,exist_ok=True)
  if args.open:
-  c=Client(ROOT/'target/release/ignis',window=True,detached=True,log_path=OUT/'window.log',startup_args=('--editor','--scene','artifacts/ancestral-regeneration/current.scene.json'))
+  c=Client(ROOT/'target/release/ignis',window=True,detached=True,log_path=OUT/'window.log',startup_args=('--editor','--scene',args.scene))
   try:
    c.request('initialize',dict(protocolVersion='2025-11-25',capabilities={},clientInfo=dict(name='ancestral-study',version='1')));c.request('notifications/initialized',notification=True)
    c.call('botany',operation=dict(kind='open',open=True,prefix='ancestral_study'));c.call('botany',operation=dict(kind='select_organ',prefix='ancestral_study',organ='trunk'))

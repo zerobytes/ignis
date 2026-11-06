@@ -307,6 +307,13 @@ pub(super) fn properties(
         changed|=ui.add(egui::Slider::new(&mut draft.settings.leaf_length,0.1..=5.).text("Comprimento das folhas")).changed();
         changed|=ui.add(egui::Slider::new(&mut draft.settings.leaf_width,0.1..=5.).text("Largura das folhas")).changed();
         changed|=ui.add(egui::Slider::new(&mut draft.settings.leaf_density,0. ..=1.).text("Densidade de folhas")).changed();
+        ui.collapsing("Resolução das lâminas", |ui| {
+            let along=ui.add(egui::Slider::new(&mut draft.settings.blade_samples,4..=32).text("Amostras do contorno"));
+            let across=ui.add(egui::Slider::new(&mut draft.settings.blade_columns,2..=16).text("Divisões transversais"));
+            if along.drag_stopped() || (along.changed()&&!along.dragged()) || across.drag_stopped() || (across.changed()&&!across.dragged()) {
+                draft.version=draft.version.max(17); changed=true;
+            }
+        });
         if draft.source.organs.iter().any(|o|o.life.as_ref().is_some_and(|life|life.role==crate::botany::development::Role::Frond)) {
             let response=ui.add(egui::Slider::new(&mut draft.settings.frond_growth_variation,0. ..=1.).text("Variação de crescimento das frondes"));
             let growth_changed=response.drag_stopped()||(response.changed()&&!response.dragged());

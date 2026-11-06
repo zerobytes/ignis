@@ -102,7 +102,7 @@ The Recipe 14 full render has 2,949,340 vertices/5,769,645 triangles and 30,720 
 
 The current recipe routes basal roots from existing stem cables with shared component identity, matched curve tangents/radius slopes and continuous fusion width. Root descendants use individual cable volumes. Seeded wound relief and local subdivision add node identity. The right-arm knot uses a per-organ override for two local refinement levels. The root/knot iteration comparison, source, material and scene are in `artifacts/ancestral-regeneration/continuity-review.html`. The source graph and all 30,720 leaves remain present. This is rest-shape authoring, not a new mechanical or calibrated live-growth model.
 
-## Current proportions: wider trunk and seven primary branches
+## Proportion study: wider trunk and seven primary branches
 
 Following the user's approval of root continuity and wound relief, the editable
 recipe doubles the nominal trunk diameter from 7.4 m to 14.8 m (radius 3.7 m to
@@ -149,3 +149,60 @@ structure/full source loads took about 110/79 seconds in that session; these are
 authoring compilation times, not runtime FPS or live-growth throughput. The
 complete and neutral front/base/back/side captures were inspected directly.
 No engine code or executable was changed by this increment.
+
+## Current study: secondary ramification and grown wound wood
+
+`primary_ramification` in the editable recipe multiplies each primary branch's
+existing direct-child count by three, with a minimum of three. New axes are
+native `graft` children at distinct insertion sites; their terminal branch trees
+and leaves belong to the same source, not repeated mesh decorations. The seven
+primaries now carry 21 secondary branches (three each), up from seven. Fourteen
+new attraction lobes fill interior/side gaps, adding 16,128 individual leaves:
+46,848 leaves and 49,288 total source organs. Trunk radius stays 7.4 m.
+
+The rule exposes site count, leaf count, rise/reach/fan, secondary radius/taper
+and crown-lobe dimensions. Existing axes and leaf IDs remain; new IDs derive
+from their primary parent. Growth in years still uses the existing authorial
+development profile. This is not a new empirically calibrated growth grammar.
+
+Recipe 17 `knot_surface.growth` routes existing woody cables around elongated,
+asymmetric cavities and builds wide wound-wood shoulders in the shared field.
+The study starts with elongation2.2, shoulder width0.72, swelling0.85, cable
+flow0.9 and asymmetry0.6. Source/history age still affects scar size. See
+[the native wound construction](botany-wood-bundles.md) for compatibility,
+controls and limitations. This replaces the thin raised-ring appearance for
+this source; old recipes opt out by omitting the new field.
+
+All eight longitudinal leaf samples remain. Two transverse divisions replace
+four, preserving the rounded edge samples with a simpler cup/fold interior.
+The blade and source budgets are unchanged; additional leaves are real closed
+organs. This is an explicit tessellation tradeoff, not identical geometry.
+
+Current local editable sources, scenes and native renders use the `ramified-`
+prefix in `artifacts/ancestral-regeneration`; `ramified-review.html` collects
+the reference crop, before/after crown, neutral structure and wound closeups.
+These are local review artifacts, not a catalog publication or game install.
+No automated tests/cases/harnesses or verification scripts are added or run.
+
+The full native source compiled on build `4fb49b139489d820`: 49,288 organs,
+2,979,401 vertices and 5,761,733 triangles, with the 0.16 m macro cell unchanged.
+The added lobes use16 attraction sites and36 leaves per shoot to retain all new
+foliage with fewer fine twigs than the initial32-site layout. The complete source
+was rendered with and without foliage; the leaf instance was temporarily moved
+for wood-only inspection and restored before the scene save. Final source load
+and geometry generation took about172 seconds, not a runtime FPS measurement.
+
+The release build passed, and the current `/Applications/Ignis.app` executable
+symlink still targets this checkout's release binary. Strict Clippy encountered
+an unrelated existing `let_and_return` lint in `src/surface_field.rs:765`; the
+run allowing only that lint passed. Python authoring syntax and scoped diff
+checks passed. No automated test battery was run. The grown-wound grain now blends through macro cable unions. Facets and
+fine-branch/material transitions remain visible in closeups; artistic matching to the reference is still
+open. Failed intermediate extraction/whole-tree admissions were atomic; their
+superseded partial scene is not a delivered asset.
+
+Open this revised saved scene explicitly (the historical default scene is retained):
+
+```sh
+python3 scripts/regenerate_ancestral_study.py --open --scene artifacts/ancestral-regeneration/ramified-current.scene.json
+```
