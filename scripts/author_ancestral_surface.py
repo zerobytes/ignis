@@ -47,6 +47,7 @@ def main():
         recipe['settings']['surface'].setdefault('moss',{})['coverage']=args.moss_coverage
     if recipe['settings']['surface'].get('continuous_frames',False):recipe['version']=max(recipe['version'],22)
     if recipe['settings']['surface'].get('moss') is not None:recipe['version']=max(recipe['version'],23)
+    if (recipe['settings']['surface'].get('moss') or {}).get('leaflet_contrast',0)>0:recipe['version']=max(recipe['version'],24)
     if recipe.get('wood_details'):recipe['wood_details']['age_years']=args.age
     # Keep the existing presentation and ground, start a fresh native individual.
     scene=json.loads((ROOT/args.scene).read_text());parts={recipe['prefix']+'_wood',recipe['prefix']+'_leaves'}

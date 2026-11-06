@@ -249,6 +249,7 @@ pub(super) fn properties(
                         for (label,value) in [("Tamanho das manchas (m)",&mut m.patch_size_m),("Escala dos tufos (m)",&mut m.relief_scale_m),("Escala fina (m)",&mut m.micro_scale_m)] {ui.horizontal(|ui|{ui.label(label);ui.add(egui::DragValue::new(value).range(0.001..=10000.).speed(0.01));});}
                         ui.horizontal(|ui|{ui.label("Espessura geométrica (m)");ui.add(egui::DragValue::new(&mut m.thickness_m).range(0. ..=10000.).speed(0.001));});
                         ui.add(egui::Slider::new(&mut m.micro_height_m,0. ..=0.25).text("Microrelevo (m)"));
+                        ui.add(egui::Slider::new(&mut m.leaflet_contrast,0. ..=1.).text("Contraste das microfolhinhas"));
                         ui.add(egui::Slider::new(&mut m.roughness,0.2..=1.).text("Rugosidade do musgo"));
                         ui.horizontal(|ui|{ui.label("Semente do musgo");ui.add(egui::DragValue::new(&mut m.seed));});
                         for (label,color) in [("Musgo escuro",&mut m.dark),("Musgo claro",&mut m.light)] {ui.horizontal(|ui|{ui.label(label);for value in color {ui.add(egui::DragValue::new(value).range(0. ..=2.).speed(0.01));}});}

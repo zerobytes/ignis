@@ -626,7 +626,21 @@ fn moss_field(at:u32,p:vec3<f32>,footprint:f32)->vec4<f32> {
     let q=p/b.w;let lump=0.65*value_noise(q,seed+101u)+0.35*value_noise(q*2.0,seed+173u);
     let raw=value_noise(p/c.x,seed+307u);let grain=1.0-abs(2.0*raw-1.0);let fade=1.0-smoothstep(0.35,0.8,footprint/c.x);
     let micro=mix(0.5,grain,fade);
-    return vec4<f32>(mask,mask*b.z*(0.3+0.7*lump),micro,clamp(0.2+0.55*micro+0.25*lump,0.0,1.0));
+    var variation=clamp(0.2+0.55*micro+0.25*lump,0.0,1.0);
+    if c.w>0.0 {
+        let qleaf=p/c.x;let cell=vec3<i32>(floor(qleaf));
+        let r=vec3<f32>(hash_cell(cell,seed+401u),hash_cell(cell,seed+409u),hash_cell(cell,seed+419u))*2.0-1.0;
+        let axis=normalize(r+vec3<f32>(0.003,0.007,0.011));let reference=select(vec3<f32>(0.0,1.0,0.0),vec3<f32>(0.0,0.0,1.0),abs(axis.z)<0.8);
+        let across=normalize(cross(axis,reference));let normal=cross(axis,across);
+        let local=qleaf-floor(qleaf)-0.5-r*0.025;
+        let leaf=vec3<f32>(dot(local,axis)/0.4,dot(local,across)/0.16,dot(local,normal)/0.27);
+        let aa=min(0.1,footprint/c.x);let shape=1.0-smoothstep(0.65-aa,1.0+aa,length(leaf));
+        let pigment=clamp(0.56+0.32*hash_cell(cell,seed+431u)+0.08*leaf.x,0.0,1.0);
+        let background=0.18+0.15*micro+0.2*lump;
+        let visible=1.0-smoothstep(0.25,0.8,footprint/c.x);
+        variation=mix(variation,mix(background,pigment,shape),c.w*visible);
+    }
+    return vec4<f32>(mask,mask*b.z*(0.3+0.7*lump),micro,variation);
 }
 fn anatomy_sample(info:vec4<u32>,p:vec3<f32>,dx:vec3<f32>,dy:vec3<f32>,hits:AnatomyHits)->SurfaceSample {
     let at=info.w;let header=procedural_data.items[at];let capsules=at+5u+3u*u32(header.x);let tile=procedural_data.items[info.y].xy;

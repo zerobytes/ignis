@@ -18,7 +18,8 @@ backend is used by this feature.
   tuft scale. This is generated vertex geometry and affects silhouette/shadows,
   subject to source resolution and integrity admission.
 - `micro_scale_m` and `micro_height_m` control fine material relief, filtered at
-  subpixel scales. `dark`, `light` and `roughness` control the moss surface.
+  subpixel scales. `leaflet_contrast` optionally adds pigmented microleaf motifs
+  at the same scale; zero preserves the original pigment field. `dark`, `light` and `roughness` control the moss surface.
   RGB values are linear multipliers using the existing wood instance tint.
 
 The patch field uses coherent 3D value noise with a domain warp. A smooth score
@@ -82,7 +83,8 @@ colonization histories are not implemented.
 
 ## Persistence, resources and presentation
 
-Moss requires Recipe23 / Scene127 / replay137; Source remains9. Omission preserves
+Base moss requires Recipe23 / Scene127. Optional microleaf pigment requires
+Recipe24 / Scene128 (current replay138); Source remains9. Omission preserves
 the previous path. The derived anatomical domain carries the moss configuration
 and five additional vec4 words (80 bytes). No new vertex stride, draw call or
 external dependency is required by the native renderer. The fixed 2D bark field
@@ -148,3 +150,36 @@ Visual acceptance remains pending. Large chart transitions and contour-like bark
 patterns are still visible in the substrate; the independent 3D moss layer does
 not fix them. Humidity, surface exposure, aging/colonization history and added
 moss mass remain future work rather than hidden assumptions of this coating.
+
+## Dark moss and microleaf pigment
+
+The current example uses dark/light linear multipliers `[.018,.045,.009]` and
+`[.11,.23,.035]`, a 3 mm detail cell and `leaflet_contrast=.9`. The palette is
+substantially darker than the initial olive-green study. Within each 3D cell,
+a seeded ellipsoid has a random orientation and pigment value. Its smooth
+boundary stays inside the cell, fading to the background without a cell-edge
+cut. Projected cross-sections suggest small elongated leaflets; they are a
+pigment texture, not individual botanical organs or added polygons. Fine detail
+fades with pixel footprint to reduce aliasing. Existing microrelief remains
+separate from the pigment motifs.
+
+CPU and WGSL share the construction. The contrast uses a previously reserved
+component of the existing moss GPU block, so its 80-byte size is unchanged.
+The panel exposes contrast next to the existing fine-detail scale. This edit
+uses the material-only transaction and preserves source geometry, placement,
+coverage and physical thickness. Prior explicit moss settings without this
+field retain their original pigment pattern (`leaflet_contrast=0`).
+
+The current fine height is 0.2 mm, keeping the small grain subtle rather than
+forming swollen islands. The prior 1.5 mm grain remains represented only in the
+initial comparison images. Geometry thickness stays 2.5 mm. The current gallery
+separates the latest dark pigment/detail captures from that earlier coverage
+study. Native close-ups are authoritative for microdetail: the presentation
+bridge interpolates vertex samples and cannot resolve millimetre pigment motifs
+on this mesh at the native per-pixel detail level.
+
+Current direct authoring on release `f87116a5287c3d65` returned
+`geometry_rebuilt:false` (0.263 s). Save/reopen retained the new pigment controls,
+41.7736961% sampled coverage and 2.4585759 mm maximum vertex offset. Native
+close/overview images were inspected. Release build and Clippy completed; the
+same five unrelated style warnings remain. No tests or harnesses were added.

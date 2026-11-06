@@ -5,6 +5,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 pub const SCENE_VERSION: u32 = 127;
+pub const LEAFLETS_SCENE_VERSION: u32 = 128;
 pub const WORDS: usize = 5;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
@@ -19,6 +20,9 @@ pub struct Moss {
     pub relief_scale_m: f32,
     pub micro_scale_m: f32,
     pub micro_height_m: f32,
+    /// Optional pigmented microleaf motifs; zero preserves the original field.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub leaflet_contrast: f32,
     pub roughness: f32,
     /// Linear material multipliers, using the plant's existing wood tint.
     pub dark: [f32; 3],
@@ -37,10 +41,14 @@ impl Default for Moss {
             micro_scale_m: 0.015,
             micro_height_m: 0.0015,
             roughness: 0.99,
-            dark: [0.07, 0.15, 0.018],
-            light: [0.3, 0.46, 0.055],
+            dark: [0.018, 0.045, 0.009],
+            light: [0.08, 0.17, 0.028],
+            leaflet_contrast: 0.,
         }
     }
+}
+fn is_zero(value: &f32) -> bool {
+    *value == 0.
 }
 #[derive(Clone, Copy, Debug, Serialize)]
 pub struct Fields {
@@ -93,6 +101,7 @@ impl Moss {
             self.edge_softness,
             self.thickness_m,
             self.micro_height_m,
+            self.leaflet_contrast,
             self.roughness,
         ]
         .iter()
@@ -102,6 +111,7 @@ impl Moss {
             || !(0.001..=0.3).contains(&self.edge_softness)
             || !(0. ..=10000.).contains(&self.thickness_m)
             || !(0. ..=0.25).contains(&self.micro_height_m)
+            || !(0. ..=1.).contains(&self.leaflet_contrast)
             || !(0.2..=1.).contains(&self.roughness)
             || [self.patch_size_m, self.relief_scale_m, self.micro_scale_m]
                 .iter()
@@ -169,11 +179,42 @@ impl Moss {
         let grain = 1. - (2. * raw - 1.).abs();
         let fade = 1. - smooth(0.35, 0.8, footprint / self.micro_scale_m);
         let micro = 0.5 + (grain - 0.5) * fade;
+        let mut variation = (0.2 + 0.55 * micro + 0.25 * lump).clamp(0., 1.);
+        if self.leaflet_contrast > 0. {
+            // Each randomly oriented ellipsoid stays inside its 3D cell, so
+            // neighbouring motifs join the background without chart seams.
+            let q = p / self.micro_scale_m;
+            let cell = q.floor().as_ivec3().to_array();
+            let r = Vec3::new(
+                hash(cell, self.seed.wrapping_add(401)),
+                hash(cell, self.seed.wrapping_add(409)),
+                hash(cell, self.seed.wrapping_add(419)),
+            ) * 2.
+                - Vec3::ONE;
+            let axis = (r + Vec3::new(0.003, 0.007, 0.011)).normalize();
+            let reference = if axis.z.abs() < 0.8 { Vec3::Z } else { Vec3::Y };
+            let across = axis.cross(reference).normalize();
+            let normal = axis.cross(across);
+            let local = q - q.floor() - Vec3::splat(0.5) - r * 0.025;
+            let leaf = Vec3::new(
+                local.dot(axis) / 0.4,
+                local.dot(across) / 0.16,
+                local.dot(normal) / 0.27,
+            );
+            let aa = (footprint / self.micro_scale_m).min(0.1);
+            let shape = 1. - smooth(0.65 - aa, 1. + aa, leaf.length());
+            let pigment = (0.56 + 0.32 * hash(cell, self.seed.wrapping_add(431)) + 0.08 * leaf.x)
+                .clamp(0., 1.);
+            let background = 0.18 + 0.15 * micro + 0.2 * lump;
+            let detail = background + (pigment - background) * shape;
+            let visible = 1. - smooth(0.25, 0.8, footprint / self.micro_scale_m);
+            variation += (detail - variation) * self.leaflet_contrast * visible;
+        }
         Fields {
             mask,
             offset_m: mask * self.thickness_m * (0.3 + 0.7 * lump),
             micro,
-            variation: (0.2 + 0.55 * micro + 0.25 * lump).clamp(0., 1.),
+            variation,
         }
     }
     pub fn geometry_eq(a: Option<&Self>, b: Option<&Self>) -> bool {
@@ -206,10 +247,22 @@ impl Moss {
                 self.thickness_m,
                 self.relief_scale_m,
             ],
-            [self.micro_scale_m, self.micro_height_m, self.roughness, 0.],
+            [
+                self.micro_scale_m,
+                self.micro_height_m,
+                self.roughness,
+                self.leaflet_contrast,
+            ],
             [self.dark[0], self.dark[1], self.dark[2], 0.],
             [self.light[0], self.light[1], self.light[2], 0.],
         ]
+    }
+    pub(crate) fn required_scene_version(&self) -> u32 {
+        if self.leaflet_contrast > 0. {
+            LEAFLETS_SCENE_VERSION
+        } else {
+            SCENE_VERSION
+        }
     }
 }
 
