@@ -74,6 +74,11 @@ materializa a superfície completa do planeta.
 ATM simplifica aparência, mas não autoriza sozinho apagar terreno. Este primeiro
 adapter exige atmosfera positiva, fundo igual ao ar, terreno difuso opaco e
 ausência de layers/edge_softness ativo/shadows/IBL/F0/metallic/transmission.
+O perfil opcional [horizonte finito](planet-finite-horizon.md) oferece outro
+contrato para a visão local: distância final explícita, cobertura completa até
+ela e silhueta ainda contrastada no limite. O caminho atmosférico original
+descrito abaixo continua sendo o padrão quando esse perfil está ausente.
+
 Combina bound real de material×iluminação com erro de omissão ≤2*C*exp(−density*d),
 C arredondado para cima e10% do orçamento color_error. A receita usa density0,0008
 e color_error0,002: raio visual aproximadamente11,5 km, mais512 m de prefetch

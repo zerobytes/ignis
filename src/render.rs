@@ -1650,9 +1650,14 @@ impl Renderer {
                         l.influence,
                     ]
                 }),
-                atmosphere_detail: atmosphere
-                    .and_then(|a| a.layers)
-                    .map_or([0.; 4], |l| [l.detail_start, l.detail_end, 0., 0.]),
+                atmosphere_detail: atmosphere.and_then(|a| a.layers).map_or([0.; 4], |l| {
+                    [
+                        l.detail_start,
+                        l.detail_end,
+                        scene.meshes.horizon_distance.unwrap_or(0.),
+                        0.,
+                    ]
+                }),
                 planet_optics: scene.planet_air.map_or([0.; 4], |p| {
                     [
                         1.,
