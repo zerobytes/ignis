@@ -1157,7 +1157,14 @@ fn draw_area(
             content.set_clip_rect(body);
             match active {
                 Panel::Viewport => {
-                    let rail = if state.mesh.sculpt { 64. } else { 48. };
+                    let planet_mode = service.engine.planet_active();
+                    let rail = if planet_mode {
+                        0.
+                    } else if state.mesh.sculpt {
+                        64.
+                    } else {
+                        48.
+                    };
                     let image = Rect::from_min_max(body.min + Vec2::new(rail, 0.), body.max);
                     if rail > 0. {
                         let rect = Rect::from_min_size(body.min, Vec2::new(rail, body.height()));
@@ -1201,95 +1208,154 @@ fn draw_area(
                             egui::Id::new("viewport_image"),
                             egui::Sense::click_and_drag(),
                         );
-                        let character_mode = character_gizmo::enabled(service);
-                        let character_blocked = character_gizmo::viewport(
-                            &content,
-                            service,
-                            &mut state.character_gizmo,
-                            commands,
-                            &response,
-                            image,
-                        );
-                        let gizmo_blocked = if !character_mode
-                            && !state.mesh.sculpt
-                            && !state.mesh.input_blocked
-                            && !state.mesh.modeling.active()
-                        {
-                            gizmo_ui::viewport(
+                        if planet_mode {
+                            if response.dragged_by(egui::PointerButton::Secondary) {
+                                let delta = ui.input(|i| i.pointer.delta());
+                                commands.push(Command::LookPlanetView {
+                                    yaw_delta_degrees: f64::from(delta.x) * 0.2,
+                                    tilt_delta_degrees: f64::from(delta.y) * 0.2,
+                                });
+                            }
+                            if response.hovered() {
+                                let scroll = ui.input(|i| i.raw_scroll_delta.y);
+                                if scroll != 0. {
+                                    commands.push(Command::ZoomPlanetView {
+                                        factor: f64::from((-scroll * 0.002).exp()),
+                                    });
+                                }
+                            }
+                            if let Ok(view) = service.engine.planet_view_settings() {
+                                let pixels = ui.ctx().pixels_per_point();
+                                let size = [
+                                    (image.width() * pixels).round().clamp(64., 4096.) as u32,
+                                    (image.height() * pixels).round().clamp(64., 4096.) as u32,
+                                ];
+                                if view.viewport != size {
+                                    commands.push(Command::SetPlanetViewport {
+                                        width: size[0],
+                                        height: size[1],
+                                    });
+                                }
+                                let mut bar = content.new_child(
+                                    egui::UiBuilder::new()
+                                        .id_salt("planet_view_controls")
+                                        .max_rect(Rect::from_min_size(
+                                            image.min + Vec2::splat(8.),
+                                            Vec2::new(image.width() - 16., 35.),
+                                        )),
+                                );
+                                egui::Frame::new().fill(PANEL).inner_margin(6.).show(&mut bar, |ui| {
+                                    ui.horizontal(|ui| {
+                                        ui.label("Planeta · visualização");
+                                        if ui.button("Globo").clicked() {
+                                            commands.push(Command::FramePlanetView);
+                                        }
+                                        if ui.button("Solo").clicked() {
+                                            let mut view = view.clone();
+                                            view.distance_meters = 0.;
+                                            view.tilt_degrees = 0.;
+                                            commands.push(Command::SetPlanetView { view: Some(view) });
+                                        }
+                                        ui.label("Direito: orbitar · roda: zoom · edição do terreno indisponível");
+                                    });
+                                });
+                            }
+                            response.on_hover_text(
+                                "Botão direito: orbitar o planeta · roda: aproximar/afastar",
+                            );
+                        } else {
+                            let character_mode = character_gizmo::enabled(service);
+                            let character_blocked = character_gizmo::viewport(
                                 &content,
                                 service,
-                                &mut state.gizmo,
-                                state.mesh.components,
-                                commands,
-                                &response,
-                                image,
-                            )
-                        } else {
-                            state.gizmo.cancel();
-                            false
-                        } || character_blocked;
-                        if !gizmo_blocked && !character_mode {
-                            mesh_ui::viewport(
-                                &mut content,
-                                service,
-                                &mut state.mesh,
+                                &mut state.character_gizmo,
                                 commands,
                                 &response,
                                 image,
                             );
-                        }
-                        if !gizmo_blocked
-                            && !character_mode
-                            && !state.mesh.sculpt
-                            && !state.mesh.components
-                            && !state.mesh.input_blocked
-                            && response.clicked()
-                            && let Some(pos) = response.interact_pointer_pos()
-                            && let Some(command) =
-                                pick_command(image, pos, ui.ctx().pixels_per_point())
-                        {
-                            commands.push(command);
-                        }
-                        let camera = service
-                            .editor
-                            .current()
-                            .camera
-                            .as_ref()
-                            .unwrap_or(&service.engine.scene.camera);
-                        if !gizmo_blocked
-                            && !state.mesh.input_blocked
-                            && (response.dragged_by(egui::PointerButton::Secondary)
-                                || response.dragged_by(egui::PointerButton::Middle))
-                        {
-                            let delta = ui.input(|i| i.pointer.delta());
-                            let pan = response.dragged_by(egui::PointerButton::Middle)
-                                || ui.input(|i| i.modifiers.shift);
-                            edit(
-                                commands,
-                                Action::Camera {
-                                    camera: Some(navigate_camera(camera, delta, 0., pan)),
-                                },
-                            );
-                        } else if !gizmo_blocked && !state.mesh.input_blocked && response.hovered()
-                        {
-                            let scroll = ui.input(|i| i.raw_scroll_delta.y);
-                            if scroll != 0.
-                                && !(state.mesh.sculpt && ui.input(|i| i.modifiers.ctrl))
+                            let gizmo_blocked = if !character_mode
+                                && !state.mesh.sculpt
+                                && !state.mesh.input_blocked
+                                && !state.mesh.modeling.active()
                             {
+                                gizmo_ui::viewport(
+                                    &content,
+                                    service,
+                                    &mut state.gizmo,
+                                    state.mesh.components,
+                                    commands,
+                                    &response,
+                                    image,
+                                )
+                            } else {
+                                state.gizmo.cancel();
+                                false
+                            } || character_blocked;
+                            if !gizmo_blocked && !character_mode {
+                                mesh_ui::viewport(
+                                    &mut content,
+                                    service,
+                                    &mut state.mesh,
+                                    commands,
+                                    &response,
+                                    image,
+                                );
+                            }
+                            if !gizmo_blocked
+                                && !character_mode
+                                && !state.mesh.sculpt
+                                && !state.mesh.components
+                                && !state.mesh.input_blocked
+                                && response.clicked()
+                                && let Some(pos) = response.interact_pointer_pos()
+                                && let Some(command) =
+                                    pick_command(image, pos, ui.ctx().pixels_per_point())
+                            {
+                                commands.push(command);
+                            }
+                            let camera = service
+                                .editor
+                                .current()
+                                .camera
+                                .as_ref()
+                                .unwrap_or(&service.engine.scene.camera);
+                            if !gizmo_blocked
+                                && !state.mesh.input_blocked
+                                && (response.dragged_by(egui::PointerButton::Secondary)
+                                    || response.dragged_by(egui::PointerButton::Middle))
+                            {
+                                let delta = ui.input(|i| i.pointer.delta());
+                                let pan = response.dragged_by(egui::PointerButton::Middle)
+                                    || ui.input(|i| i.modifiers.shift);
                                 edit(
                                     commands,
                                     Action::Camera {
-                                        camera: Some(navigate_camera(
-                                            camera,
-                                            Vec2::ZERO,
-                                            scroll,
-                                            false,
-                                        )),
+                                        camera: Some(navigate_camera(camera, delta, 0., pan)),
                                     },
                                 );
+                            } else if !gizmo_blocked
+                                && !state.mesh.input_blocked
+                                && response.hovered()
+                            {
+                                let scroll = ui.input(|i| i.raw_scroll_delta.y);
+                                if scroll != 0.
+                                    && !(state.mesh.sculpt && ui.input(|i| i.modifiers.ctrl))
+                                {
+                                    edit(
+                                        commands,
+                                        Action::Camera {
+                                            camera: Some(navigate_camera(
+                                                camera,
+                                                Vec2::ZERO,
+                                                scroll,
+                                                false,
+                                            )),
+                                        },
+                                    );
+                                }
                             }
+                            response.on_hover_text("Botão direito: orbitar · meio/Shift+direito: deslocar · roda: aproximar");
                         }
-                        response.on_hover_text("Botão direito: orbitar · meio/Shift+direito: deslocar · roda: aproximar");
                     }
                 }
                 Panel::Project => {

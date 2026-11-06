@@ -215,7 +215,7 @@ pub(super) fn resource_prepared<'a>(
     // Bound the seven height evaluations per vertex before allocating/cooking.
     // A fine boundary may add many vertices to an otherwise coarse cell.
     let n = k.grid;
-    doc.budget((((n + 1) * (n + 1)) as usize + k.signature.len()) * 7)?;
+    doc.orbit_tile_budget((((n + 1) * (n + 1)) as usize + k.signature.len()) * 7)?;
     let t = k.tile;
     let direction = t.direction([0.5, 0.5]);
     let anchor = Anchor::new(

@@ -83,6 +83,15 @@ Câmera de inspeção opcional por workspace, independente da câmera autorada: 
 
 App local para Finder: `python3 scripts/package_macos.py` instala somente `/Applications/Ignis.app`, com a tela inicial de projetos. O launcher fixa a raiz do projeto, independentemente da pasta de trabalho do Finder. Um link simbólico acompanha `target/release/ignis` após cada compilação bem-sucedida, sem reempacotar ou copiar o binário. Projeto e volume precisam continuar disponíveis. Feche e reabra uma janela já em execução para carregar o novo código. As antigas flags `--editor --install` continuam aceitas, com o mesmo destino único. Play e Wind usam esse app, sem identidades instaladas separadas. Detalhes em [development.md](development.md#local-macos-application).
 
+Cenas planetárias de projeto podem ter um vínculo `scenes/<nome>.runtime.json`
+com `version:1`, `kind:"planet"`, `runtime_path` e `view_path` relativos ao projeto.
+OpenProject/OpenProjectScene preparam a configuração antes de trocar a sessão.
+O viewport mostra o planeta com arraste direito/roda e botões Globo/Solo, sem
+gizmos de autoria local. É visualização: Scene/replay não passam a guardar os
+primários planetários, e SaveScene/escultura/multiplayer continuam recusados.
+Abrir outra cena substitui a sessão completa. Exemplo e limites em
+[Mundo procedural](games/land-of-survivors/mundo.md#vínculo-da-cena).
+
 `./target/release/ignis --editor --root "$PWD" --scene examples/stealth-lab.scene.json`
 
 Adicionar `--mcp` compartilha editor e transporte no mesmo processo. `--window` continua sendo a demo jogável anterior. Menus de arquivo pedem caminho relativo à raiz do projeto, com o confinamento existente. Layout é salvo/carregado explicitamente pelo menu, sem autosave nesta etapa. Arrastar abas move entre áreas; o menu Área divide, abre/fecha abas e maximiza. A viewport única é preservada; múltiplas vistas independentes, múltiplos documentos e janelas destacadas ainda não estão implementados.
