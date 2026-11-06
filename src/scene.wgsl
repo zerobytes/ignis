@@ -792,6 +792,7 @@ fn surface_opacity(rest: vec3<f32>, material: SurfaceMaterial) -> f32 {
     let shaded = shade_surface(in, front);
     let material = materials.items[in.material];
     let opacity = surface_opacity(in.rest, material);
+    if outside_horizon(in.world) { discard; }
     if material.surface.x == 1.0 && opacity < material.surface.z { discard; }
     return vec4<f32>(shaded.color, 1.0);
 }
@@ -809,6 +810,7 @@ fn transparent_surface(in: VertexOut, front: bool, multiplier:f32, tint:vec3<f32
     let shaded = shade_surface(in, front);
     let material = materials.items[in.material];
     let coverage = surface_opacity(in.rest, material)*multiplier;
+    if outside_horizon(in.world) { discard; }
     var out: TransparentOut;
     out.accumulation = vec4<f32>(0.0);
     out.transmission = vec4<f32>(1.0);
@@ -834,6 +836,7 @@ fn transparent_surface(in: VertexOut, front: bool, multiplier:f32, tint:vec3<f32
 
 // Diagnostic guides keep stable colors independent of gameplay lighting.
 @fragment fn fs_guide(in: VertexOut) -> @location(0) vec4<f32> {
+    if outside_horizon(in.world) { discard; }
     return vec4<f32>(in.color, 1.0);
 }
 
@@ -933,7 +936,12 @@ struct DistantOut {
 }
 // No procedural noise, material table, normals, shadow map or environment lookup.
 @fragment fn fs_distant(in:DistantOut) -> @location(0) vec4<f32> {
+    if outside_horizon(in.world) { discard; }
     return vec4<f32>(atmosphere_surface(in.color,in.world),1.0);
+}
+fn outside_horizon(world:vec3<f32>) -> bool {
+    let limit=globals.atmosphere_detail.z;
+    return limit>0.0 && distance(world,globals.view_position.xyz)>limit;
 }
 fn atmosphere_surface(surface: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
     let ray = world - globals.view_position.xyz;
@@ -1006,14 +1014,17 @@ fn shared_shadow(position: vec3<f32>, rest: vec3<f32>, material: u32, i: StaticI
 struct OcclusionOut {
     @builtin(position) clip: vec4<f32>,
     @location(0) eye_depth: f32,
+    @location(1) world: vec3<f32>,
 };
 @vertex fn vs_shared_occlusion(@location(0) position: vec3<f32>, i: StaticInstance) -> OcclusionOut {
     var out: OcclusionOut;
     out.clip = globals.view_projection * vec4<f32>(shared_world(i,position),1.0);
     out.eye_depth = out.clip.w;
+    out.world = shared_world(i,position);
     return out;
 }
 @fragment fn fs_occlusion(in: OcclusionOut) -> @builtin(frag_depth) f32 {
+    if outside_horizon(in.world) { discard; }
     return globals.view_position.w / in.eye_depth;
 }
 
@@ -1021,6 +1032,7 @@ struct OcclusionOut {
     var out: OcclusionOut;
     out.clip = globals.view_projection * vec4<f32>(position,1.0);
     out.eye_depth = out.clip.w;
+    out.world = position;
     return out;
 }
 struct CoverageDepthOut {
@@ -1028,11 +1040,13 @@ struct CoverageDepthOut {
     @location(0) rest:vec3<f32>,
     @location(1) @interpolate(flat) material:u32,
     @location(2) eye_depth:f32,
+    @location(3) world:vec3<f32>,
 };
 fn coverage_depth(position:vec3<f32>,rest:vec3<f32>,i:StaticInstance)->CoverageDepthOut{
     var out:CoverageDepthOut;
     out.clip=globals.view_projection*vec4<f32>(shared_world(i,position),1.0);
-    out.rest=rest;out.material=i.material;out.eye_depth=out.clip.w;return out;
+    out.rest=rest;out.material=i.material;out.eye_depth=out.clip.w;
+    out.world=shared_world(i,position);return out;
 }
 @vertex fn vs_shared_coverage_depth(@location(0) position:vec3<f32>,@location(3) rest:vec3<f32>,i:StaticInstance)->CoverageDepthOut{
     return coverage_depth(position,rest,i);
@@ -1043,6 +1057,7 @@ fn coverage_depth(position:vec3<f32>,rest:vec3<f32>,i:StaticInstance)->CoverageD
 @fragment fn fs_coverage_depth(in:CoverageDepthOut)->@builtin(frag_depth) f32{
     let material=materials.items[in.material];
     let opacity=surface_opacity(in.rest,material);
+    if outside_horizon(in.world) {discard;}
     if material.surface.x>=2.0 || (material.surface.x==1.0 && opacity<material.surface.z){discard;}
     return globals.view_position.w/in.eye_depth;
 }

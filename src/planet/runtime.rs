@@ -61,6 +61,8 @@ pub(crate) struct World {
     physical: Vec<Tile>,
     planned_at: Pose,
     pub visual_radius: f64,
+    atmosphere_radius: f64,
+    pub horizon: Option<super::horizon::Horizon>,
     initial_up: DVec3,
     initial_forward: DVec3,
     principal_angle: f64,
@@ -193,6 +195,8 @@ impl World {
             physical: vec![],
             planned_at: actor_pose,
             visual_radius,
+            atmosphere_radius: visual_radius,
+            horizon: None,
             initial_up,
             initial_forward,
             principal_angle: 0.,
@@ -207,6 +211,28 @@ impl World {
         };
         out.prepare(true)?;
         Ok(out)
+    }
+    pub fn set_horizon(&mut self, horizon: Option<super::horizon::Horizon>) -> Result<()> {
+        if let Some(h) = horizon {
+            h.validate()?;
+            if f64::from(h.distance_meters) < self.config.physical_radius_meters + 128. {
+                return Err(invalid("Finite horizon must include physical prefetch"));
+            }
+        }
+        if self.horizon == horizon {
+            return Ok(());
+        }
+        let previous = (self.horizon, self.visual_radius);
+        self.horizon = horizon;
+        self.visual_radius =
+            horizon.map_or(self.atmosphere_radius, |h| f64::from(h.distance_meters));
+        // All geometry is installed atomically by prepare_inner before publishing
+        // this view. The existing vertex/tile budgets remain authoritative.
+        if let Err(error) = self.prepare(true) {
+            (self.horizon, self.visual_radius) = previous;
+            return Err(error);
+        }
+        Ok(())
     }
     fn resource(&self, tile: Tile) -> Result<Resource> {
         let unit = tile.direction([0.5, 0.5]);
@@ -491,6 +517,7 @@ impl World {
         serde_json::json!({"active":true,"session_only":true,"pose":self.actor_pose,"position":position,"actor":self.config.actor,
             "diameter_meters":self.config.document.diameter_meters,"source_id":self.config.document.id,"source_revision":self.config.document.revision,
             "visual_radius_meters":self.visual_radius,"visual_tiles":self.visual.len(),"physical_tiles":self.physical.len(),
+            "horizon":self.horizon,"coverage_mode":if self.horizon.is_some(){"finite_horizon"}else{"atmospheric_omission"},
             "last_prepare_ms":self.last_prepare_ms,
             "rebases":self.rebases,"tile_births":self.births,"tile_retirements":self.retirements,"actual_path_meters":self.distance,
             "angular_path_radians":self.angular_path,"distance_from_spawn_meters":self.config.document.radius()*unit.cross(self.initial_up).length().atan2(unit.dot(self.initial_up)),

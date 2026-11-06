@@ -718,6 +718,9 @@ pub enum Command {
         path: String,
     },
     InspectPlanetRuntime,
+    SetPlanetHorizon {
+        horizon: Option<crate::planet::horizon::Horizon>,
+    },
     SetPlanetView {
         view: Option<crate::planet::orbit::Settings>,
     },
@@ -1485,6 +1488,7 @@ impl Engine {
         self.particle_preview = None;
         self.planet_view = None;
         let planet = self.simulation.planet.as_ref().map(|w| w.config.clone());
+        let horizon = self.simulation.planet.as_ref().and_then(|w| w.horizon);
         let planet_view = planet
             .as_ref()
             .and_then(|_| self.player_view.as_ref().map(|v| v.config.clone()));
@@ -1532,6 +1536,11 @@ impl Engine {
         if let Some(config) = planet {
             self.enable_planet_runtime(config)
                 .expect("previously validated planet reset");
+            if let Some(horizon) = horizon {
+                self.simulation
+                    .set_planet_horizon(Some(horizon))
+                    .expect("previously validated planet horizon");
+            }
             if let Some(view) = planet_view {
                 self.execute(Command::SetPlayerView { view: Some(view) }.into())
                     .expect("validated planet view");
@@ -1712,6 +1721,7 @@ impl Engine {
         }
         frame.clip = self.inspection_clip();
         frame.planet_air = None;
+        frame.meshes.horizon_distance = None;
         frame.suppress_diagnostic_grid = self.planet_active();
         if let Some(view) = &self.planet_view {
             frame.light = self.scene.light.clone();
@@ -1792,6 +1802,15 @@ impl Engine {
         frame.light = self.scene.light.clone();
         if let Some(world) = &self.simulation.planet {
             frame.light.direction = world.local_light();
+            if let Some(horizon) = world.horizon {
+                horizon.apply(&mut frame.light);
+                frame.meshes.horizon_distance = Some(horizon.distance_meters);
+                frame.clip = Some(crate::render::Clip {
+                    near: 0.05,
+                    far: horizon.distance_meters,
+                    reverse_z: false,
+                });
+            }
         }
         frame.boxes.clear();
         frame.boxes.extend(
@@ -3253,6 +3272,21 @@ impl Engine {
                 }
                 self.input = Input::default();
                 self.input_revision += 1;
+                self.view_revision += 1;
+                return Ok(self.inspect_planet_runtime());
+            }
+            Command::SetPlanetHorizon { horizon } => {
+                if self.playing || self.recording() {
+                    return Err(invalid(
+                        "Pause and stop recording before changing the planetary horizon",
+                    ));
+                }
+                if self.planet_view.is_some() {
+                    return Err(invalid(
+                        "Disable orbital view before changing the local planetary horizon",
+                    ));
+                }
+                self.simulation.set_planet_horizon(horizon)?;
                 self.view_revision += 1;
                 return Ok(self.inspect_planet_runtime());
             }

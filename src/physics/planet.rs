@@ -3,6 +3,20 @@ use super::*;
 use crate::model::{Result, invalid};
 
 impl Simulation {
+    pub(crate) fn set_planet_horizon(
+        &mut self,
+        horizon: Option<crate::planet::horizon::Horizon>,
+    ) -> Result<()> {
+        self.planet
+            .as_mut()
+            .ok_or_else(|| invalid("Planet runtime required for a finite horizon"))?
+            .set_horizon(horizon)?;
+        // A paused actor can have moved since the last residence plan. Publish
+        // the same physical tile set that the successful candidate now uses.
+        self.sync_planet_surfaces();
+        self.publish_planet_aabbs();
+        Ok(())
+    }
     pub(crate) fn enable_planet(
         &mut self,
         config: crate::planet::runtime::Config,
