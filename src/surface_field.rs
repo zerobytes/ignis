@@ -959,20 +959,25 @@ impl Gpu {
                 },
             ],
         });
+        // Visual feasibility probe only: shading is still evaluated in every lane.
+        // Do not report this as VRS or a reduction in shader invocation count.
+        let quad_probe = pack.continuous.is_some()
+            && device.features().contains(wgpu::Features::SUBGROUP)
+            && std::env::var("IGNIS_HORIZON_QUAD_PROBE").is_ok_and(|v| v == "1");
+        let field_source = if quad_probe {
+            include_str!("surface_field.wgsl").replace(
+                "    let color=shade_surface(v,true).color;",
+                "    let original=shade_surface(v,true).color;\n    let d=distance(in.world,globals.view_position.xyz);\n    let far=min(min(quadBroadcast(d,0u),quadBroadcast(d,1u)),min(quadBroadcast(d,2u),quadBroadcast(d,3u)));\n    let shared_color=quadBroadcast(original,0u);\n    let color=mix(original,shared_color,smoothstep(20.0,40.0,far));"
+            )
+        } else if pack.continuous.is_some() {
+            include_str!("surface_field.wgsl").to_owned()
+        } else {
+            include_str!("surface_field_legacy.wgsl").to_owned()
+        };
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("IGFLD1 native surfaces"),
             source: wgpu::ShaderSource::Wgsl(
-                format!(
-                    "{}\n{}\n{}",
-                    include_str!("scene.wgsl"),
-                    "",
-                    if pack.continuous.is_some() {
-                        include_str!("surface_field.wgsl")
-                    } else {
-                        include_str!("surface_field_legacy.wgsl")
-                    }
-                )
-                .into(),
+                format!("{}\n{}\n{}", include_str!("scene.wgsl"), "", field_source).into(),
             ),
         });
         let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
