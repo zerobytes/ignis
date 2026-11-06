@@ -1142,7 +1142,7 @@ impl Gpu {
             frame.config.seed,
             1,
             crate::planet::grass::STEM_ID as u32,
-            0,
+            u32::from(frame.casts_shadows),
         ];
         self.params.shape = [
             [
@@ -1190,7 +1190,11 @@ impl Gpu {
         }
         let mut groups: [Vec<[u32; 4]>; LEVELS] = Default::default();
         let mut shadows: [Vec<[u32; 4]>; LEVELS] = Default::default();
-        let shadow_vp = crate::render::shadow_view_projection(light).map(|m| m * transform);
+        let cast = self.params.domain[1] == 0 || self.params.domain[3] != 0;
+        let shadow_vp = cast
+            .then(|| crate::render::shadow_view_projection(light))
+            .flatten()
+            .map(|m| m * transform);
         for (i, b) in self.bounds.iter().enumerate() {
             let Some((lo, hi)) = b else { continue };
             let in_view = visible(*lo, *hi, vp);
