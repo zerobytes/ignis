@@ -309,9 +309,9 @@ pub(super) fn properties(
         changed|=ui.add(egui::Slider::new(&mut draft.settings.leaf_density,0. ..=1.).text("Densidade de folhas")).changed();
         ui.collapsing("Resolução das lâminas", |ui| {
             let along=ui.add(egui::Slider::new(&mut draft.settings.blade_samples,4..=32).text("Amostras do contorno"));
-            let across=ui.add(egui::Slider::new(&mut draft.settings.blade_columns,2..=16).text("Divisões transversais"));
+            let across=ui.add(egui::Slider::new(&mut draft.settings.blade_columns,2..=64).text("Divisões transversais"));
             if along.drag_stopped() || (along.changed()&&!along.dragged()) || across.drag_stopped() || (across.changed()&&!across.dragged()) {
-                draft.version=draft.version.max(17); changed=true;
+                draft.version=draft.version.max(if draft.settings.blade_columns>16 {18}else{17}); changed=true;
             }
         });
         if draft.source.organs.iter().any(|o|o.life.as_ref().is_some_and(|life|life.role==crate::botany::development::Role::Frond)) {
@@ -403,6 +403,24 @@ pub(super) fn properties(
                         let mut r=recipe.clone();r.version=r.version.max(if let Some(p)=&state.edit.wood_bundle {p.required_version()}else if state.edit.junction_flow.is_some(){13}else{11});r.edits.insert(id.clone(),state.edit.clone());
                         send(commands,match action{Action::Preview=>Op::Preview{recipe:Box::new(r),policy:ManualPolicy::Preserve},Action::Apply=>Op::Publish{recipe:Box::new(r),policy:ManualPolicy::Preserve},Action::Cancel=>unreachable!()});
                     }
+            }
+            if recipe.source.organs.iter().any(|o|o.id==*id && matches!(o.shape,crate::botany::Shape::Blade{..})) {
+                ui.collapsing("Superfície da lâmina / espata",|ui|{
+                    let mut enabled=state.edit.blade_surface.is_some();
+                    if ui.checkbox(&mut enabled,"Relevo e assimetria").changed(){state.edit.blade_surface=enabled.then(Default::default);}
+                    if let Some(s)=state.edit.blade_surface.as_mut(){
+                        ui.add(egui::Slider::new(&mut s.asymmetry,-0.9..=0.9).text("Assimetria entre os lados"));
+                        for (label,value) in [("Curvatura da borda (m)",&mut s.edge_curl),("Ondulação da borda (m)",&mut s.edge_wave),("Altura das nervuras (m)",&mut s.vein_height)] {ui.add(egui::DragValue::new(value).speed(0.00005).prefix(label));}
+                        ui.add(egui::Slider::new(&mut s.wave_count,0..=32).text("Ondas"));
+                        ui.add(egui::Slider::new(&mut s.veins,0..=32).text("Nervuras por lado"));
+                        ui.add(egui::Slider::new(&mut s.vein_sweep,0. ..=1.).text("Abertura das nervuras"));
+                    }
+                    ui.horizontal(|ui|{
+                        if ui.button("Prévia da superfície").clicked(){let mut r=recipe.clone();r.version=r.version.max(18);r.edits.insert(id.clone(),state.edit.clone());send(commands,Op::Preview{recipe:Box::new(r),policy:ManualPolicy::Preserve});}
+                        if ui.button("Aplicar superfície").clicked(){send(commands,Op::EditOrgan{prefix:recipe.prefix.clone(),organ:id.clone(),edit:state.edit.clone()});}
+                        if ui.button("Cancelar superfície").clicked(){state.edit=recipe.edits.get(id).cloned().unwrap_or_default();send(commands,Op::CancelPreview);}
+                    });
+                });
             }
             ui.collapsing("Curva de crescimento do galho",|ui|{
                 ui.label("Curvatura na base / ponta (rad/m), nos dois eixos locais");

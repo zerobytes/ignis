@@ -219,7 +219,29 @@ impl Templates {
                 // compiler from the same curves. Close geometry keeps the full
                 // authored source and resolution; no hand-built ribbons/cards.
                 if level > 1 {
-                    recipe.settings.blade_samples = [16, 16, 10, 8, 6, 4][level];
+                    if source.role == Role::Plume {
+                        recipe.version = recipe.version.max(17);
+                        // Wide floral bracts need transverse curvature too.
+                        // Derive tiers from the authored quality instead of
+                        // replacing a broad flower with the grass blade budget.
+                        let fraction = [1., 1., 0.75, 0.5, 0.375, 0.25][level];
+                        recipe.settings.blade_samples =
+                            ((source.recipe.settings.blade_samples as f64 * fraction).round()
+                                as u8)
+                                .max(4);
+                        recipe.settings.blade_columns =
+                            ((source.recipe.settings.blade_columns as f64 * fraction).round()
+                                as u8)
+                                .max(2);
+                        recipe.settings.axis_samples =
+                            ((source.recipe.settings.axis_samples as f64 * fraction).round()
+                                as u16)
+                                .max(4);
+                        recipe.settings.sides =
+                            ((source.recipe.settings.sides as f64 * fraction).round() as u8).max(6);
+                    } else {
+                        recipe.settings.blade_samples = [16, 16, 10, 8, 6, 4][level];
+                    }
                     if source.role == Role::Foliage {
                         recipe.settings.leaf_density = [1., 1., 0.65, 0.32, 0.14, 0.07][level];
                     }

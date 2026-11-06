@@ -12,6 +12,7 @@ use std::{
 };
 
 pub mod bake;
+pub mod blade_surface;
 pub mod deformation;
 pub mod development;
 pub mod dynamics;
@@ -28,7 +29,7 @@ pub mod roots;
 pub mod wood_bundle;
 pub mod wood_details;
 pub mod wood_surface;
-pub const VERSION: u16 = 17;
+pub const VERSION: u16 = 18;
 pub const LIVING_SCENE_VERSION: u32 = 121;
 fn one() -> f64 {
     1.
@@ -198,6 +199,8 @@ fn is_default_blade_columns(v: &u8) -> bool {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct OrganEdit {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blade_surface: Option<blade_surface::Surface>,
     pub offset: [f64; 3],
     pub rotation: [f64; 3],
     pub length: f64,
@@ -219,6 +222,7 @@ pub struct OrganEdit {
 impl Default for OrganEdit {
     fn default() -> Self {
         Self {
+            blade_surface: None,
             offset: [0.; 3],
             rotation: [0.; 3],
             length: 1.,
@@ -673,6 +677,11 @@ impl Recipe {
         if self.version < 17 && self.settings.blade_columns != 4 {
             return Err(invalid("Transverse blade resolution requires recipe17"));
         }
+        if self.version < 18 && self.settings.blade_columns > 16 {
+            return Err(invalid(
+                "More than16 transverse blade divisions require recipe18",
+            ));
+        }
         if self.version < 5 && !self.source.root_systems.is_empty() {
             return Err(invalid("Root systems require recipe5"));
         }
@@ -740,7 +749,7 @@ impl Recipe {
             || !(0. ..=1.).contains(&s.leaf_density)
             || !(4..=64).contains(&s.axis_samples)
             || !(4..=32).contains(&s.blade_samples)
-            || !(2..=16).contains(&s.blade_columns)
+            || !(2..=64).contains(&s.blade_columns)
             || !(6..=16).contains(&s.sides)
             || s.position
                 .iter()
@@ -777,6 +786,12 @@ impl Recipe {
             let archived_edit = !ids.contains(id.as_str()) && archived.contains(id.as_str());
             let woody = woody_ids.contains(id.as_str()) || archived_edit;
             e.deformation.validate()?;
+            if let Some(surface) = &e.blade_surface {
+                if self.version < 18 || woody {
+                    return Err(invalid("Blade surface requires recipe18 and a blade organ"));
+                }
+                surface.validate()?;
+            }
             if let Some(profile) = &e.wood_bundle {
                 if self.version < profile.required_version() || !woody {
                     return Err(invalid(
