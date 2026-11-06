@@ -133,6 +133,7 @@ pub(crate) struct Frame {
     pub transform: Mat4,
     pub radius: f32,
     pub terrain_materials: u32,
+    pub casts_shadows: bool,
 }
 impl State {
     pub fn desired_origin(config: Config, region: Anchor, current: Anchor) -> [i32; 2] {
@@ -149,6 +150,7 @@ impl State {
             transform: Mat4::from_rotation_translation(q, self.anchor.origin_in(current).as_vec3()),
             radius: self.anchor.radius as f32,
             terrain_materials: materials as u32,
+            casts_shadows: self.sources.iter().any(|s| s.recipe.settings.shadows.cast),
         }
     }
 }
