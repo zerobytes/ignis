@@ -1,0 +1,17 @@
+{
+  "source": "artifacts/ancestral-surface/current.ignis-botany",
+  "stage": "artifacts/ancestral-surface/stage.scene.json",
+  "stem": "trunk",
+  "stem_strands": 12,
+  "surface_cell_m": 0.20,
+  "blade_samples": 7,
+  "root_curvature_per_m": 0.045,
+  "roots": {
+    "kind": "radial", "count": 12, "seed": 321,
+    "spread": 4.6, "depth": 0.18, "radius_ratio": 0.16,
+    "neck_height": 0.5, "exposure": 1.0,
+    "soil_height": 0.06, "soil_slope": [0.0, 0.0],
+    "orders": 2, "length_ratio": 0.58, "branch_angle": 0.62,
+    "irregularity": 0.26, "anchored_fraction": 0.3
+  }
+}
