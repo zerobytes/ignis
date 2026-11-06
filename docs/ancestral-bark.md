@@ -3,10 +3,18 @@
 The editable content is `examples/ancestral-bark.recipe.json`, referenced by
 `examples/ancestral-study.recipe.json`. It uses the native periodic material
 generator, not a photograph, painted texture or species preset in Rust.
-Eight layers describe gray/brown weathering, longitudinal grain, irregular
+Eight layers describe dark brown weathering, longitudinal grain, irregular
 elongated fissures, finer surface variation and sparse green patches. The
 channels include linear color multipliers, roughness, normalized height and
 indirect occlusion. The palette is calibrated to the study's wood tint `[0.37;3]`.
+
+The darker-brown revision lowers and warms all wood colors while preserving
+the green mask. Material height increases from0.022 to0.085m. The main fissure
+field changes from32x7 to18x5 with a wider mask and a lower height target;
+the secondary fissures also widen. These are surface-material controls, not
+an increase in the geometric cable or cavity dimensions. Inspection rejected
+the trial parallax setting because it exaggerated artifacts in distorted charts;
+the delivered revision retains bump relief.
 
 ## Reapply without remeshing
 
@@ -85,7 +93,7 @@ distinct broken flake edges, deep occlusion and differentiated cavity interiors.
 Those issues remain visible in the gallery and need further authoring/mapping work.
 
 Green patches are a periodic material mask, not moisture-, height- or
-exposure-driven moss. The delivered bump height is0.022m and changes shading,
+exposure-driven moss. The delivered bump height is0.085m and changes shading,
 not silhouettes, cavities or geometry. Large braided volumes and holes remain
 the botanical source's responsibility. The fixed native sample chain occupies
 67,108,848bytes before other scene/render resources; this is a hero study, not

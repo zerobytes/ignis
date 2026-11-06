@@ -7,15 +7,15 @@
     3
   ],
   "normal_filter": "pixel",
-  "height_m": 0.022,
+  "height_m": 0.085,
   "relief": "bump",
   "view_steps": 32,
   "shadow_steps": 12,
   "base": {
     "color_roughness": [
-      0.7956,
-      0.7722,
-      0.7176,
+      0.38189,
+      0.25483,
+      0.15787,
       0.96
     ],
     "response": [
@@ -49,9 +49,9 @@
       "invert": false,
       "target": {
         "color_roughness": [
-          0.39,
-          0.3822,
-          0.3432,
+          0.1872,
+          0.12613,
+          0.0755,
           0.97
         ],
         "response": [
@@ -71,8 +71,8 @@
     {
       "field": "ridged",
       "frequency": [
-        56,
-        14
+        28,
+        10
       ],
       "seed": 31,
       "octaves": 2,
@@ -85,14 +85,14 @@
       "invert": false,
       "target": {
         "color_roughness": [
-          1.014,
-          0.9828,
-          0.9048,
+          0.48672,
+          0.32432,
+          0.19906,
           0.89
         ],
         "response": [
           0,
-          0.78,
+          0.88,
           1,
           1
         ],
@@ -121,9 +121,9 @@
       "invert": false,
       "target": {
         "color_roughness": [
-          1.1076,
-          1.0608,
-          0.9594,
+          0.53165,
+          0.35006,
+          0.21107,
           0.94
         ],
         "response": [
@@ -143,30 +143,30 @@
     {
       "field": "cells",
       "frequency": [
-        32,
-        7
+        18,
+        5
       ],
       "seed": 73,
       "octaves": 1,
       "warp": 0.035,
       "threshold": [
-        0.03,
-        0.5
+        0.1,
+        0.78
       ],
-      "strength": 0.6,
+      "strength": 0.9,
       "invert": true,
       "target": {
         "color_roughness": [
-          0.18,
-          0.16,
-          0.12,
+          0.0864,
+          0.0528,
+          0.0264,
           0.99
         ],
         "response": [
           0,
-          0.2,
+          0.04,
           1,
-          0.55
+          0.45
         ],
         "emission": [
           0,
@@ -183,28 +183,28 @@
     {
       "field": "cells",
       "frequency": [
-        64,
-        24
+        44,
+        14
       ],
       "seed": 81,
       "octaves": 1,
       "warp": 0.025,
       "threshold": [
-        0.02,
-        0.4
+        0.05,
+        0.55
       ],
-      "strength": 0.28,
+      "strength": 0.38,
       "invert": true,
       "target": {
         "color_roughness": [
-          0.3198,
-          0.2964,
-          0.2418,
+          0.1535,
+          0.09781,
+          0.0532,
           0.97
         ],
         "response": [
           0,
-          0.4,
+          0.22,
           1,
           0.8
         ],
@@ -237,9 +237,9 @@
       "invert": false,
       "target": {
         "color_roughness": [
-          1.092,
-          1.092,
-          0.9828,
+          0.52416,
+          0.36036,
+          0.21622,
           0.94
         ],
         "response": [
@@ -313,9 +313,9 @@
       "invert": false,
       "target": {
         "color_roughness": [
-          0.897,
-          0.8736,
-          0.78,
+          0.43056,
+          0.28829,
+          0.1716,
           0.98
         ],
         "response": [
