@@ -23,7 +23,7 @@ impl Skin {
         let mut lo = DVec3::splat(f64::INFINITY);
         let mut hi = -lo;
         for c in &self.capsules {
-            let r = c.r.max(c.r + c.dr) + self.margin + self.cell * 2.;
+            let r = c.envelope() + self.margin + self.cell * 2.;
             lo = lo.min(c.a.min(c.a + c.ab) - DVec3::splat(r));
             hi = hi.max(c.a.max(c.a + c.ab) + DVec3::splat(r));
         }
@@ -205,12 +205,13 @@ impl Extract<'_> {
         self.mesh.positions.push(p);
         self.mesh.sites.push((hit.organ, hit.u));
         self.mesh.uv.push(hit.uv);
-        self.mesh.keys.push(format!(
+        let address=format!(
             "bundle-grid-v1:{}:{:?}:{:?}",
             self.field.cell.to_bits(),
             key.0,
             key.1
-        ));
+        );
+        self.mesh.keys.push(self.field.address.as_ref().map_or_else(||address.clone(),|a|format!("network:{a}:{address}")));
         self.edges.insert(key, index);
         Ok(index)
     }

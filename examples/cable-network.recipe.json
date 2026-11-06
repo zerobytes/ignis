@@ -1,0 +1,17 @@
+{
+  "source": "artifacts/ancestral-roots/current.ignis-botany",
+  "stage": "artifacts/ancestral-surface/stage.scene.json",
+  "network": {
+    "stem": "trunk", "seed": 419,
+    "cord_radius": 0.20, "spread": 0.80,
+    "inner_fraction": 0.33, "inner_spread": 0.44,
+    "weave_turns": 0.22, "tissue": 0.10, "swelling": 0.0,
+    "root_warp": 0.75, "wavelength_m": 9.0,
+    "root_flattening": 0.70, "root_fluting": 0.16,
+    "cord_fluting": 0.08, "root_sink": 0.3,
+    "min_crown_radius": 0.05,
+    "split_events": 2, "split_gap": 0.7, "split_span": 0.20,
+    "split_fraction": 0.5, "stem_steps": 18,
+    "samples_per_edge": 10, "cell_m": 0.27, "error_m": 0.002
+  }
+}

@@ -29,9 +29,10 @@ pub mod surface;
 pub(crate) mod surface_clocks;
 pub mod roots;
 pub mod wood_bundle;
+pub mod cable_network;
 pub mod wood_details;
 pub mod wood_surface;
-pub const VERSION: u16 = 20;
+pub const VERSION: u16 = 21;
 pub const LIVING_SCENE_VERSION: u32 = 121;
 fn one() -> f64 {
     1.
@@ -138,6 +139,8 @@ pub enum Outline {
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cable_network: Option<cable_network::Network>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub surface: Option<surface::Profile>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub require_single_root: bool,
@@ -177,6 +180,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            cable_network: None,
             surface: None,
             require_single_root: false,
             shadows: Default::default(),
@@ -286,6 +290,16 @@ pub enum ManualPolicy {
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Operation {
+    SetCableNetwork {
+        prefix: String,
+        settings: Option<cable_network::Network>,
+        #[serde(default)] preview: bool,
+        #[serde(default)] policy: ManualPolicy,
+    },
+    InspectCableNetwork {
+        prefix: String,
+        #[serde(default)] include_graph: bool,
+    },
     SetSurface {
         prefix: String,
         settings: Option<surface::Profile>,
@@ -748,6 +762,10 @@ impl Recipe {
             return Err(invalid("Valley crowns require recipe7"));
         }
         let s = &self.settings;
+        if let Some(network)=&s.cable_network {
+            if self.version<21 {return Err(invalid("Structural cable networks require botanical recipe21"));}
+            network.validate(&self.source)?;
+        }
         if let Some(surface)=&s.surface {
             if self.version<20 {return Err(invalid("Source-owned anatomical appearance requires botanical recipe20"));}
             surface.validate(&self.source)?;
@@ -947,6 +965,7 @@ pub fn validate_scene(scene: &crate::model::Scene) -> Result<()> {
     let mut owned = BTreeSet::new();
     for recipe in &scene.botany {
         recipe.validate()?;
+        if recipe.settings.cable_network.is_some() && scene.version<cable_network::SCENE_VERSION {return Err(invalid("Structural cable networks require scene125"));}
         if recipe.settings.surface.is_some() && scene.version<crate::materials::anatomy::SCENE_VERSION {return Err(invalid("Anatomical surface sources require scene124"));}
         if recipe.living.is_some() && scene.version < LIVING_SCENE_VERSION {
             return Err(invalid("Living plants require scene121"));
