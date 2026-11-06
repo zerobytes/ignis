@@ -54,9 +54,16 @@ fn visible(r:Region, world:mat4x4<f32>)->bool {
     }}
     return false;
 }
-@compute @workgroup_size(64) fn classify(@builtin(global_invocation_id) id:vec3<u32>){
-    if id.x>=p.config.z{return;}
+var<workgroup> parent_visible:u32;
+@compute @workgroup_size(64) fn classify(@builtin(global_invocation_id) id:vec3<u32>,@builtin(workgroup_id) group:vec3<u32>,@builtin(local_invocation_index) lane:u32){
     let world=source[p.config.x+id.y].world;
+    if lane==0u {
+        parent_visible=select(0u,1u,visible(regions[p.config.z+group.x],world));
+    }
+    workgroupBarrier();
+    if id.x>=p.config.z{return;}
+    // A rejected parent avoids projection and depth queries for every child.
+    if parent_visible==0u {flags[id.y*p.config.z+id.x]=0u;return;}
     flags[id.y*p.config.z+id.x]=select(0u,1u,visible(regions[id.x],world));
 }
 var<workgroup> scan:array<u32,128>;

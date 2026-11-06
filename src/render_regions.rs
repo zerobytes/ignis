@@ -29,9 +29,24 @@ impl Compiled {
         {
             return None;
         }
+        // Cold parent bounds: one conservative parent per GPU workgroup.
+        let mut hierarchy = (*r.nodes).clone();
+        for children in r.nodes.chunks(64) {
+            let mut parent = children[0];
+            for child in &children[1..] {
+                for axis in 0..3 {
+                    parent.lo[axis] = parent.lo[axis].min(child.lo[axis]);
+                    parent.hi[axis] = parent.hi[axis].max(child.hi[axis]);
+                }
+            }
+            hierarchy.push(parent);
+        }
+        if hierarchy.len() as u64 * 32 > storage {
+            return None;
+        }
         let source = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("compiled spatial regions"),
-            contents: bytemuck::cast_slice(r.nodes.as_slice()),
+            contents: bytemuck::cast_slice(&hierarchy),
             usage: wgpu::BufferUsages::STORAGE,
         });
         let map = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
