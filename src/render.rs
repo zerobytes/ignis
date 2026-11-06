@@ -1469,6 +1469,8 @@ impl Renderer {
             scene,
             &self.distant,
             &self.visibility,
+            width,
+            height,
         )?;
         self.instanced.prepare_occlusion(
             &self.device,

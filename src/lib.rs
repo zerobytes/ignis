@@ -161,8 +161,10 @@ pub mod atmosphere;
 
 pub mod distant;
 
+pub mod microgeometry;
 mod render_geometry;
 mod render_instances;
+mod render_microgeometry;
 mod render_outline;
 mod render_visibility;
 
