@@ -3,7 +3,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
-pub const SCENE_VERSION: u32 = 122;
+pub const SCENE_VERSION: u32 = 123;
 pub const DIRECT_COLOR_SCENE_VERSION: u32 = 120;
 pub const FIXED_DT: f32 = 1.0 / 60.0;
 pub const MAX_ENTITIES: usize = 4096;
@@ -652,7 +652,7 @@ impl Scene {
         if self.version < DIRECT_COLOR_SCENE_VERSION && !is_white(&self.light.direct_color) {
             return Err(invalid("Direct light color requires scene version120"));
         }
-        if self.version < crate::materials::rock::SCENE_VERSION {
+        if self.version < SCENE_VERSION {
             let rock = |a: &crate::meshes::Asset| {
                 a.material
                     .procedural
@@ -679,7 +679,7 @@ impl Scene {
                     })
             {
                 return Err(invalid(
-                    "Rock program/normal mode requires a newer scene version",
+                    "Procedural material program/mapping requires a newer scene version",
                 ));
             }
         }

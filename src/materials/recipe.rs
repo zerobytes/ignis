@@ -7,6 +7,22 @@ use std::sync::Arc;
 pub const VERSION: u16 = 1;
 pub const MAX_LAYERS: usize = 8;
 pub const MAX_FILE_BYTES: usize = 96 * 1024 * 1024;
+pub const FIBER_SCENE_VERSION: u32 = 123;
+
+/// Material coordinates supplied by a source, independent of its vertex layout.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Mapping {
+    #[default]
+    Planar,
+    /// Rest X/Z encode a circular frame; rest Y is longitudinal distance.
+    Fiber { repeats: u16 },
+}
+impl Mapping {
+    fn is_planar(&self) -> bool {
+        *self == Self::Planar
+    }
+}
 
 #[repr(C)]
 #[derive(
@@ -85,10 +101,21 @@ pub struct Layer {
     pub seed: u32,
     pub octaves: u8,
     pub warp: f32,
+    #[serde(
+        default = "default_warp_frequency",
+        skip_serializing_if = "is_default_warp_frequency"
+    )]
+    pub warp_frequency: [u16; 2],
     pub threshold: [f32; 2],
     pub strength: f32,
     pub invert: bool,
     pub target: Sample,
+}
+fn default_warp_frequency() -> [u16; 2] {
+    [2, 2]
+}
+fn is_default_warp_frequency(value: &[u16; 2]) -> bool {
+    *value == [2, 2]
 }
 impl Default for Layer {
     fn default() -> Self {
@@ -98,6 +125,7 @@ impl Default for Layer {
             seed: 0,
             octaves: 3,
             warp: 0.,
+            warp_frequency: default_warp_frequency(),
             threshold: [0., 1.],
             strength: 1.,
             invert: false,
@@ -125,6 +153,8 @@ fn screen_normals(filter: &NormalFilter) -> bool {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Recipe {
+    #[serde(default, skip_serializing_if = "Mapping::is_planar")]
+    pub mapping: Mapping,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub marble: Option<super::marble::Marble>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -147,6 +177,7 @@ pub struct Recipe {
 impl Default for Recipe {
     fn default() -> Self {
         Self {
+            mapping: Mapping::Planar,
             marble: None,
             rock: None,
             normal_filter: NormalFilter::Screen,
@@ -188,6 +219,11 @@ impl Procedural {
     }
     pub fn validate(&self) -> Result<()> {
         let r = &self.recipe;
+        if matches!(r.mapping, Mapping::Fiber { repeats: 0 }) {
+            return Err(invalid(
+                "Fiber mapping requires a positive integer repeat count",
+            ));
+        }
         if let Some(m) = &r.marble {
             m.validate()?;
         }
@@ -217,6 +253,7 @@ impl Procedural {
         for l in &r.layers {
             if !l.target.valid()
                 || l.frequency.iter().any(|f| !(1..=64).contains(f))
+                || l.warp_frequency.iter().any(|f| !(1..=64).contains(f))
                 || !(1..=4).contains(&l.octaves)
                 || !l.warp.is_finite()
                 || !(0. ..=1.).contains(&l.warp)
@@ -228,7 +265,7 @@ impl Procedural {
                 || !(0. ..=1.).contains(&l.strength)
             {
                 return Err(invalid(
-                    "Invalid procedural layer: frequency1..64, octaves1..4, ordered mask0..1, warp/strength0..1",
+                    "Invalid procedural layer: field/warp frequency1..64, octaves1..4, ordered mask0..1, warp/strength0..1",
                 ));
             }
         }
@@ -439,7 +476,14 @@ fn field(uv: [f32; 2], n: [i32; 2], seed: u32, kind: Field, aa: f32) -> f32 {
 }
 impl Recipe {
     pub(crate) fn required_scene_version(&self) -> u32 {
-        if self.rock.as_ref().is_some_and(|r| r.version >= 2) {
+        if !self.mapping.is_planar()
+            || self
+                .layers
+                .iter()
+                .any(|l| !is_default_warp_frequency(&l.warp_frequency))
+        {
+            FIBER_SCENE_VERSION
+        } else if self.rock.as_ref().is_some_and(|r| r.version >= 2) {
             super::rock::SCENE_VERSION
         } else if self.rock.is_some() || self.normal_filter != NormalFilter::Screen {
             117
@@ -469,15 +513,18 @@ impl Recipe {
             let seed = self.seed.wrapping_add(l.seed);
             let mut q = uv;
             if l.warp > 0. {
-                q[0] += l.warp * (noise(uv, [2, 2], seed.wrapping_add(11)) - 0.5);
-                q[1] += l.warp * (noise(uv, [2, 2], seed.wrapping_add(23)) - 0.5);
+                let warp_n = l.warp_frequency.map(i32::from);
+                q[0] += l.warp * (noise(uv, warp_n, seed.wrapping_add(11)) - 0.5);
+                q[1] += l.warp * (noise(uv, warp_n, seed.wrapping_add(23)) - 0.5);
             }
             let mut value = 0.;
             let mut total = 0.;
             let mut weight = 0.5;
             let mut n = l.frequency.map(i32::from);
             for octave in 0..l.octaves {
-                let fp = footprint * n[0].max(n[1]) as f32 * (1. + l.warp * 4.);
+                let fp = footprint
+                    * n[0].max(n[1]) as f32
+                    * (1. + l.warp * 2. * f32::from(l.warp_frequency[0].max(l.warp_frequency[1])));
                 let coverage = 1. - smooth(0.25, 0.75, fp);
                 let v = if coverage > 0. {
                     field(
@@ -504,6 +551,14 @@ impl Recipe {
         sample
     }
     pub fn coordinate(&self, rest: [f32; 3]) -> [f32; 2] {
+        if let Mapping::Fiber { repeats } = self.mapping {
+            let phase = if rest[0] * rest[0] + rest[2] * rest[2] > 1e-12 {
+                rest[0].atan2(rest[2]) / std::f32::consts::TAU + 0.5
+            } else {
+                0.5
+            };
+            return [phase * f32::from(repeats), rest[1] / self.tile_size[1]];
+        }
         let q = match self.plane {
             super::Plane::Xy => [rest[0], rest[1]],
             super::Plane::Xz => [rest[0], rest[2]],
@@ -574,12 +629,20 @@ pub(crate) fn pack(source: &[super::Material]) -> (Vec<super::GpuMaterial>, Vec<
                 let offset = data.len() as u32;
                 let r = &p.recipe;
                 data.push([
-                    r.tile_size[0],
+                    if let Mapping::Fiber { repeats } = r.mapping {
+                        1. / f32::from(repeats)
+                    } else {
+                        r.tile_size[0]
+                    },
                     r.tile_size[1],
-                    match r.plane {
-                        super::Plane::Xy => 0.,
-                        super::Plane::Xz => 1.,
-                        super::Plane::Yz => 2.,
+                    if !r.mapping.is_planar() {
+                        3.
+                    } else {
+                        match r.plane {
+                            super::Plane::Xy => 0.,
+                            super::Plane::Xz => 1.,
+                            super::Plane::Yz => 2.,
+                        }
                     },
                     u8::from(r.relief == Relief::Parallax) as f32,
                 ]);
@@ -630,7 +693,7 @@ pub(crate) fn pack(source: &[super::Material]) -> (Vec<super::GpuMaterial>, Vec<
                                 f32::from(l.octaves),
                                 l.warp,
                                 f32::from((l.seed >> 16) as u16),
-                                0.,
+                                f32::from(l.warp_frequency[0] * 256 + l.warp_frequency[1]),
                             ],
                             [
                                 l.threshold[0],

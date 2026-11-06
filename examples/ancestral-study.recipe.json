@@ -1106,5 +1106,7 @@
     ],
     "attractors": 16,
     "leaves_per_shoot": 36
-  }
+  },
+  "bark_material_recipe": "examples/ancestral-bark.recipe.json",
+  "bark_material_resolution": 1024
 }

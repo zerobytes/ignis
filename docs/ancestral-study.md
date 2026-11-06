@@ -5,6 +5,10 @@ straight-looking transitions, missing large cords/sockets and pointed leaves.
 It remains a review study for EAF-227/LOS-21, not an accepted ancestral-tree
 asset or a completed botanical-plausibility system.
 
+The current material increment is documented in [procedural ancestral bark](ancestral-bark.md),
+including its editable recipe, material-only authoring command and remaining
+source-coordinate distortion in fused regions.
+
 ## Initial construction (Recipe 13)
 
 `examples/ancestral-study.recipe.json` is the editable seeded authoring input;
