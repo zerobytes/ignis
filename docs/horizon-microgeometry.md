@@ -176,3 +176,31 @@ positions. There is **no FPS or GPU-memory gain measured yet**, and no reason to
 promote the representation before a native image and total-frame comparison.
 An eventual distance policy needs a projected-error bound including perspective
 and depth; a percentage of the block diagonal is not automatically a pixel bound.
+
+## Native visual comparison of the reconstructed tree
+
+At the user's request, the 0.5%/33-model binary was decoded into a derived static
+scene, retaining original vertex identity, triangle connectivity, smooth shading,
+materials, instance transforms, wood, ground and lighting. A second derived scene
+contains the original geometry. Botanical authoring bindings were removed from
+both comparison scenes to isolate the existing baked meshes; the source scene
+and catalogue assets remain untouched. Derived scene headers use the current
+scene version; these files are review artifacts, not source migrations.
+
+The current release executable rendered both scenes through direct MCP capture.
+The full-tree pair uses 1200 by 1200 physical pixels and the source camera;
+the foliage pair uses 1200 by 1000 and camera position (2.4,4,4.5), target
+(0.9,3.9,0), FOV 35 degrees. `renders.json` stores the capture responses;
+`render.log` stores the native process output. `original-{tree,foliage}.png`
+and `reconstructed-{tree,foliage}.png` are the native images.
+`comparison-{tree,foliage}.png` juxtaposes these images with labels and no image
+enhancement. Inspection shows closely aligned foliage silhouettes and lighting
+in these two views, with small local differences. Human acceptance remains separate.
+
+This is explicitly **CPU reconstruction followed by normal mesh rendering**,
+not a shader reading the dictionary and not a demonstration of compact GPU
+residency or faster frames. Normals are prepared by the existing renderer from
+the reconstructed mesh. The previous binary byte savings therefore do not describe
+the memory used by these expanded comparison scenes. No performance inference is
+made from capture latency. No executable/source changes, rebuild, new test or
+verification harness were needed, and no existing human window was manipulated.
