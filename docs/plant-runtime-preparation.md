@@ -170,6 +170,15 @@ locked and the UI controller could not unlock it. The initial live observations
 contain null FPS/no presents, not a zero-FPS performance result. Live FPS and
 human visual acceptance remain separate pending gates.
 
+Interactive plant reviews should open with mouse look and WASD flight already
+enabled: `python3 scripts/open_plant_inspection.py`. Its default is this tree;
+`--scene`, `--eye`, `--target`, `--fov`, `--speed` and `--fast-speed` support other
+plant reviews. Click the viewport to capture the mouse; WASD moves, Space/C moves
+up/down, Shift accelerates, Ctrl slows down, and Esc releases the mouse. The
+launcher adds a hidden first-person inspection controller only to the session,
+enables offline continuous execution and noclip flight, and never saves changes
+to the authored scene. Launch metadata is in `artifacts/plant-inspection/launch.json`.
+
 Release build and library/binary Clippy completed; Clippy retains five existing
 warnings outside these changes. No new automated test or harness was added, and
 no test suite was run. Inspection used native MCP/CLI operations and images.
