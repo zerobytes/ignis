@@ -44,7 +44,7 @@ impl Engine {
             .then(|| crate::render::Clip {
                 near: self.inspection_flight.as_ref().unwrap().config.near_clip,
                 far: 30000.,
-                reverse_z: false,
+                reverse_z: crate::render::Clip::inspection_reverse_requested(),
             })
     }
     pub(super) fn set_inspection_flight(&mut self, config: Option<Config>) -> Result<Value> {

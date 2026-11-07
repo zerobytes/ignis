@@ -308,6 +308,9 @@ pub struct Clip {
     pub reverse_z: bool,
 }
 impl Clip {
+    pub(crate) fn inspection_reverse_requested() -> bool {
+        std::env::var("IGNIS_INSPECTION_REVERSE_Z").is_ok_and(|v| v == "1")
+    }
     pub(crate) fn validate(self) -> crate::model::Result<()> {
         if !self.near.is_finite()
             || !self.far.is_finite()
@@ -474,6 +477,7 @@ pub struct Renderer {
     quality: Option<crate::render_quality::Quality>,
     gpu_timing: Option<gpu_timing::Timing>,
     pipeline: wgpu::RenderPipeline,
+    inspection_pipeline: Option<wgpu::RenderPipeline>,
     transparent_pipeline: wgpu::RenderPipeline,
     transparency: crate::render_transparency::Transparency,
     particles: crate::render_particles::Gpu,
@@ -863,50 +867,59 @@ impl Renderer {
             multiview: None,
             cache: None,
         });
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("Ignis scene pipeline"),
-            layout: Some(&pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs_main"),
-                compilation_options: Default::default(),
-                buffers: &[wgpu::VertexBufferLayout {
-                    array_stride: std::mem::size_of::<Vertex>() as u64,
-                    step_mode: wgpu::VertexStepMode::Vertex,
-                    attributes: &attrs,
-                }],
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fs_main"),
-                compilation_options: wgpu::PipelineCompilationOptions {
-                    constants: &[(
-                        "cull_zero_light_shadow",
-                        if shadow_work_culling { 1. } else { 0. },
-                    )],
+        let camera_pipeline = |reversed: bool| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("Ignis scene pipeline"),
+                layout: Some(&pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some("vs_main"),
+                    compilation_options: Default::default(),
+                    buffers: &[wgpu::VertexBufferLayout {
+                        array_stride: std::mem::size_of::<Vertex>() as u64,
+                        step_mode: wgpu::VertexStepMode::Vertex,
+                        attributes: &attrs,
+                    }],
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some("fs_main"),
+                    compilation_options: wgpu::PipelineCompilationOptions {
+                        constants: &[(
+                            "cull_zero_light_shadow",
+                            if shadow_work_culling { 1. } else { 0. },
+                        )],
+                        ..Default::default()
+                    },
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format,
+                        blend: None,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                primitive: wgpu::PrimitiveState {
+                    cull_mode: None,
                     ..Default::default()
                 },
-                targets: &[Some(wgpu::ColorTargetState {
-                    format,
-                    blend: None,
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-            }),
-            primitive: wgpu::PrimitiveState {
-                cull_mode: None,
-                ..Default::default()
-            },
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: wgpu::TextureFormat::Depth32Float,
-                depth_write_enabled: true,
-                depth_compare: wgpu::CompareFunction::Less,
-                stencil: Default::default(),
-                bias: Default::default(),
-            }),
-            multisample: Default::default(),
-            multiview: None,
-            cache: None,
-        });
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: wgpu::TextureFormat::Depth32Float,
+                    depth_write_enabled: true,
+                    depth_compare: if reversed {
+                        wgpu::CompareFunction::Greater
+                    } else {
+                        wgpu::CompareFunction::Less
+                    },
+                    stencil: Default::default(),
+                    bias: Default::default(),
+                }),
+                multisample: Default::default(),
+                multiview: None,
+                cache: None,
+            })
+        };
+        let pipeline = camera_pipeline(false);
+        let inspection_pipeline =
+            Clip::inspection_reverse_requested().then(|| camera_pipeline(true));
         let transparent_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("native transparent surfaces"),
             layout: Some(&pipeline_layout),
@@ -1162,6 +1175,7 @@ impl Renderer {
             scene_format: format,
             quality,
             pipeline,
+            inspection_pipeline,
             guide_pipeline,
             atmosphere_pipeline,
             atmosphere_reverse,
@@ -1487,6 +1501,10 @@ impl Renderer {
             clip.validate()?;
         }
         let reverse = scene.clip.is_some_and(|c| c.reverse_z);
+        let ordinary_reverse = reverse
+            && Clip::inspection_reverse_requested()
+            && scene.planet_air.is_none()
+            && !scene.meshes.canonical_planet;
         anyhow::ensure!(
             scene.particles.samples.is_empty() || (!reverse && scene.planet_air.is_none()),
             "Particle sprites require the ordinary metre-frame adapter"
@@ -1494,8 +1512,8 @@ impl Renderer {
         if reverse {
             anyhow::ensure!(
                 scene.boxes.is_empty()
-                    && scene.meshes.draws.iter().all(|d| d.shared)
-                    && scene.light.shadow.is_none()
+                    && (ordinary_reverse || scene.meshes.draws.iter().all(|d| d.shared))
+                    && (ordinary_reverse || scene.light.shadow.is_none())
                     && scene.selection.is_none()
                     && scene.selection_mesh.is_none()
                     && scene
@@ -1508,13 +1526,29 @@ impl Renderer {
                         .source
                         .assets
                         .iter()
-                        .all(|a| a.material.opaque_occluder())
+                        .all(|a| if ordinary_reverse {
+                            a.material.transmission == 0.
+                                && a.material.surface.as_ref().is_none_or(|s| {
+                                    s.mode == crate::materials::BlendMode::Opaque
+                                        && s.coverage.is_none()
+                                })
+                        } else {
+                            a.material.opaque_occluder()
+                        })
                     && scene.vision_guides.is_empty()
                     && scene.hearing_guides.is_empty()
                     && scene.noise_guides.is_empty()
                     && scene.route_guides.is_empty(),
                 "Reverse planet view requires opaque mesh-only geometry without shadows, selection, guides or depth-edge filtering"
             );
+            if ordinary_reverse {
+                anyhow::ensure!(
+                    self.surface_field.is_none()
+                        && scene.meshes.planet_grass.is_none()
+                        && self.object_impostor.is_none(),
+                    "Inspection reversed depth requires ordinary opaque shared meshes"
+                );
+            }
             if let Some(gpu) = &mut self.collective {
                 gpu.stats = Default::default();
             }
@@ -1599,6 +1633,15 @@ impl Renderer {
             objects.mask(&mut self.visibility, scene);
         }
         self.distant.update(scene, height, &self.visibility);
+        if ordinary_reverse {
+            anyhow::ensure!(
+                self.distant
+                    .plan
+                    .iter()
+                    .all(|c| c.color.is_none() && c.geometric.is_none()),
+                "Inspection reversed depth does not support distant representations yet"
+            );
+        }
         self.instanced.prepare(
             &self.device,
             &self.queue,
@@ -1608,6 +1651,12 @@ impl Renderer {
             width,
             height,
         )?;
+        if ordinary_reverse {
+            anyhow::ensure!(
+                !self.instanced.has_microgeometry(),
+                "Inspection reversed depth does not support microgeometry yet"
+            );
+        }
         self.instanced.prepare_occlusion(
             &self.device,
             &self.queue,
@@ -2148,13 +2197,14 @@ impl Renderer {
                 self.planet_grass = Some((
                     grass.source_hash,
                     grass.config,
-                    crate::surface_field::Gpu::new(
+                    crate::surface_field::Gpu::new_with_template_sharing(
                         &self.device,
                         &self.queue,
                         &self.shadow_layout,
                         &self.depth_layout,
                         self.scene_format,
                         grass.pack.clone(),
+                        grass.config.rendering.shared_templates,
                     )?,
                 ));
             }
@@ -2198,7 +2248,7 @@ impl Renderer {
             && self.object_impostor.is_none()
             && !self.instanced.has_microgeometry()
             && scene.planet_air.is_none()
-            && !reverse;
+            && (!reverse || ordinary_reverse);
         self.shadow_cache_eligible = cache_shadow;
         let mut next_shadow_cache = None;
         if shadow.is_some() {
@@ -2282,7 +2332,12 @@ impl Renderer {
                 occlusion_query_set: None,
                 timestamp_writes: self.gpu_timing.as_mut().map(|t| t.pass("scene")),
             });
-            pass.set_pipeline(&self.pipeline);
+            let camera_pipeline = if ordinary_reverse {
+                self.inspection_pipeline.as_ref().unwrap()
+            } else {
+                &self.pipeline
+            };
+            pass.set_pipeline(camera_pipeline);
             pass.set_bind_group(0, &self.bind_group, &[]);
             pass.set_vertex_buffer(0, self.vertex_buffer.slice(..));
             for range in &self.visibility.box_camera {
@@ -2291,7 +2346,7 @@ impl Renderer {
             self.instanced.draw(
                 &mut pass,
                 crate::render_instances::Pass::Opaque,
-                &self.pipeline,
+                camera_pipeline,
                 &self.distant_pipeline,
                 &self.mesh_buffer,
                 &self.distant_buffer,
