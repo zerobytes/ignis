@@ -2325,13 +2325,13 @@ impl Renderer {
                 self.planet_grass = Some((
                     grass.source_hash,
                     grass.config,
-                    crate::surface_field::Gpu::new(
+                    crate::surface_field::Gpu::new_planet(
                         &self.device,
                         &self.queue,
                         &self.shadow_layout,
                         &self.depth_layout,
                         self.scene_format,
-                        grass.pack.clone(),
+                        grass,
                     )?,
                 ));
             }

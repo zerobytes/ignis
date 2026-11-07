@@ -593,6 +593,7 @@ struct Params {
     shape: [[f32; 4]; 2],
     gradient: [f32; 4],
     wind: [u32; 4],
+    exclusion: [u32; 4],
 }
 #[derive(Default, serde::Serialize)]
 pub struct Stats {
@@ -781,6 +782,20 @@ impl Gpu {
         format: wgpu::TextureFormat,
         pack: Arc<Pack>,
     ) -> Result<Self> {
+        Self::new_with_exclusion(device,queue,scene,depth,format,pack,None)
+    }
+    pub fn new_planet(
+        device: &wgpu::Device, queue: &wgpu::Queue,
+        scene: &wgpu::BindGroupLayout, depth: &wgpu::BindGroupLayout,
+        format: wgpu::TextureFormat, frame: &crate::planet::grass::Frame,
+    ) -> Result<Self> {
+        Self::new_with_exclusion(device,queue,scene,depth,format,frame.pack.clone(),frame.exclusion.as_deref())
+    }
+    fn new_with_exclusion(
+        device: &wgpu::Device, queue: &wgpu::Queue,
+        scene: &wgpu::BindGroupLayout, depth: &wgpu::BindGroupLayout,
+        format: wgpu::TextureFormat, pack: Arc<Pack>, exclusion: Option<&crate::planet::groundcover::Baked>,
+    ) -> Result<Self> {
         use wgpu::util::DeviceExt;
         pack.validate()?;
         let mut params = Params {
@@ -793,6 +808,7 @@ impl Gpu {
             domain: [0; 4],
             shape: [[0.; 4]; 2],
             gradient: [0.; 4],
+            exclusion: [0;4],
             wind: [
                 pack.tiles[0]
                     * pack.tiles[1]
@@ -868,14 +884,16 @@ impl Gpu {
             contents: bytemuck::cast_slice(&pack.heights),
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
         });
+        let mut mask_data=pack.continuous.as_ref().and_then(|c|c.plant_mask.as_deref()).unwrap_or(&[u32::MAX]).to_vec();
+        if let Some(exclusion)=exclusion {
+            params.exclusion=[mask_data.len() as u32,exclusion.patches,0,0];
+            mask_data.extend(exclusion.data.iter().copied());
+        }
+        ensure!(mask_data.len() as u64*4<=u64::from(device.limits().max_storage_buffer_binding_size),
+            "Prepared groundcover mask exceeds device storage binding");
         let occupancy = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("IGFLD3 planting occupancy"),
-            contents: bytemuck::cast_slice(
-                pack.continuous
-                    .as_ref()
-                    .and_then(|c| c.plant_mask.as_deref())
-                    .unwrap_or(&[u32::MAX]),
-            ),
+            label: Some("Native planting occupancy and baked organ exclusion"),
+            contents: bytemuck::cast_slice(&mask_data),
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
         });
         let template = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {

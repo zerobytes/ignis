@@ -143,6 +143,7 @@ impl Config {
 
 pub(crate) struct State {
     pub prepared_templates: bool,
+    pub exclusion: Option<Arc<super::groundcover::Baked>>,
     pub config: Config,
     pub anchor: Anchor,
     pub origin_cells: [i32; 2],
@@ -152,6 +153,7 @@ pub(crate) struct State {
 }
 pub(crate) struct Frame {
     pub config: Config,
+    pub exclusion: Option<Arc<super::groundcover::Baked>>,
     pub pack: Arc<Pack>,
     pub source_hash: [u8; 32],
     pub transform: Mat4,
@@ -171,7 +173,8 @@ impl State {
         Frame {
             wind,
             config: self.config,
-            source_hash: self.templates.source_hash,
+            source_hash: self.exclusion.as_ref().map_or(self.templates.source_hash,|b|b.render_key(self.templates.source_hash)),
+            exclusion: self.exclusion.clone(),
             pack: self.pack.clone(),
             transform: Mat4::from_rotation_translation(q, self.anchor.origin_in(current).as_vec3()),
             radius: self.anchor.radius as f32,

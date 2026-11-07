@@ -20,6 +20,8 @@ pub struct Config {
     pub version: u16,
     pub props: Vec<Prop>,
     pub wind: Option<Wind>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prepared_groundcover: Option<String>,
 }
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -29,6 +31,16 @@ pub struct Prop {
     pub clear_radius_meters: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ground_fit: Option<GroundFit>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub groundcover_blockers: Vec<GroundcoverBlocker>,
+}
+/// Authoring-only solid/surface blockers, independent of gameplay collision.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GroundcoverBlocker {
+    pub assets: Vec<String>,
+    pub solid: bool,
+    pub margin_meters: f32,
 }
 /// Deform only the lower portion of an individual prepared landmark. The
 /// original material domain and the upper crown remain authored resources.
@@ -54,15 +66,16 @@ pub struct Wind {
     /// Authored visual compliance of groundcover; not a tissue simulation.
     pub grass_response: f64,
 }
-struct Landmark {
-    anchor: Anchor,
-    meshes: meshes::Document,
+pub(super) struct Landmark {
+    pub(super) anchor: Anchor,
+    pub(super) meshes: meshes::Document,
     normals: Vec<Arc<Vec<[f32; 3]>>>,
     grounding: Option<Grounding>,
 }
 pub(crate) struct State {
     pub config: Config,
-    landmarks: Vec<Landmark>,
+    pub(super) landmarks: Vec<Landmark>,
+    pub(super) groundcover: Option<Arc<super::groundcover::Baked>>,
     wind: Option<(Anchor, Arc<crate::wind::CompiledField>)>,
 }
 pub(crate) struct WindFrame {
@@ -182,6 +195,21 @@ fn fit_ground(
 }
 impl State {
     pub fn load(root: &Path, path: &str, runtime: &runtime::Config) -> Result<Arc<Self>> {
+        Self::load_inner(root, path, runtime, true)
+    }
+    pub(super) fn load_for_bake(
+        root: &Path,
+        path: &str,
+        runtime: &runtime::Config,
+    ) -> Result<Arc<Self>> {
+        Self::load_inner(root, path, runtime, false)
+    }
+    fn load_inner(
+        root: &Path,
+        path: &str,
+        runtime: &runtime::Config,
+        require_cache: bool,
+    ) -> Result<Arc<Self>> {
         let root = root.canonicalize().map_err(|e| invalid(e.to_string()))?;
         let config: Config = serde_json::from_reader(BufReader::new(file(&root, path, 65536)?))
             .map_err(|e| invalid(e.to_string()))?;
@@ -283,11 +311,40 @@ impl State {
                 grounding,
             });
         }
+        let blocked = config
+            .props
+            .iter()
+            .any(|p| !p.groundcover_blockers.is_empty());
+        let groundcover = if require_cache && blocked {
+            let path = config.prepared_groundcover.as_deref().ok_or_else(|| {
+                invalid("Prepare the environment groundcover mask before opening the scene")
+            })?;
+            let mut bytes = Vec::new();
+            file(&root, path, super::groundcover::MAX_BYTES)
+                .map_err(|e| invalid(format!("Prepare the scene groundcover mask: {}", e.message)))?
+                .read_to_end(&mut bytes)
+                .map_err(|e| invalid(format!("Prepare groundcover mask: {e}")))?;
+            Some(Arc::new(super::groundcover::Baked::read(&bytes)?))
+        } else {
+            None
+        };
         Ok(Arc::new(Self {
             config,
             landmarks,
             wind,
+            groundcover,
         }))
+    }
+    pub(super) fn bend_bound(&self) -> f32 {
+        match (&self.wind, &self.config.wind) {
+            (Some((_, field)), Some(w)) if w.grass_response > 0. => {
+                field.authoring_speed_bound().map_or(0.45, |speed| {
+                    (speed * speed * w.grass_response
+                        / (1. + speed * speed * w.grass_response / 0.45)) as f32
+                })
+            }
+            _ => 0.,
+        }
     }
     pub fn grounding(&self) -> serde_json::Value {
         serde_json::json!(
@@ -302,11 +359,11 @@ impl State {
             .iter()
             .zip(&self.config.props)
             .map(|(p, c)| {
-                let up = p.anchor.basis.y_axis;
-                let distance = p.anchor.radius * up.cross(unit).length().atan2(up.dot(unit));
                 if c.clear_radius_meters == 0. {
                     1.
                 } else {
+                    let up = p.anchor.basis.y_axis;
+                    let distance = p.anchor.radius * up.cross(unit).length().atan2(up.dot(unit));
                     let t = ((distance - c.clear_radius_meters) / 2.).clamp(0., 1.);
                     (t * t * (3. - 2. * t)) as f32
                 }

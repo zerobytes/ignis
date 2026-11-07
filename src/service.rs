@@ -1546,6 +1546,13 @@ impl Service {
                 let destination = self.write(path, &bytes)?;
                 json!({"path":destination,"bytes":bytes.len(),"format":crate::portable_save::VERSION,"world_changed":false,"validated":true})
             }
+            Command::PreparePlanetGroundcover {runtime_path,environment_path,grass_config_path,grass_sources_path,path}=>{
+                if self.engine.playing || self.remote_client() {return Err(invalid("Groundcover preparation requires a paused local authoring session"));}
+                self.resolve(path)?;
+                let (bytes,report)=crate::planet::groundcover::prepare(&self.root,runtime_path,environment_path,grass_config_path,grass_sources_path)?;
+                let destination=self.write(path,&bytes)?;
+                json!({"path":destination,"bytes":bytes.len(),"prepared":true,"world_changed":false,"mask":report})
+            }
             Command::PreparePlanetGrass {config,sources,path}=>{
                 if self.engine.playing || self.remote_client() {return Err(invalid("Grass preparation requires a paused local editor"));}
                 let bytes=crate::planet::grass::prepare(*config,sources)?;
