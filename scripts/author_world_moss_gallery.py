@@ -33,6 +33,7 @@ def main():
         initial = c.call('inspect')
         prefix = 'ancestral_study'
         layer = json.loads((ROOT / 'artifacts/species/ancestral-colors/wine_44.ignis-botany').read_bytes())['settings']['moss_layer']
+        layer['material'] = json.loads((ROOT / 'assets/materials/moss/forest.recipe.json').read_text())
         layer['seed'] = 38491
         layer['habitat'] = json.loads((ROOT / 'examples/moss-habitat.json').read_text())
         environment = json.loads((ROOT / 'examples/moss-world-environment.json').read_text())
