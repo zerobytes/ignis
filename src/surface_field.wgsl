@@ -6,6 +6,7 @@ struct BladeVertex {root:vec4<f32>,center:vec4<f32>};
 @group(1) @binding(2) var<uniform> field:FieldParams;
 @group(1) @binding(3) var<storage,read> blade_vertices:array<BladeVertex>;
 @group(1) @binding(4) var<storage,read> planting_mask:array<u32>;
+@group(1) @binding(5) var<storage,read> field_commands:array<vec4<u32>>;
 fn field_hash(value:u32)->u32{var x=value;x^=x>>16u;x*=0x7feb352du;x^=x>>15u;x*=0x846ca68bu;return x^(x>>16u);}
 fn terrain_at(p:vec2<u32>)->f32{
     let side=field.grid.z;
@@ -116,4 +117,25 @@ fn field_surface(block:vec4<u32>,vertex:u32,shadow:bool)->VertexOut{
     let color=shade_surface(v,true).color;
     if outside_horizon(in.world){discard;}
     return vec4<f32>(color,1.0);
+}
+
+// The index list is stored once per template. Instance identity selects a
+// planting slot inside the existing spatial block, without expanded indices.
+fn shared_field_surface(occurrence:u32,template_vertex:u32,shadow:bool)->VertexOut {
+    let slots=field.grid.z*field.grid.z;
+    let block=field_commands[occurrence/slots];
+    let vertex=template_vertex+(occurrence%slots)*field.levels[block.w].y;
+    return field_surface(block,vertex,shadow);
+}
+@vertex fn vs_field_shared(@builtin(instance_index) occurrence:u32,
+    @builtin(vertex_index) template_vertex:u32)->VertexOut {
+    return shared_field_surface(occurrence,template_vertex,false);
+}
+@vertex fn vs_field_shared_shadow(@builtin(instance_index) occurrence:u32,
+    @builtin(vertex_index) template_vertex:u32)->ShadowOut {
+    let v=shared_field_surface(occurrence,template_vertex,true);
+    var out:ShadowOut;out.clip=globals.shadow_projection*vec4<f32>(v.world,1.0);
+    out.rest=v.rest;out.material=0u;
+    if v.world.y < -900000.0 {out.clip=vec4<f32>(2.0,2.0,2.0,1.0);}
+    return out;
 }

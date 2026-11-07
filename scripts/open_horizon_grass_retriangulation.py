@@ -15,6 +15,8 @@ def main():
                         help='Use the previous recipe-derived templates instead')
     parser.add_argument('--coarse', action='store_true',
                         help='Use sampled support triangles for distant levels')
+    parser.add_argument('--shared-template', action='store_true',
+                        help='Reuse one index template across planting instances')
     args = parser.parse_args()
     if args.source and args.coarse:
         parser.error('--source and --coarse are mutually exclusive')
@@ -37,6 +39,7 @@ def main():
             os.environ.pop(key)
     os.environ['IGNIS_HORIZON_GRASS_RETRIANGULATE'] = '0' if args.source else '1'
     os.environ['IGNIS_HORIZON_GRASS_COARSE'] = '1' if args.coarse else '0'
+    os.environ['IGNIS_HORIZON_FIELD_SHARED'] = '1' if args.shared_template else '0'
     manifest = json.loads((project / 'world/mundo.grass-sources.json').read_text())
     sources = []
     for part in manifest['components']:
@@ -60,6 +63,7 @@ def main():
         c.call('play')
         result = {'pid': c.process.pid, 'retriangulation': not args.source,
                   'coarse': args.coarse,
+                  'shared_template_requested': args.shared_template,
                   'controls': 'Click to look; WASD walk; Shift run; P pause; F3 FPS; Esc release'}
         stamp.write_text(json.dumps(result, indent=2) + '\n')
         print(json.dumps(result))
