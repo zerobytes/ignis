@@ -138,3 +138,24 @@ edit only that placement regenerated and the other three remained ready. The
 saved scene reopened with all four ready; standalone source save contained zero
 prepared placement records. Images were inspected directly. This establishes the
 authoring/persistence flow, not an FPS result or acceptance of the full tree art.
+
+For an interactive review with the complete existing ancestral tree, use
+`python3 scripts/author_world_moss_gallery.py --open`. It preserves the prior
+scene and writes `artifacts/world-moss-gallery/current.scene.json`. Two copies
+share the wood/foliage and have independent world-prepared coatings at 0 and
+120 degrees. The review window starts with native mouse/WASD inspection flight;
+Space/C move vertically and Shift increases speed. Its inspection player is
+session-only and is not written into the saved asset.
+
+The static coating compiler discards only faces whose final f32 area is exactly
+zero after clipping, cushion displacement and scale conversion. Refining a thin
+border can otherwise produce a valid intermediate triangle which collapses in
+the stored representation. Small nonzero-area faces and legacy botanical bakes
+are retained; bark geometry/material coordinates are untouched. A completely
+unrepresentable coating remains an error rather than silently dropping coverage.
+
+Complete-tree authoring run (`bc2af18466a84d05`): both world coatings prepared
+successfully; final f32 regularization omitted 2 and 4 zero-area faces. The
+complete comparison was saved, overview/base images inspected, and the native
+window reported inspection flight active with mouse/WASD, 12 m/s movement and
+45 m/s fast movement. No runtime FPS measurement is claimed.

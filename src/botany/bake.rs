@@ -2124,7 +2124,20 @@ pub fn compile_static_moss(recipe:&Recipe, wood:&meshes::Geometry, foliage:Optio
     moss_layer::append(&wood,&foliage,&[],recipe,None,&mut document)?;
     let mut asset=document.assets.pop().ok_or_else(||invalid("A moss layer is required for static coating preparation"))?;
     // Material coordinates stay in metric local space for fixed world texel size.
-    for p in &mut Arc::make_mut(&mut asset.geometry).positions {*p=p.map(|v|v/scale);}
+    let geometry=Arc::make_mut(&mut asset.geometry);
+    for p in &mut geometry.positions {*p=p.map(|v|v/scale);}
+    // Clipping and cushion subdivision can create a sliver that collapses
+    // after the final f32 displacement/scale conversion. It has no represented
+    // surface area: omit precisely those faces, without removing small valid
+    // triangles or changing the support, material coordinates or other bakes.
+    let before=geometry.triangles.len();
+    geometry.triangles.retain(|t| {
+        let [a,b,c]=t.map(|i|glam::Vec3::from_array(geometry.positions[i as usize]));
+        (b-a).cross(c-a).length_squared()>0.
+    });
+    if geometry.triangles.len()!=before {
+        eprintln!("World moss: omitted {} zero-area f32 faces after final displacement",before-geometry.triangles.len());
+    }
     asset.validate()?;
     Ok(asset)
 }
