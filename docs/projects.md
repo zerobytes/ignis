@@ -1,5 +1,9 @@
 # Projetos e cenas no editor
 
+O painel **Conteúdo** navega pelas pastas e arquivos reais do projeto, com árvore
+de pastas, caminho navegável, busca na pasta atual, filtros por tipo, lista/ícones
+e detalhes. Contrato e limites em [content-browser.md](content-browser.md).
+
 Atualização07/11: cenas abrem em abas independentes, por duplo clique, Enter ou
 ação explícita. Um clique apenas seleciona no navegador com ícones/tipos/estado.
 Trocar de aba preserva a cena e seu histórico em memória; fechar/trocar projeto

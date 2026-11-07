@@ -490,6 +490,8 @@ pub enum Command {
         height: u32,
     },
     InspectProject,
+    BrowseProjectContent { query: crate::project_content::Query },
+    CreateContentFolder { folder: String, name: String },
     BrowseProjectDirectory {
         query: crate::project_browser::Query,
     },

@@ -292,6 +292,7 @@ impl Service {
             doc.path = Some(path);
             doc.saved = doc.engine.revision;
         }
+        self.content_revision = self.content_revision.wrapping_add(1);
         Ok(json!({"path":dest,"revision":revision,"document":id,"saved":"authoring_scene"}))
     }
     pub(crate) fn close_scene_document(&mut self, id: u64, discard: bool) -> Result<Value> {

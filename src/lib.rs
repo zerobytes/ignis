@@ -122,6 +122,7 @@ pub mod mesh_panel;
 
 pub mod project;
 pub mod project_browser;
+pub mod project_content;
 
 pub mod mesh_tools;
 
