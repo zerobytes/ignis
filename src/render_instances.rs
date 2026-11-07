@@ -184,6 +184,7 @@ pub(crate) struct Gpu {
     transparent: [wgpu::RenderPipeline; 3],
     full: wgpu::RenderPipeline,
     full_reverse: [wgpu::RenderPipeline; 3],
+    inspection_reverse: Option<[wgpu::RenderPipeline; 5]>,
     planet: wgpu::RenderPipeline,
     planet_compact: wgpu::RenderPipeline,
     reverse_z: bool,
@@ -550,6 +551,15 @@ impl Gpu {
                 pipeline(false, false, true, 0, false, true, false),
                 pipeline(false, false, true, 1, false, true, false),
             ],
+            inspection_reverse: crate::render::Clip::inspection_reverse_requested().then(|| {
+                [
+                    pipeline(false, false, true, 3, false, true, false),
+                    pipeline(false, false, true, 5, false, true, false),
+                    pipeline(false, false, false, 4, false, true, false),
+                    pipeline(false, false, true, 4, false, true, false),
+                    pipeline(false, false, true, 6, false, true, false),
+                ]
+            }),
             planet: pipeline(false, false, false, 0, false, true, true),
             planet_compact: pipeline(false, false, true, 0, false, true, true),
             reverse_z: false,
@@ -860,7 +870,7 @@ impl Gpu {
                     self.prepare_anatomy
                         && !frame.meshes.dynamic_material_assets.contains(&asset.id)
                         && self.compact_vertices
-                        && !self.reverse_z
+                        && (!self.reverse_z || self.inspection_reverse.is_some())
                         && planet.is_none()
                         && color.is_none()
                         && level.is_none()
@@ -1913,6 +1923,8 @@ impl Gpu {
             pass.set_pipeline(if batch.key.anatomy != 0 {
                 if shadow {
                     &self.shadow_anatomy
+                } else if self.reverse_z && self.inspection_reverse.is_some() {
+                    &self.inspection_reverse.as_ref().unwrap()[usize::from(batch.fixed_recipe)]
                 } else if batch.fixed_recipe {
                     &self.full_anatomy_fixed
                 } else {
@@ -1925,13 +1937,19 @@ impl Gpu {
                     &self.planet
                 }
             } else if !shadow && !transparent && self.reverse_z {
-                &self.full_reverse[if minimal {
-                    2
-                } else if compact {
-                    1
+                if batch.fixed_recipe && self.inspection_reverse.is_some() {
+                    &self.inspection_reverse.as_ref().unwrap()[if compact { 3 } else { 2 }]
+                } else if minimal && batch.opaque_no_discard && self.inspection_reverse.is_some() {
+                    &self.inspection_reverse.as_ref().unwrap()[4]
                 } else {
-                    0
-                }]
+                    &self.full_reverse[if minimal {
+                        2
+                    } else if compact {
+                        1
+                    } else {
+                        0
+                    }]
+                }
             } else if transparent {
                 &self.transparent[if minimal {
                     2
