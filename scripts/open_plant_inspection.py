@@ -22,7 +22,15 @@ def main():
     parser.add_argument('--speed', type=float, default=8)
     parser.add_argument('--fast-speed', type=float, default=35)
     parser.add_argument('--binary', type=Path)
+    parser.add_argument('--light-config', type=Path,
+                        help='Session-only Light JSON inside the project')
     args = parser.parse_args()
+    light = None
+    if args.light_config:
+        light_path = (ROOT / args.light_config).resolve()
+        if not light_path.is_relative_to(ROOT) or not light_path.is_file():
+            parser.error('Choose an existing lighting configuration inside the project')
+        light = json.loads(light_path.read_text())
     scene = (ROOT / args.scene).resolve()
     if not scene.is_file() or not scene.is_relative_to(ROOT):
         parser.error('Choose an existing scene inside the project root')
@@ -50,6 +58,8 @@ def main():
         c.request('initialize', dict(protocolVersion='2025-11-25', capabilities={},
                                     clientInfo=dict(name='plant-inspection', version='1')))
         c.request('notifications/initialized', notification=True)
+        if light is not None:
+            c.call('set_light', light=light)
         c.call('set_viewport_performance', settings=dict(enabled=False, vsync=False))
         # A session-only controller gives the existing native flight API an owner.
         # First-person presentation hides its body; plant geometry is unchanged.
@@ -73,6 +83,7 @@ def main():
         result = dict(pid=c.process.pid, binary=str(binary), scene=str(scene.relative_to(ROOT)),
                       view=c.call('inspect_player_view'), flight=c.call('inspect_inspection_flight'),
                       controls='Click+mouse look; WASD move; Space up; C down; Shift fast; Ctrl slow; Esc release; F3 FPS',
+                      lighting_override=light,
                       source_saved=False)
         stamp.write_text(json.dumps(result, indent=2) + '\n')
         print(json.dumps(result))
