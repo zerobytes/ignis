@@ -2,6 +2,18 @@
 use super::*;
 use crate::{mesh_tools, meshes};
 use glam::{Mat4, Quat, Vec3};
+pub(super) fn stochastic_controls(ui: &mut egui::Ui, r: &mut crate::materials::recipe::Recipe) {
+    let mut enabled = r.anti_tiling.is_some();
+    if ui.checkbox(&mut enabled, "Texture bombing · quebrar repetição").changed() {
+        r.anti_tiling = enabled.then(Default::default);
+        if enabled { r.relief = crate::materials::recipe::Relief::Bump; }
+    }
+    if let Some(settings) = &mut r.anti_tiling {
+        ui.add(egui::DragValue::new(&mut settings.seed).prefix("Semente da distribuição "));
+        ui.checkbox(&mut settings.rotate, "Variar a rotação dos trechos");
+        ui.add(egui::Slider::new(&mut settings.blend_power, 2. ..=8.).text("Contraste da mistura"));
+    }
+}
 #[derive(Default)]
 pub(super) struct State {
     pub sculpt: bool,
@@ -2441,6 +2453,7 @@ fn material_recipe_ui(
             ui.add(egui::DragValue::new(&mut r.seed));
         });
         ui.checkbox(&mut r.unique_instances, "Variação estável por objeto");
+        stochastic_controls(ui, r);
         let mut triplanar=r.mapping==crate::materials::recipe::Mapping::Triplanar;
         if ui.checkbox(&mut triplanar,"Projeção triplanar sem costuras").changed(){r.mapping=if triplanar{crate::materials::recipe::Mapping::Triplanar}else{Default::default()};if triplanar{r.relief=crate::materials::recipe::Relief::Bump;}}
         let mut fiber = matches!(r.mapping, crate::materials::recipe::Mapping::Fiber { .. });
@@ -2523,7 +2536,7 @@ fn material_recipe_ui(
                         });
                     design_ui::field(ui, "Frequência", |ui| {
                         for v in &mut layer.frequency {
-                            ui.add(egui::DragValue::new(v).range(1..=64));
+                            ui.add(egui::DragValue::new(v).range(1..=if layer.field==Field::Moss {256} else {64}));
                         }
                     });
                     design_ui::field(ui, "Semente da camada", |ui| {

@@ -33,7 +33,7 @@ impl Default for Layer {
             thickness_m: 0.0075,
             edge_width_m: 0.025,
             textured: true,
-            resolution: 512,
+            resolution: 1024,
             material,
         }
     }

@@ -157,6 +157,8 @@ fn screen_normals(filter: &NormalFilter) -> bool {
 #[serde(deny_unknown_fields)]
 pub struct Recipe {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anti_tiling: Option<super::stochastic::Settings>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub anatomy: Option<Arc<super::anatomy::Domain>>,
     #[serde(default, skip_serializing_if = "Mapping::is_planar")]
     pub mapping: Mapping,
@@ -182,6 +184,7 @@ pub struct Recipe {
 impl Default for Recipe {
     fn default() -> Self {
         Self {
+            anti_tiling: None,
             anatomy: None,
             mapping: Mapping::Planar,
             marble: None,
@@ -248,6 +251,19 @@ impl Procedural {
                 "Triplanar material mapping requires opaque bump relief without anatomical charts",
             ));
         }
+        if let Some(settings) = &r.anti_tiling {
+            settings.validate()?;
+            if r.anatomy.is_some()
+                || matches!(r.mapping, Mapping::Fiber { .. })
+                || r.relief != Relief::Bump
+                || r.base.response[2] != 1.
+                || r.layers.iter().any(|l| l.target.response[2] != 1.)
+            {
+                return Err(invalid(
+                    "Stochastic tiling requires opaque bump relief and planar/triplanar coordinates",
+                ));
+            }
+        }
         if let Some(m) = &r.marble {
             m.validate()?;
         }
@@ -276,7 +292,9 @@ impl Procedural {
         }
         for l in &r.layers {
             if !l.target.valid()
-                || l.frequency.iter().any(|f| !(1..=64).contains(f))
+                || l.frequency
+                    .iter()
+                    .any(|f| !(1..=if l.field == Field::Moss { 256 } else { 64 }).contains(f))
                 || l.warp_frequency.iter().any(|f| !(1..=64).contains(f))
                 || !(1..=4).contains(&l.octaves)
                 || !l.warp.is_finite()
@@ -289,7 +307,7 @@ impl Procedural {
                 || !(0. ..=1.).contains(&l.strength)
             {
                 return Err(invalid(
-                    "Invalid procedural layer: field/warp frequency1..64, octaves1..4, ordered mask0..1, warp/strength0..1",
+                    "Invalid procedural layer: field frequency1..64 (moss1..256), warp frequency1..64, octaves1..4, ordered mask0..1, warp/strength0..1",
                 ));
             }
         }
@@ -380,6 +398,12 @@ impl Procedural {
         })
     }
     pub fn sample(&self, uv: [f32; 2], footprint: f32) -> Sample {
+        self.recipe.anti_tiling.as_ref().map_or_else(
+            || self.sample_tile(uv, footprint),
+            |s| s.sample(self, uv, footprint),
+        )
+    }
+    pub(super) fn sample_tile(&self, uv: [f32; 2], footprint: f32) -> Sample {
         if let Some(f) = &self.fixed {
             f.sample(uv, footprint)
         } else {
@@ -441,14 +465,22 @@ impl Procedural {
     }
 }
 impl Sample {
-    fn zeroed_value() -> Self {
+    pub(super) fn zeroed_value() -> Self {
         Self {
             color_roughness: [0.; 4],
             response: [0.; 4],
             emission: [0.; 4],
         }
     }
-    fn add_scaled(&mut self, b: Self, scale: f32) {
+    pub(super) fn scale(mut self, factor: f32) -> Self {
+        for i in 0..4 {
+            self.color_roughness[i] *= factor;
+            self.response[i] *= factor;
+            self.emission[i] *= factor;
+        }
+        self
+    }
+    pub(super) fn add_scaled(&mut self, b: Self, scale: f32) {
         for i in 0..4 {
             self.color_roughness[i] += b.color_roughness[i] * scale;
             self.response[i] += b.response[i] * scale;
@@ -590,6 +622,14 @@ fn field(uv: [f32; 2], n: [i32; 2], seed: u32, kind: Field, aa: f32) -> f32 {
 }
 impl Recipe {
     pub(crate) fn required_scene_version(&self) -> u32 {
+        if self.anti_tiling.is_some()
+            || self
+                .layers
+                .iter()
+                .any(|l| l.field == Field::Moss && l.frequency.iter().any(|&f| f > 64))
+        {
+            return super::stochastic::SCENE_VERSION;
+        }
         if self.mapping == Mapping::Triplanar || self.layers.iter().any(|l| l.field == Field::Moss)
         {
             return 131;
@@ -739,6 +779,9 @@ pub(crate) fn storage_bytes(source: &[super::Material]) -> u64 {
                     (p.recipe.layers.len() * 96 + p.recipe.program_words() * 16) as u64,
                     |f| (f.samples.len() * 48) as u64,
                 ));
+            if p.recipe.anti_tiling.is_some() {
+                bytes = bytes.saturating_add(16);
+            }
             if let Some(d) = &p.recipe.anatomy {
                 bytes = bytes.saturating_add(d.storage_words() as u64 * 16);
             }
@@ -838,6 +881,16 @@ pub(crate) fn pack(source: &[super::Material]) -> (Vec<super::GpuMaterial>, Vec<
                             l.target.emission,
                         ]);
                     }
+                }
+                if let Some(settings) = &r.anti_tiling {
+                    let relative = data.len() as u32 - offset + 2;
+                    data[offset as usize][3] = relative as f32;
+                    data.push([
+                        (settings.seed & 65535) as f32,
+                        (settings.seed >> 16) as f32,
+                        settings.blend_power,
+                        u8::from(settings.rotate) as f32,
+                    ]);
                 }
                 let anatomy = if let Some(d) = &r.anatomy {
                     let at = data.len() as u32;

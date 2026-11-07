@@ -22,7 +22,7 @@ impl Service {
         }
         let old = self.botanical_recipe(prefix)?;
         let mut next = old.clone();
-        next.version = next.version.max(27);
+        next.version = next.version.max(b::VERSION);
         next.settings.moss_layer = settings;
         if next.settings.moss_layer.is_some()
             && let Some(p) = &mut next.settings.surface

@@ -33,7 +33,7 @@ pub(crate) mod surface_clocks;
 pub mod wood_bundle;
 pub mod wood_details;
 pub mod wood_surface;
-pub const VERSION: u16 = 27;
+pub const VERSION: u16 = 28;
 pub const LIVING_SCENE_VERSION: u32 = 121;
 fn one() -> f64 {
     1.
@@ -806,6 +806,9 @@ impl Recipe {
                 return Err(invalid(
                     "Independent moss layers require botanical recipe27",
                 ));
+            }
+            if layer.material.required_scene_version() >= crate::materials::stochastic::SCENE_VERSION && self.version < 28 {
+                return Err(invalid("Stochastic botanical coatings require recipe28"));
             }
             layer.validate()?;
             if s.surface.as_ref().is_some_and(|p| p.moss.is_some()) {

@@ -11,6 +11,7 @@ pub mod marble;
 pub mod preview;
 pub mod recipe;
 pub mod rock;
+pub mod stochastic;
 mod surface;
 pub use surface::{BlendMode, Coverage, Glass, Surface};
 
