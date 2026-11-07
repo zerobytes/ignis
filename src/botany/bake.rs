@@ -155,7 +155,7 @@ pub(super) fn curve(points: &[DVec3], u: f64) -> (DVec3, DVec3) {
         + m1 * (3. * t * t - 2. * t);
     (p, d.normalize_or_zero())
 }
-fn frames(points: &[DVec3], n: DVec3, steps: usize, twist: f64) -> Result<Vec<Frame>> {
+pub(super) fn frames(points: &[DVec3], n: DVec3, steps: usize, twist: f64) -> Result<Vec<Frame>> {
     let mut out: Vec<Frame> = Vec::with_capacity(steps + 1);
     for i in 0..=steps {
         let (p, t) = curve(points, i as f64 / steps as f64);
@@ -777,12 +777,13 @@ impl Joint {
         }
     }
 }
-fn junctions(poses: &[Pose], recipe: &Recipe) -> Result<Vec<Joint>> {
+fn junctions(poses: &[Pose], recipe: &Recipe, skin: Option<&super::wood_bundle::Skin>) -> Result<Vec<Joint>> {
     let mut result: Vec<Joint> = vec![];
     for (child, p) in poses.iter().enumerate() {
         let Some(parent) = p.parent else {
             continue;
         };
+        if skin.is_some_and(|s| s.axes[parent] || s.axes[child]) {continue;}
         if p.width > 0.
             || poses[parent].width > 0.
             || recipe.source.organs[p.source].connection != Connection::Graft
@@ -900,6 +901,7 @@ fn junctions(poses: &[Pose], recipe: &Recipe) -> Result<Vec<Joint>> {
     let mut forks: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
     for (i, p) in poses.iter().enumerate() {
         if recipe.source.organs[p.source].connection == Connection::Fork {
+            if skin.is_some_and(|s|s.axes[i] || s.axes[p.parent.unwrap()]) {continue;}
             forks.entry(p.parent.unwrap()).or_default().push(i);
         }
     }
@@ -1012,6 +1014,7 @@ fn junctions(poses: &[Pose], recipe: &Recipe) -> Result<Vec<Joint>> {
         else {
             continue;
         };
+        if skin.is_some_and(|s|s.axes[parent]) {continue;}
         let roots: Vec<_> = poses
             .iter()
             .enumerate()
@@ -1868,10 +1871,10 @@ pub fn compile(recipe: &Recipe) -> Result<Compiled> {
     }
     let skin = super::wood_bundle::Skin::new(&poses, recipe)?;
     let surface = super::surface::build(recipe, &poses, skin.as_ref())?;
-    let joints = if skin.is_some() {
+    let joints = if skin.is_some() && !recipe.settings.cable_network.as_ref().is_some_and(|cfg|cfg.analytic_crown) {
         vec![]
     } else {
-        junctions(&poses, recipe)?
+        junctions(&poses, recipe, skin.as_ref())?
     };
     let mut builders = [Builder::new(), Builder::new()];
     for (i, p) in poses.iter().enumerate() {

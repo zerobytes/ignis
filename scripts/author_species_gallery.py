@@ -18,6 +18,7 @@ def main():
     parser.add_argument('--palette',type=Path,help='JSON variants with seed, prefix and leaf appearance settings')
     parser.add_argument('--keep-scene',help='Load and preserve this scene before adding new individuals')
     parser.add_argument('--row-z',type=float,default=0,help='Depth of the new gallery row')
+    parser.add_argument('--branches-of',help='Capture this new individual without foliage, without changing the saved scene')
     parser.add_argument('--open',action='store_true',help='Open this gallery in a separate navigable window')
     args=parser.parse_args()
     out=ROOT/args.output;out.mkdir(parents=True,exist_ok=True)
@@ -36,6 +37,8 @@ def main():
             initial=c.call('inspect')
             c.call('edit_scene',edits=[dict(op='remove',id=e['id']) for e in initial['scene']['entities']])
         variants=json.loads((ROOT/args.palette).read_text())['variants'] if args.palette else [dict(seed=s,prefix=f'individual_{i}') for i,s in enumerate(args.seeds)]
+        if args.branches_of and not any(v['prefix']==args.branches_of for v in variants):
+            parser.error('--branches-of must name an individual in the new gallery row')
         profile=json.loads((ROOT/args.profile).read_text())
         bounds=[]
         for i,variant in enumerate(variants):
@@ -64,6 +67,22 @@ def main():
         reports.append(dict(camera=dict(eye=eye,target=center,fov=45)))
         capture=c.call('capture',path=f'{args.output}/gallery.png',width=1600,height=1000)
         (out/'observations.json').write_text(json.dumps(dict(profile=args.profile,retained_scene=args.keep_scene,individuals=reports,capture=capture),indent=2)+'\n')
+        if args.branches_of:
+            item=next(r for r in reports if r.get('prefix')==args.branches_of)
+            source=json.loads((out/f'{args.branches_of}.ignis-botany').read_text())
+            source['settings']['leaf_density']=0
+            temporary=out/'branch-inspection-source.ignis-botany'
+            temporary.write_text(json.dumps(source,separators=(',',':')))
+            try:
+                c.call('botany',operation=dict(kind='load',path=str(temporary.relative_to(ROOT)),publish=True))
+                a=item['compiled']['bounds_min'];b=item['compiled']['bounds_max']
+                target=[(a[j]+b[j])/2 for j in range(3)]
+                span=max(b[j]-a[j] for j in range(3));rise=b[1]-a[1]
+                detail_eye=[target[0]+span*.65,target[1]+rise*.2,target[2]+span*.95]
+                c.call('set_camera',camera=dict(position=detail_eye,target=target,fov_degrees=45))
+                c.call('capture',path=f'{args.output}/branches.png',width=1200,height=1200)
+            finally:
+                temporary.unlink(missing_ok=True)
     finally:
         c.close()
     if args.open:

@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "id": "ancestral_cables",
   "name": "Ancestral de cordões · copa ampla",
   "rules": [
@@ -49,7 +49,29 @@
         "max": 0
       },
       "expansion_years": 2,
-      "role": "axis"
+      "role": "axis",
+      "rest_curve": {
+        "field": {
+          "base": [
+            0.012,
+            0.006
+          ],
+          "tip": [
+            -0.009,
+            0.007
+          ],
+          "twist": 0.008,
+          "sag": 0,
+          "tropism": 0,
+          "irregularity": 0.003,
+          "frequency": 1.1
+        },
+        "strength": {
+          "min": 0.8,
+          "max": 1.2
+        },
+        "mirror_binormal": true
+      }
     },
     {
       "id": "primary",
@@ -60,38 +82,38 @@
       },
       "insertion": {
         "min": 0.3,
-        "max": 0.95
+        "max": 0.78
       },
       "length_m": {
-        "min": 24,
-        "max": 40
+        "min": 9,
+        "max": 14
       },
       "size": {
         "min": 0.9,
         "max": 1.1
       },
       "parent_radius_ratio": {
-        "min": 0.18,
-        "max": 0.34
+        "min": 0.4,
+        "max": 0.55
       },
       "inclination_radians": {
-        "min": 1.2,
-        "max": 1.7
+        "min": 1.12,
+        "max": 1.65
       },
       "azimuth_step": 2.3999632297,
       "azimuth_jitter": 0.6,
       "insertion_jitter": 0.8,
-      "curvature": 0.4,
-      "torsion": 0.1,
-      "tropism": 0.2,
+      "curvature": 0.15,
+      "torsion": 0.06,
+      "tropism": 0.08,
       "shape": {
         "kind": "axis",
         "radius": 0.1,
-        "tip_ratio": 0.2,
+        "tip_ratio": 0.62,
         "ellipticity": 1.0
       },
       "connection": "graft",
-      "taper_power": 1.1,
+      "taper_power": 0.8,
       "density": 650,
       "young": 3000000000.0,
       "shear": 660000000.0,
@@ -100,49 +122,156 @@
         "max": 1.5
       },
       "expansion_years": 2,
-      "role": "axis"
+      "role": "axis",
+      "rest_curve": {
+        "field": {
+          "base": [
+            0.015,
+            0.1
+          ],
+          "tip": [
+            -0.025,
+            0.07
+          ],
+          "twist": 0.008,
+          "sag": 0,
+          "tropism": 0.02,
+          "irregularity": 0.012,
+          "frequency": 1.1
+        },
+        "strength": {
+          "min": 0.8,
+          "max": 1.2
+        },
+        "mirror_binormal": true
+      },
+      "upright_inclination_radians": {
+        "min": 1.1,
+        "max": 1.5
+      }
+    },
+    {
+      "id": "framework",
+      "parent": "primary",
+      "count": {
+        "min": 2,
+        "max": 2
+      },
+      "insertion": {
+        "min": 1,
+        "max": 1
+      },
+      "length_m": {
+        "min": 8,
+        "max": 14
+      },
+      "size": {
+        "min": 0.9,
+        "max": 1.1
+      },
+      "parent_radius_ratio": {
+        "min": 0.62,
+        "max": 0.72
+      },
+      "inclination_radians": {
+        "min": 0.55,
+        "max": 1.1
+      },
+      "azimuth_step": 3.141592653589793,
+      "azimuth_jitter": 0.25,
+      "insertion_jitter": 0,
+      "curvature": 0.15,
+      "torsion": 0.06,
+      "tropism": 0.08,
+      "shape": {
+        "kind": "axis",
+        "radius": 0.1,
+        "tip_ratio": 0.62,
+        "ellipticity": 1.0
+      },
+      "connection": "fork",
+      "taper_power": 0.8,
+      "density": 650,
+      "young": 3000000000.0,
+      "shear": 660000000.0,
+      "born_years": {
+        "min": 0,
+        "max": 1.5
+      },
+      "expansion_years": 2,
+      "role": "axis",
+      "rest_curve": {
+        "field": {
+          "base": [
+            0.04,
+            0.095
+          ],
+          "tip": [
+            -0.03,
+            0.055
+          ],
+          "twist": 0.008,
+          "sag": 0,
+          "tropism": 0.035,
+          "irregularity": 0.015,
+          "frequency": 1.1
+        },
+        "strength": {
+          "min": 0.8,
+          "max": 1.2
+        },
+        "mirror_binormal": true
+      },
+      "upright_inclination_radians": {
+        "min": 0.9,
+        "max": 1.5
+      },
+      "azimuth_phase": {
+        "min": 1.15,
+        "max": 1.99
+      }
     },
     {
       "id": "secondary",
-      "parent": "primary",
+      "parent": "framework",
       "count": {
-        "min": 4,
-        "max": 7
+        "min": 2,
+        "max": 2
       },
       "insertion": {
-        "min": 0.25,
-        "max": 0.95
+        "min": 1,
+        "max": 1
       },
       "length_m": {
-        "min": 6,
-        "max": 13.5
+        "min": 5,
+        "max": 9
       },
       "size": {
         "min": 0.9,
         "max": 1.1
       },
       "parent_radius_ratio": {
-        "min": 0.15,
-        "max": 0.3
+        "min": 0.62,
+        "max": 0.72
       },
       "inclination_radians": {
-        "min": 0.5,
-        "max": 1.4
+        "min": 0.55,
+        "max": 1.1
       },
-      "azimuth_step": 2.3999632297,
-      "azimuth_jitter": 0.6,
-      "insertion_jitter": 0.8,
-      "curvature": 0.4,
-      "torsion": 0.1,
-      "tropism": 0.2,
+      "azimuth_step": 3.141592653589793,
+      "azimuth_jitter": 0.25,
+      "insertion_jitter": 0,
+      "curvature": 0.15,
+      "torsion": 0.06,
+      "tropism": 0.08,
       "shape": {
         "kind": "axis",
         "radius": 0.1,
-        "tip_ratio": 0.2,
+        "tip_ratio": 0.6,
         "ellipticity": 1.0
       },
-      "connection": "graft",
-      "taper_power": 1.1,
+      "connection": "fork",
+      "taper_power": 0.8,
       "density": 650,
       "young": 3000000000.0,
       "shear": 660000000.0,
@@ -151,49 +280,79 @@
         "max": 1.5
       },
       "expansion_years": 2,
-      "role": "axis"
+      "role": "axis",
+      "rest_curve": {
+        "field": {
+          "base": [
+            0.04,
+            0.095
+          ],
+          "tip": [
+            -0.03,
+            0.055
+          ],
+          "twist": 0.008,
+          "sag": 0,
+          "tropism": 0.035,
+          "irregularity": 0.015,
+          "frequency": 1.1
+        },
+        "strength": {
+          "min": 0.8,
+          "max": 1.2
+        },
+        "mirror_binormal": true
+      },
+      "upright_inclination_radians": {
+        "min": 0.8,
+        "max": 1.4
+      },
+      "azimuth_phase": {
+        "min": 1.15,
+        "max": 1.99
+      }
     },
     {
       "id": "shoot",
       "parent": "secondary",
       "count": {
-        "min": 6,
-        "max": 9
+        "min": 2,
+        "max": 2
       },
       "insertion": {
-        "min": 0.25,
-        "max": 0.95
+        "min": 1,
+        "max": 1
       },
       "length_m": {
-        "min": 1.5,
-        "max": 2.5
+        "min": 2.5,
+        "max": 5
       },
       "size": {
         "min": 0.9,
         "max": 1.1
       },
       "parent_radius_ratio": {
-        "min": 0.1,
-        "max": 0.2
+        "min": 0.62,
+        "max": 0.72
       },
       "inclination_radians": {
-        "min": 0.4,
-        "max": 1.5
+        "min": 0.55,
+        "max": 1.1
       },
-      "azimuth_step": 2.3999632297,
-      "azimuth_jitter": 0.6,
-      "insertion_jitter": 0.8,
-      "curvature": 0.4,
-      "torsion": 0.1,
-      "tropism": 0.2,
+      "azimuth_step": 3.141592653589793,
+      "azimuth_jitter": 0.25,
+      "insertion_jitter": 0,
+      "curvature": 0.15,
+      "torsion": 0.06,
+      "tropism": 0.08,
       "shape": {
         "kind": "axis",
         "radius": 0.1,
-        "tip_ratio": 0.2,
+        "tip_ratio": 0.5,
         "ellipticity": 1.0
       },
-      "connection": "graft",
-      "taper_power": 1.1,
+      "connection": "fork",
+      "taper_power": 0.8,
       "density": 650,
       "young": 3000000000.0,
       "shear": 660000000.0,
@@ -202,18 +361,129 @@
         "max": 1.5
       },
       "expansion_years": 2,
-      "role": "axis"
+      "role": "axis",
+      "rest_curve": {
+        "field": {
+          "base": [
+            0.04,
+            0.095
+          ],
+          "tip": [
+            -0.03,
+            0.055
+          ],
+          "twist": 0.008,
+          "sag": 0,
+          "tropism": 0.035,
+          "irregularity": 0.015,
+          "frequency": 1.1
+        },
+        "strength": {
+          "min": 0.8,
+          "max": 1.2
+        },
+        "mirror_binormal": true
+      },
+      "upright_inclination_radians": {
+        "min": 0.8,
+        "max": 1.4
+      },
+      "azimuth_phase": {
+        "min": 1.15,
+        "max": 1.99
+      }
     },
     {
-      "id": "leaf",
+      "id": "twig",
       "parent": "shoot",
       "count": {
-        "min": 30,
-        "max": 45
+        "min": 2,
+        "max": 2
       },
       "insertion": {
-        "min": 0.25,
-        "max": 0.95
+        "min": 1,
+        "max": 1
+      },
+      "length_m": {
+        "min": 1.3,
+        "max": 3
+      },
+      "size": {
+        "min": 0.9,
+        "max": 1.1
+      },
+      "parent_radius_ratio": {
+        "min": 0.62,
+        "max": 0.72
+      },
+      "inclination_radians": {
+        "min": 0.55,
+        "max": 1.1
+      },
+      "azimuth_step": 3.141592653589793,
+      "azimuth_jitter": 0.25,
+      "insertion_jitter": 0,
+      "curvature": 0.15,
+      "torsion": 0.06,
+      "tropism": 0.08,
+      "shape": {
+        "kind": "axis",
+        "radius": 0.1,
+        "tip_ratio": 0.16,
+        "ellipticity": 1.0
+      },
+      "connection": "fork",
+      "taper_power": 0.8,
+      "density": 650,
+      "young": 3000000000.0,
+      "shear": 660000000.0,
+      "born_years": {
+        "min": 0,
+        "max": 1.5
+      },
+      "expansion_years": 2,
+      "role": "axis",
+      "rest_curve": {
+        "field": {
+          "base": [
+            0.04,
+            0.095
+          ],
+          "tip": [
+            -0.03,
+            0.055
+          ],
+          "twist": 0.008,
+          "sag": 0,
+          "tropism": 0.035,
+          "irregularity": 0.015,
+          "frequency": 1.1
+        },
+        "strength": {
+          "min": 0.8,
+          "max": 1.2
+        },
+        "mirror_binormal": true
+      },
+      "upright_inclination_radians": {
+        "min": 0.8,
+        "max": 1.4
+      },
+      "azimuth_phase": {
+        "min": 1.15,
+        "max": 1.99
+      }
+    },
+    {
+      "id": "inner_leaf",
+      "parent": "secondary",
+      "count": {
+        "min": 25,
+        "max": 35
+      },
+      "insertion": {
+        "min": 0.1,
+        "max": 1.0
       },
       "length_m": {
         "min": 0.7,
@@ -236,7 +506,115 @@
       "tropism": 0.2,
       "shape": {
         "kind": "blade",
-        "width": 0.3,
+        "width": 0.36,
+        "thickness": 0.0003,
+        "fold": 0.1,
+        "cup": 0.06,
+        "outline": {
+          "kind": "strip",
+          "base_power": 0.6,
+          "tip_power": 0.4
+        }
+      },
+      "connection": "graft",
+      "taper_power": 1.1,
+      "density": 650,
+      "young": 3000000000.0,
+      "shear": 660000000.0,
+      "born_years": {
+        "min": 0,
+        "max": 1.5
+      },
+      "expansion_years": 2,
+      "role": "axis"
+    },
+    {
+      "id": "mid_leaf",
+      "parent": "shoot",
+      "count": {
+        "min": 35,
+        "max": 45
+      },
+      "insertion": {
+        "min": 0.1,
+        "max": 1.0
+      },
+      "length_m": {
+        "min": 0.7,
+        "max": 1.15
+      },
+      "size": {
+        "min": 0.9,
+        "max": 1.1
+      },
+      "parent_radius_ratio": null,
+      "inclination_radians": {
+        "min": 0.6,
+        "max": 1.6
+      },
+      "azimuth_step": 2.3999632297,
+      "azimuth_jitter": 0.6,
+      "insertion_jitter": 0.8,
+      "curvature": 0.4,
+      "torsion": 0.1,
+      "tropism": 0.2,
+      "shape": {
+        "kind": "blade",
+        "width": 0.36,
+        "thickness": 0.0003,
+        "fold": 0.1,
+        "cup": 0.06,
+        "outline": {
+          "kind": "strip",
+          "base_power": 0.6,
+          "tip_power": 0.4
+        }
+      },
+      "connection": "graft",
+      "taper_power": 1.1,
+      "density": 650,
+      "young": 3000000000.0,
+      "shear": 660000000.0,
+      "born_years": {
+        "min": 0,
+        "max": 1.5
+      },
+      "expansion_years": 2,
+      "role": "axis"
+    },
+    {
+      "id": "leaf",
+      "parent": "twig",
+      "count": {
+        "min": 40,
+        "max": 55
+      },
+      "insertion": {
+        "min": 0.1,
+        "max": 1.0
+      },
+      "length_m": {
+        "min": 0.7,
+        "max": 1.15
+      },
+      "size": {
+        "min": 0.9,
+        "max": 1.1
+      },
+      "parent_radius_ratio": null,
+      "inclination_radians": {
+        "min": 0.6,
+        "max": 1.6
+      },
+      "azimuth_step": 2.3999632297,
+      "azimuth_jitter": 0.6,
+      "insertion_jitter": 0.8,
+      "curvature": 0.4,
+      "torsion": 0.1,
+      "tropism": 0.2,
+      "shape": {
+        "kind": "blade",
+        "width": 0.36,
         "thickness": 0.0003,
         "fold": 0.1,
         "cup": 0.06,
@@ -517,7 +895,7 @@
       "root_fluting": 0.16,
       "cord_fluting": 0.08,
       "root_sink": 0.3,
-      "min_crown_radius": 0.05,
+      "min_crown_radius": 0.004,
       "split_events": 1,
       "split_gap": 0.7,
       "split_span": 0.2,
@@ -525,7 +903,8 @@
       "stem_steps": 18,
       "samples_per_edge": 10,
       "cell_m": 0.45,
-      "error_m": 0.002
+      "error_m": 0.002,
+      "analytic_crown": true
     },
     "surface": {
       "material": {
@@ -895,7 +1274,7 @@
     "leaf_length": 1.0,
     "leaf_width": 0.5,
     "leaf_density": 1.0,
-    "axis_samples": 12,
+    "axis_samples": 24,
     "blade_samples": 7,
     "blade_columns": 2,
     "sides": 12,
