@@ -92,10 +92,61 @@ pure graphics-API or geometry advantage. Unreal lighting/GI is also a different
 render workload. The earlier Ignis measurements remain in
 [moss-scene-cost.md](moss-scene-cost.md).
 
+## Isolated viewing project
+
+The requested independent blank project is at
+`/Volumes/Zero/EpicGames/Unreal Projects/IgnisTreePreview/IgnisTreePreview.uproject`.
+It uses the installed Unreal **5.8.4**, without copying LandOfChaos or its content.
+The only scene content is the imported tree, a plain floor, movable sun/skylight,
+sky atmosphere, fixed exposure, PlayerStart and two viewing cameras.
+
+Reopen its game view with:
+
+```sh
+python3 scripts/open_unreal_tree_preview.py
+```
+
+Use `--editor` to open the same project in the editor. The native FPS/unit overlay
+is enabled by the game launcher. The initial view uses the full-tree CameraActor;
+the map also contains `Ignis close comparison` for a later matched framing run.
+The blank scene is a viewing setup, not a plant gameplay integration.
+
+For another new empty destination, `scripts/create_unreal_tree_project.py DIR`
+creates the module-free project/configuration. Import the exported package, then
+run `scripts/setup_unreal_tree_scene.py` with the editor's Python API. The scene
+script refuses to replace an existing map unless its explicit `UPDATE` flag is
+provided; updates reuse uniquely named preview actors. The importer likewise
+has explicit `run(resume=True)` for finishing its own interrupted destination.
+Successful geometry is saved before material generation, so resuming does not
+repeat the large import. Existing unrelated destinations remain protected.
+
+The viewing scene uses Lumen software tracing with mesh distance fields,
+virtual shadow maps, TSR at 100% internal screen percentage, a 50,000 lux sun,
+fixed exposure bias -14, and cached-lighting pre-exposure EV14. These outdoor
+lighting settings improve visibility; they do **not** reproduce Ignis light
+intensities. The source geometry and procedural-map conversion are unchanged.
+
 ## Validation status
 
-The Rust exporter compiles and has been run on the complete saved specimen.
-The GLB structure and exported counts were inspected directly; the exporter
-records a fingerprint of source triangle positions. Python syntax was checked. No automated test or harness was
-added. Unreal import, material compilation, visual acceptance and FPS are separate
-remaining checks; this document does not claim those checks have passed.
+The Rust exporter compiles and has run on the complete saved specimen. The GLB
+structure and counts were inspected directly; it records a fingerprint of
+source triangle positions. The Python import was executed in Unreal and API
+compatibility problems were corrected: reflected custom structs use property
+setters, masks use their unnamed input, and editor-only mesh subsystems are
+optional in commandlets. Resume preserves already imported textures and meshes.
+
+The three meshes and converted materials are saved in the isolated project,
+`TreePreview.umap` was authored and opened in native `-game` mode, and the final
+frame was visually inspected. Its native overlay showed approximately **40–55
+FPS at 1600×900 internal resolution**, full-tree framing, Nanite off, after
+loading and distance-field construction. This is a live observation, not a
+computed average or a controlled same-view comparison. CPU/GPU contention from
+other applications and capture overhead were not isolated. No speedup factor
+versus Ignis is established. An initial capture with a wrong camera and missing
+Lumen prerequisites was discarded.
+
+Current launch details and authoring transforms/bounds are in
+`artifacts/unreal-tree/launch.json`, `unreal-scene.json` and
+`runtime-observations.json`; logs use stable current filenames in that directory.
+No automated test or harness was created or run. User visual acceptance and a
+matched-close-view performance comparison remain separate follow-up gates.
