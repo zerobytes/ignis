@@ -333,7 +333,7 @@ fn lathe(rings: usize, segments: usize, disk: bool, profile: impl Fn(f32) -> [f3
     Geometry {
         positions: p,
         triangles,
-        material_coordinates: None,
+        material_edge: None, material_coordinates: None,
     }
 }
 fn hash(i: i32, j: i32, seed: u32) -> f32 {

@@ -91,7 +91,7 @@ fn mesh_boxes(s: &mut Scene, material: &Material) {
                 [3, 7, 6],
                 [3, 6, 2],
             ],
-            material_coordinates: None,
+            material_edge: None, material_coordinates: None,
         };
         let id = format!("box-{j}");
         s.meshes.assets.push(ignis::meshes::Asset {

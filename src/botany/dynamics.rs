@@ -1075,7 +1075,7 @@ impl Session {
                 geometry = meshes::Geometry {
                     positions: vec![[0.; 3], [0.00001, 0., 0.], [0., 0.00001, 0.]],
                     triangles: vec![[0, 1, 2]],
-                    material_coordinates: None,
+                    material_edge: None, material_coordinates: None,
                 };
             }
             result.assets[part].geometry = Arc::new(geometry);
@@ -1101,8 +1101,11 @@ impl Session {
                 geometry = meshes::Geometry {
                     positions: vec![[0.; 3], [0.00001, 0., 0.], [0., 0.00001, 0.]],
                     triangles: vec![[0, 1, 2]],
-                    material_coordinates: None,
+                    material_edge: None, material_coordinates: None,
                 };
+            }
+            if self.compiled.document.assets[layer.asset].geometry.material_edge.is_some() && geometry.material_edge.is_none() {
+                geometry.material_edge=Some(vec![1.;geometry.positions.len()]);
             }
             result.assets[layer.asset].geometry = Arc::new(geometry);
         }

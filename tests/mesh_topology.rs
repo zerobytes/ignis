@@ -72,7 +72,7 @@ fn close(a: [f32; 3], b: [f32; 3]) {
 }
 fn triangle() -> meshes::Geometry {
     meshes::Geometry {
-        material_coordinates: None,
+        material_edge: None, material_coordinates: None,
         positions: vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]],
         triangles: vec![[0, 1, 2]],
     }
@@ -164,7 +164,7 @@ fn seams_nonmanifold_edges_and_isolated_vertices_are_explicit() {
     assert_eq!(topology.boundary_edges, 6);
     assert_eq!(Plan::new(&seam, None).unwrap().vertex_count(), 12);
     let nonman = meshes::Geometry {
-        material_coordinates: None,
+        material_edge: None, material_coordinates: None,
         positions: vec![
             [0., 0., 0.],
             [1., 0., 0.],

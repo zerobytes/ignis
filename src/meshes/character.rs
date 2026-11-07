@@ -361,7 +361,7 @@ impl Source {
                 })
                 .collect(),
             triangles: part.triangles.clone(),
-            material_coordinates: None,
+            material_edge: None, material_coordinates: None,
         };
         Ok(Asset {
             id,

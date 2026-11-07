@@ -17,6 +17,8 @@ pub struct Layer {
     pub fragmentation: f64,
     pub thickness_m: f64,
     pub edge_width_m: f64,
+    #[serde(default)]
+    pub edge_darkening: f64,
     pub textured: bool,
     pub resolution: u16,
     pub material: MaterialRecipe,
@@ -32,6 +34,7 @@ impl Default for Layer {
             fragmentation: 0.8,
             thickness_m: 0.0075,
             edge_width_m: 0.025,
+            edge_darkening: 0.4,
             textured: true,
             resolution: 1024,
             material,
@@ -42,7 +45,8 @@ type CachedTextures = Mutex<Vec<(String, Arc<Procedural>)>>;
 static CACHE: OnceLock<CachedTextures> = OnceLock::new();
 impl Layer {
     pub fn validate(&self) -> Result<()> {
-        if !self.coverage.is_finite()
+        if !self.edge_darkening.is_finite() || !(0. ..=1.).contains(&self.edge_darkening)
+            || !self.coverage.is_finite()
             || !(0. ..=1.).contains(&self.coverage)
             || !self.fragmentation.is_finite()
             || !(0. ..=1.).contains(&self.fragmentation)
@@ -72,6 +76,7 @@ impl Layer {
                     && a.fragmentation == b.fragmentation
                     && a.thickness_m == b.thickness_m
                     && a.edge_width_m == b.edge_width_m
+                    && (a.edge_darkening>0.) == (b.edge_darkening>0.)
             }
             _ => false,
         }
@@ -95,7 +100,8 @@ impl Layer {
                 ..Default::default()
             });
         }
-        let key = serde_json::to_string(&(&self.material, self.resolution))
+        let mut material=self.material.clone();material.edge_darkening=self.edge_darkening as f32;
+        let key = serde_json::to_string(&(&material, self.resolution))
             .map_err(|e| invalid(e.to_string()))?;
         if let Some((_, p)) = CACHE
             .get_or_init(|| Mutex::new(vec![]))
@@ -109,7 +115,7 @@ impl Layer {
                 ..Default::default()
             });
         }
-        let p = Arc::new(Procedural::runtime(self.material.clone()).bake(self.resolution)?);
+        let p = Arc::new(Procedural::runtime(material).bake(self.resolution)?);
         let mut cache = CACHE
             .get()
             .unwrap()
@@ -171,6 +177,6 @@ pub fn inspect(recipe: &Recipe, document: &meshes::Document) -> Result<Value> {
         (h>0.0001&&h<settings.thickness_m*0.85).then(||(p.length_squared(),serde_json::json!({"position":q.to_array(),"support_position":p.to_array(),"normal":(delta/h).to_array(),"offset_m":h})))
     }).min_by(|a,b|a.0.total_cmp(&b.0)).map(|v|v.1));
     Ok(
-        serde_json::json!({"settings":settings,"bark_area_m2":total,"covered_bark_area_m2":covered,"covered_fraction":if total>0.{covered/total}else{0.},"coating_vertices":g.positions.len(),"coating_triangles":g.triangles.len(),"maximum_offset_m":max_height,"edge_example":edge_example,"bark_geometry_preserved":true,"texture_independent":true,"world_changed":false}),
+        serde_json::json!({"settings":settings,"bark_area_m2":total,"covered_bark_area_m2":covered,"covered_fraction":if total>0.{covered/total}else{0.},"coating_vertices":g.positions.len(),"coating_triangles":g.triangles.len(),"maximum_offset_m":max_height,"edge_example":edge_example,"bark_geometry_preserved":true,"texture_independent":true,"edge_weights":g.material_edge.as_ref().map(|e|e.len()),"edge_color_multiplier":1.-settings.edge_darkening,"world_changed":false}),
     )
 }

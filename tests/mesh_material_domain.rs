@@ -6,7 +6,7 @@ fn triangle() -> Geometry {
     Geometry {
         positions: vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]],
         triangles: vec![[0, 1, 2]],
-        material_coordinates: None,
+        material_edge: None, material_coordinates: None,
     }
 }
 fn close(a: f64, b: f64) {

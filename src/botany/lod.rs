@@ -273,7 +273,7 @@ fn empty() -> meshes::Geometry {
     meshes::Geometry {
         positions: vec![],
         triangles: vec![],
-        material_coordinates: Some(vec![]),
+        material_edge: None, material_coordinates: Some(vec![]),
     }
 }
 fn signature(recipe: &Recipe, source: &meshes::Document) -> Result<[u8; 32]> {

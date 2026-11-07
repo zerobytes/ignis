@@ -11,7 +11,7 @@ fn disjoint_partition_preserves_triangles_and_undo() {
     let geometry = Arc::new(Geometry {
         positions: vec![[0., 0., 0.], [1., 0., 0.], [0., 0., 1.], [0., 1., 0.]],
         triangles: vec![[0, 2, 1], [0, 1, 3], [0, 3, 2]],
-        material_coordinates: None,
+        material_edge: None, material_coordinates: None,
     });
     let a = Asset {
         id: "source".into(),
@@ -132,7 +132,7 @@ fn lifting_changes_band_separation_without_stretching_local_relief() {
     let g = Geometry {
         positions: vec![[0., 30., 0.], [1., 31., 0.], [0., 90., 1.]],
         triangles: vec![[0, 1, 2]],
-        material_coordinates: None,
+        material_edge: None, material_coordinates: None,
     };
     let c = ignis::mesh_slope::TerraceLift {
         spacing: 60.,
@@ -158,7 +158,7 @@ fn random_levels_are_bounded_seeded_and_continuous_at_band_boundaries() {
             .chain([[1., 0., 0.]])
             .collect(),
         triangles: vec![[0, 1, 9]],
-        material_coordinates: None,
+        material_edge: None, material_coordinates: None,
     };
     let mut c = TerraceLift {
         spacing: 60.,
@@ -197,7 +197,7 @@ fn wall_relief_moves_interior_geometry_and_keeps_open_borders() {
     let g = Geometry {
         positions,
         triangles,
-        material_coordinates: None,
+        material_edge: None, material_coordinates: None,
     };
     let c = ignis::mesh_wall_rock::Config {
         amplitude: 0.65,
@@ -231,7 +231,7 @@ fn approved_plateau_anchor_heights_match_the_player_scale() {
             .chain([[1., 0., 0.]])
             .collect(),
         triangles: vec![[0, 1, 7]],
-        material_coordinates: None,
+        material_edge: None, material_coordinates: None,
     };
     let c = TerraceLift {
         spacing,

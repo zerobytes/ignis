@@ -40,6 +40,9 @@ pub struct Geometry {
     pub triangles: Vec<[u32; 3]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub material_coordinates: Option<Vec<[f32; 3]>>,
+    /// Intrinsic0..1 transition from a coating edge to its interior.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub material_edge: Option<Vec<f32>>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -544,6 +547,10 @@ fn transform(t: [f32; 3], r: [f32; 4]) -> Mat4 {
 }
 impl Geometry {
     pub fn validate(&self) -> Result<()> {
+        if let Some(edge) = &self.material_edge
+            && (edge.len() != self.positions.len() || edge.iter().any(|v| !v.is_finite() || !(0. ..=1.).contains(v))) {
+            return Err(invalid("Material edge weights require one finite0..1 value per vertex"));
+        }
         if let Some(coordinates) = &self.material_coordinates {
             if coordinates.len() != self.positions.len() {
                 return Err(invalid(
@@ -600,7 +607,7 @@ impl Geometry {
             }
         }
         let g = Self {
-            material_coordinates: None,
+            material_edge: None, material_coordinates: None,
             positions,
             triangles,
         };
@@ -774,6 +781,12 @@ impl Asset {
         self.material.validate()?;
         id(&self.id)?;
         self.geometry.validate()?;
+        if self.material.procedural.as_ref().is_some_and(|p|p.recipe.edge_darkening>0.) && self.geometry.material_edge.is_none() {
+            return Err(invalid("Edge shading requires the source coating's intrinsic edge weights; regenerate its geometry"));
+        }
+        if self.geometry.material_edge.is_some() && self.material.detail.is_some() {
+            return Err(invalid("Coating edge weights cannot be used as legacy detail projection weights"));
+        }
         if let Some(r) = &self.rig {
             r.validate(self.geometry.positions.len())?;
         }

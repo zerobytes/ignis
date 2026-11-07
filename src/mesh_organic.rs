@@ -125,7 +125,7 @@ fn samples(collars: &[Collar; 3]) -> Result<(Geometry, [Boundary; 3], Vec<DVec3>
 fn samples_many(collars: &[Collar]) -> Result<(Geometry, Vec<Boundary>, Vec<DVec3>, f64)> {
     let mut ids = BTreeSet::new();
     let mut geometry = Geometry {
-        material_coordinates: None,
+        material_edge: None, material_coordinates: None,
         positions: vec![],
         triangles: vec![],
     };

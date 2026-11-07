@@ -174,7 +174,7 @@ impl Raster {
         crate::meshes::Geometry {
             positions,
             triangles,
-            material_coordinates: None,
+            material_edge: None, material_coordinates: None,
         }
     }
 }

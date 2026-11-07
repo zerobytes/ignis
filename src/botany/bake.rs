@@ -1976,7 +1976,7 @@ pub fn compile(recipe: &Recipe) -> Result<Compiled> {
         let geometry = meshes::Geometry {
             positions: b.positions,
             triangles: b.triangles,
-            material_coordinates: if i == 0 && surface.is_some() {
+            material_edge: None, material_coordinates: if i == 0 && surface.is_some() {
                 anatomical_coordinates.take()
             } else if !b.flow_coordinates.is_empty()
                 || recipe.wood_details.is_some()
@@ -2011,7 +2011,7 @@ pub fn compile(recipe: &Recipe) -> Result<Compiled> {
             meshes::Geometry {
                 positions: vec![[0.; 3], [0.00001, 0., 0.], [0., 0., 0.00001]],
                 triangles: vec![[0, 1, 2]],
-                material_coordinates: None,
+                material_edge: None, material_coordinates: None,
             }
         } else {
             geometry

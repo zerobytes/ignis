@@ -1066,7 +1066,7 @@ fn compile_proxies(out: &Path) -> Result<()> {
                     .map(|i| a.geometry.positions[*i as usize])
                     .collect(),
                 triangles: l.triangles.clone(),
-                material_coordinates: None,
+                material_edge: None, material_coordinates: None,
             };
             if let Err(e) = g.validate() {
                 eprintln!(

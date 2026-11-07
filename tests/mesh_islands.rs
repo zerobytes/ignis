@@ -34,7 +34,7 @@ fn asset() -> Asset {
     Asset {
         id: "source".into(),
         geometry: Arc::new(Geometry {
-            material_coordinates: Some(
+            material_edge: None, material_coordinates: Some(
                 (0..positions.len()).map(|i| [i as f32, 0.25, 1.]).collect(),
             ),
             positions,
@@ -173,7 +173,7 @@ fn islands_use_shared_indices_including_single_vertex_contact_without_spatial_we
             [8., 8., 8.],
         ],
         triangles: vec![[0, 1, 2], [0, 3, 4], [5, 6, 7]],
-        material_coordinates: None,
+        material_edge: None, material_coordinates: None,
     });
     let d = Document {
         objects: Default::default(),
@@ -758,7 +758,7 @@ fn transform_invalid_parameters_selection_and_final_precision_are_atomic() {
     a.geometry = Arc::new(Geometry {
         positions: vec![[0., 0., 0.], [0.0001, 0., 0.], [0., 0.0001, 0.]],
         triangles: vec![[0, 1, 2]],
-        material_coordinates: None,
+        material_edge: None, material_coordinates: None,
     });
     e.execute(
         Command::EditMesh {

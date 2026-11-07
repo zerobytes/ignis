@@ -32,7 +32,7 @@ fn source() -> Scene {
         geometry: Arc::new(Geometry {
             positions: vec![[-1., -1., 0.], [1., -1., 0.], [1., 1., 0.], [-1., 1., 0.]],
             triangles: vec![[0, 1, 2], [0, 2, 3]],
-            material_coordinates: None,
+            material_edge: None, material_coordinates: None,
         }),
         material: Material::default(),
         shading: Shading::Smooth,

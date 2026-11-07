@@ -38,7 +38,7 @@ fn fixture(r: Affine) -> (Asset, Plan, Options) {
     let g = Geometry {
         positions,
         triangles,
-        material_coordinates: Some(material),
+        material_edge: None, material_coordinates: Some(material),
     };
     let weights: Vec<_> = (0..16)
         .map(|_| serde_json::json!({"joints":[0,0,0,0],"weights":[1,0,0,0]}))

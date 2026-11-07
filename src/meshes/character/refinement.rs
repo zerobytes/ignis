@@ -298,7 +298,7 @@ impl Source {
             asset.geometry = Arc::new(Geometry {
                 positions: plan.interpolate(&asset.geometry.positions),
                 triangles: plan.triangles.clone(),
-                material_coordinates: asset
+                material_edge: None, material_coordinates: asset
                     .geometry
                     .material_coordinates
                     .as_ref()

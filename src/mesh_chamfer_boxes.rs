@@ -78,7 +78,7 @@ impl<'a> Plan<'a> {
         self.append_to(Geometry {
             positions: vec![],
             triangles: vec![],
-            material_coordinates: Some(vec![]),
+            material_edge: None, material_coordinates: Some(vec![]),
         })
     }
     pub(crate) fn append_to(self, mut g: Geometry) -> Result<Geometry> {

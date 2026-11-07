@@ -116,7 +116,7 @@ pub(super) fn extract(
             .chunks_exact(3)
             .map(|t| [t[0].tail as u32, t[1].tail as u32, t[2].tail as u32])
             .collect(),
-        material_coordinates: None,
+        material_edge: None, material_coordinates: None,
     };
     geometry.validate()?;
     Ok(geometry)

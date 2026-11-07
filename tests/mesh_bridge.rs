@@ -45,7 +45,7 @@ fn source() -> Asset {
         geometry: Arc::new(Geometry {
             positions,
             triangles,
-            material_coordinates: Some(coordinates),
+            material_edge: None, material_coordinates: Some(coordinates),
         }),
         shading: Shading::Smooth,
         material: Default::default(),

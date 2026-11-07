@@ -136,7 +136,7 @@ pub fn compile(doc: &Document, region: Region) -> Result<Compiled> {
     let geometry = crate::meshes::Geometry {
         positions,
         triangles,
-        material_coordinates: None,
+        material_edge: None, material_coordinates: None,
     };
     geometry.validate()?;
     let bounds = [

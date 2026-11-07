@@ -363,6 +363,7 @@ fn evaluate_inner(
         }
     }
     let geometry = meshes::Geometry {
+        material_edge: None,
         material_coordinates,
         positions,
         triangles: input.target_base.triangles.clone(),

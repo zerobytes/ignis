@@ -63,7 +63,7 @@ pub fn apply(g: &Geometry, c: &Config) -> Result<Geometry> {
     let mut out = Geometry {
         positions: g.positions.clone(),
         triangles: vec![],
-        material_coordinates: g.material_coordinates.clone(),
+        material_edge: None, material_coordinates: g.material_coordinates.clone(),
     };
     let mut corners = Vec::<[u32; 3]>::with_capacity(g.triangles.len());
     let mut links = vec![BTreeMap::<u32, u32>::new(); g.positions.len()];
@@ -147,7 +147,7 @@ pub fn apply(g: &Geometry, c: &Config) -> Result<Geometry> {
     let mut compact = Geometry {
         positions: vec![],
         triangles: vec![],
-        material_coordinates: out.material_coordinates.as_ref().map(|_| vec![]),
+        material_edge: None, material_coordinates: out.material_coordinates.as_ref().map(|_| vec![]),
     };
     for t in &out.triangles {
         compact.triangles.push(t.map(|v| {

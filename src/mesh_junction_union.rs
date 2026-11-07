@@ -371,7 +371,7 @@ pub fn fit(
             .map(|p| p.to_array().map(|x| x as f32))
             .collect(),
         triangles: extracted.surface.triangles.clone(),
-        material_coordinates: None,
+        material_edge: None, material_coordinates: None,
     };
     oriented(&geometry)?;
     let topology = Topology::inspect(&geometry)?;

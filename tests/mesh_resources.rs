@@ -165,7 +165,7 @@ fn large_mesh_catalog_and_ten_thousand_instances_roundtrip_and_rollback_without_
                 })
             })
             .collect(),
-        material_coordinates: None,
+        material_edge: None, material_coordinates: None,
     };
     let mut scene = RoomRecipe {
         obstacles: 0,
@@ -526,7 +526,7 @@ fn indexed_pages_preserve_coplanar_instance_priority() {
                 })
             })
             .collect(),
-        material_coordinates: None,
+        material_edge: None, material_coordinates: None,
     };
     let mut first = instance(0, "sheet");
     first.position = [0.; 3];

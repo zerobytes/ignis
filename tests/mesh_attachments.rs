@@ -12,7 +12,7 @@ fn sheet() -> Asset {
         geometry: Arc::new(Geometry {
             positions: vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]],
             triangles: vec![[0, 1, 2]],
-            material_coordinates: None,
+            material_edge: None, material_coordinates: None,
         }),
         shading: Shading::Smooth,
         material: Default::default(),

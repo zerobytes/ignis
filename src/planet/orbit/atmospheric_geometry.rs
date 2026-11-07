@@ -404,7 +404,7 @@ fn reduce(candidate: &Candidate, mask: u16) -> Resource {
     let geometry = Geometry {
         positions: kept.iter().map(|&i| old.positions[i]).collect(),
         triangles,
-        material_coordinates: Some(
+        material_edge: None, material_coordinates: Some(
             kept.iter()
                 .map(|&i| old.material_coordinates.as_ref().unwrap()[i])
                 .collect(),

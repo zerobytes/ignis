@@ -240,6 +240,7 @@ pub fn fit(source: &Asset, lofts: &[Loft]) -> Result<Fitted> {
     });
     let mut geometry = meshes::Geometry {
         positions,
+        material_edge: None,
         material_coordinates,
         triangles: Vec::with_capacity(triangles),
     };

@@ -980,7 +980,7 @@ impl Definition {
         };
         let mut out = Sampling {
             geometry: Geometry {
-                material_coordinates: None,
+                material_edge: None, material_coordinates: None,
                 positions: Vec::with_capacity(count),
                 triangles: Vec::with_capacity(4 * (x * y + x * z + y * z)),
             },

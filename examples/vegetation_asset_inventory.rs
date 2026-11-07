@@ -25,7 +25,7 @@ fn count<'de, D: Deserializer<'de>>(d: D) -> Result<usize, D::Error> {
 struct Geometry {
     #[serde(deserialize_with = "count")]
     triangles: usize,
-    material_coordinates: Option<IgnoredAny>,
+    material_edge: None, material_coordinates: Option<IgnoredAny>,
 }
 #[derive(Deserialize)]
 struct Asset {

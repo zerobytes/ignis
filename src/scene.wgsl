@@ -830,16 +830,16 @@ fn shade_surface(in: VertexOut, front: bool) -> ShadedSurface {
             let hits=anatomy_hits(info.w,in.rest);let sample=anatomy_sample(info,in.rest,rest_dx,rest_dy,hits);
             result=ReliefSample(sample,1.0,uv);
             let height=procedural_data.items[info.y+1u].x;
-            pixel_gradient=vec2<f32>(anatomy_sample(info,in.rest+rest_dx,rest_dx,rest_dy,hits).response.y-sample.response.y,
+            if procedural_data.items[info.y+1u].w>0.5 {pixel_gradient=vec2<f32>(anatomy_sample(info,in.rest+rest_dx,rest_dx,rest_dy,hits).response.y-sample.response.y,
                 anatomy_sample(info,in.rest+rest_dy,rest_dx,rest_dy,hits).response.y-sample.response.y)*height;
-            pixel_normals=true;
+            pixel_normals=true;}
         } else if domain.z>3.5 {
             var rest_normal=abs(cross(rest_dx,rest_dy));if max(rest_normal.x,max(rest_normal.y,rest_normal.z))<1e-25 {rest_normal=abs(geometric_normal);}let scaled=rest_normal/max(max(rest_normal.x,max(rest_normal.y,rest_normal.z)),1e-30);let powers=scaled*scaled*scaled*scaled;let weights=powers/max(dot(powers,vec3<f32>(1.0)),1e-30);
             let fp=max(length(rest_dx),length(rest_dy))/min(domain.x,domain.y);
             let sample=triplanar_sample(info,in.rest,weights,fp);result=ReliefSample(sample,1.0,uv);
             let depth=procedural_data.items[info.y+1u].x;
-            pixel_gradient=vec2<f32>(triplanar_sample(info,in.rest+rest_dx,weights,fp).response.y-sample.response.y,triplanar_sample(info,in.rest+rest_dy,weights,fp).response.y-sample.response.y)*depth;
-            pixel_normals=true;
+            if procedural_data.items[info.y+1u].w>0.5 {pixel_gradient=vec2<f32>(triplanar_sample(info,in.rest+rest_dx,weights,fp).response.y-sample.response.y,triplanar_sample(info,in.rest+rest_dy,weights,fp).response.y-sample.response.y)*depth;
+            pixel_normals=true;}
         } else {result=recipe_relief(info,uv,max(length(dx),length(dy)),du,dv,geometric_normal,in.world,max(length(px),length(py)));}
         recipe_color=result.sample.color.xyz;recipe_height=result.sample.response.y*procedural_data.items[info.y+1u].x;
         let relief=procedural_data.items[info.y+1u];
@@ -849,6 +849,7 @@ fn shade_surface(in: VertexOut, front: bool) -> ShadedSurface {
                 recipe_sample(info,result.uv+dy,fp).response.y-result.sample.response.y)*relief.x;
             pixel_normals=true;
         }
+        if relief.y<0.0 {recipe_color*=1.0+relief.y*(1.0-clamp(in.material_projection_weights.x,0.0,1.0));}
         recipe_shadow=result.shadow;recipe_ao=result.sample.response.w;
         material.low.w=result.sample.color.w;material.high.w=result.sample.response.x;material.response.w=0.04;
         material.response.x=result.sample.emission.w;material.emissive=vec4<f32>(result.sample.emission.xyz,0.0);

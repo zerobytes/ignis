@@ -6,8 +6,11 @@ use crate::{
 use glam::DVec3;
 use std::sync::Arc;
 
+pub const EDGE_SCENE_VERSION: u32 = 133;
+
 pub fn weights(geometry: &Geometry) -> Result<Vec<[f32; 3]>> {
     geometry.validate()?;
+    if let Some(edge)=&geometry.material_edge {return Ok(edge.iter().map(|&v|[v;3]).collect());}
     let rest = geometry
         .material_coordinates
         .as_deref()
@@ -78,7 +81,7 @@ mod tests {
         Geometry {
             positions: vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.], [0., 0., 1.]],
             triangles: vec![[0, 1, 2], [0, 3, 1]],
-            material_coordinates: None,
+            material_edge: None, material_coordinates: None,
         }
     }
     fn asset(g: Arc<Geometry>, id: &str) -> Asset {

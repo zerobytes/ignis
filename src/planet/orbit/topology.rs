@@ -304,7 +304,7 @@ pub(super) fn resource_prepared<'a>(
     let geometry = Geometry {
         positions: b.positions,
         triangles,
-        material_coordinates: Some(b.coordinates),
+        material_edge: None, material_coordinates: Some(b.coordinates),
     };
     geometry.validate()?;
     let mut material = config.material.clone();
@@ -389,7 +389,7 @@ pub(super) fn body(
     let g = Geometry {
         positions: p,
         triangles: tri,
-        material_coordinates: None,
+        material_edge: None, material_coordinates: None,
     };
     g.validate()?;
     let _ = doc;
@@ -545,7 +545,7 @@ pub(super) fn groups(
             let geometry = Geometry {
                 positions,
                 triangles,
-                material_coordinates: Some(rest),
+                material_edge: None, material_coordinates: Some(rest),
             };
             geometry.validate()?;
             asset.geometry = Arc::new(geometry);

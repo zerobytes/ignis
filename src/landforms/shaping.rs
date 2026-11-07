@@ -140,7 +140,7 @@ pub(super) fn compile(document: &Document) -> Result<Compiled> {
     let mut geometry = Geometry {
         positions: Vec::new(),
         triangles: Vec::new(),
-        material_coordinates: None,
+        material_edge: None, material_coordinates: None,
     };
     geometry
         .positions
@@ -159,7 +159,7 @@ pub(super) fn compile(document: &Document) -> Result<Compiled> {
                 .iter()
                 .map(|t| t.map(|i| i - first))
                 .collect(),
-            material_coordinates: None,
+            material_edge: None, material_coordinates: None,
         };
         if let Some(shape) = &source.shaping {
             for _ in 0..shape.subdivisions {

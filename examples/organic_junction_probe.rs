@@ -125,7 +125,7 @@ fn main() {
     );
     let fused_degree = radial_degree(&fused);
     let mut overlap = Geometry {
-        material_coordinates: None,
+        material_edge: None, material_coordinates: None,
         positions: vec![],
         triangles: vec![],
     };
