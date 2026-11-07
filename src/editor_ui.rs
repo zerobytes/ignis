@@ -46,6 +46,7 @@ struct DragTab {
 }
 #[derive(Default)]
 struct UiState {
+    document_id: Option<u64>,
     wind: wind_ui::State,
     character: character_ui::State,
     botany: botany_ui::State,
@@ -132,8 +133,10 @@ impl Graphics {
     }
     pub fn request_close(&mut self, service: &Service) {
         self.cancel_sculpt();
-        if service.scene_dirty() {
-            self.ui.project.pending = Some(Command::Exit);
+        if service.any_scene_dirty() {
+            self.ui.project.pending = Some(Command::ExitEditor {
+                discard_changes: false,
+            });
             self.context.request_repaint();
         }
     }
@@ -189,6 +192,26 @@ impl Graphics {
         service: &Service,
         input: egui::RawInput,
     ) -> (egui::FullOutput, Vec<Command>) {
+        let document = service.active_scene_document();
+        if self.ui.document_id.is_some_and(|id| id != document) {
+            self.ui.mesh = Default::default();
+            self.ui.gizmo = Default::default();
+            self.ui.character_gizmo = Default::default();
+            self.ui.character = Default::default();
+            self.ui.botany = Default::default();
+            self.ui.wind = Default::default();
+            self.ui.particles = Default::default();
+            self.ui.authoring = Default::default();
+            self.ui.draft = None;
+            self.ui.draft_key = None;
+            self.ui.draft_attempt = None;
+            self.context.memory_mut(|memory| {
+                if let Some(focus) = memory.focused() {
+                    memory.surrender_focus(focus);
+                }
+            });
+        }
+        self.ui.document_id = Some(document);
         let mut commands = Vec::new();
         self.viewport = None;
         self.ui.mesh.modeling.validate(service);
@@ -326,7 +349,8 @@ impl Graphics {
                     self.viewport_id,
                 );
             }
-            self.renderer.resolve_automatic_depth(self.frame.as_mut().unwrap());
+            self.renderer
+                .resolve_automatic_depth(self.frame.as_mut().unwrap());
             self.renderer.draw(
                 self.frame.as_ref().unwrap(),
                 &self.viewport_texture.create_view(&Default::default()),
@@ -1075,16 +1099,7 @@ fn draw_area(
                 .show(&mut tab_ui, |ui| {
                     ui.horizontal(|header| {
                         for p in tabs {
-                            let caption = if *p == Panel::Viewport {
-                                service
-                                    .scene_path
-                                    .as_deref()
-                                    .and_then(|p| std::path::Path::new(p).file_name())
-                                    .and_then(|n| n.to_str())
-                                    .unwrap_or("Cena sem arquivo")
-                            } else {
-                                p.label()
-                            };
+                            let caption = p.label();
                             let label = if *p == Panel::Viewport && rect.width() < 760. {
                                 "Cena".to_owned()
                             } else if *p == Panel::Properties && state.mesh.sculpt {
@@ -1148,7 +1163,19 @@ fn draw_area(
                     },
                 );
             }
-            let body = Rect::from_min_max(Pos2::new(rect.min.x, head.max.y), rect.max);
+            let mut body = Rect::from_min_max(Pos2::new(rect.min.x, head.max.y), rect.max);
+            if *active == Panel::Viewport {
+                let bar = Rect::from_min_size(body.min, Vec2::new(body.width(), 36.));
+                let mut tabs = child.new_child(
+                    egui::UiBuilder::new()
+                        .id_salt("scene_documents")
+                        .max_rect(bar.shrink2(Vec2::new(4., 2.)))
+                        .layout(egui::Layout::left_to_right(egui::Align::Center)),
+                );
+                tabs.set_clip_rect(bar);
+                project_ui::scene_tabs(&mut tabs, service, &mut state.project, commands);
+                body.min.y += 36.;
+            }
             let mut content = child.new_child(
                 egui::UiBuilder::new()
                     .id_salt("body")

@@ -199,6 +199,7 @@ impl App {
         if !commands.is_empty() {
             let mut service = self.service.lock().unwrap();
             let mut expected = self.presented.map(|key| key.0);
+            let document = service.active_scene_document();
             for command in commands {
                 let label = match &command {
                     Command::EditEditor { .. } | Command::EditSceneLive { .. } => None,
@@ -227,6 +228,11 @@ impl App {
                         expected = Some(service.engine.revision);
                         if let Some(label) = label {
                             graphics.message(label.into());
+                        }
+                        // Remaining actions were composed against the previous
+                        // document; never apply an old draft to a newly active tab.
+                        if service.active_scene_document() != document {
+                            break;
                         }
                     }
                     Err(error) => {
@@ -311,7 +317,7 @@ impl ApplicationHandler for App {
             WindowEvent::CloseRequested => {
                 self.release();
                 let service = self.service.lock().unwrap();
-                if service.scene_dirty() {
+                if service.any_scene_dirty() {
                     self.graphics.as_mut().unwrap().request_close(&service);
                     self.dirty = true;
                 } else {

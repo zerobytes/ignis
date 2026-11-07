@@ -12,6 +12,8 @@ mod characters;
 mod materials;
 mod particles;
 mod ui;
+mod scene_documents;
+pub use scene_documents::SceneDocument;
 mod wind;
 use std::{
     io::{BufReader, BufWriter, Read, Write},
@@ -40,6 +42,7 @@ pub struct Reply {
     pub png: Option<Vec<u8>>,
 }
 pub struct Service {
+    pub(crate) documents: scene_documents::Documents,
     pub animation_library: crate::animation::State,
     pub game_ui: crate::game_ui::State,
     pub wind_panel_open: bool,
@@ -287,6 +290,7 @@ impl Service {
             return Err(invalid("Project root must be a directory"));
         }
         Ok(Self {
+            documents: Default::default(),
             wind_panel_open: false,
             character_editor: Default::default(),
             botany: Default::default(),
@@ -425,7 +429,7 @@ impl Service {
         serde_json::from_reader(BufReader::new(file))
             .map_err(|e| invalid(format!("Invalid scene document: {e}")))
     }
-    fn write_scene(&self, path: &str) -> Result<PathBuf> {
+    fn write_scene_document(&self, path: &str, scene: &Scene, new_file: bool) -> Result<PathBuf> {
         let dest = self.resolve(path)?;
         let parent = dest
             .parent()
@@ -435,11 +439,12 @@ impl Service {
         let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(io_error)?;
         {
             let mut writer = BufWriter::new(temp.as_file_mut());
-            serde_json::to_writer(&mut writer, &self.engine.scene).map_err(io_error)?;
+            serde_json::to_writer(&mut writer, scene).map_err(io_error)?;
             writer.flush().map_err(io_error)?;
         }
         temp.as_file().sync_all().map_err(io_error)?;
-        temp.persist(&dest).map_err(io_error)?;
+        if new_file { temp.persist_noclobber(&dest).map_err(io_error)?; }
+        else { temp.persist(&dest).map_err(io_error)?; }
         Ok(dest)
     }
     pub(crate) fn write(&self, path: &str, bytes: &[u8]) -> Result<PathBuf> {
@@ -519,8 +524,6 @@ impl Service {
                 | Command::LoadPortableSave { .. }
                 | Command::CreateProject { .. }
                 | Command::OpenProject { .. }
-                | Command::NewProjectScene { .. }
-                | Command::OpenProjectScene { .. }
         );
         if matches!(
             &request.command,
@@ -548,6 +551,9 @@ impl Service {
                 | Command::OpenProjectScene { .. }
                 | Command::SetProjectEntry { .. }
                 | Command::SaveScene { .. }
+                | Command::ActivateSceneDocument { .. }
+                | Command::CloseSceneDocument { .. }
+                | Command::SaveSceneDocument { .. }
                 | Command::LoadScene { .. }
                 | Command::LoadCheckpoint { .. }
                 | Command::LoadPortableSave { .. }
@@ -566,7 +572,7 @@ impl Service {
         if clear_botany {
             self.particle_panel_open = false;
         }
-        let pause_audio = matches!(&request.command, Command::Pause | Command::Exit);
+        let pause_audio = matches!(&request.command, Command::Pause | Command::Exit | Command::ExitEditor { .. });
         let data = match &request.command {
             Command::Animation {operation,expected_animation_revision} => self.animation_command(operation,*expected_animation_revision)?,
             Command::Ui {
@@ -1108,6 +1114,16 @@ impl Service {
                 height,
             } => json!({"hit":self.pick_mesh(*x,*y,*width,*height)?}),
             Command::InspectProject => self.project_status(),
+            Command::InspectSceneDocuments => self.inspect_scene_documents(),
+            Command::ActivateSceneDocument { id } => self.activate_scene_document(*id)?,
+            Command::CloseSceneDocument { id, discard_changes } => self.close_scene_document(*id, *discard_changes)?,
+            Command::SaveSceneDocument { id, path } => self.save_scene_document(*id, path.as_deref())?,
+            Command::ExitEditor { discard_changes } => {
+                if self.any_scene_dirty() && !discard_changes { return Err(invalid("Open scenes have unsaved changes")); }
+                self.engine.exit_requested = true;
+                self.engine.playing = false;
+                json!({"exit":true})
+            }
             Command::BrowseProjectDirectory { query } => {
                 json!({"directory":crate::project_browser::browse(query)?})
             }
@@ -1569,22 +1585,11 @@ impl Service {
                 self.scene_path = None;
                 json!({"tick":self.engine.simulation.tick,"baseline_tick":self.engine.baseline_tick(),"revision":self.engine.revision,"mode":self.engine.execution_mode(),"external_controls":"renewed_and_neutral"})
             }
-            Command::SaveScene { path } => {
-                if self
-                    .project
-                    .as_ref()
-                    .is_some_and(|m| !m.scenes.contains(path))
-                {
-                    return Err(invalid(
-                        "Crie a cena no projeto antes de salvar neste caminho",
-                    ));
-                }
-                let dest = self.write_scene(path)?;
-                self.scene_path = Some(path.clone());
-                self.saved_scene_revision = self.engine.revision;
-                json!({"path":dest,"revision":self.engine.revision,"saved":"authoring_scene"})
-            }
+            Command::SaveScene { path } => self.save_scene_document(self.active_scene_document(), Some(path))?,
             Command::LoadScene { path } => {
+                if self.scene_document_for_path(path)?.is_some_and(|id| id != self.active_scene_document()) {
+                    return Err(invalid("This scene is already open in another tab; activate its document"));
+                }
                 if self
                     .project
                     .as_ref()

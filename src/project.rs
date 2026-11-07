@@ -66,11 +66,11 @@ pub fn validate_name(name: &str) -> Result<()> {
     }
     Ok(())
 }
-fn scene_path(name: &str) -> Result<String> {
+pub(crate) fn scene_path(name: &str) -> Result<String> {
     validate_name(name)?;
     Ok(format!("scenes/{}.scene.json", name.replace(' ', "_")))
 }
-fn valid_scene_path(path: &str) -> bool {
+pub(crate) fn valid_scene_path(path: &str) -> bool {
     path.len() <= 512
         && !path.contains("//")
         && path.starts_with("scenes/")
@@ -153,13 +153,14 @@ impl Service {
         self.saved_scene_revision != self.engine.revision
     }
     pub fn project_status(&self) -> Value {
-        json!({"project":self.project,"root":self.root,"scene_path":self.scene_path,"modified":self.scene_dirty(),"default_parent":default_parent(),"limits":{"scenes":MAX_SCENES}})
+        json!({"project":self.project,"root":self.root,"scene_path":self.scene_path,"modified":self.scene_dirty(),"active_document":self.active_scene_document(),"documents":self.scene_documents(),"default_parent":default_parent(),"limits":{"scenes":MAX_SCENES}})
     }
     fn check_discard(&self, discard: bool) -> Result<()> {
+        self.guard_document_switch()?;
         if self.engine.revision == u64::MAX {
             return Err(invalid("Revision exhausted"));
         }
-        if self.scene_dirty() && !discard {
+        if self.any_scene_dirty() && !discard {
             return Err(invalid(
                 "A cena tem alterações não salvas. Salve ou confirme descartar antes de continuar.",
             ));
@@ -180,6 +181,9 @@ impl Service {
             .checked_add(1)
             .ok_or_else(|| invalid("Revision exhausted"))?;
         self.engine = engine;
+        self.reset_scene_documents();
+        self.botany = Default::default();
+        self.character_editor = Default::default();
         self.scene_path = Some(path);
         self.saved_scene_revision = self.engine.revision;
         for w in &mut self.editor.workspaces {
@@ -305,8 +309,8 @@ impl Service {
         );
         Ok(self.project_status())
     }
-    pub(crate) fn new_project_scene(&mut self, name: &str, discard: bool) -> Result<Value> {
-        self.check_discard(discard)?;
+    pub(crate) fn new_project_scene(&mut self, name: &str, _discard: bool) -> Result<Value> {
+        self.guard_document_switch()?;
         let mut manifest = self
             .project
             .clone()
@@ -325,7 +329,7 @@ impl Service {
             let _ = std::fs::remove_file(&dest);
             return Err(e);
         }
-        self.install_project_scene(engine, path)?;
+        self.open_scene_document(engine, Some(path))?;
         self.project = Some(manifest);
         self.project_library.remember_opened(
             &self.root,
@@ -334,15 +338,19 @@ impl Service {
         );
         Ok(self.project_status())
     }
-    pub(crate) fn open_project_scene(&mut self, path: &str, discard: bool) -> Result<Value> {
-        self.check_discard(discard)?;
+    pub(crate) fn open_project_scene(&mut self, path: &str, _discard: bool) -> Result<Value> {
+        self.guard_document_switch()?;
         if let Some(m) = &self.project
             && !m.scenes.iter().any(|p| p == path)
         {
             return Err(invalid("Scene is not registered in this project"));
         }
-        let engine = self.read_project_engine(path)?;
-        self.install_project_scene(engine, path.into())?;
+        if let Some(id) = self.scene_document_for_path(path)? {
+            self.activate_scene_document(id)?;
+        } else {
+            let engine = self.read_project_engine(path)?;
+            self.open_scene_document(engine, Some(path.into()))?;
+        }
         Ok(self.project_status())
     }
     pub(crate) fn set_project_entry(&mut self, path: &str) -> Result<Value> {

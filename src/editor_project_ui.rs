@@ -18,6 +18,11 @@ pub(super) struct State {
     opening: bool,
     error: String,
     pub(super) dismissed: bool,
+    selected_scene: Option<String>,
+    scene_filter: String,
+    scene_root: Option<std::path::PathBuf>,
+    focused_tab: Option<u64>,
+    save_names: std::collections::BTreeMap<u64, String>,
 }
 impl State {
     pub(super) fn modal(&self) -> bool {
@@ -89,11 +94,42 @@ pub(super) fn request(
     command: Command,
     commands: &mut Vec<Command>,
 ) {
-    if service.scene_dirty() {
+    let command = if matches!(command, Command::Exit) {
+        Command::ExitEditor {
+            discard_changes: false,
+        }
+    } else {
+        command
+    };
+    if !affected_documents(service, &command).is_empty() {
+        state.error.clear();
         state.pending = Some(command);
     } else {
         commands.push(command);
     }
+}
+fn affected_documents<'a>(
+    service: &'a Service,
+    command: &Command,
+) -> Vec<crate::service::SceneDocument<'a>> {
+    service
+        .scene_documents()
+        .into_iter()
+        .filter(|doc| {
+            doc.modified
+                && match command {
+                    Command::CloseSceneDocument { id, .. } => doc.id == *id,
+                    Command::OpenProject { .. }
+                    | Command::CreateProject { .. }
+                    | Command::ExitEditor { .. }
+                    | Command::Exit => true,
+                    Command::OpenProjectScene { .. }
+                    | Command::NewProjectScene { .. }
+                    | Command::ActivateSceneDocument { .. } => false,
+                    _ => doc.active,
+                }
+        })
+        .collect()
 }
 fn discard(command: &mut Command) {
     match command {
@@ -108,9 +144,148 @@ fn discard(command: &mut Command) {
         }
         | Command::OpenProjectScene {
             discard_changes, ..
-        } => *discard_changes = true,
+        }
+        | Command::CloseSceneDocument {
+            discard_changes, ..
+        }
+        | Command::ExitEditor { discard_changes } => *discard_changes = true,
         _ => {}
     }
+}
+
+pub(super) fn scene_tabs(
+    ui: &mut egui::Ui,
+    service: &Service,
+    state: &mut State,
+    commands: &mut Vec<Command>,
+) {
+    let documents = service.scene_documents();
+    let enabled = !service.engine.playing && !service.network_active();
+    ui.horizontal(|ui| {
+        ui.add_enabled_ui(enabled, |ui| {
+            let menu = ui.menu_button(" ", |ui| {
+                for doc in &documents {
+                    let title = format!("{}{}", doc.name(), if doc.modified { " •" } else { "" });
+                    if ui
+                        .selectable_label(doc.active, title)
+                        .on_hover_text(doc.path.unwrap_or("Cena temporária"))
+                        .clicked()
+                    {
+                        commands.push(Command::ActivateSceneDocument { id: doc.id });
+                        ui.close();
+                    }
+                }
+                if service.project.is_some() {
+                    ui.separator();
+                    if ui.button("Nova cena…").clicked() {
+                        open(state, Dialog::Scene);
+                        ui.close();
+                    }
+                }
+            });
+            let center = menu.response.rect.center();
+            ui.painter().add(egui::Shape::convex_polygon(
+                vec![
+                    center + Vec2::new(-4., -2.),
+                    center + Vec2::new(4., -2.),
+                    center + Vec2::new(0., 3.),
+                ],
+                design_ui::MUTED,
+                egui::Stroke::NONE,
+            ));
+            menu.response.on_hover_text("Cenas abertas");
+            egui::ScrollArea::horizontal()
+                .id_salt("scene_document_tabs")
+                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 3.;
+                        for doc in &documents {
+                            ui.push_id(doc.id, |ui| {
+                                egui::Frame::new()
+                                    .fill(if doc.active {
+                                        Color32::from_rgb(53, 48, 44)
+                                    } else {
+                                        PANEL
+                                    })
+                                    .corner_radius(4)
+                                    .inner_margin(egui::Margin::symmetric(5, 2))
+                                    .show(ui, |ui| {
+                                        ui.horizontal(|ui| {
+                                            ui.spacing_mut().item_spacing.x = 3.;
+                                            let (r, _) = ui.allocate_exact_size(
+                                                Vec2::splat(18.),
+                                                egui::Sense::hover(),
+                                            );
+                                            design_ui::scene_icon(
+                                                ui,
+                                                r,
+                                                if doc.active { EMBER } else { design_ui::MUTED },
+                                            );
+                                            let title = format!(
+                                                "{}{}",
+                                                design_ui::short_label(doc.name(), 25),
+                                                if doc.modified { " •" } else { "" }
+                                            );
+                                            let response =
+                                                design_ui::tab(ui, &title, doc.active, false)
+                                                    .on_hover_text(format!(
+                                                        "{}\n{}",
+                                                        doc.path.unwrap_or("Cena sem arquivo"),
+                                                        if doc.modified {
+                                                            "Alterações não salvas"
+                                                        } else if doc.path.is_none() {
+                                                            "Cena temporária"
+                                                        } else {
+                                                            "Cena salva"
+                                                        }
+                                                    ));
+                                            if response.clicked() {
+                                                commands.push(Command::ActivateSceneDocument {
+                                                    id: doc.id,
+                                                });
+                                            }
+                                            if response.middle_clicked() {
+                                                request(
+                                                    service,
+                                                    state,
+                                                    Command::CloseSceneDocument {
+                                                        id: doc.id,
+                                                        discard_changes: false,
+                                                    },
+                                                    commands,
+                                                );
+                                            }
+                                            if doc.active && state.focused_tab != Some(doc.id) {
+                                                response.scroll_to_me(Some(egui::Align::Center));
+                                            }
+                                            if ui
+                                                .small_button("×")
+                                                .on_hover_text("Fechar cena")
+                                                .clicked()
+                                            {
+                                                request(
+                                                    service,
+                                                    state,
+                                                    Command::CloseSceneDocument {
+                                                        id: doc.id,
+                                                        discard_changes: false,
+                                                    },
+                                                    commands,
+                                                );
+                                            }
+                                        });
+                                    });
+                            });
+                        }
+                    });
+                });
+        })
+        .response
+        .on_hover_text("Pause a simulação e desconecte o multiplayer para trocar de cena");
+    });
+    state.focused_tab = Some(service.active_scene_document());
 }
 pub(super) fn context(
     ui: &mut egui::Ui,
@@ -193,58 +368,146 @@ pub(super) fn panel(
         }
         return;
     };
-    ui.strong(&project.name);
-    ui.small("Cenas do jogo");
-    ui.add_space(8.);
-    if design_ui::action(ui, "+ Nova cena").clicked() {
-        open(state, Dialog::Scene);
+    if state.scene_root.as_ref() != Some(&service.root) {
+        state.scene_root = Some(service.root.clone());
+        state.selected_scene = None;
+        state.scene_filter.clear();
     }
-    egui::ScrollArea::vertical().show(ui, |ui| {
-        for path in &project.scenes {
-            let selected = service.scene_path.as_ref() == Some(path);
-            let label = path
-                .strip_prefix("scenes/")
-                .unwrap_or(path)
-                .trim_end_matches(".scene.json");
-            ui.horizontal(|ui| {
-                if ui
-                    .selectable_label(
-                        selected,
-                        format!(
-                            "{}{}",
-                            if project.entry_scene == *path {
-                                "▶ "
-                            } else {
-                                ""
-                            },
-                            label
-                        ),
-                    )
-                    .clicked()
-                    && !selected
-                {
-                    request(
-                        service,
-                        state,
-                        Command::OpenProjectScene {
+    ui.horizontal(|ui| {
+        if ui.small_button("+ Nova cena").clicked() {
+            open(state, Dialog::Scene);
+        }
+        ui.add(egui::Label::new(egui::RichText::new(&project.name).strong()).truncate());
+    });
+    ui.add(
+        egui::TextEdit::singleline(&mut state.scene_filter)
+            .hint_text(format!("Buscar entre {} cenas…", project.scenes.len()))
+            .desired_width(f32::INFINITY),
+    );
+    ui.add_space(4.);
+    let filter = state.scene_filter.to_lowercase();
+    let documents = service.scene_documents();
+    egui::ScrollArea::vertical()
+        .max_height((ui.available_height() - 76.).max(0.))
+        .show(ui, |ui| {
+            for path in &project.scenes {
+                let name = path
+                    .rsplit('/')
+                    .next()
+                    .unwrap_or(path)
+                    .trim_end_matches(".scene.json");
+                if !path.to_lowercase().contains(&filter) {
+                    continue;
+                }
+                let doc = documents.iter().find(|d| d.path == Some(path.as_str()));
+                let selected = state.selected_scene.as_ref() == Some(path);
+                let entry = project.entry_scene == *path;
+                let (rect, response) = ui.allocate_exact_size(
+                    Vec2::new(ui.available_width(), 58.),
+                    egui::Sense::click(),
+                );
+                ui.painter().rect_filled(
+                    rect,
+                    4,
+                    if selected {
+                        Color32::from_rgb(61, 47, 38)
+                    } else if response.hovered() {
+                        Color32::from_rgb(39, 41, 46)
+                    } else {
+                        BG
+                    },
+                );
+                design_ui::scene_icon(
+                    ui,
+                    Rect::from_min_size(rect.min + Vec2::new(8., 12.), Vec2::splat(30.)),
+                    if doc.is_some_and(|d| d.active) {
+                        EMBER
+                    } else {
+                        Color32::from_rgb(130, 179, 216)
+                    },
+                );
+                let text = rect.min + Vec2::new(46., 9.);
+                let mut labels = vec!["Cena"];
+                if entry {
+                    labels.push("Inicial");
+                }
+                if let Some(doc) = doc {
+                    labels.push(if doc.active { "Ativa" } else { "Aberta" });
+                    if doc.modified {
+                        labels.push("Modificada");
+                    }
+                }
+                let text_rect = Rect::from_min_max(text, rect.max - Vec2::splat(6.));
+                let painter = ui.painter().with_clip_rect(text_rect);
+                painter.text(
+                    text,
+                    egui::Align2::LEFT_TOP,
+                    design_ui::short_label(name, ((rect.width() - 52.) / 7.).max(6.) as usize),
+                    egui::FontId::proportional(13.),
+                    design_ui::TEXT,
+                );
+                painter.text(
+                    text + Vec2::new(0., 23.),
+                    egui::Align2::LEFT_TOP,
+                    labels.join(" · "),
+                    egui::FontId::proportional(11.),
+                    design_ui::MUTED,
+                );
+                if response.clicked() {
+                    state.selected_scene = Some(path.clone());
+                    response.request_focus();
+                }
+                let enter = response.has_focus()
+                    && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
+                if response.double_clicked() || enter {
+                    state.selected_scene = Some(path.clone());
+                    commands.push(Command::OpenProjectScene {
+                        path: path.clone(),
+                        discard_changes: false,
+                    });
+                }
+                response.context_menu(|ui| {
+                    if ui.button("Abrir em aba").clicked() {
+                        commands.push(Command::OpenProjectScene {
                             path: path.clone(),
                             discard_changes: false,
-                        },
-                        commands,
-                    );
-                }
-            });
-        }
-    });
-    if let Some(path) = &service.scene_path
-        && project.entry_scene != *path
-        && ui.button("Usar como cena inicial do jogo").clicked()
+                        });
+                        ui.close();
+                    }
+                    if !entry && ui.button("Usar como cena inicial").clicked() {
+                        commands.push(Command::SetProjectEntry { path: path.clone() });
+                        ui.close();
+                    }
+                });
+                response.on_hover_text(format!(
+                    "Cena Ignis\n{path}\nDuplo clique ou Enter para abrir em uma aba"
+                ));
+                ui.add_space(3.);
+            }
+        });
+    ui.add_space(6.);
+    let selected = state
+        .selected_scene
+        .as_ref()
+        .filter(|p| project.scenes.contains(p));
+    if ui
+        .add_enabled(selected.is_some(), design_ui::primary("Abrir cena em aba"))
+        .clicked()
     {
-        commands.push(Command::SetProjectEntry { path: path.clone() });
+        commands.push(Command::OpenProjectScene {
+            path: selected.unwrap().clone(),
+            discard_changes: false,
+        });
     }
-    ui.separator();
-    ui.weak("Área de trabalho organiza os painéis. Projeto contém o jogo.");
+    ui.small("Clique seleciona · Duplo clique / Enter abre");
+    if let Some(path) = selected {
+        ui.add(
+            egui::Label::new(egui::RichText::new(path).small().color(design_ui::MUTED)).truncate(),
+        )
+        .on_hover_text(path);
+    }
 }
+
 pub(super) fn draw(
     ctx: &egui::Context,
     service: &Service,
@@ -420,21 +683,52 @@ pub(super) fn draw(
             }
         });
     }
-    if state.pending.is_some() {
+    if let Some(pending) = &state.pending {
+        let dirty = affected_documents(service, pending);
         egui::Modal::new(egui::Id::new("project_unsaved_dialog")).show(ctx, |ui| {
-            ui.heading("Alterações não salvas");
-            ui.label("A cena atual tem alterações. Como deseja continuar?");
+            ui.heading("Salvar alterações nas cenas?");
+            ui.label("As cenas abaixo têm alterações não salvas:");
+            for doc in &dirty {
+                ui.label(format!("• {}", doc.name()));
+                if doc.path.is_none() {
+                    let name = state
+                        .save_names
+                        .entry(doc.id)
+                        .or_insert_with(|| format!("Cena {}", doc.id));
+                    ui.horizontal(|ui| {
+                        ui.label("Nome da cena");
+                        ui.text_edit_singleline(name);
+                    });
+                    ui.small(if service.project.is_some() {
+                        "Será salva na pasta scenes do projeto."
+                    } else {
+                        "Será salva na pasta de trabalho atual."
+                    });
+                }
+            }
+            ui.add_space(8.);
             ui.horizontal(|ui| {
                 if ui
-                    .add_enabled(
-                        service.scene_path.is_some(),
-                        egui::Button::new("Salvar e continuar"),
-                    )
+                    .add_enabled(!dirty.is_empty(), egui::Button::new("Salvar e continuar"))
                     .clicked()
                 {
-                    commands.push(Command::SaveScene {
-                        path: service.scene_path.clone().unwrap(),
-                    });
+                    for doc in &dirty {
+                        let path = if doc.path.is_none() {
+                            let name = &state.save_names[&doc.id];
+                            if let Err(error) = crate::project::validate_name(name) {
+                                state.error = error.message;
+                                return;
+                            }
+                            Some(if service.project.is_some() {
+                                crate::project::scene_path(name).unwrap()
+                            } else {
+                                format!("{name}.scene.json")
+                            })
+                        } else {
+                            None
+                        };
+                        commands.push(Command::SaveSceneDocument { id: doc.id, path });
+                    }
                     commands.push(state.pending.take().unwrap());
                 }
                 if ui.button("Descartar e continuar").clicked() {
@@ -447,8 +741,8 @@ pub(super) fn draw(
                     state.opening = false;
                 }
             });
-            if service.scene_path.is_none() {
-                ui.weak("Salve a cena temporária pelo menu Arquivo para mantê-la.");
+            if !state.error.is_empty() {
+                ui.colored_label(Color32::LIGHT_RED, &state.error);
             }
         });
     }

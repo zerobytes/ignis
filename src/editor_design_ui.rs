@@ -8,6 +8,19 @@ pub(super) const TEXT: Color32 = Color32::from_rgb(230, 231, 235);
 pub(super) const MUTED: Color32 = Color32::from_rgb(165, 169, 179);
 pub(super) const CONTROL_HEIGHT: f32 = 26.;
 
+pub(super) fn scene_icon(ui: &Ui, rect: egui::Rect, color: Color32) {
+    let r = rect.shrink(2.);
+    let p = ui.painter();
+    let stroke = Stroke::new(1.2_f32, color);
+    p.rect_stroke(r, 3, stroke, egui::StrokeKind::Inside);
+    let point = |x: f32, y: f32| r.min + Vec2::new(r.width() * x, r.height() * y);
+    p.line_segment([point(0.18, 0.76), point(0.43, 0.43)], stroke);
+    p.line_segment([point(0.43, 0.43), point(0.63, 0.65)], stroke);
+    p.line_segment([point(0.63, 0.65), point(0.78, 0.5)], stroke);
+    p.line_segment([point(0.78, 0.5), point(0.87, 0.76)], stroke);
+    p.circle_filled(point(0.72, 0.26), r.width() * 0.07, color);
+}
+
 pub(super) fn configure(ctx: &egui::Context) {
     let mut s = egui::Style {
         visuals: egui::Visuals::dark(),

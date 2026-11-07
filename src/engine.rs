@@ -539,6 +539,11 @@ pub enum Command {
         #[serde(default)]
         discard_changes: bool,
     },
+    InspectSceneDocuments,
+    ActivateSceneDocument { id: u64 },
+    CloseSceneDocument { id: u64, #[serde(default)] discard_changes: bool },
+    SaveSceneDocument { id: u64, path: Option<String> },
+    ExitEditor { #[serde(default)] discard_changes: bool },
     SetProjectEntry {
         path: String,
     },
@@ -1256,6 +1261,14 @@ impl Engine {
         crate::mesh_topology::Reference {
             scope: self.execution_scope.clone(),
             revision: self.revision,
+        }
+    }
+    pub(crate) fn activate_editor_document(&mut self, revision: u64) {
+        self.revision = revision;
+        self.live_edit = None;
+        self.playing = false;
+        if let Some(selection) = &mut self.mesh_selection {
+            selection.reference.revision = revision;
         }
     }
     fn guard_mesh_reference(&self, reference: &crate::mesh_topology::Reference) -> Result<()> {
