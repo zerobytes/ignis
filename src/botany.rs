@@ -23,6 +23,7 @@ pub mod junction_quality;
 pub mod lifecycle;
 pub mod lod;
 pub mod moss_layer;
+pub mod moss_habitat;
 pub mod production;
 mod reproduction;
 pub mod root_crown;
@@ -34,7 +35,7 @@ pub(crate) mod surface_clocks;
 pub mod wood_bundle;
 pub mod wood_details;
 pub mod wood_surface;
-pub const VERSION: u16 = 32;
+pub const VERSION: u16 = 33;
 pub const LIVING_SCENE_VERSION: u32 = 121;
 fn one() -> f64 {
     1.
@@ -842,6 +843,7 @@ impl Recipe {
             }
             if layer.edge_darkening>0. && self.version<29 {return Err(invalid("Intrinsic moss edge shading requires botanical recipe29"));}
             if layer.relief.is_some() && self.version < 32 { return Err(invalid("Geometric moss cushions require botanical recipe32")); }
+            if layer.habitat.is_some() && self.version < 33 { return Err(invalid("Environmental moss placement requires botanical recipe33")); }
             layer.validate()?;
             if s.surface.as_ref().is_some_and(|p| p.moss.is_some()) {
                 return Err(invalid(
@@ -1089,6 +1091,9 @@ pub fn validate_scene(scene: &crate::model::Scene) -> Result<()> {
         recipe.validate()?;
         if recipe.individual.is_some() && scene.version < species::SCENE_VERSION {
             return Err(invalid("Species individuals require scene134"));
+        }
+        if recipe.settings.moss_layer.as_ref().is_some_and(|m| m.habitat.is_some()) && scene.version < moss_habitat::SCENE_VERSION {
+            return Err(invalid("Environmental moss placement requires scene137"));
         }
         if recipe.settings.moss_layer.as_ref().is_some_and(|m| m.relief.is_some()) && scene.version < moss_layer::RELIEF_SCENE_VERSION {
             return Err(invalid("Geometric moss cushions require scene136"));

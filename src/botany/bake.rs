@@ -2,6 +2,7 @@
 use super::*;
 mod moss_growth;
 mod moss_layer;
+mod moss_habitat;
 use glam::{DMat3, DQuat};
 use std::f64::consts::{PI, TAU};
 
@@ -1918,6 +1919,7 @@ pub fn compile(recipe: &Recipe) -> Result<Compiled> {
     let mut layer_document = meshes::Document::default();
     let mut moss_layer = moss_layer::append(
         &builders[0],
+        &builders[1],
         &poses,
         recipe,
         skin.as_ref(),
