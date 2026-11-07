@@ -32,7 +32,7 @@ def constant(mat, value):
 def mask(mat, source, output, channels):
     e = expr(mat, u.MaterialExpressionComponentMask,
              r="r" in channels, g="g" in channels, b="b" in channels, a="a" in channels)
-    wire(source, output, e, "Input")
+    wire(source, output, e, "")
     return e
 
 
@@ -51,10 +51,29 @@ def task(filename, folder):
     return t
 
 
-def make_material(part, textures):
+def custom_input(name):
+    value = u.CustomInput()
+    value.set_editor_property("input_name", name)
+    return value
+
+
+def custom_output(name):
+    value = u.CustomOutput()
+    value.set_editor_property("output_name", name)
+    value.set_editor_property("output_type", u.CustomMaterialOutputType.CMOT_FLOAT4)
+    return value
+
+
+def make_material(part, textures, resume=False):
     identifier = part["id"]
-    mat = u.AssetToolsHelpers.get_asset_tools().create_asset(
-        "M_" + identifier, DEST + "/Materials", u.Material, u.MaterialFactoryNew())
+    mat = u.load_asset(DEST + "/Materials/M_" + identifier) if resume else None
+    if mat:
+        if not isinstance(mat, u.Material):
+            raise RuntimeError("Material destination has an unexpected asset type")
+        ED.delete_all_material_expressions(mat)
+    else:
+        mat = u.AssetToolsHelpers.get_asset_tools().create_asset(
+            "M_" + identifier, DEST + "/Materials", u.Material, u.MaterialFactoryNew())
     if not mat:
         raise RuntimeError("Material destination already exists; choose another DEST or reuse the existing import")
     mat.set_editor_property("two_sided", True)
@@ -104,9 +123,8 @@ def make_material(part, textures):
         body += f"Response=result.response;return float4(result.color.rgb*{tint},result.response.a);"
         shader = expr(mat, u.MaterialExpressionCustom, code=SAMPLING + body,
                       output_type=u.CustomMaterialOutputType.CMOT_FLOAT4,
-                      inputs=[u.CustomInput(input_name=name) for name in inputs],
-                      additional_outputs=[u.CustomOutput(output_name="Response",
-                                                        output_type=u.CustomMaterialOutputType.CMOT_FLOAT4)])
+                      inputs=[custom_input(name) for name in inputs],
+                      additional_outputs=[custom_output("Response")])
         for name, (node, output) in inputs.items():
             wire(node, output, shader, name)
         attach(mat, mask(mat, shader, "", "rgb"), "", u.MaterialProperty.MP_BASE_COLOR)
@@ -118,7 +136,7 @@ def make_material(part, textures):
         bump = expr(mat, u.MaterialExpressionCustom,
                     code=f"float3 dx=ddx(P),dy=ddy(P);float3 r1=cross(dy,N),r2=cross(N,dx);float det=dot(dx,r1);float h=(H-0.5)*{part['height_m'] * 100.0};return normalize(abs(det)*N-sign(det)*(ddx(h)*r1+ddy(h)*r2));",
                     output_type=u.CustomMaterialOutputType.CMOT_FLOAT3,
-                    inputs=[u.CustomInput(input_name=n) for n in ("P", "N", "H")])
+                    inputs=[custom_input(n) for n in ("P", "N", "H")])
         wire(expr(mat, u.MaterialExpressionWorldPosition), "", bump, "P")
         wire(expr(mat, u.MaterialExpressionVertexNormalWS), "", bump, "N")
         wire(mask(mat, shader, "", "a"), "", bump, "H")
@@ -129,32 +147,42 @@ def make_material(part, textures):
     return mat
 
 
-def run():
-    if u.EditorAssetLibrary.does_directory_exist(DEST):
+def run(resume=False):
+    if u.EditorAssetLibrary.does_directory_exist(DEST) and not resume:
         raise RuntimeError(f"{DEST} already exists. Import stops to preserve it; change DEST for an independent comparison.")
-    # Configure Interchange before the large import; avoid its default Nanite build.
-    pipeline = u.InterchangeGenericAssetsPipeline()
-    mesh_pipeline = pipeline.get_editor_property("mesh_pipeline")
-    mesh_pipeline.set_editor_property("build_nanite", False)
-    mesh_pipeline.set_editor_property("generate_lightmap_u_vs", False)
-    mesh_pipeline.set_editor_property("collision", False)
-    common = pipeline.get_editor_property("common_meshes_properties")
-    common.set_editor_property("recompute_normals", False)
-    common.set_editor_property("use_full_precision_u_vs", True)
-    common.set_editor_property("remove_degenerates", False)
-    params = u.ImportAssetParameters()
-    params.set_editor_property("is_automated", True)
-    params.set_editor_property("replace_existing", False)
-    params.set_editor_property("override_pipelines", [u.SoftObjectPath(pipeline.get_path_name())])
-    manager = u.InterchangeManager.get_interchange_manager_scripted()
-    result = manager.import_asset(DEST + "/Meshes", manager.create_source_data(str(ROOT / "ancestral-tree.glb")), params)
-    if not result or isinstance(result, tuple) and not result[0]:
-        raise RuntimeError("Interchange geometry import failed")
+    existing = [u.load_asset(DEST + "/Meshes/" + p["id"]) for p in DATA["parts"]]
+    if any(existing) and not all(isinstance(m, u.StaticMesh) for m in existing):
+        raise RuntimeError("Partial geometry import requires inspection before resuming")
+    if not all(existing):
+        # Configure Interchange before the large import; avoid its default Nanite build.
+        pipeline = u.InterchangeGenericAssetsPipeline()
+        mesh_pipeline = pipeline.get_editor_property("mesh_pipeline")
+        mesh_pipeline.set_editor_property("build_nanite", False)
+        mesh_pipeline.set_editor_property("generate_lightmap_u_vs", False)
+        mesh_pipeline.set_editor_property("collision", False)
+        common = pipeline.get_editor_property("common_meshes_properties")
+        common.set_editor_property("recompute_normals", False)
+        common.set_editor_property("use_full_precision_u_vs", True)
+        common.set_editor_property("remove_degenerates", False)
+        params = u.ImportAssetParameters()
+        params.set_editor_property("is_automated", True)
+        params.set_editor_property("replace_existing", False)
+        params.set_editor_property("override_pipelines", [u.SoftObjectPath(pipeline.get_path_name())])
+        manager = u.InterchangeManager.get_interchange_manager_scripted()
+        result = manager.import_asset(DEST + "/Meshes", manager.create_source_data(str(ROOT / "ancestral-tree.glb")), params)
+        if not result or isinstance(result, tuple) and not result[0]:
+            raise RuntimeError("Interchange geometry import failed")
+    for part in DATA["parts"]:
+        mesh = u.load_asset(DEST + "/Meshes/" + part["id"])
+        if not isinstance(mesh, u.StaticMesh):
+            raise RuntimeError("Geometry import did not create the expected mesh")
+        u.EditorAssetLibrary.save_loaded_asset(mesh)
     imports = []
     for part in DATA["parts"]:
         if part["kind"] != "constant":
             imports += [task(part["id"] + suffix + ".png", DEST + "/Textures")
-                        for suffix in ("_color", "_response")]
+                        for suffix in ("_color", "_response")
+                        if not u.EditorAssetLibrary.does_asset_exist(DEST + "/Textures/" + part["id"] + suffix)]
     u.AssetToolsHelpers.get_asset_tools().import_asset_tasks(imports)
     assets = [u.load_asset(path) for path in u.EditorAssetLibrary.list_assets(DEST, recursive=True)]
     meshes = [a for a in assets if isinstance(a, u.StaticMesh)]
@@ -177,17 +205,21 @@ def run():
                 texture.set_editor_property("address_y", u.TextureAddress.TA_WRAP)
                 u.EditorAssetLibrary.save_loaded_asset(texture)
                 textures.append(texture)
-        material = make_material(part, textures)
+        material = make_material(part, textures, resume=resume)
         # No simplification, generated collision, lightmap atlas, recomputed normals or Nanite.
         subsystem = u.get_editor_subsystem(u.StaticMeshEditorSubsystem)
-        settings = subsystem.get_lod_build_settings(mesh, 0)
-        settings.set_editor_property("use_full_precision_u_vs", True)
-        settings.set_editor_property("generate_lightmap_u_vs", False)
-        settings.set_editor_property("recompute_normals", False)
-        subsystem.set_lod_build_settings(mesh, 0, settings)
-        nanite = subsystem.get_nanite_settings(mesh)
-        nanite.set_editor_property("enabled", False)
-        subsystem.set_nanite_settings(mesh, nanite, True)
+        if subsystem:  # Editor subsystems are absent in Python commandlets.
+            settings = subsystem.get_lod_build_settings(mesh, 0)
+            desired = {"use_full_precision_u_vs": True, "generate_lightmap_u_vs": False,
+                       "recompute_normals": False}
+            if any(settings.get_editor_property(k) != v for k, v in desired.items()):
+                for key, value in desired.items():
+                    settings.set_editor_property(key, value)
+                subsystem.set_lod_build_settings(mesh, 0, settings)
+            nanite = subsystem.get_nanite_settings(mesh)
+            if nanite.get_editor_property("enabled"):
+                nanite.set_editor_property("enabled", False)
+                subsystem.set_nanite_settings(mesh, nanite, True)
         mesh.set_material(0, material)
         u.EditorAssetLibrary.save_loaded_asset(mesh)
     u.log("Ignis full botanical snapshot imported. No map modified. Add the three meshes at one shared origin, scale 1.")
