@@ -118,7 +118,7 @@ pub fn remove_faces(source: &Asset, faces: &[u32]) -> Result<Asset> {
             .iter()
             .map(|t| t.map(|i| map[i as usize]))
             .collect(),
-        material_coordinates: coordinates,
+        material_edge: None, material_coordinates: coordinates,
     });
     out.rig = rig.map(Arc::new);
     out.validate()?;

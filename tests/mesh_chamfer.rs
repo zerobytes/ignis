@@ -29,7 +29,7 @@ fn cube() -> Geometry {
             [1, 2, 6],
             [1, 6, 5],
         ],
-        material_coordinates: None,
+        material_edge: None, material_coordinates: None,
     }
 }
 #[test]
@@ -74,7 +74,7 @@ fn boundary_positions_stay_exact_and_invalid_parameters_refuse() {
     let g = Geometry {
         positions: vec![[0., 0., 0.], [1., 0., 0.], [0., 0., 1.]],
         triangles: vec![[0, 2, 1]],
-        material_coordinates: None,
+        material_edge: None, material_coordinates: None,
     };
     let c = Config {
         fraction: 0.1,

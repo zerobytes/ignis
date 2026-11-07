@@ -310,7 +310,7 @@ impl<'a> Builder<'a> {
         let geometry = Geometry {
             positions: self.vertices.iter().map(|v| array(v.position)).collect(),
             triangles: self.faces.iter().map(|f| f.vertices).collect(),
-            material_coordinates: Some(self.vertices.iter().map(|v| array(v.material)).collect()),
+            material_edge: None, material_coordinates: Some(self.vertices.iter().map(|v| array(v.material)).collect()),
         };
         geometry.validate()?;
         Topology::new(&geometry)?;

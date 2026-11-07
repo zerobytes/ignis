@@ -53,7 +53,7 @@ fn setup() -> Engine {
                         [9., 9., 9.],
                     ],
                     triangles: vec![[0, 2, 1], [3, 5, 4]],
-                    material_coordinates: Some(vec![
+                    material_edge: None, material_coordinates: Some(vec![
                         [10., 1., 10.],
                         [12., 1., 10.],
                         [10., 1., 14.],
@@ -340,7 +340,7 @@ fn template_copy_uses_explicit_topology_correspondence_and_rejects_mismatches() 
     template.geometry = Arc::new(Geometry {
         positions: vec![[0., 0., 0.], [1., 0., 0.], [0., 0., 1.]],
         triangles: vec![[0, 2, 1]],
-        material_coordinates: Some(vec![[-1., 0., 0.], [1., 0., 0.], [-1., 0., 1.]]),
+        material_edge: None, material_coordinates: Some(vec![[-1., 0., 0.], [1., 0., 0.], [-1., 0., 1.]]),
     });
     edit(
         &mut e,

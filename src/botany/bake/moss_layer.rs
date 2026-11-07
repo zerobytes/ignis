@@ -150,14 +150,15 @@ struct Output<'a> {
     thickness: f64,
     threshold: f64,
     width: f64,
+    edge_shading: bool,
 }
 impl<'a> Output<'a> {
-    fn new(poses: &'a [Pose], thickness: f64, threshold: f64, width: f64) -> Self {
+    fn new(poses: &'a [Pose], thickness: f64, threshold: f64, width: f64, edge_shading: bool) -> Self {
         Self {
             geometry: meshes::Geometry {
                 positions: vec![],
                 triangles: vec![],
-                material_coordinates: Some(vec![]),
+                material_edge: edge_shading.then(Vec::new), material_coordinates: Some(vec![]),
             },
             bindings: vec![],
             sites: vec![],
@@ -169,6 +170,7 @@ impl<'a> Output<'a> {
             thickness,
             threshold,
             width,
+            edge_shading,
         }
     }
     fn site(
@@ -233,6 +235,7 @@ impl<'a> Output<'a> {
         }
         let id = self.geometry.positions.len() as u32;
         self.geometry.positions.push(p);
+        if self.edge_shading {self.geometry.material_edge.as_mut().unwrap().push((s.height/self.thickness).clamp(0.,1.) as f32);}
         self.geometry
             .material_coordinates
             .as_mut()
@@ -382,7 +385,7 @@ pub(super) fn append(
     let mut geometry = meshes::Geometry {
         positions: vec![],
         triangles: vec![],
-        material_coordinates: Some(vec![]),
+        material_edge: None, material_coordinates: Some(vec![]),
     };
     let mut bindings = vec![];
     if cfg.coverage > 0. {
@@ -552,7 +555,7 @@ pub(super) fn append(
             threshold + width * 0.7,
             threshold + width,
         ];
-        let mut output = Output::new(poses, cfg.thickness_m, threshold, width);
+        let mut output = Output::new(poses, cfg.thickness_m, threshold, width, cfg.edge_darkening>0.);
         let mut repairs = std::collections::BTreeSet::new();
         for t in &triangles {
             let original = std::array::from_fn::<_, 3, _>(|j| Point {
@@ -642,6 +645,9 @@ pub(super) fn append(
             i += 1;
             keep
         });
+        if let Some(edge)=&mut geometry.material_edge {
+            let mut i=0;edge.retain(|_|{let keep=used[i];i+=1;keep});
+        }
         let mut i = 0;
         bindings.retain(|_| {
             let keep = used[i];
@@ -653,8 +659,9 @@ pub(super) fn append(
         geometry = meshes::Geometry {
             positions: vec![[0.; 3], [0.00001, 0., 0.], [0., 0., 0.00001]],
             triangles: vec![[0, 1, 2]],
-            material_coordinates: None,
+            material_edge: None, material_coordinates: None,
         };
+        if cfg.coverage>0. && cfg.edge_darkening>0. {geometry.material_edge=Some(vec![1.;3]);}
         bindings.clear();
     }
     let id = format!("{}_moss_layer", recipe.prefix);

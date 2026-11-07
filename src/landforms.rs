@@ -399,7 +399,7 @@ pub fn compile(document: &Document) -> Result<Compiled> {
     let mut geometry = Geometry {
         positions: Vec::with_capacity(vertex_count),
         triangles: Vec::with_capacity(prepared.iter().map(|p| p.triangles).sum()),
-        material_coordinates: None,
+        material_edge: None, material_coordinates: None,
     };
     let mut parts = Vec::with_capacity(prepared.len());
     let mut rounding = 0f64;

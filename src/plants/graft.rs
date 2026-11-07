@@ -364,7 +364,7 @@ mod tests {
             let mut g = meshes::Geometry {
                 positions: vec![],
                 triangles: vec![],
-                material_coordinates: Some(vec![]),
+                material_edge: None, material_coordinates: Some(vec![]),
             };
             for (i, &take) in child.iter().enumerate() {
                 if take == take_child {

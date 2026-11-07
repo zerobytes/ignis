@@ -955,7 +955,7 @@ pub fn compile(document: &Document, patch: Patch, stride: u16) -> Result<Compile
     let geometry = crate::meshes::Geometry {
         positions,
         triangles,
-        material_coordinates: None,
+        material_edge: None, material_coordinates: None,
     };
     geometry.validate()?;
     Ok(Compiled {

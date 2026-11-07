@@ -29,7 +29,7 @@ fn plane(n: usize, dimensions: [f32; 3]) -> meshes::Geometry {
         }
     }
     meshes::Geometry {
-        material_coordinates: None,
+        material_edge: None, material_coordinates: None,
         positions,
         triangles,
     }
@@ -496,7 +496,7 @@ fn input_output_validation_and_material_bounds_are_enforced() {
     let source = asset(&base);
     let mut request = input(&source, &base, &base, &[], DIMS);
     let oversized = meshes::Geometry {
-        material_coordinates: None,
+        material_edge: None, material_coordinates: None,
         positions: vec![[0.; 3]; meshes::MAX_VERTICES + 1],
         triangles: vec![[0, 1, 2]],
     };

@@ -194,7 +194,7 @@ pub(super) fn compile_prepared(
     let geometry = Arc::new(Geometry {
         positions,
         triangles,
-        material_coordinates: None,
+        material_edge: None, material_coordinates: None,
     });
     // Reject collapsed triangles in the f32 resident projection.
     geometry.validate()?;

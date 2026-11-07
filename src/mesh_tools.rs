@@ -175,7 +175,7 @@ pub fn primitive(kind: Primitive, resolution: u16, size: f32) -> Result<meshes::
     let g = meshes::Geometry {
         positions: p,
         triangles: t,
-        material_coordinates: None,
+        material_edge: None, material_coordinates: None,
     };
     g.validate()?;
     Ok(g)

@@ -153,9 +153,12 @@ pub enum NormalFilter {
 fn screen_normals(filter: &NormalFilter) -> bool {
     *filter == NormalFilter::Screen
 }
+fn no_edge(value:&f32)->bool {*value==0.}
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Recipe {
+    #[serde(default, skip_serializing_if = "no_edge")]
+    pub edge_darkening: f32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub anti_tiling: Option<super::stochastic::Settings>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -184,6 +187,7 @@ pub struct Recipe {
 impl Default for Recipe {
     fn default() -> Self {
         Self {
+            edge_darkening: 0.,
             anti_tiling: None,
             anatomy: None,
             mapping: Mapping::Planar,
@@ -250,6 +254,10 @@ impl Procedural {
             return Err(invalid(
                 "Triplanar material mapping requires opaque bump relief without anatomical charts",
             ));
+        }
+        if !r.edge_darkening.is_finite() || !(0. ..=1.).contains(&r.edge_darkening)
+            || (r.edge_darkening>0. && r.mapping != Mapping::Triplanar) {
+            return Err(invalid("Edge darkening requires0..1 strength and a triplanar coating"));
         }
         if let Some(settings) = &r.anti_tiling {
             settings.validate()?;
@@ -622,6 +630,7 @@ fn field(uv: [f32; 2], n: [i32; 2], seed: u32, kind: Field, aa: f32) -> f32 {
 }
 impl Recipe {
     pub(crate) fn required_scene_version(&self) -> u32 {
+        if self.edge_darkening>0. {return crate::mesh_projection::EDGE_SCENE_VERSION;}
         if self.anti_tiling.is_some()
             || self
                 .layers
@@ -822,7 +831,7 @@ pub(crate) fn pack(source: &[super::Material]) -> (Vec<super::GpuMaterial>, Vec<
                 ]);
                 data.push([
                     p.height_m(),
-                    f32::from(r.view_steps),
+                    if r.edge_darkening>0. {-r.edge_darkening} else {f32::from(r.view_steps)},
                     f32::from(r.shadow_steps),
                     u8::from(r.normal_filter == NormalFilter::Pixel) as f32,
                 ]);

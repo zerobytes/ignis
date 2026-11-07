@@ -56,7 +56,7 @@ pub fn append(
     let mut geometry: [meshes::Geometry; 3] = std::array::from_fn(|_| meshes::Geometry {
         positions: vec![],
         triangles: vec![],
-        material_coordinates: None,
+        material_edge: None, material_coordinates: None,
     });
     for (id, stage) in plant
         .production
@@ -124,7 +124,7 @@ pub fn append(
             meshes::Geometry {
                 positions: vec![],
                 triangles: vec![],
-                material_coordinates: None,
+                material_edge: None, material_coordinates: None,
             },
         );
         if g.positions.is_empty() {

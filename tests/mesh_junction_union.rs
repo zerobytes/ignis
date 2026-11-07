@@ -155,7 +155,7 @@ fn generic_source() -> (Asset, [Vec<u32>; 3], Options) {
         geometry: Arc::new(Geometry {
             positions,
             triangles,
-            material_coordinates: None,
+            material_edge: None, material_coordinates: None,
         }),
         shading: Shading::Smooth,
         material: Default::default(),

@@ -226,7 +226,7 @@ fn evaluate_mode(
     let normalized = Geometry {
         positions: g.positions.iter().map(|p| normalize(*p)).collect(),
         triangles: g.triangles.clone(),
-        material_coordinates: None,
+        material_edge: None, material_coordinates: None,
     };
     closed(&normalized)?;
     let original_mesh = mesh(&normalized)?;
@@ -242,7 +242,7 @@ fn evaluate_mode(
     let hull = Geometry {
         positions: cut_positions.iter().map(|p| [p.x, p.y, p.z]).collect(),
         triangles: cut_triangles,
-        material_coordinates: None,
+        material_edge: None, material_coordinates: None,
     };
     closed(&hull)?;
     if volume(&hull) < 1e-9 {
@@ -305,7 +305,7 @@ fn evaluate_mode(
             .chunks_exact(3)
             .map(|h| [h[0].tail as u32, h[1].tail as u32, h[2].tail as u32])
             .collect(),
-        material_coordinates: None,
+        material_edge: None, material_coordinates: None,
     };
     if out
         .positions
@@ -378,7 +378,7 @@ fn evaluate_mode(
     let actual = Geometry {
         positions: out.positions.iter().map(|p| normalize(*p)).collect(),
         triangles: out.triangles.clone(),
-        material_coordinates: None,
+        material_edge: None, material_coordinates: None,
     };
     actual.validate()?;
     if change(volume(&actual)) <= volume_floor {

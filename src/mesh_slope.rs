@@ -174,12 +174,12 @@ pub fn plan(scene: &crate::model::Scene, s: Style) -> Result<(Vec<SceneEdit>, se
         Geometry {
             positions: vec![],
             triangles: vec![],
-            material_coordinates: Some(vec![]),
+            material_edge: None, material_coordinates: Some(vec![]),
         },
         Geometry {
             positions: vec![],
             triangles: vec![],
-            material_coordinates: Some(vec![]),
+            material_edge: None, material_coordinates: Some(vec![]),
         },
     ];
     let mut maps = [

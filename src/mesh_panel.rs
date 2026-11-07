@@ -78,7 +78,7 @@ pub fn build(dimensions: [f32; 3], openings: &[Opening]) -> Result<Geometry> {
     let mut geometry = Geometry {
         positions: vec![],
         triangles: vec![],
-        material_coordinates: None,
+        material_edge: None, material_coordinates: None,
     };
     // Integer lattice keys share corners without proximity tolerances or duplicated skins.
     let mut nodes = vec![None; 2 * xs.len() * ys.len()];

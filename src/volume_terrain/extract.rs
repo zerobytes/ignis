@@ -152,7 +152,7 @@ pub(super) fn extract_values(
     let geometry = crate::meshes::Geometry {
         positions,
         triangles,
-        material_coordinates: None,
+        material_edge: None, material_coordinates: None,
     };
     if !geometry.triangles.is_empty() {
         geometry.validate()?;

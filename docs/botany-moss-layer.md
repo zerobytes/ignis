@@ -10,7 +10,7 @@ from the bark profile. It does not remove roots, branching or the source organis
 ## Native authoring
 
 `settings.moss_layer` is optional on any botanical recipe; it does not require an
-anatomical bark material. The basic layer requires Recipe27 / Scene131; stochastic material placement requires Recipe28 / Scene132 / replay142. Source
+anatomical bark material. The basic layer requires Recipe27 / Scene131; stochastic material placement requires Recipe28 / Scene132; intrinsic edge tint requires Recipe29 / Scene133 / replay143. Source
 remains9. The Vegetation panel exposes **Camada independente de musgo** with
 coverage, interior thickness, patch seed/scale/fragmentation, border width, texture
 toggle, material seed/scale/height and bake resolution. UI and MCP share the same
@@ -56,6 +56,8 @@ authoring deformation session. Growth, source regeneration and pruning derive th
 coating from the resulting wood. Moss biomass, climate history, soil interaction
 and gameplay collision are not added. Incompatible manual edits of the derived
 coating are refused; configure its source instead.
+
+See [intrinsic edge tint](botany-moss-edges.md) for the default40% rim shading, and [scene cost](moss-scene-cost.md) for measured rendering limits.
 
 ## Independent texture
 

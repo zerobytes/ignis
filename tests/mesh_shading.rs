@@ -12,7 +12,7 @@ fn asset() -> Asset {
         material: Default::default(),
         id: "fold".into(),
         geometry: Arc::new(Geometry {
-            material_coordinates: None,
+            material_edge: None, material_coordinates: None,
             positions: vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.], [0., 0., 3.]],
             triangles: vec![[0, 1, 2], [0, 3, 1]],
         }),

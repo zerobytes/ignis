@@ -3,7 +3,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
-pub const SCENE_VERSION: u32 = 132;
+pub const SCENE_VERSION: u32 = 133;
 pub const DIRECT_COLOR_SCENE_VERSION: u32 = 120;
 pub const FIXED_DT: f32 = 1.0 / 60.0;
 pub const MAX_ENTITIES: usize = 4096;
@@ -654,7 +654,7 @@ impl Scene {
         }
         if self.version < SCENE_VERSION {
             let rock = |a: &crate::meshes::Asset| {
-                a.material
+                (a.geometry.material_edge.is_some() && self.version<crate::mesh_projection::EDGE_SCENE_VERSION) || a.material
                     .procedural
                     .as_ref()
                     .is_some_and(|p| p.recipe.required_scene_version() > self.version)

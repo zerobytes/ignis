@@ -28,7 +28,7 @@ fn torus() -> Geometry {
     Geometry {
         positions,
         triangles,
-        material_coordinates: None,
+        material_edge: None, material_coordinates: None,
     }
 }
 fn engine() -> Engine {

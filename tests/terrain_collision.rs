@@ -24,7 +24,7 @@ fn mesh(
         geometry: Arc::new(Geometry {
             positions,
             triangles,
-            material_coordinates: None,
+            material_edge: None, material_coordinates: None,
         }),
         shading: Default::default(),
         material: Default::default(),

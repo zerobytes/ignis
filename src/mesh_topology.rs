@@ -274,7 +274,7 @@ impl Plan {
             }));
         }
         let out = meshes::Geometry {
-            material_coordinates: source.material_coordinates.as_ref().map(|source| {
+            material_edge: None, material_coordinates: source.material_coordinates.as_ref().map(|source| {
                 let mut coordinates = Vec::with_capacity(self.vertex_count());
                 coordinates.extend_from_slice(source);
                 for &[a, b] in &self.split_edges {

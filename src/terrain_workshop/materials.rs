@@ -360,7 +360,7 @@ pub(super) fn triangles(
         crate::meshes::Geometry {
             positions,
             triangles,
-            material_coordinates: Some(uv),
+            material_edge: None, material_coordinates: Some(uv),
         },
         material(samples, n as u16)?,
     ))
@@ -432,7 +432,7 @@ pub(super) fn layer_groups(
             crate::meshes::Geometry {
                 positions,
                 triangles: faces,
-                material_coordinates: None,
+                material_edge: None, material_coordinates: None,
             },
             crate::materials::Material {
                 procedural: Some(Arc::new(procedural)),

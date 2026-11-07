@@ -409,7 +409,7 @@ impl State {
                     asset.geometry = Arc::new(Geometry {
                         positions,
                         triangles: level.triangles.clone(),
-                        material_coordinates: None,
+                        material_edge: None, material_coordinates: None,
                     });
                     levels.push((asset, Arc::new(n), level.error));
                 }

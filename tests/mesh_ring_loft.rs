@@ -39,7 +39,7 @@ fn fixture() -> (Asset, Loft) {
     let source = Asset {
         id: "tube".into(),
         geometry: Arc::new(Geometry {
-            material_coordinates: Some(positions.clone()),
+            material_edge: None, material_coordinates: Some(positions.clone()),
             positions,
             triangles,
         }),

@@ -24,6 +24,7 @@ fn asset(positions: Vec<[f32; 3]>, triangles: Vec<[u32; 3]>) -> Asset {
         geometry: Arc::new(Geometry {
             positions,
             triangles,
+            material_edge: None,
             material_coordinates,
         }),
         shading: meshes::Shading::Smooth,

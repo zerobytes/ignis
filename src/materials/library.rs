@@ -345,7 +345,7 @@ pub fn displace(
     out.geometry = Arc::new(crate::meshes::Geometry {
         positions,
         triangles: old.triangles.clone(),
-        material_coordinates: Some(coordinates.clone()),
+        material_edge: None, material_coordinates: Some(coordinates.clone()),
     });
     let mut p = p.clone();
     p.recipe.height_m = 0.;

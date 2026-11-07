@@ -114,7 +114,7 @@ fn subset(source: &Asset, id: &str, vertices: &[u32], faces: &[u32]) -> Asset {
             .iter()
             .map(|&f| source.geometry.triangles[f as usize].map(|v| indices[v as usize]))
             .collect(),
-        material_coordinates: source
+        material_edge: None, material_coordinates: source
             .geometry
             .material_coordinates
             .as_ref()
@@ -251,7 +251,7 @@ impl Document {
         let geometry = Geometry {
             positions,
             triangles: source.triangles.clone(),
-            material_coordinates: Some(
+            material_edge: None, material_coordinates: Some(
                 source
                     .material_coordinates
                     .as_ref()

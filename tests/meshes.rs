@@ -25,7 +25,7 @@ fn triangle() -> Asset {
         shading: Default::default(),
         id: "sheet".into(),
         geometry: Arc::new(Geometry {
-            material_coordinates: None,
+            material_edge: None, material_coordinates: None,
             positions: vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]],
             triangles: vec![[0, 1, 2]],
         }),
@@ -339,7 +339,7 @@ fn invalid_geometry_and_strokes_preserve_live_execution() {
     e.advance(8).unwrap();
     let mut a = triangle();
     a.geometry = Arc::new(Geometry {
-        material_coordinates: None,
+        material_edge: None, material_coordinates: None,
         positions: vec![[0.; 3]; 3],
         triangles: vec![[0, 1, 2]],
     });

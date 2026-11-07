@@ -165,7 +165,7 @@ fn reduce(a: &Asset, n: &[Vec3], budget: usize, id: &str) -> Result<Candidate> {
     asset.geometry = Arc::new(Geometry {
         positions,
         triangles,
-        material_coordinates: Some(rest),
+        material_edge: None, material_coordinates: Some(rest),
     });
     Ok(Some((asset, normals, 0)))
 }
@@ -473,7 +473,7 @@ fn cards(
         geometry: Arc::new(Geometry {
             positions,
             triangles,
-            material_coordinates: Some(coords),
+            material_edge: None, material_coordinates: Some(coords),
         }),
         shading: Shading::Smooth,
         material,

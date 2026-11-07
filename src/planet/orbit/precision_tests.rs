@@ -95,7 +95,7 @@ fn welded(e: &Engine, original: &RenderFrame) -> RenderFrame {
     let geometry = Geometry {
         positions,
         triangles,
-        material_coordinates: Some(rest),
+        material_edge: None, material_coordinates: Some(rest),
     };
     geometry.validate().unwrap();
     let asset = Asset {
@@ -161,7 +161,7 @@ fn plane() -> Asset {
         geometry: Arc::new(Geometry {
             positions,
             triangles,
-            material_coordinates: None,
+            material_edge: None, material_coordinates: None,
         }),
         shading: Shading::Smooth,
         material: Default::default(),
