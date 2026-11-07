@@ -1917,11 +1917,15 @@ pub fn compile(recipe: &Recipe) -> Result<Compiled> {
         return Err(invalid("Botanical total mesh budget exceeded"));
     }
     let mut layer_document = meshes::Document::default();
+    let mut deferred;
+    let moss_recipe = if recipe.settings.moss_layer.as_ref().is_some_and(|m| m.world.is_some()) {
+        deferred=recipe.clone();deferred.settings.moss_layer.as_mut().unwrap().coverage=0.; &deferred
+    } else {recipe};
     let mut moss_layer = moss_layer::append(
         &builders[0],
         &builders[1],
         &poses,
-        recipe,
+        moss_recipe,
         skin.as_ref(),
         &mut layer_document,
     )?;
@@ -2107,4 +2111,20 @@ pub fn compile(recipe: &Recipe) -> Result<Compiled> {
         triangles_by_organ: owners,
         joints: joints.len(),
     })
+}
+
+/// Derive only a static coating from already placed source-local surfaces.
+/// No trunk/branch/leaf regeneration or synthetic skeletal bindings are used.
+pub fn compile_static_moss(recipe:&Recipe, wood:&meshes::Geometry, foliage:Option<&meshes::Geometry>, scale:f32) -> Result<meshes::Asset> {
+    recipe.validate()?;wood.validate()?;
+    let builder=|g:Option<&meshes::Geometry>| {let mut b=Builder::new();
+        if let Some(g)=g {b.positions=g.positions.iter().map(|p|p.map(|v|v*scale)).collect();b.triangles=g.triangles.clone();} b};
+    let wood=builder(Some(wood));let foliage=builder(foliage);
+    let mut document=meshes::Document::default();
+    moss_layer::append(&wood,&foliage,&[],recipe,None,&mut document)?;
+    let mut asset=document.assets.pop().ok_or_else(||invalid("A moss layer is required for static coating preparation"))?;
+    // Material coordinates stay in metric local space for fixed world texel size.
+    for p in &mut Arc::make_mut(&mut asset.geometry).positions {*p=p.map(|v|v/scale);}
+    asset.validate()?;
+    Ok(asset)
 }

@@ -22,6 +22,10 @@ pub(super) struct State {
     wood_details: Option<crate::botany::wood_details::Details>,
     surface: Option<crate::botany::surface::Profile>,
     moss_layer: Option<crate::botany::moss_layer::Layer>,
+    world_environment: crate::botany::moss_world::Environment,
+    world_wood: String,
+    world_foliage: String,
+    world_environment_override:bool,
     cable_network: Option<crate::botany::cable_network::Network>,
     loss_branch: String,
     living_age_years: f64,
@@ -59,6 +63,7 @@ impl Default for State {
             wood_details: None,
             surface: None,
             moss_layer: None,
+            world_environment: Default::default(),world_wood:String::new(),world_foliage:String::new(),world_environment_override:false,
             cable_network: None,
             loss_branch: String::new(),
             living_age_years: 0.,
@@ -204,11 +209,13 @@ pub(super) fn properties(
             state.species_profile=None;state.species_error.clear();
             state.path=format!("artifacts/botany-native/{}.ignis-botany",recipe.prefix);
             state.prefix=Some(recipe.prefix.clone());state.organ=None;
+            state.world_wood=recipe.parts()[0].clone();state.world_foliage=recipe.parts()[1].clone();
         }
         if state.key!=key{state.draft=Some(recipe.clone());state.key=key;
             state.wood_details=recipe.wood_details.clone();
             state.surface=recipe.settings.surface.clone();
             state.moss_layer=recipe.settings.moss_layer.clone();
+            state.world_environment=recipe.settings.moss_layer.as_ref().and_then(|m|m.world.as_ref()).map(|w|w.environment.clone()).unwrap_or_default();
             state.cable_network=recipe.settings.cable_network.clone();
             state.living_volume=recipe.living.as_ref().and_then(|p|p.definition.wood_volume.clone()).unwrap_or_default();
             state.living_stature=recipe.living.as_ref().and_then(|p|p.definition.stature.clone()).unwrap_or_default();
@@ -317,7 +324,20 @@ pub(super) fn properties(
                 }
                 let mut habitat_enabled=layer.habitat.is_some();
                 if ui.checkbox(&mut habitat_enabled,"Distribuição por ambiente acumulado").changed(){layer.habitat=habitat_enabled.then(Default::default);}
+                let world_mode=layer.world.is_some();
                 if let Some(h)=&mut layer.habitat { ui.collapsing("Habitat do musgo",|ui| {
+                    if world_mode {
+                        ui.label("Resposta do musgo; o ambiente físico é definido na preparação do mundo.");
+                        ui.add(egui::Slider::new(&mut h.strength,0. ..=1.).text("Influência do ambiente"));
+                        ui.add(egui::Slider::new(&mut h.retention,0. ..=1.).text("Retenção nas concavidades"));
+                        ui.add(egui::DragValue::new(&mut h.retention_scale_m).range(0.001..=10000.).speed(0.01).prefix("Escala da retenção (m) "));
+                        ui.add(egui::Slider::new(&mut h.shade_preference,0. ..=1.).text("Preferência por sombra"));
+                        ui.add(egui::Slider::new(&mut h.moisture_requirement,0. ..=1.).text("Exigência de umidade"));
+                        ui.add(egui::Slider::new(&mut h.minimum_light,0. ..=1.).text("Exigência de luz"));
+                        ui.checkbox(&mut h.self_shading,"Sombra da própria árvore na preparação");
+                        ui.add(egui::Slider::new(&mut h.foliage_opacity,0. ..=1.).text("Interceptação pela folhagem"));
+                        return;
+                    }
                     ui.add(egui::Slider::new(&mut h.strength,0. ..=1.).text("Influência do ambiente"));
                     ui.add(egui::Slider::new(&mut h.humidity,0. ..=1.).text("Umidade do ambiente"));
                     ui.add(egui::Slider::new(&mut h.rainfall,0. ..=1.).text("Chuva média"));
@@ -362,6 +382,37 @@ pub(super) fn properties(
             if ui.button("Cancelar prévia da camada").clicked(){state.moss_layer=recipe.settings.moss_layer.clone();send(commands,Op::CancelPreview);}
             if ui.button("Inspecionar camada e área coberta").clicked(){send(commands,Op::InspectMossLayer{prefix:recipe.prefix.clone()});}
         });
+        if recipe.settings.moss_layer.is_some() {ui.collapsing("Preparar musgo no mundo",|ui| {
+            ui.label("Configure o ambiente em coordenadas do mundo depois de posicionar as árvores.");
+            let e=&mut state.world_environment;
+            ui.add(egui::Slider::new(&mut e.humidity,0. ..=1.).text("Umidade"));
+            ui.add(egui::Slider::new(&mut e.rainfall,0. ..=1.).text("Chuva média"));
+            ui.add(egui::Slider::new(&mut e.sun_exposure,0. ..=1.).text("Insolação média"));
+            ui.label("Direção mundial para o sol médio");ui.horizontal(|ui|{for v in &mut e.sun_direction{ui.add(egui::DragValue::new(v).speed(0.05));}});
+            ui.label("Vertical mundial");ui.horizontal(|ui|{for v in &mut e.up{ui.add(egui::DragValue::new(v).speed(0.05));}});
+            ui.add(egui::DragValue::new(&mut e.ground_height_m).speed(0.05).prefix("Altura mundial do solo (m) "));
+            ui.add(egui::Slider::new(&mut e.base_moisture,0. ..=1.).text("Umidade basal"));
+            ui.add(egui::DragValue::new(&mut e.base_falloff_m).range(0.001..=10000.).speed(0.05).prefix("Alcance basal (m) "));
+            ui.add(egui::Slider::new(&mut e.wind_exposure,0. ..=1.).text("Vento seco"));
+            ui.add(egui::Slider::new(&mut e.ambient_light,0. ..=1.).text("Luz difusa"));
+            if ui.button("Salvar ambiente para esta planta").clicked(){send(commands,Op::SetWorldMossEnvironment{prefixes:vec![recipe.prefix.clone()],environment:e.clone()});}
+            if ui.button("Salvar ambiente para todas as plantas com musgo").clicked(){send(commands,Op::SetWorldMossEnvironment{prefixes:vec![],environment:e.clone()});}
+            if let Some(world)=recipe.settings.moss_layer.as_ref().and_then(|m|m.world.as_ref()) {
+                let stale=world.prepared.iter().filter(|p|p.stale).count();
+                if world.prepared.is_empty(){ui.colored_label(egui::Color32::YELLOW,"Preparação pendente");}
+                else if stale>0{ui.colored_label(egui::Color32::YELLOW,format!("{stale} cobertura(s) precisa(m) de atualização"));}
+                else{ui.label(format!("{} cobertura(s) gravada(s)",world.prepared.len()));}
+                ui.label("Instâncias desta fonte (meshes de madeira e folhagem movidos juntos)");
+                ui.text_edit_singleline(&mut state.world_wood);ui.text_edit_singleline(&mut state.world_foliage);
+                ui.checkbox(&mut state.world_environment_override,"Usar o ambiente acima apenas nesta instância");
+                if ui.button("Preparar instância indicada").clicked(){send(commands,Op::PrepareWorldMoss{targets:vec![crate::botany::moss_world::Target{prefix:recipe.prefix.clone(),wood_instance:state.world_wood.clone(),foliage_instance:(!state.world_foliage.is_empty()).then(||state.world_foliage.clone()),environment:state.world_environment_override.then(||e.clone())}]});}
+                if ui.button("Preparar vegetação do mundo").clicked(){send(commands,Op::PrepareWorldMoss{targets:vec![]});}
+                if ui.button("Inspecionar preparação desta planta").clicked(){send(commands,Op::InspectWorldMoss{prefixes:vec![recipe.prefix.clone()],require_ready:false});}
+                if ui.button("Validar preparação para exportar o mundo").clicked(){send(commands,Op::InspectWorldMoss{prefixes:vec![],require_ready:true});}
+                if ui.button("Voltar ao musgo local").clicked(){send(commands,Op::ClearWorldMoss{prefixes:vec![recipe.prefix.clone()]});}
+            }
+            ui.small("Só prepara quando solicitado no editor. Não atualiza a cobertura durante o jogo.");
+        });}
         ui.collapsing("Superfície viva · casca e envelhecimento",|ui| {
             if state.surface.is_none() && ui.button("Configurar a partir do material atual").clicked()
                 && let Ok(asset)=service.engine.scene.meshes.asset(&recipe.parts()[0])

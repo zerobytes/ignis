@@ -1006,7 +1006,7 @@ impl From<Command> for Request {
     }
 }
 
-pub const REPLAY_VERSION: u32 = 147;
+pub const REPLAY_VERSION: u32 = 148;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1357,7 +1357,11 @@ impl Engine {
                     {
                         scene.version = scene.version.max(crate::materials::marble::SCENE_VERSION);
                     }
+                    let moss_changed:Vec<_>=edit.changed_assets().into_iter().flatten().map(str::to_owned).collect();
                     scene.plants.apply_mesh(edit, &mut scene.meshes)?;
+                    if scene.botany.iter().any(|r|r.settings.moss_layer.as_ref().is_some_and(|m|m.world.is_some())) {
+                        crate::botany::moss_world::mark_mesh_changes(&mut scene.botany,&scene.meshes,&moss_changed);
+                    }
                 }
                 SceneEdit::Plant { edit } => {
                     // A recipe can change both derived assets, including when it
