@@ -153,3 +153,64 @@ Final release build completed (3m15s); release Clippy library/binary completed
 with five existing suggestions and no errors. Logs: `artifacts/material-runtime/
 species-crown-{build,clippy}.log`. The canonical installed app continues to use
 this checkout's current release target. No push or publication was performed.
+
+## User correction: canopy reach and broad moss patches
+
+The user rejected the retained canopy as too small and identified the old moss
+configuration. The previous profiles still used 0.8 m patches / 7.5 mm coating.
+The approved companion settings were recovered from
+`artifacts/moss-comparison/recipe.json`: 2.4 m patches, fragmentation 0.45,
+thickness 0.035 m and edge width 0.0875 m. Coverage remains 0.3 and intrinsic
+edge darkening 0.4. The coating retains its own texture/geometry.
+
+Pre-authoring construction increment: C1 extends primary/framework reach and
+uses more lateral initial directions; C4 raises blade populations 40% to support
+the larger crown; M1 restores the broad, thicker independent moss profile to
+both ancestral species files. C1/C4/M1 are not constructed or checked at this
+checkpoint. Source rules, native admission, fixed isolated views and a trunk
+close view will supply inspection evidence. No reference/root paths are scaled
+or copied to imitate crown growth.
+
+### Retained broad-canopy / broad-coating result
+
+C1/C4/M1 were constructed through native generation for seeds 43/44/45. A
+first direction distribution made the crown too low; it was discarded. The
+retained directions restore approximately the previous tree heights while
+extending primary arms from 10–15 to 15–21 source metres and framework arms
+from 6–10 to 8–13. Every blade population range is increased 40%. Stem/root
+rules and whole-tree scale are not enlarged to imitate crown growth.
+
+| Seed | Blades | Axes | Vertices | Triangles | Maximum world Y |
+| --- | --- | --- | --- | --- | --- |
+| 43 | 42,620 | 778 | 1,435,215 | 2,663,957 | 46.54 m |
+| 44 | 34,685 | 652 | 1,232,569 | 2,288,870 | 46.88 m |
+| 45 | 30,944 | 589 | 1,050,929 | 1,952,525 | 54.38 m |
+
+All three saved native sources and their embedded profiles have patch size 2.4 m,
+fragmentation 0.45, thickness 0.035 m, rounded edge width 0.0875 m, coverage
+0.3 and edge darkening 0.4. Both reusable species profiles carry the same
+configuration for future generation. The former two white baseline sources are
+retained unchanged, including their older moss; they are comparison individuals,
+not regenerated outputs of these profiles.
+
+Opened final wine front and side captures show a wider foliage silhouette and
+more overlapping groups with approximately retained height. The separate
+`wine-moss.png` close view shows larger connected patches with rounded raised
+edges on the independent layer. Bark and moss remain independently textured.
+It does not certify the exact biological appearance of the original tree or a
+frame-rate target. The scaffold still differs from the original in tortuosity
+and group layout; this increment addresses canopy extent and the stale moss
+recipe. The native view configuration now records the moss close camera too.
+
+The fixed-camera neutral before/after comparator was refreshed in
+`artifacts/species/crown-review/comparison.json`. Its crown ROI is now explicitly
+(350,130,1200,800) to include the wider canopy; earlier metrics above refer to the
+earlier revision/ROI and are not a ranking against this one. RGB changes include
+geometry, moss, foliage and resulting shadows, not a canopy-size measurement.
+
+Only species content, view configuration and this documentation changed in this
+increment. The existing current release performed generation/capture successfully;
+no new engine build, automated tests or harness were required or run. The
+five-tree scene was saved and reopened in a replacement navigable preview; the
+separate original-tree window was preserved. Source files and scene outputs
+replace the current paths rather than accumulating scene/build copies.
