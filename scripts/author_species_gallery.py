@@ -15,6 +15,9 @@ def main():
     parser.add_argument('--age',type=float,default=50)
     parser.add_argument('--spacing',type=float,default=20)
     parser.add_argument('--output',default='artifacts/species/broadleaf')
+    parser.add_argument('--palette',type=Path,help='JSON variants with seed, prefix and leaf appearance settings')
+    parser.add_argument('--keep-scene',help='Load and preserve this scene before adding new individuals')
+    parser.add_argument('--row-z',type=float,default=0,help='Depth of the new gallery row')
     parser.add_argument('--open',action='store_true',help='Open this gallery in a separate navigable window')
     args=parser.parse_args()
     out=ROOT/args.output;out.mkdir(parents=True,exist_ok=True)
@@ -27,13 +30,21 @@ def main():
     try:
         c.request('initialize',dict(protocolVersion='2025-11-25',capabilities={},clientInfo=dict(name='species-gallery-authoring',version='1')))
         c.request('notifications/initialized',notification=True)
-        initial=c.call('inspect')
-        c.call('edit_scene',edits=[dict(op='remove',id=e['id']) for e in initial['scene']['entities']])
+        if args.keep_scene:
+            c.call('load_scene',path=args.keep_scene)
+        else:
+            initial=c.call('inspect')
+            c.call('edit_scene',edits=[dict(op='remove',id=e['id']) for e in initial['scene']['entities']])
+        variants=json.loads((ROOT/args.palette).read_text())['variants'] if args.palette else [dict(seed=s,prefix=f'individual_{i}') for i,s in enumerate(args.seeds)]
+        profile=json.loads((ROOT/args.profile).read_text())
         bounds=[]
-        for i,seed in enumerate(args.seeds):
-            prefix=f'individual_{i}';x=(i-(len(args.seeds)-1)/2)*args.spacing
+        for i,variant in enumerate(variants):
+            seed=variant['seed'];prefix=variant['prefix'];x=(i-(len(variants)-1)/2)*args.spacing
+            individual_profile=json.loads(json.dumps(profile))
+            for key in ['leaf_color','leaf_pattern']:
+                if key in variant:individual_profile['settings'][key]=variant[key]
             started=time.monotonic()
-            result=c.call('botany',operation=dict(kind='load_species',path=args.profile,prefix=prefix,seed=seed,age_years=args.age,position=[x,0,0]))
+            result=c.call('botany',operation=dict(kind='generate_individual',profile=individual_profile,prefix=prefix,seed=seed,age_years=args.age,position=[x,0,args.row_z]))
             reports.append(dict(seed=seed,prefix=prefix,seconds=time.monotonic()-started,**result))
             bounds.append((result['compiled']['bounds_min'],result['compiled']['bounds_max']))
             c.call('botany',operation=dict(kind='save',prefix=prefix,path=f'{args.output}/{prefix}.ignis-botany'))
@@ -42,15 +53,17 @@ def main():
         hi=[max(b[1][j] for b in bounds) for j in range(3)]
         width=hi[0]-lo[0];height=hi[1]-lo[1];center=[(lo[j]+hi[j])/2 for j in range(3)]
         distance=max(width*.85,height*1.5,20)
-        ground=dict(id='species_ground',geometry=dict(positions=[[lo[0]-20,-.03,lo[2]-20],[hi[0]+20,-.03,lo[2]-20],[lo[0]-20,-.03,hi[2]+20],[hi[0]+20,-.03,hi[2]+20]],triangles=[[0,2,1],[1,2,3]]))
-        c.call('edit_scene',edits=[dict(op='mesh',edit=dict(kind='put_asset',asset=ground)),dict(op='mesh',edit=dict(kind='put_instance',instance=dict(id='species_ground',asset='species_ground',position=[0,0,0],rotation=[0,0,0,1],scale=1,color=[.18,.23,.12])))])
-        c.call('set_light',light=dict(direction=[-.45,-.8,-.3],ambient=.22,direct_intensity=1.1,shadow=dict(center=center,extent=max(width,height,20),resolution=2048,bias=.0008)))
+        ground_id='palette_ground' if args.keep_scene else 'species_ground'
+        ground_z=lo[2]-100 if args.keep_scene else lo[2]-20
+        ground=dict(id=ground_id,geometry=dict(positions=[[lo[0]-20,-.03,ground_z],[hi[0]+20,-.03,ground_z],[lo[0]-20,-.03,hi[2]+20],[hi[0]+20,-.03,hi[2]+20]],triangles=[[0,2,1],[1,2,3]]))
+        c.call('edit_scene',edits=[dict(op='mesh',edit=dict(kind='put_asset',asset=ground)),dict(op='mesh',edit=dict(kind='put_instance',instance=dict(id=ground_id,asset=ground_id,position=[0,0,0],rotation=[0,0,0,1],scale=1,color=[.18,.23,.12])))])
+        c.call('set_light',light=dict(direction=[-.45,-.8,-.3],ambient=.22,direct_intensity=1.1,shadow=dict(center=center,extent=min(256,max(width*.6,height,20)),resolution=2048,bias=.0008)))
         eye=[center[0],center[1]+height*.2,center[2]+distance]
         c.call('set_camera',camera=dict(position=eye,target=center,fov_degrees=45))
         c.call('save_scene',path=f'{args.output}/current.scene.json')
         reports.append(dict(camera=dict(eye=eye,target=center,fov=45)))
         capture=c.call('capture',path=f'{args.output}/gallery.png',width=1600,height=1000)
-        (out/'observations.json').write_text(json.dumps(dict(profile=args.profile,individuals=reports,capture=capture),indent=2)+'\n')
+        (out/'observations.json').write_text(json.dumps(dict(profile=args.profile,retained_scene=args.keep_scene,individuals=reports,capture=capture),indent=2)+'\n')
     finally:
         c.close()
     if args.open:

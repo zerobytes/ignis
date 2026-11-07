@@ -158,3 +158,30 @@ limit is one event per route: the longer axial envelope would otherwise admit
 additional split windows and reject the original layouts. Both seeds now retain
 trial 0 and their original source graphs, rather than accepting replacement
 layouts. The same native authoring path rebuilds the surface, moss and foliage.
+
+
+## Wider crown and colored individuals
+
+`ancestral-wide-crown.ignis-species` keeps the ancestral family and height
+settings, lengthens the primary/secondary branch populations and opens the
+primary inclinations. It is an editable wide-crown profile, not a claim that every
+seed enforces a measured 1:1 root/crown-width constraint.
+
+`ancestral-palettes.json` supplies three new seeds and leaf appearances: blue with
+lilac (43), wine (44), and pink (45). Leaf palettes are independent of the bark and
+moss, and are embedded in each generated individual's profile. Their color noise
+uses one octave, no bump and no extra geometry; this legacy color pattern is
+sampled in the material shader and is not a newly baked texture atlas.
+
+The gallery author supports `--palette`, `--keep-scene` and `--row-z`. This command
+preserves the two earlier individuals and adds a second row of three new trees:
+
+```sh
+python3 scripts/author_species_gallery.py --profile examples/species/ancestral-wide-crown.ignis-species --palette examples/species/ancestral-palettes.json --keep-scene artifacts/species/ancestral/current.scene.json --age 180 --spacing 115 --row-z 160 --output artifacts/species/ancestral-colors --open
+```
+
+The current sources, scene and native capture are in
+`artifacts/species/ancestral-colors/`. New-individual organ counts are
+19,983 / 14,510 / 13,966, with 5,083,488 / 4,239,558 / 3,359,808 triangles,
+respectively. These are high-detail authoring assets, not a frame-rate claim.
+The scene opens with native mouse/WASD inspection flight.
