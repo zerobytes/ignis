@@ -68,16 +68,15 @@ def main():
                              else dict(kind='preset', preset='moss'))
                 if label == 'after' and args.recipe:
                     operation = dict(kind='generate', recipe=json.loads(args.recipe.read_text()))
-                operation.update(asset='moss_swatch', execution=(dict(fixed=dict(resolution=1024)) if label == 'before' else 'runtime'))
+                if label == 'after' and 'recipe' in operation:
+                    # Bake the final source-rest mapping once; no transient live shader.
+                    operation['recipe']['mapping'] = dict(kind='triplanar')
+                operation.update(asset='moss_swatch', execution=dict(fixed=dict(resolution=1024)))
             result = c.call('material', operation=operation)
             reports[label] = {k: result[k] for k in ['execution', 'resolution', 'sample_bytes', 'recipe']}
             # Botanical coatings use triplanar source-rest coordinates.
             if label == 'after':
                 recipe = result['recipe']
-                recipe['mapping'] = dict(kind='triplanar')
-                result = c.call('material', operation=dict(kind='generate', asset='moss_swatch',
-                    recipe=recipe, execution=dict(fixed=dict(resolution=1024))))
-                reports[label] = {k: result[k] for k in ['execution', 'resolution', 'sample_bytes', 'recipe']}
                 (out / 'moss.recipe.json').write_text(json.dumps(recipe, indent=2) + '\n')
             for name, camera in views.items():
                 c.call('set_camera', camera=camera)

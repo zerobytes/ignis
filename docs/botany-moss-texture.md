@@ -79,3 +79,38 @@ The before captures use the previous fixed forest material, saved over the
 stable baseline path before authoring the replacement. Native captures completed
 with fixed 1024 maps. This is stronger bump-normal shading, not geometric leaflet
 displacement or parallax occlusion; the geometric moss cushions remain separate.
+
+
+### Dark cavities and dense tips (7 November 2026)
+
+The photographic reference shows a dense yellow-green carpet with very dark
+recesses between fine shoots. The earlier forest swatch still looked uniformly
+olive even with 4 mm bump. The current editable forest recipe therefore carries
+that separation in its base color as well as its height and indirect occlusion:
+near-black green substrate, olive/yellow-green tips and seven overlapping shoot
+frequencies (5, 8, 11, 15, 19, 23, 31) in a 24 cm tile. The smaller tile gives
+individual leaflets more texels in the existing 1024 map. Stochastic blending
+uses power 8 to reduce washing out of tips at tile overlaps. These controls
+remain ordinary editable recipe fields; the preset and existing tree sources
+are not silently replaced.
+
+The base linear RGB is (0.0015, 0.004, 0.0004), with height 0.04 and indirect
+occlusion 0.2; shoot targets have height 0.95 and occlusion 1. All layers use
+roughness 0.97 or higher and no emission. The bump carrier remains 4 mm. Dark
+pigment is deliberately used to suggest recesses even under direct lighting;
+it is an artistic approximation, not directional shadows baked from the photo.
+
+The stable `artifacts/moss-material/` folder contains the current fixed native
+material, recipe, curved scene and before/after close and medium captures. The
+baseline is the preceding fixed forest material, not a regenerated approximation.
+Both views use the same lighting, cameras and substrate. Direct native inspection
+shows distinct light shoots over dark gaps, substantially more contrast than
+the baseline. Shoots still look more fernlike and flatter than the reference;
+full-tree application and human artistic acceptance remain pending.
+
+Authoring now requests fixed execution immediately and bakes the final triplanar
+mapping once, avoiding a discarded runtime material and duplicate fixed bake.
+The recipe uses the existing eight-layer budget. Fixed sample storage is unchanged
+(67,108,848 CPU bytes including mips); additional shoot evaluation is offline.
+No new runtime algorithm, allocation/cache format, I/O path, lock or geometry was
+introduced. No frame-rate claim follows from this material change.
