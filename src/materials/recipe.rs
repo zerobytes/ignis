@@ -588,7 +588,8 @@ pub(super) fn noise(uv: [f32; 2], n: [i32; 2], seed: u32) -> f32 {
         f[1],
     )
 }
-/// Periodic overlapping fernlike shoots. These are image fields, not mesh leaves.
+/// Periodic clusters of curved, asymmetric shoots, evaluated as image fields.
+/// Leaflets have a rounded height cross-section rather than a flat stamp.
 fn moss_fibres(uv: [f32; 2], n: [i32; 2], seed: u32, aa: f32) -> f32 {
     use glam::Vec2;
     let p = Vec2::new(uv[0] * n[0] as f32, uv[1] * n[1] as f32);
@@ -599,38 +600,57 @@ fn moss_fibres(uv: [f32; 2], n: [i32; 2], seed: u32, aa: f32) -> f32 {
             let c = base + glam::IVec2::new(x, y);
             let h = |s| hash(c.x, c.y, n, seed.wrapping_add(s));
             let d = p - c.as_vec2() - Vec2::new(h(11), h(23));
-            if d.abs().max_element() > 0.8 {
+            let radius = d.length();
+            // Compact support keeps the complete field inside the 3x3 stencil.
+            if radius >= 0.8 {
                 continue;
             }
-            let phase = h(37) * std::f32::consts::TAU;
-            let (sin, cos) = phase.sin_cos();
-            let q = Vec2::new(d.x * cos + d.y * sin, -d.x * sin + d.y * cos);
-            let u = q.x + 0.4;
-            let axis_y = 0.08 * (u * std::f32::consts::PI).sin();
-            let stem = (1. - smooth(0.012 - aa, 0.025 + aa, (q.y - axis_y).abs()))
-                * smooth(0., 0.08, u)
-                * (1. - smooth(0.72, 0.8, u));
-            let mut shoot = stem * 0.55;
-            for k in 0..4 {
-                for side in [-1., 1.] {
-                    let t = 0.12 + k as f32 * 0.17;
-                    let root = Vec2::new(t - 0.4, 0.08 * (t * std::f32::consts::PI).sin());
-                    let dir = Vec2::new(0.38, side * 0.925);
-                    let across = Vec2::new(-dir.y, dir.x);
-                    let v = q - root;
-                    let length = 0.20 + 0.09 * (std::f32::consts::PI * t / 0.8).sin();
-                    let along = v.dot(dir) / length;
-                    if !(0. ..=1.).contains(&along) {
-                        continue;
-                    }
-                    let width = 0.045 * (std::f32::consts::PI * along).sin().max(0.).sqrt();
-                    let blade = (1. - smooth(width - aa, width + 0.012 + aa, v.dot(across).abs()))
-                        * smooth(0., 0.08, along)
-                        * (1. - smooth(0.88, 1., along));
-                    shoot = shoot.max(blade * (0.65 + 0.35 * h(53 + k as u32 * 13)));
+            let mut tuft = 0f32;
+            let sprout_count = 2 + (h(101) * 2.) as u32;
+            for sprout in 0..sprout_count {
+                let channel = 137 + sprout * 293;
+                let phase = h(channel) * std::f32::consts::TAU;
+                let (sin, cos) = phase.sin_cos();
+                let q = Vec2::new(d.x * cos + d.y * sin, -d.x * sin + d.y * cos);
+                let extent = 0.30 + 0.30 * h(channel + 1);
+                if q.x < -0.04 || q.x > extent + 0.2 {
+                    continue;
                 }
+                let curl = (h(channel + 2) - 0.5) * 0.28;
+                let axis = |u: f32| curl * (u / extent).powi(2);
+                let stem = (1. - smooth(0.004 - aa, 0.012 + aa, (q.y - axis(q.x)).abs()))
+                    * smooth(0., 0.04, q.x)
+                    * (1. - smooth(extent * 0.85, extent, q.x));
+                let mut shoot = stem * 0.45;
+                let leaf_count = 3 + (h(channel + 19) * 3.) as u32;
+                for k in 0..leaf_count {
+                    for side_index in 0..2u32 {
+                        let leaf = channel + 11 + k * 17 + side_index * 83;
+                        let side = if side_index == 0 { -1. } else { 1. };
+                        let t = extent * (k as f32 + 0.35 + 0.55 * h(leaf)) / leaf_count as f32;
+                        let root = Vec2::new(t, axis(t));
+                        let direction =
+                            Vec2::new(0.35 + 0.6 * h(leaf + 1), side * (0.65 + 0.3 * h(leaf + 2)))
+                                .normalize();
+                        let across = Vec2::new(-direction.y, direction.x);
+                        let v = q - root;
+                        let length = (0.08 + 0.10 * h(leaf + 3)) * (1. - 0.25 * t / extent);
+                        let along = v.dot(direction) / length;
+                        if !(0. ..=1.).contains(&along) {
+                            continue;
+                        }
+                        let width = (0.014 + 0.020 * h(leaf + 4))
+                            * (std::f32::consts::PI * along).sin().max(0.).sqrt();
+                        let blade = (1.
+                            - smooth(width * 0.15 - aa, width + aa + 0.003, v.dot(across).abs()))
+                            * smooth(0., 0.12, along)
+                            * (1. - smooth(0.75, 1., along));
+                        shoot = shoot.max(blade * (0.5 + 0.5 * h(leaf + 5)));
+                    }
+                }
+                tuft = tuft.max(shoot * (0.65 + 0.35 * h(channel + 7)));
             }
-            value = value.max(shoot * (0.65 + 0.35 * h(97)));
+            value = value.max(tuft * (1. - smooth(0.65, 0.8, radius)));
         }
     }
     value.clamp(0., 1.)

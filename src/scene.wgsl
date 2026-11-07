@@ -381,18 +381,31 @@ fn moss_fibres(uv:vec2<f32>,n:vec2<i32>,seed:u32,aa:f32)->f32 {
     let p=uv*vec2<f32>(n);let base=vec2<i32>(floor(p));var value=0.0;
     for(var y=-1;y<=1;y++){for(var x=-1;x<=1;x++){
         let c=base+vec2<i32>(x,y);let d=p-vec2<f32>(c)-vec2<f32>(periodic_hash(c,n,seed+11u),periodic_hash(c,n,seed+23u));
-        if max(abs(d.x),abs(d.y))>0.8 {continue;}
-        let phase=periodic_hash(c,n,seed+37u)*6.28318530718;let si=sin(phase);let co=cos(phase);let q=vec2<f32>(d.x*co+d.y*si,-d.x*si+d.y*co);
-        let u=q.x+0.4;let axis_y=0.08*sin(u*3.14159265359);
-        var shoot=(1.0-smoothstep(0.012-aa,0.025+aa,abs(q.y-axis_y)))*smoothstep(0.0,0.08,u)*(1.0-smoothstep(0.72,0.8,u))*0.55;
-        for(var k=0;k<4;k++){for(var side=-1;side<=1;side+=2){
-            let t=0.12+f32(k)*0.17;let root=vec2<f32>(t-0.4,0.08*sin(t*3.14159265359));let dir=vec2<f32>(0.38,f32(side)*0.925);let across=vec2<f32>(-dir.y,dir.x);let v=q-root;
-            let extent=0.20+0.09*sin(3.14159265359*t/0.8);let along=dot(v,dir)/extent;
-            if along<0.0 || along>1.0 {continue;}
-            let width=0.045*sqrt(max(0.0,sin(3.14159265359*along)));
-            let blade=(1.0-smoothstep(width-aa,width+0.012+aa,abs(dot(v,across))))*smoothstep(0.0,0.08,along)*(1.0-smoothstep(0.88,1.0,along));
-            shoot=max(shoot,blade*(0.65+0.35*periodic_hash(c,n,seed+53u+u32(k)*13u)));
-        }}value=max(value,shoot*(0.65+0.35*periodic_hash(c,n,seed+97u)));
+        let radius=length(d);if radius>=0.8 {continue;}
+        var tuft=0.0;
+        let sprout_count=2u+u32(periodic_hash(c,n,seed+101u)*2.0);
+        for(var sprout=0u;sprout<sprout_count;sprout++){
+            let channel=137u+sprout*293u;let phase=periodic_hash(c,n,seed+channel)*6.28318530718;
+            let si=sin(phase);let co=cos(phase);let q=vec2<f32>(d.x*co+d.y*si,-d.x*si+d.y*co);
+            let extent=0.30+0.30*periodic_hash(c,n,seed+channel+1u);
+            if q.x < -0.04 || q.x>extent+0.2 {continue;}
+            let curl=(periodic_hash(c,n,seed+channel+2u)-0.5)*0.28;
+            let axis=curl*(q.x/extent)*(q.x/extent);
+            var shoot=(1.0-smoothstep(0.004-aa,0.012+aa,abs(q.y-axis)))*smoothstep(0.0,0.04,q.x)*(1.0-smoothstep(extent*0.85,extent,q.x))*0.45;
+            let leaf_count=3u+u32(periodic_hash(c,n,seed+channel+19u)*3.0);
+            for(var k=0u;k<leaf_count;k++){for(var side_index=0u;side_index<2u;side_index++){
+                let leaf=channel+11u+k*17u+side_index*83u;let side=select(-1.0,1.0,side_index==1u);
+                let t=extent*(f32(k)+0.35+0.55*periodic_hash(c,n,seed+leaf))/f32(leaf_count);
+                let root=vec2<f32>(t,curl*(t/extent)*(t/extent));
+                let dir=normalize(vec2<f32>(0.35+0.6*periodic_hash(c,n,seed+leaf+1u),side*(0.65+0.3*periodic_hash(c,n,seed+leaf+2u))));
+                let across=vec2<f32>(-dir.y,dir.x);let v=q-root;
+                let leaf_length=(0.08+0.10*periodic_hash(c,n,seed+leaf+3u))*(1.0-0.25*t/extent);
+                let along=dot(v,dir)/leaf_length;if along<0.0 || along>1.0 {continue;}
+                let width=(0.014+0.020*periodic_hash(c,n,seed+leaf+4u))*sqrt(max(0.0,sin(3.14159265359*along)));
+                let blade=(1.0-smoothstep(width*0.15-aa,width+aa+0.003,abs(dot(v,across))))*smoothstep(0.0,0.12,along)*(1.0-smoothstep(0.75,1.0,along));
+                shoot=max(shoot,blade*(0.5+0.5*periodic_hash(c,n,seed+leaf+5u)));
+            }}tuft=max(tuft,shoot*(0.65+0.35*periodic_hash(c,n,seed+channel+7u)));
+        }value=max(value,tuft*(1.0-smoothstep(0.65,0.8,radius)));
     }}return clamp(value,0.0,1.0);
 }
 fn recipe_field(uv:vec2<f32>,n:vec2<i32>,seed:u32,kind:f32,aa:f32)->f32 {
