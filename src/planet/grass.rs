@@ -158,6 +158,7 @@ pub(crate) struct Frame {
     pub radius: f32,
     pub terrain_materials: u32,
     pub casts_shadows: bool,
+    pub wind: Option<super::environment::WindFrame>,
 }
 impl State {
     pub fn desired_origin(config: Config, region: Anchor, current: Anchor) -> [i32; 2] {
@@ -165,9 +166,10 @@ impl State {
         let half = config.half_cells() as i32;
         [p.x, p.z].map(|v| ((v / f64::from(config.spacing()) / 16.).floor() as i32) * 16 - half)
     }
-    pub fn frame(&self, current: Anchor, materials: usize) -> Frame {
+    pub fn frame(&self, current: Anchor, materials: usize, wind: Option<super::environment::WindFrame>) -> Frame {
         let q = self.anchor.rotation_to(current).as_quat();
         Frame {
+            wind,
             config: self.config,
             source_hash: self.templates.source_hash,
             pack: self.pack.clone(),

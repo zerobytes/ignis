@@ -8,6 +8,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+pub mod environment;
 pub mod grass;
 pub mod horizon;
 pub mod mesh;

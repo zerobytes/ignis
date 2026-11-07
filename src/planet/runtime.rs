@@ -39,6 +39,90 @@ pub struct Config {
 fn compile_default() -> bool {
     true
 }
+/// Place a tangent-local offset on the native resident triangle surface.
+/// This intentionally includes the discretization used by render and physics.
+pub fn ground_pose(config: &Config, pose: Pose, offset: [f64; 2]) -> Result<Pose> {
+    config.document.validate()?;
+    if config.level > 24
+        || !config.subdivisions.is_power_of_two()
+        || !(32..=128).contains(&config.subdivisions)
+        || offset.iter().any(|v| !v.is_finite() || v.abs() > 100000.)
+    {
+        return Err(invalid("Invalid planet placement resolution or offset"));
+    }
+    let original = Anchor::new(&config.document, pose)?;
+    let (unit, _) = original.unproject(DVec3::new(offset[0], 0., offset[1]));
+    let target = original.transported(&config.document, unit, 0.)?;
+    let a = unit.abs();
+    use mesh::Face::*;
+    let (face, u, v) = if a.x >= a.y && a.x >= a.z {
+        if unit.x >= 0. {
+            (PositiveX, -unit.z / a.x, unit.y / a.x)
+        } else {
+            (NegativeX, unit.z / a.x, unit.y / a.x)
+        }
+    } else if a.y >= a.z {
+        if unit.y >= 0. {
+            (PositiveY, unit.x / a.y, -unit.z / a.y)
+        } else {
+            (NegativeY, unit.x / a.y, unit.z / a.y)
+        }
+    } else if unit.z >= 0. {
+        (PositiveZ, unit.x / a.z, unit.y / a.z)
+    } else {
+        (NegativeZ, -unit.x / a.z, unit.y / a.z)
+    };
+    let n = 1u32 << config.level;
+    let tile = Tile {
+        face,
+        level: config.level,
+        xy: [u, v].map(|v| (((v + 1.) * 0.5 * f64::from(n)).floor() as u32).min(n - 1)),
+    };
+    let center = tile.direction([0.5, 0.5]);
+    let sampler = Sampler::new(&config.document)?;
+    let tile_pose = Pose {
+        direction: center.to_array(),
+        forward: if center.z.abs() < 0.9 {
+            DVec3::Z
+        } else {
+            DVec3::X
+        }
+        .to_array(),
+        altitude_meters: sampler.height(center),
+    };
+    let anchor = Anchor::new(&config.document, tile_pose)?;
+    let compiled = mesh::compile_prepared(
+        &config.document,
+        &tile.area(config.subdivisions),
+        &mesh::Projection::Surface { pose: tile_pose },
+        &sampler,
+    )?;
+    for t in &compiled.geometry.triangles {
+        let [a, b, c] = t.map(|i| {
+            anchor.point_in(
+                target,
+                DVec3::from(compiled.geometry.positions[i as usize].map(f64::from)),
+            )
+        });
+        let d = (b.z - c.z) * (a.x - c.x) + (c.x - b.x) * (a.z - c.z);
+        if d.abs() < 1e-16 {
+            continue;
+        }
+        let x = ((b.z - c.z) * (-c.x) + (c.x - b.x) * (-c.z)) / d;
+        let y = ((c.z - a.z) * (-c.x) + (a.x - c.x) * (-c.z)) / d;
+        let z = 1. - x - y;
+        if x >= -1e-7 && y >= -1e-7 && z >= -1e-7 {
+            return Ok(Pose {
+                altitude_meters: x * a.y + y * b.y + z * c.y,
+                ..target.pose
+            });
+        }
+    }
+    Err(invalid(
+        "Planet placement is outside native terrain triangles",
+    ))
+}
+
 struct Resource {
     anchor: Anchor,
     asset: Asset,
@@ -64,6 +148,7 @@ pub(crate) struct World {
     atmosphere_radius: f64,
     pub horizon: Option<super::horizon::Horizon>,
     pub grass: Option<super::grass::State>,
+    pub environment: Option<Arc<super::environment::State>>,
     initial_up: DVec3,
     initial_forward: DVec3,
     principal_angle: f64,
@@ -199,6 +284,7 @@ impl World {
             atmosphere_radius: visual_radius,
             horizon: None,
             grass: None,
+            environment: None,
             initial_up,
             initial_forward,
             principal_angle: 0.,
@@ -213,6 +299,20 @@ impl World {
         };
         out.prepare(true)?;
         Ok(out)
+    }
+    pub fn set_environment(&mut self, environment: Arc<super::environment::State>) -> Result<()> {
+        let previous = self.environment.replace(environment);
+        if let Err(error) = self.prepare(true) {
+            self.environment = previous;
+            return Err(error);
+        }
+        Ok(())
+    }
+    fn refresh_props(&mut self) {
+        self.meshes.instances.truncate(self.visual.len());
+        if let Some(e) = &self.environment {
+            e.append_instances(self.anchor,self.visual_radius,&mut self.meshes);
+        }
     }
     pub fn set_horizon(&mut self, horizon: Option<super::horizon::Horizon>) -> Result<()> {
         if let Some(h) = horizon {
@@ -364,7 +464,8 @@ impl World {
                     .length()
                     .atan2(DVec3::from(config.center.direction).dot(unit));
                 let coverage =
-                    config.coverage((angle * region.radius) as f32, altitude as f32, slopes[i]);
+                    config.coverage((angle * region.radius) as f32, altitude as f32, slopes[i])
+                    * self.environment.as_ref().map_or(1.,|e|e.grass_coverage(unit));
                 let seed = crate::surface_field::hash(
                     (origin_cells[0] + x as i32) as u32
                         ^ ((origin_cells[1] + z as i32) as u32).wrapping_mul(0x9e3779b9)
@@ -554,6 +655,10 @@ impl World {
                     .collect(),
             );
         }
+        if visual_changed {
+            if let Some(e) = &self.environment {e.append_assets(&mut self.meshes,&mut self.normals);}
+        }
+        self.refresh_props();
         self.refresh_surfaces();
         Ok(true)
     }
@@ -626,6 +731,7 @@ impl World {
         for (tile, i) in self.visual.iter().zip(&mut self.meshes.instances) {
             (i.position, i.rotation) = transform(self.cache[tile].anchor, next);
         }
+        self.refresh_props();
         self.refresh_surfaces();
         let axis = unit.abs().max_element();
         for face in residency::FACES {
@@ -643,6 +749,7 @@ impl World {
         }
         q
     }
+    pub fn terrain_material_count(&self) -> usize {self.visual.len()}
     pub fn local_light(&self) -> [f32; 3] {
         (self.anchor.basis.transpose() * self.global_light)
             .as_vec3()
@@ -662,7 +769,7 @@ impl World {
         serde_json::json!({"active":true,"session_only":true,"pose":self.actor_pose,"position":position,"actor":self.config.actor,
             "diameter_meters":self.config.document.diameter_meters,"source_id":self.config.document.id,"source_revision":self.config.document.revision,
             "visual_radius_meters":self.visual_radius,"visual_tiles":self.visual.len(),"physical_tiles":self.physical.len(),
-            "horizon":self.horizon,"coverage_mode":if self.horizon.is_some(){"finite_horizon"}else{"atmospheric_omission"},
+            "environment":self.environment.as_ref().map(|e|&e.config),"horizon":self.horizon,"coverage_mode":if self.horizon.is_some(){"finite_horizon"}else{"atmospheric_omission"},
             "grass":self.grass.as_ref().map(|g|serde_json::json!({"config":g.config,"prepared_templates":g.prepared_templates,"resident_sites":g.pack.heights.len(),"root_cells":g.origin_cells,"native_botanical_sources":g.sources.len(),"template_triangles":g.templates.levels.iter().map(|l|l.vertices.len()/3).collect::<Vec<_>>(),"geometry_fade_meters":[super::grass::FADE_START,super::grass::FADE_END]})),
             "last_prepare_ms":self.last_prepare_ms,
             "rebases":self.rebases,"tile_births":self.births,"tile_retirements":self.retirements,"actual_path_meters":self.distance,

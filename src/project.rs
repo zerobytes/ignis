@@ -39,6 +39,8 @@ struct SceneRuntime {
     grass_sources_path: Option<String>,
     #[serde(default)]
     local_view_path: Option<String>,
+    #[serde(default)]
+    environment_path: Option<String>,
 }
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -210,6 +212,7 @@ impl Service {
                 let horizon=self.read(&path)?;
                 engine.execute(Command::SetPlanetHorizon{horizon:Some(horizon)}.into())?;
             }
+            if let Some(path)=link.environment_path {engine.load_planet_environment(&self.root,&path)?;}
             match (link.grass_config_path,link.grass_sources_path) {
                 (Some(config),Some(sources))=>{
                     if let Some(grass)=crate::planet::grass::load_project(&self.root,&config,&sources)? {
