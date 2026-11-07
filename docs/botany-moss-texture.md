@@ -1,5 +1,15 @@
 # Moss material swatch
 
+**Accepted default — 7 November 2026.** The user approved the darker material
+applied to the complete trees (implementation `bed0fec`). It is the official
+`Musgo florestal` preset and the material used by the ancestral species profiles.
+The current world-moss gallery and its owning botanical source were saved with
+the replacement; both prepared coatings retained their geometry and passed native
+world readiness. Artistic acceptance for this material is complete. Earlier
+candidate observations below record the development history and their former
+pending states; they do not supersede this acceptance. No new performance or
+photographic-equivalence claim is implied.
+
 The independent coating keeps its approved geometric cushions. Its material is
 now authored at three scales: broad olive/dark-green variation, centimetre shoot
 clusters and smaller overlapping fibres. Curved shoots have independently varied
