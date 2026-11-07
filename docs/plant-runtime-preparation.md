@@ -165,10 +165,13 @@ zero while playing and after a physical step, then back to 2,080 on pause.
 The active editor overlay was captured too. The dynamic-asset marker is shared
 by game and editor presentation; unrelated static assets retain their charts.
 
-A native window was prepared for present-cadence inspection, but macOS was
-locked and the UI controller could not unlock it. The initial live observations
-contain null FPS/no presents, not a zero-FPS performance result. Live FPS and
-human visual acceptance remain separate pending gates.
+The initial native window was prepared while macOS was locked. Its observations
+contain null FPS/no presents, not a zero-FPS performance result. A later unlocked
+inspection through the navigable launcher below visibly presented the tree;
+native window titles showed about 40–42 FPS while WASD movement was exercised.
+This short UI observation is not a matched-resolution Unreal benchmark or human
+visual acceptance. Initial Metal pipeline compilation delayed that window's
+first response by several minutes; this is separate from warm frame cost.
 
 Interactive plant reviews should open with mouse look and WASD flight already
 enabled: `python3 scripts/open_plant_inspection.py`. Its default is this tree;
