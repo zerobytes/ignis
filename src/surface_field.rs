@@ -776,6 +776,17 @@ impl Gpu {
         format: wgpu::TextureFormat,
         pack: Arc<Pack>,
     ) -> Result<Self> {
+        Self::new_with_template_sharing(device, queue, scene, depth, format, pack, false)
+    }
+    pub fn new_with_template_sharing(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        scene: &wgpu::BindGroupLayout,
+        depth: &wgpu::BindGroupLayout,
+        format: wgpu::TextureFormat,
+        pack: Arc<Pack>,
+        shared_templates: bool,
+    ) -> Result<Self> {
         use wgpu::util::DeviceExt;
         pack.validate()?;
         let mut params = Params {
@@ -807,7 +818,8 @@ impl Gpu {
         let shared_instances = indexed
             && pack.levels.iter().all(|l| l.stride == 1)
             && pack.heights.len() as u64 * LEVELS as u64 <= u32::MAX as u64
-            && std::env::var("IGNIS_HORIZON_FIELD_SHARED").is_ok_and(|v| v == "1");
+            && (shared_templates
+                || std::env::var("IGNIS_HORIZON_FIELD_SHARED").is_ok_and(|v| v == "1"));
         let mut indices = Vec::new();
         let mut index_ranges = std::array::from_fn(|_| 0..0);
         for (i, l) in pack.levels.iter().enumerate() {

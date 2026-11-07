@@ -1530,6 +1530,12 @@ impl Service {
                 let destination = self.write(path, &bytes)?;
                 json!({"path":destination,"bytes":bytes.len(),"format":crate::portable_save::VERSION,"world_changed":false,"validated":true})
             }
+            Command::PreparePlanetGrass {config,sources,path}=>{
+                if self.engine.playing || self.remote_client() {return Err(invalid("Grass preparation requires a paused local editor"));}
+                let bytes=crate::planet::grass::prepare(*config,sources)?;
+                let destination=self.write(path,&bytes)?;
+                json!({"path":destination,"bytes":bytes.len(),"prepared":true,"world_changed":false})
+            }
             Command::LoadPlanetRuntime{path}=>{
                 let config:crate::planet::runtime::Config=self.read(path)?;
                 self.engine.execute(Command::SetPlanetRuntime{config:Some(Box::new(config))}.into())?

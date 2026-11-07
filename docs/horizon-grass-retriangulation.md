@@ -3,6 +3,13 @@
 Opt-in: IGNIS_HORIZON_GRASS_RETRIANGULATE=1 at process startup. Quad color sharing
 is a separate probe and must remain OFF when comparing geometry.
 
+The regional grass configuration now also exposes persisted
+`rendering.retriangulate` and `rendering.sampled_support` (default false).
+Land of Survivors explicitly enables both and prepares their templates before
+gameplay with `app.py --build`/`--prepare`; its editor and game use the same
+loader. Legacy environment switches remain available for experiments. This
+integration does not constitute visual or FPS acceptance of the approximations.
+
 This first integration applies meshoptimizer vertex clustering/index reconnection
 to native grass templates. It does not randomly drop triangles from the expanded
 vertex stream. Original source is retained at level0. Other levels target source
