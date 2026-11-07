@@ -92,6 +92,7 @@ struct ShadowOut {
 }
 // Compile-time diagnostic oracle; other shader consumers retain the legacy default.
 override cull_zero_light_shadow: bool = false;
+const quality_shadow_filter: bool = false;
 fn visibility(world: vec3<f32>) -> f32 {
     if globals.shadow_settings.x < 0.5 { return 1.0; }
     let p = globals.shadow_projection * vec4<f32>(world, 1.0);
@@ -121,17 +122,21 @@ fn visibility(world: vec3<f32>) -> f32 {
         return 1.0;
     }
     var sum = 0.0;
-    for (var y = -1; y <= 1; y++) {
-        for (var x = -1; x <= 1; x++) {
-            let offset = vec2<f32>(f32(x), f32(y)) * globals.shadow_settings.z;
+    var weights = 0.0;
+    let radius = 1;
+    for (var y = -radius; y <= radius; y++) {
+        for (var x = -radius; x <= radius; x++) {
+            let offset = vec2<f32>(f32(x), f32(y)) * globals.shadow_settings.z * select(1.0, 1.5, quality_shadow_filter);
             var reference = ndc.z - globals.shadow_settings.y;
             if globals.shadow_settings.w > 0.5 {
                 reference += dot(gradient, offset) - footprint_bias;
             }
-            sum += textureSampleCompareLevel(shadow_map, shadow_sampler, uv + offset, reference);
+            let weight = select(1.0, f32((2-abs(x))*(2-abs(y))), quality_shadow_filter);
+            sum += weight * textureSampleCompareLevel(shadow_map, shadow_sampler, uv + offset, reference);
+            weights += weight;
         }
     }
-    return sum / 9.0;
+    return sum / weights;
 }
 fn selected_visibility(world: vec3<f32>, needed: bool) -> f32 {
     if globals.shadow_settings.x < 0.5 { return 1.0; }
@@ -164,17 +169,21 @@ fn selected_visibility(world: vec3<f32>, needed: bool) -> f32 {
         return 1.0;
     }
     var sum = 0.0;
-    for (var y = -1; y <= 1; y++) {
-        for (var x = -1; x <= 1; x++) {
-            let offset = vec2<f32>(f32(x), f32(y)) * globals.shadow_settings.z;
+    var weights = 0.0;
+    let radius = 1;
+    for (var y = -radius; y <= radius; y++) {
+        for (var x = -radius; x <= radius; x++) {
+            let offset = vec2<f32>(f32(x), f32(y)) * globals.shadow_settings.z * select(1.0, 1.5, quality_shadow_filter);
             var reference = ndc.z - globals.shadow_settings.y;
             if globals.shadow_settings.w > 0.5 {
                 reference += dot(gradient, offset) - footprint_bias;
             }
-            sum += textureSampleCompareLevel(shadow_map, shadow_sampler, uv + offset, reference);
+            let weight = select(1.0, f32((2-abs(x))*(2-abs(y))), quality_shadow_filter);
+            sum += weight * textureSampleCompareLevel(shadow_map, shadow_sampler, uv + offset, reference);
+            weights += weight;
         }
     }
-    return sum / 9.0;
+    return sum / weights;
 }
 fn hash_cell(p: vec3<i32>, seed: u32) -> f32 {
     let q = bitcast<vec3<u32>>(p);

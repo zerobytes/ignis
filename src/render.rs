@@ -9,7 +9,15 @@ mod gpu_timing;
 pub mod object_impostor;
 
 pub(crate) fn shader_source() -> String {
-    fixed_materials::shader()
+    let source = fixed_materials::shader();
+    if crate::render_quality::Quality::requested() {
+        source.replace(
+            "const quality_shadow_filter: bool = false;",
+            "const quality_shadow_filter: bool = true;",
+        )
+    } else {
+        source
+    }
 }
 
 #[repr(C)]
@@ -462,6 +470,8 @@ pub struct Renderer {
     pub queue: wgpu::Queue,
     pub adapter: wgpu::Adapter,
     pub format: wgpu::TextureFormat,
+    scene_format: wgpu::TextureFormat,
+    quality: Option<crate::render_quality::Quality>,
     gpu_timing: Option<gpu_timing::Timing>,
     pipeline: wgpu::RenderPipeline,
     transparent_pipeline: wgpu::RenderPipeline,
@@ -602,6 +612,14 @@ impl Renderer {
                     .unwrap_or(caps.formats[0])
             })
             .unwrap_or(wgpu::TextureFormat::Rgba8UnormSrgb);
+        let output_format = format;
+        let quality = crate::render_quality::Quality::requested()
+            .then(|| crate::render_quality::Quality::new(&device, output_format));
+        let format = if quality.is_some() {
+            wgpu::TextureFormat::Rgba16Float
+        } else {
+            output_format
+        };
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Ignis lit boxes"),
             source: wgpu::ShaderSource::Wgsl(
@@ -1140,7 +1158,9 @@ impl Renderer {
             device,
             queue,
             adapter,
-            format,
+            format: output_format,
+            scene_format: format,
+            quality,
             pipeline,
             guide_pipeline,
             atmosphere_pipeline,
@@ -1224,7 +1244,7 @@ impl Renderer {
                     &self.queue,
                     &self.shadow_layout,
                     &self.depth_layout,
-                    self.format,
+                    self.scene_format,
                     p,
                 )
             })
@@ -1288,7 +1308,7 @@ impl Renderer {
                     &self.device,
                     &self.queue,
                     &self.shadow_layout,
-                    self.format,
+                    self.scene_format,
                     p,
                 )
             })
@@ -1457,6 +1477,12 @@ impl Renderer {
             self.mesh_proxy = Some(proxy);
             return result;
         }
+        let output_view = view;
+        let quality_view = self
+            .quality
+            .as_mut()
+            .map(|q| q.prepare(&self.device, &self.queue, width, height));
+        let view = quality_view.as_ref().unwrap_or(output_view);
         if let Some(clip) = scene.clip {
             clip.validate()?;
         }
@@ -2062,7 +2088,7 @@ impl Renderer {
         self.screen_occlusion.prepare(
             &self.device,
             &self.queue,
-            self.format,
+            self.scene_format,
             &self.depth.as_ref().unwrap().2,
             width,
             height,
@@ -2076,7 +2102,7 @@ impl Renderer {
         self.atmosphere_edges.prepare(
             &self.device,
             &self.queue,
-            self.format,
+            self.scene_format,
             &self.depth.as_ref().unwrap().2,
             width,
             height,
@@ -2089,7 +2115,7 @@ impl Renderer {
             + usize::from(!scene.particles.samples.is_empty());
         self.transparency.prepare(
             &self.device,
-            self.format,
+            self.scene_format,
             width,
             height,
             transparent_draw_units,
@@ -2127,7 +2153,7 @@ impl Renderer {
                         &self.queue,
                         &self.shadow_layout,
                         &self.depth_layout,
-                        self.format,
+                        self.scene_format,
                         grass.pack.clone(),
                     )?,
                 ));
@@ -2392,6 +2418,9 @@ impl Renderer {
             height,
             vp,
         );
+        if let Some(quality) = &self.quality {
+            quality.draw(&mut encoder, output_view);
+        }
         self.queue.submit([encoder.finish()]);
         if let Some(cache) = next_shadow_cache {
             self.shadow_cache = cache;

@@ -22,12 +22,15 @@ def main():
     parser.add_argument('--fov', type=float, default=37)
     parser.add_argument('--speed', type=float, default=8)
     parser.add_argument('--fast-speed', type=float, default=35)
+    parser.add_argument('--quality', action='store_true', help='HDR filmic output and spatial antialiasing')
     parser.add_argument('--screen-occlusion', action='store_true',
                         help='Experimental depth-derived contact obscurance')
     parser.add_argument('--binary', type=Path)
     parser.add_argument('--light-config', type=Path,
                         help='Session-only Light JSON inside the project')
     args = parser.parse_args()
+    if args.quality:
+        os.environ['IGNIS_RENDER_QUALITY'] = '1'
     if args.screen_occlusion:
         os.environ['IGNIS_SCREEN_OCCLUSION'] = '1'
     light = None
@@ -89,6 +92,7 @@ def main():
                       view=c.call('inspect_player_view'), flight=c.call('inspect_inspection_flight'),
                       controls='Click+mouse look; WASD move; Space up; C down; Shift fast; Ctrl slow; Esc release; F3 FPS',
                       lighting_override=light,
+                      quality_requested=os.environ.get("IGNIS_RENDER_QUALITY") == "1",
                       screen_occlusion_requested=os.environ.get('IGNIS_SCREEN_OCCLUSION') == '1',
                       source_saved=False)
         stamp.write_text(json.dumps(result, indent=2) + '\n')
