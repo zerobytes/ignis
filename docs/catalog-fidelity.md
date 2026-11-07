@@ -46,7 +46,8 @@ surface focus, pan, touch and keyboard controls remain available.
 5. Publish the same small portal snapshot to Firebase and Pages. Large immutable
    runtime payloads use the canonical Firebase origin with public read-only CORS;
    Pages validates their pinned declarations instead of duplicating the entire
-   library in its static deployment. Both websites load the same verified bytes.
+   library in its static deployment. Both websites load the same verified bytes. The mirror waits for the matching
+   canonical version before deploying, so it never references unready new payloads.
 
 The size is shown before activation. Parts are downloaded only after the user
 opens an asset; size/hash checks precede GPU upload. If a source or device exceeds
@@ -59,3 +60,5 @@ compatibility limitations. The native scene remains the original asset; replacin
 its faithful web preview does not modify those immutable source downloads.
 
 The shared payload origin also keeps the mirror below the [GitHub Pages published site size limit](https://docs.github.com/en/pages/getting-started-with-github-pages/github-pages-limits).
+
+Payload generation requires a compatible native authoring build (recipe34 / scene138 for the ancestral sources). Publishing the browser snapshot does not publish unrelated engine development history. Its shader/build and catalog source hashes remain explicit.
