@@ -2293,6 +2293,7 @@ impl Engine {
                 });
             }
         }
+        frame.resolve_automatic_depth();
     }
     fn npc_snapshot(&self) -> Value {
         Value::Object(

@@ -551,7 +551,7 @@ impl Gpu {
                 pipeline(false, false, true, 0, false, true, false),
                 pipeline(false, false, true, 1, false, true, false),
             ],
-            inspection_reverse: crate::render::Clip::inspection_reverse_requested().then(|| {
+            inspection_reverse: Some({
                 [
                     pipeline(false, false, true, 3, false, true, false),
                     pipeline(false, false, true, 5, false, true, false),

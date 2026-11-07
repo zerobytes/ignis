@@ -613,11 +613,14 @@ pub struct Stats {
     pub template_vertices: usize,
     pub index_bytes: u64,
     pub shared_template_instances: bool,
+    pub reversed_depth: bool,
 }
 pub(crate) struct Gpu {
     pack: Arc<Pack>,
     pipeline: wgpu::RenderPipeline,
     shadow: wgpu::RenderPipeline,
+    reverse_pipeline: wgpu::RenderPipeline,
+    reverse_depth: bool,
     bind: wgpu::BindGroup,
     shadow_bind: wgpu::BindGroup,
     shared_instances: bool,
@@ -778,17 +781,6 @@ impl Gpu {
         format: wgpu::TextureFormat,
         pack: Arc<Pack>,
     ) -> Result<Self> {
-        Self::new_with_template_sharing(device, queue, scene, depth, format, pack, false)
-    }
-    pub fn new_with_template_sharing(
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        scene: &wgpu::BindGroupLayout,
-        depth: &wgpu::BindGroupLayout,
-        format: wgpu::TextureFormat,
-        pack: Arc<Pack>,
-        shared_templates: bool,
-    ) -> Result<Self> {
         use wgpu::util::DeviceExt;
         pack.validate()?;
         let mut params = Params {
@@ -801,8 +793,18 @@ impl Gpu {
             domain: [0; 4],
             shape: [[0.; 4]; 2],
             gradient: [0.; 4],
-            wind: [pack.tiles[0]*pack.tiles[1]*if pack.continuous.is_some(){LEVELS as u32}else{1},
-                pack.tiles[0]+1,0,0],
+            wind: [
+                pack.tiles[0]
+                    * pack.tiles[1]
+                    * if pack.continuous.is_some() {
+                        LEVELS as u32
+                    } else {
+                        1
+                    },
+                pack.tiles[0] + 1,
+                0,
+                0,
+            ],
         };
         if let Some(c) = &pack.continuous {
             params.grid[3] = 1 | if c.plant_mask.is_some() { 2 } else { 0 };
@@ -822,8 +824,8 @@ impl Gpu {
         let shared_instances = indexed
             && pack.levels.iter().all(|l| l.stride == 1)
             && pack.heights.len() as u64 * LEVELS as u64 <= u32::MAX as u64
-            && (shared_templates
-                || std::env::var("IGNIS_HORIZON_FIELD_SHARED").is_ok_and(|v| v == "1"));
+            && pack.tiles[0].saturating_mul(pack.tiles[1]) > 1
+            && std::env::var("IGNIS_HORIZON_FIELD_SHARED").as_deref() != Ok("0");
         let mut indices = Vec::new();
         let mut index_ranges = std::array::from_fn(|_| 0..0);
         for (i, l) in pack.levels.iter().enumerate() {
@@ -1066,7 +1068,7 @@ impl Gpu {
             blend: None,
             write_mask: wgpu::ColorWrites::ALL,
         })];
-        let make = |shadow: bool| {
+        let make = |shadow: bool, reverse: bool| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some("IGFLD1 mesh field"),
                 layout: Some(if shadow { &shadow_pl } else { &pl }),
@@ -1110,7 +1112,11 @@ impl Gpu {
                 depth_stencil: Some(wgpu::DepthStencilState {
                     format: wgpu::TextureFormat::Depth32Float,
                     depth_write_enabled: true,
-                    depth_compare: wgpu::CompareFunction::Less,
+                    depth_compare: if reverse {
+                        wgpu::CompareFunction::Greater
+                    } else {
+                        wgpu::CompareFunction::Less
+                    },
                     stencil: Default::default(),
                     bias: Default::default(),
                 }),
@@ -1119,8 +1125,9 @@ impl Gpu {
                 cache: None,
             })
         };
-        let pipeline = make(false);
-        let shadow = make(true);
+        let pipeline = make(false, false);
+        let reverse_pipeline = make(false, true);
+        let shadow = make(true, false);
         let bounds = field_bounds(&pack);
         let population = pack
             .continuous
@@ -1154,6 +1161,8 @@ impl Gpu {
             pack,
             pipeline,
             shadow,
+            reverse_pipeline,
+            reverse_depth: false,
             bind,
             shadow_bind,
             shared_instances,
@@ -1393,13 +1402,23 @@ impl Gpu {
         self.stats.casts_shadows = shadow_vp.is_some();
         self.stats.cpu_prepare_ms = started.elapsed().as_secs_f64() * 1000.;
     }
+    pub fn set_reverse_depth(&mut self, reverse: bool) {
+        self.reverse_depth = reverse;
+        self.stats.reversed_depth = reverse;
+    }
     pub fn draw<'a>(
         &'a self,
         pass: &mut wgpu::RenderPass<'a>,
         scene: &'a wgpu::BindGroup,
         shadow: bool,
     ) {
-        pass.set_pipeline(if shadow { &self.shadow } else { &self.pipeline });
+        pass.set_pipeline(if shadow {
+            &self.shadow
+        } else if self.reverse_depth {
+            &self.reverse_pipeline
+        } else {
+            &self.pipeline
+        });
         pass.set_bind_group(0, scene, &[]);
         pass.set_bind_group(
             1,

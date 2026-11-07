@@ -326,6 +326,7 @@ impl Graphics {
                     self.viewport_id,
                 );
             }
+            self.renderer.resolve_automatic_depth(self.frame.as_mut().unwrap());
             self.renderer.draw(
                 self.frame.as_ref().unwrap(),
                 &self.viewport_texture.create_view(&Default::default()),
