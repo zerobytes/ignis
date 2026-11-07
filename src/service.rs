@@ -42,6 +42,7 @@ pub struct Reply {
     pub png: Option<Vec<u8>>,
 }
 pub struct Service {
+    pub(crate) content_revision: u64,
     pub(crate) documents: scene_documents::Documents,
     pub animation_library: crate::animation::State,
     pub game_ui: crate::game_ui::State,
@@ -290,6 +291,7 @@ impl Service {
             return Err(invalid("Project root must be a directory"));
         }
         Ok(Self {
+            content_revision: 0,
             documents: Default::default(),
             wind_panel_open: false,
             character_editor: Default::default(),
@@ -1114,6 +1116,8 @@ impl Service {
                 height,
             } => json!({"hit":self.pick_mesh(*x,*y,*width,*height)?}),
             Command::InspectProject => self.project_status(),
+            Command::BrowseProjectContent { query } => json!({"content":self.browse_project_content(query)?}),
+            Command::CreateContentFolder { folder, name } => self.create_content_folder(folder, name)?,
             Command::InspectSceneDocuments => self.inspect_scene_documents(),
             Command::ActivateSceneDocument { id } => self.activate_scene_document(*id)?,
             Command::CloseSceneDocument { id, discard_changes } => self.close_scene_document(*id, *discard_changes)?,

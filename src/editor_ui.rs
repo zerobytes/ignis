@@ -486,6 +486,38 @@ fn open_panel(service: &Service, commands: &mut Vec<Command>, panel: Panel) {
         });
     edit(commands, Action::Open { area, panel });
 }
+/// Explicit Content shortcut, preserving saved templates and existing area IDs.
+fn open_content(service: &Service, commands: &mut Vec<Command>) {
+    fn below_viewport(area: &Area) -> bool {
+        match area {
+            Area::Split { axis, first, second, .. } =>
+                (*axis == Axis::Vertical && first.panel_area(Panel::Viewport).is_some()
+                    && second.panel_area(Panel::Project).is_some())
+                || below_viewport(first) || below_viewport(second),
+            _ => false,
+        }
+    }
+    let layout = &service.editor.current().layout;
+    if below_viewport(layout) {
+        open_panel(service, commands, Panel::Project);
+        return;
+    }
+    let Some(viewport) = layout.panel_area(Panel::Viewport) else {
+        open_panel(service, commands, Panel::Project);
+        return;
+    };
+    let Some(split) = layout.max_id().checked_add(1).filter(|id| *id < u32::MAX) else { return; };
+    let mut actions = vec![Action::Split { area: viewport, axis: Axis::Vertical, panel: Panel::Project }];
+    if let Some(area) = layout.panel_area(Panel::Project) { actions.push(Action::Close { area, panel: Panel::Project }); }
+    actions.push(Action::Resize { area: split, ratio: 0.64 });
+    // Validate the complete docking plan before queuing any part of it.
+    let mut candidate = service.editor.clone();
+    if actions.iter().any(|action| candidate.apply(action.clone()).is_err()) {
+        open_panel(service, commands, Panel::Project);
+        return;
+    }
+    for action in actions { edit(commands, action); }
+}
 /// Viewport keyboard focus belongs to editor tools; text fields keep their own input.
 fn viewport_keyboard(ctx: &egui::Context) -> bool {
     !ctx.wants_keyboard_input()
@@ -734,9 +766,9 @@ fn draw_editor(
                     ui.label("Arraste abas para outros cabeçalhos.");
                     ui.label("Ícones no canto direito de cada região: maximizar, dividir e abrir/fechar abas.");
                     ui.label("Edição autoral reinicia a simulação.");
-                    ui.label("Projeto contém as cenas do jogo.");
+                    ui.label("Conteúdo mostra as pastas e os arquivos do jogo.");
                     ui.label("Área de trabalho organiza os painéis.");
-                    ui.label("Uma cena ativa por sessão.");
+                    ui.label("Cenas abrem em abas; só a cena ativa simula.");
                 });
                 let drag = ui.allocate_response(
                     Vec2::new(ui.available_width(), 22.),
@@ -841,8 +873,8 @@ fn draw_editor(
                 if ui.small_button("Eventos").clicked() {
                     open_panel(service, commands, Panel::Events);
                 }
-                if ui.small_button("Projeto").clicked() {
-                    open_panel(service, commands, Panel::Project);
+                if ui.small_button("Conteúdo").on_hover_text("Abrir pastas e arquivos abaixo da cena").clicked() {
+                    open_content(service, commands);
                 }
                 ui.separator();
                 ui.small(

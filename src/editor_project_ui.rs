@@ -2,6 +2,8 @@
 use super::*;
 #[path = "editor_file_browser_ui.rs"]
 mod browser_ui;
+#[path = "editor_content_ui.rs"]
+mod content_ui;
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Dialog {
     Create,
@@ -18,9 +20,7 @@ pub(super) struct State {
     opening: bool,
     error: String,
     pub(super) dismissed: bool,
-    selected_scene: Option<String>,
-    scene_filter: String,
-    scene_root: Option<std::path::PathBuf>,
+    content: content_ui::State,
     focused_tab: Option<u64>,
     save_names: std::collections::BTreeMap<u64, String>,
 }
@@ -45,6 +45,7 @@ pub(super) fn open(state: &mut State, dialog: Dialog) {
     }
 }
 pub(super) fn command_result(state: &mut State, data: &serde_json::Value) {
+    state.content.command_result(data);
     if data.get("found").is_some() {
         state.browser.discovered(data);
     }
@@ -61,6 +62,7 @@ pub(super) fn command_result(state: &mut State, data: &serde_json::Value) {
     }
 }
 pub(super) fn error(state: &mut State, error: &str) {
+    state.content.error(error);
     if state.browser.creating {
         state.browser.failed(error.into());
     }
@@ -368,143 +370,9 @@ pub(super) fn panel(
         }
         return;
     };
-    if state.scene_root.as_ref() != Some(&service.root) {
-        state.scene_root = Some(service.root.clone());
-        state.selected_scene = None;
-        state.scene_filter.clear();
-    }
-    ui.horizontal(|ui| {
-        if ui.small_button("+ Nova cena").clicked() {
-            open(state, Dialog::Scene);
-        }
-        ui.add(egui::Label::new(egui::RichText::new(&project.name).strong()).truncate());
-    });
-    ui.add(
-        egui::TextEdit::singleline(&mut state.scene_filter)
-            .hint_text(format!("Buscar entre {} cenas…", project.scenes.len()))
-            .desired_width(f32::INFINITY),
-    );
-    ui.add_space(4.);
-    let filter = state.scene_filter.to_lowercase();
-    let documents = service.scene_documents();
-    egui::ScrollArea::vertical()
-        .max_height((ui.available_height() - 76.).max(0.))
-        .show(ui, |ui| {
-            for path in &project.scenes {
-                let name = path
-                    .rsplit('/')
-                    .next()
-                    .unwrap_or(path)
-                    .trim_end_matches(".scene.json");
-                if !path.to_lowercase().contains(&filter) {
-                    continue;
-                }
-                let doc = documents.iter().find(|d| d.path == Some(path.as_str()));
-                let selected = state.selected_scene.as_ref() == Some(path);
-                let entry = project.entry_scene == *path;
-                let (rect, response) = ui.allocate_exact_size(
-                    Vec2::new(ui.available_width(), 58.),
-                    egui::Sense::click(),
-                );
-                ui.painter().rect_filled(
-                    rect,
-                    4,
-                    if selected {
-                        Color32::from_rgb(61, 47, 38)
-                    } else if response.hovered() {
-                        Color32::from_rgb(39, 41, 46)
-                    } else {
-                        BG
-                    },
-                );
-                design_ui::scene_icon(
-                    ui,
-                    Rect::from_min_size(rect.min + Vec2::new(8., 12.), Vec2::splat(30.)),
-                    if doc.is_some_and(|d| d.active) {
-                        EMBER
-                    } else {
-                        Color32::from_rgb(130, 179, 216)
-                    },
-                );
-                let text = rect.min + Vec2::new(46., 9.);
-                let mut labels = vec!["Cena"];
-                if entry {
-                    labels.push("Inicial");
-                }
-                if let Some(doc) = doc {
-                    labels.push(if doc.active { "Ativa" } else { "Aberta" });
-                    if doc.modified {
-                        labels.push("Modificada");
-                    }
-                }
-                let text_rect = Rect::from_min_max(text, rect.max - Vec2::splat(6.));
-                let painter = ui.painter().with_clip_rect(text_rect);
-                painter.text(
-                    text,
-                    egui::Align2::LEFT_TOP,
-                    design_ui::short_label(name, ((rect.width() - 52.) / 7.).max(6.) as usize),
-                    egui::FontId::proportional(13.),
-                    design_ui::TEXT,
-                );
-                painter.text(
-                    text + Vec2::new(0., 23.),
-                    egui::Align2::LEFT_TOP,
-                    labels.join(" · "),
-                    egui::FontId::proportional(11.),
-                    design_ui::MUTED,
-                );
-                if response.clicked() {
-                    state.selected_scene = Some(path.clone());
-                    response.request_focus();
-                }
-                let enter = response.has_focus()
-                    && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
-                if response.double_clicked() || enter {
-                    state.selected_scene = Some(path.clone());
-                    commands.push(Command::OpenProjectScene {
-                        path: path.clone(),
-                        discard_changes: false,
-                    });
-                }
-                response.context_menu(|ui| {
-                    if ui.button("Abrir em aba").clicked() {
-                        commands.push(Command::OpenProjectScene {
-                            path: path.clone(),
-                            discard_changes: false,
-                        });
-                        ui.close();
-                    }
-                    if !entry && ui.button("Usar como cena inicial").clicked() {
-                        commands.push(Command::SetProjectEntry { path: path.clone() });
-                        ui.close();
-                    }
-                });
-                response.on_hover_text(format!(
-                    "Cena Ignis\n{path}\nDuplo clique ou Enter para abrir em uma aba"
-                ));
-                ui.add_space(3.);
-            }
-        });
-    ui.add_space(6.);
-    let selected = state
-        .selected_scene
-        .as_ref()
-        .filter(|p| project.scenes.contains(p));
-    if ui
-        .add_enabled(selected.is_some(), design_ui::primary("Abrir cena em aba"))
-        .clicked()
-    {
-        commands.push(Command::OpenProjectScene {
-            path: selected.unwrap().clone(),
-            discard_changes: false,
-        });
-    }
-    ui.small("Clique seleciona · Duplo clique / Enter abre");
-    if let Some(path) = selected {
-        ui.add(
-            egui::Label::new(egui::RichText::new(path).small().color(design_ui::MUTED)).truncate(),
-        )
-        .on_hover_text(path);
+    let _ = project;
+    if content_ui::draw(ui, service, &mut state.content, commands) {
+        open(state, Dialog::Scene);
     }
 }
 

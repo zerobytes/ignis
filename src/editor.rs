@@ -25,7 +25,7 @@ impl Panel {
     ];
     pub fn label(self) -> &'static str {
         match self {
-            Self::Project => "Projeto",
+            Self::Project => "Conteúdo",
             Self::Viewport => "Cena",
             Self::Hierarchy => "Hierarquia",
             Self::Properties => "Propriedades",
@@ -100,7 +100,7 @@ impl Area {
             }
         }
     }
-    fn max_id(&self) -> u32 {
+    pub(crate) fn max_id(&self) -> u32 {
         match self {
             Self::Tabs { id, .. } => *id,
             Self::Split {
