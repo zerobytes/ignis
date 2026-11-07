@@ -611,12 +611,15 @@ pub struct Stats {
     pub indexed: bool,
     pub template_vertices: usize,
     pub index_bytes: u64,
+    pub shared_template_instances: bool,
 }
 pub(crate) struct Gpu {
     pack: Arc<Pack>,
     pipeline: wgpu::RenderPipeline,
     shadow: wgpu::RenderPipeline,
     bind: wgpu::BindGroup,
+    shadow_bind: wgpu::BindGroup,
+    shared_instances: bool,
     blocks: wgpu::Buffer,
     bounds: Vec<Option<(Vec3, Vec3)>>,
     ranges: [std::ops::Range<u32>; LEVELS],
@@ -801,6 +804,10 @@ impl Gpu {
         let mut blade_vertices = Vec::new();
         let indexed =
             pack.continuous.is_some() && std::env::var("IGNIS_FIELD_INDEXED").as_deref() != Ok("0");
+        let shared_instances = indexed
+            && pack.levels.iter().all(|l| l.stride == 1)
+            && pack.heights.len() as u64 * LEVELS as u64 <= u32::MAX as u64
+            && std::env::var("IGNIS_HORIZON_FIELD_SHARED").is_ok_and(|v| v == "1");
         let mut indices = Vec::new();
         let mut index_ranges = std::array::from_fn(|_| 0..0);
         for (i, l) in pack.levels.iter().enumerate() {
@@ -815,7 +822,11 @@ impl Gpu {
                     let (v, a, local) = indexed_blades(&l.vertices, &c.vertices[i]);
                     params.levels[i][1] = v.len() as u32;
                     let start = indices.len() as u32;
-                    for plant in 0..(SIDE / l.stride).pow(2) {
+                    for plant in 0..if shared_instances {
+                        1
+                    } else {
+                        (SIDE / l.stride).pow(2)
+                    } {
                         indices.extend(local.iter().map(|j| plant * v.len() as u32 + j));
                     }
                     index_ranges[i] = start..indices.len() as u32;
@@ -931,34 +942,72 @@ impl Gpu {
                     },
                     count: None,
                 },
-            ],
-        });
-        let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("IGFLD1 resident data"),
-            layout: &layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: heights.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: template.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: uniform.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 3,
-                    resource: blade_metadata.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 4,
-                    resource: occupancy.as_entire_binding(),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 5,
+                    visibility: wgpu::ShaderStages::VERTEX,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
                 },
             ],
         });
+        let block_bytes = u64::from(pack.tiles[0])
+            * u64::from(pack.tiles[1])
+            * 16
+            * if pack.continuous.is_some() {
+                LEVELS as u64
+            } else {
+                1
+            };
+        let create = || {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("IGFLD1 visible block commands"),
+                size: block_bytes.max(16),
+                usage: wgpu::BufferUsages::VERTEX
+                    | wgpu::BufferUsages::STORAGE
+                    | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            })
+        };
+        let blocks = create();
+        let shadow_blocks = create();
+        let make_bind = |commands: &wgpu::Buffer| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("IGFLD1 resident data"),
+                layout: &layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: heights.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: template.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: uniform.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: blade_metadata.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 4,
+                        resource: occupancy.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 5,
+                        resource: commands.as_entire_binding(),
+                    },
+                ],
+            })
+        };
+        let bind = make_bind(&blocks);
+        let shadow_bind = make_bind(&shadow_blocks);
         // Visual feasibility probe only: shading is still evaluated in every lane.
         // Do not report this as VRS or a reduction in shader invocation count.
         let quad_probe = pack.continuous.is_some()
@@ -991,6 +1040,11 @@ impl Gpu {
             push_constant_ranges: &[],
         });
         let attrs = wgpu::vertex_attr_array![0=>Uint32x4];
+        let field_buffers = [wgpu::VertexBufferLayout {
+            array_stride: 16,
+            step_mode: wgpu::VertexStepMode::Instance,
+            attributes: &attrs,
+        }];
         let targets = [Some(wgpu::ColorTargetState {
             format,
             blend: None,
@@ -1002,20 +1056,21 @@ impl Gpu {
                 layout: Some(if shadow { &shadow_pl } else { &pl }),
                 vertex: wgpu::VertexState {
                     module: &shader,
-                    entry_point: Some(if shadow {
-                        "vs_field_shadow"
-                    } else {
-                        "vs_field"
+                    entry_point: Some(match (shared_instances, shadow) {
+                        (true, true) => "vs_field_shared_shadow",
+                        (true, false) => "vs_field_shared",
+                        (false, true) => "vs_field_shadow",
+                        (false, false) => "vs_field",
                     }),
                     compilation_options: wgpu::PipelineCompilationOptions {
                         constants: &[("uniform_material", 1.)],
                         ..Default::default()
                     },
-                    buffers: &[wgpu::VertexBufferLayout {
-                        array_stride: 16,
-                        step_mode: wgpu::VertexStepMode::Instance,
-                        attributes: &attrs,
-                    }],
+                    buffers: if shared_instances {
+                        &[]
+                    } else {
+                        &field_buffers
+                    },
                 },
                 fragment: Some(wgpu::FragmentState {
                     module: &shader,
@@ -1050,24 +1105,6 @@ impl Gpu {
         };
         let pipeline = make(false);
         let shadow = make(true);
-        let block_bytes = u64::from(pack.tiles[0])
-            * u64::from(pack.tiles[1])
-            * 16
-            * if pack.continuous.is_some() {
-                LEVELS as u64
-            } else {
-                1
-            };
-        let create = || {
-            device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("IGFLD1 visible block commands"),
-                size: block_bytes.max(16),
-                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            })
-        };
-        let blocks = create();
-        let shadow_blocks = create();
         let bounds = field_bounds(&pack);
         let population = pack
             .continuous
@@ -1091,6 +1128,7 @@ impl Gpu {
             casts_shadows: true,
             continuous: pack.continuous.is_some(),
             indexed,
+            shared_template_instances: shared_instances,
             template_vertices: vertices.len(),
             index_bytes: index_buffer.as_ref().map_or(0, |b| b.size()),
             ..Default::default()
@@ -1101,6 +1139,8 @@ impl Gpu {
             pipeline,
             shadow,
             bind,
+            shadow_bind,
+            shared_instances,
             blocks,
             bounds,
             ranges: std::array::from_fn(|_| 0..0),
@@ -1312,18 +1352,28 @@ impl Gpu {
     ) {
         pass.set_pipeline(if shadow { &self.shadow } else { &self.pipeline });
         pass.set_bind_group(0, scene, &[]);
-        pass.set_bind_group(1, &self.bind, &[]);
+        pass.set_bind_group(
+            1,
+            if shadow {
+                &self.shadow_bind
+            } else {
+                &self.bind
+            },
+            &[],
+        );
         if let Some(indices) = &self.indices {
             pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
         }
-        pass.set_vertex_buffer(
-            0,
-            if shadow {
-                self.shadow_blocks.slice(..)
-            } else {
-                self.blocks.slice(..)
-            },
-        );
+        if !self.shared_instances {
+            pass.set_vertex_buffer(
+                0,
+                if shadow {
+                    self.shadow_blocks.slice(..)
+                } else {
+                    self.blocks.slice(..)
+                },
+            );
+        }
         for (l, range) in (if shadow {
             &self.shadow_ranges
         } else {
@@ -1334,7 +1384,12 @@ impl Gpu {
         {
             if !range.is_empty() {
                 if self.indices.is_some() {
-                    pass.draw_indexed(self.index_ranges[l].clone(), 0, range.clone());
+                    let instances = if self.shared_instances {
+                        range.start * SIDE * SIDE..range.end * SIDE * SIDE
+                    } else {
+                        range.clone()
+                    };
+                    pass.draw_indexed(self.index_ranges[l].clone(), 0, instances);
                 } else {
                     pass.draw(
                         0..self.pack.levels[l].vertices.len() as u32
