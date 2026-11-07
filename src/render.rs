@@ -502,6 +502,7 @@ pub struct Renderer {
     guides: GuideCache,
     outline: crate::render_outline::Outline,
     atmosphere_edges: crate::atmosphere_edges::Edges,
+    screen_occlusion: crate::screen_occlusion::Occlusion,
     guide_buffer: wgpu::Buffer,
     guide_capacity: usize,
     uniform: wgpu::Buffer,
@@ -1160,6 +1161,7 @@ impl Renderer {
             guides: GuideCache::default(),
             outline,
             atmosphere_edges: Default::default(),
+            screen_occlusion: Default::default(),
             guide_buffer,
             guide_capacity,
             uniform,
@@ -1393,7 +1395,7 @@ impl Renderer {
     }
     pub fn info(&self) -> serde_json::Value {
         let info = self.adapter.get_info();
-        serde_json::json!({"name":info.name,"backend":format!("{:?}",info.backend),"device_type":format!("{:?}",info.device_type),"environment_preparation":self.environment.stats(),"distant_selection":self.distant.stats,"mesh_lods":self.distant.lods.stats,"generic_lod":self.generic_lod.as_ref().map(|g|&g.stats),"instancing":self.instanced.stats,"collective_lod":self.collective.as_ref().map(|g|&g.stats),"object_impostor":self.object_impostor_info(),"planet_grass":self.planet_grass.as_ref().map(|(_,_,g)|&g.stats),"visibility":self.visibility.stats,"occlusion":self.instanced.occlusion.stats,"regional_visibility":self.instanced.regions.stats,"device_limits":{"max_buffer_bytes":self.device.limits().max_buffer_size,"max_material_binding_bytes":self.device.limits().max_storage_buffer_binding_size},"selection_outline":self.outline.info(),"atmospheric_edges":self.atmosphere_edges.info(),"transparency":self.transparency.info(),"particles":self.particles.inspect(),"shadow_cache":{"enabled":self.shadow_cache_enabled,"eligible":self.shadow_cache_eligible,"renders":self.shadow_renders,"hits":self.shadow_cache_hits,"dynamic_passes":self.shadow_dynamic_passes,"extra_depth_bytes":self.shadow_static.as_ref().map_or(0,|(size,_)|u64::from(*size)*u64::from(*size)*4)},"procedural_materials":{"storage_bytes":self.procedural_buffer.size(),"texture_bytes":self.fixed_materials.bytes,"texture_uploads":self.fixed_materials.uploads,"uploads":self.procedural_uploads,"materials":self.material_source.iter().filter(|m|m.procedural.is_some()).count()}})
+        serde_json::json!({"name":info.name,"backend":format!("{:?}",info.backend),"device_type":format!("{:?}",info.device_type),"environment_preparation":self.environment.stats(),"distant_selection":self.distant.stats,"mesh_lods":self.distant.lods.stats,"generic_lod":self.generic_lod.as_ref().map(|g|&g.stats),"instancing":self.instanced.stats,"collective_lod":self.collective.as_ref().map(|g|&g.stats),"object_impostor":self.object_impostor_info(),"planet_grass":self.planet_grass.as_ref().map(|(_,_,g)|&g.stats),"visibility":self.visibility.stats,"occlusion":self.instanced.occlusion.stats,"regional_visibility":self.instanced.regions.stats,"device_limits":{"max_buffer_bytes":self.device.limits().max_buffer_size,"max_material_binding_bytes":self.device.limits().max_storage_buffer_binding_size},"selection_outline":self.outline.info(),"atmospheric_edges":self.atmosphere_edges.info(),"screen_occlusion":self.screen_occlusion.info(),"transparency":self.transparency.info(),"particles":self.particles.inspect(),"shadow_cache":{"enabled":self.shadow_cache_enabled,"eligible":self.shadow_cache_eligible,"renders":self.shadow_renders,"hits":self.shadow_cache_hits,"dynamic_passes":self.shadow_dynamic_passes,"extra_depth_bytes":self.shadow_static.as_ref().map_or(0,|(size,_)|u64::from(*size)*u64::from(*size)*4)},"procedural_materials":{"storage_bytes":self.procedural_buffer.size(),"texture_bytes":self.fixed_materials.bytes,"texture_uploads":self.fixed_materials.uploads,"uploads":self.procedural_uploads,"materials":self.material_source.iter().filter(|m|m.procedural.is_some()).count()}})
     }
     pub fn draw(
         &mut self,
@@ -1498,11 +1500,14 @@ impl Renderer {
             .and_then(|a| a.edge_softness)
             .filter(|s| s.active());
         let soft = edge_settings.is_some();
-        if self
-            .depth
-            .as_ref()
-            .is_none_or(|(w, h, _, readable)| *w != width || *h != height || *readable != soft)
-        {
+        let readable_depth = soft
+            || (crate::screen_occlusion::Occlusion::requested()
+                && !reverse
+                && scene.planet_air.is_none()
+                && !scene.meshes.canonical_planet);
+        if self.depth.as_ref().is_none_or(|(w, h, _, readable)| {
+            *w != width || *h != height || *readable != readable_depth
+        }) {
             let texture = self.device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("depth"),
                 size: wgpu::Extent3d {
@@ -1515,7 +1520,7 @@ impl Renderer {
                 dimension: wgpu::TextureDimension::D2,
                 format: wgpu::TextureFormat::Depth32Float,
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                    | if soft {
+                    | if readable_depth {
                         wgpu::TextureUsages::TEXTURE_BINDING
                     } else {
                         wgpu::TextureUsages::empty()
@@ -1526,7 +1531,7 @@ impl Renderer {
                 width,
                 height,
                 texture.create_view(&Default::default()),
-                soft,
+                readable_depth,
             ));
         }
         self.environment
@@ -2054,6 +2059,20 @@ impl Renderer {
                 bytemuck::cast_slice(&self.guides.vertices),
             );
         }
+        self.screen_occlusion.prepare(
+            &self.device,
+            &self.queue,
+            self.format,
+            &self.depth.as_ref().unwrap().2,
+            width,
+            height,
+            vp,
+            Vec3::from(scene.camera.position),
+            scene.camera.fov_degrees,
+            Vec3::from(scene.light.direction),
+            !reverse && scene.planet_air.is_none() && !scene.meshes.canonical_planet,
+        );
+        let screen_obscurance = self.screen_occlusion.source().is_some();
         self.atmosphere_edges.prepare(
             &self.device,
             &self.queue,
@@ -2076,10 +2095,15 @@ impl Renderer {
             transparent_draw_units,
         );
         let composed_view = self.transparency.background().unwrap_or(view).clone();
-        let scene_view = self
+        let obscurance_output = self
             .atmosphere_edges
             .source()
             .unwrap_or(&composed_view)
+            .clone();
+        let scene_view = self
+            .screen_occlusion
+            .source()
+            .unwrap_or(&obscurance_output)
             .clone();
         if let Some(field) = &mut self.surface_field {
             anyhow::ensure!(
@@ -2217,6 +2241,7 @@ impl Renderer {
                     depth_ops: Some(wgpu::Operations {
                         load: wgpu::LoadOp::Clear(if reverse { 0. } else { 1. }),
                         store: if soft
+                            || screen_obscurance
                             || transparent_draw_units > 0
                             || scene.selection.is_some()
                             || scene.selection_mesh.is_some()
@@ -2268,11 +2293,24 @@ impl Renderer {
             if let Some(objects) = &self.object_impostor {
                 objects.draw(&mut pass, &self.bind_group);
             }
-            if guide_count > 0 && !soft && transparent_draw_units == 0 {
+            if guide_count > 0 && !soft && !screen_obscurance && transparent_draw_units == 0 {
                 pass.set_pipeline(&self.guide_pipeline);
                 pass.set_vertex_buffer(0, self.guide_buffer.slice(..));
                 pass.draw(0..guide_count as u32, 0..1);
             }
+        }
+        if screen_obscurance {
+            self.screen_occlusion.draw_mask(
+                &mut encoder,
+                self.gpu_timing.as_mut().map(|t| t.pass("occlusion_mask")),
+            );
+            self.screen_occlusion.draw(
+                &mut encoder,
+                &obscurance_output,
+                self.gpu_timing
+                    .as_mut()
+                    .map(|t| t.pass("occlusion_composite")),
+            );
         }
         self.atmosphere_edges.draw(&mut encoder, &composed_view);
         if let Some(layers) = self.transparency.layers() {
@@ -2315,7 +2353,7 @@ impl Renderer {
             self.particles.draw(&mut pass);
         }
         self.transparency.composite(&mut encoder, view);
-        if (soft || transparent_draw_units > 0) && guide_count > 0 {
+        if (soft || screen_obscurance || transparent_draw_units > 0) && guide_count > 0 {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("sharp diagnostic overlays"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
