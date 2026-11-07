@@ -1,4 +1,4 @@
-//! Full static meshes for the browser's native vs_shared_position_coordinates path.
+//! Native static mesh transports: legacy portable meshes and faithful catalog parts.
 use super::{Document, Shading};
 use crate::model::{Result, invalid};
 use glam::Vec3;
@@ -9,6 +9,28 @@ pub const MAX_BYTES: usize = 192 * 1024 * 1024;
 pub struct Packet {
     pub metadata: Value,
     pub data: Vec<u8>,
+}
+
+/// Faithful native transport deliberately exposes no color-only portable GLB API.
+pub struct NativePacket {
+    pub metadata: Value,
+    pub data: Vec<u8>,
+}
+impl NativePacket {
+    pub fn encode(&self) -> Vec<u8> {
+        let mut metadata = serde_json::to_vec(&self.metadata).unwrap();
+        while !metadata.len().is_multiple_of(4) {
+            metadata.push(b' ');
+        }
+        let mut out = Vec::with_capacity(16 + metadata.len() + self.data.len());
+        out.extend(b"IGMP");
+        for value in [2, metadata.len() as u32, self.data.len() as u32] {
+            out.extend(value.to_le_bytes());
+        }
+        out.extend(metadata);
+        out.extend(&self.data);
+        out
+    }
 }
 
 fn append<T: bytemuck::Pod>(out: &mut Vec<u8>, data: &[T]) -> usize {
@@ -109,7 +131,7 @@ pub fn prepare(document: &Document) -> Result<Packet> {
 /// Lossless saved-asset transport. Only unused vertices are removed; every
 /// authored triangle, rest coordinate, edge weight and material is retained.
 /// Parts load independently so the device need not bind every material in one buffer.
-pub fn prepare_exact(document: &Document, id: &str) -> Result<Packet> {
+pub fn prepare_exact(document: &Document, id: &str) -> Result<NativePacket> {
     let instance = document
         .instances
         .iter()
@@ -217,7 +239,7 @@ pub fn prepare_exact(document: &Document, id: &str) -> Result<Packet> {
                 "Native anatomical part exceeds768MiB; split the static source",
             ));
         }
-        return Ok(Packet {
+        return Ok(NativePacket {
             metadata: json!({"version":2,"vertex_stride":144,"material_stride":1392,"material_bytes":program_offset,"program_offset":program_offset,"program_bytes":program.len()*16,
             "bounds":{"min":low.to_array(),"max":high.to_array()},"quality":"full-native","material_appearance":"native-materials","fixed_recipe":fixed,"uniform_material":uniform,"prepared_anatomy":true,
             "parts":[{"id":id,"vertices":count,"indices":indices.len(),"vertex_offset":vertex_offset,"index_offset":index_offset,"instance_offset":instance_offset}]}),
@@ -275,7 +297,7 @@ pub fn prepare_exact(document: &Document, id: &str) -> Result<Packet> {
             "Exact catalog part exceeds512MiB; split the source into static parts",
         ));
     }
-    Ok(Packet {
+    Ok(NativePacket {
         metadata: json!({"version":2,"vertex_stride":48,"material_stride":1392,
         "material_bytes":program_offset,"program_offset":program_offset,"program_bytes":program.len()*16,
         "bounds":{"min":low.to_array(),"max":high.to_array()},"quality":"full-native",
@@ -293,11 +315,7 @@ impl Packet {
         }
         let mut out = Vec::with_capacity(16 + metadata.len() + self.data.len());
         out.extend(b"IGMP");
-        for value in [
-            self.metadata["version"].as_u64().unwrap_or(1) as u32,
-            metadata.len() as u32,
-            self.data.len() as u32,
-        ] {
+        for value in [1, metadata.len() as u32, self.data.len() as u32] {
             out.extend(value.to_le_bytes());
         }
         out.extend(metadata);
