@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 
 pub mod environment;
 pub mod grass;
+mod ground;
 pub mod horizon;
 pub mod mesh;
 pub mod orbit;

@@ -769,7 +769,7 @@ impl World {
         serde_json::json!({"active":true,"session_only":true,"pose":self.actor_pose,"position":position,"actor":self.config.actor,
             "diameter_meters":self.config.document.diameter_meters,"source_id":self.config.document.id,"source_revision":self.config.document.revision,
             "visual_radius_meters":self.visual_radius,"visual_tiles":self.visual.len(),"physical_tiles":self.physical.len(),
-            "environment":self.environment.as_ref().map(|e|&e.config),"horizon":self.horizon,"coverage_mode":if self.horizon.is_some(){"finite_horizon"}else{"atmospheric_omission"},
+            "environment":self.environment.as_ref().map(|e|&e.config),"landmark_grounding":self.environment.as_ref().map(|e|e.grounding()),"horizon":self.horizon,"coverage_mode":if self.horizon.is_some(){"finite_horizon"}else{"atmospheric_omission"},
             "grass":self.grass.as_ref().map(|g|serde_json::json!({"config":g.config,"prepared_templates":g.prepared_templates,"resident_sites":g.pack.heights.len(),"root_cells":g.origin_cells,"native_botanical_sources":g.sources.len(),"template_triangles":g.templates.levels.iter().map(|l|l.vertices.len()/3).collect::<Vec<_>>(),"geometry_fade_meters":[super::grass::FADE_START,super::grass::FADE_END]})),
             "last_prepare_ms":self.last_prepare_ms,
             "rebases":self.rebases,"tile_births":self.births,"tile_retirements":self.retirements,"actual_path_meters":self.distance,

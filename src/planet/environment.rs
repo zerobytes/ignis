@@ -27,6 +27,24 @@ pub struct Prop {
     pub scene: String,
     pub pose: Pose,
     pub clear_radius_meters: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ground_fit: Option<GroundFit>,
+}
+/// Deform only the lower portion of an individual prepared landmark. The
+/// original material domain and the upper crown remain authored resources.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GroundFit {
+    pub radius_meters: f64,
+    pub fade_start_meters: f64,
+    pub fade_end_meters: f64,
+    pub burial_meters: f64,
+}
+#[derive(Serialize)]
+struct Grounding {
+    terrain_offset_range_meters: [f64; 2],
+    fade_end_meters: f64,
+    modified_vertices: usize,
 }
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -40,6 +58,7 @@ struct Landmark {
     anchor: Anchor,
     meshes: meshes::Document,
     normals: Vec<Arc<Vec<[f32; 3]>>>,
+    grounding: Option<Grounding>,
 }
 pub(crate) struct State {
     pub config: Config,
@@ -76,6 +95,90 @@ fn file(root: &Path, relative: &str, limit: u64) -> Result<fs::File> {
         return Err(invalid("Environment resource exceeds input budget"));
     }
     Ok(f)
+}
+fn fit_ground(
+    meshes: &mut meshes::Document,
+    fit: &GroundFit,
+    runtime: &runtime::Config,
+    anchor: Anchor,
+) -> Result<Grounding> {
+    let values = [
+        fit.radius_meters,
+        fit.fade_start_meters,
+        fit.fade_end_meters,
+        fit.burial_meters,
+    ];
+    if values.iter().any(|v| !v.is_finite())
+        || !(0.1..=2000.).contains(&fit.radius_meters)
+        || fit.fade_start_meters < 0.
+        || fit.fade_end_meters <= fit.fade_start_meters
+        || fit.fade_end_meters > 10000.
+        || !(0. ..=10.).contains(&fit.burial_meters)
+    {
+        return Err(invalid(
+            "Invalid landmark ground-fitting support, fade or burial",
+        ));
+    }
+    if meshes.assets.len() != meshes.instances.len()
+        || meshes
+            .assets
+            .iter()
+            .any(|a| meshes.instances.iter().filter(|i| i.asset == a.id).count() != 1)
+        || meshes
+            .instances
+            .iter()
+            .any(|i| i.position != [0.; 3] || i.rotation != [0., 0., 0., 1.] || i.scale != 1.)
+    {
+        return Err(invalid(
+            "Ground fitting requires one identity instance per native asset",
+        ));
+    }
+    let support = super::ground::Surface::new(runtime, anchor, fit.radius_meters)?;
+    let max_shift = support
+        .range
+        .iter()
+        .map(|h| (h - fit.burial_meters).abs())
+        .fold(0., f64::max);
+    // Smoothstep has maximum derivative1.5/span. A span>=2*max_shift
+    // keeps the vertical Jacobian>=0.25; hills cannot fold the transition.
+    let end = fit
+        .fade_end_meters
+        .max(fit.fade_start_meters + 2. * max_shift);
+    // Reject insufficient support before touching any asset positions.
+    if meshes
+        .assets
+        .iter()
+        .flat_map(|a| &a.geometry.positions)
+        .any(|p| {
+            f64::from(p[1]) < end
+                && f64::from(p[0]).abs().max(f64::from(p[2]).abs()) > fit.radius_meters
+        })
+    {
+        return Err(invalid(
+            "Expand landmark ground-fitting radius to cover its complete base",
+        ));
+    }
+    let mut modified = 0;
+    for asset in &mut meshes.assets {
+        let geometry = Arc::make_mut(&mut asset.geometry);
+        for p in &mut geometry.positions {
+            if f64::from(p[1]) >= end {
+                continue;
+            }
+            let t = ((f64::from(p[1]) - fit.fade_start_meters) / (end - fit.fade_start_meters))
+                .clamp(0., 1.);
+            let weight = 1. - t * t * (3. - 2. * t);
+            let height = support.height(glam::DVec2::new(f64::from(p[0]), f64::from(p[2])))?;
+            p[1] += (weight * (height - fit.burial_meters)) as f32;
+            modified += 1;
+        }
+        geometry.validate()?;
+    }
+    Ok(Grounding {
+        terrain_offset_range_meters: support.range,
+        fade_end_meters: end,
+        modified_vertices: modified,
+    })
 }
 impl State {
     pub fn load(root: &Path, path: &str, runtime: &runtime::Config) -> Result<Arc<Self>> {
@@ -151,6 +254,11 @@ impl State {
             }
             meshes.objects = Default::default();
             meshes.validate()?;
+            let grounding = prop
+                .ground_fit
+                .as_ref()
+                .map(|fit| fit_ground(&mut meshes, fit, runtime, anchor))
+                .transpose()?;
             let normals = meshes
                 .assets
                 .iter()
@@ -172,6 +280,7 @@ impl State {
                 anchor,
                 meshes,
                 normals,
+                grounding,
             });
         }
         Ok(Arc::new(Self {
@@ -179,6 +288,14 @@ impl State {
             landmarks,
             wind,
         }))
+    }
+    pub fn grounding(&self) -> serde_json::Value {
+        serde_json::json!(
+            self.landmarks
+                .iter()
+                .map(|p| &p.grounding)
+                .collect::<Vec<_>>()
+        )
     }
     pub fn grass_coverage(&self, unit: DVec3) -> f32 {
         self.landmarks
