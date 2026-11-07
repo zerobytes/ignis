@@ -220,9 +220,9 @@ impl Gpu {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("microgeometry full material shader"),
             source: wgpu::ShaderSource::Wgsl(
-                concat!(
-                    include_str!("scene.wgsl"),
-                    "\n",
+                format!(
+                    "{}\n{}",
+                    crate::render::shader_source(),
                     include_str!("microgeometry.wgsl")
                 )
                 .into(),

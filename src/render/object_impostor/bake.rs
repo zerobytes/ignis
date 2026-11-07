@@ -268,7 +268,7 @@ pub fn compile(
             source: wgpu::ShaderSource::Wgsl(
                 format!(
                     "{}\n{}",
-                    include_str!("../../scene.wgsl"),
+                    crate::render::shader_source(),
                     include_str!("bake.wgsl")
                 )
                 .into(),
