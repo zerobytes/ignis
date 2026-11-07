@@ -106,6 +106,185 @@ pub fn prepare(document: &Document) -> Result<Packet> {
     })
 }
 
+/// Lossless saved-asset transport. Only unused vertices are removed; every
+/// authored triangle, rest coordinate, edge weight and material is retained.
+/// Parts load independently so the device need not bind every material in one buffer.
+pub fn prepare_exact(document: &Document, id: &str) -> Result<Packet> {
+    let instance = document
+        .instances
+        .iter()
+        .find(|i| i.id == id)
+        .ok_or_else(|| invalid("Unknown catalog instance"))?;
+    let asset = document.asset(&instance.asset)?;
+    if asset.rig.is_some()
+        || instance.playback.is_some()
+        || instance.attachment.is_some()
+        || asset.shading != Shading::Smooth
+        || asset.material.transparent()
+    {
+        return Err(invalid(
+            "Exact catalog transport requires a smooth static opaque/masked mesh",
+        ));
+    }
+    let geo = &asset.geometry;
+    let pose = document.pose(id, 0)?;
+    let (mut low, mut high) = (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY));
+    let mut used = vec![false; geo.positions.len()];
+    for t in &geo.triangles {
+        for &i in t {
+            used[i as usize] = true;
+        }
+    }
+    let mut remap = vec![0u32; used.len()];
+    let mut count = 0u32;
+    for (i, &keep) in used.iter().enumerate() {
+        if keep {
+            remap[i] = count;
+            count += 1;
+        }
+    }
+    let mut normals = vec![Vec3::ZERO; geo.positions.len()];
+    crate::mesh_normals::accumulate(&geo.triangles, &geo.positions, &mut normals);
+    // A zero sum uses the native corner fallback; retain it per face below.
+    let fallback = geo
+        .triangles
+        .iter()
+        .any(|t| t.iter().any(|&i| normals[i as usize] == Vec3::ZERO));
+    let weights = crate::mesh_projection::weights(geo)?;
+    let (materials, program) =
+        crate::materials::recipe::pack(std::slice::from_ref(&asset.material));
+    let mut data = vec![];
+    append(&mut data, &materials);
+    let program_offset = append(&mut data, &program);
+    let vertex_offset = data.len();
+    let anatomy = asset
+        .material
+        .procedural
+        .as_ref()
+        .and_then(|p| p.recipe.anatomy.as_ref())
+        .filter(|d| !d.diagnostic && d.moss.as_ref().is_none_or(|m| m.coverage == 0.));
+    let fixed = asset
+        .material
+        .procedural
+        .as_ref()
+        .is_some_and(|p| p.fixed.is_some());
+    let uniform = asset.material.procedural.is_none()
+        && asset.material.pattern.is_none()
+        && asset.material.secondary_pattern.is_none()
+        && asset.material.detail.is_none();
+    if let Some(domain) = anatomy {
+        // Exactly the same face-coherent charts as the native static renderer.
+        // Deduplication compares every float bit; it changes no interpolation.
+        let mut unique = std::collections::HashMap::<[u32; 36], u32>::new();
+        let mut indices = Vec::<u32>::with_capacity(geo.triangles.len() * 3);
+        for t in &geo.triangles {
+            let face =
+                crate::mesh_normals::face(t.map(|i| Vec3::from(geo.positions[i as usize]))).0;
+            let corners = t.map(|index| {
+                let i = index as usize;
+                crate::render::Vertex {
+                    position: geo.positions[i],
+                    normal: crate::mesh_normals::corner(true, normals[i], face).to_array(),
+                    color: [1.; 3],
+                    rest_position: geo.material_coordinates.as_ref().unwrap_or(&geo.positions)[i],
+                    material: 0,
+                    material_projection_weights: weights[i],
+                }
+            });
+            for prepared in crate::render::anatomy::prepare(&corners, domain) {
+                let key: [u32; 36] = bytemuck::cast(prepared);
+                let next = unique.len() as u32;
+                let index = *unique.entry(key).or_insert_with(|| {
+                    append(&mut data, &[prepared]);
+                    next
+                });
+                indices.push(index);
+            }
+            for &i in t {
+                let world = Vec3::from(pose.positions[i as usize]);
+                low = low.min(world);
+                high = high.max(world);
+            }
+        }
+        let count = unique.len();
+        drop(unique);
+        let index_offset = append(&mut data, &indices);
+        let instance_offset = append(&mut data, &pose.world_transform);
+        append(&mut data, &instance.color);
+        data.extend(0u32.to_le_bytes());
+        if data.len() > 768 * 1024 * 1024 {
+            return Err(invalid(
+                "Native anatomical part exceeds768MiB; split the static source",
+            ));
+        }
+        return Ok(Packet {
+            metadata: json!({"version":2,"vertex_stride":144,"material_stride":1392,"material_bytes":program_offset,"program_offset":program_offset,"program_bytes":program.len()*16,
+            "bounds":{"min":low.to_array(),"max":high.to_array()},"quality":"full-native","material_appearance":"native-materials","fixed_recipe":fixed,"uniform_material":uniform,"prepared_anatomy":true,
+            "parts":[{"id":id,"vertices":count,"indices":indices.len(),"vertex_offset":vertex_offset,"index_offset":index_offset,"instance_offset":instance_offset}]}),
+            data,
+        });
+    }
+    let mut vertex = |index: usize, normal: Vec3, data: &mut Vec<u8>| {
+        let world = Vec3::from(pose.positions[index]);
+        low = low.min(world);
+        high = high.max(world);
+        let rest = geo.material_coordinates.as_ref().unwrap_or(&geo.positions)[index];
+        append(
+            data,
+            &[
+                geo.positions[index],
+                normal.to_array(),
+                rest,
+                weights[index],
+            ],
+        );
+    };
+    let indices: Vec<[u32; 3]> = if fallback {
+        for t in &geo.triangles {
+            let face =
+                crate::mesh_normals::face(t.map(|i| Vec3::from(geo.positions[i as usize]))).0;
+            for &i in t {
+                vertex(
+                    i as usize,
+                    crate::mesh_normals::corner(true, normals[i as usize], face),
+                    &mut data,
+                );
+            }
+        }
+        count = (geo.triangles.len() * 3) as u32;
+        (0..geo.triangles.len() as u32)
+            .map(|i| [3 * i, 3 * i + 1, 3 * i + 2])
+            .collect()
+    } else {
+        for (i, &keep) in used.iter().enumerate() {
+            if keep {
+                vertex(i, normals[i], &mut data);
+            }
+        }
+        geo.triangles
+            .iter()
+            .map(|t| t.map(|i| remap[i as usize]))
+            .collect()
+    };
+    let index_offset = append(&mut data, &indices);
+    let instance_offset = append(&mut data, &pose.world_transform);
+    append(&mut data, &instance.color);
+    data.extend(0u32.to_le_bytes());
+    if data.len() > 512 * 1024 * 1024 {
+        return Err(invalid(
+            "Exact catalog part exceeds512MiB; split the source into static parts",
+        ));
+    }
+    Ok(Packet {
+        metadata: json!({"version":2,"vertex_stride":48,"material_stride":1392,
+        "material_bytes":program_offset,"program_offset":program_offset,"program_bytes":program.len()*16,
+        "bounds":{"min":low.to_array(),"max":high.to_array()},"quality":"full-native",
+        "material_appearance":"native-materials","fixed_recipe":fixed,"uniform_material":uniform,"prepared_anatomy":false,"parts":[{"id":id,"vertices":count,"indices":indices.len()*3,
+        "vertex_offset":vertex_offset,"index_offset":index_offset,"instance_offset":instance_offset}]}),
+        data,
+    })
+}
+
 impl Packet {
     pub fn encode(&self) -> Vec<u8> {
         let mut metadata = serde_json::to_vec(&self.metadata).unwrap();
@@ -114,7 +293,11 @@ impl Packet {
         }
         let mut out = Vec::with_capacity(16 + metadata.len() + self.data.len());
         out.extend(b"IGMP");
-        for value in [1, metadata.len() as u32, self.data.len() as u32] {
+        for value in [
+            self.metadata["version"].as_u64().unwrap_or(1) as u32,
+            metadata.len() as u32,
+            self.data.len() as u32,
+        ] {
             out.extend(value.to_le_bytes());
         }
         out.extend(metadata);
@@ -235,5 +418,27 @@ mod tests {
         invalid.assets[0].shading = Shading::Flat;
         assert!(prepare(&invalid).is_err());
         assert!(prepare(&Document::default()).is_err());
+    }
+}
+
+/// Native prefiltered distant lighting, shared by all catalog assets.
+pub struct InspectionEnvironment {
+    pub specular: Vec<Vec<u8>>,
+    pub diffuse: Vec<u8>,
+    pub lut: Vec<u8>,
+}
+pub fn inspection_environment() -> InspectionEnvironment {
+    let probe = crate::environment::Environment {
+        sky: [0.42, 0.50, 0.62],
+        horizon: [0.48, 0.46, 0.40],
+        ground: [0.12, 0.14, 0.10],
+        axis: [0., 1., 0.],
+        intensity: 1.,
+    };
+    let baked = crate::environment::bake(probe.key());
+    InspectionEnvironment {
+        specular: baked.specular,
+        diffuse: baked.diffuse,
+        lut: crate::environment::bake_lut(),
     }
 }
