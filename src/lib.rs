@@ -169,6 +169,7 @@ mod render_outline;
 mod render_visibility;
 
 mod atmosphere_edges;
+mod screen_occlusion;
 pub mod viewport_performance;
 
 mod render_occlusion;
