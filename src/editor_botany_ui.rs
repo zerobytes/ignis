@@ -237,7 +237,7 @@ pub(super) fn properties(
             let mut enabled=state.moss_layer.is_some();if ui.checkbox(&mut enabled,"Cobrir a casca com uma camada própria").changed(){state.moss_layer=enabled.then(Default::default);}
             if let Some(layer)=&mut state.moss_layer {
                 let mut percent=layer.coverage*100.;if ui.add(egui::Slider::new(&mut percent,0. ..=100.).text("Área da casca coberta (%)")).changed(){layer.coverage=percent/100.;}
-                let mut mm=layer.thickness_m*1000.;if ui.add(egui::Slider::new(&mut mm,5. ..=10.).text("Espessura interior (mm)")).changed(){layer.thickness_m=mm/1000.;}
+                let mut mm=layer.thickness_m*1000.;if ui.add(egui::DragValue::new(&mut mm).range(5. ..=10000000.).speed(1.).prefix("Espessura interior (mm) ")).changed(){layer.thickness_m=mm/1000.;}
                 ui.add(egui::Slider::new(&mut layer.fragmentation,0. ..=1.).text("Irregularidade das manchas"));
                 ui.add(egui::DragValue::new(&mut layer.patch_size_m).range(0.01..=10000.).speed(0.01).prefix("Escala das manchas (m) "));
                 ui.add(egui::DragValue::new(&mut layer.edge_width_m).range(0.001..=10000.).speed(0.001).prefix("Borda arredondada (m) "));
