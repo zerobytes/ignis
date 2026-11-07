@@ -3,8 +3,14 @@ use anyhow::{Context, Result};
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3};
 
+pub(crate) mod anatomy;
+pub(crate) mod fixed_materials;
 mod gpu_timing;
 pub mod object_impostor;
+
+pub(crate) fn shader_source() -> String {
+    fixed_materials::shader()
+}
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable, PartialEq)]
@@ -90,25 +96,53 @@ pub fn shadow_view_projection(light: &Light) -> Option<Mat4> {
     )
 }
 
-fn shadow_map(device: &wgpu::Device, size: u32) -> wgpu::TextureView {
-    device
-        .create_texture(&wgpu::TextureDescriptor {
-            label: Some("directional shadow depth"),
-            size: wgpu::Extent3d {
-                width: size,
-                height: size,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Depth32Float,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-            view_formats: &[],
-        })
-        .create_view(&Default::default())
+struct ShadowTarget {
+    texture: wgpu::Texture,
+    view: wgpu::TextureView,
+}
+fn shadow_map(device: &wgpu::Device, size: u32) -> ShadowTarget {
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("directional shadow depth"),
+        size: wgpu::Extent3d {
+            width: size,
+            height: size,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Depth32Float,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+            | wgpu::TextureUsages::TEXTURE_BINDING
+            | wgpu::TextureUsages::COPY_SRC
+            | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    let view = texture.create_view(&Default::default());
+    ShadowTarget { texture, view }
 }
 
+fn fixed_texture_layout(binding: u32) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::FRAGMENT,
+        ty: wgpu::BindingType::Texture {
+            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+            view_dimension: wgpu::TextureViewDimension::D2Array,
+            multisampled: false,
+        },
+        count: None,
+    }
+}
+fn fixed_sampler_layout() -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding: 12,
+        visibility: wgpu::ShaderStages::FRAGMENT,
+        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+        count: None,
+    }
+}
+#[allow(clippy::too_many_arguments)]
 fn scene_bindings(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,
@@ -117,6 +151,7 @@ fn scene_bindings(
     sampler: &wgpu::Sampler,
     materials: (&wgpu::Buffer, &wgpu::Buffer),
     environment: &crate::environment_gpu::Gpu,
+    fixed: &fixed_materials::Gpu,
 ) -> wgpu::BindGroup {
     device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("scene camera light shadow"),
@@ -158,6 +193,22 @@ fn scene_bindings(
                 binding: 8,
                 resource: materials.1.as_entire_binding(),
             },
+            wgpu::BindGroupEntry {
+                binding: 9,
+                resource: wgpu::BindingResource::TextureView(&fixed.views[0]),
+            },
+            wgpu::BindGroupEntry {
+                binding: 10,
+                resource: wgpu::BindingResource::TextureView(&fixed.views[1]),
+            },
+            wgpu::BindGroupEntry {
+                binding: 11,
+                resource: wgpu::BindingResource::TextureView(&fixed.views[2]),
+            },
+            wgpu::BindGroupEntry {
+                binding: 12,
+                resource: wgpu::BindingResource::Sampler(&fixed.sampler),
+            },
         ],
     })
 }
@@ -168,6 +219,7 @@ fn depth_bindings(
     uniform: &wgpu::Buffer,
     materials: &wgpu::Buffer,
     procedural: &wgpu::Buffer,
+    fixed: &fixed_materials::Gpu,
 ) -> wgpu::BindGroup {
     device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("shadow uniforms and surface coverage"),
@@ -184,6 +236,22 @@ fn depth_bindings(
             wgpu::BindGroupEntry {
                 binding: 8,
                 resource: procedural.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 9,
+                resource: wgpu::BindingResource::TextureView(&fixed.views[0]),
+            },
+            wgpu::BindGroupEntry {
+                binding: 10,
+                resource: wgpu::BindingResource::TextureView(&fixed.views[1]),
+            },
+            wgpu::BindGroupEntry {
+                binding: 11,
+                resource: wgpu::BindingResource::TextureView(&fixed.views[2]),
+            },
+            wgpu::BindGroupEntry {
+                binding: 12,
+                resource: wgpu::BindingResource::Sampler(&fixed.sampler),
             },
         ],
     })
@@ -376,6 +444,19 @@ impl GeometryCache {
     }
 }
 
+#[derive(PartialEq)]
+struct ShadowCache {
+    projection: [u32; 16],
+    resolution: u32,
+    instances: u64,
+    materials: u64,
+}
+#[derive(Clone, Copy)]
+enum ShadowPhase {
+    Complete,
+    Static,
+    Dynamic,
+}
 pub struct Renderer {
     pub device: wgpu::Device,
     pub queue: wgpu::Queue,
@@ -399,7 +480,8 @@ pub struct Renderer {
     shadow_pipeline: wgpu::RenderPipeline,
     shadow_bind_group: wgpu::BindGroup,
     shadow_layout: wgpu::BindGroupLayout,
-    shadow_map: (u32, wgpu::TextureView),
+    shadow_map: (u32, ShadowTarget),
+    shadow_static: Option<(u32, ShadowTarget)>,
     shadow_sampler: wgpu::Sampler,
     guide_pipeline: wgpu::RenderPipeline,
     atmosphere_pipeline: wgpu::RenderPipeline,
@@ -426,6 +508,13 @@ pub struct Renderer {
     material_buffer: wgpu::Buffer,
     procedural_buffer: wgpu::Buffer,
     procedural_uploads: u64,
+    shadow_cache: Option<ShadowCache>,
+    shadow_cache_hits: u64,
+    shadow_renders: u64,
+    shadow_dynamic_passes: u64,
+    shadow_cache_enabled: bool,
+    shadow_cache_eligible: bool,
+    fixed_materials: fixed_materials::Gpu,
     material_cache: Option<Vec<crate::materials::GpuMaterial>>,
     material_source: Vec<crate::materials::Material>,
     environment: crate::environment_gpu::Gpu,
@@ -515,12 +604,7 @@ impl Renderer {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Ignis lit boxes"),
             source: wgpu::ShaderSource::Wgsl(
-                concat!(
-                    include_str!("scene.wgsl"),
-                    "\n",
-                    include_str!("particles.wgsl")
-                )
-                .into(),
+                format!("{}\n{}", shader_source(), include_str!("particles.wgsl")).into(),
             ),
         });
         let uniform = device.create_buffer(&wgpu::BufferDescriptor {
@@ -614,6 +698,10 @@ impl Renderer {
                     },
                     count: None,
                 },
+                fixed_texture_layout(9),
+                fixed_texture_layout(10),
+                fixed_texture_layout(11),
+                fixed_sampler_layout(),
             ],
         });
         let map = shadow_map(&device, 1);
@@ -639,14 +727,16 @@ impl Renderer {
             mapped_at_creation: false,
         });
         let environment = crate::environment_gpu::Gpu::new(&device);
+        let fixed_materials = fixed_materials::Gpu::new(&device);
         let bind_group = scene_bindings(
             &device,
             &layout,
             &uniform,
-            &map,
+            &map.view,
             &shadow_sampler,
             (&material_buffer, &procedural_buffer),
             &environment,
+            &fixed_materials,
         );
         // Separate depth-only bindings avoid sampling the map while rendering into it.
         let depth_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -682,6 +772,10 @@ impl Renderer {
                     },
                     count: None,
                 },
+                fixed_texture_layout(9),
+                fixed_texture_layout(10),
+                fixed_texture_layout(11),
+                fixed_sampler_layout(),
             ],
         });
         let shadow_bind_group = depth_bindings(
@@ -690,6 +784,7 @@ impl Renderer {
             &uniform,
             &material_buffer,
             &procedural_buffer,
+            &fixed_materials,
         );
         let depth_pipeline_layout =
             device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -1014,6 +1109,13 @@ impl Renderer {
             material_buffer,
             procedural_buffer,
             procedural_uploads: 0,
+            shadow_cache: None,
+            shadow_cache_hits: 0,
+            shadow_renders: 0,
+            shadow_dynamic_passes: 0,
+            shadow_cache_enabled: !std::env::var("IGNIS_SHADOW_CACHE").is_ok_and(|v| v == "0"),
+            shadow_cache_eligible: false,
+            fixed_materials,
             material_cache: None,
             material_source: Vec::new(),
             transparent_pipeline,
@@ -1029,6 +1131,7 @@ impl Renderer {
             shadow_bind_group,
             shadow_layout: layout,
             shadow_map: (1, map),
+            shadow_static: None,
             shadow_sampler,
             mesh_buffer,
             mesh_capacity,
@@ -1290,7 +1393,7 @@ impl Renderer {
     }
     pub fn info(&self) -> serde_json::Value {
         let info = self.adapter.get_info();
-        serde_json::json!({"name":info.name,"backend":format!("{:?}",info.backend),"device_type":format!("{:?}",info.device_type),"environment_preparation":self.environment.stats(),"distant_selection":self.distant.stats,"mesh_lods":self.distant.lods.stats,"generic_lod":self.generic_lod.as_ref().map(|g|&g.stats),"instancing":self.instanced.stats,"collective_lod":self.collective.as_ref().map(|g|&g.stats),"object_impostor":self.object_impostor_info(),"planet_grass":self.planet_grass.as_ref().map(|(_,_,g)|&g.stats),"visibility":self.visibility.stats,"occlusion":self.instanced.occlusion.stats,"regional_visibility":self.instanced.regions.stats,"device_limits":{"max_buffer_bytes":self.device.limits().max_buffer_size,"max_material_binding_bytes":self.device.limits().max_storage_buffer_binding_size},"selection_outline":self.outline.info(),"atmospheric_edges":self.atmosphere_edges.info(),"transparency":self.transparency.info(),"particles":self.particles.inspect(),"procedural_materials":{"storage_bytes":self.procedural_buffer.size(),"uploads":self.procedural_uploads,"materials":self.material_source.iter().filter(|m|m.procedural.is_some()).count()}})
+        serde_json::json!({"name":info.name,"backend":format!("{:?}",info.backend),"device_type":format!("{:?}",info.device_type),"environment_preparation":self.environment.stats(),"distant_selection":self.distant.stats,"mesh_lods":self.distant.lods.stats,"generic_lod":self.generic_lod.as_ref().map(|g|&g.stats),"instancing":self.instanced.stats,"collective_lod":self.collective.as_ref().map(|g|&g.stats),"object_impostor":self.object_impostor_info(),"planet_grass":self.planet_grass.as_ref().map(|(_,_,g)|&g.stats),"visibility":self.visibility.stats,"occlusion":self.instanced.occlusion.stats,"regional_visibility":self.instanced.regions.stats,"device_limits":{"max_buffer_bytes":self.device.limits().max_buffer_size,"max_material_binding_bytes":self.device.limits().max_storage_buffer_binding_size},"selection_outline":self.outline.info(),"atmospheric_edges":self.atmosphere_edges.info(),"transparency":self.transparency.info(),"particles":self.particles.inspect(),"shadow_cache":{"enabled":self.shadow_cache_enabled,"eligible":self.shadow_cache_eligible,"renders":self.shadow_renders,"hits":self.shadow_cache_hits,"dynamic_passes":self.shadow_dynamic_passes,"extra_depth_bytes":self.shadow_static.as_ref().map_or(0,|(size,_)|u64::from(*size)*u64::from(*size)*4)},"procedural_materials":{"storage_bytes":self.procedural_buffer.size(),"texture_bytes":self.fixed_materials.bytes,"texture_uploads":self.fixed_materials.uploads,"uploads":self.procedural_uploads,"materials":self.material_source.iter().filter(|m|m.procedural.is_some()).count()}})
     }
     pub fn draw(
         &mut self,
@@ -1434,15 +1537,17 @@ impl Renderer {
         let shadow = scene.light.shadow.as_ref();
         let resolution = shadow.map_or(1, |s| s.resolution);
         if self.shadow_map.0 != resolution {
+            self.shadow_cache = None;
             self.shadow_map = (resolution, shadow_map(&self.device, resolution));
             self.bind_group = scene_bindings(
                 &self.device,
                 &self.shadow_layout,
                 &self.uniform,
-                &self.shadow_map.1,
+                &self.shadow_map.1.view,
                 &self.shadow_sampler,
                 (&self.material_buffer, &self.procedural_buffer),
                 &self.environment,
+                &self.fixed_materials,
             );
         }
         self.visibility
@@ -1532,7 +1637,13 @@ impl Renderer {
             let limit = u64::from(self.device.limits().max_storage_buffer_binding_size);
             let table_bytes = selected_materials.len().max(1) as u64
                 * std::mem::size_of::<crate::materials::GpuMaterial>() as u64;
-            let sample_bytes = crate::materials::recipe::storage_bytes(selected_materials);
+            let images_changed =
+                self.fixed_materials
+                    .prepare(&self.device, &self.queue, selected_materials);
+            let sample_bytes = crate::materials::recipe::storage_bytes(
+                selected_materials,
+                &self.fixed_materials.slots,
+            );
             anyhow::ensure!(
                 table_bytes <= limit && sample_bytes <= limit,
                 "Material tables require {}+{} bytes; this GPU supports {} bytes per storage binding",
@@ -1541,7 +1652,7 @@ impl Renderer {
                 limit
             );
             let (mut material_table, procedural) =
-                crate::materials::recipe::pack(selected_materials);
+                crate::materials::recipe::pack_gpu(selected_materials, &self.fixed_materials.slots);
             if material_table.is_empty() {
                 material_table.push((&crate::materials::Material::default()).into());
             }
@@ -1555,7 +1666,7 @@ impl Renderer {
                 procedural_bytes.len(),
                 limit
             );
-            let mut bindings_changed = false;
+            let mut bindings_changed = images_changed;
             if self.material_buffer.size() != bytes.len() as u64 {
                 self.material_buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
                     label: Some("surface material storage"),
@@ -1580,10 +1691,11 @@ impl Renderer {
                     &self.device,
                     &self.shadow_layout,
                     &self.uniform,
-                    &self.shadow_map.1,
+                    &self.shadow_map.1.view,
                     &self.shadow_sampler,
                     (&self.material_buffer, &self.procedural_buffer),
                     &self.environment,
+                    &self.fixed_materials,
                 );
                 self.shadow_bind_group = depth_bindings(
                     &self.device,
@@ -1591,6 +1703,7 @@ impl Renderer {
                     &self.uniform,
                     &self.material_buffer,
                     &self.procedural_buffer,
+                    &self.fixed_materials,
                 );
             }
             self.queue
@@ -1962,8 +2075,12 @@ impl Renderer {
             height,
             transparent_draw_units,
         );
-        let composed_view = self.transparency.background().unwrap_or(view);
-        let scene_view = self.atmosphere_edges.source().unwrap_or(composed_view);
+        let composed_view = self.transparency.background().unwrap_or(view).clone();
+        let scene_view = self
+            .atmosphere_edges
+            .source()
+            .unwrap_or(&composed_view)
+            .clone();
         if let Some(field) = &mut self.surface_field {
             anyhow::ensure!(
                 !reverse,
@@ -2008,51 +2125,81 @@ impl Renderer {
             &self.distant_buffer,
             &self.distant_index_buffer,
         );
+        let shadow_key = ShadowCache {
+            projection: shadow_view_projection(&scene.light)
+                .unwrap_or(Mat4::IDENTITY)
+                .to_cols_array()
+                .map(f32::to_bits),
+            resolution,
+            instances: self.instanced.shadow_revision,
+            materials: self.procedural_uploads,
+        };
+        // Reuse only ordinary raster input. Specialized view-dependent/GPU
+        // geometry keeps rendering its shadow until it supplies an invalidation
+        // contract. Pose/legacy vertex uploads and material changes invalidate.
+        let cache_shadow = self.shadow_cache_enabled
+            && self
+                .distant
+                .plan
+                .iter()
+                .all(|c| c.color.is_none() && c.geometric.is_none())
+            && self.surface_field.is_none()
+            && self.planet_grass.is_none()
+            && self.object_impostor.is_none()
+            && !self.instanced.has_microgeometry()
+            && scene.planet_air.is_none()
+            && !reverse;
+        self.shadow_cache_eligible = cache_shadow;
+        let mut next_shadow_cache = None;
         if shadow.is_some() {
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("directional shadow"),
-                color_attachments: &[],
-                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: &self.shadow_map.1,
-                    depth_ops: Some(wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(1.),
-                        store: wgpu::StoreOp::Store,
-                    }),
-                    stencil_ops: None,
-                }),
-                occlusion_query_set: None,
-                timestamp_writes: self.gpu_timing.as_mut().map(|t| t.pass("shadow")),
-            });
-            pass.set_pipeline(&self.shadow_pipeline);
-            pass.set_bind_group(0, &self.shadow_bind_group, &[]);
-            pass.set_vertex_buffer(0, self.vertex_buffer.slice(..));
-            for range in &self.visibility.box_shadow {
-                pass.draw(range.clone(), 0..1);
-            }
-            self.instanced.draw(
-                &mut pass,
-                crate::render_instances::Pass::Shadow,
-                &self.shadow_pipeline,
-                &self.distant_pipeline,
-                &self.mesh_buffer,
-                &self.distant_buffer,
-                &self.distant_index_buffer,
-            );
-            if let Some(field) = &self.surface_field {
-                field.draw(&mut pass, &self.shadow_bind_group, true);
-            }
-            if let Some((_, _, field)) = &self.planet_grass {
-                field.draw(&mut pass, &self.shadow_bind_group, true);
-            }
-            if let Some(objects) = &self.object_impostor {
-                objects.draw_shadow(&mut pass, &self.shadow_bind_group);
+            if cache_shadow {
+                if self
+                    .shadow_static
+                    .as_ref()
+                    .is_none_or(|(size, _)| *size != resolution)
+                {
+                    self.shadow_static = Some((resolution, shadow_map(&self.device, resolution)));
+                    self.shadow_cache = None;
+                }
+                if self.shadow_cache.as_ref() != Some(&shadow_key) {
+                    self.shadow_renders += 1;
+                    self.encode_shadow_pass(&mut encoder, ShadowPhase::Static);
+                    next_shadow_cache = Some(Some(shadow_key));
+                } else {
+                    self.shadow_cache_hits += 1;
+                }
+                // Restore the immutable base before drawing movable casters. A
+                // moving character must not invalidate millions of static leaves.
+                encoder.copy_texture_to_texture(
+                    self.shadow_static
+                        .as_ref()
+                        .unwrap()
+                        .1
+                        .texture
+                        .as_image_copy(),
+                    self.shadow_map.1.texture.as_image_copy(),
+                    wgpu::Extent3d {
+                        width: resolution,
+                        height: resolution,
+                        depth_or_array_layers: 1,
+                    },
+                );
+                if !self.visibility.box_shadow.is_empty() || self.instanced.has_dynamic_shadows() {
+                    self.shadow_dynamic_passes += 1;
+                    self.encode_shadow_pass(&mut encoder, ShadowPhase::Dynamic);
+                }
+            } else {
+                self.shadow_renders += 1;
+                self.encode_shadow_pass(&mut encoder, ShadowPhase::Complete);
+                next_shadow_cache = Some(None);
             }
         }
+
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("scene"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: scene_view,
+                    view: &scene_view,
                     resolve_target: None,
                     depth_slice: None,
                     ops: wgpu::Operations {
@@ -2127,7 +2274,7 @@ impl Renderer {
                 pass.draw(0..guide_count as u32, 0..1);
             }
         }
-        self.atmosphere_edges.draw(&mut encoder, composed_view);
+        self.atmosphere_edges.draw(&mut encoder, &composed_view);
         if let Some(layers) = self.transparency.layers() {
             let attachments: [_; 3] = std::array::from_fn(|i| {
                 Some(wgpu::RenderPassColorAttachment {
@@ -2208,7 +2355,74 @@ impl Renderer {
             vp,
         );
         self.queue.submit([encoder.finish()]);
+        if let Some(cache) = next_shadow_cache {
+            self.shadow_cache = cache;
+        }
         Ok(())
+    }
+    fn encode_shadow_pass(&mut self, encoder: &mut wgpu::CommandEncoder, phase: ShadowPhase) {
+        let static_only = matches!(phase, ShadowPhase::Static);
+        let dynamic_only = matches!(phase, ShadowPhase::Dynamic);
+        let label = match phase {
+            ShadowPhase::Complete => "shadow",
+            ShadowPhase::Static => "shadow_static",
+            ShadowPhase::Dynamic => "shadow_dynamic",
+        };
+        let target = if static_only {
+            &self.shadow_static.as_ref().unwrap().1.view
+        } else {
+            &self.shadow_map.1.view
+        };
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some(label),
+            color_attachments: &[],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: target,
+                depth_ops: Some(wgpu::Operations {
+                    load: if dynamic_only {
+                        wgpu::LoadOp::Load
+                    } else {
+                        wgpu::LoadOp::Clear(1.)
+                    },
+                    store: wgpu::StoreOp::Store,
+                }),
+                stencil_ops: None,
+            }),
+            occlusion_query_set: None,
+            timestamp_writes: self.gpu_timing.as_mut().map(|t| t.pass(label)),
+        });
+        pass.set_pipeline(&self.shadow_pipeline);
+        pass.set_bind_group(0, &self.shadow_bind_group, &[]);
+        if !static_only {
+            pass.set_vertex_buffer(0, self.vertex_buffer.slice(..));
+            for range in &self.visibility.box_shadow {
+                pass.draw(range.clone(), 0..1);
+            }
+        }
+        self.instanced.draw(
+            &mut pass,
+            match phase {
+                ShadowPhase::Complete => crate::render_instances::Pass::Shadow,
+                ShadowPhase::Static => crate::render_instances::Pass::StaticShadow,
+                ShadowPhase::Dynamic => crate::render_instances::Pass::DynamicShadow,
+            },
+            &self.shadow_pipeline,
+            &self.distant_pipeline,
+            &self.mesh_buffer,
+            &self.distant_buffer,
+            &self.distant_index_buffer,
+        );
+        if matches!(phase, ShadowPhase::Complete) {
+            if let Some(field) = &self.surface_field {
+                field.draw(&mut pass, &self.shadow_bind_group, true);
+            }
+            if let Some((_, _, field)) = &self.planet_grass {
+                field.draw(&mut pass, &self.shadow_bind_group, true);
+            }
+            if let Some(objects) = &self.object_impostor {
+                objects.draw_shadow(&mut pass, &self.shadow_bind_group);
+            }
+        }
     }
     /// Blocks for diagnostic results only when explicitly called.
     /// The sum covers named render passes, excluding auxiliary compute,

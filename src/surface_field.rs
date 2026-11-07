@@ -977,7 +977,7 @@ impl Gpu {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("IGFLD1 native surfaces"),
             source: wgpu::ShaderSource::Wgsl(
-                format!("{}\n{}\n{}", include_str!("scene.wgsl"), "", field_source).into(),
+                format!("{}\n{}", crate::render::shader_source(), field_source).into(),
             ),
         });
         let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {

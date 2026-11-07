@@ -2,7 +2,10 @@
 use crate::model::{Result, invalid};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock, Weak};
+
+type FixedCache = Vec<(Recipe, u16, Weak<Vec<Sample>>)>;
+static FIXED_CACHE: OnceLock<Mutex<FixedCache>> = OnceLock::new();
 
 pub const VERSION: u16 = 1;
 pub const MAX_LAYERS: usize = 8;
@@ -153,7 +156,9 @@ pub enum NormalFilter {
 fn screen_normals(filter: &NormalFilter) -> bool {
     *filter == NormalFilter::Screen
 }
-fn no_edge(value:&f32)->bool {*value==0.}
+fn no_edge(value: &f32) -> bool {
+    *value == 0.
+}
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Recipe {
@@ -255,9 +260,13 @@ impl Procedural {
                 "Triplanar material mapping requires opaque bump relief without anatomical charts",
             ));
         }
-        if !r.edge_darkening.is_finite() || !(0. ..=1.).contains(&r.edge_darkening)
-            || (r.edge_darkening>0. && r.mapping != Mapping::Triplanar) {
-            return Err(invalid("Edge darkening requires0..1 strength and a triplanar coating"));
+        if !r.edge_darkening.is_finite()
+            || !(0. ..=1.).contains(&r.edge_darkening)
+            || (r.edge_darkening > 0. && r.mapping != Mapping::Triplanar)
+        {
+            return Err(invalid(
+                "Edge darkening requires0..1 strength and a triplanar coating",
+            ));
         }
         if let Some(settings) = &r.anti_tiling {
             settings.validate()?;
@@ -364,6 +373,31 @@ impl Procedural {
         if !matches!(resolution, 16 | 32 | 64 | 128 | 256 | 512 | 1024) {
             return Err(invalid("Bake resolution must be16/32/64/128/256/512/1024"));
         }
+        // Anatomy is applied to the sampled tile afterwards. Its clocks and
+        // geometry must not force an identical 2D field to be generated again.
+        let mut key = self.recipe.clone();
+        key.anatomy = None;
+        let cache = FIXED_CACHE.get_or_init(|| Mutex::new(vec![]));
+        {
+            let mut entries = cache
+                .lock()
+                .map_err(|_| invalid("Fixed material cache unavailable"))?;
+            entries.retain(|(_, _, samples)| samples.strong_count() > 0);
+            if let Some(samples) = entries
+                .iter()
+                .find(|(r, n, _)| *n == resolution && r == &key)
+                .and_then(|(_, _, s)| s.upgrade())
+            {
+                return Ok(Self {
+                    version: VERSION,
+                    recipe: self.recipe.clone(),
+                    fixed: Some(Fixed {
+                        resolution,
+                        samples,
+                    }),
+                });
+            }
+        }
         let n = usize::from(resolution);
         let mut samples = Vec::with_capacity(sample_count(resolution));
         for y in 0..n {
@@ -396,12 +430,28 @@ impl Procedural {
             start += size * size;
             size = next;
         }
+        let mut samples = Arc::new(samples);
+        {
+            let mut entries = cache
+                .lock()
+                .map_err(|_| invalid("Fixed material cache unavailable"))?;
+            entries.retain(|(_, _, samples)| samples.strong_count() > 0);
+            if let Some(existing) = entries
+                .iter()
+                .find(|(r, n, _)| *n == resolution && r == &key)
+                .and_then(|(_, _, s)| s.upgrade())
+            {
+                samples = existing;
+            } else {
+                entries.push((key, resolution, Arc::downgrade(&samples)));
+            }
+        }
         Ok(Self {
             version: VERSION,
             recipe: self.recipe.clone(),
             fixed: Some(Fixed {
                 resolution,
-                samples: Arc::new(samples),
+                samples,
             }),
         })
     }
@@ -630,7 +680,9 @@ fn field(uv: [f32; 2], n: [i32; 2], seed: u32, kind: Field, aa: f32) -> f32 {
 }
 impl Recipe {
     pub(crate) fn required_scene_version(&self) -> u32 {
-        if self.edge_darkening>0. {return crate::mesh_projection::EDGE_SCENE_VERSION;}
+        if self.edge_darkening > 0. {
+            return crate::mesh_projection::EDGE_SCENE_VERSION;
+        }
         if self.anti_tiling.is_some()
             || self
                 .layers
@@ -775,7 +827,10 @@ impl Fixed {
 
 /// Packed vec4 words: domain, relief, base sample, program metadata, layer records
 /// or fixed mip samples. Offsets are transient renderer state, never asset IDs.
-pub(crate) fn storage_bytes(source: &[super::Material]) -> u64 {
+pub(crate) fn storage_bytes(
+    source: &[super::Material],
+    slots: &crate::render::fixed_materials::Slots,
+) -> u64 {
     let mut seen = std::collections::BTreeSet::new();
     let mut bytes = 0u64;
     for m in source {
@@ -786,7 +841,13 @@ pub(crate) fn storage_bytes(source: &[super::Material]) -> u64 {
                 .saturating_add(96)
                 .saturating_add(p.fixed.as_ref().map_or(
                     (p.recipe.layers.len() * 96 + p.recipe.program_words() * 16) as u64,
-                    |f| (f.samples.len() * 48) as u64,
+                    |f| {
+                        if crate::render::fixed_materials::slot(slots, f).is_some() {
+                            0
+                        } else {
+                            (f.samples.len() * 48) as u64
+                        }
+                    },
                 ));
             if p.recipe.anti_tiling.is_some() {
                 bytes = bytes.saturating_add(16);
@@ -799,12 +860,22 @@ pub(crate) fn storage_bytes(source: &[super::Material]) -> u64 {
     bytes.max(16)
 }
 pub(crate) fn pack(source: &[super::Material]) -> (Vec<super::GpuMaterial>, Vec<[f32; 4]>) {
+    pack_gpu(source, &Default::default())
+}
+pub(crate) fn pack_gpu(
+    source: &[super::Material],
+    slots: &crate::render::fixed_materials::Slots,
+) -> (Vec<super::GpuMaterial>, Vec<[f32; 4]>) {
     let mut data = Vec::new();
     let mut table = Vec::with_capacity(source.len());
     let mut offsets = std::collections::BTreeMap::new();
     for material in source {
         let mut gpu = super::GpuMaterial::from(material);
         if let Some(p) = &material.procedural {
+            let fixed_slot = p
+                .fixed
+                .as_ref()
+                .and_then(|f| crate::render::fixed_materials::slot(slots, f));
             let key = Arc::as_ptr(p) as usize;
             let (offset, anatomy) = *offsets.entry(key).or_insert_with(|| {
                 let offset = data.len() as u32;
@@ -831,7 +902,11 @@ pub(crate) fn pack(source: &[super::Material]) -> (Vec<super::GpuMaterial>, Vec<
                 ]);
                 data.push([
                     p.height_m(),
-                    if r.edge_darkening>0. {-r.edge_darkening} else {f32::from(r.view_steps)},
+                    if r.edge_darkening > 0. {
+                        -r.edge_darkening
+                    } else {
+                        f32::from(r.view_steps)
+                    },
                     f32::from(r.shadow_steps),
                     u8::from(r.normal_filter == NormalFilter::Pixel) as f32,
                 ]);
@@ -848,7 +923,12 @@ pub(crate) fn pack(source: &[super::Material]) -> (Vec<super::GpuMaterial>, Vec<
                         0.
                     },
                 ]);
-                if let Some(f) = &p.fixed {
+                if let Some(slot) = fixed_slot {
+                    data[offset as usize + 5] = slot;
+                    if slot[3] > 0.5 {
+                        data[offset as usize + 4] = p.fixed.as_ref().unwrap().samples[0].emission;
+                    }
+                } else if let Some(f) = &p.fixed {
                     for s in f.samples.iter() {
                         data.extend([s.color_roughness, s.response, s.emission]);
                     }
@@ -911,7 +991,13 @@ pub(crate) fn pack(source: &[super::Material]) -> (Vec<super::GpuMaterial>, Vec<
                 (offset, anatomy)
             });
             gpu.procedural = [
-                if p.fixed.is_some() { 2 } else { 1 },
+                if fixed_slot.is_some() {
+                    3
+                } else if p.fixed.is_some() {
+                    2
+                } else {
+                    1
+                },
                 offset,
                 p.fixed.as_ref().map_or(0, |f| u32::from(f.resolution)),
                 anatomy,

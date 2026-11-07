@@ -218,7 +218,7 @@ impl Gpu {
             source: wgpu::ShaderSource::Wgsl(
                 format!(
                     "{}\n{}\n{}",
-                    include_str!("../scene.wgsl"),
+                    crate::render::shader_source(),
                     include_str!("raster.wgsl"),
                     include_str!("collective.wgsl")
                 )

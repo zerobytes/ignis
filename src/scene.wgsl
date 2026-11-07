@@ -59,6 +59,12 @@ struct VertexOut {
     @location(3) rest: vec3<f32>,
     @location(4) @interpolate(flat) material: u32,
     @location(5) material_projection_weights: vec3<f32>,
+    @location(6) chart0: vec4<f32>,
+    @location(7) chart1: vec4<f32>,
+    @location(8) chart2: vec4<f32>,
+    @location(9) chart_weights: vec4<f32>,
+    @location(10) chart_last: vec4<f32>,
+    @location(11) chart_evolution: vec4<f32>,
 };
 @vertex fn vs_main(@location(0) position: vec3<f32>, @location(1) normal: vec3<f32>, @location(2) color: vec3<f32>,
                   @location(3) rest: vec3<f32>, @location(4) material: u32,
@@ -403,6 +409,7 @@ fn fixed_texel(at:u32,size:u32,p:vec2<i32>)->SurfaceSample {
     let n=i32(size);let q=((p%n)+n)%n;
     return sample_load(at+3u*(u32(q.y)*size+u32(q.x)));
 }
+fn fixed_gpu_sample(info:vec4<u32>,uv:vec2<f32>,lod:f32)->SurfaceSample { return sample_load(info.y+2u); }
 fn fixed_level(info:vec4<u32>,uv:vec2<f32>,level:u32)->SurfaceSample {
     var size=info.z;var at=info.y+6u;
     for(var l=0u;l<level;l++){at+=3u*size*size;size/=2u;}
@@ -559,12 +566,19 @@ fn rock_surface_sample(at:u32,uv:vec2<f32>,footprint:f32,seed:u32)->SurfaceSampl
     let ao=clamp(1.0-0.12*fissure*blocks.w-0.08*pits,0.85,1.0);
     return SurfaceSample(vec4<f32>(color,roughness),vec4<f32>(0.0,height,1.0,ao),vec4<f32>(0.0));
 }
+override fixed_recipe: bool = false;
+override anatomical_material: bool = true;
 fn recipe_tile_sample(info:vec4<u32>,uv:vec2<f32>,footprint:f32)->SurfaceSample {
+    if info.x==3u {
+        let lod=clamp(log2(max(1.0,footprint*f32(info.z))),0.0,log2(f32(info.z)));
+        return fixed_gpu_sample(info,uv,lod);
+    }
     if info.x==2u {
         let last=u32(log2(f32(info.z)));let lod=clamp(log2(max(1.0,footprint*f32(info.z))),0.0,f32(last));
         let level=u32(floor(lod));
         return sample_mix(fixed_level(info,uv,level),fixed_level(info,uv,min(level+1u,last)),fract(lod));
     }
+    if fixed_recipe { return sample_load(info.y+2u); }
     var sample=sample_load(info.y+2u);let metadata=procedural_data.items[info.y+5u];let uv0=fract(uv);
     let seed0=u32(metadata.x)|(u32(metadata.z)<<16u);
     var words=0u;
@@ -757,6 +771,30 @@ fn anatomy_sample(info:vec4<u32>,p:vec3<f32>,dx:vec3<f32>,dy:vec3<f32>,hits:Anat
     return surface;
 }
 
+override prepared_anatomy: bool = false;
+fn prepared_anatomy_sample(info:vec4<u32>,in:VertexOut,offset:vec2<f32>)->SurfaceSample {
+    let tile=procedural_data.items[info.y].xy;
+    let charts=array<vec4<f32>,3>(in.chart0,in.chart1,in.chart2);
+    let weights=array<vec2<f32>,3>(in.chart_weights.xy,in.chart_weights.zw,in.chart_last.xy);
+    let ages=array<vec2<f32>,3>(in.chart_last.zw,in.chart_evolution.xy,in.chart_evolution.zw);
+    let young=procedural_data.items[info.w+1u];let mature=procedural_data.items[info.w+2u];let evolution=procedural_data.items[info.w+3u];
+    var surface=SurfaceSample(vec4<f32>(0.),vec4<f32>(0.),vec4<f32>(0.));
+    for(var j=0u;j<3u;j++) {
+        let chart=charts[j]/tile.xyxy;
+        let dx=dpdx(chart);let dy=dpdy(chart);
+        let q=chart+dx*offset.x+dy*offset.y;
+        let a=recipe_sample(info,q.xy,max(length(dx.xy),length(dy.xy)));
+        let b=recipe_sample(info,q.zw,max(length(dx.zw),length(dy.zw)));
+        let sum=weights[j].x+weights[j].y;
+        var s=SurfaceSample(a.color*weights[j].x+b.color*weights[j].y,a.response*weights[j].x+b.response*weights[j].y,a.emission*weights[j].x+b.emission*weights[j].y);
+        let m=ages[j].x;
+        s.color=vec4<f32>(s.color.xyz*mix(young.xyz,mature.xyz,m)*(1.-0.35*evolution.w),clamp(s.color.w/max(sum,1e-20)-evolution.z+mix(evolution.y,evolution.z,m)-0.2*evolution.w,0.2,1.)*sum);
+        s.response.y=clamp(0.5+(s.response.y/max(sum,1e-20)-0.5)*ages[j].y,0.,1.)*sum;
+        surface.color+=s.color;surface.response+=s.response;surface.emission+=s.emission;
+    }
+    return surface;
+}
+
 fn recipe_uv(rest:vec3<f32>,domain:vec4<f32>)->vec2<f32> {
     if domain.z>2.5 && domain.z<3.5 {
         var angle=0.5;
@@ -819,14 +857,21 @@ fn shade_surface(in: VertexOut, front: bool) -> ShadedSurface {
     var recipe_color=vec3<f32>(1.0);var recipe_height=0.0;var recipe_shadow=1.0;var recipe_ao=1.0;
     var pixel_gradient=vec2<f32>(0.0);var pixel_normals=false;
     let rest_dx=dpdx(in.rest);let rest_dy=dpdy(in.rest);
-    if material.procedural.x>0u {
+    if !uniform_material && material.procedural.x>0u {
         let info=material.procedural;let domain=procedural_data.items[info.y];
         let uv=recipe_uv(in.rest,domain);let dx=recipe_delta(in.rest,rest_dx,domain);let dy=recipe_delta(in.rest,rest_dy,domain);
         let r1=cross(py,geometric_normal);let r2=cross(geometric_normal,px);let determinant=dot(px,r1);
         var du=vec3<f32>(0.0);var dv=vec3<f32>(0.0);
         if abs(determinant)>1e-12 {du=(dx.x*r1+dy.x*r2)/determinant;dv=(dx.y*r1+dy.y*r2)/determinant;}
         var result:ReliefSample;
-        if info.w>0u {
+        if prepared_anatomy {
+            let sample=prepared_anatomy_sample(info,in,vec2<f32>(0.));result=ReliefSample(sample,1.0,uv);
+            if procedural_data.items[info.y+1u].w>0.5 {
+                let depth=procedural_data.items[info.y+1u].x;
+                pixel_gradient=vec2<f32>(prepared_anatomy_sample(info,in,vec2<f32>(1.,0.)).response.y-sample.response.y,prepared_anatomy_sample(info,in,vec2<f32>(0.,1.)).response.y-sample.response.y)*depth;
+                pixel_normals=true;
+            }
+        } else if anatomical_material && info.w>0u {
             let hits=anatomy_hits(info.w,in.rest);let sample=anatomy_sample(info,in.rest,rest_dx,rest_dy,hits);
             result=ReliefSample(sample,1.0,uv);
             let height=procedural_data.items[info.y+1u].x;
@@ -859,7 +904,7 @@ fn shade_surface(in: VertexOut, front: bool) -> ShadedSurface {
     var tint = vec3<f32>(1.0);
     var hx = 0.0;
     var hy = 0.0;
-    if !uniform_material {
+    if !uniform_material && !fixed_recipe && !prepared_anatomy {
         let p = in.rest * material.frequency.xyz;
         // Derivatives remain in uniform control flow; neutral materials skip noise.
         let footprint = max(length(dpdx(p)), length(dpdy(p)));
@@ -965,7 +1010,7 @@ fn shade_surface(in: VertexOut, front: bool) -> ShadedSurface {
         let response = dielectric(normal, light, in.world, material.low.w, material.response.w);
         color += (1.0 - globals.light.w) * visible * (vec3<f32>(response.y) - base * response.x);
     }
-    if material.procedural.x>0u {color-=base*globals.light.w*(1.0-recipe_ao);}
+    if !uniform_material && material.procedural.x>0u {color-=base*globals.light.w*(1.0-recipe_ao);}
     if any(globals.direct_light.xyz != vec3<f32>(1.0)) {
         let ambient_color = base * globals.light.w * recipe_ao;
         color = ambient_color + (color-ambient_color) * globals.direct_light.xyz;
@@ -1020,7 +1065,7 @@ fn surface_opacity(rest: vec3<f32>, material: SurfaceMaterial) -> f32 {
     // skip a second mineral evaluation in the color pass and all opaque shadows.
     if material.surface.x==0.0 {return opacity;}
     if material.procedural.x>0u {
-        if material.procedural.w>0u {opacity*=anatomy_sample(material.procedural,rest,rest_dx,rest_dy,anatomy_hits(material.procedural.w,rest)).response.z;}
+        if anatomical_material && material.procedural.w>0u {opacity*=anatomy_sample(material.procedural,rest,rest_dx,rest_dy,anatomy_hits(material.procedural.w,rest)).response.z;}
         else {opacity*=recipe_sample(material.procedural,uv,max(length(dx),length(dy))).response.z;}
     }
     if material.coverage.frequency.w > 0.5 {
@@ -1036,6 +1081,11 @@ fn surface_opacity(rest: vec3<f32>, material: SurfaceMaterial) -> f32 {
     if outside_horizon(in.world) { discard; }
     if material.surface.x == 1.0 && opacity < material.surface.z { discard; }
     return vec4<f32>(shaded.color, 1.0);
+}
+// Selected only for validated opaque materials with no horizon discard. Keeping
+// discard out of the reachable shader permits ordinary hardware early depth.
+@fragment fn fs_opaque(in:VertexOut,@builtin(front_facing) front:bool)->@location(0) vec4<f32> {
+    return vec4<f32>(shade_surface(in,front).color,1.0);
 }
 @fragment fn fs_shadow(in: ShadowOut) {
     let material = materials.items[in.material];
@@ -1248,6 +1298,18 @@ fn shared_shadow(position: vec3<f32>, rest: vec3<f32>, material: u32, i: StaticI
     var out: DistantOut;
     out.world = shared_world(i,position); out.clip = globals.view_projection*vec4<f32>(out.world,1.0);
     out.color = i.tint.xyz; return out;
+}
+
+@vertex fn vs_shared_anatomy(@location(0) position:vec3<f32>,@location(1) normal:vec3<f32>,
+    @location(3) rest:vec3<f32>,@location(5) weights:vec3<f32>,
+    @location(12) chart0:vec4<f32>,@location(13) chart1:vec4<f32>,@location(14) chart2:vec4<f32>,
+    @location(15) blend:vec4<f32>,@location(2) last:vec4<f32>,@location(4) evolution:vec4<f32>,i:StaticInstance)->VertexOut {
+    var out:VertexOut;
+    out.world=shared_world(i,position);out.clip=globals.view_projection*vec4<f32>(out.world,1.);
+    out.normal=normalize(mat3x3<f32>(i.x.xyz,i.y.xyz,i.z.xyz)*normal);
+    out.color=i.tint;out.material=i.material;out.rest=rest;out.material_projection_weights=weights;
+    out.chart0=chart0;out.chart1=chart1;out.chart2=chart2;out.chart_weights=blend;out.chart_last=last;out.chart_evolution=evolution;
+    return out;
 }
 
 // Keep the main clip coordinates (including its near/far clipping). Only the

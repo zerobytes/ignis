@@ -50,6 +50,7 @@ struct PlanetCompactVertex {
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct Key {
     source: usize,
+    anatomy: usize,
     smooth: bool,
     normal: usize,
     representation: usize,
@@ -71,6 +72,7 @@ struct Geometry {
     // Own the identity behind pointer keys: allocator address reuse cannot alias
     // an old payload while its GPU entry survives.
     _source: Arc<crate::meshes::Geometry>,
+    _anatomy: Option<Arc<crate::materials::anatomy::Domain>>,
     _planet: Option<Arc<Vec<crate::meshes::SplitPosition>>>,
     planet: bool,
     planet_compact: bool,
@@ -94,6 +96,8 @@ struct Batch {
     asset: usize,
     mask: u8,
     transparent: bool,
+    fixed_recipe: bool,
+    opaque_no_discard: bool,
     instances: Range<usize>,
 }
 enum Command {
@@ -138,6 +142,7 @@ pub(crate) struct Stats {
     pub minimal_instances: usize,
     pub minimal_triangles: usize,
     pub detailed_triangles: usize,
+    pub prepared_anatomy_triangles: usize,
     pub cheap_triangles: usize,
     pub selected_geometry_bytes: usize,
     pub allocated_geometry_bytes: usize,
@@ -158,13 +163,16 @@ pub(crate) struct Stats {
 pub(crate) enum Pass {
     Opaque,
     Shadow,
+    StaticShadow,
+    DynamicShadow,
     Transparent,
 }
 pub(crate) struct Gpu {
+    pub shadow_revision: u64,
     microgeometry: Option<crate::render_microgeometry::Gpu>,
     occluder_pipelines: [wgpu::RenderPipeline; 6],
     pub occlusion: crate::render_occlusion::Gpu,
-    coverage_pipelines: [wgpu::RenderPipeline; 3],
+    coverage_pipelines: [wgpu::RenderPipeline; 4],
     regional_occluders: Vec<(usize, usize, u32, u32)>,
     pub regions: crate::render_regions::Gpu,
     occluders: Vec<(usize, usize)>,
@@ -180,7 +188,13 @@ pub(crate) struct Gpu {
     planet_compact: wgpu::RenderPipeline,
     reverse_z: bool,
     full_compact: wgpu::RenderPipeline,
+    full_anatomy: wgpu::RenderPipeline,
+    full_anatomy_fixed: wgpu::RenderPipeline,
+    full_fixed: wgpu::RenderPipeline,
+    full_compact_fixed: wgpu::RenderPipeline,
+    shadow_anatomy: wgpu::RenderPipeline,
     full_minimal: wgpu::RenderPipeline,
+    full_minimal_opaque: wgpu::RenderPipeline,
     full_position_coordinates: wgpu::RenderPipeline,
     cheap: wgpu::RenderPipeline,
     shadow: wgpu::RenderPipeline,
@@ -192,6 +206,7 @@ pub(crate) struct Gpu {
     packs: Option<std::sync::Arc<Vec<crate::distant::Pack>>>,
     lods: Option<std::sync::Arc<crate::mesh_lods::Document>>,
     batches: Vec<Batch>,
+    shadow_batches: Vec<Batch>,
     commands: Vec<Command>,
     order: Vec<usize>,
     instances: Vec<Instance>,
@@ -203,10 +218,20 @@ pub(crate) struct Gpu {
     minimal_vertices: bool,
     reconstruct_coordinates: bool,
     reconstruct_indexing: bool,
+    prepare_anatomy: bool,
     adaptive_occluders: bool,
     pub stats: Stats,
 }
 impl Gpu {
+    pub fn has_microgeometry(&self) -> bool {
+        self.microgeometry.is_some()
+    }
+    pub fn has_dynamic_shadows(&self) -> bool {
+        self.commands.iter().any(|c| {
+            matches!(c,Command::Legacy(_,range,mask,false)
+            if !range.is_empty() && mask & crate::render_visibility::SHADOW != 0)
+        })
+    }
     pub fn new(
         device: &wgpu::Device,
         shader: &wgpu::ShaderModule,
@@ -218,6 +243,7 @@ impl Gpu {
         let attrs = wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3,3=>Float32x3,4=>Uint32,5=>Float32x3];
         let compact_attrs =
             wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,3=>Float32x3,5=>Float32x3];
+        let anatomy_attrs = wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,3=>Float32x3,5=>Float32x3,12=>Float32x4,13=>Float32x4,14=>Float32x4,15=>Float32x4,2=>Float32x4,4=>Float32x4];
         let planet_attrs = wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,3=>Float32x3,5=>Float32x3,12=>Float32x3];
         let transforms = wgpu::vertex_attr_array![6=>Float32x4,7=>Float32x4,8=>Float32x4,9=>Float32x4,10=>Float32x3,11=>Uint32];
         let pipeline = |cheap: bool,
@@ -227,7 +253,9 @@ impl Gpu {
                         transparent: bool,
                         reverse: bool,
                         planet: bool| {
-            let minimal = minimal_mode > 0;
+            let anatomy = matches!(minimal_mode, 3 | 5);
+            let fixed = matches!(minimal_mode, 4 | 5);
+            let minimal = matches!(minimal_mode, 1 | 2 | 6);
             let opaque_targets = [Some(wgpu::ColorTargetState {
                 format,
                 blend: None,
@@ -265,6 +293,8 @@ impl Gpu {
                         "vs_shared_position_coordinates"
                     } else if minimal {
                         "vs_shared_minimal"
+                    } else if anatomy {
+                        "vs_shared_anatomy"
                     } else if compact {
                         "vs_shared_compact"
                     } else {
@@ -279,6 +309,8 @@ impl Gpu {
                                 12
                             } else if minimal {
                                 24
+                            } else if anatomy {
+                                144
                             } else if compact {
                                 48
                             } else {
@@ -295,6 +327,8 @@ impl Gpu {
                                 &attrs[..1]
                             } else if minimal {
                                 &attrs[..2]
+                            } else if anatomy {
+                                &anatomy_attrs
                             } else if compact {
                                 &compact_attrs
                             } else {
@@ -316,12 +350,27 @@ impl Gpu {
                         "fs_transparent"
                     } else if cheap {
                         "fs_distant"
+                    } else if matches!(minimal_mode, 3..=6) {
+                        "fs_opaque"
                     } else {
                         "fs_main"
                     }),
                     compilation_options: wgpu::PipelineCompilationOptions {
                         constants: &[
-                            ("uniform_material", if minimal_mode == 1 { 1. } else { 0. }),
+                            ("fixed_recipe", if fixed { 1. } else { 0. }),
+                            (
+                                "anatomical_material",
+                                if fixed && !anatomy { 0. } else { 1. },
+                            ),
+                            ("prepared_anatomy", if anatomy && !shadow { 1. } else { 0. }),
+                            (
+                                "uniform_material",
+                                if matches!(minimal_mode, 1 | 6) {
+                                    1.
+                                } else {
+                                    0.
+                                },
+                            ),
                             (
                                 "cull_zero_light_shadow",
                                 if shadow_work_culling { 1. } else { 0. },
@@ -366,10 +415,10 @@ impl Gpu {
             })
         };
         let coverage_pipelines =
-            [(64, false), (48, false), (24, true)].map(|(stride, position)| {
+            [(64, false), (48, false), (24, true), (144, false)].map(|(stride, position)| {
                 let attributes = if position {
                     vec![attrs[0]]
-                } else if stride == 48 {
+                } else if stride == 48 || stride == 144 {
                     vec![compact_attrs[0], compact_attrs[2]]
                 } else {
                     vec![attrs[0], attrs[3]]
@@ -477,6 +526,7 @@ impl Gpu {
         let microgeometry =
             crate::render_microgeometry::Gpu::from_env(device, &full, &shadow, format);
         Self {
+            shadow_revision: 0,
             microgeometry,
             occluder_pipelines,
             occlusion: crate::render_occlusion::Gpu::new(device),
@@ -504,7 +554,13 @@ impl Gpu {
             planet_compact: pipeline(false, false, true, 0, false, true, true),
             reverse_z: false,
             full_compact: pipeline(false, false, true, 0, false, false, false),
+            full_anatomy: pipeline(false, false, true, 3, false, false, false),
+            full_anatomy_fixed: pipeline(false, false, true, 5, false, false, false),
+            full_fixed: pipeline(false, false, false, 4, false, false, false),
+            full_compact_fixed: pipeline(false, false, true, 4, false, false, false),
+            shadow_anatomy: pipeline(false, true, true, 3, false, false, false),
             full_minimal: pipeline(false, false, true, 1, false, false, false),
+            full_minimal_opaque: pipeline(false, false, true, 6, false, false, false),
             full_position_coordinates: pipeline(false, false, true, 2, false, false, false),
             cheap: pipeline(true, false, false, 0, false, false, false),
             shadow,
@@ -516,6 +572,7 @@ impl Gpu {
             packs: None,
             lods: None,
             batches: Vec::new(),
+            shadow_batches: Vec::new(),
             commands: Vec::new(),
             order: Vec::new(),
             instances: Vec::new(),
@@ -528,6 +585,7 @@ impl Gpu {
             minimal_vertices: true,
             reconstruct_coordinates: false,
             reconstruct_indexing: false,
+            prepare_anatomy: !std::env::var("IGNIS_PREPARED_ANATOMY").is_ok_and(|v| v == "0"),
             adaptive_occluders: true,
             stats: Stats::default(),
         }
@@ -575,6 +633,16 @@ impl Gpu {
         height: u32,
     ) -> Result<()> {
         self.reverse_z = frame.clip.is_some_and(|c| c.reverse_z);
+        let live_domains: BTreeSet<_> = frame
+            .meshes
+            .source
+            .assets
+            .iter()
+            .filter_map(|a| a.material.procedural.as_ref()?.recipe.anatomy.as_ref())
+            .map(|d| Arc::as_ptr(d) as usize)
+            .collect();
+        self.geometry
+            .retain(|k, _| k.anatomy == 0 || live_domains.contains(&k.anatomy));
         let lod_changed = self
             .lods
             .as_ref()
@@ -779,6 +847,31 @@ impl Gpu {
                 planet.is_some() && self.compact_vertices && material.detail.is_none();
             let asset = &frame.meshes.source.assets[draw.asset];
             let representations = &self.representations[draw.asset];
+            let opaque_no_discard = material
+                .surface
+                .as_ref()
+                .is_none_or(|s| s.mode == crate::materials::BlendMode::Opaque)
+                && frame.meshes.horizon_distance.is_none_or(|d| d <= 0.);
+            let anatomy = material
+                .procedural
+                .as_ref()
+                .and_then(|p| p.recipe.anatomy.as_ref())
+                .filter(|d| {
+                    self.prepare_anatomy
+                        && self.compact_vertices
+                        && !self.reverse_z
+                        && planet.is_none()
+                        && color.is_none()
+                        && level.is_none()
+                        && !transparent
+                        && opaque_no_discard
+                        && material
+                            .surface
+                            .as_ref()
+                            .is_none_or(|s| s.mode == crate::materials::BlendMode::Opaque)
+                        && !d.diagnostic
+                        && d.moss.as_ref().is_none_or(|m| m.coverage == 0.)
+                });
             // Explicit experimental path: the static source uses position as its
             // procedural domain. Keep the full material shader, reconstruct only
             // redundant vertex attributes. No planet, coverage or projected detail.
@@ -799,11 +892,11 @@ impl Gpu {
                 && coordinates_compatible
                 && material.transmission == 0.;
             let indexed = self.indexing
-                && ((position_coordinates && self.reconstruct_indexing)
+                && (anatomy.is_some()
+                    || (position_coordinates && self.reconstruct_indexing)
                     || (planet.is_some() && material.detail.is_none() && !material.has_coverage())
                     || color.is_some()
-                    || (draw.repeated
-                        && material.pattern.is_none()
+                    || (material.pattern.is_none()
                         && material.secondary_pattern.is_none()
                         && material.detail.is_none()
                         && !material.has_coverage()));
@@ -835,6 +928,7 @@ impl Gpu {
             // Compact/minimal layouts remap material via Instance; full64 embeds it.
             let key = Key {
                 source: Arc::as_ptr(&asset.geometry) as usize,
+                anatomy: anatomy.map_or(0, |d| Arc::as_ptr(d) as usize),
                 smooth: asset.shading == crate::meshes::Shading::Smooth,
                 normal: representations
                     .normals
@@ -853,6 +947,8 @@ impl Gpu {
                     if planet_compact { 5 } else { 4 }
                 } else if color.is_some() {
                     0
+                } else if anatomy.is_some() {
+                    7
                 } else if !self.compact_vertices {
                     3
                 } else if position_coordinates {
@@ -945,6 +1041,7 @@ impl Gpu {
                 let planet_compact_data: Vec<PlanetCompactVertex>;
                 let minimal_data: Vec<MinimalVertex>;
                 let compact_data: Vec<CompactVertex>;
+                let prepared_data: Vec<crate::render::anatomy::Prepared>;
                 let bytes = if let Some(p) = planet {
                     anyhow::ensure!(
                         direct_planet
@@ -1017,6 +1114,9 @@ impl Gpu {
                             .collect();
                     }
                     bytemuck::cast_slice(&cheap_positions)
+                } else if let Some(domain) = anatomy {
+                    prepared_data = crate::render::anatomy::prepare(source_vertices, domain);
+                    bytemuck::cast_slice(&prepared_data)
                 } else if minimal {
                     minimal_data = source_vertices
                         .iter()
@@ -1044,6 +1144,8 @@ impl Gpu {
                     if planet_compact { 48 } else { 60 }
                 } else if color.is_some() {
                     12
+                } else if anatomy.is_some() {
+                    144
                 } else if minimal {
                     24
                 } else if compact {
@@ -1072,6 +1174,8 @@ impl Gpu {
                     } else {
                         crate::render_geometry::upload::<15>(device, bytes, indexed)
                     }
+                } else if anatomy.is_some() {
+                    crate::render_geometry::upload::<36>(device, bytes, indexed)
                 } else if let Some(indices) = compiled_indices {
                     vec![crate::render_geometry::compiled(
                         device,
@@ -1099,6 +1203,7 @@ impl Gpu {
                     planet: planet.is_some(),
                     planet_compact,
                     _source: asset.geometry.clone(),
+                    _anatomy: anatomy.cloned(),
                     _normals: representations.normals.clone(),
                     _atmosphere: if key.cheap && key.level.is_some() {
                         representations.atmosphere.clone()
@@ -1129,6 +1234,7 @@ impl Gpu {
             }
             let geometry = self.geometry.get_mut(&key).unwrap();
             if self.regions.enabled
+                && key.anatomy == 0
                 && !key.cheap
                 && key.level.is_none()
                 && !match (&geometry.region_pack, &frame.mesh_lods.generic) {
@@ -1148,6 +1254,9 @@ impl Gpu {
             if geometry.minimal {
                 self.stats.minimal_instances += 1;
                 self.stats.minimal_triangles += geometry.triangles;
+            }
+            if key.anatomy != 0 {
+                self.stats.prepared_anatomy_triangles += geometry.triangles;
             }
             if mask & crate::render_visibility::CAMERA != 0 {
                 let bucket = &mut self.stats.camera_footprint[visibility.size_bucket(n)];
@@ -1190,6 +1299,10 @@ impl Gpu {
                     asset: draw.asset,
                     mask,
                     transparent,
+                    fixed_recipe: material.procedural.as_ref().is_some_and(|p| {
+                        p.fixed.is_some() && (p.recipe.anatomy.is_none() || anatomy.is_some())
+                    }) && opaque_no_discard,
+                    opaque_no_discard,
                     instances: start..start + 1,
                 });
             }
@@ -1224,6 +1337,13 @@ impl Gpu {
             }
         } else {
             legacy(&mut self.commands, false, tail, visibility.tail, false);
+        }
+        if instances != self.instances
+            || batches != self.shadow_batches
+            || geometry_uploads != self.stats.geometry_uploads
+        {
+            self.shadow_revision = self.shadow_revision.wrapping_add(1);
+            self.shadow_batches.clone_from(&batches);
         }
         if instances != self.instances {
             let page_count = instances.len().div_ceil(self.per_page);
@@ -1662,7 +1782,9 @@ impl Gpu {
                 pass.set_pipeline(if batch.key.cheap {
                     &self.occluder_pipelines[2]
                 } else {
-                    &self.coverage_pipelines[if geometry.minimal {
+                    &self.coverage_pipelines[if batch.key.anatomy != 0 {
+                        3
+                    } else if geometry.minimal {
                         2
                     } else if geometry.compact {
                         1
@@ -1682,7 +1804,9 @@ impl Gpu {
                 let batch = &self.batches[b];
                 let g = &self.geometry[&batch.key];
                 pass.set_pipeline(
-                    &self.coverage_pipelines[if g.minimal {
+                    &self.coverage_pipelines[if batch.key.anatomy != 0 {
+                        3
+                    } else if g.minimal {
                         2
                     } else if g.compact {
                         1
@@ -1733,7 +1857,10 @@ impl Gpu {
         cheap_vertices: &'a wgpu::Buffer,
         indices: &'a wgpu::Buffer,
     ) {
-        let shadow = matches!(kind, Pass::Shadow);
+        let shadow = matches!(
+            kind,
+            Pass::Shadow | Pass::StaticShadow | Pass::DynamicShadow
+        );
         let transparent = matches!(kind, Pass::Transparent);
         let view_mask = if shadow {
             crate::render_visibility::SHADOW
@@ -1743,13 +1870,24 @@ impl Gpu {
         for command in &self.commands {
             let batch = match command {
                 Command::Micro(index) => {
+                    if matches!(kind, Pass::StaticShadow | Pass::DynamicShadow) {
+                        continue;
+                    }
                     if !transparent && let Some(micro) = &self.microgeometry {
                         micro.draw(pass, *index, shadow);
                     }
                     continue;
                 }
-                Command::Shared(index) => &self.batches[*index],
+                Command::Shared(index) => {
+                    if matches!(kind, Pass::DynamicShadow) {
+                        continue;
+                    }
+                    &self.batches[*index]
+                }
                 Command::Legacy(is_cheap, range, mask, is_transparent) => {
+                    if matches!(kind, Pass::StaticShadow) {
+                        continue;
+                    }
                     if *is_transparent != transparent || mask & view_mask == 0 {
                         continue;
                     }
@@ -1771,7 +1909,15 @@ impl Gpu {
             }
             let compact = self.geometry[&batch.key].compact;
             let minimal = self.geometry[&batch.key].minimal;
-            pass.set_pipeline(if self.geometry[&batch.key].planet && !shadow {
+            pass.set_pipeline(if batch.key.anatomy != 0 {
+                if shadow {
+                    &self.shadow_anatomy
+                } else if batch.fixed_recipe {
+                    &self.full_anatomy_fixed
+                } else {
+                    &self.full_anatomy
+                }
+            } else if self.geometry[&batch.key].planet && !shadow {
                 if self.geometry[&batch.key].planet_compact {
                     &self.planet_compact
                 } else {
@@ -1804,11 +1950,23 @@ impl Gpu {
             } else if minimal && self.geometry[&batch.key].position_coordinates {
                 &self.full_position_coordinates
             } else if minimal {
-                &self.full_minimal
+                if batch.opaque_no_discard {
+                    &self.full_minimal_opaque
+                } else {
+                    &self.full_minimal
+                }
             } else if compact {
-                &self.full_compact
+                if batch.fixed_recipe {
+                    &self.full_compact_fixed
+                } else {
+                    &self.full_compact
+                }
             } else {
-                &self.full
+                if batch.fixed_recipe {
+                    &self.full_fixed
+                } else {
+                    &self.full
+                }
             });
             let pages = &self.geometry[&batch.key].pages;
             if !shadow && !transparent && self.regions.stats.active {
