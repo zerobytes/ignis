@@ -1,0 +1,307 @@
+{
+  "version": 1,
+  "id": "broadleaf",
+  "name": "Folhosa · perfil de espécie",
+  "rules": [
+    {
+      "id": "stem",
+      "parent": null,
+      "count": {
+        "min": 1,
+        "max": 1
+      },
+      "insertion": {
+        "min": 0,
+        "max": 0
+      },
+      "length_m": {
+        "min": 8,
+        "max": 12
+      },
+      "size": {
+        "min": 0.9,
+        "max": 1.1
+      },
+      "parent_radius_ratio": null,
+      "inclination_radians": {
+        "min": 0,
+        "max": 0.2
+      },
+      "azimuth_step": 2.3999632297,
+      "azimuth_jitter": 0.6,
+      "insertion_jitter": 0.8,
+      "curvature": 0.4,
+      "torsion": 0.1,
+      "tropism": 0.2,
+      "shape": {
+        "kind": "axis",
+        "radius": 0.22,
+        "tip_ratio": 0.2,
+        "ellipticity": 1.0
+      },
+      "connection": "graft",
+      "taper_power": 1.1,
+      "density": 650,
+      "young": 3000000000.0,
+      "shear": 660000000.0,
+      "born_years": {
+        "min": 0,
+        "max": 0
+      },
+      "expansion_years": 2,
+      "role": "axis"
+    },
+    {
+      "id": "primary",
+      "parent": "stem",
+      "count": {
+        "min": 4,
+        "max": 6
+      },
+      "insertion": {
+        "min": 0.25,
+        "max": 0.95
+      },
+      "length_m": {
+        "min": 3,
+        "max": 6
+      },
+      "size": {
+        "min": 0.9,
+        "max": 1.1
+      },
+      "parent_radius_ratio": {
+        "min": 0.25,
+        "max": 0.35
+      },
+      "inclination_radians": {
+        "min": 0.9,
+        "max": 1.5
+      },
+      "azimuth_step": 2.3999632297,
+      "azimuth_jitter": 0.6,
+      "insertion_jitter": 0.8,
+      "curvature": 0.2,
+      "torsion": 0.1,
+      "tropism": 0.2,
+      "shape": {
+        "kind": "axis",
+        "radius": 0.1,
+        "tip_ratio": 0.6,
+        "ellipticity": 1.0
+      },
+      "connection": "graft",
+      "taper_power": 1.1,
+      "density": 650,
+      "young": 3000000000.0,
+      "shear": 660000000.0,
+      "born_years": {
+        "min": 0,
+        "max": 1.5
+      },
+      "expansion_years": 2,
+      "role": "axis"
+    },
+    {
+      "id": "secondary",
+      "parent": "primary",
+      "count": {
+        "min": 2,
+        "max": 2
+      },
+      "insertion": {
+        "min": 1,
+        "max": 1
+      },
+      "length_m": {
+        "min": 1.5,
+        "max": 3
+      },
+      "size": {
+        "min": 0.9,
+        "max": 1.1
+      },
+      "parent_radius_ratio": {
+        "min": 0.4,
+        "max": 0.55
+      },
+      "inclination_radians": {
+        "min": 0.5,
+        "max": 1.4
+      },
+      "azimuth_step": 2.3999632297,
+      "azimuth_jitter": 0.6,
+      "insertion_jitter": 0.8,
+      "curvature": 0.4,
+      "torsion": 0.1,
+      "tropism": 0.2,
+      "shape": {
+        "kind": "axis",
+        "radius": 0.1,
+        "tip_ratio": 0.5,
+        "ellipticity": 1.0
+      },
+      "connection": "fork",
+      "taper_power": 1.1,
+      "density": 650,
+      "young": 3000000000.0,
+      "shear": 660000000.0,
+      "born_years": {
+        "min": 0,
+        "max": 1.5
+      },
+      "expansion_years": 2,
+      "role": "axis",
+      "parent_radius_m": null
+    },
+    {
+      "id": "shoot",
+      "parent": "secondary",
+      "count": {
+        "min": 10,
+        "max": 14
+      },
+      "insertion": {
+        "min": 0.25,
+        "max": 0.95
+      },
+      "length_m": {
+        "min": 1.2,
+        "max": 2
+      },
+      "size": {
+        "min": 0.9,
+        "max": 1.1
+      },
+      "parent_radius_ratio": {
+        "min": 0.1,
+        "max": 0.25
+      },
+      "inclination_radians": {
+        "min": 0.4,
+        "max": 1.5
+      },
+      "azimuth_step": 2.3999632297,
+      "azimuth_jitter": 0.6,
+      "insertion_jitter": 0.8,
+      "curvature": 0.4,
+      "torsion": 0.1,
+      "tropism": 0.2,
+      "shape": {
+        "kind": "axis",
+        "radius": 0.1,
+        "tip_ratio": 0.2,
+        "ellipticity": 1.0
+      },
+      "connection": "sheath",
+      "taper_power": 1.1,
+      "density": 650,
+      "young": 3000000000.0,
+      "shear": 660000000.0,
+      "born_years": {
+        "min": 0,
+        "max": 1.5
+      },
+      "expansion_years": 2,
+      "role": "axis"
+    },
+    {
+      "id": "leaf",
+      "parent": "shoot",
+      "count": {
+        "min": 12,
+        "max": 20
+      },
+      "insertion": {
+        "min": 0.25,
+        "max": 0.95
+      },
+      "length_m": {
+        "min": 0.22,
+        "max": 0.4
+      },
+      "size": {
+        "min": 0.9,
+        "max": 1.1
+      },
+      "parent_radius_ratio": null,
+      "inclination_radians": {
+        "min": 0.6,
+        "max": 1.6
+      },
+      "azimuth_step": 2.3999632297,
+      "azimuth_jitter": 0.6,
+      "insertion_jitter": 0.8,
+      "curvature": 0.4,
+      "torsion": 0.1,
+      "tropism": 0.2,
+      "shape": {
+        "kind": "blade",
+        "width": 0.15,
+        "thickness": 0.0003,
+        "fold": 0.1,
+        "cup": 0.06,
+        "outline": {
+          "kind": "strip",
+          "base_power": 0.6,
+          "tip_power": 0.4
+        }
+      },
+      "connection": "graft",
+      "taper_power": 1.1,
+      "density": 650,
+      "young": 3000000000.0,
+      "shear": 660000000.0,
+      "born_years": {
+        "min": 0,
+        "max": 1.5
+      },
+      "expansion_years": 2,
+      "role": "axis"
+    }
+  ],
+  "roots": [
+    {
+      "stem_rule": "stem",
+      "settings": {
+        "count": 6,
+        "seed": 321,
+        "spread": 4,
+        "depth": 0.3,
+        "radius_ratio": 0.2,
+        "orders": 1
+      }
+    }
+  ],
+  "development": {
+    "reference_age_years": 50,
+    "height_time_years": 18,
+    "crown_time_years": 22,
+    "radial_time_years": 35,
+    "basal_flare": 0.2
+  },
+  "settings": {
+    "blade_samples": 5,
+    "blade_columns": 2,
+    "axis_samples": 12,
+    "sides": 10,
+    "bark_color": [
+      0.32,
+      0.23,
+      0.15
+    ],
+    "leaf_color": [
+      0.15,
+      0.34,
+      0.08
+    ]
+  },
+  "stature": {
+    "min": 0.85,
+    "max": 1.15
+  },
+  "diameter": {
+    "min": 0.8,
+    "max": 1.2
+  }
+}

@@ -27,6 +27,14 @@ pub(super) struct State {
     living_age_years: f64,
     living_observed: Option<(String, u64, u64, Option<u64>)>,
     living_horizon_years: f64,
+    species_profile: Option<crate::botany::species::Profile>,
+    species_seed: u64,
+    species_prefix: String,
+    species_position: [f64;3],
+    species_age: f64,
+    species_error: String,
+    species_path: String,
+    species_json: String,
 }
 impl Default for State {
     fn default() -> Self {
@@ -56,6 +64,14 @@ impl Default for State {
             living_age_years: 0.,
             living_observed: None,
             living_horizon_years: 2.,
+            species_profile: None,
+            species_seed: 42,
+            species_prefix: "individual_42".into(),
+            species_position: [10.,0.,0.],
+            species_age: 50.,
+            species_error: String::new(),
+            species_path: "examples/species/broadleaf.ignis-species".into(),
+            species_json: String::new(),
         }
     }
 }
@@ -129,7 +145,7 @@ pub(super) fn properties(
         ui.label("Fonte, órgãos e crescimento");
         let selected=service.botany.selected.as_deref();
         egui::ComboBox::from_id_salt("botany_choice").selected_text(selected.unwrap_or("Escolha uma planta")).show_ui(ui,|ui|{
-            for r in &service.engine.scene.botany{if ui.selectable_label(selected==Some(&r.prefix),&r.source.name).clicked(){send(commands,Op::Open{open:true,prefix:Some(r.prefix.clone())});}}
+            for r in &service.engine.scene.botany{if ui.selectable_label(selected==Some(&r.prefix),format!("{} · {}",r.source.name,r.prefix)).clicked(){send(commands,Op::Open{open:true,prefix:Some(r.prefix.clone())});}}
         });
         ui.collapsing("Carregar exemplar / fonte",|ui|{
             for (id,name) in [("palmeirinha","Palmeirinha"),("platano","Plátano"),("eucalipto","Eucalipto"),("figueira","Figueira ornamental"),("figueira_rs","Figueira campestre · RS")] {
@@ -144,6 +160,14 @@ pub(super) fn properties(
             if ui.button("Sequoia-gigante viva").clicked(){send(commands,Op::CreateLiving{definition:crate::botany::growth::sequoia::definition("sequoia".into(),83),born:0});}
             ui.text_edit_singleline(&mut state.path);
             if ui.button("Carregar fonte").clicked(){send(commands,Op::Load{path:state.path.clone(),publish:true});}
+        });
+        ui.collapsing("Gerar a partir de um perfil de espécie",|ui|{
+            ui.text_edit_singleline(&mut state.species_path);
+            ui.text_edit_singleline(&mut state.species_prefix);
+            ui.add(egui::DragValue::new(&mut state.species_seed).prefix("Semente "));
+            ui.add(egui::DragValue::new(&mut state.species_age).prefix("Idade (anos) "));
+            for (axis,value) in ["X ","Y ","Z "].into_iter().zip(&mut state.species_position){ui.add(egui::DragValue::new(value).prefix(axis));}
+            if ui.button("Carregar espécie e gerar indivíduo").clicked(){send(commands,Op::LoadSpecies{path:state.species_path.clone(),prefix:state.species_prefix.clone(),seed:state.species_seed,age_years:state.species_age,position:state.species_position,preview:false});}
         });
         ui.collapsing("Nova planta viva · experimental",|ui|{
             let d=&mut state.living_definition;
@@ -177,6 +201,7 @@ pub(super) fn properties(
         let Some(recipe)=service.engine.scene.botany.iter().find(|r|Some(r.prefix.as_str())==selected)else{return;};
         let key=Some((recipe.prefix.clone(),service.engine.revision));
         if state.prefix.as_deref()!=Some(recipe.prefix.as_str()) {
+            state.species_profile=None;state.species_error.clear();
             state.path=format!("artifacts/botany-native/{}.ignis-botany",recipe.prefix);
             state.prefix=Some(recipe.prefix.clone());state.organ=None;
         }
@@ -191,6 +216,45 @@ pub(super) fn properties(
             if !recipe.source.organs.iter().any(|o|o.id==state.root_stem&&o.parent.is_none()){state.root_stem=recipe.source.organs.iter().find(|o|o.parent.is_none()).map(|o|o.id.clone()).unwrap_or_default();}
             let system=recipe.source.root_systems.iter().find(|r|r.stem==state.root_stem);state.roots_enabled=system.is_some();state.roots=system.map(|s|s.settings.clone()).unwrap_or_default();
         }
+        ui.collapsing("Espécie e novos indivíduos",|ui| {
+            ui.label("Um perfil de regras, indivíduos por semente. Tronco, galhos principais, raízes e folhas são gerados de novo.");
+            if let Some(individual)=&recipe.individual {ui.label(format!("Espécie: {} · indivíduo: {}",individual.profile.id,individual.seed));}
+            else {ui.label("Fonte autorada: a extração cria um perfil estatístico inicial, que precisa de revisão artística.");}
+            if ui.button("Preparar perfil da espécie").clicked(){match crate::botany::species::infer(recipe){Ok(p)=>{state.species_json=serde_json::to_string_pretty(&p).unwrap_or_default();state.species_profile=Some(p);state.species_error.clear();state.species_seed=recipe.source.seed.wrapping_add(1);state.species_prefix=format!("i{}",state.species_seed);state.species_age=recipe.settings.age_years.unwrap_or(50.);},Err(e)=>state.species_error=e.message}}
+            if !state.species_error.is_empty(){ui.label(&state.species_error);}
+            ui.text_edit_singleline(&mut state.species_prefix);
+            ui.add(egui::DragValue::new(&mut state.species_seed).prefix("Semente do indivíduo "));
+            ui.add(egui::DragValue::new(&mut state.species_age).range(0.25..=2000.).prefix("Idade em anos "));
+            for (axis,value) in ["X ","Y ","Z "].into_iter().zip(&mut state.species_position){ui.add(egui::DragValue::new(value).prefix(axis));}
+            if let Some(profile)=&mut state.species_profile {
+                ui.text_edit_singleline(&mut profile.id);ui.text_edit_singleline(&mut profile.name);
+                for (name,r) in [("Porte",&mut profile.stature),("Diâmetro",&mut profile.diameter)] {
+                    ui.horizontal(|ui|{ui.label(name);ui.add(egui::DragValue::new(&mut r.min).speed(0.01));ui.add(egui::DragValue::new(&mut r.max).speed(0.01));});
+                }
+                for rule in &mut profile.rules {
+                    ui.collapsing(format!("{} · {:?}",rule.id,rule.parent),|ui| {
+                        ui.horizontal(|ui|{ui.label("Quantidade por pai");ui.add(egui::DragValue::new(&mut rule.count.min));ui.add(egui::DragValue::new(&mut rule.count.max));});
+                        for (name,r) in [("Comprimento (m)",&mut rule.length_m),("Inserção no pai",&mut rule.insertion),("Inclinação (rad)",&mut rule.inclination_radians),("Variação dimensional",&mut rule.size),("Nascimento (anos após o pai)",&mut rule.born_years)] {
+                            ui.horizontal(|ui|{ui.label(name);ui.add(egui::DragValue::new(&mut r.min).speed(0.01));ui.add(egui::DragValue::new(&mut r.max).speed(0.01));});
+                        }
+                        for (name,v) in [("Curvatura ",&mut rule.curvature),("Torção ",&mut rule.torsion),("Tropismo vertical ",&mut rule.tropism),("Passo angular (rad) ",&mut rule.azimuth_step),("Variação angular ",&mut rule.azimuth_jitter),("Variação das inserções ",&mut rule.insertion_jitter)] {ui.add(egui::DragValue::new(v).speed(0.01).prefix(name));}
+                    });
+                }
+                for (label,preview) in [("Prévia de novo indivíduo",true),("Gerar novo indivíduo",false)] {
+                    if ui.button(label).clicked(){send(commands,Op::GenerateIndividual{profile:Box::new(profile.clone()),prefix:state.species_prefix.clone(),seed:state.species_seed,age_years:state.species_age,position:state.species_position,preview});}
+                }
+            }
+            ui.collapsing("Configuração completa da espécie",|ui|{
+                if ui.button("Atualizar texto com o perfil atual").clicked() && let Some(p)=&state.species_profile{state.species_json=serde_json::to_string_pretty(p).unwrap_or_default();}
+                ui.add(egui::TextEdit::multiline(&mut state.species_json).code_editor().desired_rows(12));
+                if ui.button("Usar esta configuração").clicked(){
+                    let parsed=if state.species_json.len()>crate::botany::species::MAX_PROFILE_BYTES{Err("Perfil excede4MiB".to_string())}else{serde_json::from_str::<crate::botany::species::Profile>(&state.species_json).map_err(|e|e.to_string()).and_then(|p|p.validate().map(|_|p).map_err(|e|e.message))};
+                    match parsed{Ok(p)=>{state.species_profile=Some(p);state.species_error.clear();},Err(e)=>state.species_error=e}
+                }
+            });
+            if ui.button("Cancelar prévia de indivíduo").clicked(){send(commands,Op::CancelPreview);}
+            if ui.button("Salvar perfil do exemplar selecionado").clicked(){send(commands,Op::SaveSpecies{prefix:recipe.prefix.clone(),path:format!("assets/botany/{}.ignis-species",recipe.prefix)});}
+        });
         ui.collapsing("Rede contínua de cordões",|ui| {
             ui.label("Cordões da raiz à copa. Sem núcleo obrigatório; vãos do entrelaçamento. Bifurcações e reencontros conservam a divisão de área.");
             let mut enabled=state.cable_network.is_some();

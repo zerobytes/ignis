@@ -323,6 +323,7 @@ pub(super) fn recipe(plant: &Plant) -> Result<Recipe> {
         }
     }
     let r = Recipe {
+        individual: None,
         wood_details: None,
         version: 8,
         prefix: d.prefix.clone(),

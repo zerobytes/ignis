@@ -29,11 +29,12 @@ pub mod root_crown;
 pub mod root_sections;
 pub mod roots;
 pub mod surface;
+pub mod species;
 pub(crate) mod surface_clocks;
 pub mod wood_bundle;
 pub mod wood_details;
 pub mod wood_surface;
-pub const VERSION: u16 = 29;
+pub const VERSION: u16 = 30;
 pub const LIVING_SCENE_VERSION: u32 = 121;
 fn one() -> f64 {
     1.
@@ -266,6 +267,8 @@ impl Default for OrganEdit {
 #[serde(deny_unknown_fields)]
 pub struct Recipe {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub individual: Option<species::Individual>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wood_details: Option<wood_details::Details>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub living: Option<growth::Plant>,
@@ -294,6 +297,23 @@ pub enum ManualPolicy {
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Operation {
+    DescribeSpecies { prefix: String },
+    SaveSpecies { prefix: String, path: String },
+    LoadSpecies {
+        path: String, prefix: String, seed: u64, age_years: f64,
+        #[serde(default)] position: [f64; 3],
+        #[serde(default)] preview: bool,
+    },
+    GenerateIndividual {
+        profile: Box<species::Profile>, prefix: String, seed: u64, age_years: f64,
+        #[serde(default)] position: [f64; 3],
+        #[serde(default)] preview: bool,
+    },
+    NewIndividual {
+        source_prefix: String, prefix: String, seed: u64, age_years: f64,
+        #[serde(default)] position: [f64; 3],
+        #[serde(default)] preview: bool,
+    },
     SetCableNetwork {
         prefix: String,
         settings: Option<cable_network::Network>,
@@ -719,6 +739,12 @@ impl Outline {
 }
 impl Recipe {
     pub fn validate(&self) -> Result<()> {
+        if let Some(individual) = &self.individual {
+            if self.version < 30 || individual.seed != self.source.seed {
+                return Err(invalid("Species individuals require recipe30 and a matching source seed"));
+            }
+            individual.profile.validate()?;
+        }
         if let Some(details) = &self.wood_details {
             details.validate(self)?;
         }
@@ -1056,6 +1082,9 @@ pub fn validate_scene(scene: &crate::model::Scene) -> Result<()> {
     let mut owned = BTreeSet::new();
     for recipe in &scene.botany {
         recipe.validate()?;
+        if recipe.individual.is_some() && scene.version < species::SCENE_VERSION {
+            return Err(invalid("Species individuals require scene134"));
+        }
         if recipe.settings.moss_layer.is_some() && scene.version < moss_layer::SCENE_VERSION {
             return Err(invalid("Independent moss layers require scene131"));
         }
