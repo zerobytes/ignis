@@ -1,5 +1,12 @@
 # Tree lighting comparison — EAF-233 / Horizon
 
+Coordinate correction: the recorded glTF import maps native metres to Unreal
+centimetres as `(100*x,100*z,100*y)`, verified by exported wood bounds at zero
+actor rotation. The previous negative-Z assumption was incorrect. The active
+recipe and explicit comparison command below are corrected; historical captures/timings below used
+the previous camera/light orientation. See `docs/world-ambient.md` for current
+optional ambient visibility.
+
 The user's Unreal/native tree screenshots motivate a controlled lighting preview.
 This unit adjusts existing lighting only. It does not implement sky visibility,
 SSAO, Lumen, temporal antialiasing, HDR exposure or a new geometry optimizer.
@@ -9,7 +16,7 @@ directional shadows; it is not a replacement for indirect-light visibility.
 
 The authoring scene and complete7,798,753triangle specimen are unchanged.
 `examples/tree-lighting-preview.json` is a normal Light configuration: sun
-[-0.6275,-0.6428,-0.4394], ambient0.04, direct1.15 with warm RGB[1,.96,.9],
+[-0.6275,-0.6428,0.4394], ambient0.04, direct1.15 with warm RGB[1,.96,.9],
 environment0.16 and a2048 shadow centered[0,12,0]/extent35/bias0.0008.
 Sun direction approximately follows the Unreal preview's authored rotation after
 coordinate conversion; lux/exposure are not photometrically matched. The initial
@@ -19,7 +26,7 @@ bias0.00015 revealed floor shadow stripes and was replaced before delivery.
 session through SetLight. It never saves over the authored scene. To open:
 
 ```
-python3 scripts/open_plant_inspection.py --scene artifacts/moss-layer/current.scene.json --eye 34 24 68 --target 0 12 0 --fov 36.4593506 --light-config examples/tree-lighting-preview.json
+python3 scripts/open_plant_inspection.py --scene artifacts/moss-layer/current.scene.json --eye 34 24 -68 --target 0 12 0 --fov 36.4593506 --light-config examples/tree-lighting-preview.json
 ```
 
 Compatible current default optimizations remain active: prepared anatomical
