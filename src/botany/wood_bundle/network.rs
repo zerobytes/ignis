@@ -91,6 +91,9 @@ pub(super) fn append(
         .map(|(i, p)| (recipe.source.organs[p.source].id.as_str(), i))
         .collect();
     for id in &graph.covered {
+        if cfg.analytic_crown && graph.nodes.iter().any(|n| n.source == *id && n.id.starts_with("crown:")) {
+            continue;
+        }
         if let Some(&i) = map.get(id.as_str()) {
             skin.axes[i] = true;
         }
@@ -117,6 +120,9 @@ pub(super) fn append(
         ));
     }
     for edge in &graph.edges {
+        if cfg.analytic_crown && edge.group.starts_with("crown:") {
+            continue;
+        }
         let a = &graph.nodes[edge.from];
         let b = &graph.nodes[edge.to];
         let pa = DVec3::from_array(a.position);

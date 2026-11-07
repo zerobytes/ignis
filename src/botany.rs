@@ -34,7 +34,7 @@ pub(crate) mod surface_clocks;
 pub mod wood_bundle;
 pub mod wood_details;
 pub mod wood_surface;
-pub const VERSION: u16 = 30;
+pub const VERSION: u16 = 31;
 pub const LIVING_SCENE_VERSION: u32 = 121;
 fn one() -> f64 {
     1.
@@ -739,6 +739,9 @@ impl Outline {
 }
 impl Recipe {
     pub fn validate(&self) -> Result<()> {
+        if self.settings.cable_network.as_ref().is_some_and(|cfg| cfg.analytic_crown) && self.version < 31 {
+            return Err(invalid("Analytic structural crowns require botanical recipe31"));
+        }
         if let Some(individual) = &self.individual {
             if self.version < 30 || individual.seed != self.source.seed {
                 return Err(invalid("Species individuals require recipe30 and a matching source seed"));
@@ -1087,6 +1090,10 @@ pub fn validate_scene(scene: &crate::model::Scene) -> Result<()> {
         }
         if recipe.settings.moss_layer.is_some() && scene.version < moss_layer::SCENE_VERSION {
             return Err(invalid("Independent moss layers require scene131"));
+        }
+        if recipe.settings.cable_network.as_ref().is_some_and(|cfg|cfg.analytic_crown)
+            && scene.version < cable_network::ANALYTIC_CROWN_SCENE_VERSION {
+            return Err(invalid("Analytic structural crowns require scene135"));
         }
         if recipe.settings.cable_network.is_some() && scene.version < cable_network::SCENE_VERSION {
             return Err(invalid("Structural cable networks require scene125"));

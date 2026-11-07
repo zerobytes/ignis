@@ -6,12 +6,17 @@ use super::*;
 use std::f64::consts::{PI, TAU};
 
 pub const SCENE_VERSION: u32 = 125;
+pub const ANALYTIC_CROWN_SCENE_VERSION: u32 = 135;
 pub const MAX_NODES: usize = 8192;
 pub const MAX_EDGES: usize = 16384;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct Network {
+    /// Keep volumetric root/stem cords and mesh the crown with continuous native
+    /// collars, so fine branches are not discarded by the extraction lattice.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub analytic_crown: bool,
     pub stem: String,
     pub seed: u64,
     /// Radius of a unit-flow cord, relative to the current stem base radius.
@@ -42,6 +47,7 @@ pub struct Network {
 impl Default for Network {
     fn default() -> Self {
         Self {
+            analytic_crown: false,
             stem: "trunk".into(),
             seed: 321,
             cord_radius: 0.24,

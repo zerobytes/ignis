@@ -4,7 +4,7 @@ use super::*;
 use std::f64::consts::{PI, TAU};
 
 pub const SCENE_VERSION: u32 = 134;
-pub const PROFILE_VERSION: u16 = 1;
+pub const PROFILE_VERSION: u16 = 2;
 pub const MAX_PROFILE_BYTES: usize = 4 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -95,13 +95,23 @@ pub struct Rule {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent_radius_m: Option<Range>,
     pub inclination_radians: Range,
+    /// Optional inclination distribution around the plant's upright axis.
+    /// Parent-relative angles still supply the horizontal heading.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upright_inclination_radians: Option<Range>,
     pub azimuth_step: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub azimuth_phase: Option<Range>,
     pub azimuth_jitter: f64,
     pub insertion_jitter: f64,
     pub curvature: f64,
     pub torsion: f64,
     /// Signed bend toward world up; negative values droop.
     pub tropism: f64,
+    /// Persistent rest curvature before descendants are placed. Absent preserves
+    /// the original version-1 oscillator and its source coordinates exactly.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rest_curve: Option<RestCurve>,
     pub shape: Shape,
     pub connection: Connection,
     pub taper_power: f64,
@@ -115,6 +125,76 @@ pub struct Rule {
     pub length_envelope: Envelope,
     #[serde(default)]
     pub width_envelope: Envelope,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RestCurve {
+    /// Existing material-frame curvature field, in radians/metre; not vertex noise.
+    pub field: deformation::Deformation,
+    /// Keyed per-organ gain, independent of age, placement and tessellation.
+    pub strength: Range,
+    /// Vary handedness without turning a population into a uniform spiral.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub mirror_binormal: bool,
+}
+impl RestCurve {
+    fn validate(&self) -> Result<()> {
+        self.field.validate()?;
+        self.strength.validate()?;
+        if self.strength.min < 0. {
+            return Err(invalid("Rest-curve strength must be nonnegative"));
+        }
+        // Validate the largest configured gain before generating any population.
+        self.scaled(self.strength.max).validate()
+    }
+    fn scaled(&self, gain: f64) -> deformation::Deformation {
+        let mut field = self.field.clone();
+        field.base = field.base.map(|v| v * gain);
+        field.tip = field.tip.map(|v| v * gain);
+        field.twist *= gain;
+        field.sag *= gain;
+        field.tropism *= gain;
+        field.irregularity *= gain;
+        field
+    }
+    fn apply(&self, path: &mut Vec<[f64; 3]>, normal: DVec3, seed: u64, id: &str) -> Result<()> {
+        let gain = self.strength.draw(seed, id, 13);
+        let points: Vec<_> = path.iter().copied().map(DVec3::from_array).collect();
+        let base = bake::frames(&points, normal, 32, 0.)?;
+        let mut field = self.scaled(gain);
+        if self.mirror_binormal && random(seed, id, 15) < 0.5 {
+            field.base[1] = -field.base[1];
+            field.tip[1] = -field.tip[1];
+            field.twist = -field.twist;
+        }
+        let curved = deformation::apply(base, &field, seed, id)?;
+        // Store a bounded source curve, rather than leaving deformation in the
+        // renderer or applying it after child attachment. Uniform arc sampling
+        // keeps the source's existing 33-control-point budget.
+        let mut distances = vec![0.; curved.len()];
+        for i in 1..curved.len() {
+            distances[i] = distances[i - 1] + curved[i - 1].p.distance(curved[i].p);
+        }
+        let total = *distances.last().unwrap();
+        if !total.is_finite() || total <= 0. {
+            return Err(invalid("Rest curve must have finite positive length"));
+        }
+        let mut segment = 0;
+        *path = (0..=32)
+            .map(|i| {
+                let distance = total * f64::from(i) / 32.;
+                while segment + 2 < curved.len() && distances[segment + 1] < distance {
+                    segment += 1;
+                }
+                let t = ((distance - distances[segment])
+                    / (distances[segment + 1] - distances[segment]))
+                    .clamp(0., 1.);
+                curved[segment].p.lerp(curved[segment + 1].p, t).to_array()
+            })
+            .collect();
+        Ok(())
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -195,7 +275,7 @@ fn frame(o: &Organ, u: f64) -> bake::Frame {
 
 impl Profile {
     pub fn validate(&self) -> Result<()> {
-        if self.version != PROFILE_VERSION
+        if !(1..=PROFILE_VERSION).contains(&self.version)
             || !identifier(&self.id)
             || self.name.len() > 128
             || self.rules.is_empty()
@@ -213,6 +293,26 @@ impl Profile {
         let mut seen = BTreeSet::new();
         let mut fork_parents = BTreeSet::new();
         for r in &self.rules {
+            if let Some(phase) = r.azimuth_phase {
+                phase.validate()?;
+                if self.version < 2 {
+                    return Err(invalid("Authored azimuth phase requires species profile2"));
+                }
+            }
+            if let Some(inclination) = r.upright_inclination_radians {
+                inclination.validate()?;
+                if self.version < 2 || inclination.min < 0. || inclination.max > PI {
+                    return Err(invalid(
+                        "Upright inclination requires profile2 and a range within0..pi",
+                    ));
+                }
+            }
+            if let Some(curve) = &r.rest_curve {
+                if self.version < 2 {
+                    return Err(invalid("Persistent rest curves require species profile2"));
+                }
+                curve.validate()?;
+            }
             for range in [
                 r.insertion,
                 r.length_m,
@@ -387,7 +487,9 @@ impl Profile {
                         "Species generation exceeds organ budget; reduce rule populations",
                     ));
                 }
-                let phase = random(seed, &key, 4) * TAU;
+                let phase = rule
+                    .azimuth_phase
+                    .map_or_else(|| random(seed, &key, 4) * TAU, |r| r.draw(seed, &key, 4));
                 for slot in 0..count {
                     let id = format!("{key}/{slot}");
                     let fraction = ((f64::from(slot)
@@ -490,8 +592,20 @@ impl Profile {
                     let sideways =
                         parent_frame.n * azimuth.cos() + parent_frame.b() * azimuth.sin();
                     let mut t = (parent_frame.t * theta.cos() + sideways * theta.sin()).normalize();
+                    if let Some(inclination) = rule.upright_inclination_radians {
+                        let alpha = inclination.draw(seed, &id, 14);
+                        let heading = bake::normal(DVec3::Y, t);
+                        t = heading * alpha.sin() + DVec3::Y * alpha.cos();
+                    }
                     let initial = t;
-                    let n = bake::normal(t, sideways);
+                    let n = bake::normal(
+                        t,
+                        if rule.upright_inclination_radians.is_some() {
+                            DVec3::Y
+                        } else {
+                            sideways
+                        },
+                    );
                     let mut p = parent_frame.p;
                     let len =
                         rule.length_m.draw(seed, &id, 8) * stature * rule.length_envelope.at(u);
@@ -510,6 +624,9 @@ impl Profile {
                         p += (t + next).normalize() * (len / 8.);
                         path.push(p.to_array());
                         t = next;
+                    }
+                    if let Some(curve) = &rule.rest_curve {
+                        curve.apply(&mut path, n, seed, &id)?;
                     }
                     let mut shape = rule.shape.clone();
                     let size = rule.size.draw(seed, &id, 10);
@@ -815,12 +932,15 @@ pub fn infer(recipe: &Recipe) -> Result<Profile> {
             parent_radius_ratio: ratio,
             parent_radius_m: None,
             inclination_radians: inclination,
+            upright_inclination_radians: None,
             azimuth_step: 2.3999632297,
+            azimuth_phase: None,
             azimuth_jitter: 0.65,
             insertion_jitter: 0.8,
             curvature: if axis { 0.32 } else { 0.12 },
             torsion: if axis { 0.12 } else { 0.04 },
             tropism: if axis { 0.18 } else { 0.05 },
+            rest_curve: None,
             shape,
             connection: if terminal_fork {
                 Connection::Fork

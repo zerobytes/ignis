@@ -108,7 +108,7 @@ multiple seeds. It is an asset authoring workflow, not an automated test runner.
 
 ## Compatibility and scope
 
-Recipe30 / Scene134 / replay144 admit the optional individual provenance;
+Species provenance was introduced in Recipe30 / Scene134 / replay144;
 Source9 remains unchanged. Legacy recipes with no individual field retain their
 data and authoring paths. The renderer sees prepared geometry/materials as before.
 No automated test or harness is introduced. Release compilation, direct native
@@ -125,7 +125,8 @@ Release compilation and release Clippy (library and `ignis` binary) completed;
 Clippy reports five existing suggestions outside the new species implementation.
 No automated test suite was run or expanded.
 
-Direct native gallery authoring produced these current examples:
+The first native gallery revision produced these examples (the saved white
+ancestral baseline predates the branch correction below):
 
 | Profile | Seeds | Organs per individual | Triangles per individual |
 | --- | --- | --- | --- |
@@ -177,11 +178,104 @@ The gallery author supports `--palette`, `--keep-scene` and `--row-z`. This comm
 preserves the two earlier individuals and adds a second row of three new trees:
 
 ```sh
-python3 scripts/author_species_gallery.py --profile examples/species/ancestral-wide-crown.ignis-species --palette examples/species/ancestral-palettes.json --keep-scene artifacts/species/ancestral/current.scene.json --age 180 --spacing 115 --row-z 160 --output artifacts/species/ancestral-colors --open
+python3 scripts/author_species_gallery.py --profile examples/species/ancestral-wide-crown.ignis-species --palette examples/species/ancestral-palettes.json --keep-scene artifacts/species/ancestral/current.scene.json --age 180 --spacing 115 --row-z 160 --output artifacts/species/ancestral-colors --branches-of pink_45 --open
 ```
 
 The current sources, scene and native capture are in
 `artifacts/species/ancestral-colors/`. New-individual organ counts are
-19,983 / 14,510 / 13,966, with 5,083,488 / 4,239,558 / 3,359,808 triangles,
+14,801 / 11,203 / 9,893, with 4,782,022 / 4,031,319 / 2,874,959 triangles,
 respectively. These are high-detail authoring assets, not a frame-rate claim.
 The scene opens with native mouse/WASD inspection flight.
+
+
+## Persistent branch curves and recursive scaffold forks
+
+Species profile 2 adds an optional `rest_curve` to any organ population. Its
+`field` reuses the native material-frame deformation controls: signed base/tip
+curvature in radians/metre, twist, sag, tropism, irregularity and frequency. A
+`strength` range supplies deterministic per-organ variation. The field is
+integrated in the source construction step, resampled into the existing maximum
+of 33 control points, and only then used to place descendants. It is not vertex
+noise applied to a finished mesh and adds no renderer-time growth evaluation.
+
+```json
+"rest_curve": {
+  "field": {
+    "base": [0.015, 0.10], "tip": [-0.025, 0.07],
+    "twist": 0.008, "sag": 0, "tropism": 0.02,
+    "irregularity": 0.012, "frequency": 1.1
+  },
+  "strength": {"min": 0.8, "max": 1.2},
+  "mirror_binormal": true
+}
+```
+
+This addresses the cancellation in the original short-period oscillatory
+curvature, which could leave a long axis visually almost straight. Profile 1
+remains readable, and absence of `rest_curve` preserves its source construction
+path. New curve controls require profile 2. Source9 remains unchanged. Curvature profiles have their own version gate;
+the analytic-crown setting below requires Recipe31 / Scene135 / replay145.
+The editor's complete species JSON configuration exposes the field.
+
+Both ancestral example profiles now divide the scaffold into shorter primary
+arms (9–14 m at source scale) and four successive populations of real paired
+terminal forks, with foliage on both inner axes and terminal twigs. Main arms
+retain substantial thickness at their fork rather than continuing as a long
+cone. The source retains parent-coupled radii through the branch hierarchy. Root/stem
+cords retain the network field; the crown uses the analytic mode below. Axis sampling is 24; persistent curves
+use seed-specific strength and low-frequency irregularity.
+
+The blue/lilac, wine and pink individuals are regenerated with seeds 43–45 and
+the same leaf palettes. The two earlier white trees remain an untouched saved
+baseline. Shape admission, compilation and captures do not substitute for human
+acceptance of the branch silhouette.
+
+
+Profile 2 also supports `upright_inclination_radians`: a seeded distribution of
+initial angles around the plant's upright axis. Parent-relative orientation
+continues to determine horizontal heading. With this guide present, the initial
+material normal points toward upright, giving persistent normal/binormal fields
+a stable vertical/sideways meaning. The ancestral framework uses upward-facing
+initial directions and positive tropism, rather than allowing low lateral forks
+to grow under the ground. This is an authored growth-direction control, not a
+terrain collision or global obstacle-avoidance guarantee. `mirror_binormal`
+varies bend/twist handedness per organ, avoiding a mandatory common spiral.
+
+Blue and lilac are now mixed into one blue-violet base color; all three palettes
+use only a gentle neutral brightness noise (0.9–1.08), with no two-hue patches.
+`--branches-of pink_45` additionally captures a second view with foliage omitted
+through the native leaf-density setting. Its temporary source is deleted and
+the saved scene/individuals retain their full foliage.
+
+
+### Resolution-safe analytic crown
+
+`settings.cable_network.analytic_crown: true` keeps the interwoven volumetric
+root/stem network and its primary-arm outlet stubs, while crown axes use native
+curve lofts and shared-boundary fork junctions. Uniform voxel extraction could
+otherwise turn sub-cell twigs into disconnected fragments. Raising global voxel
+resolution for every tiny twig would also spend the lattice budget on the entire
+trunk/root volume. The new mode keeps fine crown geometry independent of that
+grid. Parent/child collars inside the crown share their boundary vertices; crown
+outlets enter the existing stem cord volume. This hybrid interface is overlapping
+geometry at the stem outlet, not a general watertight CSG union.
+
+The setting defaults to false and is omitted from old network serialization,
+preserving legacy field-address hashes and extraction behavior. It requires
+Recipe31 and Scene135; current replay is145. Existing sources/scenes remain
+readable. A profile-2 `azimuth_phase` range controls fork planes; the ancestral
+forks use phases around pi/2, avoiding near-parallel children when upright
+inclination is also specified. No straight twig is replaced by a missing voxel
+fragment in this mode. Native source admission and collar failures remain
+explicit instead of silently replacing fork junctions with glued shells.
+
+
+The completed analytic-crown gallery has 180 / 135 / 120 native continuous crown
+junctions for seeds 43 / 44 / 45. Both the full-color gallery and the bare second
+view (`branches.png`) were inspected; intermediate all-volume crowns showed
+fragmentation and were replaced. A direct native load/rebake of the earlier
+white seed-41 source retained its 20,090 organs, 2,301,847 vertices, 4,282,842
+triangles and bounds. This is one legacy-source compatibility observation, not
+pixel equality or a general performance certification. Release compilation and
+Clippy completed with the five existing suggestions; no automated tests or
+verification harnesses were introduced.
