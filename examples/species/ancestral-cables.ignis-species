@@ -85,8 +85,8 @@
         "max": 0.78
       },
       "length_m": {
-        "min": 10,
-        "max": 15
+        "min": 15,
+        "max": 21
       },
       "size": {
         "min": 0.9,
@@ -126,16 +126,16 @@
       "rest_curve": {
         "field": {
           "base": [
-            0.015,
-            0.045
+            0.008,
+            0.035
           ],
           "tip": [
-            0.02,
+            0.012,
             0.025
           ],
           "twist": 0.008,
           "sag": 0,
-          "tropism": 0.005,
+          "tropism": 0.004,
           "irregularity": 0.012,
           "frequency": 1.1
         },
@@ -146,8 +146,8 @@
         "mirror_binormal": true
       },
       "upright_inclination_radians": {
-        "min": 1.15,
-        "max": 1.5
+        "min": 1.3,
+        "max": 1.55
       }
     },
     {
@@ -162,8 +162,8 @@
         "max": 1
       },
       "length_m": {
-        "min": 6,
-        "max": 10
+        "min": 8,
+        "max": 13
       },
       "size": {
         "min": 0.9,
@@ -223,8 +223,8 @@
         "mirror_binormal": true
       },
       "upright_inclination_radians": {
-        "min": 1.1,
-        "max": 1.55
+        "min": 1.15,
+        "max": 1.6
       },
       "azimuth_phase": {
         "min": 1.15,
@@ -304,8 +304,8 @@
         "mirror_binormal": true
       },
       "upright_inclination_radians": {
-        "min": 0.8,
-        "max": 1.8
+        "min": 1.05,
+        "max": 1.7
       },
       "azimuth_phase": {
         "min": 1.15,
@@ -385,8 +385,8 @@
         "mirror_binormal": true
       },
       "upright_inclination_radians": {
-        "min": 0.65,
-        "max": 1.9
+        "min": 0.85,
+        "max": 1.8
       },
       "azimuth_phase": {
         "min": 1.15,
@@ -466,8 +466,8 @@
         "mirror_binormal": true
       },
       "upright_inclination_radians": {
-        "min": 0.8,
-        "max": 1.65
+        "min": 0.9,
+        "max": 2.0
       },
       "azimuth_phase": {
         "min": 1.15,
@@ -478,8 +478,8 @@
       "id": "inner_leaf",
       "parent": "secondary",
       "count": {
-        "min": 25,
-        "max": 35
+        "min": 35,
+        "max": 49
       },
       "insertion": {
         "min": 0.1,
@@ -532,8 +532,8 @@
       "id": "mid_leaf",
       "parent": "shoot",
       "count": {
-        "min": 35,
-        "max": 45
+        "min": 49,
+        "max": 63
       },
       "insertion": {
         "min": 0.1,
@@ -586,8 +586,8 @@
       "id": "leaf",
       "parent": "twig",
       "count": {
-        "min": 40,
-        "max": 55
+        "min": 56,
+        "max": 77
       },
       "insertion": {
         "min": 0.1,
@@ -713,8 +713,8 @@
       "id": "leaves_secondary",
       "parent": "lateral_secondary",
       "count": {
-        "min": 45,
-        "max": 60
+        "min": 63,
+        "max": 84
       },
       "insertion": {
         "min": 0.08,
@@ -840,8 +840,8 @@
       "id": "leaves_shoot",
       "parent": "lateral_shoot",
       "count": {
-        "min": 40,
-        "max": 55
+        "min": 56,
+        "max": 77
       },
       "insertion": {
         "min": 0.08,
@@ -938,10 +938,10 @@
     "moss_layer": {
       "coverage": 0.3,
       "seed": 38491,
-      "patch_size_m": 0.8,
-      "fragmentation": 0.8,
-      "thickness_m": 0.0075,
-      "edge_width_m": 0.025,
+      "patch_size_m": 2.4,
+      "fragmentation": 0.45,
+      "thickness_m": 0.035,
+      "edge_width_m": 0.0875,
       "edge_darkening": 0.4,
       "textured": true,
       "resolution": 1024,

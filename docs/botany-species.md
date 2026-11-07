@@ -310,3 +310,16 @@ Wine foliage increased from 10,839 to 24,775 blades. Native isolated multi-view
 review shows denser foliage but still more ascending scaffold and larger gaps
 than the supplied original. This remains an artistic mismatch; see the item-by-item
 review and image-comparison limitations in the linked canopy document.
+
+
+A following user correction extends the ancestral primary/framework reach and
+raises blade population ranges 40%, while restoring broad moss patches from the
+approved companion recipe. Current colored sources contain 43,398 / 35,337 /
+31,533 organs and 2,663,957 / 2,288,870 / 1,952,525 triangles. Fewer fragmented
+coating boundaries offset the additional foliage geometry in these examples;
+this is not a universal complexity or FPS guarantee. Moss now uses 2.4 m patch
+scale, fragmentation 0.45, 3.5 cm thickness, 8.75 cm rounded transition width,
+30% coverage and 40% intrinsic edge tint. These are settings of the ancestral
+profiles, not changed global defaults for every plant species. Captures include
+`wine-moss.png` and isolated full-crown views. See the canopy document for the
+retained native counts and remaining artistic differences.
