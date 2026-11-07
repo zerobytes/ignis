@@ -41,3 +41,25 @@ structural changes require a new explicit world moss preparation. Browser/GLB
 presentations are static. Native compatibility requires recipe34 / scene138.
 No reference photos, game-extracted meshes or vendor texture packs are included.
 Asset license is CC BY4.0, separately from the Ignis engine license.
+
+## Publication — November 7, 2026
+
+Catalog commit `d5ec9de07e824d3276fe7a619e4e2de75fd1a504` publishes all six
+records (37 assets total). The immutable release is `ancestral-v1.0.0`; all
+12 uploaded ZIP/preview files matched local sizes and GitHub-reported SHA-256.
+Portal publication used isolated public-base PRs4/5, excluding unrelated engine
+work. PR5 updates one numeric fixture in the existing oversized-preview case
+from65 to97MiB; it adds no cases and preserves the rejection assertion/CI.
+
+Both Firebase and GitHub Pages serve release
+`6869a848ff44e68c0c47778e5abfaef62432269d28f9ee9518203d3bbdf7bcc3`; all148
+served hashes were checked on each host. Pages' first file synchronization timed
+out; a retry succeeded. The public Firebase page showed all six cards and the
+local WebGPU preview rendered successfully. Native and browser appearance scopes
+remain separate. Screenshot, upload/served integrity and publication records are
+in `artifacts/catalog-ancestral/`. Current ZIPs/previews and editable authoring
+scenes use stable asset paths; raw exporter duplicates were removed by packaging.
+
+The native exporter/authoring changes remain in the local development history;
+portal publication did not push unrelated engine commits. Native asset editing
+still requires a build with the declared recipe34/scene138 support.
