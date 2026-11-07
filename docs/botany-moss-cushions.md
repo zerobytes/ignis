@@ -12,7 +12,8 @@ coating path and serialization. Enabling it supplies:
 ```json
 {
   "thickness_m": 0.1,
-  "relief": {"scale_m": 0.15, "strength": 0.8, "mesh_edge_m": 0.05}
+  "relief": {"scale_m": 0.17, "strength": 0.8, "mesh_edge_m": 0.075,
+             "size_variation": 0.35, "height_variation": 0.25, "fullness": 1.1}
 }
 ```
 
@@ -61,7 +62,9 @@ recipe/scene envelope. Old recipes without relief remain readable and keep the
 old derived geometry path. Existing cached sources are not silently converted.
 
 Real 15 cm relief over thousands of square metres requires mesh samples. Native
-botanical geometry budgets are extended to 6M vertices / 12M triangles, while
+base-bake and separate derived-coating allocation budgets are each extended to
+6M vertices / 12M triangles (their combined published count can exceed one
+allocation budget), while
 source bounds stay 131,072 organs / 192 MiB. Admission still fails explicitly
 when a requested density cannot fit; no hidden reduction in detail or fallback
 back to a flat coat is used. Physics, network and replay payload budgets are
@@ -88,3 +91,48 @@ tree. This is an explicit editable authoring setting, not automatic loss of
 requested detail. Final close captures must be inspected for angular/undersampled
 blobs before retaining it. Kernel support ends smoothly at one field unit; all
 nonzero neighbours are included by the fixed stencil even when its cell changes.
+
+## Retained native result
+
+M1–M5 are implemented and inspected in native captures. The periodic three-wave
+prototype was replaced by compact, independently jittered Gaussian cushions in a
+coherent noise-warped domain. The mean scale, radius variation, peak-height
+variation, fullness and coating mesh resolution are editable in Vegetation and
+the typed Botany API. Relief creation stays in the offline/native bake, not the
+frame shader. Geometry/material ownership stays separate from bark.
+
+| Seed | Coating vertices | Coating triangles | Combined tree triangles | Maximum offset |
+| --- | --- | --- | --- | --- |
+| 43 | 2,551,623 | 5,021,926 | 9,332,578 | 0.100000 m |
+| 44 | 2,820,770 | 5,554,164 | 9,111,800 | 0.100001 m |
+| 45 | 1,890,581 | 3,722,542 | 6,872,966 | 0.100001 m |
+
+Measured full-interior offsets are approximately 0.02–0.10 m; border vertices
+still taper down to bark. Measured covered fractions remain about 0.30. Wine
+bark area is 9,178.480094489236 m², matching its pre-relief native inspection.
+Intrinsic edge multiplier remains 0.6. Full results are in
+`artifacts/species/crown-review/moss-cushions-results.json`. The new close
+`wine-moss-detail.png` was framed by a native mesh hit on the coating, then moving
+along that unobstructed viewing ray to 2.6 m. The hit, camera and close shadow
+settings are recorded in `wine-views.json`; this is not manual sculpting.
+
+The close and contextual `wine-moss.png` captures were opened. The retained close
+has rounded merged cushions of differing widths/heights without the previous
+regular rows. Coarse mesh facets can still be visible at extreme proximity; mesh
+edge size is an explicit quality/cost control. The 0.075 m profile reduces total
+blue-tree triangles from the 0.05 m prototype's 14,665,106 to 9,332,578 (about
+36%). These remain heavy hero meshes. No runtime FPS, forest-scale performance,
+full physical adoption or exact natural-specimen equivalence is inferred.
+
+A direct native load/rebake of the earlier Recipe31 wine source without relief
+retained its 2,365,878 vertices and 4,424,175 triangles. Its inspection and captures
+are stored under `artifacts/species/crown-review/moss-before*`. This is a concrete
+legacy-source observation, not a cross-platform pixel-equality proof. Existing
+white baseline individuals remain unchanged in the five-tree scene.
+
+Final release compilation completed in 3m06s; Clippy library/binary completed
+with five existing suggestions and no errors. No automated tests, cases or
+harness were created/run. The current release remains at the canonical target
+used by `/Applications/Ignis.app`. Scene/source files replaced their current
+paths. The final navigable preview replaces the earlier trigonometric preview;
+no public push, upload or catalog publication was performed.
