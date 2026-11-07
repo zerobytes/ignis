@@ -1,0 +1,77 @@
+{
+  "width": 1962,
+  "height": 1332,
+  "light": {
+    "direction": [
+      -0.45,
+      -0.8,
+      -0.3
+    ],
+    "ambient": 0.22,
+    "direct_intensity": 1.1,
+    "shadow": {
+      "center": [
+        0,
+        25,
+        160
+      ],
+      "extent": 100,
+      "resolution": 2048,
+      "bias": 0.0008
+    }
+  },
+  "views": {
+    "front": {
+      "position": [
+        65,
+        40,
+        245
+      ],
+      "target": [
+        0,
+        25,
+        160
+      ],
+      "fov_degrees": 45
+    },
+    "side": {
+      "position": [
+        107,
+        40,
+        160
+      ],
+      "target": [
+        0,
+        25,
+        160
+      ],
+      "fov_degrees": 45
+    },
+    "back": {
+      "position": [
+        -65,
+        40,
+        75
+      ],
+      "target": [
+        0,
+        25,
+        160
+      ],
+      "fov_degrees": 45
+    },
+    "upper": {
+      "position": [
+        0,
+        130,
+        205
+      ],
+      "target": [
+        0,
+        0,
+        160
+      ],
+      "fov_degrees": 45
+    }
+  }
+}

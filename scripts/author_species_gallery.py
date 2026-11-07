@@ -8,6 +8,41 @@ import time
 from verify_lab import Client, ROOT
 
 
+def capture_isolated(c,prefix,out,view_config,label):
+    """Author inspection views without changing the saved tree or gallery."""
+    instances=c.call('inspect_meshes')['instances']
+    changed=[]
+    for instance in instances:
+        if instance['id'].startswith(prefix+'_') or instance['id']=='inspection_ground':
+            continue
+        moved=json.loads(json.dumps(instance))
+        moved['position']=[instance['position'][0]+5000,instance['position'][1],instance['position'][2]+5000]
+        changed.append(instance)
+        c.call('edit_scene',edits=[dict(op='mesh',edit=dict(kind='put_instance',instance=moved))])
+    ground=dict(id='inspection_ground',geometry=dict(positions=[[-100,-.025,50],[100,-.025,50],[-100,-.025,280],[100,-.025,280]],triangles=[[0,2,1],[1,2,3]]))
+    c.call('edit_scene',edits=[dict(op='mesh',edit=dict(kind='put_asset',asset=ground)),dict(op='mesh',edit=dict(kind='put_instance',instance=dict(id='inspection_ground',asset='inspection_ground',position=[0,0,0],rotation=[0,0,0,1],scale=1,color=[.18,.23,.12])))])
+    captures={}
+    try:
+        c.call('set_light',light=view_config['light'])
+        for name,camera in view_config['views'].items():
+            c.call('set_camera',camera=camera)
+            path=str((out/f'{label}-{name}.png').relative_to(ROOT))
+            captures[name]=c.call('capture',path=path,width=view_config['width'],height=view_config['height'])
+        foliage=next(i for i in instances if i['id']==prefix+'_leaves')
+        neutral=json.loads(json.dumps(foliage));neutral['color']=[.86,.88,.83]
+        c.call('edit_scene',edits=[dict(op='mesh',edit=dict(kind='put_instance',instance=neutral))])
+        try:
+            c.call('set_camera',camera=view_config['views']['front'])
+            captures['neutral']=c.call('capture',path=str((out/f'{label}-neutral.png').relative_to(ROOT)),width=view_config['width'],height=view_config['height'])
+        finally:
+            c.call('edit_scene',edits=[dict(op='mesh',edit=dict(kind='put_instance',instance=foliage))])
+    finally:
+        c.call('edit_scene',edits=[dict(op='mesh',edit=dict(kind='remove_instance',id='inspection_ground')),dict(op='mesh',edit=dict(kind='remove_asset',id='inspection_ground'))])
+        if changed:c.call('edit_scene',edits=[dict(op='mesh',edit=dict(kind='put_instance',instance=i)) for i in changed])
+    (out/f'{label}-views.json').write_text(json.dumps(dict(prefix=prefix,configuration=view_config,captures=captures),indent=2)+'\n')
+    return captures
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--profile',default='examples/species/broadleaf.ignis-species')
@@ -19,6 +54,8 @@ def main():
     parser.add_argument('--keep-scene',help='Load and preserve this scene before adding new individuals')
     parser.add_argument('--row-z',type=float,default=0,help='Depth of the new gallery row')
     parser.add_argument('--branches-of',help='Capture this new individual without foliage, without changing the saved scene')
+    parser.add_argument('--isolated-prefix',help='Capture this individual alone using --inspection-views')
+    parser.add_argument('--inspection-views',type=Path,help='Recorded camera/light configuration for isolated inspection')
     parser.add_argument('--open',action='store_true',help='Open this gallery in a separate navigable window')
     args=parser.parse_args()
     out=ROOT/args.output;out.mkdir(parents=True,exist_ok=True)
@@ -39,6 +76,8 @@ def main():
         variants=json.loads((ROOT/args.palette).read_text())['variants'] if args.palette else [dict(seed=s,prefix=f'individual_{i}') for i,s in enumerate(args.seeds)]
         if args.branches_of and not any(v['prefix']==args.branches_of for v in variants):
             parser.error('--branches-of must name an individual in the new gallery row')
+        if args.isolated_prefix and (not args.inspection_views or not any(v['prefix']==args.isolated_prefix for v in variants)):
+            parser.error('--isolated-prefix requires --inspection-views and a matching new individual')
         profile=json.loads((ROOT/args.profile).read_text())
         bounds=[]
         for i,variant in enumerate(variants):
@@ -60,13 +99,18 @@ def main():
         ground_z=lo[2]-100 if args.keep_scene else lo[2]-20
         ground=dict(id=ground_id,geometry=dict(positions=[[lo[0]-20,-.03,ground_z],[hi[0]+20,-.03,ground_z],[lo[0]-20,-.03,hi[2]+20],[hi[0]+20,-.03,hi[2]+20]],triangles=[[0,2,1],[1,2,3]]))
         c.call('edit_scene',edits=[dict(op='mesh',edit=dict(kind='put_asset',asset=ground)),dict(op='mesh',edit=dict(kind='put_instance',instance=dict(id=ground_id,asset=ground_id,position=[0,0,0],rotation=[0,0,0,1],scale=1,color=[.18,.23,.12])))])
-        c.call('set_light',light=dict(direction=[-.45,-.8,-.3],ambient=.22,direct_intensity=1.1,shadow=dict(center=center,extent=min(256,max(width*.6,height,20)),resolution=2048,bias=.0008)))
+        gallery_light=dict(direction=[-.45,-.8,-.3],ambient=.22,direct_intensity=1.1,shadow=dict(center=center,extent=min(256,max(width*.6,height,20)),resolution=2048,bias=.0008))
+        c.call('set_light',light=gallery_light)
         eye=[center[0],center[1]+height*.2,center[2]+distance]
         c.call('set_camera',camera=dict(position=eye,target=center,fov_degrees=45))
         c.call('save_scene',path=f'{args.output}/current.scene.json')
         reports.append(dict(camera=dict(eye=eye,target=center,fov=45)))
         capture=c.call('capture',path=f'{args.output}/gallery.png',width=1600,height=1000)
         (out/'observations.json').write_text(json.dumps(dict(profile=args.profile,retained_scene=args.keep_scene,individuals=reports,capture=capture),indent=2)+'\n')
+        if args.isolated_prefix:
+            views=json.loads((ROOT/args.inspection_views).read_text())
+            capture_isolated(c,args.isolated_prefix,out,views,'wine')
+            c.call('set_light',light=gallery_light)
         if args.branches_of:
             item=next(r for r in reports if r.get('prefix')==args.branches_of)
             source=json.loads((out/f'{args.branches_of}.ignis-botany').read_text())

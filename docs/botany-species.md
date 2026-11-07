@@ -181,10 +181,10 @@ preserves the two earlier individuals and adds a second row of three new trees:
 python3 scripts/author_species_gallery.py --profile examples/species/ancestral-wide-crown.ignis-species --palette examples/species/ancestral-palettes.json --keep-scene artifacts/species/ancestral/current.scene.json --age 180 --spacing 115 --row-z 160 --output artifacts/species/ancestral-colors --branches-of pink_45 --open
 ```
 
-The current sources, scene and native capture are in
-`artifacts/species/ancestral-colors/`. New-individual organ counts are
-14,801 / 11,203 / 9,893, with 4,782,022 / 4,031,319 / 2,874,959 triangles,
-respectively. These are high-detail authoring assets, not a frame-rate claim.
+The first corrected scaffold sources contained 14,801 / 11,203 / 9,893 organs,
+with 4,782,022 / 4,031,319 / 2,874,959 triangles. The subsequent canopy revision
+below replaces those colored outputs in `artifacts/species/ancestral-colors/`.
+These are high-detail authoring assets, not a frame-rate claim.
 The scene opens with native mouse/WASD inspection flight.
 
 
@@ -217,8 +217,8 @@ path. New curve controls require profile 2. Source9 remains unchanged. Curvature
 the analytic-crown setting below requires Recipe31 / Scene135 / replay145.
 The editor's complete species JSON configuration exposes the field.
 
-Both ancestral example profiles now divide the scaffold into shorter primary
-arms (9–14 m at source scale) and four successive populations of real paired
+Both ancestral example profiles divide the scaffold into curved primary
+arms and four successive populations of real paired
 terminal forks, with foliage on both inner axes and terminal twigs. Main arms
 retain substantial thickness at their fork rather than continuing as a long
 cone. The source retains parent-coupled radii through the branch hierarchy. Root/stem
@@ -235,9 +235,8 @@ Profile 2 also supports `upright_inclination_radians`: a seeded distribution of
 initial angles around the plant's upright axis. Parent-relative orientation
 continues to determine horizontal heading. With this guide present, the initial
 material normal points toward upright, giving persistent normal/binormal fields
-a stable vertical/sideways meaning. The ancestral framework uses upward-facing
-initial directions and positive tropism, rather than allowing low lateral forks
-to grow under the ground. This is an authored growth-direction control, not a
+a stable vertical/sideways meaning. The ancestral framework uses predominantly lateral initial directions and
+gentle curvature, with broader directional distributions on its finer shoots. This is an authored growth-direction control, not a
 terrain collision or global obstacle-avoidance guarantee. `mirror_binormal`
 varies bend/twist handedness per organ, avoiding a mandatory common spiral.
 
@@ -270,7 +269,7 @@ fragment in this mode. Native source admission and collar failures remain
 explicit instead of silently replacing fork junctions with glued shells.
 
 
-The completed analytic-crown gallery has 180 / 135 / 120 native continuous crown
+The initial analytic-crown gallery had 180 / 135 / 120 native continuous crown
 junctions for seeds 43 / 44 / 45. Both the full-color gallery and the bare second
 view (`branches.png`) were inspected; intermediate all-volume crowns showed
 fragmentation and were replaced. A direct native load/rebake of the earlier
@@ -279,3 +278,35 @@ triangles and bounds. This is one legacy-source compatibility observation, not
 pixel equality or a general performance certification. Release compilation and
 Clippy completed with the five existing suggestions; no automated tests or
 verification harnesses were introduced.
+
+
+## Dense, layered ancestral canopy
+
+The screenshot-driven revision is documented in [botany-crown-density.md](botany-crown-density.md).
+Both ancestral profiles retain the common generator and seeded organ identities,
+but revise major-arm spread/curvature and subordinate branch lengths. Additional
+`lateral_secondary` and `lateral_shoot` graft populations support foliage along
+the middle of the crown as well as terminal forks. Wider rounded leaves use four
+longitudinal samples and two columns; the source retains native fold/cup and leaf
+shape controls. This reallocates the existing mesh budget toward real leaf organs
+without increasing engine quotas or substituting opaque canopy shells.
+
+Graft reservation now also applies to the analytic portion of hybrid cable
+species. The field-covered stem keeps its existing route; subsequent analytic
+axes reserve physical collar spans at their incoming junctions, other grafts and
+terminal forks. Their conservative conversion accounts for anisotropic crown
+scale. Counts and radii are not silently reduced when collars cannot fit.
+
+`author_species_gallery.py --isolated-prefix wine_44 --inspection-views
+examples/species/ancestral-crown-views.json` additionally captures four recorded
+views and a separately labeled neutral-leaf diagnostic. Temporary removal of
+background individuals, neutral tint and the inspection plane affect only the
+inspection session after the full gallery has been saved. The stored individuals
+and five-tree scene retain their palettes and complete geometry.
+
+The retained canopy revision produces 31,224 / 25,427 / 22,698 organs and
+4,186,388 / 4,193,593 / 3,103,984 triangles for seeds 43 / 44 / 45.
+Wine foliage increased from 10,839 to 24,775 blades. Native isolated multi-view
+review shows denser foliage but still more ascending scaffold and larger gaps
+than the supplied original. This remains an artistic mismatch; see the item-by-item
+review and image-comparison limitations in the linked canopy document.
