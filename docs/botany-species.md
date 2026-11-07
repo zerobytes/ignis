@@ -131,7 +131,7 @@ Direct native gallery authoring produced these current examples:
 | --- | --- | --- | --- |
 | Broadleaf | 41 / 42 / 43 | 2,487 / 2,514 / 2,450 | 168,484 / 169,976 / 166,500 |
 | Pinnate palm | 41 / 42 / 43 | 1,335 / 1,241 / 453 | 77,740 / 72,436 / 26,468 |
-| Ancestral cables | 41 / 42 | 20,090 / 17,600 | 3,965,482 / 3,938,557 |
+| Ancestral cables | 41 / 42 | 20,090 / 17,600 | 4,282,842 / 4,086,969 |
 
 Current sources, scenes and captures are under `artifacts/species/` in the
 corresponding profile directories. The ancestral examples retain the existing
@@ -149,3 +149,12 @@ were used for this inspection, without modifying the original gallery. Profiles
 were also extracted from the four legacy exemplars (palm, plane, eucalyptus and
 fig) without changing their source files; the extracted palm generated individuals
 with seeds 7 and 8 through the same common generator.
+
+The ancestral gallery was subsequently regenerated at approximately twice its
+previous above-ground height: seed 41 from 26.35 m to 52.07 m, and seed 42 from
+20.31 m to 41.16 m. The profile uses scale 2 with crown-width/radius/leaf-width
+compensation at 0.5, retaining horizontal proportions. Its cord-network split
+limit is one event per route: the longer axial envelope would otherwise admit
+additional split windows and reject the original layouts. Both seeds now retain
+trial 0 and their original source graphs, rather than accepting replacement
+layouts. The same native authoring path rebuilds the surface, moss and foliage.
