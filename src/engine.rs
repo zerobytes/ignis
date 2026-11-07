@@ -718,6 +718,12 @@ pub enum Command {
         path: String,
     },
     InspectPlanetRuntime,
+    LoadPlanetEnvironment { path: String },
+    QueryPlanetPlacement {
+        config: Box<crate::planet::runtime::Config>,
+        pose: crate::planet::Pose,
+        offset_meters: [f64;2],
+    },
     SetPlanetHorizon {
         horizon: Option<crate::planet::horizon::Horizon>,
     },
@@ -1508,6 +1514,7 @@ impl Engine {
         self.planet_view = None;
         let planet = self.simulation.planet.as_ref().map(|w| w.config.clone());
         let horizon = self.simulation.planet.as_ref().and_then(|w| w.horizon);
+        let environment = self.simulation.planet.as_ref().and_then(|w|w.environment.clone());
         let grass = self
             .simulation
             .planet
@@ -1564,6 +1571,10 @@ impl Engine {
                 self.simulation
                     .set_planet_horizon(Some(horizon))
                     .expect("previously validated planet horizon");
+            }
+            if let Some(environment) = environment {
+                self.simulation.planet.as_mut().unwrap().set_environment(environment)
+                    .expect("previously loaded planet environment");
             }
             if let Some((grass, sources)) = grass {
                 self.simulation
@@ -1838,7 +1849,9 @@ impl Engine {
             frame.meshes.planet_grass = world
                 .grass
                 .as_ref()
-                .map(|g| g.frame(world.anchor, world.meshes.assets.len()));
+                .map(|g| g.frame(world.anchor, world.terrain_material_count(),
+                    world.environment.as_ref().and_then(|e| e.wind_frame(g.anchor,
+                        self.simulation.tick as f64*f64::from(FIXED_DT)))));
             if let Some(horizon) = world.horizon {
                 horizon.apply(&mut frame.light);
                 frame.meshes.horizon_distance = Some(horizon.distance_meters);
@@ -3203,6 +3216,18 @@ impl Engine {
         json!({"active":self.player_view_actor().is_some(),"view":self.player_view.as_ref().map(|v|&v.config),
             "camera":resolved.as_ref().map(|v|&v.camera),"resolved":resolved,"tick":self.simulation.tick,"session_only":true})
     }
+    pub fn load_planet_environment(&mut self, root: &std::path::Path, path: &str) -> Result<Value> {
+        if self.playing || self.recording() || self.planet_view.is_some() {
+            return Err(invalid("Pause the local planetary view before changing environment"));
+        }
+        let world = self.simulation.planet.as_mut()
+            .ok_or_else(|| invalid("Planet runtime required for environment"))?;
+        if world.grass.is_some() {return Err(invalid("Load environment before publishing grass"));}
+        let environment = crate::planet::environment::State::load(root,path,&world.config)?;
+        world.set_environment(environment)?;
+        self.view_revision += 1;
+        Ok(self.inspect_planet_runtime())
+    }
     pub fn set_planet_grass_prepared(
         &mut self,
         config: Option<crate::planet::grass::Config>,
@@ -3349,6 +3374,11 @@ impl Engine {
             Command::SetPlanetGrass { config, sources } => {
                 return self.set_planet_grass_prepared(config, sources, None);
             }
+            Command::QueryPlanetPlacement {config,pose,offset_meters} => {
+                return Ok(json!({"pose":crate::planet::runtime::ground_pose(&config,pose,offset_meters)?,
+                    "surface":"resident_triangles","world_changed":false}));
+            }
+            Command::LoadPlanetEnvironment {..} => return Err(invalid("Use project service to load environment")),
             Command::PreparePlanetGrass { .. } => {
                 return Err(invalid(
                     "Use the project service to prepare grass resources",

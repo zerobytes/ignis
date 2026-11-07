@@ -592,6 +592,7 @@ struct Params {
     domain: [u32; 4],
     shape: [[f32; 4]; 2],
     gradient: [f32; 4],
+    wind: [u32; 4],
 }
 #[derive(Default, serde::Serialize)]
 pub struct Stats {
@@ -632,6 +633,7 @@ pub(crate) struct Gpu {
     index_ranges: [std::ops::Range<u32>; LEVELS],
     heights_buffer: wgpu::Buffer,
     mask_buffer: wgpu::Buffer,
+    wind_stamp: Option<(u64,usize,u32,u32)>,
 }
 fn visible(lo: Vec3, hi: Vec3, vp: Mat4) -> bool {
     let row = vp.transpose();
@@ -799,6 +801,8 @@ impl Gpu {
             domain: [0; 4],
             shape: [[0.; 4]; 2],
             gradient: [0.; 4],
+            wind: [pack.tiles[0]*pack.tiles[1]*if pack.continuous.is_some(){LEVELS as u32}else{1},
+                pack.tiles[0]+1,0,0],
         };
         if let Some(c) = &pack.continuous {
             params.grid[3] = 1 | if c.plant_mask.is_some() { 2 } else { 0 };
@@ -977,7 +981,7 @@ impl Gpu {
         let create = || {
             device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("IGFLD1 visible block commands"),
-                size: block_bytes.max(16),
+                size: (block_bytes + u64::from(pack.tiles[0]+1)*u64::from(pack.tiles[1]+1)*16).max(16),
                 usage: wgpu::BufferUsages::VERTEX
                     | wgpu::BufferUsages::STORAGE
                     | wgpu::BufferUsages::COPY_DST,
@@ -1165,6 +1169,7 @@ impl Gpu {
             index_ranges,
             heights_buffer: heights,
             mask_buffer: occupancy,
+            wind_stamp: None,
         })
     }
     pub fn update_planet(
@@ -1196,6 +1201,35 @@ impl Gpu {
             self.params.metric[0] = self.pack.origin[0];
             self.params.metric[1] = self.pack.origin[1];
         }
+        self.params.wind[2] = u32::from(frame.wind.is_some());
+        if let Some(wind) = &frame.wind {
+            let stamp = (wind.time.to_bits(),Arc::as_ptr(&wind.field) as usize,
+                frame.pack.origin[0].to_bits(),frame.pack.origin[1].to_bits());
+            if self.wind_stamp != Some(stamp) {
+                let snapshot = wind.field.at_time(wind.time);
+                let mut grid = Vec::<[f32;4]>::with_capacity(((self.pack.tiles[0]+1)*(self.pack.tiles[1]+1)) as usize);
+                for z in 0..=self.pack.tiles[1] {
+                    for x in 0..=self.pack.tiles[0] {
+                        let cx = (x*SIDE).min(self.pack.tiles[0]*SIDE-1);
+                        let cz = (z*SIDE).min(self.pack.tiles[1]*SIDE-1);
+                        let k = ((cz/SIDE)*self.pack.tiles[0]+cx/SIDE)*SIDE*SIDE+(cz%SIDE)*SIDE+cx%SIDE;
+                        let local = glam::DVec3::new(
+                            f64::from(self.pack.origin[0]+(x*SIDE) as f32*self.pack.spacing),
+                            f64::from(self.pack.heights[k as usize]),
+                            f64::from(self.pack.origin[1]+(z*SIDE) as f32*self.pack.spacing));
+                        let velocity = wind.rotation.inverse()*snapshot.sample(wind.origin+wind.rotation*local);
+                        let horizontal = glam::DVec3::new(velocity.x,0.,velocity.z);
+                        let speed = horizontal.length();
+                        let bend = horizontal*(speed*wind.response/(1.+speed*speed*wind.response/0.45));
+                        grid.push([bend.x as f32,bend.z as f32,0.,0.]);
+                    }
+                }
+                let offset = u64::from(self.params.wind[0])*16;
+                queue.write_buffer(&self.blocks,offset,bytemuck::cast_slice(&grid));
+                queue.write_buffer(&self.shadow_blocks,offset,bytemuck::cast_slice(&grid));
+                self.wind_stamp = Some(stamp);
+            }
+        } else {self.wind_stamp=None;}
         self.params.transform = frame.transform.to_cols_array_2d();
         self.params.domain = [
             frame.config.seed,
@@ -1260,6 +1294,9 @@ impl Gpu {
             .map(|m| m * transform);
         for (i, b) in self.bounds.iter().enumerate() {
             let Some((lo, hi)) = b else { continue };
+            let margin = if self.params.wind[2]>0 {self.params.shape[0].into_iter().fold(0.,f32::max)*0.5} else {0.};
+            let lo = &(*lo-Vec3::splat(margin));
+            let hi = &(*hi+Vec3::splat(margin));
             let in_view = visible(*lo, *hi, vp);
             // This diagnostic selection is approximate, not a certified appearance bound.
             let d = (eye - eye.clamp(*lo, *hi)).length().max(0.1);

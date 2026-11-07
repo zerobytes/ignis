@@ -1,5 +1,5 @@
 struct FieldVertex { p: vec4<f32>, n: vec4<f32> };
-struct FieldParams {metric:vec4<f32>,grid:vec4<u32>,color:vec4<f32>,levels:array<vec4<u32>,6>,profile:array<vec4<f32>,2>,transform:mat4x4<f32>,domain:vec4<u32>,shape:array<vec4<f32>,2>,gradient:vec4<f32>};
+struct FieldParams {metric:vec4<f32>,grid:vec4<u32>,color:vec4<f32>,levels:array<vec4<u32>,6>,profile:array<vec4<f32>,2>,transform:mat4x4<f32>,domain:vec4<u32>,shape:array<vec4<f32>,2>,gradient:vec4<f32>,wind:vec4<u32>};
 struct BladeVertex {root:vec4<f32>,center:vec4<f32>};
 @group(1) @binding(0) var<storage,read> field_heights:array<f32>;
 @group(1) @binding(1) var<storage,read> field_vertices:array<FieldVertex>;
@@ -23,6 +23,17 @@ fn terrain_height(xz:vec2<f32>)->f32{
 }
 fn threshold(i:u32)->f32{
     if i<4u {return field.profile[0][i];}return field.profile[1].x;
+}
+// Grid samples come from the native solenoidal field, evaluated once per
+// spatial node. A continuous deformation keeps shared floral collars attached.
+fn field_bend(xz:vec2<f32>)->vec2<f32>{
+    let q=clamp((xz-field.metric.xy)/(field.metric.z*f32(field.grid.z)),vec2<f32>(0.0),vec2<f32>(field.grid.xy)-vec2<f32>(0.0001));
+    let p=vec2<u32>(floor(q));let t=fract(q);let k=field.wind.x+p.y*field.wind.y+p.x;
+    let a=bitcast<vec4<f32>>(field_commands[k]).xy;
+    let b=bitcast<vec4<f32>>(field_commands[k+1u]).xy;
+    let c=bitcast<vec4<f32>>(field_commands[k+field.wind.y]).xy;
+    let d=bitcast<vec4<f32>>(field_commands[k+field.wind.y+1u]).xy;
+    return mix(mix(a,b,t.x),mix(c,d,t.x),t.y);
 }
 fn field_surface(block:vec4<u32>,vertex:u32,shadow:bool)->VertexOut{
     let level=field.levels[block.w];let side=field.grid.z;let count=side/level.z;
@@ -81,6 +92,13 @@ fn field_surface(block:vec4<u32>,vertex:u32,shadow:bool)->VertexOut{
         let angle2=f32(h2>>16u)/65536.0*6.2831853;let c2=cos(angle2);let s2=sin(angle2);
         position=base+vec3<f32>(c2*p.x-s2*p.z,p.y,s2*p.x+c2*p.z);
         normal=normalize(vec3<f32>(c2*v.n.x-s2*v.n.z,v.n.y,s2*v.n.x+c2*v.n.z));
+        if field.wind.z>0u && !hidden && !excluded {
+            let bend=field_bend(xz);let h=max(position.y-base.y,0.0);
+            let compliance=clamp(h/0.9,0.0,1.0);
+            position+=vec3<f32>(bend.x*h*compliance,-0.5*dot(bend,bend)*h*compliance*compliance,bend.y*h*compliance);
+            normal.y-=dot(normal.xz,bend)*compliance*select(1.0,2.0,h<0.9);
+            normal=normalize(normal);
+        }
         let height=clamp((v.p.y-aux.root.y)/field.profile[1].w,0.0,1.0);
         color=field.color.xyz*aux.center.w*(0.94+f32(seed&255u)/255.0*0.12)*mix(0.68,1.06,sqrt(height));
         if field.domain.y>0u && v.p.w>0.0 {

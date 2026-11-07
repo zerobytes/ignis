@@ -1536,6 +1536,9 @@ impl Service {
                 let destination=self.write(path,&bytes)?;
                 json!({"path":destination,"bytes":bytes.len(),"prepared":true,"world_changed":false})
             }
+            Command::LoadPlanetEnvironment {path} => {
+                self.engine.load_planet_environment(&self.root,path)?
+            }
             Command::LoadPlanetRuntime{path}=>{
                 let config:crate::planet::runtime::Config=self.read(path)?;
                 self.engine.execute(Command::SetPlanetRuntime{config:Some(Box::new(config))}.into())?
