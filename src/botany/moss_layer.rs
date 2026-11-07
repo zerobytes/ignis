@@ -55,13 +55,13 @@ impl Layer {
             || !self.edge_width_m.is_finite()
             || !(0.001..=10000.).contains(&self.edge_width_m)
             || !self.thickness_m.is_finite()
-            || !(0.005..=0.01).contains(&self.thickness_m)
+            || !(0.005..=10000.).contains(&self.thickness_m)
             || !matches!(self.resolution, 16 | 32 | 64 | 128 | 256 | 512 | 1024)
             || self.material.anatomy.is_some()
             || self.material.mapping != Mapping::Triplanar
         {
             return Err(invalid(
-                "Independent moss requires coverage/fragmentation0..1, positive finite scales, thickness5..10mm and a triplanar material",
+                "Independent moss requires coverage/fragmentation0..1, positive finite scales, thickness0.005..10000m and a triplanar material",
             ));
         }
         Procedural::runtime(self.material.clone()).validate()

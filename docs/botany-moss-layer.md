@@ -1,7 +1,7 @@
 # Independent moss layer
 
 The current authoring contract is a separate coating above intact bark, with
-noise-shaped patches, a five-to-ten-millimetre interior thickness, rounded edges
+noise-shaped patches, configurable interior thickness, rounded edges
 and its own reusable PBR texture. This replaces the legacy bark-tint/offset path
 for this workflow. Legacy pigment, granules and tuft tools remain readable and
 available; activating the independent layer explicitly clears legacy source moss
@@ -45,8 +45,12 @@ bark. Offset border polygons use projected ear clipping rather than assuming
 that an offset polygon remains convex. Where smooth extrusion folds, the local
 polygon uses its substrate face normal and small rounded bevel strips join the
 resulting split normals. This repair affects only the derived coating. Sub-precision fragments are
-omitted and unused derived vertices compacted. The five-to-ten-millimetre constraint applies to the
-interior; border transitions are necessarily thinner. The layer follows support
+omitted and unused derived vertices compacted. The default interior thickness is
+7.5 mm; numeric authoring now also accepts thicker cushions, such as 35 mm. The
+minimum remains 5 mm, and the finite scale envelope is 10,000 m, matching other
+source scales rather than imposing a 10 mm artistic ceiling. Existing saved
+values and the serialized data shape are unchanged. Border transitions are
+necessarily thinner. The layer follows support
 normals; underlying bark vertices and its material are not displaced or recolored.
 The coating is an attached surface, not an independent watertight rigid solid.
 
@@ -123,3 +127,47 @@ Current local captures and inspection records are under `artifacts/moss-layer/`:
 current `current.scene.json` / `current.ignis-botany`. They are native renderer
 captures. Final human appearance acceptance, coating-aware LOD and population FPS
 remain pending; the synthesized material is not equal to the reference photoscan.
+
+## Larger cushions comparison (EAF-234)
+
+`python3 scripts/author_moss_comparison.py` retains the original ancestral tree
+and authors a second individual 85 m beside it. The ancestral grammar uses seed
+58392, retaining the 20 major scaffold curves and regenerating 49,250 fine branch
+and leaf curves. Age remains 180 years; radius, root configuration, bark and leaf
+materials retain the mature source settings. The cable-network seed also varies.
+The authored input files in `artifacts/moss-layer/` are never overwritten.
+
+| Parameter | Original | Companion |
+|---|---:|---:|
+| Interior thickness |7.5 mm|35 mm|
+| Requested coverage |30%|30%|
+| Patch scale |0.8 m|2.4 m|
+| Fragmentation |0.8|0.45|
+| Rounded edge width |25 mm|87.5 mm|
+| Edge darkening |40%|40%|
+
+Native authoring measured coverage 0.29999995 / 0.29999987 and maximum offsets
+7.5034 / 35.0028 mm (float-coordinate rounding). Coating geometry changes from
+1,492,322 vertices / 2,735,582 triangles to 453,562 vertices / 855,523 triangles:
+larger, less fragmented patches require fewer border fragments in this source.
+That geometry reduction is not a measured FPS guarantee for two complete trees.
+Fine moss detail remains the same independent, fixed PBR texture; no miniature
+leaf geometry or additional live shader noise is introduced.
+
+The stable scene, native source, settings, observations and captures are in
+`artifacts/moss-comparison/`. The neutral ground and directional shadow coverage
+expand to present both trees; light/material values otherwise remain unchanged.
+Open the navigable comparison with:
+
+```sh
+python3 scripts/open_plant_inspection.py --scene artifacts/moss-comparison/current.scene.json --eye 42.5 45 155 --target 42.5 14 0 --fov 50
+```
+
+The wider thickness control is numeric in Vegetation and uses the same backend
+validation as MCP. Existing source values and geometry remain unchanged until an
+explicit source operation is requested. Release compilation, native authoring and
+captured appearance are separate from human acceptance of this companion.
+The two-tree native window was opened with flight/WASD active and visually
+inspected. Its title showed roughly 14–16 FPS in the wide view, rather than the
+roughly 40 FPS the user reported for one tree. This is a brief UI observation,
+not a controlled comparison of identical views or a claim of population readiness.
