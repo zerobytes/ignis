@@ -468,6 +468,17 @@ impl Profile {
         let mut populations: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
         let mut windows: BTreeMap<usize, Vec<[f64; 2]>> = BTreeMap::new();
         let mut incoming: BTreeMap<usize, f64> = BTreeMap::new();
+        let analytic_crown = self
+            .settings
+            .cable_network
+            .as_ref()
+            .is_some_and(|cfg| cfg.analytic_crown);
+        let fork_hosts: BTreeSet<_> = self
+            .rules
+            .iter()
+            .filter(|r| r.connection == Connection::Fork)
+            .filter_map(|r| r.parent.as_deref())
+            .collect();
         for rule in &self.rules {
             let hosts = rule.parent.as_ref().map_or_else(
                 || vec![None],
@@ -503,7 +514,14 @@ impl Profile {
                     // Search insertion positions within the authored interval;
                     // never reduce counts/radii or replace a graft with glued shells.
                     let mut child_start = 0.;
-                    if self.settings.cable_network.is_none()
+                    let field_stem = analytic_crown
+                        && host.is_some_and(|i| {
+                            organs[i].parent.is_none()
+                                && organs.iter().position(|o| {
+                                    o.parent.is_none() && matches!(o.shape, Shape::Axis { .. })
+                                }) == Some(i)
+                        });
+                    if (self.settings.cable_network.is_none() || analytic_crown && !field_stem)
                         && rule.connection == Connection::Graft
                         && matches!(rule.shape, Shape::Axis { .. })
                         && let Some(parent) = host
@@ -526,10 +544,15 @@ impl Profile {
                                 }
                                 _ => 1.,
                             };
-                            let r = radius(&support.shape)
-                                * taper
-                                * self.settings.radius
-                                * self.settings.crown_width.max(1.);
+                            // Convert the physical radial gain to conservative
+                            // source-curve collar spans under anisotropic scale.
+                            // Legacy non-network profiles retain their old path.
+                            let radial_gain = if analytic_crown {
+                                self.settings.radius / self.settings.crown_width.min(1.)
+                            } else {
+                                self.settings.radius * self.settings.crown_width.max(1.)
+                            };
+                            let r = radius(&support.shape) * taper * radial_gain;
                             if rule
                                 .parent_radius_m
                                 .is_some_and(|range| r < range.min || r > range.max)
@@ -543,8 +566,22 @@ impl Profile {
                                 * stature
                                 * rule.length_envelope.at(candidate);
                             let own_start = 2.5 * r / child_length;
+                            let end = if analytic_crown
+                                && rule
+                                    .parent
+                                    .as_deref()
+                                    .is_some_and(|id| fork_hosts.contains(id))
+                            {
+                                let tip = match support.shape {
+                                    Shape::Axis { tip_ratio, .. } => tip_ratio,
+                                    _ => 1.,
+                                };
+                                1. - 2.5 * radius(&support.shape) * tip * radial_gain / len
+                            } else {
+                                1.
+                            };
                             if a > start
-                                && b < 1.
+                                && b < end
                                 && own_start < 0.8
                                 && windows
                                     .get(&parent)
@@ -558,6 +595,21 @@ impl Profile {
                         u = candidate;
                         child_start = start;
                         windows.entry(parent).or_default().push(window);
+                    }
+                    if analytic_crown
+                        && rule.connection == Connection::Fork
+                        && !field_stem
+                        && let Some(parent) = host
+                    {
+                        let support = &organs[parent];
+                        let tip = match support.shape {
+                            Shape::Axis { tip_ratio, .. } => tip_ratio,
+                            _ => 1.,
+                        };
+                        let len =
+                            rule.length_m.draw(seed, &id, 8) * stature * rule.length_envelope.at(u);
+                        child_start = 2.5 * radius(&support.shape) * tip * self.settings.radius
+                            / (self.settings.crown_width.min(1.) * len);
                     }
                     // Radius eligibility applies to every organ population,
                     // including sheath/leaf rules and cable-network species.
