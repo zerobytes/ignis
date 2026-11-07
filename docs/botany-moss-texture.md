@@ -114,3 +114,28 @@ The recipe uses the existing eight-layer budget. Fixed sample storage is unchang
 (67,108,848 CPU bytes including mips); additional shoot evaluation is offline.
 No new runtime algorithm, allocation/cache format, I/O path, lock or geometry was
 introduced. No frame-rate claim follows from this material change.
+
+
+### Approved direction and darker replacement
+
+The user approved the dense, high-contrast candidate and requested darker
+recesses followed by replacement of the current moss. Substrate and underlayer
+RGB are now multiplied by 0.2: base (0.0003, 0.0008, 0.00008), underlayer
+(0.0024, 0.0052, 0.0005). Shoot colors, height, occlusion and coverage stay the
+same. The baseline swatch now represents the approved candidate before this
+additional darkening.
+
+`Musgo florestal` now reads the canonical forest recipe embedded in the binary,
+parsed once during authoring and cloned for callers. Both ancestral species
+profiles use that recipe, and the world gallery authoring command applies it
+explicitly when creating a new gallery. This is an authorized default replacement;
+existing saved scenes still need an explicit source-owned material update.
+
+`python3 scripts/apply_moss_material.py` updates the current prepared world
+scene through `set_moss_layer` and `prepare_world_moss`, then saves the scene and
+owning botanical sources. Its default scene is
+`artifacts/world-moss-gallery/current.scene.json`. Prepared geometry is eligible
+for reuse because material is separate from the geometry key. Native readiness
+checks remain active; the command records actual cache decisions and produces
+base/detail captures. No shade/lighting change or new runtime rendering work is
+required. Reopen an already-running editor to load the updated preset and scene.

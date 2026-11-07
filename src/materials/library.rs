@@ -55,77 +55,17 @@ impl Preset {
         };
         match self {
             Self::Moss => {
-                r.plane = super::Plane::Xz;
-                r.tile_size = [1.; 2];
-                r.anti_tiling = Some(Default::default());
-                // Centimetre shoots remain readable between the broad coating
-                // cushions and sub-centimetre fibres. Existing saved recipes
-                // keep their own fields; this only changes newly authored moss.
-                r.height_m = 0.0025;
-                r.relief = Relief::Bump;
-                r.normal_filter = NormalFilter::Pixel;
-                r.base = surface([0.012, 0.021, 0.006], 0.97, 0., 0.08);
-                r.base.response[3] = 0.65;
-                r.layers.push(Layer {
-                    frequency: [4, 4],
-                    octaves: 2,
-                    warp: 0.12,
-                    threshold: [0.2, 0.8],
-                    target: surface([0.065, 0.10, 0.022], 0.94, 0., 0.3),
-                    ..Default::default()
-                });
-                r.layers.push(Layer {
-                    field: Field::Moss,
-                    frequency: [14, 14],
-                    octaves: 1,
-                    warp: 0.035,
-                    threshold: [0.06, 0.75],
-                    target: surface([0.12, 0.19, 0.036], 0.88, 0., 0.92),
-                    ..Default::default()
-                });
-                r.layers.push(Layer {
-                    field: Field::Moss,
-                    frequency: [29, 29],
-                    seed: 1723,
-                    octaves: 1,
-                    warp: 0.025,
-                    threshold: [0.08, 0.8],
-                    strength: 0.6,
-                    target: surface([0.16, 0.23, 0.047], 0.91, 0., 0.85),
-                    ..Default::default()
-                });
-                // Broad dark pockets cross the shoots instead of outlining a
-                // regular cell lattice. They remain visible in lower mips.
-                r.layers.push(Layer {
-                    frequency: [7, 7],
-                    octaves: 2,
-                    seed: 431,
-                    warp: 0.09,
-                    threshold: [0.55, 0.78],
-                    strength: 0.85,
-                    target: surface([0.008, 0.017, 0.004], 0.98, 0., 0.12),
-                    ..Default::default()
-                });
-                r.layers.push(Layer {
-                    frequency: [5, 5],
-                    octaves: 2,
-                    seed: 811,
-                    threshold: [0.48, 0.8],
-                    strength: 0.32,
-                    target: surface([0.095, 0.10, 0.026], 0.96, 0., 0.42),
-                    ..Default::default()
-                });
-                r.layers.push(Layer {
-                    field: Field::Moss,
-                    frequency: [71, 71],
-                    seed: 3187,
-                    octaves: 1,
-                    warp: 0.018,
-                    threshold: [0.1, 0.85],
-                    strength: 0.22,
-                    target: surface([0.14, 0.20, 0.034], 0.92, 0., 0.8),
-                    ..Default::default()
-                });
+                // One editable source for the UI/MCP preset and botanical layers.
+                // Parse once in authoring; fixed materials still bake off-frame.
+                static FOREST: std::sync::OnceLock<Recipe> = std::sync::OnceLock::new();
+                return FOREST
+                    .get_or_init(|| {
+                        serde_json::from_str(include_str!(
+                            "../../assets/materials/moss/forest.recipe.json"
+                        ))
+                        .expect("embedded forest moss recipe must be valid")
+                    })
+                    .clone();
             }
             Self::Stone => {
                 r.base = surface([0.12, 0.105, 0.085], 0.95, 0., 0.05);
