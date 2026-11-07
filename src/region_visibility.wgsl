@@ -50,7 +50,9 @@ fn visible(r:Region, world:mat4x4<f32>)->bool {
         else if tile==4.0 {d=textureLoad(fine,vec2<i32>(x,y),0).x;}
         else {d=textureLoad(coarse,vec2<i32>(x,y),0).x;}
         // One uncovered tile already proves that this bound cannot be rejected.
-        if nearest*1.00001>=d || candidate<=p.view.z-p.view.w*d+0.00000048 {return true;}
+        let occluder=p.view.z-p.view.w*d;
+        let tied=select(candidate<=occluder+0.00000048,candidate>=occluder-0.00000048,p.view.w<0.0);
+        if nearest*1.00001>=d || tied {return true;}
     }}
     return false;
 }

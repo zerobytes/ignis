@@ -34,7 +34,9 @@ fn visible(b:Bound)->bool {
         else {d=textureLoad(tiles,vec2<i32>(x,y),0).x;}
         // Stop at the first uncovered or ambiguous tile. Large close bounds
         // usually fail immediately; fully covered objects can now be rejected.
-        if b.nearest*1.00001>=d || candidate<=b.a-b.b*d+0.00000048 {return true;}
+        let occluder=b.a-b.b*d;
+        let tied=select(candidate<=occluder+0.00000048,candidate>=occluder-0.00000048,b.b<0.0);
+        if b.nearest*1.00001>=d || tied {return true;}
     }}
     // Relative depth guard works with reverse-Z, unlike a fixed normal-Z epsilon.
     // Every tile passed both reciprocal and actual main-depth tie guards.

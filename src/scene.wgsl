@@ -1174,9 +1174,9 @@ struct AtmosphereOut {
     @builtin(position) clip: vec4<f32>,
     @location(0) ray: vec3<f32>,
 };
-@vertex fn vs_atmosphere(@builtin(vertex_index) index: u32) -> AtmosphereOut {
+fn atmosphere_vertex(index:u32,reverse:bool) -> AtmosphereOut {
     let points = array<vec2<f32>, 3>(vec2<f32>(-1.0,-1.0), vec2<f32>(3.0,-1.0), vec2<f32>(-1.0,3.0));
-    let clip = vec4<f32>(points[index], select(1.0,0.0,globals.planet_optics.x>0.0), 1.0);
+    let clip = vec4<f32>(points[index], select(1.0,0.0,reverse), 1.0);
     var out: AtmosphereOut;
     out.clip = clip;
     out.ray = globals.atmosphere_forward.xyz + clip.x * globals.atmosphere_right.xyz + clip.y * globals.atmosphere_up.xyz;
@@ -1184,6 +1184,8 @@ struct AtmosphereOut {
 }
 // Exact path through a homogeneous finite spherical shell, clipped by the first
 // rendered surface. Normalized radius avoids subtracting astronomical squares.
+@vertex fn vs_atmosphere(@builtin(vertex_index) index:u32)->AtmosphereOut {return atmosphere_vertex(index,globals.planet_optics.x>0.0);}
+@vertex fn vs_atmosphere_reverse(@builtin(vertex_index) index:u32)->AtmosphereOut {return atmosphere_vertex(index,true);}
 fn planet_air_path(ray:vec3<f32>,limit:f32)->f32 {
     let eta=globals.planet_optics.y;
     let top=globals.planet_optics.z;

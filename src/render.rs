@@ -328,6 +328,20 @@ pub struct RenderFrame {
     pub selection: Option<RenderBox>,
     pub selection_mesh: Option<String>,
 }
+impl RenderFrame {
+    /// Re-evaluate after editor/game overlays. Unsupported passes restore forward depth.
+    pub fn resolve_automatic_depth(&mut self) {
+        if self.meshes.horizon_distance.is_some()
+            && self.planet_air.is_none()
+            && !self.meshes.canonical_planet
+        {
+            let reverse = Clip::automatic_local(self);
+            if let Some(clip) = &mut self.clip {
+                clip.reverse_z = reverse;
+            }
+        }
+    }
+}
 #[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Clip {
@@ -338,6 +352,43 @@ pub struct Clip {
 impl Clip {
     pub(crate) fn inspection_reverse_requested() -> bool {
         std::env::var("IGNIS_INSPECTION_REVERSE_Z").is_ok_and(|v| v == "1")
+    }
+    /// Precise local-world depth is automatic only when every camera pass supports it.
+    pub(crate) fn automatic_local(frame: &RenderFrame) -> bool {
+        frame.meshes.horizon_distance.is_some()
+            && frame.planet_air.is_none()
+            && !frame.meshes.canonical_planet
+            && frame.distant_meshes.is_empty()
+            && frame.mesh_lods.packs.is_empty()
+            && frame.mesh_lods.generic.is_none()
+            && frame.selection.is_none()
+            && frame.selection_mesh.is_none()
+            && frame.particles.samples.is_empty()
+            && !crate::screen_occlusion::Occlusion::requested()
+            && frame.vision_guides.is_empty()
+            && frame.hearing_guides.is_empty()
+            && frame.noise_guides.is_empty()
+            && frame.route_guides.is_empty()
+            && frame
+                .light
+                .atmosphere
+                .and_then(|a| a.edge_softness)
+                .is_none_or(|e| !e.active())
+            && frame.meshes.materials.iter().all(|m| {
+                m.transmission == 0.
+                    && m.surface.as_ref().is_none_or(|s| {
+                        s.mode == crate::materials::BlendMode::Opaque && s.coverage.is_none()
+                    })
+            })
+            && ![
+                "IGNIS_HORIZON_FIELD",
+                "IGNIS_HORIZON_OBJECTS",
+                "IGNIS_HORIZON_PROXIES",
+                "IGNIS_HORIZON_MICROGEOMETRY",
+            ]
+            .iter()
+            .any(|k| std::env::var_os(k).is_some())
+            && std::env::var("IGNIS_HORIZON_DEPTH").as_deref() != Ok("forward")
     }
     pub(crate) fn validate(self) -> crate::model::Result<()> {
         if !self.near.is_finite()
@@ -533,6 +584,7 @@ pub struct Renderer {
     instanced: crate::render_instances::Gpu,
     collective: Option<crate::collective_lod::Gpu>,
     visibility: crate::render_visibility::Visibility,
+    camera_depth: serde_json::Value,
     visibility_enabled: bool,
     occlusion_enabled: bool,
     distant_buffer: wgpu::Buffer,
@@ -958,8 +1010,7 @@ impl Renderer {
             })
         };
         let pipeline = camera_pipeline(false);
-        let inspection_pipeline =
-            Clip::inspection_reverse_requested().then(|| camera_pipeline(true));
+        let inspection_pipeline = Some(camera_pipeline(true));
         let transparent_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("native transparent surfaces"),
             layout: Some(&pipeline_layout),
@@ -1086,7 +1137,7 @@ impl Renderer {
             layout: Some(&pipeline_layout),
             vertex: wgpu::VertexState {
                 module: &shader,
-                entry_point: Some("vs_atmosphere"),
+                entry_point: Some("vs_atmosphere_reverse"),
                 compilation_options: Default::default(),
                 buffers: &[],
             },
@@ -1230,6 +1281,7 @@ impl Renderer {
             instanced,
             collective: None,
             visibility: Default::default(),
+            camera_depth: serde_json::json!({"mode":"not_drawn"}),
             visibility_enabled: true,
             occlusion_enabled: !std::env::var("IGNIS_HORIZON_OCCLUSION").is_ok_and(|v| v == "0"),
             guides: GuideCache::default(),
@@ -1468,9 +1520,25 @@ impl Renderer {
     pub fn set_precise_lod_projection(&mut self, enabled: bool) {
         self.distant.precise_projection = enabled;
     }
+    /// Resolve final pass compatibility after game/editor overlays and backend adapters.
+    pub fn resolve_automatic_depth(&self, frame: &mut RenderFrame) {
+        frame.resolve_automatic_depth();
+        if frame.meshes.horizon_distance.is_some()
+            && frame.planet_air.is_none()
+            && !frame.meshes.canonical_planet
+            && (self.surface_field.is_some()
+                || self.object_impostor.is_some()
+                || self.collective.is_some()
+                || self.instanced.has_microgeometry())
+        {
+            if let Some(clip) = &mut frame.clip {
+                clip.reverse_z = false;
+            }
+        }
+    }
     pub fn info(&self) -> serde_json::Value {
         let info = self.adapter.get_info();
-        serde_json::json!({"name":info.name,"backend":format!("{:?}",info.backend),"device_type":format!("{:?}",info.device_type),"environment_preparation":self.environment.stats(),"distant_selection":self.distant.stats,"mesh_lods":self.distant.lods.stats,"generic_lod":self.generic_lod.as_ref().map(|g|&g.stats),"instancing":self.instanced.stats,"collective_lod":self.collective.as_ref().map(|g|&g.stats),"object_impostor":self.object_impostor_info(),"planet_grass":self.planet_grass.as_ref().map(|(_,_,g)|&g.stats),"visibility":self.visibility.stats,"occlusion":self.instanced.occlusion.stats,"regional_visibility":self.instanced.regions.stats,"device_limits":{"max_buffer_bytes":self.device.limits().max_buffer_size,"max_material_binding_bytes":self.device.limits().max_storage_buffer_binding_size},"selection_outline":self.outline.info(),"atmospheric_edges":self.atmosphere_edges.info(),"screen_occlusion":self.screen_occlusion.info(),"world_ambient":self.world_ambient.stats,"transparency":self.transparency.info(),"particles":self.particles.inspect(),"shadow_cache":{"enabled":self.shadow_cache_enabled,"eligible":self.shadow_cache_eligible,"renders":self.shadow_renders,"hits":self.shadow_cache_hits,"dynamic_passes":self.shadow_dynamic_passes,"extra_depth_bytes":self.shadow_static.as_ref().map_or(0,|(size,_)|u64::from(*size)*u64::from(*size)*4)},"procedural_materials":{"storage_bytes":self.procedural_buffer.size(),"texture_bytes":self.fixed_materials.bytes,"texture_uploads":self.fixed_materials.uploads,"uploads":self.procedural_uploads,"materials":self.material_source.iter().filter(|m|m.procedural.is_some()).count()}})
+        serde_json::json!({"camera_depth":self.camera_depth,"name":info.name,"backend":format!("{:?}",info.backend),"device_type":format!("{:?}",info.device_type),"environment_preparation":self.environment.stats(),"distant_selection":self.distant.stats,"mesh_lods":self.distant.lods.stats,"generic_lod":self.generic_lod.as_ref().map(|g|&g.stats),"instancing":self.instanced.stats,"collective_lod":self.collective.as_ref().map(|g|&g.stats),"object_impostor":self.object_impostor_info(),"planet_grass":self.planet_grass.as_ref().map(|(_,_,g)|&g.stats),"visibility":self.visibility.stats,"occlusion":self.instanced.occlusion.stats,"regional_visibility":self.instanced.regions.stats,"device_limits":{"max_buffer_bytes":self.device.limits().max_buffer_size,"max_material_binding_bytes":self.device.limits().max_storage_buffer_binding_size},"selection_outline":self.outline.info(),"atmospheric_edges":self.atmosphere_edges.info(),"screen_occlusion":self.screen_occlusion.info(),"world_ambient":self.world_ambient.stats,"transparency":self.transparency.info(),"particles":self.particles.inspect(),"shadow_cache":{"enabled":self.shadow_cache_enabled,"eligible":self.shadow_cache_eligible,"renders":self.shadow_renders,"hits":self.shadow_cache_hits,"dynamic_passes":self.shadow_dynamic_passes,"extra_depth_bytes":self.shadow_static.as_ref().map_or(0,|(size,_)|u64::from(*size)*u64::from(*size)*4)},"procedural_materials":{"storage_bytes":self.procedural_buffer.size(),"texture_bytes":self.fixed_materials.bytes,"texture_uploads":self.fixed_materials.uploads,"uploads":self.procedural_uploads,"materials":self.material_source.iter().filter(|m|m.procedural.is_some()).count()}})
     }
     pub fn draw(
         &mut self,
@@ -1542,17 +1610,16 @@ impl Renderer {
             clip.validate()?;
         }
         let reverse = scene.clip.is_some_and(|c| c.reverse_z);
-        let ordinary_reverse = reverse
-            && Clip::inspection_reverse_requested()
-            && scene.planet_air.is_none()
-            && !scene.meshes.canonical_planet;
+        self.camera_depth = serde_json::json!({"mode":if reverse {"reversed"}else{"forward"},"clip":scene.clip,"automatic_local_compatible":Clip::automatic_local(scene),"local_horizon":scene.meshes.horizon_distance.is_some()});
+        let ordinary_reverse =
+            reverse && scene.planet_air.is_none() && !scene.meshes.canonical_planet;
         anyhow::ensure!(
             scene.particles.samples.is_empty() || (!reverse && scene.planet_air.is_none()),
             "Particle sprites require the ordinary metre-frame adapter"
         );
         if reverse {
             anyhow::ensure!(
-                scene.boxes.is_empty()
+                (ordinary_reverse || scene.boxes.is_empty())
                     && (ordinary_reverse || scene.meshes.draws.iter().all(|d| d.shared))
                     && (ordinary_reverse || scene.light.shadow.is_none())
                     && scene.selection.is_none()
@@ -1584,9 +1651,7 @@ impl Renderer {
             );
             if ordinary_reverse {
                 anyhow::ensure!(
-                    self.surface_field.is_none()
-                        && scene.meshes.planet_grass.is_none()
-                        && self.object_impostor.is_none(),
+                    self.surface_field.is_none() && self.object_impostor.is_none(),
                     "Inspection reversed depth requires ordinary opaque shared meshes"
                 );
             }
@@ -1727,10 +1792,7 @@ impl Renderer {
             &self.visibility,
             width,
             height,
-            self.occlusion_enabled
-                && !reverse
-                && !scene.meshes.canonical_planet
-                && scene.planet_air.is_none(),
+            self.occlusion_enabled && !scene.meshes.canonical_planet && scene.planet_air.is_none(),
             self.collective
                 .as_ref()
                 .map_or(0, |g| g.stats.candidate_triangles_replaced),
@@ -2251,7 +2313,10 @@ impl Renderer {
             field.prepare(&self.queue, &scene.camera, width, height, &scene.light);
         }
         if let Some(grass) = &scene.meshes.planet_grass {
-            anyhow::ensure!(!reverse, "Regional grass uses the transported local view");
+            anyhow::ensure!(
+                !reverse || ordinary_reverse,
+                "Regional grass needs a local camera"
+            );
             if self
                 .planet_grass
                 .as_ref()
@@ -2260,18 +2325,18 @@ impl Renderer {
                 self.planet_grass = Some((
                     grass.source_hash,
                     grass.config,
-                    crate::surface_field::Gpu::new_with_template_sharing(
+                    crate::surface_field::Gpu::new(
                         &self.device,
                         &self.queue,
                         &self.shadow_layout,
                         &self.depth_layout,
                         self.scene_format,
                         grass.pack.clone(),
-                        grass.config.rendering.shared_templates,
                     )?,
                 ));
             }
             let field = &mut self.planet_grass.as_mut().unwrap().2;
+            field.set_reverse_depth(reverse);
             field.update_planet(&self.queue, grass)?;
             field.prepare(&self.queue, &scene.camera, width, height, &scene.light);
         } else {

@@ -8,7 +8,11 @@ pub(crate) fn depth_parameters(clip: Option<crate::render::Clip>) -> [f32; 3] {
     let (near, far) = clip.map_or((0.05, 30000.), |c| (c.near, c.far));
     let metric = 0.05001 * (near / 0.05).min(1.);
     let a = far / (far - near);
-    [a, near * a / metric, metric]
+    if clip.is_some_and(|c| c.reverse_z) {
+        [-near / (far - near), -near * a / metric, metric]
+    } else {
+        [a, near * a / metric, metric]
+    }
 }
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
