@@ -24,6 +24,7 @@ pub mod lifecycle;
 pub mod lod;
 pub mod moss_layer;
 pub mod moss_habitat;
+pub mod moss_world;
 pub mod production;
 mod reproduction;
 pub mod root_crown;
@@ -35,7 +36,7 @@ pub(crate) mod surface_clocks;
 pub mod wood_bundle;
 pub mod wood_details;
 pub mod wood_surface;
-pub const VERSION: u16 = 33;
+pub const VERSION: u16 = 34;
 pub const LIVING_SCENE_VERSION: u32 = 121;
 fn one() -> f64 {
     1.
@@ -299,6 +300,10 @@ pub enum ManualPolicy {
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Operation {
+    ClearWorldMoss { #[serde(default)] prefixes:Vec<String> },
+    SetWorldMossEnvironment { #[serde(default)] prefixes:Vec<String>, environment:moss_world::Environment },
+    PrepareWorldMoss { #[serde(default)] targets:Vec<moss_world::Target> },
+    InspectWorldMoss { #[serde(default)] prefixes:Vec<String>, #[serde(default)] require_ready:bool },
     DescribeSpecies { prefix: String },
     SaveSpecies { prefix: String, path: String },
     LoadSpecies {
@@ -844,6 +849,7 @@ impl Recipe {
             if layer.edge_darkening>0. && self.version<29 {return Err(invalid("Intrinsic moss edge shading requires botanical recipe29"));}
             if layer.relief.is_some() && self.version < 32 { return Err(invalid("Geometric moss cushions require botanical recipe32")); }
             if layer.habitat.is_some() && self.version < 33 { return Err(invalid("Environmental moss placement requires botanical recipe33")); }
+            if layer.world.is_some() && self.version < 34 {return Err(invalid("World moss preparation requires recipe34"));}
             layer.validate()?;
             if s.surface.as_ref().is_some_and(|p| p.moss.is_some()) {
                 return Err(invalid(
@@ -1092,6 +1098,9 @@ pub fn validate_scene(scene: &crate::model::Scene) -> Result<()> {
         if recipe.individual.is_some() && scene.version < species::SCENE_VERSION {
             return Err(invalid("Species individuals require scene134"));
         }
+        if recipe.settings.moss_layer.as_ref().is_some_and(|m| m.world.is_some()) && scene.version < moss_world::SCENE_VERSION {
+            return Err(invalid("World moss preparation requires scene138"));
+        }
         if recipe.settings.moss_layer.as_ref().is_some_and(|m| m.habitat.is_some()) && scene.version < moss_habitat::SCENE_VERSION {
             return Err(invalid("Environmental moss placement requires scene137"));
         }
@@ -1135,6 +1144,11 @@ pub fn validate_scene(scene: &crate::model::Scene) -> Result<()> {
         }
         if recipe.living.is_some() && scene.version < LIVING_SCENE_VERSION {
             return Err(invalid("Living plants require scene121"));
+        }
+        if let Some(world)=recipe.settings.moss_layer.as_ref().and_then(|m|m.world.as_ref()) {
+            if world.prepared.iter().any(|p|p.target.prefix!=recipe.prefix) {
+                return Err(invalid("World moss preparation source prefix mismatch"));
+            }
         }
         for id in recipe.all_parts() {
             if !owned.insert(id.clone())

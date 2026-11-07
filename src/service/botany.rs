@@ -30,6 +30,18 @@ impl Service {
             p.moss = None;
         }
         next.validate()?;
+        if old.settings.moss_layer.as_ref().is_some_and(|m|m.world.is_some()) {
+            if preview {return Err(invalid("Apply world moss settings, then run explicit world preparation"));}
+            if next.settings.moss_layer.as_ref().is_none_or(|m|m.world.is_none()) {
+                return Err(invalid("Return to local moss mode before removing the layer"));
+            }
+            for p in &mut next.settings.moss_layer.as_mut().unwrap().world.as_mut().unwrap().prepared {p.stale=true;}
+            let mut recipes=self.engine.scene.botany.clone();
+            recipes.retain(|r|r.prefix!=prefix);recipes.push(next);
+            let result=self.engine.execute(Command::EditScene{edits:vec![SceneEdit::SetBotany{recipes}]}.into())?;
+            self.botany.revision=None;
+            return Ok(json!({"edit":result,"preparation_required":true,"generation_performed":false}));
+        }
         if let Some(profile) = &old.settings.surface
             && let Some(p) = &self
                 .engine
@@ -297,7 +309,16 @@ impl Service {
                 .iter()
                 .find(|i| &i.id == id)
                 .ok_or_else(|| invalid("Botanical instance missing"))?;
-            if instance != &baseline.document.instances[part] {
+            let mut expected=baseline.document.instances[part].clone();
+            if old.settings.moss_layer.as_ref().is_some_and(|m|m.world.is_some()) {
+                let wood=self.engine.scene.meshes.instances.iter().find(|i|i.id==old.parts()[0]).ok_or_else(||invalid("Botanical wood instance missing"))?;
+                if b::moss_world::Placement::of(instance)!=b::moss_world::Placement::of(wood) {
+                    return Err(invalid("Move wood and foliage together before editing a world-placed plant"));
+                }
+                b::moss_world::Placement::of(instance).apply(&mut expected);
+                expected.color=instance.color;
+            }
+            if instance != &expected {
                 return Err(invalid(
                     "Manual instance transform/color cannot be transported; undo or explicitly discard",
                 ));
@@ -330,6 +351,11 @@ impl Service {
         }
         for part in 2..baseline.document.assets.len() {
             let reference = &baseline.document.assets[part];
+            if reference.id.ends_with("_moss_layer") && old.settings.moss_layer.as_ref().is_some_and(|m|m.world.is_some()) {
+                // Placement-owned world coatings are saved with the scene, not
+                // transported as edits of the reusable botanical source.
+                continue;
+            }
             let current = self.engine.scene.meshes.asset(&reference.id)?;
             let mut comparison = current.clone();
             if policy == Policy::Preserve
@@ -446,11 +472,20 @@ impl Service {
         }
         recipe.validate()?;
         recipe.version = b::VERSION;
-        let recipe = self.botanical_preserve(recipe, policy)?;
+        let mut recipe = self.botanical_preserve(recipe, policy)?;
+        if let Some(world)=recipe.settings.moss_layer.as_mut().and_then(|m|m.world.as_mut()) {
+            for p in &mut world.prepared {p.stale=true;}
+        }
         let mut compiled = match prepared {
             Some((source, compiled)) if source == recipe => compiled,
             _ => bake::compile(&recipe)?,
         };
+        if recipe.settings.moss_layer.as_ref().is_some_and(|m|m.world.is_some()) {
+            if let Some(wood)=self.engine.scene.meshes.instances.iter().find(|i|i.id==recipe.parts()[0]) {
+                let placement=b::moss_world::Placement::of(wood);
+                for i in &mut compiled.document.instances {placement.apply(i);}
+            }
+        }
         compiled.document = self.botanical_materials(compiled.document, policy);
         let lod_settings = self
             .engine
@@ -861,6 +896,10 @@ impl Service {
                 let recipe = self.botanical_recipe(prefix)?;
                 b::cable_network::inspect(&recipe, *include_graph)
             }
+            Op::ClearWorldMoss {prefixes}=>self.clear_world_moss(prefixes),
+            Op::SetWorldMossEnvironment {prefixes,environment}=>self.set_world_moss_environment(prefixes,environment),
+            Op::PrepareWorldMoss {targets}=>self.prepare_world_moss(targets),
+            Op::InspectWorldMoss {prefixes,require_ready}=>self.inspect_world_moss(prefixes,*require_ready),
             Op::SetMossLayer {
                 prefix,
                 settings,
@@ -1367,15 +1406,18 @@ impl Service {
                 if !path.ends_with(".ignis-botany") {
                     return Err(invalid("Botanical source requires .ignis-botany suffix"));
                 }
-                let recipe =
+                let mut recipe =
                     self.botanical_preserve(self.botanical_recipe(prefix)?, Policy::Preserve)?;
+                let world_mode=recipe.settings.moss_layer.as_mut().and_then(|m|m.world.as_mut());
+                let needs_world_prepare=world_mode.is_some();
+                if let Some(world)=world_mode {world.prepared.clear();}
                 bake::compile(&recipe)?;
                 let bytes = serde_json::to_vec(&recipe).map_err(io_error)?;
                 if bytes.len() > b::MAX_SOURCE_BYTES {
                     return Err(invalid("Botanical source exceeds32MiB"));
                 }
                 let output = self.write(path, &bytes)?;
-                Ok(json!({"path":output,"bytes":bytes.len(),"world_changed":false}))
+                Ok(json!({"path":output,"bytes":bytes.len(),"needs_world_prepare":needs_world_prepare,"world_changed":false}))
             }
             Op::Load { path, publish } => {
                 if !path.ends_with(".ignis-botany") {
@@ -1390,7 +1432,8 @@ impl Service {
                 if bytes.len() > b::MAX_SOURCE_BYTES {
                     return Err(invalid("Botanical source exceeds32MiB"));
                 }
-                let recipe: Recipe = serde_json::from_slice(&bytes).map_err(io_error)?;
+                let mut recipe: Recipe = serde_json::from_slice(&bytes).map_err(io_error)?;
+                if let Some(world)=recipe.settings.moss_layer.as_mut().and_then(|m|m.world.as_mut()) {world.prepared.clear();}
                 recipe.validate()?;
                 if *publish {
                     self.botanical_publish(recipe, Policy::Preserve)
@@ -1436,6 +1479,9 @@ impl Service {
                         })
                         .map(|s| s.inspect())
                         .ok_or_else(|| invalid("No current botanical physical session"));
+                }
+                if recipe.settings.moss_layer.as_ref().is_some_and(|m|m.world.is_some()) {
+                    return Err(invalid("World moss is a prepared static snapshot; return to local moss before a botanical deformation session"));
                 }
                 let mut session = if let A::Start { settings } = action {
                     let recipe = self.botanical_preserve(recipe, Policy::Preserve)?;

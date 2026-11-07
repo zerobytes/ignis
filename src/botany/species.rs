@@ -742,6 +742,7 @@ impl Profile {
             return Err(invalid("Species generated no organs"));
         }
         let mut settings = self.settings.clone();
+        if let Some(world)=settings.moss_layer.as_mut().and_then(|m|m.world.as_mut()){world.prepared.clear();}
         settings.position = position.map(|v| v as f32);
         settings.age_years = Some(age);
         let first_axis = organs
@@ -759,7 +760,11 @@ impl Profile {
         }
         let mut recipe = Recipe {
             individual: Some(Individual {
-                profile: Arc::new(self.clone()),
+                profile: Arc::new({
+                    let mut dna=self.clone();
+                    if let Some(moss)=&mut dna.settings.moss_layer {moss.world=None;}
+                    dna
+                }),
                 seed: individual_seed,
                 layout_trial: trial,
             }),
@@ -1042,6 +1047,7 @@ pub fn infer(recipe: &Recipe) -> Result<Profile> {
         })
         .collect();
     let mut settings = recipe.settings.clone();
+    if let Some(moss)=&mut settings.moss_layer {moss.world=None;}
     settings.age_years = None;
     settings.position = [0.; 3];
     if let Some(surface) = &mut settings.surface {

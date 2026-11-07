@@ -153,6 +153,8 @@ pub struct Layer {
     pub relief: Option<Relief>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub habitat: Option<super::moss_habitat::Habitat>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub world: Option<super::moss_world::World>,
 }
 impl Default for Layer {
     fn default() -> Self {
@@ -171,6 +173,7 @@ impl Default for Layer {
             material,
             relief: None,
             habitat: None,
+            world: None,
         }
     }
 }
@@ -178,6 +181,7 @@ type CachedTextures = Mutex<Vec<(String, Arc<Procedural>)>>;
 static CACHE: OnceLock<CachedTextures> = OnceLock::new();
 impl Layer {
     pub fn validate(&self) -> Result<()> {
+        if let Some(world)=&self.world {world.validate()?;}
         if let Some(habitat) = &self.habitat { habitat.validate()?; }
         if let Some(relief) = &self.relief {
             relief.validate()?;
@@ -288,6 +292,11 @@ pub fn inspect(recipe: &Recipe, document: &meshes::Document) -> Result<Value> {
     let wood = &document.asset(&recipe.parts()[0])?.geometry;
     let coat = document.asset(&format!("{}_moss_layer", recipe.prefix))?;
     let g = &coat.geometry;
+    let domain_scale=settings.world.as_ref().and_then(|w|w.prepared.iter().find(|p|p.coating==coat.id))
+        .map_or(1.,|p|p.placement.scale);
+    let unscaled=g.material_coordinates.as_ref().filter(|_|domain_scale!=1.)
+        .map(|rest|rest.iter().map(|p|p.map(|v|v/domain_scale)).collect::<Vec<_>>());
+    let support=unscaled.as_ref().or(g.material_coordinates.as_ref());
     fn area(p: &[[f32; 3]], tri: &[[u32; 3]]) -> f64 {
         tri.iter()
             .map(|t| {
@@ -301,11 +310,11 @@ pub fn inspect(recipe: &Recipe, document: &meshes::Document) -> Result<Value> {
         0.
     } else {
         area(
-            g.material_coordinates.as_ref().unwrap_or(&g.positions),
+            support.unwrap_or(&g.positions),
             &g.triangles,
         )
     };
-    let max_height = g.material_coordinates.as_ref().map_or(0., |rest| {
+    let max_height = support.map_or(0., |rest| {
         rest.iter()
             .zip(&g.positions)
             .map(|(a, b)| {
@@ -313,7 +322,7 @@ pub fn inspect(recipe: &Recipe, document: &meshes::Document) -> Result<Value> {
             })
             .fold(0f64, f64::max)
     });
-    let edge_example = g.material_coordinates.as_ref().and_then(|rest| {
+    let edge_example = support.and_then(|rest| {
         rest.iter().zip(&g.positions).enumerate().filter_map(|(i,(a,b))| {
             let p=DVec3::from_array(a.map(f64::from));
             let q=DVec3::from_array(b.map(f64::from));
@@ -327,7 +336,7 @@ pub fn inspect(recipe: &Recipe, document: &meshes::Document) -> Result<Value> {
     let interior_offsets = g
         .material_edge
         .as_ref()
-        .zip(g.material_coordinates.as_ref())
+        .zip(support)
         .and_then(|(edge, rest)| {
             let mut lo = f64::INFINITY;
             let mut hi = 0f64;
@@ -361,11 +370,11 @@ pub fn inspect(recipe: &Recipe, document: &meshes::Document) -> Result<Value> {
                 "up_facing_area_m2":top,"mean_height_above_ground_m":(total>0.).then_some(height/total)})
         };
         serde_json::json!({"bark":distribution(&wood.positions,&wood.triangles),
-            "coating":distribution(g.material_coordinates.as_ref().unwrap_or(&g.positions),&g.triangles),
+            "coating":distribution(support.unwrap_or(&g.positions),&g.triangles),
             "method":"triangle-centroid area bins in source-local coordinates; sun-facing is orientation, not ray visibility",
             "placement":"baked; current scene light is not an input"})
     });
     Ok(
-        serde_json::json!({"settings":settings,"habitat_distribution":habitat_distribution,"bark_area_m2":total,"covered_bark_area_m2":covered,"covered_fraction":if total>0.{covered/total}else{0.},"coating_vertices":g.positions.len(),"coating_triangles":g.triangles.len(),"maximum_offset_m":max_height,"interior_offset_range_m":interior_offsets,"edge_example":edge_example,"bark_geometry_preserved":true,"texture_independent":true,"edge_weights":g.material_edge.as_ref().map(|e|e.len()),"edge_color_multiplier":1.-settings.edge_darkening,"world_changed":false}),
+        serde_json::json!({"settings":settings,"prepared_material_domain_scale":domain_scale,"maximum_prepared_world_offset_m":max_height*f64::from(domain_scale),"habitat_distribution":habitat_distribution,"bark_area_m2":total,"covered_bark_area_m2":covered,"covered_fraction":if total>0.{covered/total}else{0.},"coating_vertices":g.positions.len(),"coating_triangles":g.triangles.len(),"maximum_offset_m":max_height,"interior_offset_range_m":interior_offsets,"edge_example":edge_example,"bark_geometry_preserved":true,"texture_independent":true,"edge_weights":g.material_edge.as_ref().map(|e|e.len()),"edge_color_multiplier":1.-settings.edge_darkening,"world_changed":false}),
     )
 }

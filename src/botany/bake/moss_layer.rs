@@ -241,12 +241,11 @@ impl<'a> Output<'a> {
             .as_mut()
             .unwrap()
             .push(s.rest.as_vec3().to_array());
-        let frame = self.poses[s.organ].at(s.u);
-        self.bindings.push(Binding {
-            organ: s.organ,
-            u: s.u,
-            local: frame.local(DVec3::from_array(p.map(f64::from)) - frame.p),
-        });
+        if let Some(pose)=self.poses.get(s.organ) {
+            let frame=pose.at(s.u);
+            self.bindings.push(Binding {organ:s.organ,u:s.u,
+                local:frame.local(DVec3::from_array(p.map(f64::from))-frame.p)});
+        }
         self.vertex_sites.push(site);
         self.vertex_normals.push(n);
         self.vertex_map.insert(key, id);
@@ -328,8 +327,10 @@ impl<'a> Output<'a> {
             let p=s.rest+self.vertex_normals[i]*(s.height*relief.sample(s.rest,layer.seed));
             if !p.is_finite() {return Err(invalid("Moss cushion displacement must stay finite"));}
             self.geometry.positions[i]=p.as_vec3().to_array();
-            let f=self.poses[s.organ].at(s.u);
-            self.bindings[i].local=f.local(DVec3::from_array(self.geometry.positions[i].map(f64::from))-f.p);
+            if let Some(pose)=self.poses.get(s.organ) {
+                let f=pose.at(s.u);
+                self.bindings[i].local=f.local(DVec3::from_array(self.geometry.positions[i].map(f64::from))-f.p);
+            }
         }
         Ok(())
     }
@@ -472,22 +473,22 @@ pub(super) fn append(
         let original_nodes: Vec<Node> = wood
             .positions
             .iter()
-            .zip(&wood.vertices)
             .enumerate()
-            .map(|(index, (p, b))| {
+            .map(|(index, p)| {
+                let (organ,u)=wood.vertices.get(index).map_or((0,0.),|v|(v.organ,v.u));
                 let p64 = DVec3::from_array(p.map(f64::from));
-                let actual = common[&key(*p)].normalize_or_zero();
+                let actual = common.get(&key(*p)).copied().unwrap_or_default().normalize_or_zero();
                 let n = if actual.length_squared() > 0.9 {
                     actual
                 } else {
-                    skin.filter(|s| s.axes[b.organ])
+                    skin.filter(|s| s.axes[organ])
                         .map_or(normals[index].as_dvec3(), |s| s.normal_at(p64))
                 };
                 Node {
                     p: p64,
                     n,
-                    organ: b.organ,
-                    u: b.u,
+                    organ,
+                    u,
                 }
             })
             .collect();
