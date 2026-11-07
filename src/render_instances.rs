@@ -858,6 +858,7 @@ impl Gpu {
                 .and_then(|p| p.recipe.anatomy.as_ref())
                 .filter(|d| {
                     self.prepare_anatomy
+                        && !frame.meshes.dynamic_material_assets.contains(&asset.id)
                         && self.compact_vertices
                         && !self.reverse_z
                         && planet.is_none()

@@ -17,7 +17,7 @@ channels. Constant emission/transmission stays in material metadata instead of
 allocating or sampling an image. Float32 samples and editable recipes are not
 modified or removed from the CPU source.
 
-Three size classes (up to64,256,1024) avoid padding every small tile to the
+Three size classes (up to 64, 256 and 1024) avoid padding every small tile to the
 largest image in a scene. Within a class, smaller tiles repeat periodically in
 their slice; scaled coordinates and the authored mip chain retain their native
 sample frequency. No mip generation or field evaluation occurs per frame.
@@ -60,7 +60,10 @@ are not rewritten. Multiple instances reuse the same prepared geometry.
 This interpolation approximates the original per-fragment chart selection;
 large/coarse triangles or rapidly varying fields can differ. Diagnostic anatomy,
 legacy embedded moss, masked/transparent surfaces, nonshared deforming streams,
-planet clipping and selected LOD representations retain the original path. A
+and actively playing botanical mechanical overlays (including rigless shared
+uploads) retain the original material lookup. The session marks only its own
+assets dynamic, so they never rebuild static charts at each mechanical step.
+Planet clipping and selected LOD representations also retain the original path. A
 separate moss mesh with triplanar material uses the shared image preparation.
 Existing wind/physics/editing functionality is preserved through that fallback;
 this increment does not claim the same cost for actively deforming plants.
@@ -99,7 +102,7 @@ object impostors, planet optics and reverse depth retain their existing shadow
 draw path. Their implicit GPU changes are not assumed static. Dynamic CPU poses
 refresh through their vertex/instance inputs. `adapter.shadow_cache` separates
 base renders, reuse hits, dynamic passes and additional depth texture bytes.
-The base needs4bytes per shadow texel (16MiB at2048), and a GPU copy on reuse;
+The base needs 4 bytes per shadow texel (16MiB at 2048), and a GPU copy on reuse;
 it is not a claim of zero shadow work. `IGNIS_SHADOW_CACHE=0` forces the original
 drawing policy.
 
@@ -120,8 +123,8 @@ and source preparation must be distinguished from warm frame costs.
 ## Delivery evidence
 
 Measurements and visual captures use the current stable
-`artifacts/material-runtime/` directory, Apple M4Pro/Metal/release. The complete
-ancestral source retains7,798,753 plant triangles (+2 ground), without geometric
+`artifacts/material-runtime/` directory, Apple M4 Pro/Metal/release. The complete
+ancestral source retains 7,798,753 plant triangles (+2 ground), without geometric
 LOD substitutions. Short native offscreen observations:
 
 | Item | Historical/current-source baseline | Prepared presentation |
@@ -133,19 +136,19 @@ LOD substitutions. Short native offscreen observations:
 | PBR storage + image resources |139,117,328bytes|49,638,880bytes|
 | Allocated shared geometry |about866.7MB|733.3MB|
 
-The shadow base adds16,777,216bytes at2048 plus a GPU depth copy per frame. The
+The shadow base adds 16,777,216 bytes at 2048 plus a GPU depth copy per frame. The
 copy is outside the named pass timestamps, so the pass sum is not total frame
 time. These are short diagnostic samples with visible timing variation, not a
 statistical benchmark or a claim of Unreal FPS parity. The whole-view vertical
-FOV is converted from60.7degrees horizontal at16:9; initial exploratory captures
-with60.7vertical are not used as a matched-view comparison.
+FOV is converted from 60.7 degrees horizontal at16:9; initial exploratory captures
+with 60.7 vertical are not used as a matched-view comparison.
 
 `final-close.json`, `final-whole.json`, `motion.json`, `final-light.json` and
 `final-age.json` record the final native runs. Moving/removing a visible primitive
-caster retained static render count1 while dynamic passes continued; changing
-the sun refreshed the base (counts2/3), and age180→181 refreshed it again (count4).
-Age changed shared geometry uploads3→6 while fixed image uploads stayed1. The
-large age operation still takes roughly a minute, plus about9.6seconds for the
+caster retained static render count 1 while dynamic passes continued; changing
+the sun refreshed the base (counts 2/3), and age180→181 refreshed it again (count 4).
+Age changed shared geometry uploads 3→6 while fixed image uploads stayed 1. The
+large age operation still takes roughly a minute, plus about 9.6 seconds for the
 changed GPU geometry/charts: preparation is synchronous and is not suitable for
 regenerating this hero tree every frame. Source/IDs/chronological controls remain
 available; background/incremental growth preparation is not implemented here.
@@ -155,6 +158,12 @@ The cached and forced-full shadow close captures have identical PNG bytes
 Native captures of Birch, the three lawn variants and colored shrubs were also
 opened and inspected (`families.json`). This does not certify every material,
 active deformation path, camera or population size.
+
+An additional native mechanical-session inspection (`dynamics.json`) used a
+small anatomical plant: prepared triangles changed from 2,080 while static to
+zero while playing and after a physical step, then back to 2,080 on pause.
+The active editor overlay was captured too. The dynamic-asset marker is shared
+by game and editor presentation; unrelated static assets retain their charts.
 
 A native window was prepared for present-cadence inspection, but macOS was
 locked and the UI controller could not unlock it. The initial live observations

@@ -272,6 +272,7 @@ impl Graphics {
             }
             self.frame = Some(frame);
         }
+        service.mark_dynamic_materials(self.frame.as_mut().unwrap());
         if !service.engine.planet_active() {
             if let Some(camera) = &service.editor.current().camera {
                 self.frame.as_mut().unwrap().camera = camera.clone();

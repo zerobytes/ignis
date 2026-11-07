@@ -1500,6 +1500,9 @@ fn next_frame_generation() -> u64 {
 }
 #[derive(Default)]
 pub struct Frame {
+    /// Session overlays can replace geometry each mechanical step even without
+    /// a rig. Never compile static material charts for those active assets.
+    pub(crate) dynamic_material_assets: std::collections::BTreeSet<String>,
     /// Explicit finite planetary presentation; zero/absent retains legacy coverage.
     pub(crate) horizon_distance: Option<f32>,
     pub(crate) planet_grass: Option<crate::planet::grass::Frame>,

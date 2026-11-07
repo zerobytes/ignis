@@ -164,6 +164,7 @@ impl Service {
         })
     }
     pub fn update_game_frame(&self, frame: &mut RenderFrame) {
+        frame.meshes.dynamic_material_assets.clear();
         if let Ok(shared) = self.remote_state() {
             let state = shared.lock().unwrap();
             if crate::network::presentation::update(&state, frame, self.network_camera.as_ref())
@@ -184,6 +185,22 @@ impl Service {
             self.engine.update_render_frame_with_meshes(frame, overlay);
         } else {
             self.engine.update_render_frame(frame);
+        }
+        self.mark_dynamic_materials(frame);
+    }
+    pub(crate) fn mark_dynamic_materials(&self, frame: &mut RenderFrame) {
+        frame.meshes.dynamic_material_assets.clear();
+        if self.botany.revision == Some(self.engine.revision)
+            && let Some(session) = self.botany.physics.as_ref().filter(|s| s.playing)
+        {
+            frame.meshes.dynamic_material_assets.extend(
+                session
+                    .compiled
+                    .document
+                    .assets
+                    .iter()
+                    .map(|a| a.id.clone()),
+            );
         }
     }
     pub fn game_frame(&self) -> RenderFrame {
