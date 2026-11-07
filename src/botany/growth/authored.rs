@@ -367,7 +367,9 @@ pub fn adopt(old: &Recipe, t: &Timing, born: u64) -> Result<Plant> {
         version: 9,
         prefix: old.prefix.clone(),
         seed: old.source.seed,
-        maximum_nodes: sites.len() as u16,
+        maximum_nodes: u16::try_from(sites.len()).map_err(|_| {
+            invalid("Authored chronology cannot represent more than65535 primary branch sites")
+        })?,
         interval: t.branch_interval_days,
         schedule: Schedule {
             period: 365,
