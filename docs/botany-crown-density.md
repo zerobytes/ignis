@@ -214,3 +214,68 @@ no new engine build, automated tests or harness were required or run. The
 five-tree scene was saved and reopened in a replacement navigable preview; the
 separate original-tree window was preserved. Source files and scene outputs
 replace the current paths rather than accumulating scene/build copies.
+
+## Further user request: approximately twice as many leafy branches
+
+Pre-authoring increment B1 adds paired terminal forks on twig, lateral-secondary
+and lateral-shoot populations, each with its own leaf rule. Existing terminal
+parents retain half their former leaf-count ranges and each new child receives
+three quarters: the goal is roughly twice the terminal foliage distributed
+across three axes instead of one. B2 thickens those fork-host tips to 0.5 so
+the new native forks do not emerge from the former needle tips. Main-arm
+architecture, colors and the broad independent moss configuration stay fixed.
+B1/B2 are not constructed/inspected at this pre-authoring checkpoint.
+
+The source-organ guard is extended from 65,536 to 131,072 and source/recipe
+JSON byte guard from 96 to 192 MiB for real leaf identities. Existing per-tree
+mesh budgets remain 3 million vertices / 6 million triangles, and dynamics,
+transport and replay limits are not enlarged. No fields, source geometry or
+serialization layout are changed; older executables can still refuse larger
+new sources under their previous resource guards. No automated tests/harness
+are introduced or run. Native source/bake admission and opened final views
+will determine whether these settings are usable.
+
+### Retained terminal-fork density result
+
+B1/B2 were generated, admitted and captured natively. Exact leafy-support counts
+are unique source-axis parents of blade organs, not visible pixel counts:
+
+| Seed | Leafy axes before → after | Blades before → after | Total axes | Vertices | Triangles |
+| --- | --- | --- | --- | --- | --- |
+| 43 | 660 → 1,716 | 42,620 → 78,378 | 1,834 | 2,776,696 | 5,188,863 |
+| 44 | 540 → 1,404 | 34,685 → 64,359 | 1,516 | 2,365,878 | 4,424,175 |
+| 45 | 480 → 1,248 | 30,944 → 57,238 | 1,357 | 2,050,513 | 3,834,909 |
+
+All three have 2.6 times as many leafy axes and approximately 1.84 times as many
+real blades. Terminal foliage is redistributed across the retained support and
+its two new children. None of the new supports is an opaque foliage ball or
+card; they use native continuous fork junctions and real folded leaf meshes.
+The native crown junction totals are 1,045 / 855 / 760. Each retained layout
+trial stays 1 / 0 / 0 for seeds 43 / 44 / 45. The 3M-vertex / 6M-triangle bake
+budgets remain unchanged and all three current assets fit them.
+
+The old 65,536-organ source guard would refuse blue and wine, even though their
+meshes fit the unchanged mesh budgets. The source limit is now 131,072 with a
+192 MiB JSON envelope. Two narrower u16 authoring contracts retain explicit
+checked refusal: statistical species extraction with over 65,535 organs on a
+single parent, and chronological adoption with over 65,535 primary branch sites.
+They cannot wrap/truncate these counts after the source-budget increase.
+No new simulation or gameplay adoption capacity is asserted.
+
+Final wine front/side/upper views and the bare pink scaffold were opened. They
+show more overlapping foliage, fewer large front/side gaps and genuine paired
+fine forks. The crown is still a seeded interpretation: its larger arms and
+interior layout differ from the supplied original. All colored sources retain
+the broad moss recipe (2.4 m / 0.45 fragmentation / 3.5 cm thickness / 0.3
+coverage / 0.4 edge darkening). Earlier white baseline sources stay unchanged.
+
+Current counts and source byte sizes are stored in
+`artifacts/species/crown-review/current-morphology.json`; the immediate prior
+source counts are in `before-leafy-forks.json`. Captures replace the current
+colored gallery paths; a navigable native preview was opened after saving.
+
+The refreshed comparison uses the original fixed neutral baseline and current
+neutral capture: crown ROI MAE 0.152554 / SSIM 0.397423. The opened difference
+map shows canopy/branch/shadow changes against that much earlier source; this
+is not an immediate-prior image comparison, segmentation, fidelity score or a
+measurement of the 2.6x source-axis count.

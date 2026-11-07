@@ -323,3 +323,17 @@ scale, fragmentation 0.45, 3.5 cm thickness, 8.75 cm rounded transition width,
 profiles, not changed global defaults for every plant species. Captures include
 `wine-moss.png` and isolated full-crown views. See the canopy document for the
 retained native counts and remaining artistic differences.
+
+
+The following density revision adds native paired forks to twig and both lateral
+shoot populations. Current leafy support-axis counts are 1,716 / 1,404 / 1,248
+for seeds 43 / 44 / 45, exactly 2.6x their preceding counts; blades are 78,378 /
+64,359 / 57,238. The resulting 80,212 / 65,875 / 58,595 organs are admitted
+under a 131,072-organ / 192 MiB source envelope. Mesh budgets remain 3M vertices
+and 6M triangles. Existing smaller sources keep their data/layout; old binaries
+can refuse new larger sources under their old resource limits. Per-parent
+statistical extraction and primary-site chronology retain checked u16 limits
+instead of truncating large populations. No source-format field/version or
+replay/network/dynamics budget is changed. Moss and major-arm settings remain
+those of the broad-canopy revision. Native front/side and bare-scaffold views
+were inspected; counts/build validity are separate from artistic acceptance.

@@ -898,7 +898,10 @@ pub fn infer(recipe: &Recipe) -> Result<Profile> {
             counts.insert(None, 0);
         }
         for o in group {
-            *counts.entry(o.parent.as_deref()).or_default() += 1;
+            let count = counts.entry(o.parent.as_deref()).or_default();
+            *count = count.checked_add(1).ok_or_else(|| {
+                invalid("A species population cannot represent more than65535 organs on one parent")
+            })?;
         }
         let minimum = *counts.values().min().unwrap();
         let maximum = *counts.values().max().unwrap();

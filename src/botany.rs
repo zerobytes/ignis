@@ -48,8 +48,9 @@ fn is_one(v: &f64) -> bool {
 fn is_false(v: &bool) -> bool {
     !*v
 }
-pub const MAX_SOURCE_BYTES: usize = 96 * 1024 * 1024;
-pub const MAX_ORGANS: usize = 65536;
+// Dense crowns retain one source organ per real blade; mesh budgets remain separate.
+pub const MAX_SOURCE_BYTES: usize = 192 * 1024 * 1024;
+pub const MAX_ORGANS: usize = 131072;
 pub const MAX_VERTICES: usize = 3_000_000;
 pub const MAX_TRIANGLES: usize = 6_000_000;
 
