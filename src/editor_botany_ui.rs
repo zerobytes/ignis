@@ -243,8 +243,14 @@ pub(super) fn properties(
                 ui.add(egui::DragValue::new(&mut layer.edge_width_m).range(0.001..=10000.).speed(0.001).prefix("Borda arredondada (m) "));
                 ui.add(egui::DragValue::new(&mut layer.seed).prefix("Semente "));
                 ui.checkbox(&mut layer.textured,"Mostrar a textura própria do musgo");
+                if ui.button("Usar musgo florestal sem repetição").clicked(){
+                    layer.material=crate::materials::library::Preset::Moss.recipe();
+                    layer.material.mapping=crate::materials::recipe::Mapping::Triplanar;
+                    layer.resolution=1024;
+                }
+                super::mesh_ui::stochastic_controls(ui,&mut layer.material);
                 ui.add(egui::DragValue::new(&mut layer.material.seed).prefix("Semente da textura "));
-                for value in &mut layer.material.tile_size{ui.add(egui::DragValue::new(value).range(0.001..=10000.).speed(0.01).prefix("Repetição da textura (m) "));}
+                for value in &mut layer.material.tile_size{ui.add(egui::DragValue::new(value).range(0.001..=10000.).speed(0.01).prefix("Escala física da textura (m) "));}
                 ui.add(egui::Slider::new(&mut layer.material.height_m,0. ..=0.01).text("Height map fino (m)"));
                 egui::ComboBox::from_id_salt("moss_layer_resolution").selected_text(format!("{} px",layer.resolution)).show_ui(ui,|ui|{for n in [128,256,512,1024]{ui.selectable_value(&mut layer.resolution,n,format!("{n} px"));}});
             }

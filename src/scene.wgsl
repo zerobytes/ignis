@@ -559,7 +559,7 @@ fn rock_surface_sample(at:u32,uv:vec2<f32>,footprint:f32,seed:u32)->SurfaceSampl
     let ao=clamp(1.0-0.12*fissure*blocks.w-0.08*pits,0.85,1.0);
     return SurfaceSample(vec4<f32>(color,roughness),vec4<f32>(0.0,height,1.0,ao),vec4<f32>(0.0));
 }
-fn recipe_sample(info:vec4<u32>,uv:vec2<f32>,footprint:f32)->SurfaceSample {
+fn recipe_tile_sample(info:vec4<u32>,uv:vec2<f32>,footprint:f32)->SurfaceSample {
     if info.x==2u {
         let last=u32(log2(f32(info.z)));let lod=clamp(log2(max(1.0,footprint*f32(info.z))),0.0,f32(last));
         let level=u32(floor(lod));
@@ -588,6 +588,26 @@ fn recipe_sample(info:vec4<u32>,uv:vec2<f32>,footprint:f32)->SurfaceSample {
         sample=sample_mix(sample,sample_load(at+3u),t*mask.z);
     }
     return sample;
+}
+// Triangular lattice blending: each shared lattice vertex owns one transform.
+// A vanishing edge weight gives the same field on either side of every seam.
+fn recipe_sample(info:vec4<u32>,uv:vec2<f32>,footprint:f32)->SurfaceSample {
+    let flag=procedural_data.items[info.y].w;
+    if flag<1.5 {return recipe_tile_sample(info,uv,footprint);}
+    let options=procedural_data.items[info.y+u32(flag)-2u];let seed=u32(options.x)|(u32(options.y)<<16u);
+    let skew=vec2<f32>(uv.x-uv.y*0.57735026,uv.y*1.1547005);let cell=vec2<i32>(floor(skew));let f=fract(skew);
+    var offsets=array<vec2<i32>,3>(vec2<i32>(0,0),vec2<i32>(1,0),vec2<i32>(0,1));var bary=vec3<f32>(1.0-f.x-f.y,f.x,f.y);
+    if f.x+f.y>1.0 {offsets=array<vec2<i32>,3>(vec2<i32>(1,1),vec2<i32>(0,1),vec2<i32>(1,0));bary=vec3<f32>(f.x+f.y-1.0,1.0-f.x,1.0-f.y);}
+    var result=SurfaceSample(vec4<f32>(0.0),vec4<f32>(0.0),vec4<f32>(0.0));var total=0.0;
+    for(var i=0u;i<3u;i++) {
+        let c=cell+offsets[i];let site=vec3<i32>(c,0);let center=vec2<f32>(f32(c.x)+0.5*f32(c.y),f32(c.y)*0.8660254);let delta=uv-center;
+        var q=delta;var turn=0u;if options.w>0.5 {turn=u32(floor(hash_cell(site,seed+31u)*4.0))%4u;}
+        if turn==1u {q=vec2<f32>(-delta.y,delta.x);}else if turn==2u {q=-delta;}else if turn==3u {q=vec2<f32>(delta.y,-delta.x);}
+        q+=vec2<f32>(hash_cell(site,seed+11u),hash_cell(site,seed+23u));
+        let sample=recipe_tile_sample(info,q,footprint);let weight=pow(max(bary[i],0.0),options.z)*(0.25+sample.response.y*sample.response.y);
+        result.color+=sample.color*weight;result.response+=sample.response*weight;result.emission+=sample.emission*weight;total+=weight;
+    }
+    return SurfaceSample(result.color/max(total,1e-20),result.response/max(total,1e-20),result.emission/max(total,1e-20));
 }
 struct AnatomyHits { ids:vec4<u32>,groups:vec4<u32>,distances:vec4<f32>,count:u32, };
 fn anatomy_hits(at:u32,p:vec3<f32>)->AnatomyHits {
@@ -767,7 +787,7 @@ fn recipe_relief(info:vec4<u32>,uv:vec2<f32>,footprint:f32,du:vec3<f32>,dv:vec3<
     if domain.z>2.5 {world_pixel=geometric_pixel;}
     let depth_scale=max(relief.x,1e-8);
     let fade=smoothstep(0.05,0.2,no_v)*(1.0-smoothstep(depth_scale*0.5,depth_scale*2.0,max(world_pixel,1e-8)));
-    if domain.w>0.5 && relief.x>0.0 && fade>0.0 {
+    if domain.w>0.5 && domain.w<1.5 && relief.x>0.0 && fade>0.0 {
         let shift=vec2<f32>(dot(du,view),dot(dv,view))*relief.x*fade/max(no_v,0.05);
         let steps=u32(relief.y);var previous=0.0;var lo=0.0;var hi=1.0;
         for(var i=0u;i<=48u;i++) {

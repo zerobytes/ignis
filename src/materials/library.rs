@@ -56,7 +56,8 @@ impl Preset {
         match self {
             Self::Moss => {
                 r.plane = super::Plane::Xz;
-                r.tile_size = [0.25; 2];
+                r.tile_size = [1.; 2];
+                r.anti_tiling = Some(Default::default());
                 r.height_m = 0.002;
                 r.relief = Relief::Bump;
                 r.normal_filter = NormalFilter::Pixel;
@@ -71,7 +72,7 @@ impl Preset {
                 });
                 r.layers.push(Layer {
                     field: Field::Moss,
-                    frequency: [32, 32],
+                    frequency: [96, 96],
                     octaves: 1,
                     warp: 0.08,
                     threshold: [0.03, 0.7],
@@ -80,7 +81,7 @@ impl Preset {
                 });
                 r.layers.push(Layer {
                     field: Field::Moss,
-                    frequency: [56, 56],
+                    frequency: [160, 160],
                     seed: 1723,
                     octaves: 1,
                     warp: 0.06,
