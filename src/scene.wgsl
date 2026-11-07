@@ -23,6 +23,8 @@ struct Globals {
 @group(0) @binding(0) var<uniform> globals: Globals;
 @group(0) @binding(1) var shadow_map: texture_depth_2d;
 @group(0) @binding(2) var shadow_sampler: sampler_comparison;
+fn world_ambient_visibility(world:vec3<f32>,normal:vec3<f32>)->f32 {return 1.;}
+
 struct DetailSegment { start: vec4<f32>, end: vec4<f32>, };
 struct SurfacePattern {
     frequency: vec4<f32>, low: vec4<f32>, high: vec4<f32>, control: vec4<f32>, response: vec4<f32>,
@@ -310,10 +312,12 @@ fn dielectric(normal: vec3<f32>, light: vec3<f32>, world: vec3<f32>, roughness: 
         one_minus*one_minus*one_minus*one_minus*one_minus);
 }
 // Distant split-sum probe; no visibility from the local directional shadow map.
-fn environment_light(base: vec3<f32>, normal: vec3<f32>, world: vec3<f32>, material: SurfaceMaterial) -> vec3<f32> {
+struct EnvironmentResponse {diffuse:vec3<f32>,specular:vec3<f32>};
+fn environment_response(base: vec3<f32>, normal: vec3<f32>, world: vec3<f32>, material: SurfaceMaterial) -> EnvironmentResponse {
     let metallic = material.high.w;
     let f0 = material.response.w;
     var result = vec3<f32>(0.0);
+    var specular = vec3<f32>(0.0);
     if metallic < 1.0 {
         var irradiance = textureSampleLevel(environment_diffuse, environment_sampler, normal, 0.0).rgb;
         if material.response.x > 0.0 {
@@ -337,12 +341,13 @@ fn environment_light(base: vec3<f32>, normal: vec3<f32>, world: vec3<f32>, mater
                 var dielectric_color = vec3<f32>(0.0);
                 if f0 > 0.0 {dielectric_color = vec3<f32>(f0*ab.x+ab.y);}
                 let metal_color = clamp(base,vec3<f32>(0.0),vec3<f32>(1.0))*ab.x+vec3<f32>(ab.y);
-                result += radiance * mix(dielectric_color,metal_color,metallic);
+                specular += radiance * mix(dielectric_color,metal_color,metallic);
             }
         }
     }
-    return result;
+    return EnvironmentResponse(result,specular);
 }
+fn environment_light(base:vec3<f32>,normal:vec3<f32>,world:vec3<f32>,material:SurfaceMaterial)->vec3<f32> {let r=environment_response(base,normal,world,material);return r.diffuse+r.specular;}
 // Known at pipeline compilation; enabled only when the asset has no procedural channels.
 override uniform_material: bool = false;
 fn glass_transmission(base: vec3<f32>, normal: vec3<f32>, world: vec3<f32>, material: SurfaceMaterial) -> vec3<f32> {
@@ -1014,7 +1019,8 @@ fn shade_surface(in: VertexOut, front: bool) -> ShadedSurface {
         // Individual leaves remain geometry near the player; no opaque grass wall.
         base=mix(base,globals.planet_space.xyz,slope*region*height);
     }
-    var color = base * (globals.light.w + (1.0 - globals.light.w) * diffuse * visible);
+    let ambient_visibility=world_ambient_visibility(in.world,normalize(in.normal));
+    var color = base * (globals.light.w * ambient_visibility + (1.0 - globals.light.w) * diffuse * visible);
     if material.high.w > 0.0 {
         // F0=1 obtains NoL, GGX factor and Schlick weight from the common kernel.
         let terms = dielectric(normal, light, in.world, material.low.w, 1.0);
@@ -1026,19 +1032,20 @@ fn shade_surface(in: VertexOut, front: bool) -> ShadedSurface {
         let fm = conductor + (vec3<f32>(1.0)-conductor) * terms.z;
         let dielectric_direct = base * ((1.0-fd) * terms.x) + vec3<f32>(fd * terms.y);
         let metal_direct = fm * terms.y;
-        color = base * globals.light.w + (1.0-globals.light.w) * visible
+        color = base * globals.light.w * ambient_visibility + (1.0-globals.light.w) * visible
             * mix(dielectric_direct, metal_direct, material.high.w);
     } else if material.response.w > 0.0 {
         let response = dielectric(normal, light, in.world, material.low.w, material.response.w);
         color += (1.0 - globals.light.w) * visible * (vec3<f32>(response.y) - base * response.x);
     }
-    if !uniform_material && material.procedural.x>0u {color-=base*globals.light.w*(1.0-recipe_ao);}
+    if !uniform_material && material.procedural.x>0u {color-=base*globals.light.w*ambient_visibility*(1.0-recipe_ao);}
     if any(globals.direct_light.xyz != vec3<f32>(1.0)) {
-        let ambient_color = base * globals.light.w * recipe_ao;
+        let ambient_color = base * globals.light.w * recipe_ao * ambient_visibility;
         color = ambient_color + (color-ambient_color) * globals.direct_light.xyz;
     }
     if globals.environment.x > 0.0 {
-        color += globals.environment.x * recipe_ao * environment_light(base,normal,in.world,material);
+        let response=environment_response(base,normal,in.world,material);
+        color += globals.environment.x * recipe_ao * (response.diffuse*ambient_visibility+response.specular);
     }
     if material.surface.w > 0.5 {
         // Thin-sheet glass has reflection, no diffuse lobe or invented ambient.

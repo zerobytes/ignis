@@ -24,6 +24,7 @@ def main():
     parser.add_argument('--fast-speed', type=float, default=35)
     parser.add_argument('--near-clip', type=float, default=.5,
                         help='Near plane in metres; very small values reduce depth precision')
+    parser.add_argument('--world-ambient', action='store_true', help='Cached world-space ambient visibility')
     parser.add_argument('--reverse-depth', action='store_true',
                         help='Experimental precise depth for opaque shared-mesh inspection')
     parser.add_argument('--quality', action='store_true', help='HDR filmic output and spatial antialiasing')
@@ -33,6 +34,8 @@ def main():
     parser.add_argument('--light-config', type=Path,
                         help='Session-only Light JSON inside the project')
     args = parser.parse_args()
+    if args.world_ambient:
+        os.environ['IGNIS_WORLD_AMBIENT'] = '1'
     if args.reverse_depth:
         os.environ['IGNIS_INSPECTION_REVERSE_Z'] = '1'
     if args.quality:
@@ -100,6 +103,7 @@ def main():
                       view=c.call('inspect_player_view'), flight=c.call('inspect_inspection_flight'),
                       controls='Click+mouse look; WASD move; Space up; C down; Shift fast; Ctrl slow; Esc release; F3 FPS',
                       lighting_override=light,
+                      world_ambient_requested=os.environ.get('IGNIS_WORLD_AMBIENT') == '1',
                       reverse_depth_requested=os.environ.get('IGNIS_INSPECTION_REVERSE_Z') == '1',
                       quality_requested=os.environ.get("IGNIS_RENDER_QUALITY") == "1",
                       screen_occlusion_requested=os.environ.get('IGNIS_SCREEN_OCCLUSION') == '1',
