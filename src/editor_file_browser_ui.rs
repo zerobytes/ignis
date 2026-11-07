@@ -283,6 +283,10 @@ fn kind_name(kind: Kind) -> &'static str {
     }
 }
 fn icon(ui: &egui::Ui, rect: Rect, kind: Kind) {
+    if kind == Kind::Scene {
+        design_ui::scene_icon(ui, rect, Color32::from_rgb(130, 179, 216));
+        return;
+    }
     let painter = ui.painter();
     let color = if matches!(kind, Kind::Project | Kind::Manifest) {
         EMBER

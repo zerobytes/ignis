@@ -1,5 +1,10 @@
 # Projetos e cenas no editor
 
+Atualização07/11: cenas abrem em abas independentes, por duplo clique, Enter ou
+ação explícita. Um clique apenas seleciona no navegador com ícones/tipos/estado.
+Trocar de aba preserva a cena e seu histórico em memória; fechar/trocar projeto
+considera alterações de todas as abas. Contrato atual em [scene-documents.md](scene-documents.md).
+
 Direção: criar um jogo deve começar pelo projeto, depois cenas e objetos.
 Área de trabalho significa distribuição de painéis, não projeto.
 
