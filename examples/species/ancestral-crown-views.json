@@ -86,5 +86,11 @@
       ],
       "fov_degrees": 45
     }
+  },
+  "detail_pick": {
+    "view": "moss",
+    "x": 1280,
+    "y": 850,
+    "distance_m": 2.6
   }
 }

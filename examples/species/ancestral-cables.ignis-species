@@ -1333,7 +1333,7 @@
       "seed": 38491,
       "patch_size_m": 2.4,
       "fragmentation": 0.45,
-      "thickness_m": 0.035,
+      "thickness_m": 0.1,
       "edge_width_m": 0.0875,
       "edge_darkening": 0.4,
       "textured": true,
@@ -1524,6 +1524,14 @@
         "relief": "bump",
         "view_steps": 16,
         "shadow_steps": 8
+      },
+      "relief": {
+        "scale_m": 0.17,
+        "strength": 0.8,
+        "mesh_edge_m": 0.075,
+        "size_variation": 0.35,
+        "height_variation": 0.25,
+        "fullness": 1.1
       }
     },
     "cable_network": {

@@ -301,10 +301,20 @@ pub(super) fn properties(
             let mut enabled=state.moss_layer.is_some();if ui.checkbox(&mut enabled,"Cobrir a casca com uma camada própria").changed(){state.moss_layer=enabled.then(Default::default);}
             if let Some(layer)=&mut state.moss_layer {
                 let mut percent=layer.coverage*100.;if ui.add(egui::Slider::new(&mut percent,0. ..=100.).text("Área da casca coberta (%)")).changed(){layer.coverage=percent/100.;}
-                let mut mm=layer.thickness_m*1000.;if ui.add(egui::DragValue::new(&mut mm).range(5. ..=10000000.).speed(1.).prefix("Espessura interior (mm) ")).changed(){layer.thickness_m=mm/1000.;}
+                let mut mm=layer.thickness_m*1000.;if ui.add(egui::DragValue::new(&mut mm).range(5. ..=10000000.).speed(1.).prefix("Altura máxima do musgo (mm) ")).changed(){layer.thickness_m=mm/1000.;}
                 ui.add(egui::Slider::new(&mut layer.fragmentation,0. ..=1.).text("Irregularidade das manchas"));
                 ui.add(egui::DragValue::new(&mut layer.patch_size_m).range(0.01..=10000.).speed(0.01).prefix("Escala das manchas (m) "));
                 ui.add(egui::DragValue::new(&mut layer.edge_width_m).range(0.001..=10000.).speed(0.001).prefix("Borda arredondada (m) "));
+                let mut cushions=layer.relief.is_some();
+                if ui.checkbox(&mut cushions,"Relevo em almofadas dentro das manchas").changed(){layer.relief=cushions.then(Default::default);}
+                if let Some(relief)=&mut layer.relief {
+                    ui.add(egui::DragValue::new(&mut relief.scale_m).range(0.005..=10000.).speed(0.005).prefix("Tamanho médio dos blobs (m) "));
+                    ui.add(egui::Slider::new(&mut relief.strength,0. ..=1.).text("Variação de altura"));
+                    ui.add(egui::Slider::new(&mut relief.size_variation,0. ..=0.8).text("Variação do tamanho dos blobs"));
+                    ui.add(egui::Slider::new(&mut relief.height_variation,0. ..=0.8).text("Variação entre os topos"));
+                    ui.add(egui::DragValue::new(&mut relief.fullness).range(0.25..=3.).speed(0.05).prefix("Volume arredondado "));
+                    ui.add(egui::DragValue::new(&mut relief.mesh_edge_m).range(0.001..=10000.).speed(0.005).prefix("Passo da malha do relevo (m) "));
+                }
                 ui.add(egui::DragValue::new(&mut layer.seed).prefix("Semente "));
                 let mut edge_percent=layer.edge_darkening*100.;if ui.add(egui::Slider::new(&mut edge_percent,0. ..=100.).text("Escurecer bordas (%)")).changed(){layer.edge_darkening=edge_percent/100.;}
                 ui.checkbox(&mut layer.textured,"Mostrar a textura própria do musgo");

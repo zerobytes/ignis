@@ -34,7 +34,7 @@ pub(crate) mod surface_clocks;
 pub mod wood_bundle;
 pub mod wood_details;
 pub mod wood_surface;
-pub const VERSION: u16 = 31;
+pub const VERSION: u16 = 32;
 pub const LIVING_SCENE_VERSION: u32 = 121;
 fn one() -> f64 {
     1.
@@ -51,8 +51,8 @@ fn is_false(v: &bool) -> bool {
 // Dense crowns retain one source organ per real blade; mesh budgets remain separate.
 pub const MAX_SOURCE_BYTES: usize = 192 * 1024 * 1024;
 pub const MAX_ORGANS: usize = 131072;
-pub const MAX_VERTICES: usize = 3_000_000;
-pub const MAX_TRIANGLES: usize = 6_000_000;
+pub const MAX_VERTICES: usize = 6_000_000;
+pub const MAX_TRIANGLES: usize = 12_000_000;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -841,6 +841,7 @@ impl Recipe {
                 return Err(invalid("Stochastic botanical coatings require recipe28"));
             }
             if layer.edge_darkening>0. && self.version<29 {return Err(invalid("Intrinsic moss edge shading requires botanical recipe29"));}
+            if layer.relief.is_some() && self.version < 32 { return Err(invalid("Geometric moss cushions require botanical recipe32")); }
             layer.validate()?;
             if s.surface.as_ref().is_some_and(|p| p.moss.is_some()) {
                 return Err(invalid(
@@ -1088,6 +1089,9 @@ pub fn validate_scene(scene: &crate::model::Scene) -> Result<()> {
         recipe.validate()?;
         if recipe.individual.is_some() && scene.version < species::SCENE_VERSION {
             return Err(invalid("Species individuals require scene134"));
+        }
+        if recipe.settings.moss_layer.as_ref().is_some_and(|m| m.relief.is_some()) && scene.version < moss_layer::RELIEF_SCENE_VERSION {
+            return Err(invalid("Geometric moss cushions require scene136"));
         }
         if recipe.settings.moss_layer.is_some() && scene.version < moss_layer::SCENE_VERSION {
             return Err(invalid("Independent moss layers require scene131"));
