@@ -107,8 +107,18 @@ python3 scripts/open_unreal_tree_preview.py
 ```
 
 Use `--editor` to open the same project in the editor. The native FPS/unit overlay
-is enabled by the game launcher. The initial view uses the full-tree CameraActor;
-the map also contains `Ignis close comparison` for a later matched framing run.
+is enabled by the game launcher. The initial view comes from the full-tree CameraActor. The game launcher then
+activates Unreal's native debug/spectator camera so the user can inspect freely;
+`--fixed-camera` retains the presentation shot. Interactive launches omit
+`-unattended`; `-Silent` and Slate notification suppression remain enabled.
+Click the game window, move the mouse to look, use W/S to approach/back away,
+A/D to strafe, Q/E to move vertically, and the wheel to adjust flight speed.
+Comma/period change the FOV; Backspace toggles the debug camera instructions.
+The map also contains `Ignis close comparison` for a later matched framing run.
+Free movement and rotation were exercised directly in the native window: W
+changed the camera location from `[6500,-10500,3600]` to approximately
+`[6253.5,-9888.2,3308.3]`, and mouse motion changed orientation. The instructions
+were hidden afterward and the game remained open.
 The blank scene is a viewing setup, not a plant gameplay integration.
 
 For another new empty destination, `scripts/create_unreal_tree_project.py DIR`
