@@ -19,6 +19,17 @@ pub(crate) fn shader_source() -> String {
         source
     }
 }
+fn scene_shader_source() -> String {
+    let source = shader_source();
+    if crate::world_ambient::requested() {
+        source.replace(
+            "fn world_ambient_visibility(world:vec3<f32>,normal:vec3<f32>)->f32 {return 1.;}",
+            include_str!("world_ambient.wgsl"),
+        )
+    } else {
+        source
+    }
+}
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable, PartialEq)]
@@ -160,6 +171,7 @@ fn scene_bindings(
     materials: (&wgpu::Buffer, &wgpu::Buffer),
     environment: &crate::environment_gpu::Gpu,
     fixed: &fixed_materials::Gpu,
+    ambient: &crate::world_ambient::Field,
 ) -> wgpu::BindGroup {
     device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("scene camera light shadow"),
@@ -216,6 +228,22 @@ fn scene_bindings(
             wgpu::BindGroupEntry {
                 binding: 12,
                 resource: wgpu::BindingResource::Sampler(&fixed.sampler),
+            },
+            wgpu::BindGroupEntry {
+                binding: 13,
+                resource: wgpu::BindingResource::TextureView(&ambient.views[0]),
+            },
+            wgpu::BindGroupEntry {
+                binding: 14,
+                resource: wgpu::BindingResource::TextureView(&ambient.views[1]),
+            },
+            wgpu::BindGroupEntry {
+                binding: 15,
+                resource: wgpu::BindingResource::Sampler(&ambient.sampler),
+            },
+            wgpu::BindGroupEntry {
+                binding: 16,
+                resource: ambient.params.as_entire_binding(),
             },
         ],
     })
@@ -517,6 +545,7 @@ pub struct Renderer {
     outline: crate::render_outline::Outline,
     atmosphere_edges: crate::atmosphere_edges::Edges,
     screen_occlusion: crate::screen_occlusion::Occlusion,
+    world_ambient: crate::world_ambient::Field,
     guide_buffer: wgpu::Buffer,
     guide_capacity: usize,
     uniform: wgpu::Buffer,
@@ -627,7 +656,12 @@ impl Renderer {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Ignis lit boxes"),
             source: wgpu::ShaderSource::Wgsl(
-                format!("{}\n{}", shader_source(), include_str!("particles.wgsl")).into(),
+                format!(
+                    "{}\n{}",
+                    scene_shader_source(),
+                    include_str!("particles.wgsl")
+                )
+                .into(),
             ),
         });
         let uniform = device.create_buffer(&wgpu::BufferDescriptor {
@@ -725,6 +759,10 @@ impl Renderer {
                 fixed_texture_layout(10),
                 fixed_texture_layout(11),
                 fixed_sampler_layout(),
+                crate::world_ambient::texture_layout(13),
+                crate::world_ambient::texture_layout(14),
+                crate::world_ambient::sampler_layout(),
+                crate::world_ambient::params_layout(),
             ],
         });
         let map = shadow_map(&device, 1);
@@ -751,6 +789,7 @@ impl Renderer {
         });
         let environment = crate::environment_gpu::Gpu::new(&device);
         let fixed_materials = fixed_materials::Gpu::new(&device);
+        let world_ambient = crate::world_ambient::Field::new(&device, &queue);
         let bind_group = scene_bindings(
             &device,
             &layout,
@@ -760,6 +799,7 @@ impl Renderer {
             (&material_buffer, &procedural_buffer),
             &environment,
             &fixed_materials,
+            &world_ambient,
         );
         // Separate depth-only bindings avoid sampling the map while rendering into it.
         let depth_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -1196,6 +1236,7 @@ impl Renderer {
             outline,
             atmosphere_edges: Default::default(),
             screen_occlusion: Default::default(),
+            world_ambient,
             guide_buffer,
             guide_capacity,
             uniform,
@@ -1429,7 +1470,7 @@ impl Renderer {
     }
     pub fn info(&self) -> serde_json::Value {
         let info = self.adapter.get_info();
-        serde_json::json!({"name":info.name,"backend":format!("{:?}",info.backend),"device_type":format!("{:?}",info.device_type),"environment_preparation":self.environment.stats(),"distant_selection":self.distant.stats,"mesh_lods":self.distant.lods.stats,"generic_lod":self.generic_lod.as_ref().map(|g|&g.stats),"instancing":self.instanced.stats,"collective_lod":self.collective.as_ref().map(|g|&g.stats),"object_impostor":self.object_impostor_info(),"planet_grass":self.planet_grass.as_ref().map(|(_,_,g)|&g.stats),"visibility":self.visibility.stats,"occlusion":self.instanced.occlusion.stats,"regional_visibility":self.instanced.regions.stats,"device_limits":{"max_buffer_bytes":self.device.limits().max_buffer_size,"max_material_binding_bytes":self.device.limits().max_storage_buffer_binding_size},"selection_outline":self.outline.info(),"atmospheric_edges":self.atmosphere_edges.info(),"screen_occlusion":self.screen_occlusion.info(),"transparency":self.transparency.info(),"particles":self.particles.inspect(),"shadow_cache":{"enabled":self.shadow_cache_enabled,"eligible":self.shadow_cache_eligible,"renders":self.shadow_renders,"hits":self.shadow_cache_hits,"dynamic_passes":self.shadow_dynamic_passes,"extra_depth_bytes":self.shadow_static.as_ref().map_or(0,|(size,_)|u64::from(*size)*u64::from(*size)*4)},"procedural_materials":{"storage_bytes":self.procedural_buffer.size(),"texture_bytes":self.fixed_materials.bytes,"texture_uploads":self.fixed_materials.uploads,"uploads":self.procedural_uploads,"materials":self.material_source.iter().filter(|m|m.procedural.is_some()).count()}})
+        serde_json::json!({"name":info.name,"backend":format!("{:?}",info.backend),"device_type":format!("{:?}",info.device_type),"environment_preparation":self.environment.stats(),"distant_selection":self.distant.stats,"mesh_lods":self.distant.lods.stats,"generic_lod":self.generic_lod.as_ref().map(|g|&g.stats),"instancing":self.instanced.stats,"collective_lod":self.collective.as_ref().map(|g|&g.stats),"object_impostor":self.object_impostor_info(),"planet_grass":self.planet_grass.as_ref().map(|(_,_,g)|&g.stats),"visibility":self.visibility.stats,"occlusion":self.instanced.occlusion.stats,"regional_visibility":self.instanced.regions.stats,"device_limits":{"max_buffer_bytes":self.device.limits().max_buffer_size,"max_material_binding_bytes":self.device.limits().max_storage_buffer_binding_size},"selection_outline":self.outline.info(),"atmospheric_edges":self.atmosphere_edges.info(),"screen_occlusion":self.screen_occlusion.info(),"world_ambient":self.world_ambient.stats,"transparency":self.transparency.info(),"particles":self.particles.inspect(),"shadow_cache":{"enabled":self.shadow_cache_enabled,"eligible":self.shadow_cache_eligible,"renders":self.shadow_renders,"hits":self.shadow_cache_hits,"dynamic_passes":self.shadow_dynamic_passes,"extra_depth_bytes":self.shadow_static.as_ref().map_or(0,|(size,_)|u64::from(*size)*u64::from(*size)*4)},"procedural_materials":{"storage_bytes":self.procedural_buffer.size(),"texture_bytes":self.fixed_materials.bytes,"texture_uploads":self.fixed_materials.uploads,"uploads":self.procedural_uploads,"materials":self.material_source.iter().filter(|m|m.procedural.is_some()).count()}})
     }
     pub fn draw(
         &mut self,
@@ -1596,6 +1637,26 @@ impl Renderer {
         }
         self.environment
             .prepare(&self.queue, scene.light.environment.as_ref());
+        let ambient_supported = self.collective.is_none()
+            && self.object_impostor.is_none()
+            && self.surface_field.is_none()
+            && !self.instanced.has_microgeometry();
+        if self
+            .world_ambient
+            .prepare(&self.device, &self.queue, scene, ambient_supported)
+        {
+            self.bind_group = scene_bindings(
+                &self.device,
+                &self.shadow_layout,
+                &self.uniform,
+                &self.shadow_map.1.view,
+                &self.shadow_sampler,
+                (&self.material_buffer, &self.procedural_buffer),
+                &self.environment,
+                &self.fixed_materials,
+                &self.world_ambient,
+            );
+        }
         let camera = &scene.camera;
         let vp = crate::picking::view_projection_clip(camera, width, height, scene.clip);
         let light = scene.light.direction;
@@ -1613,6 +1674,7 @@ impl Renderer {
                 (&self.material_buffer, &self.procedural_buffer),
                 &self.environment,
                 &self.fixed_materials,
+                &self.world_ambient,
             );
         }
         self.visibility
@@ -1776,6 +1838,7 @@ impl Renderer {
                     (&self.material_buffer, &self.procedural_buffer),
                     &self.environment,
                     &self.fixed_materials,
+                    &self.world_ambient,
                 );
                 self.shadow_bind_group = depth_bindings(
                     &self.device,
