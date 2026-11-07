@@ -22,6 +22,8 @@ def main():
     parser.add_argument('--fov', type=float, default=37)
     parser.add_argument('--speed', type=float, default=8)
     parser.add_argument('--fast-speed', type=float, default=35)
+    parser.add_argument('--near-clip', type=float, default=.5,
+                        help='Near plane in metres; very small values reduce depth precision')
     parser.add_argument('--quality', action='store_true', help='HDR filmic output and spatial antialiasing')
     parser.add_argument('--screen-occlusion', action='store_true',
                         help='Experimental depth-derived contact obscurance')
@@ -44,11 +46,13 @@ def main():
         parser.error('Choose an existing scene inside the project root')
     direction = [b-a for a, b in zip(args.eye, args.target)]
     distance = math.sqrt(sum(v*v for v in direction))
-    values = [*args.eye, *args.target, args.fov, args.speed, args.fast_speed]
+    values = [*args.eye, *args.target, args.fov, args.speed, args.fast_speed, args.near_clip]
     if not all(math.isfinite(v) for v in values) or distance < .001:
         parser.error('Camera coordinates must be finite and eye/target distinct')
     if not 10 <= args.fov <= 120 or not .1 <= args.speed <= 5000 or not args.speed <= args.fast_speed <= 10000:
         parser.error('Invalid inspection FOV or movement speeds')
+    if not .01 <= args.near_clip <= 10:
+        parser.error('Near clip must be in [0.01,10] metres')
     out = ROOT / 'artifacts/plant-inspection'
     out.mkdir(parents=True, exist_ok=True)
     stamp = out / 'launch.json'
@@ -85,7 +89,7 @@ def main():
                     fov_degrees=args.fov)
         c.call('set_player_view', view=view)
         c.call('set_inspection_flight', config=dict(speed=args.speed, fast_speed=args.fast_speed,
-                                                  follow_pitch=True, near_clip=.05))
+                                                  follow_pitch=True, near_clip=args.near_clip))
         c.call('play')
         c.call('set_viewport_performance', settings=dict(enabled=True, vsync=False))
         result = dict(pid=c.process.pid, binary=str(binary), scene=str(scene.relative_to(ROOT)),
