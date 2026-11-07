@@ -1,0 +1,100 @@
+{
+  "variants": [
+    {
+      "prefix": "blue_lilac_43",
+      "seed": 43,
+      "leaf_color": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "leaf_pattern": {
+        "frequency": [
+          0.14,
+          0.14,
+          0.14
+        ],
+        "low": [
+          0.02,
+          0.22,
+          0.85
+        ],
+        "high": [
+          0.75,
+          0.38,
+          0.85
+        ],
+        "bump": 0,
+        "warp": 0.35,
+        "octaves": 1,
+        "seed": 43,
+        "contrast": 3.0,
+        "kind": "noise"
+      }
+    },
+    {
+      "prefix": "wine_44",
+      "seed": 44,
+      "leaf_color": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "leaf_pattern": {
+        "frequency": [
+          0.14,
+          0.14,
+          0.14
+        ],
+        "low": [
+          0.18,
+          0.012,
+          0.035
+        ],
+        "high": [
+          0.42,
+          0.045,
+          0.09
+        ],
+        "bump": 0,
+        "warp": 0.35,
+        "octaves": 1,
+        "seed": 44,
+        "contrast": 1.4,
+        "kind": "noise"
+      }
+    },
+    {
+      "prefix": "pink_45",
+      "seed": 45,
+      "leaf_color": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "leaf_pattern": {
+        "frequency": [
+          0.14,
+          0.14,
+          0.14
+        ],
+        "low": [
+          0.72,
+          0.1,
+          0.24
+        ],
+        "high": [
+          1.0,
+          0.42,
+          0.62
+        ],
+        "bump": 0,
+        "warp": 0.35,
+        "octaves": 1,
+        "seed": 45,
+        "contrast": 1.4,
+        "kind": "noise"
+      }
+    }
+  ]
+}
