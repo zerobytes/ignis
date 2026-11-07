@@ -54,7 +54,7 @@ The native release build and captures completed. Both compared materials use
 fixed 1024 maps with 67,108,848 bytes of CPU samples, including mips; this is not
 a GPU-memory or FPS measurement. The substrate has 9,409 vertices and 18,432
 triangles in both views. The forest recipe layers five shoot frequencies with
-broad color variation and a fine noise underlayer. Its bump scale is 0.85 mm;
+broad color variation and a fine noise underlayer. Its bump scale is 4 mm;
 this is independent of the approved 10 cm geometric cushions on the trees.
 
 Visual review: the candidate has broader dark/light variation and discernible
@@ -68,3 +68,14 @@ but the revised shader still took a noticeable first preparation period. Later
 captures reused the pipeline cache. This is an outstanding startup-cost concern,
 not evidence that fixed-map frame rendering became slower or faster. The native
 material authoring command uses fixed execution for the delivered candidate.
+
+### Leaflet-depth adjustment
+
+The current swatch raises the height carrier from 0.85 to 4 mm. The normalized
+shoot peak is 0.92, broad background 0.18 and dark-pocket floor 0.08, giving the
+leaflets more separation from their substrate. Color, texture frequencies,
+roughness, camera/light and substrate geometry are unchanged in this adjustment.
+The before captures use the previous fixed forest material, saved over the
+stable baseline path before authoring the replacement. Native captures completed
+with fixed 1024 maps. This is stronger bump-normal shading, not geometric leaflet
+displacement or parallax occlusion; the geometric moss cushions remain separate.
