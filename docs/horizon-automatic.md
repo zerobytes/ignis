@@ -72,3 +72,12 @@ samples were845.52ms for the previous path and835.82/493.10ms for automatic
 depth. These variable offscreen samples are not a controlled FPS benchmark or
 a universal speedup claim. Cold shader setup took minutes. Frame CPU submission
 remained approximately11ms in these samples. No authored game files were changed.
+
+The final release built both `ignis` and `land_of_survivors_app`. `final.json`
+confirms both camera and grass reversed depth, automatic shared templates and
+active object occlusion without enabling flags. A yaw change of0.25degrees
+rendered successfully. The final fixed-camera PNG retained the exact control
+hash above; the moved-camera warm scene sample was850.26ms, not a matched FPS
+comparison. One initialize attempt exceeded the client's120s deadline; retry
+with a600s startup allowance succeeded. Its cause was not assigned to rendering.
+Implementation commit:7492b95 (local). Existing human windows were preserved.
