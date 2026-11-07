@@ -9,6 +9,21 @@ use glam::{DVec3, Mat4, Vec3};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
+mod prepared;
+pub use prepared::{Publication, load_project, prepare};
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct Rendering {
+    pub retriangulate: bool,
+    pub sampled_support: bool,
+    pub shared_templates: bool,
+}
+impl Rendering {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
 
 pub const LEAVES: usize = 24;
 pub const STEM_ID: usize = 4095;
@@ -18,6 +33,8 @@ pub const FADE_END: f32 = 90.;
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
+    #[serde(default, skip_serializing_if = "Rendering::is_default")]
+    pub rendering: Rendering,
     pub seed: u32,
     pub center: Pose,
     pub region_radius_meters: f32,
@@ -35,6 +52,9 @@ pub struct Config {
 }
 impl Config {
     pub fn validate(self) -> Result<()> {
+        if self.rendering.sampled_support && !self.rendering.retriangulate {
+            return Err(invalid("Sampled grass support requires retriangulation"));
+        }
         self.center.frame()?;
         let numbers = [
             self.region_radius_meters,
@@ -122,6 +142,7 @@ impl Config {
 }
 
 pub(crate) struct State {
+    pub prepared_templates: bool,
     pub config: Config,
     pub anchor: Anchor,
     pub origin_cells: [i32; 2],
@@ -236,7 +257,10 @@ fn sampled_support(positions: &[[f32; 3]]) -> Option<Vec<u32>> {
 }
 
 impl Templates {
-    pub fn compile(sources: &[Source], config: Config) -> Result<Self> {
+    pub fn load_prepared(bytes: &[u8], config: Config, sources: &[Source]) -> Result<Option<Self>> {
+        prepared::load(bytes, config, sources)
+    }
+    fn source_hash(sources: &[Source]) -> Result<[u8; 32]> {
         if sources.is_empty() || sources.len() > 16 {
             return Err(invalid("Regional grass needs native botanical sources"));
         }
@@ -260,9 +284,14 @@ impl Templates {
                 "This grass preset requires 24 native foliage organs per planting site",
             ));
         }
-        let retriangulate =
-            std::env::var("IGNIS_HORIZON_GRASS_RETRIANGULATE").is_ok_and(|v| v == "1");
-        let coarse_support = std::env::var("IGNIS_HORIZON_GRASS_COARSE").is_ok_and(|v| v == "1");
+        Ok(source_hash)
+    }
+    pub fn compile(sources: &[Source], config: Config) -> Result<Self> {
+        let source_hash = Self::source_hash(sources)?;
+        let retriangulate = config.rendering.retriangulate
+            || std::env::var("IGNIS_HORIZON_GRASS_RETRIANGULATE").is_ok_and(|v| v == "1");
+        let coarse_support = config.rendering.sampled_support
+            || std::env::var("IGNIS_HORIZON_GRASS_COARSE").is_ok_and(|v| v == "1");
         let mut levels: [Level; 6] = std::array::from_fn(|_| Level {
             vertices: Vec::new(),
             stride: 1,

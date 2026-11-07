@@ -12,6 +12,12 @@ No asset/species/name checks. Incompatible fields retain their previous draw pat
 Existing generic mesh visibility/instancing and opt-in dictionary consumer retain
 their own compatibility gates; they are not replaced by this field experiment.
 
+Regional grass can also request this through persisted
+`config.rendering.shared_templates`. It defaults to false, uses the same
+eligibility/fallback rules, and is enabled explicitly in Land of Survivors.
+Its native project/game loader consumes an offline prepared template package;
+see [the game integration](games/land-of-survivors/grama.md).
+
 The index list now contains each template only once. Instance identity decodes
 existing block index and planting slot; shader reconstructs the same logical
 vertex identity used previously. Original vertices, attributes, masks, density,

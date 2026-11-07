@@ -241,13 +241,30 @@ impl World {
         config: Option<super::grass::Config>,
         sources: Vec<super::grass::Source>,
     ) -> Result<()> {
+        self.set_grass_prepared(config, sources, None)
+    }
+    pub fn set_grass_prepared(
+        &mut self,
+        config: Option<super::grass::Config>,
+        sources: Vec<super::grass::Source>,
+        prepared: Option<&[u8]>,
+    ) -> Result<()> {
         if let Some(config) = config {
             config.validate()?;
             let anchor = Anchor::new(&self.config.document, config.center)?;
-            let templates = Arc::new(super::grass::Templates::compile(&sources, config)?);
+            let loaded = prepared
+                .map(|bytes| super::grass::Templates::load_prepared(bytes, config, &sources))
+                .transpose()?
+                .flatten();
+            let prepared_templates = loaded.is_some();
+            let templates = Arc::new(match loaded {
+                Some(t) => t,
+                None => super::grass::Templates::compile(&sources, config)?,
+            });
             let origin = super::grass::State::desired_origin(config, anchor, self.anchor);
             let pack = self.grass_pack(config, anchor, origin, &templates)?;
             self.grass = Some(super::grass::State {
+                prepared_templates,
                 config,
                 anchor,
                 origin_cells: origin,
@@ -646,7 +663,7 @@ impl World {
             "diameter_meters":self.config.document.diameter_meters,"source_id":self.config.document.id,"source_revision":self.config.document.revision,
             "visual_radius_meters":self.visual_radius,"visual_tiles":self.visual.len(),"physical_tiles":self.physical.len(),
             "horizon":self.horizon,"coverage_mode":if self.horizon.is_some(){"finite_horizon"}else{"atmospheric_omission"},
-            "grass":self.grass.as_ref().map(|g|serde_json::json!({"config":g.config,"resident_sites":g.pack.heights.len(),"root_cells":g.origin_cells,"native_botanical_sources":g.sources.len(),"template_triangles":g.templates.levels.iter().map(|l|l.vertices.len()/3).collect::<Vec<_>>(),"geometry_fade_meters":[super::grass::FADE_START,super::grass::FADE_END]})),
+            "grass":self.grass.as_ref().map(|g|serde_json::json!({"config":g.config,"prepared_templates":g.prepared_templates,"resident_sites":g.pack.heights.len(),"root_cells":g.origin_cells,"native_botanical_sources":g.sources.len(),"template_triangles":g.templates.levels.iter().map(|l|l.vertices.len()/3).collect::<Vec<_>>(),"geometry_fade_meters":[super::grass::FADE_START,super::grass::FADE_END]})),
             "last_prepare_ms":self.last_prepare_ms,
             "rebases":self.rebases,"tile_births":self.births,"tile_retirements":self.retirements,"actual_path_meters":self.distance,
             "angular_path_radians":self.angular_path,"distance_from_spawn_meters":self.config.document.radius()*unit.cross(self.initial_up).length().atan2(unit.dot(self.initial_up)),

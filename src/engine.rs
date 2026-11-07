@@ -726,6 +726,11 @@ pub enum Command {
         #[serde(default)]
         sources: Vec<crate::planet::grass::Source>,
     },
+    PreparePlanetGrass {
+        config: crate::planet::grass::Config,
+        sources: Vec<crate::planet::grass::Source>,
+        path: String,
+    },
     SetPlanetView {
         view: Option<crate::planet::orbit::Settings>,
     },
@@ -3198,6 +3203,25 @@ impl Engine {
         json!({"active":self.player_view_actor().is_some(),"view":self.player_view.as_ref().map(|v|&v.config),
             "camera":resolved.as_ref().map(|v|&v.camera),"resolved":resolved,"tick":self.simulation.tick,"session_only":true})
     }
+    pub fn set_planet_grass_prepared(
+        &mut self,
+        config: Option<crate::planet::grass::Config>,
+        sources: Vec<crate::planet::grass::Source>,
+        prepared: Option<&[u8]>,
+    ) -> Result<Value> {
+        if self.playing || self.recording() || self.planet_view.is_some() {
+            return Err(invalid(
+                "Pause the local planetary view before changing grass",
+            ));
+        }
+        self.simulation
+            .planet
+            .as_mut()
+            .ok_or_else(|| invalid("Planet runtime required for grass"))?
+            .set_grass_prepared(config, sources, prepared)?;
+        self.view_revision += 1;
+        Ok(self.inspect_planet_runtime())
+    }
     pub fn execute(&mut self, request: Request) -> Result<Value> {
         self.guard(request.expected_revision)?;
         if let Command::Wind { operation } = &request.command {
@@ -3323,18 +3347,12 @@ impl Engine {
                 return Ok(self.inspect_planet_runtime());
             }
             Command::SetPlanetGrass { config, sources } => {
-                if self.playing || self.recording() || self.planet_view.is_some() {
-                    return Err(invalid(
-                        "Pause the local planetary view before changing grass",
-                    ));
-                }
-                self.simulation
-                    .planet
-                    .as_mut()
-                    .ok_or_else(|| invalid("Planet runtime required for grass"))?
-                    .set_grass(config, sources)?;
-                self.view_revision += 1;
-                return Ok(self.inspect_planet_runtime());
+                return self.set_planet_grass_prepared(config, sources, None);
+            }
+            Command::PreparePlanetGrass { .. } => {
+                return Err(invalid(
+                    "Use the project service to prepare grass resources",
+                ));
             }
             Command::InspectPlanetRuntime => return Ok(self.inspect_planet_runtime()),
             Command::SetMeshLodSettings { settings } => {

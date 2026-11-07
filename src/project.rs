@@ -31,6 +31,14 @@ struct SceneRuntime {
     kind: String,
     runtime_path: String,
     view_path: String,
+    #[serde(default)]
+    horizon_path: Option<String>,
+    #[serde(default)]
+    grass_config_path: Option<String>,
+    #[serde(default)]
+    grass_sources_path: Option<String>,
+    #[serde(default)]
+    local_view_path: Option<String>,
 }
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -198,7 +206,25 @@ impl Service {
                 }
                 .into(),
             )?;
-            engine.execute(Command::SetPlanetView { view: Some(view) }.into())?;
+            if let Some(path)=link.horizon_path {
+                let horizon=self.read(&path)?;
+                engine.execute(Command::SetPlanetHorizon{horizon:Some(horizon)}.into())?;
+            }
+            match (link.grass_config_path,link.grass_sources_path) {
+                (Some(config),Some(sources))=>{
+                    if let Some(grass)=crate::planet::grass::load_project(&self.root,&config,&sources)? {
+                        engine.set_planet_grass_prepared(Some(grass.config),grass.sources,grass.prepared.as_deref())?;
+                    }
+                }
+                (None,None)=>{},
+                _=>return Err(invalid("Planet scene requires both grass configuration and source manifest")),
+            }
+            if let Some(path)=link.local_view_path {
+                let view=self.read(&path)?;
+                engine.execute(Command::SetPlayerView{view:Some(view)}.into())?;
+            }else{
+                engine.execute(Command::SetPlanetView { view: Some(view) }.into())?;
+            }
         }
         Ok(engine)
     }
