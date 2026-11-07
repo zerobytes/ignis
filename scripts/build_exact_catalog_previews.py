@@ -69,8 +69,10 @@ def main():
                 if result['triangles']!=asset['mesh']['triangles']:raise ValueError(f'Saved scene triangle count differs from catalog: {ident}')
                 receipt.write_text(json.dumps(result,indent=2)+'\n')
             finally:shutil.rmtree(stage)
+        result['shader_sha256']=sha(out/'ignis.wgsl')
+        receipt.write_text(json.dumps(result,indent=2)+'\n')
         base=f'https://github.com/zerobytes/ignis-catalog/releases/download/{args.release_tag}/'
-        asset['native_preview']=dict(format='IGMP2+gzip-parts',quality='full-native',material_appearance='native-materials',parts=result['parts'],vertices=result['vertices'],triangles=result['triangles'],bounds=result['bounds'],source_sha256=source['sha256'])
+        asset['native_preview']=dict(format='IGMP2+gzip-parts',quality='full-native',material_appearance='native-materials',parts=result['parts'],vertices=result['vertices'],triangles=result['triangles'],bounds=result['bounds'],source_sha256=source['sha256'],shader_sha256=result['shader_sha256'])
         asset['files']=[f for f in asset['files'] if f['media_type']!='application/vnd.ignis.mesh-preview+gzip']
         for part in result['parts']:asset['files'].append(dict(role='preview',media_type='application/vnd.ignis.mesh-preview+gzip',bytes=part['packet_bytes'],sha256=part['packet_sha256'],url=base+part['file']))
         manifest.write_text(json.dumps(asset,indent=2,ensure_ascii=False)+'\n')
