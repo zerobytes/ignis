@@ -270,6 +270,69 @@ impl<'a> Output<'a> {
         self.geometry.triangles.push(t);
         Ok(())
     }
+    fn cushions(&mut self, layer: &super::super::moss_layer::Layer) -> Result<()> {
+        let Some(relief) = &layer.relief else { return Ok(()); };
+        if relief.strength == 0. { return Ok(()); }
+        // Refine only the already clipped coating, never the bark or uncovered area.
+        for _ in 0..24 {
+            let mut split = BTreeMap::new();
+            for t in &self.geometry.triangles {
+                for j in 0..3 {
+                    let a = t[j].min(t[(j+1)%3]);
+                    let b = t[j].max(t[(j+1)%3]);
+                    let sa = self.sites[self.vertex_sites[a as usize] as usize];
+                    let sb = self.sites[self.vertex_sites[b as usize] as usize];
+                    if sa.rest.distance(sb.rest) > relief.mesh_edge_m {
+                        split.entry((a,b)).or_insert(0u32);
+                        if self.geometry.positions.len() + split.len() > MAX_VERTICES {
+                            return Err(invalid("Moss cushion refinement exceeds the derived vertex budget; increase the coating mesh edge size"));
+                        }
+                    }
+                }
+            }
+            if split.is_empty() { break; }
+            for (&(a,b), id) in &mut split {
+                let sa = self.sites[self.vertex_sites[a as usize] as usize];
+                let sb = self.sites[self.vertex_sites[b as usize] as usize];
+                let n = (self.vertex_normals[a as usize]+self.vertex_normals[b as usize]).normalize_or_zero();
+                let site = self.sites.len() as u32;
+                self.sites.push(Site { rest:(sa.rest+sb.rest)*0.5, normal:n,
+                    height:(sa.height+sb.height)*0.5, organ:sa.organ,
+                    u:if sa.organ==sb.organ {(sa.u+sb.u)*0.5} else {sa.u} });
+                *id = self.vertex(site,n)?;
+            }
+            let mut next = vec![];
+            for t in &self.geometry.triangles {
+                let mids = std::array::from_fn::<_,3,_>(|j| split.get(&(t[j].min(t[(j+1)%3]),t[j].max(t[(j+1)%3]))).copied());
+                match mids {
+                    [None,None,None] => next.push(*t),
+                    [Some(a),Some(b),Some(c)] => next.extend([[t[0],a,c],[a,t[1],b],[c,b,t[2]],[a,b,c]]),
+                    _ => {
+                        let j=(0..3).find(|&j| mids[j].is_some() && mids[(j+1)%3].is_none()).unwrap();
+                        let (a,b,c,m)=(t[j],t[(j+1)%3],t[(j+2)%3],mids[j].unwrap());
+                        if let Some(n)=mids[(j+2)%3] {next.extend([[a,m,n],[m,b,c],[m,c,n]]);}
+                        else {next.extend([[a,m,c],[m,b,c]]);}
+                    }
+                }
+                if next.len()>MAX_TRIANGLES {return Err(invalid("Moss cushion refinement exceeds the derived triangle budget"));}
+            }
+            self.geometry.triangles=next;
+        }
+        if self.geometry.triangles.iter().any(|t| (0..3).any(|j| {
+            let a=self.sites[self.vertex_sites[t[j] as usize] as usize].rest;
+            let b=self.sites[self.vertex_sites[t[(j+1)%3] as usize] as usize].rest;
+            a.distance(b)>relief.mesh_edge_m*(1.+1e-9)
+        })) {return Err(invalid("Moss cushion refinement did not reach the requested mesh edge size"));}
+        for i in 0..self.geometry.positions.len() {
+            let s=self.sites[self.vertex_sites[i] as usize];
+            let p=s.rest+self.vertex_normals[i]*(s.height*relief.sample(s.rest,layer.seed));
+            if !p.is_finite() {return Err(invalid("Moss cushion displacement must stay finite"));}
+            self.geometry.positions[i]=p.as_vec3().to_array();
+            let f=self.poses[s.organ].at(s.u);
+            self.bindings[i].local=f.local(DVec3::from_array(self.geometry.positions[i].map(f64::from))-f.p);
+        }
+        Ok(())
+    }
     fn bevel(&mut self, repairs: &std::collections::BTreeSet<(u32, u32)>) -> Result<()> {
         if repairs.is_empty() {
             return Ok(());
@@ -612,6 +675,7 @@ pub(super) fn append(
             }
         }
         output.bevel(&repairs)?;
+        output.cushions(cfg)?;
         geometry = output.geometry;
         bindings = output.bindings;
     }

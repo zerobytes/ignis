@@ -28,6 +28,20 @@ def capture_isolated(c,prefix,out,view_config,label):
             c.call('set_camera',camera=camera)
             path=str((out/f'{label}-{name}.png').relative_to(ROOT))
             captures[name]=c.call('capture',path=path,width=view_config['width'],height=view_config['height'])
+        if view_config.get('detail_pick'):
+            detail=view_config['detail_pick']
+            c.call('set_camera',camera=view_config['views'][detail['view']])
+            hit=c.call('pick_editor_mesh',x=detail['x'],y=detail['y'],width=view_config['width'],height=view_config['height'])['hit']
+            if not hit or hit['instance']!=prefix+'_moss_layer':
+                raise ValueError('The configured coating close-up must pick the selected moss layer')
+            ray=[a-b for a,b in zip(view_config['views'][detail['view']]['position'],hit['position'])];length=math.sqrt(sum(v*v for v in ray))
+            camera=dict(position=[a+n/length*detail['distance_m'] for a,n in zip(hit['position'],ray)],target=hit['position'],fov_degrees=45)
+            light=json.loads(json.dumps(view_config['light']))
+            light['shadow']['center']=hit['position'];light['shadow']['extent']=4
+            c.call('set_light',light=light);c.call('set_camera',camera=camera)
+            captures['moss_detail']=c.call('capture',path=str((out/f'{label}-moss-detail.png').relative_to(ROOT)),width=view_config['width'],height=view_config['height'])
+            captures['moss_detail']['inspection_hit']=hit;captures['moss_detail']['inspection_camera']=camera;captures['moss_detail']['inspection_light']=light
+            c.call('set_light',light=view_config['light'])
         foliage=next(i for i in instances if i['id']==prefix+'_leaves')
         neutral=json.loads(json.dumps(foliage));neutral['color']=[.86,.88,.83]
         c.call('edit_scene',edits=[dict(op='mesh',edit=dict(kind='put_instance',instance=neutral))])
@@ -56,6 +70,7 @@ def main():
     parser.add_argument('--branches-of',help='Capture this new individual without foliage, without changing the saved scene')
     parser.add_argument('--isolated-prefix',help='Capture this individual alone using --inspection-views')
     parser.add_argument('--inspection-views',type=Path,help='Recorded camera/light configuration for isolated inspection')
+    parser.add_argument('--inspect-coatings',action='store_true',help='Record native coating area and offset metadata')
     parser.add_argument('--open',action='store_true',help='Open this gallery in a separate navigable window')
     args=parser.parse_args()
     out=ROOT/args.output;out.mkdir(parents=True,exist_ok=True)
@@ -88,6 +103,8 @@ def main():
             started=time.monotonic()
             result=c.call('botany',operation=dict(kind='generate_individual',profile=individual_profile,prefix=prefix,seed=seed,age_years=args.age,position=[x,0,args.row_z]))
             reports.append(dict(seed=seed,prefix=prefix,seconds=time.monotonic()-started,**result))
+            if args.inspect_coatings and individual_profile['settings'].get('moss_layer'):
+                reports[-1]['coating']=c.call('botany',operation=dict(kind='inspect_moss_layer',prefix=prefix))
             bounds.append((result['compiled']['bounds_min'],result['compiled']['bounds_max']))
             c.call('botany',operation=dict(kind='save',prefix=prefix,path=f'{args.output}/{prefix}.ignis-botany'))
             print(json.dumps(dict(seed=seed,individual=result['individual'],compiled=result['compiled'])),flush=True)

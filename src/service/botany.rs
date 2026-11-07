@@ -431,9 +431,14 @@ impl Service {
         Ok(merged)
     }
     fn botanical_publish(&mut self, recipe: Recipe, policy: Policy) -> Result<Value> {
-        self.botanical_publish_prepared(recipe,policy,None)
+        self.botanical_publish_prepared(recipe, policy, None)
     }
-    fn botanical_publish_prepared(&mut self, mut recipe: Recipe, policy: Policy, prepared:Option<(Recipe,bake::Compiled)>) -> Result<Value> {
+    fn botanical_publish_prepared(
+        &mut self,
+        mut recipe: Recipe,
+        policy: Policy,
+        prepared: Option<(Recipe, bake::Compiled)>,
+    ) -> Result<Value> {
         if self.engine.playing || self.remote_client() {
             return Err(invalid(
                 "Pause the local editor before publishing vegetation",
@@ -442,7 +447,10 @@ impl Service {
         recipe.validate()?;
         recipe.version = b::VERSION;
         let recipe = self.botanical_preserve(recipe, policy)?;
-        let mut compiled = match prepared {Some((source,compiled)) if source==recipe=>compiled,_=>bake::compile(&recipe)?};
+        let mut compiled = match prepared {
+            Some((source, compiled)) if source == recipe => compiled,
+            _ => bake::compile(&recipe)?,
+        };
         compiled.document = self.botanical_materials(compiled.document, policy);
         let lod_settings = self
             .engine
@@ -650,37 +658,95 @@ impl Service {
                     "world_changed":false}))
             }
             Op::SaveSpecies { prefix, path } => {
-                if !path.ends_with(".ignis-species") { return Err(invalid("Species profile requires .ignis-species suffix")); }
-                let profile=b::species::infer(&self.botanical_recipe(prefix)?)?;
-                let bytes=serde_json::to_vec(&profile).map_err(io_error)?;
-                if bytes.len()>b::species::MAX_PROFILE_BYTES {return Err(invalid("Species profile exceeds4MiB"));}
-                let output=self.write(path,&bytes)?;
+                if !path.ends_with(".ignis-species") {
+                    return Err(invalid("Species profile requires .ignis-species suffix"));
+                }
+                let profile = b::species::infer(&self.botanical_recipe(prefix)?)?;
+                let bytes = serde_json::to_vec(&profile).map_err(io_error)?;
+                if bytes.len() > b::species::MAX_PROFILE_BYTES {
+                    return Err(invalid("Species profile exceeds4MiB"));
+                }
+                let output = self.write(path, &bytes)?;
                 Ok(json!({"path":output,"bytes":bytes.len(),"world_changed":false}))
             }
-            Op::LoadSpecies { path, prefix, seed, age_years, position, preview } => {
-                if !path.ends_with(".ignis-species") {return Err(invalid("Species profile requires .ignis-species suffix"));}
-                let mut bytes=vec![];
-                std::fs::File::open(self.resolve(path)?).map_err(io_error)?
-                    .take((b::species::MAX_PROFILE_BYTES+1) as u64).read_to_end(&mut bytes).map_err(io_error)?;
-                if bytes.len()>b::species::MAX_PROFILE_BYTES {return Err(invalid("Species profile exceeds4MiB"));}
-                let profile=serde_json::from_slice(&bytes).map_err(io_error)?;
-                self.botany_command(&Op::GenerateIndividual{profile,prefix:prefix.clone(),seed:*seed,age_years:*age_years,position:*position,preview:*preview})
-            }
-            Op::NewIndividual { source_prefix, prefix, seed, age_years, position, preview } => {
-                let source=self.botanical_recipe(source_prefix)?;
-                let profile=Box::new(b::species::infer(&source)?);
-                self.botany_command(&Op::GenerateIndividual{profile,prefix:prefix.clone(),seed:*seed,age_years:*age_years,position:*position,preview:*preview})
-            }
-            Op::GenerateIndividual { profile, prefix, seed, age_years, position, preview } => {
-                if self.engine.scene.botany.iter().any(|r|r.prefix==*prefix) {
-                    return Err(invalid("Choose an unused prefix for the new individual; existing plants are preserved"));
+            Op::LoadSpecies {
+                path,
+                prefix,
+                seed,
+                age_years,
+                position,
+                preview,
+            } => {
+                if !path.ends_with(".ignis-species") {
+                    return Err(invalid("Species profile requires .ignis-species suffix"));
                 }
-                let (recipe,compiled)=profile.prepare(prefix.clone(),*seed,*age_years,*position)?;
-                let identity=json!({"species":profile.id,"seed":seed,"age_years":age_years,"rule_count":profile.rules.len(),"organ_count":recipe.source.organs.len(),"all_paths_generated":true});
-                let mut report=if *preview {
-                    self.botany_command(&Op::Preview{recipe:Box::new(recipe),policy:Policy::Preserve})?
-                }else{self.botanical_publish_prepared(recipe.clone(),Policy::Preserve,Some((recipe,compiled)))?};
-                report["individual"]=identity;
+                let mut bytes = vec![];
+                std::fs::File::open(self.resolve(path)?)
+                    .map_err(io_error)?
+                    .take((b::species::MAX_PROFILE_BYTES + 1) as u64)
+                    .read_to_end(&mut bytes)
+                    .map_err(io_error)?;
+                if bytes.len() > b::species::MAX_PROFILE_BYTES {
+                    return Err(invalid("Species profile exceeds4MiB"));
+                }
+                let profile = serde_json::from_slice(&bytes).map_err(io_error)?;
+                self.botany_command(&Op::GenerateIndividual {
+                    profile,
+                    prefix: prefix.clone(),
+                    seed: *seed,
+                    age_years: *age_years,
+                    position: *position,
+                    preview: *preview,
+                })
+            }
+            Op::NewIndividual {
+                source_prefix,
+                prefix,
+                seed,
+                age_years,
+                position,
+                preview,
+            } => {
+                let source = self.botanical_recipe(source_prefix)?;
+                let profile = Box::new(b::species::infer(&source)?);
+                self.botany_command(&Op::GenerateIndividual {
+                    profile,
+                    prefix: prefix.clone(),
+                    seed: *seed,
+                    age_years: *age_years,
+                    position: *position,
+                    preview: *preview,
+                })
+            }
+            Op::GenerateIndividual {
+                profile,
+                prefix,
+                seed,
+                age_years,
+                position,
+                preview,
+            } => {
+                if self.engine.scene.botany.iter().any(|r| r.prefix == *prefix) {
+                    return Err(invalid(
+                        "Choose an unused prefix for the new individual; existing plants are preserved",
+                    ));
+                }
+                let (recipe, compiled) =
+                    profile.prepare(prefix.clone(), *seed, *age_years, *position)?;
+                let identity = json!({"species":profile.id,"seed":seed,"age_years":age_years,"rule_count":profile.rules.len(),"organ_count":recipe.source.organs.len(),"all_paths_generated":true});
+                let mut report = if *preview {
+                    self.botany_command(&Op::Preview {
+                        recipe: Box::new(recipe),
+                        policy: Policy::Preserve,
+                    })?
+                } else {
+                    self.botanical_publish_prepared(
+                        recipe.clone(),
+                        Policy::Preserve,
+                        Some((recipe, compiled)),
+                    )?
+                };
+                report["individual"] = identity;
                 Ok(report)
             }
             Op::SetShadows { prefix, shadows } => {
@@ -1116,13 +1182,13 @@ impl Service {
                     }
                 }
                 let mut next = plant.bound_recipe()?;
-                next.settings = old.settings;
-                next.edits = old.edits;
                 next.wood_details = details;
                 next.version = next
                     .version
                     .max(old.version)
                     .max(if next.wood_details.is_some() { 12 } else { 8 });
+                next.settings = old.settings;
+                next.edits = old.edits;
                 next.manual = old.manual;
                 self.botanical_publish(next, Policy::Preserve)
             }
@@ -1161,9 +1227,9 @@ impl Service {
                     recipe = self.botanical_preserve(recipe, Policy::Preserve)?;
                 }
                 recipe.validate()?;
+                let history_applied = recipe.wood_details.is_some();
                 let compiled = bake::compile(&recipe)?;
                 let overlay = self.botanical_merge(compiled.document, Policy::Preserve)?;
-                let history_applied = recipe.wood_details.is_some();
                 self.botany.basis = Some(self.botanical_basis(prefix));
                 self.botany.overlay = Some(overlay);
                 self.botany.preview = Some(recipe);
@@ -1255,11 +1321,11 @@ impl Service {
             } => {
                 let mut recipe = self.botanical_recipe(prefix)?;
                 recipe.settings.age_years = Some(*age_years);
+                if let Some(d) = &mut recipe.wood_details {
+                    d.age_years = *age_years;
+                }
                 if let Some(vigor) = vigor {
                     recipe.settings.vigor = *vigor;
-                    if let Some(d) = &mut recipe.wood_details {
-                        d.age_years = *age_years;
-                    }
                 }
                 if *preview {
                     self.botany_command(&Op::Preview {
