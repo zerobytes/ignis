@@ -74,6 +74,7 @@ impl Profile {
         }
         // Reuse normal setting and shape admission, without recursive living data.
         let r = Recipe {
+            individual: None,
             version: VERSION,
             prefix: "authored_guard".into(),
             source: self.source.clone(),
@@ -283,6 +284,7 @@ pub(super) fn recipe(plant: &Plant) -> Result<Recipe> {
         }
     }
     let r = Recipe {
+        individual: None,
         version: VERSION,
         prefix: d.prefix.clone(),
         source: Arc::new(Source {
