@@ -737,6 +737,13 @@ pub enum Command {
         #[serde(default)]
         sources: Vec<crate::planet::grass::Source>,
     },
+    PreparePlanetGroundcover {
+        runtime_path: String,
+        environment_path: String,
+        grass_config_path: String,
+        grass_sources_path: String,
+        path: String,
+    },
     PreparePlanetGrass {
         config: crate::planet::grass::Config,
         sources: Vec<crate::planet::grass::Source>,
@@ -3393,6 +3400,7 @@ impl Engine {
                     "surface":"resident_triangles","world_changed":false}));
             }
             Command::LoadPlanetEnvironment {..} => return Err(invalid("Use project service to load environment")),
+            Command::PreparePlanetGroundcover {..} => return Err(invalid("Use the project service to prepare groundcover")),
             Command::PreparePlanetGrass { .. } => {
                 return Err(invalid(
                     "Use the project service to prepare grass resources",

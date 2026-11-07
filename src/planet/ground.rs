@@ -19,10 +19,15 @@ pub(crate) struct Surface {
 }
 impl Surface {
     pub fn new(config: &Config, anchor: Anchor, radius: f64) -> Result<Self> {
+        Self::new_at(config, anchor, DVec2::ZERO, radius)
+    }
+    pub fn new_at(config: &Config, anchor: Anchor, center: DVec2, radius: f64) -> Result<Self> {
+        let (unit, height) = anchor.unproject(DVec3::new(center.x, 0., center.y));
+        let pose = anchor.transported(&config.document, unit, height)?.pose;
         let plan = residency::plan(
             &config.document,
             &Request {
-                pose: anchor.pose,
+                pose,
                 level: config.level,
                 visual_radius_meters: radius * 1.5 + 1.,
                 physical_radius_meters: radius * 1.5 + 1.,
@@ -39,16 +44,16 @@ impl Surface {
             range: [f64::INFINITY, f64::NEG_INFINITY],
         };
         for tile in plan.visual {
-            let center = tile.direction([0.5, 0.5]);
+            let tile_center = tile.direction([0.5, 0.5]);
             let pose = Pose {
-                direction: center.to_array(),
-                forward: if center.z.abs() < 0.9 {
+                direction: tile_center.to_array(),
+                forward: if tile_center.z.abs() < 0.9 {
                     DVec3::Z
                 } else {
                     DVec3::X
                 }
                 .to_array(),
-                altitude_meters: sampler.height(center),
+                altitude_meters: sampler.height(tile_center),
             };
             let source = Anchor::new(&config.document, pose)?;
             let compiled = mesh::compile_prepared(
@@ -73,8 +78,9 @@ impl Surface {
                     for i in 0..polygon.len() {
                         let a = polygon[i];
                         let b = polygon[(i + 1) % polygon.len()];
-                        let da = radius - sign * a[axis];
-                        let db = radius - sign * b[axis];
+                        let origin = if axis == 0 { center.x } else { center.y };
+                        let da = radius - sign * (a[axis] - origin);
+                        let db = radius - sign * (b[axis] - origin);
                         if da >= 0. {
                             clipped.push(a);
                         }
@@ -108,6 +114,16 @@ impl Surface {
             return Err(invalid("Landmark has no native terrain support"));
         }
         Ok(out)
+    }
+    pub fn max_slope(&self) -> f64 {
+        self.triangles
+            .iter()
+            .map(|t| {
+                let [a, b, c] = t.points;
+                let n = (b - a).cross(c - a);
+                n.x.hypot(n.z) / n.y.abs()
+            })
+            .fold(0., f64::max)
     }
     pub fn height(&self, p: DVec2) -> Result<f64> {
         for t in &self.triangles {

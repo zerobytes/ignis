@@ -224,6 +224,15 @@ impl CompiledField {
         }
         Ok(out)
     }
+    /// Uniform triangle-inequality bound for authoring swept vegetation masks.
+    /// Vortices use the renderer's saturated bend envelope instead.
+    pub(crate) fn authoring_speed_bound(&self) -> Option<f64> {
+        if !self.source.vortices.is_empty() {return None;}
+        Some(DVec3::from(self.source.mean).length()
+            +self.source.gusts.iter().map(|g|DVec3::from(g.amplitude).length()).sum::<f64>()
+            +self.modes.iter().map(|m|m.b.length()).sum::<f64>()
+            +self.source.jets.iter().map(|j|j.speed.abs()).sum::<f64>())
+    }
     /// Prepare time-only terms once for a batch of spatial queries. Stack-only.
     pub fn at_time(&self, seconds: f64) -> FieldSnapshot<'_> {
         let mut snapshot = FieldSnapshot {

@@ -1,5 +1,5 @@
 struct FieldVertex { p: vec4<f32>, n: vec4<f32> };
-struct FieldParams {metric:vec4<f32>,grid:vec4<u32>,color:vec4<f32>,levels:array<vec4<u32>,6>,profile:array<vec4<f32>,2>,transform:mat4x4<f32>,domain:vec4<u32>,shape:array<vec4<f32>,2>,gradient:vec4<f32>,wind:vec4<u32>};
+struct FieldParams {metric:vec4<f32>,grid:vec4<u32>,color:vec4<f32>,levels:array<vec4<u32>,6>,profile:array<vec4<f32>,2>,transform:mat4x4<f32>,domain:vec4<u32>,shape:array<vec4<f32>,2>,gradient:vec4<f32>,wind:vec4<u32>,exclusion:vec4<u32>};
 struct BladeVertex {root:vec4<f32>,center:vec4<f32>};
 @group(1) @binding(0) var<storage,read> field_heights:array<f32>;
 @group(1) @binding(1) var<storage,read> field_vertices:array<FieldVertex>;
@@ -35,6 +35,21 @@ fn field_bend(xz:vec2<f32>)->vec2<f32>{
     let d=bitcast<vec4<f32>>(field_commands[k+field.wind.y+1u]).xy;
     return mix(mix(a,b,t.x),mix(c,d,t.x),t.y);
 }
+// These bits were compiled in authoring. No mesh/plant collision runs in Play.
+fn excluded_organ(cell:vec2<i32>,organ:u32)->bool {
+    let bit=select(organ,24u,organ==field.domain.z);
+    for(var p=0u;p<field.exclusion.y;p+=1u) {
+        let h=field.exclusion.x+p*8u;
+        let origin=vec2<i32>(bitcast<i32>(planting_mask[h]),bitcast<i32>(planting_mask[h+1u]));
+        let size=vec2<u32>(planting_mask[h+2u],planting_mask[h+3u]);
+        let local=cell-origin;
+        if all(local>=vec2<i32>(0)) && all(vec2<u32>(local)<size) {
+            let offset=field.exclusion.x+planting_mask[h+4u]+u32(local.y)*size.x+u32(local.x);
+            if (planting_mask[offset]&(1u<<bit))!=0u {return true;}
+        }
+    }
+    return false;
+}
 fn field_surface(block:vec4<u32>,vertex:u32,shadow:bool)->VertexOut{
     let level=field.levels[block.w];let side=field.grid.z;let count=side/level.z;
     let plant=vertex/level.y;let lx=plant%count*level.z;let lz=plant/count*level.z;
@@ -65,6 +80,10 @@ fn field_surface(block:vec4<u32>,vertex:u32,shadow:bool)->VertexOut{
             let cell=vec2<u32>(clamp(floor((xz-field.metric.xy)/field.metric.z),vec2<f32>(0.0),vec2<f32>(field.grid.xy*side-vec2<u32>(1u))));
             let k=((cell.y/side)*field.grid.x+cell.x/side)*side*side+(cell.y%side)*side+cell.x%side;
             excluded=(planting_mask[k/32u]&(1u<<(k%32u)))==0u;
+        }
+        if field.exclusion.y>0u {
+            let cell=vec2<i32>(round(field.metric.xy/field.metric.z))+vec2<i32>(i32(block.y*side+lx),i32(block.z*side+lz));
+            excluded=excluded || excluded_organ(cell,u32(aux.root.w));
         }
         var world_base=base;
         if field.domain.y>0u {world_base=(field.transform*vec4<f32>(base,1.0)).xyz;}
