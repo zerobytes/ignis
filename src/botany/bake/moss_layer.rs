@@ -437,6 +437,7 @@ impl<'a> Output<'a> {
 }
 pub(super) fn append(
     wood: &Builder,
+    foliage: &Builder,
     poses: &[Pose],
     recipe: &Recipe,
     skin: Option<&super::super::wood_bundle::Skin>,
@@ -579,10 +580,39 @@ pub(super) fn append(
             triangles = next;
         }
         let noise = cfg.noise();
-        let scores: Vec<f64> = nodes
-            .iter()
-            .map(|n| f64::from(noise.patch_density(n.p.as_vec3())))
-            .collect();
+        let habitat = cfg.habitat.as_ref().filter(|h| h.strength > 0. && cfg.coverage < 1. && !triangles.is_empty());
+        let mut concavity = vec![];
+        let occlusion = if let Some(h) = habitat {
+            concavity = vec![(0f64, 0u32); nodes.len()];
+            for t in &triangles {
+                for j in 0..3 {
+                    let a = t[j] as usize;
+                    for k in [(j+1)%3, (j+2)%3] {
+                        let d = nodes[t[k] as usize].p - nodes[a].p;
+                        let square = d.length_squared();
+                        if square > 1e-20 {
+                            concavity[a].0 += d.dot(nodes[a].n) / square;
+                            concavity[a].1 += 1;
+                        }
+                    }
+                }
+            }
+            Some(super::moss_habitat::Habitat::new(wood, foliage, h)?)
+        } else { None };
+        let scores: Vec<f64> = nodes.iter().enumerate().map(|(i,n)| {
+            let noise = f64::from(noise.patch_density(n.p.as_vec3()));
+            let Some(h) = habitat else { return noise; };
+            let bvh = occlusion.as_ref().unwrap();
+            let sun = DVec3::from_array(h.sun_direction).normalize();
+            let up = DVec3::from_array(h.up).normalize();
+            let sun_visibility = if n.n.dot(sun) > 0. {
+                bvh.visibility(n.p,n.n,sun,h.foliage_opacity)
+            } else { 0. };
+            let sky_visibility = bvh.visibility(n.p,n.n,up,h.foliage_opacity);
+            let (curve,count) = concavity[i];
+            let retention = (curve / f64::from(count.max(1)) * h.retention_scale_m).clamp(0.,1.);
+            h.score(n.p,n.n,retention,sun_visibility,sky_visibility,noise)
+        }).collect();
         let areas: Vec<f64> = triangles
             .iter()
             .map(|t| {

@@ -151,6 +151,8 @@ pub struct Layer {
     pub material: MaterialRecipe,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub relief: Option<Relief>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub habitat: Option<super::moss_habitat::Habitat>,
 }
 impl Default for Layer {
     fn default() -> Self {
@@ -168,6 +170,7 @@ impl Default for Layer {
             resolution: 1024,
             material,
             relief: None,
+            habitat: None,
         }
     }
 }
@@ -175,6 +178,7 @@ type CachedTextures = Mutex<Vec<(String, Arc<Procedural>)>>;
 static CACHE: OnceLock<CachedTextures> = OnceLock::new();
 impl Layer {
     pub fn validate(&self) -> Result<()> {
+        if let Some(habitat) = &self.habitat { habitat.validate()?; }
         if let Some(relief) = &self.relief {
             relief.validate()?;
         }
@@ -204,7 +208,8 @@ impl Layer {
         match (a, b) {
             (None, None) => true,
             (Some(a), Some(b)) => {
-                a.relief == b.relief
+                a.habitat == b.habitat
+                    && a.relief == b.relief
                     && a.coverage == b.coverage
                     && a.seed == b.seed
                     && a.patch_size_m == b.patch_size_m
@@ -336,7 +341,31 @@ pub fn inspect(recipe: &Recipe, document: &meshes::Document) -> Result<Value> {
             }
             lo.is_finite().then_some([lo, hi])
         });
+    let habitat_distribution = settings.habitat.as_ref().map(|h| {
+        let up=DVec3::from_array(h.up).normalize();
+        let sun=DVec3::from_array(h.sun_direction).normalize();
+        let distribution=|p:&[[f32;3]], triangles:&[[u32;3]]| {
+            let mut total=0.;let mut basal=0.;let mut sun_facing=0.;let mut top=0.;let mut height=0.;
+            for t in triangles {
+                let [a,b,c]=t.map(|i|DVec3::from_array(p[i as usize].map(f64::from)));
+                let cross=(b-a).cross(c-a);let area=cross.length()*0.5;
+                if area<=1e-20 {continue;}
+                let normal=cross.normalize();
+                let y=((a+b+c)/3.).dot(up)-h.ground_height_m;
+                total+=area;height+=area*y;
+                if y<=h.base_falloff_m {basal+=area;}
+                if normal.dot(sun)>0.25 {sun_facing+=area;}
+                if normal.dot(up)>0.4 {top+=area;}
+            }
+            serde_json::json!({"area_m2":total,"basal_area_m2":basal,"sun_facing_area_m2":sun_facing,
+                "up_facing_area_m2":top,"mean_height_above_ground_m":(total>0.).then_some(height/total)})
+        };
+        serde_json::json!({"bark":distribution(&wood.positions,&wood.triangles),
+            "coating":distribution(g.material_coordinates.as_ref().unwrap_or(&g.positions),&g.triangles),
+            "method":"triangle-centroid area bins in source-local coordinates; sun-facing is orientation, not ray visibility",
+            "placement":"baked; current scene light is not an input"})
+    });
     Ok(
-        serde_json::json!({"settings":settings,"bark_area_m2":total,"covered_bark_area_m2":covered,"covered_fraction":if total>0.{covered/total}else{0.},"coating_vertices":g.positions.len(),"coating_triangles":g.triangles.len(),"maximum_offset_m":max_height,"interior_offset_range_m":interior_offsets,"edge_example":edge_example,"bark_geometry_preserved":true,"texture_independent":true,"edge_weights":g.material_edge.as_ref().map(|e|e.len()),"edge_color_multiplier":1.-settings.edge_darkening,"world_changed":false}),
+        serde_json::json!({"settings":settings,"habitat_distribution":habitat_distribution,"bark_area_m2":total,"covered_bark_area_m2":covered,"covered_fraction":if total>0.{covered/total}else{0.},"coating_vertices":g.positions.len(),"coating_triangles":g.triangles.len(),"maximum_offset_m":max_height,"interior_offset_range_m":interior_offsets,"edge_example":edge_example,"bark_geometry_preserved":true,"texture_independent":true,"edge_weights":g.material_edge.as_ref().map(|e|e.len()),"edge_color_multiplier":1.-settings.edge_darkening,"world_changed":false}),
     )
 }

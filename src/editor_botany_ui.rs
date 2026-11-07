@@ -315,6 +315,31 @@ pub(super) fn properties(
                     ui.add(egui::DragValue::new(&mut relief.fullness).range(0.25..=3.).speed(0.05).prefix("Volume arredondado "));
                     ui.add(egui::DragValue::new(&mut relief.mesh_edge_m).range(0.001..=10000.).speed(0.005).prefix("Passo da malha do relevo (m) "));
                 }
+                let mut habitat_enabled=layer.habitat.is_some();
+                if ui.checkbox(&mut habitat_enabled,"Distribuição por ambiente acumulado").changed(){layer.habitat=habitat_enabled.then(Default::default);}
+                if let Some(h)=&mut layer.habitat { ui.collapsing("Habitat do musgo",|ui| {
+                    ui.add(egui::Slider::new(&mut h.strength,0. ..=1.).text("Influência do ambiente"));
+                    ui.add(egui::Slider::new(&mut h.humidity,0. ..=1.).text("Umidade do ambiente"));
+                    ui.add(egui::Slider::new(&mut h.rainfall,0. ..=1.).text("Chuva média"));
+                    ui.add(egui::Slider::new(&mut h.sun_exposure,0. ..=1.).text("Insolação média"));
+                    ui.label("Direção local para o sol médio (independente da luz do render)");
+                    ui.horizontal(|ui|{for v in &mut h.sun_direction {ui.add(egui::DragValue::new(v).speed(0.05));}});
+                    ui.label("Vertical local / direção para o céu");
+                    ui.horizontal(|ui|{for v in &mut h.up {ui.add(egui::DragValue::new(v).speed(0.05));}});
+                    ui.add(egui::DragValue::new(&mut h.ground_height_m).speed(0.05).prefix("Plano do solo local (m) "));
+                    ui.add(egui::Slider::new(&mut h.base_moisture,0. ..=1.).text("Umidade junto ao solo"));
+                    ui.add(egui::DragValue::new(&mut h.base_falloff_m).range(0.001..=10000.).speed(0.05).prefix("Alcance da umidade basal (m) "));
+                    ui.add(egui::Slider::new(&mut h.wind_exposure,0. ..=1.).text("Exposição ao vento seco"));
+                    ui.add(egui::Slider::new(&mut h.retention,0. ..=1.).text("Retenção nas concavidades"));
+                    ui.add(egui::DragValue::new(&mut h.retention_scale_m).range(0.001..=10000.).speed(0.01).prefix("Escala da retenção (m) "));
+                    ui.add(egui::Slider::new(&mut h.shade_preference,0. ..=1.).text("Preferência por sombra"));
+                    ui.add(egui::Slider::new(&mut h.moisture_requirement,0. ..=1.).text("Exigência de umidade"));
+                    ui.add(egui::Slider::new(&mut h.ambient_light,0. ..=1.).text("Luz difusa disponível"));
+                    ui.add(egui::Slider::new(&mut h.minimum_light,0. ..=1.).text("Exigência de luz"));
+                    ui.checkbox(&mut h.self_shading,"Considerar sombra da própria árvore na geração");
+                    ui.add(egui::Slider::new(&mut h.foliage_opacity,0. ..=1.).text("Interceptação pela folhagem"));
+                    ui.small("Perfil autoral persistente. Não acompanha mudanças instantâneas da luz. A cobertura percentual prioriza os locais favoráveis; 100% é uma cobertura artística completa.");
+                }); }
                 ui.add(egui::DragValue::new(&mut layer.seed).prefix("Semente "));
                 let mut edge_percent=layer.edge_darkening*100.;if ui.add(egui::Slider::new(&mut edge_percent,0. ..=100.).text("Escurecer bordas (%)")).changed(){layer.edge_darkening=edge_percent/100.;}
                 ui.checkbox(&mut layer.textured,"Mostrar a textura própria do musgo");
