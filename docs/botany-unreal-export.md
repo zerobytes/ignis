@@ -1,0 +1,101 @@
+# Full botanical snapshot for Unreal
+
+The exporter packages the current tree for a local, cross-engine performance
+comparison. It retains every source triangle, its winding, positions and smooth
+normals. This is a static snapshot: Ignis growth, pruning, fire, wind, seasons and
+plant simulation do not transfer to Unreal.
+
+```sh
+cargo build --release --example export_botany_glb
+target/release/examples/export_botany_glb \
+  artifacts/moss-layer/current.scene.json ancestral_study artifacts/unreal-tree
+```
+
+The output directory is replaced in place for this specimen. It contains:
+
+- `ancestral-tree.glb`: wood, leaves and the separate physical moss layer.
+- Four 1024×1024 PNGs: the native fixed color and response fields for bark/moss.
+  Color is sRGB; response is linear RGBA = roughness, metalness, AO, height.
+- `export.json`: source versions, part counts, transforms, source camera/light,
+  chart parameters, limitations, and an FNV-1a fingerprint of ordered triangle
+  positions. The fingerprint describes geometry, not a security guarantee.
+- `import_unreal.py` and `sampling.ush`: Unreal Python material importer and HLSL.
+
+## Import
+
+Keep these files together. In the target Unreal 5.8 project, enable the Python
+Editor Script Plugin if necessary and use **Tools → Execute Python Script** to
+run `import_unreal.py`. It imports into `/Game/IgnisTreeComparison`, creates three
+materials and assigns them. If that directory already exists it stops to
+preserve existing content. Change `DEST` deliberately for another destination.
+The script does not edit a map or change project rendering settings.
+
+**Importing only the GLB does not reproduce the appearance.** Its glTF materials
+are placeholders; vertex colors carry shader data. The Python step is required.
+The importer configures Interchange before geometry import: separate meshes,
+full precision UVs, original normals, no collision generation, no lightmap UV
+atlas, no triangle removal and Nanite disabled. Textures and custom materials
+are then imported and saved. Partial failures leave the new destination for
+inspection; they never delete existing assets automatically.
+
+Place all three meshes at a shared origin and scale 1. Interchange handles glTF
+metres/Y-up to Unreal centimetres/Z-up. The native coordinates are retained in
+UV channels for the shader. The wood uses eight UV sets; use full precision.
+Wood vertices are expanded at triangle corners to retain coherent independent
+charts. This increases vertex storage; no triangle is added or simplified.
+
+## Appearance conversion
+
+The bark retains six independent chart projections, chart blend weights,
+current surface maturity, source tile size, tint and bump height. The moss
+retains source-rest triplanar coordinates, normal-based weights, the same
+three-sample stochastic tiling/hash/rotations and height-aware blend, its own
+material maps, and the intrinsic 40% darker rim. Moss remains separate geometry.
+All PBR channels use the same stochastic sample weights.
+
+This is an appearance bridge, not the native Ignis shader running in Unreal.
+Chart selection and weights are sampled at face corners and interpolated,
+instead of performing a vascular nearest-segment search for every shaded pixel.
+Evolution gain is averaged across charts. PNG and Unreal vertex-color
+quantization, texture compression/filtering, surface-gradient bump and lighting
+introduce differences. The export currently requires fixed tiles and rejects
+legacy moss embedded directly in bark. It does not bake directional lighting
+into base color. There is no pixel-equivalence claim.
+
+## Current specimen and comparison
+
+The source tree has 7,798,753 triangles: wood 1,502,723; leaves 3,560,448;
+moss 2,735,582. Source vertices total 4,122,328; chart seams increase exported
+vertices to 7,874,411. The GLB is about 699 MiB. This is the full close-up tree,
+not the reduced catalog/browser preview.
+
+For the first comparison leave Nanite disabled and use one tree, no collision
+or gameplay tick. Match the camera framing and **2085×1474 internal rendering
+resolution**, 100% screen percentage and a fixed exposure as closely as possible.
+The recorded source camera is `[9,7,16]`, looking at `[0,4,0]`, vertical FOV 45°.
+The installed glTF importer maps coordinates to `(x,z,y)*100`, giving eye
+`[900,1600,700]` and target `[0,0,400]` in Unreal centimetres. Horizontal FOV is
+approximately 60.7° at that aspect ratio. Do not compare a small editor viewport
+or upscaled output to native full-resolution rendering.
+
+After import/shader compilation settles, inspect `stat unit` and `stat gpu` in
+Standalone Game, with VSync/FPS caps disabled for that comparison. Record frame,
+GPU, game and draw times, resolution, lighting/shadow/GI settings and the active
+material. Then measure a separate Nanite-enabled configuration. Nanite changes
+submitted geometry and is a useful optimized-Unreal comparison; report it
+separately from the original triangle path. A second constant-material run can
+help separate geometry cost from appearance shading.
+
+Even with the same source geometry/maps, the converted chart shader performs
+less per-pixel anatomical work. A speedup there cannot, by itself, quantify a
+pure graphics-API or geometry advantage. Unreal lighting/GI is also a different
+render workload. The earlier Ignis measurements remain in
+[moss-scene-cost.md](moss-scene-cost.md).
+
+## Validation status
+
+The Rust exporter compiles and has been run on the complete saved specimen.
+The GLB structure and exported counts were inspected directly; the exporter
+records a fingerprint of source triangle positions. Python syntax was checked. No automated test or harness was
+added. Unreal import, material compilation, visual acceptance and FPS are separate
+remaining checks; this document does not claim those checks have passed.
