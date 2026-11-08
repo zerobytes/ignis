@@ -50,23 +50,17 @@ pub fn append(
     poses: &[bake::Pose],
     document: &mut meshes::Document,
 ) -> Result<()> {
-    let Some(plant) = &recipe.living else {
-        return Ok(());
-    };
+    if recipe.living.is_none() && !recipe.settings.phenology.as_ref().is_some_and(|b|b.profile.flowering.is_some()) {return Ok(());}
     let mut geometry: [meshes::Geometry; 3] = std::array::from_fn(|_| meshes::Geometry {
         positions: vec![],
         triangles: vec![],
         material_edge: None, material_coordinates: None,
     });
-    for (id, stage) in plant
-        .production
-        .attached(&plant.definition.schedule, growth::MAX_ATTACHED)
-        .map_err(invalid)?
-    {
-        let pose = poses
+    for (id, stage) in super::seasons::attached(recipe)? {
+        let Some(pose) = poses
             .iter()
             .find(|p| recipe.source.organs[p.source].id == id.site)
-            .ok_or_else(|| invalid("Production support missing"))?;
+        else {continue;};
         let center = pose.at(1.).p;
         let scale = recipe.settings.scale;
         match stage {
@@ -87,14 +81,7 @@ pub fn append(
                 );
             }
             lifecycle::Stage::GrowingFruit => {
-                let start = plant
-                    .definition
-                    .schedule
-                    .start(id.cohort)
-                    .ok_or_else(|| invalid("Cohort overflow"))?
-                    + plant.definition.schedule.flower_duration;
-                let fraction = (plant.production.plant.time - start) as f64
-                    / plant.definition.schedule.fruit_duration.max(1) as f64;
+                let fraction = super::seasons::fruit_fraction(recipe, &id);
                 let radius = (0.025 + 0.06 * fraction) * scale;
                 ellipsoid(
                     &mut geometry[1],

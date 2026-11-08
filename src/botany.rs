@@ -21,6 +21,7 @@ pub mod growth;
 pub mod junction_flow;
 pub mod junction_quality;
 pub mod lifecycle;
+pub mod seasons;
 pub mod lod;
 pub mod representations;
 pub mod moss_layer;
@@ -37,7 +38,7 @@ pub(crate) mod surface_clocks;
 pub mod wood_bundle;
 pub mod wood_details;
 pub mod wood_surface;
-pub const VERSION: u16 = 34;
+pub const VERSION: u16 = 35;
 pub const LIVING_SCENE_VERSION: u32 = 121;
 fn one() -> f64 {
     1.
@@ -145,6 +146,8 @@ pub enum Outline {
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phenology: Option<seasons::Binding>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub moss_layer: Option<moss_layer::Layer>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cable_network: Option<cable_network::Network>,
@@ -188,6 +191,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            phenology: None,
             cable_network: None,
             moss_layer: None,
             surface: None,
@@ -301,6 +305,7 @@ pub enum ManualPolicy {
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Operation {
+    Seasons { action: seasons::Action },
     SetRepresentationPolicy {prefix: String, maximum_diameter_px:[f32;4]},
     InspectRepresentations { prefix: String },
     PrepareRepresentations { prefix: String },
@@ -751,6 +756,10 @@ impl Outline {
 }
 impl Recipe {
     pub fn validate(&self) -> Result<()> {
+        if let Some(binding) = &self.settings.phenology {
+            if self.version < seasons::RECIPE_VERSION {return Err(invalid("Phenology requires recipe35"));}
+            binding.validate()?;
+        }
         if self.settings.cable_network.as_ref().is_some_and(|cfg| cfg.analytic_crown) && self.version < 31 {
             return Err(invalid("Analytic structural crowns require botanical recipe31"));
         }
@@ -1070,7 +1079,7 @@ impl Recipe {
     }
     pub fn all_parts(&self) -> Vec<String> {
         let mut ids = self.parts().to_vec();
-        if self.living.is_some() {
+        if self.living.is_some() || self.settings.phenology.as_ref().is_some_and(|b|b.profile.flowering.is_some()) {
             ids.extend(
                 ["flowers", "green_fruit", "ripe_fruit"].map(|p| format!("{}_{}", self.prefix, p)),
             );

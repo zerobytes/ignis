@@ -11,7 +11,7 @@ const MAGIC: &[u8; 9] = b"IGNISMAT2";
 const ANATOMY_MAGIC: &[u8; 9] = b"IGNISMAT4";
 const ANATOMY_METADATA_BYTES: usize = 32 * 1024 * 1024;
 pub(super) fn version(material: &Material) -> u16 {
-    if material
+    if material.season_color.is_some() {5} else if material
         .procedural
         .as_ref()
         .is_some_and(|p| p.recipe.anatomy.is_some())
@@ -24,13 +24,14 @@ pub(super) fn version(material: &Material) -> u16 {
     }
 }
 fn validate_version(f: &File) -> Result<()> {
-    if !(1..=4).contains(&f.version) {
+    if !(1..=5).contains(&f.version) {
         return Err(invalid("Unsupported material library version"));
     }
+    if f.version < 5 && f.material.season_color.is_some() {return Err(invalid("Seasonal color requires material library5"));}
     if f.version < 3 && !f.material.shadows.is_default() {
         return Err(invalid("Shadow participation requires material library3"));
     }
-    if (f.version == 4)
+    if f.version < 5 && (f.version == 4)
         != f.material
             .procedural
             .as_ref()
@@ -67,7 +68,7 @@ pub(super) fn encode(material: &Material) -> Result<Vec<u8>> {
         }
         return Ok(json);
     };
-    let anatomical = version(material) == 4;
+    let anatomical = material.procedural.as_ref().is_some_and(|p|p.recipe.anatomy.is_some());
     if json.len()
         > if anatomical {
             ANATOMY_METADATA_BYTES
@@ -122,7 +123,8 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Material> {
         let f: File = serde_json::from_slice(bytes).map_err(error)?;
         validate_version(&f)?;
         f.material.validate()?;
-        if f.version < 3 && !f.material.shadows.is_default() {
+        if f.version < 5 && f.material.season_color.is_some() {return Err(invalid("Seasonal color requires material library5"));}
+    if f.version < 3 && !f.material.shadows.is_default() {
             return Err(invalid("Shadow participation requires material library3"));
         }
         return Ok(f.material);
@@ -145,12 +147,13 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Material> {
     }
     let mut f: File = serde_json::from_slice(&bytes[15..15 + size]).map_err(error)?;
     validate_version(&f)?;
-    if (f.version == 4) != anatomical || f.version < 2 {
+    if (f.version < 5 && (f.version == 4) != anatomical) || f.version < 2 {
         return Err(invalid(
             "Binary material envelope does not match its library version",
         ));
     }
     f.material.validate()?;
+    if f.version < 5 && f.material.season_color.is_some() {return Err(invalid("Seasonal color requires material library5"));}
     if f.version < 3 && !f.material.shadows.is_default() {
         return Err(invalid("Shadow participation requires material library3"));
     }

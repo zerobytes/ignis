@@ -388,7 +388,7 @@ impl Service {
     }
     /// Generator-authored materials are independent, validated appearance primaries.
     /// Preserve their shared recipes/maps while the botanical kernel rebuilds geometry.
-    fn botanical_materials(
+    pub(super) fn botanical_materials(
         &self,
         mut document: meshes::Document,
         policy: Policy,
@@ -417,9 +417,11 @@ impl Service {
                         .as_ref()
                         .is_none_or(|p| p.recipe.anatomy.is_none())
                 {
+                    let season_color = asset.material.season_color;
                     let shadows = asset.material.shadows;
                     asset.material = current.material.clone();
                     asset.material.shadows = shadows;
+                    asset.material.season_color = season_color;
                 }
             }
         }
@@ -690,6 +692,7 @@ impl Service {
     }
     pub(super) fn botany_command(&mut self, operation: &Op) -> Result<Value> {
         match operation {
+            Op::Seasons {action} => self.botanical_seasons(action),
             Op::DescribeSpecies { prefix } => {
                 let recipe = self.botanical_recipe(prefix)?;
                 let profile = b::species::infer(&recipe)?;
@@ -1161,7 +1164,7 @@ impl Service {
                 self.botanical_publish(plant.bound_recipe()?, Policy::Preserve)
             }
             Op::Living { prefix, action } => {
-                let old = self.botanical_recipe(prefix)?;
+                let mut old = self.botanical_recipe(prefix)?;
                 let mut details = old.wood_details.clone();
                 let mut plant = old
                     .living
@@ -1171,7 +1174,7 @@ impl Service {
                 match action {
                     b::growth::Action::Inspect => {
                         return Ok(
-                            json!({"plant":plant,"attached":plant.production.attached(&plant.definition.schedule,b::growth::MAX_ATTACHED).map_err(invalid)?}),
+                            json!({"plant":plant,"attached":b::seasons::attached(&old)?}),
                         );
                     }
                     b::growth::Action::SetWoodVolume { profile } => {
@@ -1220,10 +1223,14 @@ impl Service {
                         if plant.production.harvested.len() >= b::growth::MAX_HARVESTED {
                             return Err(invalid("Harvest history budget exceeded"));
                         }
-                        plant
-                            .production
-                            .harvest(&plant.definition.schedule, fruit.clone())
-                            .map_err(invalid)?;
+                        if old.settings.phenology.as_ref().is_some_and(|b|b.profile.flowering.is_some()) {
+                            if !b::seasons::attached(&old)?.iter().any(|(id,stage)|id==fruit&&*stage==b::lifecycle::Stage::RipeFruit){return Err(invalid("Seasonal fruit is not ripe/attached"));}
+                            let binding=old.settings.phenology.as_mut().unwrap();
+                            if binding.harvested.len()>=b::growth::MAX_HARVESTED{return Err(invalid("Seasonal harvest history budget exceeded"));}
+                            binding.harvested.insert(fruit.clone());
+                        }else{
+                            plant.production.harvest(&plant.definition.schedule, fruit.clone()).map_err(invalid)?;
+                        }
                     }
                     b::growth::Action::Prune { site } => {
                         if old.wood_details.is_some()
