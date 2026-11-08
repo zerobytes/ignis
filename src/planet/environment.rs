@@ -26,6 +26,8 @@ pub struct Config {
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Prop {
+    #[serde(default,skip_serializing_if="Option::is_none")]
+    pub render_package:Option<PlantPackage>,
     pub scene: String,
     pub pose: Pose,
     pub clear_radius_meters: f64,
@@ -33,6 +35,12 @@ pub struct Prop {
     pub ground_fit: Option<GroundFit>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub groundcover_blockers: Vec<GroundcoverBlocker>,
+}
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PlantPackage {
+    pub path:String,
+    pub foliage_assets:Vec<String>,
 }
 /// Authoring-only solid/surface blockers, independent of gameplay collision.
 #[derive(Clone, Serialize, Deserialize)]
@@ -76,8 +84,10 @@ pub(crate) struct State {
     pub config: Config,
     pub(super) landmarks: Vec<Landmark>,
     pub(super) groundcover: Option<Arc<super::groundcover::Baked>>,
+    pub packages:Vec<Arc<crate::botany::representations::Pack>>,
     wind: Option<(Anchor, Arc<crate::wind::CompiledField>)>,
 }
+#[derive(Clone)]
 pub(crate) struct WindFrame {
     pub field: Arc<crate::wind::CompiledField>,
     pub time: f64,
@@ -232,6 +242,7 @@ impl State {
             })
             .transpose()?;
         let mut landmarks = Vec::new();
+        let mut packages=vec![];
         for (index, prop) in config.props.iter().enumerate() {
             // Ground the authored local zero on the same triangles as the KCC,
             // not on the analytically sampled, potentially finer heightfield.
@@ -287,6 +298,11 @@ impl State {
                 .as_ref()
                 .map(|fit| fit_ground(&mut meshes, fit, runtime, anchor))
                 .transpose()?;
+            if require_cache && let Some(package)=&prop.render_package {
+                let mut bytes=vec![];
+                file(&root,&package.path,(crate::botany::representations::MAX_BYTES+32) as u64)?.take((crate::botany::representations::MAX_BYTES+33) as u64).read_to_end(&mut bytes).map_err(|e|invalid(e.to_string()))?;
+                packages.push(Arc::new(crate::botany::representations::Pack::decode(&bytes,&meshes)?));
+            }
             let normals = meshes
                 .assets
                 .iter()
@@ -333,6 +349,7 @@ impl State {
             landmarks,
             wind,
             groundcover,
+            packages,
         }))
     }
     pub(super) fn bend_bound(&self) -> f32 {
@@ -408,4 +425,19 @@ impl State {
             response: self.config.wind.as_ref()?.grass_response,
         })
     }
+}
+
+/// Offline package preparation shares the exact grounding/renaming path used at
+/// runtime. It does not rebake the source tree or alter its growth/collision.
+pub(crate) fn prepare_plant_packages(root:&Path,path:&str,runtime:&runtime::Config)->Result<Vec<(String,crate::botany::representations::Pack)>> {
+    let state=State::load_for_bake(root,path,runtime)?;let mut result=vec![];
+    for (index,(landmark,prop)) in state.landmarks.iter().zip(&state.config.props).enumerate(){
+        if let Some(spec)=&prop.render_package {
+            let foliage=spec.foliage_assets.iter().map(|id|format!("prop{index}_{id}")).collect::<Vec<_>>();
+            for id in &foliage {landmark.meshes.asset(id)?;}
+            let pack=crate::botany::representations::compile_landmark(&format!("planet_prop{index}"),&landmark.meshes,&foliage)?;
+            result.push((spec.path.clone(),pack));
+        }
+    }
+    Ok(result)
 }

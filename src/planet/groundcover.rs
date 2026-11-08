@@ -160,9 +160,11 @@ pub(super) fn key(
     h.update(MAGIC);
     h.update(&[config.level]);
     h.update(&config.subdivisions.to_le_bytes());
+    let mut physical_environment=env.config.clone();
+    for prop in &mut physical_environment.props {prop.render_package=None;}
     for bytes in [
         serde_json::to_vec(&config.document),
-        serde_json::to_vec(&env.config),
+        serde_json::to_vec(&physical_environment),
         serde_json::to_vec(&grass),
     ] {
         h.update(&bytes.map_err(|e| invalid(e.to_string()))?);

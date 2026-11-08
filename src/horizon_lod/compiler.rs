@@ -120,13 +120,43 @@ pub fn compile(doc: &meshes::Document, skip: &std::collections::BTreeSet<String>
     out.validate(doc)?;
     Ok(out)
 }
+pub(crate) fn plant_geometry(a: &Asset, divisor: usize, id: &str) -> Result<Candidate> {
+    let n = source_normals(&a.geometry);
+    reduce_with_error(
+        a,
+        &n,
+        (a.geometry.triangles.len() / divisor).max(4),
+        id,
+        Some(0.0008),
+    )
+}
 fn reduce(a: &Asset, n: &[Vec3], budget: usize, id: &str) -> Result<Candidate> {
+    reduce_with_error(a, n, budget, id, None)
+}
+fn reduce_with_error(
+    a: &Asset,
+    n: &[Vec3],
+    budget: usize,
+    id: &str,
+    error_limit: Option<f32>,
+) -> Result<Candidate> {
     let g = &a.geometry;
     let indices = g.triangles.iter().flatten().copied().collect::<Vec<_>>();
     let adapter = meshopt::VertexDataAdapter::new(bytemuck::cast_slice(&g.positions), 12, 0)
         .map_err(|e| invalid(e.to_string()))?;
     let mut error = 0.;
-    let indices = meshopt::simplify_sloppy(&indices, &adapter, budget * 3, 1., Some(&mut error));
+    let indices = if let Some(limit) = error_limit {
+        meshopt::simplify(
+            &indices,
+            &adapter,
+            budget * 3,
+            limit,
+            meshopt::SimplifyOptions::Permissive,
+            Some(&mut error),
+        )
+    } else {
+        meshopt::simplify_sloppy(&indices, &adapter, budget * 3, 1., Some(&mut error))
+    };
     if indices.is_empty() || indices.len() >= g.triangles.len() * 3 {
         return Ok(None);
     }
@@ -134,6 +164,7 @@ fn reduce(a: &Asset, n: &[Vec3], budget: usize, id: &str) -> Result<Candidate> {
     let mut positions = vec![];
     let mut normals = vec![];
     let mut rest = vec![];
+    let mut edge = vec![];
     let mut triangles = vec![];
     for t in indices.chunks_exact(3) {
         let v = t
@@ -142,6 +173,9 @@ fn reduce(a: &Asset, n: &[Vec3], budget: usize, id: &str) -> Result<Candidate> {
                 *remap.entry(i).or_insert_with(|| {
                     let j = positions.len() as u32;
                     positions.push(g.positions[i as usize]);
+                    if let Some(values) = &g.material_edge {
+                        edge.push(values[i as usize]);
+                    }
                     normals.push(n[i as usize].to_array());
                     rest.push(
                         g.material_coordinates
@@ -165,7 +199,7 @@ fn reduce(a: &Asset, n: &[Vec3], budget: usize, id: &str) -> Result<Candidate> {
     asset.geometry = Arc::new(Geometry {
         positions,
         triangles,
-        material_edge: None,
+        material_edge: g.material_edge.as_ref().map(|_| edge),
         material_coordinates: Some(rest),
     });
     Ok(Some((asset, normals, 0)))
