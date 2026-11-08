@@ -96,6 +96,7 @@ impl Service {
         Ok(restored)
     }
     pub(crate) fn restore_plant_packages(&mut self) -> Result<usize> {
+        if self.engine.planet_active(){return Ok(self.engine.mesh_lods.botanical.len());}
         let packs = self.load_plant_packages(&self.engine.scene, self.scene_path.as_deref())?;
         let count = packs.len();
         std::sync::Arc::make_mut(&mut self.engine.mesh_lods).botanical = packs;

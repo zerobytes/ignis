@@ -81,6 +81,13 @@ impl Pack {
             }
             refs.push(a.clone());
         }
+        // A decoded sidecar must reuse the original source's material resources,
+        // not upload equal large bark/moss textures a second time.
+        for material in &mut self.materials {
+            if let Some(source) = refs.iter().find(|a| a.material == *material) {
+                *material = source.material.clone();
+            }
+        }
         self.refs = refs;
         self.validate()
     }
@@ -452,4 +459,142 @@ impl crate::engine::Engine {
         self.view_revision += 1;
         Ok(report)
     }
+}
+
+/// Cook an already authored/ground-fitted native landmark without growing or
+/// rebuilding its organs. Full source geometry and materials stay authoritative.
+pub(crate) fn compile_landmark(
+    prefix: &str,
+    doc: &meshes::Document,
+    foliage: &[String],
+) -> Result<Pack> {
+    doc.validate()?;
+    if doc.instances.len() != doc.assets.len()
+        || doc
+            .instances
+            .iter()
+            .any(|i| i.position != [0.; 3] || i.rotation != [0., 0., 0., 1.] || i.scale != 1.)
+    {
+        return Err(invalid(
+            "Plant landmark package requires one identity instance per asset",
+        ));
+    }
+    let mut lo = Vec3::splat(f32::INFINITY);
+    let mut hi = -lo;
+    for a in &doc.assets {
+        for v in &a.geometry.positions {
+            lo = lo.min(Vec3::from(*v));
+            hi = hi.max(Vec3::from(*v));
+        }
+    }
+    let source = doc
+        .assets
+        .iter()
+        .map(|a| Source {
+            id: a.id.clone(),
+            hash: crate::distant::digest(a),
+            tint: doc
+                .instances
+                .iter()
+                .find(|i| i.asset == a.id)
+                .map_or([1.; 3], |i| i.color),
+        })
+        .collect::<Vec<_>>();
+    let identity = ring::digest::digest(
+        &ring::digest::SHA256,
+        &serde_json::to_vec(&source).map_err(|e| invalid(e.to_string()))?,
+    );
+    let mut p = Pack {
+        version: 3,
+        prefix: prefix.into(),
+        recipe_hash: identity.as_ref().try_into().unwrap(),
+        source,
+        source_triangles: doc.assets.iter().map(|a| a.geometry.triangles.len()).sum(),
+        center: ((lo + hi) * 0.5).to_array(),
+        radius: (hi - lo).length() * 0.505,
+        groups: vec![],
+        materials: vec![],
+        assets: vec![],
+        levels: vec![vec![], vec![]],
+        views: vec![],
+        limits_px: [600., 140., 40., 10.],
+        warnings: vec![],
+        preview: None,
+        refs: vec![],
+    };
+    for (part, a) in doc.assets.iter().enumerate() {
+        let near = crate::horizon_lod::compiler::plant_geometry(
+            a,
+            8,
+            &format!("{prefix}_plant_geometry_{part}"),
+        )?;
+        let ni = if let Some((a, n, _)) = near {
+            p.add(a, n)
+        } else {
+            let mut a = a.clone();
+            a.id = format!("{prefix}_plant_geometry_{part}");
+            let n = normals(&a.geometry);
+            p.add(a, n)
+        };
+        p.levels[0].push(ni);
+        let cards = if foliage.contains(&a.id) {
+            let labels = crate::mesh_proxy::sanitize::labels(&a.geometry);
+            let mut groups = BTreeMap::<u32, Vec<[u32; 3]>>::new();
+            for t in &a.geometry.triangles {
+                groups.entry(labels[t[0] as usize]).or_default().push(*t);
+            }
+            p.groups.push(Group {
+                organ: a.id.clone(),
+                leaves: groups.len(),
+                parent: None,
+            });
+            crate::horizon_lod::compiler::plant_cards(
+                a,
+                &groups,
+                &format!("{prefix}_plant_cards_{part}"),
+            )?
+        } else {
+            crate::horizon_lod::compiler::plant_geometry(
+                a,
+                32,
+                &format!("{prefix}_plant_cards_{part}"),
+            )?
+        };
+        let ci = if let Some((a, n, _)) = cards {
+            p.add(a, n)
+        } else {
+            ni
+        };
+        p.levels[1].push(ci);
+    }
+    let shadows = doc.assets.first().map(|a| a.material.shadows);
+    let supported = doc.assets.iter().all(|a| {
+        !a.material.transparent()
+            && a.material.pattern.is_none()
+            && a.material.secondary_pattern.is_none()
+            && a.material.detail.is_none()
+            && Some(a.material.shadows) == shadows
+            && a.material
+                .procedural
+                .as_ref()
+                .is_none_or(|p| !p.recipe.unique_instances)
+    });
+    if supported {
+        for (a, n, b, bn, azimuth, elevation) in
+            crate::horizon_lod::compiler::plant_images(doc, prefix)?
+        {
+            let image = p.add(a, n);
+            let billboard = p.add(b, bn);
+            p.views.push(View {
+                image,
+                billboard,
+                azimuth,
+                elevation,
+            });
+        }
+    } else {
+        p.warnings.push("Whole-object images unavailable for mixed/unsupported landmark materials; geometric and canopy card representations remain active".into());
+    }
+    p.bind(doc)?;
+    Ok(p)
 }

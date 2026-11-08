@@ -3251,7 +3251,9 @@ impl Engine {
             .ok_or_else(|| invalid("Planet runtime required for environment"))?;
         if world.grass.is_some() {return Err(invalid("Load environment before publishing grass"));}
         let environment = crate::planet::environment::State::load(root,path,&world.config)?;
+        let packages=environment.packages.clone();
         world.set_environment(environment)?;
+        std::sync::Arc::make_mut(&mut self.mesh_lods).botanical=packages;
         self.view_revision += 1;
         Ok(self.inspect_planet_runtime())
     }

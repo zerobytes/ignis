@@ -2450,6 +2450,8 @@ impl Frame {
         self.prepare_proxy_catalog(&static_catalog)
     }
     pub(crate) fn set_botanical_instances(&mut self,document:&Document,templates:&[crate::distant::selection::Draw],input:&Frame)->Result<()> {
+        self.planet_grass.clone_from(&input.planet_grass);
+        self.horizon_distance=input.horizon_distance;
         if self.botanical_input_generation==Some(input.generation) && self.source.instances==document.instances && Arc::ptr_eq(&self.source.objects,&document.objects) {return Ok(());}
         let lookup:std::collections::HashMap<_,_>=document.assets.iter().enumerate().map(|(n,a)|(a.id.as_str(),n)).collect();
         let originals:std::collections::HashMap<_,_>=input.draws.iter().map(|d|(d.instance.as_str(),d)).collect();
@@ -2476,7 +2478,6 @@ impl Frame {
             drawn+=1;
         }
         self.draws.truncate(drawn);
-        self.horizon_distance=input.horizon_distance;
         self.legacy_unique_static=input.legacy_unique_static;
         self.dynamic_material_assets.clone_from(&input.dynamic_material_assets);
         self.wind_residency.clone_from(&input.wind_residency);

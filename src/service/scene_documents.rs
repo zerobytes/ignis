@@ -122,8 +122,10 @@ impl Service {
         next
     }
     fn fresh_document(&self, mut engine: Engine, path: Option<String>) -> Result<Document> {
-        let packs=self.load_plant_packages(&engine.scene,path.as_deref())?;
-        std::sync::Arc::make_mut(&mut engine.mesh_lods).botanical=packs;
+        if !engine.planet_active() {
+            let packs=self.load_plant_packages(&engine.scene,path.as_deref())?;
+            std::sync::Arc::make_mut(&mut engine.mesh_lods).botanical=packs;
+        }
         if !engine.planet_active() {
             engine.set_execution_mode(self.engine.execution_mode())?;
         }

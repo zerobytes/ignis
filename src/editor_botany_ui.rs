@@ -39,6 +39,8 @@ pub(super) struct State {
     species_error: String,
     species_path: String,
     species_json: String,
+    planet_runtime_path:String,
+    planet_environment_path:String,
     seasonal_key: Option<(String,u64)>,
     seasonal_json: String,
     seasonal_day: f64,
@@ -79,6 +81,8 @@ impl Default for State {
             species_age: 50.,
             species_error: String::new(),
             species_path: "examples/species/broadleaf.ignis-species".into(),
+            planet_runtime_path:"world/mundo.runtime.json".into(),
+            planet_environment_path:"world/mundo-pacotes.environment.json".into(),
             seasonal_key:None, seasonal_json:String::new(), seasonal_day:0.,
             species_json: String::new(),
         }
@@ -152,6 +156,22 @@ pub(super) fn properties(
     egui::ScrollArea::vertical().show(ui,|ui|{
         ui.heading("Vegetação");
         ui.label("Fonte, órgãos e crescimento");
+        ui.collapsing("Pacotes de plantas do mundo planetário",|ui|{
+            ui.label("Preparar representações preservando o recurso nativo e o ajuste ao solo.");
+            ui.label("Reabra a cena após preparar para carregar os novos pacotes.");
+            for pack in service.engine.mesh_lods.botanical.iter().filter(|p|p.prefix.starts_with("planet_prop")) {
+                ui.label(format!("{} · {} vistas",pack.prefix,pack.views.len()));
+                ui.horizontal_wrapped(|ui|{
+                    if ui.selectable_label(pack.preview.is_none(),"Automático").clicked(){send(commands,Op::PreviewRepresentation{prefix:pack.prefix.clone(),level:None});}
+                    for(level,label)in [(0,"Completa"),(1,"Geometria"),(2,"Cards"),(3,"Impostor"),(4,"Billboard")] {
+                        if ui.add_enabled(level<3||!pack.views.is_empty(),egui::Button::new(label).selected(pack.preview==Some(level))).clicked(){send(commands,Op::PreviewRepresentation{prefix:pack.prefix.clone(),level:Some(level)});}
+                    }
+                });
+            }
+            ui.text_edit_singleline(&mut state.planet_runtime_path);
+            ui.text_edit_singleline(&mut state.planet_environment_path);
+            if ui.button("Preparar pacotes do ambiente").clicked(){send(commands,Op::PreparePlanetEnvironment{runtime_path:state.planet_runtime_path.clone(),environment_path:state.planet_environment_path.clone()});}
+        });
         let selected=service.botany.selected.as_deref();
         egui::ComboBox::from_id_salt("botany_choice").selected_text(selected.unwrap_or("Escolha uma planta")).show_ui(ui,|ui|{
             for r in &service.engine.scene.botany{if ui.selectable_label(selected==Some(&r.prefix),format!("{} · {}",r.source.name,r.prefix)).clicked(){send(commands,Op::Open{open:true,prefix:Some(r.prefix.clone())});}}

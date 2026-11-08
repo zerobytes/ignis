@@ -151,6 +151,7 @@ pub(crate) struct State {
     pub templates: Arc<Templates>,
     pub sources: Arc<Vec<Source>>,
 }
+#[derive(Clone)]
 pub(crate) struct Frame {
     pub config: Config,
     pub exclusion: Option<Arc<super::groundcover::Baked>>,

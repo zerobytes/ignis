@@ -305,6 +305,7 @@ pub enum ManualPolicy {
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Operation {
+    PreparePlanetEnvironment {runtime_path:String,environment_path:String},
     Seasons { action: seasons::Action },
     SetRepresentationPolicy {prefix: String, maximum_diameter_px:[f32;4]},
     InspectRepresentations { prefix: String },

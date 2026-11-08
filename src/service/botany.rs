@@ -692,6 +692,14 @@ impl Service {
     }
     pub(super) fn botany_command(&mut self, operation: &Op) -> Result<Value> {
         match operation {
+            Op::PreparePlanetEnvironment{runtime_path,environment_path}=>{
+                if self.engine.playing || self.remote_client(){return Err(invalid("Pause before preparing landmark packages"));}
+                let config:crate::planet::runtime::Config=self.read(runtime_path)?;
+                let packs=crate::planet::environment::prepare_plant_packages(&self.root,environment_path,&config)?;
+                let mut reports=vec![];
+                for(path,pack)in packs {let bytes=pack.encode()?;let destination=self.write(&path,&bytes)?;reports.push(json!({"path":destination,"bytes":bytes.len(),"package":pack.inspect()}));}
+                Ok(json!({"prepared":reports,"source_geometry_unchanged":true,"world_changed":false}))
+            }
             Op::Seasons {action} => self.botanical_seasons(action),
             Op::DescribeSpecies { prefix } => {
                 let recipe = self.botanical_recipe(prefix)?;
@@ -824,7 +832,7 @@ impl Service {
                 self.write(&format!("artifacts/plant-render/{prefix}.ignis-plant-render"),&candidate.encode()?)?;
                 let report=candidate.inspect();let d=std::sync::Arc::make_mut(&mut self.engine.mesh_lods);d.botanical.retain(|p|p.prefix!=*prefix);d.botanical.push(std::sync::Arc::new(candidate));self.engine.view_revision+=1;Ok(report)
             }
-            Op::InspectRepresentations {prefix} => Ok(self.engine.mesh_lods.botanical.iter().find(|p|p.prefix==*prefix&&p.matches(&self.engine.scene.meshes)).map(|p|p.inspect()).unwrap_or(json!({"ready":false,"fallback":"full_source"}))),
+            Op::InspectRepresentations {prefix} => Ok(self.engine.mesh_lods.botanical.iter().find(|p|p.prefix==*prefix&&p.matches(self.engine.simulation.planet.as_ref().map_or(&self.engine.scene.meshes,|w|&w.meshes))).map(|p|p.inspect()).unwrap_or(json!({"ready":false,"fallback":"full_source"}))),
             Op::PrepareRepresentations {prefix} => self.botanical_publish(self.botanical_recipe(prefix)?,Policy::Preserve),
             Op::PreviewRepresentation {prefix,level} => {
                 if level.is_some_and(|l|l>4){return Err(invalid("Plant representation level0..4"));}

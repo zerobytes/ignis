@@ -44,7 +44,7 @@ impl Selector {
             return Ok(false);
         }
         let source = &input.meshes.source;
-        let changed = self
+        let catalog_changed = self
             .lod_source
             .as_ref()
             .is_none_or(|d| !Arc::ptr_eq(d, &input.mesh_lods))
@@ -54,34 +54,42 @@ impl Selector {
                 .iter()
                 .zip(&input.mesh_lods.botanical)
                 .any(|(a, b)| !Arc::ptr_eq(a, b))
-            || !Arc::ptr_eq(&self.source.objects, &source.objects)
-            || self.source.instances != source.instances
             || self.source.assets.len() != source.assets.len()
             || self.source.assets.iter().zip(&source.assets).any(|(a, b)| {
                 a.id != b.id || !Arc::ptr_eq(&a.geometry, &b.geometry) || a.material != b.material
             });
+        let changed = catalog_changed
+            || !Arc::ptr_eq(&self.source.objects, &source.objects)
+            || self.source.instances != source.instances;
         if changed {
             self.lod_source = Some(input.mesh_lods.clone());
             self.packs = input.mesh_lods.botanical.clone();
-            self.source = source.clone();
-            self.doc = source.clone();
-            self.doc.objects = Default::default();
-            self.slots.clear();
+            self.source.clone_from(source);
+            if catalog_changed {
+                self.doc = source.clone();
+                self.slots.clear();
+                self.templates.clear();
+                self.frame = None;
+            } else {
+                self.doc.instances.clone_from(&source.instances);
+            }
             self.groups.clear();
-            self.templates.clear();
-            self.frame = None;
             let mut owners = BTreeMap::new();
             for (pi, p) in self.packs.iter().enumerate() {
                 if !p.matches(source) {
-                    self.slots.push(vec![]);
+                    if catalog_changed {
+                        self.slots.push(vec![]);
+                    }
                     continue;
                 }
-                let mut slots = vec![];
-                for a in &p.assets {
-                    slots.push(self.doc.assets.len());
-                    self.doc.assets.push(a.to_asset(&p.materials));
+                if catalog_changed {
+                    let mut slots = vec![];
+                    for a in &p.assets {
+                        slots.push(self.doc.assets.len());
+                        self.doc.assets.push(a.to_asset(&p.materials));
+                    }
+                    self.slots.push(slots);
                 }
-                self.slots.push(slots);
                 for (part, s) in p.source.iter().enumerate() {
                     owners.insert(s.id.as_str(), (pi, part));
                 }
@@ -148,7 +156,10 @@ impl Selector {
                     self.groups[group].draws.push(*draw);
                 }
             }
-            self.prior = vec![0; self.groups.len()];
+            if catalog_changed {
+                self.prior.clear();
+            }
+            self.prior.resize(self.groups.len(), 0);
         }
         let eye = Vec3::from(input.camera.position);
         let forward = (Vec3::from(input.camera.target) - eye).normalize();
@@ -379,6 +390,7 @@ impl Selector {
         frame
             .meshes
             .set_botanical_instances(&self.doc, &self.templates, &input.meshes)?;
+        frame.resolve_automatic_depth();
         self.stats.cpu_ms = started.elapsed().as_secs_f64() * 1000.;
         Ok(true)
     }
