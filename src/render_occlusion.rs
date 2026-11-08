@@ -37,6 +37,8 @@ struct Resources {
     depth: wgpu::TextureView,
     tiles: wgpu::TextureView,
     fine: wgpu::TextureView,
+    hierarchy: wgpu::TextureView,
+    hierarchy_binds: Vec<wgpu::BindGroup>,
     bounds: wgpu::Buffer,
     job_buffer: wgpu::Buffer,
     output: wgpu::Buffer,
@@ -51,6 +53,7 @@ struct Resources {
 pub(crate) struct Stats {
     pub active: bool,
     pub fine_tiles: bool,
+    pub hierarchy_levels: usize,
     pub occluder_instances: usize,
     pub occluder_triangles: usize,
     pub seed_regions: usize,
@@ -68,6 +71,7 @@ pub(crate) struct Gpu {
     compact: wgpu::ComputePipeline,
     reduce_fine: wgpu::ComputePipeline,
     coarse: wgpu::ComputePipeline,
+    hierarchy_pipelines: Vec<wgpu::ComputePipeline>,
     compact_fine: wgpu::ComputePipeline,
     pub fine_enabled: bool,
     resources: Option<Resources>,
@@ -143,6 +147,25 @@ impl Gpu {
             label: Some("coarse reduction"),
             source: wgpu::ShaderSource::Wgsl(include_str!("occlusion_coarse.wgsl").into()),
         });
+        let hierarchy_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("conservative depth hierarchy"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("occlusion_hierarchy.wgsl").into()),
+        });
+        let hierarchy_pipelines = (0..device.limits().max_texture_dimension_2d.ilog2())
+            .map(|level| {
+                device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                    label: Some("conservative depth hierarchy"),
+                    layout: Some(&coarse_layout),
+                    module: &hierarchy_shader,
+                    entry_point: Some("main"),
+                    compilation_options: wgpu::PipelineCompilationOptions {
+                        constants: &[("source_scale", (1u32 << level) as f64)],
+                        ..Default::default()
+                    },
+                    cache: None,
+                })
+            })
+            .collect();
         let coarse = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
             label: Some("coarse reduction"),
             layout: Some(&coarse_layout),
@@ -215,6 +238,7 @@ impl Gpu {
             compact,
             reduce_fine,
             coarse,
+            hierarchy_pipelines,
             compact_fine,
             fine_enabled: true,
             resources: None,
@@ -276,12 +300,57 @@ impl Gpu {
                 height,
                 wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
             );
-            let tiles = texture(
-                wgpu::TextureFormat::R32Float,
-                width.div_ceil(16),
-                height.div_ceil(16),
-                wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING,
-            );
+            let tw = width.div_ceil(16);
+            let th = height.div_ceil(16);
+            let levels = tw.max(th).next_power_of_two().ilog2() + 1;
+            let hierarchy_texture = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("current conservative HZB"),
+                size: wgpu::Extent3d {
+                    width: tw,
+                    height: th,
+                    depth_or_array_layers: levels,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::R32Float,
+                usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            });
+            let hierarchy = hierarchy_texture.create_view(&wgpu::TextureViewDescriptor {
+                dimension: Some(wgpu::TextureViewDimension::D2Array),
+                ..Default::default()
+            });
+            let layers: Vec<_> = (0..levels)
+                .map(|level| {
+                    hierarchy_texture.create_view(&wgpu::TextureViewDescriptor {
+                        dimension: Some(wgpu::TextureViewDimension::D2),
+                        base_array_layer: level,
+                        array_layer_count: Some(1),
+                        ..Default::default()
+                    })
+                })
+                .collect();
+            let tiles = layers[0].clone();
+            let hierarchy_binds = layers
+                .windows(2)
+                .map(|pair| {
+                    device.create_bind_group(&wgpu::BindGroupDescriptor {
+                        label: Some("conservative hierarchy level"),
+                        layout: &self.coarse.get_bind_group_layout(0),
+                        entries: &[
+                            wgpu::BindGroupEntry {
+                                binding: 0,
+                                resource: wgpu::BindingResource::TextureView(&pair[0]),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 1,
+                                resource: wgpu::BindingResource::TextureView(&pair[1]),
+                            },
+                        ],
+                    })
+                })
+                .collect();
             let fine = texture(
                 wgpu::TextureFormat::R32Float,
                 width.div_ceil(4),
@@ -370,6 +439,8 @@ impl Gpu {
                 depth,
                 tiles,
                 fine,
+                hierarchy,
+                hierarchy_binds,
                 bounds,
                 job_buffer,
                 output,
@@ -410,13 +481,16 @@ impl Gpu {
                     .map(|j| u64::from(j.count) * u64::from(j.vertices) / 3)
                     .sum::<u64>()
                     > u64::from(width) * u64::from(height) * 32,
+            hierarchy_levels: r.hierarchy_binds.len() + 1,
             occluder_instances: occluders,
             occluder_triangles: triangles,
             candidate_instances: jobs.iter().map(|j| j.count as usize).sum(),
             batches: jobs.len(),
             image_bytes: 4
                 * (width as u64 * height as u64
-                    + width.div_ceil(16) as u64 * height.div_ceil(16) as u64
+                    + width.div_ceil(16) as u64
+                        * height.div_ceil(16) as u64
+                        * (r.hierarchy_binds.len() as u64 + 1)
                     + width.div_ceil(4) as u64 * height.div_ceil(4) as u64),
             buffer_bytes: r.bounds.size() + r.job_buffer.size() + r.output.size() + r.args.size(),
             source_buffer_bytes: r.input.size(),
@@ -475,7 +549,15 @@ impl Gpu {
     pub fn depth(&self) -> &wgpu::TextureView {
         &self.resources.as_ref().unwrap().depth
     }
-    pub fn encode(&self, encoder: &mut wgpu::CommandEncoder) {
+    pub fn hierarchy_depth(&self) -> &wgpu::TextureView {
+        &self.resources.as_ref().unwrap().hierarchy
+    }
+    pub fn encode_timed(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        mut timing: Option<&mut crate::render::gpu_timing::Timing>,
+        hierarchy: bool,
+    ) {
         if self.stats.batches == 0 {
             return;
         }
@@ -483,7 +565,7 @@ impl Gpu {
         {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                 label: Some("conservative tiles"),
-                timestamp_writes: None,
+                timestamp_writes: timing.as_deref_mut().map(|t| t.compute("occlusion_reduce")),
             });
             if self.stats.fine_tiles {
                 pass.set_pipeline(&self.reduce_fine);
@@ -498,16 +580,34 @@ impl Gpu {
         if self.stats.fine_tiles {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                 label: Some("exact coarse tiles"),
-                timestamp_writes: None,
+                timestamp_writes: timing.as_deref_mut().map(|t| t.compute("occlusion_coarse")),
             });
             pass.set_pipeline(&self.coarse);
             pass.set_bind_group(0, &r.coarse_bind, &[]);
             pass.dispatch_workgroups(r.width.div_ceil(128), r.height.div_ceil(128), 1);
         }
+        if hierarchy {
+            for (level, bind) in r.hierarchy_binds.iter().enumerate() {
+                let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                    label: Some("conservative HZB level"),
+                    timestamp_writes: timing.as_deref_mut().map(|t| t.compute("occlusion_hiz")),
+                });
+                pass.set_pipeline(&self.hierarchy_pipelines[level]);
+                pass.set_bind_group(0, bind, &[]);
+                let scale = 1u32 << (level + 1);
+                pass.dispatch_workgroups(
+                    r.width.div_ceil(16).div_ceil(scale).div_ceil(8),
+                    r.height.div_ceil(16).div_ceil(scale).div_ceil(8),
+                    1,
+                );
+            }
+        }
         {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                 label: Some("stable GPU culling"),
-                timestamp_writes: None,
+                timestamp_writes: timing
+                    .as_deref_mut()
+                    .map(|t| t.compute("occlusion_instances")),
             });
             pass.set_pipeline(if self.stats.fine_tiles {
                 &self.compact_fine
@@ -526,9 +626,6 @@ impl Gpu {
     }
     pub fn fine_depth(&self) -> &wgpu::TextureView {
         &self.resources.as_ref().unwrap().fine
-    }
-    pub fn coarse_depth(&self) -> &wgpu::TextureView {
-        &self.resources.as_ref().unwrap().tiles
     }
     pub fn diagnostic(
         &self,

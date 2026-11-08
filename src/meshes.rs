@@ -1575,6 +1575,17 @@ impl Frame {
                 .iter()
                 .all(|a| a.rig.is_none() && a.clips.is_empty())
     }
+    /// Per-draw contract: unrelated animated actors must not disable static
+    /// scene visibility. Deformed draws keep their authoritative existing path.
+    pub(crate) fn static_visibility_draw(&self, index: usize) -> bool {
+        let draw = &self.draws[index];
+        let asset = &self.source.assets[draw.asset];
+        !self.canonical_planet && draw.shared && draw.eligible
+            && asset.rig.is_none() && asset.clips.is_empty()
+            && !self.dynamic_material_assets.contains(&asset.id)
+            && !self.wind_draws.contains(&index)
+            && !self.wind_residency.contains(&draw.instance)
+    }
     pub(crate) fn regional_visibility_compatible(&self) -> bool {
         !self.canonical_planet
             && !self.legacy_unique_static

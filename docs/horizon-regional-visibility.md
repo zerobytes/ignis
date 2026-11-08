@@ -1,5 +1,11 @@
 # Horizon: current-frame object and regional visibility
 
+Current implementation update (08/11): [generic source-order hierarchy](horizon-hierarchy.md)
+replaces the full source-face scan described below with parallel subtree
+classification and indirect surviving-interval emission. The older measurements
+and limitations below are historical; the new path still requires a cost gate
+before default promotion.
+
 EAF-215, 2026-11-05. This increment addresses hidden geometry in the rejected
 dense birch scene. The 30,000-tree scene remains closed. Native inspection uses
 eight overlapping copies of the same catalogue birch, its original materials,
