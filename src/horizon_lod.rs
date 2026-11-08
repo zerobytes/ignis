@@ -16,6 +16,7 @@ pub(crate) mod codec;
 mod compiler;
 mod regions;
 mod selection;
+pub(crate) use regions::ordered_geometry;
 pub use regions::{Region, RegionSource};
 pub(crate) use selection::State;
 const MAGIC: &[u8; 8] = b"IGLOD2\0\0";

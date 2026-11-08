@@ -168,7 +168,7 @@ fn finish<const WORDS: usize>(
         buffer: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("shared geometry indices"),
             contents: bytes,
-            usage: wgpu::BufferUsages::INDEX,
+            usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::STORAGE,
         }),
         format,
     });

@@ -1,7 +1,7 @@
 //! Opt-in pass-boundary measurements for headless diagnostics.
 use anyhow::Result;
 
-pub(super) struct Timing {
+pub(crate) struct Timing {
     pub capture_draw_cpu_ms: Option<f64>,
     queries: wgpu::QuerySet,
     resolve: wgpu::Buffer,
@@ -15,21 +15,21 @@ impl Timing {
             queries: device.create_query_set(&wgpu::QuerySetDescriptor {
                 label: Some("diagnostic render timestamps"),
                 ty: wgpu::QueryType::Timestamp,
-                count: 64,
+                count: 128,
             }),
             resolve: device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("render timestamp resolve"),
-                size: 512,
+                size: 1024,
                 usage: wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC,
                 mapped_at_creation: false,
             }),
             readback: device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("render timestamp readback"),
-                size: 512,
+                size: 1024,
                 usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             }),
-            labels: Vec::with_capacity(32),
+            labels: Vec::with_capacity(64),
         }
     }
     pub fn reset(&mut self) {
@@ -37,12 +37,20 @@ impl Timing {
     }
     pub fn pass(&mut self, label: &'static str) -> wgpu::RenderPassTimestampWrites<'_> {
         let index = (self.labels.len() * 2) as u32;
-        assert!(index < 64);
+        assert!(index < 128);
         self.labels.push(label);
         wgpu::RenderPassTimestampWrites {
             query_set: &self.queries,
             beginning_of_pass_write_index: Some(index),
             end_of_pass_write_index: Some(index + 1),
+        }
+    }
+    pub fn compute(&mut self, label: &'static str) -> wgpu::ComputePassTimestampWrites<'_> {
+        let t = self.pass(label);
+        wgpu::ComputePassTimestampWrites {
+            query_set: t.query_set,
+            beginning_of_pass_write_index: t.beginning_of_pass_write_index,
+            end_of_pass_write_index: t.end_of_pass_write_index,
         }
     }
     pub fn resolve(&self, encoder: &mut wgpu::CommandEncoder) {

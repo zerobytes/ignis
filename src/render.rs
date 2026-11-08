@@ -5,7 +5,7 @@ use glam::{Mat4, Vec3};
 
 pub(crate) mod anatomy;
 pub(crate) mod fixed_materials;
-mod gpu_timing;
+pub(crate) mod gpu_timing;
 pub mod object_impostor;
 
 pub(crate) fn shader_source() -> String {
@@ -2373,6 +2373,7 @@ impl Renderer {
             &self.mesh_buffer,
             &self.distant_buffer,
             &self.distant_index_buffer,
+            self.gpu_timing.as_mut(),
         );
         let shadow_key = ShadowCache {
             projection: shadow_view_projection(&scene.light)
