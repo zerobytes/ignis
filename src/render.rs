@@ -2346,6 +2346,27 @@ impl Renderer {
         if let Some(timer) = &mut self.gpu_timing {
             timer.reset();
         }
+        for field in self
+            .surface_field
+            .iter()
+            .chain(self.planet_grass.iter().map(|(_, _, f)| f))
+        {
+            if field.compact_active() {
+                for (stage, label) in ["surface_select", "surface_prefix", "surface_scatter"]
+                    .into_iter()
+                    .enumerate()
+                {
+                    let timing = self.gpu_timing.as_mut().map(|t| t.pass(label)).map(|t| {
+                        wgpu::ComputePassTimestampWrites {
+                            query_set: t.query_set,
+                            beginning_of_pass_write_index: t.beginning_of_pass_write_index,
+                            end_of_pass_write_index: t.end_of_pass_write_index,
+                        }
+                    });
+                    field.encode_compaction(&mut encoder, stage, timing);
+                }
+            }
+        }
         self.instanced.encode_occlusion(
             &mut encoder,
             &self.bind_group,
@@ -2731,6 +2752,12 @@ impl Renderer {
                     .regions
                     .diagnostic(&self.device, &self.queue)?,
             );
+        }
+        if let Some((_, _, field)) = &mut self.planet_grass {
+            field.capture_compaction(&self.device, &self.queue)?;
+        }
+        if let Some(field) = &mut self.surface_field {
+            field.capture_compaction(&self.device, &self.queue)?;
         }
         Ok(png)
     }

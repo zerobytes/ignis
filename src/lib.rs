@@ -203,3 +203,5 @@ mod render_regions;
 mod render_quality;
 
 mod world_ambient;
+
+mod surface_compact;
