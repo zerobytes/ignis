@@ -82,6 +82,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         };
         let directory = output.join(id);
         fs::create_dir_all(&directory)?;
+        // Native catalog deliveries always carry generator-owned render data.
+        let full=botany::bake::compile(&recipe)?;
+        let render_package=botany::representations::compile(&recipe,&document,&full)?;
+        let render_bytes=render_package.encode()?;
+        fs::write(directory.join("tree.ignis-plant-render"),&render_bytes)?;
+        let companions=directory.join("tree.scene.json.plant-render");
+        fs::create_dir_all(&companions)?;
+        fs::write(companions.join(format!("{}.ignis-plant-render",recipe.prefix)),&render_bytes)?;
+        fs::write(directory.join("plant-render.json"),serde_json::to_vec_pretty(&render_package.inspect())?)?;
         if input["botanical_lods"].as_bool().unwrap_or(false) {
             let lods = botany::lod::compile(&recipe, &document, Default::default())?;
             let bytes = serde_json::to_vec(&lods.stored)?;
@@ -138,7 +147,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             BufWriter::new(fs::File::create(directory.join("tree.scene.json"))?),
             &scene,
         )?;
-        let mut frame = Engine::new(scene)?.render_frame();
+        let mut engine=Engine::new(scene)?;
+        engine.install_plant_render_package(&render_bytes)?;
+        let mut frame=engine.render_frame();
         frame.suppress_diagnostic_grid = true;
         if let Some(path) = input["thumbnail"].as_str() {
             fs::copy(path, directory.join("thumbnail.png"))?;

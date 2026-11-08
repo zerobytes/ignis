@@ -13,7 +13,7 @@ use glam::Vec3;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, sync::Arc};
 pub(crate) mod codec;
-mod compiler;
+pub(crate) mod compiler;
 mod regions;
 mod selection;
 pub(crate) use regions::ordered_geometry;

@@ -165,13 +165,14 @@ fn reduce(a: &Asset, n: &[Vec3], budget: usize, id: &str) -> Result<Candidate> {
     asset.geometry = Arc::new(Geometry {
         positions,
         triangles,
-        material_edge: None, material_coordinates: Some(rest),
+        material_edge: None,
+        material_coordinates: Some(rest),
     });
     Ok(Some((asset, normals, 0)))
 }
 fn sample(a: &Asset, rest: Vec3, footprint: f32) -> Sample {
     if let Some(p) = &a.material.procedural {
-        return p.sample(p.recipe.coordinate(rest.to_array()), footprint);
+        return p.sample_rest(rest.to_array(), footprint);
     }
     let r = a.material.reflectance;
     Sample {
@@ -184,6 +185,8 @@ fn sample(a: &Asset, rest: Vec3, footprint: f32) -> Sample {
     }
 }
 struct Raster {
+    tint: [f32; 3],
+    normals: Vec<[f32; 3]>,
     samples: Vec<Sample>,
     z: Vec<f32>,
     side: usize,
@@ -193,6 +196,8 @@ impl Raster {
         let mut empty = Sample::default();
         empty.response[2] = 0.;
         Self {
+            tint: [1.; 3],
+            normals: vec![[0., 1., 0.]; side * side],
             samples: vec![empty; side * side],
             z: vec![f32::NEG_INFINITY; side * side],
             side,
@@ -258,10 +263,17 @@ impl Raster {
                     continue;
                 }
                 let mut s = sample(a, rest[0] * u + rest[1] * v + rest[2] * w, fp);
+                for (c, t) in s.color_roughness[..3].iter_mut().zip(self.tint) {
+                    *c *= t;
+                }
                 s.response[2] *= a.material.surface.as_ref().map_or(1., |s| s.opacity);
                 if s.response[2] < a.material.surface.as_ref().map_or(0.5, |s| s.cutoff) {
                     continue;
                 }
+                self.normals[at] = (p[1] - p[0])
+                    .cross(p[2] - p[0])
+                    .normalize_or_zero()
+                    .to_array();
                 self.z[at] = z;
                 self.samples[at] = s;
             }
@@ -473,7 +485,8 @@ fn cards(
         geometry: Arc::new(Geometry {
             positions,
             triangles,
-            material_edge: None, material_coordinates: Some(coords),
+            material_edge: None,
+            material_coordinates: Some(coords),
         }),
         shading: Shading::Smooth,
         material,
@@ -481,4 +494,305 @@ fn cards(
         clips: vec![],
     };
     Ok(Some((asset, normals, groups.len())))
+}
+
+/// Botanical ownership supplies groups; no disconnected-component inference.
+pub(crate) fn plant_cards(
+    a: &Asset,
+    groups: &BTreeMap<u32, Vec<[u32; 3]>>,
+    id: &str,
+) -> Result<Candidate> {
+    let (lo, hi) = bounds(&a.geometry);
+    // Whole organ groups stay intact; coarser spatial cells bound atlas memory.
+    // The same atlas is shared by every instance of this generated plant.
+    for fraction in [0.09, 0.13, 0.18, 0.26, 0.4, 0.7] {
+        if let Some(candidate) = cards(
+            a,
+            groups,
+            &[],
+            lo,
+            hi,
+            (hi - lo).max_element().max(0.001) * fraction,
+            id,
+        )? {
+            if candidate
+                .0
+                .material
+                .procedural
+                .as_ref()
+                .and_then(|p| p.fixed.as_ref())
+                .is_some_and(|f| f.resolution <= 512)
+            {
+                return Ok(Some(candidate));
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// Native fixed-atlas views. Alpha, surface response, normal and depth all come
+/// from source triangles. Eight-pixel atlas gutters are excluded from UV domains.
+pub(crate) fn plant_images(
+    doc: &meshes::Document,
+    prefix: &str,
+) -> Result<Vec<(Asset, Vec<[f32; 3]>, Asset, Vec<[f32; 3]>, f32, f32)>> {
+    let mut lo = Vec3::splat(f32::INFINITY);
+    let mut hi = -lo;
+    for a in &doc.assets {
+        for p in &a.geometry.positions {
+            lo = lo.min(Vec3::from(*p));
+            hi = hi.max(Vec3::from(*p));
+        }
+    }
+    let center = (lo + hi) * 0.5;
+    let radius = (hi - lo).length() * 0.505;
+    if !radius.is_finite() || radius <= 0. {
+        return Err(invalid("Invalid botanical image bounds"));
+    }
+    let side = 64usize;
+    let tile = side + 16;
+    let resolution = 512usize;
+    let mut empty = Sample::default();
+    empty.response[2] = 0.;
+    let mut atlas = vec![empty; resolution * resolution];
+    let mut captures = vec![];
+    for (ei, elevation) in [-0.35f32, 0.2, 0.75].into_iter().enumerate() {
+        for az in 0..8 {
+            let angle = az as f32 * std::f32::consts::TAU / 8.;
+            let outward = Vec3::new(
+                angle.sin() * elevation.cos(),
+                elevation.sin(),
+                angle.cos() * elevation.cos(),
+            );
+            let right = Vec3::Y.cross(outward).normalize();
+            let up = outward.cross(right);
+            let capture = Capture {
+                center,
+                right,
+                up,
+                forward: outward,
+                extent: [2. * radius; 2],
+            };
+            let mut raster = Raster::new(side);
+            for instance in &doc.instances {
+                let a = doc.asset(&instance.asset)?;
+                raster.tint = instance.color;
+                for t in &a.geometry.triangles {
+                    raster.triangle(a, *t, &capture);
+                }
+                // Tint belongs to the captured source part, not a globally lit photograph.
+                // A part-local raster is necessary when different tints overlap.
+            }
+            // Extend surface color into transparent pixels without expanding
+            // coverage. Bilinear filtering must not create white outlines.
+            let mut known = raster
+                .samples
+                .iter()
+                .map(|s| s.response[2] > 0.)
+                .collect::<Vec<_>>();
+            for _ in 0..4 {
+                let old = known.clone();
+                let pixels = raster.samples.clone();
+                for y in 0..side {
+                    for x in 0..side {
+                        let at = y * side + x;
+                        if old[at] {
+                            continue;
+                        }
+                        let near = [
+                            x.checked_sub(1).map(|q| y * side + q),
+                            (x + 1 < side).then_some(y * side + x + 1),
+                            y.checked_sub(1).map(|q| q * side + x),
+                            (y + 1 < side).then_some((y + 1) * side + x),
+                        ];
+                        if let Some(n) = near.into_iter().flatten().find(|n| old[*n]) {
+                            raster.samples[at] = pixels[n];
+                            raster.samples[at].response[2] = 0.;
+                            known[at] = true;
+                        }
+                    }
+                }
+            }
+            let slot = ei * 8 + az;
+            let ox = slot % 6 * tile;
+            let oy = slot / 6 * tile;
+            for y in 0..side {
+                for x in 0..side {
+                    atlas[(oy + y + 8) * resolution + ox + x + 8] = raster.samples[y * side + x];
+                }
+            }
+            captures.push((raster, angle, elevation, right, up, outward, ox, oy));
+        }
+    }
+    // Filter surface channels by coverage, then store straight color expected by
+    // the native material sampler. Transparent texels must not bleach foliage.
+    let mut size = resolution;
+    let mut start = 0;
+    while size > 1 {
+        let next = size / 2;
+        for y in 0..next {
+            for x in 0..next {
+                let at = start + y * 2 * size + x * 2;
+                let samples = [
+                    atlas[at],
+                    atlas[at + 1],
+                    atlas[at + size],
+                    atlas[at + size + 1],
+                ];
+                let weight = samples.iter().map(|s| s.response[2]).sum::<f32>();
+                let mut out = Sample::default();
+                if weight > 0.000001 {
+                    for channel in 0..4 {
+                        out.color_roughness[channel] = samples
+                            .iter()
+                            .map(|s| s.color_roughness[channel] * s.response[2])
+                            .sum::<f32>()
+                            / weight;
+                        out.response[channel] = samples
+                            .iter()
+                            .map(|s| s.response[channel] * s.response[2])
+                            .sum::<f32>()
+                            / weight;
+                        out.emission[channel] = samples
+                            .iter()
+                            .map(|s| s.emission[channel] * s.response[2])
+                            .sum::<f32>()
+                            / weight;
+                    }
+                }
+                out.response[2] = weight * 0.25;
+                atlas.push(out);
+            }
+        }
+        start += size * size;
+        dilate_capture_colors(&mut atlas[start..start + next * next], next);
+        size = next;
+    }
+    let mut procedural = Procedural {
+        version: 1,
+        recipe: Recipe {
+            plane: materials::Plane::Xy,
+            ..Default::default()
+        },
+        fixed: Some(Fixed {
+            resolution: resolution as u16,
+            samples: Arc::new(atlas),
+        }),
+    };
+    // Captures contain the actual PBR surface; no per-frame procedural sampling.
+    procedural.recipe.unique_instances = false;
+    let shadows = doc
+        .assets
+        .first()
+        .map_or_else(Default::default, |a| a.material.shadows);
+    let material = materials::Material {
+        procedural: Some(Arc::new(procedural)),
+        shadows,
+        surface: Some(materials::Surface {
+            mode: materials::BlendMode::Mask,
+            cutoff: 0.3,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let mut views = vec![];
+    for (view, (raster, angle, elevation, right, up, outward, ox, oy)) in
+        captures.into_iter().enumerate()
+    {
+        let make = |grid: usize, name: &str| {
+            let mut positions = vec![];
+            let mut uv = vec![];
+            let mut normals = vec![];
+            let mut triangles = vec![];
+            for y in 0..=grid {
+                for x in 0..=grid {
+                    let u = x as f32 / grid as f32;
+                    let v = y as f32 / grid as f32;
+                    let px = (u * (side - 1) as f32).round() as usize;
+                    let py = (v * (side - 1) as f32).round() as usize;
+                    let at = py * side + px;
+                    let z = if grid > 1 && raster.z[at].is_finite() {
+                        raster.z[at]
+                    } else {
+                        0.
+                    };
+                    positions.push(
+                        (center
+                            + right * ((u - 0.5) * 2. * radius)
+                            + up * ((0.5 - v) * 2. * radius)
+                            + outward * z)
+                            .to_array(),
+                    );
+                    uv.push([
+                        (ox as f32 + 8.5 + u * (side - 1) as f32) / resolution as f32,
+                        (oy as f32 + 8.5 + v * (side - 1) as f32) / resolution as f32,
+                        0.,
+                    ]);
+                    normals.push(if grid > 1 {
+                        raster.normals[at]
+                    } else {
+                        outward.to_array()
+                    });
+                }
+            }
+            for y in 0..grid {
+                for x in 0..grid {
+                    let a = (y * (grid + 1) + x) as u32;
+                    let b = a + 1;
+                    let c = a + (grid + 1) as u32;
+                    triangles.extend([[a, c, b], [b, c, c + 1]]);
+                }
+            }
+            (
+                Asset {
+                    id: format!("{prefix}_{name}_{view}"),
+                    geometry: Arc::new(Geometry {
+                        positions,
+                        triangles,
+                        material_edge: None,
+                        material_coordinates: Some(uv),
+                    }),
+                    material: material.clone(),
+                    shading: Shading::Smooth,
+                    rig: None,
+                    clips: vec![],
+                },
+                normals,
+            )
+        };
+        let (image, n) = make(8, "impostor");
+        let (billboard, bn) = make(1, "billboard");
+        views.push((image, n, billboard, bn, angle, elevation));
+    }
+    Ok(views)
+}
+
+// Transparent RGB padding at every mip prevents bilinear white fringes.
+// Coverage and all opaque samples are unchanged.
+fn dilate_capture_colors(samples: &mut [Sample], side: usize) {
+    for _ in 0..2 {
+        let prior = samples.to_vec();
+        for y in 0..side {
+            for x in 0..side {
+                let at = y * side + x;
+                if prior[at].response[2] > 0. {
+                    continue;
+                }
+                let near = [
+                    x.checked_sub(1).map(|q| y * side + q),
+                    (x + 1 < side).then_some(y * side + x + 1),
+                    y.checked_sub(1).map(|q| q * side + x),
+                    (y + 1 < side).then_some((y + 1) * side + x),
+                ];
+                if let Some(n) = near
+                    .into_iter()
+                    .flatten()
+                    .find(|n| prior[*n].response[2] > 0.)
+                {
+                    samples[at] = prior[n];
+                    samples[at].response[2] = 0.;
+                }
+            }
+        }
+    }
 }

@@ -1816,7 +1816,7 @@ impl Engine {
             None
         } else {
             self.botany_lods
-                .render(meshes, lod_camera, &frame.meshes.source)
+                .render_excluding(meshes, lod_camera, &frame.meshes.source, &self.mesh_lods.botanical)
         };
         let meshes = lod_document.as_deref().unwrap_or(meshes);
         let scene = self.simulation.definitions();

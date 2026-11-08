@@ -1500,6 +1500,7 @@ fn next_frame_generation() -> u64 {
 }
 #[derive(Default)]
 pub struct Frame {
+    botanical_input_generation: Option<u64>,
     /// Session overlays can replace geometry each mechanical step even without
     /// a rig. Never compile static material charts for those active assets.
     pub(crate) dynamic_material_assets: std::collections::BTreeSet<String>,
@@ -2431,4 +2432,60 @@ fn avatar_skeleton(asset: &Asset, p: &crate::npc_presentation::Pose) -> Skeleton
         }
     }
     out
+}
+
+impl Frame {
+    /// The botanical selector changes static plants only. Unrelated rigs,
+    /// attachments, avatars and aerodynamic geometry keep their posed draw data.
+    pub(crate) fn botanical_static_draw(&self,index:usize)->bool {
+        let Some(draw)=self.draws.get(index) else{return false;};
+        let asset=&self.source.assets[draw.asset];
+        !self.canonical_planet && draw.eligible && asset.rig.is_none() && asset.clips.is_empty()
+            && !self.dynamic_material_assets.contains(&asset.id)
+            && !self.wind_draws.contains(&index) && !self.wind_residency.contains(&draw.instance)
+    }
+    pub(crate) fn prepare_botanical_catalog(&mut self,document:&Document)->Result<Vec<crate::distant::selection::Draw>> {
+        let mut static_catalog=document.clone();
+        for a in &mut static_catalog.assets {a.rig=None;a.clips.clear();}
+        self.prepare_proxy_catalog(&static_catalog)
+    }
+    pub(crate) fn set_botanical_instances(&mut self,document:&Document,templates:&[crate::distant::selection::Draw],input:&Frame)->Result<()> {
+        if self.botanical_input_generation==Some(input.generation) && self.source.instances==document.instances && Arc::ptr_eq(&self.source.objects,&document.objects) {return Ok(());}
+        let lookup:std::collections::HashMap<_,_>=document.assets.iter().enumerate().map(|(n,a)|(a.id.as_str(),n)).collect();
+        let originals:std::collections::HashMap<_,_>=input.draws.iter().map(|d|(d.instance.as_str(),d)).collect();
+        let original_assets=input.source.assets.len();let added=document.assets.len()-original_assets;
+        self.vertices.clone_from(&input.vertices);
+        for v in &mut self.vertices {if v.material as usize>original_assets {v.material+=added as u32;}}
+        self.materials.truncate(document.assets.len()+1);
+        self.materials.extend_from_slice(&input.materials[(original_assets+1).min(input.materials.len())..]);
+        let mut drawn=0;
+        for i in &document.instances {
+            let slot=*lookup.get(i.asset.as_str()).ok_or_else(||invalid("Botanical placement source missing"))?;
+            // Consumed avatar/hidden instances are represented elsewhere in the
+            // input frame; never resurrect their undeformed source template.
+            if slot<original_assets && !originals.contains_key(i.id.as_str()){continue;}
+            let template=templates.get(slot).ok_or_else(||invalid("Botanical draw template missing"))?;
+            let original=originals.get(i.id.as_str()).filter(|d|d.asset==slot).copied();
+            let from=original.unwrap_or(template);
+            if drawn==self.draws.len(){self.draws.push(from.clone());}
+            let target=&mut self.draws[drawn];
+            target.range=if from.shared {template.range.clone()}else{from.range.clone()};target.instance.clone_from(&i.id);target.asset=slot;target.material=from.material;
+            target.world=if original.is_some(){from.world}else{transform(i.position,i.rotation)*Mat4::from_scale(Vec3::splat(i.scale))};
+            target.color=if original.is_some(){from.color}else{i.color};target.eligible=from.eligible;target.shared=from.shared;target.repeated=true;
+            if original.is_some() && target.material as usize>original_assets{target.material+=added as u32;}
+            drawn+=1;
+        }
+        self.draws.truncate(drawn);
+        self.horizon_distance=input.horizon_distance;
+        self.legacy_unique_static=input.legacy_unique_static;
+        self.dynamic_material_assets.clone_from(&input.dynamic_material_assets);
+        self.wind_residency.clone_from(&input.wind_residency);
+        self.wind_draws=input.wind_draws.iter().filter_map(|n|input.draws.get(*n)).filter_map(|d|self.draws.iter().position(|p|p.instance==d.instance)).collect();
+        self.drawn_avatars.clone_from(&input.drawn_avatars);self.omitted_avatars=input.omitted_avatars;
+        self.base_vertices=input.base_vertices;
+        for (target,normal) in self.normal_overrides.iter_mut().zip(&input.normal_overrides){target.clone_from(normal);}
+        self.source.clone_from(document);
+        self.generation=next_frame_generation();self.static_generation=input.static_generation;self.botanical_input_generation=Some(input.generation);
+        Ok(())
+    }
 }

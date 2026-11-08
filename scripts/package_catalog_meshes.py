@@ -79,6 +79,10 @@ def main():
         preview_record['url'] = base + packed.name
         files = {p.name: p for p in originals}
         files.update({p: directory / p for p in ['mesh.glb', 'tree.scene.json']})
+        files[source.name + '.ignis-plant-render'] = directory / 'tree.ignis-plant-render'
+        files['plant-render.json'] = directory / 'plant-render.json'
+        for companion in (directory / 'tree.scene.json.plant-render').glob('*.ignis-plant-render'):
+            files['tree.scene.json.plant-render/' + companion.name] = companion
         lods = None
         if args.botanical_lods:
             files[source.stem + '.ignis-botany-lods'] = directory / 'tree.ignis-botany-lods'
@@ -114,6 +118,12 @@ An optional .ignis-botany-lods sidecar, when included, contains multiple native 
 levels for this exact source/state. Load it explicitly with Botany.load_lods after
 opening the scene/source. It never replaces the living source or collision mesh.
 The static browser preview and GLB do not select these levels automatically.
+
+The automatic .ignis-plant-render package carries semantic geometry, cutout cards,
+multi-view depth images and billboards. Keep the tree.scene.json.plant-render
+folder beside the scene: compatible Ignis versions load it automatically and
+select by projected size. Source/material edits invalidate stale representations.
+
 '''
         archive = OUTPUT / f'{asset_id}.zip'
         with zipfile.ZipFile(archive, 'w', zipfile.ZIP_DEFLATED, compresslevel=6) as out:
