@@ -2,6 +2,61 @@
 use super::*;
 use glam::{Vec2, Vec3};
 impl Simulation {
+    /// Bounded presentation-only floor query. Uses real colliders, never render LOD.
+    /// This first adapter accepts fixed supports only; moving-platform anchors
+    /// require collider-local identity and are deliberately left to a later stage.
+    pub fn locomotion_support(&self, actor: u64, point: [f32; 3]) -> Option<([f32; 3], [f32; 3])> {
+        let point = Vec3::from_array(point);
+        if !point.is_finite() {
+            return None;
+        }
+        let slot = self.actors.slot_for_instance(actor)?;
+        let id = self.actors.id(self.definitions(), slot);
+        if self
+            .character_controllers
+            .get(id)
+            .is_some_and(|c| !c.grounded || c.airborne)
+        {
+            return None;
+        }
+        let enabled = |_: ColliderHandle, c: &Collider| {
+            c.is_enabled() && c.parent().is_none_or(|h| self.bodies[h].is_fixed())
+        };
+        let query = self.broad.as_query_pipeline(
+            self.narrow.query_dispatcher(),
+            &self.bodies,
+            &self.colliders,
+            QueryFilter::default()
+                .exclude_rigid_body(*self.handles.get(id)?)
+                .exclude_sensors()
+                .predicate(&enabled),
+        );
+        // Legacy player bodies have no KCC grounded state. Require nearby floor
+        // at the physical body's base and reject vertical flight before foot IK.
+        if !self.character_controllers.contains_key(id) {
+            let body = &self.bodies[*self.handles.get(id)?];
+            if body.linvel().y.abs() > 0.5 {
+                return None;
+            }
+            let bounds = self.colliders[*body.colliders().first()?].compute_aabb();
+            let center = body.translation();
+            let ray = Ray::new(
+                point![center.x, bounds.mins.y + 0.04, center.z],
+                vector![0., -1., 0.],
+            );
+            query.cast_ray(&ray, 0.12, false)?;
+        }
+        let start = point + Vec3::Y * 0.45;
+        let ray = Ray::new(point![start.x, start.y, start.z], vector![0., -1., 0.]);
+        let (_, hit) = query.cast_ray_and_get_normal(&ray, 0.9, false)?;
+        let normal = Vec3::from_array(hit.normal.into());
+        (normal.y >= 45f32.to_radians().cos()).then(|| {
+            (
+                (start - Vec3::Y * hit.time_of_impact).to_array(),
+                normal.to_array(),
+            )
+        })
+    }
     pub(crate) fn avatar_contact(
         &self,
         owner: &str,
