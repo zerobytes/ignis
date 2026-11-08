@@ -40,6 +40,8 @@ pub const SHADOW_SCENE_VERSION: u32 = 122;
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Material {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub season_color: Option<[f32;3]>,
     #[serde(default, skip_serializing_if = "Shadows::is_default")]
     pub shadows: Shadows,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -64,7 +66,8 @@ impl PartialEq for Material {
             (None, None) => true,
             (Some(a), Some(b)) => Arc::ptr_eq(a, b) || a == b,
             _ => false,
-        }) && self.shadows == other.shadows
+        }) && self.season_color == other.season_color
+            && self.shadows == other.shadows
             && self.surface == other.surface
             && self.pattern == other.pattern
             && self.secondary_pattern == other.secondary_pattern
@@ -289,6 +292,7 @@ impl Material {
         self.procedural.is_some() || self.surface.as_ref().is_some_and(|s| s.coverage.is_some())
     }
     pub fn validate(&self) -> Result<()> {
+        if self.season_color.is_some_and(|c|c.iter().any(|v|!v.is_finite()||!(0. ..=1.).contains(v))) || (self.season_color.is_some() && self.surface.as_ref().is_some_and(|s|s.glass.is_some())) {return Err(invalid("Invalid seasonal material color"));}
         if let Some(p) = &self.procedural {
             p.validate()?;
             if self.pattern.is_some()
@@ -562,6 +566,7 @@ impl From<&Material> for GpuMaterial {
                 });
             }
         }
+        if let Some(c) = material.season_color {out.glass = [c[0],c[1],c[2],-1.];}
         // Keep legacy padding value1 and use higher opt-out bits; no layout growth.
         out.attenuation[3] = (1
             | (u8::from(!material.shadows.cast) << 1)

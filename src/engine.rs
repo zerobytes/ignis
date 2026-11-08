@@ -60,6 +60,7 @@ pub enum SceneEdit {
     SetParticles {
         document: std::sync::Arc<crate::particles::Document>,
     },
+    SetBotanySeason { world: crate::botany::seasons::World, recipes: Vec<crate::botany::Recipe>, document: crate::meshes::Document },
     SetBotany {
         recipes: Vec<crate::botany::Recipe>,
     },
@@ -1031,7 +1032,7 @@ impl From<Command> for Request {
     }
 }
 
-pub const REPLAY_VERSION: u32 = 148;
+pub const REPLAY_VERSION: u32 = 149;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1321,6 +1322,9 @@ impl Engine {
                     document.validate()?;
                     scene.version = scene.version.max(crate::wind::SCENE_VERSION);
                     scene.wind = document;
+                }
+                SceneEdit::SetBotanySeason {world,recipes,document} => {
+                    crate::botany::seasons::apply_scene(&mut scene,world,recipes,document)?;
                 }
                 SceneEdit::SetBotany { recipes } => {
                     scene.version = SCENE_VERSION;

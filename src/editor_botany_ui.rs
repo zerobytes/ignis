@@ -39,6 +39,9 @@ pub(super) struct State {
     species_error: String,
     species_path: String,
     species_json: String,
+    seasonal_key: Option<(String,u64)>,
+    seasonal_json: String,
+    seasonal_day: f64,
 }
 impl Default for State {
     fn default() -> Self {
@@ -76,6 +79,7 @@ impl Default for State {
             species_age: 50.,
             species_error: String::new(),
             species_path: "examples/species/broadleaf.ignis-species".into(),
+            seasonal_key:None, seasonal_json:String::new(), seasonal_day:0.,
             species_json: String::new(),
         }
     }
@@ -204,6 +208,29 @@ pub(super) fn properties(
             if ui.button("Criar planta viva").clicked(){send(commands,Op::CreateLiving{definition:d.clone(),born:0});}
         });
         let Some(recipe)=service.engine.scene.botany.iter().find(|r|Some(r.prefix.as_str())==selected)else{return;};
+        ui.collapsing("Estações e renovação foliar",|ui|{
+            use crate::botany::seasons::{Action,Profile};
+            let key=Some((recipe.prefix.clone(),service.engine.revision));
+            let world=service.engine.scene.botany_calendar.clone().unwrap_or_default();
+            if state.seasonal_key!=key {state.seasonal_key=key;state.seasonal_day=world.calendar.day;state.seasonal_json=serde_json::to_string_pretty(&recipe.settings.phenology.as_ref().map(|b|b.profile.clone()).unwrap_or_default()).unwrap_or_default();}
+            ui.label(format!("Mundo: dia {:.2} · {}",world.calendar.day,["Primavera","Verão","Outono","Inverno"][world.calendar.season()]));
+            ui.label("Idade da planta e calendário do mundo são independentes.");
+            ui.horizontal(|ui|{ui.add(egui::DragValue::new(&mut state.seasonal_day).speed(1.).range(0. ..=crate::botany::growth::MAX_TIME as f64).prefix("Dia "));});
+            ui.horizontal(|ui|{
+                if ui.button("Prévia da data").clicked(){send(commands,Op::Seasons{action:Action::Preview{day:state.seasonal_day}});}
+                if ui.button("Cancelar prévia").clicked(){send(commands,Op::CancelPreview);}
+                if ui.add_enabled(state.seasonal_day>=world.calendar.day,egui::Button::new("Avançar mundo")).clicked(){send(commands,Op::Seasons{action:Action::Advance{day:state.seasonal_day}});}
+            });
+            ui.horizontal_wrapped(|ui|{for (name,preset) in [("Caducifólia","deciduous"),("Sempre-verde","evergreen"),("Flor contínua","continuous_flower"),("Desativar","none")] {if ui.button(name).clicked(){send(commands,Op::Seasons{action:Action::SetPreset{prefix:recipe.prefix.clone(),preset:preset.into()}});}}});
+            ui.label("Perfil opcional: janelas0..1 no ano, paleta, longevidade, queda e chão. null desativa cada regra.");
+            ui.add(egui::TextEdit::multiline(&mut state.seasonal_json).code_editor().desired_rows(10));
+            match serde_json::from_str::<Profile>(&state.seasonal_json).map_err(|e|e.to_string()).and_then(|p|p.validate().map(|_|p).map_err(|e|e.to_string())) {
+                Ok(profile)=>{if ui.button("Aplicar perfil").clicked(){send(commands,Op::Seasons{action:Action::SetProfile{prefix:recipe.prefix.clone(),profile:Some(profile)}});}},
+                Err(e)=>{ui.colored_label(egui::Color32::LIGHT_RED,e);}
+            }
+            ui.collapsing("Calendário e vento",|ui|{let mut clock=world.calendar.clone();let mut changed=false;changed|=ui.add(egui::DragValue::new(&mut clock.offset_days).speed(1.).prefix("Deslocamento do ano ")).changed();for i in 1..4 {changed|=ui.add(egui::DragValue::new(&mut clock.starts[i]).speed(0.01).range(0. ..=1.).prefix(["", "Início verão ","Início outono ","Início inverno "][i])).changed();}changed|=ui.add(egui::DragValue::new(&mut clock.year_days).range(1. ..=1_000_000.).prefix("Dias por ano ")).changed();changed|=ui.add(egui::DragValue::new(&mut clock.seconds_per_day).range(1. ..=1_000_000.).prefix("Segundos por dia ")).changed();for i in 0..3 {changed|=ui.add(egui::DragValue::new(&mut clock.wind_m_s[i]).speed(0.1).prefix(["Vento X ","Vento Y ","Vento Z "][i])).changed();}if changed{send(commands,Op::Seasons{action:Action::SetCalendar{calendar:clock}});}});
+            if recipe.settings.phenology.is_some()&&ui.button("Desprender25% agora").clicked(){send(commands,Op::Seasons{action:Action::Shed{prefix:recipe.prefix.clone(),fraction:0.25}});}
+        });
         let key=Some((recipe.prefix.clone(),service.engine.revision));
         if state.prefix.as_deref()!=Some(recipe.prefix.as_str()) {
             state.species_profile=None;state.species_error.clear();

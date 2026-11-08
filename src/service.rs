@@ -7,6 +7,7 @@ use crate::{
 use serde_json::{Value, json};
 mod animation;
 mod botany;
+mod seasons;
 mod plant_render;
 mod moss_world;
 mod characters;

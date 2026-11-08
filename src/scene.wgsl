@@ -1006,6 +1006,9 @@ fn shade_surface(in: VertexOut, front: bool) -> ShadedSurface {
         visible = selected_visibility(in.world, needed)*recipe_shadow;
     } else { visible = visibility(in.world)*recipe_shadow; }
     var base = in.color * tint;
+    if material.glass.w < 0.0 {
+        base = material.glass.xyz * clamp(0.55 + dot(base, vec3<f32>(0.2126, 0.7152, 0.0722)) * 3.0, 0.55, 1.4);
+    }
     if globals.atmosphere_detail.w>0.0 && globals.planet_optics.x==0.0 && in.material>0u && in.material<=u32(globals.planet_space.w) {
         let rel=in.world-globals.planet_eye_high.xyz;
         let p=vec3<f32>(dot(rel,globals.planet_axis0.xyz),dot(rel,globals.planet_axis1.xyz),dot(rel,globals.planet_axis2.xyz));

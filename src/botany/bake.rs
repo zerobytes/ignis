@@ -220,6 +220,8 @@ fn poses_impl(recipe: &Recipe, detailed_surfaces: bool) -> Result<Vec<Pose>> {
         {
             continue;
         }
+        let seasonal_scale = if matches!(o.shape, Shape::Blade {..}) {s.phenology.as_ref().map_or(1.,|b|b.scale(&o.id))}else{1.};
+        if seasonal_scale <= 1e-6 {continue;}
         let edit = recipe.edits.get(&o.id).cloned().unwrap_or_default();
         let points: Vec<_> = o
             .path
@@ -338,6 +340,7 @@ fn poses_impl(recipe: &Recipe, detailed_surfaces: bool) -> Result<Vec<Pose>> {
                 age.stiffness
             };
         }
+        age_scale *= seasonal_scale;
         // One similarity scale for the whole frond and all its descendants.
         // Parent frames carry the attachment; local geometry uses this same scale.
         if frond_scale != 1. {
@@ -425,10 +428,11 @@ fn poses_impl(recipe: &Recipe, detailed_surfaces: bool) -> Result<Vec<Pose>> {
             Shape::Blade {
                 width, thickness, ..
             } => (
-                thickness * s.scale * edit.radius * frond_scale / 2.,
+                thickness * s.scale * edit.radius * frond_scale * seasonal_scale / 2.,
                 width
                     * s.scale
                     * s.leaf_width
+                    * seasonal_scale
                     * frond_scale
                     * edit.width
                     * development.map_or(1., |a| a.leaf * expansion),
@@ -2093,6 +2097,7 @@ pub fn compile(recipe: &Recipe) -> Result<Compiled> {
             ..Default::default()
         };
     }
+    document.assets[1].material.season_color = recipe.settings.phenology.as_ref().and_then(|b|b.color());
     super::reproduction::append(recipe, &poses, &mut document)?;
     if let Some(layer) = &mut moss_layer {
         layer.asset = document.assets.len();
