@@ -15,21 +15,21 @@ impl Timing {
             queries: device.create_query_set(&wgpu::QuerySetDescriptor {
                 label: Some("diagnostic render timestamps"),
                 ty: wgpu::QueryType::Timestamp,
-                count: 32,
+                count: 64,
             }),
             resolve: device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("render timestamp resolve"),
-                size: 256,
+                size: 512,
                 usage: wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC,
                 mapped_at_creation: false,
             }),
             readback: device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("render timestamp readback"),
-                size: 256,
+                size: 512,
                 usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             }),
-            labels: Vec::with_capacity(16),
+            labels: Vec::with_capacity(32),
         }
     }
     pub fn reset(&mut self) {
@@ -37,7 +37,7 @@ impl Timing {
     }
     pub fn pass(&mut self, label: &'static str) -> wgpu::RenderPassTimestampWrites<'_> {
         let index = (self.labels.len() * 2) as u32;
-        assert!(index < 32);
+        assert!(index < 64);
         self.labels.push(label);
         wgpu::RenderPassTimestampWrites {
             query_set: &self.queries,
