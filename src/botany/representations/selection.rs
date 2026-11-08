@@ -1,0 +1,385 @@
+use super::*;
+use crate::render::RenderFrame;
+#[derive(Default, Serialize)]
+pub(crate) struct Stats {
+    pub instances: usize,
+    pub geometric: usize,
+    pub cards: usize,
+    pub impostors: usize,
+    pub billboards: usize,
+    pub source_triangles: usize,
+    pub selected_triangles: usize,
+    pub cpu_ms: f64,
+}
+#[derive(Clone)]
+struct Grouped {
+    pack: usize,
+    members: Vec<(usize, usize)>,
+    draws: Vec<usize>,
+}
+#[derive(Default)]
+pub(crate) struct Selector {
+    packs: Vec<Arc<Pack>>,
+    lod_source: Option<Arc<crate::mesh_lods::Document>>,
+    source: meshes::Document,
+    doc: meshes::Document,
+    groups: Vec<Grouped>,
+    slots: Vec<Vec<usize>>,
+    plan: Vec<Option<Option<(usize, usize)>>>,
+    prior: Vec<u8>,
+    templates: Vec<crate::distant::selection::Draw>,
+    pub frame: Option<Box<RenderFrame>>,
+    pub stats: Stats,
+}
+impl Selector {
+    pub fn prepare(&mut self, input: &RenderFrame, height: u32) -> Result<bool> {
+        let started = std::time::Instant::now();
+        self.stats = Stats::default();
+        if input.mesh_lods.botanical.is_empty()
+            || input.selection.is_some()
+            || input.selection_mesh.is_some()
+            || input.planet_air.is_some()
+            || input.meshes.canonical_planet
+        {
+            return Ok(false);
+        }
+        let source = &input.meshes.source;
+        let changed = self
+            .lod_source
+            .as_ref()
+            .is_none_or(|d| !Arc::ptr_eq(d, &input.mesh_lods))
+            || self.packs.len() != input.mesh_lods.botanical.len()
+            || self
+                .packs
+                .iter()
+                .zip(&input.mesh_lods.botanical)
+                .any(|(a, b)| !Arc::ptr_eq(a, b))
+            || !Arc::ptr_eq(&self.source.objects, &source.objects)
+            || self.source.instances != source.instances
+            || self.source.assets.len() != source.assets.len()
+            || self.source.assets.iter().zip(&source.assets).any(|(a, b)| {
+                a.id != b.id || !Arc::ptr_eq(&a.geometry, &b.geometry) || a.material != b.material
+            });
+        if changed {
+            self.lod_source = Some(input.mesh_lods.clone());
+            self.packs = input.mesh_lods.botanical.clone();
+            self.source = source.clone();
+            self.doc = source.clone();
+            self.doc.objects = Default::default();
+            self.slots.clear();
+            self.groups.clear();
+            self.templates.clear();
+            self.frame = None;
+            let mut owners = BTreeMap::new();
+            for (pi, p) in self.packs.iter().enumerate() {
+                if !p.matches(source) {
+                    self.slots.push(vec![]);
+                    continue;
+                }
+                let mut slots = vec![];
+                for a in &p.assets {
+                    slots.push(self.doc.assets.len());
+                    self.doc.assets.push(a.to_asset(&p.materials));
+                }
+                self.slots.push(slots);
+                for (part, s) in p.source.iter().enumerate() {
+                    owners.insert(s.id.as_str(), (pi, part));
+                }
+            }
+            // Keep unrelated composite/region membership. Only plant-containing
+            // objects lose membership because image tiers can hide their parts.
+            let plant_ids = source
+                .instances
+                .iter()
+                .filter(|i| owners.contains_key(i.asset.as_str()))
+                .map(|i| i.id.as_str())
+                .collect::<std::collections::BTreeSet<_>>();
+            self.doc.objects = Arc::new(
+                source
+                    .objects
+                    .iter()
+                    .filter(|o| !o.members.iter().any(|id| plant_ids.contains(id.as_str())))
+                    .cloned()
+                    .collect(),
+            );
+            // Co-transforming parts share a tree decision. Explicit source ownership, not
+            // spelling of instance names, discovers copied plants. Ambiguous same-pose
+            // duplicates remain separate via per-part occurrence rank.
+            let draw_indices = input
+                .meshes
+                .draws
+                .iter()
+                .enumerate()
+                .map(|(n, d)| (d.instance.as_str(), n))
+                .collect::<BTreeMap<_, _>>();
+            let mut groups = BTreeMap::<(usize, [u32; 8], usize), usize>::new();
+            let mut occurrences = BTreeMap::<(usize, [u32; 8], usize), usize>::new();
+            for (n, i) in source.instances.iter().enumerate() {
+                if i.attachment.is_some() || i.playback.is_some() {
+                    continue;
+                }
+                let Some(&(pi, part)) = owners.get(i.asset.as_str()) else {
+                    continue;
+                };
+                let key = [
+                    i.position[0].to_bits(),
+                    i.position[1].to_bits(),
+                    i.position[2].to_bits(),
+                    i.rotation[0].to_bits(),
+                    i.rotation[1].to_bits(),
+                    i.rotation[2].to_bits(),
+                    i.rotation[3].to_bits(),
+                    i.scale.to_bits(),
+                ];
+                let occurrence = occurrences.entry((pi, key, part)).or_default();
+                let rank = *occurrence;
+                *occurrence += 1;
+                let group = *groups.entry((pi, key, rank)).or_insert_with(|| {
+                    let n = self.groups.len();
+                    self.groups.push(Grouped {
+                        pack: pi,
+                        members: vec![],
+                        draws: vec![],
+                    });
+                    n
+                });
+                self.groups[group].members.push((n, part));
+                if let Some(draw) = draw_indices.get(i.id.as_str()) {
+                    self.groups[group].draws.push(*draw);
+                }
+            }
+            self.prior = vec![0; self.groups.len()];
+        }
+        let eye = Vec3::from(input.camera.position);
+        let forward = (Vec3::from(input.camera.target) - eye).normalize();
+        let focal = height as f32 / (2. * (input.camera.fov_degrees.to_radians() * 0.5).tan());
+        self.plan.clear();
+        self.plan.resize(source.instances.len(), None);
+        let plan = &mut self.plan;
+        for (gi, g) in self.groups.iter().enumerate() {
+            let p = &self.packs[g.pack];
+            let root = &source.instances[g.members[0].0];
+            if g.draws.len() != g.members.len()
+                || !g
+                    .draws
+                    .iter()
+                    .all(|n| input.meshes.botanical_static_draw(*n))
+            {
+                continue;
+            }
+            // Whole-object images cannot represent missing parts, independent tints or
+            // per-part transforms. Keep semantic geometry for such authored arrangements.
+            let complete = g.members.len() == p.source.len()
+                && g.members
+                    .iter()
+                    .all(|(i, part)| source.instances[*i].color == p.source[*part].tint);
+            let center = Quat::from_array(root.rotation) * (Vec3::from(p.center) * root.scale)
+                + Vec3::from(root.position);
+            let radius = p.radius * root.scale.abs();
+            let delta = center - eye;
+            let z = delta.dot(forward);
+            if z <= radius + 0.05 {
+                continue;
+            }
+            let px = 2. * radius * focal / (z - radius) * (1. + delta.cross(forward).length() / z);
+            let mut level = if px <= p.limits_px[3] {
+                4
+            } else if px <= p.limits_px[2] {
+                3
+            } else if px <= p.limits_px[1] {
+                2
+            } else if px <= p.limits_px[0] {
+                1
+            } else {
+                0
+            };
+            let old = self.prior[gi];
+            if level > old && old < 4 && px > p.limits_px[old as usize] * 0.9 {
+                level = old;
+            } else if level < old && old > 0 && px < p.limits_px[(old - 1) as usize] * 1.1 {
+                level = old;
+            }
+            if let Some(preview) = p.preview {
+                level = preview.min(4);
+            }
+            if level >= 3 && (!complete || p.views.is_empty()) {
+                level = 2;
+            }
+            if level == 0 {
+                self.prior[gi] = 0;
+                continue;
+            }
+            let view = if level >= 3 {
+                let local = Quat::from_array(root.rotation).conjugate() * (eye - center);
+                let direction = local.normalize();
+                p.views
+                    .iter()
+                    .enumerate()
+                    .max_by(|(_, a), (_, b)| {
+                        let d = |v: &View| {
+                            direction.dot(Vec3::new(
+                                v.azimuth.sin() * v.elevation.cos(),
+                                v.elevation.sin(),
+                                v.azimuth.cos() * v.elevation.cos(),
+                            ))
+                        };
+                        d(a).total_cmp(&d(b))
+                    })
+                    .map(|(i, _)| i)
+                    .unwrap_or(0)
+            } else {
+                0
+            };
+            let mut selected = 0;
+            for &(instance, part) in &g.members {
+                let asset = match level {
+                    1 | 2 => Some(p.levels[(level - 1) as usize][part]),
+                    3 if part == 0 => Some(p.views[view].image),
+                    4 if part == 0 => Some(p.views[view].billboard),
+                    _ => None,
+                };
+                plan[instance] = Some(asset.map(|i| (g.pack, i)));
+                if let Some(a) = asset {
+                    selected += p.assets[a].geometry.triangles.len();
+                }
+            }
+            if selected >= p.source_triangles {
+                for &(i, _) in &g.members {
+                    plan[i] = None;
+                }
+                continue;
+            }
+            self.prior[gi] = level;
+            self.stats.instances += 1;
+            self.stats.source_triangles += p.source_triangles;
+            self.stats.selected_triangles += selected;
+            match level {
+                1 => self.stats.geometric += 1,
+                2 => self.stats.cards += 1,
+                3 => self.stats.impostors += 1,
+                4 => self.stats.billboards += 1,
+                _ => {}
+            }
+        }
+        if self.stats.instances == 0 {
+            return Ok(false);
+        }
+        // Reuse String/Vec storage on the warm path; image instances share one atlas.
+        let mut out = 0;
+        for (i, instance) in source.instances.iter().enumerate() {
+            if matches!(plan[i], Some(None)) {
+                continue;
+            }
+            if out == self.doc.instances.len() {
+                self.doc.instances.push(instance.clone());
+            } else {
+                self.doc.instances[out].clone_from(instance);
+            }
+            if let Some(Some((pi, a))) = plan[i] {
+                self.doc.instances[out]
+                    .asset
+                    .clone_from(&self.doc.assets[self.slots[pi][a]].id);
+                if self.packs[pi]
+                    .views
+                    .iter()
+                    .any(|v| v.image == a || v.billboard == a)
+                {
+                    self.doc.instances[out].color = [1.; 3];
+                }
+                if let Some(view) = self.packs[pi].views.iter().find(|v| v.billboard == a) {
+                    let local_center = Vec3::from(self.packs[pi].center);
+                    let original = Quat::from_array(instance.rotation);
+                    let center =
+                        original * (local_center * instance.scale) + Vec3::from(instance.position);
+                    let direction = (original.conjugate() * (eye - center)).normalize();
+                    let captured = Vec3::new(
+                        view.azimuth.sin() * view.elevation.cos(),
+                        view.elevation.sin(),
+                        view.azimuth.cos() * view.elevation.cos(),
+                    );
+                    let rotation = original * Quat::from_rotation_arc(captured, direction);
+                    self.doc.instances[out].rotation = rotation.to_array();
+                    self.doc.instances[out].position =
+                        (center - rotation * (local_center * instance.scale)).to_array();
+                }
+            }
+            out += 1;
+        }
+        self.doc.instances.truncate(out);
+        // Membership no longer references hidden source parts in the derived catalog.
+
+        let frame = self.frame.get_or_insert_with(|| {
+            let mut lods = (*input.mesh_lods).clone();
+            // Preserve Horizon optimization for terrain and unrelated meshes.
+            // Only the provider-owned source parts must not be simplified twice.
+            for pack in &self.packs {
+                if pack.matches(source) {
+                    lods.packs.retain(|p| !pack.owns(&p.asset));
+                    for source in &pack.source {
+                        lods.external_sources.insert(source.id.clone(), source.hash);
+                    }
+                }
+            }
+            Box::new(RenderFrame {
+                clip: input.clip,
+                planet_air: None,
+                suppress_diagnostic_grid: input.suppress_diagnostic_grid,
+                meshes: Default::default(),
+                particles: Default::default(),
+                distant_meshes: input.distant_meshes.clone(),
+                mesh_lods: Arc::new(lods),
+                mesh_lod_settings: input.mesh_lod_settings,
+                camera: input.camera.clone(),
+                light: input.light.clone(),
+                boxes: vec![],
+                player_primitives: vec![],
+                vision_guides: vec![],
+                hearing_guides: vec![],
+                noise_guides: vec![],
+                route_guides: vec![],
+                truncated_navigation_paths: 0,
+                selection: None,
+                selection_mesh: None,
+            })
+        });
+        frame.camera = input.camera.clone();
+        frame.light = input.light.clone();
+        frame.clip = input.clip;
+        frame.suppress_diagnostic_grid = input.suppress_diagnostic_grid;
+        frame.mesh_lod_settings = input.mesh_lod_settings;
+        frame.distant_meshes = input.distant_meshes.clone();
+        frame.particles.samples.clone_from(&input.particles.samples);
+        frame
+            .particles
+            .materials
+            .clone_from(&input.particles.materials);
+        frame.particles.stats.clone_from(&input.particles.stats);
+        frame.boxes.clone_from(&input.boxes);
+        frame.player_primitives.clone_from(&input.player_primitives);
+        frame.vision_guides.clone_from(&input.vision_guides);
+        frame.hearing_guides.clone_from(&input.hearing_guides);
+        frame.noise_guides.clone_from(&input.noise_guides);
+        frame.route_guides.clone_from(&input.route_guides);
+        frame.truncated_navigation_paths = input.truncated_navigation_paths;
+        if self.templates.is_empty() {
+            self.templates = frame.meshes.prepare_botanical_catalog(&self.doc)?;
+            let normals = self
+                .packs
+                .iter()
+                .zip(&self.slots)
+                .flat_map(|(p, slots)| {
+                    p.assets
+                        .iter()
+                        .zip(slots)
+                        .map(|(a, s)| (*s, a.normals.clone()))
+                })
+                .collect::<Vec<_>>();
+            frame.meshes.apply_proxy_normals(&normals)?;
+        }
+        frame
+            .meshes
+            .set_botanical_instances(&self.doc, &self.templates, &input.meshes)?;
+        self.stats.cpu_ms = started.elapsed().as_secs_f64() * 1000.;
+        Ok(true)
+    }
+}

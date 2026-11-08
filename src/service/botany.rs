@@ -457,13 +457,14 @@ impl Service {
         Ok(merged)
     }
     fn botanical_publish(&mut self, recipe: Recipe, policy: Policy) -> Result<Value> {
-        self.botanical_publish_prepared(recipe, policy, None)
+        self.botanical_publish_prepared(recipe, policy, None, None)
     }
     fn botanical_publish_prepared(
         &mut self,
         mut recipe: Recipe,
         policy: Policy,
         prepared: Option<(Recipe, bake::Compiled)>,
+        render_sidecar: Option<&str>,
     ) -> Result<Value> {
         if self.engine.playing || self.remote_client() {
             return Err(invalid(
@@ -487,6 +488,7 @@ impl Service {
             }
         }
         compiled.document = self.botanical_materials(compiled.document, policy);
+        let render_package = self.prepare_plant_package(&recipe,&compiled.document,&compiled,render_sidecar);
         let lod_settings = self
             .engine
             .botany_lods
@@ -551,6 +553,10 @@ impl Service {
         );
         edits.push(SceneEdit::SetBotany { recipes });
         let result = self.engine.execute(Command::EditScene { edits }.into())?;
+        let render_report=match render_package {
+            Ok(pack)=>{let report=pack.inspect();let d=std::sync::Arc::make_mut(&mut self.engine.mesh_lods);d.botanical.retain(|p|p.prefix!=recipe.prefix);d.botanical.push(pack);report},
+            Err(e)=>{std::sync::Arc::make_mut(&mut self.engine.mesh_lods).botanical.retain(|p|p.prefix!=recipe.prefix);json!({"fallback":"full_source","generation_error":e.message})}
+        };
         let lod_report = match derived_lods {
             Some(Ok(pack)) => {
                 let report = pack.inspect(&self.engine.scene.meshes);
@@ -572,7 +578,7 @@ impl Service {
         self.botany.overlay = None;
         self.botany.physics = None;
         Ok(
-            json!({"revision":result["revision"],"compiled":report,"source_embedded":true,"manual_points":recipe.manual.len(),"lods":lod_report}),
+            json!({"revision":result["revision"],"compiled":report,"source_embedded":true,"manual_points":recipe.manual.len(),"lods":lod_report,"render_package":render_report}),
         )
     }
     fn botanical_basis(&self, prefix: &str) -> (Option<Recipe>, meshes::Document) {
@@ -779,6 +785,7 @@ impl Service {
                         recipe.clone(),
                         Policy::Preserve,
                         Some((recipe, compiled)),
+                        None,
                     )?
                 };
                 report["individual"] = identity;
@@ -807,6 +814,19 @@ impl Service {
                 self.engine.botany_lods.preview(prefix, *level)?;
                 self.engine.view_revision += 1;
                 Ok(self.engine.botany_lods.inspect(&self.engine.scene.meshes))
+            }
+            Op::SetRepresentationPolicy {prefix,maximum_diameter_px} => {
+                let source=self.engine.mesh_lods.botanical.iter().find(|p|p.prefix==*prefix).ok_or_else(||invalid("Plant package not prepared"))?;
+                let mut candidate=(**source).clone();candidate.limits_px=*maximum_diameter_px;candidate.validate()?;
+                self.write(&format!("artifacts/plant-render/{prefix}.ignis-plant-render"),&candidate.encode()?)?;
+                let report=candidate.inspect();let d=std::sync::Arc::make_mut(&mut self.engine.mesh_lods);d.botanical.retain(|p|p.prefix!=*prefix);d.botanical.push(std::sync::Arc::new(candidate));self.engine.view_revision+=1;Ok(report)
+            }
+            Op::InspectRepresentations {prefix} => Ok(self.engine.mesh_lods.botanical.iter().find(|p|p.prefix==*prefix&&p.matches(&self.engine.scene.meshes)).map(|p|p.inspect()).unwrap_or(json!({"ready":false,"fallback":"full_source"}))),
+            Op::PrepareRepresentations {prefix} => self.botanical_publish(self.botanical_recipe(prefix)?,Policy::Preserve),
+            Op::PreviewRepresentation {prefix,level} => {
+                if level.is_some_and(|l|l>4){return Err(invalid("Plant representation level0..4"));}
+                let p=std::sync::Arc::make_mut(&mut self.engine.mesh_lods).botanical.iter_mut().find(|p|p.prefix==*prefix).ok_or_else(||invalid("Plant render package not prepared"))?;
+                std::sync::Arc::make_mut(p).preview=*level;self.engine.view_revision+=1;Ok(p.inspect())
             }
             Op::InspectLods => Ok(self.engine.botany_lods.inspect(&self.engine.scene.meshes)),
             Op::SetLodsEnabled { prefix, enabled } => {
@@ -1417,7 +1437,8 @@ impl Service {
                     return Err(invalid("Botanical source exceeds32MiB"));
                 }
                 let output = self.write(path, &bytes)?;
-                Ok(json!({"path":output,"bytes":bytes.len(),"needs_world_prepare":needs_world_prepare,"world_changed":false}))
+                let package=if let Some(pack)=self.engine.mesh_lods.botanical.iter().find(|p|p.prefix==*prefix&&p.matches(&self.engine.scene.meshes)) {Some(self.write(&format!("{path}.ignis-plant-render"),&pack.encode()?)?)}else{None};
+                Ok(json!({"path":output,"bytes":bytes.len(),"needs_world_prepare":needs_world_prepare,"render_package":package,"world_changed":false}))
             }
             Op::Load { path, publish } => {
                 if !path.ends_with(".ignis-botany") {
@@ -1436,7 +1457,7 @@ impl Service {
                 if let Some(world)=recipe.settings.moss_layer.as_mut().and_then(|m|m.world.as_mut()) {world.prepared.clear();}
                 recipe.validate()?;
                 if *publish {
-                    self.botanical_publish(recipe, Policy::Preserve)
+                    self.botanical_publish_prepared(recipe, Policy::Preserve,None,Some(&format!("{path}.ignis-plant-render")))
                 } else {
                     bake::compile(&recipe)?;
                     Ok(json!({"recipe":recipe,"world_changed":false}))

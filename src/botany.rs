@@ -22,6 +22,7 @@ pub mod junction_flow;
 pub mod junction_quality;
 pub mod lifecycle;
 pub mod lod;
+pub mod representations;
 pub mod moss_layer;
 pub mod moss_habitat;
 pub mod moss_world;
@@ -300,6 +301,10 @@ pub enum ManualPolicy {
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Operation {
+    SetRepresentationPolicy {prefix: String, maximum_diameter_px:[f32;4]},
+    InspectRepresentations { prefix: String },
+    PrepareRepresentations { prefix: String },
+    PreviewRepresentation { prefix: String, level: Option<u8> },
     ClearWorldMoss { #[serde(default)] prefixes:Vec<String> },
     SetWorldMossEnvironment { #[serde(default)] prefixes:Vec<String>, environment:moss_world::Environment },
     PrepareWorldMoss { #[serde(default)] targets:Vec<moss_world::Target> },

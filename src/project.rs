@@ -185,6 +185,7 @@ impl Service {
         self.botany = Default::default();
         self.character_editor = Default::default();
         self.scene_path = Some(path);
+        self.restore_plant_packages()?;
         self.saved_scene_revision = self.engine.revision;
         for w in &mut self.editor.workspaces {
             w.camera = None;

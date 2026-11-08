@@ -1,0 +1,455 @@
+//! Generator-owned semantic/image representations, projected Horizon consumption.
+use super::{Recipe, bake};
+use crate::{
+    materials, meshes,
+    model::{Result, invalid},
+};
+use glam::{Quat, Vec3};
+use serde::{Deserialize, Serialize};
+use std::{collections::BTreeMap, sync::Arc};
+mod selection;
+pub(crate) use selection::Selector;
+const MAGIC: &[u8; 8] = b"IGPLANT3";
+pub const MAX_BYTES: usize = 512 * 1024 * 1024;
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Source {
+    pub id: String,
+    pub hash: [u8; 32],
+    pub tint: [f32; 3],
+}
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Group {
+    pub organ: String,
+    pub leaves: usize,
+    pub parent: Option<String>,
+}
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Asset {
+    pub id: String,
+    pub geometry: Arc<meshes::Geometry>,
+    pub normals: Arc<Vec<[f32; 3]>>,
+    pub material: usize,
+}
+#[derive(Clone, Serialize, Deserialize)]
+pub struct View {
+    pub image: usize,
+    pub billboard: usize,
+    pub azimuth: f32,
+    pub elevation: f32,
+}
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Pack {
+    pub version: u8,
+    pub prefix: String,
+    pub recipe_hash: [u8; 32],
+    pub source: Vec<Source>,
+    pub source_triangles: usize,
+    pub center: [f32; 3],
+    pub radius: f32,
+    pub groups: Vec<Group>,
+    pub materials: Vec<materials::Material>,
+    pub assets: Vec<Asset>,
+    pub levels: Vec<Vec<usize>>,
+    pub views: Vec<View>,
+    pub limits_px: [f32; 4],
+    pub warnings: Vec<String>,
+    #[serde(skip)]
+    pub preview: Option<u8>,
+    #[serde(skip)]
+    refs: Vec<meshes::Asset>,
+}
+impl Pack {
+    pub fn owns(&self, id: &str) -> bool {
+        self.source.iter().any(|p| p.id == id)
+    }
+    pub fn matches(&self, doc: &meshes::Document) -> bool {
+        self.refs.iter().all(|a| {
+            doc.assets.iter().any(|b| {
+                b.id == a.id
+                    && Arc::ptr_eq(&a.geometry, &b.geometry)
+                    && a.material == b.material
+                    && a.shading == b.shading
+            })
+        }) && self.refs.len() == self.source.len()
+    }
+    pub fn bind(&mut self, doc: &meshes::Document) -> Result<()> {
+        let mut refs = vec![];
+        for s in &self.source {
+            let a = doc.asset(&s.id)?;
+            if crate::distant::digest(a) != s.hash {
+                return Err(invalid("Stale plant render package"));
+            }
+            refs.push(a.clone());
+        }
+        self.refs = refs;
+        self.validate()
+    }
+    pub fn validate(&self) -> Result<()> {
+        if !super::identifier(&self.prefix)
+            || self.version != 3
+            || self.source.is_empty()
+            || self.source.len() > 256
+            || self.prefix.len() > 64
+            || !Vec3::from(self.center).is_finite()
+            || !self.radius.is_finite()
+            || self.radius <= 0.
+            || self.levels.len() != 2
+            || self.assets.len() > 512
+            || self.materials.len() > 512
+            || self.views.len() > 64
+        {
+            return Err(invalid("Invalid plant render package"));
+        }
+        if self.limits_px.iter().any(|p| !p.is_finite() || *p <= 0.)
+            || self.limits_px.windows(2).any(|w| w[0] <= w[1])
+        {
+            return Err(invalid("Invalid plant projected policy"));
+        }
+        for m in &self.materials {
+            m.validate()?;
+        }
+        let mut sources = std::collections::BTreeSet::new();
+        for source in &self.source {
+            if (source.id.is_empty()
+                || source.id.len() > 64
+                || !source
+                    .id
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-'))
+                || !sources.insert(&source.id)
+                || source.tint.iter().any(|v| !v.is_finite() || *v < 0.)
+            {
+                return Err(invalid("Invalid plant source identity/tint"));
+            }
+        }
+        for asset in &self.refs {
+            for point in &asset.geometry.positions {
+                if (Vec3::from(*point) - Vec3::from(self.center)).length() > self.radius * 1.001 {
+                    return Err(invalid("Plant source outside package bounds"));
+                }
+            }
+        }
+        let mut names = std::collections::BTreeSet::new();
+        for a in &self.assets {
+            if !a.id.starts_with(&format!("{}_plant_", self.prefix))
+                && !a.id.starts_with(&format!("{}_impostor_", self.prefix))
+                && !a.id.starts_with(&format!("{}_billboard_", self.prefix))
+                || !names.insert(&a.id)
+                || self.source.iter().any(|s| s.id == a.id)
+            {
+                return Err(invalid("Invalid plant derived identity"));
+            }
+            if a.material >= self.materials.len()
+                || a.normals.len() != a.geometry.positions.len()
+                || a.normals.iter().flatten().any(|v| !v.is_finite())
+            {
+                return Err(invalid("Invalid plant render asset"));
+            }
+            let d = meshes::Document {
+                assets: vec![a.to_asset(&self.materials)],
+                ..Default::default()
+            };
+            d.validate()?;
+        }
+        if self
+            .levels
+            .iter()
+            .any(|l| l.len() != self.source.len() || l.iter().any(|i| *i >= self.assets.len()))
+            || self.views.iter().any(|v| {
+                v.image >= self.assets.len()
+                    || v.billboard >= self.assets.len()
+                    || !v.azimuth.is_finite()
+                    || !v.elevation.is_finite()
+            })
+        {
+            return Err(invalid("Invalid plant representation references"));
+        }
+        Ok(())
+    }
+    pub fn inspect(&self) -> serde_json::Value {
+        serde_json::json!({"prefix":self.prefix,"format":"IGPLANT3","automatic":true,"groups":self.groups.len(),"source_triangles":self.source_triangles,"geometric_lod_triangles":self.levels[0].iter().map(|i|self.assets[*i].geometry.triangles.len()).sum::<usize>(),"card_triangles":self.levels[1].iter().map(|i|self.assets[*i].geometry.triangles.len()).sum::<usize>(),"impostor_views":self.views.len(),"impostor_triangles":self.views.first().map(|v|self.assets[v.image].geometry.triangles.len()),"billboard_triangles":self.views.first().map(|v|self.assets[v.billboard].geometry.triangles.len()),"maximum_diameter_px":self.limits_px,"texture_sample_bytes":self.materials.iter().filter_map(|m|m.procedural.as_ref()?.fixed.as_ref()).map(|f|f.samples.len()*std::mem::size_of::<materials::recipe::Sample>()).sum::<usize>(),"preview":self.preview,"warnings":self.warnings,"physics":"source_unchanged","image_error_is_certified":false})
+    }
+    pub fn encode(&self) -> Result<Vec<u8>> {
+        self.validate()?;
+        #[derive(Serialize)]
+        struct Wire {
+            pack: Pack,
+            materials: Vec<Vec<u8>>,
+        }
+        let mut metadata = self.clone();
+        metadata.materials.clear();
+        let materials = self
+            .materials
+            .iter()
+            .map(materials::library::encode)
+            .collect::<Result<Vec<_>>>()?;
+        let mut bytes = MAGIC.to_vec();
+        ciborium::into_writer(
+            &Wire {
+                pack: metadata,
+                materials,
+            },
+            &mut bytes,
+        )
+        .map_err(|e| invalid(e.to_string()))?;
+        if bytes.len() > MAX_BYTES {
+            return Err(invalid("Plant package exceeds resource budget"));
+        }
+        let h = ring::digest::digest(&ring::digest::SHA256, &bytes);
+        bytes.extend(h.as_ref());
+        Ok(bytes)
+    }
+    pub fn decode(bytes: &[u8], doc: &meshes::Document) -> Result<Self> {
+        if bytes.len() < 40 || bytes.len() > MAX_BYTES + 32 || bytes.get(..8) != Some(MAGIC) {
+            return Err(invalid("Invalid plant package header/size"));
+        }
+        let end = bytes.len() - 32;
+        if ring::digest::digest(&ring::digest::SHA256, &bytes[..end]).as_ref() != &bytes[end..] {
+            return Err(invalid("Plant package checksum mismatch"));
+        }
+        let mut cursor = std::io::Cursor::new(&bytes[8..end]);
+        #[derive(Deserialize)]
+        struct Wire {
+            pack: Pack,
+            materials: Vec<Vec<u8>>,
+        }
+        let wire: Wire = ciborium::from_reader(&mut cursor).map_err(|e| invalid(e.to_string()))?;
+        let mut p = wire.pack;
+        p.materials = wire
+            .materials
+            .iter()
+            .map(|b| materials::library::decode(b))
+            .collect::<Result<Vec<_>>>()?;
+        if cursor.position() as usize != end - 8 {
+            return Err(invalid("Trailing plant package bytes"));
+        }
+        p.bind(doc)?;
+        Ok(p)
+    }
+    fn add(&mut self, a: meshes::Asset, normals: Vec<[f32; 3]>) -> usize {
+        let material = if let Some(i) = self.materials.iter().position(|m| *m == a.material) {
+            i
+        } else {
+            self.materials.push(a.material);
+            self.materials.len() - 1
+        };
+        let i = self.assets.len();
+        self.assets.push(Asset {
+            id: a.id,
+            geometry: a.geometry,
+            normals: Arc::new(normals),
+            material,
+        });
+        i
+    }
+}
+impl Asset {
+    fn to_asset(&self, m: &[materials::Material]) -> meshes::Asset {
+        meshes::Asset {
+            id: self.id.clone(),
+            geometry: self.geometry.clone(),
+            material: m[self.material].clone(),
+            shading: meshes::Shading::Smooth,
+            rig: None,
+            clips: vec![],
+        }
+    }
+}
+fn normals(g: &meshes::Geometry) -> Vec<[f32; 3]> {
+    let mut n = vec![Vec3::ZERO; g.positions.len()];
+    crate::mesh_normals::accumulate(&g.triangles, &g.positions, &mut n);
+    n.into_iter()
+        .map(|v| v.try_normalize().unwrap_or(Vec3::Y).to_array())
+        .collect()
+}
+pub fn compile(recipe: &Recipe, doc: &meshes::Document, full: &bake::Compiled) -> Result<Pack> {
+    let source = full
+        .document
+        .assets
+        .iter()
+        .map(|a| {
+            let a = doc.asset(&a.id)?;
+            Ok(Source {
+                id: a.id.clone(),
+                hash: crate::distant::digest(a),
+                tint: doc
+                    .instances
+                    .iter()
+                    .find(|i| i.asset == a.id)
+                    .map_or([1.; 3], |i| i.color),
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let mut local = meshes::Document::default();
+    for s in &source {
+        local.assets.push(doc.asset(&s.id)?.clone());
+        if let Some(i) = doc.instances.iter().find(|i| i.asset == s.id) {
+            let mut i = i.clone();
+            i.position = [0.; 3];
+            i.rotation = [0., 0., 0., 1.];
+            i.scale = 1.;
+            local.instances.push(i);
+        }
+    }
+    let mut lo = Vec3::splat(f32::INFINITY);
+    let mut hi = -lo;
+    for a in &local.assets {
+        for p in &a.geometry.positions {
+            lo = lo.min(Vec3::from(*p));
+            hi = hi.max(Vec3::from(*p));
+        }
+    }
+    let mut p = Pack {
+        version: 3,
+        recipe_hash: recipe_hash(recipe)?,
+        prefix: recipe.prefix.clone(),
+        source,
+        source_triangles: local
+            .assets
+            .iter()
+            .map(|a| a.geometry.triangles.len())
+            .sum(),
+        center: ((hi + lo) * 0.5).to_array(),
+        radius: (hi - lo).length() * 0.505,
+        groups: vec![],
+        materials: vec![],
+        assets: vec![],
+        levels: vec![vec![], vec![]],
+        views: vec![],
+        limits_px: [600., 140., 40., 10.],
+        warnings: vec![],
+        preview: None,
+        refs: vec![],
+    };
+    let lod = super::lod::compile_prepared(recipe, &local, Default::default(), full);
+    if let Err(e) = &lod {
+        p.warnings
+            .push(format!("Wood/semantic LOD fallback: {}", e.message));
+    }
+    for (part, a) in local.assets.iter().enumerate() {
+        let mut near = a.clone();
+        near.id = format!("{}_plant_geometry_{part}", recipe.prefix);
+        if let Ok(l) = &lod {
+            near.geometry = l.stored.levels[0].geometry[part].clone();
+        }
+        let n = normals(&near.geometry);
+        let ni = p.add(near, n);
+        p.levels[0].push(ni);
+        let mut grouped = BTreeMap::<u32, Vec<[u32; 3]>>::new();
+        let mut counts = BTreeMap::<usize, std::collections::BTreeSet<usize>>::new();
+        if part == 1 && full.vertices[1].len() == a.geometry.positions.len() {
+            for t in &a.geometry.triangles {
+                let mut owner = full.vertices[1][t[0] as usize].organ;
+                for _ in 0..1 {
+                    if let Some(parent) = full.poses[owner].parent {
+                        owner = parent;
+                    }
+                }
+                grouped.entry(owner as u32).or_default().push(*t);
+                counts
+                    .entry(owner)
+                    .or_default()
+                    .insert(full.vertices[1][t[0] as usize].organ);
+            }
+            for (owner, leaves) in counts {
+                let organ = &recipe.source.organs[full.poses[owner].source];
+                p.groups.push(Group {
+                    organ: organ.id.clone(),
+                    leaves: leaves.len(),
+                    parent: organ.parent.clone(),
+                });
+            }
+        }
+        let cards = if grouped.is_empty() {
+            None
+        } else {
+            crate::horizon_lod::compiler::plant_cards(
+                a,
+                &grouped,
+                &format!("{}_plant_cards_{part}", recipe.prefix),
+            )?
+        };
+        let ci = if let Some((mut a, n, _)) = cards {
+            a.material.shadows = recipe.settings.shadows;
+            p.add(a, n)
+        } else if part == 0 {
+            if let Ok(l) = &lod {
+                let mut wood = a.clone();
+                wood.id = format!("{}_plant_cards_{part}", recipe.prefix);
+                wood.geometry = l.stored.levels.last().unwrap().geometry[part].clone();
+                let normal = normals(&wood.geometry);
+                p.add(wood, normal)
+            } else {
+                ni
+            }
+        } else {
+            ni
+        };
+        p.levels[1].push(ci);
+    }
+    let shadow = local.assets.first().map(|a| a.material.shadows);
+    let supported = local.assets.iter().all(|a| {
+        a.rig.is_none()
+            && a.clips.is_empty()
+            && !a.material.transparent()
+            && a.material.pattern.is_none()
+            && a.material.secondary_pattern.is_none()
+            && a.material.detail.is_none()
+            && Some(a.material.shadows) == shadow
+            && a.material
+                .procedural
+                .as_ref()
+                .is_none_or(|p| !p.recipe.unique_instances)
+    });
+    if supported {
+        for (a, n, b, bn, azimuth, elevation) in
+            crate::horizon_lod::compiler::plant_images(&local, &recipe.prefix)?
+        {
+            let image = p.add(a, n);
+            let billboard = p.add(b, bn);
+            p.views.push(View {
+                image,
+                billboard,
+                azimuth,
+                elevation,
+            });
+        }
+    } else {
+        p.warnings.push(
+            "Image atlas unsupported material/rig combination: retain semantic geometry/cards"
+                .into(),
+        );
+    }
+    p.bind(doc)?;
+    Ok(p)
+}
+
+pub fn recipe_hash(r: &Recipe) -> Result<[u8; 32]> {
+    struct Sink(ring::digest::Context);
+    impl std::io::Write for Sink {
+        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+            self.0.update(b);
+            Ok(b.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut sink = Sink(ring::digest::Context::new(&ring::digest::SHA256));
+    serde_json::to_writer(&mut sink, r).map_err(|e| invalid(e.to_string()))?;
+    Ok(sink.0.finish().as_ref().try_into().unwrap())
+}
+
+impl crate::engine::Engine {
+    /// Install a generator-built package in game/runtime integrations. Bounds,
+    /// material and source hashes are checked before replacing the active pack.
+    pub fn install_plant_render_package(&mut self, bytes: &[u8]) -> Result<serde_json::Value> {
+        let pack = Pack::decode(bytes, &self.scene.meshes)?;
+        let report = pack.inspect();
+        let document = Arc::make_mut(&mut self.mesh_lods);
+        document.botanical.retain(|p| p.prefix != pack.prefix);
+        document.botanical.push(Arc::new(pack));
+        self.view_revision += 1;
+        Ok(report)
+    }
+}

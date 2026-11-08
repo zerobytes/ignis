@@ -72,6 +72,7 @@ impl Pack {
 }
 #[derive(Clone, Default)]
 pub struct Document {
+    pub botanical: Vec<Arc<crate::botany::representations::Pack>>,
     pub packs: Vec<Arc<Pack>>,
     pub(crate) generic: Option<Arc<crate::horizon_lod::Pack>>,
     pub(crate) preview_level: Option<usize>,
@@ -89,6 +90,7 @@ impl Document {
     }
     pub fn filtered(&self, m: &Meshes) -> Self {
         Self {
+            botanical: self.botanical.iter().filter_map(|p|{let mut p=(**p).clone();p.bind(m).ok().map(|_|Arc::new(p))}).collect(),
             generic: self.generic.as_ref().map(|g| Arc::new(g.filtered(m))),
             preview_level: None,
             external_sources: self
@@ -121,6 +123,7 @@ impl Document {
                     generic: None,
                     preview_level: None,
                     external_sources: Default::default(),
+                    botanical: vec![],
                 }
                 .byte_len()
                 + g.byte_len()
@@ -145,6 +148,7 @@ impl Document {
                 generic: None,
                 preview_level: None,
                 external_sources: Default::default(),
+                    botanical: vec![],
             }
             .encode();
             return crate::horizon_lod::codec::wrap(&legacy, g);
@@ -596,6 +600,7 @@ pub fn compile_fallbacks(meshes: &Meshes, existing: &Document) -> Result<Documen
         skip.extend(g.entries.iter().map(|e| e.source.clone()));
     }
     skip.extend(d.external_sources.keys().cloned());
+    for p in &d.botanical {skip.extend(p.source.iter().map(|s|s.id.clone()));}
     let mut legacy_input = meshes.clone();
     legacy_input.assets.retain(|a| !skip.contains(&a.id));
     legacy_input.instances.clear();

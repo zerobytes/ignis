@@ -622,11 +622,14 @@ impl Cache {
         camera: &crate::model::Camera,
         previous: &meshes::Document,
     ) -> Option<Arc<meshes::Document>> {
+        self.render_excluding(source,camera,previous,&[])
+    }
+    pub(crate) fn render_excluding(&self,source:&meshes::Document,camera:&crate::model::Camera,previous:&meshes::Document,excluded:&[Arc<super::representations::Pack>])->Option<Arc<meshes::Document>> {
         let mut memo = self.rendered.borrow_mut();
         memo.plan.clear();
         memo.plan.resize(source.instances.len(), None);
         for (pack_index, p) in self.packs.iter().enumerate() {
-            if !p.stored.settings.enabled || !p.matches(source) {
+            if !p.stored.settings.enabled || !p.matches(source) || excluded.iter().any(|e|e.prefix==p.stored.prefix&&e.matches(source)) {
                 continue;
             }
             for (instance_index, instance) in source.instances.iter().enumerate() {

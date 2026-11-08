@@ -122,6 +122,8 @@ impl Service {
         next
     }
     fn fresh_document(&self, mut engine: Engine, path: Option<String>) -> Result<Document> {
+        let packs=self.load_plant_packages(&engine.scene,path.as_deref())?;
+        std::sync::Arc::make_mut(&mut engine.mesh_lods).botanical=packs;
         if !engine.planet_active() {
             engine.set_execution_mode(self.engine.execution_mode())?;
         }
@@ -275,6 +277,7 @@ impl Service {
                 "Planet runtime authoring must be saved through its own source workflow",
             ));
         }
+        let plant_packages=self.save_plant_packages(engine,&path)?;
         let dest = self.write_scene_document(&path, &engine.scene, registration.is_some())?;
         let revision = engine.revision;
         if let Some(manifest) = registration {
@@ -293,7 +296,7 @@ impl Service {
             doc.saved = doc.engine.revision;
         }
         self.content_revision = self.content_revision.wrapping_add(1);
-        Ok(json!({"path":dest,"revision":revision,"document":id,"saved":"authoring_scene"}))
+        Ok(json!({"path":dest,"revision":revision,"document":id,"saved":"authoring_scene","plant_packages":plant_packages}))
     }
     pub(crate) fn close_scene_document(&mut self, id: u64, discard: bool) -> Result<Value> {
         self.guard_document_switch()?;

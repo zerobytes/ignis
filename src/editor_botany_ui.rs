@@ -276,6 +276,23 @@ pub(super) fn properties(
             if ui.button("Inspecionar topologia e vãos").clicked() {send(commands,Op::InspectCableNetwork{prefix:recipe.prefix.clone(),include_graph:false});}
             ui.collapsing("Substituir rede e descartar escultura",|ui|{if ui.button("Aplicar rede descartando escultura").clicked(){send(commands,Op::SetCableNetwork{prefix:recipe.prefix.clone(),settings:state.cable_network.clone(),preview:false,policy:ManualPolicy::Discard});}});
         });
+        ui.collapsing("Pacote automático · Horizon", |ui| {
+            if let Some(pack)=service.engine.mesh_lods.botanical.iter().find(|p|p.prefix==recipe.prefix) {
+                ui.label(format!("{} grupos de folhagem · {} vistas de imagem",pack.groups.len(),pack.views.len()));
+                ui.horizontal_wrapped(|ui| {
+                    if ui.selectable_label(pack.preview.is_none(),"Automático").clicked(){send(commands,Op::PreviewRepresentation{prefix:recipe.prefix.clone(),level:None});}
+                    for (level,label) in [(0,"Completa"),(1,"Geometria reduzida"),(2,"Cards"),(3,"Impostor"),(4,"Billboard")] {
+                        if ui.add_enabled(level<3||!pack.views.is_empty(),egui::Button::new(label).selected(pack.preview==Some(level))).clicked(){send(commands,Op::PreviewRepresentation{prefix:recipe.prefix.clone(),level:Some(level)});}
+                    }
+                });
+                let mut limits=pack.limits_px;let mut changed=false;
+                for (label,value) in ["Geometria","Cards","Impostor","Billboard"].into_iter().zip(&mut limits){changed|=ui.add(egui::DragValue::new(value).speed(1.).prefix(format!("{label} abaixo de ")).suffix(" px")).changed();}
+                if changed {send(commands,Op::SetRepresentationPolicy{prefix:recipe.prefix.clone(),maximum_diameter_px:limits});}
+                for warning in &pack.warnings {ui.label(warning);}
+                ui.label("O tamanho na tela escolhe o detalhe; a fonte e a física são preservadas.");
+            }else{ui.label("Pacote ausente ou fonte alterada: usando geometria completa.");}
+            if ui.button("Preparar / atualizar pacote").clicked(){send(commands,Op::PrepareRepresentations{prefix:recipe.prefix.clone()});}
+        });
         ui.collapsing("LODs botânicos opcionais", |ui| {
             ui.label("Representações visuais derivadas; fonte e colisão preservadas.");
             for (i,tier) in state.lod_settings.tiers.iter_mut().enumerate() {

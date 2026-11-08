@@ -7,6 +7,7 @@ use crate::{
 use serde_json::{Value, json};
 mod animation;
 mod botany;
+mod plant_render;
 mod moss_world;
 mod characters;
 mod materials;
@@ -1338,6 +1339,8 @@ impl Service {
                     for id in p.source_asset_ids(){document.unregister_external(id);}
                     if p.matches(&self.engine.scene.meshes) {for id in p.source_asset_ids(){document.register_external(self.engine.scene.meshes.asset(id)?);}}
                 }
+                document.botanical=provided.botanical.clone();
+                for p in &document.botanical {if p.matches(&self.engine.scene.meshes) {for s in &p.source {document.external_sources.insert(s.id.clone(),s.hash);}}}
                 let output_written=compiling&&(!document.packs.is_empty()||document.generic.is_some());
                 let data=document.inspect();self.engine.mesh_lods=std::sync::Arc::new(document);
                 self.engine.view_revision+=1;self.session_revision+=1;
@@ -1612,7 +1615,8 @@ impl Service {
                 self.engine.replace(scene)?;
                 self.scene_path = Some(path.clone());
                 self.saved_scene_revision = self.engine.revision;
-                json!({"revision":self.engine.revision,"tick":0})
+                let plant_packages=self.restore_plant_packages()?;
+                json!({"revision":self.engine.revision,"tick":0,"plant_packages":plant_packages})
             }
             Command::CaptureNpcAudio {
                 path,
