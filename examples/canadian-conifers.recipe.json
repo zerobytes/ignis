@@ -1,0 +1,65 @@
+{
+  "seed": 734219,
+  "primary_branches": 30,
+  "twig_pairs": 8,
+  "needles_per_twig": 42,
+  "needle_length_m": 0.17,
+  "needle_width_m": 0.022,
+  "axis_samples": 12,
+  "blade_samples": 4,
+  "sides": 8,
+  "timing": {
+    "reference_years": 40,
+    "seedling_height_m": 0.3,
+    "height_time_years": 50,
+    "crown_time_years": 40,
+    "radial_time_years": 65,
+    "branch_interval_days": 230,
+    "order_delay_days": 110,
+    "expansion_days": 730
+  },
+  "variants": [
+    {
+      "id": "canadian_spruce_0",
+      "name": "Pinheiro canadense · clássico",
+      "height_m": 8.8,
+      "radius_m": 2.45,
+      "trunk_radius_m": 0.1,
+      "crown_base": 0.065,
+      "cone_power": 0.9,
+      "phase": 0.0,
+      "lean": [
+        0.06,
+        -0.04
+      ]
+    },
+    {
+      "id": "canadian_spruce_1",
+      "name": "Pinheiro canadense · esguio",
+      "height_m": 10.0,
+      "radius_m": 2.1,
+      "trunk_radius_m": 0.09,
+      "crown_base": 0.075,
+      "cone_power": 0.95,
+      "phase": 1.3,
+      "lean": [
+        -0.1,
+        0.07
+      ]
+    },
+    {
+      "id": "canadian_spruce_2",
+      "name": "Pinheiro canadense · amplo",
+      "height_m": 8.1,
+      "radius_m": 2.8,
+      "trunk_radius_m": 0.11,
+      "crown_base": 0.055,
+      "cone_power": 0.84,
+      "phase": 2.6,
+      "lean": [
+        0.12,
+        0.08
+      ]
+    }
+  ]
+}
