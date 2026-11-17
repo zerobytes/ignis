@@ -6,10 +6,23 @@ use rapier3d::{
 use std::{collections::HashMap, sync::Arc, time::Instant};
 
 pub const DT: f32 = 1. / 60.;
+pub const GRAVITY: f32 = 9.81;
 pub const CAPACITY: usize = 4096;
 pub const HALF_WIDTH: f32 = 7.5;
 const CELL: f32 = 1.3;
 const SKIN: f32 = 0.0004;
+// Speculative witnesses cover the maximum combined surface drift permitted
+// before the next narrow-phase refresh. This is not a swept/CCD guarantee.
+const CONTACT_MARGIN: f32 = 0.08;
+
+#[derive(Clone, Copy)]
+struct Contact {
+    a: usize,
+    b: usize,
+    local_a: Vec3,
+    local_b: Vec3,
+    normal: Vec3,
+}
 
 #[derive(Clone)]
 pub struct Stone {
@@ -65,6 +78,7 @@ pub struct Stats {
     pub moving: usize,
     pub maximum_penetration: f32,
     pub simulated_seconds: f64,
+    pub contact_refreshes: usize,
 }
 
 pub struct World {
@@ -82,6 +96,8 @@ pub struct World {
     grid: HashMap<(i32, i32, i32), usize>,
     next: Vec<usize>,
     pairs: Vec<(usize, usize)>,
+    contacts: Vec<Contact>,
+    contact_origins: Vec<(Vec3, Quat)>,
 }
 
 impl World {
@@ -136,7 +152,7 @@ impl World {
             .map(|p| Vec3::from(*p).length())
             .fold(0., f32::max);
         anyhow::ensure!(
-            radius * 2. < CELL,
+            radius * 2. + CONTACT_MARGIN < CELL,
             "Grid cell must cover the largest stone diameter"
         );
         let mut world = Self {
@@ -154,6 +170,8 @@ impl World {
             grid: HashMap::new(),
             next: Vec::new(),
             pairs: Vec::new(),
+            contacts: Vec::new(),
+            contact_origins: Vec::new(),
         };
         world.add(count);
         Ok(world)
@@ -280,7 +298,7 @@ impl World {
                             while j != usize::MAX {
                                 if j > i
                                     && s.position.distance_squared(self.stones[j].position)
-                                        < (2. * self.radius + 0.002).powi(2)
+                                        < (2. * self.radius + CONTACT_MARGIN).powi(2)
                                 {
                                     self.pairs.push((i, j));
                                 }
@@ -294,48 +312,93 @@ impl World {
         self.stats.candidates += self.pairs.len();
     }
 
+    fn prepare_contacts(&mut self) -> anyhow::Result<()> {
+        self.broadphase();
+        self.contacts.clear();
+        self.contact_origins.clear();
+        self.contact_origins
+            .extend(self.stones.iter().map(|s| (s.position, s.rotation)));
+        for &(i, j) in &self.pairs {
+            let a = &self.stones[i];
+            let b = &self.stones[j];
+            if let Some(c) = query::contact(
+                &a.isometry(),
+                self.shape.as_ref(),
+                &b.isometry(),
+                self.shape.as_ref(),
+                CONTACT_MARGIN,
+            )
+            .map_err(|_| anyhow::anyhow!("Unsupported stone contact"))?
+            {
+                let pa = Vec3::from(<[f32; 3]>::from(c.point1));
+                let pb = Vec3::from(<[f32; 3]>::from(c.point2));
+                self.contacts.push(Contact {
+                    a: i,
+                    b: j,
+                    local_a: a.rotation.conjugate() * (pa - a.position),
+                    local_b: b.rotation.conjugate() * (pb - b.position),
+                    normal: -Vec3::from(<[f32; 3]>::from(*c.normal1)),
+                });
+            }
+        }
+        self.stats.contact_refreshes += 1;
+        Ok(())
+    }
+
+    fn contacts_drifted(&self) -> bool {
+        self.stones
+            .iter()
+            .zip(&self.contact_origins)
+            .any(|(s, &(p, q))| {
+                if !s.alive {
+                    return false;
+                }
+                let cosine = s.rotation.dot(q).abs().min(1.);
+                let surface_drift = s.position.distance(p)
+                    + 2. * self.radius * (1. - cosine * cosine).max(0.).sqrt();
+                surface_drift > CONTACT_MARGIN * 0.5
+            })
+    }
+
     pub fn step(&mut self) -> anyhow::Result<()> {
         let start = Instant::now();
         self.stats.candidates = 0;
         self.stats.contacts = 0;
         self.stats.maximum_penetration = 0.;
+        self.stats.contact_refreshes = 0;
         let dt = DT / self.substeps as f32;
         for _ in 0..self.substeps {
             for s in self.stones.iter_mut().filter(|s| s.alive) {
                 s.previous_position = s.position;
                 s.previous_rotation = s.rotation;
-                s.velocity.y -= 9.81 * dt;
+                s.velocity.y -= GRAVITY * dt;
                 s.position += s.velocity * dt;
                 s.rotation =
                     (Quat::from_scaled_axis(s.angular_velocity * dt) * s.rotation).normalize();
             }
+            self.prepare_contacts()?;
             for iteration in 0..self.iterations {
-                self.broadphase();
+                // Reuse local surface anchors while correcting the constraints.
+                // Large translations/rotations invalidate the cache immediately.
+                if iteration > 0 && self.contacts_drifted() {
+                    self.prepare_contacts()?;
+                }
                 // Alternate traversal to avoid always favoring the same ID.
-                for k in 0..self.pairs.len() {
+                for k in 0..self.contacts.len() {
                     let k = if iteration % 2 == 0 {
                         k
                     } else {
-                        self.pairs.len() - 1 - k
+                        self.contacts.len() - 1 - k
                     };
-                    let (i, j) = self.pairs[k];
-                    let (left, right) = self.stones.split_at_mut(j);
-                    let a = &mut left[i];
+                    let contact = self.contacts[k];
+                    let (left, right) = self.stones.split_at_mut(contact.b);
+                    let a = &mut left[contact.a];
                     let b = &mut right[0];
-                    if let Some(c) = query::contact(
-                        &a.isometry(),
-                        self.shape.as_ref(),
-                        &b.isometry(),
-                        self.shape.as_ref(),
-                        0.,
-                    )
-                    .map_err(|_| anyhow::anyhow!("Unsupported stone contact"))?
-                        && c.dist < -SKIN
-                    {
-                        let n = -Vec3::from(<[f32; 3]>::from(*c.normal1));
-                        let pa = Vec3::from(<[f32; 3]>::from(c.point1));
-                        let pb = Vec3::from(<[f32; 3]>::from(c.point2));
-                        let depth = -c.dist - SKIN;
+                    let n = contact.normal;
+                    let pa = a.position + a.rotation * contact.local_a;
+                    let pb = b.position + b.rotation * contact.local_b;
+                    let depth = -(pa - pb).dot(n) - SKIN;
+                    if depth > 0. {
                         self.stats.contacts += 1;
                         self.stats.maximum_penetration = self.stats.maximum_penetration.max(depth);
                         let relative = (pa - a.old_point(pa)) - (pb - b.old_point(pb));

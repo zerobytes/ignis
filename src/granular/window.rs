@@ -1,4 +1,4 @@
-use super::solver::{CAPACITY, DT, HALF_WIDTH, World};
+use super::solver::{CAPACITY, DT, GRAVITY, HALF_WIDTH, World};
 use crate::{
     editor_ui::Graphics,
     meshes,
@@ -58,6 +58,8 @@ pub fn run() -> Result<()> {
         accumulator: 0.,
         error: None,
         minimized: false,
+        clock_wall: 0.,
+        clock_sim: 0.,
     };
     EventLoop::new()?.run_app(&mut app)?;
     if let Some(error) = app.error {
@@ -82,6 +84,9 @@ struct Lab {
     render_ms: f64,
     presentation_ms: f64,
     slow: bool,
+    physical_rate: Option<f64>,
+    active_wall_seconds: f64,
+    active_sim_seconds: f64,
 }
 
 impl Lab {
@@ -127,6 +132,9 @@ impl Lab {
             render_ms: 0.,
             presentation_ms: 0.,
             slow: false,
+            physical_rate: None,
+            active_wall_seconds: 0.,
+            active_sim_seconds: 0.,
         };
         lab.sync_document();
         lab.document.validate()?;
@@ -164,6 +172,9 @@ impl Lab {
         self.hovered = None;
         self.removed = 0;
         self.paused = true;
+        self.physical_rate = None;
+        self.active_wall_seconds = 0.;
+        self.active_sim_seconds = 0.;
         self.fit_camera();
         self.message = "Nova pilha preparada; simulação pausada.".into();
         Ok(())
@@ -256,10 +267,15 @@ impl Lab {
                 ui.label(format!("{} presentes · {} retiradas",self.world.alive(),self.removed));
                 ui.label(format!("{} em movimento",self.world.stats.moving));
                 ui.label(format!("Tempo simulado: {:.2} s",self.world.stats.simulated_seconds));
+                ui.label(format!("Gravidade: {GRAVITY:.2} m/s²"));
+                ui.label(if self.paused { "Ritmo físico: pausado".into() } else {
+                    self.physical_rate.map_or_else(||"Ritmo físico: medindo…".into(),|r|format!("Ritmo físico: {:.0}% do tempo real",r*100.))
+                });
                 ui.label(format!("Física: {:.2} ms / passo",self.world.stats.milliseconds));
                 ui.label(format!("Render CPU: {:.2} ms",self.render_ms));
                 ui.label(format!("Apresentação: {:.1} ms",self.presentation_ms));
                 ui.small(format!("{} avaliações de pares / passo\n{} correções de contato / passo", self.world.stats.candidates,self.world.stats.contacts));
+                ui.small(format!("{} reconstruções de contatos / passo", self.world.stats.contact_refreshes));
                 if self.slow { ui.colored_label(Color32::from_rgb(247,180,95),"Simulação abaixo do tempo real"); }
                 if let Some(i) = self.hovered {
                     let s = &self.world.stones[i];
@@ -365,6 +381,9 @@ impl Lab {
                 "physics_ms_last_step":stats.milliseconds,"candidate_pair_evaluations_last_step":stats.candidates,
                 "contact_corrections_last_step":stats.contacts,"maximum_transient_penetration_last_step":stats.maximum_penetration,
                 "iterations":self.world.iterations,"substeps":self.world.substeps,"friction":self.world.friction,
+                "gravity_m_s2":GRAVITY,"physical_rate_recent":self.physical_rate,
+                "active_wall_seconds":self.active_wall_seconds,"active_sim_seconds":self.active_sim_seconds,
+                "contact_refreshes_last_step":stats.contact_refreshes,
                 "camera":self.camera,"scope":"manual session snapshot, not a replay or acceptance test",
             }))?,
         )?;
@@ -385,6 +404,8 @@ struct App {
     accumulator: f32,
     error: Option<String>,
     minimized: bool,
+    clock_wall: f64,
+    clock_sim: f64,
 }
 
 impl ApplicationHandler for App {
@@ -396,7 +417,7 @@ impl ApplicationHandler for App {
             let window = Arc::new(
                 el.create_window(
                     Window::default_attributes()
-                        .with_title("Ignis · Mundo de pedras")
+                        .with_title("Ignis · Mundo de pedras — ritmo físico")
                         .with_inner_size(winit::dpi::LogicalSize::new(1280., 850.)),
                 )?,
             );
@@ -480,6 +501,7 @@ impl ApplicationHandler for App {
                     self.last = now;
                     self.lab.presentation_ms = f64::from(elapsed) * 1000.;
                     if !self.lab.paused {
+                        let before = self.lab.world.stats.simulated_seconds;
                         self.accumulator += elapsed.min(0.1);
                         let start = Instant::now();
                         let mut steps = 0;
@@ -494,9 +516,22 @@ impl ApplicationHandler for App {
                         self.lab.slow = self.accumulator >= DT;
                         // Never enlarge the physical timestep to catch up with the wall clock.
                         self.accumulator = self.accumulator.min(DT);
+                        let advanced = self.lab.world.stats.simulated_seconds - before;
+                        self.clock_wall += f64::from(elapsed);
+                        self.clock_sim += advanced;
+                        self.lab.active_wall_seconds += f64::from(elapsed);
+                        self.lab.active_sim_seconds += advanced;
+                        if self.clock_wall >= 1. {
+                            self.lab.physical_rate = Some(self.clock_sim / self.clock_wall);
+                            self.clock_wall = 0.;
+                            self.clock_sim = 0.;
+                        }
                     } else {
                         self.accumulator = 0.;
                         self.lab.slow = false;
+                        self.clock_wall = 0.;
+                        self.clock_sim = 0.;
+                        self.lab.physical_rate = None;
                     }
                     let graphics = self.graphics.as_mut().unwrap();
                     let raw = self.input.as_mut().unwrap().take_egui_input(window);
