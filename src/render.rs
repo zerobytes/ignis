@@ -2719,8 +2719,8 @@ impl Renderer {
             "Capture dimensions must be in [64,2048]"
         );
         anyhow::ensure!(
-            self.format == wgpu::TextureFormat::Rgba8UnormSrgb,
-            "Capture requires RGBA renderer"
+            matches!(self.format, wgpu::TextureFormat::Rgba8UnormSrgb | wgpu::TextureFormat::Bgra8UnormSrgb),
+            "Capture requires an RGBA/BGRA sRGB renderer"
         );
         let size = wgpu::Extent3d {
             width,
@@ -2823,6 +2823,11 @@ impl Renderer {
         }
         drop(mapped);
         buffer.unmap();
+        if matches!(texture.format(), wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb) {
+            for pixel in pixels.chunks_exact_mut(4) {
+                pixel.swap(0, 2);
+            }
+        }
         let mut png_bytes = Vec::new();
         {
             let mut encoder = png::Encoder::new(&mut png_bytes, width, height);

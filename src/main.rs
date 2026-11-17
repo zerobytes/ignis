@@ -13,6 +13,9 @@ use std::{
 };
 
 fn main() -> anyhow::Result<()> {
+    if std::env::args().any(|arg| arg == "--stone-world") {
+        return ignis::granular::run();
+    }
     let mut root = default_root()?;
     let mut scene = None;
     let mut mesh_lods = None;
