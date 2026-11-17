@@ -44,8 +44,10 @@ stones, independently of any future world capacity.
   explicit damping and zero restitution. This is PBD, not a compliant XPBD
   implementation or a claim of an energy-conserving engineering solver.
 - A uniform spatial hash grid searches 27 neighboring cells. Cell width exceeds
-  the shared stone's bounding diameter plus the contact margin; a bounding-sphere
-  filter then excludes distant pairs. Candidate pairs are emitted once by index.
+  the shared stone's bounding diameter plus the contact margin. Bounding-sphere
+  and transformed convex-vertex AABB distance filters exclude distant pairs
+  before narrow-phase queries (the AABB margin includes a 0.00001m rounding
+  allowance). Candidate pairs are emitted once by index.
   Local contact anchors and a separating normal are prepared once per substep
   (including witnesses up to 0.08m apart), then reused through the constraint
   iterations. Translational displacement plus a rotational surface-displacement
@@ -55,8 +57,13 @@ stones, independently of any future world capacity.
   detection or a full contact manifold. Traversal alternates direction to avoid
   consistently favoring the same ID.
 - The default tick is 1/60 second, with three substeps and six iterations. All
-  stones participate, including settled ones. Sleeping, GPU compute and parallel
-  solving have deliberately not been added to this first slice.
+  stones participate, including settled ones. Independent convex queries use a
+  persistent pool of up to four CPU threads (bounded by available parallelism),
+  with a serial path for fewer than 512 candidates. Pose and result buffers are
+  reused. Results are concatenated in candidate order regardless of worker
+  completion order; position/friction constraints are still solved serially.
+  Inertial gradients are reused between effective-mass evaluation and correction.
+  Sleeping, GPU compute and parallel constraint solving are not implemented.
 - A static floor at y=0 and four vertical containment planes at x/z=±7.5m bound
   the sandbox. The floor slab is visible; the lateral planes are an explicit
   laboratory boundary, not authored terrain/caves. Stone/floor uses the convex
@@ -88,8 +95,10 @@ second. Pauses/occlusion are excluded. A 60ms tick advancing only 16.7ms of
 simulation can resemble reduced gravity despite the correct acceleration. The
 pace display exposes that slowdown; increasing gravity would not correct the
 clock. Captures retain recent pace, active simulated/wall seconds and contact
-batch rebuild counts. The fixed timestep/backlog safety policy remains in place
-for populations whose CPU cost still exceeds real-time capacity.
+batch rebuild counts, query-worker counts and broad/narrow-phase CPU wall times.
+The simulation controls allow serial/parallel query comparisons without changing
+substeps or constraint iterations. The fixed timestep/backlog safety policy
+remains in place for populations whose CPU cost still exceeds real-time capacity.
 
 **Salvar captura** replaces `artifacts/stone-world/current.png` and
 `current.json`. The JSON records the current stone poses, IDs, materials,
@@ -137,25 +146,47 @@ native capture path was extended to accept BGRA sRGB and convert BGRA readback
 to PNG RGBA; the captured colors were visually inspected against the window.
 No automated tests were created or run.
 
-The final release additionally prevents egui's `RedrawRequested` response from
-immediately requesting another redraw while paused. The running inspection
-window was already being used by the user (five removals and a changed camera),
-so it was preserved rather than restarted. That last idle-only correction is
-compiled and will load on reopening; it was not visually rechecked in the user's
-active session. The inspected physics and BGRA capture code are unchanged by it.
+While paused, egui's `RedrawRequested` response does not immediately request
+another redraw. This avoids a continuous idle redraw loop.
 
-## Physical-pace correction
+## Physical-pace correction and native comparison — November 17, 2026
 
 The reported lunar-looking fall was traced to wall-clock slowdown: the original
 approximately 60ms CPU tick advanced 16.7ms of simulation, while dropping excess
-backlog. Its acceleration was already terrestrial. Contact-witness reuse and
-bounded drift invalidation now remove repeated narrow-phase work without changing
-gravity, the three substeps or six constraint iterations. Sleeping is still not
-implemented, so settling alone does not deactivate expensive bodies.
+backlog. Its acceleration was already terrestrial. Contact-witness reuse,
+bounded drift invalidation, conservative AABB filtering, persistent query workers
+and inertial-gradient reuse reduce repeated work without changing gravity,
+the three substeps or six constraint iterations.
 
-The revised solver and explicit pace instrumentation compile in release; strict
-Clippy still reports the same 25 previous diagnostics and none in the granular
-module. Native measurement of the changed solver's pace, settling and excavation
-is pending a new session. No real-time performance improvement or equal physical
-trajectory is certified by compilation alone. The already-open human session is
-preserved and continues running its previously loaded code until reopened.
+After the user authorized restarting the demonstration, direct native inspection
+observed the following with 768 stones (individual samples, uncontrolled machine
+load and evolving pile states, not a controlled benchmark):
+
+- Witness reuse alone: 17.93ms/tick and 91% physical pace at 37.60 simulated seconds.
+- The subsequent AABB-only build still sampled 23.88–25.31ms/tick and 64–67% pace;
+  filtering alone did not establish a wall-time improvement.
+- The final build with four query workers: 10.65ms/tick and 99% pace at 68.17
+  simulated seconds. Switching its live control to one worker sampled 17.76ms
+  total / 9.79ms convex queries, then restoring four sampled 10.81ms total /
+  3.14ms convex queries and 101% recent pace. Windowed pace can briefly exceed
+  100% through bounded clock catch-up.
+
+A fresh four-worker run then formed a pile at approximately real-time speed.
+Individual removal changed 768 → 767; a 0.91m radius removal left 763 stones;
+an impulse disturbed the pile without changing that count. The final native
+capture in `artifacts/stone-world/current.{png,json}` records 763 live poses at
+29.4667 simulated seconds / 29.4803 active wall seconds (99.95% cumulative pace),
+99.67% recent pace, 10.076ms/tick, 1.558ms broad phase, 2.999ms convex queries,
+10,857 pair evaluations, 38,060 contact corrections and three contact batches.
+The demonstration was left open and paused after 29.82 simulated seconds.
+
+Release compilation succeeded. Strict Clippy still reports 25 pre-existing
+errors and none in the granular module. No automated tests were created or run.
+The current canonical release executable is loaded through `/Applications/Ignis.app`;
+no extra app bundle or versioned build copy was produced.
+
+Sleeping is still absent: settled stones remain in the solver, and visible
+residual motion remains. These observations establish the correction for this
+local demonstration, not equal trajectories to earlier solvers, acceptance of
+stack stability/art, CPU-utilization savings or real-time performance at larger
+populations. Resting-body deactivation and contact manifolds remain future work.

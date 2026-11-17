@@ -161,10 +161,12 @@ impl Lab {
         let friction = self.world.friction;
         let iterations = self.world.iterations;
         let substeps = self.world.substeps;
+        let workers = self.world.query_workers;
         self.world = World::new(self.count)?;
         self.world.friction = friction;
         self.world.iterations = iterations;
         self.world.substeps = substeps;
+        self.world.query_workers = workers;
         // A reset starts a new session. Point all material assets at its template.
         for asset in self.document.assets.iter_mut().take(3) {
             asset.geometry = self.world.geometry.clone();
@@ -261,6 +263,8 @@ impl Lab {
                     ui.add(egui::Slider::new(&mut self.world.friction,0. ..=1.2).text("Atrito"));
                     ui.add(egui::Slider::new(&mut self.world.iterations,2..=12).text("Iterações"));
                     ui.add(egui::Slider::new(&mut self.world.substeps,1..=6).text("Subpassos"));
+                    let worker_limit = self.world.query_worker_limit();
+                    ui.add(egui::Slider::new(&mut self.world.query_workers,1..=worker_limit).text("Threads de consulta"));
                     ui.small("Menos resolução reduz custo e estabilidade. Todas as pedras participam; sem repouso automático.");
                 });
                 ui.separator();
@@ -276,6 +280,8 @@ impl Lab {
                 ui.label(format!("Apresentação: {:.1} ms",self.presentation_ms));
                 ui.small(format!("{} avaliações de pares / passo\n{} correções de contato / passo", self.world.stats.candidates,self.world.stats.contacts));
                 ui.small(format!("{} reconstruções de contatos / passo", self.world.stats.contact_refreshes));
+                ui.small(format!("Consultas em até {} threads",self.world.stats.workers.max(1)));
+                ui.small(format!("Busca: {:.2} ms · Convexos: {:.2} ms",self.world.stats.broadphase_ms,self.world.stats.narrowphase_ms));
                 if self.slow { ui.colored_label(Color32::from_rgb(247,180,95),"Simulação abaixo do tempo real"); }
                 if let Some(i) = self.hovered {
                     let s = &self.world.stones[i];
@@ -384,6 +390,8 @@ impl Lab {
                 "gravity_m_s2":GRAVITY,"physical_rate_recent":self.physical_rate,
                 "active_wall_seconds":self.active_wall_seconds,"active_sim_seconds":self.active_sim_seconds,
                 "contact_refreshes_last_step":stats.contact_refreshes,
+                "query_workers_requested":self.world.query_workers,"query_workers_last_step":stats.workers,
+                "broadphase_ms_last_step":stats.broadphase_ms,"narrowphase_ms_last_step":stats.narrowphase_ms,
                 "camera":self.camera,"scope":"manual session snapshot, not a replay or acceptance test",
             }))?,
         )?;
