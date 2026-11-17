@@ -16,12 +16,18 @@ const SKIN: f32 = 0.0004;
 const CONTACT_MARGIN: f32 = 0.08;
 
 #[derive(Clone, Copy)]
-struct Contact {
-    a: usize,
-    b: usize,
-    local_a: Vec3,
-    local_b: Vec3,
-    normal: Vec3,
+pub(super) struct Contact {
+    pub(super) a: usize,
+    pub(super) b: usize,
+    pub(super) local_a: Vec3,
+    pub(super) local_b: Vec3,
+    pub(super) normal: Vec3,
+}
+
+struct Gradient {
+    direction: Vec3,
+    angular: Vec3,
+    weight: f32,
 }
 
 #[derive(Clone)]
@@ -43,13 +49,19 @@ impl Stone {
     fn inertia(&self, v: Vec3) -> Vec3 {
         self.rotation * (self.inverse_inertia * (self.rotation.conjugate() * v))
     }
-    fn weight(&self, point: Vec3, direction: Vec3) -> f32 {
+    fn gradient(&self, point: Vec3, direction: Vec3) -> Gradient {
         let r = point - self.position;
-        self.inverse_mass + r.cross(direction).dot(self.inertia(r.cross(direction)))
+        let torque = r.cross(direction);
+        let angular = self.inertia(torque);
+        Gradient {
+            direction,
+            angular,
+            weight: self.inverse_mass + torque.dot(angular),
+        }
     }
-    fn correct(&mut self, point: Vec3, impulse: Vec3) {
-        let angular = self.inertia((point - self.position).cross(impulse));
-        self.position += impulse * self.inverse_mass;
+    fn correct(&mut self, gradient: Gradient, lambda: f32) {
+        let angular = gradient.angular * lambda;
+        self.position += (gradient.direction * lambda) * self.inverse_mass;
         self.rotation =
             (Quat::from_scaled_axis(angular.clamp_length_max(0.25)) * self.rotation).normalize();
     }
@@ -79,6 +91,9 @@ pub struct Stats {
     pub maximum_penetration: f32,
     pub simulated_seconds: f64,
     pub contact_refreshes: usize,
+    pub workers: usize,
+    pub broadphase_ms: f64,
+    pub narrowphase_ms: f64,
 }
 
 pub struct World {
@@ -88,6 +103,7 @@ pub struct World {
     pub iterations: usize,
     pub substeps: usize,
     pub stats: Stats,
+    pub query_workers: usize,
     shape: SharedShape,
     radius: f32,
     inverse_inertia: Mat3,
@@ -98,9 +114,14 @@ pub struct World {
     pairs: Vec<(usize, usize)>,
     contacts: Vec<Contact>,
     contact_origins: Vec<(Vec3, Quat)>,
+    contact_bounds: Vec<(Vec3, Vec3)>,
+    query_pool: super::queries::Pool,
 }
 
 impl World {
+    pub(super) fn query_worker_limit(&self) -> usize {
+        self.query_pool.worker_limit()
+    }
     pub fn new(count: usize) -> anyhow::Result<Self> {
         anyhow::ensure!(
             (1..=CAPACITY).contains(&count),
@@ -158,6 +179,7 @@ impl World {
         let mut world = Self {
             stones: Vec::with_capacity(CAPACITY),
             geometry: Arc::new(geometry),
+            query_pool: super::queries::Pool::new(shape.clone())?,
             shape,
             radius,
             inverse_inertia,
@@ -167,11 +189,14 @@ impl World {
             iterations: 6,
             substeps: 3,
             stats: Stats::default(),
+            query_workers: std::thread::available_parallelism()
+                .map_or(1, |n| usize::from(n).min(4)),
             grid: HashMap::new(),
             next: Vec::new(),
             pairs: Vec::new(),
             contacts: Vec::new(),
             contact_origins: Vec::new(),
+            contact_bounds: Vec::new(),
         };
         world.add(count);
         Ok(world)
@@ -300,7 +325,12 @@ impl World {
                                     && s.position.distance_squared(self.stones[j].position)
                                         < (2. * self.radius + CONTACT_MARGIN).powi(2)
                                 {
-                                    self.pairs.push((i, j));
+                                    let (a_min, a_max) = self.contact_bounds[i];
+                                    let (b_min, b_max) = self.contact_bounds[j];
+                                    let gap = (a_min - b_max).max(b_min - a_max).max(Vec3::ZERO);
+                                    if gap.length_squared() <= (CONTACT_MARGIN + 0.00001).powi(2) {
+                                        self.pairs.push((i, j));
+                                    }
                                 }
                                 j = self.next[j];
                             }
@@ -313,34 +343,36 @@ impl World {
     }
 
     fn prepare_contacts(&mut self) -> anyhow::Result<()> {
+        let broadphase_started = Instant::now();
+        self.contact_bounds.clear();
+        for stone in &self.stones {
+            let mut minimum = Vec3::splat(f32::INFINITY);
+            let mut maximum = Vec3::splat(f32::NEG_INFINITY);
+            if stone.alive {
+                for &vertex in &self.geometry.positions {
+                    let p = stone.position + stone.rotation * Vec3::from(vertex);
+                    minimum = minimum.min(p);
+                    maximum = maximum.max(p);
+                }
+            }
+            self.contact_bounds.push((minimum, maximum));
+        }
         self.broadphase();
+        self.stats.broadphase_ms += broadphase_started.elapsed().as_secs_f64() * 1000.;
         self.contacts.clear();
         self.contact_origins.clear();
         self.contact_origins
             .extend(self.stones.iter().map(|s| (s.position, s.rotation)));
-        for &(i, j) in &self.pairs {
-            let a = &self.stones[i];
-            let b = &self.stones[j];
-            if let Some(c) = query::contact(
-                &a.isometry(),
-                self.shape.as_ref(),
-                &b.isometry(),
-                self.shape.as_ref(),
-                CONTACT_MARGIN,
-            )
-            .map_err(|_| anyhow::anyhow!("Unsupported stone contact"))?
-            {
-                let pa = Vec3::from(<[f32; 3]>::from(c.point1));
-                let pb = Vec3::from(<[f32; 3]>::from(c.point2));
-                self.contacts.push(Contact {
-                    a: i,
-                    b: j,
-                    local_a: a.rotation.conjugate() * (pa - a.position),
-                    local_b: b.rotation.conjugate() * (pb - b.position),
-                    normal: -Vec3::from(<[f32; 3]>::from(*c.normal1)),
-                });
-            }
-        }
+        let narrow_started = Instant::now();
+        let workers = self.query_pool.run(
+            &self.pairs,
+            &self.contact_origins,
+            CONTACT_MARGIN,
+            self.query_workers,
+            &mut self.contacts,
+        )?;
+        self.stats.workers = self.stats.workers.max(workers);
+        self.stats.narrowphase_ms += narrow_started.elapsed().as_secs_f64() * 1000.;
         self.stats.contact_refreshes += 1;
         Ok(())
     }
@@ -366,6 +398,9 @@ impl World {
         self.stats.contacts = 0;
         self.stats.maximum_penetration = 0.;
         self.stats.contact_refreshes = 0;
+        self.stats.workers = 1;
+        self.stats.broadphase_ms = 0.;
+        self.stats.narrowphase_ms = 0.;
         let dt = DT / self.substeps as f32;
         for _ in 0..self.substeps {
             for s in self.stones.iter_mut().filter(|s| s.alive) {
@@ -402,17 +437,21 @@ impl World {
                         self.stats.contacts += 1;
                         self.stats.maximum_penetration = self.stats.maximum_penetration.max(depth);
                         let relative = (pa - a.old_point(pa)) - (pb - b.old_point(pb));
-                        let lambda = depth / (a.weight(pa, n) + b.weight(pb, n));
-                        a.correct(pa, n * lambda);
-                        b.correct(pb, -n * lambda);
+                        let ga = a.gradient(pa, n);
+                        let gb = b.gradient(pb, -n);
+                        let lambda = depth / (ga.weight + gb.weight);
+                        a.correct(ga, lambda);
+                        b.correct(gb, lambda);
                         let tangent = relative - n * relative.dot(n);
                         let length = tangent.length();
                         if length > 1e-7 {
                             let t = tangent / length;
-                            let friction = (length / (a.weight(pa, t) + b.weight(pb, t)))
-                                .min(self.friction * lambda);
-                            a.correct(pa, -t * friction);
-                            b.correct(pb, t * friction);
+                            let ga = a.gradient(pa, -t);
+                            let gb = b.gradient(pb, t);
+                            let friction =
+                                (length / (ga.weight + gb.weight)).min(self.friction * lambda);
+                            a.correct(ga, friction);
+                            b.correct(gb, friction);
                         }
                     }
                 }
@@ -440,15 +479,16 @@ impl World {
                             self.stats.maximum_penetration =
                                 self.stats.maximum_penetration.max(depth);
                             let relative = p - s.old_point(p);
-                            let lambda = depth / s.weight(p, n);
-                            s.correct(p, n * lambda);
+                            let g = s.gradient(p, n);
+                            let lambda = depth / g.weight;
+                            s.correct(g, lambda);
                             let tangent = relative - n * relative.dot(n);
                             let length = tangent.length();
                             if length > 1e-7 {
                                 let t = tangent / length;
-                                let friction =
-                                    (length / s.weight(p, t)).min(self.friction * lambda);
-                                s.correct(p, -t * friction);
+                                let g = s.gradient(p, -t);
+                                let friction = (length / g.weight).min(self.friction * lambda);
+                                s.correct(g, friction);
                             }
                         }
                     }
