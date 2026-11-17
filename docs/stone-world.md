@@ -44,11 +44,16 @@ stones, independently of any future world capacity.
   explicit damping and zero restitution. This is PBD, not a compliant XPBD
   implementation or a claim of an energy-conserving engineering solver.
 - A uniform spatial hash grid searches 27 neighboring cells. Cell width exceeds
-  the shared stone's bounding diameter; a bounding-sphere filter then excludes
-  distant pairs. Each iteration rebuilds cell membership. Candidate pairs are
-  emitted once by index and traversed in alternating directions. Corrections
-  that create another contact are reconsidered by the next iteration/substep;
-  this is not continuous collision detection.
+  the shared stone's bounding diameter plus the contact margin; a bounding-sphere
+  filter then excludes distant pairs. Candidate pairs are emitted once by index.
+  Local contact anchors and a separating normal are prepared once per substep
+  (including witnesses up to 0.08m apart), then reused through the constraint
+  iterations. Translational displacement plus a rotational surface-displacement
+  bound invalidates the batch if either body's bound exceeds half that margin.
+  Invalidated batches rebuild both the spatial grid and convex queries before
+  the next iteration. This bounded approximation is not continuous collision
+  detection or a full contact manifold. Traversal alternates direction to avoid
+  consistently favoring the same ID.
 - The default tick is 1/60 second, with three substeps and six iterations. All
   stones participate, including settled ones. Sleeping, GPU compute and parallel
   solving have deliberately not been added to this first slice.
@@ -76,6 +81,15 @@ cannot keep up, the UI reports it: a bounded catch-up budget drops excess
 wall-clock backlog while retaining the fixed physical timestep. Simulation time
 therefore advances slower than wall time under load. No FPS/scale guarantee
 follows from a small pile.
+
+Gravity is 9.81m/s². The sidebar separately reports the recent **physical pace**:
+simulated seconds divided by active wall-clock seconds over approximately one
+second. Pauses/occlusion are excluded. A 60ms tick advancing only 16.7ms of
+simulation can resemble reduced gravity despite the correct acceleration. The
+pace display exposes that slowdown; increasing gravity would not correct the
+clock. Captures retain recent pace, active simulated/wall seconds and contact
+batch rebuild counts. The fixed timestep/backlog safety policy remains in place
+for populations whose CPU cost still exceeds real-time capacity.
 
 **Salvar captura** replaces `artifacts/stone-world/current.png` and
 `current.json`. The JSON records the current stone poses, IDs, materials,
@@ -129,3 +143,19 @@ window was already being used by the user (five removals and a changed camera),
 so it was preserved rather than restarted. That last idle-only correction is
 compiled and will load on reopening; it was not visually rechecked in the user's
 active session. The inspected physics and BGRA capture code are unchanged by it.
+
+## Physical-pace correction
+
+The reported lunar-looking fall was traced to wall-clock slowdown: the original
+approximately 60ms CPU tick advanced 16.7ms of simulation, while dropping excess
+backlog. Its acceleration was already terrestrial. Contact-witness reuse and
+bounded drift invalidation now remove repeated narrow-phase work without changing
+gravity, the three substeps or six constraint iterations. Sleeping is still not
+implemented, so settling alone does not deactivate expensive bodies.
+
+The revised solver and explicit pace instrumentation compile in release; strict
+Clippy still reports the same 25 previous diagnostics and none in the granular
+module. Native measurement of the changed solver's pace, settling and excavation
+is pending a new session. No real-time performance improvement or equal physical
+trajectory is certified by compilation alone. The already-open human session is
+preserved and continues running its previously loaded code until reopened.
