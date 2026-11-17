@@ -96,6 +96,7 @@ pub mod generator_activation;
 pub mod generator_control;
 pub mod generators;
 pub mod geometry;
+pub mod granular;
 
 pub mod waves;
 

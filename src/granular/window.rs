@@ -1,0 +1,563 @@
+use super::solver::{CAPACITY, DT, HALF_WIDTH, World};
+use crate::{
+    editor_ui::Graphics,
+    meshes,
+    model::{Camera, RoomRecipe},
+    render::Renderer,
+    service::Service,
+};
+use anyhow::Result;
+use egui::{Color32, RichText};
+use glam::Vec3;
+use std::{
+    path::PathBuf,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+use winit::{
+    application::ApplicationHandler,
+    event::{ElementState, WindowEvent},
+    event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
+    keyboard::{KeyCode, PhysicalKey},
+    window::{Window, WindowId},
+};
+
+pub fn run() -> Result<()> {
+    let mut args = std::env::args().skip(1);
+    let mut count = 768;
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--stone-world" => {}
+            "--root" => {
+                anyhow::ensure!(args.next().is_some(), "--root requires a path");
+            }
+            "--stones" => {
+                count = args
+                    .next()
+                    .ok_or_else(|| anyhow::anyhow!("--stones requires a count"))?
+                    .parse()?
+            }
+            "--help" | "-h" => {
+                println!(
+                    "ignis --stone-world [--stones 1..4096]\nInteractive stone laboratory; Space pause, N step, R reset. Drag right to orbit, middle to pan, wheel to zoom. Left click removes a stone; choose Impulse to scatter neighbors."
+                );
+                return Ok(());
+            }
+            _ => anyhow::bail!("Unknown stone-world argument: {arg}"),
+        }
+    }
+    let mut app = App {
+        lab: Lab::new(count)?,
+        window: None,
+        surface: None,
+        config: None,
+        graphics: None,
+        input: None,
+        last: Instant::now(),
+        next_redraw: Instant::now(),
+        accumulator: 0.,
+        error: None,
+        minimized: false,
+    };
+    EventLoop::new()?.run_app(&mut app)?;
+    if let Some(error) = app.error {
+        anyhow::bail!(error);
+    }
+    Ok(())
+}
+
+struct Lab {
+    world: World,
+    document: meshes::Document,
+    service: Service,
+    count: usize,
+    paused: bool,
+    impulse: bool,
+    radius: f32,
+    camera: Camera,
+    hovered: Option<usize>,
+    removed: usize,
+    message: String,
+    capture: bool,
+    render_ms: f64,
+    presentation_ms: f64,
+    slow: bool,
+}
+
+impl Lab {
+    fn new(count: usize) -> Result<Self> {
+        let world = World::new(count)?;
+        let mut document = meshes::Document::default();
+        for (i, roughness) in [0.9, 0.58, 0.72].into_iter().enumerate() {
+            document.assets.push(meshes::Asset {
+                id: format!("stone_{i}"),
+                geometry: world.geometry.clone(),
+                shading: meshes::Shading::Flat,
+                material: crate::materials::Material {
+                    reflectance: Some(crate::materials::Reflectance {
+                        roughness,
+                        f0: 0.04,
+                        metallic: if i == 1 { 0.55 } else { 0. },
+                    }),
+                    ..Default::default()
+                },
+                rig: None,
+                clips: vec![],
+            });
+        }
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let service = Service::new(&root, RoomRecipe::default().generate()?)?;
+        let mut lab = Self {
+            world,
+            document,
+            service,
+            count,
+            paused: true,
+            impulse: false,
+            radius: 0.,
+            camera: Camera {
+                position: [16., 14., 19.],
+                target: [0., 3., 0.],
+                fov_degrees: 48.,
+            },
+            hovered: None,
+            removed: 0,
+            message: "Pronto. Inicie para soltar as pedras.".into(),
+            capture: false,
+            render_ms: 0.,
+            presentation_ms: 0.,
+            slow: false,
+        };
+        lab.sync_document();
+        lab.document.validate()?;
+        lab.fit_camera();
+        Ok(lab)
+    }
+
+    fn fit_camera(&mut self) {
+        let top = self
+            .world
+            .stones
+            .iter()
+            .filter(|s| s.alive)
+            .map(|s| s.position.y)
+            .fold(1., f32::max);
+        let target = Vec3::new(0., top * 0.45, 0.);
+        let distance = (top * 1.7).max(24.);
+        self.camera.target = target.to_array();
+        self.camera.position =
+            (target + Vec3::new(0.6, 0.5, 0.72).normalize() * distance).to_array();
+    }
+
+    fn reset(&mut self) -> Result<()> {
+        let friction = self.world.friction;
+        let iterations = self.world.iterations;
+        let substeps = self.world.substeps;
+        self.world = World::new(self.count)?;
+        self.world.friction = friction;
+        self.world.iterations = iterations;
+        self.world.substeps = substeps;
+        // A reset starts a new session. Point all material assets at its template.
+        for asset in self.document.assets.iter_mut().take(3) {
+            asset.geometry = self.world.geometry.clone();
+        }
+        self.hovered = None;
+        self.removed = 0;
+        self.paused = true;
+        self.fit_camera();
+        self.message = "Nova pilha preparada; simulação pausada.".into();
+        Ok(())
+    }
+
+    fn step(&mut self) {
+        if let Err(error) = self.world.step() {
+            self.paused = true;
+            self.message = error.to_string();
+            eprintln!("Stone world: {error}");
+        }
+    }
+
+    fn sync_document(&mut self) {
+        self.document.instances.clear();
+        // Group by material to preserve sharing/batching without copying vertices.
+        for material in 0..3 {
+            for s in self
+                .world
+                .stones
+                .iter()
+                .filter(|s| s.alive && s.material == material)
+            {
+                let tint = 0.88 + (s.id.wrapping_mul(17) % 31) as f32 * 0.007;
+                let base = [[0.44, 0.43, 0.39], [0.39, 0.24, 0.12], [0.17, 0.24, 0.26]][material];
+                self.document.instances.push(meshes::Instance {
+                    id: format!("stone_{}", s.id),
+                    asset: format!("stone_{material}"),
+                    position: s.position.to_array(),
+                    rotation: s.rotation.to_array(),
+                    scale: 1.,
+                    color: base.map(|c| c * tint),
+                    playback: None,
+                    attachment: None,
+                });
+            }
+        }
+    }
+
+    fn ui(&mut self, graphics: &mut Graphics, raw: egui::RawInput) -> egui::FullOutput {
+        graphics.build_custom(raw, |ctx, texture| {
+            egui::TopBottomPanel::top("stone_header").show(ctx, |ui| {
+                ui.add_space(6.);
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("IGNIS").size(20.).strong().color(Color32::from_rgb(242,151,88)));
+                    ui.separator();
+                    ui.heading("Mundo de pedras");
+                    ui.label("Laboratório interativo");
+                });
+                ui.add_space(6.);
+            });
+            egui::SidePanel::left("stone_controls").exact_width(275.).show(ctx, |ui| {
+                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
+                ui.spacing_mut().slider_width = 110.;
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                ui.add_space(12.);
+                ui.heading("A pilha");
+                ui.horizontal(|ui| {
+                    if ui.button(if self.paused { "▶ Iniciar" } else { "Ⅱ Pausar" }).clicked() { self.paused = !self.paused; }
+                    if ui.add_enabled(self.paused, egui::Button::new("Um passo")).clicked() { self.step(); }
+                });
+                ui.add_space(8.);
+                egui::ComboBox::from_id_salt("stone_count").selected_text(format!("{} pedras", self.count)).show_ui(ui, |ui| {
+                    for n in [128,256,768,1536,3072] { ui.selectable_value(&mut self.count,n,format!("{n} pedras")); }
+                });
+                if ui.button("Reiniciar pilha").clicked() && let Err(e) = self.reset() { self.message = e.to_string(); }
+                if ui.add_enabled(self.world.alive() < CAPACITY, egui::Button::new("Soltar mais 64 pedras")).clicked() {
+                    self.world.add(64); self.hovered = None; self.paused = false;
+                }
+                if ui.button("Enquadrar pilha").clicked() { self.fit_camera(); }
+                ui.separator();
+                ui.heading("Interagir");
+                ui.horizontal(|ui| {
+                    ui.selectable_value(&mut self.impulse,false,"Retirar");
+                    ui.selectable_value(&mut self.impulse,true,"Impulso");
+                });
+                ui.label("Raio da retirada (m)");
+                ui.add(egui::Slider::new(&mut self.radius,0. ..=2.));
+                ui.small("Raio zero retira somente a pedra apontada.");
+                ui.add_space(8.);
+                ui.label("Clique esquerdo: usar ferramenta\nArraste direito: girar câmera\nArraste central: deslocar câmera\nRoda: aproximar / afastar\nEspaço: pausar · N: passo · R: reiniciar");
+                ui.separator();
+                ui.collapsing("Simulação", |ui| {
+                    ui.add(egui::Slider::new(&mut self.world.friction,0. ..=1.2).text("Atrito"));
+                    ui.add(egui::Slider::new(&mut self.world.iterations,2..=12).text("Iterações"));
+                    ui.add(egui::Slider::new(&mut self.world.substeps,1..=6).text("Subpassos"));
+                    ui.small("Menos resolução reduz custo e estabilidade. Todas as pedras participam; sem repouso automático.");
+                });
+                ui.separator();
+                ui.label(format!("{} presentes · {} retiradas",self.world.alive(),self.removed));
+                ui.label(format!("{} em movimento",self.world.stats.moving));
+                ui.label(format!("Tempo simulado: {:.2} s",self.world.stats.simulated_seconds));
+                ui.label(format!("Física: {:.2} ms / passo",self.world.stats.milliseconds));
+                ui.label(format!("Render CPU: {:.2} ms",self.render_ms));
+                ui.label(format!("Apresentação: {:.1} ms",self.presentation_ms));
+                ui.small(format!("{} avaliações de pares / passo\n{} correções de contato / passo", self.world.stats.candidates,self.world.stats.contacts));
+                if self.slow { ui.colored_label(Color32::from_rgb(247,180,95),"Simulação abaixo do tempo real"); }
+                if let Some(i) = self.hovered {
+                    let s = &self.world.stones[i];
+                    ui.label(format!("Pedra #{} · {}",s.id,["Rocha","Veio de cobre","Rocha escura"][s.material]));
+                }
+                ui.add_space(8.);
+                if ui.button("Salvar captura").clicked() { self.capture = true; }
+                ui.small(&self.message);
+                ui.separator();
+                ui.small("Protótipo local: contatos convexos, gravidade e atrito. Grama, árvores, coesão, salvamento do mundo e integração de gameplay ainda pendentes.");
+                });
+            });
+            let view = egui::CentralPanel::default().frame(egui::Frame::NONE).show(ctx, |ui| {
+                let size = ui.available_size();
+                ui.add(egui::Image::new((texture,size)).sense(egui::Sense::click_and_drag()))
+            }).inner;
+            if view.hovered() || view.dragged() {
+                let delta = ctx.input(|i| i.pointer.delta());
+                let scroll = ctx.input(|i| i.smooth_scroll_delta.y);
+                let orbit = view.dragged_by(egui::PointerButton::Secondary);
+                let pan = view.dragged_by(egui::PointerButton::Middle);
+                if orbit || pan || scroll != 0. {
+                    self.camera = crate::editor_ui::navigate_camera(&self.camera,if orbit || pan {delta} else {egui::Vec2::ZERO},scroll,pan);
+                }
+                self.hovered = ctx.pointer_hover_pos().and_then(|p| {
+                    let r = view.rect;
+                    let eye = Vec3::from(self.camera.position);
+                    let forward = (Vec3::from(self.camera.target)-eye).normalize();
+                    let right = forward.cross(Vec3::Y).normalize();
+                    let up = right.cross(forward);
+                    let tangent = (self.camera.fov_degrees.to_radians()*0.5).tan();
+                    let direction = (forward + right*((p.x-r.left())/r.width()*2.-1.)*tangent*r.aspect_ratio()
+                        + up*(1.-(p.y-r.top())/r.height()*2.)*tangent).normalize();
+                    self.world.pick(eye,direction).map(|(i,_)|i)
+                });
+                if view.clicked_by(egui::PointerButton::Primary) && let Some(index) = self.hovered {
+                    if self.impulse {
+                        self.world.blast(self.world.stones[index].position);
+                        self.message = if self.paused { "Impulso aplicado. Inicie para continuar." } else { "Impulso aplicado à pilha." }.into();
+                    } else {
+                        let removed = self.world.remove(index,self.radius);
+                        self.removed += removed;
+                        self.message = format!("{removed} pedra(s) retirada(s).");
+                        self.hovered = None;
+                    }
+                }
+            } else { self.hovered = None; }
+            Some(view.rect)
+        })
+    }
+
+    fn update_frame(&mut self, graphics: &mut Graphics) {
+        if graphics.custom_frame_mut().is_none() {
+            graphics.update_custom_scene(&self.service);
+        }
+        self.sync_document();
+        let frame = graphics.custom_frame_mut().unwrap();
+        frame.boxes.clear();
+        frame.boxes.push(crate::render::RenderBox {
+            geometry: crate::geometry::Geometry::Box,
+            position: [0., -0.2, 0.],
+            size: [HALF_WIDTH * 2., 0.4, HALF_WIDTH * 2.],
+            color: [0.16, 0.19, 0.18],
+        });
+        frame.player_primitives.clear();
+        frame.vision_guides.clear();
+        frame.hearing_guides.clear();
+        frame.noise_guides.clear();
+        frame.route_guides.clear();
+        frame.suppress_diagnostic_grid = true;
+        frame.camera = self.camera.clone();
+        frame.light.direction = [-0.5, -1., -0.4];
+        frame.light.ambient = 0.36;
+        frame.light.atmosphere = None;
+        frame.light.shadow = Some(crate::model::DirectionalShadow {
+            center: [0., 2., 0.],
+            extent: 18.,
+            resolution: 1024,
+            bias: 0.0015,
+            receiver_plane_bias: true,
+        });
+        frame.selection_mesh = self
+            .hovered
+            .map(|i| format!("stone_{}", self.world.stones[i].id));
+        frame.meshes.update(&self.document, 0);
+    }
+
+    fn save_capture(&mut self, graphics: &mut Graphics) -> Result<()> {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("artifacts/stone-world");
+        std::fs::create_dir_all(&root)?;
+        let selection = graphics.custom_frame_mut().unwrap().selection_mesh.take();
+        let png = graphics.capture_custom_scene(1280, 900);
+        graphics.custom_frame_mut().unwrap().selection_mesh = selection;
+        std::fs::write(root.join("current.png"), png?)?;
+        let stats = &self.world.stats;
+        let snapshot: Vec<_> = self.world.stones.iter().filter(|s|s.alive).map(|s|serde_json::json!({
+            "id":s.id,"position":s.position.to_array(),"rotation":s.rotation.to_array(),"material":s.material,
+        })).collect();
+        std::fs::write(
+            root.join("current.json"),
+            serde_json::to_vec_pretty(&serde_json::json!({
+                "stones":snapshot,"removed":self.removed,"simulated_seconds":stats.simulated_seconds,
+                "physics_ms_last_step":stats.milliseconds,"candidate_pair_evaluations_last_step":stats.candidates,
+                "contact_corrections_last_step":stats.contacts,"maximum_transient_penetration_last_step":stats.maximum_penetration,
+                "iterations":self.world.iterations,"substeps":self.world.substeps,"friction":self.world.friction,
+                "camera":self.camera,"scope":"manual session snapshot, not a replay or acceptance test",
+            }))?,
+        )?;
+        self.message = "Captura atual em artifacts/stone-world/current.png".into();
+        Ok(())
+    }
+}
+
+struct App {
+    lab: Lab,
+    window: Option<Arc<Window>>,
+    surface: Option<wgpu::Surface<'static>>,
+    config: Option<wgpu::SurfaceConfiguration>,
+    graphics: Option<Graphics>,
+    input: Option<egui_winit::State>,
+    last: Instant,
+    next_redraw: Instant,
+    accumulator: f32,
+    error: Option<String>,
+    minimized: bool,
+}
+
+impl ApplicationHandler for App {
+    fn resumed(&mut self, el: &ActiveEventLoop) {
+        if self.window.is_some() {
+            return;
+        }
+        let result = (|| -> Result<()> {
+            let window = Arc::new(
+                el.create_window(
+                    Window::default_attributes()
+                        .with_title("Ignis · Mundo de pedras")
+                        .with_inner_size(winit::dpi::LogicalSize::new(1280., 850.)),
+                )?,
+            );
+            let instance = wgpu::Instance::new(&Default::default());
+            let surface = instance.create_surface(window.clone())?;
+            let renderer = pollster::block_on(Renderer::new(&instance, Some(&surface)))?;
+            let size = window.inner_size();
+            let mut config = surface
+                .get_default_config(&renderer.adapter, size.width.max(1), size.height.max(1))
+                .ok_or_else(|| anyhow::anyhow!("Unsupported stone-world surface"))?;
+            config.format = renderer.format;
+            config.present_mode = wgpu::PresentMode::AutoVsync;
+            surface.configure(&renderer.device, &config);
+            let graphics = Graphics::new(renderer);
+            self.input = Some(egui_winit::State::new(
+                graphics.context.clone(),
+                egui::ViewportId::ROOT,
+                window.as_ref(),
+                Some(window.scale_factor() as f32),
+                window.theme(),
+                None,
+            ));
+            self.graphics = Some(graphics);
+            self.surface = Some(surface);
+            self.config = Some(config);
+            self.window = Some(window);
+            self.last = Instant::now();
+            Ok(())
+        })();
+        if let Err(e) = result {
+            self.error = Some(e.to_string());
+            el.exit();
+        }
+    }
+
+    fn window_event(&mut self, el: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+        let Some(window) = &self.window else {
+            return;
+        };
+        let response = self.input.as_mut().unwrap().on_window_event(window, &event);
+        if response.repaint && !matches!(&event, WindowEvent::RedrawRequested) {
+            window.request_redraw();
+        }
+        match event {
+            WindowEvent::CloseRequested => el.exit(),
+            WindowEvent::Occluded(value) => {
+                self.minimized = value;
+                self.last = Instant::now();
+                self.accumulator = 0.;
+            }
+            WindowEvent::Resized(size) => {
+                self.minimized = size.width == 0 || size.height == 0;
+                if !self.minimized {
+                    let c = self.config.as_mut().unwrap();
+                    c.width = size.width;
+                    c.height = size.height;
+                    self.surface
+                        .as_ref()
+                        .unwrap()
+                        .configure(&self.graphics.as_ref().unwrap().renderer.device, c);
+                }
+            }
+            WindowEvent::KeyboardInput { event, .. }
+                if !response.consumed && event.state == ElementState::Pressed && !event.repeat =>
+            {
+                match event.physical_key {
+                    PhysicalKey::Code(KeyCode::Space) => self.lab.paused = !self.lab.paused,
+                    PhysicalKey::Code(KeyCode::KeyN) if self.lab.paused => self.lab.step(),
+                    PhysicalKey::Code(KeyCode::KeyR) => {
+                        if let Err(e) = self.lab.reset() {
+                            self.lab.message = e.to_string();
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            WindowEvent::RedrawRequested if !self.minimized => {
+                let result = (|| -> Result<()> {
+                    let now = Instant::now();
+                    let elapsed = now.duration_since(self.last).as_secs_f32();
+                    self.last = now;
+                    self.lab.presentation_ms = f64::from(elapsed) * 1000.;
+                    if !self.lab.paused {
+                        self.accumulator += elapsed.min(0.1);
+                        let start = Instant::now();
+                        let mut steps = 0;
+                        while self.accumulator >= DT && steps < 4 && !self.lab.paused {
+                            self.lab.step();
+                            self.accumulator -= DT;
+                            steps += 1;
+                            if start.elapsed() > Duration::from_millis(20) {
+                                break;
+                            }
+                        }
+                        self.lab.slow = self.accumulator >= DT;
+                        // Never enlarge the physical timestep to catch up with the wall clock.
+                        self.accumulator = self.accumulator.min(DT);
+                    } else {
+                        self.accumulator = 0.;
+                        self.lab.slow = false;
+                    }
+                    let graphics = self.graphics.as_mut().unwrap();
+                    let raw = self.input.as_mut().unwrap().take_egui_input(window);
+                    let out = self.lab.ui(graphics, raw);
+                    self.input
+                        .as_mut()
+                        .unwrap()
+                        .handle_platform_output(window, out.platform_output.clone());
+                    self.lab.update_frame(graphics);
+                    let surface = self.surface.as_ref().unwrap();
+                    let target = match surface.get_current_texture() {
+                        Ok(t) => t,
+                        Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
+                            surface.configure(
+                                &graphics.renderer.device,
+                                self.config.as_ref().unwrap(),
+                            );
+                            return Ok(());
+                        }
+                        Err(wgpu::SurfaceError::Timeout) => return Ok(()),
+                        Err(e) => return Err(e.into()),
+                    };
+                    let start = Instant::now();
+                    let size = window.inner_size();
+                    graphics.paint(
+                        out,
+                        &target.texture.create_view(&Default::default()),
+                        size.width,
+                        size.height,
+                    )?;
+                    self.lab.render_ms = start.elapsed().as_secs_f64() * 1000.;
+                    target.present();
+                    if self.lab.capture {
+                        self.lab.capture = false;
+                        if let Err(e) = self.lab.save_capture(graphics) {
+                            self.lab.message = e.to_string();
+                        }
+                    }
+                    Ok(())
+                })();
+                if let Err(e) = result {
+                    self.error = Some(e.to_string());
+                    el.exit();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn about_to_wait(&mut self, el: &ActiveEventLoop) {
+        if self.minimized {
+            el.set_control_flow(ControlFlow::Wait);
+            return;
+        }
+        let now = Instant::now();
+        if now >= self.next_redraw {
+            self.next_redraw = now + Duration::from_millis(if self.lab.paused { 80 } else { 8 });
+            if let Some(window) = &self.window {
+                window.request_redraw();
+            }
+        }
+        el.set_control_flow(ControlFlow::WaitUntil(self.next_redraw));
+    }
+}

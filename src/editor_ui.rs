@@ -187,6 +187,11 @@ impl Graphics {
     pub fn custom_frame_mut(&mut self) -> Option<&mut RenderFrame> {
         self.frame.as_mut()
     }
+    /// Capture the current game-owned snapshot with the same renderer/device.
+    pub fn capture_custom_scene(&mut self, width: u32, height: u32) -> anyhow::Result<Vec<u8>> {
+        let frame = self.frame.as_ref().ok_or_else(|| anyhow::anyhow!("No custom scene prepared"))?;
+        self.renderer.capture(frame, width, height)
+    }
     pub fn build(
         &mut self,
         service: &Service,
