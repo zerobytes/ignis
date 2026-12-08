@@ -44,6 +44,7 @@ fn preset(profile: SizeProfile, count: usize) -> Result<gd::Document> {
         metallic,
         events: vec![],
         impact_speed: 1.,
+        release_speed: 2.,
     };
     let document = gd::Document {
         version: gd::VERSION,
@@ -86,6 +87,7 @@ fn preset(profile: SizeProfile, count: usize) -> Result<gd::Document> {
             jitter: 0.02,
             random_rotation: true,
             on_start: true,
+            anchored: false,
         }],
         // The laboratory has no scene colliders of its own to rest on.
         solver: gd::Solver {

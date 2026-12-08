@@ -46,6 +46,15 @@ fn stone_color() -> [f32; 3] {
 fn impact_speed() -> f32 {
     1.
 }
+fn separation_speed() -> f32 {
+    2.
+}
+fn cascade_limit() -> u32 {
+    2000
+}
+fn release_speed() -> f32 {
+    2.
+}
 fn spacing() -> f32 {
     1.14
 }
@@ -173,13 +182,18 @@ pub struct Material {
     pub roughness: f32,
     #[serde(default)]
     pub metallic: f32,
-    /// Events this material reports: `removed`, `came_to_rest`, `impact`.
+    /// Events this material reports: `removed`, `came_to_rest`, `impact`,
+    /// `released`, `anchored`.
     /// Empty by default so large piles do not flood the event stream.
     #[serde(default)]
     pub events: Vec<EventKind>,
     /// Velocity change within one tick, m/s, that counts as an impact.
     #[serde(default = "impact_speed")]
     pub impact_speed: f32,
+    /// Velocity change, m/s, that frees a fixed (anchored) stone: from an
+    /// explosion, an impulse or a hit by a loose stone.
+    #[serde(default = "release_speed")]
+    pub release_speed: f32,
 }
 
 /// Axis-aligned container in meters: a floor at `min.y` and, with `walls`,
@@ -242,6 +256,10 @@ pub struct Generator {
     pub random_rotation: bool,
     #[serde(default = "yes")]
     pub on_start: bool,
+    /// Stones settle under gravity, then become fixed (anchored) the first time
+    /// they fall asleep: a stable outcrop or wall until dug, blasted or hit.
+    #[serde(default)]
+    pub anchored: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
@@ -285,6 +303,17 @@ pub struct Solver {
     /// Stones below this height (meters) leave the world as `out_of_bounds`.
     #[serde(default = "kill_below")]
     pub kill_below: f32,
+    /// Every loose stone that falls asleep becomes fixed (anchored).
+    #[serde(default)]
+    pub anchor_on_rest: bool,
+    /// Fixed stones released by one disturbance, cascading to those they
+    /// supported (0 disables the cascade).
+    #[serde(default = "cascade_limit")]
+    pub cascade_limit: u32,
+    /// Most speed, m/s, that resolving overlaps may add to a stone in one
+    /// substep; larger values push wedged stones out harder.
+    #[serde(default = "separation_speed")]
+    pub separation_speed: f32,
 }
 impl Default for Solver {
     fn default() -> Self {
@@ -301,6 +330,9 @@ impl Default for Solver {
             sleep_seconds: sleep_seconds(),
             collide_scene: true,
             kill_below: kill_below(),
+            anchor_on_rest: false,
+            cascade_limit: cascade_limit(),
+            separation_speed: separation_speed(),
         }
     }
 }
@@ -347,6 +379,15 @@ pub enum Action {
         #[serde(default = "up")]
         up: f32,
     },
+    /// Free fixed (anchored) stones whose centers lie in `region`, and those
+    /// they supported. `cause` is reported in `released` events.
+    Release {
+        region: Region,
+        #[serde(default)]
+        cause: Option<String>,
+    },
+    /// Fix every stone whose center lies in `region` where it is now.
+    Anchor { region: Region },
     /// Run a generator again. `count` overrides its count; `above_pile` lifts
     /// its region so the lowest layer starts above the highest live stone.
     Spawn {
@@ -496,9 +537,11 @@ impl Document {
             || !bounded(s.rest_seconds, 0., 60.)
             || !bounded(s.sleep_seconds, 0., 600.)
             || !bounded(s.kill_below, -MAX_COORDINATE, MAX_COORDINATE)
+            || s.cascade_limit > MAX_CAPACITY
+            || !bounded(s.separation_speed, 0.01, 100.)
         {
             return Err(invalid(
-                "Granular version1, capacity1..20000, templates1..16, materials1..32, generators<=32, iterations1..16, substeps1..8, steps_per_tick0..16, query_workers0..8, gravity0..50, damping0..10, rest_speed0..10, rest_seconds0..60",
+                "Granular version1, capacity1..20000, templates1..16, materials1..32, generators<=32, iterations1..16, substeps1..8, steps_per_tick0..16, query_workers0..8, gravity0..50, damping0..10, rest_speed0..10, rest_seconds0..60, sleep_seconds0..600, kill_below within ±100 km, cascade_limit<=20000, separation_speed0.01..100",
             ));
         }
         let mut ids = BTreeSet::new();
@@ -561,7 +604,11 @@ impl Document {
             let events_ok = m.events.iter().all(|e| {
                 matches!(
                     e,
-                    EventKind::Removed | EventKind::CameToRest | EventKind::Impact
+                    EventKind::Removed
+                        | EventKind::CameToRest
+                        | EventKind::Impact
+                        | EventKind::Released
+                        | EventKind::Anchored
                 )
             });
             if !label(&m.id)
@@ -574,9 +621,10 @@ impl Document {
                 || !bounded(m.metallic, 0., 1.)
                 || !events_ok
                 || !bounded(m.impact_speed, 0., 1000.)
+                || !bounded(m.release_speed, 0., 1000.)
             {
                 return Err(invalid(format!(
-                    "Material {}: unique ID, tags<=16, density1..30000 kg/m³, friction0..2, color/roughness/metallic0..1, events removed|came_to_rest|impact, impact_speed0..1000",
+                    "Material {}: unique ID, tags<=16, density1..30000 kg/m³, friction0..2, color/roughness/metallic0..1, events removed|came_to_rest|impact|released|anchored, impact_speed and release_speed 0..1000",
                     m.id
                 )));
             }
@@ -713,6 +761,13 @@ impl Action {
                     ));
                 }
             }
+            Self::Release { region, cause } => {
+                region.validate()?;
+                if !cause_ok(cause) {
+                    return Err(invalid("Release: cause<=64 chars"));
+                }
+            }
+            Self::Anchor { region } => region.validate()?,
             Self::Spawn {
                 generator, count, ..
             } => {

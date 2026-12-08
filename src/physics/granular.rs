@@ -88,6 +88,12 @@ impl Simulation {
                 } => {
                     world.impulse(Vec3::from(center), radius, speed, up);
                 }
+                Action::Release { region, cause } => {
+                    world.release_region(&region, cause.as_deref());
+                }
+                Action::Anchor { region } => {
+                    world.anchor_region(&region);
+                }
                 Action::Spawn {
                     generator,
                     count,
@@ -118,13 +124,27 @@ impl Simulation {
         }
         // Reaction impulses from stones on dynamic bodies, at the mean contact point.
         let reactions = std::mem::take(&mut world.reactions);
-        for (k, (impulse, weighted, total)) in reactions.into_iter().enumerate() {
+        for (k, (push, support, weighted, total)) in reactions.into_iter().enumerate() {
             if total <= 0. {
                 continue;
             }
             if let Some(handle) = self.granular_bodies.get(k).copied().flatten()
                 && let Some(body) = self.bodies.get_mut(handle)
             {
+                // Support only stops the body's approach and carries its weight
+                // for this tick: no bounce from penetration recovery.
+                let magnitude = support.length();
+                let support = if magnitude > 1e-9 {
+                    let direction = support / magnitude;
+                    let v = body.linvel();
+                    let along = Vec3::new(v.x, v.y, v.z).dot(direction);
+                    let needed = body.mass()
+                        * ((-along).max(0.) + 9.81 * crate::model::FIXED_DT * direction.y.max(0.));
+                    direction * magnitude.min(needed)
+                } else {
+                    Vec3::ZERO
+                };
+                let impulse = push + support;
                 let point = weighted / total;
                 body.apply_impulse_at_point(
                     vector![impulse.x, impulse.y, impulse.z],
@@ -213,6 +233,13 @@ impl Simulation {
                 movable,
                 dynamic,
                 friction: collider.friction(),
+                mass: parent
+                    .filter(|_| dynamic)
+                    .map_or(f32::INFINITY, |(_, b)| b.mass().max(1e-3)),
+                velocity: parent.map_or(Vec3::ZERO, |(_, b)| {
+                    let v = b.linvel();
+                    Vec3::new(v.x, v.y, v.z)
+                }),
             });
             self.granular_bodies
                 .push(parent.filter(|_| dynamic).map(|(h, _)| h));
@@ -223,7 +250,7 @@ impl Simulation {
         let m = &world.materials[s.material as usize];
         json!({"id":s.id,"template":world.templates[s.template as usize].id,"material":m.id,
             "tags":m.tags,"position":(s.position*world.unit_m).to_array(),"rotation":s.rotation.to_array(),
-            "speed":s.velocity().length()*world.unit_m,"resting":s.resting(),"sleeping":s.sleeping()})
+            "speed":s.velocity().length()*world.unit_m,"resting":s.resting(),"sleeping":s.sleeping(),"anchored":s.anchored()})
     }
 
     pub fn inspect_granular(&self, stones: bool, region: Option<&Region>, limit: u32) -> Value {
@@ -252,7 +279,7 @@ impl Simulation {
         let st = &world.stats;
         let mut out = json!({
             "active":true,"halted":r.halted,"tick":self.tick,
-            "live":world.alive(),"sleeping":world.sleeping_count(),"externals":world.externals.len(),"capacity":world.capacity,"removed_total":world.removed_total,
+            "live":world.alive(),"sleeping":world.sleeping_count(),"anchored":world.anchored_count(),"externals":world.externals.len(),"capacity":world.capacity,"removed_total":world.removed_total,
             "materials":materials,"templates":templates,
             "unit_m":world.unit_m,"steps_per_tick":world.steps_per_tick,"step_seconds":world.step_seconds,
             "top_m":world.top_m(),"pending_actions":r.pending.len(),"actions_total":r.actions_total,

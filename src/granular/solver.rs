@@ -60,14 +60,21 @@ pub struct Stone {
     sleeping: bool,
     /// Where the current rest window started; jitter around it still counts as rest.
     anchor: Vec3,
+    /// Fixed in place: sleeping that only a strong enough disturbance ends.
+    anchored: bool,
+    /// Becomes anchored the first time it falls asleep (anchored generators).
+    anchor_on_sleep: bool,
 }
 
 impl Stone {
     pub fn sleeping(&self) -> bool {
         self.sleeping
     }
+    pub fn anchored(&self) -> bool {
+        self.anchored
+    }
     fn wake(&mut self) {
-        if self.sleeping {
+        if self.sleeping && !self.anchored {
             self.sleeping = false;
             self.still_ticks = 0;
             self.anchor = self.position;
@@ -154,8 +161,10 @@ pub struct MaterialData {
     /// kg/m³.
     pub density: f32,
     pub friction: f32,
-    events: [bool; 3],
+    events: [bool; 5],
     impact_speed: f32,
+    /// m/s, solver-independent.
+    release_speed: f32,
 }
 impl MaterialData {
     fn reports(&self, kind: EventKind) -> bool {
@@ -163,6 +172,8 @@ impl MaterialData {
             EventKind::Removed => self.events[0],
             EventKind::CameToRest => self.events[1],
             EventKind::Impact => self.events[2],
+            EventKind::Released => self.events[3],
+            EventKind::Anchored => self.events[4],
             _ => false,
         }
     }
@@ -193,6 +204,16 @@ pub struct External {
     /// Receives reaction impulses.
     pub dynamic: bool,
     pub friction: f32,
+    /// kg; infinite for fixed and kinematic colliders.
+    pub mass: f32,
+    /// Linear velocity of the body, m/s.
+    pub velocity: Vec3,
+}
+
+struct Watch {
+    supporter: usize,
+    origin: Vec3,
+    dependents: Vec<usize>,
 }
 
 /// A fluid volume in meters (from the mechanics media).
@@ -236,10 +257,22 @@ pub struct World {
     /// Scene colliders near the stones; refreshed by the simulation each tick.
     pub externals: Vec<External>,
     /// Per external: accumulated impulse (N·s) and impulse-weighted point (m).
-    pub reactions: Vec<(Vec3, Vec3, f32)>,
+    /// Per external collider this tick: (push from stone momentum, support
+    /// holding the body up, weighted contact point, weight). The runtime caps
+    /// the support so it only stops the body, never launches it.
+    pub reactions: Vec<(Vec3, Vec3, Vec3, f32)>,
     pub media: Vec<Medium>,
     pub collide_scene: bool,
     sleep_ticks: u32,
+    anchor_on_rest: bool,
+    cascade_limit: u32,
+    /// m/s.
+    separation_speed: f32,
+    /// Anchored stones hit hard enough during this step: (index, m/s).
+    pending_releases: Vec<(usize, f32)>,
+    /// Released stones still holding anchored ones up: if the supporter moves
+    /// away (or is removed) before settling, its dependents come loose too.
+    watches: Vec<Watch>,
     external_planes: Vec<ExternalPlane>,
     gravity: f32,
     linear_damping: f32,
@@ -410,8 +443,11 @@ impl World {
                     m.events.contains(&EventKind::Removed),
                     m.events.contains(&EventKind::CameToRest),
                     m.events.contains(&EventKind::Impact),
+                    m.events.contains(&EventKind::Released),
+                    m.events.contains(&EventKind::Anchored),
                 ],
                 impact_speed: m.impact_speed,
+                release_speed: m.release_speed,
             })
             .collect();
         let max_radius = templates.iter().map(|t| t.radius).fold(0., f32::max);
@@ -472,6 +508,11 @@ impl World {
             reactions: Vec::new(),
             media: Vec::new(),
             collide_scene: s.collide_scene,
+            anchor_on_rest: s.anchor_on_rest,
+            separation_speed: s.separation_speed,
+            cascade_limit: s.cascade_limit,
+            pending_releases: Vec::new(),
+            watches: Vec::new(),
             sleep_ticks: if s.sleep_seconds > 0. {
                 ((s.sleep_seconds.max(s.rest_seconds)) / crate::model::FIXED_DT)
                     .round()
@@ -539,6 +580,142 @@ impl World {
         }
     }
 
+    pub fn anchored_count(&self) -> usize {
+        self.stones.iter().filter(|s| s.alive && s.anchored).count()
+    }
+
+    /// Anchored stones resting on stone `i`: touching it, centres above its base.
+    fn supported_by(&self, i: usize, out: &mut Vec<usize>) {
+        let s = &self.stones[i];
+        let ri = self.templates[s.template as usize].radius;
+        let mut consider = |j: usize| {
+            let o = &self.stones[j];
+            if j != i && o.alive && o.anchored && o.position.y > s.position.y - ri * 0.25 {
+                let reach = (ri + self.templates[o.template as usize].radius) * 0.95;
+                if o.position.distance_squared(s.position) < reach * reach {
+                    out.push(j);
+                }
+            }
+        };
+        if self.next.len() != self.stones.len() || self.grid.is_empty() {
+            (0..self.stones.len()).for_each(consider);
+            return;
+        }
+        let c = (s.position / self.cell).floor().as_ivec3();
+        for x in -1..=1 {
+            for y in -1..=1 {
+                for z in -1..=1 {
+                    let mut j = self.grid.get(&(c.x + x, c.y + y, c.z + z)).copied();
+                    while let Some(k) = j.filter(|&k| k != usize::MAX) {
+                        consider(k);
+                        j = Some(self.next[k]);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Free an anchored stone. The anchored stones it holds up are watched:
+    /// they come loose too if it moves away before settling. Returns 1 if freed.
+    pub fn release(&mut self, index: usize, value: f32, cause: &str) -> usize {
+        let s = &mut self.stones[index];
+        if !s.alive || !s.anchored {
+            return 0;
+        }
+        // Generator-anchored stones fix again when they next come to rest.
+        s.anchored = false;
+        s.rest_reported = false;
+        s.wake();
+        if self.materials[s.material as usize].reports(EventKind::Released) {
+            self.events.push(StoneEvent {
+                kind: EventKind::Released,
+                stone: s.id,
+                material: s.material,
+                position: s.position * self.unit_m,
+                value,
+                cause: Some(cause.to_owned()),
+            });
+        }
+        if self.cascade_limit > 0 {
+            let mut dependents = Vec::new();
+            self.supported_by(index, &mut dependents);
+            if !dependents.is_empty() {
+                self.watches.push(Watch {
+                    supporter: index,
+                    origin: self.stones[index].position,
+                    dependents,
+                });
+            }
+        }
+        1
+    }
+
+    /// Release the dependents of supporters that moved away or were removed;
+    /// forget supporters that settled where they were.
+    fn check_supports(&mut self) {
+        let mut budget = self.cascade_limit as usize;
+        let watches = std::mem::take(&mut self.watches);
+        let mut keep = Vec::new();
+        for w in watches {
+            let s = &self.stones[w.supporter];
+            let reach = 0.2 * self.templates[s.template as usize].radius;
+            if !s.alive || s.position.distance(w.origin) > reach {
+                for j in w.dependents {
+                    if budget == 0 {
+                        break;
+                    }
+                    budget -= self.release(j, 0., "support").min(budget);
+                }
+            } else if !s.sleeping {
+                keep.push(w);
+            }
+        }
+        // Releases above may have added watches; keep both.
+        keep.append(&mut self.watches);
+        self.watches = keep;
+    }
+
+    /// Free anchored stones whose centres are in `region` (metres).
+    pub fn release_region(&mut self, region: &Region, cause: Option<&str>) -> usize {
+        let chosen: Vec<usize> = (0..self.stones.len())
+            .filter(|&i| {
+                let s = &self.stones[i];
+                s.alive && s.anchored && region.contains((s.position * self.unit_m).to_array())
+            })
+            .collect();
+        chosen
+            .into_iter()
+            .map(|i| self.release(i, 0., cause.unwrap_or("released")))
+            .sum()
+    }
+
+    /// Fix every live stone whose centre is in `region` (metres) where it is.
+    pub fn anchor_region(&mut self, region: &Region) -> usize {
+        let mut count = 0;
+        for s in self.stones.iter_mut().filter(|s| s.alive && !s.anchored) {
+            if !region.contains((s.position * self.unit_m).to_array()) {
+                continue;
+            }
+            s.anchored = true;
+            s.sleeping = true;
+            s.velocity = Vec3::ZERO;
+            s.angular_velocity = Vec3::ZERO;
+            s.observed_velocity = Vec3::ZERO;
+            count += 1;
+            if self.materials[s.material as usize].reports(EventKind::Anchored) {
+                self.events.push(StoneEvent {
+                    kind: EventKind::Anchored,
+                    stone: s.id,
+                    material: s.material,
+                    position: s.position * self.unit_m,
+                    value: 0.,
+                    cause: None,
+                });
+            }
+        }
+        count
+    }
+
     /// Container floor and half extents for presentation, solver units.
     pub fn floor(&self) -> Option<f32> {
         self.floor
@@ -556,6 +733,12 @@ impl World {
         above_pile: bool,
     ) -> usize {
         self.stones.retain(|s| s.alive);
+        // Indices moved: per-index caches are stale.
+        self.contact_bounds.clear();
+        self.grid.clear();
+        self.next.clear();
+        // Watched indices moved too; their supporters already came loose.
+        self.watches.clear();
         let room = self.capacity - self.stones.len();
         let count = (count as usize).min(room);
         let template = document.template(&g.template).expect("validated template");
@@ -625,6 +808,8 @@ impl World {
                 observed_velocity: Vec3::ZERO,
                 still_ticks: 0,
                 anchor: position,
+                anchored: false,
+                anchor_on_sleep: g.anchored,
                 rest_reported: false,
                 impact_cooldown: 0,
                 sleeping: false,
@@ -644,6 +829,12 @@ impl World {
         self.removed_total += 1;
         let reach = self.templates[template as usize].radius + 2. * self.max_radius;
         self.wake_near(position, reach);
+        // Fixed stones it held up lose their support.
+        let mut supported = Vec::new();
+        self.supported_by(index, &mut supported);
+        for j in supported {
+            self.release(j, 0., cause.unwrap_or("removed"));
+        }
         let s = &self.stones[index];
         if self.materials[s.material as usize].reports(EventKind::Removed) {
             self.events.push(StoneEvent {
@@ -707,20 +898,18 @@ impl World {
     pub fn impulse(&mut self, center_m: Vec3, radius_m: f32, speed: f32, up: f32) -> usize {
         let center = center_m / self.unit_m;
         let radius = radius_m / self.unit_m;
-        let mut touched = 0;
-        for stone in self.stones.iter_mut().filter(|s| s.alive) {
-            let d = stone.position - center;
-            let distance = d.length();
-            if distance < radius {
-                stone.velocity +=
-                    (d.normalize_or_zero() + Vec3::Y * up) * (1. - distance / radius) * speed
-                        / self.unit_m;
-                stone.rest_reported = false;
-                stone.wake();
-                touched += 1;
-            }
-        }
-        touched
+        let changes: Vec<(usize, Vec3)> = self
+            .stones
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| s.alive && s.position.distance(center) < radius)
+            .map(|(i, s)| {
+                let d = s.position - center;
+                let falloff = 1. - d.length() / radius;
+                (i, (d.normalize_or_zero() + Vec3::Y * up) * falloff * speed)
+            })
+            .collect();
+        self.push_stones(changes, "impulse")
     }
 
     /// An explosion: impulse in N·s at `center_m`, falling linearly to zero at
@@ -728,24 +917,44 @@ impl World {
     pub fn explode(&mut self, center_m: Vec3, radius_m: f32, impulse: f32) -> usize {
         let center = center_m / self.unit_m;
         let radius = radius_m / self.unit_m;
-        let mut touched = 0;
-        for stone in self.stones.iter_mut().filter(|s| s.alive) {
-            let d = stone.position - center;
-            let distance = d.length();
-            if distance < radius {
-                let mass = self.materials[stone.material as usize].density
-                    * self.templates[stone.template as usize].volume_m3;
+        let changes: Vec<(usize, Vec3)> = self
+            .stones
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| s.alive && s.position.distance(center) < radius)
+            .map(|(i, s)| {
+                let d = s.position - center;
+                let distance = d.length();
+                let mass = self.materials[s.material as usize].density
+                    * self.templates[s.template as usize].volume_m3;
                 let direction = if distance > 1e-6 {
                     d / distance
                 } else {
                     Vec3::Y
                 };
-                stone.velocity +=
-                    direction * impulse * (1. - distance / radius) / mass / self.unit_m;
-                stone.rest_reported = false;
-                stone.wake();
-                touched += 1;
+                (i, direction * impulse * (1. - distance / radius) / mass)
+            })
+            .collect();
+        self.push_stones(changes, "explosion")
+    }
+
+    /// Apply velocity changes (m/s). Fixed stones move only if the change
+    /// reaches their material's release speed; they are released first.
+    fn push_stones(&mut self, changes: Vec<(usize, Vec3)>, cause: &str) -> usize {
+        let mut touched = 0;
+        for (i, change) in changes {
+            let speed = change.length();
+            if self.stones[i].anchored {
+                if speed < self.materials[self.stones[i].material as usize].release_speed {
+                    continue;
+                }
+                self.release(i, speed, cause);
             }
+            let stone = &mut self.stones[i];
+            stone.velocity += change / self.unit_m;
+            stone.rest_reported = false;
+            stone.wake();
+            touched += 1;
         }
         touched
     }
@@ -938,8 +1147,10 @@ impl World {
         self.stats.narrowphase_ms = 0.;
         if self.reactions.len() != self.externals.len() {
             self.reactions.clear();
-            self.reactions
-                .resize(self.externals.len(), (Vec3::ZERO, Vec3::ZERO, 0.));
+            self.reactions.resize(
+                self.externals.len(),
+                (Vec3::ZERO, Vec3::ZERO, Vec3::ZERO, 0.),
+            );
         }
         let dt = self.step_seconds / self.substeps as f32;
         let gravity = self.gravity / self.unit_m;
@@ -958,6 +1169,7 @@ impl World {
         // Impulse (N·s) per solver-unit correction of one normalized mass.
         let impulse_scale = 1000. * self.unit_m.powi(4) / dt;
         let wake_speed = 4. * self.rest_speed / self.unit_m;
+        let separation = self.separation_speed / self.unit_m;
         for _ in 0..self.substeps {
             for s in self.stones.iter_mut().filter(|s| s.alive && !s.sleeping) {
                 s.previous_position = s.position;
@@ -1008,8 +1220,18 @@ impl World {
                     // A sleeping stone is held in place unless an approaching
                     // neighbour pushes in deep.
                     if depth > WAKE_DEPTH && a.sleeping != b.sleeping {
-                        let approach = (b.velocity - a.velocity).dot(n);
-                        if approach.abs() > wake_speed {
+                        let approach = (b.velocity - a.velocity).dot(n).abs();
+                        let (sleeper, index) = if a.sleeping {
+                            (&*a, contact.a)
+                        } else {
+                            (&*b, contact.b)
+                        };
+                        if sleeper.anchored {
+                            let speed = approach * self.unit_m;
+                            if speed >= self.materials[sleeper.material as usize].release_speed {
+                                self.pending_releases.push((index, speed));
+                            }
+                        } else if approach > wake_speed {
                             a.wake();
                             b.wake();
                         }
@@ -1087,7 +1309,19 @@ impl World {
                             .fold(f32::NEG_INFINITY, f32::max);
                         if deepest > WAKE_DEPTH {
                             s.wake();
-                        } else {
+                        }
+                        if s.sleeping {
+                            // Anchored stones hold against scene colliders and
+                            // carry bodies resting on them.
+                            if e.dynamic && e.mass.is_finite() && deepest > 0. {
+                                // Capped by the runtime to what stops the body.
+                                let support = e.mass
+                                    * (e.velocity.dot(plane.normal).max(0.) + self.gravity * dt);
+                                let r = &mut self.reactions[plane.external];
+                                r.1 -= plane.normal * support;
+                                r.2 += s.position * self.unit_m * support;
+                                r.3 += support;
+                            }
                             continue;
                         }
                     }
@@ -1098,8 +1332,15 @@ impl World {
                     // Momentum a stone can hand over: its approach speed plus one
                     // step of gravity, so penetration recovery does not launch bodies.
                     let approach = (-s.velocity.dot(plane.normal)).max(0.) + gravity * dt;
-                    let limit =
-                        2. * approach * self.unit_m * 1000. * self.unit_m.powi(3) / s.inverse_mass;
+                    // Stones treat colliders as immovable, so a light body would take
+                    // the stone's whole correction: share it by mass instead.
+                    let stone_kg = 1000. * self.unit_m.powi(3) / s.inverse_mass;
+                    let share = if e.mass.is_finite() {
+                        e.mass / (e.mass + stone_kg)
+                    } else {
+                        1.
+                    };
+                    let limit = 2. * approach * self.unit_m * stone_kg * share;
                     let (correction, point) = Self::resolve_plane(
                         s,
                         template,
@@ -1109,23 +1350,36 @@ impl World {
                         &mut self.stats,
                     );
                     if e.dynamic && correction > 0. {
-                        let impulse = (correction * impulse_scale).min(limit);
+                        let total = correction * impulse_scale;
+                        let push = total.min(limit);
+                        // The rest holds the body up against this stone.
+                        let support = if e.mass.is_finite() { total - push } else { 0. };
                         let r = &mut self.reactions[plane.external];
-                        r.0 -= plane.normal * impulse;
-                        r.1 += point * self.unit_m * impulse;
-                        r.2 += impulse;
+                        r.0 -= plane.normal * push;
+                        r.1 -= plane.normal * support;
+                        r.2 += point * self.unit_m * (push + support);
+                        r.3 += push + support;
                     }
                 }
             }
             for s in self.stones.iter_mut().filter(|s| s.alive && !s.sleeping) {
-                s.velocity =
+                // Corrections may add at most `separation_speed` to the speed a
+                // stone had before the solve: a stone squeezed between two
+                // immovable surfaces is pushed out, not shot out.
+                let before = s.velocity.length();
+                let angular_before = s.angular_velocity.length();
+                let mut velocity =
                     (s.position - s.previous_position) / dt * (-self.linear_damping * dt).exp();
+                velocity = velocity.clamp_length_max(before + separation);
+                s.velocity = velocity;
                 let mut delta = s.rotation * s.previous_rotation.conjugate();
                 if delta.w < 0. {
                     delta = -delta;
                 }
-                s.angular_velocity =
-                    delta.to_scaled_axis() / dt * (-self.angular_damping * dt).exp();
+                let radius = self.templates[s.template as usize].radius.max(1e-3);
+                s.angular_velocity = (delta.to_scaled_axis() / dt
+                    * (-self.angular_damping * dt).exp())
+                .clamp_length_max(angular_before + 2. * separation / radius);
                 anyhow::ensure!(
                     s.position.is_finite()
                         && s.rotation.is_finite()
@@ -1155,6 +1409,9 @@ impl World {
                     && (s.velocity.length() > still || s.angular_velocity.length() > 0.1)
             })
             .count();
+        for (i, speed) in std::mem::take(&mut self.pending_releases) {
+            self.release(i, speed, "impact");
+        }
         self.stats.simulated_seconds += f64::from(self.step_seconds);
         self.stats.milliseconds = start.elapsed().as_secs_f64() * 1000.;
         Ok(())
@@ -1208,6 +1465,8 @@ impl World {
         let still = self.rest_speed / self.unit_m;
         let rearm = still * 4.;
         let tolerance = still * self.rest_ticks as f32 * crate::model::FIXED_DT * 0.5;
+        let anchor_on_rest = self.anchor_on_rest;
+        self.check_supports();
         for s in self.stones.iter_mut().filter(|s| s.alive) {
             let material = &self.materials[s.material as usize];
             let speed = s.velocity.length();
@@ -1241,6 +1500,19 @@ impl World {
                     s.velocity = Vec3::ZERO;
                     s.angular_velocity = Vec3::ZERO;
                     s.observed_velocity = Vec3::ZERO;
+                    if s.anchor_on_sleep || anchor_on_rest {
+                        s.anchored = true;
+                        if material.reports(EventKind::Anchored) {
+                            self.events.push(StoneEvent {
+                                kind: EventKind::Anchored,
+                                stone: s.id,
+                                material: s.material,
+                                position: s.position * self.unit_m,
+                                value: 0.,
+                                cause: None,
+                            });
+                        }
+                    }
                 }
                 if !s.rest_reported && s.still_ticks >= self.rest_ticks {
                     s.rest_reported = true;

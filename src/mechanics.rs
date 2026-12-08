@@ -456,6 +456,10 @@ pub enum EventKind {
     RopeTension,
     RopeBroke,
     Removed,
+    /// A fixed (anchored) granular stone came loose; `other` names the cause.
+    Released,
+    /// A loose granular stone became fixed.
+    Anchored,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]

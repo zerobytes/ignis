@@ -18,17 +18,21 @@ The scene's optional `granular` document holds:
   rendering, picking and contacts.
 - `materials`: density (kg/m³), friction, color, roughness, metallic, `tags`,
   and which `events` the material reports (`removed`, `came_to_rest`,
-  `impact`, with `impact_speed`). Events are opt-in so large piles do not flood
+  `impact` with `impact_speed`, `released`, `anchored`), and `release_speed`
+  (see fixed stones). Events are opt-in so large piles do not flood
   the stream.
 - `container` (optional): floor at `min.y`, optional walls at the x/z limits,
   for a self-contained box. Without one, stones rest on the scene itself.
   Stones more than 10 m outside the container, or below `solver.kill_below`
   without one, are removed with cause `out_of_bounds`.
 - `generators`: seeded jittered grids inside a region, with weighted
-  materials. `on_start` generators run when the simulation starts.
+  materials. `on_start` generators run when the simulation starts;
+  `anchored` generators make fixed stones (below).
 - `solver`: iterations, substeps, steps per tick (0 = automatic from the
   largest template size), gravity, damping, query threads, rest thresholds,
-  `sleep_seconds` (0 disables sleeping), `collide_scene`, `kill_below`.
+  `sleep_seconds` (0 disables sleeping), `collide_scene`, `kill_below`,
+  `anchor_on_rest`, `cascade_limit`, `separation_speed` (most speed overlap
+  resolution may add per substep, so wedged stones are pushed out, not shot).
 - `capacity`: live stones admitted (up to 20,000).
 
 ## Scene coupling
@@ -39,8 +43,9 @@ entities, terrain and mesh colliders, character controllers, dynamic entities
 and `mechanics` bodies. Each stone near a collider gets a contact plane from
 the exact convex query, resolved with friction like the container planes.
 Stones push dynamic bodies back: the reaction impulse is applied at the mean
-contact point, capped by the stone's momentum so penetration recovery does not
-launch bodies.
+contact point, capped by the stone's momentum shared by mass, so penetration
+recovery does not launch bodies. Stones also hold bodies up: the support stops
+a body's approach and carries its weight for the tick, without bounce.
 
 `mechanics` media (water) give stones buoyancy and a linear drag toward
 the flow. `mechanics` explosions push stones outward with the same linear
@@ -52,15 +57,40 @@ skip contact queries. A stone wakes when an awake neighbour, a moving
 collider or a plane pushes into it, when a nearby stone is removed, or when an
 impulse or explosion reaches it.
 
+## Fixed and loose stones
+
+A stone is loose (simulated, sleeping when at rest) or fixed (anchored: held
+in place like scenery, costing nothing until disturbed). The same stone moves
+between the two:
+
+- Stones of an `anchored` generator settle under gravity and become fixed the
+  first time they fall asleep, and again whenever they come to rest after
+  being freed. `solver.anchor_on_rest` does the same for every stone.
+- A fixed stone comes loose when:
+  - a stone it rests on is removed (digging), with the removal's cause;
+  - an explosion or impulse would change its speed by at least its material's
+    `release_speed` (cause `explosion` or `impulse`);
+  - a loose stone hits it at that speed (cause `impact`);
+  - a `release` action covers it (with the action's cause);
+  - a freed stone it rests on moves away before settling (cause `support`),
+    up to `solver.cascade_limit` per tick. A freed stone that stays in place
+    keeps holding the stones above it.
+- `anchor` fixes every stone in a region where it is.
+
+Materials that list them report `released` (cause in `other`, speed change in
+`value`) and `anchored` events. Fixed stones also hold up bodies: a grenade
+lands on a fixed slope instead of sinking into it.
+
 ## Command
 
 `engine_command` → `granular` with `op`:
 
-- `inspect` (live, sleeping and scene-collider counts; optionally `stones`, `region`, `limit` ≤ 2000)
+- `inspect` (live, sleeping, anchored and scene-collider counts; optionally `stones`, `region`, `limit` ≤ 2000)
 - `replace` (paused scene; validates everything, resets the runtime)
 - `act`: `remove` (region sphere/box, material IDs or tags, limit nearest
   first, cause), `remove_ray` (first stone hit plus a radius), `impulse`,
-  `spawn` (run a generator again, optionally above the pile). All actions are
+  `spawn` (run a generator again, optionally above the pile), `release`
+  (region, cause) and `anchor` (region). All actions are
   validated before any is queued; they apply on the next tick.
 - `pick`: first stone hit by a ray, read-only.
 - `events`: the granular part of the shared event stream.
