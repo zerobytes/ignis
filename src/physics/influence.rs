@@ -1,0 +1,669 @@
+//! Simulation side of `crate::influence`: adapters (vitality, ability
+//! resources), positions, emitters driven by mechanics events and pulses.
+//!
+//! Order: runs at the start of a tick, after the per-tick death/revival sets are
+//! cleared and before NPC perception and abilities, so a death caused by an
+//! impact of the previous tick goes through the same lifecycle handling as an
+//! ability death. Inside: bar rates, mechanics events (impact, entered_medium)
+//! in sequence order, pulses in holder order, reflections last.
+use super::*;
+use crate::influence::{
+    self as inf, CauseKind, HolderRef, PacketSpec, Storage, Subject, Target, Trigger,
+    registry::RawComponent,
+    runtime::{AdapterCause, Packet, Store},
+    value::EmitContext,
+};
+use crate::mechanics::EventKind as MechanicsEvent;
+use glam::Vec3;
+use serde_json::{Value, json};
+
+struct SimStore<'a> {
+    scene: &'a Scene,
+    actors: &'a crate::targeting::Catalog,
+    vitality: &'a mut crate::vitality::Runtime,
+    abilities: &'a mut crate::abilities::Runtime,
+    entity_positions: &'a BTreeMap<String, Vec3>,
+    bodies: &'a BTreeMap<String, (Vec3, Vec<String>, f32)>,
+}
+impl SimStore<'_> {
+    fn actor(&self, entity: &str) -> Option<usize> {
+        self.actors
+            .actors
+            .iter()
+            .position(|&i| self.scene.entities[i as usize].id == entity)
+    }
+    fn resource(&self, id: &str) -> Option<usize> {
+        self.scene
+            .ability_catalog
+            .resources
+            .iter()
+            .position(|r| r.id == id)
+    }
+}
+impl Store for SimStore<'_> {
+    fn adapter(&self, entity: &str, storage: &Storage) -> Option<(i64, i64, bool)> {
+        let a = self.actor(entity)?;
+        match storage {
+            Storage::Vitality => {
+                let h = self.vitality.state.actors.get(a).copied().flatten()?;
+                Some((h.units, h.maximum, h.units == 0))
+            }
+            Storage::Resource { resource } => {
+                let (value, capacity) =
+                    self.abilities.resource_level(a, self.resource(resource)?)?;
+                Some((value, capacity, false))
+            }
+            Storage::Owned => None,
+        }
+    }
+    fn write_adapter(&mut self, entity: &str, storage: &Storage, value: i64, cause: &AdapterCause) {
+        let Some(a) = self.actor(entity) else {
+            return;
+        };
+        match storage {
+            Storage::Vitality => {
+                let source = cause.instigator.as_deref().and_then(|e| self.actor(e));
+                self.vitality.apply_influence(
+                    a,
+                    value,
+                    cause.tick,
+                    self.actors,
+                    source,
+                    cause.packet,
+                    cause.component,
+                );
+            }
+            Storage::Resource { resource } => {
+                if let Some(r) = self.resource(resource) {
+                    self.abilities.state.balances[a][r] = value;
+                }
+            }
+            Storage::Owned => {}
+        }
+    }
+    fn position(&self, holder: &HolderRef) -> Option<Vec3> {
+        match holder {
+            HolderRef::Entity(id) => self.entity_positions.get(id).copied(),
+            HolderRef::Body(id) => self.bodies.get(id).map(|b| b.0),
+            HolderRef::Medium(id) => self
+                .scene
+                .mechanics
+                .media
+                .iter()
+                .find(|m| m.id == *id)
+                .map(|m| (Vec3::from(m.min) + Vec3::from(m.max)) * 0.5),
+        }
+    }
+    fn body_tags(&self, id: &str) -> Option<Vec<String>> {
+        self.bodies.get(id).map(|b| b.1.clone())
+    }
+}
+
+/// What one event or pulse produced: (holder index, emitter index, target, packet data).
+struct Firing {
+    holder: HolderRef,
+    emitter: usize,
+    target: HolderRef,
+    cause: CauseKind,
+    instigator: Option<HolderRef>,
+    contact: Option<Vec3>,
+    relative_speed: Option<f32>,
+    mass: Option<f32>,
+}
+
+impl Simulation {
+    pub(crate) fn insert_influence(&mut self) {
+        let scene = &self.scene;
+        self.influence = inf::runtime::Runtime::new(scene.influence.clone(), |id| {
+            scene.entities.iter().any(|e| e.id == id)
+        });
+        self.influence.mechanics_cursor = self.mechanics.sequence;
+    }
+    fn influence_positions(&self) -> BTreeMap<String, Vec3> {
+        let mut out = BTreeMap::new();
+        let Some(c) = self.influence.compiled.as_ref() else {
+            return out;
+        };
+        for h in &c.holders {
+            if let Subject::Entity { id } = &h.subject {
+                let p = match self.handles.get(id) {
+                    Some(handle) => {
+                        let t = self.bodies[*handle].translation();
+                        Vec3::new(t.x, t.y, t.z)
+                    }
+                    None => match self.scene.entities.iter().find(|e| e.id == *id) {
+                        Some(e) => Vec3::from(e.transform.position),
+                        None => continue,
+                    },
+                };
+                out.insert(id.clone(), p);
+            }
+        }
+        out
+    }
+    fn influence_bodies(
+        &self,
+        extra: &[(String, Vec<String>, f32)],
+    ) -> BTreeMap<String, (Vec3, Vec<String>, f32)> {
+        let mut out = BTreeMap::new();
+        for id in self.mechanics_body_ids() {
+            if let Some(b) = self.mechanics_body(&id) {
+                out.insert(id, b);
+            }
+        }
+        // Bodies removed after the event (remove_on_impact) keep their tags and mass.
+        for (id, tags, mass) in extra {
+            out.entry(id.clone())
+                .or_insert((Vec3::ZERO, tags.clone(), *mass));
+        }
+        out
+    }
+    /// Resolve one packet (and its reflections) against the live simulation.
+    fn resolve_influence(
+        &mut self,
+        packet: Packet,
+        positions: &BTreeMap<String, Vec3>,
+        bodies: &BTreeMap<String, (Vec3, Vec<String>, f32)>,
+        dry_run: bool,
+    ) -> crate::model::Result<Vec<inf::Receipt>> {
+        let mut queue = vec![packet];
+        let mut receipts = Vec::new();
+        while let Some(p) = queue.pop() {
+            let mut store = SimStore {
+                scene: &self.scene,
+                actors: &self.actors,
+                vitality: &mut self.vitality,
+                abilities: &mut self.abilities,
+                entity_positions: positions,
+                bodies,
+            };
+            let (receipt, reflected) =
+                self.influence.resolve(&p, &mut store, self.tick, dry_run)?;
+            receipts.push(receipt);
+            queue.extend(reflected.into_iter().rev());
+        }
+        Ok(receipts)
+    }
+    fn emit(
+        &self,
+        f: &Firing,
+        bodies: &BTreeMap<String, (Vec3, Vec<String>, f32)>,
+    ) -> Option<Packet> {
+        let c = self.influence.compiled.clone()?;
+        let positions = BTreeMap::new();
+        let lookup = LookupStore {
+            bodies,
+            positions: &positions,
+        };
+        let holder = self.influence.holder_index(&f.holder, &lookup)?;
+        let profile = &c.profiles[c.holders[holder].profile as usize];
+        let emitter = &profile.emitters[f.emitter];
+        let cx = EmitContext {
+            mass: f.mass,
+            relative_speed: f.relative_speed,
+            causer: Some(&c.holders[holder].attributes),
+            instigator: f
+                .instigator
+                .as_ref()
+                .and_then(|r| self.influence.attributes_of(r, &lookup)),
+            target: self.influence.attributes_of(&f.target, &lookup),
+        };
+        let mut components: Vec<RawComponent> = Vec::new();
+        emitter.generator.emit(&cx, &mut components);
+        components.retain(|c| c.amount > 0);
+        components.truncate(inf::MAX_COMPONENTS);
+        if components.is_empty() {
+            return None;
+        }
+        Some(Packet {
+            target: f.target.clone(),
+            causer: Some(f.holder.clone()),
+            instigator: f.instigator.clone(),
+            cause: f.cause,
+            emitter: Some(emitter.id.clone()),
+            components,
+            contact: f.contact,
+            relative_speed: f.relative_speed,
+            depth: 0,
+        })
+    }
+
+    /// Per-tick influence: rates, event-driven emitters, pulses.
+    pub(crate) fn step_influence(&mut self) {
+        if !self.influence.is_active() {
+            return;
+        }
+        let tick = self.tick;
+        self.influence.advance_rates(tick);
+        let c = self.influence.compiled.clone().unwrap();
+        // Mechanics events since the last step.
+        let events: Vec<crate::mechanics::Event> = self
+            .mechanics
+            .events_after(self.influence.mechanics_cursor, None)
+            .into_iter()
+            .filter(|e| {
+                matches!(
+                    e.kind,
+                    MechanicsEvent::Impact | MechanicsEvent::EnteredMedium
+                )
+            })
+            .cloned()
+            .collect();
+        self.influence.mechanics_cursor = self.mechanics.sequence;
+        let removed: Vec<(String, Vec<String>, f32)> = events
+            .iter()
+            .map(|e| (e.subject.clone(), e.subject_tags.clone(), e.mass))
+            .collect();
+        let bodies = self.influence_bodies(&removed);
+        let positions = self.influence_positions();
+        let lookup = LookupStore {
+            bodies: &bodies,
+            positions: &BTreeMap::new(),
+        };
+        let mut firings: Vec<Firing> = Vec::new();
+        for e in &events {
+            let subject = HolderRef::Body(e.subject.clone());
+            let other = match (e.kind, &e.other) {
+                (MechanicsEvent::EnteredMedium, Some(m)) => HolderRef::Medium(m.clone()),
+                (_, Some(o)) if bodies.contains_key(o) => HolderRef::Body(o.clone()),
+                (_, Some(o)) if o != "world" => HolderRef::Entity(o.clone()),
+                _ => continue,
+            };
+            let instigator = e.instigator.clone().map(HolderRef::Entity);
+            let contact = (e.kind == MechanicsEvent::Impact).then(|| Vec3::from(e.position));
+            let speed = (e.kind == MechanicsEvent::Impact).then_some(e.value);
+            for (holder, partner, partner_tags, mass, inst) in [
+                (
+                    &subject,
+                    &other,
+                    e.other_tags.clone(),
+                    Some(e.mass),
+                    instigator.clone(),
+                ),
+                (&other, &subject, e.subject_tags.clone(), None, None),
+            ] {
+                let Some(h) = self.influence.holder_index(holder, &lookup) else {
+                    continue;
+                };
+                let profile = &c.profiles[c.holders[h].profile as usize];
+                for (k, em) in profile.emitters.iter().enumerate() {
+                    let fires = match (em.when, e.kind) {
+                        (Trigger::Contact { min_speed }, MechanicsEvent::Impact) => {
+                            e.value >= min_speed
+                        }
+                        (Trigger::EnteredMedium {}, MechanicsEvent::EnteredMedium) => true,
+                        _ => false,
+                    };
+                    if !fires
+                        || !em.other_tags.is_empty()
+                            && !em.other_tags.iter().any(|t| partner_tags.contains(t))
+                    {
+                        continue;
+                    }
+                    let target = match em.target {
+                        Target::Other => partner.clone(),
+                        Target::Holder => holder.clone(),
+                    };
+                    firings.push(Firing {
+                        holder: holder.clone(),
+                        emitter: k,
+                        target,
+                        cause: if e.kind == MechanicsEvent::Impact {
+                            CauseKind::Contact
+                        } else {
+                            CauseKind::EnteredMedium
+                        },
+                        instigator: inst.clone(),
+                        contact,
+                        relative_speed: speed,
+                        mass,
+                    });
+                }
+            }
+        }
+        // Pulses, in instantiated-holder order.
+        let holders: Vec<(HolderRef, u16)> = self
+            .influence
+            .holders
+            .iter()
+            .map(|(k, s)| (k.clone(), s.holder))
+            .collect();
+        for (key, h) in &holders {
+            let profile = &c.profiles[c.holders[*h as usize].profile as usize];
+            for (k, em) in profile.emitters.iter().enumerate() {
+                let Trigger::Pulse {
+                    every_ticks,
+                    radius,
+                } = em.when
+                else {
+                    continue;
+                };
+                if tick == 0 || !tick.is_multiple_of(u64::from(every_ticks)) {
+                    continue;
+                }
+                let targets: Vec<HolderRef> = match (em.target, radius) {
+                    (Target::Holder, _) | (Target::Other, None) => vec![key.clone()],
+                    (Target::Other, Some(r)) => {
+                        let store = SimStoreRead {
+                            positions: &positions,
+                            bodies: &bodies,
+                            scene: &self.scene,
+                        };
+                        let Some(center) = store.position(key) else {
+                            continue;
+                        };
+                        holders
+                            .iter()
+                            .filter(|(other, _)| other != key)
+                            .filter(|(other, _)| {
+                                store
+                                    .position(other)
+                                    .is_some_and(|p| p.distance(center) <= r)
+                            })
+                            .map(|(o, _)| o.clone())
+                            .collect()
+                    }
+                };
+                for target in targets {
+                    firings.push(Firing {
+                        holder: key.clone(),
+                        emitter: k,
+                        target,
+                        cause: CauseKind::Pulse,
+                        instigator: None,
+                        contact: None,
+                        relative_speed: None,
+                        mass: None,
+                    });
+                }
+            }
+        }
+        let mut resolved = 0;
+        for f in &firings {
+            let Some(packet) = self.emit(f, &bodies) else {
+                continue;
+            };
+            if resolved == inf::MAX_PACKETS_PER_TICK {
+                self.influence.dropped_packets += 1;
+                continue;
+            }
+            resolved += 1;
+            // Emitted packets were validated with the document; a failure here is a
+            // budget or a vanished target and is only counted.
+            if self
+                .resolve_influence(packet, &positions, &bodies, false)
+                .is_err()
+            {
+                self.influence.dropped_packets += 1;
+            }
+        }
+        let live: std::collections::BTreeSet<String> =
+            self.mechanics_body_ids().into_iter().collect();
+        self.influence.retain_bodies(|id| live.contains(id));
+    }
+
+    fn holder_ref_ok(
+        &self,
+        r: &HolderRef,
+        bodies: &BTreeMap<String, (Vec3, Vec<String>, f32)>,
+    ) -> bool {
+        match r {
+            HolderRef::Entity(id) => self.scene.entities.iter().any(|e| e.id == *id),
+            HolderRef::Body(id) => bodies.contains_key(id),
+            HolderRef::Medium(id) => self.scene.mechanics.media.iter().any(|m| m.id == *id),
+        }
+    }
+
+    /// Explicit packet from a command. Validated before any bar changes.
+    pub fn apply_influence(
+        &mut self,
+        spec: &PacketSpec,
+        dry_run: bool,
+    ) -> crate::model::Result<Value> {
+        let c = self.influence.compiled.clone().ok_or_else(|| {
+            crate::model::invalid("Influence apply requires an influence document")
+        })?;
+        let bodies = self.influence_bodies(&[]);
+        for r in std::iter::once(&spec.target)
+            .chain(spec.causer.iter())
+            .chain(spec.instigator.iter())
+        {
+            if !self.holder_ref_ok(r, &bodies) {
+                return Err(crate::model::invalid(format!(
+                    "Influence: unknown holder {}",
+                    r.label()
+                )));
+            }
+        }
+        if spec.components.is_empty() || spec.components.len() > inf::MAX_COMPONENTS {
+            return Err(crate::model::invalid(
+                "Influence packet requires 1..16 components",
+            ));
+        }
+        let mut components = Vec::new();
+        for comp in &spec.components {
+            if !(0..=inf::LIMIT).contains(&comp.amount) {
+                return Err(crate::model::invalid("Component amount 0..1e12"));
+            }
+            let bar = comp
+                .bar
+                .as_ref()
+                .map(|b| {
+                    c.bar_index
+                        .get(b)
+                        .copied()
+                        .ok_or_else(|| crate::model::invalid(format!("Unknown bar {b}")))
+                })
+                .transpose()?;
+            components.push(RawComponent {
+                amount: comp.amount,
+                natures: c.natures.mask(&comp.natures)?,
+                polarity: comp.polarity,
+                bar,
+            });
+        }
+        if spec
+            .contact
+            .is_some_and(|p| p.iter().any(|v| !v.is_finite()))
+            || spec
+                .relative_speed
+                .is_some_and(|v| !v.is_finite() || v < 0.)
+        {
+            return Err(crate::model::invalid(
+                "Contact point and speed must be finite",
+            ));
+        }
+        let packet = Packet {
+            target: spec.target.clone(),
+            causer: spec.causer.clone(),
+            instigator: spec.instigator.clone(),
+            cause: CauseKind::Explicit,
+            emitter: None,
+            components,
+            contact: spec.contact.map(Vec3::from),
+            relative_speed: spec.relative_speed,
+            depth: 0,
+        };
+        let positions = self.influence_positions();
+        if !dry_run {
+            self.influence.explicit_total += 1;
+        }
+        let receipts = self.resolve_influence(packet, &positions, &bodies, dry_run)?;
+        Ok(json!({"receipts":receipts,"bars":self.inspect_influence_bars(Some(&spec.target))}))
+    }
+
+    /// Fire one emitter of a holder at a target now.
+    pub fn fire_influence(
+        &mut self,
+        holder: &HolderRef,
+        emitter: &str,
+        target: &HolderRef,
+        dry_run: bool,
+    ) -> crate::model::Result<Value> {
+        let c = self.influence.compiled.clone().ok_or_else(|| {
+            crate::model::invalid("Influence fire requires an influence document")
+        })?;
+        let bodies = self.influence_bodies(&[]);
+        if !self.holder_ref_ok(holder, &bodies) || !self.holder_ref_ok(target, &bodies) {
+            return Err(crate::model::invalid(
+                "Influence fire: unknown holder or target",
+            ));
+        }
+        let lookup = LookupStore {
+            bodies: &bodies,
+            positions: &BTreeMap::new(),
+        };
+        let h = self
+            .influence
+            .holder_index(holder, &lookup)
+            .ok_or_else(|| crate::model::invalid("Influence fire: holder has no profile"))?;
+        let k = c.profiles[c.holders[h].profile as usize]
+            .emitters
+            .iter()
+            .position(|e| e.id == emitter)
+            .ok_or_else(|| {
+                crate::model::invalid(format!("Influence fire: unknown emitter {emitter}"))
+            })?;
+        let firing = Firing {
+            holder: holder.clone(),
+            emitter: k,
+            target: target.clone(),
+            cause: CauseKind::Explicit,
+            instigator: None,
+            contact: None,
+            relative_speed: None,
+            mass: bodies.get(holder.id()).map(|b| b.2),
+        };
+        let Some(packet) = self.emit(&firing, &bodies) else {
+            return Ok(json!({"receipts":[],"note":"emitter produced no positive component"}));
+        };
+        let positions = self.influence_positions();
+        if !dry_run {
+            self.influence.explicit_total += 1;
+        }
+        let receipts = self.resolve_influence(packet, &positions, &bodies, dry_run)?;
+        Ok(json!({"receipts":receipts,"bars":self.inspect_influence_bars(Some(target))}))
+    }
+
+    pub fn inspect_influence_bars(&self, only: Option<&HolderRef>) -> Value {
+        let positions = self.influence_positions();
+        let bodies = self.influence_bodies(&[]);
+        // Adapters need read access only; clone-free view through a read store.
+        let store = SimStoreRead {
+            positions: &positions,
+            bodies: &bodies,
+            scene: &self.scene,
+        };
+        let adapters = AdapterRead {
+            inner: store,
+            actors: &self.actors,
+            vitality: &self.vitality,
+            abilities: &self.abilities,
+        };
+        self.influence.bars_json(only, &adapters)
+    }
+
+    pub fn inspect_influence(&self) -> Value {
+        let r = &self.influence;
+        json!({
+            "active": r.is_active(),
+            "document": r.document,
+            "natures": r.compiled.as_ref().map(|c| c.natures.names.clone()).unwrap_or_default(),
+            "stages": r.compiled.as_ref().map(|c| c.stages.iter().map(|s| s.0.clone()).collect::<Vec<_>>()).unwrap_or_default(),
+            "registry": inf::registry::registry().names(),
+            "bars": self.inspect_influence_bars(None),
+            "receipts": r.receipts.iter().rev().take(16).collect::<Vec<_>>(),
+            "events": r.events.iter().rev().take(32).collect::<Vec<_>>(),
+            "packets": r.packets,
+            "last_event": r.sequence,
+            "dropped": {"receipts": r.dropped_receipts, "events": r.dropped_events, "packets": r.dropped_packets},
+            "explicit_total": r.explicit_total,
+            "tick": self.tick,
+        })
+    }
+}
+
+/// Lookup-only store for holder resolution (no adapters).
+struct LookupStore<'a> {
+    bodies: &'a BTreeMap<String, (Vec3, Vec<String>, f32)>,
+    positions: &'a BTreeMap<String, Vec3>,
+}
+impl Store for LookupStore<'_> {
+    fn adapter(&self, _: &str, _: &Storage) -> Option<(i64, i64, bool)> {
+        None
+    }
+    fn write_adapter(&mut self, _: &str, _: &Storage, _: i64, _: &AdapterCause) {}
+    fn position(&self, holder: &HolderRef) -> Option<Vec3> {
+        match holder {
+            HolderRef::Entity(id) => self.positions.get(id).copied(),
+            HolderRef::Body(id) => self.bodies.get(id).map(|b| b.0),
+            HolderRef::Medium(_) => None,
+        }
+    }
+    fn body_tags(&self, id: &str) -> Option<Vec<String>> {
+        self.bodies.get(id).map(|b| b.1.clone())
+    }
+}
+
+/// Read-only positions for pulses and inspection.
+struct SimStoreRead<'a> {
+    positions: &'a BTreeMap<String, Vec3>,
+    bodies: &'a BTreeMap<String, (Vec3, Vec<String>, f32)>,
+    scene: &'a Scene,
+}
+impl SimStoreRead<'_> {
+    fn position(&self, holder: &HolderRef) -> Option<Vec3> {
+        match holder {
+            HolderRef::Entity(id) => self.positions.get(id).copied(),
+            HolderRef::Body(id) => self.bodies.get(id).map(|b| b.0),
+            HolderRef::Medium(id) => self
+                .scene
+                .mechanics
+                .media
+                .iter()
+                .find(|m| m.id == *id)
+                .map(|m| (Vec3::from(m.min) + Vec3::from(m.max)) * 0.5),
+        }
+    }
+}
+
+/// Read-only adapters for inspection.
+struct AdapterRead<'a> {
+    inner: SimStoreRead<'a>,
+    actors: &'a crate::targeting::Catalog,
+    vitality: &'a crate::vitality::Runtime,
+    abilities: &'a crate::abilities::Runtime,
+}
+impl Store for AdapterRead<'_> {
+    fn adapter(&self, entity: &str, storage: &Storage) -> Option<(i64, i64, bool)> {
+        let scene = self.inner.scene;
+        let a = self
+            .actors
+            .actors
+            .iter()
+            .position(|&i| scene.entities[i as usize].id == entity)?;
+        match storage {
+            Storage::Vitality => {
+                let h = self.vitality.state.actors.get(a).copied().flatten()?;
+                Some((h.units, h.maximum, h.units == 0))
+            }
+            Storage::Resource { resource } => {
+                let r = scene
+                    .ability_catalog
+                    .resources
+                    .iter()
+                    .position(|x| x.id == *resource)?;
+                let (v, cap) = self.abilities.resource_level(a, r)?;
+                Some((v, cap, false))
+            }
+            Storage::Owned => None,
+        }
+    }
+    fn write_adapter(&mut self, _: &str, _: &Storage, _: i64, _: &AdapterCause) {}
+    fn position(&self, holder: &HolderRef) -> Option<Vec3> {
+        self.inner.position(holder)
+    }
+    fn body_tags(&self, id: &str) -> Option<Vec<String>> {
+        self.inner.bodies.get(id).map(|b| b.1.clone())
+    }
+}

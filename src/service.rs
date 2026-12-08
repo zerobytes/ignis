@@ -509,10 +509,29 @@ impl Service {
         {
             return Err(invalid("Inspection flight is offline only"));
         }
-        if matches!(&request.command, Command::Mechanics { .. })
-            && (self.remote_client() || self.network_host.is_some())
+        if matches!(
+            &request.command,
+            Command::Mechanics { .. } | Command::Influence { .. }
+        ) && (self.remote_client() || self.network_host.is_some())
         {
-            return Err(invalid("Mechanics require the offline local world"));
+            return Err(invalid(
+                "Mechanics and influence require the offline local world",
+            ));
+        }
+        if !self.engine.scene.influence.is_empty()
+            && matches!(
+                &request.command,
+                Command::SaveCheckpoint { .. }
+                    | Command::SavePortableSave { .. }
+                    | Command::StartMultiplayerHost { .. }
+                    | Command::ConnectMultiplayer { .. }
+                    | Command::SetPlanetRuntime { .. }
+                    | Command::LoadPlanetRuntime { .. }
+            )
+        {
+            return Err(invalid(
+                "Influence bars are not yet saved in checkpoints, replicated or planetary",
+            ));
         }
         if !self.engine.scene.mechanics.is_empty()
             && matches!(

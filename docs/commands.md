@@ -1,5 +1,9 @@
 # Contrato de comandos
 
+## Pipeline de influência — cena141
+
+`influence {operation}` com `inspect`, `replace {document}` e `upsert {natures,bars,profiles,holders,stages}` (cena pausada; reinicia a simulação como as demais edições), `apply {packet,dry_run}` e `fire {holder,emitter,target,dry_run}` (resolvem um pacote agora, transacional; `dry_run` só devolve o recibo), `bars {holder?}`, `receipts {after}` e `events {after,kinds}`. Holders: `{"kind":"entity"|"body"|"medium","id":...}`. Barras próprias recusam checkpoint/save portátil/multiplayer/planeta; `save_replay` recusa depois de `apply`/`fire`. Eventos `impact`/`entered_medium` da mecânica passam a trazer `instigator` e `mass`. [Contrato](influence.md).
+
 ## Conectores terrestres — EAF-127
 
 `upsert`/`edit_scene`/templates: `character_controller` + `npc.mobility.walk:true` + `npc.local_connections:{walk:true,fly:false,max_distance:8}` (alcance0.25..8metrosXYZ), cena85. Reutiliza controles existentes; não há API visual exclusiva. `inspect_mobility.states[id].ground_planning` retorna probes/steps/limited do último plano, incluindo replay; ausente antes de planejar/legado. `ground_local_budget` significa busca limitada sem rota encontrada, não prova impossibilidade. Até3entradas/4saídas/direto,8sondagens/2400passos; lançamento separado até600. `query_ground_traversal` continua disponível para diagnóstico explícito. [Contrato](ground-local-connections.md).

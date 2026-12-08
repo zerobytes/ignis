@@ -475,6 +475,15 @@ pub struct Event {
     /// Relative speed for impacts, tension (N) for rope events.
     #[serde(default)]
     pub value: f32,
+    /// Entity that threw the subject body (origin entity or ignored thrower).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instigator: Option<String>,
+    /// Mass of the subject body, kg (body events).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub mass: f32,
+}
+fn is_zero(v: &f32) -> bool {
+    *v == 0.
 }
 impl EventFilter {
     pub fn matches(&self, e: &Event) -> bool {

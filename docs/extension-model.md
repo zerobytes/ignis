@@ -21,6 +21,7 @@ existing pieces with parameters, but nothing outside `src/` can add a new piece.
 | Systems | `Simulation::step_with_inspection` calls each system in a hand-written order (`src/physics.rs:1182`) | A game cannot insert its own system or reorder one. |
 | Formats | One global `SCENE_VERSION` (139, `src/model.rs:6`) gating every feature | Plugin data would need its own versioning instead of bumping the engine's. |
 | Traits | One public trait in the whole crate (`SourceItem`, `src/source_pool.rs:5`) | There is no seam where external code can be called. |
+| Influence (damage, healing, any bar) | **Registry in place (2026-12-08):** stages, reception operations, contact factors and emitter kinds are traits registered by name (`src/influence/registry.rs`); built-ins use the same calls. [Contract](influence.md) | The first registry of option (a). `damage`, `heal`, `damage_components` and `resource` effects resolve through it; the `Effect` enum stays closed. |
 | Showing results | A window can only be requested at process start (`--window`/`--editor`, `src/main.rs:223`); a headless `--mcp` session cannot open one | Principle 6 (the AI shows the human what it built) needs a command for this. |
 
 ## Requirements any option must keep

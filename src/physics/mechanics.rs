@@ -38,6 +38,8 @@ pub(crate) struct Body {
     stuck: Option<Stuck>,
     last_velocity: Vec3,
     remove: bool,
+    /// Who threw it (the origin entity or the ignored thrower), for influence packets.
+    instigator: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -143,6 +145,8 @@ impl Runtime {
             other_tags: other.map(|o| o.1.to_vec()).unwrap_or_default(),
             position: position.to_array(),
             value,
+            instigator: None,
+            mass: 0.,
         });
     }
     fn body_index(&self, id: &str) -> Option<usize> {
@@ -160,6 +164,24 @@ impl Runtime {
 }
 
 impl Simulation {
+    /// Position, template tags and mass of a live mechanics body.
+    pub(crate) fn mechanics_body(&self, id: &str) -> Option<(Vec3, Vec<String>, f32)> {
+        let b = self.mechanics.bodies.iter().find(|b| b.id == id)?;
+        let t = &self.mechanics.document.body_templates[b.template];
+        let position = match b.handle {
+            Some(h) => v3(self.bodies[h].translation()),
+            None => b.position,
+        };
+        Some((position, t.tags.clone(), t.mass_kg))
+    }
+    pub(crate) fn mechanics_body_ids(&self) -> Vec<String> {
+        self.mechanics
+            .bodies
+            .iter()
+            .filter(|b| !b.remove)
+            .map(|b| b.id.clone())
+            .collect()
+    }
     pub(crate) fn insert_mechanics(&mut self) {
         let document = self.scene.mechanics.clone();
         self.mechanics = Runtime {
@@ -258,6 +280,7 @@ impl Simulation {
             stuck: None,
             last_velocity: velocity,
             remove: false,
+            instigator: None,
         });
     }
     #[allow(clippy::too_many_arguments)]
@@ -454,6 +477,10 @@ impl Simulation {
                                 + Vec3::from(*offset)
                         }
                     };
+                    let instigator = match &origin {
+                        Origin::Entity { id, .. } => Some(id.clone()),
+                        Origin::Point { .. } => ignore_entity.clone(),
+                    };
                     let ignore = ignore_entity.and_then(|e| self.handles.get(&e).copied());
                     let index = self
                         .mechanics
@@ -464,6 +491,7 @@ impl Simulation {
                         .expect("validated");
                     let velocity = Vec3::from(direction).normalize() * speed;
                     self.spawn_body(&id, index, start, velocity, ignore, false);
+                    self.mechanics.bodies.last_mut().unwrap().instigator = instigator;
                     for c in &companions {
                         let ci = self
                             .mechanics
@@ -1118,6 +1146,8 @@ impl Simulation {
             let b = &self.mechanics.bodies[i];
             let tags = document.body_templates[b.template].tags.clone();
             let id = b.id.clone();
+            let instigator = b.instigator.clone();
+            let mass = document.body_templates[b.template].mass_kg;
             self.mechanics.push(
                 tick,
                 kind,
@@ -1127,6 +1157,10 @@ impl Simulation {
                 position,
                 value,
             );
+            if let Some(e) = self.mechanics.events.back_mut() {
+                e.instigator = instigator;
+                e.mass = mass;
+            }
         }
         self.remove_mechanics(tick);
     }

@@ -1,0 +1,514 @@
+{
+  "version": 141,
+  "name": "influence-ice-cube",
+  "camera": {
+    "position": [
+      4.0,
+      7.0,
+      -14.0
+    ],
+    "target": [
+      4.0,
+      1.0,
+      0.0
+    ],
+    "fov_degrees": 48.0
+  },
+  "light": {
+    "direction": [
+      -0.5,
+      -1.0,
+      -0.3
+    ],
+    "ambient": 0.32
+  },
+  "recipe": null,
+  "entities": [
+    {
+      "id": "floor",
+      "name": "floor",
+      "transform": {
+        "position": [
+          0.0,
+          -0.25,
+          0.0
+        ],
+        "size": [
+          20.0,
+          0.5,
+          20.0
+        ]
+      },
+      "color": [
+        0.13,
+        0.19,
+        0.25
+      ],
+      "body": "fixed"
+    },
+    {
+      "id": "humano",
+      "name": "humano",
+      "transform": {
+        "position": [
+          0.0,
+          0.9,
+          0.0
+        ],
+        "size": [
+          0.6,
+          1.8,
+          0.6
+        ]
+      },
+      "color": [
+        0.95,
+        0.6,
+        0.4
+      ],
+      "body": "npc",
+      "npc": {
+        "objectives": [
+          {
+            "priority": 1,
+            "when": "always",
+            "action": {
+              "kind": "wait"
+            }
+          }
+        ],
+        "surface": "floor",
+        "speed": 2.0,
+        "stop_distance": 1.0,
+        "enabled": true,
+        "awareness": {
+          "mode": "perceptive",
+          "vision_range": 4.0,
+          "fov_degrees": 150.0,
+          "initial_facing_degrees": 0.0,
+          "memory_ticks": 90,
+          "search_ticks": 120,
+          "search_turn_degrees_per_second": 90.0,
+          "hearing": {
+            "range": 12.0
+          }
+        }
+      },
+      "vitality": {
+        "initial": 100,
+        "maximum": 100,
+        "scale": 1
+      },
+      "faction": "team"
+    },
+    {
+      "id": "homem_das_neves",
+      "name": "homem das neves",
+      "transform": {
+        "position": [
+          4.0,
+          0.9,
+          0.0
+        ],
+        "size": [
+          0.6,
+          1.8,
+          0.6
+        ]
+      },
+      "color": [
+        0.92,
+        0.95,
+        1.0
+      ],
+      "body": "npc",
+      "npc": {
+        "objectives": [
+          {
+            "priority": 1,
+            "when": "always",
+            "action": {
+              "kind": "wait"
+            }
+          }
+        ],
+        "surface": "floor",
+        "speed": 2.0,
+        "stop_distance": 1.0,
+        "enabled": true,
+        "awareness": {
+          "mode": "perceptive",
+          "vision_range": 4.0,
+          "fov_degrees": 150.0,
+          "initial_facing_degrees": 0.0,
+          "memory_ticks": 90,
+          "search_ticks": 120,
+          "search_turn_degrees_per_second": 90.0,
+          "hearing": {
+            "range": 12.0
+          }
+        }
+      },
+      "vitality": {
+        "initial": 100,
+        "maximum": 100,
+        "scale": 1
+      },
+      "faction": "team"
+    },
+    {
+      "id": "cavaleiro",
+      "name": "cavaleiro",
+      "transform": {
+        "position": [
+          8.0,
+          0.9,
+          0.0
+        ],
+        "size": [
+          0.6,
+          1.8,
+          0.6
+        ]
+      },
+      "color": [
+        0.55,
+        0.55,
+        0.65
+      ],
+      "body": "npc",
+      "npc": {
+        "objectives": [
+          {
+            "priority": 1,
+            "when": "always",
+            "action": {
+              "kind": "wait"
+            }
+          }
+        ],
+        "surface": "floor",
+        "speed": 2.0,
+        "stop_distance": 1.0,
+        "enabled": true,
+        "awareness": {
+          "mode": "perceptive",
+          "vision_range": 4.0,
+          "fov_degrees": 150.0,
+          "initial_facing_degrees": 0.0,
+          "memory_ticks": 90,
+          "search_ticks": 120,
+          "search_turn_degrees_per_second": 90.0,
+          "hearing": {
+            "range": 12.0
+          }
+        }
+      },
+      "vitality": {
+        "initial": 100,
+        "maximum": 100,
+        "scale": 1
+      },
+      "faction": "team"
+    },
+    {
+      "id": "arremessador",
+      "name": "arremessador",
+      "transform": {
+        "position": [
+          4.0,
+          0.9,
+          -6.0
+        ],
+        "size": [
+          0.6,
+          1.8,
+          0.6
+        ]
+      },
+      "color": [
+        0.3,
+        0.8,
+        0.4
+      ],
+      "body": "fixed"
+    }
+  ],
+  "spatial_network": {
+    "nodes": [],
+    "links": []
+  },
+  "mechanics": {
+    "version": 1,
+    "body_templates": [
+      {
+        "id": "cubo_gelo",
+        "tags": [
+          "gelo"
+        ],
+        "representation": "point",
+        "shape": {
+          "kind": "box",
+          "half_extents": [
+            0.1,
+            0.1,
+            0.1
+          ]
+        },
+        "mass_kg": 2.0,
+        "gravity_scale": 0.0,
+        "remove_on_impact": true,
+        "color": [
+          0.7,
+          0.9,
+          1.0
+        ]
+      }
+    ]
+  },
+  "influence": {
+    "version": 1,
+    "natures": [
+      "concussao",
+      "elemental",
+      "elemental.gelo",
+      "elemental.fogo",
+      "bebida"
+    ],
+    "bars": [
+      {
+        "id": "vida",
+        "storage": {
+          "kind": "vitality"
+        }
+      },
+      {
+        "id": "escudo",
+        "capacity": 30,
+        "initial": 30
+      },
+      {
+        "id": "vontade_coca",
+        "capacity": 100,
+        "initial": 40,
+        "rate": {
+          "delta": 1,
+          "every_ticks": 60
+        },
+        "thresholds": [
+          {
+            "id": "quer_coca",
+            "value": 50,
+            "direction": "rising"
+          },
+          {
+            "id": "satisfeito",
+            "value": 10,
+            "direction": "falling"
+          }
+        ]
+      }
+    ],
+    "profiles": [
+      {
+        "id": "humano",
+        "bars": [
+          "vida",
+          "vontade_coca"
+        ],
+        "routes": [
+          {
+            "nature": "concussao",
+            "bar": "vida"
+          },
+          {
+            "nature": "elemental",
+            "bar": "vida"
+          },
+          {
+            "nature": "bebida",
+            "bar": "vontade_coca"
+          }
+        ],
+        "interface": [
+          {
+            "kind": "zone",
+            "name": "cabeca",
+            "min_height": 0.55,
+            "max_height": 1.0,
+            "multiplier": 1.5
+          }
+        ]
+      },
+      {
+        "id": "homem_das_neves",
+        "bars": [
+          "vida"
+        ],
+        "routes": [
+          {
+            "nature": "concussao",
+            "bar": "vida"
+          },
+          {
+            "nature": "elemental",
+            "bar": "vida"
+          }
+        ],
+        "interface": [
+          {
+            "kind": "zone",
+            "name": "cabeca",
+            "min_height": 0.55,
+            "max_height": 1.0,
+            "multiplier": 1.5
+          }
+        ],
+        "reception": [
+          {
+            "nature": "elemental.gelo",
+            "polarity": "subtract",
+            "operation": {
+              "op": "resist",
+              "percent": 80
+            }
+          }
+        ]
+      },
+      {
+        "id": "cavaleiro",
+        "bars": [
+          "vida",
+          "escudo"
+        ],
+        "routes": [
+          {
+            "nature": "concussao",
+            "bar": "vida"
+          },
+          {
+            "nature": "elemental",
+            "bar": "vida"
+          }
+        ],
+        "interface": [
+          {
+            "kind": "zone",
+            "name": "cabeca",
+            "min_height": 0.55,
+            "max_height": 1.0,
+            "multiplier": 1.5
+          }
+        ],
+        "layers": [
+          {
+            "bar": "escudo",
+            "protects": "vida"
+          }
+        ]
+      },
+      {
+        "id": "arremessador",
+        "emission": [
+          {
+            "multiplier": 1.1,
+            "causes": [
+              "contact"
+            ],
+            "role": "instigator"
+          }
+        ]
+      },
+      {
+        "id": "cubo_gelo",
+        "attributes": {
+          "frio": 2.0
+        },
+        "emitters": [
+          {
+            "id": "impacto_gelado",
+            "when": {
+              "kind": "contact",
+              "min_speed": 3.0
+            },
+            "components": [
+              {
+                "natures": [
+                  "concussao"
+                ],
+                "amount": {
+                  "kind": "product",
+                  "terms": [
+                    {
+                      "kind": "literal",
+                      "value": 0.4
+                    },
+                    {
+                      "kind": "context",
+                      "name": "kinetic_energy"
+                    }
+                  ]
+                }
+              },
+              {
+                "natures": [
+                  "elemental.gelo"
+                ],
+                "amount": {
+                  "kind": "product",
+                  "terms": [
+                    {
+                      "kind": "literal",
+                      "value": 5
+                    },
+                    {
+                      "kind": "attribute",
+                      "name": "frio"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "holders": [
+      {
+        "subject": {
+          "kind": "entity",
+          "id": "humano"
+        },
+        "profile": "humano"
+      },
+      {
+        "subject": {
+          "kind": "entity",
+          "id": "homem_das_neves"
+        },
+        "profile": "homem_das_neves"
+      },
+      {
+        "subject": {
+          "kind": "entity",
+          "id": "cavaleiro"
+        },
+        "profile": "cavaleiro"
+      },
+      {
+        "subject": {
+          "kind": "entity",
+          "id": "arremessador"
+        },
+        "profile": "arremessador"
+      },
+      {
+        "subject": {
+          "kind": "body_tag",
+          "tag": "gelo"
+        },
+        "profile": "cubo_gelo"
+      }
+    ]
+  }
+}

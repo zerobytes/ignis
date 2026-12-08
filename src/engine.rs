@@ -60,6 +60,9 @@ pub enum SceneEdit {
     SetMechanics {
         document: std::sync::Arc<crate::mechanics::Document>,
     },
+    SetInfluence {
+        document: std::sync::Arc<crate::influence::Document>,
+    },
     SetParticles {
         document: std::sync::Arc<crate::particles::Document>,
     },
@@ -157,6 +160,10 @@ pub enum Command {
     /// Media, thrown bodies, ropes and their event stream.
     Mechanics {
         operation: Box<crate::mechanics::Operation>,
+    },
+    /// Influence pipeline: natures, bars, reception, layers, emitters, explicit packets and receipts.
+    Influence {
+        operation: Box<crate::influence::Operation>,
     },
     Particles {
         operation: Box<crate::particles::Operation>,
@@ -1120,6 +1127,8 @@ mod wind;
 
 #[path = "engine_mechanics.rs"]
 mod mechanics;
+#[path = "engine_influence.rs"]
+mod influence;
 
 #[path = "engine_particles.rs"]
 mod particles;
@@ -1276,6 +1285,11 @@ impl Engine {
                 "Continuous execution has no complete replay history",
             ));
         }
+        if self.simulation.influence.explicit_total > 0 {
+            return Err(invalid(
+                "Explicit influence packets are not yet recorded in replays; reset before exporting",
+            ));
+        }
         if self.simulation.mechanics.actions_total > 0 {
             return Err(invalid(
                 "Mechanics actions are not yet recorded in replays; reset before exporting",
@@ -1353,6 +1367,12 @@ impl Engine {
                         scene.version = scene.version.max(crate::mechanics::SCENE_VERSION);
                     }
                     scene.mechanics = document;
+                }
+                SceneEdit::SetInfluence { document } => {
+                    if !document.is_empty() {
+                        scene.version = scene.version.max(crate::influence::SCENE_VERSION);
+                    }
+                    scene.influence = document;
                 }
                 SceneEdit::SetBotanySeason {world,recipes,document} => {
                     crate::botany::seasons::apply_scene(&mut scene,world,recipes,document)?;
@@ -3316,6 +3336,9 @@ impl Engine {
         if let Command::Mechanics { operation } = &request.command {
             return self.mechanics_command(operation);
         }
+        if let Command::Influence { operation } = &request.command {
+            return self.influence_command(operation);
+        }
         if let Command::Particles { operation } = &request.command {
             return self.particles_command(operation);
         }
@@ -4859,6 +4882,7 @@ impl Engine {
             }
             Command::Wind { .. } => unreachable!("wind command handled before dispatch"),
             Command::Mechanics { .. } => unreachable!("mechanics command handled before dispatch"),
+            Command::Influence { .. } => unreachable!("influence command handled before dispatch"),
             Command::OpenWindow { .. } => {
                 return Err(invalid("Opening a window requires the host service"));
             }
