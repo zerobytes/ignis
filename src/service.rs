@@ -509,12 +509,12 @@ impl Service {
         {
             return Err(invalid("Inspection flight is offline only"));
         }
-        if matches!(&request.command, Command::Mechanics { .. })
+        if matches!(&request.command, Command::Mechanics { .. } | Command::Granular { .. })
             && (self.remote_client() || self.network_host.is_some())
         {
-            return Err(invalid("Mechanics require the offline local world"));
+            return Err(invalid("Mechanics and granular worlds require the offline local world"));
         }
-        if !self.engine.scene.mechanics.is_empty()
+        if (!self.engine.scene.mechanics.is_empty() || !self.engine.scene.granular.is_empty())
             && matches!(
                 &request.command,
                 Command::SaveCheckpoint { .. }
@@ -526,7 +526,7 @@ impl Service {
             )
         {
             return Err(invalid(
-                "Mechanics (media, thrown bodies, ropes) are not yet saved in checkpoints, replicated or planetary",
+                "Mechanics (media, thrown bodies, ropes) and granular stones are not yet saved in checkpoints, replicated or planetary",
             ));
         }
 

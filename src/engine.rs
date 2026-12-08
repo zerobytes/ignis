@@ -60,6 +60,9 @@ pub enum SceneEdit {
     SetMechanics {
         document: std::sync::Arc<crate::mechanics::Document>,
     },
+    SetGranular {
+        document: std::sync::Arc<crate::granular::document::Document>,
+    },
     SetParticles {
         document: std::sync::Arc<crate::particles::Document>,
     },
@@ -157,6 +160,10 @@ pub enum Command {
     /// Media, thrown bodies, ropes and their event stream.
     Mechanics {
         operation: Box<crate::mechanics::Operation>,
+    },
+    /// Granular stones: many convex bodies with contact, stacking and removal.
+    Granular {
+        operation: Box<crate::granular::document::Operation>,
     },
     Particles {
         operation: Box<crate::particles::Operation>,
@@ -1120,6 +1127,8 @@ mod wind;
 
 #[path = "engine_mechanics.rs"]
 mod mechanics;
+#[path = "engine_granular.rs"]
+mod granular;
 
 #[path = "engine_particles.rs"]
 mod particles;
@@ -1281,6 +1290,11 @@ impl Engine {
                 "Mechanics actions are not yet recorded in replays; reset before exporting",
             ));
         }
+        if self.simulation.granular.actions_total > 0 {
+            return Err(invalid(
+                "Granular actions are not yet recorded in replays; reset before exporting",
+            ));
+        }
         Ok(self.replay())
     }
     pub fn guard(&self, revision: Option<u64>) -> Result<()> {
@@ -1347,6 +1361,12 @@ impl Engine {
                     document.validate()?;
                     scene.version = scene.version.max(crate::wind::SCENE_VERSION);
                     scene.wind = document;
+                }
+                SceneEdit::SetGranular { document } => {
+                    if !document.is_empty() {
+                        scene.version = scene.version.max(crate::granular::document::SCENE_VERSION);
+                    }
+                    scene.granular = document;
                 }
                 SceneEdit::SetMechanics { document } => {
                     if !document.is_empty() {
@@ -1854,6 +1874,9 @@ impl Engine {
                 .render_excluding(meshes, lod_camera, &frame.meshes.source, &self.mesh_lods.botanical)
         };
         let meshes = lod_document.as_deref().unwrap_or(meshes);
+        // Live stones are instances of shared template assets, rebuilt per frame.
+        let granular_document = self.simulation.granular_meshes(meshes);
+        let meshes = granular_document.as_ref().unwrap_or(meshes);
         let scene = self.simulation.definitions();
         frame.meshes.update_aerodynamic(
             meshes,
@@ -1971,6 +1994,7 @@ impl Engine {
                 }),
         );
         self.simulation.mechanics_boxes(&mut frame.boxes);
+        self.simulation.granular_boxes(&mut frame.boxes);
         for shot in &self.simulation.abilities.state.projectiles.active {
             frame.boxes.push(crate::render::RenderBox {
                 geometry: Default::default(),
@@ -3315,6 +3339,9 @@ impl Engine {
         }
         if let Command::Mechanics { operation } = &request.command {
             return self.mechanics_command(operation);
+        }
+        if let Command::Granular { operation } = &request.command {
+            return self.granular_command(operation);
         }
         if let Command::Particles { operation } = &request.command {
             return self.particles_command(operation);
@@ -4859,6 +4886,7 @@ impl Engine {
             }
             Command::Wind { .. } => unreachable!("wind command handled before dispatch"),
             Command::Mechanics { .. } => unreachable!("mechanics command handled before dispatch"),
+            Command::Granular { .. } => unreachable!("granular command handled before dispatch"),
             Command::OpenWindow { .. } => {
                 return Err(invalid("Opening a window requires the host service"));
             }

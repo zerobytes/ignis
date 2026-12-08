@@ -17,6 +17,7 @@ struct Input {
     pairs: Vec<(usize, usize)>,
     origins: Vec<(Vec3, Quat)>,
     poses: Vec<na::Isometry3<f32>>,
+    templates: Vec<u16>,
     margin: f32,
 }
 
@@ -29,7 +30,7 @@ struct Job {
 type Reply = (usize, Vec<Contact>, Result<()>);
 
 pub(super) struct Pool {
-    shape: SharedShape,
+    shapes: Arc<Vec<SharedShape>>,
     senders: Vec<mpsc::Sender<Job>>,
     threads: Vec<JoinHandle<()>>,
     receiver: mpsc::Receiver<Reply>,
@@ -39,7 +40,7 @@ pub(super) struct Pool {
 
 fn collect(
     input: &Input,
-    shape: &SharedShape,
+    shapes: &[SharedShape],
     range: Range<usize>,
     out: &mut Vec<Contact>,
 ) -> Result<()> {
@@ -47,9 +48,9 @@ fn collect(
     for &(a, b) in &input.pairs[range] {
         if let Some(c) = query::contact(
             &input.poses[a],
-            shape.as_ref(),
+            shapes[input.templates[a] as usize].as_ref(),
             &input.poses[b],
-            shape.as_ref(),
+            shapes[input.templates[b] as usize].as_ref(),
             input.margin,
         )
         .map_err(|_| anyhow!("Unsupported stone contact"))?
@@ -74,11 +75,15 @@ impl Pool {
     pub(super) fn worker_limit(&self) -> usize {
         self.senders.len()
     }
-    pub(super) fn new(shape: SharedShape) -> Result<Self> {
+    pub(super) fn shape(&self, template: u16) -> &SharedShape {
+        &self.shapes[template as usize]
+    }
+    pub(super) fn new(shapes: Vec<SharedShape>) -> Result<Self> {
+        let shapes = Arc::new(shapes);
         let count = thread::available_parallelism().map_or(1, |n| usize::from(n).min(4));
         let (result_tx, receiver) = mpsc::channel();
         let mut pool = Self {
-            shape: shape.clone(),
+            shapes: shapes.clone(),
             senders: vec![],
             threads: vec![],
             receiver,
@@ -87,14 +92,14 @@ impl Pool {
         };
         for index in 0..count {
             let (tx, rx) = mpsc::channel::<Job>();
-            let shape = shape.clone();
+            let shapes = shapes.clone();
             let result_tx = result_tx.clone();
             let handle = thread::Builder::new()
                 .name(format!("stone-contact-{index}"))
                 .spawn(move || {
                     while let Ok(mut job) = rx.recv() {
                         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                            collect(&job.input, &shape, job.range.clone(), &mut job.output)
+                            collect(&job.input, &shapes, job.range.clone(), &mut job.output)
                         }))
                         .unwrap_or_else(|_| Err(anyhow!("Stone contact worker panicked")));
                         // Release shared input before acknowledging completion so the
@@ -115,6 +120,7 @@ impl Pool {
         &mut self,
         pairs: &[(usize, usize)],
         origins: &[(Vec3, Quat)],
+        templates: &[u16],
         margin: f32,
         requested_workers: usize,
         output: &mut Vec<Contact>,
@@ -123,13 +129,12 @@ impl Pool {
         self.input.pairs.extend_from_slice(pairs);
         self.input.origins.clear();
         self.input.origins.extend_from_slice(origins);
+        self.input.templates.clear();
+        self.input.templates.extend_from_slice(templates);
         self.input.poses.clear();
-        self.input.poses.extend(origins.iter().map(|&(p, q)| {
-            na::Isometry3::from_parts(
-                na::Translation3::new(p.x, p.y, p.z),
-                na::UnitQuaternion::new_normalize(na::Quaternion::new(q.w, q.x, q.y, q.z)),
-            )
-        }));
+        self.input
+            .poses
+            .extend(origins.iter().map(|&(p, q)| super::solver::isometry(p, q)));
         self.input.margin = margin;
         let workers = if pairs.len() < 512 {
             1
@@ -138,7 +143,7 @@ impl Pool {
         };
         output.clear();
         if workers == 1 {
-            collect(&self.input, &self.shape, 0..pairs.len(), output)?;
+            collect(&self.input, &self.shapes, 0..pairs.len(), output)?;
             return Ok(1);
         }
         let input = Arc::new(std::mem::take(&mut self.input));

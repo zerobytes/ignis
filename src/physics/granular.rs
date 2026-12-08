@@ -1,0 +1,278 @@
+//! Granular stones inside the ordinary simulation: built from the scene's
+//! granular document, stepped once per tick after rigid bodies and mechanics,
+//! with events written to the shared mechanics event stream.
+use super::*;
+use crate::granular::{
+    document::{self as g, Action, Region},
+    solver::World,
+};
+use glam::Vec3;
+use serde_json::{Value, json};
+use std::sync::Arc;
+
+#[derive(Default)]
+pub(crate) struct Runtime {
+    pub document: Arc<g::Document>,
+    pub world: Option<World>,
+    pub pending: Vec<Action>,
+    /// Actions admitted since the simulation started; replay export refuses them.
+    pub actions_total: u64,
+    /// Set when the solver failed; the world stops stepping until reset.
+    pub halted: Option<String>,
+}
+impl Runtime {
+    pub fn is_active(&self) -> bool {
+        !self.document.is_empty()
+    }
+}
+
+const GRANULAR_TAG: &str = "granular";
+
+impl Simulation {
+    pub(crate) fn insert_granular(&mut self) {
+        let document = self.scene.granular.clone();
+        self.granular = Runtime {
+            document: document.clone(),
+            ..Default::default()
+        };
+        if document.is_empty() {
+            return;
+        }
+        match World::new(&document) {
+            Ok(world) => self.granular.world = Some(world),
+            Err(error) => self.granular.halted = Some(error.to_string()),
+        }
+    }
+
+    pub(crate) fn queue_granular(&mut self, actions: &[Action]) -> crate::model::Result<()> {
+        if self.granular.pending.len() + actions.len() > g::MAX_ACTIONS_PER_TICK {
+            return Err(crate::model::invalid("At most64 granular actions per tick"));
+        }
+        self.granular.pending.extend_from_slice(actions);
+        self.granular.actions_total += actions.len() as u64;
+        Ok(())
+    }
+
+    fn apply_granular_actions(&mut self) {
+        let document = self.granular.document.clone();
+        let actions = std::mem::take(&mut self.granular.pending);
+        let Some(world) = self.granular.world.as_mut() else {
+            return;
+        };
+        for action in actions {
+            match action {
+                Action::Remove {
+                    region,
+                    materials,
+                    limit,
+                    cause,
+                } => {
+                    world.remove_region(&document, &region, &materials, limit, cause.as_deref());
+                }
+                Action::RemoveRay {
+                    origin,
+                    direction,
+                    radius,
+                    cause,
+                } => {
+                    let origin = Vec3::from(origin) / world.unit_m;
+                    if let Some((index, _)) = world.pick(origin, Vec3::from(direction)) {
+                        world.remove(index, radius, cause.as_deref());
+                    }
+                }
+                Action::Impulse {
+                    center,
+                    radius,
+                    speed,
+                    up,
+                } => {
+                    world.impulse(Vec3::from(center), radius, speed, up);
+                }
+                Action::Spawn {
+                    generator,
+                    count,
+                    above_pile,
+                } => {
+                    let g = document.generator(&generator).expect("validated generator");
+                    world.spawn(&document, g, count.unwrap_or(g.count), above_pile);
+                }
+            }
+        }
+    }
+
+    pub(crate) fn granular_after_step(&mut self) {
+        if !self.granular.is_active() || self.granular.halted.is_some() {
+            return;
+        }
+        self.apply_granular_actions();
+        let Some(world) = self.granular.world.as_mut() else {
+            return;
+        };
+        let mut failure = None;
+        for _ in 0..world.steps_per_tick {
+            if let Err(error) = world.step() {
+                failure = Some(error.to_string());
+                break;
+            }
+        }
+        world.observe();
+        let events = std::mem::take(&mut world.events);
+        let tick = self.tick;
+        for e in events {
+            let material = &world.materials[e.material as usize];
+            let mut tags = material.tags.clone();
+            tags.push(GRANULAR_TAG.to_owned());
+            tags.push(material.id.clone());
+            let cause = e.cause.as_deref().map(|c| (c, &[][..]));
+            self.mechanics.push(
+                tick,
+                e.kind,
+                &format!("stone:{}", e.stone),
+                &tags,
+                cause,
+                e.position,
+                e.value,
+            );
+        }
+        if let Some(error) = failure {
+            self.granular.halted = Some(error);
+        }
+    }
+
+    fn stone_json(world: &World, s: &crate::granular::solver::Stone) -> Value {
+        let m = &world.materials[s.material as usize];
+        json!({"id":s.id,"template":world.templates[s.template as usize].id,"material":m.id,
+            "tags":m.tags,"position":(s.position*world.unit_m).to_array(),"rotation":s.rotation.to_array(),
+            "speed":s.velocity().length()*world.unit_m,"resting":s.resting()})
+    }
+
+    pub fn inspect_granular(&self, stones: bool, region: Option<&Region>, limit: u32) -> Value {
+        let r = &self.granular;
+        if !r.is_active() {
+            return json!({"active":false});
+        }
+        let Some(world) = &r.world else {
+            return json!({"active":true,"halted":r.halted});
+        };
+        let mut counts = vec![0usize; world.materials.len()];
+        for s in world.stones.iter().filter(|s| s.alive) {
+            counts[s.material as usize] += 1;
+        }
+        let materials: Vec<_> = world
+            .materials
+            .iter()
+            .zip(&counts)
+            .map(|(m, n)| json!({"id":m.id,"tags":m.tags,"live":n}))
+            .collect();
+        let templates: Vec<_> = world
+            .templates
+            .iter()
+            .map(|t| json!({"id":t.id,"volume_m3":t.volume_m3,"vertices":t.geometry.positions.len()}))
+            .collect();
+        let st = &world.stats;
+        let mut out = json!({
+            "active":true,"halted":r.halted,"tick":self.tick,
+            "live":world.alive(),"capacity":world.capacity,"removed_total":world.removed_total,
+            "materials":materials,"templates":templates,
+            "unit_m":world.unit_m,"steps_per_tick":world.steps_per_tick,"step_seconds":world.step_seconds,
+            "top_m":world.top_m(),"pending_actions":r.pending.len(),"actions_total":r.actions_total,
+            "stats":{"physics_ms_last_step":st.milliseconds,"moving":st.moving,
+                "contact_corrections_last_step":st.contacts,"candidate_pairs_last_step":st.candidates,
+                "maximum_penetration_m":st.maximum_penetration*world.unit_m,
+                "simulated_seconds":st.simulated_seconds,"query_workers":st.workers,
+                "broadphase_ms":st.broadphase_ms,"narrowphase_ms":st.narrowphase_ms},
+        });
+        if stones {
+            let listed: Vec<_> = world
+                .stones
+                .iter()
+                .filter(|s| {
+                    s.alive
+                        && region.is_none_or(|g| g.contains((s.position * world.unit_m).to_array()))
+                })
+                .take(limit as usize)
+                .map(|s| Self::stone_json(world, s))
+                .collect();
+            out["stones"] = json!(listed);
+        }
+        out
+    }
+
+    /// First stone hit by a ray given in meters.
+    pub fn pick_granular(&self, origin: [f32; 3], direction: [f32; 3]) -> Value {
+        let Some(world) = &self.granular.world else {
+            return json!({"hit":null});
+        };
+        let origin = Vec3::from(origin) / world.unit_m;
+        match world.pick(origin, Vec3::from(direction)) {
+            Some((index, distance)) => json!({"hit":Self::stone_json(world, &world.stones[index]),
+                "distance_m":distance*world.unit_m}),
+            None => json!({"hit":null}),
+        }
+    }
+
+    /// Scene meshes plus one instance per live stone, or `None` without stones.
+    pub(crate) fn granular_meshes(
+        &self,
+        base: &crate::meshes::Document,
+    ) -> Option<crate::meshes::Document> {
+        let world = self.granular.world.as_ref()?;
+        let document = &self.granular.document;
+        let mut out = base.clone();
+        let asset = |t: usize, m: usize| format!("granular/{t}/{m}");
+        for (t, template) in world.templates.iter().enumerate() {
+            for (m, material) in document.materials.iter().enumerate() {
+                out.assets.push(crate::meshes::Asset {
+                    id: asset(t, m),
+                    geometry: template.geometry.clone(),
+                    shading: crate::meshes::Shading::Flat,
+                    material: crate::materials::Material {
+                        reflectance: Some(crate::materials::Reflectance {
+                            roughness: material.roughness,
+                            f0: 0.04,
+                            metallic: material.metallic,
+                        }),
+                        ..Default::default()
+                    },
+                    rig: None,
+                    clips: vec![],
+                });
+            }
+        }
+        out.instances.reserve(world.alive());
+        for s in world.stones.iter().filter(|s| s.alive) {
+            // Small per-stone tint so neighbors of one material stay distinguishable.
+            let tint = 0.88 + (s.id.wrapping_mul(17) % 31) as f32 * 0.007;
+            let color = document.materials[s.material as usize].color;
+            out.instances.push(crate::meshes::Instance {
+                id: format!("stone:{}", s.id),
+                asset: asset(s.template as usize, s.material as usize),
+                position: (s.position * world.unit_m).to_array(),
+                rotation: s.rotation.to_array(),
+                scale: world.unit_m,
+                color: color.map(|c| c * tint),
+                playback: None,
+                attachment: None,
+            });
+        }
+        Some(out)
+    }
+
+    pub(crate) fn granular_boxes(&self, out: &mut Vec<crate::render::RenderBox>) {
+        let c = &self.granular.document.container;
+        if !self.granular.is_active() || !c.visible {
+            return;
+        }
+        out.push(crate::render::RenderBox {
+            geometry: Default::default(),
+            position: [
+                (c.min[0] + c.max[0]) * 0.5,
+                // Top 3 mm above the floor plane so it does not fight a scene ground at the same height.
+                c.min[1] - 0.047,
+                (c.min[2] + c.max[2]) * 0.5,
+            ],
+            size: [c.max[0] - c.min[0], 0.1, c.max[2] - c.min[2]],
+            color: c.color,
+        });
+    }
+}

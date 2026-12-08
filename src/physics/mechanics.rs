@@ -118,7 +118,7 @@ impl Runtime {
         !self.document.is_empty()
     }
     #[allow(clippy::too_many_arguments)]
-    fn push(
+    pub(crate) fn push(
         &mut self,
         tick: u64,
         kind: EventKind,
