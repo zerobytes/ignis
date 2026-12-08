@@ -1,6 +1,8 @@
 # Extension model — options for decision
 
-Status: **proposal, not decided.** This document prepares the decision required by
+Status: **direction confirmed (2026-12-08): option (a), with the three-layer
+model of the [vision](vision.md).** Open questions remain at the end. This
+document prepares the decision required by
 [vision principle 3](vision.md): developers must be able to create and modify
 effects, components and systems through Rust plugins, data, or both, without
 editing the engine.
@@ -95,14 +97,32 @@ Start with **(a)**. Every option needs a registry of named, serializable,
 schema-carrying types, so (a) is work that (b) and (c) would reuse rather than
 throw away. It also addresses the concrete gaps above with the smallest change.
 
-Proposed proof, matching the vision's own example: open `Effect` and `Delivery`
-to the registry, move the existing variants onto it, and implement a ballistic
-delivery (gravity, drag, bounce, optional tether) as if it were an external
-plugin. The model is accepted when a slow fireball, a grenade, a 7.62 mm round
-and a fishing hook are expressed through the same delivery with different
-parameters, inspected and shown through MCP.
+Following the [vision's three layers](vision.md#what-the-engine-provides-and-what-the-game-provides),
+the registry has two jobs, in this order of importance:
 
-## Questions for the decision
+1. **Ignis builds its own systems on it.** Rope, thrown body, volume and
+   ability are separate modules that combine through data, with no
+   use-case-specific code such as a "fishing rod".
+2. **Games attach their purpose.** A game mainly subscribes to engine events
+   and keeps its own state ("fish hooked"). Adding a new mechanism from a game
+   remains possible, but is the exception for what Ignis does not provide yet.
+
+Gaps for the first proof, beyond the closed enums: there are no ropes or
+gameplay joints (Rapier's `ImpulseJointSet` exists in `Simulation` but is never
+populated, `src/physics.rs:93`); an elastic rod solver exists only inside botany
+(`src/botany/dynamics.rs`); abilities cannot throw physical bodies; and volume
+enter/exit events (`src/trigger.rs:43`) cannot be subscribed to by game code.
+
+Proposed proof: rope and thrown-body mechanisms in the engine, abilities that
+use them, and subscribable events. It is accepted when a fishing rod and a
+harpoon are assembled from data plus a few event listeners, and a slow
+fireball, a grenade and a 7.62 mm round come from the same thrown-body
+delivery with different parameters, all inspected and shown through MCP.
+
+## Open questions
+
+First design under this model: [ropes, launched bodies, volumes and events](design/rope-and-launched-bodies.md).
+
 
 1. Is a rebuild per plugin acceptable for now (no hot reload of logic)?
 2. Should mods from untrusted authors be supported eventually? That would favour

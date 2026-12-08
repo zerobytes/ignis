@@ -33,6 +33,30 @@ systems, designed AI first and human second.
    must be able to open Ignis, open a scene, show a mesh and run the game in
    front of them.
 
+## What the engine provides and what the game provides
+
+A game is, as far as possible, a composition of data and configuration over
+tools that Ignis provides. Game code is needed only for two things: the game's
+own logic about the purpose of things, and whatever Ignis does not yet provide.
+
+1. **Mechanisms — Ignis.** Physical and simulation building blocks, complete
+   and fully parameterized: bodies with gravity, drag and bounce; ropes with
+   elasticity, length, breaking and reeling; any number of objects attached
+   anywhere along a rope; volumes such as water with buoyancy.
+2. **Gameplay composition — Ignis, configured by data.** Systems such as
+   abilities use the mechanisms ("throw a body tied to a rope from the hand",
+   "reel in", "release") and emit generic events ("an attached body entered a
+   volume tagged water", "rope tension exceeded a limit", "the rope broke").
+3. **Purpose — the game.** Data assembles a fishing rod from the rope tool: a
+   30 m line, its elasticity, a hook at the end, a float 1 m above it. Game code
+   subscribes to events and connects them to its own logic ("the hook entered
+   the water" starts waiting for a fish). Another game builds a grappling hook,
+   a lasso, a harpoon or a tow line from the same tool.
+
+The engine's job is therefore to provide rich, fully parameterized tools. Use
+cases such as the fishing rod, the grenade or the rifle round are guides for
+finding the parameters a tool needs, never reasons for a special case.
+
 ## Using this document
 
 Every design decision and change is checked against these principles. Where
