@@ -13,6 +13,8 @@ pub const MAX_CAPACITY: u32 = 20_000;
 pub const MAX_TEMPLATES: usize = 16;
 pub const MAX_MATERIALS: usize = 32;
 pub const MAX_GENERATORS: usize = 32;
+/// Loose stones are many; keep their meshes light.
+pub const MAX_ROCK_DETAIL: u8 = 3;
 pub const MAX_HULL_POINTS: usize = 256;
 pub const MAX_ACTIONS_PER_TICK: usize = 64;
 pub const MAX_INSPECT_STONES: u32 = 2000;
@@ -71,6 +73,12 @@ fn rest_speed() -> f32 {
 fn rest_seconds() -> f32 {
     0.5
 }
+fn sleep_seconds() -> f32 {
+    1.
+}
+fn kill_below() -> f32 {
+    -100.
+}
 fn container_color() -> [f32; 3] {
     [0.16, 0.19, 0.18]
 }
@@ -97,8 +105,10 @@ pub struct Document {
     /// Physical and visual properties; `tags` are reported in events.
     #[serde(default)]
     pub materials: Vec<Material>,
-    #[serde(default)]
-    pub container: Container,
+    /// Optional box with a floor and walls. Without it stones rest on the
+    /// scene's own colliders (ground, terrain, surfaces, bodies).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub container: Option<Container>,
     /// Seeded placements. `on_start` generators run when the simulation starts;
     /// the `spawn` action runs any generator again.
     #[serde(default)]
@@ -113,7 +123,7 @@ impl Default for Document {
             capacity: capacity(),
             templates: vec![],
             materials: vec![],
-            container: Container::default(),
+            container: None,
             generators: vec![],
             solver: Solver::default(),
         }
@@ -140,6 +150,9 @@ pub enum Shape {
     ChamferedBox { extents: [f32; 3], bevel: f32 },
     /// Convex hull of the given points (4..=256). Units are arbitrary.
     Hull { points: Vec<[f32; 3]> },
+    /// Procedural rock (see `rocks`). Its render mesh keeps the detail; contacts
+    /// use its convex hull. `size` rescales its largest extent.
+    Rock { recipe: crate::rocks::Recipe },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
@@ -171,7 +184,8 @@ pub struct Material {
 
 /// Axis-aligned container in meters: a floor at `min.y` and, with `walls`,
 /// four vertical walls at the x/z limits. Stones that leave the box by more
-/// than 10 m are removed with cause `out_of_bounds`.
+/// than 10 m are removed with cause `out_of_bounds`. Scene colliders still
+/// apply inside it.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Container {
@@ -260,6 +274,17 @@ pub struct Solver {
     /// Time a stone must stay still before `came_to_rest`, seconds.
     #[serde(default = "rest_seconds")]
     pub rest_seconds: f32,
+    /// Still time after which a stone sleeps (stops integrating and is held
+    /// by its neighbours until something disturbs it), seconds. 0 disables.
+    #[serde(default = "sleep_seconds")]
+    pub sleep_seconds: f32,
+    /// Collide with the scene's colliders: static geometry, terrain, bodies
+    /// and characters. Dynamic bodies receive the reaction impulses.
+    #[serde(default = "yes")]
+    pub collide_scene: bool,
+    /// Stones below this height (meters) leave the world as `out_of_bounds`.
+    #[serde(default = "kill_below")]
+    pub kill_below: f32,
 }
 impl Default for Solver {
     fn default() -> Self {
@@ -273,6 +298,9 @@ impl Default for Solver {
             query_workers: 0,
             rest_speed: rest_speed(),
             rest_seconds: rest_seconds(),
+            sleep_seconds: sleep_seconds(),
+            collide_scene: true,
+            kill_below: kill_below(),
         }
     }
 }
@@ -466,6 +494,8 @@ impl Document {
             || !bounded(s.angular_damping, 0., 10.)
             || !bounded(s.rest_speed, 0., 10.)
             || !bounded(s.rest_seconds, 0., 60.)
+            || !bounded(s.sleep_seconds, 0., 600.)
+            || !bounded(s.kill_below, -MAX_COORDINATE, MAX_COORDINATE)
         {
             return Err(invalid(
                 "Granular version1, capacity1..20000, templates1..16, materials1..32, generators<=32, iterations1..16, substeps1..8, steps_per_tick0..16, query_workers0..8, gravity0..50, damping0..10, rest_speed0..10, rest_seconds0..60",
@@ -487,6 +517,18 @@ impl Document {
                         && points
                             .iter()
                             .all(|p| p.iter().all(|v| bounded(*v, -1e3, 1e3)))
+                }
+                Shape::Rock { recipe } => {
+                    recipe
+                        .validate()
+                        .map_err(|e| invalid(format!("Template {}: {}", t.id, e)))?;
+                    if recipe.resolve().detail > MAX_ROCK_DETAIL {
+                        return Err(invalid(format!(
+                            "Template {}: loose rock detail is at most {MAX_ROCK_DETAIL}",
+                            t.id
+                        )));
+                    }
+                    true
                 }
             };
             let linear_ok = t
@@ -539,12 +581,13 @@ impl Document {
                 )));
             }
         }
-        let c = &self.container;
-        if !ordered(c.min, c.max) || !c.color.iter().all(|v| bounded(*v, 0., 1.)) {
-            return Err(invalid("Container: min<max within ±100 km"));
-        }
-        if (0..3).any(|a| c.max[a] - c.min[a] > 2000.) {
-            return Err(invalid("Container: each side at most 2 km"));
+        if let Some(c) = &self.container {
+            if !ordered(c.min, c.max) || !c.color.iter().all(|v| bounded(*v, 0., 1.)) {
+                return Err(invalid("Container: min<max within ±100 km"));
+            }
+            if (0..3).any(|a| c.max[a] - c.min[a] > 2000.) {
+                return Err(invalid("Container: each side at most 2 km"));
+            }
         }
         let mut ids = BTreeSet::new();
         for g in &self.generators {
@@ -563,6 +606,7 @@ impl Document {
                     .any(|w| self.material(&w.material).is_none() || !bounded(w.weight, 0., 1e6))
                 || g.materials.iter().map(|w| w.weight).sum::<f32>() <= 0.
                 || !ordered(g.min, g.max)
+                || (0..3).any(|a| g.max[a] - g.min[a] > 2000.)
                 || !(1..=self.capacity).contains(&g.count)
                 || !bounded(g.spacing, 1., 10.)
                 || !bounded(g.jitter, 0., 0.5)
@@ -572,7 +616,9 @@ impl Document {
                     g.id
                 )));
             }
-            if !(0..3).all(|a| g.min[a] >= c.min[a] && g.max[a] <= c.max[a]) {
+            if let Some(c) = &self.container
+                && !(0..3).all(|a| g.min[a] >= c.min[a] && g.max[a] <= c.max[a])
+            {
                 return Err(invalid(format!(
                     "Generator {}: region must lie inside the container",
                     g.id

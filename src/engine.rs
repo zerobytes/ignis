@@ -165,6 +165,10 @@ pub enum Command {
     Granular {
         operation: Box<crate::granular::document::Operation>,
     },
+    /// Procedural rocks: generate (read-only) or place a fixed rock mesh.
+    Rocks {
+        operation: Box<crate::rocks::Operation>,
+    },
     Particles {
         operation: Box<crate::particles::Operation>,
     },
@@ -3343,6 +3347,9 @@ impl Engine {
         if let Command::Granular { operation } = &request.command {
             return self.granular_command(operation);
         }
+        if let Command::Rocks { operation } = &request.command {
+            return self.rocks_command(operation);
+        }
         if let Command::Particles { operation } = &request.command {
             return self.particles_command(operation);
         }
@@ -4887,6 +4894,7 @@ impl Engine {
             Command::Wind { .. } => unreachable!("wind command handled before dispatch"),
             Command::Mechanics { .. } => unreachable!("mechanics command handled before dispatch"),
             Command::Granular { .. } => unreachable!("granular command handled before dispatch"),
+            Command::Rocks { .. } => unreachable!("rocks command handled before dispatch"),
             Command::OpenWindow { .. } => {
                 return Err(invalid("Opening a window requires the host service"));
             }

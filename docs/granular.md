@@ -20,19 +20,43 @@ The scene's optional `granular` document holds:
   and which `events` the material reports (`removed`, `came_to_rest`,
   `impact`, with `impact_speed`). Events are opt-in so large piles do not flood
   the stream.
-- `container`: floor at `min.y`, optional walls at the x/z limits. Stones more
-  than 10 m outside are removed with cause `out_of_bounds`.
+- `container` (optional): floor at `min.y`, optional walls at the x/z limits,
+  for a self-contained box. Without one, stones rest on the scene itself.
+  Stones more than 10 m outside the container, or below `solver.kill_below`
+  without one, are removed with cause `out_of_bounds`.
 - `generators`: seeded jittered grids inside a region, with weighted
   materials. `on_start` generators run when the simulation starts.
 - `solver`: iterations, substeps, steps per tick (0 = automatic from the
-  largest template size), gravity, damping, query threads, rest thresholds.
+  largest template size), gravity, damping, query threads, rest thresholds,
+  `sleep_seconds` (0 disables sleeping), `collide_scene`, `kill_below`.
 - `capacity`: live stones admitted (up to 20,000).
+
+## Scene coupling
+
+With `solver.collide_scene` (default on), every tick the runtime queries the
+Rapier colliders overlapping the stones' bounds (sensors excluded): fixed
+entities, terrain and mesh colliders, character controllers, dynamic entities
+and `mechanics` bodies. Each stone near a collider gets a contact plane from
+the exact convex query, resolved with friction like the container planes.
+Stones push dynamic bodies back: the reaction impulse is applied at the mean
+contact point, capped by the stone's momentum so penetration recovery does not
+launch bodies.
+
+`mechanics` media (water) give stones buoyancy and a linear drag toward
+the flow. `mechanics` explosions push stones outward with the same linear
+fall-off as for bodies, and wake sleeping ones.
+
+Resting stones fall asleep after `sleep_seconds` at rest: they stop
+integrating and act as fixed support for awake neighbours, and sleeping pairs
+skip contact queries. A stone wakes when an awake neighbour, a moving
+collider or a plane pushes into it, when a nearby stone is removed, or when an
+impulse or explosion reaches it.
 
 ## Command
 
 `engine_command` → `granular` with `op`:
 
-- `inspect` (optionally `stones`, `region`, `limit` ≤ 2000)
+- `inspect` (live, sleeping and scene-collider counts; optionally `stones`, `region`, `limit` ≤ 2000)
 - `replace` (paused scene; validates everything, resets the runtime)
 - `act`: `remove` (region sphere/box, material IDs or tags, limit nearest
   first, cause), `remove_ray` (first stone hit plus a radius), `impulse`,
@@ -46,13 +70,28 @@ tags = material tags plus `granular` and the material ID, `other` = removal
 cause. `Service::on_mechanics_event` subscriptions receive them, so a game can
 react, for example to `removed` stones tagged `ore`.
 
+## Performance (release, Apple Silicon, 22 cm stones, 3 steps per tick)
+
+| Stones | Falling together | Settling | At rest |
+| --- | --- | --- | --- |
+| 700 | 11 ms/tick | 14 ms/tick | 3.5 ms/tick |
+| 5,000 (6.4 m wide, 4 m deep) | 170 ms/tick | 157 ms/tick | 28 ms/tick |
+| 20,000 (12 m wide, 2.6 m deep) | 1.3 s/tick | 0.6 s/tick | 12 ms/tick |
+
+Resting piles are cheap because sleeping stones skip integration and pair
+queries; a mass collapse of thousands of stones runs below real time. Rest is
+judged over a window (position near an anchor), so jittering piles still fall
+asleep.
+
 ## Limits
 
-- Stones collide with each other and the container only; not yet with Rapier
-  bodies, characters, ropes or thrown bodies, nor with scene terrain.
+- Scene colliders are seen as one plane per stone and collider each tick, so
+  a stone straddling a sharp concave corner can rest slightly inside it.
+  Ropes do not yet collide with stones, and stones do not cast `point`
+  projectile hits.
 - Not in checkpoints, portable saves, replays or multiplayer; those commands
   refuse while a granular document exists. Scene edits reset the runtime.
-- Serial constraint solving on the CPU; no sleeping or islands yet. Live
+- Serial constraint solving on the CPU; sleeping instead of islands. Live
   stones are rebuilt into mesh instances every frame.
 - Impact detection uses the velocity change of a stone within one tick, an
   approximation of contact impulses.

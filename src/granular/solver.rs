@@ -19,6 +19,8 @@ const SKIN: f32 = 0.0004;
 const CONTACT_MARGIN: f32 = 0.08;
 /// Stones farther than this outside the container are removed (meters).
 const DOMAIN_MARGIN_M: f32 = 10.;
+/// Penetration (solver units) by an awake neighbour that wakes a sleeping stone.
+const WAKE_DEPTH: f32 = 0.01;
 
 #[derive(Clone, Copy)]
 pub(super) struct Contact {
@@ -54,9 +56,23 @@ pub struct Stone {
     still_ticks: u32,
     rest_reported: bool,
     impact_cooldown: u8,
+    /// Held in place until disturbed; skipped by integration.
+    sleeping: bool,
+    /// Where the current rest window started; jitter around it still counts as rest.
+    anchor: Vec3,
 }
 
 impl Stone {
+    pub fn sleeping(&self) -> bool {
+        self.sleeping
+    }
+    fn wake(&mut self) {
+        if self.sleeping {
+            self.sleeping = false;
+            self.still_ticks = 0;
+            self.anchor = self.position;
+        }
+    }
     fn inertia(&self, v: Vec3) -> Vec3 {
         self.rotation * (self.inverse_inertia * (self.rotation.conjugate() * v))
     }
@@ -122,12 +138,21 @@ pub struct TemplateData {
     inverse_inertia: Mat3,
     /// Volume in m³, for reporting mass.
     pub volume_m3: f32,
+    /// The same hull in meters, for queries against scene colliders.
+    meter_shape: SharedShape,
+    /// Hull vertices (solver units): plane contacts and bounds. The render
+    /// geometry may carry far more detail than the hull.
+    points: Vec<Vec3>,
+    /// Render with smooth normals (worn procedural rocks).
+    pub smooth: bool,
 }
 
 pub struct MaterialData {
     pub id: String,
     pub tags: Vec<String>,
     density_scale: f32,
+    /// kg/m³.
+    pub density: f32,
     pub friction: f32,
     events: [bool; 3],
     impact_speed: f32,
@@ -156,6 +181,40 @@ pub struct StoneEvent {
     pub cause: Option<String>,
 }
 
+/// A scene collider stones may touch this tick, posed in meters.
+pub struct External {
+    pub shape: SharedShape,
+    pub pose: na::Isometry3<f32>,
+    /// Bounds in solver units.
+    pub min: Vec3,
+    pub max: Vec3,
+    /// Moves (character, kinematic or dynamic body): may push sleeping stones.
+    pub movable: bool,
+    /// Receives reaction impulses.
+    pub dynamic: bool,
+    pub friction: f32,
+}
+
+/// A fluid volume in meters (from the mechanics media).
+pub struct Medium {
+    pub min: Vec3,
+    pub max: Vec3,
+    /// kg/m³.
+    pub density: f32,
+    pub drag_coefficient: f32,
+    /// m/s.
+    pub flow: Vec3,
+}
+
+/// A scene collider approximated as a plane near one stone (solver units).
+#[derive(Clone, Copy)]
+struct ExternalPlane {
+    stone: usize,
+    external: usize,
+    normal: Vec3,
+    offset: f32,
+}
+
 pub struct World {
     pub stones: Vec<Stone>,
     pub templates: Vec<TemplateData>,
@@ -174,13 +233,21 @@ pub struct World {
     pub capacity: usize,
     pub removed_total: u64,
     pub events: Vec<StoneEvent>,
+    /// Scene colliders near the stones; refreshed by the simulation each tick.
+    pub externals: Vec<External>,
+    /// Per external: accumulated impulse (N·s) and impulse-weighted point (m).
+    pub reactions: Vec<(Vec3, Vec3, f32)>,
+    pub media: Vec<Medium>,
+    pub collide_scene: bool,
+    sleep_ticks: u32,
+    external_planes: Vec<ExternalPlane>,
     gravity: f32,
     linear_damping: f32,
     angular_damping: f32,
     rest_speed: f32,
     rest_ticks: u32,
     /// Container in solver units.
-    floor: f32,
+    floor: Option<f32>,
     walls: Option<[f32; 4]>,
     domain_min: Vec3,
     domain_max: Vec3,
@@ -188,7 +255,7 @@ pub struct World {
     max_radius: f32,
     next_id: u64,
     spawn_calls: u64,
-    grid: HashMap<(i32, i32, i32), usize>,
+    grid: HashMap<(i32, i32, i32), usize, CellHash>,
     next: Vec<usize>,
     pairs: Vec<(usize, usize)>,
     contacts: Vec<Contact>,
@@ -210,6 +277,14 @@ fn template_data(t: &doc::Template, unit_m: f32) -> anyhow::Result<(TemplateData
                     rotation: Quat::IDENTITY.to_array(),
                     bevel: *bevel,
                 }])?;
+            for p in &mut g.positions {
+                *p = apply(*p);
+            }
+            g
+        }
+        doc::Shape::Rock { recipe } => {
+            let mut g = crate::rocks::generate(recipe)?.geometry;
+            g.material_coordinates = None;
             for p in &mut g.positions {
                 *p = apply(*p);
             }
@@ -256,6 +331,15 @@ fn template_data(t: &doc::Template, unit_m: f32) -> anyhow::Result<(TemplateData
     geometry.material_coordinates = Some(geometry.positions.clone());
     geometry.validate()?;
     let shape = hull(&geometry)?;
+    let points: Vec<Vec3> = shape
+        .as_convex_polyhedron()
+        .map(|c| {
+            c.points()
+                .iter()
+                .map(|p| Vec3::new(p.x, p.y, p.z))
+                .collect()
+        })
+        .unwrap_or_default();
     let mass = shape.mass_properties(1.);
     anyhow::ensure!(
         mass.inv_mass.is_finite() && mass.inv_mass > 0.,
@@ -272,6 +356,15 @@ fn template_data(t: &doc::Template, unit_m: f32) -> anyhow::Result<(TemplateData
         .iter()
         .map(|p| Vec3::from(*p).length())
         .fold(0., f32::max);
+    let meter_shape = {
+        let points: Vec<_> = geometry
+            .positions
+            .iter()
+            .map(|p| na::Point3::from((Vec3::from(*p) * unit_m).to_array()))
+            .collect();
+        SharedShape::convex_hull(&points)
+            .ok_or_else(|| anyhow::anyhow!("Template {}: invalid metric hull", t.id))?
+    };
     Ok((
         TemplateData {
             id: t.id.clone(),
@@ -280,6 +373,9 @@ fn template_data(t: &doc::Template, unit_m: f32) -> anyhow::Result<(TemplateData
             inverse_mass: mass.inv_mass,
             inverse_inertia,
             volume_m3: unit_m.powi(3) / mass.inv_mass,
+            meter_shape,
+            points,
+            smooth: matches!(&t.shape, doc::Shape::Rock { recipe } if recipe.smooth()),
         },
         shape,
     ))
@@ -308,6 +404,7 @@ impl World {
                 id: m.id.clone(),
                 tags: m.tags.clone(),
                 density_scale: m.density / 1000.,
+                density: m.density,
                 friction: m.friction,
                 events: [
                     m.events.contains(&EventKind::Removed),
@@ -318,10 +415,26 @@ impl World {
             })
             .collect();
         let max_radius = templates.iter().map(|t| t.radius).fold(0., f32::max);
-        let c = &document.container;
         let to_units = |p: [f32; 3]| Vec3::from(p) / unit_m;
-        let (min, max) = (to_units(c.min), to_units(c.max));
         let margin = Vec3::splat(DOMAIN_MARGIN_M / unit_m);
+        let (floor, walls, domain_min, domain_max) = match &document.container {
+            Some(c) => {
+                let (min, max) = (to_units(c.min), to_units(c.max));
+                (
+                    Some(min.y),
+                    c.walls.then_some([min.x, max.x, min.z, max.z]),
+                    (min - margin)
+                        .with_y((min.y - margin.y).max(document.solver.kill_below / unit_m)),
+                    max + margin,
+                )
+            }
+            None => (
+                None,
+                None,
+                Vec3::new(-1e5, document.solver.kill_below, -1e5) / unit_m,
+                Vec3::splat(1e5) / unit_m,
+            ),
+        };
         let steps_per_tick = document.steps_per_tick();
         let s = &document.solver;
         let pool = super::queries::Pool::new(shapes)?;
@@ -351,15 +464,27 @@ impl World {
             angular_damping: s.angular_damping,
             rest_speed: s.rest_speed,
             rest_ticks: (s.rest_seconds / crate::model::FIXED_DT).round() as u32,
-            floor: min.y,
-            walls: c.walls.then_some([min.x, max.x, min.z, max.z]),
-            domain_min: min - margin,
-            domain_max: max + margin,
+            floor,
+            walls,
+            domain_min,
+            domain_max,
+            externals: Vec::new(),
+            reactions: Vec::new(),
+            media: Vec::new(),
+            collide_scene: s.collide_scene,
+            sleep_ticks: if s.sleep_seconds > 0. {
+                ((s.sleep_seconds.max(s.rest_seconds)) / crate::model::FIXED_DT)
+                    .round()
+                    .max(1.) as u32
+            } else {
+                u32::MAX
+            },
+            external_planes: Vec::new(),
             cell: 2. * max_radius + CONTACT_MARGIN + 0.01,
             max_radius,
             next_id: 1,
             spawn_calls: 0,
-            grid: HashMap::new(),
+            grid: HashMap::default(),
             next: Vec::new(),
             pairs: Vec::new(),
             contacts: Vec::new(),
@@ -384,12 +509,38 @@ impl World {
             .iter()
             .filter(|s| s.alive)
             .map(|s| s.position.y)
-            .fold(self.floor, f32::max)
+            .fold(self.floor.unwrap_or(f32::NEG_INFINITY), f32::max)
+            .max(-1e5)
             * self.unit_m
     }
 
+    /// Bounds of the live stones in meters, grown by `margin_m`.
+    pub fn bounds_m(&self, margin_m: f32) -> Option<(Vec3, Vec3)> {
+        let mut alive = self.stones.iter().filter(|s| s.alive).peekable();
+        alive.peek()?;
+        let (min, max) = alive.fold(
+            (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY)),
+            |(a, b), s| (a.min(s.position), b.max(s.position)),
+        );
+        let grow = Vec3::splat(self.max_radius + margin_m / self.unit_m);
+        Some(((min - grow) * self.unit_m, (max + grow) * self.unit_m))
+    }
+
+    pub fn sleeping_count(&self) -> usize {
+        self.stones.iter().filter(|s| s.alive && s.sleeping).count()
+    }
+
+    /// Wake stones whose centers lie within `radius` of `center` (solver units).
+    fn wake_near(&mut self, center: Vec3, radius: f32) {
+        for s in self.stones.iter_mut().filter(|s| s.alive && s.sleeping) {
+            if s.position.distance_squared(center) <= radius * radius {
+                s.wake();
+            }
+        }
+    }
+
     /// Container floor and half extents for presentation, solver units.
-    pub fn floor(&self) -> f32 {
+    pub fn floor(&self) -> Option<f32> {
         self.floor
     }
     pub fn walls(&self) -> Option<[f32; 4]> {
@@ -473,8 +624,10 @@ impl World {
                 inverse_inertia: base_inertia / density,
                 observed_velocity: Vec3::ZERO,
                 still_ticks: 0,
+                anchor: position,
                 rest_reported: false,
                 impact_cooldown: 0,
+                sleeping: false,
             });
             self.next_id += 1;
         }
@@ -487,7 +640,11 @@ impl World {
             return;
         }
         s.alive = false;
+        let (position, template) = (s.position, s.template);
         self.removed_total += 1;
+        let reach = self.templates[template as usize].radius + 2. * self.max_radius;
+        self.wake_near(position, reach);
+        let s = &self.stones[index];
         if self.materials[s.material as usize].reports(EventKind::Removed) {
             self.events.push(StoneEvent {
                 kind: EventKind::Removed,
@@ -559,7 +716,34 @@ impl World {
                     (d.normalize_or_zero() + Vec3::Y * up) * (1. - distance / radius) * speed
                         / self.unit_m;
                 stone.rest_reported = false;
-                stone.still_ticks = 0;
+                stone.wake();
+                touched += 1;
+            }
+        }
+        touched
+    }
+
+    /// An explosion: impulse in N·s at `center_m`, falling linearly to zero at
+    /// `radius_m`, divided by each stone's mass.
+    pub fn explode(&mut self, center_m: Vec3, radius_m: f32, impulse: f32) -> usize {
+        let center = center_m / self.unit_m;
+        let radius = radius_m / self.unit_m;
+        let mut touched = 0;
+        for stone in self.stones.iter_mut().filter(|s| s.alive) {
+            let d = stone.position - center;
+            let distance = d.length();
+            if distance < radius {
+                let mass = self.materials[stone.material as usize].density
+                    * self.templates[stone.template as usize].volume_m3;
+                let direction = if distance > 1e-6 {
+                    d / distance
+                } else {
+                    Vec3::Y
+                };
+                stone.velocity +=
+                    direction * impulse * (1. - distance / radius) / mass / self.unit_m;
+                stone.rest_reported = false;
+                stone.wake();
                 touched += 1;
             }
         }
@@ -605,7 +789,13 @@ impl World {
             self.next[i] = self.grid.insert((c.x, c.y, c.z), i).unwrap_or(usize::MAX);
         }
         self.pairs.clear();
-        for (i, s) in self.stones.iter().enumerate().filter(|(_, s)| s.alive) {
+        // Only awake stones look for partners; sleeping pairs never interact.
+        for (i, s) in self
+            .stones
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| s.alive && !s.sleeping)
+        {
             let c = (s.position / cell).floor().as_ivec3();
             let ri = self.templates[s.template as usize].radius;
             for x in -1..=1 {
@@ -618,13 +808,15 @@ impl World {
                                 let reach = ri
                                     + self.templates[o.template as usize].radius
                                     + CONTACT_MARGIN;
-                                if j > i && s.position.distance_squared(o.position) < reach * reach
+                                if (j > i || o.sleeping)
+                                    && j != i
+                                    && s.position.distance_squared(o.position) < reach * reach
                                 {
                                     let (a_min, a_max) = self.contact_bounds[i];
                                     let (b_min, b_max) = self.contact_bounds[j];
                                     let gap = (a_min - b_max).max(b_min - a_max).max(Vec3::ZERO);
                                     if gap.length_squared() <= (CONTACT_MARGIN + 0.00001).powi(2) {
-                                        self.pairs.push((i, j));
+                                        self.pairs.push((i.min(j), i.max(j)));
                                     }
                                 }
                                 j = self.next[j];
@@ -639,18 +831,25 @@ impl World {
 
     fn prepare_contacts(&mut self) -> anyhow::Result<()> {
         let broadphase_started = Instant::now();
-        self.contact_bounds.clear();
-        for stone in &self.stones {
+        // Sleeping stones keep last step's bounds (they have not moved).
+        self.contact_bounds.resize(
+            self.stones.len(),
+            (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY)),
+        );
+        for (k, stone) in self.stones.iter().enumerate() {
+            if stone.sleeping && stone.alive && self.contact_bounds[k].0.x.is_finite() {
+                continue;
+            }
             let mut minimum = Vec3::splat(f32::INFINITY);
             let mut maximum = Vec3::splat(f32::NEG_INFINITY);
             if stone.alive {
-                for &vertex in &self.templates[stone.template as usize].geometry.positions {
-                    let p = stone.position + stone.rotation * Vec3::from(vertex);
+                for &vertex in &self.templates[stone.template as usize].points {
+                    let p = stone.position + stone.rotation * vertex;
                     minimum = minimum.min(p);
                     maximum = maximum.max(p);
                 }
             }
-            self.contact_bounds.push((minimum, maximum));
+            self.contact_bounds[k] = (minimum, maximum);
         }
         self.broadphase();
         self.stats.broadphase_ms += broadphase_started.elapsed().as_secs_f64() * 1000.;
@@ -671,6 +870,41 @@ impl World {
             &mut self.contacts,
         )?;
         self.stats.workers = self.stats.workers.max(workers);
+        self.external_planes.clear();
+        if self.collide_scene {
+            for (i, stone) in self.stones.iter().enumerate() {
+                if !stone.alive {
+                    continue;
+                }
+                let (min, max) = self.contact_bounds[i];
+                for (k, e) in self.externals.iter().enumerate() {
+                    if (stone.sleeping && !e.movable)
+                        || (min - e.max).max(e.min - max).max_element() > CONTACT_MARGIN
+                    {
+                        continue;
+                    }
+                    let shape = &self.templates[stone.template as usize].meter_shape;
+                    let Ok(Some(c)) = query::contact(
+                        &isometry(stone.position * self.unit_m, stone.rotation),
+                        shape.as_ref(),
+                        &e.pose,
+                        e.shape.as_ref(),
+                        CONTACT_MARGIN * self.unit_m,
+                    ) else {
+                        continue;
+                    };
+                    // Locally the collider is a plane through its witness point.
+                    let normal = -Vec3::from(<[f32; 3]>::from(*c.normal1));
+                    let point = Vec3::from(<[f32; 3]>::from(c.point2)) / self.unit_m;
+                    self.external_planes.push(ExternalPlane {
+                        stone: i,
+                        external: k,
+                        normal,
+                        offset: normal.dot(point),
+                    });
+                }
+            }
+        }
         self.stats.narrowphase_ms += narrow_started.elapsed().as_secs_f64() * 1000.;
         self.stats.contact_refreshes += 1;
         Ok(())
@@ -681,7 +915,7 @@ impl World {
             .iter()
             .zip(&self.contact_origins)
             .any(|(s, &(p, q))| {
-                if !s.alive {
+                if !s.alive || s.sleeping {
                     return false;
                 }
                 let cosine = s.rotation.dot(q).abs().min(1.);
@@ -702,9 +936,17 @@ impl World {
         self.stats.workers = 1;
         self.stats.broadphase_ms = 0.;
         self.stats.narrowphase_ms = 0.;
+        if self.reactions.len() != self.externals.len() {
+            self.reactions.clear();
+            self.reactions
+                .resize(self.externals.len(), (Vec3::ZERO, Vec3::ZERO, 0.));
+        }
         let dt = self.step_seconds / self.substeps as f32;
         let gravity = self.gravity / self.unit_m;
-        let mut planes = vec![(Vec3::Y, self.floor)];
+        let mut planes = Vec::with_capacity(5);
+        if let Some(floor) = self.floor {
+            planes.push((Vec3::Y, floor));
+        }
         if let Some([x0, x1, z0, z1]) = self.walls {
             planes.extend([
                 (Vec3::X, x0),
@@ -713,11 +955,27 @@ impl World {
                 (-Vec3::Z, -z1),
             ]);
         }
+        // Impulse (N·s) per solver-unit correction of one normalized mass.
+        let impulse_scale = 1000. * self.unit_m.powi(4) / dt;
+        let wake_speed = 4. * self.rest_speed / self.unit_m;
         for _ in 0..self.substeps {
-            for s in self.stones.iter_mut().filter(|s| s.alive) {
+            for s in self.stones.iter_mut().filter(|s| s.alive && !s.sleeping) {
                 s.previous_position = s.position;
                 s.previous_rotation = s.rotation;
                 s.velocity.y -= gravity * dt;
+                // Buoyancy and drag in fluid volumes, at the stone's center.
+                let center = s.position * self.unit_m;
+                for m in &self.media {
+                    if center.cmpge(m.min).all() && center.cmple(m.max).all() {
+                        let density = self.materials[s.material as usize].density;
+                        let ratio = m.density / density;
+                        s.velocity.y += gravity * ratio * dt;
+                        let flow = m.flow / self.unit_m;
+                        let k = 1. - (-m.drag_coefficient * ratio * 3. * dt).exp();
+                        s.velocity -= (s.velocity - flow) * k;
+                        s.angular_velocity *= 1. - k;
+                    }
+                }
                 s.position += s.velocity * dt;
                 s.rotation =
                     (Quat::from_scaled_axis(s.angular_velocity * dt) * s.rotation).normalize();
@@ -740,39 +998,65 @@ impl World {
                     let (left, right) = self.stones.split_at_mut(contact.b);
                     let a = &mut left[contact.a];
                     let b = &mut right[0];
-                    let friction_coefficient = (self.materials[a.material as usize].friction
-                        * self.materials[b.material as usize].friction)
-                        .sqrt()
-                        * self.friction_scale;
                     let n = contact.normal;
                     let pa = a.position + a.rotation * contact.local_a;
                     let pb = b.position + b.rotation * contact.local_b;
                     let depth = -(pa - pb).dot(n) - SKIN;
-                    if depth > 0. {
-                        self.stats.contacts += 1;
-                        self.stats.maximum_penetration = self.stats.maximum_penetration.max(depth);
-                        let relative = (pa - a.old_point(pa)) - (pb - b.old_point(pb));
-                        let ga = a.gradient(pa, n);
-                        let gb = b.gradient(pb, -n);
-                        let lambda = depth / (ga.weight + gb.weight);
+                    if depth <= 0. {
+                        continue;
+                    }
+                    // A sleeping stone is held in place unless an approaching
+                    // neighbour pushes in deep.
+                    if depth > WAKE_DEPTH && a.sleeping != b.sleeping {
+                        let approach = (b.velocity - a.velocity).dot(n);
+                        if approach.abs() > wake_speed {
+                            a.wake();
+                            b.wake();
+                        }
+                    }
+                    let (move_a, move_b) = (!a.sleeping, !b.sleeping);
+                    if !move_a && !move_b {
+                        continue;
+                    }
+                    let friction_coefficient = (self.materials[a.material as usize].friction
+                        * self.materials[b.material as usize].friction)
+                        .sqrt()
+                        * self.friction_scale;
+                    self.stats.contacts += 1;
+                    self.stats.maximum_penetration = self.stats.maximum_penetration.max(depth);
+                    let relative = (pa - a.old_point(pa)) - (pb - b.old_point(pb));
+                    let ga = a.gradient(pa, n);
+                    let gb = b.gradient(pb, -n);
+                    let weight =
+                        if move_a { ga.weight } else { 0. } + if move_b { gb.weight } else { 0. };
+                    let lambda = depth / weight;
+                    if move_a {
                         a.correct(ga, lambda);
+                    }
+                    if move_b {
                         b.correct(gb, lambda);
-                        let tangent = relative - n * relative.dot(n);
-                        let length = tangent.length();
-                        if length > 1e-7 {
-                            let t = tangent / length;
-                            let ga = a.gradient(pa, -t);
-                            let gb = b.gradient(pb, t);
-                            let friction = (length / (ga.weight + gb.weight))
-                                .min(friction_coefficient * lambda);
+                    }
+                    let tangent = relative - n * relative.dot(n);
+                    let length = tangent.length();
+                    if length > 1e-7 {
+                        let t = tangent / length;
+                        let ga = a.gradient(pa, -t);
+                        let gb = b.gradient(pb, t);
+                        let weight = if move_a { ga.weight } else { 0. }
+                            + if move_b { gb.weight } else { 0. };
+                        let friction = (length / weight).min(friction_coefficient * lambda);
+                        if move_a {
                             a.correct(ga, friction);
+                        }
+                        if move_b {
                             b.correct(gb, friction);
                         }
                     }
                 }
-                // Convex vertices against the floor and containment planes.
-                // Multiple floor contacts support the stone's actual flat faces.
-                for s in self.stones.iter_mut().filter(|s| s.alive) {
+                // Convex vertices against the container planes and against the
+                // local planes of scene colliders. Multiple vertex contacts
+                // support the stone's actual flat faces.
+                for s in self.stones.iter_mut().filter(|s| s.alive && !s.sleeping) {
                     let template = &self.templates[s.template as usize];
                     let friction_coefficient =
                         self.materials[s.material as usize].friction * self.friction_scale;
@@ -780,33 +1064,60 @@ impl World {
                         if n.dot(s.position) - template.radius > offset {
                             continue;
                         }
-                        for vertex in &template.geometry.positions {
-                            let p = s.position + s.rotation * Vec3::from(*vertex);
-                            let depth = offset - n.dot(p) - SKIN;
-                            if depth <= 0. {
-                                continue;
-                            }
-                            self.stats.contacts += 1;
-                            self.stats.maximum_penetration =
-                                self.stats.maximum_penetration.max(depth);
-                            let relative = p - s.old_point(p);
-                            let g = s.gradient(p, n);
-                            let lambda = depth / g.weight;
-                            s.correct(g, lambda);
-                            let tangent = relative - n * relative.dot(n);
-                            let length = tangent.length();
-                            if length > 1e-7 {
-                                let t = tangent / length;
-                                let g = s.gradient(p, -t);
-                                let friction =
-                                    (length / g.weight).min(friction_coefficient * lambda);
-                                s.correct(g, friction);
-                            }
+                        Self::resolve_plane(
+                            s,
+                            template,
+                            n,
+                            offset,
+                            friction_coefficient,
+                            &mut self.stats,
+                        );
+                    }
+                }
+                for plane in &self.external_planes {
+                    let s = &mut self.stones[plane.stone];
+                    let e = &self.externals[plane.external];
+                    if s.sleeping {
+                        // Only movable colliders reach sleeping stones; a real
+                        // push wakes them.
+                        let deepest = self.templates[s.template as usize]
+                            .points
+                            .iter()
+                            .map(|v| plane.offset - plane.normal.dot(s.position + s.rotation * *v))
+                            .fold(f32::NEG_INFINITY, f32::max);
+                        if deepest > WAKE_DEPTH {
+                            s.wake();
+                        } else {
+                            continue;
                         }
+                    }
+                    let template = &self.templates[s.template as usize];
+                    let friction_coefficient =
+                        (self.materials[s.material as usize].friction * e.friction).sqrt()
+                            * self.friction_scale;
+                    // Momentum a stone can hand over: its approach speed plus one
+                    // step of gravity, so penetration recovery does not launch bodies.
+                    let approach = (-s.velocity.dot(plane.normal)).max(0.) + gravity * dt;
+                    let limit =
+                        2. * approach * self.unit_m * 1000. * self.unit_m.powi(3) / s.inverse_mass;
+                    let (correction, point) = Self::resolve_plane(
+                        s,
+                        template,
+                        plane.normal,
+                        plane.offset,
+                        friction_coefficient,
+                        &mut self.stats,
+                    );
+                    if e.dynamic && correction > 0. {
+                        let impulse = (correction * impulse_scale).min(limit);
+                        let r = &mut self.reactions[plane.external];
+                        r.0 -= plane.normal * impulse;
+                        r.1 += point * self.unit_m * impulse;
+                        r.2 += impulse;
                     }
                 }
             }
-            for s in self.stones.iter_mut().filter(|s| s.alive) {
+            for s in self.stones.iter_mut().filter(|s| s.alive && !s.sleeping) {
                 s.velocity =
                     (s.position - s.previous_position) / dt * (-self.linear_damping * dt).exp();
                 let mut delta = s.rotation * s.previous_rotation.conjugate();
@@ -839,7 +1150,9 @@ impl World {
             .stones
             .iter()
             .filter(|s| {
-                s.alive && (s.velocity.length() > still || s.angular_velocity.length() > 0.1)
+                s.alive
+                    && !s.sleeping
+                    && (s.velocity.length() > still || s.angular_velocity.length() > 0.1)
             })
             .count();
         self.stats.simulated_seconds += f64::from(self.step_seconds);
@@ -847,10 +1160,54 @@ impl World {
         Ok(())
     }
 
+    /// Push a stone's vertices out of a plane; returns the summed normal
+    /// correction (normalized mass × units) and the mean corrected point.
+    fn resolve_plane(
+        s: &mut Stone,
+        template: &TemplateData,
+        n: Vec3,
+        offset: f32,
+        friction_coefficient: f32,
+        stats: &mut Stats,
+    ) -> (f32, Vec3) {
+        let mut total = 0.;
+        let mut point_sum = Vec3::ZERO;
+        for vertex in &template.points {
+            let p = s.position + s.rotation * *vertex;
+            let depth = offset - n.dot(p) - SKIN;
+            if depth <= 0. {
+                continue;
+            }
+            stats.contacts += 1;
+            stats.maximum_penetration = stats.maximum_penetration.max(depth);
+            let relative = p - s.old_point(p);
+            let g = s.gradient(p, n);
+            let lambda = depth / g.weight;
+            s.correct(g, lambda);
+            total += lambda;
+            point_sum += p * lambda;
+            let tangent = relative - n * relative.dot(n);
+            let length = tangent.length();
+            if length > 1e-7 {
+                let t = tangent / length;
+                let g = s.gradient(p, -t);
+                let friction = (length / g.weight).min(friction_coefficient * lambda);
+                s.correct(g, friction);
+            }
+        }
+        let point = if total > 0. {
+            point_sum / total
+        } else {
+            s.position
+        };
+        (total, point)
+    }
+
     /// Per-tick observation: rest and impact events for materials that report them.
     pub fn observe(&mut self) {
         let still = self.rest_speed / self.unit_m;
         let rearm = still * 4.;
+        let tolerance = still * self.rest_ticks as f32 * crate::model::FIXED_DT * 0.5;
         for s in self.stones.iter_mut().filter(|s| s.alive) {
             let material = &self.materials[s.material as usize];
             let speed = s.velocity.length();
@@ -871,8 +1228,20 @@ impl World {
                 }
             }
             s.observed_velocity = s.velocity;
-            if speed <= still && s.angular_velocity.length() <= 0.1 {
+            if s.sleeping {
+                continue;
+            }
+            // Rest is judged over a window: piles jitter in place, so a stone whose
+            // position stays near its anchor is resting even if its speed flickers.
+            let drift = (s.position - s.anchor).length();
+            if (speed <= still && s.angular_velocity.length() <= 0.1) || drift <= tolerance {
                 s.still_ticks = s.still_ticks.saturating_add(1);
+                if s.still_ticks >= self.sleep_ticks {
+                    s.sleeping = true;
+                    s.velocity = Vec3::ZERO;
+                    s.angular_velocity = Vec3::ZERO;
+                    s.observed_velocity = Vec3::ZERO;
+                }
                 if !s.rest_reported && s.still_ticks >= self.rest_ticks {
                     s.rest_reported = true;
                     if material.reports(EventKind::CameToRest) {
@@ -888,6 +1257,7 @@ impl World {
                 }
             } else {
                 s.still_ticks = 0;
+                s.anchor = s.position;
                 if speed > rearm {
                     s.rest_reported = false;
                 }
@@ -898,6 +1268,33 @@ impl World {
     #[allow(dead_code)]
     pub(super) fn max_radius(&self) -> f32 {
         self.max_radius
+    }
+}
+
+/// Multiplicative hash for grid cells; SipHash dominates the broadphase otherwise.
+#[derive(Default, Clone, Copy)]
+struct CellHash;
+impl std::hash::BuildHasher for CellHash {
+    type Hasher = CellHasher;
+    fn build_hasher(&self) -> CellHasher {
+        CellHasher(0)
+    }
+}
+struct CellHasher(u64);
+impl std::hash::Hasher for CellHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.write_u64(u64::from(b));
+        }
+    }
+    fn write_i32(&mut self, v: i32) {
+        self.write_u64(v as u32 as u64);
+    }
+    fn write_u64(&mut self, v: u64) {
+        self.0 = (self.0.rotate_left(5) ^ v).wrapping_mul(0x51_7c_c1_b7_27_22_0a_95);
     }
 }
 

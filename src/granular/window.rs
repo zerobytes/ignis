@@ -62,13 +62,13 @@ fn preset(profile: SizeProfile, count: usize) -> Result<gd::Document> {
             material("copper_vein", 4000., [0.39, 0.24, 0.12], 0.58, 0.55),
             material("dark_rock", 3250., [0.17, 0.24, 0.26], 0.72, 0.),
         ],
-        container: gd::Container {
+        container: Some(gd::Container {
             min: [-half_width, 0., -half_width],
             max: [half_width, top.max(half_width), half_width],
             walls: true,
             visible: true,
             color: [0.16, 0.19, 0.18],
-        },
+        }),
         generators: vec![gd::Generator {
             id: "pile".into(),
             template: "stone".into(),
@@ -87,7 +87,11 @@ fn preset(profile: SizeProfile, count: usize) -> Result<gd::Document> {
             random_rotation: true,
             on_start: true,
         }],
-        solver: gd::Solver::default(),
+        // The laboratory has no scene colliders of its own to rest on.
+        solver: gd::Solver {
+            collide_scene: false,
+            ..Default::default()
+        },
     };
     document.validate(gd::SCENE_VERSION)?;
     Ok(document)

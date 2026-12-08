@@ -1,6 +1,89 @@
 use super::*;
 use crate::granular::document::{self as g, Operation as Op};
 impl Engine {
+    pub(crate) fn rocks_command(&mut self, operation: &crate::rocks::Operation) -> Result<Value> {
+        use crate::rocks::Operation as R;
+        match operation {
+            R::Generate { recipe } => {
+                let rock = crate::rocks::generate(recipe)?;
+                Ok(crate::rocks::summary(recipe, &rock))
+            }
+            R::Place {
+                id,
+                recipe,
+                position,
+                yaw_degrees,
+                scale,
+                color,
+                collision,
+                material,
+            } => {
+                if self.playing || self.planet_active() {
+                    return Err(invalid("Pause the ordinary scene before placing rocks"));
+                }
+                if id.is_empty() || id.len() > 59 {
+                    return Err(invalid(
+                        "Rock ID must be 1..59 ASCII letters, digits, _ or -",
+                    ));
+                }
+                if !position
+                    .iter()
+                    .all(|v| v.is_finite() && v.abs() <= 100_000.)
+                    || !yaw_degrees.is_finite()
+                    || !scale.is_finite()
+                    || !(0.01..=100.).contains(scale)
+                    || !color
+                        .iter()
+                        .all(|c| c.is_finite() && (0. ..=1.).contains(c))
+                {
+                    return Err(invalid(
+                        "Rock placement needs a finite position, yaw, scale 0.01..100 and color 0..1",
+                    ));
+                }
+                let rock = crate::rocks::generate(recipe)?;
+                let summary = crate::rocks::summary(recipe, &rock);
+                let asset = crate::meshes::Asset {
+                    id: format!("rock-{id}"),
+                    geometry: std::sync::Arc::new(rock.geometry),
+                    shading: if recipe.smooth() {
+                        crate::meshes::Shading::Smooth
+                    } else {
+                        crate::meshes::Shading::Flat
+                    },
+                    material: material.as_deref().cloned().unwrap_or_default(),
+                    rig: None,
+                    clips: Vec::new(),
+                };
+                let instance = crate::meshes::Instance {
+                    id: id.clone(),
+                    asset: asset.id.clone(),
+                    position: *position,
+                    rotation: glam::Quat::from_rotation_y(yaw_degrees.to_radians()).to_array(),
+                    scale: *scale,
+                    color: *color,
+                    playback: None,
+                    attachment: None,
+                };
+                self.apply_edits(
+                    [
+                        SceneEdit::Mesh {
+                            edit: crate::meshes::Edit::PutAsset { asset },
+                        },
+                        SceneEdit::Mesh {
+                            edit: crate::meshes::Edit::PutInstance { instance },
+                        },
+                        SceneEdit::SetMeshCollision {
+                            instance: id.clone(),
+                            enabled: *collision,
+                        },
+                    ]
+                    .into_iter(),
+                )?;
+                Ok(json!({"placed": id, "rock": summary}))
+            }
+        }
+    }
+
     pub(crate) fn granular_command(&mut self, operation: &Op) -> Result<Value> {
         match operation {
             Op::Inspect {

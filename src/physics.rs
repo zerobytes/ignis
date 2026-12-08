@@ -55,6 +55,8 @@ pub struct Simulation {
     pub(crate) wind: wind::Runtime,
     pub(crate) mechanics: mechanics::Runtime,
     pub(crate) granular: granular::Runtime,
+    /// Dynamic body behind each granular external collider this tick.
+    granular_bodies: Vec<Option<RigidBodyHandle>>,
     pub(crate) planet: Option<Box<crate::planet::runtime::World>>,
     pub(crate) physical_surfaces: Vec<crate::surfaces::Surface>,
     surface_bodies: BTreeMap<String, RigidBodyHandle>,
@@ -133,6 +135,7 @@ impl Simulation {
             wind: Default::default(),
             mechanics: Default::default(),
             granular: Default::default(),
+            granular_bodies: Vec::new(),
             planet: None,
             physical_surfaces: crate::surfaces::prepare(scene),
             surface_bodies: BTreeMap::new(),

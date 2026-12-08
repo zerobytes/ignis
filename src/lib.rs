@@ -192,6 +192,7 @@ pub mod surface_field;
 
 pub mod procedural_fields;
 pub mod rock_wall;
+pub mod rocks;
 pub mod terrain_workshop;
 pub mod volume_terrain;
 

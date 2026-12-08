@@ -1098,6 +1098,9 @@ impl Simulation {
             }
         }
         for (center, e) in explosions {
+            if let Some(world) = self.granular.world.as_mut() {
+                world.explode(center, e.radius, e.impulse);
+            }
             for (_, body) in self.bodies.iter_mut() {
                 if !body.is_dynamic() {
                     continue;

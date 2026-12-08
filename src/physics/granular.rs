@@ -105,6 +105,7 @@ impl Simulation {
             return;
         }
         self.apply_granular_actions();
+        self.gather_granular_scene();
         let Some(world) = self.granular.world.as_mut() else {
             return;
         };
@@ -113,6 +114,23 @@ impl Simulation {
             if let Err(error) = world.step() {
                 failure = Some(error.to_string());
                 break;
+            }
+        }
+        // Reaction impulses from stones on dynamic bodies, at the mean contact point.
+        let reactions = std::mem::take(&mut world.reactions);
+        for (k, (impulse, weighted, total)) in reactions.into_iter().enumerate() {
+            if total <= 0. {
+                continue;
+            }
+            if let Some(handle) = self.granular_bodies.get(k).copied().flatten()
+                && let Some(body) = self.bodies.get_mut(handle)
+            {
+                let point = weighted / total;
+                body.apply_impulse_at_point(
+                    vector![impulse.x, impulse.y, impulse.z],
+                    point![point.x, point.y, point.z],
+                    true,
+                );
             }
         }
         world.observe();
@@ -139,11 +157,73 @@ impl Simulation {
         }
     }
 
+    /// Scene colliders around the stones and the mechanics media, for this tick.
+    fn gather_granular_scene(&mut self) {
+        let Some(world) = self.granular.world.as_mut() else {
+            return;
+        };
+        world.media = self
+            .mechanics
+            .document
+            .media
+            .iter()
+            .map(|m| crate::granular::solver::Medium {
+                min: Vec3::from(m.min),
+                max: Vec3::from(m.max),
+                density: m.density,
+                drag_coefficient: m.drag_coefficient,
+                flow: Vec3::from(m.flow),
+            })
+            .collect();
+        world.externals.clear();
+        world.reactions.clear();
+        self.granular_bodies.clear();
+        if !world.collide_scene {
+            return;
+        }
+        let Some((min, max)) = world.bounds_m(0.5) else {
+            return;
+        };
+        let unit = world.unit_m;
+        let query = self.broad.as_query_pipeline(
+            self.narrow.query_dispatcher(),
+            &self.bodies,
+            &self.colliders,
+            QueryFilter::default().exclude_sensors(),
+        );
+        let aabb = rapier3d::parry::bounding_volume::Aabb::new(
+            point![min.x, min.y, min.z],
+            point![max.x, max.y, max.z],
+        );
+        for (_, collider) in query.intersect_aabb_conservative(aabb) {
+            if !collider.is_enabled() {
+                continue;
+            }
+            let parent = collider
+                .parent()
+                .and_then(|h| self.bodies.get(h).map(|b| (h, b)));
+            let dynamic = parent.is_some_and(|(_, b)| b.is_dynamic());
+            let movable = parent.is_some_and(|(_, b)| !b.is_fixed());
+            let bounds = collider.compute_aabb();
+            world.externals.push(crate::granular::solver::External {
+                shape: collider.shared_shape().clone(),
+                pose: *collider.position(),
+                min: Vec3::new(bounds.mins.x, bounds.mins.y, bounds.mins.z) / unit,
+                max: Vec3::new(bounds.maxs.x, bounds.maxs.y, bounds.maxs.z) / unit,
+                movable,
+                dynamic,
+                friction: collider.friction(),
+            });
+            self.granular_bodies
+                .push(parent.filter(|_| dynamic).map(|(h, _)| h));
+        }
+    }
+
     fn stone_json(world: &World, s: &crate::granular::solver::Stone) -> Value {
         let m = &world.materials[s.material as usize];
         json!({"id":s.id,"template":world.templates[s.template as usize].id,"material":m.id,
             "tags":m.tags,"position":(s.position*world.unit_m).to_array(),"rotation":s.rotation.to_array(),
-            "speed":s.velocity().length()*world.unit_m,"resting":s.resting()})
+            "speed":s.velocity().length()*world.unit_m,"resting":s.resting(),"sleeping":s.sleeping()})
     }
 
     pub fn inspect_granular(&self, stones: bool, region: Option<&Region>, limit: u32) -> Value {
@@ -172,7 +252,7 @@ impl Simulation {
         let st = &world.stats;
         let mut out = json!({
             "active":true,"halted":r.halted,"tick":self.tick,
-            "live":world.alive(),"capacity":world.capacity,"removed_total":world.removed_total,
+            "live":world.alive(),"sleeping":world.sleeping_count(),"externals":world.externals.len(),"capacity":world.capacity,"removed_total":world.removed_total,
             "materials":materials,"templates":templates,
             "unit_m":world.unit_m,"steps_per_tick":world.steps_per_tick,"step_seconds":world.step_seconds,
             "top_m":world.top_m(),"pending_actions":r.pending.len(),"actions_total":r.actions_total,
@@ -225,7 +305,11 @@ impl Simulation {
                 out.assets.push(crate::meshes::Asset {
                     id: asset(t, m),
                     geometry: template.geometry.clone(),
-                    shading: crate::meshes::Shading::Flat,
+                    shading: if template.smooth {
+                        crate::meshes::Shading::Smooth
+                    } else {
+                        crate::meshes::Shading::Flat
+                    },
                     material: crate::materials::Material {
                         reflectance: Some(crate::materials::Reflectance {
                             roughness: material.roughness,
@@ -259,7 +343,9 @@ impl Simulation {
     }
 
     pub(crate) fn granular_boxes(&self, out: &mut Vec<crate::render::RenderBox>) {
-        let c = &self.granular.document.container;
+        let Some(c) = self.granular.document.container.as_ref() else {
+            return;
+        };
         if !self.granular.is_active() || !c.visible {
             return;
         }
