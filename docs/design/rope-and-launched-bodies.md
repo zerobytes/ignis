@@ -1,7 +1,8 @@
 # Design — ropes, launched bodies, volumes and events
 
-Status: **proposal for the first proof of the [vision](../vision.md)**. No code
-yet. It applies the [extension model](../extension-model.md): each piece is an
+Status: **first proof implemented (2026-12-08)**; see
+[What was built](#what-was-built) for where the code differs from this proposal.
+It applies the [extension model](../extension-model.md): each piece is an
 engine module registered through the same registry a game uses.
 
 Guiding use cases (guides for parameters, never special cases): fishing rod
@@ -148,3 +149,58 @@ Principle 6 requires the AI to show results. Proposal:
    replay and validation) vs. direct mutable access (faster, loses guarantees).
 4. Order of work: events + volume tags first (small, unlocks game logic), then
    thrown bodies, then ropes; or ropes first.
+
+## What was built
+
+The first proof follows this design with the decisions recommended above (XPBD
+rope, `point` alongside rigid bodies, handlers return commands, all four pieces
+together). Code: `src/mechanics.rs` (data, validation, events),
+`src/physics/mechanics.rs` (runtime), `src/engine_mechanics.rs` (command),
+`src/service/listeners.rs` (game subscriptions). Scene format 140 adds an
+optional `mechanics` document; scenes without it are unchanged.
+
+- **One MCP command, `mechanics`,** with operations `inspect`, `replace`
+  (paused), `act` (all-or-nothing batch of `throw`, `reel`, `release`,
+  `remove`, `impulse`) and `events { after, filter }`.
+- **Media:** axis-aligned volumes with tags, density, drag and flow. Rigid
+  bodies and rope particles get buoyancy and drag; rope buoyancy uses the
+  rope's `material_density`. Enter/leave uses a 0.1 m hysteresis.
+- **Thrown bodies:** `rigid` (Rapier, CCD) or `point` (swept ray). Template
+  parameters include mass, shape, restitution, drag, gravity scale, rest
+  speed, lifetime, fuse, explosion, `stick_on_impact` and `remove_on_*`.
+  Companions place extra bodies (a float) at throw time.
+- **Ropes:** XPBD, 16 substeps × 2 iterations, stretch only, fixed particle
+  count per rope. Ends and attachments bind to points, entities or bodies;
+  bodies are solved as rope particles and receive the change as an impulse at
+  the attachment point. Free-spool payout up to `length`, `reel` with an
+  optional `reel_force` stall, `break_tension`, `tension_event`.
+- **Events:** `entered_medium`, `left_medium`, `impact`, `stuck`, `fuse`,
+  `expired`, `came_to_rest`, `rope_tension`, `rope_broke`, `removed`, with
+  subject/other tags; filters by kind, subject and tags.
+- **Game listeners:** `Service::on_mechanics_event(filter, handler)`; the
+  handler returns requests that run through the shared dispatcher after each
+  advance.
+- **Showing it:** `open_window { editor }` opens the native window from a
+  headless `--mcp` process (one per process, winit limit); `capture` takes an
+  optional `camera` for that capture only, so an agent can frame a running
+  simulation without a scene edit (which would reset the runtime).
+
+Deviations and gaps, to address next:
+
+- Throwing is a mechanics action, not yet an ability delivery; abilities and
+  effects (damage, area) do not consume mechanics events yet, and explosions
+  only apply impulses.
+- Mechanics state is not in checkpoints, portable saves, replays or multiplayer
+  yet; those commands refuse while mechanics are active instead of losing it.
+- Ropes have no bending stiffness, sliding attachments or variable resolution;
+  a reeled rope keeps its particle count. Rope impulses on bodies with locked
+  rotation do not turn them.
+- Any scene edit (including `set_camera`) resets the mechanics runtime, like
+  the rest of the simulation.
+- No editor panel yet (MCP first); scene entities have no per-entity mass
+  (a 1 m box weighs 1 kg).
+
+The demo lives outside this repository, as games do:
+`../ignis-tools-demo` holds the scene (fishing rod with float and hook,
+harpoon with winch, grenade, 7.62 mm round at 300 m, slow fireball) and a
+single game listener that makes a fish bite once the hook settles in water.

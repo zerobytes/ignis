@@ -1,6 +1,7 @@
 mod avatar_support;
 mod checkpoint;
 mod gameplay;
+pub(crate) mod mechanics;
 mod planet;
 mod player_view;
 mod portable;
@@ -51,6 +52,7 @@ fn player_input(legacy: Input, controls: &[Option<Input>], actor: usize, players
 
 pub struct Simulation {
     pub(crate) wind: wind::Runtime,
+    pub(crate) mechanics: mechanics::Runtime,
     pub(crate) planet: Option<Box<crate::planet::runtime::World>>,
     pub(crate) physical_surfaces: Vec<crate::surfaces::Surface>,
     surface_bodies: BTreeMap<String, RigidBodyHandle>,
@@ -127,6 +129,7 @@ impl Simulation {
         let routines = crate::npc_routines::Runtime::new(scene, &interactions);
         let mut s = Self {
             wind: Default::default(),
+            mechanics: Default::default(),
             planet: None,
             physical_surfaces: crate::surfaces::prepare(scene),
             surface_bodies: BTreeMap::new(),
@@ -238,6 +241,7 @@ impl Simulation {
         }
         s.insert_surfaces();
         s.insert_aerodynamics();
+        s.insert_mechanics();
         for point in 0..s.interactions.points.len() {
             if !s.interactions.document.points[point].mutable {
                 continue;
@@ -1854,6 +1858,7 @@ impl Simulation {
             self.scene.wind.substeps
         };
         self.prepare_wind_kinematics(substeps);
+        self.mechanics_before_step();
         for substep in 0..substeps {
             if !self.wind.bodies.is_empty() {
                 self.advance_wind_kinematics(substep, substeps);
@@ -1908,6 +1913,7 @@ impl Simulation {
             }
         }
         self.tick += 1;
+        self.mechanics_after_step();
         for (a, &index) in self.actors.actors.iter().enumerate() {
             if !positions.contains_key(&self.scene.entities[index as usize].id) {
                 continue;

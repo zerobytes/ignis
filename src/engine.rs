@@ -57,6 +57,9 @@ pub enum SceneEdit {
     SetWind {
         document: std::sync::Arc<crate::wind::Document>,
     },
+    SetMechanics {
+        document: std::sync::Arc<crate::mechanics::Document>,
+    },
     SetParticles {
         document: std::sync::Arc<crate::particles::Document>,
     },
@@ -144,6 +147,16 @@ pub enum Command {
     },
     Wind {
         operation: Box<crate::wind::Operation>,
+    },
+    /// Open the native window on this session from a headless `--mcp` process,
+    /// so a human can watch what an agent builds. One window per process.
+    OpenWindow {
+        #[serde(default)]
+        editor: bool,
+    },
+    /// Media, thrown bodies, ropes and their event stream.
+    Mechanics {
+        operation: Box<crate::mechanics::Operation>,
     },
     Particles {
         operation: Box<crate::particles::Operation>,
@@ -1012,6 +1025,10 @@ pub enum Command {
         height: u32,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         clip: Option<crate::render::Clip>,
+        /// View for this capture only; the scene camera and the running
+        /// simulation stay untouched (a camera edit would reset the runtime).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        camera: Option<Camera>,
     },
     Exit,
 }
@@ -1100,6 +1117,9 @@ struct Selected {
 
 #[path = "engine_wind.rs"]
 mod wind;
+
+#[path = "engine_mechanics.rs"]
+mod mechanics;
 
 #[path = "engine_particles.rs"]
 mod particles;
@@ -1256,6 +1276,11 @@ impl Engine {
                 "Continuous execution has no complete replay history",
             ));
         }
+        if self.simulation.mechanics.actions_total > 0 {
+            return Err(invalid(
+                "Mechanics actions are not yet recorded in replays; reset before exporting",
+            ));
+        }
         Ok(self.replay())
     }
     pub fn guard(&self, revision: Option<u64>) -> Result<()> {
@@ -1322,6 +1347,12 @@ impl Engine {
                     document.validate()?;
                     scene.version = scene.version.max(crate::wind::SCENE_VERSION);
                     scene.wind = document;
+                }
+                SceneEdit::SetMechanics { document } => {
+                    if !document.is_empty() {
+                        scene.version = scene.version.max(crate::mechanics::SCENE_VERSION);
+                    }
+                    scene.mechanics = document;
                 }
                 SceneEdit::SetBotanySeason {world,recipes,document} => {
                     crate::botany::seasons::apply_scene(&mut scene,world,recipes,document)?;
@@ -1939,6 +1970,7 @@ impl Engine {
                     }
                 }),
         );
+        self.simulation.mechanics_boxes(&mut frame.boxes);
         for shot in &self.simulation.abilities.state.projectiles.active {
             frame.boxes.push(crate::render::RenderBox {
                 geometry: Default::default(),
@@ -3280,6 +3312,9 @@ impl Engine {
         self.guard(request.expected_revision)?;
         if let Command::Wind { operation } = &request.command {
             return self.wind_command(operation);
+        }
+        if let Command::Mechanics { operation } = &request.command {
+            return self.mechanics_command(operation);
         }
         if let Command::Particles { operation } = &request.command {
             return self.particles_command(operation);
@@ -4823,6 +4858,10 @@ impl Engine {
                 self.apply_edits(std::iter::once(SceneEdit::SetCamera { camera }))?
             }
             Command::Wind { .. } => unreachable!("wind command handled before dispatch"),
+            Command::Mechanics { .. } => unreachable!("mechanics command handled before dispatch"),
+            Command::OpenWindow { .. } => {
+                return Err(invalid("Opening a window requires the host service"));
+            }
             Command::Particles { .. } => unreachable!("particle command handled before dispatch"),
             Command::SetLight { light } => {
                 self.apply_edits(std::iter::once(SceneEdit::SetLight { light }))?
