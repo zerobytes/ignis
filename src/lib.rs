@@ -23,6 +23,7 @@ pub mod mesh_surface;
 pub mod source_pool;
 
 pub mod landmark_projection;
+pub mod mechanics;
 pub mod mesh_chamfer_boxes;
 pub mod mesh_topology;
 pub mod model;

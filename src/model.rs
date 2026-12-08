@@ -3,7 +3,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
-pub const SCENE_VERSION: u32 = 139;
+pub const SCENE_VERSION: u32 = 140;
 pub const DIRECT_COLOR_SCENE_VERSION: u32 = 120;
 pub const FIXED_DT: f32 = 1.0 / 60.0;
 pub const MAX_ENTITIES: usize = 4096;
@@ -463,6 +463,9 @@ pub struct Scene {
     pub botany_calendar: Option<crate::botany::seasons::World>,
     #[serde(default, skip_serializing_if = "crate::wind::document_empty")]
     pub wind: std::sync::Arc<crate::wind::Document>,
+    /// Media, thrown bodies and ropes. Empty by default.
+    #[serde(default, skip_serializing_if = "crate::mechanics::document_empty")]
+    pub mechanics: std::sync::Arc<crate::mechanics::Document>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub botany: Vec<crate::botany::Recipe>,
     /// Editor recipes link separately stored sources to their baked meshes.
@@ -598,6 +601,7 @@ impl Scene {
         crate::botany::seasons::validate_scene(self)?;
         crate::botany::validate_scene(self)?;
         self.wind.validate_scene(self)?;
+        self.mechanics.validate(self)?;
         if self.version < 105
             && self.meshes.assets.iter().any(|a| {
                 a.rig.as_ref().is_some_and(|r| {
@@ -1647,6 +1651,7 @@ impl RoomRecipe {
             botany_calendar: None,
             botany: Vec::new(),
             wind: Default::default(),
+            mechanics: Default::default(),
             distant_meshes: Default::default(),
             plants: Default::default(),
             npc_templates: Vec::new(),

@@ -436,7 +436,7 @@ Status: adotado para EAF-1. Núcleo em Rust; primeira validação em macOS. Esta
 | `mcp` | Protocolo JSON-RPC/MCP stdio; descoberta de contrato e resultados estruturados |
 | `window` | Janela winit, apresentação e mapeamento de teclas para comandos |
 
-As entidades são estruturas serializáveis com transformação, visual e corpo opcional. Não criamos ainda um ECS genérico, scheduler de sistemas, ABI de plugins ou linguagem de gameplay. Essas escolhas deverão responder a casos reais e preservar o contrato de projeto.
+As entidades são estruturas serializáveis com transformação, visual e corpo opcional. Não criamos ainda um ECS genérico, scheduler de sistemas, ABI de plugins ou linguagem de gameplay. Essas escolhas deverão responder a casos reais e preservar o contrato de projeto. Esta posição foi substituída pela [visão da Ignis](vision.md) (princípio 3): extensão por plugins e dados é requisito.
 
 ## Regra absoluta de paridade
 

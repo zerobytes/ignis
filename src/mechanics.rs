@@ -1,0 +1,755 @@
+//! Generic physical mechanisms for gameplay: media (water and other fluids),
+//! thrown bodies, ropes and the event stream they produce.
+//!
+//! These are engine tools, not game concepts. A fishing rod, a harpoon, a
+//! grenade or a rifle round are compositions of the same parameters. Games
+//! give them purpose by reacting to events.
+use crate::model::{Result, invalid};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use std::{collections::BTreeSet, sync::Arc};
+
+pub const VERSION: u16 = 1;
+pub const SCENE_VERSION: u32 = 140;
+pub const MAX_MEDIA: usize = 32;
+pub const MAX_TEMPLATES: usize = 64;
+pub const MAX_BODIES: usize = 256;
+pub const MAX_POINTS: usize = 4096;
+pub const MAX_ROPES: usize = 32;
+pub const MAX_PARTICLES: usize = 256;
+pub const MAX_ATTACHMENTS: usize = 16;
+pub const EVENT_CAPACITY: usize = 1024;
+pub const MAX_COORDINATE: f32 = 100_000.;
+pub const MAX_ACTIONS_PER_TICK: usize = 64;
+
+fn yes() -> bool {
+    true
+}
+fn version() -> u16 {
+    VERSION
+}
+fn substeps() -> u8 {
+    16
+}
+fn air_density() -> f32 {
+    1.225
+}
+fn one() -> f32 {
+    1.
+}
+fn half() -> f32 {
+    0.5
+}
+fn restitution() -> f32 {
+    0.2
+}
+fn rope_damping() -> f32 {
+    0.02
+}
+fn rope_radius() -> f32 {
+    0.01
+}
+fn material_density() -> f32 {
+    1150.
+}
+fn rope_color() -> [f32; 3] {
+    [0.85, 0.82, 0.7]
+}
+fn body_color() -> [f32; 3] {
+    [0.8, 0.3, 0.2]
+}
+fn medium_color() -> [f32; 3] {
+    [0.1, 0.35, 0.6]
+}
+fn rest_speed() -> f32 {
+    0.05
+}
+
+/// Scene-level document. Empty by default; omitted from saved scenes when empty.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Document {
+    #[serde(default = "version")]
+    pub version: u16,
+    /// Density of the surrounding air, kg/m³. Used for drag outside media.
+    #[serde(default = "air_density")]
+    pub air_density: f32,
+    /// Rope solver substeps per 60 Hz tick (small-step XPBD).
+    #[serde(default = "substeps")]
+    pub rope_substeps: u8,
+    /// Axis-aligned fluid volumes such as water.
+    #[serde(default)]
+    pub media: Vec<Medium>,
+    /// Reusable body definitions for placed and thrown bodies.
+    #[serde(default)]
+    pub body_templates: Vec<BodyTemplate>,
+    /// Reusable rope definitions for placed and thrown ropes.
+    #[serde(default)]
+    pub rope_templates: Vec<RopeTemplate>,
+    /// Bodies present when the simulation starts.
+    #[serde(default)]
+    pub bodies: Vec<PlacedBody>,
+    /// Ropes present when the simulation starts.
+    #[serde(default)]
+    pub ropes: Vec<PlacedRope>,
+}
+impl Default for Document {
+    fn default() -> Self {
+        Self {
+            version: VERSION,
+            air_density: air_density(),
+            rope_substeps: substeps(),
+            media: vec![],
+            body_templates: vec![],
+            rope_templates: vec![],
+            bodies: vec![],
+            ropes: vec![],
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Medium {
+    pub id: String,
+    /// Free labels such as "water"; events report them so games can filter.
+    #[serde(default)]
+    pub tags: Vec<String>,
+    pub min: [f32; 3],
+    pub max: [f32; 3],
+    /// kg/m³. Water is about 1000.
+    pub density: f32,
+    /// Drag coefficient applied to motion relative to the medium (dimensionless).
+    #[serde(default = "one")]
+    pub drag_coefficient: f32,
+    /// Angular velocity damping per second while submerged.
+    #[serde(default = "half")]
+    pub angular_damping: f32,
+    /// Velocity of the medium itself, m/s (a current).
+    #[serde(default)]
+    pub flow: [f32; 3],
+    /// Draw the top surface as a thin box.
+    #[serde(default = "yes")]
+    pub visible: bool,
+    #[serde(default = "medium_color")]
+    pub color: [f32; 3],
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Shape {
+    Sphere { radius: f32 },
+    Box { half_extents: [f32; 3] },
+}
+impl Shape {
+    pub fn volume(self) -> f32 {
+        match self {
+            Self::Sphere { radius } => 4. / 3. * std::f32::consts::PI * radius.powi(3),
+            Self::Box { half_extents: h } => 8. * h[0] * h[1] * h[2],
+        }
+    }
+    /// Cross-section used for quadratic drag.
+    pub fn area(self) -> f32 {
+        match self {
+            Self::Sphere { radius } => std::f32::consts::PI * radius * radius,
+            Self::Box { half_extents: h } => 4. * h[0].max(h[2]) * h[1].max(h[0].min(h[2])),
+        }
+    }
+    pub fn half_extents(self) -> [f32; 3] {
+        match self {
+            Self::Sphere { radius } => [radius; 3],
+            Self::Box { half_extents } => half_extents,
+        }
+    }
+    fn validate(self) -> bool {
+        match self {
+            Self::Sphere { radius } => bounded(radius, 0.001, 50.),
+            Self::Box { half_extents } => half_extents.iter().all(|v| bounded(*v, 0.001, 50.)),
+        }
+    }
+}
+
+/// How a body is simulated.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Representation {
+    /// Full rigid body: collides, bounces, rolls, can carry ropes, floats.
+    #[default]
+    Rigid,
+    /// Analytic ballistic point with a swept ray per tick. Cheap; for fast,
+    /// numerous rounds. Cannot carry ropes and does not float.
+    Point,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Explosion {
+    pub radius: f32,
+    /// Impulse at the centre, N·s, falling linearly to zero at the radius.
+    pub impulse: f32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct BodyTemplate {
+    pub id: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub representation: Representation,
+    pub shape: Shape,
+    pub mass_kg: f32,
+    #[serde(default = "restitution")]
+    pub restitution: f32,
+    #[serde(default = "half")]
+    pub friction: f32,
+    #[serde(default = "one")]
+    pub gravity_scale: f32,
+    /// Quadratic drag coefficient (sphere ≈ 0.47, bullet ≈ 0.3). Zero disables air drag.
+    #[serde(default)]
+    pub drag_coefficient: f32,
+    /// Removed after this many ticks; None keeps it.
+    #[serde(default)]
+    pub lifetime_ticks: Option<u32>,
+    /// Emits `fuse` (and explodes if configured) after this many ticks.
+    #[serde(default)]
+    pub fuse_ticks: Option<u32>,
+    #[serde(default)]
+    pub explosion: Option<Explosion>,
+    /// Remove the body when its fuse fires.
+    #[serde(default)]
+    pub remove_on_fuse: bool,
+    /// On impact, stick to what was hit and follow it (harpoon, arrow).
+    #[serde(default)]
+    pub stick_on_impact: bool,
+    /// Remove on first impact (rounds).
+    #[serde(default)]
+    pub remove_on_impact: bool,
+    /// Minimum relative speed change, m/s, that reports an impact.
+    #[serde(default = "one")]
+    pub impact_event_speed: f32,
+    /// Speed below which the body is considered at rest (emits `came_to_rest`; it
+    /// must exceed twice this speed before it can rest again).
+    #[serde(default = "rest_speed")]
+    pub rest_speed: f32,
+    #[serde(default = "body_color")]
+    pub color: [f32; 3],
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct RopeTemplate {
+    pub id: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    /// Number of simulated particles along the rope (2..256).
+    pub particles: u16,
+    /// Mass per metre, kg/m.
+    pub linear_density: f32,
+    /// Stretch compliance in m/N (XPBD). Zero is inextensible; larger is more elastic.
+    #[serde(default)]
+    pub stretch_compliance: f32,
+    /// Velocity damping per second.
+    #[serde(default = "rope_damping")]
+    pub damping: f32,
+    /// The rope breaks when a segment's tension exceeds this, N.
+    #[serde(default)]
+    pub break_tension: Option<f32>,
+    /// Reeling in stalls while tension exceeds this, N (a winch's pulling force).
+    /// None reels at the requested speed whatever the load.
+    #[serde(default)]
+    pub reel_force: Option<f32>,
+    /// Emits `rope_tension` each time tension rises above this threshold, N.
+    #[serde(default)]
+    pub tension_event: Option<f32>,
+    /// Radius used for drawing, collision and drag, metres.
+    #[serde(default = "rope_radius")]
+    pub radius: f32,
+    /// Density of the rope material, kg/m³ (nylon ≈ 1150, steel ≈ 7850); sets buoyancy.
+    #[serde(default = "material_density")]
+    pub material_density: f32,
+    /// Collide rope particles with the world.
+    #[serde(default = "yes")]
+    pub collides: bool,
+    pub min_length: f32,
+    pub max_length: f32,
+    #[serde(default = "rope_color")]
+    pub color: [f32; 3],
+}
+
+/// Where a rope end or attachment is held.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Anchor {
+    /// A fixed world point.
+    Point { position: [f32; 3] },
+    /// A scene entity (player, NPC, prop) plus an offset from its centre, in its frame.
+    /// Dynamic entities are pulled by the rope; others act as fixed holders.
+    Entity {
+        id: String,
+        #[serde(default)]
+        offset: [f32; 3],
+    },
+    /// A mechanics body (placed or thrown) by its instance ID.
+    Body { id: String },
+    /// Free end.
+    Free,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Attachment {
+    /// Mechanics body instance ID.
+    pub body: String,
+    /// Distance from the rope start, metres. Clamped to the rope.
+    pub at: f32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct PlacedBody {
+    pub id: String,
+    pub template: String,
+    pub position: [f32; 3],
+    #[serde(default)]
+    pub velocity: [f32; 3],
+    /// Fixed bodies do not move; useful as holders.
+    #[serde(default)]
+    pub fixed: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct PlacedRope {
+    pub id: String,
+    pub template: String,
+    pub length: f32,
+    pub start: Anchor,
+    pub end: Anchor,
+    /// Bodies held along the rope (floats, weights, beads).
+    #[serde(default)]
+    pub attachments: Vec<Attachment>,
+}
+
+/// Where a thrown body starts.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Origin {
+    Point {
+        position: [f32; 3],
+    },
+    Entity {
+        id: String,
+        #[serde(default)]
+        offset: [f32; 3],
+    },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ThrowRope {
+    pub template: String,
+    /// Holder of the other end (rod tip, the thrower).
+    pub anchor: Anchor,
+    /// Line available to pay out (free spool) while the body flies; defaults to
+    /// the template's max_length. The rope starts at the distance to the origin.
+    #[serde(default)]
+    pub length: Option<f32>,
+    #[serde(default)]
+    pub attachments: Vec<Attachment>,
+}
+
+/// Runtime actions. Validated when queued and applied at the start of the next tick.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+#[allow(clippy::large_enum_variant)]
+pub enum Action {
+    /// Launch a body. With `rope`, a rope connects the anchor to the body.
+    Throw {
+        /// Instance ID for the new body (unique among live bodies).
+        id: String,
+        template: String,
+        origin: Origin,
+        direction: [f32; 3],
+        speed: f32,
+        /// Ignore collisions with this entity (the thrower).
+        #[serde(default)]
+        ignore_entity: Option<String>,
+        #[serde(default)]
+        rope: Option<ThrowRope>,
+        /// Place extra bodies (floats, weights) before attaching them to the rope.
+        #[serde(default)]
+        companions: Vec<Companion>,
+    },
+    /// Change a rope's length continuously; positive shortens (reels in).
+    Reel { rope: String, speed: f32 },
+    /// Detach a rope end.
+    Release { rope: String, end: RopeEnd },
+    /// Remove a body or a rope.
+    Remove { id: String },
+    /// Add an instantaneous impulse to a body, N·s.
+    Impulse { body: String, impulse: [f32; 3] },
+}
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Companion {
+    pub id: String,
+    pub template: String,
+    /// Offset from the thrown body's origin.
+    #[serde(default)]
+    pub offset: [f32; 3],
+}
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RopeEnd {
+    Start,
+    End,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Operation {
+    Inspect,
+    /// Replace the authored document (paused scene; resets the runtime like other scene edits).
+    Replace {
+        document: Arc<Document>,
+    },
+    /// Queue runtime actions for the next tick.
+    Act {
+        actions: Vec<Action>,
+    },
+    /// Events with sequence greater than `after` (use the returned `last` next time).
+    Events {
+        #[serde(default)]
+        after: u64,
+        #[serde(default)]
+        filter: Option<EventFilter>,
+    },
+}
+
+/// Filter for subscriptions. Every present field must match.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct EventFilter {
+    #[serde(default)]
+    pub kinds: Vec<EventKind>,
+    /// The event's subject (body or rope) must carry one of these tags.
+    #[serde(default)]
+    pub subject_tags: Vec<String>,
+    /// The medium or the other object must carry one of these tags.
+    #[serde(default)]
+    pub other_tags: Vec<String>,
+    #[serde(default)]
+    pub subject: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum EventKind {
+    EnteredMedium,
+    LeftMedium,
+    Impact,
+    Stuck,
+    Fuse,
+    Expired,
+    CameToRest,
+    RopeTension,
+    RopeBroke,
+    Removed,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+pub struct Event {
+    pub sequence: u64,
+    pub tick: u64,
+    pub kind: EventKind,
+    /// Body or rope instance ID.
+    pub subject: String,
+    pub subject_tags: Vec<String>,
+    /// Medium, entity or body involved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub other: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub other_tags: Vec<String>,
+    pub position: [f32; 3],
+    /// Relative speed for impacts, tension (N) for rope events.
+    #[serde(default)]
+    pub value: f32,
+}
+impl EventFilter {
+    pub fn matches(&self, e: &Event) -> bool {
+        (self.kinds.is_empty() || self.kinds.contains(&e.kind))
+            && self.subject.as_ref().is_none_or(|s| *s == e.subject)
+            && (self.subject_tags.is_empty()
+                || self.subject_tags.iter().any(|t| e.subject_tags.contains(t)))
+            && (self.other_tags.is_empty()
+                || self.other_tags.iter().any(|t| e.other_tags.contains(t)))
+    }
+}
+
+pub fn document_empty(d: &Arc<Document>) -> bool {
+    d.is_empty()
+}
+pub(crate) fn bounded(v: f32, min: f32, max: f32) -> bool {
+    v.is_finite() && (min..=max).contains(&v)
+}
+fn coordinate(p: [f32; 3]) -> bool {
+    p.iter()
+        .all(|v| bounded(*v, -MAX_COORDINATE, MAX_COORDINATE))
+}
+fn label(s: &str) -> bool {
+    !s.is_empty() && s.len() <= 64
+}
+fn tags(t: &[String]) -> bool {
+    t.len() <= 16 && t.iter().all(|t| label(t))
+}
+
+impl Document {
+    pub fn is_empty(&self) -> bool {
+        self == &Self::default()
+    }
+    pub fn template(&self, id: &str) -> Option<&BodyTemplate> {
+        self.body_templates.iter().find(|t| t.id == id)
+    }
+    pub fn rope_template(&self, id: &str) -> Option<&RopeTemplate> {
+        self.rope_templates.iter().find(|t| t.id == id)
+    }
+    pub fn validate(&self, scene: &crate::model::Scene) -> Result<()> {
+        if self.is_empty() {
+            return Ok(());
+        }
+        if scene.version < SCENE_VERSION {
+            return Err(invalid("Mechanics require scene140"));
+        }
+        if self.version != VERSION
+            || !bounded(self.air_density, 0., 20.)
+            || !(1..=64).contains(&self.rope_substeps)
+            || self.media.len() > MAX_MEDIA
+            || self.body_templates.len() > MAX_TEMPLATES
+            || self.rope_templates.len() > MAX_TEMPLATES
+            || self.bodies.len() > MAX_BODIES
+            || self.ropes.len() > MAX_ROPES
+        {
+            return Err(invalid(
+                "Mechanics version1, air density0..20, rope substeps1..64, media32, templates64, bodies256, ropes32",
+            ));
+        }
+        let mut ids = BTreeSet::new();
+        for m in &self.media {
+            if !label(&m.id)
+                || !ids.insert(m.id.as_str())
+                || !tags(&m.tags)
+                || !coordinate(m.min)
+                || !coordinate(m.max)
+                || (0..3).any(|a| m.max[a] <= m.min[a])
+                || !bounded(m.density, 0., 20000.)
+                || !bounded(m.drag_coefficient, 0., 100.)
+                || !bounded(m.angular_damping, 0., 100.)
+                || !m.flow.iter().all(|v| bounded(*v, -100., 100.))
+                || !m.color.iter().all(|v| bounded(*v, 0., 1.))
+            {
+                return Err(invalid(format!(
+                    "Medium {}: unique ID, tags<=16, min<max within ±100km, density0..20000, drag0..100, flow ±100m/s",
+                    m.id
+                )));
+            }
+        }
+        let mut template_ids = BTreeSet::new();
+        for t in &self.body_templates {
+            if !label(&t.id)
+                || !template_ids.insert(t.id.as_str())
+                || !tags(&t.tags)
+                || !t.shape.validate()
+                || !bounded(t.mass_kg, 0.0001, 100000.)
+                || !bounded(t.restitution, 0., 1.)
+                || !bounded(t.friction, 0., 10.)
+                || !bounded(t.gravity_scale, -10., 10.)
+                || !bounded(t.drag_coefficient, 0., 10.)
+                || !bounded(t.impact_event_speed, 0., 10000.)
+                || !bounded(t.rest_speed, 0., 100.)
+                || t.lifetime_ticks.is_some_and(|v| v == 0 || v > 3_600_000)
+                || t.fuse_ticks.is_some_and(|v| v == 0 || v > 3_600_000)
+                || t.explosion.is_some_and(|e| {
+                    !bounded(e.radius, 0.01, 1000.) || !bounded(e.impulse, 0., 1e7)
+                })
+                || !t.color.iter().all(|v| bounded(*v, 0., 1.))
+                || t.representation == Representation::Point && t.stick_on_impact
+            {
+                return Err(invalid(format!(
+                    "Body template {}: unique ID, shape 0.001..50m, mass>0, restitution0..1, gravity ±10, drag0..10; point bodies cannot stick",
+                    t.id
+                )));
+            }
+        }
+        let mut rope_ids = BTreeSet::new();
+        for t in &self.rope_templates {
+            if !label(&t.id)
+                || !rope_ids.insert(t.id.as_str())
+                || !tags(&t.tags)
+                || !(2..=MAX_PARTICLES as u16).contains(&t.particles)
+                || !bounded(t.linear_density, 0.00001, 1000.)
+                || !bounded(t.stretch_compliance, 0., 1.)
+                || !bounded(t.damping, 0., 100.)
+                || t.break_tension.is_some_and(|v| !bounded(v, 0.001, 1e9))
+                || t.reel_force.is_some_and(|v| !bounded(v, 0.001, 1e9))
+                || t.tension_event.is_some_and(|v| !bounded(v, 0.001, 1e9))
+                || !bounded(t.radius, 0.001, 1.)
+                || !bounded(t.material_density, 1., 30000.)
+                || !bounded(t.min_length, 0.01, 10000.)
+                || !bounded(t.max_length, t.min_length, 10000.)
+                || !t.color.iter().all(|v| bounded(*v, 0., 1.))
+            {
+                return Err(invalid(format!(
+                    "Rope template {}: unique ID, particles2..256, density>0, compliance0..1, radius0.001..1, 0.01<=min<=max<=10000m",
+                    t.id
+                )));
+            }
+        }
+        let mut body_ids = BTreeSet::new();
+        for b in &self.bodies {
+            let template = self.template(&b.template);
+            if !label(&b.id)
+                || !body_ids.insert(b.id.as_str())
+                || !coordinate(b.position)
+                || !b.velocity.iter().all(|v| bounded(*v, -2000., 2000.))
+                || template.is_none_or(|t| t.representation == Representation::Point && b.fixed)
+            {
+                return Err(invalid(format!(
+                    "Body {}: unique ID, known template, finite position/velocity; point bodies cannot be fixed",
+                    b.id
+                )));
+            }
+        }
+        let mut placed_ropes = BTreeSet::new();
+        for r in &self.ropes {
+            let Some(t) = self.rope_template(&r.template) else {
+                return Err(invalid(format!("Rope {}: unknown template", r.id)));
+            };
+            if !label(&r.id)
+                || !placed_ropes.insert(r.id.as_str())
+                || body_ids.contains(r.id.as_str())
+                || !bounded(r.length, t.min_length, t.max_length)
+                || r.attachments.len() > MAX_ATTACHMENTS
+            {
+                return Err(invalid(format!(
+                    "Rope {}: unique ID, length within template limits, attachments<=16",
+                    r.id
+                )));
+            }
+            for anchor in [&r.start, &r.end] {
+                self.validate_anchor(anchor, scene, |id| body_ids.contains(id))?;
+            }
+            for a in &r.attachments {
+                if !body_ids.contains(a.body.as_str()) || !bounded(a.at, 0., r.length) {
+                    return Err(invalid(format!(
+                        "Rope {} attachment: placed body and position within the rope",
+                        r.id
+                    )));
+                }
+            }
+        }
+        Ok(())
+    }
+    pub(crate) fn validate_anchor(
+        &self,
+        anchor: &Anchor,
+        scene: &crate::model::Scene,
+        body: impl Fn(&str) -> bool,
+    ) -> Result<()> {
+        let ok = match anchor {
+            Anchor::Point { position } => coordinate(*position),
+            Anchor::Entity { id, offset } => {
+                scene
+                    .entities
+                    .iter()
+                    .any(|e| e.id == *id && e.body.is_some())
+                    && offset.iter().all(|v| bounded(*v, -100., 100.))
+            }
+            Anchor::Body { id } => body(id),
+            Anchor::Free => true,
+        };
+        if ok {
+            Ok(())
+        } else {
+            Err(invalid(
+                "Rope anchor: finite point, physical scene entity with offset ±100m, or known body",
+            ))
+        }
+    }
+}
+impl Action {
+    /// Static validation; references to live objects are checked by the runtime.
+    pub fn validate(&self, document: &Document, scene: &crate::model::Scene) -> Result<()> {
+        let ok = match self {
+            Self::Throw {
+                id,
+                template,
+                origin,
+                direction,
+                speed,
+                rope,
+                companions,
+                ignore_entity,
+            } => {
+                let origin_ok = match origin {
+                    Origin::Point { position } => coordinate(*position),
+                    Origin::Entity { id, offset } => {
+                        scene
+                            .entities
+                            .iter()
+                            .any(|e| e.id == *id && e.body.is_some())
+                            && offset.iter().all(|v| bounded(*v, -100., 100.))
+                    }
+                };
+                let t = document.template(template);
+                label(id)
+                    && t.is_some()
+                    && origin_ok
+                    && direction.iter().all(|v| v.is_finite())
+                    && glam::Vec3::from(*direction).length_squared() > 1e-8
+                    && bounded(*speed, 0., 2000.)
+                    && ignore_entity
+                        .as_ref()
+                        .is_none_or(|e| scene.entities.iter().any(|x| x.id == *e))
+                    && companions.len() <= MAX_ATTACHMENTS
+                    && companions.iter().all(|c| {
+                        label(&c.id)
+                            && c.id != *id
+                            && document
+                                .template(&c.template)
+                                .is_some_and(|t| t.representation == Representation::Rigid)
+                            && c.offset.iter().all(|v| bounded(*v, -100., 100.))
+                    })
+                    && rope.as_ref().is_none_or(|r| {
+                        document.rope_template(&r.template).is_some_and(|rt| {
+                            r.length
+                                .is_none_or(|l| bounded(l, rt.min_length, rt.max_length))
+                        }) && t.is_some_and(|t| t.representation == Representation::Rigid)
+                            && r.attachments.len() <= MAX_ATTACHMENTS
+                            && r.attachments.iter().all(|a| bounded(a.at, 0., 10000.))
+                            && document.validate_anchor(&r.anchor, scene, |_| true).is_ok()
+                    })
+            }
+            Self::Reel { rope, speed } => label(rope) && bounded(*speed, -100., 100.),
+            Self::Release { rope, .. } => label(rope),
+            Self::Remove { id } => label(id),
+            Self::Impulse { body, impulse } => {
+                label(body) && impulse.iter().all(|v| bounded(*v, -1e7, 1e7))
+            }
+        };
+        if ok {
+            Ok(())
+        } else {
+            Err(invalid(
+                "Mechanics action: known templates/entities, nonzero direction, speed0..2000m/s, ropes only on rigid bodies",
+            ))
+        }
+    }
+}
+
+/// Queued action with the tick at which it was admitted.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Entry {
+    pub tick: u64,
+    pub action: Action,
+}
