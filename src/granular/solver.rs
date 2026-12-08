@@ -7,8 +7,21 @@ use std::{collections::HashMap, sync::Arc, time::Instant};
 
 pub const DT: f32 = 1. / 60.;
 pub const GRAVITY: f32 = 9.81;
-pub const CAPACITY: usize = 4096;
-pub const HALF_WIDTH: f32 = 7.5;
+pub const CAPACITY: usize = 20_000;
+
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum SizeProfile {
+    Blocks,
+    Gravel,
+}
+impl SizeProfile {
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            Self::Blocks => "Blocos originais",
+            Self::Gravel => "Brita 1 · ~18 mm",
+        }
+    }
+}
 const CELL: f32 = 1.3;
 const SKIN: f32 = 0.0004;
 // Speculative witnesses cover the maximum combined surface drift permitted
@@ -104,6 +117,13 @@ pub struct World {
     pub substeps: usize,
     pub stats: Stats,
     pub query_workers: usize,
+    pub(super) profile: SizeProfile,
+    // Geometry/render coordinates stay near unit stone size. All dimensions
+    // exposed to the user are converted to SI; time is always real seconds.
+    pub(super) meters_per_unit: f32,
+    pub(super) half_width: f32,
+    pub(super) tick_seconds: f32,
+    spawn_side: usize,
     shape: SharedShape,
     radius: f32,
     inverse_inertia: Mat3,
@@ -122,7 +142,7 @@ impl World {
     pub(super) fn query_worker_limit(&self) -> usize {
         self.query_pool.worker_limit()
     }
-    pub fn new(count: usize) -> anyhow::Result<Self> {
+    pub(super) fn new(count: usize, profile: SizeProfile) -> anyhow::Result<Self> {
         anyhow::ensure!(
             (1..=CAPACITY).contains(&count),
             "Stone count must be 1..={CAPACITY}"
@@ -176,12 +196,40 @@ impl World {
             radius * 2. + CONTACT_MARGIN < CELL,
             "Grid cell must cover the largest stone diameter"
         );
+        let mut minimum = Vec3::splat(f32::INFINITY);
+        let mut maximum = Vec3::splat(f32::NEG_INFINITY);
+        for &p in &geometry.positions {
+            minimum = minimum.min(Vec3::from(p));
+            maximum = maximum.max(Vec3::from(p));
+        }
+        let meters_per_unit = match profile {
+            SizeProfile::Blocks => 1.,
+            SizeProfile::Gravel => 0.018 / (maximum - minimum).max_element(),
+        };
+        let spawn_side = if profile == SizeProfile::Gravel || count > 4096 {
+            32
+        } else {
+            8
+        };
+        let half_width = if spawn_side == 32 {
+            spawn_side as f32 * 1.14 * 0.5 + 2.
+        } else {
+            7.5
+        };
+        // Similar spatial travel per integration step across length scales.
+        // Gravity scales inversely with length, while time scales with sqrt(length).
+        let tick_seconds = DT * meters_per_unit.sqrt();
         let mut world = Self {
             stones: Vec::with_capacity(CAPACITY),
             geometry: Arc::new(geometry),
             query_pool: super::queries::Pool::new(shape.clone())?,
             shape,
             radius,
+            profile,
+            meters_per_unit,
+            half_width,
+            tick_seconds,
+            spawn_side,
             inverse_inertia,
             next_id: 1,
             random: 0x6a09e667f3bcc909,
@@ -219,11 +267,13 @@ impl World {
             .map(|s| s.position.y)
             .fold(0., f32::max);
         for i in 0..count {
-            let x = (i % 8) as f32 - 3.5;
-            let z = ((i / 8) % 8) as f32 - 3.5;
+            let side = self.spawn_side;
+            let layer = i / (side * side);
+            let x = (i % side) as f32 - (side - 1) as f32 * 0.5;
+            let z = ((i / side) % side) as f32 - (side - 1) as f32 * 0.5;
             let position = Vec3::new(
                 x * 1.14 + (self.rand() - 0.5) * 0.04,
-                top + 1.4 + (i / 64) as f32 * 1.14,
+                top + 1.4 + layer as f32 * 1.14,
                 z * 1.14 + (self.rand() - 0.5) * 0.04,
             );
             let rotation = Quat::from_euler(
@@ -232,7 +282,7 @@ impl World {
                 self.rand() * std::f32::consts::TAU,
                 self.rand() * std::f32::consts::TAU,
             );
-            let vein = (x * 0.6 + z * 0.4 + (i / 64) as f32 * 0.23).abs();
+            let vein = (x * 0.6 + z * 0.4 + layer as f32 * 0.23).abs();
             let material = if vein < 0.65 {
                 1
             } else if vein > 2.6 {
@@ -280,7 +330,8 @@ impl World {
             let distance = d.length();
             if distance < 3. {
                 stone.velocity +=
-                    (d.normalize_or_zero() + Vec3::Y * 0.6) * (1. - distance / 3.) * 6.;
+                    (d.normalize_or_zero() + Vec3::Y * 0.6) * (1. - distance / 3.) * 6.
+                        / self.meters_per_unit.sqrt();
             }
         }
     }
@@ -295,6 +346,14 @@ impl World {
             .enumerate()
             .filter(|(_, s)| s.alive)
             .filter_map(|(i, s)| {
+                let relative = s.position - origin;
+                let projection = relative.dot(direction);
+                if projection < -self.radius
+                    || (relative - direction * projection).length_squared()
+                        > (self.radius + 0.0001).powi(2)
+                {
+                    return None;
+                }
                 self.shape
                     .cast_ray(&s.isometry(), &ray, 200., true)
                     .map(|t| (i, t))
@@ -401,12 +460,12 @@ impl World {
         self.stats.workers = 1;
         self.stats.broadphase_ms = 0.;
         self.stats.narrowphase_ms = 0.;
-        let dt = DT / self.substeps as f32;
+        let dt = self.tick_seconds / self.substeps as f32;
         for _ in 0..self.substeps {
             for s in self.stones.iter_mut().filter(|s| s.alive) {
                 s.previous_position = s.position;
                 s.previous_rotation = s.rotation;
-                s.velocity.y -= GRAVITY * dt;
+                s.velocity.y -= GRAVITY / self.meters_per_unit * dt;
                 s.position += s.velocity * dt;
                 s.rotation =
                     (Quat::from_scaled_axis(s.angular_velocity * dt) * s.rotation).normalize();
@@ -459,10 +518,10 @@ impl World {
                 // Multiple floor contacts support the stone's actual flat faces.
                 let planes = [
                     (Vec3::Y, 0.),
-                    (Vec3::X, -HALF_WIDTH),
-                    (-Vec3::X, -HALF_WIDTH),
-                    (Vec3::Z, -HALF_WIDTH),
-                    (-Vec3::Z, -HALF_WIDTH),
+                    (Vec3::X, -self.half_width),
+                    (-Vec3::X, -self.half_width),
+                    (Vec3::Z, -self.half_width),
+                    (-Vec3::Z, -self.half_width),
                 ];
                 for s in self.stones.iter_mut().filter(|s| s.alive) {
                     for &(n, offset) in &planes {
@@ -516,10 +575,12 @@ impl World {
             .stones
             .iter()
             .filter(|s| {
-                s.alive && (s.velocity.length() > 0.05 || s.angular_velocity.length() > 0.1)
+                s.alive
+                    && (s.velocity.length() * self.meters_per_unit > 0.05
+                        || s.angular_velocity.length() > 0.1)
             })
             .count();
-        self.stats.simulated_seconds += f64::from(DT);
+        self.stats.simulated_seconds += f64::from(self.tick_seconds);
         self.stats.milliseconds = start.elapsed().as_secs_f64() * 1000.;
         Ok(())
     }

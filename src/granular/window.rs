@@ -1,4 +1,4 @@
-use super::solver::{CAPACITY, DT, GRAVITY, HALF_WIDTH, World};
+use super::solver::{CAPACITY, GRAVITY, SizeProfile, World};
 use crate::{
     editor_ui::Graphics,
     meshes,
@@ -24,7 +24,8 @@ use winit::{
 
 pub fn run() -> Result<()> {
     let mut args = std::env::args().skip(1);
-    let mut count = 768;
+    let mut count = None;
+    let mut profile = SizeProfile::Blocks;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--stone-world" => {}
@@ -32,14 +33,22 @@ pub fn run() -> Result<()> {
                 anyhow::ensure!(args.next().is_some(), "--root requires a path");
             }
             "--stones" => {
-                count = args
-                    .next()
-                    .ok_or_else(|| anyhow::anyhow!("--stones requires a count"))?
-                    .parse()?
+                count = Some(
+                    args.next()
+                        .ok_or_else(|| anyhow::anyhow!("--stones requires a count"))?
+                        .parse()?,
+                );
+            }
+            "--stone-size" => {
+                profile = match args.next().as_deref() {
+                    Some("blocks") => SizeProfile::Blocks,
+                    Some("gravel") => SizeProfile::Gravel,
+                    _ => anyhow::bail!("--stone-size requires blocks or gravel"),
+                };
             }
             "--help" | "-h" => {
                 println!(
-                    "ignis --stone-world [--stones 1..4096]\nInteractive stone laboratory; Space pause, N step, R reset. Drag right to orbit, middle to pan, wheel to zoom. Left click removes a stone; choose Impulse to scatter neighbors."
+                    "ignis --stone-world [--stones 1..20000] [--stone-size blocks|gravel]\nInteractive stone laboratory; Space pause, N step, R reset. Drag right to orbit, middle to pan, wheel to zoom. Left click removes a stone; choose Impulse to scatter neighbors."
                 );
                 return Ok(());
             }
@@ -47,7 +56,14 @@ pub fn run() -> Result<()> {
         }
     }
     let mut app = App {
-        lab: Lab::new(count)?,
+        lab: Lab::new(
+            count.unwrap_or(if profile == SizeProfile::Gravel {
+                20_000
+            } else {
+                768
+            }),
+            profile,
+        )?,
         window: None,
         surface: None,
         config: None,
@@ -60,6 +76,8 @@ pub fn run() -> Result<()> {
         minimized: false,
         clock_wall: 0.,
         clock_sim: 0.,
+        clock_active: false,
+        clock_generation: 0,
     };
     EventLoop::new()?.run_app(&mut app)?;
     if let Some(error) = app.error {
@@ -73,6 +91,11 @@ struct Lab {
     document: meshes::Document,
     service: Service,
     count: usize,
+    profile: SizeProfile,
+    prioritize_physics: bool,
+    dropped_wall_seconds: f64,
+    steps_last_frame: usize,
+    clock_generation: u64,
     paused: bool,
     impulse: bool,
     radius: f32,
@@ -90,8 +113,8 @@ struct Lab {
 }
 
 impl Lab {
-    fn new(count: usize) -> Result<Self> {
-        let world = World::new(count)?;
+    fn new(count: usize, profile: SizeProfile) -> Result<Self> {
+        let world = World::new(count, profile)?;
         let mut document = meshes::Document::default();
         for (i, roughness) in [0.9, 0.58, 0.72].into_iter().enumerate() {
             document.assets.push(meshes::Asset {
@@ -117,6 +140,11 @@ impl Lab {
             document,
             service,
             count,
+            profile,
+            prioritize_physics: false,
+            dropped_wall_seconds: 0.,
+            steps_last_frame: 0,
+            clock_generation: 0,
             paused: true,
             impulse: false,
             radius: 0.,
@@ -151,7 +179,7 @@ impl Lab {
             .map(|s| s.position.y)
             .fold(1., f32::max);
         let target = Vec3::new(0., top * 0.45, 0.);
-        let distance = (top * 1.7).max(24.);
+        let distance = (top * 1.7).max(self.world.half_width * 3.2);
         self.camera.target = target.to_array();
         self.camera.position =
             (target + Vec3::new(0.6, 0.5, 0.72).normalize() * distance).to_array();
@@ -162,7 +190,7 @@ impl Lab {
         let iterations = self.world.iterations;
         let substeps = self.world.substeps;
         let workers = self.world.query_workers;
-        self.world = World::new(self.count)?;
+        self.world = World::new(self.count, self.profile)?;
         self.world.friction = friction;
         self.world.iterations = iterations;
         self.world.substeps = substeps;
@@ -172,7 +200,11 @@ impl Lab {
             asset.geometry = self.world.geometry.clone();
         }
         self.hovered = None;
+        self.clock_generation += 1;
         self.removed = 0;
+        self.radius = 0.;
+        self.dropped_wall_seconds = 0.;
+        self.steps_last_frame = 0;
         self.paused = true;
         self.physical_rate = None;
         self.active_wall_seconds = 0.;
@@ -240,8 +272,17 @@ impl Lab {
                 });
                 ui.add_space(8.);
                 egui::ComboBox::from_id_salt("stone_count").selected_text(format!("{} pedras", self.count)).show_ui(ui, |ui| {
-                    for n in [128,256,768,1536,3072] { ui.selectable_value(&mut self.count,n,format!("{n} pedras")); }
+                    for n in [128,256,768,1536,3072,10_000,20_000] { ui.selectable_value(&mut self.count,n,format!("{n} pedras")); }
                 });
+                egui::ComboBox::from_id_salt("stone_size").selected_text(self.profile.label()).show_ui(ui, |ui| {
+                    for p in [SizeProfile::Blocks,SizeProfile::Gravel] { ui.selectable_value(&mut self.profile,p,p.label()); }
+                });
+                if ui.button("Brita 1 · 20 mil pedras").clicked() {
+                    self.profile = SizeProfile::Gravel;
+                    self.count = 20_000;
+                    if let Err(e) = self.reset() { self.message = e.to_string(); }
+                }
+                ui.small("Quantidade e tamanho são aplicados ao reiniciar.");
                 if ui.button("Reiniciar pilha").clicked() && let Err(e) = self.reset() { self.message = e.to_string(); }
                 if ui.add_enabled(self.world.alive() < CAPACITY, egui::Button::new("Soltar mais 64 pedras")).clicked() {
                     self.world.add(64); self.hovered = None; self.paused = false;
@@ -254,7 +295,7 @@ impl Lab {
                     ui.selectable_value(&mut self.impulse,true,"Impulso");
                 });
                 ui.label("Raio da retirada (m)");
-                ui.add(egui::Slider::new(&mut self.radius,0. ..=2.));
+                ui.add(egui::Slider::new(&mut self.radius,0. ..=if self.world.profile == SizeProfile::Gravel {8.*self.world.meters_per_unit} else {2.}).fixed_decimals(3));
                 ui.small("Raio zero retira somente a pedra apontada.");
                 ui.add_space(8.);
                 ui.label("Clique esquerdo: usar ferramenta\nArraste direito: girar câmera\nArraste central: deslocar câmera\nRoda: aproximar / afastar\nEspaço: pausar · N: passo · R: reiniciar");
@@ -264,10 +305,17 @@ impl Lab {
                     ui.add(egui::Slider::new(&mut self.world.iterations,2..=12).text("Iterações"));
                     ui.add(egui::Slider::new(&mut self.world.substeps,1..=6).text("Subpassos"));
                     let worker_limit = self.world.query_worker_limit();
-                    ui.add(egui::Slider::new(&mut self.world.query_workers,1..=worker_limit).text("Threads de consulta"));
+                    ui.label("Threads de consulta");
+                    ui.add(egui::Slider::new(&mut self.world.query_workers,1..=worker_limit));
                     ui.small("Menos resolução reduz custo e estabilidade. Todas as pedras participam; sem repouso automático.");
                 });
                 ui.separator();
+                ui.checkbox(&mut self.prioritize_physics,"Priorizar física").on_hover_text("Permite até 8 passos e 50 ms de trabalho entre imagens, em vez de 4 passos e 20 ms. Um passo em curso termina inteiro. Não aumenta o passo físico nem garante tempo real quando a CPU está saturada.");
+                ui.small(if self.prioritize_physics {"Mais passos entre imagens; a resposta visual pode ficar mais lenta."} else {"Limite de trabalho entre imagens preserva a resposta dos controles."});
+                ui.label(format!("Tamanho ativo: {}",self.world.profile.label()));
+                ui.small(format!("Bandeja: {:.3} × {:.3} m",self.world.half_width*2.*self.world.meters_per_unit,self.world.half_width*2.*self.world.meters_per_unit));
+                if self.world.profile == SizeProfile::Gravel {ui.small("Escala listrada na borda: 10 cm (10 divisões).");}
+                ui.small(format!("Passo fixo: {:.3} ms",self.world.tick_seconds*1000.));
                 ui.label(format!("{} presentes · {} retiradas",self.world.alive(),self.removed));
                 ui.label(format!("{} em movimento",self.world.stats.moving));
                 ui.label(format!("Tempo simulado: {:.2} s",self.world.stats.simulated_seconds));
@@ -278,6 +326,7 @@ impl Lab {
                 ui.label(format!("Física: {:.2} ms / passo",self.world.stats.milliseconds));
                 ui.label(format!("Render CPU: {:.2} ms",self.render_ms));
                 ui.label(format!("Apresentação: {:.1} ms",self.presentation_ms));
+                ui.small(format!("{} passos / imagem · {:.2} s de atraso descartado",self.steps_last_frame,self.dropped_wall_seconds));
                 ui.small(format!("{} avaliações de pares / passo\n{} correções de contato / passo", self.world.stats.candidates,self.world.stats.contacts));
                 ui.small(format!("{} reconstruções de contatos / passo", self.world.stats.contact_refreshes));
                 ui.small(format!("Consultas em até {} threads",self.world.stats.workers.max(1)));
@@ -322,7 +371,7 @@ impl Lab {
                         self.world.blast(self.world.stones[index].position);
                         self.message = if self.paused { "Impulso aplicado. Inicie para continuar." } else { "Impulso aplicado à pilha." }.into();
                     } else {
-                        let removed = self.world.remove(index,self.radius);
+                        let removed = self.world.remove(index,self.radius/self.world.meters_per_unit);
                         self.removed += removed;
                         self.message = format!("{removed} pedra(s) retirada(s).");
                         self.hovered = None;
@@ -343,9 +392,24 @@ impl Lab {
         frame.boxes.push(crate::render::RenderBox {
             geometry: crate::geometry::Geometry::Box,
             position: [0., -0.2, 0.],
-            size: [HALF_WIDTH * 2., 0.4, HALF_WIDTH * 2.],
+            size: [self.world.half_width * 2., 0.4, self.world.half_width * 2.],
             color: [0.16, 0.19, 0.18],
         });
+        if self.world.profile == SizeProfile::Gravel {
+            let cm = 0.01 / self.world.meters_per_unit;
+            for i in 0..10 {
+                frame.boxes.push(crate::render::RenderBox {
+                    geometry: crate::geometry::Geometry::Box,
+                    position: [(i as f32 - 4.5) * cm, 0.015, self.world.half_width - 0.6],
+                    size: [cm, 0.03, 0.35],
+                    color: if i % 2 == 0 {
+                        [0.85, 0.82, 0.72]
+                    } else {
+                        [0.03, 0.04, 0.04]
+                    },
+                });
+            }
+        }
         frame.player_primitives.clear();
         frame.vision_guides.clear();
         frame.hearing_guides.clear();
@@ -358,7 +422,7 @@ impl Lab {
         frame.light.atmosphere = None;
         frame.light.shadow = Some(crate::model::DirectionalShadow {
             center: [0., 2., 0.],
-            extent: 18.,
+            extent: self.world.half_width * 2.4,
             resolution: 1024,
             bias: 0.0015,
             receiver_plane_bias: true,
@@ -378,21 +442,26 @@ impl Lab {
         std::fs::write(root.join("current.png"), png?)?;
         let stats = &self.world.stats;
         let snapshot: Vec<_> = self.world.stones.iter().filter(|s|s.alive).map(|s|serde_json::json!({
-            "id":s.id,"position":s.position.to_array(),"rotation":s.rotation.to_array(),"material":s.material,
+            "id":s.id,"position":(s.position*self.world.meters_per_unit).to_array(),"rotation":s.rotation.to_array(),"material":s.material,
         })).collect();
         std::fs::write(
             root.join("current.json"),
             serde_json::to_vec_pretty(&serde_json::json!({
                 "stones":snapshot,"removed":self.removed,"simulated_seconds":stats.simulated_seconds,
                 "physics_ms_last_step":stats.milliseconds,"candidate_pair_evaluations_last_step":stats.candidates,
-                "contact_corrections_last_step":stats.contacts,"maximum_transient_penetration_last_step":stats.maximum_penetration,
+                "contact_corrections_last_step":stats.contacts,"maximum_transient_penetration_last_step":stats.maximum_penetration*self.world.meters_per_unit,
                 "iterations":self.world.iterations,"substeps":self.world.substeps,"friction":self.world.friction,
                 "gravity_m_s2":GRAVITY,"physical_rate_recent":self.physical_rate,
                 "active_wall_seconds":self.active_wall_seconds,"active_sim_seconds":self.active_sim_seconds,
                 "contact_refreshes_last_step":stats.contact_refreshes,
                 "query_workers_requested":self.world.query_workers,"query_workers_last_step":stats.workers,
                 "broadphase_ms_last_step":stats.broadphase_ms,"narrowphase_ms_last_step":stats.narrowphase_ms,
-                "camera":self.camera,"scope":"manual session snapshot, not a replay or acceptance test",
+                "size_profile":self.world.profile.label(),"positions_unit":"meters",
+                "geometry_meters":self.world.geometry.positions.iter().map(|&p|(Vec3::from(p)*self.world.meters_per_unit).to_array()).collect::<Vec<_>>(),
+                "meters_per_render_unit":self.world.meters_per_unit,"tray_width_m":self.world.half_width*2.*self.world.meters_per_unit,
+                "fixed_tick_seconds":self.world.tick_seconds,"prioritize_physics":self.prioritize_physics,
+                "dropped_wall_seconds":self.dropped_wall_seconds,"steps_last_frame":self.steps_last_frame,
+                "camera_render_units":self.camera,"scope":"manual session snapshot, not a replay or acceptance test",
             }))?,
         )?;
         self.message = "Captura atual em artifacts/stone-world/current.png".into();
@@ -414,6 +483,8 @@ struct App {
     minimized: bool,
     clock_wall: f64,
     clock_sim: f64,
+    clock_active: bool,
+    clock_generation: u64,
 }
 
 impl ApplicationHandler for App {
@@ -474,6 +545,7 @@ impl ApplicationHandler for App {
             WindowEvent::Occluded(value) => {
                 self.minimized = value;
                 self.last = Instant::now();
+                self.clock_active = false;
                 self.accumulator = 0.;
             }
             WindowEvent::Resized(size) => {
@@ -508,26 +580,49 @@ impl ApplicationHandler for App {
                     let elapsed = now.duration_since(self.last).as_secs_f32();
                     self.last = now;
                     self.lab.presentation_ms = f64::from(elapsed) * 1000.;
+                    let active_elapsed = if self.clock_active
+                        && self.clock_generation == self.lab.clock_generation
+                    {
+                        elapsed
+                    } else {
+                        self.accumulator = 0.;
+                        self.clock_wall = 0.;
+                        self.clock_sim = 0.;
+                        0.
+                    };
+                    self.clock_active = !self.lab.paused;
+                    self.clock_generation = self.lab.clock_generation;
                     if !self.lab.paused {
                         let before = self.lab.world.stats.simulated_seconds;
-                        self.accumulator += elapsed.min(0.1);
+                        let tick = self.lab.world.tick_seconds;
+                        self.lab.dropped_wall_seconds += f64::from((active_elapsed - 0.1).max(0.));
+                        self.accumulator += active_elapsed.min(0.1);
                         let start = Instant::now();
                         let mut steps = 0;
-                        while self.accumulator >= DT && steps < 4 && !self.lab.paused {
+                        let max_steps = if self.lab.prioritize_physics { 8 } else { 4 };
+                        let budget = Duration::from_millis(if self.lab.prioritize_physics {
+                            50
+                        } else {
+                            20
+                        });
+                        while self.accumulator >= tick && steps < max_steps && !self.lab.paused {
                             self.lab.step();
-                            self.accumulator -= DT;
+                            self.accumulator -= tick;
                             steps += 1;
-                            if start.elapsed() > Duration::from_millis(20) {
+                            if start.elapsed() > budget {
                                 break;
                             }
                         }
-                        self.lab.slow = self.accumulator >= DT;
+                        self.lab.steps_last_frame = steps;
+                        self.lab.slow = self.accumulator >= tick;
                         // Never enlarge the physical timestep to catch up with the wall clock.
-                        self.accumulator = self.accumulator.min(DT);
+                        self.lab.dropped_wall_seconds +=
+                            f64::from((self.accumulator - tick).max(0.));
+                        self.accumulator = self.accumulator.min(tick);
                         let advanced = self.lab.world.stats.simulated_seconds - before;
-                        self.clock_wall += f64::from(elapsed);
+                        self.clock_wall += f64::from(active_elapsed);
                         self.clock_sim += advanced;
-                        self.lab.active_wall_seconds += f64::from(elapsed);
+                        self.lab.active_wall_seconds += f64::from(active_elapsed);
                         self.lab.active_sim_seconds += advanced;
                         if self.clock_wall >= 1. {
                             self.lab.physical_rate = Some(self.clock_sim / self.clock_wall);
