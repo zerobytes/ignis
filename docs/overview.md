@@ -4,6 +4,10 @@ Ignis is a Rust library and desktop executable. Its central design is a shared,
 typed command dispatcher: the visual editor and an MCP client work through the
 same engine operations, validation and state transitions.
 
+The [Ignis vision](vision.md) states the principles every system is designed
+against: any 3D game, abstract parameter-driven systems, extension through
+plugins and data, and AI-first operation.
+
 ```mermaid
 flowchart LR
     Human[Human / native editor] --> Commands[Shared command dispatcher]
