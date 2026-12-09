@@ -25,6 +25,8 @@ mod reactions;
 mod senses;
 #[path = "programs_status.rs"]
 mod status;
+#[path = "programs_summons.rs"]
+mod summons;
 
 #[derive(Clone)]
 struct CompiledProgram {
@@ -229,6 +231,9 @@ pub(crate) struct Runtime {
     chain_packets: BTreeMap<u64, u8>,
     #[serde(default)]
     chain_events: BTreeMap<u64, u8>,
+    /// Live summons (version 9).
+    #[serde(default)]
+    pub(crate) summons: Vec<summons::Summoned>,
 }
 
 impl Runtime {
@@ -360,6 +365,7 @@ impl World for SimWorld<'_> {
             direction: spec.direction.to_array(),
             speed: spec.speed,
             ignore_entity: Some(spec.caster.to_string()),
+            fixed: spec.fixed,
             rope: spec.rope.map(|(template, length)| ThrowRope {
                 template: template.to_string(),
                 anchor: Anchor::Entity {
@@ -767,6 +773,7 @@ impl Simulation {
         self.programs.stimulus_counts.clear();
         let tick = self.tick;
         self.step_statuses();
+        self.step_summons();
         // Recharge.
         for s in self.programs.actors.values_mut() {
             for (p, (count, next)) in s.charges.iter_mut() {
@@ -2066,6 +2073,15 @@ impl Simulation {
                 Action::Interrupt => {
                     applied += self.interrupt(&e.actor, &delivery.targets);
                 }
+                Action::Summon {
+                    template,
+                    count,
+                    ticks,
+                    limit,
+                } => {
+                    applied +=
+                        self.summon(&e, &template, count, ticks, limit, delivery.point) as f64;
+                }
                 Action::Transfer { from, to, amount } => {
                     for target in &delivery.targets {
                         applied += self.transfer_bars(target, &from, &to, amount) as f64;
@@ -2192,8 +2208,10 @@ impl Simulation {
                     shape,
                     filter,
                     anchor,
+                    trap,
                     ..
                 } => {
+                    let trap = *trap;
                     let center = match anchor {
                         Ok(p) => Some(*p),
                         Err(entity) => self.entity_position(entity),
@@ -2217,6 +2235,23 @@ impl Simulation {
                     rr.left -= 1;
                     rr.pulses = pulses;
                     rr.next = tick + u64::from(every);
+                    // A trap waits armed and silent until someone steps in.
+                    if let Some((arm, uses)) = trap {
+                        let Persist::Pulses { trap, .. } = &mut rr.persist else {
+                            unreachable!()
+                        };
+                        if arm > 0 {
+                            *trap = Some((arm - 1, uses));
+                            continue;
+                        }
+                        if targets.is_empty() {
+                            continue;
+                        }
+                        *trap = Some((0, uses - 1));
+                        if uses <= 1 {
+                            rr.left = 0;
+                        }
+                    }
                     Delivery {
                         point: center,
                         direction: rr.selection.direction,

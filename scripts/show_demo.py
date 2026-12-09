@@ -12,6 +12,7 @@ Usage:
     python3 scripts/show_demo.py values     # curves, random, crits, falloff, zones, armour (program-values)
     python3 scripts/show_demo.py melee      # combos, block and posture, parry, evasion (program-melee)
     python3 scripts/show_demo.py shooting   # fire rate, magazine, reload, recoil, aiming (program-shooting)
+    python3 scripts/show_demo.py summons    # summons, walls and traps (program-summons)
 
 Options: --binary PATH (default target/debug/ignis), --pace SECONDS (scale of the
 pauses, default 1), --check (no window: step the clock instead of waiting and
@@ -395,6 +396,27 @@ def shooting(show):
     show.wait(0.5)
 
 
+def summons(show):
+    scene = "examples/program-summons.scene.json"
+    show.scene(scene, "invocações, muro e armadilhas", [7, 10, -6], [0, 0.5, 6])
+    a = lambda actor="jogador", **op: show.program(op="activate", actor=actor, **op)
+    a(program="invocar_lobos")  # dois lobos do lado do jogador, por 10 s
+    show.wait(0.6)
+    a(program="invocar_lobos")  # limite 3: o mais antigo vai embora
+    show.wait(0.6)
+    a(program="muro_de_gelo", direction=[0, 0, 1])  # corpo fixo por 5 s
+    show.wait(0.3)
+    a(actor="orc", program="flecha", direction=[0, 0, -1])  # para no muro
+    show.wait(0.8)
+    a(program="armadilha", point=[0, 0.2, 8])  # arma em meio segundo
+    show.wait(0.8)
+    a(actor="orc", program="avancar", direction=[0, 0, -1])  # pisa na armadilha
+    show.wait(1.2)
+    a(program="armadilha", point=[5, 0.2, 10])  # embaixo do orc parado: dispara ao armar
+    show.wait(1.2)
+    show.wait(8)  # os lobos expiram
+
+
 def ice(show):
     show.scene("examples/influence-ice-cube.scene.json", "cubos de gelo: humano, homem das neves e cavaleiro",
                [4, 3, -9], [4, 0.9, 0])
@@ -407,14 +429,14 @@ def ice(show):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("demo", choices=["links", "programs", "ice", "sources", "controls", "flight", "reactions", "values", "melee", "shooting"])
+    parser.add_argument("demo", choices=["links", "programs", "ice", "sources", "controls", "flight", "reactions", "values", "melee", "shooting", "summons"])
     parser.add_argument("--binary", type=Path, default=ROOT / "target/debug/ignis")
     parser.add_argument("--pace", type=float, default=1.0)
     parser.add_argument("--check", action="store_true", help="no window; step the clock instead")
     args = parser.parse_args()
     show = Show(args.binary.resolve(), not args.check, args.pace)
     try:
-        {"links": links, "programs": programs, "ice": ice, "sources": sources, "controls": controls, "flight": flight, "reactions": reactions, "values": values, "melee": melee, "shooting": shooting}[args.demo](show)
+        {"links": links, "programs": programs, "ice": ice, "sources": sources, "controls": controls, "flight": flight, "reactions": reactions, "values": values, "melee": melee, "shooting": shooting, "summons": summons}[args.demo](show)
         print("fim", flush=True)
         if not args.check:
             time.sleep(3 * args.pace)

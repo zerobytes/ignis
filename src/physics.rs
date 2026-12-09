@@ -2,11 +2,11 @@ mod avatar_support;
 mod checkpoint;
 mod gameplay;
 pub(crate) mod influence;
-pub(crate) mod programs;
 pub(crate) mod mechanics;
 mod planet;
 mod player_view;
 mod portable;
+pub(crate) mod programs;
 pub(crate) mod wind;
 use crate::model::{BodyKind, FIXED_DT, Scene};
 pub(crate) use checkpoint::Saved as SavedSimulation;
@@ -870,6 +870,16 @@ impl Simulation {
         position: [f32; 3],
         target: Option<crate::identity::Reference>,
     ) -> std::result::Result<(u16, crate::identity::Reference), crate::population::Outcome> {
+        self.spawn_as(template, position, target, None)
+    }
+    /// Spawn from a template, on another faction when given (summons).
+    pub(crate) fn spawn_as(
+        &mut self,
+        template: u8,
+        position: [f32; 3],
+        target: Option<crate::identity::Reference>,
+        faction: Option<&str>,
+    ) -> std::result::Result<(u16, crate::identity::Reference), crate::population::Outcome> {
         use crate::population::Outcome;
         let actor = self
             .actors
@@ -937,7 +947,7 @@ impl Simulation {
             target.and_then(|r| self.actors.label(&self.scene, r).map(str::to_owned));
         let reference = self
             .actors
-            .insert(actor, entity.faction.as_deref())
+            .insert(actor, faction.or(entity.faction.as_deref()))
             .map_err(|_| Outcome::IdentityExhausted)?;
         entity.id = format!("_ignis_spawn_{}", reference.id());
         self.scene.install(index, entity, reference);
@@ -988,6 +998,7 @@ impl Simulation {
         self.abilities
             .install_actor(&self.scene, &self.actors, actor, template as usize);
         self.insert_body(index, position);
+        self.influence_adopt_spawn(&id, template as usize);
         self.positions_before_step.insert(id, position);
         Ok((actor, reference))
     }
@@ -1038,6 +1049,12 @@ impl Simulation {
             self.names.retain(|h, _| self.colliders.contains(*h));
         }
         self.positions_before_step.remove(id);
+        self.influence
+            .holders
+            .remove(&crate::influence::HolderRef::Entity(id.to_string()));
+        self.influence
+            .linked
+            .remove(&crate::influence::HolderRef::Entity(id.to_string()));
         self.npcs.remove(id);
         self.routines.remove(id);
         self.navigation.remove(id);
