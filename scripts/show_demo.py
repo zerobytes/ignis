@@ -15,6 +15,7 @@ Usage:
     python3 scripts/show_demo.py summons    # summons, walls and traps (program-summons)
     python3 scripts/show_demo.py fields     # fire spreading on grass, water, smoke (program-fields)
     python3 scripts/show_demo.py movement   # hook, swing, glide, swim and mount (program-movement)
+    python3 scripts/show_demo.py items      # inventory, equipped sword, arrows, building (program-items)
 
 Options: --binary PATH (default target/debug/ignis), --pace SECONDS (scale of the
 pauses, default 1), --check (no window: step the clock instead of waiting and
@@ -431,6 +432,28 @@ def fields(show):
     show.wait(2)
 
 
+def items(show):
+    scene = "examples/program-items.scene.json"
+    show.scene(scene, "inventário, espada equipada, flechas e construção", [8, 10, -8], [0, 0.5, 4])
+    a = lambda **op: show.program(op="activate", actor="jogador", **op)
+    show.program(op="equip_item", actor="jogador", slot="mao", item="espada")  # a espada dá o golpe
+    show.wait(0.2)
+    a(program="golpe", direction=[1, 0, 1])  # 12 de corte no orc ao lado
+    show.wait(0.6)
+    for _ in range(3):  # duas flechas no inventário: a terceira é recusada
+        a(program="arco", direction=[0, -0.02, 1])
+        show.wait(0.5)
+    a(program="construir_muro", point=[0.3, 0, 3.2], direction=[0, 0, 1])  # falta madeira
+    show.wait(0.3)
+    for _ in range(3):  # junto da árvore
+        a(program="colher_madeira")
+        show.wait(0.55)
+    a(program="construir_muro", point=[0.3, 0, 3.2], direction=[0.2, 0, 1])  # 4 madeiras, grade de 1 m
+    show.wait(0.4)
+    a(program="construir_muro", point=[2.6, 0, 3.2], direction=[1, 0, 0.2])  # girado 90°
+    show.wait(1.5)
+
+
 def movement(show):
     scene = "examples/program-movement.scene.json"
     show.scene(scene, "gancho, balanço, planar, nado e montaria", [16, 12, 6], [0, 4, 14])
@@ -468,14 +491,14 @@ def ice(show):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("demo", choices=["links", "programs", "ice", "sources", "controls", "flight", "reactions", "values", "melee", "shooting", "summons", "fields", "movement"])
+    parser.add_argument("demo", choices=["links", "programs", "ice", "sources", "controls", "flight", "reactions", "values", "melee", "shooting", "summons", "fields", "movement", "items"])
     parser.add_argument("--binary", type=Path, default=ROOT / "target/debug/ignis")
     parser.add_argument("--pace", type=float, default=1.0)
     parser.add_argument("--check", action="store_true", help="no window; step the clock instead")
     args = parser.parse_args()
     show = Show(args.binary.resolve(), not args.check, args.pace)
     try:
-        {"links": links, "programs": programs, "ice": ice, "sources": sources, "controls": controls, "flight": flight, "reactions": reactions, "values": values, "melee": melee, "shooting": shooting, "summons": summons, "fields": fields, "movement": movement}[args.demo](show)
+        {"links": links, "programs": programs, "ice": ice, "sources": sources, "controls": controls, "flight": flight, "reactions": reactions, "values": values, "melee": melee, "shooting": shooting, "summons": summons, "fields": fields, "movement": movement, "items": items}[args.demo](show)
         print("fim", flush=True)
         if not args.check:
             time.sleep(3 * args.pace)

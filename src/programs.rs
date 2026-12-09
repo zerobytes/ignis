@@ -22,6 +22,7 @@ use std::{collections::BTreeSet, sync::Arc};
 
 pub mod automatic;
 pub mod fields;
+pub mod items;
 pub mod registry;
 pub mod senses;
 pub mod sources;
@@ -42,7 +43,7 @@ pub use sources::{
 /// requirements and the status, dispel and displace effects. Version 3 adds
 /// stimuli, decision fields, cast movement, interruption, perception
 /// modifiers and player control slots.
-pub const VERSION: u16 = 11;
+pub const VERSION: u16 = 12;
 pub const SCENE_VERSION: u32 = 142;
 pub const MAX_PROGRAMS: usize = 64;
 pub const MAX_STAGES: usize = 16;
@@ -127,6 +128,14 @@ pub struct Document {
     pub field_rules: Vec<fields::FieldRule>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub placed_fields: Vec<fields::PlacedField>,
+    /// Version 12: items, the inventories actors start with, and the
+    /// structures the `build` effect places.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub items: Vec<items::ItemDef>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inventories: Vec<items::InventoryDef>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub structures: Vec<items::StructureDef>,
 }
 impl Default for Document {
     fn default() -> Self {
@@ -144,6 +153,9 @@ impl Default for Document {
             fields: vec![],
             field_rules: vec![],
             placed_fields: vec![],
+            items: vec![],
+            inventories: vec![],
+            structures: vec![],
         }
     }
 }
@@ -170,6 +182,10 @@ pub struct Program {
     /// Costs paid by phase, each with optional fallbacks.
     #[serde(default)]
     pub costs: Vec<Cost>,
+    /// Version 12: items taken from the caster's inventory by phase, all or
+    /// nothing with the costs (arrows, reagents).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub consumes: Vec<items::ItemCost>,
     #[serde(default)]
     pub cooldown: Cooldown,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -241,6 +257,9 @@ pub enum Activation {
     /// (2..`steps`). After the last step, or when the window closes, the next
     /// press starts over (and pays the cooldown).
     Combo { window_ticks: u32, steps: u8 },
+}
+fn one_u32() -> u32 {
+    1
 }
 fn one_u8() -> u8 {
     1
@@ -840,6 +859,17 @@ pub enum Effect {
     },
     /// Stops the targets' interruptible charges and channels.
     Interrupt {},
+    /// Version 12: `count` of an item into each target's inventory (loot,
+    /// gathering, crafting); what does not fit is lost and reported.
+    Give {
+        item: String,
+        #[serde(default = "one_u32")]
+        count: u32,
+    },
+    /// Version 12: a structure of the document at the delivery point, snapped
+    /// to its grid and facing the aim, paid from the caster's inventory;
+    /// refused when the spot is taken or the materials are missing.
+    Build { structure: String },
     /// Version 10: a field of the document at the delivery point (fire, smoke).
     Field {
         field: String,
@@ -889,6 +919,8 @@ impl Effect {
             Self::Transfer { .. } => "transfer",
             Self::Summon { .. } => "summon",
             Self::Field { .. } => "field",
+            Self::Give { .. } => "give",
+            Self::Build { .. } => "build",
             Self::Custom { name, .. } => name,
         }
     }
@@ -944,6 +976,23 @@ pub enum Operation {
     Events {
         #[serde(default)]
         after: u64,
+    },
+    /// Version 12: the actor's inventory and equipped items.
+    Inventory { actor: String },
+    /// Version 12: add (or with a negative count, take) items, a game rule;
+    /// applied next tick.
+    Give {
+        actor: String,
+        item: String,
+        count: i32,
+    },
+    /// Version 12: equip a carried item with a source in a slot (none empties
+    /// it); applied next tick.
+    EquipItem {
+        actor: String,
+        slot: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        item: Option<String>,
     },
     /// Put a source in a loadout slot (none empties it); applied next tick.
     Equip {
@@ -1018,6 +1067,13 @@ pub enum EventKind {
     /// `reason`: placed, effect, rule, expired or a rule's tags).
     FieldCreated,
     FieldRemoved,
+    /// Version 12: an inventory changed (`stage`: the item; `value`: how many;
+    /// `reason`: give, consume, build, operation or full when it did not fit).
+    ItemGained,
+    ItemLost,
+    /// Version 12: a structure was placed (`stage`: the structure; `reason`:
+    /// its mechanics body).
+    Built,
     /// Version 9: a summon came (`targets`: the new actors) or went
     /// (`reason`: expired, died, owner_gone or limit).
     Summoned,
@@ -1098,6 +1154,16 @@ impl Document {
         self.statuses.iter().find(|s| s.id == id)
     }
     /// Uses version-2 pieces.
+    /// Version-12 items: definitions, inventories, structures, item costs,
+    /// the give and build effects.
+    pub fn uses_items(&self) -> bool {
+        items::uses(self)
+            || self.programs.iter().flat_map(|p| &p.stages).any(|s| {
+                s.effects
+                    .iter()
+                    .any(|e| matches!(e, Effect::Give { .. } | Effect::Build { .. }))
+            })
+    }
     /// Version-11 movement: pull, swing, ride and release motions, gravity statuses.
     pub fn uses_movement(&self) -> bool {
         self.statuses.iter().any(|s| s.gravity_multiplier != 1.)
@@ -1249,11 +1315,12 @@ impl Document {
             || (self.version < 9 && self.uses_summons())
             || (self.version < 10 && self.uses_fields())
             || (self.version < 11 && self.uses_movement())
+            || (self.version < 12 && self.uses_items())
             || self.programs.len() > MAX_PROGRAMS
             || self.grants.len() > MAX_GRANTS
         {
             return Err(invalid(
-                "Programs version1..4 (sources, patches, statuses and their effects need 2; stimuli, decision, cast movement, interruption, perception and controls need 3; sweeps, multiple bodies, guidance and flight stimuli need 4; passives, reactions, marks, status filters and listeners need 5; curves, random, chance, distance and hit height values and body scatter need 6; combos, defenses and bar-zeroed reactions need 7; transfers and scatter values need 8; summons, traps and fixed bodies need 9; fields need 10; pull, swing, ride, release and gravity need 11), programs<=64, grants<=64",
+                "Programs version1..4 (sources, patches, statuses and their effects need 2; stimuli, decision, cast movement, interruption, perception and controls need 3; sweeps, multiple bodies, guidance and flight stimuli need 4; passives, reactions, marks, status filters and listeners need 5; curves, random, chance, distance and hit height values and body scatter need 6; combos, defenses and bar-zeroed reactions need 7; transfers and scatter values need 8; summons, traps and fixed bodies need 9; fields need 10; pull, swing, ride, release and gravity need 11; items, inventories, structures, consumes, give and build need 12), programs<=64, grants<=64",
             ));
         }
         let mut ids = BTreeSet::new();
@@ -1279,6 +1346,7 @@ impl Document {
         sources::validate(self, scene)?;
         senses::validate(self, scene)?;
         fields::validate(self, scene)?;
+        items::validate(self, scene)?;
         automatic::validate(self)
     }
 }
@@ -1487,6 +1555,7 @@ pub fn adapt(d: &crate::abilities::Definition) -> Program {
         tags: d.tags.clone(),
         activation: Activation::Press,
         costs: vec![],
+        consumes: vec![],
         cooldown: Cooldown::default(),
         charges: None,
         budget: Budget::default(),

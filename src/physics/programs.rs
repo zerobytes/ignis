@@ -21,6 +21,8 @@ use std::sync::Arc;
 
 #[path = "programs_fields.rs"]
 mod fields;
+#[path = "programs_items.rs"]
+mod items;
 #[path = "programs_reactions.rs"]
 mod reactions;
 #[path = "programs_senses.rs"]
@@ -63,6 +65,16 @@ enum Request {
         actor: String,
         slot: String,
         source: Option<String>,
+    },
+    Give {
+        actor: String,
+        item: String,
+        count: i32,
+    },
+    EquipItem {
+        actor: String,
+        slot: String,
+        item: Option<String>,
     },
     ApplyStatus {
         target: String,
@@ -251,6 +263,11 @@ pub(crate) struct Runtime {
     /// status, restored when it ends.
     #[serde(default)]
     pub floating: BTreeMap<String, f32>,
+    /// Version 12: inventories per actor and the structures built so far.
+    #[serde(default)]
+    pub(crate) inventories: BTreeMap<String, items::Inventory>,
+    #[serde(default)]
+    pub(crate) built: u64,
 }
 
 impl Runtime {
@@ -296,6 +313,10 @@ impl Runtime {
                 *status >= saved.document.statuses.len()
             }
             Request::Equip { .. } => false,
+            Request::Give { item, .. } => !saved.document.items.iter().any(|i| i.id == *item),
+            Request::EquipItem { item, .. } => item
+                .as_ref()
+                .is_some_and(|i| !saved.document.items.iter().any(|x| x.id == *i)),
         }) || saved
             .statuses
             .iter()
@@ -538,6 +559,44 @@ impl Simulation {
             for l in &document.loadouts {
                 r.equipped.insert(l.entity.clone(), l.slots.clone());
             }
+            for v in &document.inventories {
+                let mut inv = items::Inventory {
+                    capacity: v.capacity,
+                    ..Default::default()
+                };
+                for c in &v.items {
+                    let per = document
+                        .items
+                        .iter()
+                        .find(|i| i.id == c.item)
+                        .map_or(1, |i| i.stack);
+                    let mut left = c.count;
+                    for s in inv.stacks.iter_mut().filter(|s| s.0 == c.item) {
+                        let put = left.min(per - s.1);
+                        s.1 += put;
+                        left -= put;
+                    }
+                    while left > 0 {
+                        inv.stacks.push((c.item.clone(), left.min(per)));
+                        left -= left.min(per);
+                    }
+                }
+                for (slot, item) in &v.equipped {
+                    inv.equipped.insert(slot.clone(), item.clone());
+                    if let Some(src) = document
+                        .items
+                        .iter()
+                        .find(|i| i.id == *item)
+                        .and_then(|i| i.source.clone())
+                    {
+                        r.equipped
+                            .entry(v.entity.clone())
+                            .or_default()
+                            .insert(slot.clone(), src);
+                    }
+                }
+                r.inventories.insert(v.entity.clone(), inv);
+            }
         }
         self.programs = r;
     }
@@ -680,6 +739,45 @@ impl Simulation {
                     actor: actor.clone(),
                     slot: slot.clone(),
                     source: source.clone(),
+                }
+            }
+            pg::Operation::Give { actor, item, count } => {
+                actor_known(actor)?;
+                if !r.document.items.iter().any(|i| i.id == *item)
+                    || *count == 0
+                    || count.unsigned_abs() > 9999
+                {
+                    return Err(invalid("Give: a known item, count ±1..9999"));
+                }
+                Request::Give {
+                    actor: actor.clone(),
+                    item: item.clone(),
+                    count: *count,
+                }
+            }
+            pg::Operation::EquipItem { actor, slot, item } => {
+                actor_known(actor)?;
+                if !pg::label(slot)
+                    || item.as_ref().is_some_and(|i| {
+                        r.document
+                            .items
+                            .iter()
+                            .find(|x| x.id == *i)
+                            .is_none_or(|x| x.source.is_none())
+                    })
+                {
+                    return Err(invalid(
+                        "Equip item: a label slot and a known item with a source",
+                    ));
+                }
+                let slots = r.equipped.get(actor).map_or(0, |s| s.len());
+                if item.is_some() && slots >= pg::sources::MAX_SLOTS {
+                    return Err(invalid("Equip item: at most 16 slots per actor"));
+                }
+                Request::EquipItem {
+                    actor: actor.clone(),
+                    slot: slot.clone(),
+                    item: item.clone(),
                 }
             }
             pg::Operation::ApplyStatus {
@@ -967,6 +1065,29 @@ impl Simulation {
             .filter(|c| c.phase == phase)
             .cloned()
             .collect();
+        let items: Vec<pg::items::ItemCost> = program
+            .consumes
+            .iter()
+            .filter(|c| c.phase == phase)
+            .cloned()
+            .collect();
+        if !items.is_empty() {
+            let actor = ex.actor.clone();
+            if let Some(missing) = self.has_item_costs(&actor, &items) {
+                return Err(missing);
+            }
+            // Bars first: when they cannot be paid nothing is taken.
+            self.pay_bar_costs(e, costs)?;
+            for c in &items {
+                self.take_items(&actor, &c.item, c.count, "consume");
+            }
+            return Ok(());
+        }
+        self.pay_bar_costs(e, costs)
+    }
+
+    fn pay_bar_costs(&mut self, e: usize, costs: Vec<pg::Cost>) -> Result<(), String> {
+        let ex = &self.programs.executions[e];
         if costs.is_empty() {
             return Ok(());
         }
@@ -1298,35 +1419,15 @@ impl Simulation {
                 actor,
                 slot,
                 source,
-            } => {
-                let slots = self.programs.equipped.entry(actor.clone()).or_default();
-                match &source {
-                    Some(s) => {
-                        slots.insert(slot.clone(), s.clone());
-                    }
-                    None => {
-                        slots.remove(&slot);
-                    }
+            } => self.set_slot(&actor, slot, source),
+            Request::Give { actor, item, count } => {
+                if count > 0 {
+                    self.add_items(&actor, &item, count.unsigned_abs(), "operation");
+                } else if !self.take_items(&actor, &item, count.unsigned_abs(), "operation") {
+                    self.item_rejected(&actor, &item, "take:missing");
                 }
-                self.push_program_event(pg::Event {
-                    sequence: 0,
-                    tick,
-                    kind: EventKind::Equipped,
-                    execution: 0,
-                    program: String::new(),
-                    actor,
-                    stage: None,
-                    reason: Some(slot),
-                    targets: vec![],
-                    point: None,
-                    value: 0.,
-                    packets: vec![],
-                    source,
-                    status: None,
-                    aim: None,
-                    seed: None,
-                });
             }
+            Request::EquipItem { actor, slot, item } => self.equip_item(&actor, slot, item),
             Request::ApplyStatus {
                 target,
                 status,
@@ -2113,6 +2214,24 @@ impl Simulation {
                         applied += f64::from(u8::from(made.is_some()));
                     }
                 }
+                Action::Give { item, count } => {
+                    for target in &delivery.targets {
+                        applied += f64::from(self.add_items(target, &item, count, "give"));
+                    }
+                }
+                Action::Build { structure } => {
+                    match self.build(&e.actor, &structure, delivery.point, delivery.direction) {
+                        None => applied += 1.,
+                        Some(why) => {
+                            let ev = e.clone_shallow();
+                            self.program_event(EventKind::Rejected, &ev, |x| {
+                                x.stage = Some(stage_id.clone());
+                                x.reason = Some(format!("build:{why}"));
+                                x.point = Some(delivery.point.to_array());
+                            });
+                        }
+                    }
+                }
                 Action::Summon {
                     template,
                     count,
@@ -2431,6 +2550,7 @@ impl Simulation {
             "last_event": r.sequence,
             "dropped": {"events": r.dropped_events, "firings": r.dropped_firings, "reactions": r.dropped_reactions, "fields": r.dropped_fields},
             "fields": self.inspect_fields(),
+            "inventories": r.inventories.iter().map(|(a, v)| (a.clone(), json!({"stacks": v.stacks, "equipped": v.equipped}))).collect::<BTreeMap<_, _>>(),
             "summons": r.summons.iter().map(|x| json!({"entity": x.entity, "owner": x.owner, "until": x.until})).collect::<Vec<_>>(),
             "passives": r.passives.iter().map(|(a, p)| json!({"actor": a, "program": r.document.programs[*p].id})).collect::<Vec<_>>(),
             "requests_total": r.requests_total,

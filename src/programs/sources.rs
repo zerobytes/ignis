@@ -695,6 +695,21 @@ fn number(v: f64) -> serde_json::Value {
 
 /// Effects referring to statuses must name known ones.
 pub(super) fn validate_effect(effect: &Effect, scene: &Scene) -> Result<()> {
+    if let Effect::Give { item, count } = effect
+        && (!scene.programs.items.iter().any(|i| i.id == *item)
+            || !(1..=super::items::MAX_STACK).contains(count))
+    {
+        return Err(invalid(format!(
+            "Give effect {item}: an item of the document, count1..9999"
+        )));
+    }
+    if let Effect::Build { structure } = effect
+        && !scene.programs.structures.iter().any(|s| s.id == *structure)
+    {
+        return Err(invalid(format!(
+            "Build effect {structure}: a structure of the document"
+        )));
+    }
     if let Effect::Field { field, ticks } = effect
         && (!scene.programs.fields.iter().any(|f| f.id == *field)
             || ticks.is_some_and(|t| !(1..=3_600_000).contains(&t)))

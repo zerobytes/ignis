@@ -1,4 +1,4 @@
-# Programas de habilidade — Marcos 2, 5 a 14 (cena 142, programas versão 11)
+# Programas de habilidade — Marcos 2, 5 a 15 (cena 142, programas versão 12)
 
 Este é o contrato implementado da camada L4 do [design de habilidades](design/abilities-architecture.md).
 Uma habilidade, um uso de item, um perigo ou uma interação são o mesmo objeto: um **programa**,
@@ -907,6 +907,58 @@ corpos.
 - o campo do lago deixando quem entra nadando.
 
 Roda com `python3 scripts/show_demo.py movement`.
+
+## Itens, inventário e construir — Marco 15 (versão 12)
+
+### Itens e inventário
+
+- `items [{id, tags, stack = 1, source?}]`: o que se carrega. `stack` é quantos cabem numa pilha
+  (1..9999). `source` é a fonte que fica ativa enquanto o item está equipado, como uma espada ou um
+  fuzil.
+- `inventories [{entity, capacity = 16, items [{item, count}], equipped {slot: item}}]`: o
+  inventário inicial de cada ator. `capacity` conta pilhas (1..64). Um ator sem inventário ganha
+  um de 16 pilhas quando recebe o primeiro item.
+- Ao receber, o motor completa as pilhas que já existem e depois abre novas. O que não cabe se
+  perde e vira o evento `item_lost` com `reason: full`.
+- Ao tirar, o motor começa pela pilha mais nova. Um item que acaba sai dos slots em que estava
+  equipado e a fonte dele deixa de valer.
+
+### Custos, dar e construir
+
+- `consumes [{phase = start, item, count}]` no programa: itens que o conjurador gasta, tudo ou
+  nada junto com os custos de barra (flechas, reagentes). Sem eles, a ativação é recusada com
+  `missing_item <item>`.
+- Efeito `give {item, count}`: põe itens no inventário de cada alvo (saque, coleta, criação).
+- `structures [{id, template, cost, grid = 1, yaw_step_degrees = 90}]` e efeito
+  `build {structure}`: põe um corpo fixo da mecânica no ponto de entrega, em pé sobre ele, alinhado
+  à grade e virado para a mira em passos de `yaw_step_degrees`. O custo sai do inventário do
+  conjurador. Recusas:
+  - `build:occupied`: o lugar está ocupado;
+  - `build:missing_item <item>`: falta material.
+
+### Operações e eventos
+
+- `inventory {actor}`: pilhas e itens equipados.
+- `give {actor, item, count}`: uma regra do jogo que dá itens, ou tira com contagem negativa.
+- `equip_item {actor, slot, item?}`: equipa um item carregado que tenha fonte; sem `item`,
+  esvazia o slot. Recusas: `equip:not_carried` e `equip:no_source`.
+- Eventos `item_gained` e `item_lost`: `stage` é o item, `value` é a quantidade e `reason` é
+  `give`, `consume`, `build`, `operation` ou `full`.
+- Evento `built`: `stage` é a estrutura e `reason` é o id do corpo (`estrutura:<id>:<n>`).
+- O `inspect` lista `inventories`.
+- Checkpoint, save portátil e replay guardam os inventários; as estruturas são corpos da mecânica
+  e já são salvas.
+
+[`examples/program-items.scene.json`](../examples/program-items.scene.json) mostra:
+
+- a espada equipada dando o golpe (12 de corte);
+- duas flechas que acabam, com a terceira recusada;
+- o muro recusado por falta de madeira;
+- a coleta de madeira na árvore;
+- dois muros na grade, um deles girado 90°;
+- um terceiro muro no mesmo lugar, recusado como ocupado.
+
+Roda com `python3 scripts/show_demo.py items`.
 
 ## MCP
 
