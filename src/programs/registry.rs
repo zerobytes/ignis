@@ -525,6 +525,8 @@ struct BodyParams {
     #[serde(default)]
     spread_degrees: f32,
     #[serde(default)]
+    scatter_degrees: f32,
+    #[serde(default)]
     guidance: Option<super::Guidance>,
     #[serde(default)]
     flight_stimulus: Option<super::FlightStimulus>,
@@ -574,6 +576,7 @@ impl CarrierKind for BodyKind {
             || !bounded(p.pitch_degrees, -89., 89.)
             || !(1..=16).contains(&p.count)
             || !bounded(p.spread_degrees, 0., 360.)
+            || !bounded(p.scatter_degrees, 0., 45.)
             || (p.count > 1 && p.rope.is_some())
             || !guidance_ok
             || !stimuli_ok
@@ -610,7 +613,18 @@ impl CarrierOp for Body {
             } else {
                 -p.spread_degrees * 0.5 + p.spread_degrees * f32::from(k) / f32::from(p.count - 1)
             };
-            let direction = glam::Quat::from_rotation_y(yaw.to_radians()) * dir;
+            let mut direction = glam::Quat::from_rotation_y(yaw.to_radians()) * dir;
+            // Scatter: a random deviation inside a cone, from the execution's stream.
+            if p.scatter_degrees > 0.
+                && let Some(rng) = cx.value.rng
+            {
+                let spin = (crate::influence::value::next_unit(rng) * std::f64::consts::TAU) as f32;
+                let off = (crate::influence::value::next_unit(rng).sqrt() as f32)
+                    * p.scatter_degrees.to_radians();
+                let side = direction.cross(Vec3::Y).normalize_or(Vec3::X);
+                let axis = glam::Quat::from_axis_angle(direction, spin) * side;
+                direction = glam::Quat::from_axis_angle(axis, off) * direction;
+            }
             let guidance = p.guidance.as_ref().map(|g| ThrowGuidance {
                 homing: g.homing.as_ref().map(|h| match h.to {
                     super::HomingTo::Target => cx

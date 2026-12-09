@@ -40,7 +40,7 @@ pub use sources::{
 /// requirements and the status, dispel and displace effects. Version 3 adds
 /// stimuli, decision fields, cast movement, interruption, perception
 /// modifiers and player control slots.
-pub const VERSION: u16 = 5;
+pub const VERSION: u16 = 6;
 pub const SCENE_VERSION: u32 = 142;
 pub const MAX_PROGRAMS: usize = 64;
 pub const MAX_STAGES: usize = 16;
@@ -554,6 +554,10 @@ pub enum Carrier {
         count: u8,
         #[serde(default, skip_serializing_if = "is_zero_f32")]
         spread_degrees: f32,
+        /// Version 6: random deviation of each body's aim, degrees (0..45),
+        /// from the execution's random stream.
+        #[serde(default, skip_serializing_if = "is_zero_f32")]
+        scatter_degrees: f32,
         /// Version 4: guided flight (point templates only).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         guidance: Option<Guidance>,
@@ -967,6 +971,9 @@ pub struct Event {
     /// Where the aim came from (activations that said).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub aim: Option<AimSource>,
+    /// The execution's random seed (activations, version 6 documents).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seed: Option<u64>,
 }
 
 // ---------------------------------------------------------------- validation
@@ -1004,6 +1011,16 @@ impl Document {
         self.statuses.iter().find(|s| s.id == id)
     }
     /// Uses version-2 pieces.
+    /// Version-6 values (curves, random, chance, geometry) or body scatter.
+    pub fn uses_rich_values(&self) -> bool {
+        let programs = serde_json::to_value(&self.programs).unwrap_or_default();
+        let statuses = serde_json::to_value(&self.statuses).unwrap_or_default();
+        crate::influence::value::json_uses_rich(&programs)
+            || crate::influence::value::json_uses_rich(&statuses)
+            || self.programs.iter().flat_map(|p| &p.stages).any(|s| {
+                matches!(&s.carrier, Carrier::Body { scatter_degrees, .. } if *scatter_degrees != 0.)
+            })
+    }
     /// Version-4 carriers: sweeps, several bodies, guidance, flight stimuli.
     pub fn uses_flight(&self) -> bool {
         self.programs
@@ -1075,11 +1092,12 @@ impl Document {
             || (self.version < 3 && senses::uses(self))
             || (self.version < 4 && self.uses_flight())
             || (self.version < 5 && automatic::uses(self))
+            || (self.version < 6 && self.uses_rich_values())
             || self.programs.len() > MAX_PROGRAMS
             || self.grants.len() > MAX_GRANTS
         {
             return Err(invalid(
-                "Programs version1..4 (sources, patches, statuses and their effects need 2; stimuli, decision, cast movement, interruption, perception and controls need 3; sweeps, multiple bodies, guidance and flight stimuli need 4; passives, reactions, marks, status filters and listeners need 5), programs<=64, grants<=64",
+                "Programs version1..4 (sources, patches, statuses and their effects need 2; stimuli, decision, cast movement, interruption, perception and controls need 3; sweeps, multiple bodies, guidance and flight stimuli need 4; passives, reactions, marks, status filters and listeners need 5; curves, random, chance, distance and hit height values and body scatter need 6), programs<=64, grants<=64",
             ));
         }
         let mut ids = BTreeSet::new();

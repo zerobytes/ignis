@@ -52,7 +52,10 @@ reação a `bar_zeroed`, fica para depois de o executor de habilidades virar pro
   Um componente pode fixar a barra (`bar`), como um dreno de mana.
 - `reception [{nature, polarity, operation}]`: tabela indexada por (natureza, polaridade), uma
   regra por par. Operações nativas: `resist {percent}`, `vulnerable {percent}`, `immune {}`,
-  `convert {nature?, polarity?, percent}`, `reflect {percent}`; `custom {name, params}` chama
+  `convert {nature?, polarity?, percent}`, `reflect {percent}` e, na versão 2 do documento,
+  `armor {armor, penetration?, scale}`: a armadura (atributo do perfil do alvo menos a
+  penetração, atributo do perfil de quem instigou) mantém `scale / (scale + armadura)`;
+  `custom {name, params}` chama
   uma operação registrada por um jogo. Como a chave inclui a polaridade, resistir a gelo que
   subtrai não afeta cura de gelo.
 - `emission [{natures, polarity?, causes, role, multiplier, add}]`: modificadores do causador

@@ -21,6 +21,7 @@ criadas do lado das habilidades, como dados e consultas, prontas para a migraç�
 | 6 (item 1) | Slots do jogador, estímulos, ficha de decisão, origem da mira, movimento no cast, interrupção e percepção em status | [#13](https://github.com/zerobytes/ignis/pull/13) |
 | 7 (item 2) | Varredura, disparos múltiplos, teleguiado, perfurar, quicar, voltar e estímulos de voo e de impacto | [#14](https://github.com/zerobytes/ignis/pull/14) |
 | 8 (item 3) | Passivas, reações e procs com sorteio determinístico, cadeia e orçamento, marcas e listeners de dados | [#15](https://github.com/zerobytes/ignis/pull/15) |
+| 9 (item 4) | Curvas, fluxo aleatório por execução (crítico, faixa, dispersão), queda por distância, zona por altura e armadura com penetração | (PR deste marco) |
 
 ## Fila
 
@@ -84,7 +85,11 @@ reaproveitá-lo para valores aleatórios. Os sensores dos NPCs lerem as marcas f
 - Marcas: status que revela o portador como evidência rotulada (§5) e que alimenta outros programas.
 - Listeners do jogo por dados: "evento X → programa Y" (o `anzol_na_agua`, por exemplo).
 
-### 4. Valores mais ricos — `próximo`
+### 4. Valores mais ricos — `feito`
+
+Contrato em [programs.md](../programs.md#valores-mais-ricos--marco-9-versão-6). A simulação não
+tem hitboxes por parte do corpo: a zona é a altura do acerto no alvo (`hit_height`), e a
+influência já tinha o fator de interface `zone`.
 
 - Curvas.
 - RNG por execução com semente gravada (crítico, chance, dispersão), replay determinístico.
@@ -92,7 +97,7 @@ reaproveitá-lo para valores aleatórios. Os sensores dos NPCs lerem as marcas f
 - Queda por distância.
 - Penetração e armadura como atributos de influência.
 
-### 5. Levantamento restante — `na fila`
+### 5. Levantamento restante — `próximo`
 
 Sub-itens, cada um vira marco quando chegar a vez:
 

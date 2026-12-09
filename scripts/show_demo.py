@@ -9,6 +9,7 @@ Usage:
     python3 scripts/show_demo.py controls   # player slots, stimuli, interruption (program-controls)
     python3 scripts/show_demo.py flight     # sweeps and guided projectiles (program-flight)
     python3 scripts/show_demo.py reactions  # passives, reactions, procs, marks, listeners (program-reactions)
+    python3 scripts/show_demo.py values     # curves, random, crits, falloff, zones, armour (program-values)
 
 Options: --binary PATH (default target/debug/ignis), --pace SECONDS (scale of the
 pauses, default 1), --check (no window: step the clock instead of waiting and
@@ -321,6 +322,32 @@ def reactions(show):
     show.wait(1)
 
 
+def values(show):
+    scene = "examples/program-values.scene.json"
+    show.scene(scene, "crítico, dano variável, queda por distância, zonas, dispersão e armadura", [0, 18, -10], [2, 0, 8])
+    a = lambda **op: show.program(op="activate", actor="jogador", **op)
+    for _ in range(6):
+        a(program="golpe_critico", target="perto")  # 30% de crítico (atributo critico)
+        show.wait(0.1)
+    for _ in range(3):
+        a(program="dano_variavel", target="perto")  # 8..12
+        show.wait(0.1)
+    a(program="tiro_com_queda", target="perto")
+    a(program="tiro_com_queda", target="longe")
+    show.wait(0.3)
+    a(program="granada", point=[10.5, 0.9, 12])  # centro forte, borda fraca
+    show.wait(0.3)
+    a(program="tiro_cabeca", direction=[1, 0, 1])
+    show.wait(0.5)
+    a(program="tiro_corpo", direction=[1, 0, 1])
+    show.wait(0.5)
+    a(program="rajada", direction=[0, 0, 1])  # cinco balas com dispersão de 6°
+    show.wait(0.8)
+    a(program="perfurante", target="blindado")  # armadura 100 - penetração 50
+    show.program(op="activate", actor="aprendiz", program="perfurante", target="blindado")  # sem penetração
+    show.wait(0.5)
+
+
 def ice(show):
     show.scene("examples/influence-ice-cube.scene.json", "cubos de gelo: humano, homem das neves e cavaleiro",
                [4, 3, -9], [4, 0.9, 0])
@@ -333,14 +360,14 @@ def ice(show):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("demo", choices=["links", "programs", "ice", "sources", "controls", "flight", "reactions"])
+    parser.add_argument("demo", choices=["links", "programs", "ice", "sources", "controls", "flight", "reactions", "values"])
     parser.add_argument("--binary", type=Path, default=ROOT / "target/debug/ignis")
     parser.add_argument("--pace", type=float, default=1.0)
     parser.add_argument("--check", action="store_true", help="no window; step the clock instead")
     args = parser.parse_args()
     show = Show(args.binary.resolve(), not args.check, args.pace)
     try:
-        {"links": links, "programs": programs, "ice": ice, "sources": sources, "controls": controls, "flight": flight, "reactions": reactions}[args.demo](show)
+        {"links": links, "programs": programs, "ice": ice, "sources": sources, "controls": controls, "flight": flight, "reactions": reactions, "values": values}[args.demo](show)
         print("fim", flush=True)
         if not args.check:
             time.sleep(3 * args.pace)
