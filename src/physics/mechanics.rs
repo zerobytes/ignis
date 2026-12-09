@@ -589,6 +589,7 @@ impl Simulation {
                     ignore_entity,
                     rope,
                     companions,
+                    fixed,
                 } => {
                     let start = match &origin {
                         Origin::Point { position } => Vec3::from(*position),
@@ -612,7 +613,13 @@ impl Simulation {
                         .position(|t| t.id == template)
                         .expect("validated");
                     let velocity = Vec3::from(direction).normalize() * speed;
-                    self.spawn_body(&id, index, start, velocity, ignore, false);
+                    if fixed {
+                        let d = Vec3::from(direction);
+                        let yaw = glam::Quat::from_rotation_y(d.x.atan2(d.z));
+                        self.spawn_body_rotated(&id, index, start, yaw, Vec3::ZERO, ignore, true);
+                    } else {
+                        self.spawn_body(&id, index, start, velocity, ignore, false);
+                    }
                     self.mechanics.bodies.last_mut().unwrap().instigator = instigator;
                     for c in &companions {
                         let ci = self

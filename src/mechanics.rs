@@ -432,6 +432,9 @@ pub enum Action {
         /// Place extra bodies (floats, weights) before attaching them to the rope.
         #[serde(default)]
         companions: Vec<Companion>,
+        /// A fixed body facing `direction` (a wall); rigid templates, no rope.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        fixed: bool,
     },
     /// Change a rope's length continuously; positive shortens (reels in).
     Reel { rope: String, speed: f32 },
@@ -796,6 +799,7 @@ impl Action {
                 rope,
                 companions,
                 ignore_entity,
+                fixed,
             } => {
                 let origin_ok = match origin {
                     Origin::Point { position } => coordinate(*position),
@@ -810,6 +814,10 @@ impl Action {
                 let t = document.template(template);
                 label(id)
                     && t.is_some()
+                    && (!*fixed
+                        || rope.is_none()
+                            && companions.is_empty()
+                            && t.is_some_and(|t| t.representation == Representation::Rigid))
                     && origin_ok
                     && direction.iter().all(|v| v.is_finite())
                     && glam::Vec3::from(*direction).length_squared() > 1e-8
@@ -833,7 +841,9 @@ impl Action {
                         }) && t.is_some_and(|t| t.representation == Representation::Rigid)
                             && r.attachments.len() <= MAX_ATTACHMENTS
                             && r.attachments.iter().all(|a| bounded(a.at, 0., 10000.))
-                            && document.validate_anchor(&r.anchor, scene, &|_| true).is_ok()
+                            && document
+                                .validate_anchor(&r.anchor, scene, &|_| true)
+                                .is_ok()
                     })
             }
             Self::Reel { rope, speed } => label(rope) && bounded(*speed, -100., 100.),

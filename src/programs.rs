@@ -41,7 +41,7 @@ pub use sources::{
 /// requirements and the status, dispel and displace effects. Version 3 adds
 /// stimuli, decision fields, cast movement, interruption, perception
 /// modifiers and player control slots.
-pub const VERSION: u16 = 8;
+pub const VERSION: u16 = 9;
 pub const SCENE_VERSION: u32 = 142;
 pub const MAX_PROGRAMS: usize = 64;
 pub const MAX_STAGES: usize = 16;
@@ -568,6 +568,9 @@ pub enum Carrier {
         /// from the execution's random stream.
         #[serde(default, skip_serializing_if = "is_zero_f32")]
         scatter_degrees: f32,
+        /// Version 9: a fixed body facing the aim (a wall), rigid templates only.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        fixed: bool,
         /// Version 8: more scatter, degrees, as a value read at each launch
         /// (recoil and aiming statuses change the attribute it reads).
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -601,6 +604,10 @@ pub enum Carrier {
         pulses: u32,
         #[serde(default)]
         filter: Filter,
+        /// Version 9: a trap. It checks every `every_ticks` for `pulses`
+        /// checks, and delivers only when someone the filter accepts is inside.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        trap: Option<Trap>,
     },
     /// A volume that follows the caster (or the selection's first target).
     Aura {
@@ -723,6 +730,18 @@ pub struct FlightStimulus {
     pub every_ticks: u32,
 }
 
+/// A volume that waits for someone to step in.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Trap {
+    /// Checks before it can fire (arming time, in checks).
+    #[serde(default)]
+    pub arm_checks: u32,
+    /// Deliveries before it is spent, 1..32.
+    #[serde(default = "one_u8")]
+    pub uses: u8,
+}
+
 /// Where a sweep's volume is each tick.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
@@ -809,6 +828,18 @@ pub enum Effect {
     },
     /// Stops the targets' interruptible charges and channels.
     Interrupt {},
+    /// Version 9: spawns `count` actors from an NPC template around the
+    /// delivery point, on the caster's side, for `ticks`. They are removed when
+    /// the time runs out, when they die or when the caster dies; past `limit`
+    /// live summons of the program, the oldest go.
+    Summon {
+        template: String,
+        #[serde(default = "one_u8")]
+        count: u8,
+        ticks: u32,
+        #[serde(default)]
+        limit: u8,
+    },
     /// Version 8: moves units between two of each target's influence bars,
     /// at most `amount` (all that fits when absent) and never past the
     /// receiving bar's capacity: a reload from the reserve into the magazine.
@@ -837,6 +868,7 @@ impl Effect {
             Self::Stimulus { .. } => "stimulus",
             Self::Interrupt { .. } => "interrupt",
             Self::Transfer { .. } => "transfer",
+            Self::Summon { .. } => "summon",
             Self::Custom { name, .. } => name,
         }
     }
@@ -962,6 +994,10 @@ pub enum EventKind {
     StatusRemoved,
     StatusRefused,
     Displaced,
+    /// Version 9: a summon came (`targets`: the new actors) or went
+    /// (`reason`: expired, died, owner_gone or limit).
+    Summoned,
+    Dismissed,
     /// Version 7: a defensive status changed a delivery (`reason`: evaded,
     /// parried or blocked; `targets`: the attacker).
     Defended,
@@ -1038,6 +1074,14 @@ impl Document {
         self.statuses.iter().find(|s| s.id == id)
     }
     /// Uses version-2 pieces.
+    /// Version-9 summons, traps and fixed bodies (walls).
+    pub fn uses_summons(&self) -> bool {
+        self.programs.iter().flat_map(|p| &p.stages).any(|s| {
+            matches!(&s.carrier, Carrier::Body { fixed: true, .. })
+                || matches!(&s.carrier, Carrier::Volume { trap: Some(_), .. })
+                || s.effects.iter().any(|e| matches!(e, Effect::Summon { .. }))
+        })
+    }
     /// Version-8 shooting: bar transfers (reloads) and scatter values.
     pub fn uses_shooting(&self) -> bool {
         self.programs.iter().flat_map(|p| &p.stages).any(|s| {
@@ -1148,11 +1192,12 @@ impl Document {
             || (self.version < 6 && self.uses_rich_values())
             || (self.version < 7 && self.uses_melee())
             || (self.version < 8 && self.uses_shooting())
+            || (self.version < 9 && self.uses_summons())
             || self.programs.len() > MAX_PROGRAMS
             || self.grants.len() > MAX_GRANTS
         {
             return Err(invalid(
-                "Programs version1..4 (sources, patches, statuses and their effects need 2; stimuli, decision, cast movement, interruption, perception and controls need 3; sweeps, multiple bodies, guidance and flight stimuli need 4; passives, reactions, marks, status filters and listeners need 5; curves, random, chance, distance and hit height values and body scatter need 6; combos, defenses and bar-zeroed reactions need 7; transfers and scatter values need 8), programs<=64, grants<=64",
+                "Programs version1..4 (sources, patches, statuses and their effects need 2; stimuli, decision, cast movement, interruption, perception and controls need 3; sweeps, multiple bodies, guidance and flight stimuli need 4; passives, reactions, marks, status filters and listeners need 5; curves, random, chance, distance and hit height values and body scatter need 6; combos, defenses and bar-zeroed reactions need 7; transfers and scatter values need 8; summons, traps and fixed bodies need 9), programs<=64, grants<=64",
             ));
         }
         let mut ids = BTreeSet::new();

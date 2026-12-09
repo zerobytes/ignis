@@ -24,6 +24,7 @@ criadas do lado das habilidades, como dados e consultas, prontas para a migraç�
 | 9 (item 4) | Curvas, fluxo aleatório por execução (crítico, faixa, dispersão), queda por distância, zona por altura e armadura com penetração | [#16](https://github.com/zerobytes/ignis/pull/16) |
 | 10 (item 5.1) | Combos, bloqueio com postura, aparo, esquiva e reação a barra zerada | [#17](https://github.com/zerobytes/ignis/pull/17) |
 | 11 (item 5.2) | Cadência, pente e reserva, recarga por `transfer`, recuo e mira por atributos da dispersão | [#18](https://github.com/zerobytes/ignis/pull/18) |
+| 12 (item 5.3) | Invocações com dono, lado, duração e limite; holders por template; muros fixos; armadilhas que armam | (PR deste marco) |
 
 ## Fila
 
@@ -112,7 +113,7 @@ Sub-itens, cada um vira marco quando chegar a vez:
    - pente, recarga e munição (barra ou recurso da fonte);
    - dispersão e recuo (valores com RNG);
    - ADS (status de mira que muda parâmetros).
-3. **Invocações, muros e armadilhas:**
+3. **Invocações, muros e armadilhas** — `feito` ([programs.md](../programs.md#invocações-muros-e-armadilhas--marco-12-versão-9)):
    - portador e efeito `summon` (entidade ou Assembly com dono e duração);
    - armadilhas por gatilho de contato ou meio, com estímulos (§1).
 4. **Mundo reativo:** materiais e naturezas reagindo (fogo em grama, água apagando), meios

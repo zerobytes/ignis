@@ -24,7 +24,7 @@ pub mod value;
 pub use pipeline::{Hooks, Work, Works};
 pub use value::Value;
 
-pub const VERSION: u16 = 2;
+pub const VERSION: u16 = 3;
 pub const SCENE_VERSION: u32 = 141;
 pub const MAX_NATURES: usize = 128;
 pub const MAX_BARS: usize = 64;
@@ -495,6 +495,9 @@ pub enum Subject {
     BodyTag { tag: String },
     /// A mechanics medium.
     Medium { id: String },
+    /// Version 3: every actor spawned from this NPC template (generators,
+    /// summons) gets this holder's profile when it appears.
+    Template { id: String },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
@@ -737,9 +740,18 @@ impl Document {
         let compiled = Compiled::new(self)?;
         for h in &self.holders {
             let profile = &compiled.profiles[compiled.profile_index[&h.profile] as usize];
-            if let Subject::Entity { id } = &h.subject {
-                let Some(entity) = scene.entities.iter().find(|e| e.id == *id) else {
-                    return Err(invalid(format!("Influence holder: unknown entity {id}")));
+            let entity = match &h.subject {
+                Subject::Entity { id } => Some((scene.entities.iter().find(|e| e.id == *id), id)),
+                Subject::Template { id } => {
+                    Some((scene.npc_templates.iter().find(|e| e.id == *id), id))
+                }
+                _ => None,
+            };
+            if let Some((entity, id)) = entity {
+                let Some(entity) = entity else {
+                    return Err(invalid(format!(
+                        "Influence holder: unknown entity or NPC template {id}"
+                    )));
                 };
                 for &b in &profile.bars {
                     match &compiled.bars[b as usize].storage {
@@ -925,6 +937,10 @@ pub fn empty() -> &'static Compiled {
 
 impl Compiled {
     pub fn new(d: &Document) -> Result<Self> {
+        let templates = d
+            .holders
+            .iter()
+            .any(|h| matches!(h.subject, Subject::Template { .. }));
         let armor = d
             .profiles
             .iter()
@@ -932,13 +948,14 @@ impl Compiled {
             .any(|r| matches!(r.operation, Reception::Armor { .. }));
         if !(1..=VERSION).contains(&d.version)
             || (d.version < 2 && armor)
+            || (d.version < 3 && templates)
             || d.natures.len() > MAX_NATURES
             || d.bars.len() > MAX_BARS
             || d.profiles.len() > MAX_PROFILES
             || d.holders.len() > MAX_HOLDERS
         {
             return Err(invalid(
-                "Influence version1..2 (armor needs 2), natures<=128, bars<=64, profiles<=64, holders<=1024",
+                "Influence version1..3 (armor needs 2, template holders 3), natures<=128, bars<=64, profiles<=64, holders<=1024",
             ));
         }
         // Natures: unique, dotted, parents registered first.
@@ -1239,7 +1256,8 @@ impl Compiled {
                 Subject::Entity { id }
                 | Subject::Body { id }
                 | Subject::BodyTag { tag: id }
-                | Subject::Medium { id } => !id.is_empty() && id.len() <= 80,
+                | Subject::Medium { id }
+                | Subject::Template { id } => !id.is_empty() && id.len() <= 80,
             };
             let Some(&profile) = profile_index.get(&h.profile) else {
                 return Err(invalid(format!("Holder: unknown profile {}", h.profile)));
@@ -1275,6 +1293,11 @@ impl Compiled {
         self.holders
             .iter()
             .position(|h| matches!(&h.subject, Subject::Entity { id: x } if x == id))
+    }
+    pub fn template_holder(&self, id: &str) -> Option<usize> {
+        self.holders
+            .iter()
+            .position(|h| matches!(&h.subject, Subject::Template { id: x } if x == id))
     }
     pub fn medium_holder(&self, id: &str) -> Option<usize> {
         self.holders
