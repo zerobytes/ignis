@@ -51,6 +51,8 @@ pub struct Service {
     pub animation_library: crate::animation::State,
     pub game_ui: crate::game_ui::State,
     pub wind_panel_open: bool,
+    /// The editor's programs panel (abilities, sources, statuses, cues).
+    pub programs_panel_open: bool,
     /// Set by `OpenWindow`; the host process opens the native window on its main thread.
     pub window_request: Option<bool>,
     /// A native window is (or was) presenting this session. winit allows one per process.
@@ -305,6 +307,7 @@ impl Service {
             content_revision: 0,
             documents: Default::default(),
             wind_panel_open: false,
+            programs_panel_open: false,
             window_request: None,
             window_used: false,
             listeners: Default::default(),
@@ -578,6 +581,15 @@ impl Service {
         ) {
             self.wind_panel_open = false;
         }
+        if matches!(
+            &request.command,
+            Command::Botany { .. }
+                | Command::OpenCharacterPanel { .. }
+                | Command::Particles { .. }
+                | Command::Wind { .. }
+        ) {
+            self.programs_panel_open = false;
+        }
         let clear_botany = (clear_mesh
             && !matches!(&request.command, Command::SelectEntity { .. }))
             || matches!(
@@ -626,6 +638,21 @@ impl Service {
                 operation,
                 expected_ui_revision,
             } => self.ui_command(operation, *expected_ui_revision)?,
+            Command::Programs { operation }
+                if matches!(**operation, crate::programs::Operation::Open { .. }) =>
+            {
+                let crate::programs::Operation::Open { open } = **operation else {
+                    unreachable!()
+                };
+                self.programs_panel_open = open;
+                if open {
+                    self.botany.open = false;
+                    self.character_editor.open = false;
+                    self.particle_panel_open = false;
+                    self.wind_panel_open = false;
+                }
+                json!({"open": open})
+            }
             Command::Particles { operation } => self.particles_command(operation)?,
             Command::Material { operation } => self.material_command(operation)?,
             Command::Wind { operation } => self.wind_command(operation)?,

@@ -30,6 +30,8 @@ mod mesh_ui;
 mod modeling_ui;
 #[path = "editor_particles_ui.rs"]
 mod particles_ui;
+#[path = "editor_programs_ui.rs"]
+mod programs_ui;
 #[path = "editor_project_ui.rs"]
 mod project_ui;
 #[path = "editor_wind_ui.rs"]
@@ -51,6 +53,7 @@ struct UiState {
     character: character_ui::State,
     botany: botany_ui::State,
     particles: particles_ui::State,
+    programs: programs_ui::State,
     character_gizmo: character_gizmo::State,
     authoring: authoring_ui::State,
     project: project_ui::State,
@@ -819,6 +822,14 @@ fn draw_editor(
                     commands.push(Command::Particles {
                         operation: Box::new(crate::particles::Operation::Open {
                             open: !service.particle_panel_open,
+                        }),
+                    });
+                }
+                if design_ui::tab(ui, "Habilidades", service.programs_panel_open, false).clicked() {
+                    open_panel(service, commands, Panel::Properties);
+                    commands.push(Command::Programs {
+                        operation: Box::new(crate::programs::Operation::Open {
+                            open: !service.programs_panel_open,
                         }),
                     });
                 }
@@ -1635,6 +1646,10 @@ fn properties(
     }
     if service.particle_panel_open {
         particles_ui::properties(ui, service, &mut state.particles, commands);
+        return;
+    }
+    if service.programs_panel_open {
+        programs_ui::properties(ui, service, &mut state.programs, commands);
         return;
     }
     if service.botany.open {
