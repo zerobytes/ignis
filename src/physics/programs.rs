@@ -1465,6 +1465,24 @@ impl Simulation {
         }
     }
 
+    /// Move units between two of a holder's bars, within the receiving bar's capacity.
+    fn transfer_bars(&mut self, target: &str, from: &str, to: &str, amount: Option<i64>) -> i64 {
+        let holder = HolderRef::Entity(target.to_string());
+        let (Some(have), Some((level, capacity))) = (
+            self.influence_level(&holder, from),
+            self.influence_level_capacity(&holder, to),
+        ) else {
+            return 0;
+        };
+        let room = (capacity - level).max(0);
+        let moved = have.min(room).min(amount.unwrap_or(i64::MAX)).max(0);
+        if moved > 0 && self.pay_influence(&holder, &[(from.into(), moved), (to.into(), -moved)]) {
+            moved
+        } else {
+            0
+        }
+    }
+
     /// A defensive status on `target` (block, parry, evasion) changes the
     /// subtracting components a program delivers to it.
     fn defend(
@@ -2047,6 +2065,11 @@ impl Simulation {
                 }
                 Action::Interrupt => {
                     applied += self.interrupt(&e.actor, &delivery.targets);
+                }
+                Action::Transfer { from, to, amount } => {
+                    for target in &delivery.targets {
+                        applied += self.transfer_bars(target, &from, &to, amount) as f64;
+                    }
                 }
                 Action::Signal { name } => {
                     let ev = e.clone_shallow();

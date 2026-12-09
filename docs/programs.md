@@ -1,4 +1,4 @@
-# Programas de habilidade — Marcos 2, 5, 6, 7, 8, 9 e 10 (cena 142, programas versão 7)
+# Programas de habilidade — Marcos 2, 5, 6, 7, 8, 9, 10 e 11 (cena 142, programas versão 8)
 
 Este é o contrato implementado da camada L4 do [design de habilidades](design/abilities-architecture.md).
 Uma habilidade, um uso de item, um perigo ou uma interação são o mesmo objeto: um **programa**,
@@ -707,6 +707,52 @@ quebrada.
 - esquiva com i-frames e o golpe que acerta depois da janela.
 
 Roda com `python3 scripts/show_demo.py melee`.
+
+## Tiro — Marco 11 (versão 8)
+
+A versão 8 acrescenta duas peças. O resto do tiro se monta com o que já existe.
+
+| Peça | Como |
+|---|---|
+| Cadência e tiro automático | `channel {pulse_ticks}`: segurar atira a cada pulso; soltar (`release`) para |
+| Pente e reserva | Duas barras próprias da influência (`pente`, `municao`); cada tiro custa 1 do pente nas fases `start` e `pulse`, e o canal para com `cost` quando o pente acaba |
+| Recarga | Efeito novo `transfer {from, to, amount?}` num programa com tempo, mais um status que bloqueia a tag dos tiros enquanto dura |
+| Recuo | Status empilhável que soma num atributo (`recuo`) a cada tiro |
+| Mira (ADS) | Programa `toggle` que renova um status: multiplica um atributo (`mira`) e reduz a velocidade |
+| Dispersão | Novo `scatter` (valor, em graus) no portador `body`, somado a `scatter_degrees`, lido a cada disparo |
+
+### `transfer`
+
+`transfer {from, to, amount?}` move unidades entre duas barras de cada alvo:
+
+- move no máximo `amount` (sem `amount`, tudo o que couber);
+- nunca passa da capacidade da barra que recebe;
+- nunca tira mais do que a barra de origem tem;
+- escreve direto nas barras, como um custo: só gera `bar_changed`, sem recibo.
+
+### `scatter`
+
+O desvio é sorteado pelo fluxo da execução, num cone de `scatter_degrees + scatter` (limitado a 45°).
+Na demo, `scatter` vale `(dispersao + recuo) × mira`.
+
+### Demo
+
+[`examples/program-shooting.scene.json`](../examples/program-shooting.scene.json) mostra:
+
+- rajada de 10 tiros/s;
+- o pente de 30 acabando;
+- a recarga de 1,5 s, que tira da reserva e bloqueia os tiros enquanto dura;
+- o recuo abrindo a dispersão;
+- a mira estreitando a dispersão.
+
+Medi pelo MCP o desvio médio de cinco balas:
+
+| | Primeiras balas | Últimas balas |
+|---|---|---|
+| Sem mira | 0,9° | 4,4° |
+| Mirando | 0,4° | 1,0° |
+
+Roda com `python3 scripts/show_demo.py shooting`.
 
 ## MCP
 
