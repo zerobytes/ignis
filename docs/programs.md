@@ -1,4 +1,4 @@
-# Programas de habilidade — Marcos 2, 5 e 6 (cena 142, programas versão 3)
+# Programas de habilidade — Marcos 2, 5, 6 e 7 (cena 142, programas versão 4)
 
 Este é o contrato implementado da camada L4 do [design de habilidades](design/abilities-architecture.md).
 Uma habilidade, um uso de item, um perigo ou uma interação são o mesmo objeto: um **programa**,
@@ -24,7 +24,8 @@ Código:
 | `src/physics/programs.rs` | Runtime: execuções, estágios vivos, custos, recargas, cargas e eventos, além da ordem no tick |
 | `src/physics/programs_status.rs` | Loadout, variantes com patch, status vivos, movimentos forçados e aparência de forma |
 | `src/programs/senses.rs` | Estímulos, campos de decisão, movimento no cast, percepção em status, slots do jogador e origem da mira (versão 3) |
-| `src/physics/programs_senses.rs` | Fila de estímulos, cancelamento por movimento, interrupção, ficha de decisão e slots |
+| `src/physics/programs_senses.rs` | Fila de estímulos, cancelamento por movimento, interrupção, ficha de decisão e slots; ponto da varredura e estímulos de voo |
+| `src/physics/mechanics_flight.rs` | Voo guiado de corpos pontuais: teleguiado, perfurar, quicar e voltar (versão 4) |
 | `src/engine_programs.rs` | Comando `programs` e a rota de compatibilidade das habilidades planas |
 
 ## Documento
@@ -457,6 +458,57 @@ Também tem um xamã com um ritual interrompível e um guardião com um ritual q
 e trava o movimento.
 
 `python3 scripts/show_demo.py controls` roda a demo. Na janela, as teclas 1–5 fazem o mesmo.
+
+## Golpes e projéteis — Marco 7 (versão 4)
+
+Usar qualquer campo desta seção exige `version: 4`.
+
+### Varredura (`sweep`)
+
+O portador `sweep` leva um volume por um caminho durante uma janela de ticks: `start_ticks` e
+`end_ticks`, contados do disparo do estágio, até 600. É o golpe de uma lâmina entre os dois eventos
+da animação.
+
+A cada tick, o volume vai do ponto anterior ao atual: um segmento com `radius`, medido até o centro
+das entidades. Cada alvo é atingido no máximo uma vez, com recibo. O `filter` vale como nas
+consultas.
+
+| `path` | Onde está o volume |
+|---|---|
+| `arc {from_degrees, to_degrees, reach, height?}` | Arco ao redor do lançador, relativo à mira congelada no disparo (positivo gira de +Z para +X) |
+| `socket {name}` | Socket do lançador (a mão), girado com a mira |
+| `body {id}` | Um corpo de mecânica, como a peça de uma Assembly (a cabeça do nunchaku): o golpe acompanha a física |
+
+A simulação ainda não tem ossos nem marcadores de animação. Por isso a janela é declarada em ticks,
+e `socket` e `body` substituem o osso. Quando os clipes tiverem eventos, eles poderão preencher a
+mesma janela.
+
+### Projéteis
+
+O portador `body` ganhou:
+
+- `count` (1..16) e `spread_degrees` (0..360): disparos múltiplos distribuídos em leque ao redor da
+  mira, com IDs `<run>.0`, `<run>.1` e assim por diante;
+- `guidance`, só para modelos `point`:
+  - `homing {to: target|point, turn_degrees_per_second}`: curva limitada para o primeiro alvo da
+    seleção (congelado no lançamento e seguido) ou para o ponto;
+  - `pierce`: atravessa até N entidades;
+  - `bounce` e `restitution`: quica em até N superfícies;
+  - `return_after_ticks`: volta ao lançador depois de N ticks, ou ao bater numa parede, e some ao
+    chegar;
+  - cada entidade é atingida uma vez só, também na volta;
+- `flight_stimulus {stimulus, every_ticks}`: estímulo na posição de cada corpo durante o voo (o
+  zumbido, o rastro luminoso), com origem `<programa>.<estágio>.flight`;
+- `impact_stimulus`: estímulo em cada impacto, com origem `.impact`.
+
+Cada impacto continua sendo uma entrega do estágio. O voo guiado fica no estado da mecânica e entra
+no checkpoint, no save portátil e no replay.
+
+### Demo
+
+[`examples/program-flight.scene.json`](../examples/program-flight.scene.json): espada em arco, soco
+no socket, flecha que perfura dois, orbe teleguiado, ricochete na parede, bumerangue e leque de cinco.
+Roda com `python3 scripts/show_demo.py flight`.
 
 ## MCP
 

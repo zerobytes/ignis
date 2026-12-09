@@ -1,0 +1,1452 @@
+{
+ "version": 142,
+ "name": "program-flight",
+ "npc_capacity": 16,
+ "camera": {
+  "position": [
+   0,
+   18,
+   -14
+  ],
+  "target": [
+   0,
+   0,
+   2
+  ],
+  "fov_degrees": 60.0
+ },
+ "light": {
+  "direction": [
+   -0.5,
+   -1.0,
+   -0.3
+  ],
+  "ambient": 0.32
+ },
+ "entities": [
+  {
+   "id": "floor",
+   "name": "floor",
+   "transform": {
+    "position": [
+     0,
+     -0.25,
+     0
+    ],
+    "size": [
+     60,
+     0.5,
+     60
+    ]
+   },
+   "color": [
+    0.13,
+    0.19,
+    0.25
+   ],
+   "body": "fixed"
+  },
+  {
+   "id": "parede",
+   "name": "parede",
+   "transform": {
+    "position": [
+     -12,
+     2,
+     0
+    ],
+    "size": [
+     0.5,
+     4,
+     24
+    ]
+   },
+   "color": [
+    0.35,
+    0.35,
+    0.4
+   ],
+   "body": "fixed"
+  },
+  {
+   "id": "jogador",
+   "name": "jogador",
+   "transform": {
+    "position": [
+     0,
+     0.9,
+     0
+    ],
+    "size": [
+     0.6,
+     1.8,
+     0.6
+    ]
+   },
+   "color": [
+    0.15,
+    0.55,
+    1.0
+   ],
+   "body": "player",
+   "vitality": {
+    "initial": 100,
+    "maximum": 100,
+    "scale": 1
+   },
+   "faction": "herois",
+   "locomotion": {
+    "walk": {
+     "speed": 3.0,
+     "noise_multiplier": 0.5
+    },
+    "sneak": {
+     "speed": 1.0,
+     "noise_multiplier": 0.1
+    },
+    "run": {
+     "speed": 5.0,
+     "noise_multiplier": 1.2
+    }
+   }
+  },
+  {
+   "id": "fila1",
+   "name": "fila1",
+   "transform": {
+    "position": [
+     0,
+     0.9,
+     5
+    ],
+    "size": [
+     0.6,
+     1.8,
+     0.6
+    ]
+   },
+   "color": [
+    0.4,
+    0.7,
+    0.3
+   ],
+   "body": "npc",
+   "npc": {
+    "objectives": [
+     {
+      "priority": 1,
+      "when": "always",
+      "action": {
+       "kind": "wait"
+      }
+     }
+    ],
+    "surface": "floor",
+    "speed": 2.0,
+    "stop_distance": 1.0,
+    "enabled": true,
+    "awareness": {
+     "mode": "perceptive",
+     "vision_range": 4.0,
+     "fov_degrees": 150.0,
+     "initial_facing_degrees": 0.0,
+     "memory_ticks": 90,
+     "search_ticks": 120,
+     "search_turn_degrees_per_second": 90.0,
+     "hearing": {
+      "range": 12.0
+     }
+    }
+   },
+   "vitality": {
+    "initial": 100,
+    "maximum": 100,
+    "scale": 1
+   },
+   "faction": "orcs"
+  },
+  {
+   "id": "fila2",
+   "name": "fila2",
+   "transform": {
+    "position": [
+     0,
+     0.9,
+     8
+    ],
+    "size": [
+     0.6,
+     1.8,
+     0.6
+    ]
+   },
+   "color": [
+    0.4,
+    0.7,
+    0.3
+   ],
+   "body": "npc",
+   "npc": {
+    "objectives": [
+     {
+      "priority": 1,
+      "when": "always",
+      "action": {
+       "kind": "wait"
+      }
+     }
+    ],
+    "surface": "floor",
+    "speed": 2.0,
+    "stop_distance": 1.0,
+    "enabled": true,
+    "awareness": {
+     "mode": "perceptive",
+     "vision_range": 4.0,
+     "fov_degrees": 150.0,
+     "initial_facing_degrees": 0.0,
+     "memory_ticks": 90,
+     "search_ticks": 120,
+     "search_turn_degrees_per_second": 90.0,
+     "hearing": {
+      "range": 12.0
+     }
+    }
+   },
+   "vitality": {
+    "initial": 100,
+    "maximum": 100,
+    "scale": 1
+   },
+   "faction": "orcs"
+  },
+  {
+   "id": "fila3",
+   "name": "fila3",
+   "transform": {
+    "position": [
+     0,
+     0.9,
+     11
+    ],
+    "size": [
+     0.6,
+     1.8,
+     0.6
+    ]
+   },
+   "color": [
+    0.4,
+    0.7,
+    0.3
+   ],
+   "body": "npc",
+   "npc": {
+    "objectives": [
+     {
+      "priority": 1,
+      "when": "always",
+      "action": {
+       "kind": "wait"
+      }
+     }
+    ],
+    "surface": "floor",
+    "speed": 2.0,
+    "stop_distance": 1.0,
+    "enabled": true,
+    "awareness": {
+     "mode": "perceptive",
+     "vision_range": 4.0,
+     "fov_degrees": 150.0,
+     "initial_facing_degrees": 0.0,
+     "memory_ticks": 90,
+     "search_ticks": 120,
+     "search_turn_degrees_per_second": 90.0,
+     "hearing": {
+      "range": 12.0
+     }
+    }
+   },
+   "vitality": {
+    "initial": 100,
+    "maximum": 100,
+    "scale": 1
+   },
+   "faction": "orcs"
+  },
+  {
+   "id": "duelista_d",
+   "name": "duelista_d",
+   "transform": {
+    "position": [
+     1.1,
+     0.9,
+     0.9
+    ],
+    "size": [
+     0.6,
+     1.8,
+     0.6
+    ]
+   },
+   "color": [
+    0.8,
+    0.4,
+    0.3
+   ],
+   "body": "npc",
+   "npc": {
+    "objectives": [
+     {
+      "priority": 1,
+      "when": "always",
+      "action": {
+       "kind": "wait"
+      }
+     }
+    ],
+    "surface": "floor",
+    "speed": 2.0,
+    "stop_distance": 1.0,
+    "enabled": true,
+    "awareness": {
+     "mode": "perceptive",
+     "vision_range": 4.0,
+     "fov_degrees": 150.0,
+     "initial_facing_degrees": 0.0,
+     "memory_ticks": 90,
+     "search_ticks": 120,
+     "search_turn_degrees_per_second": 90.0,
+     "hearing": {
+      "range": 12.0
+     }
+    }
+   },
+   "vitality": {
+    "initial": 100,
+    "maximum": 100,
+    "scale": 1
+   },
+   "faction": "orcs"
+  },
+  {
+   "id": "duelista_e",
+   "name": "duelista_e",
+   "transform": {
+    "position": [
+     -1.1,
+     0.9,
+     0.9
+    ],
+    "size": [
+     0.6,
+     1.8,
+     0.6
+    ]
+   },
+   "color": [
+    0.8,
+    0.4,
+    0.3
+   ],
+   "body": "npc",
+   "npc": {
+    "objectives": [
+     {
+      "priority": 1,
+      "when": "always",
+      "action": {
+       "kind": "wait"
+      }
+     }
+    ],
+    "surface": "floor",
+    "speed": 2.0,
+    "stop_distance": 1.0,
+    "enabled": true,
+    "awareness": {
+     "mode": "perceptive",
+     "vision_range": 4.0,
+     "fov_degrees": 150.0,
+     "initial_facing_degrees": 0.0,
+     "memory_ticks": 90,
+     "search_ticks": 120,
+     "search_turn_degrees_per_second": 90.0,
+     "hearing": {
+      "range": 12.0
+     }
+    }
+   },
+   "vitality": {
+    "initial": 100,
+    "maximum": 100,
+    "scale": 1
+   },
+   "faction": "orcs"
+  },
+  {
+   "id": "alvo",
+   "name": "alvo",
+   "transform": {
+    "position": [
+     9,
+     0.9,
+     5
+    ],
+    "size": [
+     0.6,
+     1.8,
+     0.6
+    ]
+   },
+   "color": [
+    0.9,
+    0.8,
+    0.2
+   ],
+   "body": "npc",
+   "npc": {
+    "objectives": [
+     {
+      "priority": 1,
+      "when": "always",
+      "action": {
+       "kind": "wait"
+      }
+     }
+    ],
+    "surface": "floor",
+    "speed": 2.0,
+    "stop_distance": 1.0,
+    "enabled": true,
+    "awareness": {
+     "mode": "perceptive",
+     "vision_range": 4.0,
+     "fov_degrees": 150.0,
+     "initial_facing_degrees": 0.0,
+     "memory_ticks": 90,
+     "search_ticks": 120,
+     "search_turn_degrees_per_second": 90.0,
+     "hearing": {
+      "range": 12.0
+     }
+    }
+   },
+   "vitality": {
+    "initial": 100,
+    "maximum": 100,
+    "scale": 1
+   },
+   "faction": "orcs"
+  },
+  {
+   "id": "caminho",
+   "name": "caminho",
+   "transform": {
+    "position": [
+     -4,
+     0.9,
+     0.6
+    ],
+    "size": [
+     0.6,
+     1.8,
+     0.6
+    ]
+   },
+   "color": [
+    0.5,
+    0.5,
+    0.9
+   ],
+   "body": "npc",
+   "npc": {
+    "objectives": [
+     {
+      "priority": 1,
+      "when": "always",
+      "action": {
+       "kind": "wait"
+      }
+     }
+    ],
+    "surface": "floor",
+    "speed": 2.0,
+    "stop_distance": 1.0,
+    "enabled": true,
+    "awareness": {
+     "mode": "perceptive",
+     "vision_range": 4.0,
+     "fov_degrees": 150.0,
+     "initial_facing_degrees": 0.0,
+     "memory_ticks": 90,
+     "search_ticks": 120,
+     "search_turn_degrees_per_second": 90.0,
+     "hearing": {
+      "range": 12.0
+     }
+    }
+   },
+   "vitality": {
+    "initial": 100,
+    "maximum": 100,
+    "scale": 1
+   },
+   "faction": "orcs"
+  },
+  {
+   "id": "leque0",
+   "name": "leque0",
+   "transform": {
+    "position": [
+     -3.2538931446064017,
+     0.9,
+     -7.308363661140807
+    ],
+    "size": [
+     0.6,
+     1.8,
+     0.6
+    ]
+   },
+   "color": [
+    0.6,
+    0.3,
+    0.6
+   ],
+   "body": "npc",
+   "npc": {
+    "objectives": [
+     {
+      "priority": 1,
+      "when": "always",
+      "action": {
+       "kind": "wait"
+      }
+     }
+    ],
+    "surface": "floor",
+    "speed": 2.0,
+    "stop_distance": 1.0,
+    "enabled": true,
+    "awareness": {
+     "mode": "perceptive",
+     "vision_range": 4.0,
+     "fov_degrees": 150.0,
+     "initial_facing_degrees": 0.0,
+     "memory_ticks": 90,
+     "search_ticks": 120,
+     "search_turn_degrees_per_second": 90.0,
+     "hearing": {
+      "range": 12.0
+     }
+    }
+   },
+   "vitality": {
+    "initial": 100,
+    "maximum": 100,
+    "scale": 1
+   },
+   "faction": "orcs"
+  },
+  {
+   "id": "leque1",
+   "name": "leque1",
+   "transform": {
+    "position": [
+     -1.6632935265420747,
+     0.9,
+     -7.8251808058704455
+    ],
+    "size": [
+     0.6,
+     1.8,
+     0.6
+    ]
+   },
+   "color": [
+    0.6,
+    0.3,
+    0.6
+   ],
+   "body": "npc",
+   "npc": {
+    "objectives": [
+     {
+      "priority": 1,
+      "when": "always",
+      "action": {
+       "kind": "wait"
+      }
+     }
+    ],
+    "surface": "floor",
+    "speed": 2.0,
+    "stop_distance": 1.0,
+    "enabled": true,
+    "awareness": {
+     "mode": "perceptive",
+     "vision_range": 4.0,
+     "fov_degrees": 150.0,
+     "initial_facing_degrees": 0.0,
+     "memory_ticks": 90,
+     "search_ticks": 120,
+     "search_turn_degrees_per_second": 90.0,
+     "hearing": {
+      "range": 12.0
+     }
+    }
+   },
+   "vitality": {
+    "initial": 100,
+    "maximum": 100,
+    "scale": 1
+   },
+   "faction": "orcs"
+  },
+  {
+   "id": "leque2",
+   "name": "leque2",
+   "transform": {
+    "position": [
+     0.0,
+     0.9,
+     -8.0
+    ],
+    "size": [
+     0.6,
+     1.8,
+     0.6
+    ]
+   },
+   "color": [
+    0.6,
+    0.3,
+    0.6
+   ],
+   "body": "npc",
+   "npc": {
+    "objectives": [
+     {
+      "priority": 1,
+      "when": "always",
+      "action": {
+       "kind": "wait"
+      }
+     }
+    ],
+    "surface": "floor",
+    "speed": 2.0,
+    "stop_distance": 1.0,
+    "enabled": true,
+    "awareness": {
+     "mode": "perceptive",
+     "vision_range": 4.0,
+     "fov_degrees": 150.0,
+     "initial_facing_degrees": 0.0,
+     "memory_ticks": 90,
+     "search_ticks": 120,
+     "search_turn_degrees_per_second": 90.0,
+     "hearing": {
+      "range": 12.0
+     }
+    }
+   },
+   "vitality": {
+    "initial": 100,
+    "maximum": 100,
+    "scale": 1
+   },
+   "faction": "orcs"
+  },
+  {
+   "id": "leque3",
+   "name": "leque3",
+   "transform": {
+    "position": [
+     1.6632935265420747,
+     0.9,
+     -7.8251808058704455
+    ],
+    "size": [
+     0.6,
+     1.8,
+     0.6
+    ]
+   },
+   "color": [
+    0.6,
+    0.3,
+    0.6
+   ],
+   "body": "npc",
+   "npc": {
+    "objectives": [
+     {
+      "priority": 1,
+      "when": "always",
+      "action": {
+       "kind": "wait"
+      }
+     }
+    ],
+    "surface": "floor",
+    "speed": 2.0,
+    "stop_distance": 1.0,
+    "enabled": true,
+    "awareness": {
+     "mode": "perceptive",
+     "vision_range": 4.0,
+     "fov_degrees": 150.0,
+     "initial_facing_degrees": 0.0,
+     "memory_ticks": 90,
+     "search_ticks": 120,
+     "search_turn_degrees_per_second": 90.0,
+     "hearing": {
+      "range": 12.0
+     }
+    }
+   },
+   "vitality": {
+    "initial": 100,
+    "maximum": 100,
+    "scale": 1
+   },
+   "faction": "orcs"
+  },
+  {
+   "id": "leque4",
+   "name": "leque4",
+   "transform": {
+    "position": [
+     3.2538931446064017,
+     0.9,
+     -7.308363661140807
+    ],
+    "size": [
+     0.6,
+     1.8,
+     0.6
+    ]
+   },
+   "color": [
+    0.6,
+    0.3,
+    0.6
+   ],
+   "body": "npc",
+   "npc": {
+    "objectives": [
+     {
+      "priority": 1,
+      "when": "always",
+      "action": {
+       "kind": "wait"
+      }
+     }
+    ],
+    "surface": "floor",
+    "speed": 2.0,
+    "stop_distance": 1.0,
+    "enabled": true,
+    "awareness": {
+     "mode": "perceptive",
+     "vision_range": 4.0,
+     "fov_degrees": 150.0,
+     "initial_facing_degrees": 0.0,
+     "memory_ticks": 90,
+     "search_ticks": 120,
+     "search_turn_degrees_per_second": 90.0,
+     "hearing": {
+      "range": 12.0
+     }
+    }
+   },
+   "vitality": {
+    "initial": 100,
+    "maximum": 100,
+    "scale": 1
+   },
+   "faction": "orcs"
+  }
+ ],
+ "faction_relations": [
+  {
+   "from": "herois",
+   "to": "orcs",
+   "attitude": "hostile"
+  },
+  {
+   "from": "orcs",
+   "to": "herois",
+   "attitude": "hostile"
+  }
+ ],
+ "spatial_network": {
+  "nodes": [],
+  "links": []
+ },
+ "mechanics": {
+  "version": 2,
+  "body_templates": [
+   {
+    "id": "flecha",
+    "tags": [
+     "projetil"
+    ],
+    "representation": "point",
+    "shape": {
+     "kind": "sphere",
+     "radius": 0.08
+    },
+    "mass_kg": 0.2,
+    "gravity_scale": 0.2,
+    "remove_on_impact": true,
+    "lifetime_ticks": 240,
+    "color": [
+     0.9,
+     0.85,
+     0.6
+    ]
+   },
+   {
+    "id": "orbe",
+    "tags": [
+     "projetil"
+    ],
+    "representation": "point",
+    "shape": {
+     "kind": "sphere",
+     "radius": 0.08
+    },
+    "mass_kg": 0.2,
+    "gravity_scale": 0.0,
+    "remove_on_impact": true,
+    "lifetime_ticks": 240,
+    "color": [
+     0.6,
+     0.3,
+     1.0
+    ]
+   },
+   {
+    "id": "ricochete",
+    "tags": [
+     "projetil"
+    ],
+    "representation": "point",
+    "shape": {
+     "kind": "sphere",
+     "radius": 0.08
+    },
+    "mass_kg": 0.2,
+    "gravity_scale": 0.0,
+    "remove_on_impact": true,
+    "lifetime_ticks": 240,
+    "color": [
+     1,
+     0.5,
+     0.2
+    ]
+   },
+   {
+    "id": "bumerangue",
+    "tags": [
+     "projetil"
+    ],
+    "representation": "point",
+    "shape": {
+     "kind": "sphere",
+     "radius": 0.08
+    },
+    "mass_kg": 0.2,
+    "gravity_scale": 0,
+    "remove_on_impact": false,
+    "lifetime_ticks": 300,
+    "color": [
+     0.9,
+     0.9,
+     0.3
+    ]
+   },
+   {
+    "id": "estilhaco",
+    "tags": [
+     "projetil"
+    ],
+    "representation": "point",
+    "shape": {
+     "kind": "sphere",
+     "radius": 0.08
+    },
+    "mass_kg": 0.2,
+    "gravity_scale": 0.0,
+    "remove_on_impact": true,
+    "lifetime_ticks": 240,
+    "color": [
+     0.8,
+     0.8,
+     0.8
+    ]
+   }
+  ],
+  "sockets": [
+   {
+    "entity": "jogador",
+    "name": "mao",
+    "offset": [
+     0.3,
+     0.2,
+     0.7
+    ]
+   }
+  ]
+ },
+ "influence": {
+  "version": 1,
+  "natures": [
+   "corte",
+   "impacto",
+   "perfuracao",
+   "arcano"
+  ],
+  "bars": [
+   {
+    "id": "vida",
+    "storage": {
+     "kind": "vitality"
+    }
+   }
+  ],
+  "profiles": [
+   {
+    "id": "ser",
+    "bars": [
+     "vida"
+    ],
+    "default_bar": "vida"
+   }
+  ],
+  "holders": [
+   {
+    "subject": {
+     "kind": "entity",
+     "id": "jogador"
+    },
+    "profile": "ser"
+   },
+   {
+    "subject": {
+     "kind": "entity",
+     "id": "fila1"
+    },
+    "profile": "ser"
+   },
+   {
+    "subject": {
+     "kind": "entity",
+     "id": "fila2"
+    },
+    "profile": "ser"
+   },
+   {
+    "subject": {
+     "kind": "entity",
+     "id": "fila3"
+    },
+    "profile": "ser"
+   },
+   {
+    "subject": {
+     "kind": "entity",
+     "id": "duelista_d"
+    },
+    "profile": "ser"
+   },
+   {
+    "subject": {
+     "kind": "entity",
+     "id": "duelista_e"
+    },
+    "profile": "ser"
+   },
+   {
+    "subject": {
+     "kind": "entity",
+     "id": "alvo"
+    },
+    "profile": "ser"
+   },
+   {
+    "subject": {
+     "kind": "entity",
+     "id": "caminho"
+    },
+    "profile": "ser"
+   },
+   {
+    "subject": {
+     "kind": "entity",
+     "id": "leque0"
+    },
+    "profile": "ser"
+   },
+   {
+    "subject": {
+     "kind": "entity",
+     "id": "leque1"
+    },
+    "profile": "ser"
+   },
+   {
+    "subject": {
+     "kind": "entity",
+     "id": "leque2"
+    },
+    "profile": "ser"
+   },
+   {
+    "subject": {
+     "kind": "entity",
+     "id": "leque3"
+    },
+    "profile": "ser"
+   },
+   {
+    "subject": {
+     "kind": "entity",
+     "id": "leque4"
+    },
+    "profile": "ser"
+   }
+  ]
+ },
+ "programs": {
+  "version": 4,
+  "programs": [
+   {
+    "id": "espada",
+    "tags": [
+     "corpo_a_corpo"
+    ],
+    "cooldown": {
+     "ticks": 30
+    },
+    "decision": {
+     "roles": [
+      "offense"
+     ],
+     "expects": [
+      "corte"
+     ]
+    },
+    "stages": [
+     {
+      "id": "golpe",
+      "select": {
+       "kind": "direction"
+      },
+      "stimulus": {
+       "sound": {
+        "radius": 5
+       }
+      },
+      "carrier": {
+       "kind": "sweep",
+       "path": {
+        "kind": "arc",
+        "from_degrees": 70,
+        "to_degrees": -70,
+        "reach": 1.4,
+        "height": 0.2
+       },
+       "radius": 0.6,
+       "start_ticks": 6,
+       "end_ticks": 14,
+       "filter": {
+        "relation": "hostile"
+       }
+      },
+      "effects": [
+       {
+        "kind": "influence",
+        "components": [
+         {
+          "natures": [
+           "corte"
+          ],
+          "polarity": "subtract",
+          "amount": {
+           "kind": "literal",
+           "value": 12
+          }
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "soco",
+    "tags": [
+     "corpo_a_corpo"
+    ],
+    "cooldown": {
+     "ticks": 20
+    },
+    "stages": [
+     {
+      "id": "golpe",
+      "select": {
+       "kind": "direction"
+      },
+      "carrier": {
+       "kind": "sweep",
+       "path": {
+        "kind": "socket",
+        "name": "mao"
+       },
+       "radius": 0.9,
+       "start_ticks": 3,
+       "end_ticks": 6
+      },
+      "effects": [
+       {
+        "kind": "influence",
+        "components": [
+         {
+          "natures": [
+           "impacto"
+          ],
+          "polarity": "subtract",
+          "amount": {
+           "kind": "literal",
+           "value": 5
+          }
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "flecha_perfurante",
+    "tags": [
+     "projetil"
+    ],
+    "cooldown": {
+     "ticks": 20
+    },
+    "range": 40,
+    "stages": [
+     {
+      "id": "disparo",
+      "select": {
+       "kind": "direction"
+      },
+      "carrier": {
+       "kind": "body",
+       "template": "flecha",
+       "speed": {
+        "kind": "literal",
+        "value": 30
+       },
+       "offset": [
+        0,
+        0.3,
+        0
+       ],
+       "guidance": {
+        "pierce": 2
+       },
+       "flight_stimulus": {
+        "stimulus": {
+         "sound": {
+          "radius": 3
+         }
+        },
+        "every_ticks": 6
+       },
+       "impact_stimulus": {
+        "sound": {
+         "radius": 8
+        }
+       }
+      },
+      "effects": [
+       {
+        "kind": "influence",
+        "components": [
+         {
+          "natures": [
+           "perfuracao"
+          ],
+          "polarity": "subtract",
+          "amount": {
+           "kind": "literal",
+           "value": 10
+          }
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "orbe_teleguiado",
+    "tags": [
+     "projetil"
+    ],
+    "cooldown": {
+     "ticks": 20
+    },
+    "range": 40,
+    "stages": [
+     {
+      "id": "disparo",
+      "select": {
+       "kind": "target"
+      },
+      "carrier": {
+       "kind": "body",
+       "template": "orbe",
+       "speed": {
+        "kind": "literal",
+        "value": 10
+       },
+       "offset": [
+        0,
+        0.3,
+        0
+       ],
+       "guidance": {
+        "homing": {
+         "to": "target",
+         "turn_degrees_per_second": 120
+        }
+       },
+       "flight_stimulus": {
+        "stimulus": {
+         "sight": {
+          "radius": 12,
+          "ticks": 6,
+          "reveals": true
+         }
+        },
+        "every_ticks": 6
+       }
+      },
+      "effects": [
+       {
+        "kind": "influence",
+        "components": [
+         {
+          "natures": [
+           "arcano"
+          ],
+          "polarity": "subtract",
+          "amount": {
+           "kind": "literal",
+           "value": 15
+          }
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "ricochete",
+    "tags": [
+     "projetil"
+    ],
+    "cooldown": {
+     "ticks": 20
+    },
+    "range": 40,
+    "stages": [
+     {
+      "id": "disparo",
+      "select": {
+       "kind": "direction"
+      },
+      "carrier": {
+       "kind": "body",
+       "template": "ricochete",
+       "speed": {
+        "kind": "literal",
+        "value": 25
+       },
+       "offset": [
+        0,
+        0.3,
+        0
+       ],
+       "guidance": {
+        "bounce": 3,
+        "restitution": 0.9
+       },
+       "impact_stimulus": {
+        "sound": {
+         "radius": 10
+        }
+       }
+      },
+      "effects": [
+       {
+        "kind": "influence",
+        "components": [
+         {
+          "natures": [
+           "impacto"
+          ],
+          "polarity": "subtract",
+          "amount": {
+           "kind": "literal",
+           "value": 6
+          }
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "bumerangue",
+    "tags": [
+     "projetil"
+    ],
+    "cooldown": {
+     "ticks": 20
+    },
+    "range": 40,
+    "stages": [
+     {
+      "id": "disparo",
+      "select": {
+       "kind": "direction"
+      },
+      "carrier": {
+       "kind": "body",
+       "template": "bumerangue",
+       "speed": {
+        "kind": "literal",
+        "value": 15
+       },
+       "offset": [
+        0,
+        0.3,
+        0
+       ],
+       "guidance": {
+        "pierce": 4,
+        "return_after_ticks": 30
+       }
+      },
+      "effects": [
+       {
+        "kind": "influence",
+        "components": [
+         {
+          "natures": [
+           "corte"
+          ],
+          "polarity": "subtract",
+          "amount": {
+           "kind": "literal",
+           "value": 8
+          }
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "leque",
+    "tags": [
+     "projetil"
+    ],
+    "cooldown": {
+     "ticks": 20
+    },
+    "range": 40,
+    "stages": [
+     {
+      "id": "disparo",
+      "select": {
+       "kind": "direction"
+      },
+      "carrier": {
+       "kind": "body",
+       "template": "estilhaco",
+       "speed": {
+        "kind": "literal",
+        "value": 25
+       },
+       "offset": [
+        0,
+        0.3,
+        0
+       ],
+       "count": 5,
+       "spread_degrees": 48
+      },
+      "effects": [
+       {
+        "kind": "influence",
+        "components": [
+         {
+          "natures": [
+           "perfuracao"
+          ],
+          "polarity": "subtract",
+          "amount": {
+           "kind": "literal",
+           "value": 4
+          }
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  ],
+  "grants": [
+   {
+    "entity": "jogador",
+    "programs": [
+     "espada",
+     "soco",
+     "flecha_perfurante",
+     "orbe_teleguiado",
+     "ricochete",
+     "bumerangue",
+     "leque"
+    ]
+   }
+  ],
+  "controls": [
+   {
+    "entity": "jogador",
+    "slots": [
+     "espada",
+     "soco",
+     "flecha_perfurante",
+     "orbe_teleguiado",
+     "ricochete",
+     "bumerangue",
+     "leque"
+    ]
+   }
+  ]
+ }
+}

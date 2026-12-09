@@ -19,6 +19,7 @@ criadas do lado das habilidades, como dados e consultas, prontas para a migraç�
 |---|---|---|
 | 1–5 | Influência, programas, ligações e Assemblies, filtro de colisão e persistência, fontes, status, deslocamento e forma | [#12](https://github.com/zerobytes/ignis/pull/12) |
 | 6 (item 1) | Slots do jogador, estímulos, ficha de decisão, origem da mira, movimento no cast, interrupção e percepção em status | [#13](https://github.com/zerobytes/ignis/pull/13) |
+| 7 (item 2) | Varredura, disparos múltiplos, teleguiado, perfurar, quicar, voltar e estímulos de voo e de impacto | [#14](https://github.com/zerobytes/ignis/pull/14) |
 
 ## Fila
 
@@ -54,7 +55,11 @@ Ficou para o item 7: os sensores lendo estímulos e percepção, e o objetivo `u
 - **Percepção em status** (§5): modificadores declarados de ver, ser visto, ouvir e ser ouvido, e
   meios com tag `bloqueia_visao`. Guardados e inspecionáveis; os sensores os aplicam no item 7.
 
-### 2. Golpe por varredura e projéteis avançados — `próximo`
+### 2. Golpe por varredura e projéteis avançados — `feito`
+
+Contrato em [programs.md](../programs.md#golpes-e-projéteis--marco-7-versão-4). Os ossos e os
+marcadores de animação ainda não existem na simulação, então a janela do golpe é declarada em
+ticks, e o caminho segue um arco, um socket ou um corpo de mecânica.
 
 - Portador `sweep`: um volume ou forma ligada a um osso, ou a um socket, entre dois eventos de
   animação. Entrega uma vez por alvo, com recibo, e combina com as Assemblies (nunchaku já é físico).
@@ -66,7 +71,7 @@ Ficou para o item 7: os sensores lendo estímulos e percepção, e o objetivo `u
   - disparos múltiplos com abertura;
   - estímulos de voo e de impacto (§1).
 
-### 3. Reações, passivas, procs, marcas e listeners (L6) — `na fila`
+### 3. Reações, passivas, procs, marcas e listeners (L6) — `próximo`
 
 - Ativação `passive` e `reaction` (ao receber dano, ao aplicar status, ao entrar num meio), com
   orçamento contra laços.

@@ -7,6 +7,7 @@ Usage:
     python3 scripts/show_demo.py ice        # the influence ice cubes (influence-ice-cube)
     python3 scripts/show_demo.py sources    # sources, statuses and displacement (sources-arsenal)
     python3 scripts/show_demo.py controls   # player slots, stimuli, interruption (program-controls)
+    python3 scripts/show_demo.py flight     # sweeps and guided projectiles (program-flight)
 
 Options: --binary PATH (default target/debug/ignis), --pace SECONDS (scale of the
 pauses, default 1), --check (no window: step the clock instead of waiting and
@@ -279,6 +280,23 @@ def controls(show):
           flush=True)
 
 
+def flight(show):
+    scene = "examples/program-flight.scene.json"
+    shots = [
+        ("espada: arco de 140° entre os ticks 6 e 14, uma vez por alvo", {"program": "espada", "direction": [0, 0, 1]}),
+        ("soco: volume no socket da mão", {"program": "soco", "direction": [0, 0, 1]}),
+        ("flecha que perfura dois e para no terceiro", {"program": "flecha_perfurante", "direction": [0, 0, 1]}),
+        ("orbe teleguiado: sai reto e curva até o alvo", {"program": "orbe_teleguiado", "target": "alvo", "direction": [0, 0, 1]}),
+        ("ricochete na parede", {"program": "ricochete", "direction": [-1, 0, 0.35]}),
+        ("bumerangue: acerta na ida e volta à mão", {"program": "bumerangue", "direction": [-1, 0, 0.15]}),
+        ("leque de cinco estilhaços", {"program": "leque", "direction": [0, 0, -1]}),
+    ]
+    for title, op in shots:
+        show.scene(scene, title, [0, 18, -14], [0, 0, 2])
+        show.program(op="activate", actor="jogador", **op)
+        show.wait(2)
+
+
 def ice(show):
     show.scene("examples/influence-ice-cube.scene.json", "cubos de gelo: humano, homem das neves e cavaleiro",
                [4, 3, -9], [4, 0.9, 0])
@@ -291,14 +309,14 @@ def ice(show):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("demo", choices=["links", "programs", "ice", "sources", "controls"])
+    parser.add_argument("demo", choices=["links", "programs", "ice", "sources", "controls", "flight"])
     parser.add_argument("--binary", type=Path, default=ROOT / "target/debug/ignis")
     parser.add_argument("--pace", type=float, default=1.0)
     parser.add_argument("--check", action="store_true", help="no window; step the clock instead")
     args = parser.parse_args()
     show = Show(args.binary.resolve(), not args.check, args.pace)
     try:
-        {"links": links, "programs": programs, "ice": ice, "sources": sources, "controls": controls}[args.demo](show)
+        {"links": links, "programs": programs, "ice": ice, "sources": sources, "controls": controls, "flight": flight}[args.demo](show)
         print("fim", flush=True)
         if not args.check:
             time.sleep(3 * args.pace)
