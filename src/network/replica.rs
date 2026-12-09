@@ -7,6 +7,8 @@ use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, sync::Arc};
 const MAX_OBJECTS: usize = crate::model::MAX_ENTITIES;
 pub const MAX_PROJECTILE_VISUALS: usize = 4096;
+/// Replica keys of mechanics bodies start here, far above execution IDs.
+const MECHANICS_KEYS: u64 = 1 << 48;
 pub const MAX_FRAME_BYTES: usize = 1024 * 1024;
 const MAGIC: &[u8; 4] = b"IGNR";
 const LIVE: u8 = 1;
@@ -86,9 +88,20 @@ impl Frame {
             if definition.visible == Some(false) {
                 continue;
             }
-            let Some(position) = engine.simulation.position(&definition.id) else {
+            let Some(mut position) = engine.simulation.position(&definition.id) else {
                 continue;
             };
+            // Forms and tints change how an actor is drawn, as in the local view.
+            let mut size = definition.transform.size;
+            let mut color = definition.color;
+            if let Some((s, c)) = engine.simulation.entity_visual(&definition.id) {
+                if let Some(s) = s {
+                    let body = engine.simulation.actor_size(&definition.id).unwrap_or(size);
+                    position[1] += (s[1] - body[1]) * 0.5;
+                    size = s;
+                }
+                color = c.unwrap_or(color);
+            }
             let kind = match definition.body {
                 None => Kind::Visual,
                 Some(crate::model::BodyKind::Fixed) => Kind::Fixed,
@@ -105,8 +118,8 @@ impl Frame {
                 })
                 .filter(|a| {
                     a.label == definition.id
-                        && a.size == definition.transform.size
-                        && a.color == definition.color
+                        && a.size == size
+                        && a.color == color
                         && a.player == (kind == Kind::Player)
                         && a.kind == kind
                         && a.geometry == definition.geometry
@@ -114,8 +127,8 @@ impl Frame {
                 .unwrap_or_else(|| {
                     Arc::new(Appearance {
                         label: definition.id.clone(),
-                        size: definition.transform.size,
-                        color: definition.color,
+                        size,
+                        color,
                         player: kind == Kind::Player,
                         kind,
                         geometry: definition.geometry,
@@ -175,8 +188,22 @@ impl Frame {
                 }
             }
         }
+        // Program and mechanics bodies (fireballs, arrows, walls) after the
+        // ability projectiles, keyed apart from execution IDs.
+        let bodies = engine.simulation.mechanics_visuals();
+        let total = active.len() + bodies.len();
+        for (i, (p, half)) in bodies.into_iter().enumerate() {
+            if projectiles.len() >= MAX_PROJECTILE_VISUALS {
+                break;
+            }
+            projectiles.push(Projectile {
+                execution: MECHANICS_KEYS + i as u64,
+                millimeters: quantize(p.to_array())?,
+                half_extent: half.clamp(0.01, 1.),
+            });
+        }
         projectiles.sort_unstable_by_key(|p| p.execution);
-        let omitted_projectiles = (active.len() - projectiles.len()) as u32;
+        let omitted_projectiles = (total - projectiles.len()) as u32;
         let mut avatars = engine.simulation.presentation_poses();
         avatars.sort_unstable_by_key(|p| p.actor);
         Ok(Self {

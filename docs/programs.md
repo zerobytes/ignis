@@ -1,4 +1,4 @@
-# Programas de habilidade — Marcos 2, 5 a 19 (cena 142, programas versão 14)
+# Programas de habilidade — Marcos 2, 5 a 20 (cena 142, programas versão 14)
 
 Este é o contrato implementado da camada L4 do [design de habilidades](design/abilities-architecture.md).
 Uma habilidade, um uso de item, um perigo ou uma interação são o mesmo objeto: um **programa**,
@@ -1118,6 +1118,53 @@ ou desce metade da diferença de altura.
 4. dentro do túnel, o urso é recusado por falta de espaço;
 5. o rato expira lá dentro, e o jogador só volta ao próprio tamanho ao sair.
 
+## Multiplayer — Marco 20
+
+### Como funciona
+
+O host simula tudo: execuções, status, slots, movimentos, variantes, campos, itens e deixas. O
+cliente não simula nada. Ele manda intenções e recebe quadros, como no multiplayer das
+habilidades planas. Por isso cenas com programas, influência e mecânica agora podem ser
+hospedadas; o planeta continua recusado.
+
+### Protocolo 6
+
+- **Intenção `program`:** `{slot, release, target?, point?}` aperta ou solta um slot de controle
+  do ator da sessão.
+  - O host resolve como um `use` local: soltar só vale para programas `hold`.
+  - A mira vem do alvo ou do ponto que o cliente mandou, nunca da seleção do host. Sem nenhum
+    dos dois, o host mira à frente da câmera da cena.
+  - O resultado é `accepted`, terminal, quando o pedido entra na fila de programas, ou
+    `rejected`, com o motivo. O que acontece depois aparece no HUD e no mundo.
+- **HUD do dono:** a visão do dono (`owner`) traz `programs`, a mesma leitura do `hud`: barras,
+  slots com recarga e cargas, status e inventário. Só o dono a recebe.
+- **Quadro público:**
+  - corpos dos programas e da mecânica (bolas de fogo, flechas, muros) entram como caixas, depois
+    dos projéteis das habilidades planas;
+  - formas e tintas mudam o tamanho e a cor dos atores como na vista local, e a caixa da forma
+    fica apoiada na base do colisor.
+
+### Cliente e host
+
+- **Cliente:**
+  - `use_multiplayer_program {slot, release?, target?, point?, cursor?}` manda a intenção.
+    `cursor` vira um ponto na altura do ator, pela câmera remota.
+  - Na janela remota, as teclas 1–6 usam os slots de programa quando o slot não é de uma
+    habilidade plana. O ponto vem do cursor.
+  - O cliente recusa `programs`, `influence` e `mechanics`: o mundo dele é só uma réplica.
+- **Host:** usa as mesmas operações de sempre pelo MCP. Por exemplo, ativa um programa de um ator
+  que não está com nenhuma sessão.
+
+### Validação
+
+Com [`examples/program-multiplayer.scene.json`](../examples/program-multiplayer.scene.json),
+host e cliente rodaram em dois processos:
+
+- o cliente ficou com o `jogador` e leu no HUD `bola_de_fogo` no slot 1 e `pele` no slot 2;
+- o slot 1, mirado no orc, mostrou a bola no quadro do cliente, tirou vida do orc e gastou mana;
+- o slot 2 mudou o tamanho e a cor do `jogador` no quadro e mostrou `pele_de_pedra` nos status;
+- o host ativou a bola do `parceiro` pelo MCP, e o dano apareceu no cliente.
+
 ## MCP
 
 `programs {operation}`:
@@ -1211,7 +1258,8 @@ janela).
 
 - Execuções, estágios vivos, recargas e cargas entram no checkpoint nativo e no save portátil;
   `activate`/`release`/`cancel` entram no replay ([persistência](links.md#persistência)).
-  Multiplayer e planeta continuam recusados em cenas com programas.
+  Cenas com programas rodam no multiplayer com o host como autoridade
+  ([Multiplayer](#multiplayer--marco-20)); o planeta continua recusado.
 - `ray` entrega a atores e superfícies, mas não a corpos da mecânica.
 - O `impulse` só move corpos dinâmicos. Para empurrar ou puxar qualquer ator, use `displace`.
 - Sem `collider`, a forma troca o desenho e não o colisor. Um controlador de personagem no ar

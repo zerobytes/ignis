@@ -137,6 +137,16 @@ impl Service {
             .find(|g| g.slot == slot)
             .map(|g| g.selection)
     }
+    /// Whether the remote owner reports program slots (a world with programs).
+    pub(crate) fn remote_programs(&self) -> bool {
+        self.remote_state().is_ok_and(|s| {
+            s.lock()
+                .unwrap()
+                .owner
+                .as_ref()
+                .is_some_and(|o| o.programs.is_some())
+        })
+    }
     fn issue_remote(&mut self, operation: crate::network::protocol::Operation) -> Result<Value> {
         self.network_client
             .as_ref()
@@ -515,10 +525,10 @@ impl Service {
         if matches!(
             &request.command,
             Command::Mechanics { .. } | Command::Influence { .. } | Command::Programs { .. }
-        ) && (self.remote_client() || self.network_host.is_some())
+        ) && self.remote_client()
         {
             return Err(invalid(
-                "Mechanics, influence and programs require the offline local world",
+                "Mechanics, influence and programs run on the host; a remote client sends intents",
             ));
         }
         if (!self.engine.scene.influence.is_empty()
@@ -526,14 +536,11 @@ impl Service {
             || !self.engine.scene.mechanics.is_empty())
             && matches!(
                 &request.command,
-                Command::StartMultiplayerHost { .. }
-                    | Command::ConnectMultiplayer { .. }
-                    | Command::SetPlanetRuntime { .. }
-                    | Command::LoadPlanetRuntime { .. }
+                Command::SetPlanetRuntime { .. } | Command::LoadPlanetRuntime { .. }
             )
         {
             return Err(invalid(
-                "Mechanics, influence and programs are not yet replicated or planetary",
+                "Mechanics, influence and programs are not yet planetary",
             ));
         }
 
@@ -909,6 +916,57 @@ impl Service {
                     *slot,
                     None,
                     Some(crate::abilities::Aim::Point { position }),
+                )?;
+                drop(state);
+                self.issue_remote(operation)?
+            }
+            Command::UseMultiplayerProgram {
+                slot,
+                release,
+                target,
+                point,
+                cursor,
+            } => {
+                let shared = self.remote_state()?;
+                let state = shared.lock().unwrap();
+                let owner = state
+                    .owner
+                    .as_ref()
+                    .ok_or_else(|| invalid("Remote owner not ready"))?;
+                if owner.programs.is_none() {
+                    return Err(invalid("The remote world has no programs"));
+                }
+                let point = match (point, cursor) {
+                    (Some(p), _) => Some(*p),
+                    (None, Some(c)) => {
+                        let camera = self
+                            .network_camera
+                            .as_ref()
+                            .or_else(|| state.content.as_ref().map(|c| &c.camera))
+                            .ok_or_else(|| invalid("Remote camera is not ready"))?;
+                        Some(crate::picking::point_on_plane(
+                            camera,
+                            c.x,
+                            c.y,
+                            c.width,
+                            c.height,
+                            owner.position[1],
+                        )?)
+                    }
+                    (None, None) => None,
+                };
+                if let Some(t) = target {
+                    crate::network::controls::Controls::target(&state, *t)?;
+                }
+                let target = target.or(self.network_controls.selected);
+                let operation = self.network_controls.prepare_operation(
+                    &state,
+                    crate::network::protocol::Intent::Program {
+                        slot: *slot,
+                        release: *release,
+                        target,
+                        point,
+                    },
                 )?;
                 drop(state);
                 self.issue_remote(operation)?

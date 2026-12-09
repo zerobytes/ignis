@@ -370,23 +370,7 @@ impl Authority {
             .to_owned();
         Ok(match operation.intent {
             Intent::Activate { slot, target } => {
-                let target = target
-                    .map(|target| {
-                        let a = engine
-                            .simulation
-                            .actors
-                            .slot_for_instance(target.actor)
-                            .ok_or(Rejection::Target)?;
-                        if engine.simulation.vitality.state.lives[a as usize] != target.life {
-                            return Err(Rejection::Target);
-                        }
-                        Ok(engine
-                            .simulation
-                            .actors
-                            .id(engine.simulation.definitions(), a)
-                            .to_owned())
-                    })
-                    .transpose()?;
+                let target = Self::target_id(engine, target)?;
                 Command::ActivateAbility {
                     actor,
                     slot,
@@ -398,7 +382,67 @@ impl Authority {
                 actor,
                 execution_id: execution,
             },
+            Intent::Program { .. } => return Err(Rejection::InvalidOperation),
         })
+    }
+    /// The entity ID of a live remote target.
+    fn target_id(engine: &Engine, target: Option<Target>) -> NetResult<Option<String>> {
+        target
+            .map(|target| {
+                let a = engine
+                    .simulation
+                    .actors
+                    .slot_for_instance(target.actor)
+                    .ok_or(Rejection::Target)?;
+                if engine.simulation.vitality.state.lives[a as usize] != target.life {
+                    return Err(Rejection::Target);
+                }
+                Ok(engine
+                    .simulation
+                    .actors
+                    .id(engine.simulation.definitions(), a)
+                    .to_owned())
+            })
+            .transpose()
+    }
+    /// A program slot press or release: resolved and queued on the host's
+    /// programs, with no ability request to follow.
+    fn program(engine: &mut Engine, s: &Session, operation: Operation) -> NetResult<()> {
+        let Intent::Program {
+            slot,
+            release,
+            target,
+            point,
+        } = operation.intent
+        else {
+            return Err(Rejection::InvalidOperation);
+        };
+        if !engine.simulation.actors.matches(s.actor, s.reference) {
+            return Err(Rejection::Unavailable);
+        }
+        if operation.life != engine.simulation.vitality.state.lives[s.actor as usize] {
+            return Err(Rejection::StaleLife);
+        }
+        let actor = engine
+            .simulation
+            .actors
+            .id(engine.simulation.definitions(), s.actor)
+            .to_owned();
+        let target = Self::target_id(engine, target)?;
+        let op = engine
+            .remote_use(&actor, slot, release, target, point)
+            .map_err(|_| Rejection::InvalidOperation)?;
+        if let Some(op) = op {
+            engine
+                .execute(
+                    Command::Programs {
+                        operation: Box::new(op),
+                    }
+                    .into(),
+                )
+                .map_err(|_| Rejection::InvalidOperation)?;
+        }
+        Ok(())
     }
     pub fn before_tick(&mut self, engine: &mut Engine, now_ms: u64) -> NetResult<()> {
         self.check(engine)?;
@@ -453,6 +497,18 @@ impl Authority {
                 s.input_at = None;
             }
             while let Some(operation) = s.queue.pop_front() {
+                if matches!(operation.intent, Intent::Program { .. }) {
+                    let status = match Self::program(engine, s, operation) {
+                        Ok(()) => Status::Accepted,
+                        Err(reason) => Status::Rejected { reason },
+                    };
+                    s.record(OperationResult {
+                        id: operation.id,
+                        tick: engine.simulation.tick,
+                        status,
+                    });
+                    continue;
+                }
                 let result = Self::command(engine, s, operation).and_then(|command| {
                     engine
                         .execute(command.into())
@@ -580,6 +636,14 @@ impl Authority {
             ready_at: engine.simulation.abilities.state.ready_at[s.actor as usize],
             alive: !engine.simulation.vitality.dead(s.actor as usize),
             cast_execution: engine.simulation.abilities.state.casts[s.actor as usize].map(|c| c.id),
+            programs: engine.simulation.programs.is_active().then(|| {
+                engine.simulation.hud(
+                    engine
+                        .simulation
+                        .actors
+                        .id(engine.simulation.definitions(), s.actor),
+                )
+            }),
         })
     }
     pub fn disconnect(&mut self, engine: &mut Engine, id: u64, connection: u64, now_ms: u64) {

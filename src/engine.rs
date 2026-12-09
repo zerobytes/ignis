@@ -434,6 +434,20 @@ pub enum Command {
         plane_y: Option<f32>,
     },
     CancelMultiplayerAbility,
+    /// Press or release a program control slot of the owned remote actor.
+    /// Aim with `target`, `point`, or `cursor` on the remote view (on the
+    /// actor's height); with none the host aims along its view.
+    UseMultiplayerProgram {
+        slot: u8,
+        #[serde(default)]
+        release: bool,
+        #[serde(default)]
+        target: Option<crate::network::protocol::Target>,
+        #[serde(default)]
+        point: Option<[f32; 3]>,
+        #[serde(default)]
+        cursor: Option<crate::programs::Cursor>,
+    },
     SetMultiplayerView {
         camera: Camera,
     },

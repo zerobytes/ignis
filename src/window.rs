@@ -595,9 +595,33 @@ impl ApplicationHandler for App {
                                         KeyCode::Digit5 => 5,
                                         _ => 6,
                                     };
-                                    let spatial = self.service.lock().unwrap().remote_grant(slot)
-                                        == Some(crate::abilities::Selection::Spatial);
-                                    if spatial {
+                                    let (grant, programs) = {
+                                        let service = self.service.lock().unwrap();
+                                        (service.remote_grant(slot), service.remote_programs())
+                                    };
+                                    let spatial =
+                                        grant == Some(crate::abilities::Selection::Spatial);
+                                    if grant.is_none() && programs {
+                                        let cursor = match (self.cursor, &self.window) {
+                                            (Some([x, y]), Some(window)) => {
+                                                let size = window.inner_size();
+                                                Some(crate::programs::Cursor {
+                                                    x,
+                                                    y,
+                                                    width: size.width,
+                                                    height: size.height,
+                                                })
+                                            }
+                                            _ => None,
+                                        };
+                                        self.command(Command::UseMultiplayerProgram {
+                                            slot,
+                                            release: false,
+                                            target: None,
+                                            point: None,
+                                            cursor,
+                                        });
+                                    } else if spatial {
                                         if let (Some([x, y]), Some(window)) =
                                             (self.cursor, &self.window)
                                         {

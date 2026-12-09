@@ -229,6 +229,56 @@ impl Engine {
         release: bool,
         cursor: Option<&crate::programs::Cursor>,
     ) -> Result<Option<Op>> {
+        let caster = self
+            .simulation
+            .position(actor)
+            .filter(|_| self.simulation.actor_slot_by_id(actor).is_some())
+            .ok_or_else(|| invalid(format!("{actor} is not an actor")))?;
+        let point = match cursor {
+            Some(c) => Some(glam::Vec3::from(crate::picking::point_on_plane(
+                &self.scene.camera,
+                c.x,
+                c.y,
+                c.width,
+                c.height,
+                caster[1],
+            )?)),
+            None => None,
+        };
+        let target = self
+            .selected_id()
+            .filter(|t| *t != actor && self.simulation.actor_slot_by_id(t).is_some())
+            .map(str::to_owned);
+        self.resolve_slot(actor, slot, release, target, point, cursor.is_some())
+    }
+
+    /// A remote session's slot press or release (multiplayer host): aimed at
+    /// the target or point the client sent, never at the host's selection.
+    pub(crate) fn remote_use(
+        &self,
+        actor: &str,
+        slot: u8,
+        release: bool,
+        target: Option<String>,
+        point: Option<[f32; 3]>,
+    ) -> Result<Option<Op>> {
+        if point.is_some_and(|p| p.iter().any(|v| !v.is_finite())) {
+            return Err(invalid("Use: a finite point"));
+        }
+        let target = target.filter(|t| t != actor);
+        let point = point.map(glam::Vec3::from);
+        self.resolve_slot(actor, slot, release, target, point, point.is_some())
+    }
+
+    fn resolve_slot(
+        &self,
+        actor: &str,
+        slot: u8,
+        release: bool,
+        selected: Option<String>,
+        point: Option<glam::Vec3>,
+        cursor: bool,
+    ) -> Result<Option<Op>> {
         use crate::programs::{Activation, AimKind, AimSource, Selector};
         let caster = self
             .simulation
@@ -264,17 +314,6 @@ impl Engine {
             .collect();
         let wants = |f: fn(&Selector) -> bool| roots.iter().any(|s| f(s));
         let caster = glam::Vec3::from(caster);
-        let point = match cursor {
-            Some(c) => Some(glam::Vec3::from(crate::picking::point_on_plane(
-                &self.scene.camera,
-                c.x,
-                c.y,
-                c.width,
-                c.height,
-                caster.y,
-            )?)),
-            None => None,
-        };
         let forward = {
             let c = &self.scene.camera;
             let f = glam::Vec3::from(c.target) - glam::Vec3::from(c.position);
@@ -284,18 +323,16 @@ impl Engine {
             .map(|p| glam::Vec3::new(p.x - caster.x, 0., p.z - caster.z))
             .filter(|d| d.length_squared() > 1e-6)
             .map_or(forward, |d| d.normalize());
-        let target = self
-            .selected_id()
-            .filter(|t| *t != actor && self.simulation.actor_slot_by_id(t).is_some())
-            .filter(|_| wants(|s| matches!(s, Selector::Target)))
-            .map(str::to_owned);
+        let target = selected
+            .filter(|t| self.simulation.actor_slot_by_id(t).is_some())
+            .filter(|_| wants(|s| matches!(s, Selector::Target)));
         let point = wants(|s| matches!(s, Selector::Point))
             .then(|| point.unwrap_or(caster + forward * def.range.min(10.)))
             .filter(|_| target.is_none());
         let aim = Some(AimSource {
             kind: if target.is_some() {
                 AimKind::Selection
-            } else if cursor.is_some() {
+            } else if cursor {
                 AimKind::Cursor
             } else {
                 AimKind::Script
