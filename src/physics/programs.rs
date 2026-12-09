@@ -23,6 +23,8 @@ use std::sync::Arc;
 mod cues;
 #[path = "programs_fields.rs"]
 mod fields;
+#[path = "programs_forms.rs"]
+mod forms;
 #[path = "programs_items.rs"]
 mod items;
 #[path = "programs_reactions.rs"]
@@ -270,6 +272,9 @@ pub(crate) struct Runtime {
     pub(crate) inventories: BTreeMap<String, items::Inventory>,
     #[serde(default)]
     pub(crate) built: u64,
+    /// Version 14: actors whose collider a form resized.
+    #[serde(default)]
+    pub(crate) resized: BTreeMap<String, forms::Resized>,
     /// Version 13: cues played (kept for clients), the event they read up to.
     #[serde(default)]
     pub(crate) cue_log: std::collections::VecDeque<cues::CuePlayed>,
@@ -967,6 +972,7 @@ impl Simulation {
         let tick = self.tick;
         let mut at = std::time::Instant::now();
         self.step_statuses();
+        self.step_forms();
         at = self.programs.profile.record(0, at);
         self.step_summons();
         at = self.programs.profile.record(1, at);
@@ -2635,6 +2641,7 @@ impl Simulation {
             "last_event": r.sequence,
             "dropped": {"events": r.dropped_events, "firings": r.dropped_firings, "reactions": r.dropped_reactions, "fields": r.dropped_fields},
             "profile": r.profile.inspect(),
+            "forms": self.inspect_forms(),
             "live": {"executions": r.executions.len(), "runs": r.runs.len(), "statuses": r.statuses.len(),
                      "fields": r.fields.len(), "summons": r.summons.len(), "motions": r.motions.len()},
             "fields": self.inspect_fields(),

@@ -44,7 +44,7 @@ pub use sources::{
 /// requirements and the status, dispel and displace effects. Version 3 adds
 /// stimuli, decision fields, cast movement, interruption, perception
 /// modifiers and player control slots.
-pub const VERSION: u16 = 13;
+pub const VERSION: u16 = 14;
 pub const SCENE_VERSION: u32 = 142;
 pub const MAX_PROGRAMS: usize = 64;
 pub const MAX_STAGES: usize = 16;
@@ -1301,6 +1301,12 @@ impl Document {
                     .any(|e| matches!(e, Effect::Give { .. } | Effect::Build { .. }))
             })
     }
+    /// Version-14 form colliders.
+    pub fn uses_form_colliders(&self) -> bool {
+        self.statuses
+            .iter()
+            .any(|s| s.form.as_ref().is_some_and(|f| f.collider))
+    }
     /// Version-11 movement: pull, swing, ride and release motions, gravity statuses.
     pub fn uses_movement(&self) -> bool {
         self.statuses.iter().any(|s| s.gravity_multiplier != 1.)
@@ -1454,11 +1460,12 @@ impl Document {
             || (self.version < 11 && self.uses_movement())
             || (self.version < 12 && self.uses_items())
             || (self.version < 13 && cues::uses(self))
+            || (self.version < 14 && self.uses_form_colliders())
             || self.programs.len() > MAX_PROGRAMS
             || self.grants.len() > MAX_GRANTS
         {
             return Err(invalid(
-                "Programs version1..4 (sources, patches, statuses and their effects need 2; stimuli, decision, cast movement, interruption, perception and controls need 3; sweeps, multiple bodies, guidance and flight stimuli need 4; passives, reactions, marks, status filters and listeners need 5; curves, random, chance, distance and hit height values and body scatter need 6; combos, defenses and bar-zeroed reactions need 7; transfers and scatter values need 8; summons, traps and fixed bodies need 9; fields need 10; pull, swing, ride, release and gravity need 11; items, inventories, structures, consumes, give and build need 12; cues need 13), programs<=64, grants<=64",
+                "Programs version1..4 (sources, patches, statuses and their effects need 2; stimuli, decision, cast movement, interruption, perception and controls need 3; sweeps, multiple bodies, guidance and flight stimuli need 4; passives, reactions, marks, status filters and listeners need 5; curves, random, chance, distance and hit height values and body scatter need 6; combos, defenses and bar-zeroed reactions need 7; transfers and scatter values need 8; summons, traps and fixed bodies need 9; fields need 10; pull, swing, ride, release and gravity need 11; items, inventories, structures, consumes, give and build need 12; cues need 13; form colliders need 14), programs<=64, grants<=1024",
             ));
         }
         let mut ids = BTreeSet::new();

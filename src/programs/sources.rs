@@ -298,9 +298,14 @@ pub struct PostureCost {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Form {
-    /// Drawn size, metres (the collider keeps its size).
+    /// Drawn size, metres; the collider keeps its size unless `collider`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub size: Option<[f32; 3]>,
+    /// The collider takes `size` too (version 14): the form is refused
+    /// where it does not fit, and the actor keeps it until its own size
+    /// fits again. Feet stay where they were.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub collider: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<[f32; 3]>,
     /// Only this status's sources (and other forms') grant programs while it lasts.
@@ -508,11 +513,14 @@ pub(super) fn validate(d: &super::Document, scene: &Scene) -> Result<()> {
                 f.size
                     .is_none_or(|v| v.iter().all(|x| x.is_finite() && (0.05..=50.).contains(x)))
                     && f.color.is_none_or(colour)
+                    && (!f.collider
+                        || f.size
+                            .is_some_and(|v| v.iter().all(|x| (0.1..=4.).contains(x))))
             })
             && s.tint.is_none_or(colour);
         if !ok {
             return Err(invalid(format!(
-                "Status {}: unique label, tags<=16, duration1..3600000 ticks, stack max1..32, modifiers<=16 with multiply0..1000, speed0..10, known sources<=8, size0.05..50m, colours0..1",
+                "Status {}: unique label, tags<=16, duration1..3600000 ticks, stack max1..32, modifiers<=16 with multiply0..1000, speed0..10, known sources<=8, size0.05..50m (a form collider needs a size of 0.1..4m), colours0..1",
                 s.id
             )));
         }
