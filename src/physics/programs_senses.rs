@@ -240,7 +240,15 @@ impl Simulation {
             self.influence_attributes(&holder),
             None::<BTreeMap<String, f64>>,
         );
-        let cx = self.value_context(&attributes, [1., 1., 0.], None, None, &params);
+        let cx = self.value_context(
+            &attributes,
+            [1., 1., 0.],
+            None,
+            None,
+            &params,
+            [0., 0., 0.5],
+            None,
+        );
         // Costs by phase, each option with whether it can be paid now.
         let costs: Vec<Json> = def
             .costs

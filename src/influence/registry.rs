@@ -138,6 +138,7 @@ impl Registry {
             .reception_kind("immune", Arc::new(Factor::Immune))
             .reception_kind("convert", Arc::new(ConvertKind))
             .reception_kind("reflect", Arc::new(ReflectKind))
+            .reception_kind("armor", Arc::new(ArmorKind))
             .interface_kind("zone", Arc::new(ZoneKind))
             .interface_kind("speed", Arc::new(SpeedKind))
             .emitter_kind("kinetic_impact", Arc::new(KineticKind));
@@ -283,6 +284,60 @@ impl ReceptionKind for ReflectKind {
             return Err(invalid("reflect percent0..100"));
         }
         Ok(Arc::new(ReflectOp(bp(p.percent / 100.))))
+    }
+}
+
+struct ArmorKind;
+struct ArmorOp {
+    armor: String,
+    penetration: Option<String>,
+    scale: f64,
+}
+impl ReceptionOp for ArmorOp {
+    fn apply(&self, _: &Work, cx: &Ctx<'_>) -> ReceptionResult {
+        let armor = cx
+            .target
+            .and_then(|t| t.attributes.get(&self.armor))
+            .copied()
+            .unwrap_or(0.);
+        let pen = self.penetration.as_ref().map_or(0., |p| {
+            cx.instigator
+                .or(cx.causer)
+                .and_then(|s| s.attributes.get(p))
+                .copied()
+                .unwrap_or(0.)
+        });
+        let armor = (armor - pen).max(0.);
+        ReceptionResult {
+            keep: crate::influence::bp(self.scale / (self.scale + armor)),
+            convert: None,
+            reflect: 0,
+        }
+    }
+}
+impl ReceptionKind for ArmorKind {
+    fn compile(&self, p: &serde_json::Value, _: &Natures) -> Result<Arc<dyn ReceptionOp>> {
+        #[derive(serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct P {
+            armor: String,
+            #[serde(default)]
+            penetration: Option<String>,
+            #[serde(default = "h")]
+            scale: f64,
+        }
+        fn h() -> f64 {
+            100.
+        }
+        let p: P = params(p, "armor")?;
+        if p.armor.is_empty() || !finite(p.scale, 1., 1e6) {
+            return Err(invalid("armor: attribute name, scale1..1000000"));
+        }
+        Ok(Arc::new(ArmorOp {
+            armor: p.armor,
+            penetration: p.penetration,
+            scale: p.scale,
+        }))
     }
 }
 

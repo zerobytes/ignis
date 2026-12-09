@@ -1,4 +1,4 @@
-# Programas de habilidade — Marcos 2, 5, 6, 7 e 8 (cena 142, programas versão 5)
+# Programas de habilidade — Marcos 2, 5, 6, 7, 8 e 9 (cena 142, programas versão 6)
 
 Este é o contrato implementado da camada L4 do [design de habilidades](design/abilities-architecture.md).
 Uma habilidade, um uso de item, um perigo ou uma interação são o mesmo objeto: um **programa**,
@@ -586,6 +586,69 @@ qualquer execução, inicia `program` no tick seguinte.
 - o apito, cujo sinal deixa o guarda alerta.
 
 Roda com `python3 scripts/show_demo.py reactions`.
+
+## Valores mais ricos — Marco 9 (versão 6)
+
+Usar qualquer coisa desta seção num programa ou status exige `version: 6`. Os documentos de
+influência recusam esses valores, porque não têm execução nem geometria.
+
+### Valores novos
+
+| Valor | O que faz |
+|---|---|
+| `curve {input, points: [[x, y], …]}` | Curva linear por partes, de 2 a 16 pontos com x crescente, plana além das pontas |
+| `random {min, max}` | Uniforme em `min..max`, sorteado pelo fluxo da execução |
+| `chance {chance, then, otherwise}` | `then` com a probabilidade `chance` (um valor, como um atributo `critico`), senão `otherwise`: o crítico |
+| `context caster_distance` | Metros do lançador ao alvo |
+| `context point_distance` | Metros do ponto da entrega (o centro da explosão) ao alvo |
+| `context hit_height` | Onde, na altura do alvo, o ponto da entrega está: 0 nos pés e 1 no topo |
+
+Exemplos:
+
+- queda por distância: `curve(caster_distance)`;
+- queda de explosão: `curve(point_distance)`;
+- zona do corpo, como o tiro na cabeça: `curve(hit_height)`, com degrau perto de 0,85. Para zonas
+  já ligadas às naturezas, a influência também tem o fator de interface `zone`.
+
+Fora da entrega, as distâncias valem 0 e a altura vale 0,5. Isso vale nos custos, nas condições,
+na ficha e nos pulsos de status. Nesses lugares, `random` vale o ponto médio e `chance` vale
+`otherwise`.
+
+### Fluxo aleatório por execução
+
+Cada ativação grava uma semente: um hash do ator, do programa, do tick e do número da execução. Ela
+aparece em `seed` no evento `activated` e em `inspect`. O estado do fluxo vive na execução, então
+checkpoint, save portátil e replay sorteiam igual.
+
+O fluxo é usado por:
+
+- `random` e `chance`;
+- `scatter_degrees` (0..45) do portador `body`: um desvio aleatório num cone, por corpo (a
+  dispersão de uma rajada).
+
+### Armadura e penetração
+
+A recepção da influência (documento de influência versão 2) ganhou
+`armor {armor, penetration?, scale = 100}`.
+
+- A armadura é o atributo `armor` do perfil do alvo, menos o atributo `penetration` do perfil de
+  quem instigou (ou do causador).
+- O pacote mantém `scale / (scale + armadura)` da quantidade.
+- Com armadura 100 e penetração 50, sobram 2/3.
+
+### Demo
+
+[`examples/program-values.scene.json`](../examples/program-values.scene.json) mostra:
+
+- crítico de 30% vindo de um atributo;
+- dano entre 8 e 12;
+- tiro com queda, perto e longe;
+- granada com queda do centro à borda;
+- tiro na cabeça contra tiro no corpo;
+- rajada com dispersão;
+- tiro perfurante contra um alvo blindado, com e sem penetração.
+
+Roda com `python3 scripts/show_demo.py values`.
 
 ## MCP
 

@@ -127,6 +127,12 @@ struct Execution {
     /// Automatic links behind it: 0 by hand, 1 a reaction, 2 a reaction to one.
     #[serde(default)]
     chain: u8,
+    /// Version 6: the seed recorded at activation and the random stream's
+    /// state now (critical hits, chance, scatter).
+    #[serde(default)]
+    seed: u64,
+    #[serde(default)]
+    rng: u64,
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -691,11 +697,13 @@ impl Simulation {
             source: None,
             status: None,
             aim: None,
+            seed: None,
         };
         f(&mut event);
         self.programs.events.push_back(event);
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn value_context<'a>(
         &self,
         attributes: &'a AttributePair,
@@ -703,6 +711,8 @@ impl Simulation {
         mass: Option<f32>,
         speed: Option<f32>,
         params: &'a pg::ParameterSet,
+        geometry: [f64; 3],
+        rng: Option<&'a std::cell::Cell<u64>>,
     ) -> value::EmitContext<'a> {
         value::EmitContext {
             mass,
@@ -712,7 +722,25 @@ impl Simulation {
             target: attributes.1.as_ref(),
             program,
             params: Some(&params.values),
+            geometry,
+            rng,
         }
+    }
+    /// Caster distance, point distance and hit height of a delivery on `target`.
+    fn delivery_geometry(&self, caster: &str, point: Vec3, target: Option<&str>) -> [f64; 3] {
+        let Some(t) = target.and_then(|t| self.entity_position(t)) else {
+            return [0., 0., 0.5];
+        };
+        let from = self.entity_position(caster).unwrap_or(point);
+        let height = target
+            .and_then(|id| self.scene.entities.iter().find(|e| e.id == id))
+            .map_or(1.8, |e| e.transform.size[1].max(0.01));
+        let hit = ((point.y - (t.y - height * 0.5)) / height).clamp(0., 1.);
+        [
+            f64::from(from.distance(t)),
+            f64::from(point.distance(t)),
+            f64::from(hit),
+        ]
     }
 
     /// Per-tick program step.
@@ -877,6 +905,8 @@ impl Simulation {
             listeners: vec![],
             aim: None,
             chain: 0,
+            seed: 0,
+            rng: 0,
         };
         self.program_event(EventKind::Rejected, &e, |ev| {
             ev.reason = Some(reason.to_string())
@@ -901,7 +931,15 @@ impl Simulation {
             self.influence_attributes(&holder),
             None::<BTreeMap<String, f64>>,
         );
-        let cx = self.value_context(&attributes, [ex.charge, 0., 0.], None, None, &ex.params);
+        let cx = self.value_context(
+            &attributes,
+            [ex.charge, 0., 0.],
+            None,
+            None,
+            &ex.params,
+            [0., 0., 0.5],
+            None,
+        );
         let mut chosen: Vec<(String, i64)> = Vec::new();
         for c in &costs {
             let options = std::iter::once((&c.bar, &c.units))
@@ -1056,6 +1094,14 @@ impl Simulation {
                     .unwrap_or(Vec3::Z);
                 self.programs.next_execution += 1;
                 let id = self.programs.next_execution;
+                // Recorded with the execution; replays and saves draw the same.
+                let seed = {
+                    let r = pg::automatic::roll(
+                        &[&actor, &self.programs.document.programs[program].id],
+                        tick ^ id.rotate_left(32),
+                    );
+                    (r * (1u64 << 53) as f64) as u64
+                };
                 let mode = match def.activation {
                     Activation::Press => Mode::Done,
                     Activation::Hold { .. } => Mode::Charging { since: tick },
@@ -1094,6 +1140,8 @@ impl Simulation {
                     listeners: vec![],
                     aim,
                     chain,
+                    seed,
+                    rng: seed,
                 });
                 let i = self.programs.executions.len() - 1;
                 if let Err(reason) = self.pay_phase(i, Phase::Start) {
@@ -1121,12 +1169,14 @@ impl Simulation {
                 }
                 let e = e_clone(&self.programs.executions[i]);
                 let origin = grant.origin.clone();
+                let seed = (self.programs.document.version >= 6).then_some(e.seed);
                 self.program_event(EventKind::Activated, &e, |ev| {
                     ev.targets = e.target.iter().cloned().collect();
                     ev.point = e.point.map(|p| p.to_array());
                     ev.source = e.source.clone();
                     ev.reason = Some(origin);
                     ev.aim = e.aim.clone();
+                    ev.seed = seed;
                     ev.stage =
                         (!patches.is_empty()).then(|| format!("patches:{}", patches.join(",")));
                 });
@@ -1182,6 +1232,7 @@ impl Simulation {
                     source,
                     status: None,
                     aim: None,
+                    seed: None,
                 });
             }
             Request::ApplyStatus {
@@ -1288,6 +1339,8 @@ impl Simulation {
                             None,
                             None,
                             &e.params,
+                            [0., 0., 0.5],
+                            None,
                         );
                         if value.eval(&cx) >= *at_least {
                             fire.push(k);
@@ -1495,6 +1548,7 @@ impl Simulation {
             self.influence_attributes(&HolderRef::Entity(e.actor.clone())),
             None::<BTreeMap<String, f64>>,
         );
+        let rng = std::cell::Cell::new(e.rng);
         let launched = {
             let program = [e.charge, magnitude, previous];
             let value_cx = value::EmitContext {
@@ -1505,6 +1559,8 @@ impl Simulation {
                 target: None,
                 program,
                 params: Some(&e.params.values),
+                geometry: [0., 0., 0.5],
+                rng: Some(&rng),
             };
             let actor = e.actor.clone();
             let mut world = SimWorld { sim: self };
@@ -1518,6 +1574,9 @@ impl Simulation {
                 },
             )
         };
+        if let Some(x) = self.execution_index(e.id) {
+            self.programs.executions[x].rng = rng.get();
+        }
         let launched = match launched {
             Ok(l) => l,
             Err(err) => {
@@ -1618,14 +1677,22 @@ impl Simulation {
         let caster_attributes = self.influence_attributes(&HolderRef::Entity(e.actor.clone()));
         let program_values = [e.charge, delivery.magnitude, previous];
         let mut actions = Vec::new();
+        let rng = std::cell::Cell::new(e.rng);
         {
             let attributes = (caster_attributes.clone(), None::<BTreeMap<String, f64>>);
+            let geometry = self.delivery_geometry(
+                &e.actor,
+                delivery.point,
+                delivery.targets.first().map(String::as_str),
+            );
             let cx = self.value_context(
                 &attributes,
                 program_values,
                 delivery.mass,
                 delivery.speed,
                 &e.params,
+                geometry,
+                Some(&rng),
             );
             for op in &self.programs.compiled[p].effects[stage] {
                 op.actions(&cx, &mut actions);
@@ -1645,12 +1712,16 @@ impl Simulation {
                             caster_attributes.clone(),
                             self.influence_attributes(&holder),
                         );
+                        let geometry =
+                            self.delivery_geometry(&e.actor, delivery.point, Some(target));
                         let cx = self.value_context(
                             &attributes,
                             program_values,
                             delivery.mass,
                             delivery.speed,
                             &e.params,
+                            geometry,
+                            Some(&rng),
                         );
                         let raw: Vec<RawComponent> = components
                             .iter()
@@ -1827,6 +1898,9 @@ impl Simulation {
                     }
                 }
             }
+        }
+        if let Some(x) = self.execution_index(execution) {
+            self.programs.executions[x].rng = rng.get();
         }
         self.program_event(EventKind::Delivered, &e, |ev| {
             ev.stage = Some(stage_id.clone());
@@ -2051,7 +2125,7 @@ impl Simulation {
             "registry": reg::registry().names(),
             "executions": r.executions.iter().map(|e| json!({
                 "id": e.id, "program": r.effective[e.program].id, "actor": e.actor,
-                "target": e.target, "charge": e.charge, "mode": mode(&e.mode), "stage_runs": e.fired,
+                "target": e.target, "charge": e.charge, "seed": e.seed, "mode": mode(&e.mode), "stage_runs": e.fired,
                 "listeners": e.listeners.iter().map(|l| r.effective[e.program].stages[l.stage].id.clone()).collect::<Vec<_>>(),
             })).collect::<Vec<_>>(),
             "runs": r.runs.iter().map(|x| {
@@ -2122,6 +2196,8 @@ fn e_clone(e: &Execution) -> Box<Execution> {
         listeners: vec![],
         aim: e.aim.clone(),
         chain: e.chain,
+        seed: e.seed,
+        rng: e.rng,
     })
 }
 impl Execution {
