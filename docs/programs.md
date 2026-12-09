@@ -1,4 +1,4 @@
-# Programas de habilidade — Marcos 2, 5 a 20 (cena 142, programas versão 14)
+# Programas de habilidade — Marcos 2, 5 a 21 (cena 142, programas versão 15)
 
 Este é o contrato implementado da camada L4 do [design de habilidades](design/abilities-architecture.md).
 Uma habilidade, um uso de item, um perigo ou uma interação são o mesmo objeto: um **programa**,
@@ -1165,6 +1165,85 @@ host e cliente rodaram em dois processos:
 - o slot 2 mudou o tamanho e a cor do `jogador` no quadro e mostrou `pele_de_pedra` nos status;
 - o host ativou a bola do `parceiro` pelo MCP, e o dano apareceu no cliente.
 
+## NPCs usando programas — Marco 21
+
+### O objetivo `use_program`
+
+Um NPC usa o programa de um slot de controle seu com o objetivo
+`{"kind": "use_program", "slot": 1, "retry_ticks": 15, "policy": {...}}`.
+
+- O slot segue a mesma regra do jogador: os `controls` do documento ou, sem eles, a ordem do
+  loadout.
+- Cenas com esse objetivo pedem programas versão 15.
+- Como os outros objetivos, ele entra na escolha por prioridade (ou pela mente) só quando a
+  decisão dele é elegível.
+
+A decisão (`inspect_objectives`, em `ability_decisions`) usa só evidência aceita. A mira
+escolhida fica em `program_aims`: o ponto, a fonte (`vision`, `sound`, `report`) e o tick.
+
+### O que o NPC lê do programa
+
+Antes de sentir, a simulação monta para cada objetivo o que o NPC pode saber do programa, sem
+efeitos colaterais:
+
+- **se está pronto:** concedido, fora da recarga, com cargas, sem bloqueio de status e sem
+  espera de nova tentativa;
+- **se pode pagar** os custos e itens da fase `start`;
+- **alcance:** o `range` do programa ou da fonte;
+- **o que as raízes pedem:**
+  - `target` → um alvo ator;
+  - `point` ou `direction` → um ponto ou direção;
+  - `caster` → nada;
+  - uma consulta hostil em volta do lançador decide sobre um alvo visto, mas ativa sem ele;
+- **evidência** (`decision.evidence`), **dispels** e o papel `heal`;
+- **a carga ou o canal em andamento.**
+
+### Política
+
+| Campo | Efeito |
+|---|---|
+| `relation` | Atitude exigida do alvo; sem ela vale o filtro `relation` de uma consulta raiz |
+| `allies {ranking, include_self}` | Escolhe o aliado (menor fração de vida ou mais perto) entre os vistos agora |
+| `require_dispel_match` | Só num alvo com status de tag que um `dispel` do programa remove |
+| `vitality_below {subject, basis_points}` | Só abaixo da fração de vida do lançador (`source`) ou do alvo (`target`) |
+| `approach {margin}` | Fora do alcance, o NPC se aproxima até `alcance − margem` antes de usar |
+| `range` | Alcance de decisão quando o do programa não serve (corpos lançados livres) |
+
+Valem também, sem campo próprio:
+
+- **Evidência:**
+  - `vision_current` (o padrão) exige ver o alvo neste tick;
+  - `memory`, `sound` e `report` aceitam o ponto lembrado, ouvido ou relatado, nunca um ator.
+    Uma visão atual também serve, porque é evidência mais forte;
+  - `self_only` mira o próprio NPC.
+- **Território:** um alvo ou ponto fora do território do NPC dá `outside_territory`.
+- **Mira congelada:** a ativação leva o ponto e a fonte da evidência (`aim`). Uma carga ou um
+  canal com `vision_current` é cancelado (`lost_sight`) quando o NPC perde o alvo de vista.
+- **Reservas de apoio:** com `cooperation.reserve_support`, uma cura (`heal` nos papéis) reserva
+  o alvo para o grupo por `support_lease_ticks`. Os outros curadores do grupo escolhem outro
+  aliado ou esperam.
+- **Nova tentativa:** uma ativação recusada espera `retry_ticks` (`retrying`).
+
+As fases novas da decisão são `no_evidence`, `outside_territory` e `retrying`.
+
+### Execução
+
+- A ativação sai depois da percepção e roda no tick seguinte, na fila dos programas.
+- Não conta como pedido externo: o replay a refaz sozinho.
+- Esperas, reservas e pedidos pendentes entram no checkpoint nativo e no save portátil.
+
+### Demo
+
+[`examples/program-npc.scene.json`](../examples/program-npc.scene.json) (`show_demo.py npc`):
+
+- o canalizador drena o jogador e cancela (`lost_sight`) quando ele sai da vista;
+- o xamã cura o orc ferido; o segundo xamã respeita a reserva e só cura quando ela vence;
+- o mago se aproxima até o alcance e lança bolas de fogo pela direção vista;
+- o granadeiro, quase cego, joga a granada no ponto ouvido (mira `sound`);
+- quando o jogador queima o ferido, o xamã purifica no tick seguinte e depois cura.
+
+Checkpoint nativo, save portátil (deriva 0,00 mm) e replay conferem.
+
 ## MCP
 
 `programs {operation}`:
@@ -1260,6 +1339,8 @@ janela).
   `activate`/`release`/`cancel` entram no replay ([persistência](links.md#persistência)).
   Cenas com programas rodam no multiplayer com o host como autoridade
   ([Multiplayer](#multiplayer--marco-20)); o planeta continua recusado.
+- NPCs com `use_program` ainda pontuam na mente como `use_ability` (a ficha entra no 7.3), e os
+  sensores ainda não leem os estímulos dos programas (7.2).
 - `ray` entrega a atores e superfícies, mas não a corpos da mecânica.
 - O `impulse` só move corpos dinâmicos. Para empurrar ou puxar qualquer ator, use `displace`.
 - Sem `collider`, a forma troca o desenho e não o colisor. Um controlador de personagem no ar
