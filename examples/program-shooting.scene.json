@@ -1,0 +1,596 @@
+{
+ "version": 142,
+ "name": "program-shooting",
+ "npc_capacity": 4,
+ "camera": {
+  "position": [
+   4,
+   6,
+   -6
+  ],
+  "target": [
+   0,
+   1,
+   8
+  ],
+  "fov_degrees": 55.0
+ },
+ "light": {
+  "direction": [
+   -0.5,
+   -1.0,
+   -0.3
+  ],
+  "ambient": 0.32
+ },
+ "entities": [
+  {
+   "id": "floor",
+   "name": "floor",
+   "transform": {
+    "position": [
+     0,
+     -0.25,
+     10
+    ],
+    "size": [
+     30,
+     0.5,
+     30
+    ]
+   },
+   "color": [
+    0.14,
+    0.16,
+    0.18
+   ],
+   "body": "fixed"
+  },
+  {
+   "id": "jogador",
+   "name": "jogador",
+   "transform": {
+    "position": [
+     0,
+     0.9,
+     0
+    ],
+    "size": [
+     0.6,
+     1.8,
+     0.6
+    ]
+   },
+   "color": [
+    0.15,
+    0.55,
+    1.0
+   ],
+   "body": "player",
+   "vitality": {
+    "initial": 100,
+    "maximum": 100,
+    "scale": 1
+   },
+   "faction": "herois",
+   "locomotion": {
+    "walk": {
+     "speed": 3.0,
+     "noise_multiplier": 0.5
+    },
+    "sneak": {
+     "speed": 1.0,
+     "noise_multiplier": 0.1
+    },
+    "run": {
+     "speed": 5.0,
+     "noise_multiplier": 1.2
+    }
+   }
+  },
+  {
+   "id": "alvo",
+   "name": "alvo",
+   "transform": {
+    "position": [
+     0,
+     1.5,
+     15
+    ],
+    "size": [
+     3,
+     3,
+     0.4
+    ]
+   },
+   "color": [
+    0.8,
+    0.6,
+    0.3
+   ],
+   "body": "npc",
+   "npc": {
+    "objectives": [
+     {
+      "priority": 1,
+      "when": "always",
+      "action": {
+       "kind": "wait"
+      }
+     }
+    ],
+    "surface": "floor",
+    "speed": 2.0,
+    "stop_distance": 1.0,
+    "enabled": true,
+    "awareness": {
+     "mode": "perceptive",
+     "vision_range": 4.0,
+     "fov_degrees": 150.0,
+     "initial_facing_degrees": 0.0,
+     "memory_ticks": 90,
+     "search_ticks": 120,
+     "search_turn_degrees_per_second": 90.0,
+     "hearing": {
+      "range": 12.0
+     }
+    }
+   },
+   "vitality": {
+    "initial": 2000,
+    "maximum": 2000,
+    "scale": 1
+   },
+   "faction": "orcs"
+  }
+ ],
+ "faction_relations": [
+  {
+   "from": "herois",
+   "to": "orcs",
+   "attitude": "hostile"
+  },
+  {
+   "from": "orcs",
+   "to": "herois",
+   "attitude": "hostile"
+  }
+ ],
+ "spatial_network": {
+  "nodes": [],
+  "links": []
+ },
+ "mechanics": {
+  "version": 2,
+  "body_templates": [
+   {
+    "id": "bala",
+    "tags": [
+     "projetil"
+    ],
+    "representation": "point",
+    "shape": {
+     "kind": "sphere",
+     "radius": 0.03
+    },
+    "mass_kg": 0.01,
+    "gravity_scale": 0.0,
+    "remove_on_impact": true,
+    "lifetime_ticks": 90,
+    "color": [
+     1,
+     0.9,
+     0.4
+    ]
+   }
+  ]
+ },
+ "influence": {
+  "version": 2,
+  "natures": [
+   "perfuracao"
+  ],
+  "bars": [
+   {
+    "id": "vida",
+    "storage": {
+     "kind": "vitality"
+    }
+   },
+   {
+    "id": "pente",
+    "capacity": 30,
+    "initial": 30
+   },
+   {
+    "id": "municao",
+    "capacity": 90,
+    "initial": 45
+   }
+  ],
+  "profiles": [
+   {
+    "id": "atirador",
+    "bars": [
+     "vida",
+     "pente",
+     "municao"
+    ],
+    "default_bar": "vida",
+    "attributes": {
+     "dispersao": 0.5,
+     "recuo": 0,
+     "mira": 1
+    }
+   },
+   {
+    "id": "alvo",
+    "bars": [
+     "vida"
+    ],
+    "default_bar": "vida"
+   }
+  ],
+  "holders": [
+   {
+    "subject": {
+     "kind": "entity",
+     "id": "jogador"
+    },
+    "profile": "atirador"
+   },
+   {
+    "subject": {
+     "kind": "entity",
+     "id": "alvo"
+    },
+    "profile": "alvo"
+   }
+  ]
+ },
+ "programs": {
+  "version": 8,
+  "programs": [
+   {
+    "id": "fuzil",
+    "tags": [
+     "tiro"
+    ],
+    "range": 60,
+    "activation": {
+     "kind": "channel",
+     "pulse_ticks": 6,
+     "max_ticks": 3600
+    },
+    "costs": [
+     {
+      "phase": "start",
+      "bar": "pente",
+      "units": {
+       "kind": "literal",
+       "value": 1
+      }
+     },
+     {
+      "phase": "pulse",
+      "bar": "pente",
+      "units": {
+       "kind": "literal",
+       "value": 1
+      }
+     }
+    ],
+    "stages": [
+     {
+      "id": "tiro",
+      "when": {
+       "kind": "start"
+      },
+      "select": {
+       "kind": "direction"
+      },
+      "carrier": {
+       "kind": "body",
+       "template": "bala",
+       "speed": {
+        "kind": "literal",
+        "value": 80
+       },
+       "offset": [
+        0,
+        0.6,
+        0
+       ],
+       "scatter": {
+        "kind": "product",
+        "terms": [
+         {
+          "kind": "sum",
+          "terms": [
+           {
+            "kind": "attribute",
+            "name": "dispersao",
+            "of": "causer"
+           },
+           {
+            "kind": "attribute",
+            "name": "recuo",
+            "of": "causer"
+           }
+          ]
+         },
+         {
+          "kind": "attribute",
+          "name": "mira",
+          "of": "causer"
+         }
+        ]
+       }
+      },
+      "effects": [
+       {
+        "kind": "influence",
+        "components": [
+         {
+          "natures": [
+           "perfuracao"
+          ],
+          "polarity": "subtract",
+          "amount": {
+           "kind": "literal",
+           "value": 10
+          }
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "id": "tiro_seguinte",
+      "when": {
+       "kind": "pulse"
+      },
+      "select": {
+       "kind": "direction"
+      },
+      "carrier": {
+       "kind": "body",
+       "template": "bala",
+       "speed": {
+        "kind": "literal",
+        "value": 80
+       },
+       "offset": [
+        0,
+        0.6,
+        0
+       ],
+       "scatter": {
+        "kind": "product",
+        "terms": [
+         {
+          "kind": "sum",
+          "terms": [
+           {
+            "kind": "attribute",
+            "name": "dispersao",
+            "of": "causer"
+           },
+           {
+            "kind": "attribute",
+            "name": "recuo",
+            "of": "causer"
+           }
+          ]
+         },
+         {
+          "kind": "attribute",
+          "name": "mira",
+          "of": "causer"
+         }
+        ]
+       }
+      },
+      "effects": [
+       {
+        "kind": "influence",
+        "components": [
+         {
+          "natures": [
+           "perfuracao"
+          ],
+          "polarity": "subtract",
+          "amount": {
+           "kind": "literal",
+           "value": 10
+          }
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "id": "recuo",
+      "when": {
+       "kind": "start"
+      },
+      "select": {
+       "kind": "caster"
+      },
+      "effects": [
+       {
+        "kind": "status",
+        "status": "recuo"
+       }
+      ]
+     },
+     {
+      "id": "recuo_seguinte",
+      "when": {
+       "kind": "pulse"
+      },
+      "select": {
+       "kind": "caster"
+      },
+      "effects": [
+       {
+        "kind": "status",
+        "status": "recuo"
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "recarregar",
+    "tags": [
+     "recarga"
+    ],
+    "range": 1,
+    "cooldown": {
+     "ticks": 10
+    },
+    "activation": {
+     "kind": "channel",
+     "pulse_ticks": 90,
+     "max_ticks": 90
+    },
+    "stages": [
+     {
+      "id": "inicio",
+      "select": {
+       "kind": "caster"
+      },
+      "effects": [
+       {
+        "kind": "status",
+        "status": "recarregando"
+       }
+      ]
+     },
+     {
+      "id": "encher",
+      "when": {
+       "kind": "pulse"
+      },
+      "select": {
+       "kind": "caster"
+      },
+      "effects": [
+       {
+        "kind": "transfer",
+        "from": "municao",
+        "to": "pente"
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "mirar",
+    "tags": [
+     "mira"
+    ],
+    "range": 1,
+    "activation": {
+     "kind": "toggle",
+     "pulse_ticks": 5
+    },
+    "stages": [
+     {
+      "id": "s",
+      "select": {
+       "kind": "caster"
+      },
+      "effects": [
+       {
+        "kind": "status",
+        "status": "mirando"
+       }
+      ]
+     },
+     {
+      "id": "manter",
+      "when": {
+       "kind": "pulse"
+      },
+      "select": {
+       "kind": "caster"
+      },
+      "effects": [
+       {
+        "kind": "status",
+        "status": "mirando"
+       }
+      ]
+     }
+    ]
+   }
+  ],
+  "statuses": [
+   {
+    "id": "recuo",
+    "tags": [
+     "recuo"
+    ],
+    "duration_ticks": 20,
+    "stacking": {
+     "kind": "stack",
+     "max": 8
+    },
+    "modifiers": [
+     {
+      "attribute": "recuo",
+      "add": 0.75
+     }
+    ]
+   },
+   {
+    "id": "recarregando",
+    "tags": [
+     "recarga"
+    ],
+    "duration_ticks": 90,
+    "blocks": {
+     "program_tags": [
+      "tiro"
+     ]
+    },
+    "tint": [
+     0.9,
+     0.8,
+     0.4
+    ]
+   },
+   {
+    "id": "mirando",
+    "tags": [
+     "mira"
+    ],
+    "duration_ticks": 7,
+    "speed_multiplier": 0.5,
+    "modifiers": [
+     {
+      "attribute": "mira",
+      "multiply": 0.25
+     }
+    ],
+    "tint": [
+     0.5,
+     0.8,
+     1.0
+    ]
+   }
+  ],
+  "grants": [
+   {
+    "entity": "jogador",
+    "programs": [
+     "fuzil",
+     "recarregar",
+     "mirar"
+    ]
+   }
+  ]
+ }
+}

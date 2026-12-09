@@ -41,7 +41,7 @@ pub use sources::{
 /// requirements and the status, dispel and displace effects. Version 3 adds
 /// stimuli, decision fields, cast movement, interruption, perception
 /// modifiers and player control slots.
-pub const VERSION: u16 = 7;
+pub const VERSION: u16 = 8;
 pub const SCENE_VERSION: u32 = 142;
 pub const MAX_PROGRAMS: usize = 64;
 pub const MAX_STAGES: usize = 16;
@@ -568,6 +568,10 @@ pub enum Carrier {
         /// from the execution's random stream.
         #[serde(default, skip_serializing_if = "is_zero_f32")]
         scatter_degrees: f32,
+        /// Version 8: more scatter, degrees, as a value read at each launch
+        /// (recoil and aiming statuses change the attribute it reads).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        scatter: Option<Value>,
         /// Version 4: guided flight (point templates only).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         guidance: Option<Guidance>,
@@ -805,6 +809,15 @@ pub enum Effect {
     },
     /// Stops the targets' interruptible charges and channels.
     Interrupt {},
+    /// Version 8: moves units between two of each target's influence bars,
+    /// at most `amount` (all that fits when absent) and never past the
+    /// receiving bar's capacity: a reload from the reserve into the magazine.
+    Transfer {
+        from: String,
+        to: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        amount: Option<Value>,
+    },
     Custom {
         name: String,
         #[serde(default)]
@@ -823,6 +836,7 @@ impl Effect {
             Self::Displace { .. } => "displace",
             Self::Stimulus { .. } => "stimulus",
             Self::Interrupt { .. } => "interrupt",
+            Self::Transfer { .. } => "transfer",
             Self::Custom { name, .. } => name,
         }
     }
@@ -1024,6 +1038,21 @@ impl Document {
         self.statuses.iter().find(|s| s.id == id)
     }
     /// Uses version-2 pieces.
+    /// Version-8 shooting: bar transfers (reloads) and scatter values.
+    pub fn uses_shooting(&self) -> bool {
+        self.programs.iter().flat_map(|p| &p.stages).any(|s| {
+            matches!(
+                &s.carrier,
+                Carrier::Body {
+                    scatter: Some(_),
+                    ..
+                }
+            ) || s
+                .effects
+                .iter()
+                .any(|e| matches!(e, Effect::Transfer { .. }))
+        })
+    }
     /// Version-7 melee: combos, defensive statuses, bar-zeroed reactions.
     pub fn uses_melee(&self) -> bool {
         self.statuses.iter().any(|s| s.defense.is_some())
@@ -1118,11 +1147,12 @@ impl Document {
             || (self.version < 5 && automatic::uses(self))
             || (self.version < 6 && self.uses_rich_values())
             || (self.version < 7 && self.uses_melee())
+            || (self.version < 8 && self.uses_shooting())
             || self.programs.len() > MAX_PROGRAMS
             || self.grants.len() > MAX_GRANTS
         {
             return Err(invalid(
-                "Programs version1..4 (sources, patches, statuses and their effects need 2; stimuli, decision, cast movement, interruption, perception and controls need 3; sweeps, multiple bodies, guidance and flight stimuli need 4; passives, reactions, marks, status filters and listeners need 5; curves, random, chance, distance and hit height values and body scatter need 6; combos, defenses and bar-zeroed reactions need 7), programs<=64, grants<=64",
+                "Programs version1..4 (sources, patches, statuses and their effects need 2; stimuli, decision, cast movement, interruption, perception and controls need 3; sweeps, multiple bodies, guidance and flight stimuli need 4; passives, reactions, marks, status filters and listeners need 5; curves, random, chance, distance and hit height values and body scatter need 6; combos, defenses and bar-zeroed reactions need 7; transfers and scatter values need 8), programs<=64, grants<=64",
             ));
         }
         let mut ids = BTreeSet::new();
