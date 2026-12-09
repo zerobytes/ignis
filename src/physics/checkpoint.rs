@@ -1,6 +1,43 @@
 //! Native checkpoint primaries; transient executors/lookup caches are rebuilt.
 use super::*;
 use crate::model::{Result, invalid};
+
+/// Runtime state of mechanics (bodies, ropes, links, assembly instances, held
+/// objects), influence (bars, receipts, events) and ability programs
+/// (executions, live stages, cooldowns, charges). Documents and compiled
+/// tables are not saved: they are rebuilt from the scene.
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Layers {
+    mechanics: mechanics::Runtime,
+    influence: crate::influence::runtime::Runtime,
+    programs: programs::Runtime,
+}
+impl Simulation {
+    pub(crate) fn save_layers(&self) -> Option<Layers> {
+        (self.mechanics.is_active() || self.influence.is_active() || self.programs.is_active())
+            .then(|| Layers {
+                mechanics: self.mechanics.clone(),
+                influence: self.influence.clone(),
+                programs: self.programs.clone(),
+            })
+    }
+    /// Takes saved layers over a simulation freshly built from the same scene.
+    pub(crate) fn restore_layers(&mut self, saved: Option<Layers>) -> Result<()> {
+        let Some(saved) = saved else {
+            if self.mechanics.is_active() || self.influence.is_active() || self.programs.is_active()
+            {
+                return Err(invalid(
+                    "Save has no mechanics, influence or programs state",
+                ));
+            }
+            return Ok(());
+        };
+        self.mechanics.restore(saved.mechanics)?;
+        self.influence.restore(saved.influence)?;
+        self.programs.restore(saved.programs)
+    }
+}
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Saved {
@@ -47,6 +84,8 @@ pub(crate) struct Saved {
     events: VecDeque<ContactEvent>,
     dropped_events: u64,
     tick: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    layers: Option<Layers>,
 }
 impl Simulation {
     pub(crate) fn checkpoint(&self) -> Saved {
@@ -92,6 +131,7 @@ impl Simulation {
             events: self.events.clone(),
             dropped_events: self.dropped_events,
             tick: self.tick,
+            layers: self.save_layers(),
         }
     }
     pub(crate) fn from_checkpoint(author: &Scene, data: Saved) -> Result<Self> {
@@ -152,6 +192,7 @@ impl Simulation {
         out.events = data.events;
         out.dropped_events = data.dropped_events;
         out.tick = data.tick;
+        out.restore_layers(data.layers)?;
         out.ground_motors.clear();
         for (i, e) in out.scene.entities.iter().enumerate() {
             if out.actors.entity_reference(i).is_some()
@@ -250,8 +291,15 @@ impl Saved {
             &self.colliders,
         )?;
         let surfaces = crate::surfaces::prepare(defs);
+        let mechanics: std::collections::HashSet<RigidBodyHandle> = self
+            .layers
+            .as_ref()
+            .map(|l| l.mechanics.rapier_bodies().into_iter().collect())
+            .unwrap_or_default();
         if self.surface_bodies.len() != surfaces.len()
-            || self.bodies.len() != self.handles.len() + surfaces.len() + self.wind_handles.len()
+            || mechanics.iter().any(|h| self.bodies.get(*h).is_none())
+            || self.bodies.len()
+                != self.handles.len() + surfaces.len() + self.wind_handles.len() + mechanics.len()
         {
             return Err(invalid());
         }
@@ -287,7 +335,8 @@ impl Saved {
             if c.parent().is_none_or(|b| self.bodies.get(b).is_none())
                 || (self.names.get(&h).is_none_or(|i| *i >= contacts)
                     && !surface_colliders.contains(&h)
-                    && !aero_colliders.contains(&h))
+                    && !aero_colliders.contains(&h)
+                    && !c.parent().is_some_and(|b| mechanics.contains(&b)))
             {
                 return Err(invalid());
             }

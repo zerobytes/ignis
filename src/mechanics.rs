@@ -116,6 +116,9 @@ pub struct Document {
     /// Assemblies present when the simulation starts.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub instances: Vec<PlacedAssembly>,
+    /// Collision groups of scene entities.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub entity_collision: Vec<links::EntityCollision>,
 }
 impl Default for Document {
     fn default() -> Self {
@@ -133,6 +136,7 @@ impl Default for Document {
             links: vec![],
             assemblies: vec![],
             instances: vec![],
+            entity_collision: vec![],
         }
     }
 }
@@ -263,6 +267,9 @@ pub struct BodyTemplate {
     pub rest_speed: f32,
     #[serde(default = "body_color")]
     pub color: [f32; 3],
+    /// Collision groups; None keeps the default (touches the world, not other bodies).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub collision: Option<links::Collision>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
@@ -304,6 +311,13 @@ pub struct RopeTemplate {
     pub max_length: f32,
     #[serde(default = "rope_color")]
     pub color: [f32; 3],
+    /// Bending: the largest angle between consecutive segments, degrees (0 keeps
+    /// the line straight, a stiff rod). None bends freely.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bend_limit_degrees: Option<f32>,
+    /// Bending compliance (XPBD, 1/N): zero is rigid, larger is softer.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub bend_compliance: f32,
 }
 
 /// Where a rope end or attachment is held.
@@ -682,9 +696,11 @@ impl Document {
                 || !bounded(t.min_length, 0.01, 10000.)
                 || !bounded(t.max_length, t.min_length, 10000.)
                 || !t.color.iter().all(|v| bounded(*v, 0., 1.))
+                || t.bend_limit_degrees.is_some_and(|v| !bounded(v, 0., 179.))
+                || !bounded(t.bend_compliance, 0., 1.)
             {
                 return Err(invalid(format!(
-                    "Rope template {}: unique ID, particles2..256, density>0, compliance0..1, radius0.001..1, 0.01<=min<=max<=10000m",
+                    "Rope template {}: unique ID, particles2..256, density>0, compliance0..1, bend limit0..179°, bend compliance0..1, radius0.001..1, 0.01<=min<=max<=10000m",
                     t.id
                 )));
             }

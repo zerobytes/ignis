@@ -518,34 +518,19 @@ impl Service {
                 "Mechanics, influence and programs require the offline local world",
             ));
         }
-        if (!self.engine.scene.influence.is_empty() || !self.engine.scene.programs.is_empty())
+        if (!self.engine.scene.influence.is_empty()
+            || !self.engine.scene.programs.is_empty()
+            || !self.engine.scene.mechanics.is_empty())
             && matches!(
                 &request.command,
-                Command::SaveCheckpoint { .. }
-                    | Command::SavePortableSave { .. }
-                    | Command::StartMultiplayerHost { .. }
+                Command::StartMultiplayerHost { .. }
                     | Command::ConnectMultiplayer { .. }
                     | Command::SetPlanetRuntime { .. }
                     | Command::LoadPlanetRuntime { .. }
             )
         {
             return Err(invalid(
-                "Influence bars and program executions are not yet saved in checkpoints, replicated or planetary",
-            ));
-        }
-        if !self.engine.scene.mechanics.is_empty()
-            && matches!(
-                &request.command,
-                Command::SaveCheckpoint { .. }
-                    | Command::SavePortableSave { .. }
-                    | Command::StartMultiplayerHost { .. }
-                    | Command::ConnectMultiplayer { .. }
-                    | Command::SetPlanetRuntime { .. }
-                    | Command::LoadPlanetRuntime { .. }
-            )
-        {
-            return Err(invalid(
-                "Mechanics (media, thrown bodies, ropes) are not yet saved in checkpoints, replicated or planetary",
+                "Mechanics, influence and programs are not yet replicated or planetary",
             ));
         }
 

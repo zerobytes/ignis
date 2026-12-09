@@ -44,7 +44,14 @@ impl Engine {
             }
             Op::Apply { packet, dry_run } => {
                 runtime(self)?;
-                self.simulation.apply_influence(packet, *dry_run)
+                self.runtime_input_open()?;
+                let result = self.simulation.apply_influence(packet, *dry_run)?;
+                if !*dry_run {
+                    self.record_runtime(RuntimeCommand::Influence {
+                        operation: operation.clone(),
+                    });
+                }
+                Ok(result)
             }
             Op::Fire {
                 holder,
@@ -53,8 +60,16 @@ impl Engine {
                 dry_run,
             } => {
                 runtime(self)?;
-                self.simulation
-                    .fire_influence(holder, emitter, target, *dry_run)
+                self.runtime_input_open()?;
+                let result = self
+                    .simulation
+                    .fire_influence(holder, emitter, target, *dry_run)?;
+                if !*dry_run {
+                    self.record_runtime(RuntimeCommand::Influence {
+                        operation: operation.clone(),
+                    });
+                }
+                Ok(result)
             }
             Op::Bars { holder } => Ok(self.simulation.inspect_influence_bars(holder.as_ref())),
             Op::Receipts { after } => {

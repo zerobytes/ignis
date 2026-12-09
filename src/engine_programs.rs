@@ -77,7 +77,12 @@ impl Engine {
                 if self.planet_active() {
                     return Err(invalid("Programs run in the ordinary scene"));
                 }
-                self.simulation.queue_program(operation)
+                self.runtime_input_open()?;
+                let queued = self.simulation.queue_program(operation)?;
+                self.record_runtime(RuntimeCommand::Programs {
+                    operation: operation.clone(),
+                });
+                Ok(queued)
             }
             Op::Events { after } => {
                 let r = &self.simulation.programs;

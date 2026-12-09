@@ -1101,10 +1101,15 @@ impl Simulation {
                 state.requested_velocity[1]
             ] * FIXED_DT;
             self.character_collisions.clear();
-            let enabled = |_: ColliderHandle, c: &Collider| c.is_enabled();
+            let own = body.colliders().first().copied();
+            let held = &self.mechanics.contact_filter;
+            let enabled = |h: ColliderHandle, c: &Collider| {
+                c.is_enabled() && own.is_none_or(|o| !held.excludes(o, h))
+            };
             let filter = QueryFilter::default()
                 .exclude_rigid_body(body_handle)
                 .exclude_sensors()
+                .groups(collider.collision_groups())
                 .predicate(&enabled);
             let movement = controller.move_shape(
                 FIXED_DT,
@@ -1893,7 +1898,7 @@ impl Simulation {
                 &mut self.impulse,
                 &mut self.multibody,
                 &mut self.ccd,
-                &(),
+                &self.mechanics.contact_filter,
                 &(),
             );
         }

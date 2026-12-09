@@ -305,8 +305,9 @@ Para o anzol, use `activate` com `direction: [0.6,0,-0.8]`, avance ~150 ticks (o
 
 ## Limites conhecidos
 
-- Execuções, recargas e cargas não entram em checkpoints, saves portáteis, replays ou
-  multiplayer. Cenas com programas recusam essas operações, como as de influência.
+- Execuções, estágios vivos, recargas e cargas entram no checkpoint nativo e no save portátil;
+  `activate`/`release`/`cancel` entram no replay ([persistência](links.md#persistência)).
+  Multiplayer e planeta continuam recusados em cenas com programas.
 - `ray` entrega a atores e superfícies, mas não a corpos da mecânica.
 - O `impulse` só move corpos dinâmicos. Atores cinemáticos (NPCs) não são empurrados.
 - Habilidades planas pela rota antiga continuam com os recibos do executor

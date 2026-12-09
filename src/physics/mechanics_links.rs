@@ -11,15 +11,16 @@ use crate::mechanics::{Angular, Attachment, Flow, GrabSpec, LinkTemplate, links:
 /// Velocity change (m/s) beyond gravity that counts as an impact of a held entity.
 const CARRIED_IMPACT_SPEED: f32 = 1.5;
 
+#[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct Link {
     pub id: String,
     pub template: usize,
     pub start: End,
     pub end: End,
     /// Joint links; flexible links live in the rope with the same ID.
-    joint: Option<ImpulseJointHandle>,
+    pub(super) joint: Option<ImpulseJointHandle>,
     /// Fixed bodies created for world-point anchors of joints.
-    pins: Vec<RigidBodyHandle>,
+    pub(super) pins: Vec<RigidBodyHandle>,
     pub length: f32,
     pub reel: f32,
     /// Force on the link at the last tick, N.
@@ -31,15 +32,23 @@ pub(crate) struct Link {
     pub remove: bool,
 }
 
+impl Link {
+    pub(crate) fn pins(&self) -> Vec<RigidBodyHandle> {
+        self.pins.clone()
+    }
+}
+
 /// Propagation walk: node, factor so far, attributes still flowing, path.
 type Walk = (HolderRef, f64, Option<Vec<String>>, Vec<HolderRef>);
 
+#[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct Instance {
     pub id: String,
     pub assembly: usize,
     pub bodies: Vec<String>,
 }
 
+#[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct Carried {
     pub entity: String,
     pub handle: RigidBodyHandle,
@@ -70,7 +79,7 @@ impl Runtime {
     }
 }
 
-fn end_name(e: &End) -> Option<&str> {
+pub(super) fn end_name(e: &End) -> Option<&str> {
     match e {
         End::Entity { id, .. } | End::Body(id, _) => Some(id),
         _ => None,
@@ -100,7 +109,7 @@ fn limit(
 /// One Rapier joint from the link parameters. The joint frame's X axis is the
 /// hinge or slider axis, or the direction between the anchors; both frames are
 /// the same world frame at creation, so a weld keeps the pose it was made in.
-fn joint_data(
+pub(super) fn joint_data(
     t: &LinkTemplate,
     length: f32,
     a1: Vec3,
@@ -489,7 +498,7 @@ impl Simulation {
 
     /// Bodies and entities reachable from `seed` through live links, not
     /// crossing `skip` (the holder).
-    fn connected(&self, seed: &str, skip: &str) -> Vec<String> {
+    pub(super) fn connected(&self, seed: &str, skip: &str) -> Vec<String> {
         let mut seen = vec![seed.to_owned()];
         let mut k = 0;
         while k < seen.len() {

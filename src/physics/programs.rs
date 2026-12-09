@@ -19,6 +19,7 @@ use glam::Vec3;
 use serde_json::{Value as Json, json};
 use std::sync::Arc;
 
+#[derive(Clone)]
 struct CompiledProgram {
     roots: Vec<usize>,
     carriers: Vec<Arc<dyn CarrierOp>>,
@@ -26,7 +27,7 @@ struct CompiledProgram {
     queries: Vec<Option<Arc<dyn ShapeOp>>>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 enum Request {
     Activate {
         actor: String,
@@ -45,7 +46,7 @@ enum Request {
     },
 }
 
-#[derive(Default, Clone, Debug)]
+#[derive(Default, Clone, Debug, serde::Serialize, serde::Deserialize)]
 struct ActorState {
     ready: BTreeMap<usize, u64>,
     global: u64,
@@ -54,7 +55,7 @@ struct ActorState {
     charges: BTreeMap<usize, (u8, u64)>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 enum Mode {
     Charging { since: u64 },
     Channel { since: u64, next: u64 },
@@ -63,6 +64,7 @@ enum Mode {
     Done,
 }
 
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 struct Listener {
     stage: usize,
     depth: u8,
@@ -72,6 +74,7 @@ struct Listener {
     until: Option<u64>,
 }
 
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 struct Execution {
     id: u64,
     program: usize,
@@ -85,6 +88,7 @@ struct Execution {
     listeners: Vec<Listener>,
 }
 
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 struct Run {
     id: u64,
     execution: u64,
@@ -103,9 +107,12 @@ struct Run {
 
 type AttributePair = (Option<BTreeMap<String, f64>>, Option<BTreeMap<String, f64>>);
 
-#[derive(Default)]
+#[derive(Default, Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Runtime {
+    /// Document and compiled programs are rebuilt from the scene on restore.
+    #[serde(skip)]
     pub document: Arc<pg::Document>,
+    #[serde(skip)]
     compiled: Vec<CompiledProgram>,
     pending: Vec<Request>,
     executions: Vec<Execution>,
@@ -126,6 +133,45 @@ pub(crate) struct Runtime {
 impl Runtime {
     pub fn is_active(&self) -> bool {
         !self.compiled.is_empty()
+    }
+    /// Takes a saved state over this freshly compiled runtime: the document and
+    /// compiled programs stay, pulse shapes come back from their carriers.
+    pub(crate) fn restore(&mut self, mut saved: Runtime) -> crate::model::Result<()> {
+        let bad = || crate::model::invalid("Saved programs do not match the scene");
+        saved.document = self.document.clone();
+        saved.compiled = std::mem::take(&mut self.compiled);
+        let stages = |p: usize| saved.document.programs.get(p).map(|p| p.stages.len());
+        for e in &saved.executions {
+            let n = stages(e.program).ok_or_else(bad)?;
+            if e.listeners.iter().any(|l| l.stage >= n) {
+                return Err(bad());
+            }
+        }
+        for run in &mut saved.runs {
+            let program = saved
+                .executions
+                .iter()
+                .find(|e| e.id == run.execution)
+                .map(|e| e.program)
+                .ok_or_else(bad)?;
+            let carrier = saved
+                .compiled
+                .get(program)
+                .and_then(|c| c.carriers.get(run.stage))
+                .ok_or_else(bad)?;
+            if let Persist::Pulses { shape, .. } = &mut run.persist {
+                *shape = carrier.pulse_shape().ok_or_else(bad)?;
+            }
+        }
+        if saved.pending.iter().any(|r| match r {
+            Request::Activate { program, .. }
+            | Request::Release { program, .. }
+            | Request::Cancel { program, .. } => stages(*program).is_none(),
+        }) {
+            return Err(bad());
+        }
+        *self = saved;
+        Ok(())
     }
 }
 

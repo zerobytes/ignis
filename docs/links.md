@@ -1,4 +1,4 @@
-# Coisas presas em coisas — Marco 3 (mecânica versão 2, cena 142)
+# Coisas presas em coisas — Marcos 3 e 4 (mecânica versão 2, cena 142)
 
 Este é o contrato implementado das peças de ligação da camada L2 do
 [design de habilidades](design/abilities-architecture.md): Anchor, Link e Assembly. Ele também
@@ -16,6 +16,8 @@ Código:
 | `src/mechanics/links.rs` | Documento e validação: sockets, templates de Link, Links, Assemblies, instâncias e grab |
 | `src/physics/mechanics_links.rs` | Runtime: escolha do resolvedor, juntas, recolher, deslizar, segurar e soltar, eventos e propagação |
 | `src/physics/mechanics.rs` | Integração com a corda XPBD, os corpos e as ações da mecânica |
+| `src/physics/mechanics_collision.rs` | Grupos de colisão e filtro de pares (quem segura, partes de uma Assembly) |
+| `src/physics/mechanics_portable.rs` | Mecânica no save portátil: poses, juntas e reconstrução |
 | `src/programs/registry.rs` | Portador `assembly` dos programas |
 
 ## Documento
@@ -30,6 +32,9 @@ campos novos exigem a versão 2 e cena 142, e são omitidos ao salvar quando vaz
 | `links` | Links presentes no início da simulação | 128 |
 | `assemblies` | Grafos de corpos e Links autorados como um objeto | 32 |
 | `instances` | Assemblies presentes no início: `{id, assembly, position, rotation}` | 64 |
+| `entity_collision` | Grupos de colisão de entidades da cena: `{entity, collision}` (abaixo) | 256 |
+
+Um template de corpo também aceita `collision {groups, ignores}` (abaixo).
 
 ### Anchor
 
@@ -57,8 +62,8 @@ chumbo).
 | `distance {min, max}` | `0, 0` | Distância permitida entre as âncoras, em metros. `0, 0` prende um ponto no outro. `min < max` deixa folga (corda rígida). `min = max > 0` é uma haste |
 | `segments` | `0` | `0` resolve o Link como **uma junta**. `2..256` simula uma **cadeia flexível** com esse número de partículas (corda, corrente, linha) |
 | `stretch_compliance` | `0` | Elasticidade (m/N). Na cadeia é a complacência XPBD. Na junta, a distância vira mola de rigidez 1/complacência |
-| `bend` | `free` | Flexão nos dois eixos transversais: `free`, `locked` ou `limit {min_degrees, max_degrees}` |
-| `bend_compliance` | `0` | Cadeia: complacência de flexão com `bend` travado |
+| `bend` | `free` | Flexão nos dois eixos transversais: `free`, `locked` ou `limit {min_degrees, max_degrees}`. Na cadeia, é o maior ângulo entre segmentos vizinhos: `locked` deixa a linha reta (vara rígida), `limit` usa o maior módulo dos dois limites |
+| `bend_compliance` | `0` | Cadeia: complacência XPBD da flexão (1/N). `0` é rígida; valores maiores deixam a flexão ceder sob carga |
 | `twist` | `free` | Torção em torno do eixo do Link (ou da dobradiça) |
 | `hinge_axis` | — | Eixo de dobradiça no referencial do corpo inicial. Só a rotação em torno dele fica livre, dentro de `twist` |
 | `slide_axis` | — | Eixo de trilho. Translação ao longo dele dentro de `distance` |
@@ -93,13 +98,14 @@ Exemplos de valores:
 
 ### Assembly
 
-Formato: `{id, tags, parts: [{id, template, offset, rotation, fixed}], links, grip}`.
+Formato: `{id, tags, parts: [{id, template, offset, rotation, fixed}], links, grip, self_collision}`.
 
 - As partes são templates de corpo rigid.
 - Os Links ligam partes entre si ou partes ao mundo.
 - `grip {part, offset}` é onde uma mão segura a Assembly.
 - Uma instância `X` cria os corpos `X.{parte}` e os Links `X.{link}`.
 - Instâncias nascem do documento (`instances`) ou da ação `spawn`.
+- `self_collision: false` faz as partes de cada instância não colidirem entre si (padrão `true`).
 
 ## Ações
 
@@ -184,6 +190,52 @@ Com uma lâmina `stick_on_impact`:
 - acertar um ator prende a lâmina nele, e recolher **puxa o alvo**;
 - acertar o chão ou uma parede prende a lâmina ali, e recolher **puxa o próprio ator**.
 
+## Filtro de colisão
+
+Três regras, todas por dados, valem para qualquer corpo ou entidade:
+
+1. **Quem segura não colide com o que segura.** Enquanto um Link de `grab` existe (sem romper),
+   os colisores do holder não tocam o corpo segurado nem nada ligado a ele por Links. A segunda
+   ponta do nunchaku passa pelo guerreiro em vez de acertá-lo.
+2. **Partes de uma Assembly com `self_collision: false`** não colidem entre si.
+3. **Grupos nomeados.** `collision {groups, ignores}` num template de corpo ou numa regra de
+   `entity_collision` coloca o corpo nos grupos e o faz ignorar os grupos listados. A exclusão é
+   mútua: basta um dos dois lados ignorar o grupo do outro.
+
+| Nome | Uso |
+|---|---|
+| Grupos declarados | Até 30 nomes (rótulos), com bits 1..30 na ordem alfabética; até 8 grupos e 8 ignores por regra |
+| `body` | Todo corpo da mecânica |
+| `default` | Colisores da cena sem regra própria, assim que algum grupo é declarado |
+
+Sem nenhum grupo declarado, nada muda: os corpos da mecânica continuam fora do grupo `body` uns
+dos outros só no que já era a regra da versão 1. As regras 1 e 2 são pares excluídos via gancho
+de contato do Rapier, recalculados antes de cada passo. As partículas das cadeias respeitam as
+mesmas exclusões dos corpos que prendem, e o controlador de personagem também. `mechanics
+inspect` mostra `excluded_contact_pairs`.
+
+## Persistência
+
+Mecânica, influência e programas entram nos três formatos de salvamento:
+
+| Formato | O que guarda | Garantia |
+|---|---|---|
+| Checkpoint nativo (`save_checkpoint`, formato 4) | Corpos, cordas, Links, instâncias, objetos segurados e propagação; barras, agendas e recibos pendentes da influência; execuções, estágios vivos, recargas e cargas dos programas | Bit a bit: continuar do checkpoint é igual a nunca ter parado |
+| Save portátil (`save_portable_save`) | Os mesmos estados, sem tipos do Rapier: pose e velocidade de cada corpo, referenciais e impulsos das juntas | Recibos, barras e eventos de programa iguais. Contatos são reconstruídos, então posições de sistemas caóticos (correntes, boia na água) se afastam com o tempo: 0,1 mm depois de 1 tick, dezenas de centímetros depois de centenas |
+| Replay (versão 150) | Ações de mecânica, pedidos de programa e pacotes/disparos explícitos de influência, cada um no tick em que foi admitido | `run_replay` reexecuta pelos mesmos comandos e compara um resumo do estado das três camadas (`runtime_matched`) além do que já comparava |
+
+Validação feita pelo MCP com as três demos:
+
+- `programs-arsenal`: checkpoint com o anzol na água e a granada no ar, depois bola de fogo; os
+  14 recibos (incluindo a explosão de 40 no orc3) e o estado batem.
+- `links-arsenal`: checkpoint com três objetos segurados e a kusarigama em voo, depois impulso,
+  recolher, soltar, soco e `detach`; tudo bate.
+- `influence-ice-cube`: checkpoint e save portátil com os cubos no ar; recibos e eventos iguais.
+- Replays das três demos reproduzem com `matched` e `runtime_matched`.
+
+**Multiplayer e runtime planetário continuam recusados** em cenas com mecânica, influência ou
+programas: replicar esses estados pede um protocolo próprio que ainda não existe.
+
 ## Eventos e inspeção
 
 Os eventos novos da mecânica são:
@@ -202,7 +254,9 @@ Os eventos novos da mecânica são:
 ## Demo
 
 [`examples/links-arsenal.scene.json`](../examples/links-arsenal.scene.json) tem um ator por caso,
-cada um com seu alvo.
+cada um com seu alvo. [`scripts/show_demo.py`](../scripts/show_demo.py) mostra os seis casos numa
+janela nativa, pelo MCP (`python3 scripts/show_demo.py links`; `programs` e `ice` mostram as
+outras demos; `--check` roda sem janela e imprime os recibos).
 
 | Caso | Como rodar (`engine_command`) | O que mostra |
 |---|---|---|
@@ -217,14 +271,14 @@ cada um com seu alvo.
 - **Osso:** a simulação não lê poses animadas. O Anchor "osso" é um socket, isto é, um
   deslocamento fixo na entidade. Quando houver esqueleto na simulação, o socket passa a seguir o
   osso sem mudar o contrato.
-- Quem segura continua colidindo com as partes que não estão diretamente presas a ele (a segunda
-  ponta do nunchaku pode bater no próprio dono e gerar dano nele). Falta um filtro de colisão
-  por grupo.
+- Um corpo preso fora do centro por uma cadeia usa a massa efetiva naquele ponto (que inclui o
+  giro). Antes disso, duas pontas leves numa corrente curta podiam entrar em ressonância e
+  explodir.
 - Juntas com limites angulares em dois eixos ao mesmo tempo dependem do resolvedor do Rapier e
   podem vibrar com massas muito diferentes.
-- `bend_compliance` está no documento, mas a cadeia XPBD ainda não resolve flexão (só
-  estiramento).
-- Links, instâncias e objetos segurados não entram em checkpoints, saves portáteis, replays ou
-  multiplayer. As cenas com mecânica já recusavam essas operações.
+- A flexão da cadeia é uma distância mínima entre partículas alternadas: limita o ângulo, mas
+  não guarda uma forma de repouso curva.
+- O save portátil não é bit a bit (veja Persistência). Multiplayer não replica mecânica,
+  influência nem programas.
 - Não há painel no editor. Tudo passa pelos comandos `mechanics` e `programs`, como no resto da
   mecânica.

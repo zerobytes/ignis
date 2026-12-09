@@ -1063,7 +1063,8 @@ impl From<Command> for Request {
     }
 }
 
-pub const REPLAY_VERSION: u32 = 149;
+/// 150 records mechanics actions, program requests and influence packets.
+pub const REPLAY_VERSION: u32 = 150;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1114,6 +1115,11 @@ pub struct Replay {
     pub expected_triggers: crate::trigger::State,
     pub expected_patrols: std::collections::BTreeMap<String, crate::patrol::State>,
     pub expected_positions: std::collections::BTreeMap<String, [f32; 3]>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub runtime_inputs: Vec<RuntimeInput>,
+    /// Digest of mechanics, influence and program state at the end.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_runtime: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, Default, Serialize, PartialEq, Eq)]
@@ -1138,6 +1144,9 @@ mod mechanics;
 mod influence;
 #[path = "engine_programs.rs"]
 mod programs;
+#[path = "engine_runtime_inputs.rs"]
+mod runtime_inputs;
+pub use runtime_inputs::{RuntimeCommand, RuntimeInput};
 
 #[path = "engine_particles.rs"]
 mod particles;
@@ -1182,6 +1191,11 @@ pub struct Engine {
     consumed_ability_inputs: usize,
     population_inputs: Vec<crate::population::Entry>,
     consumed_population_inputs: usize,
+    /// Mechanics actions, program requests and explicit influence packets of
+    /// a recorded execution, in admission order.
+    runtime_inputs: Vec<RuntimeInput>,
+    /// True while a replay re-runs a recorded runtime command.
+    replaying_runtime: bool,
 }
 
 impl Engine {
@@ -1229,6 +1243,8 @@ impl Engine {
             consumed_ability_inputs: 0,
             population_inputs: Vec::new(),
             consumed_population_inputs: 0,
+            runtime_inputs: Vec::new(),
+            replaying_runtime: false,
         })
     }
     pub fn new_with_mode(scene: Scene, mode: ExecutionMode) -> Result<Self> {
@@ -1292,21 +1308,6 @@ impl Engine {
         if !self.recording() {
             return Err(invalid(
                 "Continuous execution has no complete replay history",
-            ));
-        }
-        if self.simulation.programs.requests_total > 0 {
-            return Err(invalid(
-                "Program requests are not yet recorded in replays; reset before exporting",
-            ));
-        }
-        if self.simulation.influence.explicit_total > 0 {
-            return Err(invalid(
-                "Explicit influence packets are not yet recorded in replays; reset before exporting",
-            ));
-        }
-        if self.simulation.mechanics.actions_total > 0 {
-            return Err(invalid(
-                "Mechanics actions are not yet recorded in replays; reset before exporting",
             ));
         }
         Ok(self.replay())
@@ -1658,6 +1659,7 @@ impl Engine {
         self.consumed_ability_inputs = 0;
         self.population_inputs.clear();
         self.consumed_population_inputs = 0;
+        self.runtime_inputs.clear();
         self.input = Input::default();
         self.input_revision += 1;
         self.playing = false;
@@ -2479,6 +2481,8 @@ impl Engine {
             expected_mobility: self.simulation.mobility.states.clone(),
             expected_passages: self.simulation.passages.clone(),
             expected_positions: self.simulation.positions(),
+            runtime_inputs: self.runtime_inputs.clone(),
+            expected_runtime: self.runtime_digest(),
             expected_npcs: self.simulation.npcs.clone(),
             expected_footsteps: self.simulation.footsteps.clone(),
             expected_triggers: self.simulation.triggers.state.clone(),
@@ -2624,6 +2628,19 @@ impl Engine {
                 .ok_or_else(|| invalid("Control before baseline"))?;
         }
         crate::controls::validate_order(&control_order, replay.inputs.len())?;
+        if replay.runtime_inputs.len() > runtime_inputs::MAX_RUNTIME_INPUTS
+            || replay
+                .runtime_inputs
+                .windows(2)
+                .any(|w| w[1].tick < w[0].tick)
+            || replay
+                .runtime_inputs
+                .iter()
+                .any(|e| e.tick < start_tick || e.tick > end_tick)
+        {
+            return Err(invalid("Invalid runtime command order or tick"));
+        }
+        let mut runtime_cursor = 0;
         let mut control_cursor = 0;
         let mut population_cursor = 0;
         let mut cursor = 0;
@@ -2634,6 +2651,12 @@ impl Engine {
             {
                 engine.admit_control(replay.control_events[control_cursor].operation)?;
                 control_cursor += 1;
+            }
+            while runtime_cursor < replay.runtime_inputs.len()
+                && replay.runtime_inputs[runtime_cursor].tick == engine.simulation.tick
+            {
+                engine.replay_runtime(&replay.runtime_inputs[runtime_cursor].command)?;
+                runtime_cursor += 1;
             }
             if *input != Input::default()
                 && (engine.simulation.player_count() > 1
@@ -2691,6 +2714,15 @@ impl Engine {
             engine.admit_control(replay.control_events[control_cursor].operation)?;
             control_cursor += 1;
         }
+        while runtime_cursor < replay.runtime_inputs.len()
+            && replay.runtime_inputs[runtime_cursor].tick == selected_absolute
+        {
+            engine.replay_runtime(&replay.runtime_inputs[runtime_cursor].command)?;
+            runtime_cursor += 1;
+        }
+        engine
+            .runtime_inputs
+            .extend_from_slice(&replay.runtime_inputs[..runtime_cursor]);
 
         engine.consumed_population_inputs = population_cursor;
         while population_cursor < replay.population_inputs.len()
@@ -2747,7 +2779,8 @@ impl Engine {
         let instances_matched = simulation.actors.instance_snapshot() == replay.expected_instances;
         let controls_matched = self.controls.state == replay.expected_controls;
         let interactions_matched = simulation.interactions.state == replay.expected_interactions;
-        json!({"wind_matched":wind_matched,"character_controllers_matched":simulation.character_controllers==replay.expected_character_controllers,"controls_matched":controls_matched,"meshes_matched":meshes_matched,"generators_matched":generators_matched,"population_matched":population_matched,"instances_matched":instances_matched,"vitality_matched":simulation.vitality.state==replay.expected_vitality,"abilities_matched":simulation.abilities.state==replay.expected_abilities,"interactions_matched":interactions_matched,"presentation_matched":simulation.presentation==replay.expected_presentation,"matched":wind_matched && simulation.presentation==replay.expected_presentation && interactions_matched && simulation.character_controllers==replay.expected_character_controllers && controls_matched && meshes_matched && generators_matched && population_matched && instances_matched && simulation.vitality.state==replay.expected_vitality && simulation.abilities.state==replay.expected_abilities && actual==replay.expected_positions && simulation.mobility.states==replay.expected_mobility && simulation.passages==replay.expected_passages && simulation.navigation==replay.expected_navigation && simulation.npcs==replay.expected_npcs && simulation.footsteps==replay.expected_footsteps && simulation.patrols==replay.expected_patrols && simulation.triggers.state==replay.expected_triggers,"mobility_matched":simulation.mobility.states==replay.expected_mobility,"passages_matched":simulation.passages==replay.expected_passages,"triggers_matched":simulation.triggers.state==replay.expected_triggers,"patrols_matched":simulation.patrols==replay.expected_patrols,"footsteps_matched":simulation.footsteps==replay.expected_footsteps,"npcs_matched":simulation.npcs==replay.expected_npcs,"navigation_matched":simulation.navigation==replay.expected_navigation,"ticks":simulation.tick,"actual_positions":actual,"expected_positions":replay.expected_positions,"recorded_platform":replay.platform,"current_platform":format!("{}-{}",std::env::consts::OS,std::env::consts::ARCH)})
+        let runtime_matched = self.runtime_digest() == replay.expected_runtime;
+        json!({"wind_matched":wind_matched,"character_controllers_matched":simulation.character_controllers==replay.expected_character_controllers,"controls_matched":controls_matched,"meshes_matched":meshes_matched,"generators_matched":generators_matched,"population_matched":population_matched,"instances_matched":instances_matched,"vitality_matched":simulation.vitality.state==replay.expected_vitality,"abilities_matched":simulation.abilities.state==replay.expected_abilities,"interactions_matched":interactions_matched,"presentation_matched":simulation.presentation==replay.expected_presentation,"runtime_matched":runtime_matched,"matched":runtime_matched && wind_matched && simulation.presentation==replay.expected_presentation && interactions_matched && simulation.character_controllers==replay.expected_character_controllers && controls_matched && meshes_matched && generators_matched && population_matched && instances_matched && simulation.vitality.state==replay.expected_vitality && simulation.abilities.state==replay.expected_abilities && actual==replay.expected_positions && simulation.mobility.states==replay.expected_mobility && simulation.passages==replay.expected_passages && simulation.navigation==replay.expected_navigation && simulation.npcs==replay.expected_npcs && simulation.footsteps==replay.expected_footsteps && simulation.patrols==replay.expected_patrols && simulation.triggers.state==replay.expected_triggers,"mobility_matched":simulation.mobility.states==replay.expected_mobility,"passages_matched":simulation.passages==replay.expected_passages,"triggers_matched":simulation.triggers.state==replay.expected_triggers,"patrols_matched":simulation.patrols==replay.expected_patrols,"footsteps_matched":simulation.footsteps==replay.expected_footsteps,"npcs_matched":simulation.npcs==replay.expected_npcs,"navigation_matched":simulation.navigation==replay.expected_navigation,"ticks":simulation.tick,"actual_positions":actual,"expected_positions":replay.expected_positions,"recorded_platform":replay.platform,"current_platform":format!("{}-{}",std::env::consts::OS,std::env::consts::ARCH)})
     }
     fn inspect_instances(&self) -> Value {
         let entries: Vec<_> = self.simulation.definitions().entities.iter().enumerate().filter_map(|(i,e)| {
@@ -4980,7 +5013,7 @@ impl Engine {
     pub(crate) fn capture_checkpoint(&self) -> Result<crate::checkpoint::Checkpoint> {
         if self.planet_active() {
             return Err(invalid(
-                "Planet runtime primaries are not part of checkpoint3; refusing an incomplete save",
+                "Planet runtime primaries are not part of checkpoint4; refusing an incomplete save",
             ));
         }
         if self.playing

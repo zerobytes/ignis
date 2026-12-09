@@ -24,6 +24,7 @@ impl Engine {
                 if actions.is_empty() || actions.len() > crate::mechanics::MAX_ACTIONS_PER_TICK {
                     return Err(invalid("Mechanics act requires1..64 actions"));
                 }
+                self.runtime_input_open()?;
                 let document = self.simulation.mechanics.document.clone();
                 for action in actions {
                     action.validate(&document, &self.scene)?;
@@ -38,6 +39,9 @@ impl Engine {
                         return Err(error);
                     }
                 }
+                self.record_runtime(RuntimeCommand::Mechanics {
+                    actions: actions.clone(),
+                });
                 Ok(
                     json!({"queued":actions.len(),"apply_tick":self.simulation.tick + 1,
                     "last_event":self.simulation.mechanics.sequence}),

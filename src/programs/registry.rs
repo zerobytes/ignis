@@ -32,7 +32,7 @@ pub trait ShapeKind: Send + Sync {
 // ---------------------------------------------------------------- carriers
 
 /// Where a stage acts: a point, a direction and the targets there.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct Selection {
     pub point: Vec3,
     pub direction: Vec3,
@@ -96,13 +96,26 @@ pub struct ThrowSpec<'a> {
     pub rope: Option<(&'a str, Option<f32>)>,
 }
 
+/// Saved runs keep no compiled shape; restore takes it back from the carrier.
+pub struct Unrestored;
+impl ShapeOp for Unrestored {
+    fn contains(&self, _: Vec3, _: Vec3, _: Vec3) -> bool {
+        false
+    }
+}
+fn unrestored() -> Arc<dyn ShapeOp> {
+    Arc::new(Unrestored)
+}
+
 /// What follows a launch, driven by the runtime.
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub enum Persist {
     None,
     /// Pulses of `shape` every `every` ticks, `count` times.
     Pulses {
         every: u32,
         count: u32,
+        #[serde(skip, default = "unrestored")]
         shape: Arc<dyn ShapeOp>,
         filter: Filter,
         /// Fixed centre, or the entity it follows.
@@ -133,6 +146,10 @@ pub struct LaunchCx<'a> {
 
 pub trait CarrierOp: Send + Sync {
     fn launch(&self, world: &mut dyn World, cx: &LaunchCx<'_>) -> Result<Launched>;
+    /// The shape its pulses use, for runs restored from a save.
+    fn pulse_shape(&self) -> Option<Arc<dyn ShapeOp>> {
+        None
+    }
 }
 pub trait CarrierKind: Send + Sync {
     fn compile(&self, params: &serde_json::Value, scene: &Scene) -> Result<Arc<dyn CarrierOp>>;
@@ -626,6 +643,9 @@ impl CarrierKind for VolumeKind {
     }
 }
 impl CarrierOp for Volume {
+    fn pulse_shape(&self) -> Option<Arc<dyn ShapeOp>> {
+        Some(self.shape.clone())
+    }
     fn launch(&self, _: &mut dyn World, cx: &LaunchCx<'_>) -> Result<Launched> {
         let anchor = if self.aura {
             let who = if self.p.on_target {

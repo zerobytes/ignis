@@ -25,6 +25,32 @@ pub const MAX_INSTANCES: usize = 64;
 pub const MAX_PROPAGATION: usize = 8;
 /// Links that pass attributes along one path (propagation depth).
 pub const MAX_PROPAGATION_DEPTH: usize = 4;
+/// Named collision groups a document may use (bits 1..30).
+pub const MAX_COLLISION_GROUPS: usize = 30;
+/// Reserved group of every mechanics body (bit 32).
+pub const BODY_GROUP: &str = "body";
+/// Reserved group of scene colliders that declare nothing, once a document
+/// names any group (bit 31).
+pub const DEFAULT_GROUP: &str = "default";
+
+/// Collision membership and filter by named groups. Two colliders touch only
+/// when each belongs to a group the other does not ignore.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Collision {
+    #[serde(default)]
+    pub groups: Vec<String>,
+    #[serde(default)]
+    pub ignores: Vec<String>,
+}
+
+/// Collision groups of a scene entity (an actor, a door, a chair).
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct EntityCollision {
+    pub entity: String,
+    pub collision: Collision,
+}
 
 fn one() -> f64 {
     1.
@@ -226,6 +252,15 @@ impl LinkTemplate {
             min_length: min.max(0.01),
             max_length: max.max(min.max(0.01)),
             color: self.color,
+            bend_limit_degrees: match self.bend {
+                Angular::Free => None,
+                Angular::Locked => Some(0.),
+                Angular::Limit {
+                    min_degrees,
+                    max_degrees,
+                } => Some(min_degrees.abs().max(max_degrees.abs()).min(179.)),
+            },
+            bend_compliance: self.bend_compliance,
         }
     }
 }
@@ -282,6 +317,13 @@ pub struct Assembly {
     pub links: Vec<PlacedLink>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grip: Option<Grip>,
+    /// Parts of one instance touch each other (false: a chain of links that
+    /// must pass through itself, a folding tool).
+    #[serde(default = "yes", skip_serializing_if = "is_yes")]
+    pub self_collision: bool,
+}
+fn is_yes(v: &bool) -> bool {
+    *v
 }
 
 /// An assembly present when the simulation starts. Parts are named `{id}.{part}`
@@ -383,12 +425,12 @@ impl LinkTemplate {
             })
             && self.color.iter().all(|v| bounded(*v, 0., 1.))
             && if flexible {
-                // A chain has no orientation: no hinge, slider, torsion or spring.
+                // A chain has no orientation: no hinge, slider, torsion or spring;
+                // `bend` limits the angle between its segments.
                 self.hinge_axis.is_none()
                     && self.slide_axis.is_none()
                     && self.spring.is_none()
                     && self.twist == Angular::Free
-                    && !matches!(self.bend, Angular::Limit { .. })
                     && (d.max >= 0.01 || self.reel.is_some())
             } else {
                 true
@@ -397,7 +439,7 @@ impl LinkTemplate {
             Ok(())
         } else {
             Err(invalid(format!(
-                "Link template {}: segments0 or 2..256, 0<=min<=max<=10000m, compliance0..1, angle limits within ±180°, nonzero axes, hinge or slider (not both), reel0.01..10000m, propagation<=8 rules of labels with |factor|<=100; flexible links take no hinge, slider, spring, torsion or angle limits",
+                "Link template {}: segments0 or 2..256, 0<=min<=max<=10000m, compliance0..1, angle limits within ±180°, nonzero axes, hinge or slider (not both), reel0.01..10000m, propagation<=8 rules of labels with |factor|<=100; flexible links take no hinge, slider, spring or torsion (bend limits their bending)",
                 self.id
             )))
         }
@@ -423,6 +465,23 @@ impl super::Document {
             || !self.links.is_empty()
             || !self.assemblies.is_empty()
             || !self.instances.is_empty()
+            || !self.entity_collision.is_empty()
+            || self.body_templates.iter().any(|t| t.collision.is_some())
+    }
+    /// Named groups in bit order: declared names sorted, reserved ones apart.
+    pub fn collision_groups(&self) -> Vec<String> {
+        let mut names = BTreeSet::new();
+        let all = self
+            .body_templates
+            .iter()
+            .filter_map(|t| t.collision.as_ref())
+            .chain(self.entity_collision.iter().map(|e| &e.collision));
+        for c in all {
+            names.extend(c.groups.iter().chain(&c.ignores).cloned());
+        }
+        names.remove(BODY_GROUP);
+        names.remove(DEFAULT_GROUP);
+        names.into_iter().collect()
     }
 
     /// Validates sockets, link templates, placed links, assemblies and instances.
@@ -442,6 +501,39 @@ impl super::Document {
             return Err(invalid(
                 "Mechanics: sockets<=64, link templates<=64, links<=128, assemblies<=32, instances<=64",
             ));
+        }
+        let groups = self.collision_groups();
+        let mut entities = BTreeSet::new();
+        let collisions = self
+            .body_templates
+            .iter()
+            .filter_map(|t| t.collision.as_ref())
+            .chain(self.entity_collision.iter().map(|e| &e.collision));
+        for c in collisions {
+            if c.groups.len() > 8
+                || c.ignores.len() > 8
+                || !c.groups.iter().chain(&c.ignores).all(|g| label(g))
+            {
+                return Err(invalid("Collision: groups<=8 and ignores<=8, labels"));
+            }
+        }
+        if groups.len() > MAX_COLLISION_GROUPS || self.entity_collision.len() > 256 {
+            return Err(invalid(
+                "Collision: up to 30 named groups besides body and default; entity rules<=256",
+            ));
+        }
+        for e in &self.entity_collision {
+            if !entities.insert(e.entity.as_str())
+                || !scene
+                    .entities
+                    .iter()
+                    .any(|x| x.id == e.entity && x.body.is_some())
+            {
+                return Err(invalid(format!(
+                    "Entity collision {}: one rule per physical entity",
+                    e.entity
+                )));
+            }
         }
         let mut sockets = BTreeSet::new();
         for s in &self.sockets {

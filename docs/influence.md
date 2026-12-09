@@ -229,10 +229,11 @@ Um comando, `influence`, com `operation`:
 
 Referências a holders: `{"kind": "entity" | "body" | "medium", "id": "..."}`.
 
-Limitações deste marco, como na mecânica: barras próprias não entram em checkpoints, saves
-portáteis, multiplayer nem planeta (esses comandos recusam enquanto há documento de influência);
-`save_replay` recusa depois de `apply`/`fire`. O comando é só local e offline. Não há painel
-no editor ainda (MCP primeiro).
+Barras, agendas, recibos pendentes e contadores entram no checkpoint nativo (bit a bit) e no
+save portátil. `apply`/`fire` sem `dry_run` são gravados no replay no tick em que foram
+admitidos e reexecutados por `run_replay` (veja [links.md](links.md#persistência)). Multiplayer
+e planeta continuam recusados enquanto há documento de influência. O comando é só local e
+offline. Não há painel no editor ainda (MCP primeiro).
 
 ## Demo
 

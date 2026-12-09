@@ -36,6 +36,13 @@ pub(crate) struct Saved {
     dropped_events: u64,
     tick: u64,
     physical: Vec<Body>,
+    /// Mechanics in canonical form (poses, pins and joint frames).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    mechanics: Option<mechanics::Portable>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    influence: Option<crate::influence::runtime::Runtime>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    programs: Option<programs::Runtime>,
 }
 #[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -66,9 +73,9 @@ struct Body {
 }
 impl Simulation {
     pub(crate) fn portable_checkpoint(&self) -> Result<Saved> {
-        if !self.impulse.is_empty() || self.multibody.iter().next().is_some() {
+        if self.impulse.len() != self.mechanics_joints() || self.multibody.iter().next().is_some() {
             return Err(invalid(
-                "Portable save: joints have no canonical contract yet",
+                "Portable save: only mechanics link joints have a canonical contract",
             ));
         }
         let mut physical = Vec::with_capacity(self.handles.len());
@@ -150,6 +157,9 @@ impl Simulation {
             dropped_events: self.dropped_events,
             tick: self.tick,
             physical,
+            mechanics: self.portable_mechanics(),
+            influence: self.influence.is_active().then(|| self.influence.clone()),
+            programs: self.programs.is_active().then(|| self.programs.clone()),
         })
     }
 }
@@ -253,6 +263,18 @@ impl Saved {
         out.insert_surfaces();
         out.insert_aerodynamics();
         out.restore_wind_primaries(self.wind)?;
+        out.restore_portable_mechanics(self.mechanics)
+            .map_err(|e| invalid(format!("Portable save mechanics: {e}")))?;
+        match (self.influence, out.influence.is_active()) {
+            (Some(i), true) => out.influence.restore(i)?,
+            (None, false) => {}
+            _ => return Err(invalid("Portable save influence does not match the scene")),
+        }
+        match (self.programs, out.programs.is_active()) {
+            (Some(p), true) => out.programs.restore(p)?,
+            (None, false) => {}
+            _ => return Err(invalid("Portable save programs do not match the scene")),
+        }
         // Queries (including IK at prefix zero) must work before the first tick.
         // Publish bounds only; no simulation step, contacts or gameplay events.
         let params = IntegrationParameters {

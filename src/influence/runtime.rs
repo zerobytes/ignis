@@ -63,7 +63,7 @@ pub struct AdapterCause {
     pub instigator: Option<String>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct HolderState {
     /// Compiled holder index.
     pub holder: u16,
@@ -71,9 +71,12 @@ pub struct HolderState {
     pub bars: Vec<i64>,
 }
 
-#[derive(Default)]
+#[derive(Default, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Runtime {
+    /// Document and compiled tables are rebuilt from the scene on restore.
+    #[serde(skip)]
     pub document: Arc<Document>,
+    #[serde(skip)]
     pub compiled: Option<Arc<Compiled>>,
     pub holders: BTreeMap<HolderRef, HolderState>,
     pub receipts: VecDeque<Receipt>,
@@ -117,6 +120,31 @@ impl Runtime {
     }
     pub fn is_active(&self) -> bool {
         self.compiled.is_some()
+    }
+    /// Takes a saved state over this fresh runtime; document and tables stay.
+    pub fn restore(&mut self, mut saved: Runtime) -> crate::model::Result<()> {
+        if let Some(c) = &self.compiled {
+            for s in saved.holders.values() {
+                let Some(h) = c.holders.get(s.holder as usize) else {
+                    return Err(crate::model::invalid(
+                        "Saved influence does not match the scene",
+                    ));
+                };
+                if c.profiles[h.profile as usize].bars.len() != s.bars.len() {
+                    return Err(crate::model::invalid(
+                        "Saved influence does not match the scene",
+                    ));
+                }
+            }
+        } else if !saved.holders.is_empty() {
+            return Err(crate::model::invalid(
+                "Saved influence does not match the scene",
+            ));
+        }
+        saved.document = self.document.clone();
+        saved.compiled = self.compiled.clone();
+        *self = saved;
+        Ok(())
     }
     fn fresh(c: &Compiled, holder: u16) -> HolderState {
         let profile = &c.profiles[c.holders[holder as usize].profile as usize];
