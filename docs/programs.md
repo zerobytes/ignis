@@ -1,4 +1,4 @@
-# Programas de habilidade — Marcos 2, 5, 6, 7, 8 e 9 (cena 142, programas versão 6)
+# Programas de habilidade — Marcos 2, 5, 6, 7, 8, 9 e 10 (cena 142, programas versão 7)
 
 Este é o contrato implementado da camada L4 do [design de habilidades](design/abilities-architecture.md).
 Uma habilidade, um uso de item, um perigo ou uma interação são o mesmo objeto: um **programa**,
@@ -649,6 +649,64 @@ A recepção da influência (documento de influência versão 2) ganhou
 - tiro perfurante contra um alvo blindado, com e sem penetração.
 
 Roda com `python3 scripts/show_demo.py values`.
+
+## Corpo a corpo — Marco 10 (versão 7)
+
+Combos, defesas e reações a barra zerada exigem `version: 7`.
+
+### Combos
+
+`activation {kind: combo, window_ticks, steps}`, com `steps` de 2 a 8:
+
+- o primeiro aperto paga a recarga e dispara os estágios `start`;
+- cada aperto dentro de `window_ticks` do anterior dispara os estágios `when {kind: combo, step}`
+  do passo seguinte (e os `recast`), pagando os custos da fase `recast`;
+- um aperto pode trazer alvo, ponto ou direção novos, que valem para os passos seguintes;
+- depois do último passo, ou quando a janela fecha, o próximo aperto recomeça;
+- um ator bloqueado por status (atordoado) perde o resto do combo.
+
+`inspect` mostra o modo `combo {step, until}`.
+
+### Defesas
+
+Um status ganha `defense {kind, natures?, against_tags?, reduce, posture?, riposte_status?, consume}`.
+A janela é a duração do status. Um programa que aplica o status no próprio lançador (`select:
+caster`) é o botão de defesa.
+
+| `kind` | Efeito sobre a influência que subtrai |
+|---|---|
+| `block` | Reduz em `reduce` (0..1). A parte parada, vezes `posture.factor`, vira um pacote da natureza `posture.nature` contra a barra `posture.bar` do defensor |
+| `parry` | Para tudo e aplica `riposte_status` (por exemplo, atordoado) ao atacante |
+| `evade` | Para tudo: os i-frames |
+
+Detalhes:
+
+- `natures` restringe às naturezas listadas e às suas descendentes; vazio vale para todas;
+- `against_tags` restringe a programas com uma dessas tags;
+- `consume` remove o status depois da primeira defesa;
+- só vale para a influência entregue por programas; status e influência direta não passam por ela;
+- vale a defesa ativa mais antiga do alvo.
+
+Cada defesa gera o evento `defended`: `actor` é o atacante, `targets` é o defensor, `reason` é
+`blocked`, `parried` ou `evaded` e `value` é a quantidade parada.
+
+### Postura
+
+A postura é uma barra comum da influência (por exemplo `equilibrio`, com capacidade). A reação
+nova `on {kind: bar_zeroed, bar?}` dispara quando uma barra do portador chega a zero, e o alvo dela
+é quem causou. Um programa `reaction` com esse gatilho aplica o atordoamento ao portador: a postura
+quebrada.
+
+### Demo
+
+[`examples/program-melee.scene.json`](../examples/program-melee.scene.json) mostra:
+
+- combo de três passos: 10, 14 e 25;
+- escudo que segura 80%, com o equilíbrio caindo até quebrar e atordoar;
+- aparo que atordoa o atacante e corta o combo;
+- esquiva com i-frames e o golpe que acerta depois da janela.
+
+Roda com `python3 scripts/show_demo.py melee`.
 
 ## MCP
 

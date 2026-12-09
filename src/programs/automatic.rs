@@ -58,6 +58,12 @@ pub enum ReactionOn {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         tags: Vec<String>,
     },
+    /// Version 7: one of the holder's influence bars reached zero (posture
+    /// broken); any bar when absent. Its target is whoever caused it.
+    BarZeroed {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        bar: Option<String>,
+    },
 }
 fn subtract() -> Polarity {
     Polarity::Subtract
@@ -205,6 +211,7 @@ pub fn validate(d: &Document) -> Result<()> {
                         ReactionOn::EnteredMedium { tags } | ReactionOn::LeftMedium { tags } => {
                             tags.len() <= 16
                         }
+                        ReactionOn::BarZeroed { bar } => bar.as_ref().is_none_or(|b| label(b)),
                     }
             });
         if !ok {

@@ -32,15 +32,16 @@ pub use senses::{
     Sound, Stimulus,
 };
 pub use sources::{
-    Blocks, Form, Heading, Loadout, Modifier, Motion, Mover, ObjectRef, ObjectSource, ParameterSet,
-    Patch, PatchKind, PatchOp, Pulse, Requires, Source, Stacking, Status,
+    Blocks, Defense, DefenseKind, Form, Heading, Loadout, Modifier, Motion, Mover, ObjectRef,
+    ObjectSource, ParameterSet, Patch, PatchKind, PatchOp, PostureCost, Pulse, Requires, Source,
+    Stacking, Status,
 };
 
 /// Version 2 adds sources, patches, statuses, objects, loadouts, program
 /// requirements and the status, dispel and displace effects. Version 3 adds
 /// stimuli, decision fields, cast movement, interruption, perception
 /// modifiers and player control slots.
-pub const VERSION: u16 = 6;
+pub const VERSION: u16 = 7;
 pub const SCENE_VERSION: u32 = 142;
 pub const MAX_PROGRAMS: usize = 64;
 pub const MAX_STAGES: usize = 16;
@@ -223,6 +224,11 @@ pub enum Activation {
     /// Version 5: `start` stages run when the program's `reaction` happens to
     /// its holder. Cannot be activated by hand.
     Reaction,
+    /// Version 7: a combo. The first press fires `start`; each press within
+    /// `window_ticks` of the last fires the next step's `combo {step}` stages
+    /// (2..`steps`). After the last step, or when the window closes, the next
+    /// press starts over (and pays the cooldown).
+    Combo { window_ticks: u32, steps: u8 },
 }
 fn one_u8() -> u8 {
     1
@@ -356,6 +362,10 @@ pub enum Trigger {
     Release,
     Pulse,
     Recast,
+    /// Version 7: step `step` (2..) of a combo activation.
+    Combo {
+        step: u8,
+    },
     /// The parent's body hit something (`hit`: anything, an actor, or a
     /// surface that is not an actor).
     Impact {
@@ -398,7 +408,7 @@ impl Trigger {
             Self::Start => Some(Phase::Start),
             Self::Release => Some(Phase::Release),
             Self::Pulse => Some(Phase::Pulse),
-            Self::Recast => Some(Phase::Recast),
+            Self::Recast | Self::Combo { .. } => Some(Phase::Recast),
             _ => None,
         }
     }
@@ -938,6 +948,9 @@ pub enum EventKind {
     StatusRemoved,
     StatusRefused,
     Displaced,
+    /// Version 7: a defensive status changed a delivery (`reason`: evaded,
+    /// parried or blocked; `targets`: the attacker).
+    Defended,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
@@ -1011,6 +1024,17 @@ impl Document {
         self.statuses.iter().find(|s| s.id == id)
     }
     /// Uses version-2 pieces.
+    /// Version-7 melee: combos, defensive statuses, bar-zeroed reactions.
+    pub fn uses_melee(&self) -> bool {
+        self.statuses.iter().any(|s| s.defense.is_some())
+            || self.programs.iter().any(|p| {
+                matches!(p.activation, Activation::Combo { .. })
+                    || matches!(
+                        p.reaction.as_ref().map(|r| &r.on),
+                        Some(ReactionOn::BarZeroed { .. })
+                    )
+            })
+    }
     /// Version-6 values (curves, random, chance, geometry) or body scatter.
     pub fn uses_rich_values(&self) -> bool {
         let programs = serde_json::to_value(&self.programs).unwrap_or_default();
@@ -1093,11 +1117,12 @@ impl Document {
             || (self.version < 4 && self.uses_flight())
             || (self.version < 5 && automatic::uses(self))
             || (self.version < 6 && self.uses_rich_values())
+            || (self.version < 7 && self.uses_melee())
             || self.programs.len() > MAX_PROGRAMS
             || self.grants.len() > MAX_GRANTS
         {
             return Err(invalid(
-                "Programs version1..4 (sources, patches, statuses and their effects need 2; stimuli, decision, cast movement, interruption, perception and controls need 3; sweeps, multiple bodies, guidance and flight stimuli need 4; passives, reactions, marks, status filters and listeners need 5; curves, random, chance, distance and hit height values and body scatter need 6), programs<=64, grants<=64",
+                "Programs version1..4 (sources, patches, statuses and their effects need 2; stimuli, decision, cast movement, interruption, perception and controls need 3; sweeps, multiple bodies, guidance and flight stimuli need 4; passives, reactions, marks, status filters and listeners need 5; curves, random, chance, distance and hit height values and body scatter need 6; combos, defenses and bar-zeroed reactions need 7), programs<=64, grants<=64",
             ));
         }
         let mut ids = BTreeSet::new();
@@ -1159,6 +1184,10 @@ impl Program {
                 max_recasts,
             } => (1..=TICKS).contains(&window_ticks) && (1..=16).contains(&max_recasts),
             Activation::Passive { pulse_ticks } => pulse_ticks <= TICKS,
+            Activation::Combo {
+                window_ticks,
+                steps,
+            } => (1..=TICKS).contains(&window_ticks) && (2..=8).contains(&steps),
             Activation::Reaction => true,
         };
         if !label(&self.id)
@@ -1237,7 +1266,13 @@ impl Program {
                         Activation::Channel { .. } | Activation::Toggle { .. }
                     ) || matches!(self.activation, Activation::Passive { pulse_ticks } if pulse_ticks > 0)
                 }
-                Some(Phase::Recast) => matches!(self.activation, Activation::Recast { .. }),
+                Some(Phase::Recast) => match (&s.when, self.activation) {
+                    (Trigger::Combo { step }, Activation::Combo { steps, .. }) => {
+                        (2..=steps).contains(step)
+                    }
+                    (Trigger::Combo { .. }, _) => false,
+                    (_, a) => matches!(a, Activation::Recast { .. } | Activation::Combo { .. }),
+                },
                 None => true,
             };
             if root != phase.is_some() || !phase_ok {

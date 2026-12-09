@@ -130,6 +130,25 @@ impl Simulation {
                 .get(&r.packet)
                 .copied()
                 .unwrap_or(0);
+            // Bars that reached zero (posture broken).
+            for b in r.bars.iter().filter(|b| b.before > 0 && b.after <= 0) {
+                let Some(h) = entity(&b.holder) else {
+                    continue;
+                };
+                let bar = b.bar.clone();
+                triggers.push(Trigger {
+                    other: instigator.clone().filter(|i| *i != h),
+                    holder: h,
+                    key: format!("z{}.{}", r.packet, b.bar),
+                    chain,
+                    matches: Box::new(move |on| match on {
+                        ReactionOn::BarZeroed { bar: want } => {
+                            want.as_ref().is_none_or(|w| *w == bar)
+                        }
+                        _ => false,
+                    }),
+                });
+            }
             if let Some(t) = &target {
                 let s = sum.clone();
                 triggers.push(Trigger {
