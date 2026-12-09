@@ -98,7 +98,7 @@ carga, a rejeição é `no_charges`.
 | `kind` | Dispara quando |
 |---|---|
 | `start`, `release`, `pulse`, `recast` | A fase da ativação acontece (só raízes) |
-| `impact {min_speed}` | O corpo do pai bate em algo, com velocidade relativa ≥ `min_speed`. O ponto e o alvo do impacto viram a seleção herdada |
+| `impact {min_speed, hit}` | O corpo do pai bate em algo, com velocidade relativa ≥ `min_speed`. `hit` é `any` (padrão), `actor` ou `surface`. O ponto e o alvo do impacto viram a seleção herdada |
 | `entered_medium {tags}`, `left_medium {tags}` | O corpo do pai entra ou sai de um meio com alguma das tags (vazio = qualquer) |
 | `fuse` | A espoleta do corpo do pai disparou |
 | `expired` | O corpo do pai atingiu o tempo de vida |
@@ -136,6 +136,7 @@ formas direcionais (cone, linha, cápsula e caixa) seguem a direção da seleç�
 | `instant` (padrão) | Na hora, aos alvos ou ao ponto da seleção |
 | `ray {range, offset}` | Hitscan pela consulta física. Entrega ao primeiro ator ou superfície atingidos |
 | `body {template, speed, offset, pitch_degrees, rope}` | Lança um corpo da mecânica (detalhes abaixo) |
+| `assembly {assembly, speed, offset, pitch_degrees, tether}` | Lança uma Assembly da mecânica (lâmina, nunchaku). O impacto de qualquer parte é uma entrega. O `tether` prende uma parte ao socket do ator com um Link e pode ser recolhido por `reel`. Contrato em [links.md](links.md) |
 | `volume {shape, every_ticks, pulses, filter}` | Volume parado no ponto, que pulsa sobre quem estiver dentro |
 | `aura {shape, every_ticks, pulses, on_target, filter}` | Volume que acompanha o ator, ou o primeiro alvo com `on_target` |
 | `chain {jumps, radius, falloff, delay_ticks, filter}` | Entrega ao primeiro alvo e salta para o próximo alvo novo mais próximo dentro de `radius`, a cada `delay_ticks`. A magnitude é multiplicada por `falloff` a cada salto |
@@ -157,7 +158,7 @@ arrasto, quique, espoleta e tempo de vida, como o template definir.
 |---|---|
 | `influence {components}` | Um pacote de influência por alvo (componentes como em [influence.md](influence.md)) |
 | `impulse {strength, direction}` | Impulso em corpos dinâmicos. `direction` é `away` (padrão), `along` ou `up` |
-| `reel {stage, speed}` | Recolhe a corda do corpo lançado pelo estágio indicado, na mesma execução |
+| `reel {stage, speed}` | Recolhe a corda do corpo, ou o tether da Assembly, lançado pelo estágio indicado, na mesma execução |
 | `signal {name}` | Evento nomeado: dispara os estágios `event {name}` armados na mesma execução e aparece em `events` |
 
 Os pacotes de influência carregam:
@@ -308,7 +309,6 @@ Para o anzol, use `activate` com `direction: [0.6,0,-0.8]`, avance ~150 ticks (o
   multiplayer. Cenas com programas recusam essas operações, como as de influência.
 - `ray` entrega a atores e superfícies, mas não a corpos da mecânica.
 - O `impulse` só move corpos dinâmicos. Atores cinemáticos (NPCs) não são empurrados.
-- Montagens (corpo + corrente + corpo) ainda não existem como portador. Elas dependem do Marco 3.
 - Habilidades planas pela rota antiga continuam com os recibos do executor
   (`damage_components`), como descrito em [influence.md](influence.md). Recibo de influência por
   componente só existe para programas.

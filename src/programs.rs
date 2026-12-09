@@ -258,6 +258,18 @@ pub struct Stage {
 
 /// When a stage fires. Activation triggers are for root stages; the others are
 /// for stages armed by a parent and refer to what the parent carries.
+/// What an impact must have hit.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Hit {
+    #[default]
+    Any,
+    /// An NPC, player or anything with vitality.
+    Actor,
+    /// Anything else: ground, walls, props.
+    Surface,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Trigger {
@@ -266,10 +278,13 @@ pub enum Trigger {
     Release,
     Pulse,
     Recast,
-    /// The parent's body hit something.
+    /// The parent's body hit something (`hit`: anything, an actor, or a
+    /// surface that is not an actor).
     Impact {
         #[serde(default)]
         min_speed: f32,
+        #[serde(default)]
+        hit: Hit,
     },
     /// The parent's body entered a medium carrying one of `tags` (any when empty).
     EnteredMedium {
@@ -480,6 +495,21 @@ pub enum Carrier {
         #[serde(default)]
         filter: Filter,
     },
+    /// Launches a mechanics assembly (blade and chain, bola, nunchaku). Every
+    /// part's impact is a delivery. With `tether`, a link of that template
+    /// holds the part to the caster (a kusarigama chain in the hand); `reel`
+    /// effects pull it in.
+    Assembly {
+        assembly: String,
+        /// m/s for every part; may read `charge`.
+        speed: Value,
+        #[serde(default)]
+        offset: [f32; 3],
+        #[serde(default)]
+        pitch_degrees: f32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tether: Option<Tether>,
+    },
     /// Adapter for flat ability definitions: the existing executor runs the slot.
     Legacy { definition: String },
     Custom {
@@ -494,6 +524,7 @@ impl Carrier {
             Self::Instant => "instant",
             Self::Ray { .. } => "ray",
             Self::Body { .. } => "body",
+            Self::Assembly { .. } => "assembly",
             Self::Volume { .. } => "volume",
             Self::Aura { .. } => "aura",
             Self::Chain { .. } => "chain",
@@ -501,6 +532,20 @@ impl Carrier {
             Self::Custom { name, .. } => name,
         }
     }
+}
+
+/// A link from the caster (a socket, or its centre) to one part of a launched assembly.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Tether {
+    /// Mechanics link template.
+    pub template: String,
+    pub part: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub socket: Option<String>,
+    /// Line available to pay out; defaults to the template's maximum.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub length: Option<f32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
@@ -830,7 +875,7 @@ impl Program {
                 return err(&format!("stage {}: effects<=8, next<=8 known stages", s.id));
             }
             match &s.when {
-                Trigger::Impact { min_speed } if !bounded(*min_speed, 0., 10000.) => {
+                Trigger::Impact { min_speed, .. } if !bounded(*min_speed, 0., 10000.) => {
                     return err("impact min_speed0..10000");
                 }
                 Trigger::EnteredMedium { tags } | Trigger::LeftMedium { tags }
@@ -865,10 +910,19 @@ impl Program {
                 reg.effect(e, scene)?;
                 if let Effect::Reel { stage, .. } = e {
                     let ok = self.stage(stage).is_some_and(|k| {
-                        matches!(&self.stages[k].carrier, Carrier::Body { rope: Some(_), .. })
+                        matches!(
+                            &self.stages[k].carrier,
+                            Carrier::Body { rope: Some(_), .. }
+                                | Carrier::Assembly {
+                                    tether: Some(_),
+                                    ..
+                                }
+                        )
                     });
                     if !ok {
-                        return err("reel names a stage whose body carrier has a rope");
+                        return err(
+                            "reel names a stage whose body carrier has a rope or whose assembly carrier has a tether",
+                        );
                     }
                 }
             }

@@ -89,6 +89,8 @@ pub struct Runtime {
     pub explicit_total: u64,
     /// Any bar changed since the simulation started (checkpoints refuse it).
     pub touched: bool,
+    /// Attributes merged with what links pass on (rings, held weapons), per tick.
+    pub linked: BTreeMap<HolderRef, BTreeMap<String, f64>>,
 }
 
 impl Runtime {
@@ -149,6 +151,9 @@ impl Runtime {
         r: &HolderRef,
         store: &dyn Store,
     ) -> Option<&BTreeMap<String, f64>> {
+        if let Some(a) = self.linked.get(r) {
+            return Some(a);
+        }
         let c = self.compiled.as_ref()?;
         self.holder_index(r, store)
             .map(|h| &c.holders[h].attributes)

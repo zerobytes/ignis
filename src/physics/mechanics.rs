@@ -10,6 +10,10 @@ use crate::mechanics::{
 use glam::Vec3;
 use std::sync::Arc;
 
+#[path = "mechanics_links.rs"]
+mod links;
+pub(crate) use links::{Carried, Instance, Link};
+
 const GRAVITY: Vec3 = Vec3::new(0., -9.81, 0.);
 const ROPE_ITERATIONS: usize = 2;
 
@@ -43,10 +47,11 @@ pub(crate) struct Body {
 }
 
 #[derive(Clone, Debug)]
-enum End {
+pub(crate) enum End {
     Fixed(Vec3),
     Entity { id: String, offset: Vec3 },
-    Body(String),
+    /// A mechanics body plus an offset in its frame.
+    Body(String, Vec3),
     Free,
 }
 
@@ -62,7 +67,8 @@ pub(crate) struct Rope {
     payout: f32,
     start: End,
     end: End,
-    attachments: Vec<(String, usize)>,
+    /// Body, particle index, sliding along the line.
+    attachments: Vec<(String, usize, bool)>,
     /// Segment index that no longer holds (rope broke there).
     cut: Option<usize>,
     tension: f32,
@@ -81,6 +87,14 @@ pub(crate) struct Runtime {
     pub dropped: u64,
     /// Actions admitted since the simulation started; replay export refuses them.
     pub actions_total: u64,
+    /// Joint and chain links (chains also own a rope with the same ID).
+    pub links: Vec<Link>,
+    /// Assembly instances and the bodies they own.
+    pub instances: Vec<Instance>,
+    /// Scene entities that were held: their impacts become events.
+    pub carried: Vec<Carried>,
+    /// Index of the first rope template derived from a link template.
+    pub link_ropes: usize,
 }
 
 /// Binding of a rope particle to something outside the rope.
@@ -183,9 +197,10 @@ impl Simulation {
             .collect()
     }
     pub(crate) fn insert_mechanics(&mut self) {
-        let document = self.scene.mechanics.clone();
+        let (document, link_ropes) = links::runtime_document(&self.scene.mechanics);
         self.mechanics = Runtime {
             document: document.clone(),
+            link_ropes,
             ..Default::default()
         };
         if document.is_empty() {
@@ -217,17 +232,31 @@ impl Simulation {
                 template,
                 r.length,
                 r.length,
-                end(&r.start),
-                end(&r.end),
+                self.resolve_end(&r.start).unwrap_or(End::Free),
+                self.resolve_end(&r.end).unwrap_or(End::Free),
                 &r.attachments,
             );
         }
+        self.insert_links();
     }
     fn spawn_body(
         &mut self,
         id: &str,
         template: usize,
         position: Vec3,
+        velocity: Vec3,
+        ignore: Option<RigidBodyHandle>,
+        fixed: bool,
+    ) {
+        self.spawn_body_rotated(id, template, position, glam::Quat::IDENTITY, velocity, ignore, fixed);
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn spawn_body_rotated(
+        &mut self,
+        id: &str,
+        template: usize,
+        position: Vec3,
+        rotation: glam::Quat,
         velocity: Vec3,
         ignore: Option<RigidBodyHandle>,
         fixed: bool,
@@ -242,6 +271,7 @@ impl Simulation {
             let handle = self.bodies.insert(
                 builder
                     .translation(na(position))
+                    .rotation(na(rotation.to_scaled_axis()))
                     .linvel(na(velocity))
                     .gravity_scale(t.gravity_scale)
                     .ccd_enabled(true)
@@ -307,7 +337,7 @@ impl Simulation {
             .iter()
             .map(|at| {
                 let i = ((at.at / payout).clamp(0., 1.) * (n - 1) as f32).round() as usize;
-                (at.body.clone(), i)
+                (at.body.clone(), i, at.slide)
             })
             .collect();
         self.mechanics.ropes.push(Rope {
@@ -335,10 +365,13 @@ impl Simulation {
                 let b = &self.bodies[*h];
                 v3(b.translation()) + v3(&(b.rotation() * na(*offset)))
             }),
-            End::Body(id) => {
+            End::Body(id, offset) => {
                 let b = &self.mechanics.bodies[self.mechanics.body_index(id)?];
                 Some(match b.handle {
-                    Some(h) => v3(self.bodies[h].translation()),
+                    Some(h) => {
+                        let body = &self.bodies[h];
+                        v3(body.translation()) + v3(&(body.rotation() * na(*offset)))
+                    }
                     None => b.position,
                 })
             }
@@ -362,14 +395,14 @@ impl Simulation {
         match end {
             End::Fixed(p) => Some(Bind::Fixed(*p)),
             End::Entity { id, offset } => self.handles.get(id).map(|h| body(*h, *offset)),
-            End::Body(id) => {
+            End::Body(id, local) => {
                 let b = &self.mechanics.bodies[self.mechanics.body_index(id)?];
                 match (b.stuck, b.handle) {
                     (Some(Stuck::Fixed), Some(h)) => {
                         Some(Bind::Fixed(v3(self.bodies[h].translation())))
                     }
                     (Some(Stuck::Body { handle, offset }), _) => Some(body(handle, offset)),
-                    (None, Some(h)) => Some(body(h, Vec3::ZERO)),
+                    (None, Some(h)) => Some(body(h, *local)),
                     (_, None) => Some(Bind::Fixed(b.position)),
                 }
             }
@@ -427,7 +460,7 @@ impl Simulation {
                     && rope.as_ref().is_none_or(|rope| {
                         r.ropes.iter().filter(|r| !r.remove).count() < m::MAX_ROPES
                             && match &rope.anchor {
-                                Anchor::Body { id } => r.body_index(id).is_some(),
+                                Anchor::Body { id, .. } => r.body_index(id).is_some(),
                                 _ => true,
                             }
                             && rope.attachments.iter().all(|a| {
@@ -436,13 +469,20 @@ impl Simulation {
                             })
                     })
             }
-            Action::Reel { rope, .. } | Action::Release { rope, .. } => {
-                r.rope_index(rope).is_some()
+            Action::Reel { rope, .. } => {
+                r.rope_index(rope).is_some() || r.link_index(rope).is_some()
             }
+            Action::Release { rope, .. } => r.rope_index(rope).is_some(),
             Action::Remove { id } => r.body_index(id).is_some() || r.rope_index(id).is_some(),
-            Action::Impulse { body, .. } => r
-                .body_index(body)
-                .is_some_and(|i| r.bodies[i].handle.is_some()),
+            Action::Impulse { body, .. } => {
+                r.body_index(body)
+                    .is_some_and(|i| r.bodies[i].handle.is_some())
+                    || self
+                        .handles
+                        .get(body)
+                        .is_some_and(|h| self.bodies[*h].is_dynamic())
+            }
+            other => self.admit_link_action(other),
         };
         if !ok {
             return Err(invalid(
@@ -518,7 +558,7 @@ impl Simulation {
                             .position(|t| t.id == rope.template)
                             .expect("validated");
                         let t = &self.mechanics.document.rope_templates[ri];
-                        let anchor = end(&rope.anchor);
+                        let anchor = self.resolve_end(&rope.anchor).unwrap_or(End::Free);
                         let distance = self.end_position(&anchor).map_or(0., |p| p.distance(start));
                         let payout = rope
                             .length
@@ -532,7 +572,7 @@ impl Simulation {
                             initial,
                             payout,
                             anchor,
-                            End::Body(id.clone()),
+                            End::Body(id.clone(), Vec3::ZERO),
                             &rope.attachments,
                         );
                     }
@@ -540,6 +580,9 @@ impl Simulation {
                 Action::Reel { rope, speed } => {
                     if let Some(i) = self.mechanics.rope_index(&rope) {
                         self.mechanics.ropes[i].reel = speed;
+                    }
+                    if let Some(i) = self.mechanics.link_index(&rope) {
+                        self.mechanics.links[i].reel = speed;
                     }
                 }
                 Action::Release { rope, end: which } => {
@@ -558,15 +601,34 @@ impl Simulation {
                         self.mechanics.ropes[i].remove = true;
                     }
                 }
-                Action::Impulse { body, impulse } => {
-                    if let Some(h) = self
+                Action::Impulse {
+                    body,
+                    impulse,
+                    at,
+                    angular,
+                } => {
+                    let handle = self
                         .mechanics
                         .body_index(&body)
                         .and_then(|i| self.mechanics.bodies[i].handle)
-                    {
-                        self.bodies[h].apply_impulse(na(Vec3::from(impulse)), true);
+                        .or_else(|| self.handles.get(&body).copied());
+                    if let Some(h) = handle {
+                        let b = &mut self.bodies[h];
+                        match at {
+                            Some(at) => {
+                                let p = v3(b.translation()) + v3(&(b.rotation() * na(Vec3::from(at))));
+                                b.apply_impulse_at_point(
+                                    na(Vec3::from(impulse)),
+                                    point![p.x, p.y, p.z],
+                                    true,
+                                );
+                            }
+                            None => b.apply_impulse(na(Vec3::from(impulse)), true),
+                        }
+                        b.apply_torque_impulse(na(Vec3::from(angular)), true);
                     }
                 }
+                other => self.apply_link_action(other),
             }
         }
     }
@@ -646,11 +708,18 @@ impl Simulation {
             };
             body.apply_impulse(na(impulse), true);
         }
+        self.links_before_step(dt);
         self.solve_ropes(dt, document.rope_substeps as usize);
+        self.slide_attachments(dt);
         // Velocity entering the Rapier step: impacts are changes the step adds beyond gravity.
         for b in &mut self.mechanics.bodies {
             if let Some(h) = b.handle {
                 b.last_velocity = v3(self.bodies[h].linvel());
+            }
+        }
+        for c in &mut self.mechanics.carried {
+            if let Some(b) = self.bodies.get(c.handle) {
+                c.last_velocity = v3(b.linvel());
             }
         }
     }
@@ -673,8 +742,11 @@ impl Simulation {
                 rope.payout = rope.length;
             } else if rope.length < rope.payout {
                 // Free spool: give line while the rope is pulled taut.
+                // The spool runs ahead of the ends by what they travel this tick, so a
+                // cast is not braked by its own line.
                 let span: f32 = rope.x.windows(2).map(|w| w[0].distance(w[1])).sum();
-                rope.length = span.clamp(rope.length, rope.payout);
+                let ahead = rope.v[0].length().max(rope.v[n - 1].length()) * dt;
+                rope.length = (span + ahead).clamp(rope.length, rope.payout);
             }
             // A winch stalls under a load above its force; paying out never stalls.
             let stalled = rope.reel > 0. && t.reel_force.is_some_and(|f| rope.tension > f);
@@ -692,8 +764,11 @@ impl Simulation {
             if let Some(b) = self.bind(&rope.end) {
                 binds.push((n - 1, b));
             }
-            for (body, i) in &rope.attachments {
-                if let Some(b) = self.bind(&End::Body(body.clone())) {
+            for (body, i, slide) in &rope.attachments {
+                if *slide {
+                    continue;
+                }
+                if let Some(b) = self.bind(&End::Body(body.clone(), Vec3::ZERO)) {
                     binds.push((*i, b));
                 }
             }
@@ -1162,6 +1237,7 @@ impl Simulation {
                 e.mass = mass;
             }
         }
+        self.links_after_step(tick);
         self.remove_mechanics(tick);
     }
 
@@ -1226,11 +1302,11 @@ impl Simulation {
         self.mechanics.bodies.retain(|b| !b.remove);
         for r in &mut self.mechanics.ropes {
             for e in [&mut r.start, &mut r.end] {
-                if matches!(e, End::Body(id) if removed.contains(id)) {
+                if matches!(e, End::Body(id, _) if removed.contains(id)) {
                     *e = End::Free;
                 }
             }
-            r.attachments.retain(|(b, _)| !removed.contains(b));
+            r.attachments.retain(|(b, _, _)| !removed.contains(b));
         }
         let ropes: Vec<(String, Vec<String>, Vec3)> = self
             .mechanics
@@ -1250,6 +1326,7 @@ impl Simulation {
             self.mechanics
                 .push(tick, EventKind::Removed, &id, &tags, None, position, 0.);
         }
+        self.links_removed(tick, &removed);
     }
 
     pub(crate) fn mechanics_boxes(&self, out: &mut Vec<crate::render::RenderBox>) {
@@ -1279,6 +1356,37 @@ impl Simulation {
         }
         for b in &self.mechanics.bodies {
             let t = &document.body_templates[b.template];
+            // Boxes have no rotation in the renderer: an elongated rigid box is drawn
+            // as cubes along its turned long axis (sticks, rods, blades).
+            if let (Some(h), m::Shape::Box { half_extents }) = (b.handle, t.shape) {
+                let half = Vec3::from(half_extents);
+                let long = half.max_element();
+                let thin = half.min_element().max(0.005);
+                if long > 2.5 * thin {
+                    let body = &self.bodies[h];
+                    let axis = if half.x == long {
+                        Vec3::X
+                    } else if half.y == long {
+                        Vec3::Y
+                    } else {
+                        Vec3::Z
+                    };
+                    let world = v3(&(body.rotation() * na(axis)));
+                    let center = v3(body.translation());
+                    let side = (half.x + half.y + half.z - long).max(0.01);
+                    let count = ((2. * long / side.max(0.01)).ceil() as usize).clamp(2, 48);
+                    for k in 0..count {
+                        let f = (k as f32 + 0.5) / count as f32 * 2. - 1.;
+                        out.push(crate::render::RenderBox {
+                            geometry,
+                            position: (center + world * long * f).to_array(),
+                            size: [side; 3],
+                            color: t.color,
+                        });
+                    }
+                    continue;
+                }
+            }
             let (position, size) = match b.handle {
                 Some(h) => (
                     v3(self.bodies[h].translation()),
@@ -1296,6 +1404,7 @@ impl Simulation {
                 color: t.color,
             });
         }
+        self.link_boxes(out);
         for r in &self.mechanics.ropes {
             let t = &document.rope_templates[r.template];
             let size = (t.radius * 2.).max(0.025);
@@ -1352,7 +1461,7 @@ impl Simulation {
         let end_label = |e: &End| match e {
             End::Fixed(p) => json!({"kind":"point","position":p.to_array()}),
             End::Entity { id, .. } => json!({"kind":"entity","id":id}),
-            End::Body(id) => json!({"kind":"body","id":id}),
+            End::Body(id, _) => json!({"kind":"body","id":id}),
             End::Free => json!({"kind":"free"}),
         };
         let ropes: Vec<_> = self
@@ -1365,25 +1474,16 @@ impl Simulation {
                 json!({"id":r.id,"template":t.id,"tags":t.tags,"length":r.length,"actual_length":span,
                     "reel_speed":r.reel,"tension_n":r.tension,"broken":r.cut.is_some(),
                     "start":end_label(&r.start),"end":end_label(&r.end),
-                    "attachments":r.attachments.iter().map(|(b,i)|json!({"body":b,"particle":i})).collect::<Vec<_>>(),
+                    "attachments":r.attachments.iter().map(|(b,i,slide)|json!({"body":b,"particle":i,"slide":slide})).collect::<Vec<_>>(),
                     "points":r.x.iter().map(|p|p.to_array()).collect::<Vec<_>>()})
             })
             .collect();
         json!({"active":self.mechanics.is_active(),"tick":self.tick,"bodies":bodies,"ropes":ropes,
             "media":document.media.iter().map(|m|json!({"id":m.id,"tags":m.tags})).collect::<Vec<_>>(),
             "pending_actions":self.mechanics.pending.len(),"last_event":self.mechanics.sequence,
-            "retained_events":self.mechanics.events.len(),"dropped_events":self.mechanics.dropped})
+            "retained_events":self.mechanics.events.len(),"dropped_events":self.mechanics.dropped,
+            "links":self.inspect_links(),"instances":self.mechanics.instances.iter().map(|i|json!({"id":i.id,"assembly":document.assemblies[i.assembly].id,"bodies":i.bodies})).collect::<Vec<_>>(),
+            "carried":self.mechanics.carried.iter().map(|c|json!({"entity":c.entity,"instigator":c.instigator})).collect::<Vec<_>>()})
     }
 }
 
-fn end(anchor: &Anchor) -> End {
-    match anchor {
-        Anchor::Point { position } => End::Fixed(Vec3::from(*position)),
-        Anchor::Entity { id, offset } => End::Entity {
-            id: id.clone(),
-            offset: Vec3::from(*offset),
-        },
-        Anchor::Body { id } => End::Body(id.clone()),
-        Anchor::Free => End::Free,
-    }
-}

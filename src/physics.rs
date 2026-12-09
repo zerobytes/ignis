@@ -1209,6 +1209,7 @@ impl Simulation {
             .cleanup(&self.actors, &self.vitality, self.tick);
         self.vitality.state.died_this_tick = crate::actor_set::ActorSet::EMPTY;
         self.vitality.state.revived_this_tick = crate::actor_set::ActorSet::EMPTY;
+        self.propagate_link_attributes();
         self.step_influence();
         self.step_programs();
         if !self.routines.is_empty() {

@@ -9,8 +9,17 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, sync::Arc};
 
-pub const VERSION: u16 = 1;
+pub mod links;
+pub use links::{
+    Angular, Assembly, Distance, Flow, GrabSpec, Grip, LinkTemplate, Part, PlacedAssembly,
+    PlacedLink, Propagation, Reel, Socket, Spring,
+};
+
+/// Version 2 adds sockets, links and assemblies; version-1 documents still load.
+pub const VERSION: u16 = 2;
 pub const SCENE_VERSION: u32 = 140;
+/// Sockets, links and assemblies require this scene version.
+pub const LINKS_SCENE_VERSION: u32 = 142;
 pub const MAX_MEDIA: usize = 32;
 pub const MAX_TEMPLATES: usize = 64;
 pub const MAX_BODIES: usize = 256;
@@ -92,6 +101,21 @@ pub struct Document {
     /// Ropes present when the simulation starts.
     #[serde(default)]
     pub ropes: Vec<PlacedRope>,
+    /// Named points on scene entities (hands, belt, muzzle).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sockets: Vec<Socket>,
+    /// Parametric links: rope, chain, rod, hinge, spring, slider, weld.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub link_templates: Vec<LinkTemplate>,
+    /// Links present when the simulation starts.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub links: Vec<PlacedLink>,
+    /// Graphs of bodies and links authored as one object.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub assemblies: Vec<Assembly>,
+    /// Assemblies present when the simulation starts.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub instances: Vec<PlacedAssembly>,
 }
 impl Default for Document {
     fn default() -> Self {
@@ -104,6 +128,11 @@ impl Default for Document {
             rope_templates: vec![],
             bodies: vec![],
             ropes: vec![],
+            sockets: vec![],
+            link_templates: vec![],
+            links: vec![],
+            assemblies: vec![],
+            instances: vec![],
         }
     }
 }
@@ -290,8 +319,14 @@ pub enum Anchor {
         #[serde(default)]
         offset: [f32; 3],
     },
-    /// A mechanics body (placed or thrown) by its instance ID.
-    Body { id: String },
+    /// A mechanics body (placed or thrown) by its instance ID, plus an offset in its frame.
+    Body {
+        id: String,
+        #[serde(default)]
+        offset: [f32; 3],
+    },
+    /// A named socket of a scene entity (a hand).
+    Socket { entity: String, name: String },
     /// Free end.
     Free,
 }
@@ -303,6 +338,9 @@ pub struct Attachment {
     pub body: String,
     /// Distance from the rope start, metres. Clamped to the rope.
     pub at: f32,
+    /// Slide along the line instead of holding one place (a float, a bead).
+    #[serde(default)]
+    pub slide: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
@@ -387,8 +425,37 @@ pub enum Action {
     Release { rope: String, end: RopeEnd },
     /// Remove a body or a rope.
     Remove { id: String },
-    /// Add an instantaneous impulse to a body, N·s.
-    Impulse { body: String, impulse: [f32; 3] },
+    /// Add an instantaneous impulse to a body, N·s. With `at` (body frame) it
+    /// also turns the body; `angular` adds an angular impulse, N·m·s.
+    Impulse {
+        body: String,
+        impulse: [f32; 3],
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<[f32; 3]>,
+        #[serde(default)]
+        angular: [f32; 3],
+    },
+    /// Instantiate an assembly: parts `{id}.{part}`, links `{id}.{link}`.
+    Spawn {
+        id: String,
+        assembly: String,
+        position: [f32; 3],
+        #[serde(default)]
+        rotation: [f32; 3],
+        #[serde(default)]
+        velocity: [f32; 3],
+        /// Entity credited with what the parts hit (the thrower).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        instigator: Option<String>,
+    },
+    /// Create a link between two anchors now.
+    Attach { link: PlacedLink },
+    /// Remove a link (bodies stay).
+    Detach { link: String },
+    /// A holder takes a body (or the assembly it belongs to) by its grip.
+    Grab(GrabSpec),
+    /// The holder lets go of everything it holds.
+    Drop { holder: String },
 }
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -456,6 +523,12 @@ pub enum EventKind {
     RopeTension,
     RopeBroke,
     Removed,
+    /// A link was created at runtime (attach, grab).
+    Attached,
+    /// A link was removed (detach, drop, a removed body).
+    Detached,
+    LinkTension,
+    LinkBroke,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
@@ -502,14 +575,14 @@ pub fn document_empty(d: &Arc<Document>) -> bool {
 pub(crate) fn bounded(v: f32, min: f32, max: f32) -> bool {
     v.is_finite() && (min..=max).contains(&v)
 }
-fn coordinate(p: [f32; 3]) -> bool {
+pub(crate) fn coordinate(p: [f32; 3]) -> bool {
     p.iter()
         .all(|v| bounded(*v, -MAX_COORDINATE, MAX_COORDINATE))
 }
-fn label(s: &str) -> bool {
+pub(crate) fn label(s: &str) -> bool {
     !s.is_empty() && s.len() <= 64
 }
-fn tags(t: &[String]) -> bool {
+pub(crate) fn tags(t: &[String]) -> bool {
     t.len() <= 16 && t.iter().all(|t| label(t))
 }
 
@@ -530,7 +603,9 @@ impl Document {
         if scene.version < SCENE_VERSION {
             return Err(invalid("Mechanics require scene140"));
         }
-        if self.version != VERSION
+        if !(1..=VERSION).contains(&self.version)
+            || self.version < 2 && self.uses_links()
+            || self.uses_links() && scene.version < LINKS_SCENE_VERSION
             || !bounded(self.air_density, 0., 20.)
             || !(1..=64).contains(&self.rope_substeps)
             || self.media.len() > MAX_MEDIA
@@ -540,7 +615,7 @@ impl Document {
             || self.ropes.len() > MAX_ROPES
         {
             return Err(invalid(
-                "Mechanics version1, air density0..20, rope substeps1..64, media32, templates64, bodies256, ropes32",
+                "Mechanics version1..2 (sockets, links and assemblies need version2 and scene142), air density0..20, rope substeps1..64, media32, templates64, bodies256, ropes32",
             ));
         }
         let mut ids = BTreeSet::new();
@@ -614,7 +689,7 @@ impl Document {
                 )));
             }
         }
-        let mut body_ids = BTreeSet::new();
+        let mut body_ids: BTreeSet<&str> = BTreeSet::new();
         for b in &self.bodies {
             let template = self.template(&b.template);
             if !label(&b.id)
@@ -646,7 +721,7 @@ impl Document {
                 )));
             }
             for anchor in [&r.start, &r.end] {
-                self.validate_anchor(anchor, scene, |id| body_ids.contains(id))?;
+                self.validate_anchor(anchor, scene, &|id| body_ids.contains(id))?;
             }
             for a in &r.attachments {
                 if !body_ids.contains(a.body.as_str()) || !bounded(a.at, 0., r.length) {
@@ -657,13 +732,16 @@ impl Document {
                 }
             }
         }
+        let mut all: BTreeSet<String> = body_ids.iter().map(|s| s.to_string()).collect();
+        let taken: BTreeSet<String> = placed_ropes.iter().map(|s| s.to_string()).collect();
+        self.validate_links(scene, &mut all, &taken)?;
         Ok(())
     }
     pub(crate) fn validate_anchor(
         &self,
         anchor: &Anchor,
         scene: &crate::model::Scene,
-        body: impl Fn(&str) -> bool,
+        body: &dyn Fn(&str) -> bool,
     ) -> Result<()> {
         let ok = match anchor {
             Anchor::Point { position } => coordinate(*position),
@@ -674,14 +752,17 @@ impl Document {
                     .any(|e| e.id == *id && e.body.is_some())
                     && offset.iter().all(|v| bounded(*v, -100., 100.))
             }
-            Anchor::Body { id } => body(id),
+            Anchor::Body { id, offset } => {
+                body(id) && offset.iter().all(|v| bounded(*v, -100., 100.))
+            }
+            Anchor::Socket { entity, name } => self.socket(entity, name).is_some(),
             Anchor::Free => true,
         };
         if ok {
             Ok(())
         } else {
             Err(invalid(
-                "Rope anchor: finite point, physical scene entity with offset ±100m, or known body",
+                "Anchor: finite point, physical scene entity with offset ±100m, known body with offset ±100m, or declared socket",
             ))
         }
     }
@@ -736,21 +817,66 @@ impl Action {
                         }) && t.is_some_and(|t| t.representation == Representation::Rigid)
                             && r.attachments.len() <= MAX_ATTACHMENTS
                             && r.attachments.iter().all(|a| bounded(a.at, 0., 10000.))
-                            && document.validate_anchor(&r.anchor, scene, |_| true).is_ok()
+                            && document.validate_anchor(&r.anchor, scene, &|_| true).is_ok()
                     })
             }
             Self::Reel { rope, speed } => label(rope) && bounded(*speed, -100., 100.),
             Self::Release { rope, .. } => label(rope),
             Self::Remove { id } => label(id),
-            Self::Impulse { body, impulse } => {
-                label(body) && impulse.iter().all(|v| bounded(*v, -1e7, 1e7))
+            Self::Impulse {
+                body,
+                impulse,
+                at,
+                angular,
+            } => {
+                label(body)
+                    && impulse.iter().all(|v| bounded(*v, -1e7, 1e7))
+                    && angular.iter().all(|v| bounded(*v, -1e7, 1e7))
+                    && at.is_none_or(|a| a.iter().all(|v| bounded(*v, -100., 100.)))
             }
+            Self::Spawn {
+                id,
+                assembly,
+                position,
+                rotation,
+                velocity,
+                instigator,
+            } => {
+                instigator
+                    .as_ref()
+                    .is_none_or(|i| scene.entities.iter().any(|e| e.id == *i))
+                    && label(id)
+                    && document.assembly(assembly).is_some()
+                    && coordinate(*position)
+                    && rotation.iter().all(|v| bounded(*v, -360., 360.))
+                    && velocity.iter().all(|v| bounded(*v, -2000., 2000.))
+            }
+            Self::Attach { link } => {
+                return document.validate_link(link, scene, &|_| true, false);
+            }
+            Self::Detach { link } => label(link),
+            Self::Grab(g) => {
+                let t = document.link_template(&g.template);
+                scene
+                    .entities
+                    .iter()
+                    .any(|e| e.id == g.holder && e.body.is_some())
+                    && g.socket
+                        .as_ref()
+                        .is_none_or(|s| document.socket(&g.holder, s).is_some())
+                    && g.offset.iter().all(|v| bounded(*v, -100., 100.))
+                    && label(&g.target)
+                    && g.id.as_ref().is_none_or(|i| label(i))
+                    && bounded(g.reach, 0., 100.)
+                    && t.is_some_and(|t| !t.flexible() || t.distance.max >= 0.01)
+            }
+            Self::Drop { holder } => scene.entities.iter().any(|e| e.id == *holder),
         };
         if ok {
             Ok(())
         } else {
             Err(invalid(
-                "Mechanics action: known templates/entities, nonzero direction, speed0..2000m/s, ropes only on rigid bodies",
+                "Mechanics action: known templates, assemblies, sockets and entities, nonzero direction, speed0..2000m/s, ropes only on rigid bodies, grab reach0..100m",
             ))
         }
     }

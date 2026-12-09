@@ -1,5 +1,9 @@
 # Contrato de comandos
 
+## Links, Assemblies e segurar — mecânica versão 2
+
+A mecânica versão 2 (cena 142) acrescenta `sockets`, `link_templates`, `links`, `assemblies` e `instances`. Um Link é uma junta do Rapier (`segments: 0`) ou uma cadeia XPBD (`segments ≥ 2`), escolhida pelos parâmetros: distância, elasticidade, flexão, torção, dobradiça, trilho, mola, recolher, ruptura e propagação de atributos. Ações novas em `mechanics act`: `spawn {id, assembly, ...}`, `attach {link}`, `detach {link}`, `grab {holder, socket, target, template, reach}` e `drop {holder}`. `reel` passa a valer também para Links, e `impulse` aceita `at`, `angular` e entidades dinâmicas. Eventos novos: `attached`, `detached`, `link_tension` e `link_broke`. `inspect` lista `links`, `instances` e `carried`. Programas ganham o portador `assembly` (com `tether`) e `impact {hit: actor|surface}`. [Contrato](links.md); demo em `examples/links-arsenal.scene.json`.
+
 ## Programas de habilidade — cena142
 
 `programs {operation}` com `inspect`, `replace {document}` e `upsert {programs,grants}` (cena pausada), `activate {actor,program,target?,point?,direction?}`, `release` e `cancel {actor,program}` (enfileirados para o próximo tick), `adapt {definition}` (forma de programa de uma habilidade plana) e `events {after}`. `activate` com o id de uma habilidade plana concedida segue pela rota antiga (`"adapter":"legacy"`). Formas, portadores e efeitos são registráveis por nome; os pacotes de influência dos programas geram recibos em `influence receipts`. Cenas com programas recusam checkpoint/save portátil/multiplayer/planeta; `save_replay` recusa depois de uma ativação. [Contrato](programs.md); demo em `examples/programs-arsenal.scene.json`.

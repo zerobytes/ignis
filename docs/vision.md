@@ -73,3 +73,6 @@ resource effects now resolve through it, and bars are game data on any entity;
 the `Effect` enum itself is still closed for flat abilities. [Ability programs](programs.md)
 (`src/programs/registry.rs`) add the second registry: shapes, carriers and effects are
 registered by name, and flat abilities run through an adapter until they migrate.
+[Links](links.md) make rope, chain, rod, hinge, spring, slider and weld one parametric
+family whose solver follows its parameters, so the same pieces build a nunchaku, a
+kusarigama and a fishing rod.

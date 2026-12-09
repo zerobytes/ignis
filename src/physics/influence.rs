@@ -201,7 +201,11 @@ impl Simulation {
         let cx = EmitContext {
             mass: f.mass,
             relative_speed: f.relative_speed,
-            causer: Some(&c.holders[holder].attributes),
+            causer: Some(
+                self.influence
+                    .attributes_of(&f.holder, &lookup)
+                    .unwrap_or(&c.holders[holder].attributes),
+            ),
             instigator: f
                 .instigator
                 .as_ref()
@@ -263,7 +267,12 @@ impl Simulation {
         };
         let mut firings: Vec<Firing> = Vec::new();
         for e in &events {
-            let subject = HolderRef::Body(e.subject.clone());
+            // Held scene entities (a chair) report impacts under their entity ID.
+            let subject = if self.scene.entities.iter().any(|x| x.id == e.subject) {
+                HolderRef::Entity(e.subject.clone())
+            } else {
+                HolderRef::Body(e.subject.clone())
+            };
             let other = match (e.kind, &e.other) {
                 (MechanicsEvent::EnteredMedium, Some(m)) => HolderRef::Medium(m.clone()),
                 (_, Some(o)) if bodies.contains_key(o) => HolderRef::Body(o.clone()),

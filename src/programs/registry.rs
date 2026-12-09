@@ -70,6 +70,20 @@ pub trait World {
         exclude: &str,
     ) -> Option<(Vec3, Option<String>)>;
     fn throw(&mut self, spec: ThrowSpec<'_>) -> Result<()>;
+    /// Spawn an assembly instance `id` and optionally tether one part to the
+    /// caster; returns the part body IDs, the tethered one first.
+    fn spawn_assembly(&mut self, spec: AssemblySpec<'_>) -> Result<Vec<String>>;
+}
+
+pub struct AssemblySpec<'a> {
+    pub id: String,
+    pub assembly: &'a str,
+    pub caster: &'a str,
+    pub offset: Vec3,
+    pub direction: Vec3,
+    pub speed: f32,
+    /// Link template, part, caster socket, line length.
+    pub tether: Option<(&'a str, &'a str, Option<&'a str>, Option<f32>)>,
 }
 
 pub struct ThrowSpec<'a> {
@@ -225,6 +239,7 @@ impl Registry {
         r.carrier_kind("instant", Arc::new(InstantKind))
             .carrier_kind("ray", Arc::new(RayKind))
             .carrier_kind("body", Arc::new(BodyKind))
+            .carrier_kind("assembly", Arc::new(AssemblyKind))
             .carrier_kind("volume", Arc::new(VolumeKind { aura: false }))
             .carrier_kind("aura", Arc::new(VolumeKind { aura: true }))
             .carrier_kind("chain", Arc::new(ChainKind))
@@ -484,6 +499,88 @@ impl CarrierOp for Body {
         Ok(Launched {
             deliveries: vec![],
             bodies: vec![id],
+            persist: Persist::None,
+        })
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AssemblyParams {
+    assembly: String,
+    speed: Value,
+    #[serde(default)]
+    offset: [f32; 3],
+    #[serde(default)]
+    pitch_degrees: f32,
+    #[serde(default)]
+    tether: Option<super::Tether>,
+}
+struct AssemblyKind;
+struct AssemblyCarrier(AssemblyParams);
+impl CarrierKind for AssemblyKind {
+    fn compile(&self, params: &serde_json::Value, scene: &Scene) -> Result<Arc<dyn CarrierOp>> {
+        let p: AssemblyParams = parse(params, "Assembly carrier")?;
+        p.speed.validate(0)?;
+        let m = &scene.mechanics;
+        let assembly = m.assembly(&p.assembly);
+        let tether_ok = p.tether.as_ref().is_none_or(|t| {
+            assembly.is_some_and(|a| a.parts.iter().any(|x| x.id == t.part))
+                && m.link_template(&t.template).is_some_and(|l| {
+                    let (min, max) = l.length_bounds();
+                    t.length
+                        .is_none_or(|v| bounded(v, min.max(0.01), max.max(0.01)))
+                })
+        });
+        if assembly.is_none()
+            || !tether_ok
+            || !p.offset.iter().all(|v| bounded(*v, -10., 10.))
+            || !bounded(p.pitch_degrees, -89., 89.)
+        {
+            return Err(invalid(
+                "Assembly carrier: an assembly of the scene's mechanics, a tether naming one of its parts and a link template (length within it), offset ±10m, pitch ±89°",
+            ));
+        }
+        Ok(Arc::new(AssemblyCarrier(p)))
+    }
+}
+fn lob(direction: Vec3, pitch_degrees: f32) -> Vec3 {
+    if pitch_degrees == 0. {
+        return direction;
+    }
+    let flat = Vec3::new(direction.x, 0., direction.z);
+    let flat = if flat.length_squared() < 1e-8 {
+        Vec3::Z
+    } else {
+        flat.normalize()
+    };
+    let a = pitch_degrees.to_radians();
+    flat * a.cos() + Vec3::Y * a.sin()
+}
+impl CarrierOp for AssemblyCarrier {
+    fn launch(&self, world: &mut dyn World, cx: &LaunchCx<'_>) -> Result<Launched> {
+        let p = &self.0;
+        let dir = lob(cx.selection.direction, p.pitch_degrees);
+        let speed = p.speed.eval(cx.value).clamp(0., 2000.) as f32;
+        let bodies = world.spawn_assembly(AssemblySpec {
+            id: cx.prefix.to_string(),
+            assembly: &p.assembly,
+            caster: cx.caster,
+            offset: Vec3::from(p.offset),
+            direction: dir,
+            speed,
+            tether: p.tether.as_ref().map(|t| {
+                (
+                    t.template.as_str(),
+                    t.part.as_str(),
+                    t.socket.as_deref(),
+                    t.length,
+                )
+            }),
+        })?;
+        Ok(Launched {
+            deliveries: vec![],
+            bodies,
             persist: Persist::None,
         })
     }

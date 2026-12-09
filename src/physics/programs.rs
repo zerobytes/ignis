@@ -9,10 +9,10 @@ use super::*;
 use crate::influence::{CauseKind, HolderRef, registry::RawComponent, runtime::Packet, value};
 use crate::mechanics::EventKind as MechanicsEvent;
 use crate::programs::{
-    self as pg, Activation, Center, EventKind, Phase, Selector, Trigger,
+    self as pg, Activation, Center, EventKind, Hit, Phase, Selector, Trigger,
     registry::{
-        self as reg, Action, CarrierOp, Delivery, EffectOp, LaunchCx, Persist, Selection, ShapeOp,
-        ThrowSpec, World,
+        self as reg, Action, AssemblySpec, CarrierOp, Delivery, EffectOp, LaunchCx, Persist,
+        Selection, ShapeOp, ThrowSpec, World,
     },
 };
 use glam::Vec3;
@@ -217,9 +217,76 @@ impl World for SimWorld<'_> {
         action.validate(&self.sim.scene.mechanics, &self.sim.scene)?;
         self.sim.queue_mechanics(action)
     }
+    fn spawn_assembly(&mut self, spec: AssemblySpec<'_>) -> crate::model::Result<Vec<String>> {
+        use crate::mechanics::{Action, Anchor, PlacedLink};
+        let caster = self
+            .sim
+            .entity_position(spec.caster)
+            .ok_or_else(|| crate::model::invalid("caster has no position"))?;
+        let yaw = spec.direction.x.atan2(spec.direction.z).to_degrees();
+        let spawn = Action::Spawn {
+            id: spec.id.clone(),
+            assembly: spec.assembly.to_string(),
+            position: (caster + spec.offset).to_array(),
+            rotation: [0., yaw, 0.],
+            velocity: (spec.direction * spec.speed).to_array(),
+            instigator: Some(spec.caster.to_string()),
+        };
+        let mechanics = self.sim.scene.mechanics.clone();
+        spawn.validate(&mechanics, &self.sim.scene)?;
+        let parts: Vec<String> = mechanics
+            .assembly(spec.assembly)
+            .map(|a| {
+                a.parts
+                    .iter()
+                    .map(|p| format!("{}.{}", spec.id, p.id))
+                    .collect()
+            })
+            .unwrap_or_default();
+        self.sim.queue_mechanics(spawn)?;
+        let mut bodies = parts;
+        if let Some((template, part, socket, length)) = spec.tether {
+            let body = format!("{}.{part}", spec.id);
+            let start = match socket {
+                Some(name) => Anchor::Socket {
+                    entity: spec.caster.to_string(),
+                    name: name.to_string(),
+                },
+                None => Anchor::Entity {
+                    id: spec.caster.to_string(),
+                    offset: spec.offset.to_array(),
+                },
+            };
+            let attach = Action::Attach {
+                link: PlacedLink {
+                    id: format!("{body}.rope"),
+                    template: template.to_string(),
+                    start,
+                    end: Anchor::Body {
+                        id: body.clone(),
+                        offset: [0.; 3],
+                    },
+                    length,
+                    attachments: vec![],
+                },
+            };
+            attach.validate(&mechanics, &self.sim.scene)?;
+            self.sim.queue_mechanics(attach)?;
+            // The tethered part first: `reel` effects pull the rope of the first body.
+            bodies.retain(|b| *b != body);
+            bodies.insert(0, body);
+        }
+        Ok(bodies)
+    }
 }
 
 impl Simulation {
+    fn is_actor(&self, id: &str) -> bool {
+        self.scene.entities.iter().any(|e| {
+            e.id == id
+                && (e.npc.is_some() || e.vitality.is_some() || e.character_controller.is_some())
+        })
+    }
     pub(crate) fn entity_position(&self, id: &str) -> Option<Vec3> {
         match self.handles.get(id) {
             Some(h) => {
@@ -1337,8 +1404,14 @@ impl Simulation {
         for child in next {
             let fires = match &self.programs.document.programs[p].stages[child].when {
                 Trigger::After => true,
-                Trigger::Impact { min_speed } => {
-                    impact && delivery.speed.unwrap_or(0.) >= *min_speed
+                Trigger::Impact { min_speed, hit } => {
+                    impact
+                        && delivery.speed.unwrap_or(0.) >= *min_speed
+                        && match hit {
+                            Hit::Any => true,
+                            Hit::Actor => delivery.targets.iter().any(|t| self.is_actor(t)),
+                            Hit::Surface => !delivery.targets.iter().any(|t| self.is_actor(t)),
+                        }
                 }
                 _ => false,
             };
