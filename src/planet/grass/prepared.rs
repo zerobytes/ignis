@@ -143,6 +143,11 @@ fn key(config: Config, source: [u8; 32]) -> Result<[u8; 32]> {
             enabled || std::env::var(name).is_ok_and(|v| v == "1"),
         )]);
     }
+    digest.update(
+        std::env::var("IGNIS_HORIZON_GRASS_DENSITY")
+            .unwrap_or_default()
+            .as_bytes(),
+    );
     Ok(digest.finish().as_ref().try_into().unwrap())
 }
 

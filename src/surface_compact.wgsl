@@ -149,10 +149,12 @@ fn slot_level(slot:u32)->u32 {
     for(var slot=0u;slot<compact.organ.w;slot+=1u) {
         let count=output_roots[compact.organ.x+slot];
         output_roots[compact.organ.x+slot]=total;total+=count;
-        draw_args[6u+slot].instances=count;
+        draw_args[6u+slot].instances=(count+ORGAN_BATCH-1u)/ORGAN_BATCH;
     }
+    // The total closes the last slot's run; the flag follows it.
+    output_roots[compact.organ.x+compact.organ.w]=total;
     let fits=total<=compact.organ.z;
-    output_roots[compact.organ.x+compact.organ.w]=select(0u,1u,fits);
+    output_roots[compact.organ.x+compact.organ.w+1u]=select(0u,1u,fits);
     if fits {
         for(var l=0u;l<6u;l+=1u) {draw_args[l].instances=0u;}
     } else {
@@ -163,7 +165,7 @@ fn slot_level(slot:u32)->u32 {
     let b=group.x;if b>=compact.blocks || compact.organ.w==0u {return;}
     if lane==0u {organ_level=field_commands[b].w;}
     let level=workgroupUniformLoad(&organ_level);let organs=compact.organs[level];
-    let fits=output_roots[compact.organ.x+compact.organ.w]!=0u;
+    let fits=output_roots[compact.organ.x+compact.organ.w+1u]!=0u;
     let bits=output_roots[compact.arena.y+(b*256u+lane)*compact.arena.z];
     // Three organs per word: counts of at most 256 fit in ten bits each.
     for(var g=0u;g<organs.y;g+=3u) {

@@ -48,7 +48,24 @@ pub(crate) struct Compact {
     pipelines: [wgpu::ComputePipeline; 6],
     params: Control,
     vertex_counts: [u32; 6],
+    /// Each organ draw's index run repeated `organ_batch()` times, so one
+    /// instance draws that many occurrences.
+    pub organ_indices: Option<wgpu::Buffer>,
     pub stats: Stats,
+}
+/// Occurrences drawn by one instance of an organ draw. Tiny instances leave
+/// most of each vertex SIMD group idle; batching fills it.
+/// IGNIS_HORIZON_FIELD_BATCH=1..64 overrides it for measurements.
+pub fn organ_batch() -> u32 {
+    std::env::var("IGNIS_HORIZON_FIELD_BATCH")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(8u32)
+        .clamp(1, 64)
+}
+/// WGSL constants shared by the selection and the organ vertex entry.
+pub fn shader_constants() -> String {
+    format!("const ORGAN_BATCH:u32={}u;\n", organ_batch())
 }
 impl Compact {
     pub fn new(
@@ -84,6 +101,8 @@ impl Compact {
         let mut mask_words = 0u32;
         let mut organ_lists = std::env::var("IGNIS_HORIZON_FIELD_ORGANS").as_deref() != Ok("0");
         let mut organ_args = Vec::<[u32; 8]>::new();
+        let batch = organ_batch();
+        let mut batched = Vec::<u32>::new();
         let vertex_counts = levels.map(|l| l[1]);
         for (level, l) in levels.iter().enumerate() {
             let start = organs.len() as u32;
@@ -151,7 +170,17 @@ impl Compact {
             }
             for id in ids.keys() {
                 let (first, count) = runs.get(id).copied().unwrap_or((ranges[level].start, 0));
-                organ_args.push([count, 0, first, l[0], 0, 0, 0, 0]);
+                // The vertex index carries the level in its top bits and the
+                // copy within the batch as a multiple of the level's vertices.
+                let at = batched.len() as u32;
+                let run = source_indices.get(first as usize..(first + count) as usize)?;
+                for copy in 0..batch {
+                    batched.extend(run.iter().map(|i| i + copy * l[1]));
+                }
+                if u64::from(l[1]) * u64::from(batch) >= 1 << 24 {
+                    organ_lists = false;
+                }
+                organ_args.push([count * batch, 0, at, (level as u32) << 24, 0, 0, 0, 0]);
             }
             organs.extend(ids.into_iter().map(|(id, count)| [id, count]));
             organ_ranges[level] = [start, count, l[0], map];
@@ -183,7 +212,7 @@ impl Compact {
             && slots > 0;
         let organ_end = organ_start
             + if organ_lists {
-                slots + 1 + budget + u64::from(capacity) * 32
+                slots + 2 + budget + u64::from(capacity) * 32
             } else {
                 0
             };
@@ -196,11 +225,19 @@ impl Compact {
         }
         if !organ_lists {
             organ_args.clear();
+            batched.clear();
         }
+        let organ_indices = (!batched.is_empty()).then(|| {
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("surface organ batched indices"),
+                contents: bytemuck::cast_slice(&batched),
+                usage: wgpu::BufferUsages::INDEX,
+            })
+        });
         let organ = if organ_lists {
             [
                 organ_start as u32,
-                (organ_start + slots + 1) as u32,
+                (organ_start + slots + 2) as u32,
                 budget as u32,
                 slots as u32,
             ]
@@ -315,7 +352,13 @@ impl Compact {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("early stable surface selection"),
             source: wgpu::ShaderSource::Wgsl(
-                format!("{}\n{}", header, include_str!("surface_compact.wgsl")).into(),
+                format!(
+                    "{}\n{}{}",
+                    header,
+                    shader_constants(),
+                    include_str!("surface_compact.wgsl")
+                )
+                .into(),
             ),
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -377,6 +420,7 @@ impl Compact {
             pipelines,
             params,
             vertex_counts,
+            organ_indices,
             stats: Stats {
                 cached_organ_visibility: mask_words > 0,
                 organ_draws: organ[3],
@@ -471,8 +515,10 @@ impl Compact {
         let mut organ_triangles = 0u64;
         let mut organ_per_level = [[0u64; 3]; 6];
         for (slot, a) in organ.chunks_exact(8).enumerate() {
+            // Batched: an upper bound, short of at most one batch per slot.
             let triangles = u64::from(a[0]) / 3 * u64::from(a[1]);
-            organ_instances += u64::from(a[1]);
+            let occurrences = u64::from(a[1]) * u64::from(organ_batch());
+            organ_instances += occurrences;
             organ_triangles += triangles;
             let slot = slot as u32;
             if let Some(level) = (0..6)
@@ -482,7 +528,7 @@ impl Compact {
                 let row = &mut organ_per_level[level];
                 // The last slot of each level is the shared stem and plume.
                 let stem = slot + 1 == self.params.organs[level][0] + self.params.organs[level][1];
-                row[0] += u64::from(a[1]);
+                row[0] += occurrences;
                 row[if stem { 2 } else { 1 }] += triangles;
             }
         }

@@ -215,6 +215,14 @@ buracos da simplificação genérica). Abaixo de ~23 M triângulos o tempo parou
 cair com a geometria: o próximo limite é o custo por instância e por vértice
 dos sítios distantes, que é o alvo seguinte (tufos e cor no terreno ao longe).
 
+Medição seguinte: com um vertex shader que retorna na hora, a grama ainda custa
+~1 ms por milhão de triângulos. O limite é a montagem de triângulos, não o
+cálculo por vértice nem os pixels. Por isso vieram os lotes de 8 ocorrências
+por instância (imagem idêntica) e menos folhas nos níveis distantes, mais largas
+para manter a cobertura: 21–22 M para 12–13 M triângulos. No caminho apareceu
+um bug do gerador: a densidade de folhas da receita usa um hash que dá quase o
+mesmo valor para as 24 folhas da gramínea, então ela mantém todas ou nenhuma.
+
 ## Coordenação
 
 - A frente da montanha de rocha criou `horizon_lod::generated` (commit 6cde61b2,

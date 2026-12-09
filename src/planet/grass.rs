@@ -38,6 +38,28 @@ const THRESHOLDS: [f32; 5] = [0.01, 0.022, 0.05, 0.12, 0.3];
 /// first transition sits about 2.6 m away in a 1000-pixel-high 60 degree view.
 const GENERATED_THRESHOLDS: [f32; 5] = [0.003, 0.01, 0.022, 0.05, 0.12];
 const BLEND: f32 = 0.25;
+/// A uniform fraction in [0, 1) from an organ id.
+fn mixed_fraction(id: &str) -> f64 {
+    let mut x = id.bytes().fold(0x9e37_79b9_7f4a_7c15u64, |h, b| {
+        (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3)
+    });
+    x ^= x >> 30;
+    x = x.wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    x ^= x >> 27;
+    x = x.wrapping_mul(0x94d0_49bb_1331_11eb);
+    x ^= x >> 31;
+    (x >> 11) as f64 / (1u64 << 53) as f64
+}
+/// Share of foliage organs a generated level keeps; IGNIS_HORIZON_GRASS_DENSITY
+/// (six comma-separated fractions) overrides it for measurements.
+fn generated_density(level: usize) -> f64 {
+    const DENSITY: [f64; 6] = [1., 1., 0.7, 0.45, 0.3, 0.2];
+    std::env::var("IGNIS_HORIZON_GRASS_DENSITY")
+        .ok()
+        .and_then(|v| v.split(',').nth(level)?.trim().parse().ok())
+        .filter(|v: &f64| *v > 0. && *v <= 1.)
+        .unwrap_or(DENSITY[level])
+}
 /// Metres per pixel where the full level is drawn nearest: a blade about
 /// 0.4 m from the same view.
 const NEAREST: f32 = 0.0005;
@@ -350,6 +372,19 @@ impl Templates {
                 // Every representation is evaluated by the native botanical
                 // compiler from the same curves. Close geometry keeps the full
                 // authored source and resolution; no hand-built ribbons/cards.
+                if generated && source.role == Role::Foliage {
+                    // Coarser levels keep fewer, wider leaves (the field
+                    // widens each by the ratio of foliage organs).
+                    // Prune by a well-mixed hash of each organ id, nested
+                    // across levels (the recipe's leaf density hash is
+                    // nearly constant over ids that differ in a few digits).
+                    let keep = generated_density(level);
+                    for organ in &source.recipe.source.organs {
+                        if organ.parent.is_none() && mixed_fraction(&organ.id) >= keep {
+                            recipe.pruned.insert(organ.id.clone());
+                        }
+                    }
+                }
                 if level > 1 && !retriangulate && !generated {
                     if source.role == Role::Plume {
                         recipe.version = recipe.version.max(17);

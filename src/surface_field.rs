@@ -28,6 +28,16 @@ pub struct BladeVertex {
     pub root: [f32; 4],
     pub center: [f32; 4],
 }
+/// Distinct foliage organs of a level (the shared stem and plume excluded):
+/// a level with fewer widens each one so coverage stays the same.
+fn foliage_count(vertices: &[BladeVertex]) -> u32 {
+    let ids: std::collections::BTreeSet<u32> = vertices
+        .iter()
+        .map(|v| v.root[3] as u32)
+        .filter(|&id| id < crate::planet::grass::STEM_ID as u32)
+        .collect();
+    (ids.len() as u32).max(1)
+}
 /// Which faces of a field's templates are visible.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Faces {
@@ -874,10 +884,7 @@ impl Gpu {
                 c.thresholds[..4].try_into().unwrap(),
                 [c.thresholds[4], c.blend, c.blade_width, c.blade_height],
             ];
-            params.color[3] = c.vertices[0]
-                .iter()
-                .map(|v| v.root[3] + 1.)
-                .fold(0., f32::max);
+            params.color[3] = foliage_count(&c.vertices[0]) as f32;
         }
         let mut vertices = Vec::new();
         let mut blade_vertices = Vec::new();
@@ -893,11 +900,7 @@ impl Gpu {
         for (i, l) in pack.levels.iter().enumerate() {
             params.levels[i] = [vertices.len() as u32, l.vertices.len() as u32, l.stride, 0];
             if let Some(c) = &pack.continuous {
-                params.levels[i][3] = c.vertices[i]
-                    .iter()
-                    .map(|v| v.root[3] as u32 + 1)
-                    .max()
-                    .unwrap_or(1);
+                params.levels[i][3] = foliage_count(&c.vertices[i]);
                 if indexed {
                     let (v, a, mut local) = indexed_blades(&l.vertices, &c.vertices[i]);
                     if shared_instances {
@@ -1171,6 +1174,7 @@ impl Gpu {
             include_str!("surface_field_legacy.wgsl").to_owned()
         };
         if compaction.is_some() {
+            field_source.push_str(&crate::surface_compact::shader_constants());
             field_source.push_str(include_str!("surface_compact_vertex.wgsl"));
         }
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -1626,6 +1630,9 @@ impl Gpu {
                 pass.set_pipeline(
                     &self.compact_pipelines.as_ref().unwrap()[2 + usize::from(self.reverse_depth)],
                 );
+                if let Some(indices) = &c.organ_indices {
+                    pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
+                }
                 for slot in 0..u64::from(c.stats.organ_draws) {
                     pass.draw_indexed_indirect(&c.args, (LEVELS as u64 + slot) * 32);
                 }
