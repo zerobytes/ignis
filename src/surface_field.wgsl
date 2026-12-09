@@ -107,6 +107,9 @@ fn field_surface(block:vec4<u32>,vertex:u32,shadow:bool)->VertexOut{
             if stalk && f32(field_hash(h2^0xc8013ea4u)&65535u)/65536.0>=field.shape[1].z {excluded=true;}
             let fade=smoothstep(field.shape[1].x,field.shape[1].y,distance(world_base,globals.view_position.xyz));
             if f32(field_hash(h2^0xad90777du)&65535u)/65536.0<fade {hidden=true;}
+            // Whole plants past the horizon limit, so the planet fragment
+            // entry needs no discard and keeps hidden-surface removal.
+            if outside_horizon(world_base) {hidden=true;}
         }
         let angle2=f32(h2>>16u)/65536.0*6.2831853;let c2=cos(angle2);let s2=sin(angle2);
         position=base+vec3<f32>(c2*p.x-s2*p.z,p.y,s2*p.x+c2*p.z);
@@ -154,6 +157,11 @@ fn field_surface(block:vec4<u32>,vertex:u32,shadow:bool)->VertexOut{
     let color=shade_surface(v,true).color;
     if outside_horizon(in.world){discard;}
     return vec4<f32>(color,1.0);
+}
+// Planet grass: closed blade skins are back-face culled by the pipeline and
+// the horizon limit is applied per plant in the vertex stage. No discard here.
+@fragment fn fs_field_front(in:VertexOut)->@location(0)vec4<f32>{
+    return vec4<f32>(shade_surface(in,true).color,1.0);
 }
 
 // The index list is stored once per template. Instance identity selects a

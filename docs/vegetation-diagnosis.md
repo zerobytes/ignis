@@ -165,6 +165,45 @@ Metas iniciais no M4 Pro a 1600×1000: grama ≤ 5 ms de GPU num raio útil de
 cluster e Hi-Z (já existe oclusão por instância), sombras com representação e
 orçamento próprios.
 
+## Fase 1: resultados
+
+Medido com o mesmo método, cena sem a árvore, mediana de cinco capturas
+aquecidas, passe `scene` em ms. Todas as imagens são idênticas pixel a pixel à
+versão anterior (6 de 6 na cena sem árvore e o Mundo completo).
+
+| Vista | Resolução | Antes | Depois | Triângulos desenhados antes → depois |
+|---|---|---:|---:|---:|
+| v0 | 1600×1000 | 59,4 | 32,3 | 158 M → 48 M |
+| v0 | 2048×1280 | 80,8 | 37,1 | — → 69 M |
+| v90 | 1600×1000 | 59,1 | 29,6 | — → 50 M |
+| v90 | 2048×1280 | 83,0 | 37,9 | — → 71 M |
+| v200 | 1600×1000 | 59,7 | 31,4 | — → 51 M |
+| v200 | 2048×1280 | 78,6 | 36,9 | — → 70 M |
+
+O que mudou:
+
+- **Faces de trás.** Na grama do planeta o rasterizador descarta a pele de
+  trás de cada lâmina, e o limite do horizonte vale por planta no vértice. O
+  fragment shader não tem mais `discard`. Ganho de 0 a 7%: a grama não é
+  limitada por pixels. `IGNIS_HORIZON_GRASS_TWO_SIDED=1` volta ao caminho
+  anterior.
+- **Triângulos agrupados por órgão.** Cada nível do template guarda os
+  triângulos de cada órgão (24 folhas e haste+flor) em sequência. Só isso
+  levou de 59 para 49 ms, pela localidade.
+- **Listas de desenho por órgão.** A seleção na GPU já sabia quais órgãos de
+  cada planta aparecem. Agora ela também monta uma lista de instâncias para cada
+  par (nível, órgão), e a grama é desenhada com uma chamada indireta por par
+  (150 no Mundo). Antes, cada planta mantida desenhava o template inteiro e
+  escondia os órgãos invisíveis no vertex shader: 67% dos vértices eram
+  montados à toa, quase todos da haste+flor, que só aparece em 19% dos sítios.
+  Se a lista estourar o orçamento (8 M entradas), o próprio passe da GPU volta
+  ao caminho anterior no mesmo quadro. `IGNIS_HORIZON_FIELD_ORGANS=0` desliga.
+
+O passo "estado da planta calculado uma vez" foi adiado: com as listas por
+órgão, o custo restante vem do número de vértices por lâmina (304 triângulos
+por folha no nível 0), que é o alvo da Fase 2. Calcular o estado por instância
+exigiria ~37 MB por quadro para um ganho menor que reduzir a geometria.
+
 ## Coordenação
 
 - A frente da montanha de rocha criou `horizon_lod::generated` (commit 6cde61b2,

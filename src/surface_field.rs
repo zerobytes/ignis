@@ -624,7 +624,8 @@ pub(crate) struct Gpu {
     reverse_pipeline: wgpu::RenderPipeline,
     reverse_depth: bool,
     compaction: Option<crate::surface_compact::Compact>,
-    compact_pipelines: Option<[wgpu::RenderPipeline; 2]>,
+    /// Compacted per-occurrence draws, then per-organ draws; normal and reverse depth.
+    compact_pipelines: Option<[wgpu::RenderPipeline; 4]>,
     bind: wgpu::BindGroup,
     shadow_bind: wgpu::BindGroup,
     shared_instances: bool,
@@ -785,15 +786,16 @@ impl Gpu {
         format: wgpu::TextureFormat,
         pack: Arc<Pack>,
     ) -> Result<Self> {
-        Self::new_with_exclusion(device, queue, scene, depth, format, pack, None)
+        Self::new_with_exclusion(device, queue, scene, depth, format, pack, None, false)
     }
     pub fn new_planet(
         device: &wgpu::Device, queue: &wgpu::Queue,
         scene: &wgpu::BindGroupLayout, depth: &wgpu::BindGroupLayout,
         format: wgpu::TextureFormat, frame: &crate::planet::grass::Frame,
     ) -> Result<Self> {
-        Self::new_with_exclusion(device,queue,scene,depth,format,frame.pack.clone(),frame.exclusion.as_deref())
+        Self::new_with_exclusion(device,queue,scene,depth,format,frame.pack.clone(),frame.exclusion.as_deref(),true)
     }
+    #[allow(clippy::too_many_arguments)]
     fn new_with_exclusion(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -802,9 +804,17 @@ impl Gpu {
         format: wgpu::TextureFormat,
         pack: Arc<Pack>,
         exclusion: Option<&crate::planet::groundcover::Baked>,
+        planet: bool,
     ) -> Result<Self> {
         use wgpu::util::DeviceExt;
         pack.validate()?;
+        // Planet grass blades are closed skins whose visible side is always the
+        // front face: cull the back skin in the rasterizer instead of shading
+        // and discarding it. IGNIS_HORIZON_GRASS_TWO_SIDED=1 keeps the previous
+        // discard path for comparison.
+        let front_only = planet
+            && pack.continuous.is_some()
+            && std::env::var("IGNIS_HORIZON_GRASS_TWO_SIDED").as_deref() != Ok("1");
         let mut params = Params {
             metric: [pack.origin[0], pack.origin[1], pack.spacing, 0.],
             grid: [pack.tiles[0], pack.tiles[1], SIDE, 0],
@@ -860,7 +870,16 @@ impl Gpu {
                     .max()
                     .unwrap_or(1);
                 if indexed {
-                    let (v, a, local) = indexed_blades(&l.vertices, &c.vertices[i]);
+                    let (v, a, mut local) = indexed_blades(&l.vertices, &c.vertices[i]);
+                    if shared_instances {
+                        // Group each organ's triangles into one contiguous index
+                        // range (stable within the organ), so the GPU selection
+                        // can draw every organ only where it is visible.
+                        let mut triangles: Vec<[u32; 3]> =
+                            local.chunks_exact(3).map(|t| [t[0], t[1], t[2]]).collect();
+                        triangles.sort_by_key(|t| a[t[0] as usize].root[3].to_bits());
+                        local = triangles.into_iter().flatten().collect();
+                    }
                     params.levels[i][1] = v.len() as u32;
                     let start = indices.len() as u32;
                     for plant in 0..if shared_instances {
@@ -1152,14 +1171,14 @@ impl Gpu {
             blend: None,
             write_mask: wgpu::ColorWrites::ALL,
         })];
-        let make = |shadow: bool, reverse: bool, compacted: bool| {
+        let make = |shadow: bool, reverse: bool, compacted: Option<&'static str>| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some("IGFLD1 mesh field"),
                 layout: Some(if shadow { &shadow_pl } else { &pl }),
                 vertex: wgpu::VertexState {
                     module: &shader,
-                    entry_point: Some(if compacted {
-                        "vs_field_compacted"
+                    entry_point: Some(if let Some(entry) = compacted {
+                        entry
                     } else {
                         match (shared_instances, shadow) {
                             (true, true) => "vs_field_shared_shadow",
@@ -1182,6 +1201,8 @@ impl Gpu {
                     module: &shader,
                     entry_point: Some(if shadow {
                         "fs_shadow"
+                    } else if front_only {
+                        "fs_field_front"
                     } else if pack.continuous.is_some() {
                         "fs_field"
                     } else {
@@ -1194,7 +1215,7 @@ impl Gpu {
                     targets: if shadow { &[] } else { &targets },
                 }),
                 primitive: wgpu::PrimitiveState {
-                    cull_mode: None,
+                    cull_mode: (front_only && !shadow).then_some(wgpu::Face::Back),
                     ..Default::default()
                 },
                 depth_stencil: Some(wgpu::DepthStencilState {
@@ -1213,12 +1234,17 @@ impl Gpu {
                 cache: None,
             })
         };
-        let pipeline = make(false, false, false);
-        let reverse_pipeline = make(false, true, false);
-        let shadow = make(true, false, false);
-        let compact_pipelines = compaction
-            .as_ref()
-            .map(|_| [make(false, false, true), make(false, true, true)]);
+        let pipeline = make(false, false, None);
+        let reverse_pipeline = make(false, true, None);
+        let shadow = make(true, false, None);
+        let compact_pipelines = compaction.as_ref().map(|_| {
+            [
+                make(false, false, Some("vs_field_compacted")),
+                make(false, true, Some("vs_field_compacted")),
+                make(false, false, Some("vs_field_organ")),
+                make(false, true, Some("vs_field_organ")),
+            ]
+        });
         let bounds = field_bounds(&pack);
         let population = pack
             .continuous
@@ -1561,8 +1587,17 @@ impl Gpu {
         }
         if !shadow && self.compact_active() {
             let c = self.compaction.as_ref().unwrap();
+            // The selection zeroes whichever path it did not choose this frame.
             for level in 0..LEVELS {
                 pass.draw_indexed_indirect(&c.args, level as u64 * 32);
+            }
+            if c.stats.organ_draws > 0 {
+                pass.set_pipeline(
+                    &self.compact_pipelines.as_ref().unwrap()[2 + usize::from(self.reverse_depth)],
+                );
+                for slot in 0..u64::from(c.stats.organ_draws) {
+                    pass.draw_indexed_indirect(&c.args, (LEVELS as u64 + slot) * 32);
+                }
             }
             return;
         }

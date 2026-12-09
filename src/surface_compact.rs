@@ -10,7 +10,20 @@ struct Control {
     ranges: [[u32; 4]; 6],
     organs: [[u32; 4]; 6],
     arena: [u32; 4],
+    /// Organ draw lists: slot bases, list start, list budget, slot count (0 = off).
+    organ: [u32; 4],
 }
+/// Compute stages, in encoding order.
+pub const STAGES: [&str; 6] = [
+    "surface_select",
+    "surface_prefix",
+    "surface_organ_prefix",
+    "surface_organ_finalize",
+    "surface_scatter",
+    "surface_organ_scatter",
+];
+/// Largest organ list, in occurrences (u32 each).
+const ORGAN_LIST_BUDGET: u64 = 8 * 1024 * 1024;
 #[derive(Clone, Default, serde::Serialize)]
 pub struct Stats {
     pub active: bool,
@@ -20,6 +33,9 @@ pub struct Stats {
     pub candidate_vertices: u64,
     pub organ_predicates_upper_bound: u64,
     pub cached_organ_visibility: bool,
+    /// Indirect draws per (level, organ); zero when organ lists are off.
+    pub organ_draws: u32,
+    pub organ_list_budget: u64,
     pub gpu_bytes: u64,
     pub last_capture: Option<serde_json::Value>,
 }
@@ -29,7 +45,7 @@ pub(crate) struct Compact {
     pub args: wgpu::Buffer,
     bind: wgpu::BindGroup,
     empty: wgpu::BindGroup,
-    pipelines: [wgpu::ComputePipeline; 3],
+    pipelines: [wgpu::ComputePipeline; 6],
     params: Control,
     vertex_counts: [u32; 6],
     pub stats: Stats,
@@ -66,6 +82,8 @@ impl Compact {
         let mut organ_ranges = [[0; 4]; 6];
         let mut dense_maps = Vec::<u32>::new();
         let mut mask_words = 0u32;
+        let mut organ_lists = std::env::var("IGNIS_HORIZON_FIELD_ORGANS").as_deref() != Ok("0");
+        let mut organ_args = Vec::<[u32; 8]>::new();
         let vertex_counts = levels.map(|l| l[1]);
         for (level, l) in levels.iter().enumerate() {
             let start = organs.len() as u32;
@@ -111,6 +129,30 @@ impl Compact {
                 }
                 mask_words = mask_words.max(count.div_ceil(32));
             }
+            if !unsafe_ids.is_empty() {
+                organ_lists = false;
+            }
+            // Each organ must be one contiguous index run (sorted at build).
+            let source =
+                source_indices.get(ranges[level].start as usize..ranges[level].end as usize)?;
+            let mut runs = std::collections::BTreeMap::<u32, (u32, u32)>::new();
+            let mut previous = None;
+            for (t, triangle) in source.chunks_exact(3).enumerate() {
+                let id = metadata.get(l[0] as usize + triangle[0] as usize)?.root[3] as u32;
+                let at = t as u32 * 3;
+                match runs.get_mut(&id) {
+                    Some(run) if previous == Some(id) => run.1 += 3,
+                    Some(_) => organ_lists = false,
+                    None => {
+                        runs.insert(id, (ranges[level].start + at, 3));
+                    }
+                }
+                previous = Some(id);
+            }
+            for id in ids.keys() {
+                let (first, count) = runs.get(id).copied().unwrap_or((ranges[level].start, 0));
+                organ_args.push([count, 0, first, l[0], 0, 0, 0, 0]);
+            }
             organs.extend(ids.into_iter().map(|(id, count)| [id, count]));
             organ_ranges[level] = [start, count, l[0], map];
         }
@@ -130,9 +172,41 @@ impl Compact {
         }
         let root_start = dense_maps.len() as u32;
         let visibility_start = u64::from(root_start).checked_add(roots)?;
-        let output_bytes = visibility_start
-            .checked_add(roots.checked_mul(u64::from(mask_words))?)?
-            .checked_mul(4)?;
+        let organ_start =
+            visibility_start.checked_add(roots.checked_mul(u64::from(mask_words))?)?;
+        let slots = organ_args.len() as u64;
+        let budget = roots.saturating_mul(32).min(ORGAN_LIST_BUDGET);
+        // One mask word per occurrence and a dense organ map on every level.
+        organ_lists = organ_lists
+            && mask_words == 1
+            && organ_ranges.iter().all(|r| r[3] != u32::MAX)
+            && slots > 0;
+        let organ_end = organ_start
+            + if organ_lists {
+                slots + 1 + budget + u64::from(capacity) * 32
+            } else {
+                0
+            };
+        let mut output_bytes = organ_end.checked_mul(4)?;
+        if output_bytes > u64::from(limits.max_storage_buffer_binding_size)
+            || output_bytes > limits.max_buffer_size
+        {
+            organ_lists = false;
+            output_bytes = organ_start.checked_mul(4)?;
+        }
+        if !organ_lists {
+            organ_args.clear();
+        }
+        let organ = if organ_lists {
+            [
+                organ_start as u32,
+                (organ_start + slots + 1) as u32,
+                budget as u32,
+                slots as u32,
+            ]
+        } else {
+            [0; 4]
+        };
         let make = |label, size, usage| {
             device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some(label),
@@ -159,13 +233,18 @@ impl Compact {
             u64::from(capacity) * 16,
             wgpu::BufferUsages::STORAGE,
         );
+        let args_bytes = (6 + organ_args.len() as u64) * 32;
         let args = make(
             "selected surface draws",
-            192,
+            args_bytes,
             wgpu::BufferUsages::STORAGE
                 | wgpu::BufferUsages::INDIRECT
-                | wgpu::BufferUsages::COPY_SRC,
+                | wgpu::BufferUsages::COPY_SRC
+                | wgpu::BufferUsages::COPY_DST,
         );
+        if !organ_args.is_empty() {
+            queue.write_buffer(&args, 192, bytemuck::cast_slice(&organ_args));
+        }
         let control = make(
             "surface selection controls",
             std::mem::size_of::<Control>() as u64,
@@ -244,7 +323,15 @@ impl Compact {
             bind_group_layouts: &[&empty_layout, &layout],
             push_constant_ranges: &[],
         });
-        let pipelines = ["select_roots", "prefix_blocks", "scatter_roots"].map(|entry| {
+        let pipelines = [
+            "select_roots",
+            "prefix_blocks",
+            "prefix_organs",
+            "finalize_organs",
+            "scatter_roots",
+            "scatter_organs",
+        ]
+        .map(|entry| {
             device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
                 label: Some(entry),
                 layout: Some(&pipeline_layout),
@@ -269,6 +356,7 @@ impl Compact {
                 mask_words,
                 roots as u32,
             ],
+            organ,
         };
         for (i, r) in ranges.iter().enumerate() {
             params.ranges[i] = [0, 0, r.start, r.len() as u32];
@@ -276,8 +364,8 @@ impl Compact {
         queue.write_buffer(&control, 0, bytemuck::bytes_of(&params));
         let bytes = output_bytes
             + roots
-            + u64::from(capacity) * 16
-            + 192
+            + counts.size()
+            + args_bytes
             + std::mem::size_of::<Control>() as u64
             + organs.len() as u64 * 8;
         Some(Self {
@@ -291,6 +379,8 @@ impl Compact {
             vertex_counts,
             stats: Stats {
                 cached_organ_visibility: mask_words > 0,
+                organ_draws: organ[3],
+                organ_list_budget: if organ_lists { budget } else { 0 },
                 gpu_bytes: bytes,
                 ..Default::default()
             },
@@ -333,13 +423,19 @@ impl Compact {
             return;
         }
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-            label: Some(["surface_select", "surface_prefix", "surface_scatter"][stage]),
+            label: Some(STAGES[stage]),
             timestamp_writes: timing,
         });
         pass.set_pipeline(&self.pipelines[stage]);
         pass.set_bind_group(0, &self.empty, &[]);
         pass.set_bind_group(1, &self.bind, &[]);
-        pass.dispatch_workgroups(if stage == 1 { 6 } else { self.params.blocks }, 1, 1);
+        let groups = match stage {
+            1 => 6,
+            2 => self.params.organ[3].div_ceil(64).max(1),
+            3 => 1,
+            _ => self.params.blocks,
+        };
+        pass.dispatch_workgroups(groups, 1, 1);
     }
     pub fn diagnostic(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) -> Result<()> {
         if !self.stats.active {
@@ -347,12 +443,12 @@ impl Compact {
         }
         let read = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("surface selected draw diagnostic"),
-            size: 192,
+            size: self.args.size(),
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
         let mut encoder = device.create_command_encoder(&Default::default());
-        encoder.copy_buffer_to_buffer(&self.args, 0, &read, 0, 192);
+        encoder.copy_buffer_to_buffer(&self.args, 0, &read, 0, self.args.size());
         queue.submit([encoder.finish()]);
         let (tx, rx) = std::sync::mpsc::channel();
         read.slice(..).map_async(wgpu::MapMode::Read, move |r| {
@@ -370,7 +466,14 @@ impl Compact {
         let mut per_level = Vec::new();
         let mut full_vertices = 0u64;
         let mut heavy_vertices = 0u64;
-        for (level, a) in words.chunks_exact(8).enumerate() {
+        let (old, organ) = words.split_at(48);
+        let mut organ_instances = 0u64;
+        let mut organ_triangles = 0u64;
+        for a in organ.chunks_exact(8) {
+            organ_instances += u64::from(a[1]);
+            organ_triangles += u64::from(a[0]) / 3 * u64::from(a[1]);
+        }
+        for (level, a) in old.chunks_exact(8).enumerate() {
             full_vertices += u64::from(a[1]) * u64::from(self.vertex_counts[level]);
             heavy_vertices += u64::from(a[6]) | (u64::from(a[7]) << 32);
             occurrences += u64::from(a[1]);
@@ -378,7 +481,7 @@ impl Compact {
             per_level.push(a[1]);
         }
         self.stats.last_capture = Some(
-            serde_json::json!({"selected_occurrences":occurrences,"selected_triangles":triangles,"per_level":per_level,"selected_template_vertices":full_vertices,"heavy_template_vertices":heavy_vertices,"early_hidden_template_vertices":full_vertices-heavy_vertices,"diagnostic_readback":true}),
+            serde_json::json!({"selected_occurrences":occurrences,"selected_triangles":triangles,"per_level":per_level,"selected_template_vertices":full_vertices,"heavy_template_vertices":heavy_vertices,"early_hidden_template_vertices":full_vertices-heavy_vertices,"organ_draws":self.params.organ[3],"organ_instances":organ_instances,"organ_selected_triangles":organ_triangles,"organ_lists_used":organ_instances>0,"diagnostic_readback":true}),
         );
         Ok(())
     }

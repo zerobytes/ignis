@@ -2380,10 +2380,7 @@ impl Renderer {
             .chain(self.planet_grass.iter().map(|(_, _, f)| f))
         {
             if field.compact_active() {
-                for (stage, label) in ["surface_select", "surface_prefix", "surface_scatter"]
-                    .into_iter()
-                    .enumerate()
-                {
+                for (stage, label) in crate::surface_compact::STAGES.into_iter().enumerate() {
                     let timing = self.gpu_timing.as_mut().map(|t| t.pass(label)).map(|t| {
                         wgpu::ComputePassTimestampWrites {
                             query_set: t.query_set,
