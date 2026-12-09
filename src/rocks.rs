@@ -702,6 +702,13 @@ pub enum Operation {
     Massif { massif: Box<crate::massif::Massif> },
     /// Remove a massif's output.
     RemoveMassif { id: String },
+    /// Break rock out of a massif (paused scene): the region is cut from its
+    /// recipe and rebuilt, and the rock that filled it becomes loose granular
+    /// stones that fall when the simulation runs.
+    BreakMassif {
+        #[serde(rename = "break")]
+        request: Box<crate::massif::Break>,
+    },
 }
 
 pub const MAX_RULES: usize = 16;

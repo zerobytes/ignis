@@ -13,6 +13,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 pub const MAX_JOINT_SETS: usize = 3;
+pub const MAX_CUTS: usize = 256;
 pub const MAX_PALETTE: usize = 6;
 pub const MAX_SPIRES: u8 = 48;
 /// Density samples over every tile together.
@@ -204,6 +205,108 @@ pub struct Massif {
     /// Coarser copies drawn from a distance. None draws full detail always.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lod: Option<Lod>,
+    /// Rock removed from the volume, in order (broken out, dug, carved).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cuts: Vec<Cut>,
+}
+
+/// A region taken out of the massif's rock.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Cut {
+    /// Centre in the massif's local frame (metres; before yaw and position).
+    pub centre: [f32; 3],
+    pub shape: CutShape,
+    /// Broken, uneven surface left by the cut (metres).
+    #[serde(default = "cut_roughness")]
+    pub roughness: f32,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum CutShape {
+    Sphere {
+        radius: f32,
+    },
+    /// Box turned by `yaw_degrees` about the vertical, in the massif frame.
+    Box {
+        half_extents: [f32; 3],
+        #[serde(default)]
+        yaw_degrees: f32,
+    },
+}
+fn cut_roughness() -> f32 {
+    0.4
+}
+
+impl Cut {
+    pub fn validate(&self) -> Result<()> {
+        let ok = |v: f32, lo: f32, hi: f32| v.is_finite() && (lo..=hi).contains(&v);
+        let size = match self.shape {
+            CutShape::Sphere { radius } => ok(radius, 0.2, 500.),
+            CutShape::Box {
+                half_extents,
+                yaw_degrees,
+            } => half_extents.iter().all(|&h| ok(h, 0.1, 500.)) && yaw_degrees.is_finite(),
+        };
+        if !size
+            || !self.centre.iter().all(|&c| ok(c, -10_000., 10_000.))
+            || !ok(self.roughness, 0., 20.)
+        {
+            return Err(invalid(
+                "Massif cut: sphere radius 0.2..500 or box half extents 0.1..500, centre within ±10000, roughness 0..20",
+            ));
+        }
+        Ok(())
+    }
+    /// Largest distance from the centre to the cut's surface.
+    pub fn reach(&self) -> f32 {
+        let size = match self.shape {
+            CutShape::Sphere { radius } => radius,
+            CutShape::Box { half_extents, .. } => Vec3::from(half_extents).length(),
+        };
+        size + self.roughness
+    }
+}
+
+/// A cut ready for evaluation: signed distance, positive outside.
+struct Carve {
+    centre: DVec3,
+    shape: CutShape,
+    turn: DQuat,
+    roughness: f64,
+    seed: u64,
+}
+impl Carve {
+    fn new(c: &Cut, seed: u64) -> Self {
+        let yaw = match c.shape {
+            CutShape::Box { yaw_degrees, .. } => f64::from(yaw_degrees).to_radians(),
+            CutShape::Sphere { .. } => 0.,
+        };
+        Self {
+            centre: DVec3::from_array(c.centre.map(f64::from)),
+            shape: c.shape,
+            turn: DQuat::from_rotation_y(-yaw),
+            roughness: f64::from(c.roughness),
+            seed,
+        }
+    }
+    fn distance(&self, q: DVec3) -> f64 {
+        let p = q - self.centre;
+        let d = match self.shape {
+            CutShape::Sphere { radius } => p.length() - f64::from(radius),
+            CutShape::Box { half_extents, .. } => {
+                let h = DVec3::from_array(half_extents.map(f64::from));
+                let o = (self.turn * p).abs() - h;
+                o.max(DVec3::ZERO).length() + o.max_element().min(0.)
+            }
+        };
+        if self.roughness > 0. {
+            d + self.roughness * n3(q / (self.roughness * 3. + 0.5), self.seed, 2)
+        } else {
+            d
+        }
+    }
 }
 
 /// Levels of detail: each level doubles the resolution and tile edge of the
@@ -335,6 +438,12 @@ impl Massif {
                 "Massif strata: thickness 0.2..500, jitter/contrast/terracing/variation 0..1, dip 0..80, recess 0..100",
             ));
         }
+        if self.cuts.len() > MAX_CUTS {
+            return Err(invalid(format!("A massif takes at most {MAX_CUTS} cuts")));
+        }
+        for c in &self.cuts {
+            c.validate()?;
+        }
         if self.joints.len() > MAX_JOINT_SETS {
             return Err(invalid("A massif takes at most 3 joint sets"));
         }
@@ -444,6 +553,7 @@ pub struct Field {
     base_depth: f64,
     seed: u64,
     palette: usize,
+    cuts: Vec<Carve>,
 }
 
 impl Field {
@@ -516,6 +626,12 @@ impl Field {
             noise_scale: f64::from(m.weathering.noise_scale),
             warp: f64::from(m.weathering.warp),
             base_depth: f64::from(m.base_depth),
+            cuts: m
+                .cuts
+                .iter()
+                .enumerate()
+                .map(|(i, c)| Carve::new(c, m.seed ^ (0xc07 + i as u64)))
+                .collect(),
             seed,
             palette: m.palette.len(),
         }
@@ -768,7 +884,11 @@ impl Field {
             }
         }
         d += self.noise * n3(q / self.noise_scale, self.seed ^ 0x5a, 3);
-        d.min(q.y + self.base_depth)
+        let mut d = d.min(q.y + self.base_depth);
+        for c in &self.cuts {
+            d = d.min(c.distance(q));
+        }
+        d
     }
 
     /// Large-scale bend applied to strata and fractures.
@@ -1173,6 +1293,204 @@ fn grounded(tiles: &[(DVec3, crate::meshes::Geometry)], base: f64) -> (Vec<Vec<b
         })
         .collect();
     (keep, removed)
+}
+
+/// Breaking rock out of a massif: the region is cut from its volume and the
+/// rock that filled it becomes loose granular stones.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Break {
+    pub massif: String,
+    /// World centre of the region (metres).
+    pub centre: [f32; 3],
+    /// Region shape; a box's yaw is in world degrees.
+    pub shape: CutShape,
+    /// Broken, uneven surface left in the massif (metres).
+    #[serde(default = "cut_roughness")]
+    pub roughness: f32,
+    /// Typical fragment size (metres, 0.2..20).
+    #[serde(default = "fragment_size")]
+    pub fragment_size: f32,
+    /// Distinct stone shapes kept for this massif (1..8); later breaks reuse
+    /// them.
+    #[serde(default = "fragment_variants")]
+    pub variants: u8,
+    /// Granular material for every stone; by default one per rock colour.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub material: Option<String>,
+    /// Keep the stones fixed where they broke until something disturbs them.
+    #[serde(default)]
+    pub anchored: bool,
+}
+fn fragment_size() -> f32 {
+    1.5
+}
+fn fragment_variants() -> u8 {
+    5
+}
+
+impl Break {
+    pub fn validate(&self) -> Result<()> {
+        let ok = |v: f32, lo: f32, hi: f32| v.is_finite() && (lo..=hi).contains(&v);
+        if !ok(self.fragment_size, 0.2, 20.) || !(1..=8).contains(&self.variants) {
+            return Err(invalid(
+                "Massif break: fragment_size 0.2..20, variants 1..8",
+            ));
+        }
+        if self
+            .material
+            .as_ref()
+            .is_some_and(|m| m.is_empty() || m.len() > 64)
+        {
+            return Err(invalid("Massif break: material is a granular material ID"));
+        }
+        Cut {
+            centre: [0.; 3],
+            shape: self.shape,
+            roughness: self.roughness,
+        }
+        .validate()
+    }
+    /// The cut in the massif's frame.
+    pub fn cut(&self, m: &Massif) -> Cut {
+        let local = rotation(m).inverse()
+            * (DVec3::from_array(self.centre.map(f64::from))
+                - DVec3::from_array(m.position.map(f64::from)));
+        let shape = match self.shape {
+            CutShape::Box {
+                half_extents,
+                yaw_degrees,
+            } => CutShape::Box {
+                half_extents,
+                yaw_degrees: yaw_degrees - m.yaw_degrees,
+            },
+            s => s,
+        };
+        Cut {
+            centre: local.as_vec3().to_array(),
+            shape,
+            roughness: self.roughness,
+        }
+    }
+}
+
+/// One piece of broken rock in the massif's frame.
+pub struct Fragment {
+    pub centre: DVec3,
+    /// Outline points relative to `centre`.
+    pub points: Vec<DVec3>,
+    /// Largest extent along the massif's axes (metres).
+    pub extent: f64,
+    pub colour: usize,
+    pub volume: f64,
+}
+
+pub const MAX_FRAGMENTS: usize = 4000;
+
+/// The rock a cut removes, split into fragments: solid samples inside the
+/// cut are grouped by nearest jittered seed (Voronoi cells of about `size`)
+/// and each group keeps its outline in 26 directions.
+pub fn fragments(m: &Massif, cut: &Cut, size: f64) -> Result<Vec<Fragment>> {
+    let field = Field::new(m);
+    let carve = Carve::new(cut, m.seed ^ (0xc07 + m.cuts.len() as u64));
+    let reach = f64::from(cut.reach());
+    let mut step = (size / 4.).max(0.05);
+    while (2. * reach / step).powi(3) > 4.0e6 {
+        step *= 1.25;
+    }
+    let lo = carve.centre - DVec3::splat(reach);
+    let n = (2. * reach / step).ceil() as i64;
+    let seed = m.seed ^ 0xf4a6 ^ m.cuts.len() as u64;
+    let site = |c: [i64; 3]| {
+        let h = |k: u64| {
+            unit(
+                c[0].wrapping_mul(73_856_093)
+                    ^ c[1].wrapping_mul(19_349_663)
+                    ^ c[2].wrapping_mul(83_492_791),
+                seed ^ k,
+            )
+        };
+        (DVec3::new(c[0] as f64, c[1] as f64, c[2] as f64)
+            + DVec3::splat(0.5)
+            + (DVec3::new(h(1), h(2), h(3)) - DVec3::splat(0.5)) * 0.8)
+            * size
+    };
+    let mut cells = std::collections::HashMap::<[i64; 3], Vec<DVec3>>::new();
+    for k in 0..n {
+        for j in 0..n {
+            for i in 0..n {
+                let q = lo + (DVec3::new(i as f64, j as f64, k as f64) + DVec3::splat(0.5)) * step;
+                if carve.distance(q) >= 0. || field.density(q) <= 0. {
+                    continue;
+                }
+                let c = (q / size).floor();
+                let c = [c.x as i64, c.y as i64, c.z as i64];
+                let mut best = (f64::INFINITY, c);
+                for dz in -1..=1 {
+                    for dy in -1..=1 {
+                        for dx in -1..=1 {
+                            let o = [c[0] + dx, c[1] + dy, c[2] + dz];
+                            let d = site(o).distance_squared(q);
+                            if d < best.0 {
+                                best = (d, o);
+                            }
+                        }
+                    }
+                }
+                cells.entry(best.1).or_default().push(q);
+            }
+        }
+    }
+    let mut keys: Vec<_> = cells.keys().copied().collect();
+    keys.sort();
+    let directions: Vec<DVec3> = (-1..=1)
+        .flat_map(|z| {
+            (-1..=1)
+                .flat_map(move |y| (-1..=1).map(move |x| DVec3::new(x as f64, y as f64, z as f64)))
+        })
+        .filter(|d| *d != DVec3::ZERO)
+        .map(|d| d.normalize())
+        .collect();
+    let mut out = Vec::new();
+    for key in keys {
+        let samples = &cells[&key];
+        if samples.len() < 4 {
+            continue;
+        }
+        let centre = samples.iter().copied().sum::<DVec3>() / samples.len() as f64;
+        let mut points: Vec<DVec3> = Vec::new();
+        for d in &directions {
+            let p = samples
+                .iter()
+                .copied()
+                .max_by(|a, b| a.dot(*d).total_cmp(&b.dot(*d)))
+                .expect("non-empty");
+            let p = p - centre + *d * step * 0.5;
+            if !points.iter().any(|q| q.distance_squared(p) < 1e-9) {
+                points.push(p);
+            }
+        }
+        let (min, max) = points.iter().fold(
+            (DVec3::splat(f64::INFINITY), DVec3::splat(f64::NEG_INFINITY)),
+            |(a, b), p| (a.min(*p), b.max(*p)),
+        );
+        if points.len() < 4 || (max - min).min_element() < step * 0.5 {
+            continue;
+        }
+        out.push(Fragment {
+            centre,
+            points,
+            extent: (max - min).max_element(),
+            colour: field.colour(centre),
+            volume: samples.len() as f64 * step.powi(3),
+        });
+        if out.len() > MAX_FRAGMENTS {
+            return Err(invalid(format!(
+                "The break makes more than {MAX_FRAGMENTS} fragments; raise fragment_size or shrink the region"
+            )));
+        }
+    }
+    Ok(out)
 }
 
 /// Scenes that store massif recipes.
