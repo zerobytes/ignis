@@ -246,6 +246,20 @@ impl Simulation {
         };
         Some((position, t.tags.clone(), t.mass_kg))
     }
+    /// Every live body's position, template tags and mass, in one pass.
+    pub(crate) fn mechanics_bodies_into(
+        &self,
+        out: &mut BTreeMap<String, (Vec3, Vec<String>, f32)>,
+    ) {
+        for b in self.mechanics.bodies.iter().filter(|b| !b.remove) {
+            let t = &self.mechanics.document.body_templates[b.template];
+            let position = match b.handle {
+                Some(h) => v3(self.bodies[h].translation()),
+                None => b.position,
+            };
+            out.insert(b.id.clone(), (position, t.tags.clone(), t.mass_kg));
+        }
+    }
     pub(crate) fn mechanics_body_ids(&self) -> Vec<String> {
         self.mechanics
             .bodies

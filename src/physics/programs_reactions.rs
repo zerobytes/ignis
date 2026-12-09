@@ -47,20 +47,59 @@ impl Simulation {
     }
 
     fn program_passives(&mut self) {
+        let d = self.programs.document.clone();
+        let passive = |i: usize| matches!(d.programs[i].activation, pg::Activation::Passive { .. });
+        // Most actors draw their programs from grants alone: index those once
+        // and build the full loadout only for actors with other sources.
+        let mut granted: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+        for g in &d.grants {
+            for p in &g.programs {
+                if let Some(i) = d
+                    .programs
+                    .iter()
+                    .position(|x| x.id == *p)
+                    .filter(|i| passive(*i))
+                {
+                    granted.entry(g.entity.as_str()).or_default().push(i);
+                }
+            }
+        }
+        let mut sourced: BTreeSet<&str> =
+            self.programs.equipped.keys().map(String::as_str).collect();
+        for s in &self.programs.statuses {
+            let def = &d.statuses[s.status];
+            if !def.sources.is_empty() || def.form.as_ref().is_some_and(|f| f.replace_loadout) {
+                sourced.insert(s.target.as_str());
+            }
+        }
+        let held = !d.objects.is_empty();
         let mut now = BTreeSet::new();
-        for actor in self.actors_with_programs() {
+        let candidates: Vec<String> = if held {
+            self.actors_with_programs()
+        } else {
+            let mut c: BTreeSet<&str> = granted.keys().copied().collect();
+            c.extend(sourced.iter().copied());
+            c.into_iter().map(str::to_owned).collect()
+        };
+        for actor in candidates {
+            if self.actor_slot_by_id(&actor).is_none() {
+                continue;
+            }
             if self
                 .actor_slot_by_id(&actor)
                 .is_some_and(|a| self.vitality.dead(a as usize))
             {
                 continue;
             }
-            for g in self.loadout(&actor) {
-                if matches!(
-                    self.programs.document.programs[g.program].activation,
-                    pg::Activation::Passive { .. }
-                ) {
-                    now.insert((actor.clone(), g.program));
+            if held || sourced.contains(actor.as_str()) {
+                for g in self.loadout(&actor) {
+                    if passive(g.program) {
+                        now.insert((actor.clone(), g.program));
+                    }
+                }
+            } else if let Some(list) = granted.get(actor.as_str()) {
+                for p in list {
+                    now.insert((actor.clone(), *p));
                 }
             }
         }

@@ -1,4 +1,4 @@
-# Programas de habilidade — Marcos 2, 5 a 17 (cena 142, programas versão 13)
+# Programas de habilidade — Marcos 2, 5 a 18 (cena 142, programas versão 13)
 
 Este é o contrato implementado da camada L4 do [design de habilidades](design/abilities-architecture.md).
 Uma habilidade, um uso de item, um perigo ou uma interação são o mesmo objeto: um **programa**,
@@ -208,10 +208,15 @@ O passo dos programas roda logo depois do passo de influência, no começo do ti
 O orçamento impede programas descontrolados. Passar de `max_depth`, `max_live` ou `max_runs`
 emite `budget_exceeded` e não dispara o estágio. Há também tetos globais:
 
-- 64 execuções;
-- 256 estágios vivos;
-- 256 disparos por tick;
+- 1024 execuções, passivas incluídas;
+- 2048 estágios vivos, e até 256 por programa (`max_live`);
+- 1024 disparos por tick;
+- 2048 status vivos e 256 movimentos;
+- 1024 concessões no documento;
 - 1024 eventos guardados.
+
+Esses tetos subiram no Marco 18; antes eram 64 execuções, 256 estágios, 256 disparos e 256
+status.
 
 ## Registro
 
@@ -1037,6 +1042,41 @@ barra de cima.
 - **Testar:** escolhe um ator e lê o mesmo `hud` do MCP: barras, programas com recarga e cargas,
   status e inventário. **Ativar** manda `activate`, mirando no ator selecionado na cena (ou à
   frente) e no ponto dele. Também mostra os últimos eventos do ator.
+
+## Escala e perfil — Marco 18
+
+### Perfil por tick
+
+`inspect` traz `profile` e `live`.
+
+- `profile.tick_us` dá o custo do passo de programas no último tick, a média e o pior tick.
+- `profile.phases` dá o mesmo por fase: `statuses`, `summons`, `fields`, `mechanics_events`,
+  `automatic`, `requests`, `timers_and_runs` e `cues`.
+- `live` conta execuções, estágios, status, campos, invocações e movimentos vivos.
+
+O perfil mede tempo de parede. Serve para diagnóstico, não é salvo e não entra no replay.
+
+### O que mudou para escalar
+
+- **Passivas:** o motor indexa as concessões passivas uma vez por tick. Só monta o equipamento
+  completo de quem tem outras fontes (status com fontes ou forma, espaços equipados, objetos
+  segurados).
+- **Corpos:** o mapa de corpos que cada entrega de influência usa era montado com uma busca por
+  corpo, e agora sai numa passada. Os atributos de um portador só procuram o próprio corpo.
+
+### Medida
+
+A cena `examples/program-scale.scene.json` tem 120 atores, 64 deles com uma aura passiva de
+fogo e uma bola de fogo, em release:
+
+| Situação | Antes | Depois |
+| --- | --- | --- |
+| Tick sem rajada | 44 µs | 32 µs |
+| Média com rajadas de 64 bolas | 425 µs | 114 µs |
+| Pior tick (64 impactos no mesmo tick) | 2,8 ms | 1,3 ms |
+
+Antes da mudança, as 64 passivas ocupavam todas as execuções e as 216 ativações das rajadas
+eram recusadas. Agora nenhuma é recusada.
 
 ## MCP
 

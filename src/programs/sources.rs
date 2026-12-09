@@ -26,8 +26,8 @@ pub const MAX_PATCH_OPS: usize = 16;
 pub const MAX_PARAMS: usize = 32;
 pub const MAX_SLOTS: usize = 16;
 /// Live status instances in the world.
-pub const MAX_STATUS_INSTANCES: usize = 256;
-pub const MAX_MOTIONS: usize = 64;
+pub const MAX_STATUS_INSTANCES: usize = 2048;
+pub const MAX_MOTIONS: usize = 256;
 
 /// Values a source injects into the programs it grants.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq)]

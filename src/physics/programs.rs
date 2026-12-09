@@ -286,6 +286,62 @@ pub(crate) struct Runtime {
     cue_particles: Option<Arc<crate::particles::Document>>,
     #[serde(skip)]
     cue_particles_dirty: bool,
+    /// Wall time of the program step by phase; diagnostics, never saved.
+    #[serde(skip)]
+    pub(crate) profile: Profile,
+}
+
+/// Phases of the program step, in order.
+pub(crate) const PHASES: [&str; 8] = [
+    "statuses",
+    "summons",
+    "fields",
+    "mechanics_events",
+    "automatic",
+    "requests",
+    "timers_and_runs",
+    "cues",
+];
+
+/// Wall time per phase of the program step, in nanoseconds: the last tick,
+/// the sum since the last reset and the worst tick.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Profile {
+    pub ticks: u64,
+    pub last: [u64; 8],
+    pub total: [u64; 8],
+    pub peak: [u64; 8],
+    pub last_tick: u64,
+    pub peak_tick: u64,
+    pub total_tick: u64,
+}
+impl Profile {
+    fn record(&mut self, phase: usize, since: std::time::Instant) -> std::time::Instant {
+        let now = std::time::Instant::now();
+        let ns = now.duration_since(since).as_nanos() as u64;
+        self.last[phase] = ns;
+        self.total[phase] += ns;
+        self.peak[phase] = self.peak[phase].max(ns);
+        now
+    }
+    fn close(&mut self) {
+        let sum: u64 = self.last.iter().sum();
+        self.ticks += 1;
+        self.last_tick = sum;
+        self.total_tick += sum;
+        self.peak_tick = self.peak_tick.max(sum);
+    }
+    pub fn inspect(&self) -> Json {
+        let us = |ns: u64| (ns as f64 / 1000.).round() / 1.;
+        let mean = |ns: u64| us(ns / self.ticks.max(1));
+        json!({
+            "ticks": self.ticks,
+            "tick_us": {"last": us(self.last_tick), "mean": mean(self.total_tick), "peak": us(self.peak_tick)},
+            "phases": PHASES.iter().enumerate().map(|(i, p)| (p.to_string(), json!({
+                "last_us": us(self.last[i]), "mean_us": mean(self.total[i]), "peak_us": us(self.peak[i])
+            }))).collect::<BTreeMap<_, _>>(),
+        })
+    }
 }
 
 impl Runtime {
@@ -909,9 +965,13 @@ impl Simulation {
         self.programs.firings_this_tick = 0;
         self.programs.stimulus_counts.clear();
         let tick = self.tick;
+        let mut at = std::time::Instant::now();
         self.step_statuses();
+        at = self.programs.profile.record(0, at);
         self.step_summons();
+        at = self.programs.profile.record(1, at);
         self.step_fields();
+        at = self.programs.profile.record(2, at);
         // Recharge.
         for s in self.programs.actors.values_mut() {
             for (p, (count, next)) in s.charges.iter_mut() {
@@ -926,11 +986,14 @@ impl Simulation {
             }
         }
         self.program_mechanics_events();
+        at = self.programs.profile.record(3, at);
         self.program_automatic();
+        at = self.programs.profile.record(4, at);
         let requests = std::mem::take(&mut self.programs.pending);
         for request in requests {
             self.program_request(request);
         }
+        at = self.programs.profile.record(5, at);
         self.program_timers();
         self.cast_movement();
         self.program_runs();
@@ -954,7 +1017,10 @@ impl Simulation {
             let e = self.programs.executions.remove(i);
             self.program_event(EventKind::Finished, &e, |_| {});
         }
+        at = self.programs.profile.record(6, at);
         self.step_cues();
+        self.programs.profile.record(7, at);
+        self.programs.profile.close();
     }
 
     fn program_mechanics_events(&mut self) {
@@ -2568,6 +2634,9 @@ impl Simulation {
             "events": r.events.iter().rev().take(32).collect::<Vec<_>>(),
             "last_event": r.sequence,
             "dropped": {"events": r.dropped_events, "firings": r.dropped_firings, "reactions": r.dropped_reactions, "fields": r.dropped_fields},
+            "profile": r.profile.inspect(),
+            "live": {"executions": r.executions.len(), "runs": r.runs.len(), "statuses": r.statuses.len(),
+                     "fields": r.fields.len(), "summons": r.summons.len(), "motions": r.motions.len()},
             "fields": self.inspect_fields(),
             "inventories": r.inventories.iter().map(|(a, v)| (a.clone(), json!({"stacks": v.stacks, "equipped": v.equipped}))).collect::<BTreeMap<_, _>>(),
             "summons": r.summons.iter().map(|x| json!({"entity": x.entity, "owner": x.owner, "until": x.until})).collect::<Vec<_>>(),
