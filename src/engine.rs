@@ -1844,6 +1844,16 @@ impl Engine {
         self.update_render_frame(&mut frame);
         frame
     }
+    /// The scene's particles, with the playing program cues unless previewing.
+    pub(crate) fn drawn_particles(&self) -> &std::sync::Arc<crate::particles::Document> {
+        match self.particle_preview {
+            Some(_) => &self.scene.particles,
+            None => self
+                .simulation
+                .cue_particles()
+                .unwrap_or(&self.scene.particles),
+        }
+    }
     pub fn update_render_frame(&self, frame: &mut crate::render::RenderFrame) {
         self.update_render_frame_with_meshes(frame, &self.scene.meshes);
     }
@@ -1857,7 +1867,7 @@ impl Engine {
             frame.particles.clear();
         } else {
             frame.particles.update(
-                &self.scene.particles,
+                self.drawn_particles(),
                 self.particle_preview.unwrap_or(self.simulation.tick),
             );
         }

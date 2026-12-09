@@ -28,6 +28,7 @@ criadas do lado das habilidades, como dados e consultas, prontas para a migraç�
 | 13 (item 5.4) | Campos com tags e regras entre si e com meios: fogo alastra, água apaga, fumaça cega | [#20](https://github.com/zerobytes/ignis/pull/20) |
 | 14 (item 5.5) | Gancho, balanço, montaria e soltar; gravidade por status para planar, flutuar e nadar | [#21](https://github.com/zerobytes/ignis/pull/21) |
 | 15 (item 5.6) | Itens empilháveis, inventário por pilhas, item equipado como fonte, custo em item, dar e construir | [#22](https://github.com/zerobytes/ignis/pull/22) |
+| 16 (item 5.7) | Deixas em eventos de programa (partículas, som, rótulo de animação) e leitura de HUD | (PR deste marco) |
 
 ## Fila
 
@@ -127,7 +128,7 @@ Sub-itens, cada um vira marco quando chegar a vez:
    - montaria como fonte (L5).
 6. **Itens, inventário e construir** — `feito` ([programs.md](../programs.md#itens-inventário-e-construir--marco-15-versão-12)): objeto como fonte (já há grab), inventário por slots, e
    colocar estruturas.
-7. **Apresentação:**
+7. **Apresentação** — `feito` ([programs.md](../programs.md#apresentação--marco-16-versão-13)):
    - eventos de programa para animação, VFX (partículas existentes) e som;
    - HUD: barras, recargas, status.
 8. **Painel no editor:** criar e editar programas, fontes, status e patches, com paridade MCP.

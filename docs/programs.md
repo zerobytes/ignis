@@ -1,4 +1,4 @@
-# Programas de habilidade — Marcos 2, 5 a 15 (cena 142, programas versão 12)
+# Programas de habilidade — Marcos 2, 5 a 16 (cena 142, programas versão 13)
 
 Este é o contrato implementado da camada L4 do [design de habilidades](design/abilities-architecture.md).
 Uma habilidade, um uso de item, um perigo ou uma interação são o mesmo objeto: um **programa**,
@@ -959,6 +959,52 @@ Roda com `python3 scripts/show_demo.py movement`.
 - um terceiro muro no mesmo lugar, recusado como ocupado.
 
 Roda com `python3 scripts/show_demo.py items`.
+
+## Apresentação — Marco 16 (versão 13)
+
+### Deixas
+
+`cues [{id, on {event, program?, stage?, status?, reason?}, at = point, particles?, scale = 1, sound?, animation?}]`
+liga a apresentação aos eventos dos programas. Ela é só cosmética: não muda a simulação.
+
+`on` diz quais eventos disparam a deixa: o tipo do evento, mais o programa, o estágio, o status e
+o motivo, se forem dados. `at` diz onde ela toca:
+
+- `point`: no ponto do evento, ou no ator quando o evento não tem ponto;
+- `actor`: no ator do evento (nos eventos de status, quem o recebe);
+- `targets`: em cada alvo, até 8.
+
+| Campo | O que faz |
+|---|---|
+| `particles` | Toca uma fonte de partículas da cena (`particles.sources`) uma vez, a partir do tick do evento, com `scale`. O motor desenha a cena mais uma colocação por deixa tocando, e o `particles {inspect}` vê o mesmo conjunto |
+| `sound` | Toca um som de `avatar_audio` como voz do ator, na posição da deixa. Sai no áudio do dispositivo e no `capture_npc_audio` |
+| `animation` | Um rótulo para o cliente: um clipe, um tremor de câmera, um piscar no HUD |
+
+Tocam até 128 deixas ao mesmo tempo; as excedentes são contadas. O registro guarda as últimas 256.
+
+### Operações
+
+- `cues {after}`: as deixas tocadas com sequência maior que `after`, com o tick, o ator, a
+  posição, até quando as partículas tocam, o evento de origem, as partículas, o som e o rótulo.
+- `hud {actor}`: o que um HUD mostra, dado pela simulação:
+  - barras com nível e capacidade;
+  - programas que o ator pode usar, com origem, slot de controle, recarga que falta, recarga
+    total, cargas e bloqueio;
+  - status com acúmulos, tempo que falta, tags e cor;
+  - inventário.
+
+Checkpoint, save portátil e replay guardam o registro das deixas. As partículas são refeitas a
+partir dele no tick seguinte ao carregamento.
+
+[`examples/program-cues.scene.json`](../examples/program-cues.scene.json) mostra uma bola de fogo
+com:
+
+- som de sopro e rótulo `lancar` ao sair;
+- faíscas, estalo e `tremer_camera` no impacto;
+- fumaça no orc enquanto ele queima;
+- o rótulo `piscar_barra` quando a ativação é recusada por estar em recarga.
+
+Roda com `python3 scripts/show_demo.py cues`.
 
 ## MCP
 

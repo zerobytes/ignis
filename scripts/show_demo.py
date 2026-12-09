@@ -16,6 +16,7 @@ Usage:
     python3 scripts/show_demo.py fields     # fire spreading on grass, water, smoke (program-fields)
     python3 scripts/show_demo.py movement   # hook, swing, glide, swim and mount (program-movement)
     python3 scripts/show_demo.py items      # inventory, equipped sword, arrows, building (program-items)
+    python3 scripts/show_demo.py cues       # particles, sounds and animation labels on program events (program-cues)
 
 Options: --binary PATH (default target/debug/ignis), --pace SECONDS (scale of the
 pauses, default 1), --check (no window: step the clock instead of waiting and
@@ -432,6 +433,19 @@ def fields(show):
     show.wait(2)
 
 
+def cues(show):
+    scene = "examples/program-cues.scene.json"
+    show.scene(scene, "deixas: faíscas, fumaça e som nos eventos", [6, 6, -5], [0, 1, 5])
+    a = lambda **op: show.program(op="activate", actor="jogador", **op)
+    a(program="bola_de_fogo", direction=[0, 0, 1])  # sopro ao lançar; faíscas e estalo no impacto
+    show.wait(1.2)  # o orc queimando solta fumaça
+    a(program="bola_de_fogo", direction=[0, 0, 1])  # em recarga: a deixa "recusado" pisca a barra
+    show.wait(1.0)
+    a(program="bola_de_fogo", direction=[0, 0, 1])
+    show.wait(2.5)
+    print(json.dumps(show.program(op="hud", actor="jogador"), ensure_ascii=False)[:400])
+
+
 def items(show):
     scene = "examples/program-items.scene.json"
     show.scene(scene, "inventário, espada equipada, flechas e construção", [8, 10, -8], [0, 0.5, 4])
@@ -491,14 +505,14 @@ def ice(show):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("demo", choices=["links", "programs", "ice", "sources", "controls", "flight", "reactions", "values", "melee", "shooting", "summons", "fields", "movement", "items"])
+    parser.add_argument("demo", choices=["links", "programs", "ice", "sources", "controls", "flight", "reactions", "values", "melee", "shooting", "summons", "fields", "movement", "items", "cues"])
     parser.add_argument("--binary", type=Path, default=ROOT / "target/debug/ignis")
     parser.add_argument("--pace", type=float, default=1.0)
     parser.add_argument("--check", action="store_true", help="no window; step the clock instead")
     args = parser.parse_args()
     show = Show(args.binary.resolve(), not args.check, args.pace)
     try:
-        {"links": links, "programs": programs, "ice": ice, "sources": sources, "controls": controls, "flight": flight, "reactions": reactions, "values": values, "melee": melee, "shooting": shooting, "summons": summons, "fields": fields, "movement": movement, "items": items}[args.demo](show)
+        {"links": links, "programs": programs, "ice": ice, "sources": sources, "controls": controls, "flight": flight, "reactions": reactions, "values": values, "melee": melee, "shooting": shooting, "summons": summons, "fields": fields, "movement": movement, "items": items, "cues": cues}[args.demo](show)
         print("fim", flush=True)
         if not args.check:
             time.sleep(3 * args.pace)
