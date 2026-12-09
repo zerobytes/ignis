@@ -19,6 +19,8 @@ use glam::Vec3;
 use serde_json::{Value as Json, json};
 use std::sync::Arc;
 
+#[path = "programs_senses.rs"]
+mod senses;
 #[path = "programs_status.rs"]
 mod status;
 
@@ -38,6 +40,8 @@ enum Request {
         target: Option<String>,
         point: Option<Vec3>,
         direction: Option<Vec3>,
+        #[serde(default)]
+        aim: Option<pg::AimSource>,
     },
     Release {
         actor: String,
@@ -113,6 +117,9 @@ struct Execution {
     mode: Mode,
     fired: u16,
     listeners: Vec<Listener>,
+    /// Where the aim came from, when the request said.
+    #[serde(default)]
+    aim: Option<pg::AimSource>,
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -151,6 +158,13 @@ pub(crate) struct Runtime {
     pub(crate) statuses: Vec<status::StatusInstance>,
     pub(crate) motions: Vec<status::MotionState>,
     pub(crate) next_status: u64,
+    /// Stimuli for sensors and inspection, oldest first.
+    pub(crate) stimuli: VecDeque<senses::StimulusRecord>,
+    pub(crate) stimulus_sequence: u64,
+    pub(crate) dropped_stimuli: u64,
+    /// Stimuli per source this tick.
+    #[serde(default)]
+    stimulus_counts: BTreeMap<String, u8>,
     pending: Vec<Request>,
     executions: Vec<Execution>,
     runs: Vec<Run>,
@@ -501,6 +515,7 @@ impl Simulation {
                 target,
                 point,
                 direction,
+                aim,
             } => {
                 let p = program_index(actor, program)?;
                 if self.actor_slot_by_id(actor).is_none() {
@@ -524,6 +539,7 @@ impl Simulation {
                     target: target.clone(),
                     point: point.map(Vec3::from),
                     direction: direction.map(|d| Vec3::from(d).normalize()),
+                    aim: aim.clone(),
                 }
             }
             pg::Operation::Release { actor, program } => Request::Release {
@@ -613,6 +629,7 @@ impl Simulation {
             packets: vec![],
             source: None,
             status: None,
+            aim: None,
         };
         f(&mut event);
         self.programs.events.push_back(event);
@@ -643,6 +660,7 @@ impl Simulation {
             return;
         }
         self.programs.firings_this_tick = 0;
+        self.programs.stimulus_counts.clear();
         let tick = self.tick;
         self.step_statuses();
         // Recharge.
@@ -664,6 +682,7 @@ impl Simulation {
             self.program_request(request);
         }
         self.program_timers();
+        self.cast_movement();
         self.program_runs();
         // Drop finished runs and executions.
         let mut finished = Vec::new();
@@ -793,6 +812,7 @@ impl Simulation {
             mode: Mode::Done,
             fired: 0,
             listeners: vec![],
+            aim: None,
         };
         self.program_event(EventKind::Rejected, &e, |ev| {
             ev.reason = Some(reason.to_string())
@@ -855,6 +875,7 @@ impl Simulation {
                 target,
                 point,
                 direction,
+                aim,
             } => {
                 if self
                     .actor_slot_by_id(&actor)
@@ -985,6 +1006,7 @@ impl Simulation {
                     mode,
                     fired: 0,
                     listeners: vec![],
+                    aim,
                 });
                 let i = self.programs.executions.len() - 1;
                 if let Err(reason) = self.pay_phase(i, Phase::Start) {
@@ -1017,6 +1039,7 @@ impl Simulation {
                     ev.point = e.point.map(|p| p.to_array());
                     ev.source = e.source.clone();
                     ev.reason = Some(origin);
+                    ev.aim = e.aim.clone();
                     ev.stage =
                         (!patches.is_empty()).then(|| format!("patches:{}", patches.join(",")));
                 });
@@ -1071,6 +1094,7 @@ impl Simulation {
                     packets: vec![],
                     source,
                     status: None,
+                    aim: None,
                 });
             }
             Request::ApplyStatus {
@@ -1416,6 +1440,17 @@ impl Simulation {
             ev.point = Some(selection.point.to_array());
             ev.value = magnitude;
         });
+        // A root stage sounds at the caster (a cast); an armed one where it acts.
+        if let Some(stimulus) = self.programs.effective[p].stages[stage].stimulus.clone() {
+            let root = self.programs.compiled[p].roots.contains(&stage);
+            let at = if root {
+                self.entity_position(&e.actor).unwrap_or(selection.point)
+            } else {
+                selection.point
+            };
+            let origin = format!("{}.{stage_id}", self.programs.effective[p].id);
+            self.emit_stimulus(&stimulus, at, &e.actor, origin);
+        }
         // Event and condition listeners armed by this stage.
         let tick = self.tick;
         let next: Vec<usize> = self.programs.effective[p].stages[stage]
@@ -1643,6 +1678,15 @@ impl Simulation {
                     ) {
                         applied += 1.;
                     }
+                }
+                Action::Stimulus(stimulus) => {
+                    let origin = format!("{}.{stage_id}", self.programs.effective[e.program].id);
+                    if self.emit_stimulus(&stimulus, delivery.point, &e.actor, origin) {
+                        applied += 1.;
+                    }
+                }
+                Action::Interrupt => {
+                    applied += self.interrupt(&e.actor, &delivery.targets);
                 }
                 Action::Signal { name } => {
                     let ev = e.clone_shallow();
@@ -1908,6 +1952,7 @@ fn e_clone(e: &Execution) -> Box<Execution> {
         mode: e.mode,
         fired: e.fired,
         listeners: vec![],
+        aim: e.aim.clone(),
     })
 }
 impl Execution {

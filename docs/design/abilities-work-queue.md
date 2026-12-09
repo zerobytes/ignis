@@ -1,0 +1,136 @@
+# Fila de trabalho das habilidades
+
+Fila viva, em ordem. Cada item fecha como um marco:
+
+1. um commit;
+2. PR para a `main`, com merge na hora;
+3. atualização do status aqui.
+
+Status: `feito`, `em andamento`, `próximo` ou `na fila`.
+
+Regra até o item 7: **não mexer no sistema antigo de habilidades nem nos NPCs** (`src/abilities.rs`,
+`src/ability_policy.rs`, percepção, objetivos, mente, tática). As peças que os NPCs vão precisar são
+criadas do lado das habilidades, como dados e consultas, prontas para a migração. Os conceitos vêm de
+[npc-ability-concepts.md](npc-ability-concepts.md) (seções §1 a §6).
+
+## Feito
+
+| Marco | Conteúdo | PR |
+|---|---|---|
+| 1–5 | Influência, programas, ligações e Assemblies, filtro de colisão e persistência, fontes, status, deslocamento e forma | [#12](https://github.com/zerobytes/ignis/pull/12) |
+| 6 (item 1) | Slots do jogador, estímulos, ficha de decisão, origem da mira, movimento no cast, interrupção e percepção em status | [#13](https://github.com/zerobytes/ignis/pull/13) |
+
+## Fila
+
+### 1. Programas nas mãos do jogador e prontos para a IA — `feito`
+
+Contrato em [programs.md](../programs.md#jogador-percepção-e-decisão--marco-6-versão-3).
+Ficou para o item 7: os sensores lendo estímulos e percepção, e o objetivo `use_program`.
+
+**Jogador:**
+
+- ligar programas aos controles (slots ou atalhos por dados, mira pelo cursor e pela câmera já
+  existentes, segurar e soltar, cancelar);
+- paridade MCP e editor: o mesmo comando do dispatcher.
+
+**Conceitos dos NPCs, do lado das habilidades:**
+
+- **Estímulos** (§1): efeito `stimulus` e campos de portador (`on_launch`, `on_impact`,
+  `while_alive`), com som `{raio, anônimo}` e visual `{raio, duração, revela_emissor}`. Os estímulos
+  vão para uma fila limitada com cota por fonte e domínio próprio, inspecionável por MCP. Os sensores
+  dos NPCs só passam a lê-la na migração (item 7).
+- **Ficha de decisão** (§3): uma consulta `programs sheet {actor, program}` que devolve, sem efeitos:
+  - alcance, custo e se pode pagar;
+  - recarga e cargas;
+  - modo de ativação e relação;
+  - `role` e `expects` declarados;
+  - estimativa por fonte e patches.
+- **Requisitos de evidência** declarados (§2), validados e expostos na ficha. Quem os aplica é a
+  política do NPC, no item 7.
+- **Proveniência da mira** (§2): `aim_observation` na execução, quando quem pede informa a origem
+  do ponto.
+- **Cast**: `cast_movement` (livre, interrompe acima de uma velocidade, trava), `interruptible` e o
+  efeito `interrupt` (§3).
+- **Percepção em status** (§5): modificadores declarados de ver, ser visto, ouvir e ser ouvido, e
+  meios com tag `bloqueia_visao`. Guardados e inspecionáveis; os sensores os aplicam no item 7.
+
+### 2. Golpe por varredura e projéteis avançados — `próximo`
+
+- Portador `sweep`: um volume ou forma ligada a um osso, ou a um socket, entre dois eventos de
+  animação. Entrega uma vez por alvo, com recibo, e combina com as Assemblies (nunchaku já é físico).
+- Projéteis:
+  - teleguiado (alvo congelado ou ponto, curva limitada);
+  - perfurar N alvos;
+  - quicar N vezes;
+  - voltar ao lançador;
+  - disparos múltiplos com abertura;
+  - estímulos de voo e de impacto (§1).
+
+### 3. Reações, passivas, procs, marcas e listeners (L6) — `na fila`
+
+- Ativação `passive` e `reaction` (ao receber dano, ao aplicar status, ao entrar num meio), com
+  orçamento contra laços.
+- Procs com chance (precisa do RNG do item 4).
+- Marcas: status que revela o portador como evidência rotulada (§5) e que alimenta outros programas.
+- Listeners do jogo por dados: "evento X → programa Y" (o `anzol_na_agua`, por exemplo).
+
+### 4. Valores mais ricos — `na fila`
+
+- Curvas.
+- RNG por execução com semente gravada (crítico, chance, dispersão), replay determinístico.
+- Zona por hitbox ou parte do corpo.
+- Queda por distância.
+- Penetração e armadura como atributos de influência.
+
+### 5. Levantamento restante — `na fila`
+
+Sub-itens, cada um vira marco quando chegar a vez:
+
+1. **Corpo a corpo:**
+   - combos;
+   - bloqueio, aparo e i-frames, como status com janela e tags;
+   - postura (barra de influência).
+2. **Tiro:**
+   - cadência;
+   - pente, recarga e munição (barra ou recurso da fonte);
+   - dispersão e recuo (valores com RNG);
+   - ADS (status de mira que muda parâmetros).
+3. **Invocações, muros e armadilhas:**
+   - portador e efeito `summon` (entidade ou Assembly com dono e duração);
+   - armadilhas por gatilho de contato ou meio, com estímulos (§1).
+4. **Mundo reativo:** materiais e naturezas reagindo (fogo em grama, água apagando), meios
+   alterando percepção (fumaça §5).
+5. **Movimento:**
+   - gancho e balanço (Link com recolher, que já existe);
+   - movimento em meio (nado, voo);
+   - montaria como fonte (L5).
+6. **Itens, inventário e construir:** objeto como fonte (já há grab), inventário por slots, e
+   colocar estruturas.
+7. **Apresentação:**
+   - eventos de programa para animação, VFX (partículas existentes) e som;
+   - HUD: barras, recargas, status.
+8. **Painel no editor:** criar e editar programas, fontes, status e patches, com paridade MCP.
+9. **Escala:** centenas de execuções e status vivos dentro de orçamento; perfil por tick.
+10. **Colisor da forma:** a metamorfose troca também o colisor, com validação de espaço.
+
+### 6. Multiplayer — `na fila`
+
+Replicar execuções, status, slots, movimentos e variantes. Hoje as cenas com programas recusam
+multiplayer e planeta.
+
+### 7. Migração das habilidades antigas e da IA dos NPCs — `na fila` (por último)
+
+- Converter `ability_catalog` e os `grants` planos em programas, fontes e status.
+- Objetivo `use_program` nos NPCs com a política completa (§2–§4):
+  - evidência;
+  - aliados;
+  - limiar de vida;
+  - dispel por tag;
+  - aproximação;
+  - território;
+  - mira congelada com visão contínua;
+  - reservas de apoio.
+- Sensores lendo os estímulos dos programas (§1) e os modificadores de percepção (§5).
+- Mente e tática pontuando pela ficha de decisão (§3).
+- As 36 cenas de exemplo com habilidades planas e as suítes de teste antigas passando pelo caminho
+  novo. Só então aposentar o executor antigo.

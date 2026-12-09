@@ -90,6 +90,65 @@ impl App {
             w.set_cursor_visible(!self.looking);
         }
     }
+    /// Keys 1..6 use the player's program slots (release on key up) and X
+    /// stops its live programs, when the scene has programs.
+    fn program_key(&self, code: KeyCode, release: bool) -> Option<Command> {
+        let slot: u8 = match code {
+            KeyCode::Digit1 => 1,
+            KeyCode::Digit2 => 2,
+            KeyCode::Digit3 => 3,
+            KeyCode::Digit4 => 4,
+            KeyCode::Digit5 => 5,
+            KeyCode::Digit6 => 6,
+            KeyCode::KeyX => 0,
+            _ => return None,
+        };
+        let service = self.service.lock().unwrap();
+        let e = &service.engine;
+        if !e.simulation.programs.is_active() {
+            return None;
+        }
+        let player = e
+            .scene
+            .entities
+            .iter()
+            .find(|a| a.body == Some(crate::model::BodyKind::Player))?;
+        // A flat ability on the key keeps it.
+        let flat = player.abilities.as_ref().map_or(0, |a| a.grants.len());
+        if slot > 0 && usize::from(slot) <= flat {
+            return None;
+        }
+        let actor = player.id.clone();
+        let operation = if slot == 0 {
+            if release {
+                return None;
+            }
+            crate::programs::Operation::Stop { actor }
+        } else {
+            e.simulation.control_slot(&actor, slot)?;
+            let cursor = match (self.cursor, &self.window) {
+                (Some([x, y]), Some(w)) => {
+                    let size = w.inner_size();
+                    Some(crate::programs::Cursor {
+                        x,
+                        y,
+                        width: size.width,
+                        height: size.height,
+                    })
+                }
+                _ => None,
+            };
+            crate::programs::Operation::Use {
+                actor,
+                slot,
+                release,
+                cursor,
+            }
+        };
+        Some(Command::Programs {
+            operation: Box::new(operation),
+        })
+    }
     fn command(&self, command: Command) {
         if let Err(e) = self.service.lock().unwrap().execute(Request::from(command)) {
             eprintln!("{}: {}", e.code, e.message);
@@ -589,6 +648,13 @@ impl ApplicationHandler for App {
                         }
                         return;
                     }
+                    // Releasing a slot key releases a held program.
+                    if !down
+                        && changed
+                        && let Some(c) = self.program_key(code, true)
+                    {
+                        self.command(c);
+                    }
                     if down && !event.repeat {
                         match code {
                             KeyCode::KeyB | KeyCode::KeyO | KeyCode::KeyK => {
@@ -858,7 +924,8 @@ impl ApplicationHandler for App {
                                             }
                                         })
                                 };
-                                if let Some(c) = command {
+                                // Without a flat ability on the key, the player's programs.
+                                if let Some(c) = command.or_else(|| self.program_key(code, false)) {
                                     self.command(c);
                                 }
                             }
