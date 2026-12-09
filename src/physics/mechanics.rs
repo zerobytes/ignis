@@ -246,6 +246,23 @@ impl Simulation {
         };
         Some((position, t.tags.clone(), t.mass_kg))
     }
+    /// Live bodies as replica visuals: position and largest half extent.
+    pub(crate) fn mechanics_visuals(&self) -> Vec<(Vec3, f32)> {
+        self.mechanics
+            .bodies
+            .iter()
+            .filter(|b| !b.remove)
+            .map(|b| {
+                let t = &self.mechanics.document.body_templates[b.template];
+                let position = match b.handle {
+                    Some(h) => v3(self.bodies[h].translation()),
+                    None => b.position,
+                };
+                let h = t.shape.half_extents();
+                (position, h[0].max(h[1]).max(h[2]))
+            })
+            .collect()
+    }
     /// Every live body's position, template tags and mass, in one pass.
     pub(crate) fn mechanics_bodies_into(
         &self,
