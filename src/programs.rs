@@ -42,7 +42,7 @@ pub use sources::{
 /// requirements and the status, dispel and displace effects. Version 3 adds
 /// stimuli, decision fields, cast movement, interruption, perception
 /// modifiers and player control slots.
-pub const VERSION: u16 = 10;
+pub const VERSION: u16 = 11;
 pub const SCENE_VERSION: u32 = 142;
 pub const MAX_PROGRAMS: usize = 64;
 pub const MAX_STAGES: usize = 16;
@@ -1098,6 +1098,27 @@ impl Document {
         self.statuses.iter().find(|s| s.id == id)
     }
     /// Uses version-2 pieces.
+    /// Version-11 movement: pull, swing, ride and release motions, gravity statuses.
+    pub fn uses_movement(&self) -> bool {
+        self.statuses.iter().any(|s| s.gravity_multiplier != 1.)
+            || self
+                .programs
+                .iter()
+                .flat_map(|p| &p.stages)
+                .flat_map(|s| &s.effects)
+                .any(|e| {
+                    matches!(
+                        e,
+                        Effect::Displace {
+                            motion: Motion::Pull { .. }
+                                | Motion::Swing { .. }
+                                | Motion::Ride { .. }
+                                | Motion::Release {},
+                            ..
+                        }
+                    )
+                })
+    }
     /// Version-10 fields: definitions, rules, placed fields or the field effect.
     pub fn uses_fields(&self) -> bool {
         fields::uses(self)
@@ -1227,11 +1248,12 @@ impl Document {
             || (self.version < 8 && self.uses_shooting())
             || (self.version < 9 && self.uses_summons())
             || (self.version < 10 && self.uses_fields())
+            || (self.version < 11 && self.uses_movement())
             || self.programs.len() > MAX_PROGRAMS
             || self.grants.len() > MAX_GRANTS
         {
             return Err(invalid(
-                "Programs version1..4 (sources, patches, statuses and their effects need 2; stimuli, decision, cast movement, interruption, perception and controls need 3; sweeps, multiple bodies, guidance and flight stimuli need 4; passives, reactions, marks, status filters and listeners need 5; curves, random, chance, distance and hit height values and body scatter need 6; combos, defenses and bar-zeroed reactions need 7; transfers and scatter values need 8; summons, traps and fixed bodies need 9; fields need 10), programs<=64, grants<=64",
+                "Programs version1..4 (sources, patches, statuses and their effects need 2; stimuli, decision, cast movement, interruption, perception and controls need 3; sweeps, multiple bodies, guidance and flight stimuli need 4; passives, reactions, marks, status filters and listeners need 5; curves, random, chance, distance and hit height values and body scatter need 6; combos, defenses and bar-zeroed reactions need 7; transfers and scatter values need 8; summons, traps and fixed bodies need 9; fields need 10; pull, swing, ride, release and gravity need 11), programs<=64, grants<=64",
             ));
         }
         let mut ids = BTreeSet::new();

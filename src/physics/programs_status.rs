@@ -31,6 +31,60 @@ pub(crate) struct MotionState {
     /// Horizontal velocity, m/s.
     pub velocity: Vec3,
     pub until: u64,
+    /// Version 11: a path the actor is placed along instead of driven.
+    #[serde(default)]
+    pub path: Option<Path>,
+}
+
+/// Where a path motion puts its actor at each tick.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(crate) struct Path {
+    pub since: u64,
+    pub ticks: u32,
+    pub kind: PathKind,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(crate) enum PathKind {
+    Line {
+        from: Vec3,
+        to: Vec3,
+    },
+    /// Angles from straight down, in the vertical plane along `along`;
+    /// `side` is the part of the offset outside that plane.
+    Swing {
+        anchor: Vec3,
+        along: Vec3,
+        side: Vec3,
+        radius: f32,
+        from: f32,
+        to: f32,
+    },
+    Ride {
+        mount: String,
+        offset: Vec3,
+    },
+}
+impl Path {
+    /// Position at `tick`, eased like a pendulum; None for rides.
+    fn at(&self, tick: u64) -> Option<Vec3> {
+        let t = ((tick.saturating_sub(self.since) + 1) as f32 / self.ticks.max(1) as f32).min(1.);
+        let ease = 0.5 - 0.5 * (std::f32::consts::PI * t).cos();
+        match &self.kind {
+            PathKind::Line { from, to } => Some(from.lerp(*to, ease)),
+            PathKind::Swing {
+                anchor,
+                along,
+                side,
+                radius,
+                from,
+                to,
+            } => {
+                let a = from + (to - from) * ease;
+                Some(*anchor + *along * (a.sin() * radius) - Vec3::Y * (a.cos() * radius) + *side)
+            }
+            PathKind::Ride { .. } => None,
+        }
+    }
 }
 
 /// Drawn size and colour overrides of an entity.
@@ -580,9 +634,39 @@ impl Simulation {
         }
         let tick = self.tick;
         let motions = self.programs.motions.clone();
+        let mut ended = Vec::new();
         for m in motions.iter().filter(|m| tick < m.until) {
-            self.drive(&m.actor, m.velocity);
+            let Some(path) = &m.path else {
+                self.drive(&m.actor, m.velocity);
+                continue;
+            };
+            let goal = match &path.kind {
+                PathKind::Ride { mount, offset } => {
+                    let alive = self
+                        .actor_slot_by_id(mount)
+                        .is_none_or(|a| !self.vitality.dead(a as usize));
+                    // Sitting on top of the mount, clear of it, then the offset.
+                    let lift = self.half_height(mount) + self.half_height(&m.actor) + 0.05;
+                    self.entity_position(mount)
+                        .filter(|_| alive)
+                        .map(|p| p + Vec3::Y * lift + *offset)
+                }
+                // Climb over edges on the way, up to a metre.
+                _ => path.at(tick).and_then(|p| {
+                    (1..=11)
+                        .map(|k| p + Vec3::Y * (0.1 * k as f32 - 0.05))
+                        .find(|q| self.free_at(&m.actor, *q))
+                }),
+            };
+            match goal {
+                Some(p) => self.carry(&m.actor, p),
+                None => ended.push(m.actor.clone()),
+            }
         }
+        if !ended.is_empty() {
+            self.programs.motions.retain(|m| !ended.contains(&m.actor));
+        }
+        self.float_bodies();
         let mut slowed: BTreeMap<&str, f32> = BTreeMap::new();
         for s in &self.programs.statuses {
             let f = self.status_def(s.status).speed_multiplier;
@@ -668,6 +752,111 @@ impl Simulation {
         Some(centre)
     }
     /// Put an actor at a body centre now.
+    /// Whether the actor's collider fits at `centre` (ignoring itself and
+    /// mechanics bodies).
+    fn free_at(&self, actor: &str, centre: Vec3) -> bool {
+        let Some(&h) = self.handles.get(actor) else {
+            return false;
+        };
+        let Some(&collider) = self.bodies[h].colliders().first() else {
+            return false;
+        };
+        let shape = self.colliders[collider].shared_shape().clone();
+        let mechanics = self.mechanics.rapier_bodies();
+        let predicate = |_: ColliderHandle, c: &Collider| {
+            c.parent().is_none_or(|b| b != h && !mechanics.contains(&b))
+        };
+        let query = self.broad.as_query_pipeline(
+            self.narrow.query_dispatcher(),
+            &self.bodies,
+            &self.colliders,
+            QueryFilter::default()
+                .exclude_sensors()
+                .predicate(&predicate),
+        );
+        let pose = Isometry::translation(centre.x, centre.y, centre.z);
+        query.intersect_shape(pose, shape.as_ref()).next().is_none()
+    }
+    /// Move along a path without stopping what the actor was doing otherwise.
+    fn carry(&mut self, actor: &str, centre: Vec3) {
+        let Some(&h) = self.handles.get(actor) else {
+            return;
+        };
+        let b = &mut self.bodies[h];
+        if b.is_kinematic() {
+            b.set_next_kinematic_translation(vector![centre.x, centre.y, centre.z]);
+        } else {
+            b.set_translation(vector![centre.x, centre.y, centre.z], true);
+            b.set_linvel(vector![0., 0., 0.], true);
+        }
+        if let Some(c) = self.character_controllers.get_mut(actor) {
+            c.vertical_velocity = 0.;
+        }
+    }
+    fn half_height(&self, actor: &str) -> f32 {
+        self.scene
+            .entities
+            .iter()
+            .find(|e| e.id == actor)
+            .map_or(0.9, |e| e.transform.size[1] * 0.5)
+    }
+    /// Gravity statuses on actors that are dynamic bodies (not walking
+    /// character controllers): scale their gravity, restore it afterwards.
+    fn float_bodies(&mut self) {
+        let factors = self.program_gravity();
+        let floating = std::mem::take(&mut self.programs.floating);
+        let mut kept = BTreeMap::new();
+        for (actor, base) in floating {
+            if let Some(&h) = self.handles.get(&actor)
+                && !factors.get(&actor).is_some_and(|f| !f.is_nan())
+            {
+                self.bodies[h].set_gravity_scale(base, true);
+            } else {
+                kept.insert(actor, base);
+            }
+        }
+        for (actor, f) in factors.into_iter().filter(|(_, f)| !f.is_nan()) {
+            let walking = self
+                .character_controllers
+                .get(&actor)
+                .is_some_and(|c| c.active && !c.airborne);
+            let Some(&h) = self.handles.get(&actor) else {
+                continue;
+            };
+            if walking || !self.bodies[h].is_dynamic() {
+                continue;
+            }
+            let base = *kept
+                .entry(actor)
+                .or_insert_with(|| self.bodies[h].gravity_scale());
+            self.bodies[h].set_gravity_scale(base * f, true);
+            let v = *self.bodies[h].linvel();
+            let floor = -20. * f.max(0.05);
+            if v.y < floor {
+                self.bodies[h].set_linvel(vector![v.x, floor, v.z], true);
+            }
+        }
+        self.programs.floating = kept;
+    }
+    /// The lowest gravity factor of each actor's statuses, where below 1 or above.
+    pub(crate) fn program_gravity(&self) -> BTreeMap<String, f32> {
+        let mut out: BTreeMap<String, f32> = BTreeMap::new();
+        if !self.programs.is_active() {
+            return out;
+        }
+        for s in &self.programs.statuses {
+            let g = self.status_def(s.status).gravity_multiplier;
+            if g != 1. {
+                let e = out.entry(s.target.clone()).or_insert(g);
+                *e = e.min(g);
+            }
+        }
+        // Actors carried along a path: the path moves them, not their controller.
+        for m in self.programs.motions.iter().filter(|m| m.path.is_some()) {
+            out.insert(m.actor.clone(), f32::NAN);
+        }
+        out
+    }
     fn place(&mut self, actor: &str, centre: Vec3) {
         let Some(&h) = self.handles.get(actor) else {
             return;
@@ -789,12 +978,98 @@ impl Simulation {
                         actor: actor.clone(),
                         velocity: dir * (distance / seconds),
                         until: self.tick + u64::from(*ticks),
+                        path: None,
                     });
                     if let Some(n) = self.navigation.get_mut(&actor) {
                         n.idle();
                     }
                     self.displaced(&actor, "dash", at, at + dir * distance, caster);
                     moved = true;
+                }
+            }
+            Move::Pull { .. } | Move::Swing { .. } | Move::Ride { .. } => {
+                for actor in movers {
+                    if self.programs.motions.len() >= pg::sources::MAX_MOTIONS {
+                        break;
+                    }
+                    if self.statuses_of(&actor).any(|(_, s)| s.blocks.movement) {
+                        continue;
+                    }
+                    let Some(at) = self.entity_position(&actor) else {
+                        continue;
+                    };
+                    let (kind, ticks, label) = match motion {
+                        Move::Pull { ticks, stop } => {
+                            // Arrive standing at the point, `stop` short of it.
+                            let half = self.half_height(&actor);
+                            let goal = point + Vec3::Y * half;
+                            let span = goal - at;
+                            let to = goal - span.normalize_or_zero() * stop.min(span.length());
+                            (PathKind::Line { from: at, to }, *ticks, "pull")
+                        }
+                        Move::Swing { ticks } => {
+                            let rel = at - point;
+                            if rel.y >= -0.2 {
+                                self.displaced(&actor, "swing_refused", at, at, caster);
+                                continue;
+                            }
+                            let along =
+                                Vec3::new(direction.x, 0., direction.z).normalize_or(Vec3::Z);
+                            let forward = rel.dot(along);
+                            let side = rel - along * forward - Vec3::Y * rel.y;
+                            let radius = glam::Vec2::new(forward, rel.y).length();
+                            let from = forward.atan2(-rel.y);
+                            let kind = PathKind::Swing {
+                                anchor: point,
+                                along,
+                                side,
+                                radius,
+                                from,
+                                to: from.abs(),
+                            };
+                            (kind, *ticks, "swing")
+                        }
+                        Move::Ride { ticks, offset } => {
+                            let Some(mount) = targets.iter().find(|t| **t != actor) else {
+                                continue;
+                            };
+                            let kind = PathKind::Ride {
+                                mount: mount.clone(),
+                                offset: Vec3::from(*offset),
+                            };
+                            (kind, *ticks, "ride")
+                        }
+                        _ => unreachable!(),
+                    };
+                    let path = Path {
+                        since: self.tick,
+                        ticks,
+                        kind,
+                    };
+                    let end = path.at(self.tick + u64::from(ticks)).unwrap_or(at);
+                    self.programs.motions.retain(|m| m.actor != actor);
+                    self.programs.motions.push(MotionState {
+                        actor: actor.clone(),
+                        velocity: Vec3::ZERO,
+                        until: self.tick + u64::from(ticks),
+                        path: Some(path),
+                    });
+                    if let Some(n) = self.navigation.get_mut(&actor) {
+                        n.idle();
+                    }
+                    self.displaced(&actor, label, at, end, caster);
+                    moved = true;
+                }
+            }
+            Move::Release => {
+                for actor in movers {
+                    let before = self.programs.motions.len();
+                    self.programs.motions.retain(|m| m.actor != actor);
+                    if self.programs.motions.len() < before {
+                        let at = self.entity_position(&actor).unwrap_or(point);
+                        self.displaced(&actor, "release", at, at, caster);
+                        moved = true;
+                    }
                 }
             }
             Move::Swap => {

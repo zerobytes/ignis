@@ -247,6 +247,10 @@ pub(crate) struct Runtime {
     fields_placed: bool,
     #[serde(default)]
     pub dropped_fields: u64,
+    /// Version 11: own gravity scale of dynamic actors under a gravity
+    /// status, restored when it ends.
+    #[serde(default)]
+    pub floating: BTreeMap<String, f32>,
 }
 
 impl Runtime {

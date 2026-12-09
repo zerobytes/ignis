@@ -252,6 +252,18 @@ pub enum Move {
         ticks: u32,
     },
     Swap,
+    Pull {
+        ticks: u32,
+        stop: f32,
+    },
+    Swing {
+        ticks: u32,
+    },
+    Ride {
+        ticks: u32,
+        offset: [f32; 3],
+    },
+    Release,
 }
 pub trait EffectOp: Send + Sync {
     fn actions(&self, cx: &EmitContext<'_>, out: &mut Vec<Action>);
@@ -1316,10 +1328,19 @@ impl EffectKind for DisplaceKind {
                 (1..=600).contains(ticks)
             }
             super::Motion::Swap => p.who == super::Mover::Caster,
+            super::Motion::Pull {
+                ticks,
+                stop_distance,
+            } => (1..=600).contains(ticks) && bounded(*stop_distance, -3., 10.),
+            super::Motion::Swing { ticks } => (1..=600).contains(ticks),
+            super::Motion::Ride { ticks, offset } => {
+                (1..=360_000).contains(ticks) && offset.iter().all(|v| bounded(*v, -5., 5.))
+            }
+            super::Motion::Release {} => true,
         };
         if !ok {
             return Err(invalid(
-                "Displace effect: teleport max_drop0..100m, dash 1..600 ticks, swap moves the caster",
+                "Displace effect: teleport max_drop0..100m, dash, pull and swing 1..600 ticks, pull stop -3..10m, ride 1..360000 ticks with offset ±5m, swap moves the caster",
             ));
         }
         Ok(Arc::new(Displace(p)))
@@ -1344,6 +1365,19 @@ impl EffectOp for Displace {
                 ticks: *ticks,
             },
             super::Motion::Swap => Move::Swap,
+            super::Motion::Pull {
+                ticks,
+                stop_distance,
+            } => Move::Pull {
+                ticks: *ticks,
+                stop: *stop_distance,
+            },
+            super::Motion::Swing { ticks } => Move::Swing { ticks: *ticks },
+            super::Motion::Ride { ticks, offset } => Move::Ride {
+                ticks: *ticks,
+                offset: *offset,
+            },
+            super::Motion::Release {} => Move::Release,
         };
         out.push(Action::Displace {
             who: self.0.who,
