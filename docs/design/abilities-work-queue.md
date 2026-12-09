@@ -22,6 +22,7 @@ criadas do lado das habilidades, como dados e consultas, prontas para a migraç�
 | 7 (item 2) | Varredura, disparos múltiplos, teleguiado, perfurar, quicar, voltar e estímulos de voo e de impacto | [#14](https://github.com/zerobytes/ignis/pull/14) |
 | 8 (item 3) | Passivas, reações e procs com sorteio determinístico, cadeia e orçamento, marcas e listeners de dados | [#15](https://github.com/zerobytes/ignis/pull/15) |
 | 9 (item 4) | Curvas, fluxo aleatório por execução (crítico, faixa, dispersão), queda por distância, zona por altura e armadura com penetração | [#16](https://github.com/zerobytes/ignis/pull/16) |
+| 10 (item 5.1) | Combos, bloqueio com postura, aparo, esquiva e reação a barra zerada | (PR deste marco) |
 
 ## Fila
 
@@ -101,7 +102,7 @@ influência já tinha o fator de interface `zone`.
 
 Sub-itens, cada um vira marco quando chegar a vez:
 
-1. **Corpo a corpo:**
+1. **Corpo a corpo** — `feito` ([programs.md](../programs.md#corpo-a-corpo--marco-10-versão-7)):
    - combos;
    - bloqueio, aparo e i-frames, como status com janela e tags;
    - postura (barra de influência).

@@ -83,10 +83,25 @@ struct ActorState {
 
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 enum Mode {
-    Charging { since: u64 },
-    Channel { since: u64, next: u64 },
-    Toggle { next: u64 },
-    Recast { until: u64, left: u8 },
+    Charging {
+        since: u64,
+    },
+    Channel {
+        since: u64,
+        next: u64,
+    },
+    Toggle {
+        next: u64,
+    },
+    Recast {
+        until: u64,
+        left: u8,
+    },
+    /// Combo: the last step fired and the deadline for the next press.
+    Combo {
+        until: u64,
+        step: u8,
+    },
     Done,
 }
 
@@ -1011,6 +1026,50 @@ impl Simulation {
                                 ev.reason = Some("toggled_off".into())
                             });
                         }
+                        Mode::Combo { until, step } if tick <= until => {
+                            let (window, steps) = match self.programs.effective
+                                [self.programs.executions[i].program]
+                                .activation
+                            {
+                                Activation::Combo {
+                                    window_ticks,
+                                    steps,
+                                } => (window_ticks, steps),
+                                _ => (0, 0),
+                            };
+                            // A stunned attacker loses the rest of the combo.
+                            let pi = self.programs.executions[i].program;
+                            if let Some(reason) =
+                                self.program_blocked(&actor, &self.programs.effective[pi])
+                            {
+                                self.programs.executions[i].mode = Mode::Done;
+                                return self.reject(&actor, program, &reason);
+                            }
+                            if let Err(reason) = self.pay_phase(i, Phase::Recast) {
+                                return self.reject(&actor, program, &reason);
+                            }
+                            let step = step + 1;
+                            let ex = &mut self.programs.executions[i];
+                            if target.is_some() {
+                                ex.target = target.clone();
+                            }
+                            if point.is_some() {
+                                ex.point = point;
+                            }
+                            if let Some(d) = direction {
+                                ex.direction = d.normalize_or(ex.direction);
+                            }
+                            self.programs.executions[i].mode = if step >= steps {
+                                Mode::Done
+                            } else {
+                                Mode::Combo {
+                                    until: tick + u64::from(window),
+                                    step,
+                                }
+                            };
+                            let id = self.programs.executions[i].id;
+                            self.fire_combo(id, step);
+                        }
                         Mode::Recast { until, left } if tick <= until && left > 0 => {
                             if let Err(reason) = self.pay_phase(i, Phase::Recast) {
                                 return self.reject(&actor, program, &reason);
@@ -1118,6 +1177,10 @@ impl Simulation {
                     } => Mode::Recast {
                         until: tick + u64::from(window_ticks),
                         left: max_recasts,
+                    },
+                    Activation::Combo { window_ticks, .. } => Mode::Combo {
+                        until: tick + u64::from(window_ticks),
+                        step: 1,
                     },
                     Activation::Passive { pulse_ticks } if pulse_ticks > 0 => Mode::Toggle {
                         next: tick + u64::from(pulse_ticks),
@@ -1312,7 +1375,7 @@ impl Simulation {
                 {
                     self.pulse(i, next + u64::from(pulse_ticks), None);
                 }
-                (Mode::Recast { until, .. }, _) if tick > until => {
+                (Mode::Recast { until, .. } | Mode::Combo { until, .. }, _) if tick > until => {
                     self.programs.executions[i].mode = Mode::Done;
                 }
                 _ => {}
@@ -1389,6 +1452,131 @@ impl Simulation {
             .iter()
             .copied()
             .filter(|&s| self.programs.effective[p].stages[s].when.phase() == Some(phase))
+            .collect();
+        let e = &self.programs.executions[i];
+        let caster = self.entity_position(&e.actor).unwrap_or(Vec3::ZERO);
+        let selection = Selection {
+            point: e.point.unwrap_or(caster),
+            direction: e.direction,
+            targets: e.target.iter().cloned().collect(),
+        };
+        for s in roots {
+            self.fire(execution, s, 1, selection.clone(), 0., 0.);
+        }
+    }
+
+    /// A defensive status on `target` (block, parry, evasion) changes the
+    /// subtracting components a program delivers to it.
+    fn defend(
+        &mut self,
+        e: &Execution,
+        target: &str,
+        raw: &mut Vec<RawComponent>,
+        c: &crate::influence::Compiled,
+    ) {
+        use crate::influence::Polarity;
+        let doc = self.programs.document.clone();
+        let tags = &self.programs.effective[e.program].tags;
+        let mut instances: Vec<&status::StatusInstance> = self
+            .programs
+            .statuses
+            .iter()
+            .filter(|s| s.target == target && doc.statuses[s.status].defense.is_some())
+            .collect();
+        instances.sort_by_key(|s| s.id);
+        let hits = |f: &pg::Defense, r: &RawComponent| {
+            let want = c.natures.mask(&f.natures).unwrap_or(0);
+            r.polarity == Polarity::Subtract
+                && r.amount > 0
+                && (f.natures.is_empty()
+                    || (0..c.natures.names.len())
+                        .any(|k| r.natures & 1u128 << k != 0 && c.natures.lineage[k] & want != 0))
+        };
+        let Some((index, f)) = instances.iter().find_map(|s| {
+            let f = doc.statuses[s.status].defense.as_ref()?;
+            let against =
+                f.against_tags.is_empty() || f.against_tags.iter().any(|t| tags.contains(t));
+            (against && raw.iter().any(|r| hits(f, r))).then_some((s.status, f))
+        }) else {
+            return;
+        };
+        let mut stopped = 0i64;
+        for r in raw.iter_mut().filter(|r| hits(f, r)) {
+            let keep = match f.kind {
+                pg::DefenseKind::Block => (r.amount as f64 * (1. - f.reduce)).round() as i64,
+                _ => 0,
+            };
+            stopped += r.amount - keep;
+            r.amount = keep;
+        }
+        raw.retain(|r| r.amount > 0);
+        let reason = match f.kind {
+            pg::DefenseKind::Block => "blocked",
+            pg::DefenseKind::Parry => "parried",
+            pg::DefenseKind::Evade => "evaded",
+        };
+        self.program_event(EventKind::Defended, e, |ev| {
+            ev.reason = Some(reason.into());
+            ev.targets = vec![target.to_string()];
+            ev.value = stopped as f64;
+        });
+        if f.kind == pg::DefenseKind::Block
+            && let Some(p) = &f.posture
+            && let (Ok(natures), Some(&bar)) = (
+                c.natures.mask(std::slice::from_ref(&p.nature)),
+                c.bar_index.get(&p.bar),
+            )
+        {
+            let amount = (stopped as f64 * p.factor).round() as i64;
+            if amount > 0 {
+                let packet = Packet {
+                    target: HolderRef::Entity(target.to_string()),
+                    causer: Some(HolderRef::Entity(e.actor.clone())),
+                    instigator: Some(HolderRef::Entity(e.actor.clone())),
+                    cause: CauseKind::Ability,
+                    emitter: Some(format!("{}.posture", doc.statuses[index].id)),
+                    components: vec![RawComponent {
+                        amount,
+                        natures,
+                        polarity: Polarity::Subtract,
+                        bar: Some(bar),
+                    }],
+                    contact: None,
+                    relative_speed: None,
+                    depth: 0,
+                };
+                let positions = self.influence_positions();
+                let bodies = self.influence_bodies(&[]);
+                let _ = self.resolve_influence(packet, &positions, &bodies, false);
+            }
+        }
+        if f.kind == pg::DefenseKind::Parry
+            && let Some(r) = &f.riposte_status
+            && let Some(si) = doc.statuses.iter().position(|s| &s.id == r)
+        {
+            self.apply_status(&e.actor, si, Some(target), None);
+        }
+        if f.consume {
+            let id = doc.statuses[index].id.clone();
+            self.remove_statuses(target, "consumed", |s| s.id == id);
+        }
+    }
+
+    /// Fire the roots of combo step `step`: `combo {step}` stages and `recast` ones.
+    fn fire_combo(&mut self, execution: u64, step: u8) {
+        let Some(i) = self.execution_index(execution) else {
+            return;
+        };
+        let p = self.programs.executions[i].program;
+        let roots: Vec<usize> = self.programs.compiled[p]
+            .roots
+            .iter()
+            .copied()
+            .filter(|&s| match self.programs.effective[p].stages[s].when {
+                Trigger::Combo { step: want } => want == step,
+                Trigger::Recast => true,
+                _ => false,
+            })
             .collect();
         let e = &self.programs.executions[i];
         let caster = self.entity_position(&e.actor).unwrap_or(Vec3::ZERO);
@@ -1723,7 +1911,7 @@ impl Simulation {
                             geometry,
                             Some(&rng),
                         );
-                        let raw: Vec<RawComponent> = components
+                        let mut raw: Vec<RawComponent> = components
                             .iter()
                             .filter_map(|comp| {
                                 Some(RawComponent {
@@ -1746,6 +1934,7 @@ impl Simulation {
                             })
                             .filter(|r| r.amount > 0)
                             .collect();
+                        self.defend(&e, target, &mut raw, &c);
                         if raw.is_empty() {
                             continue;
                         }
@@ -2117,6 +2306,7 @@ impl Simulation {
             }
             Mode::Toggle { next } => json!({"kind":"toggle","next_pulse":next}),
             Mode::Recast { until, left } => json!({"kind":"recast","until":until,"left":left}),
+            Mode::Combo { until, step } => json!({"kind":"combo","until":until,"step":step}),
             Mode::Done => json!({"kind":"done"}),
         };
         json!({

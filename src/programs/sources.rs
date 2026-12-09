@@ -179,6 +179,9 @@ pub struct Status {
     /// Version 5: reveals the holder to whoever applied it (or its allies).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mark: Option<super::Mark>,
+    /// Version 7: block, parry or evasion while it lasts (its duration is the window).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub defense: Option<Defense>,
 }
 fn one() -> f32 {
     1.
@@ -237,6 +240,53 @@ impl Blocks {
 pub struct Pulse {
     pub every_ticks: u32,
     pub components: Vec<EmittedComponent>,
+}
+
+/// What a defensive status does to programs' influence that subtracts.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Defense {
+    pub kind: DefenseKind,
+    /// Only these natures (prefix match); any when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub natures: Vec<String>,
+    /// Only against programs with one of these tags; any when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub against_tags: Vec<String>,
+    /// Block: share of the amount stopped, 0..1.
+    #[serde(default = "one_f64")]
+    pub reduce: f64,
+    /// Block: the stopped amount, times `factor`, subtracts from this bar of
+    /// the defender (posture).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub posture: Option<PostureCost>,
+    /// Parry: status applied to the attacker (staggered).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub riposte_status: Option<String>,
+    /// Removed after it defends once.
+    #[serde(default)]
+    pub consume: bool,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum DefenseKind {
+    /// Reduces by `reduce`; the stopped part costs posture.
+    Block,
+    /// Stops it all and staggers the attacker.
+    Parry,
+    /// Invulnerability frames: stops it all.
+    Evade,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct PostureCost {
+    pub bar: String,
+    /// Influence nature the posture damage carries.
+    pub nature: String,
+    #[serde(default = "one_f64")]
+    pub factor: f64,
 }
 
 /// Metamorphosis: another representation and loadout while the status lasts.
@@ -430,6 +480,36 @@ pub(super) fn validate(d: &super::Document, scene: &Scene) -> Result<()> {
                 "Status {}: unique label, tags<=16, duration1..3600000 ticks, stack max1..32, modifiers<=16 with multiply0..1000, speed0..10, known sources<=8, size0.05..50m, colours0..1",
                 s.id
             )));
+        }
+        if let Some(f) = &s.defense {
+            let known = |n: &[String]| {
+                influence
+                    .as_ref()
+                    .is_some_and(|c| n.iter().all(|x| c.natures.index(x).is_some()))
+            };
+            let ok = f.natures.len() <= 16
+                && known(&f.natures)
+                && f.against_tags.len() <= 16
+                && f.against_tags.iter().all(|t| label(t))
+                && f.reduce.is_finite()
+                && (0. ..=1.).contains(&f.reduce)
+                && f.posture.as_ref().is_none_or(|p| {
+                    p.factor.is_finite()
+                        && (0. ..=100.).contains(&p.factor)
+                        && known(std::slice::from_ref(&p.nature))
+                        && influence
+                            .as_ref()
+                            .is_some_and(|c| c.bar_index.contains_key(&p.bar))
+                })
+                && f.riposte_status
+                    .as_ref()
+                    .is_none_or(|r| r != &s.id && d.statuses.iter().any(|x| &x.id == r));
+            if !ok {
+                return Err(invalid(format!(
+                    "Status {}: defense natures and posture nature/bar registered in influence, reduce0..1, posture factor0..100, against_tags<=16, riposte_status another known status",
+                    s.id
+                )));
+            }
         }
         if let Some(p) = &s.pulse {
             let c = influence.as_ref().ok_or_else(|| {
