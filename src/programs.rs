@@ -21,15 +21,22 @@ use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, sync::Arc};
 
 pub mod registry;
+pub mod senses;
 pub mod sources;
+pub use senses::{
+    AimKind, AimSource, CastMovement, Controls, Cursor, Decision, Evidence, Perception, Sight,
+    Sound, Stimulus,
+};
 pub use sources::{
     Blocks, Form, Heading, Loadout, Modifier, Motion, Mover, ObjectRef, ObjectSource, ParameterSet,
     Patch, PatchKind, PatchOp, Pulse, Requires, Source, Stacking, Status,
 };
 
 /// Version 2 adds sources, patches, statuses, objects, loadouts, program
-/// requirements and the status, dispel and displace effects.
-pub const VERSION: u16 = 2;
+/// requirements and the status, dispel and displace effects. Version 3 adds
+/// stimuli, decision fields, cast movement, interruption, perception
+/// modifiers and player control slots.
+pub const VERSION: u16 = 3;
 pub const SCENE_VERSION: u32 = 142;
 pub const MAX_PROGRAMS: usize = 64;
 pub const MAX_STAGES: usize = 16;
@@ -50,6 +57,12 @@ pub const MAX_RANGE: f32 = 2000.;
 
 fn version() -> u16 {
     VERSION
+}
+fn yes() -> bool {
+    true
+}
+fn is_true(v: &bool) -> bool {
+    *v
 }
 fn depth() -> u8 {
     8
@@ -94,6 +107,9 @@ pub struct Document {
     /// Initial equipment per actor.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub loadouts: Vec<Loadout>,
+    /// Version 3: player control slots per entity.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub controls: Vec<Controls>,
 }
 impl Default for Document {
     fn default() -> Self {
@@ -106,6 +122,7 @@ impl Default for Document {
             statuses: vec![],
             objects: vec![],
             loadouts: vec![],
+            controls: vec![],
         }
     }
 }
@@ -144,6 +161,15 @@ pub struct Program {
     /// Status tags the caster must (or must not) carry.
     #[serde(default, skip_serializing_if = "Requires::is_empty")]
     pub requires: Requires,
+    /// What the program is for and the evidence a decider needs (version 3).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decision: Option<Decision>,
+    /// Movement while charging or channelling (version 3).
+    #[serde(default, skip_serializing_if = "CastMovement::is_free")]
+    pub cast_movement: CastMovement,
+    /// Whether an `interrupt` effect may stop its charge or channel (version 3).
+    #[serde(default = "yes", skip_serializing_if = "is_true")]
+    pub interruptible: bool,
     /// Stages. Roots are the stages no other stage names in `next`; they fire on
     /// activation phases (`start`, `release`, `pulse`, `recast`).
     pub stages: Vec<Stage>,
@@ -282,6 +308,9 @@ pub struct Stage {
     /// this stage carries.
     #[serde(default)]
     pub next: Vec<String>,
+    /// Emitted where and when the stage fires (a cast sound, a muzzle flash).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stimulus: Option<Stimulus>,
 }
 
 /// When a stage fires. Activation triggers are for root stages; the others are
@@ -619,6 +648,15 @@ pub enum Effect {
         who: Mover,
         motion: Motion,
     },
+    /// Emits a stimulus at the delivery point (an impact, an explosion).
+    Stimulus {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sound: Option<Sound>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sight: Option<Sight>,
+    },
+    /// Stops the targets' interruptible charges and channels.
+    Interrupt {},
     Custom {
         name: String,
         #[serde(default)]
@@ -635,6 +673,8 @@ impl Effect {
             Self::Status { .. } => "status",
             Self::Dispel { .. } => "dispel",
             Self::Displace { .. } => "displace",
+            Self::Stimulus { .. } => "stimulus",
+            Self::Interrupt { .. } => "interrupt",
             Self::Custom { name, .. } => name,
         }
     }
@@ -676,6 +716,9 @@ pub enum Operation {
         point: Option<[f32; 3]>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         direction: Option<[f32; 3]>,
+        /// Where the aim came from (version 3 bookkeeping, any document).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        aim: Option<AimSource>,
     },
     /// Release a held activation.
     Release { actor: String, program: String },
@@ -709,6 +752,32 @@ pub enum Operation {
     /// An actor's loadout now: granted programs with their source and origin,
     /// statuses and the patches in effect.
     Loadout { actor: String },
+    /// A player control slot (1..10): press activates the slot's program, with
+    /// the selection as target and the cursor (or the camera) as point and
+    /// direction; `release` releases a held one. Recorded as the resolved
+    /// activation.
+    Use {
+        actor: String,
+        slot: u8,
+        #[serde(default)]
+        release: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cursor: Option<Cursor>,
+    },
+    /// Cancel every live charge, channel, toggle and recast of an actor.
+    Stop { actor: String },
+    /// Decision sheet of a program for an actor, without side effects: the
+    /// effective program after source parameters and patches, range, costs and
+    /// whether they can be paid, cooldown, charges, blocks, roles, expected
+    /// outcomes and the evidence a decider needs.
+    Sheet { actor: String, program: String },
+    /// Stimuli with sequence greater than `after`.
+    Stimuli {
+        #[serde(default)]
+        after: u64,
+    },
+    /// Perception multipliers the actor's statuses put on it now.
+    Perception { actor: String },
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
@@ -759,6 +828,9 @@ pub struct Event {
     /// The status of status events.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status: Option<String>,
+    /// Where the aim came from (activations that said).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub aim: Option<AimSource>,
 }
 
 // ---------------------------------------------------------------- validation
@@ -840,11 +912,12 @@ impl Document {
         }
         if !(1..=VERSION).contains(&self.version)
             || (self.version < 2 && self.uses_sources())
+            || (self.version < 3 && senses::uses(self))
             || self.programs.len() > MAX_PROGRAMS
             || self.grants.len() > MAX_GRANTS
         {
             return Err(invalid(
-                "Programs version1..2 (sources, patches, statuses and their effects need 2), programs<=64, grants<=64",
+                "Programs version1..3 (sources, patches, statuses and their effects need 2; stimuli, decision, cast movement, interruption, perception and controls need 3), programs<=64, grants<=64",
             ));
         }
         let mut ids = BTreeSet::new();
@@ -867,7 +940,8 @@ impl Document {
                 )));
             }
         }
-        sources::validate(self, scene)
+        sources::validate(self, scene)?;
+        senses::validate(self, scene)
     }
 }
 
@@ -1066,6 +1140,9 @@ pub fn adapt(d: &crate::abilities::Definition) -> Program {
         budget: Budget::default(),
         range: d.range.min(MAX_RANGE),
         requires: Requires::default(),
+        decision: None,
+        cast_movement: CastMovement::Free,
+        interruptible: d.interruptible,
         stages: vec![Stage {
             id: "execute".into(),
             when: Trigger::Start,
@@ -1079,6 +1156,14 @@ pub fn adapt(d: &crate::abilities::Definition) -> Program {
             },
             effects: vec![],
             next: vec![],
+            // The flat noise effect is this stage's sound.
+            stimulus: d.effects.iter().find_map(|e| match e {
+                crate::abilities::Effect::Noise { radius } => Some(Stimulus {
+                    sound: Some(Sound { radius: *radius }),
+                    sight: None,
+                }),
+                _ => None,
+            }),
         }],
     }
 }

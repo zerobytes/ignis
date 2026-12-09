@@ -18,10 +18,14 @@ criadas do lado das habilidades, como dados e consultas, prontas para a migraç�
 | Marco | Conteúdo | PR |
 |---|---|---|
 | 1–5 | Influência, programas, ligações e Assemblies, filtro de colisão e persistência, fontes, status, deslocamento e forma | [#12](https://github.com/zerobytes/ignis/pull/12) |
+| 6 (item 1) | Slots do jogador, estímulos, ficha de decisão, origem da mira, movimento no cast, interrupção e percepção em status | (PR deste marco) |
 
 ## Fila
 
-### 1. Programas nas mãos do jogador e prontos para a IA — `próximo`
+### 1. Programas nas mãos do jogador e prontos para a IA — `feito`
+
+Contrato em [programs.md](../programs.md#jogador-percepção-e-decisão--marco-6-versão-3).
+Ficou para o item 7: os sensores lendo estímulos e percepção, e o objetivo `use_program`.
 
 **Jogador:**
 
@@ -50,7 +54,7 @@ criadas do lado das habilidades, como dados e consultas, prontas para a migraç�
 - **Percepção em status** (§5): modificadores declarados de ver, ser visto, ouvir e ser ouvido, e
   meios com tag `bloqueia_visao`. Guardados e inspecionáveis; os sensores os aplicam no item 7.
 
-### 2. Golpe por varredura e projéteis avançados — `na fila`
+### 2. Golpe por varredura e projéteis avançados — `próximo`
 
 - Portador `sweep`: um volume ou forma ligada a um osso, ou a um socket, entre dois eventos de
   animação. Entrega uma vez por alvo, com recibo, e combina com as Assemblies (nunchaku já é físico).

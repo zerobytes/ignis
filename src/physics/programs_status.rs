@@ -288,6 +288,7 @@ impl Simulation {
             packets: vec![],
             source: None,
             status: Some(status.to_string()),
+            aim: None,
         });
     }
 
@@ -370,6 +371,12 @@ impl Simulation {
                 next_pulse: tick + every,
             });
             self.status_event(EventKind::StatusApplied, target, &def.id, None, instigator);
+        }
+        if let Some(stimulus) = &def.stimulus
+            && let Some(at) = self.entity_position(target)
+        {
+            let emitter = instigator.unwrap_or(target).to_string();
+            self.emit_stimulus(stimulus, at, &emitter, format!("status:{}", def.id));
         }
         if def.blocks.all {
             self.programs.motions.retain(|m| m.actor != target);
@@ -548,6 +555,11 @@ impl Simulation {
                 out.insert(a as usize);
             }
         }
+        for actor in self.cast_locks() {
+            if let Some(a) = self.actor_slot_by_id(actor) {
+                out.insert(a as usize);
+            }
+        }
         out
     }
 
@@ -682,6 +694,7 @@ impl Simulation {
             packets: vec![],
             source: None,
             status: None,
+            aim: None,
         });
     }
 

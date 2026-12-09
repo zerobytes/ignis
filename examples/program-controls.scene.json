@@ -1,0 +1,939 @@
+{
+ "version": 142,
+ "name": "controls-senses",
+ "npc_capacity": 8,
+ "camera": {
+  "position": [
+   0,
+   12,
+   -12
+  ],
+  "target": [
+   0,
+   0,
+   5
+  ],
+  "fov_degrees": 55.0
+ },
+ "light": {
+  "direction": [
+   -0.5,
+   -1.0,
+   -0.3
+  ],
+  "ambient": 0.32
+ },
+ "entities": [
+  {
+   "id": "floor",
+   "name": "floor",
+   "transform": {
+    "position": [
+     0,
+     -0.25,
+     6
+    ],
+    "size": [
+     40,
+     0.5,
+     40
+    ]
+   },
+   "color": [
+    0.13,
+    0.19,
+    0.25
+   ],
+   "body": "fixed"
+  },
+  {
+   "id": "jogador",
+   "name": "jogador",
+   "transform": {
+    "position": [
+     0,
+     0.9,
+     0
+    ],
+    "size": [
+     0.6,
+     1.8,
+     0.6
+    ]
+   },
+   "color": [
+    0.15,
+    0.55,
+    1.0
+   ],
+   "body": "player",
+   "vitality": {
+    "initial": 100,
+    "maximum": 100,
+    "scale": 1
+   },
+   "faction": "herois",
+   "locomotion": {
+    "walk": {
+     "speed": 3.0,
+     "noise_multiplier": 0.5
+    },
+    "sneak": {
+     "speed": 1.0,
+     "noise_multiplier": 0.1
+    },
+    "run": {
+     "speed": 5.0,
+     "noise_multiplier": 1.2
+    }
+   }
+  },
+  {
+   "id": "orc",
+   "name": "orc",
+   "transform": {
+    "position": [
+     0,
+     0.9,
+     8
+    ],
+    "size": [
+     0.6,
+     1.8,
+     0.6
+    ]
+   },
+   "color": [
+    0.4,
+    0.7,
+    0.3
+   ],
+   "body": "npc",
+   "npc": {
+    "objectives": [
+     {
+      "priority": 1,
+      "when": "always",
+      "action": {
+       "kind": "wait"
+      }
+     }
+    ],
+    "surface": "floor",
+    "speed": 2.0,
+    "stop_distance": 1.0,
+    "enabled": true,
+    "awareness": {
+     "mode": "perceptive",
+     "vision_range": 4.0,
+     "fov_degrees": 150.0,
+     "initial_facing_degrees": 0.0,
+     "memory_ticks": 90,
+     "search_ticks": 120,
+     "search_turn_degrees_per_second": 90.0,
+     "hearing": {
+      "range": 12.0
+     }
+    }
+   },
+   "vitality": {
+    "initial": 100,
+    "maximum": 100,
+    "scale": 1
+   },
+   "faction": "orcs"
+  },
+  {
+   "id": "xama",
+   "name": "xama",
+   "transform": {
+    "position": [
+     -2,
+     0.9,
+     2.5
+    ],
+    "size": [
+     0.6,
+     1.8,
+     0.6
+    ]
+   },
+   "color": [
+    0.55,
+    0.35,
+    0.75
+   ],
+   "body": "npc",
+   "npc": {
+    "objectives": [
+     {
+      "priority": 1,
+      "when": "always",
+      "action": {
+       "kind": "wait"
+      }
+     }
+    ],
+    "surface": "floor",
+    "speed": 2.0,
+    "stop_distance": 1.0,
+    "enabled": true,
+    "awareness": {
+     "mode": "perceptive",
+     "vision_range": 4.0,
+     "fov_degrees": 150.0,
+     "initial_facing_degrees": 0.0,
+     "memory_ticks": 90,
+     "search_ticks": 120,
+     "search_turn_degrees_per_second": 90.0,
+     "hearing": {
+      "range": 12.0
+     }
+    }
+   },
+   "vitality": {
+    "initial": 100,
+    "maximum": 100,
+    "scale": 1
+   },
+   "faction": "orcs"
+  },
+  {
+   "id": "guardiao",
+   "name": "guardiao",
+   "transform": {
+    "position": [
+     2,
+     0.9,
+     2.5
+    ],
+    "size": [
+     0.6,
+     1.8,
+     0.6
+    ]
+   },
+   "color": [
+    0.9,
+    0.6,
+    0.3
+   ],
+   "body": "npc",
+   "npc": {
+    "objectives": [
+     {
+      "priority": 1,
+      "when": "always",
+      "action": {
+       "kind": "wait"
+      }
+     }
+    ],
+    "surface": "floor",
+    "speed": 2.0,
+    "stop_distance": 1.0,
+    "enabled": true,
+    "awareness": {
+     "mode": "perceptive",
+     "vision_range": 4.0,
+     "fov_degrees": 150.0,
+     "initial_facing_degrees": 0.0,
+     "memory_ticks": 90,
+     "search_ticks": 120,
+     "search_turn_degrees_per_second": 90.0,
+     "hearing": {
+      "range": 12.0
+     }
+    }
+   },
+   "vitality": {
+    "initial": 100,
+    "maximum": 100,
+    "scale": 1
+   },
+   "faction": "orcs"
+  }
+ ],
+ "faction_relations": [
+  {
+   "from": "herois",
+   "to": "orcs",
+   "attitude": "hostile"
+  },
+  {
+   "from": "orcs",
+   "to": "herois",
+   "attitude": "hostile"
+  }
+ ],
+ "spatial_network": {
+  "nodes": [],
+  "links": []
+ },
+ "mechanics": {
+  "version": 2,
+  "body_templates": [
+   {
+    "id": "bola_fogo",
+    "tags": [
+     "fogo"
+    ],
+    "representation": "point",
+    "shape": {
+     "kind": "sphere",
+     "radius": 0.25
+    },
+    "mass_kg": 1.0,
+    "gravity_scale": 0.0,
+    "remove_on_impact": true,
+    "lifetime_ticks": 600,
+    "color": [
+     1.0,
+     0.45,
+     0.1
+    ]
+   },
+   {
+    "id": "granada_luz",
+    "tags": [
+     "granada"
+    ],
+    "shape": {
+     "kind": "sphere",
+     "radius": 0.06
+    },
+    "mass_kg": 0.3,
+    "restitution": 0.3,
+    "friction": 0.6,
+    "fuse_ticks": 60,
+    "remove_on_fuse": true,
+    "color": [
+     0.9,
+     0.9,
+     0.95
+    ]
+   }
+  ]
+ },
+ "influence": {
+  "version": 1,
+  "natures": [
+   "fogo",
+   "explosao",
+   "impacto",
+   "luz",
+   "cura"
+  ],
+  "bars": [
+   {
+    "id": "vida",
+    "storage": {
+     "kind": "vitality"
+    }
+   },
+   {
+    "id": "mana",
+    "capacity": 100,
+    "initial": 100,
+    "rate": {
+     "delta": 1,
+     "every_ticks": 30
+    }
+   }
+  ],
+  "profiles": [
+   {
+    "id": "ser",
+    "bars": [
+     "vida",
+     "mana"
+    ],
+    "default_bar": "vida"
+   }
+  ],
+  "holders": [
+   {
+    "subject": {
+     "kind": "entity",
+     "id": "jogador"
+    },
+    "profile": "ser"
+   },
+   {
+    "subject": {
+     "kind": "entity",
+     "id": "orc"
+    },
+    "profile": "ser"
+   },
+   {
+    "subject": {
+     "kind": "entity",
+     "id": "xama"
+    },
+    "profile": "ser"
+   },
+   {
+    "subject": {
+     "kind": "entity",
+     "id": "guardiao"
+    },
+    "profile": "ser"
+   }
+  ]
+ },
+ "programs": {
+  "version": 3,
+  "programs": [
+   {
+    "id": "bola_de_fogo",
+    "tags": [
+     "magia",
+     "fogo"
+    ],
+    "range": 30,
+    "cooldown": {
+     "ticks": 60
+    },
+    "costs": [
+     {
+      "bar": "mana",
+      "units": {
+       "kind": "literal",
+       "value": 15
+      }
+     }
+    ],
+    "decision": {
+     "roles": [
+      "offense"
+     ],
+     "expects": [
+      "dano_fogo"
+     ],
+     "evidence": "vision_current"
+    },
+    "stages": [
+     {
+      "id": "lancar",
+      "select": {
+       "kind": "target"
+      },
+      "carrier": {
+       "kind": "body",
+       "template": "bola_fogo",
+       "speed": {
+        "kind": "literal",
+        "value": 12
+       },
+       "offset": [
+        0,
+        0.5,
+        0
+       ]
+      },
+      "stimulus": {
+       "sound": {
+        "radius": 8
+       }
+      },
+      "effects": [
+       {
+        "kind": "influence",
+        "components": [
+         {
+          "natures": [
+           "fogo"
+          ],
+          "polarity": "subtract",
+          "amount": {
+           "kind": "literal",
+           "value": 15
+          }
+         }
+        ]
+       }
+      ],
+      "next": [
+       "explosao"
+      ]
+     },
+     {
+      "id": "explosao",
+      "when": {
+       "kind": "impact"
+      },
+      "select": {
+       "kind": "query",
+       "shape": {
+        "kind": "sphere",
+        "radius": 2.5
+       },
+       "center": "inherit",
+       "filter": {
+        "relation": "hostile"
+       }
+      },
+      "effects": [
+       {
+        "kind": "influence",
+        "components": [
+         {
+          "natures": [
+           "explosao"
+          ],
+          "polarity": "subtract",
+          "amount": {
+           "kind": "literal",
+           "value": 10
+          }
+         }
+        ]
+       },
+       {
+        "kind": "stimulus",
+        "sound": {
+         "radius": 25
+        },
+        "sight": {
+         "radius": 30,
+         "ticks": 30
+        }
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "meditar",
+    "tags": [
+     "magia",
+     "cura"
+    ],
+    "cooldown": {
+     "ticks": 30
+    },
+    "activation": {
+     "kind": "channel",
+     "pulse_ticks": 30,
+     "max_ticks": 240
+    },
+    "cast_movement": {
+     "mode": "interrupt",
+     "speed_tolerance": 0.5
+    },
+    "decision": {
+     "roles": [
+      "heal"
+     ],
+     "expects": [
+      "cura"
+     ],
+     "evidence": "self_only"
+    },
+    "stages": [
+     {
+      "id": "s",
+      "when": {
+       "kind": "start"
+      },
+      "select": {
+       "kind": "caster"
+      },
+      "stimulus": {
+       "sound": {
+        "radius": 3
+       }
+      }
+     },
+     {
+      "id": "pulso",
+      "when": {
+       "kind": "pulse"
+      },
+      "select": {
+       "kind": "caster"
+      },
+      "effects": [
+       {
+        "kind": "influence",
+        "components": [
+         {
+          "natures": [
+           "cura"
+          ],
+          "polarity": "add",
+          "amount": {
+           "kind": "literal",
+           "value": 5
+          }
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "clarao",
+    "tags": [
+     "tecnica"
+    ],
+    "range": 20,
+    "cooldown": {
+     "ticks": 90
+    },
+    "decision": {
+     "roles": [
+      "control"
+     ],
+     "expects": [
+      "cega"
+     ],
+     "evidence": "memory"
+    },
+    "stages": [
+     {
+      "id": "arremesso",
+      "select": {
+       "kind": "direction"
+      },
+      "carrier": {
+       "kind": "body",
+       "template": "granada_luz",
+       "speed": {
+        "kind": "literal",
+        "value": 9
+       },
+       "pitch_degrees": 30,
+       "offset": [
+        0,
+        0.6,
+        0
+       ]
+      },
+      "next": [
+       "estouro"
+      ]
+     },
+     {
+      "id": "estouro",
+      "when": {
+       "kind": "fuse"
+      },
+      "select": {
+       "kind": "query",
+       "shape": {
+        "kind": "sphere",
+        "radius": 5
+       },
+       "center": "inherit",
+       "filter": {
+        "relation": "hostile",
+        "max_targets": 8
+       }
+      },
+      "effects": [
+       {
+        "kind": "stimulus",
+        "sound": {
+         "radius": 40
+        },
+        "sight": {
+         "radius": 40,
+         "ticks": 20
+        }
+       },
+       {
+        "kind": "status",
+        "status": "cego"
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "furtividade",
+    "tags": [
+     "tecnica"
+    ],
+    "cooldown": {
+     "ticks": 60
+    },
+    "decision": {
+     "roles": [
+      "utility"
+     ],
+     "expects": [
+      "furtivo"
+     ],
+     "evidence": "self_only"
+    },
+    "stages": [
+     {
+      "id": "s",
+      "select": {
+       "kind": "caster"
+      },
+      "effects": [
+       {
+        "kind": "status",
+        "status": "furtivo"
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "chute",
+    "tags": [
+     "fisico"
+    ],
+    "range": 3,
+    "cooldown": {
+     "ticks": 30
+    },
+    "decision": {
+     "roles": [
+      "offense",
+      "control"
+     ],
+     "expects": [
+      "interrompe"
+     ],
+     "evidence": "vision_current"
+    },
+    "stages": [
+     {
+      "id": "s",
+      "select": {
+       "kind": "target"
+      },
+      "effects": [
+       {
+        "kind": "influence",
+        "components": [
+         {
+          "natures": [
+           "impacto"
+          ],
+          "polarity": "subtract",
+          "amount": {
+           "kind": "literal",
+           "value": 4
+          }
+         }
+        ]
+       },
+       {
+        "kind": "interrupt"
+       }
+      ],
+      "stimulus": {
+       "sound": {
+        "radius": 6
+       }
+      }
+     }
+    ]
+   },
+   {
+    "id": "ritual",
+    "tags": [
+     "magia"
+    ],
+    "cooldown": {
+     "ticks": 30
+    },
+    "activation": {
+     "kind": "channel",
+     "pulse_ticks": 60,
+     "max_ticks": 600
+    },
+    "stages": [
+     {
+      "id": "s",
+      "when": {
+       "kind": "start"
+      },
+      "select": {
+       "kind": "caster"
+      },
+      "stimulus": {
+       "sound": {
+        "radius": 12
+       },
+       "sight": {
+        "radius": 15,
+        "ticks": 600,
+        "reveals": true
+       }
+      }
+     },
+     {
+      "id": "pulso",
+      "when": {
+       "kind": "pulse"
+      },
+      "select": {
+       "kind": "caster"
+      },
+      "effects": [
+       {
+        "kind": "influence",
+        "components": [
+         {
+          "natures": [
+           "cura"
+          ],
+          "polarity": "add",
+          "amount": {
+           "kind": "literal",
+           "value": 1
+          }
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "ritual_firme",
+    "tags": [
+     "magia"
+    ],
+    "cooldown": {
+     "ticks": 30
+    },
+    "activation": {
+     "kind": "channel",
+     "pulse_ticks": 60,
+     "max_ticks": 600
+    },
+    "stages": [
+     {
+      "id": "s",
+      "when": {
+       "kind": "start"
+      },
+      "select": {
+       "kind": "caster"
+      },
+      "stimulus": {
+       "sound": {
+        "radius": 12
+       },
+       "sight": {
+        "radius": 15,
+        "ticks": 600,
+        "reveals": true
+       }
+      }
+     },
+     {
+      "id": "pulso",
+      "when": {
+       "kind": "pulse"
+      },
+      "select": {
+       "kind": "caster"
+      },
+      "effects": [
+       {
+        "kind": "influence",
+        "components": [
+         {
+          "natures": [
+           "cura"
+          ],
+          "polarity": "add",
+          "amount": {
+           "kind": "literal",
+           "value": 1
+          }
+         }
+        ]
+       }
+      ]
+     }
+    ],
+    "interruptible": false,
+    "cast_movement": {
+     "mode": "lock"
+    }
+   }
+  ],
+  "grants": [
+   {
+    "entity": "jogador",
+    "programs": [
+     "bola_de_fogo",
+     "meditar",
+     "clarao",
+     "furtividade",
+     "chute"
+    ]
+   },
+   {
+    "entity": "xama",
+    "programs": [
+     "ritual"
+    ]
+   },
+   {
+    "entity": "guardiao",
+    "programs": [
+     "ritual_firme"
+    ]
+   }
+  ],
+  "statuses": [
+   {
+    "id": "cego",
+    "tags": [
+     "controle",
+     "cegueira"
+    ],
+    "duration_ticks": 180,
+    "perception": {
+     "sight_range": 0.0
+    },
+    "tint": [
+     0.95,
+     0.95,
+     1.0
+    ]
+   },
+   {
+    "id": "furtivo",
+    "tags": [
+     "furtividade"
+    ],
+    "duration_ticks": 600,
+    "perception": {
+     "seen_range": 0.3,
+     "recognition": 0.5,
+     "sound_emitted": 0.25
+    },
+    "tint": [
+     0.3,
+     0.35,
+     0.45
+    ]
+   }
+  ],
+  "controls": [
+   {
+    "entity": "jogador",
+    "slots": [
+     "bola_de_fogo",
+     "meditar",
+     "clarao",
+     "furtividade",
+     "chute"
+    ]
+   }
+  ]
+ }
+}
