@@ -1,0 +1,913 @@
+//! Programs: abilities as graphs of stages (layer L4).
+//!
+//! A program says when to act (activation and triggers), where (selectors),
+//! how the action travels (carriers) and what it does on arrival (effects),
+//! then what happens next (the next stages). A fireball, a grenade, a rifle
+//! round, a chain heal, life steal and a fishing hook are the same pieces with
+//! different parameters. Bar changes go through the influence pipeline, so they
+//! leave influence receipts with `cause: ability`.
+//!
+//! Carriers, effects and query shapes are registered by name in
+//! [`registry`]; documents refer to them by name and validation fails on
+//! unknown names. Flat ability definitions keep running on the existing executor:
+//! [`adapt`] gives their one-stage program form, whose `legacy` carrier hands the
+//! activation to that executor.
+//!
+//! Contract: `docs/programs.md`. Design: `docs/design/abilities-architecture.md`.
+use crate::influence::{EmittedComponent, Value};
+use crate::model::{Result, invalid};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use std::{collections::BTreeSet, sync::Arc};
+
+pub mod registry;
+
+pub const VERSION: u16 = 1;
+pub const SCENE_VERSION: u32 = 142;
+pub const MAX_PROGRAMS: usize = 64;
+pub const MAX_STAGES: usize = 16;
+pub const MAX_EFFECTS: usize = 8;
+pub const MAX_NEXT: usize = 8;
+pub const MAX_COSTS: usize = 8;
+pub const MAX_GRANTS: usize = 64;
+/// Live executions in the world.
+pub const MAX_EXECUTIONS: usize = 64;
+/// Live stage runs in the world.
+pub const MAX_RUNS: usize = 256;
+/// Stage firings per tick in the world; extra firings are dropped and counted.
+pub const MAX_FIRINGS_PER_TICK: usize = 256;
+pub const MAX_TARGETS: usize = 32;
+pub const EVENTS: usize = 1024;
+pub const MAX_PENDING: usize = 64;
+pub const MAX_RANGE: f32 = 2000.;
+
+fn version() -> u16 {
+    VERSION
+}
+fn depth() -> u8 {
+    8
+}
+fn live() -> u16 {
+    32
+}
+fn runs() -> u16 {
+    64
+}
+fn range() -> f32 {
+    100.
+}
+fn max_targets() -> u8 {
+    16
+}
+fn one() -> f64 {
+    1.
+}
+
+/// Scene-level document. Empty by default and omitted from saved scenes when empty.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Document {
+    #[serde(default = "version")]
+    pub version: u16,
+    #[serde(default)]
+    pub programs: Vec<Program>,
+    /// Which entities may activate which programs.
+    #[serde(default)]
+    pub grants: Vec<Grant>,
+}
+impl Default for Document {
+    fn default() -> Self {
+        Self {
+            version: VERSION,
+            programs: vec![],
+            grants: vec![],
+        }
+    }
+}
+pub fn document_empty(d: &Arc<Document>) -> bool {
+    d.is_empty()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Grant {
+    pub entity: String,
+    pub programs: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Program {
+    pub id: String,
+    /// Free labels; tag cooldowns block every program carrying the tag.
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub activation: Activation,
+    /// Costs paid by phase, each with optional fallbacks.
+    #[serde(default)]
+    pub costs: Vec<Cost>,
+    #[serde(default)]
+    pub cooldown: Cooldown,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub charges: Option<Charges>,
+    #[serde(default)]
+    pub budget: Budget,
+    /// Maximum distance from the caster to an explicit target or point, metres.
+    #[serde(default = "range")]
+    pub range: f32,
+    /// Stages. Roots are the stages no other stage names in `next`; they fire on
+    /// activation phases (`start`, `release`, `pulse`, `recast`).
+    pub stages: Vec<Stage>,
+}
+
+/// How the caster drives the program.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Activation {
+    /// Fires `start` stages at once.
+    #[default]
+    Press,
+    /// Charges while held; `release` (or `max_ticks`) fires `release` stages with
+    /// `charge` = held / max in 0..1. Released before `min_ticks` cancels.
+    Hold {
+        #[serde(default)]
+        min_ticks: u32,
+        max_ticks: u32,
+    },
+    /// Fires `start` once, then `pulse` stages every `pulse_ticks` until
+    /// `max_ticks`, a cancel or an unpaid pulse cost.
+    Channel { pulse_ticks: u32, max_ticks: u32 },
+    /// On until activated again (or an unpaid pulse cost); `pulse` stages every
+    /// `pulse_ticks`.
+    Toggle { pulse_ticks: u32 },
+    /// Fires `start`; activating again within `window_ticks` fires `recast`
+    /// stages, up to `max_recasts` times.
+    Recast {
+        window_ticks: u32,
+        #[serde(default = "one_u8")]
+        max_recasts: u8,
+    },
+}
+fn one_u8() -> u8 {
+    1
+}
+
+#[derive(
+    Debug, Clone, Copy, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq, PartialOrd, Ord,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum Phase {
+    #[default]
+    Start,
+    Release,
+    Pulse,
+    Recast,
+}
+
+/// Units taken from one of the caster's influence bars (owned bars or the
+/// vitality/resource adapters). Fallbacks are tried in order when the caster
+/// cannot pay the first.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Cost {
+    #[serde(default)]
+    pub phase: Phase,
+    pub bar: String,
+    pub units: Value,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fallback: Vec<Alternative>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Alternative {
+    pub bar: String,
+    pub units: Value,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Cooldown {
+    /// This program, from its activation.
+    #[serde(default)]
+    pub ticks: u32,
+    /// Every program of the caster, from this activation.
+    #[serde(default)]
+    pub global_ticks: u32,
+    /// Programs carrying these tags, from this activation.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<TagCooldown>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct TagCooldown {
+    pub tag: String,
+    pub ticks: u32,
+}
+
+/// Stored uses: one is spent per activation and one returns every `recharge_ticks`.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Charges {
+    pub max: u8,
+    pub recharge_ticks: u32,
+}
+
+/// Limits of one execution.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Budget {
+    /// Longest chain of stages (root = 1).
+    #[serde(default = "depth")]
+    pub max_depth: u8,
+    /// Stage runs alive at once (bodies in flight, volumes, chains).
+    #[serde(default = "live")]
+    pub max_live: u16,
+    /// Stage firings over the whole execution.
+    #[serde(default = "runs")]
+    pub max_runs: u16,
+}
+impl Default for Budget {
+    fn default() -> Self {
+        Self {
+            max_depth: depth(),
+            max_live: live(),
+            max_runs: runs(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Stage {
+    pub id: String,
+    #[serde(default)]
+    pub when: Trigger,
+    #[serde(default)]
+    pub select: Selector,
+    #[serde(default)]
+    pub carrier: Carrier,
+    /// Applied to the targets of every delivery of this stage, in order.
+    #[serde(default)]
+    pub effects: Vec<Effect>,
+    /// Stages armed when this one fires; each waits for its own trigger on what
+    /// this stage carries.
+    #[serde(default)]
+    pub next: Vec<String>,
+}
+
+/// When a stage fires. Activation triggers are for root stages; the others are
+/// for stages armed by a parent and refer to what the parent carries.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Trigger {
+    #[default]
+    Start,
+    Release,
+    Pulse,
+    Recast,
+    /// The parent's body hit something.
+    Impact {
+        #[serde(default)]
+        min_speed: f32,
+    },
+    /// The parent's body entered a medium carrying one of `tags` (any when empty).
+    EnteredMedium {
+        #[serde(default)]
+        tags: Vec<String>,
+    },
+    LeftMedium {
+        #[serde(default)]
+        tags: Vec<String>,
+    },
+    /// The parent's body expired (lifetime).
+    Expired,
+    /// The parent's body's fuse fired.
+    Fuse,
+    CameToRest,
+    /// Right after each delivery of the parent (its effects already applied).
+    After,
+    /// A `signal` effect with this name in the same execution.
+    Event {
+        name: String,
+    },
+    /// Checked every tick after arming: fires once `value >= at_least`, or is
+    /// dropped after `within_ticks`.
+    Condition {
+        value: Value,
+        at_least: f64,
+        within_ticks: u32,
+    },
+}
+impl Trigger {
+    pub fn phase(&self) -> Option<Phase> {
+        match self {
+            Self::Start => Some(Phase::Start),
+            Self::Release => Some(Phase::Release),
+            Self::Pulse => Some(Phase::Pulse),
+            Self::Recast => Some(Phase::Recast),
+            _ => None,
+        }
+    }
+}
+
+/// Where a stage acts.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Selector {
+    /// What the parent delivered (point, direction, targets); the activation for roots.
+    #[default]
+    Inherit,
+    Caster,
+    /// The activation's target actor.
+    Target,
+    /// The activation's point (or the target's position).
+    Point,
+    /// From the caster along the activation's direction, no targets.
+    Direction,
+    /// Actors inside a registered shape around a centre.
+    Query {
+        shape: Shape,
+        #[serde(default)]
+        center: Center,
+        #[serde(default)]
+        filter: Filter,
+    },
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Center {
+    #[default]
+    Inherit,
+    Caster,
+    Target,
+    Point,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Filter {
+    /// Caster's attitude towards the candidate; any when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relation: Option<crate::targeting::Attitude>,
+    #[serde(default)]
+    pub include_caster: bool,
+    /// Nearest first.
+    #[serde(default = "max_targets")]
+    pub max_targets: u8,
+}
+impl Default for Filter {
+    fn default() -> Self {
+        Self {
+            relation: None,
+            include_caster: false,
+            max_targets: max_targets(),
+        }
+    }
+}
+
+/// Query shapes. Built-ins are registered under these names; `custom` reaches
+/// any registered shape. Directions come from the selection (the caster's aim).
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Shape {
+    Sphere {
+        radius: f32,
+    },
+    /// Apex at the centre, opening along the direction.
+    Cone {
+        length: f32,
+        angle_degrees: f32,
+    },
+    /// Oriented by the horizontal direction.
+    Box {
+        half_extents: [f32; 3],
+    },
+    /// Between two radii, within a height band.
+    Ring {
+        inner: f32,
+        outer: f32,
+        half_height: f32,
+    },
+    /// A segment from the centre along the direction, with a radius.
+    Line {
+        length: f32,
+        radius: f32,
+    },
+    /// A segment centred on the centre along the direction, with a radius.
+    Capsule {
+        length: f32,
+        radius: f32,
+    },
+    Custom {
+        name: String,
+        #[serde(default)]
+        params: serde_json::Value,
+    },
+}
+impl Shape {
+    pub fn registered_name(&self) -> &str {
+        match self {
+            Self::Sphere { .. } => "sphere",
+            Self::Cone { .. } => "cone",
+            Self::Box { .. } => "box",
+            Self::Ring { .. } => "ring",
+            Self::Line { .. } => "line",
+            Self::Capsule { .. } => "capsule",
+            Self::Custom { name, .. } => name,
+        }
+    }
+}
+
+/// How the action travels. Built-ins are registered under these names.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Carrier {
+    /// Delivers to the selection now.
+    #[default]
+    Instant,
+    /// Hitscan from the caster along the direction; delivers at the first hit.
+    Ray {
+        range: f32,
+        /// Origin offset from the caster's centre (eyes, muzzle).
+        #[serde(default)]
+        offset: [f32; 3],
+    },
+    /// A mechanics thrown body (point or rigid template), optionally on a rope.
+    /// Its impacts are deliveries; its other events fire armed stages.
+    Body {
+        /// Mechanics body template.
+        template: String,
+        /// m/s; may read `charge`.
+        speed: Value,
+        #[serde(default)]
+        offset: [f32; 3],
+        /// Raises the horizontal aim by this angle (a lob).
+        #[serde(default)]
+        pitch_degrees: f32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        rope: Option<RopeSpec>,
+    },
+    /// A persistent volume at the selection point that pulses on whoever is inside.
+    Volume {
+        shape: Shape,
+        every_ticks: u32,
+        pulses: u32,
+        #[serde(default)]
+        filter: Filter,
+    },
+    /// A volume that follows the caster (or the selection's first target).
+    Aura {
+        shape: Shape,
+        every_ticks: u32,
+        pulses: u32,
+        #[serde(default)]
+        on_target: bool,
+        #[serde(default)]
+        filter: Filter,
+    },
+    /// Delivers to the first selected target, then jumps to the nearest new
+    /// target within `radius`, `jumps` times; `magnitude` starts at 1 and is
+    /// multiplied by `falloff` at each jump.
+    Chain {
+        jumps: u8,
+        radius: f32,
+        #[serde(default = "one")]
+        falloff: f64,
+        #[serde(default)]
+        delay_ticks: u32,
+        #[serde(default)]
+        filter: Filter,
+    },
+    /// Adapter for flat ability definitions: the existing executor runs the slot.
+    Legacy { definition: String },
+    Custom {
+        name: String,
+        #[serde(default)]
+        params: serde_json::Value,
+    },
+}
+impl Carrier {
+    pub fn registered_name(&self) -> &str {
+        match self {
+            Self::Instant => "instant",
+            Self::Ray { .. } => "ray",
+            Self::Body { .. } => "body",
+            Self::Volume { .. } => "volume",
+            Self::Aura { .. } => "aura",
+            Self::Chain { .. } => "chain",
+            Self::Legacy { .. } => "legacy",
+            Self::Custom { name, .. } => name,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct RopeSpec {
+    /// Mechanics rope template.
+    pub template: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub length: Option<f32>,
+}
+
+/// What a stage does on arrival. Built-ins are registered under these names.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Effect {
+    /// One influence packet per target (damage, healing, any bar) through the
+    /// influence pipeline; causer is the carried body or the caster, instigator
+    /// the caster.
+    Influence { components: Vec<EmittedComponent> },
+    /// Pushes targets with physics bodies, N·s.
+    Impulse {
+        strength: Value,
+        #[serde(default)]
+        direction: PushDirection,
+    },
+    /// Reels the rope of the body launched by `stage` in this execution (m/s,
+    /// positive shortens).
+    Reel { stage: String, speed: f32 },
+    /// A named execution event; armed `event` stages with the name fire.
+    Signal { name: String },
+    Custom {
+        name: String,
+        #[serde(default)]
+        params: serde_json::Value,
+    },
+}
+impl Effect {
+    pub fn registered_name(&self) -> &str {
+        match self {
+            Self::Influence { .. } => "influence",
+            Self::Impulse { .. } => "impulse",
+            Self::Reel { .. } => "reel",
+            Self::Signal { .. } => "signal",
+            Self::Custom { name, .. } => name,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum PushDirection {
+    /// Away from the delivery point (explosions).
+    #[default]
+    Away,
+    /// Along the selection's direction.
+    Along,
+    Up,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Operation {
+    /// Programs, grants, registry names, live executions and recent events.
+    Inspect,
+    /// Replace the authored document (paused scene; resets the runtime like other scene edits).
+    Replace { document: Arc<Document> },
+    /// Insert or replace programs by ID and grants by entity.
+    Upsert {
+        #[serde(default)]
+        programs: Vec<Program>,
+        #[serde(default)]
+        grants: Vec<Grant>,
+    },
+    /// Queue an activation for the next tick. A flat ability definition granted
+    /// to the actor runs through the existing executor (legacy adapter).
+    Activate {
+        actor: String,
+        program: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        target: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        point: Option<[f32; 3]>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        direction: Option<[f32; 3]>,
+    },
+    /// Release a held activation.
+    Release { actor: String, program: String },
+    /// Stop a charging, channelled, toggled or recast-waiting execution.
+    Cancel { actor: String, program: String },
+    /// The one-stage program form of a flat ability definition.
+    Adapt { definition: String },
+    /// Execution events with sequence greater than `after`.
+    Events {
+        #[serde(default)]
+        after: u64,
+    },
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum EventKind {
+    Activated,
+    Rejected,
+    Released,
+    Cancelled,
+    Pulse,
+    Stage,
+    Delivered,
+    Signal,
+    Finished,
+    BudgetExceeded,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+pub struct Event {
+    pub sequence: u64,
+    pub tick: u64,
+    pub kind: EventKind,
+    pub execution: u64,
+    pub program: String,
+    pub actor: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stage: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub targets: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub point: Option<[f32; 3]>,
+    /// Units applied (delivered), charge (released) or magnitude (stage).
+    #[serde(default)]
+    pub value: f64,
+    /// Influence packets resolved by this delivery.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub packets: Vec<u64>,
+}
+
+// ---------------------------------------------------------------- validation
+
+fn label(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 80
+        && s.bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"_-.".contains(&c))
+}
+fn bounded(v: f32, min: f32, max: f32) -> bool {
+    v.is_finite() && (min..=max).contains(&v)
+}
+const TICKS: u32 = 3_600_000;
+
+impl Document {
+    pub fn is_empty(&self) -> bool {
+        self == &Self::default()
+    }
+    pub fn program(&self, id: &str) -> Option<&Program> {
+        self.programs.iter().find(|p| p.id == id)
+    }
+    pub fn granted(&self, entity: &str, program: &str) -> bool {
+        self.grants
+            .iter()
+            .any(|g| g.entity == entity && g.programs.iter().any(|p| p == program))
+    }
+    /// Merge by ID (later entries replace earlier ones); grants by entity.
+    pub fn upsert(&mut self, programs: &[Program], grants: &[Grant]) {
+        for p in programs {
+            match self.programs.iter_mut().find(|x| x.id == p.id) {
+                Some(x) => *x = p.clone(),
+                None => self.programs.push(p.clone()),
+            }
+        }
+        for g in grants {
+            match self.grants.iter_mut().find(|x| x.entity == g.entity) {
+                Some(x) => *x = g.clone(),
+                None => self.grants.push(g.clone()),
+            }
+        }
+    }
+    pub fn validate(&self, scene: &crate::model::Scene) -> Result<()> {
+        if self.is_empty() {
+            return Ok(());
+        }
+        if scene.version < SCENE_VERSION {
+            return Err(invalid("Programs require scene142"));
+        }
+        if self.version != VERSION
+            || self.programs.len() > MAX_PROGRAMS
+            || self.grants.len() > MAX_GRANTS
+        {
+            return Err(invalid("Programs version1, programs<=64, grants<=64"));
+        }
+        let mut ids = BTreeSet::new();
+        for p in &self.programs {
+            if !ids.insert(p.id.as_str()) {
+                return Err(invalid(format!("Program {}: duplicate ID", p.id)));
+            }
+            p.validate(scene)?;
+        }
+        let mut entities = BTreeSet::new();
+        for g in &self.grants {
+            if !entities.insert(g.entity.as_str())
+                || !scene.entities.iter().any(|e| e.id == g.entity)
+                || g.programs.len() > MAX_PROGRAMS
+                || g.programs.iter().any(|p| self.program(p).is_none())
+            {
+                return Err(invalid(format!(
+                    "Grant {}: one per known entity, known programs",
+                    g.entity
+                )));
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Program {
+    pub fn stage(&self, id: &str) -> Option<usize> {
+        self.stages.iter().position(|s| s.id == id)
+    }
+    /// Stages no other stage names in `next`.
+    pub fn roots(&self) -> Vec<usize> {
+        let named: BTreeSet<&str> = self
+            .stages
+            .iter()
+            .flat_map(|s| s.next.iter().map(String::as_str))
+            .collect();
+        (0..self.stages.len())
+            .filter(|&i| !named.contains(self.stages[i].id.as_str()))
+            .collect()
+    }
+    pub fn validate(&self, scene: &crate::model::Scene) -> Result<()> {
+        let err = |m: &str| Err(invalid(format!("Program {}: {m}", self.id)));
+        let activation_ok = match self.activation {
+            Activation::Press => true,
+            Activation::Hold {
+                min_ticks,
+                max_ticks,
+            } => (1..=TICKS).contains(&max_ticks) && min_ticks <= max_ticks,
+            Activation::Channel {
+                pulse_ticks,
+                max_ticks,
+            } => (1..=TICKS).contains(&pulse_ticks) && (pulse_ticks..=TICKS).contains(&max_ticks),
+            Activation::Toggle { pulse_ticks } => (1..=TICKS).contains(&pulse_ticks),
+            Activation::Recast {
+                window_ticks,
+                max_recasts,
+            } => (1..=TICKS).contains(&window_ticks) && (1..=16).contains(&max_recasts),
+        };
+        if !label(&self.id)
+            || self.tags.len() > 16
+            || !self.tags.iter().all(|t| label(t))
+            || !activation_ok
+            || self.costs.len() > MAX_COSTS
+            || self.cooldown.ticks > TICKS
+            || self.cooldown.global_ticks > TICKS
+            || self.cooldown.tags.len() > 8
+            || self
+                .cooldown
+                .tags
+                .iter()
+                .any(|t| !label(&t.tag) || t.ticks > TICKS)
+            || self.charges.is_some_and(|c| {
+                !(1..=32).contains(&c.max) || !(1..=TICKS).contains(&c.recharge_ticks)
+            })
+            || !(1..=32).contains(&self.budget.max_depth)
+            || !(1..=MAX_RUNS as u16).contains(&self.budget.max_live)
+            || !(1..=1024).contains(&self.budget.max_runs)
+            || !bounded(self.range, 0., MAX_RANGE)
+            || self.stages.is_empty()
+            || self.stages.len() > MAX_STAGES
+        {
+            return err(
+                "label ID, tags<=16, valid activation ticks, costs<=8, cooldowns<=3600000 ticks, charges1..32, depth1..32, live1..256, runs1..1024, range0..2000m, 1..16 stages",
+            );
+        }
+        let influence = crate::influence::Compiled::new(&scene.influence).ok();
+        let bar_ok = |b: &str| {
+            influence
+                .as_ref()
+                .is_some_and(|c| c.bar_index.contains_key(b))
+        };
+        for c in &self.costs {
+            c.units.validate(0)?;
+            if !bar_ok(&c.bar) || c.fallback.len() > 4 {
+                return err("costs name bars of the scene's influence document, fallbacks<=4");
+            }
+            for f in &c.fallback {
+                f.units.validate(0)?;
+                if !bar_ok(&f.bar) {
+                    return err("cost fallbacks name influence bars");
+                }
+            }
+        }
+        let mut ids = BTreeSet::new();
+        for s in &self.stages {
+            if !label(&s.id) || !ids.insert(s.id.as_str()) {
+                return err("stage IDs are unique labels");
+            }
+        }
+        let roots = self.roots();
+        if roots.is_empty() {
+            return err("at least one root stage (not named in any next)");
+        }
+        let reg = registry::registry();
+        for (i, s) in self.stages.iter().enumerate() {
+            let root = roots.contains(&i);
+            let phase = s.when.phase();
+            let phase_ok = match phase {
+                Some(Phase::Start) => true,
+                Some(Phase::Release) => matches!(self.activation, Activation::Hold { .. }),
+                Some(Phase::Pulse) => matches!(
+                    self.activation,
+                    Activation::Channel { .. } | Activation::Toggle { .. }
+                ),
+                Some(Phase::Recast) => matches!(self.activation, Activation::Recast { .. }),
+                None => true,
+            };
+            if root != phase.is_some() || !phase_ok {
+                return err(&format!(
+                    "stage {}: roots use activation triggers allowed by the activation (start; release for hold; pulse for channel/toggle; recast for recast); armed stages use the others",
+                    s.id
+                ));
+            }
+            if s.effects.len() > MAX_EFFECTS
+                || s.next.len() > MAX_NEXT
+                || s.next.iter().any(|n| self.stage(n).is_none())
+            {
+                return err(&format!("stage {}: effects<=8, next<=8 known stages", s.id));
+            }
+            match &s.when {
+                Trigger::Impact { min_speed } if !bounded(*min_speed, 0., 10000.) => {
+                    return err("impact min_speed0..10000");
+                }
+                Trigger::EnteredMedium { tags } | Trigger::LeftMedium { tags }
+                    if tags.len() > 16 =>
+                {
+                    return err("medium tags<=16");
+                }
+                Trigger::Event { name } if !label(name) => return err("event names are labels"),
+                Trigger::Condition {
+                    value,
+                    at_least,
+                    within_ticks,
+                } => {
+                    value.validate(0)?;
+                    if !at_least.is_finite() || !(1..=TICKS).contains(within_ticks) {
+                        return err("condition: finite threshold, within1..3600000 ticks");
+                    }
+                }
+                _ => {}
+            }
+            if let Selector::Query { shape, filter, .. } = &s.select {
+                reg.shape(shape)?;
+                if !(1..=MAX_TARGETS as u8).contains(&filter.max_targets) {
+                    return err("query max_targets1..32");
+                }
+            }
+            reg.carrier(&s.carrier, scene)?;
+            if let Carrier::Legacy { .. } = &s.carrier {
+                return err("the legacy carrier is produced by the adapter, not authored");
+            }
+            for e in &s.effects {
+                reg.effect(e, scene)?;
+                if let Effect::Reel { stage, .. } = e {
+                    let ok = self.stage(stage).is_some_and(|k| {
+                        matches!(&self.stages[k].carrier, Carrier::Body { rope: Some(_), .. })
+                    });
+                    if !ok {
+                        return err("reel names a stage whose body carrier has a rope");
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The one-stage program form of a flat ability definition. Its `legacy`
+/// carrier hands the activation to the existing executor, which keeps its own
+/// costs, cast, cooldown, delivery and effects.
+pub fn adapt(d: &crate::abilities::Definition) -> Program {
+    use crate::abilities::Selection;
+    Program {
+        id: d.id.clone(),
+        tags: d.tags.clone(),
+        activation: Activation::Press,
+        costs: vec![],
+        cooldown: Cooldown::default(),
+        charges: None,
+        budget: Budget::default(),
+        range: d.range.min(MAX_RANGE),
+        stages: vec![Stage {
+            id: "execute".into(),
+            when: Trigger::Start,
+            select: match d.selection {
+                Selection::SelfActor => Selector::Caster,
+                Selection::Actor => Selector::Target,
+                Selection::Spatial => Selector::Point,
+            },
+            carrier: Carrier::Legacy {
+                definition: d.id.clone(),
+            },
+            effects: vec![],
+            next: vec![],
+        }],
+    }
+}
+
+pub(crate) fn one_f64() -> f64 {
+    one()
+}

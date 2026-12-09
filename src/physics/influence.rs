@@ -119,7 +119,7 @@ impl Simulation {
         });
         self.influence.mechanics_cursor = self.mechanics.sequence;
     }
-    fn influence_positions(&self) -> BTreeMap<String, Vec3> {
+    pub(crate) fn influence_positions(&self) -> BTreeMap<String, Vec3> {
         let mut out = BTreeMap::new();
         let Some(c) = self.influence.compiled.as_ref() else {
             return out;
@@ -141,7 +141,7 @@ impl Simulation {
         }
         out
     }
-    fn influence_bodies(
+    pub(crate) fn influence_bodies(
         &self,
         extra: &[(String, Vec<String>, f32)],
     ) -> BTreeMap<String, (Vec3, Vec<String>, f32)> {
@@ -159,7 +159,7 @@ impl Simulation {
         out
     }
     /// Resolve one packet (and its reflections) against the live simulation.
-    fn resolve_influence(
+    pub(crate) fn resolve_influence(
         &mut self,
         packet: Packet,
         positions: &BTreeMap<String, Vec3>,
@@ -207,6 +207,7 @@ impl Simulation {
                 .as_ref()
                 .and_then(|r| self.influence.attributes_of(r, &lookup)),
             target: self.influence.attributes_of(&f.target, &lookup),
+            program: [0.; 3],
         };
         let mut components: Vec<RawComponent> = Vec::new();
         emitter.generator.emit(&cx, &mut components);
@@ -545,6 +546,60 @@ impl Simulation {
         Ok(json!({"receipts":receipts,"bars":self.inspect_influence_bars(Some(target))}))
     }
 
+    /// Current value of one of a holder's bars by name.
+    pub(crate) fn influence_level(&self, holder: &HolderRef, bar: &str) -> Option<i64> {
+        let c = self.influence.compiled.clone()?;
+        let b = *c.bar_index.get(bar)?;
+        let positions = BTreeMap::new();
+        let bodies = self.influence_bodies(&[]);
+        let store = AdapterRead {
+            inner: SimStoreRead {
+                positions: &positions,
+                bodies: &bodies,
+                scene: &self.scene,
+            },
+            actors: &self.actors,
+            vitality: &self.vitality,
+            abilities: &self.abilities,
+        };
+        self.influence.level(holder, b, &store).map(|l| l.0)
+    }
+    /// Pay `(bar name, units)` costs from a holder's bars, all or nothing.
+    pub(crate) fn pay_influence(&mut self, holder: &HolderRef, costs: &[(String, i64)]) -> bool {
+        let Some(c) = self.influence.compiled.clone() else {
+            return false;
+        };
+        let Some(costs) = costs
+            .iter()
+            .map(|(b, u)| c.bar_index.get(b).map(|&i| (i, *u)))
+            .collect::<Option<Vec<_>>>()
+        else {
+            return false;
+        };
+        let positions = BTreeMap::new();
+        let bodies = self.influence_bodies(&[]);
+        let mut store = SimStore {
+            scene: &self.scene,
+            actors: &self.actors,
+            vitality: &mut self.vitality,
+            abilities: &mut self.abilities,
+            entity_positions: &positions,
+            bodies: &bodies,
+        };
+        let tick = self.tick;
+        self.influence.pay(holder, &costs, &mut store, tick)
+    }
+    /// Attributes of a holder (profile plus holder overrides), cloned.
+    pub(crate) fn influence_attributes(&self, holder: &HolderRef) -> Option<BTreeMap<String, f64>> {
+        let bodies = self.influence_bodies(&[]);
+        let positions = BTreeMap::new();
+        let lookup = LookupStore {
+            bodies: &bodies,
+            positions: &positions,
+        };
+        self.influence.attributes_of(holder, &lookup).cloned()
+    }
+
     pub fn inspect_influence_bars(&self, only: Option<&HolderRef>) -> Value {
         let positions = self.influence_positions();
         let bodies = self.influence_bodies(&[]);
@@ -584,9 +639,9 @@ impl Simulation {
 }
 
 /// Lookup-only store for holder resolution (no adapters).
-struct LookupStore<'a> {
-    bodies: &'a BTreeMap<String, (Vec3, Vec<String>, f32)>,
-    positions: &'a BTreeMap<String, Vec3>,
+pub(crate) struct LookupStore<'a> {
+    pub bodies: &'a BTreeMap<String, (Vec3, Vec<String>, f32)>,
+    pub positions: &'a BTreeMap<String, Vec3>,
 }
 impl Store for LookupStore<'_> {
     fn adapter(&self, _: &str, _: &Storage) -> Option<(i64, i64, bool)> {

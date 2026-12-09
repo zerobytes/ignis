@@ -17,6 +17,7 @@ pub mod engine;
 pub mod footsteps;
 pub mod game_ui;
 pub mod influence;
+pub mod programs;
 pub mod interactions;
 pub mod mcp;
 pub mod mesh_screen;

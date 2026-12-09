@@ -70,4 +70,6 @@ resolve them. The first registry is in place: the
 stages, reception operations, contact factors and emitter kinds by name, with
 the engine's own pieces going through the same registry. Damage, healing and
 resource effects now resolve through it, and bars are game data on any entity;
-the `Effect` enum itself is still closed until abilities become programs.
+the `Effect` enum itself is still closed for flat abilities. [Ability programs](programs.md)
+(`src/programs/registry.rs`) add the second registry: shapes, carriers and effects are
+registered by name, and flat abilities run through an adapter until they migrate.

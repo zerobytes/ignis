@@ -54,6 +54,13 @@ pub enum ContextName {
     RelativeSpeed,
     /// ½ m v², joules.
     KineticEnergy,
+    /// Charge fraction of a held activation, 0..1 (programs; 0 elsewhere).
+    Charge,
+    /// Magnitude carried into a program stage: impact speed, event value or a
+    /// chain's remaining factor (0 elsewhere).
+    Magnitude,
+    /// Units applied by the previous stage of a program (life steal; 0 elsewhere).
+    Previous,
 }
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
@@ -73,6 +80,8 @@ pub struct EmitContext<'a> {
     pub causer: Option<&'a BTreeMap<String, f64>>,
     pub instigator: Option<&'a BTreeMap<String, f64>>,
     pub target: Option<&'a BTreeMap<String, f64>>,
+    /// Program context (charge, magnitude, previous); zero outside programs.
+    pub program: [f64; 3],
 }
 
 /// Round to the nearest unit and saturate to 0..LIMIT.
@@ -132,6 +141,9 @@ impl Value {
                     ContextName::Mass => m,
                     ContextName::RelativeSpeed => s,
                     ContextName::KineticEnergy => 0.5 * m * s * s,
+                    ContextName::Charge => cx.program[0],
+                    ContextName::Magnitude => cx.program[1],
+                    ContextName::Previous => cx.program[2],
                 }
             }
             Self::Attribute { name, of, default } => {

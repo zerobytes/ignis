@@ -511,14 +511,14 @@ impl Service {
         }
         if matches!(
             &request.command,
-            Command::Mechanics { .. } | Command::Influence { .. }
+            Command::Mechanics { .. } | Command::Influence { .. } | Command::Programs { .. }
         ) && (self.remote_client() || self.network_host.is_some())
         {
             return Err(invalid(
-                "Mechanics and influence require the offline local world",
+                "Mechanics, influence and programs require the offline local world",
             ));
         }
-        if !self.engine.scene.influence.is_empty()
+        if (!self.engine.scene.influence.is_empty() || !self.engine.scene.programs.is_empty())
             && matches!(
                 &request.command,
                 Command::SaveCheckpoint { .. }
@@ -530,7 +530,7 @@ impl Service {
             )
         {
             return Err(invalid(
-                "Influence bars are not yet saved in checkpoints, replicated or planetary",
+                "Influence bars and program executions are not yet saved in checkpoints, replicated or planetary",
             ));
         }
         if !self.engine.scene.mechanics.is_empty()

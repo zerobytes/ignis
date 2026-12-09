@@ -2,6 +2,7 @@ mod avatar_support;
 mod checkpoint;
 mod gameplay;
 pub(crate) mod influence;
+pub(crate) mod programs;
 pub(crate) mod mechanics;
 mod planet;
 mod player_view;
@@ -55,6 +56,7 @@ pub struct Simulation {
     pub(crate) wind: wind::Runtime,
     pub(crate) mechanics: mechanics::Runtime,
     pub influence: crate::influence::runtime::Runtime,
+    pub(crate) programs: programs::Runtime,
     pub(crate) planet: Option<Box<crate::planet::runtime::World>>,
     pub(crate) physical_surfaces: Vec<crate::surfaces::Surface>,
     surface_bodies: BTreeMap<String, RigidBodyHandle>,
@@ -133,6 +135,7 @@ impl Simulation {
             wind: Default::default(),
             mechanics: Default::default(),
             influence: Default::default(),
+            programs: Default::default(),
             planet: None,
             physical_surfaces: crate::surfaces::prepare(scene),
             surface_bodies: BTreeMap::new(),
@@ -246,6 +249,7 @@ impl Simulation {
         s.insert_aerodynamics();
         s.insert_mechanics();
         s.insert_influence();
+        s.insert_programs();
         for point in 0..s.interactions.points.len() {
             if !s.interactions.document.points[point].mutable {
                 continue;
@@ -1206,6 +1210,7 @@ impl Simulation {
         self.vitality.state.died_this_tick = crate::actor_set::ActorSet::EMPTY;
         self.vitality.state.revived_this_tick = crate::actor_set::ActorSet::EMPTY;
         self.step_influence();
+        self.step_programs();
         if !self.routines.is_empty() {
             for (actor, &index) in self.actors.actors.iter().enumerate() {
                 if self.vitality.dead(actor) {

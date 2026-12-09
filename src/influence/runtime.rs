@@ -273,6 +273,66 @@ impl Runtime {
         self.touched = true;
         self.bar_events(tick, holder, bar, before, value, None);
     }
+    /// Pay costs from a holder's bars, all or nothing: `(bar, units)` pairs,
+    /// summed per bar. Not a packet: no reception, layers or receipts. Returns
+    /// false (and changes nothing) when any bar is missing or short.
+    pub fn pay(
+        &mut self,
+        holder: &HolderRef,
+        costs: &[(u16, i64)],
+        store: &mut dyn Store,
+        tick: u64,
+    ) -> bool {
+        let Some(c) = self.compiled.clone() else {
+            return false;
+        };
+        let mut totals: Vec<(u16, i64)> = Vec::new();
+        for &(bar, units) in costs {
+            match totals.iter_mut().find(|t| t.0 == bar) {
+                Some(t) => t.1 = t.1.saturating_add(units),
+                None => totals.push((bar, units)),
+            }
+        }
+        let mut plan = Vec::new();
+        for &(bar, units) in &totals {
+            match self.level(holder, bar, store) {
+                Some((value, _, dead)) if value >= units && !dead => {
+                    plan.push((bar, value, value - units))
+                }
+                _ => return false,
+            }
+        }
+        if plan.iter().any(|p| p.1 != p.2) {
+            self.ensure(holder, store);
+        }
+        for (bar, before, after) in plan {
+            if before == after {
+                continue;
+            }
+            self.touched = true;
+            match &c.bars[bar as usize].storage {
+                Storage::Owned => {
+                    let state = self.holders.get_mut(holder).unwrap();
+                    let profile = &c.profiles[c.holders[state.holder as usize].profile as usize];
+                    let slot = profile.slot(bar).unwrap();
+                    state.bars[slot] = after;
+                }
+                storage => store.write_adapter(
+                    holder.id(),
+                    storage,
+                    after,
+                    &AdapterCause {
+                        tick,
+                        packet: 0,
+                        component: 0,
+                        instigator: None,
+                    },
+                ),
+            }
+            self.bar_events(tick, holder, bar, before, after, None);
+        }
+        true
+    }
     /// Time variation of owned bars (`rate`), with thresholds.
     pub fn advance_rates(&mut self, tick: u64) {
         let Some(c) = self.compiled.clone() else {

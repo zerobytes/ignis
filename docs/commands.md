@@ -1,5 +1,9 @@
 # Contrato de comandos
 
+## Programas de habilidade — cena142
+
+`programs {operation}` com `inspect`, `replace {document}` e `upsert {programs,grants}` (cena pausada), `activate {actor,program,target?,point?,direction?}`, `release` e `cancel {actor,program}` (enfileirados para o próximo tick), `adapt {definition}` (forma de programa de uma habilidade plana) e `events {after}`. `activate` com o id de uma habilidade plana concedida segue pela rota antiga (`"adapter":"legacy"`). Formas, portadores e efeitos são registráveis por nome; os pacotes de influência dos programas geram recibos em `influence receipts`. Cenas com programas recusam checkpoint/save portátil/multiplayer/planeta; `save_replay` recusa depois de uma ativação. [Contrato](programs.md); demo em `examples/programs-arsenal.scene.json`.
+
 ## Pipeline de influência — cena141
 
 `influence {operation}` com `inspect`, `replace {document}` e `upsert {natures,bars,profiles,holders,stages}` (cena pausada; reinicia a simulação como as demais edições), `apply {packet,dry_run}` e `fire {holder,emitter,target,dry_run}` (resolvem um pacote agora, transacional; `dry_run` só devolve o recibo), `bars {holder?}`, `receipts {after}` e `events {after,kinds}`. Holders: `{"kind":"entity"|"body"|"medium","id":...}`. Barras próprias recusam checkpoint/save portátil/multiplayer/planeta; `save_replay` recusa depois de `apply`/`fire`. Eventos `impact`/`entered_medium` da mecânica passam a trazer `instigator` e `mass`. [Contrato](influence.md).
