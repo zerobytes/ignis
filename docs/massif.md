@@ -20,9 +20,9 @@ cliffs, banded colour) by parameters only.
 | `shape.profile` | Side profile: 1 straight, below 1 concave horn, above 1 steep walls and rounded top |
 | `shape.irregularity`, `summits` | Lobed footprint; several summits along the crest |
 | `shape.taper`, `count` | Mesa/wall narrowing to the top; number of spires |
-| `strata` | `thickness`, `jitter`, `dip_degrees`, `dip_azimuth_degrees`, `contrast` (hard vs soft), `recess` (soft layers set back, m), `terracing` (hard layers stand vertical with a ledge on top) |
-| `joints[]` (≤ 3) | `azimuth_degrees`, `dip_degrees` (90 vertical), `spacing`, `jitter`, `depth` (how far cracks reach in; deep ones cut towers), `width`, `flare` (extra width at the surface: V gullies), `continuity`, `waviness` |
-| `weathering` | `rounding` (edges, m), `noise` and `noise_scale` (surface relief) |
+| `strata` | `thickness`, `jitter`, `dip_degrees`, `dip_azimuth_degrees`, `contrast` (hard vs soft), `recess` (soft layers set back, m), `terracing` (hard layers stand vertical with a ledge on top), `variation` (hardness, recess and ledges change around the massif so layers pinch out) |
+| `joints[]` (≤ 3) | `azimuth_degrees`, `dip_degrees` (90 vertical), `spacing`, `jitter`, `depth` (how far cracks reach in; deep ones cut towers), `width`, `flare` (extra width at the surface: V gullies), `continuity` (lower: more cracks end), `length` (crack extent before it ends or steps aside, m; 0 = four spacings), `waviness` (set-wide, two scales), `bend` (each crack strays and curves on its own), `roughness` (broken crack walls, m), `major` (fraction of deeper, wider gullies; the rest vary smaller) |
+| `weathering` | `rounding` (edges, m), `noise` and `noise_scale` (surface relief), `warp` (large-scale bend of strata and fractures, m) |
 | `base_depth` | Solid kept below the base, so it sits in the ground |
 | `resolution`, `tile` | Sampling interval and mesh tile edge (metres) |
 | `palette` (≤ 6) | Colours; with strata each layer takes one |
@@ -37,16 +37,23 @@ five forms: `../rock-massifs/tools/recipes.py`.
 1. Form: footprint radius times a side profile `R(t)`, lobed by low-frequency
    noise, crest height varied by noise; the horizontal inset is divided by the
    side slope so the value approximates metres along the surface normal.
-2. Strata: layer index along the bedding normal with jittered boundaries; each
+2. Strata (on the warped point): layer index along the bedding normal with jittered boundaries; each
    layer gets a hardness. Hard layers evaluate the profile at their base
    (vertical cliff) and ramp back at their top (ledge); soft layers are set
-   back by `recess`. Hardness is blended across boundaries.
-3. Joints: distance to the nearest jittered, wavy plane of each set; a crack
-   removes rock where that distance is under half its width and the point is
-   within `depth` of the surface. Width grows toward the surface by `flare`.
-   Crack edges and the top are rounded with a smooth minimum.
+   back by `recess`. Hardness is blended across boundaries. `variation` makes
+   hardness, recess and ledges change sideways.
+3. Joints: the point is first warped by `warp`. Each set measures distance to
+   its jittered planes, bent at two scales by `waviness`; each crack also
+   strays on its own (`bend`), has rough walls (`roughness`), ends and resumes
+   over `length` (`continuity`), and is either major (twice as deep and open)
+   or a smaller one of random size. A crack removes rock where the distance is
+   under half its width and the point is within its depth of the surface.
+   Width varies along the crack and grows toward the surface by `flare`, more
+   near the top. Crack edges are rounded with a smooth minimum.
 4. Surface noise, then a flat base `base_depth` below the origin.
-5. Meshing: cube tiles on one lattice run in parallel; each emits only the
+5. Pieces of rock cut loose by cracks that would float in the air are
+   dropped (surface pieces that never reach the base; the report counts them).
+6. Meshing: cube tiles on one lattice run in parallel; each emits only the
    quads it owns, so tiles join without overlap. Triangles are grouped by
    stratum colour into one mesh asset per tile and colour.
 
