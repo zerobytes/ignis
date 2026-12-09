@@ -1,0 +1,708 @@
+{
+ "version": 142,
+ "name": "program-melee",
+ "npc_capacity": 8,
+ "camera": {
+  "position": [
+   1.5,
+   7,
+   -7
+  ],
+  "target": [
+   1.5,
+   0.5,
+   1.5
+  ],
+  "fov_degrees": 55.0
+ },
+ "light": {
+  "direction": [
+   -0.5,
+   -1.0,
+   -0.3
+  ],
+  "ambient": 0.32
+ },
+ "entities": [
+  {
+   "id": "floor",
+   "name": "floor",
+   "transform": {
+    "position": [
+     0,
+     -0.25,
+     4
+    ],
+    "size": [
+     24,
+     0.5,
+     20
+    ]
+   },
+   "color": [
+    0.15,
+    0.17,
+    0.2
+   ],
+   "body": "fixed"
+  },
+  {
+   "id": "jogador",
+   "name": "jogador",
+   "transform": {
+    "position": [
+     0,
+     0.9,
+     0
+    ],
+    "size": [
+     0.6,
+     1.8,
+     0.6
+    ]
+   },
+   "color": [
+    0.15,
+    0.55,
+    1.0
+   ],
+   "body": "player",
+   "vitality": {
+    "initial": 100,
+    "maximum": 100,
+    "scale": 1
+   },
+   "faction": "herois",
+   "locomotion": {
+    "walk": {
+     "speed": 3.0,
+     "noise_multiplier": 0.5
+    },
+    "sneak": {
+     "speed": 1.0,
+     "noise_multiplier": 0.1
+    },
+    "run": {
+     "speed": 5.0,
+     "noise_multiplier": 1.2
+    }
+   }
+  },
+  {
+   "id": "boneco",
+   "name": "boneco",
+   "transform": {
+    "position": [
+     0,
+     0.9,
+     1.5
+    ],
+    "size": [
+     0.6,
+     1.8,
+     0.6
+    ]
+   },
+   "color": [
+    0.6,
+    0.5,
+    0.35
+   ],
+   "body": "npc",
+   "npc": {
+    "objectives": [
+     {
+      "priority": 1,
+      "when": "always",
+      "action": {
+       "kind": "wait"
+      }
+     }
+    ],
+    "surface": "floor",
+    "speed": 2.0,
+    "stop_distance": 1.0,
+    "enabled": true,
+    "awareness": {
+     "mode": "perceptive",
+     "vision_range": 4.0,
+     "fov_degrees": 150.0,
+     "initial_facing_degrees": 0.0,
+     "memory_ticks": 90,
+     "search_ticks": 120,
+     "search_turn_degrees_per_second": 90.0,
+     "hearing": {
+      "range": 12.0
+     }
+    }
+   },
+   "vitality": {
+    "initial": 300,
+    "maximum": 300,
+    "scale": 1
+   },
+   "faction": "orcs"
+  },
+  {
+   "id": "escudeiro",
+   "name": "escudeiro",
+   "transform": {
+    "position": [
+     -3,
+     0.9,
+     1.5
+    ],
+    "size": [
+     0.6,
+     1.8,
+     0.6
+    ]
+   },
+   "color": [
+    0.45,
+    0.5,
+    0.6
+   ],
+   "body": "npc",
+   "npc": {
+    "objectives": [
+     {
+      "priority": 1,
+      "when": "always",
+      "action": {
+       "kind": "wait"
+      }
+     }
+    ],
+    "surface": "floor",
+    "speed": 2.0,
+    "stop_distance": 1.0,
+    "enabled": true,
+    "awareness": {
+     "mode": "perceptive",
+     "vision_range": 4.0,
+     "fov_degrees": 150.0,
+     "initial_facing_degrees": 0.0,
+     "memory_ticks": 90,
+     "search_ticks": 120,
+     "search_turn_degrees_per_second": 90.0,
+     "hearing": {
+      "range": 12.0
+     }
+    }
+   },
+   "vitality": {
+    "initial": 300,
+    "maximum": 300,
+    "scale": 1
+   },
+   "faction": "orcs"
+  },
+  {
+   "id": "duelista",
+   "name": "duelista",
+   "transform": {
+    "position": [
+     3,
+     0.9,
+     1.5
+    ],
+    "size": [
+     0.6,
+     1.8,
+     0.6
+    ]
+   },
+   "color": [
+    0.7,
+    0.3,
+    0.3
+   ],
+   "body": "npc",
+   "npc": {
+    "objectives": [
+     {
+      "priority": 1,
+      "when": "always",
+      "action": {
+       "kind": "wait"
+      }
+     }
+    ],
+    "surface": "floor",
+    "speed": 2.0,
+    "stop_distance": 1.0,
+    "enabled": true,
+    "awareness": {
+     "mode": "perceptive",
+     "vision_range": 4.0,
+     "fov_degrees": 150.0,
+     "initial_facing_degrees": 0.0,
+     "memory_ticks": 90,
+     "search_ticks": 120,
+     "search_turn_degrees_per_second": 90.0,
+     "hearing": {
+      "range": 12.0
+     }
+    }
+   },
+   "vitality": {
+    "initial": 300,
+    "maximum": 300,
+    "scale": 1
+   },
+   "faction": "orcs"
+  },
+  {
+   "id": "acrobata",
+   "name": "acrobata",
+   "transform": {
+    "position": [
+     6,
+     0.9,
+     1.5
+    ],
+    "size": [
+     0.6,
+     1.8,
+     0.6
+    ]
+   },
+   "color": [
+    0.3,
+    0.7,
+    0.5
+   ],
+   "body": "npc",
+   "npc": {
+    "objectives": [
+     {
+      "priority": 1,
+      "when": "always",
+      "action": {
+       "kind": "wait"
+      }
+     }
+    ],
+    "surface": "floor",
+    "speed": 2.0,
+    "stop_distance": 1.0,
+    "enabled": true,
+    "awareness": {
+     "mode": "perceptive",
+     "vision_range": 4.0,
+     "fov_degrees": 150.0,
+     "initial_facing_degrees": 0.0,
+     "memory_ticks": 90,
+     "search_ticks": 120,
+     "search_turn_degrees_per_second": 90.0,
+     "hearing": {
+      "range": 12.0
+     }
+    }
+   },
+   "vitality": {
+    "initial": 300,
+    "maximum": 300,
+    "scale": 1
+   },
+   "faction": "orcs"
+  }
+ ],
+ "faction_relations": [
+  {
+   "from": "herois",
+   "to": "orcs",
+   "attitude": "hostile"
+  },
+  {
+   "from": "orcs",
+   "to": "herois",
+   "attitude": "hostile"
+  }
+ ],
+ "spatial_network": {
+  "nodes": [],
+  "links": []
+ },
+ "influence": {
+  "version": 2,
+  "natures": [
+   "corte",
+   "postura"
+  ],
+  "bars": [
+   {
+    "id": "vida",
+    "storage": {
+     "kind": "vitality"
+    }
+   },
+   {
+    "id": "equilibrio",
+    "capacity": 40,
+    "initial": 40
+   }
+  ],
+  "profiles": [
+   {
+    "id": "lutador",
+    "bars": [
+     "vida",
+     "equilibrio"
+    ],
+    "default_bar": "vida",
+    "routes": [
+     {
+      "nature": "postura",
+      "bar": "equilibrio"
+     }
+    ]
+   }
+  ],
+  "holders": [
+   {
+    "subject": {
+     "kind": "entity",
+     "id": "jogador"
+    },
+    "profile": "lutador"
+   },
+   {
+    "subject": {
+     "kind": "entity",
+     "id": "boneco"
+    },
+    "profile": "lutador"
+   },
+   {
+    "subject": {
+     "kind": "entity",
+     "id": "escudeiro"
+    },
+    "profile": "lutador"
+   },
+   {
+    "subject": {
+     "kind": "entity",
+     "id": "duelista"
+    },
+    "profile": "lutador"
+   },
+   {
+    "subject": {
+     "kind": "entity",
+     "id": "acrobata"
+    },
+    "profile": "lutador"
+   }
+  ]
+ },
+ "programs": {
+  "version": 7,
+  "programs": [
+   {
+    "id": "combo_espada",
+    "tags": [
+     "fisico"
+    ],
+    "range": 8,
+    "cooldown": {
+     "ticks": 40
+    },
+    "activation": {
+     "kind": "combo",
+     "window_ticks": 30,
+     "steps": 3
+    },
+    "stages": [
+     {
+      "id": "corte",
+      "select": {
+       "kind": "target"
+      },
+      "effects": [
+       {
+        "kind": "influence",
+        "components": [
+         {
+          "natures": [
+           "corte"
+          ],
+          "polarity": "subtract",
+          "amount": {
+           "kind": "literal",
+           "value": 10
+          }
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "id": "reves",
+      "select": {
+       "kind": "target"
+      },
+      "effects": [
+       {
+        "kind": "influence",
+        "components": [
+         {
+          "natures": [
+           "corte"
+          ],
+          "polarity": "subtract",
+          "amount": {
+           "kind": "literal",
+           "value": 14
+          }
+         }
+        ]
+       }
+      ],
+      "when": {
+       "kind": "combo",
+       "step": 2
+      }
+     },
+     {
+      "id": "estocada",
+      "select": {
+       "kind": "target"
+      },
+      "effects": [
+       {
+        "kind": "influence",
+        "components": [
+         {
+          "natures": [
+           "corte"
+          ],
+          "polarity": "subtract",
+          "amount": {
+           "kind": "literal",
+           "value": 25
+          }
+         }
+        ]
+       }
+      ],
+      "when": {
+       "kind": "combo",
+       "step": 3
+      }
+     }
+    ]
+   },
+   {
+    "id": "erguer_escudo",
+    "tags": [
+     "defesa"
+    ],
+    "range": 1,
+    "cooldown": {
+     "ticks": 30
+    },
+    "stages": [
+     {
+      "id": "s",
+      "select": {
+       "kind": "caster"
+      },
+      "effects": [
+       {
+        "kind": "status",
+        "status": "bloqueando"
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "aparar",
+    "tags": [
+     "defesa"
+    ],
+    "range": 1,
+    "cooldown": {
+     "ticks": 30
+    },
+    "stages": [
+     {
+      "id": "s",
+      "select": {
+       "kind": "caster"
+      },
+      "effects": [
+       {
+        "kind": "status",
+        "status": "aparando"
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "esquivar",
+    "tags": [
+     "defesa"
+    ],
+    "range": 1,
+    "cooldown": {
+     "ticks": 30
+    },
+    "stages": [
+     {
+      "id": "s",
+      "select": {
+       "kind": "caster"
+      },
+      "effects": [
+       {
+        "kind": "status",
+        "status": "esquivando"
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "postura_quebrada",
+    "activation": {
+     "kind": "reaction"
+    },
+    "reaction": {
+     "on": {
+      "kind": "bar_zeroed",
+      "bar": "equilibrio"
+     }
+    },
+    "stages": [
+     {
+      "id": "s",
+      "select": {
+       "kind": "caster"
+      },
+      "effects": [
+       {
+        "kind": "status",
+        "status": "atordoado"
+       }
+      ]
+     }
+    ]
+   }
+  ],
+  "statuses": [
+   {
+    "id": "bloqueando",
+    "tags": [
+     "defesa"
+    ],
+    "duration_ticks": 600,
+    "tint": [
+     0.4,
+     0.5,
+     0.9
+    ],
+    "defense": {
+     "kind": "block",
+     "natures": [
+      "corte"
+     ],
+     "reduce": 0.8,
+     "posture": {
+      "bar": "equilibrio",
+      "nature": "postura",
+      "factor": 1.0
+     }
+    }
+   },
+   {
+    "id": "aparando",
+    "tags": [
+     "defesa"
+    ],
+    "duration_ticks": 12,
+    "tint": [
+     1,
+     0.9,
+     0.3
+    ],
+    "defense": {
+     "kind": "parry",
+     "riposte_status": "atordoado",
+     "consume": true
+    }
+   },
+   {
+    "id": "esquivando",
+    "tags": [
+     "defesa"
+    ],
+    "duration_ticks": 15,
+    "tint": [
+     0.5,
+     1,
+     0.6
+    ],
+    "defense": {
+     "kind": "evade"
+    }
+   },
+   {
+    "id": "atordoado",
+    "tags": [
+     "controle"
+    ],
+    "duration_ticks": 90,
+    "speed_multiplier": 0.0,
+    "blocks": {
+     "program_tags": [
+      "fisico",
+      "defesa"
+     ]
+    },
+    "tint": [
+     0.6,
+     0.6,
+     0.6
+    ]
+   }
+  ],
+  "grants": [
+   {
+    "entity": "jogador",
+    "programs": [
+     "combo_espada",
+     "erguer_escudo"
+    ]
+   },
+   {
+    "entity": "escudeiro",
+    "programs": [
+     "erguer_escudo",
+     "postura_quebrada",
+     "combo_espada"
+    ]
+   },
+   {
+    "entity": "duelista",
+    "programs": [
+     "aparar"
+    ]
+   },
+   {
+    "entity": "acrobata",
+    "programs": [
+     "esquivar"
+    ]
+   },
+   {
+    "entity": "boneco",
+    "programs": []
+   }
+  ]
+ }
+}

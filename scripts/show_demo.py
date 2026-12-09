@@ -10,6 +10,7 @@ Usage:
     python3 scripts/show_demo.py flight     # sweeps and guided projectiles (program-flight)
     python3 scripts/show_demo.py reactions  # passives, reactions, procs, marks, listeners (program-reactions)
     python3 scripts/show_demo.py values     # curves, random, crits, falloff, zones, armour (program-values)
+    python3 scripts/show_demo.py melee      # combos, block and posture, parry, evasion (program-melee)
 
 Options: --binary PATH (default target/debug/ignis), --pace SECONDS (scale of the
 pauses, default 1), --check (no window: step the clock instead of waiting and
@@ -348,6 +349,35 @@ def values(show):
     show.wait(0.5)
 
 
+def melee(show):
+    scene = "examples/program-melee.scene.json"
+    show.scene(scene, "combo, bloqueio com postura, aparo e esquiva", [1.5, 7, -7], [1.5, 0.5, 1.5])
+    a = lambda target, program="combo_espada", actor="jogador": show.program(
+        op="activate", actor=actor, program=program, target=target
+    )
+    for _ in range(3):  # corte, revés, estocada: 10, 14, 25
+        a("boneco")
+        show.wait(0.2)
+    show.wait(0.8)
+    a("escudeiro", "erguer_escudo", "escudeiro")
+    for _ in range(5):  # o escudo segura 80%; o equilíbrio cai até quebrar e atordoar
+        show.wait(0.75)
+        a("escudeiro")
+    show.wait(0.5)
+    a("duelista", "aparar", "duelista")
+    show.wait(0.05)
+    a("duelista")  # aparado: o jogador fica atordoado e perde o combo
+    show.wait(0.1)
+    a("duelista")
+    show.wait(2)
+    a("acrobata", "esquivar", "acrobata")
+    show.wait(0.05)
+    a("acrobata")  # i-frames: nada passa
+    show.wait(0.5)
+    a("acrobata")  # fora da janela: o revés acerta
+    show.wait(0.5)
+
+
 def ice(show):
     show.scene("examples/influence-ice-cube.scene.json", "cubos de gelo: humano, homem das neves e cavaleiro",
                [4, 3, -9], [4, 0.9, 0])
@@ -360,14 +390,14 @@ def ice(show):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("demo", choices=["links", "programs", "ice", "sources", "controls", "flight", "reactions", "values"])
+    parser.add_argument("demo", choices=["links", "programs", "ice", "sources", "controls", "flight", "reactions", "values", "melee"])
     parser.add_argument("--binary", type=Path, default=ROOT / "target/debug/ignis")
     parser.add_argument("--pace", type=float, default=1.0)
     parser.add_argument("--check", action="store_true", help="no window; step the clock instead")
     args = parser.parse_args()
     show = Show(args.binary.resolve(), not args.check, args.pace)
     try:
-        {"links": links, "programs": programs, "ice": ice, "sources": sources, "controls": controls, "flight": flight, "reactions": reactions, "values": values}[args.demo](show)
+        {"links": links, "programs": programs, "ice": ice, "sources": sources, "controls": controls, "flight": flight, "reactions": reactions, "values": values, "melee": melee}[args.demo](show)
         print("fim", flush=True)
         if not args.check:
             time.sleep(3 * args.pace)
