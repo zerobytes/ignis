@@ -25,7 +25,7 @@ criadas do lado das habilidades, como dados e consultas, prontas para a migraç�
 | 10 (item 5.1) | Combos, bloqueio com postura, aparo, esquiva e reação a barra zerada | [#17](https://github.com/zerobytes/ignis/pull/17) |
 | 11 (item 5.2) | Cadência, pente e reserva, recarga por `transfer`, recuo e mira por atributos da dispersão | [#18](https://github.com/zerobytes/ignis/pull/18) |
 | 12 (item 5.3) | Invocações com dono, lado, duração e limite; holders por template; muros fixos; armadilhas que armam | [#19](https://github.com/zerobytes/ignis/pull/19) |
-| 13 (item 5.4) | Campos com tags e regras entre si e com meios: fogo alastra, água apaga, fumaça cega | (PR deste marco) |
+| 13 (item 5.4) | Campos com tags e regras entre si e com meios: fogo alastra, água apaga, fumaça cega | [#20](https://github.com/zerobytes/ignis/pull/20) |
 
 ## Fila
 
