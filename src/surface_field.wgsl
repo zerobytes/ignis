@@ -163,6 +163,12 @@ fn field_surface(block:vec4<u32>,vertex:u32,shadow:bool)->VertexOut{
 @fragment fn fs_field_front(in:VertexOut)->@location(0)vec4<f32>{
     return vec4<f32>(shade_surface(in,true).color,1.0);
 }
+// Planet grass from generated levels: thin laminae are single sheets shaded
+// on whichever side faces the camera.
+@fragment fn fs_field_sheet(in:VertexOut,@builtin(front_facing)front:bool)->@location(0)vec4<f32>{
+    var v=in;if !front {v.normal=-v.normal;}
+    return vec4<f32>(shade_surface(v,true).color,1.0);
+}
 
 // The index list is stored once per template. Instance identity selects a
 // planting slot inside the existing spatial block, without expanded indices.

@@ -134,6 +134,10 @@ fn key(config: Config, source: [u8; 32]) -> Result<[u8; 32]> {
             "IGNIS_HORIZON_GRASS_COARSE",
             config.rendering.sampled_support,
         ),
+        (
+            "IGNIS_HORIZON_GRASS_GENERATED",
+            config.rendering.generated_levels,
+        ),
     ] {
         digest.update(&[u8::from(
             enabled || std::env::var(name).is_ok_and(|v| v == "1"),
@@ -155,7 +159,7 @@ pub fn prepare(config: Config, sources: &[Source]) -> Result<Vec<u8>> {
         color: config.color,
         continuous: Some(Continuous {
             plant_mask: None,
-            thresholds: [0.01, 0.022, 0.05, 0.12, 0.3],
+            thresholds: config.rendering.thresholds(),
             blend: 0.25,
             blade_width: config.blade_width_meters,
             blade_height: config.stalk_height_meters[1],

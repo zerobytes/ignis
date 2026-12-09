@@ -469,9 +469,22 @@ impl Compact {
         let (old, organ) = words.split_at(48);
         let mut organ_instances = 0u64;
         let mut organ_triangles = 0u64;
-        for a in organ.chunks_exact(8) {
+        let mut organ_per_level = [[0u64; 3]; 6];
+        for (slot, a) in organ.chunks_exact(8).enumerate() {
+            let triangles = u64::from(a[0]) / 3 * u64::from(a[1]);
             organ_instances += u64::from(a[1]);
-            organ_triangles += u64::from(a[0]) / 3 * u64::from(a[1]);
+            organ_triangles += triangles;
+            let slot = slot as u32;
+            if let Some(level) = (0..6)
+                .rev()
+                .find(|&l| self.params.organs[l][1] > 0 && slot >= self.params.organs[l][0])
+            {
+                let row = &mut organ_per_level[level];
+                // The last slot of each level is the shared stem and plume.
+                let stem = slot + 1 == self.params.organs[level][0] + self.params.organs[level][1];
+                row[0] += u64::from(a[1]);
+                row[if stem { 2 } else { 1 }] += triangles;
+            }
         }
         for (level, a) in old.chunks_exact(8).enumerate() {
             full_vertices += u64::from(a[1]) * u64::from(self.vertex_counts[level]);
@@ -481,7 +494,7 @@ impl Compact {
             per_level.push(a[1]);
         }
         self.stats.last_capture = Some(
-            serde_json::json!({"selected_occurrences":occurrences,"selected_triangles":triangles,"per_level":per_level,"selected_template_vertices":full_vertices,"heavy_template_vertices":heavy_vertices,"early_hidden_template_vertices":full_vertices-heavy_vertices,"organ_draws":self.params.organ[3],"organ_instances":organ_instances,"organ_selected_triangles":organ_triangles,"organ_lists_used":organ_instances>0,"diagnostic_readback":true}),
+            serde_json::json!({"selected_occurrences":occurrences,"selected_triangles":triangles,"per_level":per_level,"selected_template_vertices":full_vertices,"heavy_template_vertices":heavy_vertices,"early_hidden_template_vertices":full_vertices.saturating_sub(heavy_vertices),"organ_per_level":organ_per_level,"organ_draws":self.params.organ[3],"organ_instances":organ_instances,"organ_selected_triangles":organ_triangles,"organ_lists_used":organ_instances>0,"diagnostic_readback":true}),
         );
         Ok(())
     }

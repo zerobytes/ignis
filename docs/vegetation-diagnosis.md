@@ -204,6 +204,17 @@ O passo "estado da planta calculado uma vez" foi adiado: com as listas por
 por folha no nível 0), que é o alvo da Fase 2. Calcular o estado por instância
 exigiria ~37 MB por quadro para um ganho menor que reduzir a geometria.
 
+## Fase 2: resultados
+
+Os níveis da grama agora podem ser gerados pelo próprio gerador botânico, com
+uma tolerância geométrica por nível ([detalhes](horizon-grass-generated-levels.md)).
+É opcional por configuração (`rendering.generated_levels`). Na cena sem a árvore,
+a grama caiu de 30–37 ms para 24–29 ms e de 48–71 M para 21–28 M triângulos.
+As plantas próximas ficam iguais e as flores distantes ficam melhores (sem os
+buracos da simplificação genérica). Abaixo de ~23 M triângulos o tempo parou de
+cair com a geometria: o próximo limite é o custo por instância e por vértice
+dos sítios distantes, que é o alvo seguinte (tufos e cor no terreno ao longe).
+
 ## Coordenação
 
 - A frente da montanha de rocha criou `horizon_lod::generated` (commit 6cde61b2,

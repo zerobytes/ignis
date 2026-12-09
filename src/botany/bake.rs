@@ -1299,9 +1299,27 @@ fn tube(
     index: usize,
     recipe: &Recipe,
     joints: &[Joint],
+    detail: Option<Detail>,
 ) -> Result<()> {
     let source = &recipe.source;
-    let sides = super::root_sections::sides(pose, recipe);
+    // A plain round section within the tolerance needs only enough sides for
+    // its polygon to stay within it; shaped and surfaced wood keeps its own.
+    let plain = pose.wood_surface.is_none() && !super::root_sections::shaped(pose);
+    let tolerance = detail
+        .map(|d| d.tolerance)
+        .filter(|_| plain && joints.is_empty());
+    let sides = match tolerance {
+        Some(e) => {
+            let radius = pose.radius.max(1e-9);
+            let needed = if e >= radius {
+                3.
+            } else {
+                (std::f64::consts::PI / (1. - e / radius).acos()).ceil()
+            };
+            (needed as usize).clamp(3, super::root_sections::sides(pose, recipe))
+        }
+        None => super::root_sections::sides(pose, recipe),
+    };
     let steps = pose
         .wood_surface
         .as_ref()
@@ -1383,6 +1401,23 @@ fn tube(
     }
     coordinates.sort_by(f64::total_cmp);
     coordinates.dedup();
+    if let Some(e) = tolerance {
+        let axis: Vec<_> = coordinates
+            .iter()
+            .map(|&u| (pose.at(u).p, pose.radius_at(source, u)))
+            .collect();
+        let kept = within_tolerance(coordinates.len() - 1, |a, c, k| {
+            let t = (coordinates[k] - coordinates[a]) / (coordinates[c] - coordinates[a]);
+            let (p, (ra, rb)) = axis[k];
+            let lerp = |x: f64, y: f64| x + (y - x) * t;
+            p.distance(axis[a].0.lerp(axis[c].0, t))
+                + (ra - lerp(axis[a].1.0, axis[c].1.0))
+                    .abs()
+                    .max((rb - lerp(axis[a].1.1, axis[c].1.1)).abs())
+                <= e
+        });
+        coordinates = kept.into_iter().map(|i| coordinates[i]).collect();
+    }
     let mut rings = vec![];
     for &u in &coordinates {
         let mut ring = vec![];
@@ -1698,7 +1733,13 @@ fn wood_coordinate(v: &Vertex, poses: &[Pose], recipe: &Recipe) -> [f32; 3] {
         ]
     }
 }
-fn lamina(b: &mut Builder, pose: &Pose, index: usize, recipe: &Recipe) -> Result<()> {
+fn lamina(
+    b: &mut Builder,
+    pose: &Pose,
+    index: usize,
+    recipe: &Recipe,
+    detail: Option<Detail>,
+) -> Result<()> {
     let organ = &recipe.source.organs[pose.source];
     let Shape::Blade { outline, .. } = &organ.shape else {
         unreachable!()
@@ -1716,32 +1757,73 @@ fn lamina(b: &mut Builder, pose: &Pose, index: usize, recipe: &Recipe) -> Result
         .edits
         .get(&organ.id)
         .and_then(|e| e.blade_surface.as_ref());
+    let u_at = |i: usize| {
+        let raw = i as f64 / nu as f64;
+        // A rounded beta tip has high curvature near its endpoints. Spend
+        // the existing sample budget there instead of leaving a long spike.
+        if recipe.version >= 13
+            && matches!(outline, Outline::Strip { tip_power, .. } if *tip_power <= 0.5)
+        {
+            (1. - (std::f64::consts::PI * raw).cos()) * 0.5
+        } else {
+            raw
+        }
+    };
+    let v_at = |i: usize, j: usize| {
+        if i == 0 || (i == nu && !matches!(outline, Outline::Palmate { .. })) {
+            0.
+        } else if j == nv && matches!(outline, Outline::Palmate { .. }) {
+            -1.
+        } else {
+            -1. + 2. * j as f64 / nv as f64
+        }
+    };
+    // At a requested tolerance the generator keeps only the authored rows and
+    // columns needed to stay within it, and a lamina thinner than the
+    // tolerance becomes one two-sided sheet on its mid-surface.
+    let tolerance = detail.map(|d| d.tolerance).filter(|_| contour.is_none());
+    let sheet = tolerance.is_some_and(|e| 2. * pose.radius <= e);
+    let (rows, columns): (Vec<usize>, Vec<usize>) = if let Some(e) = tolerance {
+        let mid: Vec<Vec<DVec3>> = (0..=nu)
+            .map(|i| {
+                (0..=nv)
+                    .map(|j| blade_point(pose, organ, u_at(i), v_at(i, j), None, surface).0)
+                    .collect()
+            })
+            .collect();
+        // Both ends of a strip close to a point: keep a row with width.
+        let rows = within_tolerance(nu, |a, c, k| {
+            if a == 0 && c == nu {
+                return false;
+            }
+            let t = (u_at(k) - u_at(a)) / (u_at(c) - u_at(a));
+            (0..=nv).all(|j| mid[k][j].distance(mid[a][j].lerp(mid[c][j], t)) <= e)
+        });
+        let columns = within_tolerance(nv, |a, c, k| {
+            let t = (k - a) as f64 / (c - a) as f64;
+            (0..=nu).all(|i| mid[i][k].distance(mid[i][a].lerp(mid[i][c], t)) <= e)
+        });
+        (rows, columns)
+    } else {
+        ((0..=nu).collect(), (0..=nv).collect())
+    };
     let mut layers = vec![];
-    for side in 0..2 {
+    for side in 0..if sheet { 1 } else { 2 } {
         let mut grid = vec![];
-        for i in 0..=nu {
-            let raw = i as f64 / nu as f64;
-            // A rounded beta tip has high curvature near its endpoints. Spend
-            // the existing sample budget there instead of leaving a long spike.
-            let u = if recipe.version >= 13
-                && matches!(outline, Outline::Strip { tip_power, .. } if *tip_power <= 0.5)
-            {
-                (1. - (std::f64::consts::PI * raw).cos()) * 0.5
-            } else {
-                raw
-            };
+        for &i in &rows {
+            let u = u_at(i);
             let mut row = vec![];
-            for j in 0..=nv {
-                let v = if i == 0 || (i == nu && !matches!(outline, Outline::Palmate { .. })) {
-                    0.
-                } else if j == nv && matches!(outline, Outline::Palmate { .. }) {
-                    -1.
-                } else {
-                    -1. + 2. * j as f64 / nv as f64
-                };
+            for &j in &columns {
+                let v = v_at(i, j);
                 let (p, along) = blade_point(pose, organ, u, v, contour.as_ref(), surface);
                 let f = pose.at(along);
-                let offset = if side == 0 { 0.5 } else { -0.5 };
+                let offset = if sheet {
+                    0.
+                } else if side == 0 {
+                    0.5
+                } else {
+                    -0.5
+                };
                 let key = format!(
                     "{}:leaf:{side}:{:016x}:{:016x}",
                     organ.id,
@@ -1759,6 +1841,7 @@ fn lamina(b: &mut Builder, pose: &Pose, index: usize, recipe: &Recipe) -> Result
             }
             grid.push(row);
         }
+        let (nu, nv) = (rows.len() - 1, columns.len() - 1);
         for i in 0..nu {
             for j in 0..nv {
                 let [a, c, d, e] = [
@@ -1778,6 +1861,10 @@ fn lamina(b: &mut Builder, pose: &Pose, index: usize, recipe: &Recipe) -> Result
         }
         layers.push(grid);
     }
+    if sheet {
+        return Ok(());
+    }
+    let (nu, nv) = (rows.len() - 1, columns.len() - 1);
     let mut edge = |a: u32, c: u32, d: u32, e: u32| -> Result<()> {
         b.face(a, c, d, index)?;
         b.face(a, d, e, index)
@@ -1809,6 +1896,21 @@ fn lamina(b: &mut Builder, pose: &Pose, index: usize, recipe: &Recipe) -> Result
     }
     Ok(())
 }
+/// Greedy subset of the samples `0..=last`: from each kept sample, reach the
+/// farthest one such that every skipped sample `k` passes `fits(a, c, k)`.
+fn within_tolerance(last: usize, fits: impl Fn(usize, usize, usize) -> bool) -> Vec<usize> {
+    let mut kept = vec![0];
+    let mut a = 0;
+    while a < last {
+        let mut c = a + 1;
+        while c < last && (a + 1..c + 1).all(|k| fits(a, c + 1, k)) {
+            c += 1;
+        }
+        kept.push(c);
+        a = c;
+    }
+    kept
+}
 fn bundle_skin(
     b: &mut Builder,
     skin: &super::wood_bundle::Skin,
@@ -1837,7 +1939,22 @@ fn bundle_skin(
     Ok(())
 }
 
+/// A geometric tolerance for a coarser representation baked by the same
+/// generator from the same curves: every surface stays within `tolerance`
+/// metres of the authored one, sampled from the authored grid.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Detail {
+    pub tolerance: f64,
+}
 pub fn compile(recipe: &Recipe) -> Result<Compiled> {
+    compile_with(recipe, None)
+}
+pub fn compile_with(recipe: &Recipe, detail: Option<Detail>) -> Result<Compiled> {
+    if detail.is_some_and(|d| !d.tolerance.is_finite() || d.tolerance < 0.) {
+        return Err(invalid(
+            "Botanical detail tolerance must be finite and non-negative",
+        ));
+    }
     let poses = poses(recipe)?;
     let age = super::development::state(recipe)?;
     let estimated = poses
@@ -1885,10 +2002,10 @@ pub fn compile(recipe: &Recipe) -> Result<Compiled> {
     for (i, p) in poses.iter().enumerate() {
         if p.width == 0. {
             if skin.as_ref().is_none_or(|s| !s.axes[i]) {
-                tube(&mut builders[0], p, i, recipe, &joints)?;
+                tube(&mut builders[0], p, i, recipe, &joints, detail)?;
             }
         } else {
-            lamina(&mut builders[1], p, i, recipe)?;
+            lamina(&mut builders[1], p, i, recipe, detail)?;
         }
     }
     for joint in &joints {

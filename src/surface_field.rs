@@ -28,6 +28,16 @@ pub struct BladeVertex {
     pub root: [f32; 4],
     pub center: [f32; 4],
 }
+/// Which faces of a field's templates are visible.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Faces {
+    /// Closed skins shaded on both sides with the back skin discarded.
+    Any,
+    /// Planet grass with closed skins: the back skin is culled.
+    Front,
+    /// Planet grass with one-sided sheets, seen from both sides.
+    Sheet,
+}
 pub struct Continuous {
     /// Optional tile-major occupancy; regular terrain heights remain complete.
     pub plant_mask: Option<Vec<u32>>,
@@ -786,14 +796,32 @@ impl Gpu {
         format: wgpu::TextureFormat,
         pack: Arc<Pack>,
     ) -> Result<Self> {
-        Self::new_with_exclusion(device, queue, scene, depth, format, pack, None, false)
+        Self::new_with_exclusion(device, queue, scene, depth, format, pack, None, Faces::Any)
     }
     pub fn new_planet(
-        device: &wgpu::Device, queue: &wgpu::Queue,
-        scene: &wgpu::BindGroupLayout, depth: &wgpu::BindGroupLayout,
-        format: wgpu::TextureFormat, frame: &crate::planet::grass::Frame,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        scene: &wgpu::BindGroupLayout,
+        depth: &wgpu::BindGroupLayout,
+        format: wgpu::TextureFormat,
+        frame: &crate::planet::grass::Frame,
     ) -> Result<Self> {
-        Self::new_with_exclusion(device,queue,scene,depth,format,frame.pack.clone(),frame.exclusion.as_deref(),true)
+        // Generated levels hold one-sided sheets seen from both sides.
+        let faces = if frame.config.rendering.generated() {
+            Faces::Sheet
+        } else {
+            Faces::Front
+        };
+        Self::new_with_exclusion(
+            device,
+            queue,
+            scene,
+            depth,
+            format,
+            frame.pack.clone(),
+            frame.exclusion.as_deref(),
+            faces,
+        )
     }
     #[allow(clippy::too_many_arguments)]
     fn new_with_exclusion(
@@ -804,7 +832,7 @@ impl Gpu {
         format: wgpu::TextureFormat,
         pack: Arc<Pack>,
         exclusion: Option<&crate::planet::groundcover::Baked>,
-        planet: bool,
+        faces: Faces,
     ) -> Result<Self> {
         use wgpu::util::DeviceExt;
         pack.validate()?;
@@ -812,7 +840,8 @@ impl Gpu {
         // front face: cull the back skin in the rasterizer instead of shading
         // and discarding it. IGNIS_HORIZON_GRASS_TWO_SIDED=1 keeps the previous
         // discard path for comparison.
-        let front_only = planet
+        let sheet = faces == Faces::Sheet && pack.continuous.is_some();
+        let front_only = faces == Faces::Front
             && pack.continuous.is_some()
             && std::env::var("IGNIS_HORIZON_GRASS_TWO_SIDED").as_deref() != Ok("1");
         let mut params = Params {
@@ -1203,6 +1232,8 @@ impl Gpu {
                         "fs_shadow"
                     } else if front_only {
                         "fs_field_front"
+                    } else if sheet {
+                        "fs_field_sheet"
                     } else if pack.continuous.is_some() {
                         "fs_field"
                     } else {

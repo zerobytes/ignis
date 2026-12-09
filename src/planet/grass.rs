@@ -18,10 +18,48 @@ pub struct Rendering {
     pub retriangulate: bool,
     pub sampled_support: bool,
     pub shared_templates: bool,
+    /// Bake every level with the botanical generator at the geometric
+    /// tolerance of the distance where it is drawn, instead of simplifying the
+    /// full mesh. Thin laminae become two-sided sheets.
+    pub generated_levels: bool,
 }
 impl Rendering {
     fn is_default(&self) -> bool {
         *self == Self::default()
+    }
+    pub fn generated(&self) -> bool {
+        self.generated_levels
+            || std::env::var("IGNIS_HORIZON_GRASS_GENERATED").is_ok_and(|v| v == "1")
+    }
+}
+/// Level transition centres in metres per camera pixel.
+const THRESHOLDS: [f32; 5] = [0.01, 0.022, 0.05, 0.12, 0.3];
+/// Generated levels are cheap enough to start coarsening much closer: the
+/// first transition sits about 2.6 m away in a 1000-pixel-high 60 degree view.
+const GENERATED_THRESHOLDS: [f32; 5] = [0.003, 0.01, 0.022, 0.05, 0.12];
+const BLEND: f32 = 0.25;
+/// Metres per pixel where the full level is drawn nearest: a blade about
+/// 0.4 m from the same view.
+const NEAREST: f32 = 0.0005;
+/// Fraction of a pixel a generated level may deviate from the authored surface.
+const LEVEL_PIXELS: f64 = 0.4;
+impl Rendering {
+    pub fn thresholds(&self) -> [f32; 5] {
+        if self.generated() {
+            GENERATED_THRESHOLDS
+        } else {
+            THRESHOLDS
+        }
+    }
+    /// Geometric tolerance, in metres, of a generated level: a fraction of a
+    /// pixel where the level is first drawn.
+    fn tolerance(&self, level: usize) -> f64 {
+        let start = if level == 0 {
+            NEAREST
+        } else {
+            self.thresholds()[level - 1] * (1. - BLEND)
+        };
+        f64::from(start) * LEVEL_PIXELS
     }
 }
 
@@ -296,6 +334,8 @@ impl Templates {
         let source_hash = Self::source_hash(sources)?;
         let retriangulate = config.rendering.retriangulate
             || std::env::var("IGNIS_HORIZON_GRASS_RETRIANGULATE").is_ok_and(|v| v == "1");
+        let generated = config.rendering.generated();
+        let retriangulate = retriangulate && !generated;
         let coarse_support = config.rendering.sampled_support
             || std::env::var("IGNIS_HORIZON_GRASS_COARSE").is_ok_and(|v| v == "1");
         let mut levels: [Level; 6] = std::array::from_fn(|_| Level {
@@ -310,7 +350,7 @@ impl Templates {
                 // Every representation is evaluated by the native botanical
                 // compiler from the same curves. Close geometry keeps the full
                 // authored source and resolution; no hand-built ribbons/cards.
-                if level > 1 && !retriangulate {
+                if level > 1 && !retriangulate && !generated {
                     if source.role == Role::Plume {
                         recipe.version = recipe.version.max(17);
                         // Wide floral bracts need transverse curvature too.
@@ -338,14 +378,17 @@ impl Templates {
                         recipe.settings.leaf_density = [1., 1., 0.65, 0.32, 0.14, 0.07][level];
                     }
                 }
-                let compiled = match crate::botany::bake::compile(&recipe) {
+                let detail = generated.then(|| crate::botany::bake::Detail {
+                    tolerance: config.rendering.tolerance(level),
+                });
+                let compiled = match crate::botany::bake::compile_with(&recipe, detail) {
                     Err(error)
                         if level > 1 && error.message == "Recipe excludes every botanical root" =>
                     {
                         // A small native source can have no surviving roots at
                         // a coarse density. Preserve its full source instead.
                         recipe.settings.leaf_density = source.recipe.settings.leaf_density;
-                        crate::botany::bake::compile(&recipe)?
+                        crate::botany::bake::compile_with(&recipe, detail)?
                     }
                     result => result?,
                 };
@@ -533,8 +576,8 @@ pub(crate) fn pack(
         color: config.color,
         continuous: Some(Continuous {
             plant_mask: Some(mask),
-            thresholds: [0.01, 0.022, 0.05, 0.12, 0.3],
-            blend: 0.25,
+            thresholds: config.rendering.thresholds(),
+            blend: BLEND,
             blade_width: config.blade_width_meters,
             blade_height: config.stalk_height_meters[1],
             vertices: metadata,
