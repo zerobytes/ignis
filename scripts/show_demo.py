@@ -8,6 +8,7 @@ Usage:
     python3 scripts/show_demo.py sources    # sources, statuses and displacement (sources-arsenal)
     python3 scripts/show_demo.py controls   # player slots, stimuli, interruption (program-controls)
     python3 scripts/show_demo.py flight     # sweeps and guided projectiles (program-flight)
+    python3 scripts/show_demo.py reactions  # passives, reactions, procs, marks, listeners (program-reactions)
 
 Options: --binary PATH (default target/debug/ignis), --pace SECONDS (scale of the
 pauses, default 1), --check (no window: step the clock instead of waiting and
@@ -297,6 +298,29 @@ def flight(show):
         show.wait(2)
 
 
+def reactions(show):
+    scene = "examples/program-reactions.scene.json"
+    show.scene(scene, "passiva de cura, espinhos (cadeia de no máximo 2), proc de sangramento", [0, 14, -10], [0, 0, 4])
+    show.program(op="activate", actor="orc", program="machado", target="jogador")
+    show.wait(0.5)
+    for _ in range(4):
+        show.program(op="activate", actor="jogador", program="golpe", target="orc")
+        show.wait(0.3)
+    print("  à mão:", show.program(op="activate", actor="jogador", program="espinhos", target="orc"), flush=True)
+    show.wait(0.3)
+    show.program(op="activate", actor="jogador", program="marcar", target="orc_marcado")
+    show.wait(0.3)
+    print("  marcas que o aliado vê:", show.program(op="marks", observer="aliado")["marks"], flush=True)
+    show.program(op="activate", actor="jogador", program="chuva_de_flechas")
+    show.wait(0.3)
+    show.program(op="activate", actor="jogador", program="apito")  # listener: o guarda fica alerta
+    show.wait(0.5)
+    show.call("set_input", input={"x": 0, "z": 1})  # entrar no lago: encharcado
+    show.wait(1.5)
+    show.call("set_input", input={"x": 0, "z": 0})
+    show.wait(1)
+
+
 def ice(show):
     show.scene("examples/influence-ice-cube.scene.json", "cubos de gelo: humano, homem das neves e cavaleiro",
                [4, 3, -9], [4, 0.9, 0])
@@ -309,14 +333,14 @@ def ice(show):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("demo", choices=["links", "programs", "ice", "sources", "controls", "flight"])
+    parser.add_argument("demo", choices=["links", "programs", "ice", "sources", "controls", "flight", "reactions"])
     parser.add_argument("--binary", type=Path, default=ROOT / "target/debug/ignis")
     parser.add_argument("--pace", type=float, default=1.0)
     parser.add_argument("--check", action="store_true", help="no window; step the clock instead")
     args = parser.parse_args()
     show = Show(args.binary.resolve(), not args.check, args.pace)
     try:
-        {"links": links, "programs": programs, "ice": ice, "sources": sources, "controls": controls, "flight": flight}[args.demo](show)
+        {"links": links, "programs": programs, "ice": ice, "sources": sources, "controls": controls, "flight": flight, "reactions": reactions}[args.demo](show)
         print("fim", flush=True)
         if not args.check:
             time.sleep(3 * args.pace)

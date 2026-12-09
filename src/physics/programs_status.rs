@@ -290,6 +290,11 @@ impl Simulation {
             status: Some(status.to_string()),
             aim: None,
         });
+        if self.programs.delivering_chain > 0 {
+            let sequence = self.programs.sequence;
+            let chain = self.programs.delivering_chain;
+            self.programs.chain_events.insert(sequence, chain);
+        }
     }
 
     /// Apply a status (stacking and immunity rules); stuns cancel live executions.

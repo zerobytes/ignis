@@ -176,6 +176,9 @@ pub struct Status {
     /// Emitted at the holder when applied (version 3).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stimulus: Option<super::Stimulus>,
+    /// Version 5: reveals the holder to whoever applied it (or its allies).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mark: Option<super::Mark>,
 }
 fn one() -> f32 {
     1.

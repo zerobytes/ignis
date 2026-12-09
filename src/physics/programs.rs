@@ -19,6 +19,8 @@ use glam::Vec3;
 use serde_json::{Value as Json, json};
 use std::sync::Arc;
 
+#[path = "programs_reactions.rs"]
+mod reactions;
 #[path = "programs_senses.rs"]
 mod senses;
 #[path = "programs_status.rs"]
@@ -42,6 +44,8 @@ enum Request {
         direction: Option<Vec3>,
         #[serde(default)]
         aim: Option<pg::AimSource>,
+        #[serde(default)]
+        chain: u8,
     },
     Release {
         actor: String,
@@ -120,6 +124,9 @@ struct Execution {
     /// Where the aim came from, when the request said.
     #[serde(default)]
     aim: Option<pg::AimSource>,
+    /// Automatic links behind it: 0 by hand, 1 a reaction, 2 a reaction to one.
+    #[serde(default)]
+    chain: u8,
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -179,6 +186,28 @@ pub(crate) struct Runtime {
     pub requests_total: u64,
     pub dropped_firings: u64,
     firings_this_tick: usize,
+    /// Version 5: passives running per actor, cursors of what reactions read,
+    /// media each holder is inside, and the automatic budget.
+    #[serde(default)]
+    passives: BTreeSet<(String, usize)>,
+    #[serde(default)]
+    receipt_cursor: u64,
+    #[serde(default)]
+    reaction_cursor: u64,
+    #[serde(default)]
+    media_inside: BTreeMap<String, Vec<usize>>,
+    #[serde(default)]
+    automatic_this_tick: usize,
+    #[serde(default)]
+    pub dropped_reactions: u64,
+    /// Chain of the execution delivering now, and what it caused (packets,
+    /// status events) when it was automatic; read by the next reactions.
+    #[serde(default)]
+    delivering_chain: u8,
+    #[serde(default)]
+    chain_packets: BTreeMap<u64, u8>,
+    #[serde(default)]
+    chain_events: BTreeMap<u64, u8>,
 }
 
 impl Runtime {
@@ -553,9 +582,15 @@ impl Simulation {
                     || direction.is_some_and(|d| {
                         d.iter().any(|v| !v.is_finite()) || Vec3::from(d).length_squared() < 1e-8
                     })
+                    || aim.as_ref().is_some_and(|a| {
+                        matches!(
+                            a.kind,
+                            pg::AimKind::Passive | pg::AimKind::Reaction | pg::AimKind::Listener
+                        )
+                    })
                 {
                     return Err(invalid(
-                        "Program activation: known target actor, finite point, nonzero direction",
+                        "Program activation: known target actor, finite point, nonzero direction; aim kinds passive, reaction and listener are the runtime's own",
                     ));
                 }
                 Request::Activate {
@@ -565,6 +600,7 @@ impl Simulation {
                     point: point.map(Vec3::from),
                     direction: direction.map(|d| Vec3::from(d).normalize()),
                     aim: aim.clone(),
+                    chain: 0,
                 }
             }
             pg::Operation::Release { actor, program } => Request::Release {
@@ -702,6 +738,7 @@ impl Simulation {
             }
         }
         self.program_mechanics_events();
+        self.program_automatic();
         let requests = std::mem::take(&mut self.programs.pending);
         for request in requests {
             self.program_request(request);
@@ -839,6 +876,7 @@ impl Simulation {
             fired: 0,
             listeners: vec![],
             aim: None,
+            chain: 0,
         };
         self.program_event(EventKind::Rejected, &e, |ev| {
             ev.reason = Some(reason.to_string())
@@ -902,12 +940,23 @@ impl Simulation {
                 point,
                 direction,
                 aim,
+                chain,
             } => {
                 if self
                     .actor_slot_by_id(&actor)
                     .is_none_or(|a| self.vitality.dead(a as usize))
                 {
                     return self.reject(&actor, program, "actor_unavailable");
+                }
+                // Passives and reactions start only by themselves.
+                let kind = aim.as_ref().map(|a| a.kind);
+                let automatic = match self.programs.document.programs[program].activation {
+                    Activation::Passive { .. } => kind == Some(pg::AimKind::Passive),
+                    Activation::Reaction => kind == Some(pg::AimKind::Reaction),
+                    _ => true,
+                };
+                if !automatic {
+                    return self.reject(&actor, program, "automatic");
                 }
                 // A live execution of the same program: recast, toggle off or busy.
                 if let Some(i) = self
@@ -941,7 +990,14 @@ impl Simulation {
                 }
                 // The loadout now: which source grants it, with which parameters
                 // and patches; then the actor's blocks and requirements.
-                let Some(grant) = self.grant_for(&actor, program) else {
+                let listener = kind == Some(pg::AimKind::Listener);
+                let Some(grant) = self.grant_for(&actor, program).or_else(|| {
+                    listener.then(|| status::Granted {
+                        program,
+                        source: None,
+                        origin: "listener".into(),
+                    })
+                }) else {
                     return self.reject(&actor, program, "not_granted");
                 };
                 let params = grant
@@ -1017,6 +1073,10 @@ impl Simulation {
                         until: tick + u64::from(window_ticks),
                         left: max_recasts,
                     },
+                    Activation::Passive { pulse_ticks } if pulse_ticks > 0 => Mode::Toggle {
+                        next: tick + u64::from(pulse_ticks),
+                    },
+                    Activation::Passive { .. } | Activation::Reaction => Mode::Done,
                 };
                 self.programs.executions.push(Execution {
                     id,
@@ -1033,6 +1093,7 @@ impl Simulation {
                     fired: 0,
                     listeners: vec![],
                     aim,
+                    chain,
                 });
                 let i = self.programs.executions.len() - 1;
                 if let Err(reason) = self.pay_phase(i, Phase::Start) {
@@ -1194,7 +1255,10 @@ impl Simulation {
                         self.pulse(i, next + u64::from(pulse_ticks), Some(since));
                     }
                 }
-                (Mode::Toggle { next }, Activation::Toggle { pulse_ticks }) if tick >= next => {
+                (Mode::Toggle { next }, Activation::Toggle { pulse_ticks })
+                | (Mode::Toggle { next }, Activation::Passive { pulse_ticks })
+                    if tick >= next =>
+                {
                     self.pulse(i, next + u64::from(pulse_ticks), None);
                 }
                 (Mode::Recast { until, .. }, _) if tick > until => {
@@ -1363,6 +1427,9 @@ impl Simulation {
                 (filter.include_caster || id != caster)
                     && !exclude.contains(id)
                     && shape.contains(center, direction.normalize_or(Vec3::Z), *p)
+                    && filter.status.as_ref().is_none_or(|s| {
+                        self.carries_status(id, s, filter.status_by_caster.then_some(caster))
+                    })
                     && filter.relation.is_none_or(|r| {
                         caster_slot
                             .zip(self.actor_slot_by_id(id))
@@ -1544,6 +1611,7 @@ impl Simulation {
             return;
         };
         let e = e_clone(&self.programs.executions[i]);
+        self.programs.delivering_chain = e.chain;
         let p = e.program;
         let program_id = self.programs.effective[p].id.clone();
         let stage_id = self.programs.effective[p].stages[stage].id.clone();
@@ -1727,6 +1795,7 @@ impl Simulation {
                         x.reason = Some(name.clone());
                         x.point = Some(delivery.point.to_array());
                     });
+                    self.signal_listeners(&name, e.base, &e.actor, &delivery);
                     // Fire listeners waiting for this name.
                     let Some(i) = self.execution_index(execution) else {
                         continue;
@@ -1764,8 +1833,14 @@ impl Simulation {
             ev.targets = delivery.targets.clone();
             ev.point = Some(delivery.point.to_array());
             ev.value = applied;
-            ev.packets = packets;
+            ev.packets = packets.clone();
         });
+        if e.chain > 0 {
+            for packet in packets {
+                self.programs.chain_packets.insert(packet, e.chain);
+            }
+        }
+        self.programs.delivering_chain = 0;
         // After / impact children.
         let next: Vec<usize> = self.programs.effective[p].stages[stage]
             .next
@@ -1992,7 +2067,8 @@ impl Simulation {
             }))).collect::<BTreeMap<_, _>>(),
             "events": r.events.iter().rev().take(32).collect::<Vec<_>>(),
             "last_event": r.sequence,
-            "dropped": {"events": r.dropped_events, "firings": r.dropped_firings},
+            "dropped": {"events": r.dropped_events, "firings": r.dropped_firings, "reactions": r.dropped_reactions},
+            "passives": r.passives.iter().map(|(a, p)| json!({"actor": a, "program": r.document.programs[*p].id})).collect::<Vec<_>>(),
             "requests_total": r.requests_total,
             "equipped": r.equipped,
             "statuses": r.statuses.iter().map(|x| json!({
@@ -2045,6 +2121,7 @@ fn e_clone(e: &Execution) -> Box<Execution> {
         fired: e.fired,
         listeners: vec![],
         aim: e.aim.clone(),
+        chain: e.chain,
     })
 }
 impl Execution {

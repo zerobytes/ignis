@@ -20,6 +20,7 @@ criadas do lado das habilidades, como dados e consultas, prontas para a migraç�
 | 1–5 | Influência, programas, ligações e Assemblies, filtro de colisão e persistência, fontes, status, deslocamento e forma | [#12](https://github.com/zerobytes/ignis/pull/12) |
 | 6 (item 1) | Slots do jogador, estímulos, ficha de decisão, origem da mira, movimento no cast, interrupção e percepção em status | [#13](https://github.com/zerobytes/ignis/pull/13) |
 | 7 (item 2) | Varredura, disparos múltiplos, teleguiado, perfurar, quicar, voltar e estímulos de voo e de impacto | [#14](https://github.com/zerobytes/ignis/pull/14) |
+| 8 (item 3) | Passivas, reações e procs com sorteio determinístico, cadeia e orçamento, marcas e listeners de dados | [#15](https://github.com/zerobytes/ignis/pull/15) |
 
 ## Fila
 
@@ -71,7 +72,11 @@ ticks, e o caminho segue um arco, um socket ou um corpo de mecânica.
   - disparos múltiplos com abertura;
   - estímulos de voo e de impacto (§1).
 
-### 3. Reações, passivas, procs, marcas e listeners (L6) — `próximo`
+### 3. Reações, passivas, procs, marcas e listeners (L6) — `feito`
+
+Contrato em [programs.md](../programs.md#programas-automáticos--marco-8-versão-5). O sorteio dos
+procs já é determinístico (hash do tick, do portador, do programa e do evento); o item 4 pode
+reaproveitá-lo para valores aleatórios. Os sensores dos NPCs lerem as marcas fica para o item 7.
 
 - Ativação `passive` e `reaction` (ao receber dano, ao aplicar status, ao entrar num meio), com
   orçamento contra laços.
@@ -79,7 +84,7 @@ ticks, e o caminho segue um arco, um socket ou um corpo de mecânica.
 - Marcas: status que revela o portador como evidência rotulada (§5) e que alimenta outros programas.
 - Listeners do jogo por dados: "evento X → programa Y" (o `anzol_na_agua`, por exemplo).
 
-### 4. Valores mais ricos — `na fila`
+### 4. Valores mais ricos — `próximo`
 
 - Curvas.
 - RNG por execução com semente gravada (crítico, chance, dispersão), replay determinístico.

@@ -20,9 +20,13 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, sync::Arc};
 
+pub mod automatic;
 pub mod registry;
 pub mod senses;
 pub mod sources;
+pub use automatic::{
+    DataListener, ListenerActor, Mark, MarkShare, Reaction, ReactionOn, StatusRole,
+};
 pub use senses::{
     AimKind, AimSource, CastMovement, Controls, Cursor, Decision, Evidence, Perception, Sight,
     Sound, Stimulus,
@@ -36,7 +40,7 @@ pub use sources::{
 /// requirements and the status, dispel and displace effects. Version 3 adds
 /// stimuli, decision fields, cast movement, interruption, perception
 /// modifiers and player control slots.
-pub const VERSION: u16 = 4;
+pub const VERSION: u16 = 5;
 pub const SCENE_VERSION: u32 = 142;
 pub const MAX_PROGRAMS: usize = 64;
 pub const MAX_STAGES: usize = 16;
@@ -110,6 +114,9 @@ pub struct Document {
     /// Version 3: player control slots per entity.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub controls: Vec<Controls>,
+    /// Version 5: "signal X → program Y" listeners.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub listeners: Vec<DataListener>,
 }
 impl Default for Document {
     fn default() -> Self {
@@ -123,6 +130,7 @@ impl Default for Document {
             objects: vec![],
             loadouts: vec![],
             controls: vec![],
+            listeners: vec![],
         }
     }
 }
@@ -170,6 +178,9 @@ pub struct Program {
     /// Whether an `interrupt` effect may stop its charge or channel (version 3).
     #[serde(default = "yes", skip_serializing_if = "is_true")]
     pub interruptible: bool,
+    /// The event a `reaction` program answers (version 5).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reaction: Option<Reaction>,
     /// Stages. Roots are the stages no other stage names in `next`; they fire on
     /// activation phases (`start`, `release`, `pulse`, `recast`).
     pub stages: Vec<Stage>,
@@ -202,6 +213,16 @@ pub enum Activation {
         #[serde(default = "one_u8")]
         max_recasts: u8,
     },
+    /// Version 5: runs by itself while granted: `start` once (granted again,
+    /// once more), then `pulse` stages every `pulse_ticks` when nonzero.
+    /// Cannot be activated by hand.
+    Passive {
+        #[serde(default)]
+        pulse_ticks: u32,
+    },
+    /// Version 5: `start` stages run when the program's `reaction` happens to
+    /// its holder. Cannot be activated by hand.
+    Reaction,
 }
 fn one_u8() -> u8 {
     1
@@ -428,6 +449,12 @@ pub struct Filter {
     /// Nearest first.
     #[serde(default = "max_targets")]
     pub max_targets: u8,
+    /// Version 5: only candidates carrying this status (a mark).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+    /// With `status`: only when the caster applied it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub status_by_caster: bool,
 }
 impl Default for Filter {
     fn default() -> Self {
@@ -435,6 +462,8 @@ impl Default for Filter {
             relation: None,
             include_caster: false,
             max_targets: max_targets(),
+            status: None,
+            status_by_caster: false,
         }
     }
 }
@@ -883,6 +912,8 @@ pub enum Operation {
     },
     /// Perception multipliers the actor's statuses put on it now.
     Perception { actor: String },
+    /// Entities revealed to the observer by mark statuses (version 5).
+    Marks { observer: String },
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
@@ -1043,11 +1074,12 @@ impl Document {
             || (self.version < 2 && self.uses_sources())
             || (self.version < 3 && senses::uses(self))
             || (self.version < 4 && self.uses_flight())
+            || (self.version < 5 && automatic::uses(self))
             || self.programs.len() > MAX_PROGRAMS
             || self.grants.len() > MAX_GRANTS
         {
             return Err(invalid(
-                "Programs version1..4 (sources, patches, statuses and their effects need 2; stimuli, decision, cast movement, interruption, perception and controls need 3; sweeps, multiple bodies, guidance and flight stimuli need 4), programs<=64, grants<=64",
+                "Programs version1..4 (sources, patches, statuses and their effects need 2; stimuli, decision, cast movement, interruption, perception and controls need 3; sweeps, multiple bodies, guidance and flight stimuli need 4; passives, reactions, marks, status filters and listeners need 5), programs<=64, grants<=64",
             ));
         }
         let mut ids = BTreeSet::new();
@@ -1071,7 +1103,8 @@ impl Document {
             }
         }
         sources::validate(self, scene)?;
-        senses::validate(self, scene)
+        senses::validate(self, scene)?;
+        automatic::validate(self)
     }
 }
 
@@ -1107,6 +1140,8 @@ impl Program {
                 window_ticks,
                 max_recasts,
             } => (1..=TICKS).contains(&window_ticks) && (1..=16).contains(&max_recasts),
+            Activation::Passive { pulse_ticks } => pulse_ticks <= TICKS,
+            Activation::Reaction => true,
         };
         if !label(&self.id)
             || self.tags.len() > 16
@@ -1178,10 +1213,12 @@ impl Program {
             let phase_ok = match phase {
                 Some(Phase::Start) => true,
                 Some(Phase::Release) => matches!(self.activation, Activation::Hold { .. }),
-                Some(Phase::Pulse) => matches!(
-                    self.activation,
-                    Activation::Channel { .. } | Activation::Toggle { .. }
-                ),
+                Some(Phase::Pulse) => {
+                    matches!(
+                        self.activation,
+                        Activation::Channel { .. } | Activation::Toggle { .. }
+                    ) || matches!(self.activation, Activation::Passive { pulse_ticks } if pulse_ticks > 0)
+                }
                 Some(Phase::Recast) => matches!(self.activation, Activation::Recast { .. }),
                 None => true,
             };
@@ -1273,6 +1310,7 @@ pub fn adapt(d: &crate::abilities::Definition) -> Program {
         decision: None,
         cast_movement: CastMovement::Free,
         interruptible: d.interruptible,
+        reaction: None,
         stages: vec![Stage {
             id: "execute".into(),
             when: Trigger::Start,

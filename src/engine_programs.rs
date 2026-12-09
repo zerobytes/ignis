@@ -116,6 +116,12 @@ impl Engine {
                 self.simulation.program_sheet(actor, base)
             }
             Op::Stimuli { after } => Ok(self.simulation.inspect_stimuli(*after)),
+            Op::Marks { observer } => {
+                if self.simulation.actor_slot_by_id(observer).is_none() {
+                    return Err(invalid(format!("{observer} is not an actor")));
+                }
+                Ok(self.simulation.marks_for(observer))
+            }
             Op::Perception { actor } => {
                 if self.simulation.actor_slot_by_id(actor).is_none() {
                     return Err(invalid(format!("{actor} is not an actor")));

@@ -139,7 +139,7 @@ fn na(v: Vec3) -> Vector<f32> {
 /// Kind, body index, other object (label and tags), position, value.
 type BodyEvent = (EventKind, usize, Option<(String, Vec<String>)>, Vec3, f32);
 
-fn inside(m: &m::Medium, p: Vec3) -> bool {
+pub(crate) fn inside(m: &m::Medium, p: Vec3) -> bool {
     inside_by(m, p, 0.)
 }
 

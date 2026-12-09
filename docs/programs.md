@@ -1,4 +1,4 @@
-# Programas de habilidade — Marcos 2, 5, 6 e 7 (cena 142, programas versão 4)
+# Programas de habilidade — Marcos 2, 5, 6, 7 e 8 (cena 142, programas versão 5)
 
 Este é o contrato implementado da camada L4 do [design de habilidades](design/abilities-architecture.md).
 Uma habilidade, um uso de item, um perigo ou uma interação são o mesmo objeto: um **programa**,
@@ -25,6 +25,8 @@ Código:
 | `src/physics/programs_status.rs` | Loadout, variantes com patch, status vivos, movimentos forçados e aparência de forma |
 | `src/programs/senses.rs` | Estímulos, campos de decisão, movimento no cast, percepção em status, slots do jogador e origem da mira (versão 3) |
 | `src/physics/programs_senses.rs` | Fila de estímulos, cancelamento por movimento, interrupção, ficha de decisão e slots; ponto da varredura e estímulos de voo |
+| `src/programs/automatic.rs` | Reações, marcas, listeners de dados e o sorteio determinístico (versão 5) |
+| `src/physics/programs_reactions.rs` | Passivas, reações a recibos, status e meios, cadeia e orçamento, listeners e marcas |
 | `src/physics/mechanics_flight.rs` | Voo guiado de corpos pontuais: teleguiado, perfurar, quicar e voltar (versão 4) |
 | `src/engine_programs.rs` | Comando `programs` e a rota de compatibilidade das habilidades planas |
 
@@ -510,6 +512,81 @@ no checkpoint, no save portátil e no replay.
 no socket, flecha que perfura dois, orbe teleguiado, ricochete na parede, bumerangue e leque de cinco.
 Roda com `python3 scripts/show_demo.py flight`.
 
+## Programas automáticos — Marco 8 (versão 5)
+
+Usar qualquer campo desta seção exige `version: 5`.
+
+### Passivas
+
+`activation: {kind: passive, pulse_ticks?}`:
+
+- roda sozinha enquanto o programa está no loadout do ator (concessão, fonte ou status);
+- os estágios `start` rodam uma vez, e de novo se o programa for concedido outra vez;
+- com `pulse_ticks`, os estágios `pulse` rodam a cada N ticks;
+- perder a concessão cancela com `reason: revoked`;
+- `activate` à mão é recusado com `automatic`.
+
+### Reações e procs
+
+`activation: {kind: reaction}` mais `reaction {on, chance}`. Os estágios `start` rodam quando o
+evento acontece ao portador:
+
+| `on` | Evento | Alvo da reação |
+|---|---|---|
+| `received {polarity?, natures?, min_amount?}` | O portador recebeu influência (dano por padrão), somando o aplicado nas naturezas pedidas (prefixo: `fogo` cobre `fogo.brasa`) | Quem instigou |
+| `dealt {…}` | O portador instigou influência: o proc ao acertar | Quem foi atingido |
+| `status {status?, tags?, role: target\|instigator}` | Um status aplicado ao portador, ou por ele | A outra parte |
+| `entered_medium {tags?}`, `left_medium {tags?}` | O centro do portador entrou ou saiu de um meio da mecânica | — |
+
+Regras:
+
+- **Chance:** `chance` (0..1) é sorteada de forma determinística a partir do tick, do portador, do
+  programa, da outra parte e do evento. Replays e saves sorteiam igual.
+- **Regras normais:** a reação segue recarga, custos, alcance e bloqueios.
+- **Atraso:** a reação começa no tick seguinte ao evento.
+- **Limite por tick:**
+  - uma reação por portador e programa;
+  - até 32 reações e listeners por tick na cena toda.
+- **Cadeia:** cada ativação guarda a sua cadeia (0 à mão, 1 numa reação, 2 numa reação a uma
+  reação). O que uma cadeia 2 causar não dispara nada.
+- **Contagem:** o que passa do limite ou da cadeia é contado em `dropped.reactions`.
+- **Só influência nova:** recibos das habilidades planas antigas não disparam reações.
+
+### Marcas
+
+`status.mark {share: instigator|allies}` revela o portador a quem aplicou o status, ou também aos
+aliados dele. É evidência rotulada `mark`, nunca onisciência.
+
+- `marks {observer}` lista o que o observador vê assim: entidade, status, quem marcou, posição e
+  `until`.
+- O filtro das consultas ganhou `status` e `status_by_caster`. Uma chuva de flechas só nos marcados
+  por quem lança é `{status: "marcado", status_by_caster: true}`.
+- `decision.evidence` aceita `mark`.
+
+### Listeners de dados
+
+`listeners: [{id, signal, from_program?, program, actor}]`: o efeito `signal` com esse nome, de
+qualquer execução, inicia `program` no tick seguinte.
+
+- `actor` é `emitter` (padrão), `target` (o primeiro alvo da entrega) ou `entity {id}`.
+- O listener é a autoridade: o programa roda mesmo sem concessão (`reason: listener`).
+- Segue o mesmo limite e a mesma cadeia das reações.
+- Os tipos de mira `passive`, `reaction` e `listener` são do runtime; `activate` pelo MCP não pode
+  usá-los.
+
+### Demo
+
+[`examples/program-reactions.scene.json`](../examples/program-reactions.scene.json) mostra:
+
+- regeneração passiva;
+- espinhos no jogador e no orc: a troca para na cadeia 2;
+- proc de sangramento com 50% de chance;
+- `encharcar` ao entrar no lago;
+- `marcar` mais a chuva de flechas só nos marcados;
+- o apito, cujo sinal deixa o guarda alerta.
+
+Roda com `python3 scripts/show_demo.py reactions`.
+
 ## MCP
 
 `programs {operation}`:
@@ -529,6 +606,7 @@ Roda com `python3 scripts/show_demo.py flight`.
 | `sheet {actor, program}` | Ficha de decisão, sem efeitos |
 | `stimuli {after}` | Estímulos emitidos (som e visão) |
 | `perception {actor}` | Multiplicadores de percepção dos status do ator |
+| `marks {observer}` | Entidades reveladas ao observador por status com `mark` |
 
 Os eventos são:
 
