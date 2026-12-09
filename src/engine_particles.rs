@@ -8,7 +8,7 @@ impl Engine {
                 let mut frame = Frame::default();
                 if !self.planet_active() {
                     frame.update(
-                        &self.scene.particles,
+                        self.drawn_particles(),
                         self.particle_preview.unwrap_or(self.simulation.tick),
                     );
                 }

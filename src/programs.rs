@@ -21,6 +21,7 @@ use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, sync::Arc};
 
 pub mod automatic;
+pub mod cues;
 pub mod fields;
 pub mod items;
 pub mod registry;
@@ -43,7 +44,7 @@ pub use sources::{
 /// requirements and the status, dispel and displace effects. Version 3 adds
 /// stimuli, decision fields, cast movement, interruption, perception
 /// modifiers and player control slots.
-pub const VERSION: u16 = 12;
+pub const VERSION: u16 = 13;
 pub const SCENE_VERSION: u32 = 142;
 pub const MAX_PROGRAMS: usize = 64;
 pub const MAX_STAGES: usize = 16;
@@ -136,6 +137,9 @@ pub struct Document {
     pub inventories: Vec<items::InventoryDef>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub structures: Vec<items::StructureDef>,
+    /// Version 13: presentation played on program events.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cues: Vec<cues::Cue>,
 }
 impl Default for Document {
     fn default() -> Self {
@@ -156,6 +160,7 @@ impl Default for Document {
             items: vec![],
             inventories: vec![],
             structures: vec![],
+            cues: vec![],
         }
     }
 }
@@ -977,6 +982,15 @@ pub enum Operation {
         #[serde(default)]
         after: u64,
     },
+    /// Version 13: cues played with sequence greater than `after` (particles,
+    /// sounds and animation labels for clients).
+    Cues {
+        #[serde(default)]
+        after: u64,
+    },
+    /// Version 13: what a HUD shows for an actor: bars, programs with
+    /// cooldown left and charges, statuses with time left, the inventory.
+    Hud { actor: String },
     /// Version 12: the actor's inventory and equipped items.
     Inventory { actor: String },
     /// Version 12: add (or with a negative count, take) items, a game rule;
@@ -1316,11 +1330,12 @@ impl Document {
             || (self.version < 10 && self.uses_fields())
             || (self.version < 11 && self.uses_movement())
             || (self.version < 12 && self.uses_items())
+            || (self.version < 13 && cues::uses(self))
             || self.programs.len() > MAX_PROGRAMS
             || self.grants.len() > MAX_GRANTS
         {
             return Err(invalid(
-                "Programs version1..4 (sources, patches, statuses and their effects need 2; stimuli, decision, cast movement, interruption, perception and controls need 3; sweeps, multiple bodies, guidance and flight stimuli need 4; passives, reactions, marks, status filters and listeners need 5; curves, random, chance, distance and hit height values and body scatter need 6; combos, defenses and bar-zeroed reactions need 7; transfers and scatter values need 8; summons, traps and fixed bodies need 9; fields need 10; pull, swing, ride, release and gravity need 11; items, inventories, structures, consumes, give and build need 12), programs<=64, grants<=64",
+                "Programs version1..4 (sources, patches, statuses and their effects need 2; stimuli, decision, cast movement, interruption, perception and controls need 3; sweeps, multiple bodies, guidance and flight stimuli need 4; passives, reactions, marks, status filters and listeners need 5; curves, random, chance, distance and hit height values and body scatter need 6; combos, defenses and bar-zeroed reactions need 7; transfers and scatter values need 8; summons, traps and fixed bodies need 9; fields need 10; pull, swing, ride, release and gravity need 11; items, inventories, structures, consumes, give and build need 12; cues need 13), programs<=64, grants<=64",
             ));
         }
         let mut ids = BTreeSet::new();
@@ -1347,6 +1362,7 @@ impl Document {
         senses::validate(self, scene)?;
         fields::validate(self, scene)?;
         items::validate(self, scene)?;
+        cues::validate(self, scene)?;
         automatic::validate(self)
     }
 }

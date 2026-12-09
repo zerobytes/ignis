@@ -131,6 +131,13 @@ impl Engine {
                     "tick": self.simulation.tick}),
                 )
             }
+            Op::Cues { after } => Ok(self.simulation.inspect_cues(*after)),
+            Op::Hud { actor } => {
+                if self.simulation.actor_slot_by_id(actor).is_none() {
+                    return Err(invalid(format!("{actor} is not an actor")));
+                }
+                Ok(self.simulation.hud(actor))
+            }
             Op::Inventory { actor } => {
                 if self.simulation.actor_slot_by_id(actor).is_none() {
                     return Err(invalid(format!("{actor} is not an actor")));
