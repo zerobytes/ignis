@@ -2020,6 +2020,7 @@ impl Engine {
                 }),
         );
         self.simulation.mechanics_boxes(&mut frame.boxes);
+        self.simulation.program_field_boxes(&mut frame.boxes);
         for shot in &self.simulation.abilities.state.projectiles.active {
             frame.boxes.push(crate::render::RenderBox {
                 geometry: Default::default(),

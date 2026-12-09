@@ -13,6 +13,7 @@ Usage:
     python3 scripts/show_demo.py melee      # combos, block and posture, parry, evasion (program-melee)
     python3 scripts/show_demo.py shooting   # fire rate, magazine, reload, recoil, aiming (program-shooting)
     python3 scripts/show_demo.py summons    # summons, walls and traps (program-summons)
+    python3 scripts/show_demo.py fields     # fire spreading on grass, water, smoke (program-fields)
 
 Options: --binary PATH (default target/debug/ignis), --pace SECONDS (scale of the
 pauses, default 1), --check (no window: step the clock instead of waiting and
@@ -417,6 +418,18 @@ def summons(show):
     show.wait(8)  # os lobos expiram
 
 
+def fields(show):
+    scene = "examples/program-fields.scene.json"
+    show.scene(scene, "fogo alastrando na grama, água apagando, fumaça cegando", [6, 16, -8], [6, 0, 6])
+    a = lambda **op: show.program(op="activate", actor="jogador", **op)
+    a(program="bola_de_fogo", direction=[6.5, 0, 6])  # cai na grama e acende
+    show.wait(4)  # o fogo passa de touceira em touceira, queima o orc e apaga no lago (vapor)
+    a(program="bomba_de_fumaca", point=[2, 0, 13])  # o vigia fica quase cego
+    show.wait(1)
+    a(program="balde", point=[0, 0, 6])  # uma poça apaga o que ainda queima ali
+    show.wait(2)
+
+
 def ice(show):
     show.scene("examples/influence-ice-cube.scene.json", "cubos de gelo: humano, homem das neves e cavaleiro",
                [4, 3, -9], [4, 0.9, 0])
@@ -429,14 +442,14 @@ def ice(show):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("demo", choices=["links", "programs", "ice", "sources", "controls", "flight", "reactions", "values", "melee", "shooting", "summons"])
+    parser.add_argument("demo", choices=["links", "programs", "ice", "sources", "controls", "flight", "reactions", "values", "melee", "shooting", "summons", "fields"])
     parser.add_argument("--binary", type=Path, default=ROOT / "target/debug/ignis")
     parser.add_argument("--pace", type=float, default=1.0)
     parser.add_argument("--check", action="store_true", help="no window; step the clock instead")
     args = parser.parse_args()
     show = Show(args.binary.resolve(), not args.check, args.pace)
     try:
-        {"links": links, "programs": programs, "ice": ice, "sources": sources, "controls": controls, "flight": flight, "reactions": reactions, "values": values, "melee": melee, "shooting": shooting, "summons": summons}[args.demo](show)
+        {"links": links, "programs": programs, "ice": ice, "sources": sources, "controls": controls, "flight": flight, "reactions": reactions, "values": values, "melee": melee, "shooting": shooting, "summons": summons, "fields": fields}[args.demo](show)
         print("fim", flush=True)
         if not args.check:
             time.sleep(3 * args.pace)

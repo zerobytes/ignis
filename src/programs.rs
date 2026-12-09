@@ -21,6 +21,7 @@ use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, sync::Arc};
 
 pub mod automatic;
+pub mod fields;
 pub mod registry;
 pub mod senses;
 pub mod sources;
@@ -41,7 +42,7 @@ pub use sources::{
 /// requirements and the status, dispel and displace effects. Version 3 adds
 /// stimuli, decision fields, cast movement, interruption, perception
 /// modifiers and player control slots.
-pub const VERSION: u16 = 9;
+pub const VERSION: u16 = 10;
 pub const SCENE_VERSION: u32 = 142;
 pub const MAX_PROGRAMS: usize = 64;
 pub const MAX_STAGES: usize = 16;
@@ -118,6 +119,14 @@ pub struct Document {
     /// Version 5: "signal X → program Y" listeners.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub listeners: Vec<DataListener>,
+    /// Version 10: field kinds, how they react to each other, and the ones the
+    /// scene starts with.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fields: Vec<fields::FieldDef>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub field_rules: Vec<fields::FieldRule>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub placed_fields: Vec<fields::PlacedField>,
 }
 impl Default for Document {
     fn default() -> Self {
@@ -132,6 +141,9 @@ impl Default for Document {
             loadouts: vec![],
             controls: vec![],
             listeners: vec![],
+            fields: vec![],
+            field_rules: vec![],
+            placed_fields: vec![],
         }
     }
 }
@@ -828,6 +840,13 @@ pub enum Effect {
     },
     /// Stops the targets' interruptible charges and channels.
     Interrupt {},
+    /// Version 10: a field of the document at the delivery point (fire, smoke).
+    Field {
+        field: String,
+        /// Overrides the field's lifetime.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ticks: Option<u32>,
+    },
     /// Version 9: spawns `count` actors from an NPC template around the
     /// delivery point, on the caster's side, for `ticks`. They are removed when
     /// the time runs out, when they die or when the caster dies; past `limit`
@@ -869,6 +888,7 @@ impl Effect {
             Self::Interrupt { .. } => "interrupt",
             Self::Transfer { .. } => "transfer",
             Self::Summon { .. } => "summon",
+            Self::Field { .. } => "field",
             Self::Custom { name, .. } => name,
         }
     }
@@ -994,6 +1014,10 @@ pub enum EventKind {
     StatusRemoved,
     StatusRefused,
     Displaced,
+    /// Version 10: a field appeared or went out (`stage`: the field;
+    /// `reason`: placed, effect, rule, expired or a rule's tags).
+    FieldCreated,
+    FieldRemoved,
     /// Version 9: a summon came (`targets`: the new actors) or went
     /// (`reason`: expired, died, owner_gone or limit).
     Summoned,
@@ -1074,6 +1098,15 @@ impl Document {
         self.statuses.iter().find(|s| s.id == id)
     }
     /// Uses version-2 pieces.
+    /// Version-10 fields: definitions, rules, placed fields or the field effect.
+    pub fn uses_fields(&self) -> bool {
+        fields::uses(self)
+            || self
+                .programs
+                .iter()
+                .flat_map(|p| &p.stages)
+                .any(|s| s.effects.iter().any(|e| matches!(e, Effect::Field { .. })))
+    }
     /// Version-9 summons, traps and fixed bodies (walls).
     pub fn uses_summons(&self) -> bool {
         self.programs.iter().flat_map(|p| &p.stages).any(|s| {
@@ -1193,11 +1226,12 @@ impl Document {
             || (self.version < 7 && self.uses_melee())
             || (self.version < 8 && self.uses_shooting())
             || (self.version < 9 && self.uses_summons())
+            || (self.version < 10 && self.uses_fields())
             || self.programs.len() > MAX_PROGRAMS
             || self.grants.len() > MAX_GRANTS
         {
             return Err(invalid(
-                "Programs version1..4 (sources, patches, statuses and their effects need 2; stimuli, decision, cast movement, interruption, perception and controls need 3; sweeps, multiple bodies, guidance and flight stimuli need 4; passives, reactions, marks, status filters and listeners need 5; curves, random, chance, distance and hit height values and body scatter need 6; combos, defenses and bar-zeroed reactions need 7; transfers and scatter values need 8; summons, traps and fixed bodies need 9), programs<=64, grants<=64",
+                "Programs version1..4 (sources, patches, statuses and their effects need 2; stimuli, decision, cast movement, interruption, perception and controls need 3; sweeps, multiple bodies, guidance and flight stimuli need 4; passives, reactions, marks, status filters and listeners need 5; curves, random, chance, distance and hit height values and body scatter need 6; combos, defenses and bar-zeroed reactions need 7; transfers and scatter values need 8; summons, traps and fixed bodies need 9; fields need 10), programs<=64, grants<=64",
             ));
         }
         let mut ids = BTreeSet::new();
@@ -1222,6 +1256,7 @@ impl Document {
         }
         sources::validate(self, scene)?;
         senses::validate(self, scene)?;
+        fields::validate(self, scene)?;
         automatic::validate(self)
     }
 }

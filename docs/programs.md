@@ -1,4 +1,4 @@
-# Programas de habilidade — Marcos 2, 5 a 12 (cena 142, programas versão 9)
+# Programas de habilidade — Marcos 2, 5 a 13 (cena 142, programas versão 10)
 
 Este é o contrato implementado da camada L4 do [design de habilidades](design/abilities-architecture.md).
 Uma habilidade, um uso de item, um perigo ou uma interação são o mesmo objeto: um **programa**,
@@ -809,6 +809,66 @@ Com `relation: hostile`, os aliados e as invocações do lançador passam por ci
 - os lobos indo embora quando o tempo acaba.
 
 Roda com `python3 scripts/show_demo.py summons`.
+
+## Mundo reativo — Marco 13 (versão 10)
+
+### Campos
+
+Um campo é um cilindro em pé no mundo, com tags: fogo, água, fumaça, óleo, grama.
+
+`fields [{id, tags, radius, height = 2, ticks = 0, status?, every_ticks = 15, color}]`:
+
+- `ticks` é a duração; com 0, o campo dura até uma regra tirá-lo;
+- a cada `every_ticks`, `status` é aplicado (renovado) a todo ator dentro.
+
+O status leva o efeito:
+
+- dano por pulso: queimando;
+- `perception`: fumaça que cega e esconde;
+- `speed_multiplier`: lama;
+- e o que mais um status já faz.
+
+Há três formas de criar um campo:
+
+- o efeito `field {field, ticks?}` cria o campo no ponto da entrega, por exemplo no impacto de uma
+  bola de fogo;
+- `placed_fields [{field, position}]` cria os campos com que a cena começa;
+- uma regra pode criar campos.
+
+Vivos ao mesmo tempo: até 256. Os excedentes são contados em `dropped.fields`.
+
+### Regras
+
+`field_rules [{a, b, after_ticks, remove_a, remove_b, b_becomes?, create?}]` vale quando um campo
+com a tag `a` encosta em outro com a tag `b` por `after_ticks`. `b` também pode ser um meio da
+mecânica com essa tag, como o lago `agua`.
+
+| Regra | Efeito |
+|---|---|
+| `fogo + grama`, `b_becomes: fogo` | O fogo alastra de touceira em touceira |
+| `fogo + agua`, `remove_a`, `create: vapor` | A água apaga o fogo e sobe vapor |
+
+As regras rodam na ordem do documento, e os campos na ordem de criação. Um campo que saiu não
+participa de mais nada no mesmo tick.
+
+### Eventos e inspeção
+
+- `field_created` e `field_removed`: `stage` é o campo, `reason` é `placed`, `effect`, `expired`
+  ou as tags da regra (`fogo+grama`), `point` é onde e `value` é o id.
+- `inspect` lista `fields` e `summons`.
+- Os campos são desenhados como placas da sua cor.
+- Checkpoint, save portátil e replay guardam os campos e os encostos em andamento.
+
+### Demo
+
+[`examples/program-fields.scene.json`](../examples/program-fields.scene.json) mostra:
+
+- uma bola de fogo que acende uma fileira de grama, com o fogo andando até o lago, queimando o orc
+  no caminho e virando vapor na água;
+- uma bomba de fumaça que deixa o vigia com 30% da visão e 25% da visibilidade;
+- um balde que cria uma poça que apaga o fogo.
+
+Roda com `python3 scripts/show_demo.py fields`.
 
 ## MCP
 
