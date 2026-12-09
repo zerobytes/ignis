@@ -100,7 +100,7 @@ pub struct Simulation {
     multibody: MultibodyJointSet,
     ccd: CCDSolver,
     handles: BTreeMap<String, RigidBodyHandle>,
-    names: HashMap<ColliderHandle, usize>,
+    pub(crate) names: HashMap<ColliderHandle, usize>,
     contact_names: Vec<String>,
     contact_instances: Vec<Option<crate::identity::Reference>>,
     contact_slots: Vec<usize>,

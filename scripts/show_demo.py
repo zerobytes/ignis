@@ -446,6 +446,31 @@ def cues(show):
     print(json.dumps(show.program(op="hud", actor="jogador"), ensure_ascii=False)[:400])
 
 
+def forms(show):
+    scene = "examples/program-forms.scene.json"
+    show.scene(scene, "formas com colisor: urso, rato e o túnel baixo", [7, 6, -8], [0, 0.8, 2])
+    a = lambda program: show.program(op="activate", actor="jogador", program=program)
+    a("virar_urso")  # cresce com os pés no chão
+    show.wait(2.5)  # o urso acaba e o jogador volta ao tamanho próprio
+    show.call("set_input", input={"x": 0, "z": 1})  # de pé, o teto do túnel barra
+    show.wait(2.0)
+    show.call("set_input", input={"x": 0, "z": -1})
+    show.wait(0.35)
+    show.call("set_input", input={"x": 0, "z": 0})
+    a("virar_rato")
+    show.wait(0.2)
+    show.call("set_input", input={"x": 0, "z": 1})  # o rato passa por baixo
+    show.wait(2.5)
+    show.call("set_input", input={"x": 0, "z": 0})
+    a("virar_urso")  # sem espaço no túnel: recusado
+    show.wait(2.2)  # o rato acaba, mas o jogador só cresce fora do túnel
+    print("formas", json.dumps(show.program(op="inspect")["forms"]))
+    show.call("set_input", input={"x": 0, "z": -1})
+    show.wait(2.5)
+    show.call("set_input", input={"x": 0, "z": 0})
+    print("formas", json.dumps(show.program(op="inspect")["forms"]))
+
+
 def scale(show):
     scene = "examples/program-scale.scene.json"
     show.scene(scene, "escala: 120 atores, 64 auras e rajadas de bolas de fogo", [0, 40, -40], [0, 0, 0])
@@ -519,14 +544,14 @@ def ice(show):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("demo", choices=["links", "programs", "ice", "sources", "controls", "flight", "reactions", "values", "melee", "shooting", "summons", "fields", "movement", "items", "cues", "scale"])
+    parser.add_argument("demo", choices=["links", "programs", "ice", "sources", "controls", "flight", "reactions", "values", "melee", "shooting", "summons", "fields", "movement", "items", "cues", "scale", "forms"])
     parser.add_argument("--binary", type=Path, default=ROOT / "target/debug/ignis")
     parser.add_argument("--pace", type=float, default=1.0)
     parser.add_argument("--check", action="store_true", help="no window; step the clock instead")
     args = parser.parse_args()
     show = Show(args.binary.resolve(), not args.check, args.pace)
     try:
-        {"links": links, "programs": programs, "ice": ice, "sources": sources, "controls": controls, "flight": flight, "reactions": reactions, "values": values, "melee": melee, "shooting": shooting, "summons": summons, "fields": fields, "movement": movement, "items": items, "cues": cues, "scale": scale}[args.demo](show)
+        {"links": links, "programs": programs, "ice": ice, "sources": sources, "controls": controls, "flight": flight, "reactions": reactions, "values": values, "melee": melee, "shooting": shooting, "summons": summons, "fields": fields, "movement": movement, "items": items, "cues": cues, "scale": scale, "forms": forms}[args.demo](show)
         print("fim", flush=True)
         if not args.check:
             time.sleep(3 * args.pace)

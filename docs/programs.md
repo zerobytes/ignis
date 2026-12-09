@@ -1,4 +1,4 @@
-# Programas de habilidade — Marcos 2, 5 a 18 (cena 142, programas versão 13)
+# Programas de habilidade — Marcos 2, 5 a 19 (cena 142, programas versão 14)
 
 Este é o contrato implementado da camada L4 do [design de habilidades](design/abilities-architecture.md).
 Uma habilidade, um uso de item, um perigo ou uma interação são o mesmo objeto: um **programa**,
@@ -324,7 +324,7 @@ forma). O runtime monta e compila uma **variante** por combinação de programa 
 | `immune_tags` | Recusa status com essas tags (`status_refused`, `reason: immune:<id>`) |
 | `pulse` | `{every_ticks, components}`: influência periódica, vezes as pilhas, com recibo |
 | `sources` | Fontes que o status concede enquanto dura |
-| `form` | `{size, color, replace_loadout}`: metamorfose |
+| `form` | `{size, color, replace_loadout, collider}`: metamorfose |
 | `tint` | Cor de desenho enquanto dura |
 
 Um programa pode exigir status com `requires {status_tags, without_tags}`. A recusa vem como
@@ -359,7 +359,8 @@ Uma `form` troca, enquanto o status dura:
 - os atributos (`modifiers`);
 - o loadout (`replace_loadout`, padrão `true`: só as fontes da forma concedem).
 
-Ao terminar (expirar ou `dispel`), tudo volta. A forma não troca o colisor.
+Ao terminar (expirar ou `dispel`), tudo volta. Sem `collider`, a forma não troca o colisor; veja
+[Colisor da forma](#colisor-da-forma--marco-19-versão-14).
 
 ## Jogador, percepção e decisão — Marco 6 (versão 3)
 
@@ -1078,6 +1079,45 @@ fogo e uma bola de fogo, em release:
 Antes da mudança, as 64 passivas ocupavam todas as execuções e as 216 ativações das rajadas
 eram recusadas. Agora nenhuma é recusada.
 
+## Colisor da forma — Marco 19 (versão 14)
+
+### O que muda
+
+`form.collider: true` faz o colisor do ator tomar o `size` da forma, além do desenho. O tamanho
+vai de 0,1 a 4 m por eixo e precisa ser informado. Os pés ficam na mesma altura: o centro sobe
+ou desce metade da diferença de altura.
+
+### Espaço
+
+- **Ao aplicar:** um status com forma que não cabe onde o ator está é recusado com o evento
+  `status_refused` e o motivo `no_space`. Por exemplo, o urso dentro de um túnel baixo.
+- **Ao terminar:** quando a forma expira ou é dissipada, o ator volta ao próprio tamanho só onde
+  ele cabe. Um rato que entrou no túnel continua com o colisor de rato até sair, e então cresce.
+- **Várias formas:** a forma com colisor aplicada por último vale.
+- **A checagem:** usa a caixa da forma, encolhida em 3 cm, contra os sólidos da cena. Ficam de
+  fora o próprio ator e os corpos da mecânica (projéteis, por exemplo).
+
+### Detalhes
+
+- **Colisor novo:** o motor troca o colisor do ator por um novo, para que os contatos antigos não
+  empurrem o ator de volta à altura anterior.
+- **Desenho:** a forma é desenhada a partir da base do colisor atual.
+- **`inspect`:** traz `forms`, com `original`, `current` e `wanted` de cada ator fora do próprio
+  tamanho. `wanted` diferente de `current` quer dizer que o ator espera espaço.
+- **Persistência:** os atores redimensionados entram no checkpoint e no save portátil. O save
+  portátil reconstrói o colisor da forma ao carregar.
+
+### Demo
+
+[`examples/program-forms.scene.json`](../examples/program-forms.scene.json), com
+`show_demo.py forms`, tem o jogador diante de um túnel com teto a 1 m:
+
+1. o urso cresce com os pés no chão;
+2. de pé, o teto barra o jogador;
+3. o rato passa por baixo;
+4. dentro do túnel, o urso é recusado por falta de espaço;
+5. o rato expira lá dentro, e o jogador só volta ao próprio tamanho ao sair.
+
 ## MCP
 
 `programs {operation}`:
@@ -1174,8 +1214,8 @@ janela).
   Multiplayer e planeta continuam recusados em cenas com programas.
 - `ray` entrega a atores e superfícies, mas não a corpos da mecânica.
 - O `impulse` só move corpos dinâmicos. Para empurrar ou puxar qualquer ator, use `displace`.
-- A forma troca o desenho, não o colisor. Um controlador de personagem no ar faz o `dash` sem
-  colisão.
+- Sem `collider`, a forma troca o desenho e não o colisor. Um controlador de personagem no ar
+  faz o `dash` sem colisão.
 - Status, slots, movimentos e variantes entram no checkpoint, no save portátil e no replay
   (`equip`, `apply_status` e `remove_status` gravados no tick).
 - Habilidades planas pela rota antiga continuam com os recibos do executor
