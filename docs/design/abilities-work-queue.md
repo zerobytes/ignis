@@ -31,7 +31,7 @@ criadas do lado das habilidades, como dados e consultas, prontas para a migraç�
 | 16 (item 5.7) | Deixas em eventos de programa (partículas, som, rótulo de animação) e leitura de HUD | [#23](https://github.com/zerobytes/ignis/pull/23) |
 | 17 (item 5.8) | Painel Habilidades no editor e edição por entrada pelo MCP (put, remove, check) | [#24](https://github.com/zerobytes/ignis/pull/24) |
 | 18 (item 5.9) | Perfil por tick, tetos globais maiores e passivas e corpos sem custo quadrático | [#25](https://github.com/zerobytes/ignis/pull/25) |
-| 19 (item 5.10) | Colisor da forma com validação de espaço (programas versão 14) | (PR deste marco) |
+| 19 (item 5.10) | Colisor da forma com validação de espaço (programas versão 14) | [#26](https://github.com/zerobytes/ignis/pull/26) |
 
 ## Fila
 
