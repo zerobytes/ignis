@@ -220,6 +220,15 @@ pub enum Action {
     },
     Stimulus(super::Stimulus),
     Interrupt,
+    /// Items into each target's inventory.
+    Give {
+        item: String,
+        count: u32,
+    },
+    /// A structure at the delivery point, paid by the caster.
+    Build {
+        structure: String,
+    },
     /// A field at the delivery point.
     Field {
         field: String,
@@ -362,6 +371,8 @@ impl Registry {
             .effect_kind("interrupt", Arc::new(InterruptKind))
             .effect_kind("transfer", Arc::new(TransferKind))
             .effect_kind("summon", Arc::new(SummonKind))
+            .effect_kind("give", Arc::new(GiveKind))
+            .effect_kind("build", Arc::new(BuildKind))
             .effect_kind("field", Arc::new(FieldKind));
         r
     }
@@ -1142,6 +1153,67 @@ impl EffectOp for FieldEffect {
         out.push(Action::Field {
             field: self.0.field.clone(),
             ticks: self.0.ticks,
+        });
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GiveParams {
+    item: String,
+    #[serde(default = "one_u32")]
+    count: u32,
+}
+fn one_u32() -> u32 {
+    1
+}
+struct GiveKind;
+struct Give(GiveParams);
+impl EffectKind for GiveKind {
+    fn compile(&self, params: &serde_json::Value, scene: &Scene) -> Result<Arc<dyn EffectOp>> {
+        let p: GiveParams = parse(params, "Give effect")?;
+        if !scene.programs.items.iter().any(|i| i.id == p.item) || !(1..=9999).contains(&p.count) {
+            return Err(invalid(
+                "Give effect: an item of the document, count1..9999",
+            ));
+        }
+        Ok(Arc::new(Give(p)))
+    }
+}
+impl EffectOp for Give {
+    fn actions(&self, _: &EmitContext<'_>, out: &mut Vec<Action>) {
+        out.push(Action::Give {
+            item: self.0.item.clone(),
+            count: self.0.count,
+        });
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BuildParams {
+    structure: String,
+}
+struct BuildKind;
+struct Build(String);
+impl EffectKind for BuildKind {
+    fn compile(&self, params: &serde_json::Value, scene: &Scene) -> Result<Arc<dyn EffectOp>> {
+        let p: BuildParams = parse(params, "Build effect")?;
+        if !scene
+            .programs
+            .structures
+            .iter()
+            .any(|s| s.id == p.structure)
+        {
+            return Err(invalid("Build effect: a structure of the document"));
+        }
+        Ok(Arc::new(Build(p.structure)))
+    }
+}
+impl EffectOp for Build {
+    fn actions(&self, _: &EmitContext<'_>, out: &mut Vec<Action>) {
+        out.push(Action::Build {
+            structure: self.0.clone(),
         });
     }
 }
