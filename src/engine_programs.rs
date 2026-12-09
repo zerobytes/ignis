@@ -19,6 +19,45 @@ impl Engine {
                 }))?;
                 Ok(self.simulation.inspect_programs())
             }
+            Op::Open { .. } => Err(invalid("The programs panel belongs to the editor service")),
+            Op::Put { collection, value } => {
+                authoring(self)?;
+                let mut document =
+                    collection.edited(&self.scene.programs, Some(value.clone()), None)?;
+                if document.version < crate::programs::VERSION && !document.is_empty() {
+                    // An entry may need a newer version; keep the oldest that validates.
+                    let mut probe = self.scene.clone();
+                    probe.programs = std::sync::Arc::new(document.clone());
+                    if probe.validate().is_err() {
+                        document.version = crate::programs::VERSION;
+                    }
+                }
+                self.apply_edits(std::iter::once(SceneEdit::SetPrograms {
+                    document: std::sync::Arc::new(document),
+                }))?;
+                Ok(
+                    json!({"collection": collection, "entries": collection.entries(&self.scene.programs).len(),
+                          "version": self.scene.programs.version}),
+                )
+            }
+            Op::Remove { collection, id } => {
+                authoring(self)?;
+                let document = collection.edited(&self.scene.programs, None, Some(id))?;
+                self.apply_edits(std::iter::once(SceneEdit::SetPrograms {
+                    document: std::sync::Arc::new(document),
+                }))?;
+                Ok(
+                    json!({"collection": collection, "entries": collection.entries(&self.scene.programs).len()}),
+                )
+            }
+            Op::Check { document } => {
+                let mut probe = self.scene.clone();
+                probe.programs = document.clone();
+                Ok(match probe.validate() {
+                    Ok(()) => json!({"valid": true}),
+                    Err(e) => json!({"valid": false, "error": e.message}),
+                })
+            }
             Op::Upsert { programs, grants } => {
                 authoring(self)?;
                 let mut document = (*self.scene.programs).clone();

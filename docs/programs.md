@@ -1,4 +1,4 @@
-# Programas de habilidade — Marcos 2, 5 a 16 (cena 142, programas versão 13)
+# Programas de habilidade — Marcos 2, 5 a 17 (cena 142, programas versão 13)
 
 Este é o contrato implementado da camada L4 do [design de habilidades](design/abilities-architecture.md).
 Uma habilidade, um uso de item, um perigo ou uma interação são o mesmo objeto: um **programa**,
@@ -1005,6 +1005,38 @@ com:
 - o rótulo `piscar_barra` quando a ativação é recusada por estar em recarga.
 
 Roda com `python3 scripts/show_demo.py cues`.
+
+## Painel no editor — Marco 17
+
+### Operações por entrada
+
+As operações editam uma entrada por vez. Valem com a cena pausada, como as outras edições de
+cena, e entram no desfazer.
+
+- `put {collection, value}`: insere ou troca a entrada com a mesma chave. A chave é `id`, ou
+  `entity` em `grants`, `loadouts`, `controls` e `inventories`.
+- `remove {collection, id}`: tira a entrada com essa chave.
+- Antes de aplicar, o motor valida o documento inteiro contra a cena. Uma entrada nova que precisa
+  de uma versão maior sobe a versão do documento. É recusado, por exemplo:
+  - remover um status que um programa ainda usa;
+  - criar uma deixa com partículas que a cena não tem.
+- `check {document}`: valida um documento sem aplicar e devolve o primeiro problema.
+
+As coleções são `programs`, `grants`, `sources`, `patches`, `statuses`, `loadouts`, `controls`,
+`fields`, `items`, `inventories`, `structures` e `cues`.
+
+### O painel
+
+`open {open}` mostra ou esconde o painel **Habilidades** do editor, que também abre pela aba da
+barra de cima.
+
+- **Edição:** abas por coleção com a contagem, a lista de entradas e o JSON da entrada escolhida.
+  - **Aplicar** valida localmente contra a cena e manda `put`.
+  - **Novo** começa de um modelo mínimo da coleção.
+  - **Remover** manda `remove`.
+- **Testar:** escolhe um ator e lê o mesmo `hud` do MCP: barras, programas com recarga e cargas,
+  status e inventário. **Ativar** manda `activate`, mirando no ator selecionado na cena (ou à
+  frente) e no ponto dele. Também mostra os últimos eventos do ator.
 
 ## MCP
 

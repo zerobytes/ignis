@@ -949,6 +949,21 @@ pub enum Operation {
     Inspect,
     /// Replace the authored document (paused scene; resets the runtime like other scene edits).
     Replace { document: Arc<Document> },
+    /// Show or hide the editor's programs panel (editor service only).
+    Open { open: bool },
+    /// Insert or replace one entry of a collection, by its `id` (by `entity`
+    /// for grants, loadouts, controls and inventories); the whole document is
+    /// validated against the scene before it is applied (paused scene).
+    Put {
+        collection: Collection,
+        value: serde_json::Value,
+    },
+    /// Remove one entry of a collection by its key; refused when what is left
+    /// does not validate (a program still granted, a status still used).
+    Remove { collection: Collection, id: String },
+    /// Validate a document against the scene without applying it: the first
+    /// problem, or none.
+    Check { document: Arc<Document> },
     /// Insert or replace programs by ID and grants by entity.
     Upsert {
         #[serde(default)]
@@ -1057,6 +1072,112 @@ pub enum Operation {
     Perception { actor: String },
     /// Entities revealed to the observer by mark statuses (version 5).
     Marks { observer: String },
+}
+
+/// The keyed collections of a programs document that `put` and `remove` edit.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Collection {
+    Programs,
+    Grants,
+    Sources,
+    Patches,
+    Statuses,
+    Loadouts,
+    Controls,
+    Fields,
+    Items,
+    Inventories,
+    Structures,
+    Cues,
+}
+impl Collection {
+    pub const ALL: [Self; 12] = [
+        Self::Programs,
+        Self::Grants,
+        Self::Sources,
+        Self::Patches,
+        Self::Statuses,
+        Self::Loadouts,
+        Self::Controls,
+        Self::Fields,
+        Self::Items,
+        Self::Inventories,
+        Self::Structures,
+        Self::Cues,
+    ];
+    /// The document field holding it.
+    pub fn field(self) -> &'static str {
+        match self {
+            Self::Programs => "programs",
+            Self::Grants => "grants",
+            Self::Sources => "sources",
+            Self::Patches => "patches",
+            Self::Statuses => "statuses",
+            Self::Loadouts => "loadouts",
+            Self::Controls => "controls",
+            Self::Fields => "fields",
+            Self::Items => "items",
+            Self::Inventories => "inventories",
+            Self::Structures => "structures",
+            Self::Cues => "cues",
+        }
+    }
+    /// The key of an entry.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Grants | Self::Loadouts | Self::Controls | Self::Inventories => "entity",
+            _ => "id",
+        }
+    }
+    /// The entries of the collection as JSON, in document order.
+    pub fn entries(self, d: &Document) -> Vec<serde_json::Value> {
+        serde_json::to_value(d)
+            .ok()
+            .and_then(|v| v.get(self.field()).cloned())
+            .and_then(|v| v.as_array().cloned())
+            .unwrap_or_default()
+    }
+    /// The document with `value` put in place of the entry with its key (or
+    /// appended), or with the entry `remove` taken out.
+    pub fn edited(
+        self,
+        d: &Document,
+        value: Option<serde_json::Value>,
+        remove: Option<&str>,
+    ) -> Result<Document> {
+        let mut doc = serde_json::to_value(d).map_err(|e| invalid(e.to_string()))?;
+        let key = self.key();
+        let list = doc
+            .as_object_mut()
+            .expect("a document is an object")
+            .entry(self.field())
+            .or_insert_with(|| serde_json::Value::Array(vec![]));
+        let list = list.as_array_mut().expect("collections are arrays");
+        if let Some(v) = value {
+            let Some(k) = v.get(key).and_then(|k| k.as_str()).map(str::to_owned) else {
+                return Err(invalid(format!(
+                    "A {} entry needs a string `{key}`",
+                    self.field()
+                )));
+            };
+            match list
+                .iter()
+                .position(|e| e.get(key).and_then(|x| x.as_str()) == Some(k.as_str()))
+            {
+                Some(i) => list[i] = v,
+                None => list.push(v),
+            }
+        }
+        if let Some(k) = remove {
+            let before = list.len();
+            list.retain(|e| e.get(key).and_then(|x| x.as_str()) != Some(k));
+            if list.len() == before {
+                return Err(invalid(format!("No {} entry {k}", self.field())));
+            }
+        }
+        serde_json::from_value(doc).map_err(|e| invalid(format!("{}: {e}", self.field())))
+    }
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
