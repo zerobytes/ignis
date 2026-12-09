@@ -28,7 +28,7 @@ criadas do lado das habilidades, como dados e consultas, prontas para a migraç�
 | 13 (item 5.4) | Campos com tags e regras entre si e com meios: fogo alastra, água apaga, fumaça cega | [#20](https://github.com/zerobytes/ignis/pull/20) |
 | 14 (item 5.5) | Gancho, balanço, montaria e soltar; gravidade por status para planar, flutuar e nadar | [#21](https://github.com/zerobytes/ignis/pull/21) |
 | 15 (item 5.6) | Itens empilháveis, inventário por pilhas, item equipado como fonte, custo em item, dar e construir | [#22](https://github.com/zerobytes/ignis/pull/22) |
-| 16 (item 5.7) | Deixas em eventos de programa (partículas, som, rótulo de animação) e leitura de HUD | (PR deste marco) |
+| 16 (item 5.7) | Deixas em eventos de programa (partículas, som, rótulo de animação) e leitura de HUD | [#23](https://github.com/zerobytes/ignis/pull/23) |
 
 ## Fila
 
