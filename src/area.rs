@@ -584,6 +584,7 @@ mod tests {
                         scene: &scene,
                         actors: &actors,
                         vitality: &mut vitality,
+                        influence: &mut crate::influence::runtime::Runtime::default(),
                         positions: &positions,
                         spatial: indexed.then_some(&index),
                         npcs: &npcs,

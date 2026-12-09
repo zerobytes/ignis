@@ -1,0 +1,184 @@
+//! Collision filters of `crate::mechanics`: named groups compiled into Rapier
+//! interaction groups, and pair exclusions recomputed each tick (a holder and
+//! what it holds, the parts of an assembly that declares no self-collision).
+use super::*;
+use crate::mechanics::links::{BODY_GROUP, Collision, DEFAULT_GROUP};
+use std::collections::HashSet;
+
+/// Colliders that must not touch, as ordered pairs.
+#[derive(Default, Clone)]
+pub(crate) struct ContactFilter {
+    pairs: HashSet<(ColliderHandle, ColliderHandle)>,
+}
+
+fn ordered(a: ColliderHandle, b: ColliderHandle) -> (ColliderHandle, ColliderHandle) {
+    if a.into_raw_parts() <= b.into_raw_parts() {
+        (a, b)
+    } else {
+        (b, a)
+    }
+}
+
+impl ContactFilter {
+    pub fn excludes(&self, a: ColliderHandle, b: ColliderHandle) -> bool {
+        !self.pairs.is_empty() && self.pairs.contains(&ordered(a, b))
+    }
+    pub fn len(&self) -> usize {
+        self.pairs.len()
+    }
+}
+
+impl PhysicsHooks for ContactFilter {
+    fn filter_contact_pair(&self, c: &PairFilterContext) -> Option<SolverFlags> {
+        (!self.excludes(c.collider1, c.collider2)).then(SolverFlags::default)
+    }
+}
+
+/// Bit of a named group: declared names take bits 1..30 in sorted order.
+fn bits(names: &[String], groups: &[String]) -> Group {
+    let mut out = Group::empty();
+    for n in names {
+        out |= match n.as_str() {
+            BODY_GROUP => Group::GROUP_32,
+            DEFAULT_GROUP => Group::GROUP_31,
+            n => groups
+                .iter()
+                .position(|g| g == n)
+                .map_or(Group::empty(), |i| Group::from_bits_truncate(1 << i)),
+        };
+    }
+    out
+}
+
+/// Interaction groups of a collider that declares `collision`.
+pub(super) fn interaction(groups: &[String], c: &Collision, body: bool) -> InteractionGroups {
+    let base = if body {
+        Group::GROUP_32
+    } else {
+        Group::GROUP_31
+    };
+    InteractionGroups::new(
+        base | bits(&c.groups, groups),
+        Group::ALL & !bits(&c.ignores, groups),
+    )
+}
+
+impl Simulation {
+    /// Groups of a mechanics body template (the default touches the world only).
+    pub(super) fn body_groups(&self, template: usize) -> InteractionGroups {
+        let doc = &self.mechanics.document;
+        match &doc.body_templates[template].collision {
+            Some(c) => interaction(&doc.collision_groups(), c, true),
+            None => InteractionGroups::new(Group::GROUP_32, !Group::GROUP_32),
+        }
+    }
+
+    /// Scene colliders join `default` once any group is named, and entities
+    /// with a rule take its groups.
+    pub(super) fn insert_collision_groups(&mut self) {
+        let doc = self.mechanics.document.clone();
+        if doc.entity_collision.is_empty()
+            && !doc.body_templates.iter().any(|t| t.collision.is_some())
+        {
+            return;
+        }
+        let groups = doc.collision_groups();
+        let mechanics: HashSet<RigidBodyHandle> = self
+            .mechanics
+            .bodies
+            .iter()
+            .filter_map(|b| b.handle)
+            .collect();
+        let rules: HashMap<RigidBodyHandle, InteractionGroups> = doc
+            .entity_collision
+            .iter()
+            .filter_map(|e| {
+                let h = *self.handles.get(&e.entity)?;
+                Some((h, interaction(&groups, &e.collision, false)))
+            })
+            .collect();
+        for (_, c) in self.colliders.iter_mut() {
+            if c.is_sensor() || c.parent().is_some_and(|p| mechanics.contains(&p)) {
+                continue;
+            }
+            let g =
+                c.parent()
+                    .and_then(|p| rules.get(&p).copied())
+                    .unwrap_or(InteractionGroups::new(
+                        Group::GROUP_31,
+                        c.collision_groups().filter,
+                    ));
+            c.set_collision_groups(g);
+        }
+    }
+
+    /// Colliders of a mechanics body or a scene entity by name.
+    fn named_colliders(&self, name: &str) -> Vec<ColliderHandle> {
+        let handle = self
+            .mechanics
+            .bodies
+            .iter()
+            .find(|b| b.id == name && !b.remove)
+            .and_then(|b| b.handle)
+            .or_else(|| self.handles.get(name).copied());
+        handle
+            .and_then(|h| self.bodies.get(h))
+            .map_or_else(Vec::new, |b| b.colliders().to_vec())
+    }
+
+    /// Recomputes pair exclusions: the holder never touches what it holds or
+    /// anything linked to it; parts of assemblies without self-collision never
+    /// touch each other.
+    pub(super) fn update_contact_filter(&mut self) {
+        let mut sets: Vec<(Vec<ColliderHandle>, Vec<ColliderHandle>)> = Vec::new();
+        for l in self
+            .mechanics
+            .links
+            .iter()
+            .filter(|l| !l.remove && !l.broken)
+        {
+            let Some(holder) = &l.holder else { continue };
+            let Some(held) = links::end_name(&l.end) else {
+                continue;
+            };
+            let group: Vec<ColliderHandle> = self
+                .connected(held, holder)
+                .iter()
+                .flat_map(|n| self.named_colliders(n))
+                .collect();
+            sets.push((self.named_colliders(holder), group));
+        }
+        let doc = self.mechanics.document.clone();
+        for i in &self.mechanics.instances {
+            if doc.assemblies[i.assembly].self_collision {
+                continue;
+            }
+            let parts: Vec<ColliderHandle> = i
+                .bodies
+                .iter()
+                .flat_map(|n| self.named_colliders(n))
+                .collect();
+            sets.push((parts.clone(), parts));
+        }
+        let mut pairs = HashSet::new();
+        for (a, b) in &sets {
+            for &x in a {
+                for &y in b {
+                    if x != y {
+                        pairs.insert(ordered(x, y));
+                    }
+                }
+            }
+        }
+        for &(a, b) in &pairs {
+            for h in [a, b] {
+                if let Some(c) = self.colliders.get_mut(h)
+                    && !c.active_hooks().contains(ActiveHooks::FILTER_CONTACT_PAIRS)
+                {
+                    c.set_active_hooks(c.active_hooks() | ActiveHooks::FILTER_CONTACT_PAIRS);
+                }
+            }
+        }
+        self.mechanics.contact_filter.pairs = pairs;
+    }
+}

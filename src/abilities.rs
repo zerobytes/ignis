@@ -993,6 +993,7 @@ pub struct World<'a> {
     pub scene: &'a Scene,
     pub spatial: Option<&'a crate::combat_spatial::Index>,
     pub vitality: &'a mut crate::vitality::Runtime,
+    pub influence: &'a mut crate::influence::runtime::Runtime,
     pub actors: &'a Actors,
     pub positions: &'a BTreeMap<String, [f32; 3]>,
     pub npcs: &'a BTreeMap<String, NpcState>,
@@ -1031,6 +1032,8 @@ struct Plan {
     balances: crate::transaction::Writes<(usize, usize), i64, { MAX_COSTS + 8 }>,
     effects: [Option<Applied>; 8],
     noises: usize,
+    /// Influence layer bars charged by this plan: (entity, bar definition) -> value.
+    influence_layers: crate::transaction::Writes<(u16, u16), i64, 16>,
 }
 impl Runtime {
     pub fn new(scene: &Scene) -> Self {
@@ -1092,6 +1095,9 @@ impl Runtime {
         };
         let category_index =
             |name: &str| s.categories.iter().position(|v| v == name).unwrap() as u8;
+        let influence = (!scene.influence.is_empty())
+            .then(|| crate::influence::Compiled::new(&scene.influence).ok())
+            .flatten();
         let mut packets = Vec::new();
         for d in &catalog.abilities {
             let mut costs = [0; RESOURCES];
@@ -1150,6 +1156,7 @@ impl Runtime {
                                 components: vec![crate::damage::CompiledComponent {
                                     amount: *amount,
                                     tags: 0,
+                                    natures: 0,
                                 }],
                             });
                             CompiledEffect::Vital {
@@ -1171,6 +1178,12 @@ impl Runtime {
                                     .map(|c| crate::damage::CompiledComponent {
                                         amount: c.amount,
                                         tags: s.attributes.tag_mask(&c.tags),
+                                        natures: influence.as_ref().map_or(0, |i| {
+                                            c.tags
+                                                .iter()
+                                                .filter_map(|t| i.natures.index(t))
+                                                .fold(0u128, |m, n| m | 1u128 << n)
+                                        }),
                                     })
                                     .collect(),
                             });
@@ -2065,6 +2078,7 @@ impl Runtime {
             balances: Default::default(),
             effects: [None; 8],
             noises: 0,
+            influence_layers: Default::default(),
         };
         for r in 0..RESOURCES {
             if !charge {
@@ -2237,12 +2251,23 @@ impl Runtime {
                     let h = change.health.as_mut().ok_or(Outcome::MissingVitality)?;
                     let before = h.units;
                     let mut multiplier = None;
-                    let adjusted = if let Some(packet) = packet {
+                    // Damage and healing become influence components resolved by the
+                    // pipeline; the vitality change below is its application stage.
+                    let mut works = crate::influence::Works::new();
+                    let mut dealt = [crate::attributes::SCALE; crate::damage::COMPONENTS];
+                    let mut received = [crate::attributes::SCALE; crate::damage::COMPONENTS];
+                    let recipient_entity = w.actors.entity(actor as u16);
+                    let profiles = InfluenceProfiles::new(w, source as usize, recipient_entity);
+                    let pinned = profiles.adapter(|s| *s == crate::influence::Storage::Vitality);
+                    if let Some(packet) = packet {
                         let packet = &self.damage_packets[packet as usize];
-                        let owner = w.actors.entity(actor as u16) as u16;
-                        let mut total = 0_i64;
-                        for (component_index, component) in packet.components.iter().enumerate() {
-                            let m = self
+                        let owner = recipient_entity as u16;
+                        for (k, component) in packet.components.iter().enumerate() {
+                            let context = crate::attributes::Context {
+                                tags: component.tags,
+                                ability: Some(definition as u8),
+                            };
+                            received[k] = self
                                 .attributes
                                 .evaluate(
                                     w.actors,
@@ -2250,61 +2275,110 @@ impl Runtime {
                                     owner,
                                     crate::attributes::DAMAGE_RECEIVED,
                                     crate::attributes::Value::number(crate::attributes::SCALE),
-                                    crate::attributes::Context {
-                                        tags: component.tags,
-                                        ability: Some(definition as u8),
-                                    },
+                                    context,
                                     w.tick,
                                 )
                                 .units();
-                            let dealt = self
+                            dealt[k] = self
                                 .source_value(
                                     w.actors,
                                     a,
                                     c,
                                     crate::attributes::DAMAGE_DEALT,
                                     crate::attributes::Value::number(crate::attributes::SCALE),
-                                    crate::attributes::Context {
-                                        tags: component.tags,
-                                        ability: Some(definition as u8),
-                                    },
+                                    context,
                                     w.tick,
                                 )
                                 .units();
-                            // Amount sum <= LIMIT, both factors <=100x: sum <=1e16.
-                            // Round only once, preserving fractional outgoing damage until mitigation.
-                            let adjusted =
-                                (i128::from(component.amount) * i128::from(dealt) * i128::from(m)
-                                    / (i128::from(crate::attributes::SCALE)
-                                        * i128::from(crate::attributes::SCALE)))
-                                    as i64;
-                            total += adjusted;
+                            let mut work = crate::influence::Work::new(
+                                k as u8,
+                                component.amount,
+                                component.natures,
+                                crate::influence::Polarity::Subtract,
+                                pinned,
+                            );
+                            work.pinned = true;
+                            works.push(work);
+                        }
+                    } else if kind == crate::vitality::Change::Heal {
+                        let mut work = crate::influence::Work::new(
+                            0,
+                            amount,
+                            0,
+                            crate::influence::Polarity::Add,
+                            pinned,
+                        );
+                        work.pinned = true;
+                        works.push(work);
+                    }
+                    if works.len > 0 {
+                        profiles.transform(
+                            w,
+                            &mut p.influence_layers,
+                            recipient_entity as u16,
+                            &AttributeHooks {
+                                dealt: &dealt,
+                                received: &received,
+                            },
+                            &mut works,
+                        );
+                    }
+                    // Amount sum <= LIMIT, both attribute factors <=100x: sum <=1e16. The
+                    // pipeline rounds each component once, after every factor.
+                    let mut subtract = 0_i64;
+                    let mut add = 0_i64;
+                    for work in works.as_slice() {
+                        if work.discarded.is_some() {
+                            continue;
+                        }
+                        match work.polarity {
+                            crate::influence::Polarity::Subtract => {
+                                subtract = subtract.saturating_add(work.units())
+                            }
+                            crate::influence::Polarity::Add => {
+                                add = add.saturating_add(work.units())
+                            }
+                        }
+                    }
+                    let adjusted = subtract.min(LIMIT);
+                    let add = add.min(LIMIT);
+                    if let Some(packet) = packet {
+                        let packet = &self.damage_packets[packet as usize];
+                        for (k, component) in packet.components.iter().enumerate() {
+                            let adjusted_k = works
+                                .as_slice()
+                                .iter()
+                                .filter(|x| {
+                                    x.component == k as u8 && !x.converted && x.discarded.is_none()
+                                })
+                                .map(|x| x.units())
+                                .sum();
                             p.damage_components[component_count] = Some(crate::damage::Breakdown {
                                 effect_index: i as u8,
-                                component_index: component_index as u8,
+                                component_index: k as u8,
                                 tags: component.tags,
                                 requested: component.amount,
-                                multiplier: m,
-                                dealt_multiplier: dealt,
-                                adjusted,
+                                multiplier: received[k],
+                                dealt_multiplier: dealt[k],
+                                adjusted: adjusted_k,
                             });
                             component_count += 1;
                             if packet.components.len() == 1 {
-                                multiplier = Some(m);
+                                multiplier = Some(received[k]);
                             }
                         }
-                        total.min(LIMIT)
-                    } else {
-                        amount
-                    };
+                    }
                     let applied = match kind {
                         crate::vitality::Change::Damage => {
-                            let v = adjusted.min(before);
-                            h.units -= v;
+                            // Conversions (ice that heals) add back in the same change.
+                            let after = (before - adjusted + add).clamp(0, h.maximum);
+                            h.units = after;
                             if before > 0 && h.units == 0 {
                                 change.cause = Some(i as u8);
+                            } else if add > 0 && h.units > 0 {
+                                change.cause = None;
                             }
-                            v
+                            before - after
                         }
                         crate::vitality::Change::Resurrect => {
                             if before != 0 {
@@ -2315,13 +2389,19 @@ impl Runtime {
                             v
                         }
                         crate::vitality::Change::Heal => {
-                            let v = amount.min(h.maximum - before);
-                            h.units += v;
+                            let heal = add - adjusted;
+                            let after = (before + heal).clamp(0, h.maximum);
+                            h.units = after;
                             if h.units > 0 {
                                 change.cause = None;
                             }
-                            v
+                            after - before
                         }
+                    };
+                    let excess = match kind {
+                        crate::vitality::Change::Damage => adjusted - add - applied,
+                        crate::vitality::Change::Heal => add - adjusted - applied,
+                        crate::vitality::Change::Resurrect => amount - applied,
                     };
                     p.effects[i] = Some(Applied {
                         actor_instance: w.actors.reference(actor as u16),
@@ -2339,7 +2419,7 @@ impl Runtime {
                             kind,
                             before,
                             after: h.units,
-                            excess: adjusted - applied,
+                            excess,
                         }),
                     });
                 }
@@ -2357,11 +2437,46 @@ impl Runtime {
                     if capacity < 0 {
                         return Err(Outcome::MissingResource);
                     }
+                    // A resource change is one influence component fixed to the
+                    // resource's bar; the clamp below is its application stage.
+                    let recipient_entity = w.actors.entity(actor as u16);
+                    let profiles = InfluenceProfiles::new(w, source as usize, recipient_entity);
+                    let resource_id = &w.scene.ability_catalog.resources[index].id;
+                    let pinned = profiles.adapter(|s| {
+                        matches!(s, crate::influence::Storage::Resource { resource } if resource == resource_id)
+                    });
+                    let mut works = crate::influence::Works::new();
+                    let mut work = crate::influence::Work::new(
+                        0,
+                        delta.abs(),
+                        0,
+                        if delta < 0 {
+                            crate::influence::Polarity::Subtract
+                        } else {
+                            crate::influence::Polarity::Add
+                        },
+                        pinned,
+                    );
+                    work.pinned = true;
+                    works.push(work);
+                    profiles.transform(
+                        w,
+                        &mut p.influence_layers,
+                        recipient_entity as u16,
+                        &crate::influence::pipeline::NoHooks,
+                        &mut works,
+                    );
+                    let change: i64 = works
+                        .as_slice()
+                        .iter()
+                        .filter(|x| x.discarded.is_none())
+                        .map(|x| x.signed())
+                        .sum();
                     let balance = p
                         .balances
                         .get_or_insert((actor, index), || self.state.balances[actor][index]);
                     let before = *balance;
-                    let after = (before + delta).clamp(0, capacity);
+                    let after = (before + change).clamp(0, capacity);
                     *balance = after;
                     p.effects[i] = Some(Applied {
                         actor_instance: w.actors.reference(actor as u16),
@@ -2718,6 +2833,11 @@ impl Runtime {
         }
         for &((actor, resource), value) in p.balances.iter() {
             self.state.balances[actor][resource] = value;
+        }
+        for &((entity, bar), value) in p.influence_layers.iter() {
+            let holder =
+                crate::influence::HolderRef::Entity(w.scene.entities[entity as usize].id.clone());
+            w.influence.set_owned(&holder, bar, value, w.tick);
         }
         if !p.buff_dispels.is_empty() {
             self.state.buffs.remove(w.tick, |_, i| {
@@ -3877,6 +3997,93 @@ pub(crate) struct SavedRuntime {
     pub state: State,
     bases: Vec<Vec<(u8, crate::attributes::Value)>>,
     outcomes: Vec<(Outcome, u64)>,
+}
+/// Attribute factors of the ability executor as pipeline hooks.
+struct AttributeHooks<'a> {
+    dealt: &'a [i64],
+    received: &'a [i64],
+}
+impl crate::influence::Hooks for AttributeHooks<'_> {
+    fn dealt(&self, component: u8) -> i64 {
+        self.dealt[component as usize]
+    }
+    fn received(&self, component: u8) -> i64 {
+        self.received[component as usize]
+    }
+}
+/// Influence profiles of an ability's source and recipient entities.
+struct InfluenceProfiles<'w> {
+    compiled: &'w crate::influence::Compiled,
+    source: Option<&'w crate::influence::CompiledProfile>,
+    target: Option<&'w crate::influence::CompiledProfile>,
+}
+impl<'w> InfluenceProfiles<'w> {
+    fn new(w: &'w World<'_>, source: usize, recipient: usize) -> Self {
+        let compiled = w
+            .influence
+            .compiled
+            .as_deref()
+            .unwrap_or_else(|| crate::influence::empty());
+        let profile = |entity: usize| {
+            compiled
+                .entity_holder(&w.scene.entities[entity].id)
+                .map(|h| &compiled.profiles[compiled.holders[h].profile as usize])
+        };
+        Self {
+            compiled,
+            source: profile(source),
+            target: profile(recipient),
+        }
+    }
+    /// The recipient's adapter bar matching `storage`, if its profile has one.
+    fn adapter(&self, storage: impl Fn(&crate::influence::Storage) -> bool) -> Option<u16> {
+        self.target?
+            .bars
+            .iter()
+            .copied()
+            .find(|&b| storage(&self.compiled.bars[b as usize].storage))
+    }
+    fn transform(
+        &self,
+        w: &World<'_>,
+        layers: &mut crate::transaction::Writes<(u16, u16), i64, 16>,
+        recipient: u16,
+        hooks: &dyn crate::influence::Hooks,
+        works: &mut crate::influence::Works,
+    ) {
+        let planned = &*layers;
+        let full = planned.iter().count() == 16;
+        let read = |bar: u16| -> Option<i64> {
+            if let Some(&(_, v)) = planned.iter().find(|e| e.0 == (recipient, bar)) {
+                return Some(v);
+            }
+            if full {
+                return None;
+            }
+            let holder = crate::influence::HolderRef::Entity(
+                w.scene.entities[recipient as usize].id.clone(),
+            );
+            w.influence
+                .level(&holder, bar, &crate::influence::runtime::NullStore)
+                .map(|l| l.0)
+        };
+        let mut cx = crate::influence::pipeline::Ctx {
+            compiled: self.compiled,
+            cause: crate::influence::CauseKind::Ability,
+            causer: self.source,
+            instigator: self.source,
+            same_source: true,
+            target: self.target,
+            contact_height: None,
+            relative_speed: None,
+            hooks,
+            read_bar: &read,
+        };
+        crate::influence::pipeline::transform(&mut cx, works);
+        for &(bar, before, after) in &works.layers[..works.layer_len] {
+            *layers.get_or_insert((recipient, bar), || before) = after;
+        }
+    }
 }
 impl Runtime {
     pub(crate) fn checkpoint(&self) -> SavedRuntime {

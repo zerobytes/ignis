@@ -1,0 +1,50 @@
+# Ignis — working notes for Claude
+
+Ignis is a Rust 3D game engine: the foundation and construction tools for any 3D
+game, with abstract, parameter-driven, reusable systems, operated AI first and
+human second. The native editor and MCP clients drive the same typed command API.
+
+## Read first
+
+- [docs/vision.md](docs/vision.md) — the principles. Check every design decision
+  and change against them; where the code contradicts them, the code changes.
+- [docs/extension-model.md](docs/extension-model.md) — how plugins and data
+  extend the engine (open decision).
+- [docs/overview.md](docs/overview.md) and [docs/status.md](docs/status.md) — how
+  the pieces fit and what works today.
+- [docs/development.md](docs/development.md) — local workflow and app install.
+
+## Key entry points
+
+| Path | Role |
+| --- | --- |
+| `src/engine.rs` | `Command` enum and the shared `execute` dispatcher |
+| `src/physics.rs` | `Simulation` and the per-tick system order |
+| `src/render.rs` | wgpu renderer |
+| `src/mcp.rs` | MCP stdio transport; schema generated from `Request` |
+| `src/service.rs` | Project-root services, files and capture |
+| `src/model.rs` | `Scene`, `Entity` and format versioning |
+
+## Rules
+
+- **MCP and editor parity.** Never add a game or editor control that exists only
+  in the UI. Expose it through the shared dispatcher (and so MCP) first or at the
+  same time.
+- **Validate before mutating**, preserve IDs, and version every persisted format.
+- **Offline first.** Single player must work without network, account or server.
+- **Games live outside this repository** (for example `../land-of-survivors`).
+  Never add game projects, game assets or game-specific code here.
+- **No new automated tests for now.** Do not create or extend automated tests
+  until the owner lifts this policy. Validate with build, clippy and direct use
+  through MCP or the app (see docs/development.md). Keep existing tests.
+- Do not push or publish without the owner's authorization.
+
+## Checks used by CI
+
+```bash
+cargo fmt --all -- --check
+cargo clippy --locked --no-default-features --all-targets -- -D warnings
+cargo build --locked --no-default-features --bin ignis
+```
+
+CI also runs `cargo test --locked --no-default-features --test local_transactions --test portable_save`.

@@ -175,6 +175,49 @@ impl Runtime {
             self.state.actors[a] = change.health;
         }
     }
+    /// Change made by the influence pipeline outside the ability transaction
+    /// (vitality as a bar). Never revives: positive changes on the dead are
+    /// discarded before they get here. A lethal change records a death whose
+    /// execution is the influence packet and whose effect is the component.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn apply_influence(
+        &mut self,
+        actor: usize,
+        units: i64,
+        tick: u64,
+        identities: &Catalog,
+        source: Option<usize>,
+        packet: u64,
+        component: u8,
+    ) {
+        let Some(mut h) = self.state.actors.get(actor).copied().flatten() else {
+            return;
+        };
+        let was_dead = h.units == 0;
+        if was_dead && units > 0 {
+            return;
+        }
+        h.units = units.clamp(0, h.maximum);
+        if !was_dead && h.units == 0 {
+            let source = source.unwrap_or(actor);
+            self.state.died_this_tick.insert(actor);
+            if self.state.deaths.len() == 256 {
+                self.state.deaths.pop_front();
+                self.state.dropped_deaths += 1;
+            }
+            self.state.deaths.push_back(Death {
+                actor_instance: identities.reference(actor as u16),
+                source_instance: identities.reference(source as u16),
+                life: self.state.lives[actor],
+                tick,
+                actor: actor as u16,
+                source: source as u16,
+                execution_id: packet,
+                effect_index: component,
+            });
+        }
+        self.state.actors[actor] = Some(h);
+    }
     pub fn inspect(&self, scene: &Scene, actors: &Catalog) -> serde_json::Value {
         use serde_json::json;
         let states:serde_json::Map<String,serde_json::Value>=actors.actors.iter().enumerate().filter_map(|(a,_)| self.state.actors[a].map(|h| (actors.id(scene,a as u16).into(),json!({"units":h.units,"maximum":h.maximum,"scale":h.scale,"life_index":self.state.lives[a],"life":if h.units==0 {"dead"} else {"alive"}})))).collect();

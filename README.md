@@ -7,7 +7,7 @@
     <a href="LICENSE"><img src="https://img.shields.io/badge/license-Ignis_Commercial-orange" alt="Ignis commercial source license"></a>
     <img src="https://img.shields.io/badge/status-early_development-8b949e" alt="Early development">
   </p>
-  <p><a href="docs/features.md">Feature guide</a> · <a href="https://ignis.web.app/">Website</a> · <a href="docs/quickstart.md">Quickstart</a> · <a href="docs/status.md">What works today</a> · <a href="https://github.com/zerobytes/ignis/discussions">Discussions</a> · <a href="README.pt-BR.md">Português</a></p>
+  <p><a href="docs/vision.md">Vision</a> · <a href="docs/features.md">Feature guide</a> · <a href="https://ignis.web.app/">Website</a> · <a href="docs/quickstart.md">Quickstart</a> · <a href="docs/status.md">What works today</a> · <a href="https://github.com/zerobytes/ignis/discussions">Discussions</a> · <a href="README.pt-BR.md">Português</a></p>
 </div>
 
 ![Ignis Horizon: a forested valley surrounded by layered mountain ranges](docs/media/horizon.webp)

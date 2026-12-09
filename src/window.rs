@@ -95,6 +95,22 @@ impl App {
             eprintln!("{}: {}", e.code, e.message);
         }
     }
+    /// Fixed-step the simulation for real time that passed while playing.
+    fn advance_clock(service: &mut Service, accumulator: &mut f32, elapsed: f32) {
+        if service.engine.playing {
+            *accumulator += elapsed;
+            while *accumulator >= FIXED_DT {
+                if let Err(e) = service.advance(1) {
+                    service.engine.playing = false;
+                    eprintln!("{}", e.message);
+                    break;
+                }
+                *accumulator -= FIXED_DT;
+            }
+        } else {
+            *accumulator = 0.;
+        }
+    }
     fn redraw(&mut self) -> anyhow::Result<()> {
         let now = Instant::now();
         let elapsed = now.duration_since(self.last).as_secs_f32().min(0.1);
@@ -103,19 +119,7 @@ impl App {
         if !service.engine.playing {
             let _ = service.poll_network();
         }
-        if service.engine.playing {
-            self.accumulator += elapsed;
-            while self.accumulator >= FIXED_DT {
-                if let Err(e) = service.advance(1) {
-                    service.engine.playing = false;
-                    eprintln!("{}", e.message);
-                    break;
-                }
-                self.accumulator -= FIXED_DT;
-            }
-        } else {
-            self.accumulator = 0.;
-        }
+        Self::advance_clock(&mut service, &mut self.accumulator, elapsed);
         if let Some(config) = &self.config {
             service
                 .engine
@@ -913,6 +917,14 @@ impl ApplicationHandler for App {
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         let mut service = self.service.lock().unwrap();
         let _ = service.poll_network();
+        if self.occluded || self.last.elapsed() > Duration::from_millis(100) {
+            // No redraws arrive while the window is hidden (or the screen is
+            // locked); time keeps running for agents driving the session.
+            let now = Instant::now();
+            let elapsed = now.duration_since(self.last).as_secs_f32().min(0.1);
+            self.last = now;
+            Self::advance_clock(&mut service, &mut self.accumulator, elapsed);
+        }
         let local_context = service.engine.player_view_context();
         let release_mouse = self.local_context != local_context;
         if release_mouse {

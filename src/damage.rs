@@ -17,6 +17,8 @@ pub struct Component {
 pub struct CompiledComponent {
     pub amount: i64,
     pub tags: u64,
+    /// Influence natures named like the component's tags (empty without an influence document).
+    pub natures: u128,
 }
 pub struct Packet {
     pub components: Vec<CompiledComponent>,

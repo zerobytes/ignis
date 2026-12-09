@@ -16,7 +16,9 @@ mod particles;
 mod ui;
 mod scene_documents;
 pub use scene_documents::SceneDocument;
+mod listeners;
 mod wind;
+pub use listeners::Listener;
 use std::{
     io::{BufReader, BufWriter, Read, Write},
     path::{Component, Path, PathBuf},
@@ -49,6 +51,11 @@ pub struct Service {
     pub animation_library: crate::animation::State,
     pub game_ui: crate::game_ui::State,
     pub wind_panel_open: bool,
+    /// Set by `OpenWindow`; the host process opens the native window on its main thread.
+    pub window_request: Option<bool>,
+    /// A native window is (or was) presenting this session. winit allows one per process.
+    pub window_used: bool,
+    listeners: listeners::Listeners,
     pub botany: crate::botany::State,
     pub particle_panel_open: bool,
     pub character_editor: crate::character_editor::State,
@@ -233,7 +240,8 @@ impl Service {
             return Err(invalid("Remote client does not simulate the local world"));
         }
         if self.network_host.is_none() && self.audio_output.is_none() {
-            return self.advance_botany(ticks);
+            self.advance_botany(ticks)?;
+            return self.dispatch_listeners();
         }
         if !(1..=3600).contains(&ticks)
             || self
@@ -259,6 +267,7 @@ impl Service {
                 self.advance_botany(1)?;
             }
             self.feed_audio()?;
+            self.dispatch_listeners()?;
         }
         Ok(())
     }
@@ -296,6 +305,9 @@ impl Service {
             content_revision: 0,
             documents: Default::default(),
             wind_panel_open: false,
+            window_request: None,
+            window_used: false,
+            listeners: Default::default(),
             character_editor: Default::default(),
             botany: Default::default(),
             particle_panel_open: false,
@@ -466,6 +478,13 @@ impl Service {
         Ok(dest)
     }
     pub fn execute(&mut self, request: Request) -> Result<Reply> {
+        let reply = self.execute_inner(request)?;
+        if let Err(error) = self.dispatch_listeners() {
+            eprintln!("Mechanics listener request failed: {error}");
+        }
+        Ok(reply)
+    }
+    fn execute_inner(&mut self, request: Request) -> Result<Reply> {
         self.engine.guard(request.expected_revision)?;
         if self.engine.inspection_flight_active()
             && matches!(
@@ -489,6 +508,30 @@ impl Service {
             )
         {
             return Err(invalid("Inspection flight is offline only"));
+        }
+        if matches!(
+            &request.command,
+            Command::Mechanics { .. } | Command::Influence { .. } | Command::Programs { .. }
+        ) && (self.remote_client() || self.network_host.is_some())
+        {
+            return Err(invalid(
+                "Mechanics, influence and programs require the offline local world",
+            ));
+        }
+        if (!self.engine.scene.influence.is_empty()
+            || !self.engine.scene.programs.is_empty()
+            || !self.engine.scene.mechanics.is_empty())
+            && matches!(
+                &request.command,
+                Command::StartMultiplayerHost { .. }
+                    | Command::ConnectMultiplayer { .. }
+                    | Command::SetPlanetRuntime { .. }
+                    | Command::LoadPlanetRuntime { .. }
+            )
+        {
+            return Err(invalid(
+                "Mechanics, influence and programs are not yet replicated or planetary",
+            ));
         }
 
         if matches!(
@@ -586,6 +629,16 @@ impl Service {
             Command::Particles { operation } => self.particles_command(operation)?,
             Command::Material { operation } => self.material_command(operation)?,
             Command::Wind { operation } => self.wind_command(operation)?,
+            Command::OpenWindow { editor } => {
+                if self.window_used {
+                    return Err(invalid(
+                        "A native window already presents this session (one per process)",
+                    ));
+                }
+                self.window_request = Some(*editor);
+                json!({"requested":true,"editor":editor,
+                    "note":"The window opens on the host's main thread within a moment; it shares this session"})
+            }
             Command::Botany { operation } => self.botany_command(operation)?,
             Command::InspectCharacterSource { .. }
             | Command::PublishCharacter { .. }
@@ -1689,12 +1742,22 @@ impl Service {
                 width,
                 height,
                 clip,
+                camera,
             } => {
                 self.validate_capture(path, *width, *height)?;
                 if let Some(c)=clip {c.validate()?;if self.engine.planet_active(){return Err(invalid("Explicit capture clipping is for local scenes; preserve the planetary projection"));}}
+                if let Some(c) = camera {
+                    c.validate()?;
+                    if self.engine.planet_active() {
+                        return Err(invalid("A capture camera is for local scenes; the planet view owns its camera"));
+                    }
+                }
                 self.engine.prepare_planet_viewport(*width,*height)?;
                 let mut frame=self.game_frame();
                 if let Some(c)=clip {frame.clip=Some(*c);}
+                if let Some(c) = camera {
+                    frame.camera = c.clone();
+                }
                 let mut reply = self.capture_frame(&frame, path, *width, *height)?;
                 if clip.is_some(){reply.data["clip"]=json!(clip);}
                 reply.data["tick"] = json!(self.engine.simulation.tick);
