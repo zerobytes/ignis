@@ -169,11 +169,7 @@ impl Simulation {
         extra: &[(String, Vec<String>, f32)],
     ) -> BTreeMap<String, (Vec3, Vec<String>, f32)> {
         let mut out = BTreeMap::new();
-        for id in self.mechanics_body_ids() {
-            if let Some(b) = self.mechanics_body(&id) {
-                out.insert(id, b);
-            }
-        }
+        self.mechanics_bodies_into(&mut out);
         // Bodies removed after the event (remove_on_impact) keep their tags and mass.
         for (id, tags, mass) in extra {
             out.entry(id.clone())
@@ -648,7 +644,13 @@ impl Simulation {
     }
     /// Attributes of a holder (profile plus holder overrides), cloned.
     pub(crate) fn influence_attributes(&self, holder: &HolderRef) -> Option<BTreeMap<String, f64>> {
-        let bodies = self.influence_bodies(&[]);
+        // Only a body holder needs its own tags to resolve.
+        let mut bodies = BTreeMap::new();
+        if let HolderRef::Body(id) = holder
+            && let Some(b) = self.mechanics_body(id)
+        {
+            bodies.insert(id.clone(), b);
+        }
         let positions = BTreeMap::new();
         let lookup = LookupStore {
             bodies: &bodies,

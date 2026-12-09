@@ -446,6 +446,20 @@ def cues(show):
     print(json.dumps(show.program(op="hud", actor="jogador"), ensure_ascii=False)[:400])
 
 
+def scale(show):
+    scene = "examples/program-scale.scene.json"
+    show.scene(scene, "escala: 120 atores, 64 auras e rajadas de bolas de fogo", [0, 40, -40], [0, 0, 0])
+    show.wait(1.0)  # as auras passivas pulsam nos vizinhos hostis
+    for volley in range(3):  # 64 bolas por rajada, metade para cada lado
+        for k in range(64):
+            show.program(op="activate", actor=f"a{k:03d}", program="bola", direction=[1 if (k % 12) < 6 else -1, 0, 0.1])
+        show.wait(0.5)
+    show.wait(1.0)
+    i = show.program(op="inspect")
+    print("vivos", json.dumps(i["live"]), "descartados", json.dumps(i["dropped"]))
+    print("perfil por tick (µs)", json.dumps(i["profile"]["tick_us"]))
+
+
 def items(show):
     scene = "examples/program-items.scene.json"
     show.scene(scene, "inventário, espada equipada, flechas e construção", [8, 10, -8], [0, 0.5, 4])
@@ -505,14 +519,14 @@ def ice(show):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("demo", choices=["links", "programs", "ice", "sources", "controls", "flight", "reactions", "values", "melee", "shooting", "summons", "fields", "movement", "items", "cues"])
+    parser.add_argument("demo", choices=["links", "programs", "ice", "sources", "controls", "flight", "reactions", "values", "melee", "shooting", "summons", "fields", "movement", "items", "cues", "scale"])
     parser.add_argument("--binary", type=Path, default=ROOT / "target/debug/ignis")
     parser.add_argument("--pace", type=float, default=1.0)
     parser.add_argument("--check", action="store_true", help="no window; step the clock instead")
     args = parser.parse_args()
     show = Show(args.binary.resolve(), not args.check, args.pace)
     try:
-        {"links": links, "programs": programs, "ice": ice, "sources": sources, "controls": controls, "flight": flight, "reactions": reactions, "values": values, "melee": melee, "shooting": shooting, "summons": summons, "fields": fields, "movement": movement, "items": items, "cues": cues}[args.demo](show)
+        {"links": links, "programs": programs, "ice": ice, "sources": sources, "controls": controls, "flight": flight, "reactions": reactions, "values": values, "melee": melee, "shooting": shooting, "summons": summons, "fields": fields, "movement": movement, "items": items, "cues": cues, "scale": scale}[args.demo](show)
         print("fim", flush=True)
         if not args.check:
             time.sleep(3 * args.pace)

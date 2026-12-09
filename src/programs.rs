@@ -51,13 +51,15 @@ pub const MAX_STAGES: usize = 16;
 pub const MAX_EFFECTS: usize = 8;
 pub const MAX_NEXT: usize = 8;
 pub const MAX_COSTS: usize = 8;
-pub const MAX_GRANTS: usize = 64;
-/// Live executions in the world.
-pub const MAX_EXECUTIONS: usize = 64;
+pub const MAX_GRANTS: usize = 1024;
+/// Live executions in the world (passives included).
+pub const MAX_EXECUTIONS: usize = 1024;
 /// Live stage runs in the world.
-pub const MAX_RUNS: usize = 256;
+pub const MAX_RUNS: usize = 2048;
+/// Live runs one program may keep (`budget.max_live`).
+pub const MAX_LIVE_PER_PROGRAM: usize = 256;
 /// Stage firings per tick in the world; extra firings are dropped and counted.
-pub const MAX_FIRINGS_PER_TICK: usize = 256;
+pub const MAX_FIRINGS_PER_TICK: usize = 1024;
 pub const MAX_TARGETS: usize = 32;
 pub const EVENTS: usize = 1024;
 pub const MAX_PENDING: usize = 64;
@@ -1544,7 +1546,7 @@ impl Program {
                 !(1..=32).contains(&c.max) || !(1..=TICKS).contains(&c.recharge_ticks)
             })
             || !(1..=32).contains(&self.budget.max_depth)
-            || !(1..=MAX_RUNS as u16).contains(&self.budget.max_live)
+            || !(1..=MAX_LIVE_PER_PROGRAM as u16).contains(&self.budget.max_live)
             || !(1..=1024).contains(&self.budget.max_runs)
             || !bounded(self.range, 0., MAX_RANGE)
             || self.requires.status_tags.len() > 8
