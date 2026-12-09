@@ -1,0 +1,848 @@
+//! Sources, loadouts, statuses and displacement of the programs runtime.
+//!
+//! Each tick, before the program step: statuses expire and pulse; their
+//! attribute modifiers are merged into influence. Activations read the
+//! actor's loadout (character grants, equipped slots, held objects, statuses,
+//! or only a form's sources), its blocks and requirements, and run the
+//! program patched by the actor's active sources. Forced motions (dash, push,
+//! pull) and slows are applied just before characters move.
+use super::*;
+use crate::influence::{CauseKind, HolderRef, registry::RawComponent, runtime::Packet, value};
+use crate::programs::{self as pg, EventKind, Heading, Mover, ObjectRef, registry::Move};
+use glam::Vec3;
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(crate) struct StatusInstance {
+    pub id: u64,
+    /// Index in the document's statuses.
+    pub status: usize,
+    pub target: String,
+    pub instigator: Option<String>,
+    pub stacks: u8,
+    pub since: u64,
+    pub until: u64,
+    pub next_pulse: u64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(crate) struct MotionState {
+    pub actor: String,
+    /// Horizontal velocity, m/s.
+    pub velocity: Vec3,
+    pub until: u64,
+}
+
+/// Drawn size and colour overrides of an entity.
+pub(crate) type Visual = (Option<[f32; 3]>, Option<[f32; 3]>);
+
+/// One program an actor may activate now, and where it comes from.
+#[derive(Clone, Debug)]
+pub(crate) struct Granted {
+    pub program: usize,
+    pub source: Option<String>,
+    pub origin: String,
+}
+
+impl Simulation {
+    fn status_def(&self, i: usize) -> &pg::Status {
+        &self.programs.document.statuses[i]
+    }
+    /// Active statuses of an actor, oldest first.
+    pub(crate) fn statuses_of<'a>(
+        &'a self,
+        actor: &'a str,
+    ) -> impl Iterator<Item = (&'a StatusInstance, &'a pg::Status)> + 'a {
+        self.programs
+            .statuses
+            .iter()
+            .filter(move |s| s.target == actor)
+            .map(|s| (s, self.status_def(s.status)))
+    }
+    fn status_tags(&self, actor: &str) -> Vec<String> {
+        self.statuses_of(actor)
+            .flat_map(|(_, d)| d.tags.iter().cloned())
+            .collect()
+    }
+
+    /// Sources an actor holds through grabbed objects: (source, origin).
+    fn held_sources(&self, actor: &str) -> Vec<(String, String)> {
+        let d = &self.programs.document;
+        if d.objects.is_empty() {
+            return vec![];
+        }
+        let mut out = Vec::new();
+        for (object, template, assembly) in self.held_objects(actor) {
+            for o in &d.objects {
+                let hit = match &o.object {
+                    ObjectRef::Template { id } => template.as_deref() == Some(id),
+                    ObjectRef::Assembly { id } => assembly.as_deref() == Some(id),
+                    ObjectRef::Entity { id } => template.is_none() && *id == object,
+                };
+                if hit {
+                    out.push((o.source.clone(), format!("held:{object}")));
+                }
+            }
+        }
+        out
+    }
+
+    /// Every active source of an actor with its origin, highest priority first:
+    /// forms (which replace the rest), statuses, held objects, slots.
+    pub(crate) fn active_sources(&self, actor: &str) -> (Vec<(String, String)>, bool) {
+        let mut forms = Vec::new();
+        let mut statuses = Vec::new();
+        for (_, d) in self.statuses_of(actor) {
+            let into = if d.form.as_ref().is_some_and(|f| f.replace_loadout) {
+                &mut forms
+            } else {
+                &mut statuses
+            };
+            for src in &d.sources {
+                into.push((src.clone(), format!("status:{}", d.id)));
+            }
+        }
+        // Newest form first.
+        forms.reverse();
+        let replaced = self
+            .statuses_of(actor)
+            .any(|(_, d)| d.form.as_ref().is_some_and(|f| f.replace_loadout));
+        let mut out = forms;
+        out.extend(statuses);
+        out.extend(self.held_sources(actor));
+        if let Some(slots) = self.programs.equipped.get(actor) {
+            for (slot, src) in slots {
+                out.push((src.clone(), format!("slot:{slot}")));
+            }
+        }
+        (out, replaced)
+    }
+
+    /// Programs an actor may activate now. A form keeps only its own grants.
+    pub(crate) fn loadout(&self, actor: &str) -> Vec<Granted> {
+        let d = &self.programs.document;
+        let (sources, replaced) = self.active_sources(actor);
+        let mut out = Vec::new();
+        for (src, origin) in &sources {
+            // Under a form only the forms' own sources grant programs.
+            if replaced
+                && !self.statuses_of(actor).any(|(_, s)| {
+                    format!("status:{}", s.id) == *origin
+                        && s.form.as_ref().is_some_and(|f| f.replace_loadout)
+                })
+            {
+                continue;
+            }
+            let Some(source) = d.source(src) else {
+                continue;
+            };
+            for p in &source.programs {
+                if let Some(i) = d.programs.iter().position(|x| x.id == *p) {
+                    out.push(Granted {
+                        program: i,
+                        source: Some(src.clone()),
+                        origin: origin.clone(),
+                    });
+                }
+            }
+        }
+        if !replaced {
+            for g in d.grants.iter().filter(|g| g.entity == actor) {
+                for p in &g.programs {
+                    if let Some(i) = d.programs.iter().position(|x| x.id == *p) {
+                        out.push(Granted {
+                            program: i,
+                            source: None,
+                            origin: "character".into(),
+                        });
+                    }
+                }
+            }
+        }
+        out
+    }
+    pub(crate) fn grant_for(&self, actor: &str, program: usize) -> Option<Granted> {
+        self.loadout(actor)
+            .into_iter()
+            .find(|g| g.program == program)
+    }
+    /// Patches of the actor's sources (forms, statuses, held, slots, all of
+    /// them: talents stay in a form) that target the program, in document order.
+    pub(super) fn patches_for(&self, actor: &str, program: usize) -> Vec<String> {
+        let d = &self.programs.document;
+        let id = &d.programs[program].id;
+        let (sources, _) = self.active_sources(actor);
+        let named: BTreeSet<&str> = sources
+            .iter()
+            .filter_map(|(s, _)| d.source(s))
+            .flat_map(|s| s.patches.iter().map(String::as_str))
+            .collect();
+        d.patches
+            .iter()
+            .filter(|p| p.program == *id && named.contains(p.id.as_str()))
+            .map(|p| p.id.clone())
+            .collect()
+    }
+
+    /// The effective program index for a document program and patches; patched
+    /// variants are built, validated and compiled once.
+    pub(crate) fn program_variant(
+        &mut self,
+        base: usize,
+        patches: &[String],
+    ) -> crate::model::Result<usize> {
+        if patches.is_empty() {
+            return Ok(base);
+        }
+        let key = (base, patches.to_vec());
+        if let Some(k) = self.programs.variants.iter().position(|v| *v == key) {
+            return Ok(self.programs.document.programs.len() + k);
+        }
+        if self.programs.variants.len() >= pg::MAX_PROGRAMS {
+            return Err(crate::model::invalid("At most 64 patched program variants"));
+        }
+        let d = self.programs.document.clone();
+        let list: Vec<&pg::Patch> = patches.iter().filter_map(|p| d.patch(p)).collect();
+        let program = pg::sources::apply(&d.programs[base], &list)?;
+        program.validate(&self.scene)?;
+        let compiled = self.compile_program(&program)?;
+        self.programs.effective.push(program);
+        self.programs.compiled.push(compiled);
+        self.programs.variants.push(key);
+        Ok(self.programs.effective.len() - 1)
+    }
+    /// Restores a saved runtime: variants are rebuilt in their saved order first.
+    pub(crate) fn restore_programs(&mut self, saved: Runtime) -> crate::model::Result<()> {
+        for (base, patches) in saved.variants.clone() {
+            if base >= self.programs.document.programs.len() {
+                return Err(crate::model::invalid(
+                    "Saved programs do not match the scene",
+                ));
+            }
+            self.program_variant(base, &patches)?;
+        }
+        self.programs.restore(saved)
+    }
+
+    /// Why an actor's statuses or requirements stop this program, if they do.
+    pub(crate) fn program_blocked(&self, actor: &str, program: &pg::Program) -> Option<String> {
+        for (_, s) in self.statuses_of(actor) {
+            if s.blocks.all {
+                return Some(format!("blocked:{}", s.id));
+            }
+            if program
+                .tags
+                .iter()
+                .any(|t| s.blocks.program_tags.contains(t))
+            {
+                return Some(format!("blocked:{}", s.id));
+            }
+        }
+        let tags = self.status_tags(actor);
+        if program
+            .requires
+            .status_tags
+            .iter()
+            .any(|t| !tags.contains(t))
+            || program
+                .requires
+                .without_tags
+                .iter()
+                .any(|t| tags.contains(t))
+        {
+            return Some("requirement".into());
+        }
+        None
+    }
+
+    pub(crate) fn push_program_event(&mut self, mut event: pg::Event) {
+        let r = &mut self.programs;
+        if r.events.len() == pg::EVENTS {
+            r.events.pop_front();
+            r.dropped_events += 1;
+        }
+        r.sequence += 1;
+        event.sequence = r.sequence;
+        r.events.push_back(event);
+    }
+    fn status_event(
+        &mut self,
+        kind: EventKind,
+        target: &str,
+        status: &str,
+        reason: Option<String>,
+        instigator: Option<&str>,
+    ) {
+        self.push_program_event(pg::Event {
+            sequence: 0,
+            tick: self.tick,
+            kind,
+            execution: 0,
+            program: String::new(),
+            actor: target.to_string(),
+            stage: None,
+            reason,
+            targets: instigator.iter().map(|s| s.to_string()).collect(),
+            point: None,
+            value: 0.,
+            packets: vec![],
+            source: None,
+            status: Some(status.to_string()),
+        });
+    }
+
+    /// Apply a status (stacking and immunity rules); stuns cancel live executions.
+    pub(crate) fn apply_status(
+        &mut self,
+        target: &str,
+        status: usize,
+        instigator: Option<&str>,
+        ticks: Option<u32>,
+    ) -> bool {
+        let def = self.status_def(status).clone();
+        let alive = self
+            .actor_slot_by_id(target)
+            .is_some_and(|a| !self.vitality.dead(a as usize));
+        if !alive {
+            return false;
+        }
+        let immune = self
+            .statuses_of(target)
+            .find(|(_, s)| s.immune_tags.iter().any(|t| def.tags.contains(t)))
+            .map(|(_, by)| by.id.clone());
+        if let Some(by) = immune {
+            let reason = Some(format!("immune:{by}"));
+            self.status_event(
+                EventKind::StatusRefused,
+                target,
+                &def.id,
+                reason,
+                instigator,
+            );
+            return false;
+        }
+        let tick = self.tick;
+        let until = tick + u64::from(ticks.unwrap_or(def.duration_ticks));
+        if let Some(existing) = self
+            .programs
+            .statuses
+            .iter_mut()
+            .find(|s| s.target == target && s.status == status)
+        {
+            match def.stacking {
+                pg::Stacking::Ignore => return false,
+                pg::Stacking::Refresh => existing.until = until,
+                pg::Stacking::Stack { max } => {
+                    existing.stacks = (existing.stacks + 1).min(max);
+                    existing.until = until;
+                }
+            }
+            existing.instigator = instigator.map(str::to_string);
+            let stacks = existing.stacks;
+            self.status_event(
+                EventKind::StatusApplied,
+                target,
+                &def.id,
+                Some(format!("stacks:{stacks}")),
+                instigator,
+            );
+        } else {
+            if self.programs.statuses.len() >= pg::sources::MAX_STATUS_INSTANCES {
+                self.status_event(
+                    EventKind::StatusRefused,
+                    target,
+                    &def.id,
+                    Some("status_budget".into()),
+                    instigator,
+                );
+                return false;
+            }
+            self.programs.next_status += 1;
+            let every = def.pulse.as_ref().map_or(0, |p| u64::from(p.every_ticks));
+            self.programs.statuses.push(StatusInstance {
+                id: self.programs.next_status,
+                status,
+                target: target.to_string(),
+                instigator: instigator.map(str::to_string),
+                stacks: 1,
+                since: tick,
+                until,
+                next_pulse: tick + every,
+            });
+            self.status_event(EventKind::StatusApplied, target, &def.id, None, instigator);
+        }
+        if def.blocks.all {
+            self.programs.motions.retain(|m| m.actor != target);
+            for i in 0..self.programs.executions.len() {
+                let e = &self.programs.executions[i];
+                if e.actor != target || e.mode == Mode::Done {
+                    continue;
+                }
+                self.programs.executions[i].mode = Mode::Done;
+                let snapshot = e_clone(&self.programs.executions[i]);
+                self.program_event(EventKind::Cancelled, &snapshot, |ev| {
+                    ev.reason = Some(format!("blocked:{}", def.id))
+                });
+            }
+        }
+        true
+    }
+    /// Remove statuses of a target matching a predicate.
+    pub(crate) fn remove_statuses(
+        &mut self,
+        target: &str,
+        reason: &str,
+        matches: impl Fn(&pg::Status) -> bool,
+    ) -> usize {
+        let doc = self.programs.document.clone();
+        let (gone, keep): (Vec<_>, Vec<_>) = std::mem::take(&mut self.programs.statuses)
+            .into_iter()
+            .partition(|s| s.target == target && matches(&doc.statuses[s.status]));
+        self.programs.statuses = keep;
+        for s in &gone {
+            self.status_event(
+                EventKind::StatusRemoved,
+                target,
+                &doc.statuses[s.status].id,
+                Some(reason.into()),
+                None,
+            );
+        }
+        gone.len()
+    }
+
+    /// Expiry and pulses, at the start of the program step.
+    pub(crate) fn step_statuses(&mut self) {
+        let tick = self.tick;
+        let doc = self.programs.document.clone();
+        let expired: Vec<(String, usize)> = self
+            .programs
+            .statuses
+            .iter()
+            .filter(|s| {
+                tick >= s.until
+                    || self
+                        .actor_slot_by_id(&s.target)
+                        .is_none_or(|a| self.vitality.dead(a as usize))
+            })
+            .map(|s| (s.target.clone(), s.status))
+            .collect();
+        for (target, status) in expired {
+            self.remove_statuses(&target, "expired", |s| s.id == doc.statuses[status].id);
+        }
+        let due: Vec<usize> = (0..self.programs.statuses.len())
+            .filter(|&i| {
+                let s = &self.programs.statuses[i];
+                doc.statuses[s.status].pulse.is_some() && tick >= s.next_pulse
+            })
+            .collect();
+        for i in due {
+            let s = self.programs.statuses[i].clone();
+            let pulse = doc.statuses[s.status].pulse.clone().unwrap();
+            self.programs.statuses[i].next_pulse += u64::from(pulse.every_ticks);
+            self.status_pulse(&s, &doc.statuses[s.status].id, &pulse);
+        }
+        self.programs.motions.retain(|m| tick < m.until);
+    }
+    fn status_pulse(&mut self, s: &StatusInstance, id: &str, pulse: &pg::Pulse) {
+        let Some(c) = self.influence.compiled.clone() else {
+            return;
+        };
+        let target = HolderRef::Entity(s.target.clone());
+        let caster = s.instigator.as_ref().map(|i| HolderRef::Entity(i.clone()));
+        let attributes = (
+            caster.as_ref().and_then(|h| self.influence_attributes(h)),
+            self.influence_attributes(&target),
+        );
+        let cx = value::EmitContext {
+            mass: None,
+            relative_speed: None,
+            causer: attributes.0.as_ref(),
+            instigator: attributes.0.as_ref(),
+            target: attributes.1.as_ref(),
+            program: [0., f64::from(s.stacks), 0.],
+            params: None,
+        };
+        let raw: Vec<RawComponent> = pulse
+            .components
+            .iter()
+            .filter_map(|comp| {
+                Some(RawComponent {
+                    amount: value::units(comp.amount.eval(&cx) * f64::from(s.stacks)),
+                    natures: c.natures.mask(&comp.natures).ok()?,
+                    polarity: comp.polarity,
+                    bar: comp.bar.as_ref().and_then(|b| c.bar_index.get(b).copied()),
+                })
+            })
+            .filter(|r| r.amount > 0)
+            .collect();
+        if raw.is_empty() {
+            return;
+        }
+        let packet = Packet {
+            target,
+            causer: caster.clone(),
+            instigator: caster,
+            cause: CauseKind::Ability,
+            emitter: Some(format!("status.{id}")),
+            components: raw,
+            contact: None,
+            relative_speed: None,
+            depth: 0,
+        };
+        let positions = self.influence_positions();
+        let bodies = self.influence_bodies(&[]);
+        let _ = self.resolve_influence(packet, &positions, &bodies, false);
+    }
+
+    /// Merge status attribute modifiers into influence for this tick.
+    pub(crate) fn apply_status_attributes(&mut self) {
+        if !self.influence.is_active() || self.programs.statuses.is_empty() {
+            return;
+        }
+        let doc = self.programs.document.clone();
+        let mut targets: Vec<&str> = self
+            .programs
+            .statuses
+            .iter()
+            .filter(|s| !doc.statuses[s.status].modifiers.is_empty())
+            .map(|s| s.target.as_str())
+            .collect();
+        targets.sort_unstable();
+        targets.dedup();
+        let mut merged = Vec::new();
+        for t in targets {
+            let holder = HolderRef::Entity(t.to_string());
+            let mut attrs = self.influence_attributes(&holder).unwrap_or_default();
+            for s in self.programs.statuses.iter().filter(|s| s.target == t) {
+                for m in &doc.statuses[s.status].modifiers {
+                    let v = attrs.entry(m.attribute.clone()).or_insert(0.);
+                    for _ in 0..s.stacks {
+                        *v = (*v + m.add) * m.multiply;
+                    }
+                }
+            }
+            merged.push((holder, attrs));
+        }
+        for (h, a) in merged {
+            self.influence.linked.insert(h, a);
+        }
+    }
+
+    /// Actors whose statuses forbid movement (stun, root) or who are being moved.
+    pub(crate) fn program_movement_locks(&self) -> crate::actor_set::ActorSet {
+        let mut out = crate::actor_set::ActorSet::EMPTY;
+        if !self.programs.is_active() {
+            return out;
+        }
+        for s in &self.programs.statuses {
+            let b = &self.status_def(s.status).blocks;
+            if (b.all || b.movement)
+                && let Some(a) = self.actor_slot_by_id(&s.target)
+            {
+                out.insert(a as usize);
+            }
+        }
+        for m in &self.programs.motions {
+            if let Some(a) = self.actor_slot_by_id(&m.actor) {
+                out.insert(a as usize);
+            }
+        }
+        out
+    }
+
+    /// Forced motions and slows, right before characters move.
+    pub(crate) fn apply_program_motion(&mut self) {
+        if !self.programs.is_active()
+            || (self.programs.motions.is_empty() && self.programs.statuses.is_empty())
+        {
+            return;
+        }
+        let tick = self.tick;
+        let motions = self.programs.motions.clone();
+        for m in motions.iter().filter(|m| tick < m.until) {
+            self.drive(&m.actor, m.velocity);
+        }
+        let mut slowed: BTreeMap<&str, f32> = BTreeMap::new();
+        for s in &self.programs.statuses {
+            let f = self.status_def(s.status).speed_multiplier;
+            if f < 1. {
+                let e = slowed.entry(s.target.as_str()).or_insert(1.);
+                *e = e.min(f);
+            }
+        }
+        let slowed: Vec<(String, f32)> = slowed
+            .into_iter()
+            .filter(|(a, _)| !motions.iter().any(|m| m.actor == *a))
+            .map(|(a, f)| (a.to_string(), f))
+            .collect();
+        for (actor, f) in slowed {
+            let Some(&h) = self.handles.get(&actor) else {
+                continue;
+            };
+            if let Some(c) = self.character_controllers.get_mut(&actor)
+                && !c.airborne
+            {
+                c.requested_velocity = [c.requested_velocity[0] * f, c.requested_velocity[1] * f];
+                continue;
+            }
+            let b = &mut self.bodies[h];
+            let v = *b.linvel();
+            b.set_linvel(vector![v.x * f, v.y, v.z * f], true);
+        }
+    }
+    /// Set an actor's horizontal velocity for this tick, whatever its body.
+    fn drive(&mut self, actor: &str, v: Vec3) {
+        let Some(&h) = self.handles.get(actor) else {
+            return;
+        };
+        if let Some(c) = self.character_controllers.get_mut(actor)
+            && !c.airborne
+        {
+            c.requested_velocity = [v.x, v.z];
+            return;
+        }
+        let b = &mut self.bodies[h];
+        if b.is_dynamic() {
+            let y = b.linvel().y;
+            b.set_linvel(vector![v.x, y, v.z], true);
+        } else if b.is_kinematic() {
+            let p = *b.translation() + vector![v.x, 0., v.z] * FIXED_DT;
+            b.set_next_kinematic_translation(p);
+        }
+    }
+
+    /// Where an actor could stand at `p`: on ground within `max_drop` below,
+    /// overlapping nothing. Returns the body centre.
+    fn landing(&self, actor: &str, p: Vec3, max_drop: f32) -> Option<Vec3> {
+        let &h = self.handles.get(actor)?;
+        let collider = *self.bodies[h].colliders().first()?;
+        let shape = self.colliders[collider].shared_shape().clone();
+        let half = self
+            .scene
+            .entities
+            .iter()
+            .find(|e| e.id == actor)
+            .map_or(0.9, |e| e.transform.size[1] * 0.5);
+        let mechanics = self.mechanics.rapier_bodies();
+        let predicate = |_: ColliderHandle, c: &Collider| {
+            c.parent().is_none_or(|b| b != h && !mechanics.contains(&b))
+        };
+        let query = self.broad.as_query_pipeline(
+            self.narrow.query_dispatcher(),
+            &self.bodies,
+            &self.colliders,
+            QueryFilter::default()
+                .exclude_sensors()
+                .predicate(&predicate),
+        );
+        let from = p + Vec3::Y * (half + 0.5);
+        let ray = Ray::new(point![from.x, from.y, from.z], vector![0., -1., 0.]);
+        let (_, toi) = query.cast_ray(&ray, half * 2. + 0.5 + max_drop, true)?;
+        let ground = from.y - toi;
+        let centre = Vec3::new(p.x, ground + half + 0.02, p.z);
+        let pose = Isometry::translation(centre.x, centre.y, centre.z);
+        if query.intersect_shape(pose, shape.as_ref()).next().is_some() {
+            return None;
+        }
+        Some(centre)
+    }
+    /// Put an actor at a body centre now.
+    fn place(&mut self, actor: &str, centre: Vec3) {
+        let Some(&h) = self.handles.get(actor) else {
+            return;
+        };
+        let b = &mut self.bodies[h];
+        b.set_translation(vector![centre.x, centre.y, centre.z], true);
+        b.set_linvel(vector![0., 0., 0.], true);
+        if b.is_kinematic() {
+            b.set_next_kinematic_translation(vector![centre.x, centre.y, centre.z]);
+        }
+        if let Some(c) = self.character_controllers.get_mut(actor) {
+            c.vertical_velocity = 0.;
+            c.requested_velocity = [0.; 2];
+        }
+        if let Some(n) = self.navigation.get_mut(actor) {
+            n.idle();
+        }
+    }
+    fn displaced(&mut self, actor: &str, kind: &str, from: Vec3, to: Vec3, by: &str) {
+        self.push_program_event(pg::Event {
+            sequence: 0,
+            tick: self.tick,
+            kind: EventKind::Displaced,
+            execution: 0,
+            program: String::new(),
+            actor: actor.to_string(),
+            stage: None,
+            reason: Some(kind.to_string()),
+            targets: vec![by.to_string()],
+            point: Some(to.to_array()),
+            value: f64::from(from.distance(to)),
+            packets: vec![],
+            source: None,
+            status: None,
+        });
+    }
+
+    /// A displace action of a delivery. Returns false when refused.
+    pub(crate) fn displace(
+        &mut self,
+        caster: &str,
+        who: Mover,
+        motion: &Move,
+        point: Vec3,
+        direction: Vec3,
+        targets: &[String],
+    ) -> bool {
+        let movers: Vec<String> = match who {
+            Mover::Caster => vec![caster.to_string()],
+            Mover::Targets => targets.to_vec(),
+        };
+        let mut moved = false;
+        match motion {
+            Move::Teleport { distance, max_drop } => {
+                for actor in movers {
+                    let Some(start) = self.entity_position(&actor) else {
+                        continue;
+                    };
+                    let flat = Vec3::new(direction.x, 0., direction.z).normalize_or(Vec3::Z);
+                    let goal = match distance {
+                        Some(d) => start + flat * *d,
+                        None => point,
+                    };
+                    // The goal, else the nearest valid spot back towards the start.
+                    let span = Vec3::new(goal.x - start.x, 0., goal.z - start.z);
+                    let steps = (span.length() / 0.5).ceil().clamp(1., 400.) as usize;
+                    let found = (0..steps).find_map(|k| {
+                        let p = goal - span * (k as f32 / steps as f32);
+                        self.landing(&actor, p, *max_drop)
+                    });
+                    match found {
+                        Some(centre) => {
+                            self.place(&actor, centre);
+                            self.displaced(&actor, "teleport", start, centre, caster);
+                            moved = true;
+                        }
+                        None => self.displaced(&actor, "teleport_refused", start, start, caster),
+                    }
+                }
+            }
+            Move::Dash {
+                heading,
+                distance,
+                ticks,
+            } => {
+                let caster_at = self.entity_position(caster).unwrap_or(point);
+                for actor in movers {
+                    if self.programs.motions.len() >= pg::sources::MAX_MOTIONS {
+                        break;
+                    }
+                    if self.statuses_of(&actor).any(|(_, s)| s.blocks.movement) {
+                        continue;
+                    }
+                    let Some(at) = self.entity_position(&actor) else {
+                        continue;
+                    };
+                    let flat = |v: Vec3| Vec3::new(v.x, 0., v.z);
+                    let (dir, room) = match heading {
+                        Heading::Along => (flat(direction), f32::MAX),
+                        Heading::Away => (flat(at - point), f32::MAX),
+                        Heading::Towards => {
+                            (flat(point - at), (flat(point - at).length() - 1.).max(0.))
+                        }
+                        Heading::ToCaster => (
+                            flat(caster_at - at),
+                            (flat(caster_at - at).length() - 1.2).max(0.),
+                        ),
+                    };
+                    let dir = dir.normalize_or(flat(direction).normalize_or(Vec3::Z));
+                    let distance = distance.min(room);
+                    if distance.abs() < 1e-3 {
+                        continue;
+                    }
+                    let seconds = *ticks as f32 * FIXED_DT;
+                    self.programs.motions.retain(|m| m.actor != actor);
+                    self.programs.motions.push(MotionState {
+                        actor: actor.clone(),
+                        velocity: dir * (distance / seconds),
+                        until: self.tick + u64::from(*ticks),
+                    });
+                    if let Some(n) = self.navigation.get_mut(&actor) {
+                        n.idle();
+                    }
+                    self.displaced(&actor, "dash", at, at + dir * distance, caster);
+                    moved = true;
+                }
+            }
+            Move::Swap => {
+                let Some(other) = targets.iter().find(|t| *t != caster) else {
+                    return false;
+                };
+                let (Some(a), Some(b)) =
+                    (self.entity_position(caster), self.entity_position(other))
+                else {
+                    return false;
+                };
+                let other = other.clone();
+                self.place(caster, b);
+                self.place(&other, a);
+                self.displaced(caster, "swap", a, b, caster);
+                self.displaced(&other, "swap", b, a, caster);
+                moved = true;
+            }
+        }
+        moved
+    }
+
+    /// Drawn size and colour of an entity changed by a form or a tint.
+    pub(crate) fn entity_visual(&self, id: &str) -> Option<Visual> {
+        if self.programs.statuses.is_empty() {
+            return None;
+        }
+        let mut size = None;
+        let mut color = None;
+        for (_, d) in self.statuses_of(id) {
+            if let Some(f) = &d.form {
+                size = f.size.or(size);
+                color = f.color.or(color);
+            }
+            if let Some(t) = d.tint {
+                color = Some(t);
+            }
+        }
+        (size.is_some() || color.is_some()).then_some((size, color))
+    }
+
+    pub(crate) fn inspect_loadout(&self, actor: &str) -> serde_json::Value {
+        let d = &self.programs.document;
+        let grants: Vec<_> = self
+            .loadout(actor)
+            .into_iter()
+            .map(|g| {
+                let patches = self.patches_for(actor, g.program);
+                serde_json::json!({
+                    "program": d.programs[g.program].id,
+                    "source": g.source,
+                    "origin": g.origin,
+                    "patches": patches,
+                })
+            })
+            .collect();
+        let statuses: Vec<_> = self
+            .statuses_of(actor)
+            .map(|(s, def)| {
+                serde_json::json!({"status": def.id, "stacks": s.stacks, "until": s.until,
+                    "instigator": s.instigator, "tags": def.tags})
+            })
+            .collect();
+        serde_json::json!({
+            "actor": actor,
+            "grants": grants,
+            "slots": self.programs.equipped.get(actor),
+            "statuses": statuses,
+            "moving": self.programs.motions.iter().any(|m| m.actor == actor),
+            "tick": self.tick,
+        })
+    }
+}

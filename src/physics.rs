@@ -1,6 +1,9 @@
 mod avatar_support;
 mod checkpoint;
 mod gameplay;
+pub(crate) mod influence;
+pub(crate) mod programs;
+pub(crate) mod mechanics;
 mod planet;
 mod player_view;
 mod portable;
@@ -51,6 +54,9 @@ fn player_input(legacy: Input, controls: &[Option<Input>], actor: usize, players
 
 pub struct Simulation {
     pub(crate) wind: wind::Runtime,
+    pub(crate) mechanics: mechanics::Runtime,
+    pub influence: crate::influence::runtime::Runtime,
+    pub(crate) programs: programs::Runtime,
     pub(crate) planet: Option<Box<crate::planet::runtime::World>>,
     pub(crate) physical_surfaces: Vec<crate::surfaces::Surface>,
     surface_bodies: BTreeMap<String, RigidBodyHandle>,
@@ -127,6 +133,9 @@ impl Simulation {
         let routines = crate::npc_routines::Runtime::new(scene, &interactions);
         let mut s = Self {
             wind: Default::default(),
+            mechanics: Default::default(),
+            influence: Default::default(),
+            programs: Default::default(),
             planet: None,
             physical_surfaces: crate::surfaces::prepare(scene),
             surface_bodies: BTreeMap::new(),
@@ -238,6 +247,9 @@ impl Simulation {
         }
         s.insert_surfaces();
         s.insert_aerodynamics();
+        s.insert_mechanics();
+        s.insert_influence();
+        s.insert_programs();
         for point in 0..s.interactions.points.len() {
             if !s.interactions.document.points[point].mutable {
                 continue;
@@ -1089,10 +1101,15 @@ impl Simulation {
                 state.requested_velocity[1]
             ] * FIXED_DT;
             self.character_collisions.clear();
-            let enabled = |_: ColliderHandle, c: &Collider| c.is_enabled();
+            let own = body.colliders().first().copied();
+            let held = &self.mechanics.contact_filter;
+            let enabled = |h: ColliderHandle, c: &Collider| {
+                c.is_enabled() && own.is_none_or(|o| !held.excludes(o, h))
+            };
             let filter = QueryFilter::default()
                 .exclude_rigid_body(body_handle)
                 .exclude_sensors()
+                .groups(collider.collision_groups())
                 .predicate(&enabled);
             let movement = controller.move_shape(
                 FIXED_DT,
@@ -1197,6 +1214,10 @@ impl Simulation {
             .cleanup(&self.actors, &self.vitality, self.tick);
         self.vitality.state.died_this_tick = crate::actor_set::ActorSet::EMPTY;
         self.vitality.state.revived_this_tick = crate::actor_set::ActorSet::EMPTY;
+        self.propagate_link_attributes();
+        self.apply_status_attributes();
+        self.step_influence();
+        self.step_programs();
         if !self.routines.is_empty() {
             for (actor, &index) in self.actors.actors.iter().enumerate() {
                 if self.vitality.dead(actor) {
@@ -1286,6 +1307,7 @@ impl Simulation {
                 scene: &self.scene,
                 spatial: Some(&self.combat_spatial),
                 vitality: &mut self.vitality,
+                influence: &mut self.influence,
                 actors: &self.actors,
                 positions,
                 npcs: &self.npcs,
@@ -1354,8 +1376,9 @@ impl Simulation {
         self.interactions
             .cleanup(&self.actors, &self.vitality, self.tick);
         self.process_routines(positions);
-        let locks =
-            self.abilities.movement_locks() | self.interactions.movement_locks(&self.actors);
+        let locks = self.abilities.movement_locks()
+            | self.interactions.movement_locks(&self.actors)
+            | self.program_movement_locks();
         for (a, &index) in self.actors.actors.iter().enumerate() {
             if !positions.contains_key(&self.scene.entities[index as usize].id) {
                 continue;
@@ -1846,6 +1869,7 @@ impl Simulation {
             body.set_next_kinematic_translation(m.target.into());
             Some((entity_index, airborne, collider, enabled))
         });
+        self.apply_program_motion();
         self.move_ground_characters();
         let positions = &position_snapshot;
         let substeps = if self.wind.bodies.is_empty() {
@@ -1854,6 +1878,7 @@ impl Simulation {
             self.scene.wind.substeps
         };
         self.prepare_wind_kinematics(substeps);
+        self.mechanics_before_step();
         for substep in 0..substeps {
             if !self.wind.bodies.is_empty() {
                 self.advance_wind_kinematics(substep, substeps);
@@ -1876,7 +1901,7 @@ impl Simulation {
                 &mut self.impulse,
                 &mut self.multibody,
                 &mut self.ccd,
-                &(),
+                &self.mechanics.contact_filter,
                 &(),
             );
         }
@@ -1908,6 +1933,7 @@ impl Simulation {
             }
         }
         self.tick += 1;
+        self.mechanics_after_step();
         for (a, &index) in self.actors.actors.iter().enumerate() {
             if !positions.contains_key(&self.scene.entities[index as usize].id) {
                 continue;

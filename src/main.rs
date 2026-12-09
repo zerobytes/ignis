@@ -221,6 +221,7 @@ fn main() -> anyhow::Result<()> {
     }
     let service = Arc::new(Mutex::new(service));
     if window {
+        service.lock().unwrap().window_used = true;
         if mcp {
             let shared = service.clone();
             std::thread::spawn(move || {
@@ -252,7 +253,7 @@ fn main() -> anyhow::Result<()> {
                 if !s.engine.playing {
                     let _ = s.poll_network();
                 }
-                if s.engine.playing {
+                if s.engine.playing && !s.window_used {
                     accumulator += elapsed;
                     while accumulator >= ignis::model::FIXED_DT {
                         if s.advance(1).is_err() {
@@ -288,7 +289,43 @@ fn main() -> anyhow::Result<()> {
                 }
             }
         } else {
-            ignis::mcp::serve(std::io::stdin().lock(), std::io::stdout().lock(), service)
+            // MCP runs on its own thread so this main thread can host a native
+            // window later (winit requires the main thread on macOS).
+            let done = Arc::new(AtomicBool::new(false));
+            let transport = {
+                let shared = service.clone();
+                let done = done.clone();
+                std::thread::spawn(move || {
+                    let result = ignis::mcp::serve(
+                        std::io::stdin().lock(),
+                        std::io::stdout().lock(),
+                        shared,
+                    );
+                    done.store(true, Ordering::Relaxed);
+                    result
+                })
+            };
+            loop {
+                std::thread::sleep(Duration::from_millis(30));
+                let request = service.lock().unwrap().window_request.take();
+                if let Some(editor) = request {
+                    service.lock().unwrap().window_used = true;
+                    let shown = if editor {
+                        ignis::editor_window::run(service.clone())
+                    } else {
+                        ignis::window::run(service.clone())
+                    };
+                    if let Err(e) = shown {
+                        eprintln!("Native window: {e}");
+                    }
+                }
+                if done.load(Ordering::Relaxed) {
+                    break;
+                }
+            }
+            transport
+                .join()
+                .map_err(|_| anyhow::anyhow!("MCP transport thread panicked"))?
                 .map_err(anyhow::Error::from)
         };
         stop.store(true, Ordering::Relaxed);

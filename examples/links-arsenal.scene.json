@@ -1,0 +1,1499 @@
+{
+ "version": 142,
+ "name": "links-arsenal",
+ "npc_capacity": 16,
+ "camera": {
+  "position": [
+   4,
+   8,
+   -14
+  ],
+  "target": [
+   0,
+   1,
+   0
+  ],
+  "fov_degrees": 55.0
+ },
+ "light": {
+  "direction": [
+   -0.5,
+   -1.0,
+   -0.3
+  ],
+  "ambient": 0.32
+ },
+ "recipe": null,
+ "entities": [
+  {
+   "id": "floor",
+   "name": "floor",
+   "transform": {
+    "position": [
+     0,
+     -0.25,
+     0
+    ],
+    "size": [
+     60,
+     0.5,
+     60
+    ]
+   },
+   "color": [
+    0.13,
+    0.19,
+    0.25
+   ],
+   "body": "fixed"
+  },
+  {
+   "id": "pilar",
+   "name": "pilar",
+   "transform": {
+    "position": [
+     -16,
+     1.5,
+     0
+    ],
+    "size": [
+     1,
+     3,
+     1
+    ]
+   },
+   "color": [
+    0.35,
+    0.33,
+    0.3
+   ],
+   "body": "fixed"
+  },
+  {
+   "id": "guerreiro",
+   "name": "guerreiro",
+   "transform": {
+    "position": [
+     0,
+     0.9,
+     0
+    ],
+    "size": [
+     0.6,
+     1.8,
+     0.6
+    ]
+   },
+   "color": [
+    0.4,
+    0.55,
+    1.0
+   ],
+   "body": "npc",
+   "npc": {
+    "objectives": [
+     {
+      "priority": 1,
+      "when": "always",
+      "action": {
+       "kind": "wait"
+      }
+     }
+    ],
+    "surface": "floor",
+    "speed": 2.0,
+    "stop_distance": 1.0,
+    "enabled": true,
+    "awareness": {
+     "mode": "perceptive",
+     "vision_range": 4.0,
+     "fov_degrees": 150.0,
+     "initial_facing_degrees": 0.0,
+     "memory_ticks": 90,
+     "search_ticks": 120,
+     "search_turn_degrees_per_second": 90.0,
+     "hearing": {
+      "range": 12.0
+     }
+    }
+   },
+   "vitality": {
+    "initial": 100,
+    "maximum": 100,
+    "scale": 1
+   },
+   "faction": "herois"
+  },
+  {
+   "id": "orc_nunchaku",
+   "name": "orc nunchaku",
+   "transform": {
+    "position": [
+     0.3,
+     0.9,
+     1.15
+    ],
+    "size": [
+     0.6,
+     1.8,
+     0.6
+    ]
+   },
+   "color": [
+    0.4,
+    0.7,
+    0.3
+   ],
+   "body": "npc",
+   "npc": {
+    "objectives": [
+     {
+      "priority": 1,
+      "when": "always",
+      "action": {
+       "kind": "wait"
+      }
+     }
+    ],
+    "surface": "floor",
+    "speed": 2.0,
+    "stop_distance": 1.0,
+    "enabled": true,
+    "awareness": {
+     "mode": "perceptive",
+     "vision_range": 4.0,
+     "fov_degrees": 150.0,
+     "initial_facing_degrees": 0.0,
+     "memory_ticks": 90,
+     "search_ticks": 120,
+     "search_turn_degrees_per_second": 90.0,
+     "hearing": {
+      "range": 12.0
+     }
+    }
+   },
+   "vitality": {
+    "initial": 100,
+    "maximum": 100,
+    "scale": 1
+   },
+   "faction": "orcs"
+  },
+  {
+   "id": "lutador",
+   "name": "lutador",
+   "transform": {
+    "position": [
+     8,
+     0.9,
+     0
+    ],
+    "size": [
+     0.6,
+     1.8,
+     0.6
+    ]
+   },
+   "color": [
+    0.4,
+    0.55,
+    1.0
+   ],
+   "body": "npc",
+   "npc": {
+    "objectives": [
+     {
+      "priority": 1,
+      "when": "always",
+      "action": {
+       "kind": "wait"
+      }
+     }
+    ],
+    "surface": "floor",
+    "speed": 2.0,
+    "stop_distance": 1.0,
+    "enabled": true,
+    "awareness": {
+     "mode": "perceptive",
+     "vision_range": 4.0,
+     "fov_degrees": 150.0,
+     "initial_facing_degrees": 0.0,
+     "memory_ticks": 90,
+     "search_ticks": 120,
+     "search_turn_degrees_per_second": 90.0,
+     "hearing": {
+      "range": 12.0
+     }
+    }
+   },
+   "vitality": {
+    "initial": 100,
+    "maximum": 100,
+    "scale": 1
+   },
+   "faction": "herois"
+  },
+  {
+   "id": "orc_cadeira",
+   "name": "orc cadeira",
+   "transform": {
+    "position": [
+     8.3,
+     0.9,
+     1.2
+    ],
+    "size": [
+     0.6,
+     1.8,
+     0.6
+    ]
+   },
+   "color": [
+    0.4,
+    0.7,
+    0.3
+   ],
+   "body": "npc",
+   "npc": {
+    "objectives": [
+     {
+      "priority": 1,
+      "when": "always",
+      "action": {
+       "kind": "wait"
+      }
+     }
+    ],
+    "surface": "floor",
+    "speed": 2.0,
+    "stop_distance": 1.0,
+    "enabled": true,
+    "awareness": {
+     "mode": "perceptive",
+     "vision_range": 4.0,
+     "fov_degrees": 150.0,
+     "initial_facing_degrees": 0.0,
+     "memory_ticks": 90,
+     "search_ticks": 120,
+     "search_turn_degrees_per_second": 90.0,
+     "hearing": {
+      "range": 12.0
+     }
+    }
+   },
+   "vitality": {
+    "initial": 100,
+    "maximum": 100,
+    "scale": 1
+   },
+   "faction": "orcs"
+  },
+  {
+   "id": "cadeira",
+   "name": "cadeira",
+   "transform": {
+    "position": [
+     8.7,
+     0.45,
+     -0.6
+    ],
+    "size": [
+     0.45,
+     0.9,
+     0.45
+    ]
+   },
+   "color": [
+    0.55,
+    0.35,
+    0.2
+   ],
+   "body": "dynamic"
+  },
+  {
+   "id": "ninja",
+   "name": "ninja",
+   "transform": {
+    "position": [
+     -8,
+     0.9,
+     0
+    ],
+    "size": [
+     0.6,
+     1.8,
+     0.6
+    ]
+   },
+   "color": [
+    0.4,
+    0.55,
+    1.0
+   ],
+   "body": "npc",
+   "npc": {
+    "objectives": [
+     {
+      "priority": 1,
+      "when": "always",
+      "action": {
+       "kind": "wait"
+      }
+     }
+    ],
+    "surface": "floor",
+    "speed": 2.0,
+    "stop_distance": 1.0,
+    "enabled": true,
+    "awareness": {
+     "mode": "perceptive",
+     "vision_range": 4.0,
+     "fov_degrees": 150.0,
+     "initial_facing_degrees": 0.0,
+     "memory_ticks": 90,
+     "search_ticks": 120,
+     "search_turn_degrees_per_second": 90.0,
+     "hearing": {
+      "range": 12.0
+     }
+    }
+   },
+   "vitality": {
+    "initial": 100,
+    "maximum": 100,
+    "scale": 1
+   },
+   "faction": "herois"
+  },
+  {
+   "id": "orc_kusarigama",
+   "name": "orc kusarigama",
+   "transform": {
+    "position": [
+     -7.6,
+     0.9,
+     4.6
+    ],
+    "size": [
+     0.6,
+     1.8,
+     0.6
+    ]
+   },
+   "color": [
+    0.4,
+    0.7,
+    0.3
+   ],
+   "body": "npc",
+   "npc": {
+    "objectives": [
+     {
+      "priority": 1,
+      "when": "always",
+      "action": {
+       "kind": "wait"
+      }
+     }
+    ],
+    "surface": "floor",
+    "speed": 2.0,
+    "stop_distance": 1.0,
+    "enabled": true,
+    "awareness": {
+     "mode": "perceptive",
+     "vision_range": 4.0,
+     "fov_degrees": 150.0,
+     "initial_facing_degrees": 0.0,
+     "memory_ticks": 90,
+     "search_ticks": 120,
+     "search_turn_degrees_per_second": 90.0,
+     "hearing": {
+      "range": 12.0
+     }
+    }
+   },
+   "vitality": {
+    "initial": 100,
+    "maximum": 100,
+    "scale": 1
+   },
+   "faction": "orcs"
+  },
+  {
+   "id": "pescador",
+   "name": "pescador",
+   "transform": {
+    "position": [
+     0,
+     0.9,
+     -8
+    ],
+    "size": [
+     0.6,
+     1.8,
+     0.6
+    ]
+   },
+   "color": [
+    0.4,
+    0.55,
+    1.0
+   ],
+   "body": "npc",
+   "npc": {
+    "objectives": [
+     {
+      "priority": 1,
+      "when": "always",
+      "action": {
+       "kind": "wait"
+      }
+     }
+    ],
+    "surface": "floor",
+    "speed": 2.0,
+    "stop_distance": 1.0,
+    "enabled": true,
+    "awareness": {
+     "mode": "perceptive",
+     "vision_range": 4.0,
+     "fov_degrees": 150.0,
+     "initial_facing_degrees": 0.0,
+     "memory_ticks": 90,
+     "search_ticks": 120,
+     "search_turn_degrees_per_second": 90.0,
+     "hearing": {
+      "range": 12.0
+     }
+    }
+   },
+   "vitality": {
+    "initial": 100,
+    "maximum": 100,
+    "scale": 1
+   },
+   "faction": "herois"
+  },
+  {
+   "id": "mago",
+   "name": "mago",
+   "transform": {
+    "position": [
+     8,
+     0.9,
+     -8
+    ],
+    "size": [
+     0.6,
+     1.8,
+     0.6
+    ]
+   },
+   "color": [
+    0.4,
+    0.55,
+    1.0
+   ],
+   "body": "npc",
+   "npc": {
+    "objectives": [
+     {
+      "priority": 1,
+      "when": "always",
+      "action": {
+       "kind": "wait"
+      }
+     }
+    ],
+    "surface": "floor",
+    "speed": 2.0,
+    "stop_distance": 1.0,
+    "enabled": true,
+    "awareness": {
+     "mode": "perceptive",
+     "vision_range": 4.0,
+     "fov_degrees": 150.0,
+     "initial_facing_degrees": 0.0,
+     "memory_ticks": 90,
+     "search_ticks": 120,
+     "search_turn_degrees_per_second": 90.0,
+     "hearing": {
+      "range": 12.0
+     }
+    }
+   },
+   "vitality": {
+    "initial": 100,
+    "maximum": 100,
+    "scale": 1
+   },
+   "faction": "herois"
+  },
+  {
+   "id": "orc_anel",
+   "name": "orc anel",
+   "transform": {
+    "position": [
+     8,
+     0.9,
+     -6.8
+    ],
+    "size": [
+     0.6,
+     1.8,
+     0.6
+    ]
+   },
+   "color": [
+    0.4,
+    0.7,
+    0.3
+   ],
+   "body": "npc",
+   "npc": {
+    "objectives": [
+     {
+      "priority": 1,
+      "when": "always",
+      "action": {
+       "kind": "wait"
+      }
+     }
+    ],
+    "surface": "floor",
+    "speed": 2.0,
+    "stop_distance": 1.0,
+    "enabled": true,
+    "awareness": {
+     "mode": "perceptive",
+     "vision_range": 4.0,
+     "fov_degrees": 150.0,
+     "initial_facing_degrees": 0.0,
+     "memory_ticks": 90,
+     "search_ticks": 120,
+     "search_turn_degrees_per_second": 90.0,
+     "hearing": {
+      "range": 12.0
+     }
+    }
+   },
+   "vitality": {
+    "initial": 100,
+    "maximum": 100,
+    "scale": 1
+   },
+   "faction": "orcs"
+  }
+ ],
+ "faction_relations": [
+  {
+   "from": "herois",
+   "to": "orcs",
+   "attitude": "hostile"
+  },
+  {
+   "from": "orcs",
+   "to": "herois",
+   "attitude": "hostile"
+  }
+ ],
+ "spatial_network": {
+  "nodes": [],
+  "links": []
+ },
+ "mechanics": {
+  "version": 2,
+  "media": [
+   {
+    "id": "lago",
+    "tags": [
+     "agua"
+    ],
+    "min": [
+     -6,
+     -0.5,
+     -26
+    ],
+    "max": [
+     6,
+     0.3,
+     -11
+    ],
+    "density": 1000,
+    "drag_coefficient": 1.2
+   }
+  ],
+  "body_templates": [
+   {
+    "id": "bastao",
+    "tags": [
+     "arma"
+    ],
+    "shape": {
+     "kind": "box",
+     "half_extents": [
+      0.02,
+      0.02,
+      0.15
+     ]
+    },
+    "mass_kg": 0.3,
+    "friction": 0.5,
+    "impact_event_speed": 2.0,
+    "color": [
+     0.45,
+     0.3,
+     0.15
+    ]
+   },
+   {
+    "id": "lamina",
+    "tags": [
+     "lamina"
+    ],
+    "shape": {
+     "kind": "box",
+     "half_extents": [
+      0.01,
+      0.04,
+      0.12
+     ]
+    },
+    "mass_kg": 0.5,
+    "stick_on_impact": true,
+    "impact_event_speed": 2.0,
+    "color": [
+     0.8,
+     0.8,
+     0.85
+    ]
+   },
+   {
+    "id": "cabo",
+    "tags": [
+     "vara"
+    ],
+    "shape": {
+     "kind": "box",
+     "half_extents": [
+      0.02,
+      0.02,
+      0.4
+     ]
+    },
+    "mass_kg": 0.3,
+    "color": [
+     0.3,
+     0.2,
+     0.1
+    ]
+   },
+   {
+    "id": "ponta",
+    "tags": [
+     "vara"
+    ],
+    "shape": {
+     "kind": "box",
+     "half_extents": [
+      0.01,
+      0.01,
+      0.5
+     ]
+    },
+    "mass_kg": 0.08,
+    "color": [
+     0.5,
+     0.4,
+     0.2
+    ]
+   },
+   {
+    "id": "boia",
+    "tags": [
+     "boia"
+    ],
+    "shape": {
+     "kind": "sphere",
+     "radius": 0.04
+    },
+    "mass_kg": 0.02,
+    "rest_speed": 0.05,
+    "color": [
+     1.0,
+     0.3,
+     0.2
+    ]
+   },
+   {
+    "id": "anzol",
+    "tags": [
+     "anzol"
+    ],
+    "shape": {
+     "kind": "sphere",
+     "radius": 0.015
+    },
+    "mass_kg": 0.03,
+    "drag_coefficient": 0.5,
+    "restitution": 0.1,
+    "rest_speed": 0.35,
+    "color": [
+     0.75,
+     0.75,
+     0.8
+    ]
+   },
+   {
+    "id": "anel",
+    "tags": [
+     "anel"
+    ],
+    "shape": {
+     "kind": "sphere",
+     "radius": 0.015
+    },
+    "mass_kg": 0.01,
+    "color": [
+     0.95,
+     0.8,
+     0.2
+    ]
+   }
+  ],
+  "bodies": [
+   {
+    "id": "anel",
+    "template": "anel",
+    "position": [
+     7.7,
+     0.9,
+     -7.8
+    ]
+   }
+  ],
+  "sockets": [
+   {
+    "entity": "guerreiro",
+    "name": "mao",
+    "offset": [
+     0.3,
+     0.3,
+     0.35
+    ]
+   },
+   {
+    "entity": "lutador",
+    "name": "mao",
+    "offset": [
+     0.3,
+     0.5,
+     0.35
+    ]
+   },
+   {
+    "entity": "ninja",
+    "name": "mao",
+    "offset": [
+     0.3,
+     0.3,
+     0.3
+    ]
+   },
+   {
+    "entity": "pescador",
+    "name": "mao",
+    "offset": [
+     0.3,
+     0.4,
+     -0.35
+    ]
+   },
+   {
+    "entity": "mago",
+    "name": "mao_esquerda",
+    "offset": [
+     -0.3,
+     0.0,
+     0.2
+    ]
+   }
+  ],
+  "link_templates": [
+   {
+    "id": "pegada",
+    "tags": [
+     "pegada"
+    ],
+    "propagate": [
+     {
+      "attributes": [
+       "forca"
+      ],
+      "direction": "start_to_end"
+     }
+    ],
+    "bend": {
+     "kind": "locked"
+    },
+    "twist": {
+     "kind": "locked"
+    }
+   },
+   {
+    "id": "haste",
+    "tags": [
+     "pegada"
+    ],
+    "distance": {
+     "min": 0.55,
+     "max": 0.55
+    },
+    "propagate": [
+     {
+      "attributes": [
+       "forca"
+      ],
+      "direction": "start_to_end"
+     }
+    ]
+   },
+   {
+    "id": "corrente_curta",
+    "tags": [
+     "corrente"
+    ],
+    "segments": 8,
+    "distance": {
+     "max": 0.25
+    },
+    "linear_density": 0.2,
+    "radius": 0.008,
+    "propagate": [
+     {
+      "attributes": [
+       "forca"
+      ],
+      "direction": "both"
+     }
+    ],
+    "color": [
+     0.6,
+     0.6,
+     0.62
+    ]
+   },
+   {
+    "id": "corrente_longa",
+    "tags": [
+     "corrente"
+    ],
+    "segments": 24,
+    "distance": {
+     "max": 12
+    },
+    "reel": {
+     "min": 0.8,
+     "max": 12
+    },
+    "linear_density": 0.02,
+    "radius": 0.008,
+    "color": [
+     0.6,
+     0.6,
+     0.62
+    ]
+   },
+   {
+    "id": "flexao",
+    "tags": [
+     "vara"
+    ],
+    "hinge_axis": [
+     1,
+     0,
+     0
+    ],
+    "twist": {
+     "kind": "limit",
+     "min_degrees": -25,
+     "max_degrees": 25
+    },
+    "spring": {
+     "stiffness": 15,
+     "damping": 0.5,
+     "target": 0
+    }
+   },
+   {
+    "id": "linha",
+    "tags": [
+     "linha"
+    ],
+    "segments": 40,
+    "distance": {
+     "max": 25
+    },
+    "reel": {
+     "min": 0.5,
+     "max": 30
+    },
+    "linear_density": 0.002,
+    "stretch_compliance": 0.0001,
+    "radius": 0.004,
+    "material_density": 1150,
+    "break_force": 120,
+    "color": [
+     0.9,
+     0.9,
+     0.85
+    ]
+   },
+   {
+    "id": "usar",
+    "tags": [
+     "usar"
+    ],
+    "propagate": [
+     {
+      "attributes": [
+       "poder"
+      ],
+      "direction": "end_to_start"
+     }
+    ],
+    "bend": {
+     "kind": "locked"
+    },
+    "twist": {
+     "kind": "locked"
+    }
+   }
+  ],
+  "links": [
+   {
+    "id": "anel_no_dedo",
+    "template": "usar",
+    "start": {
+     "kind": "socket",
+     "entity": "mago",
+     "name": "mao_esquerda"
+    },
+    "end": {
+     "kind": "body",
+     "id": "anel"
+    }
+   }
+  ],
+  "assemblies": [
+   {
+    "id": "nunchaku",
+    "tags": [
+     "arma"
+    ],
+    "parts": [
+     {
+      "id": "bastao1",
+      "template": "bastao"
+     },
+     {
+      "id": "bastao2",
+      "template": "bastao",
+      "offset": [
+       0,
+       0,
+       0.55
+      ]
+     }
+    ],
+    "links": [
+     {
+      "id": "corrente",
+      "template": "corrente_curta",
+      "start": {
+       "kind": "body",
+       "id": "bastao1",
+       "offset": [
+        0,
+        0,
+        0.15
+       ]
+      },
+      "end": {
+       "kind": "body",
+       "id": "bastao2",
+       "offset": [
+        0,
+        0,
+        -0.15
+       ]
+      }
+     }
+    ],
+    "grip": {
+     "part": "bastao1",
+     "offset": [
+      0,
+      0,
+      -0.12
+     ]
+    }
+   },
+   {
+    "id": "kusarigama",
+    "tags": [
+     "arma"
+    ],
+    "parts": [
+     {
+      "id": "lamina",
+      "template": "lamina"
+     }
+    ]
+   },
+   {
+    "id": "vara_pesca",
+    "tags": [
+     "vara"
+    ],
+    "parts": [
+     {
+      "id": "cabo",
+      "template": "cabo"
+     },
+     {
+      "id": "ponta",
+      "template": "ponta",
+      "offset": [
+       0,
+       0,
+       0.9
+      ]
+     },
+     {
+      "id": "boia",
+      "template": "boia",
+      "offset": [
+       0,
+       0,
+       1.6
+      ]
+     },
+     {
+      "id": "anzol",
+      "template": "anzol",
+      "offset": [
+       0,
+       0,
+       1.9
+      ]
+     }
+    ],
+    "links": [
+     {
+      "id": "flexao",
+      "template": "flexao",
+      "start": {
+       "kind": "body",
+       "id": "cabo",
+       "offset": [
+        0,
+        0,
+        0.4
+       ]
+      },
+      "end": {
+       "kind": "body",
+       "id": "ponta",
+       "offset": [
+        0,
+        0,
+        -0.5
+       ]
+      }
+     },
+     {
+      "id": "linha",
+      "template": "linha",
+      "start": {
+       "kind": "body",
+       "id": "ponta",
+       "offset": [
+        0,
+        0,
+        0.5
+       ]
+      },
+      "end": {
+       "kind": "body",
+       "id": "anzol"
+      },
+      "length": 25,
+      "attachments": [
+       {
+        "body": "boia",
+        "at": 0.2,
+        "slide": true
+       }
+      ]
+     }
+    ],
+    "grip": {
+     "part": "cabo",
+     "offset": [
+      0,
+      0,
+      -0.3
+     ]
+    }
+   }
+  ],
+  "instances": [
+   {
+    "id": "nunchaku",
+    "assembly": "nunchaku",
+    "position": [
+     1.2,
+     0.05,
+     0.2
+    ]
+   },
+   {
+    "id": "vara",
+    "assembly": "vara_pesca",
+    "position": [
+     1.5,
+     0.05,
+     -8
+    ],
+    "rotation": [
+     0,
+     180,
+     0
+    ]
+   }
+  ]
+ },
+ "influence": {
+  "version": 1,
+  "natures": [
+   "impacto",
+   "corte",
+   "soco"
+  ],
+  "bars": [
+   {
+    "id": "vida",
+    "storage": {
+     "kind": "vitality"
+    }
+   }
+  ],
+  "profiles": [
+   {
+    "id": "ser",
+    "bars": [
+     "vida"
+    ],
+    "default_bar": "vida"
+   },
+   {
+    "id": "forte",
+    "bars": [
+     "vida"
+    ],
+    "default_bar": "vida",
+    "attributes": {
+     "forca": 2.0
+    }
+   },
+   {
+    "id": "mago",
+    "bars": [
+     "vida"
+    ],
+    "default_bar": "vida",
+    "attributes": {
+     "poder": 1.0
+    }
+   },
+   {
+    "id": "arma",
+    "emitters": [
+     {
+      "id": "golpe",
+      "when": {
+       "kind": "contact",
+       "min_speed": 3.0
+      },
+      "other_tags": [],
+      "components": [
+       {
+        "natures": [
+         "impacto"
+        ],
+        "amount": {
+         "kind": "product",
+         "terms": [
+          {
+           "kind": "literal",
+           "value": 0.5
+          },
+          {
+           "kind": "context",
+           "name": "kinetic_energy"
+          },
+          {
+           "kind": "attribute",
+           "name": "forca",
+           "default": 1
+          }
+         ]
+        }
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "anel",
+    "attributes": {
+     "poder": 0.5
+    }
+   }
+  ],
+  "holders": [
+   {
+    "subject": {
+     "kind": "entity",
+     "id": "guerreiro"
+    },
+    "profile": "forte"
+   },
+   {
+    "subject": {
+     "kind": "entity",
+     "id": "orc_nunchaku"
+    },
+    "profile": "ser"
+   },
+   {
+    "subject": {
+     "kind": "entity",
+     "id": "lutador"
+    },
+    "profile": "forte"
+   },
+   {
+    "subject": {
+     "kind": "entity",
+     "id": "orc_cadeira"
+    },
+    "profile": "ser"
+   },
+   {
+    "subject": {
+     "kind": "entity",
+     "id": "ninja"
+    },
+    "profile": "ser"
+   },
+   {
+    "subject": {
+     "kind": "entity",
+     "id": "orc_kusarigama"
+    },
+    "profile": "ser"
+   },
+   {
+    "subject": {
+     "kind": "entity",
+     "id": "pescador"
+    },
+    "profile": "ser"
+   },
+   {
+    "subject": {
+     "kind": "entity",
+     "id": "mago"
+    },
+    "profile": "mago"
+   },
+   {
+    "subject": {
+     "kind": "entity",
+     "id": "orc_anel"
+    },
+    "profile": "ser"
+   },
+   {
+    "subject": {
+     "kind": "body_tag",
+     "tag": "arma"
+    },
+    "profile": "arma"
+   },
+   {
+    "subject": {
+     "kind": "entity",
+     "id": "cadeira"
+    },
+    "profile": "arma"
+   },
+   {
+    "subject": {
+     "kind": "body_tag",
+     "tag": "anel"
+    },
+    "profile": "anel"
+   }
+  ]
+ },
+ "programs": {
+  "version": 1,
+  "programs": [
+   {
+    "id": "kusarigama",
+    "range": 20,
+    "cooldown": {
+     "ticks": 30
+    },
+    "stages": [
+     {
+      "id": "lancar",
+      "when": {
+       "kind": "start"
+      },
+      "select": {
+       "kind": "direction"
+      },
+      "carrier": {
+       "kind": "assembly",
+       "assembly": "kusarigama",
+       "speed": {
+        "kind": "literal",
+        "value": 18
+       },
+       "pitch_degrees": 6,
+       "offset": [
+        0,
+        0.4,
+        0
+       ],
+       "tether": {
+        "template": "corrente_longa",
+        "part": "lamina",
+        "socket": "mao"
+       }
+      },
+      "next": [
+       "puxar_alvo",
+       "puxar_a_si"
+      ]
+     },
+     {
+      "id": "puxar_alvo",
+      "when": {
+       "kind": "impact",
+       "hit": "actor"
+      },
+      "effects": [
+       {
+        "kind": "influence",
+        "components": [
+         {
+          "natures": [
+           "corte"
+          ],
+          "polarity": "subtract",
+          "amount": {
+           "kind": "literal",
+           "value": 15
+          }
+         }
+        ]
+       },
+       {
+        "kind": "reel",
+        "stage": "lancar",
+        "speed": 5
+       }
+      ]
+     },
+     {
+      "id": "puxar_a_si",
+      "when": {
+       "kind": "impact",
+       "hit": "surface"
+      },
+      "effects": [
+       {
+        "kind": "reel",
+        "stage": "lancar",
+        "speed": 5
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "soco",
+    "range": 3,
+    "stages": [
+     {
+      "id": "golpe",
+      "when": {
+       "kind": "start"
+      },
+      "select": {
+       "kind": "target"
+      },
+      "effects": [
+       {
+        "kind": "influence",
+        "components": [
+         {
+          "natures": [
+           "soco"
+          ],
+          "polarity": "subtract",
+          "amount": {
+           "kind": "product",
+           "terms": [
+            {
+             "kind": "literal",
+             "value": 10
+            },
+            {
+             "kind": "attribute",
+             "name": "poder",
+             "default": 1
+            }
+           ]
+          }
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  ],
+  "grants": [
+   {
+    "entity": "ninja",
+    "programs": [
+     "kusarigama"
+    ]
+   },
+   {
+    "entity": "mago",
+    "programs": [
+     "soco"
+    ]
+   }
+  ]
+ }
+}

@@ -1,0 +1,1008 @@
+//! Named registry of program pieces (extension model, option a).
+//!
+//! Carriers, effects and query shapes are traits registered by name. The
+//! engine's own pieces are registered here through the same calls a game makes
+//! before loading a scene:
+//!
+//! ```ignore
+//! ignis::programs::registry::register(|r| {
+//!     r.effect_kind("my_game.teleport", std::sync::Arc::new(Teleport));
+//! });
+//! ```
+use super::{Carrier, Effect, Filter, PushDirection, Shape};
+use crate::influence::{EmittedComponent, Value, value::EmitContext};
+use crate::model::{Result, Scene, invalid};
+use glam::Vec3;
+use serde::de::DeserializeOwned;
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, OnceLock, RwLock, RwLockReadGuard},
+};
+
+// ---------------------------------------------------------------- shapes
+
+pub trait ShapeOp: Send + Sync {
+    /// Is `p` inside the shape placed at `center`, oriented along `direction` (unit)?
+    fn contains(&self, center: Vec3, direction: Vec3, p: Vec3) -> bool;
+}
+pub trait ShapeKind: Send + Sync {
+    fn compile(&self, params: &serde_json::Value) -> Result<Arc<dyn ShapeOp>>;
+}
+
+// ---------------------------------------------------------------- carriers
+
+/// Where a stage acts: a point, a direction and the targets there.
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+pub struct Selection {
+    pub point: Vec3,
+    pub direction: Vec3,
+    pub targets: Vec<String>,
+}
+
+/// One arrival of a carrier.
+#[derive(Clone, Debug, Default)]
+pub struct Delivery {
+    pub point: Vec3,
+    pub direction: Vec3,
+    pub targets: Vec<String>,
+    /// Impact speed, event value or chain factor.
+    pub magnitude: f64,
+    /// The carried body, causer of the packets.
+    pub body: Option<String>,
+    pub speed: Option<f32>,
+    pub mass: Option<f32>,
+}
+
+/// What carriers may ask of the world.
+pub trait World {
+    fn tick(&self) -> u64;
+    fn position(&self, entity: &str) -> Option<Vec3>;
+    /// Live actors and their positions, in scene order.
+    fn actors(&self) -> Vec<(String, Vec3)>;
+    /// The caster's attitude towards another actor.
+    fn attitude(&self, from: &str, to: &str) -> Option<crate::targeting::Attitude>;
+    /// First solid hit; the entity ID when it is a scene entity.
+    fn raycast(
+        &self,
+        from: Vec3,
+        direction: Vec3,
+        range: f32,
+        exclude: &str,
+    ) -> Option<(Vec3, Option<String>)>;
+    fn throw(&mut self, spec: ThrowSpec<'_>) -> Result<()>;
+    /// Spawn an assembly instance `id` and optionally tether one part to the
+    /// caster; returns the part body IDs, the tethered one first.
+    fn spawn_assembly(&mut self, spec: AssemblySpec<'_>) -> Result<Vec<String>>;
+}
+
+pub struct AssemblySpec<'a> {
+    pub id: String,
+    pub assembly: &'a str,
+    pub caster: &'a str,
+    pub offset: Vec3,
+    pub direction: Vec3,
+    pub speed: f32,
+    /// Link template, part, caster socket, line length.
+    pub tether: Option<(&'a str, &'a str, Option<&'a str>, Option<f32>)>,
+}
+
+pub struct ThrowSpec<'a> {
+    pub id: String,
+    pub template: &'a str,
+    pub caster: &'a str,
+    pub offset: Vec3,
+    pub direction: Vec3,
+    pub speed: f32,
+    pub rope: Option<(&'a str, Option<f32>)>,
+}
+
+/// Saved runs keep no compiled shape; restore takes it back from the carrier.
+pub struct Unrestored;
+impl ShapeOp for Unrestored {
+    fn contains(&self, _: Vec3, _: Vec3, _: Vec3) -> bool {
+        false
+    }
+}
+fn unrestored() -> Arc<dyn ShapeOp> {
+    Arc::new(Unrestored)
+}
+
+/// What follows a launch, driven by the runtime.
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+pub enum Persist {
+    None,
+    /// Pulses of `shape` every `every` ticks, `count` times.
+    Pulses {
+        every: u32,
+        count: u32,
+        #[serde(skip, default = "unrestored")]
+        shape: Arc<dyn ShapeOp>,
+        filter: Filter,
+        /// Fixed centre, or the entity it follows.
+        anchor: std::result::Result<Vec3, String>,
+    },
+    Chain {
+        jumps: u8,
+        radius: f32,
+        falloff: f64,
+        delay: u32,
+        filter: Filter,
+    },
+}
+
+pub struct Launched {
+    pub deliveries: Vec<Delivery>,
+    pub bodies: Vec<String>,
+    pub persist: Persist,
+}
+
+pub struct LaunchCx<'a> {
+    pub caster: &'a str,
+    pub selection: &'a Selection,
+    /// Prefix for body IDs launched by this stage run.
+    pub prefix: &'a str,
+    pub value: &'a EmitContext<'a>,
+}
+
+pub trait CarrierOp: Send + Sync {
+    fn launch(&self, world: &mut dyn World, cx: &LaunchCx<'_>) -> Result<Launched>;
+    /// The shape its pulses use, for runs restored from a save.
+    fn pulse_shape(&self) -> Option<Arc<dyn ShapeOp>> {
+        None
+    }
+}
+pub trait CarrierKind: Send + Sync {
+    fn compile(&self, params: &serde_json::Value, scene: &Scene) -> Result<Arc<dyn CarrierOp>>;
+}
+
+// ---------------------------------------------------------------- effects
+
+/// Primitive actions an effect asks the runtime to perform on a delivery.
+#[derive(Clone, Debug)]
+pub enum Action {
+    /// One packet per target, amounts evaluated per target.
+    Influence {
+        components: Vec<EmittedComponent>,
+    },
+    Impulse {
+        strength: f64,
+        direction: PushDirection,
+    },
+    Reel {
+        stage: String,
+        speed: f32,
+    },
+    Signal {
+        name: String,
+    },
+    Status {
+        status: String,
+        ticks: Option<u32>,
+    },
+    Dispel {
+        tags: Vec<String>,
+    },
+    Displace {
+        who: super::Mover,
+        motion: Move,
+    },
+}
+/// A displacement with its numbers evaluated.
+#[derive(Clone, Debug)]
+pub enum Move {
+    Teleport {
+        distance: Option<f32>,
+        max_drop: f32,
+    },
+    Dash {
+        heading: super::Heading,
+        distance: f32,
+        ticks: u32,
+    },
+    Swap,
+}
+pub trait EffectOp: Send + Sync {
+    fn actions(&self, cx: &EmitContext<'_>, out: &mut Vec<Action>);
+}
+pub trait EffectKind: Send + Sync {
+    fn compile(&self, params: &serde_json::Value, scene: &Scene) -> Result<Arc<dyn EffectOp>>;
+}
+
+// ---------------------------------------------------------------- registry
+
+#[derive(Default)]
+pub struct Registry {
+    shapes: BTreeMap<String, Arc<dyn ShapeKind>>,
+    carriers: BTreeMap<String, Arc<dyn CarrierKind>>,
+    effects: BTreeMap<String, Arc<dyn EffectKind>>,
+}
+fn params<T: serde::Serialize>(v: &T, tag: &str) -> serde_json::Value {
+    let mut v = serde_json::to_value(v).unwrap_or_default();
+    if let Some(o) = v.as_object_mut() {
+        o.remove(tag);
+    }
+    v
+}
+impl Registry {
+    pub fn shape_kind(&mut self, name: &str, kind: Arc<dyn ShapeKind>) -> &mut Self {
+        self.shapes.insert(name.into(), kind);
+        self
+    }
+    pub fn carrier_kind(&mut self, name: &str, kind: Arc<dyn CarrierKind>) -> &mut Self {
+        self.carriers.insert(name.into(), kind);
+        self
+    }
+    pub fn effect_kind(&mut self, name: &str, kind: Arc<dyn EffectKind>) -> &mut Self {
+        self.effects.insert(name.into(), kind);
+        self
+    }
+    pub fn shape(&self, s: &Shape) -> Result<Arc<dyn ShapeOp>> {
+        let p = match s {
+            Shape::Custom { params, .. } => params.clone(),
+            other => params(other, "kind"),
+        };
+        self.shapes
+            .get(s.registered_name())
+            .ok_or_else(|| invalid(format!("Unregistered shape {}", s.registered_name())))?
+            .compile(&p)
+    }
+    pub fn carrier(&self, c: &Carrier, scene: &Scene) -> Result<Arc<dyn CarrierOp>> {
+        let p = match c {
+            Carrier::Custom { params, .. } => params.clone(),
+            other => params(other, "kind"),
+        };
+        self.carriers
+            .get(c.registered_name())
+            .ok_or_else(|| invalid(format!("Unregistered carrier {}", c.registered_name())))?
+            .compile(&p, scene)
+    }
+    pub fn effect(&self, e: &Effect, scene: &Scene) -> Result<Arc<dyn EffectOp>> {
+        let p = match e {
+            Effect::Custom { params, .. } => params.clone(),
+            other => params(other, "kind"),
+        };
+        self.effects
+            .get(e.registered_name())
+            .ok_or_else(|| invalid(format!("Unregistered effect {}", e.registered_name())))?
+            .compile(&p, scene)
+    }
+    pub fn names(&self) -> serde_json::Value {
+        serde_json::json!({
+            "shapes": self.shapes.keys().collect::<Vec<_>>(),
+            "carriers": self.carriers.keys().collect::<Vec<_>>(),
+            "effects": self.effects.keys().collect::<Vec<_>>(),
+        })
+    }
+    fn native() -> Self {
+        let mut r = Self::default();
+        for name in ["sphere", "cone", "box", "ring", "line", "capsule"] {
+            r.shape_kind(name, Arc::new(NativeShape(name)));
+        }
+        r.carrier_kind("instant", Arc::new(InstantKind))
+            .carrier_kind("ray", Arc::new(RayKind))
+            .carrier_kind("body", Arc::new(BodyKind))
+            .carrier_kind("assembly", Arc::new(AssemblyKind))
+            .carrier_kind("volume", Arc::new(VolumeKind { aura: false }))
+            .carrier_kind("aura", Arc::new(VolumeKind { aura: true }))
+            .carrier_kind("chain", Arc::new(ChainKind))
+            .carrier_kind("legacy", Arc::new(LegacyKind));
+        r.effect_kind("influence", Arc::new(InfluenceKind))
+            .effect_kind("impulse", Arc::new(ImpulseKind))
+            .effect_kind("reel", Arc::new(ReelKind))
+            .effect_kind("signal", Arc::new(SignalKind))
+            .effect_kind("status", Arc::new(StatusKind))
+            .effect_kind("dispel", Arc::new(DispelKind))
+            .effect_kind("displace", Arc::new(DisplaceKind));
+        r
+    }
+}
+
+fn cell() -> &'static RwLock<Registry> {
+    static REGISTRY: OnceLock<RwLock<Registry>> = OnceLock::new();
+    REGISTRY.get_or_init(|| RwLock::new(Registry::native()))
+}
+pub fn registry() -> RwLockReadGuard<'static, Registry> {
+    cell().read().unwrap_or_else(|e| e.into_inner())
+}
+/// Register game pieces. Call before loading scenes that use them.
+pub fn register(f: impl FnOnce(&mut Registry)) {
+    let mut r = cell().write().unwrap_or_else(|e| e.into_inner());
+    f(&mut r);
+}
+
+fn parse<T: DeserializeOwned>(params: &serde_json::Value, what: &str) -> Result<T> {
+    serde_json::from_value(params.clone()).map_err(|e| invalid(format!("{what}: {e}")))
+}
+fn bounded(v: f32, min: f32, max: f32) -> bool {
+    v.is_finite() && (min..=max).contains(&v)
+}
+
+// ---------------------------------------------------------------- native shapes
+
+struct NativeShape(&'static str);
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ShapeParams {
+    #[serde(default)]
+    radius: f32,
+    #[serde(default)]
+    length: f32,
+    #[serde(default)]
+    angle_degrees: f32,
+    #[serde(default)]
+    half_extents: [f32; 3],
+    #[serde(default)]
+    inner: f32,
+    #[serde(default)]
+    outer: f32,
+    #[serde(default)]
+    half_height: f32,
+}
+struct Compiled(&'static str, ShapeParams);
+impl ShapeKind for NativeShape {
+    fn compile(&self, params: &serde_json::Value) -> Result<Arc<dyn ShapeOp>> {
+        let p: ShapeParams = parse(params, "Shape")?;
+        let ok = match self.0 {
+            "sphere" => bounded(p.radius, 0.01, 500.),
+            "cone" => bounded(p.length, 0.01, 500.) && bounded(p.angle_degrees, 0.1, 180.),
+            "box" => p.half_extents.iter().all(|v| bounded(*v, 0.01, 500.)),
+            "ring" => {
+                bounded(p.inner, 0., 500.)
+                    && bounded(p.outer, p.inner + 0.01, 500.)
+                    && bounded(p.half_height, 0.01, 500.)
+            }
+            _ => bounded(p.length, 0., 500.) && bounded(p.radius, 0.01, 500.),
+        };
+        if !ok {
+            return Err(invalid(format!(
+                "Shape {}: sizes within 0.01..500m, cone angle0.1..180°, ring inner<outer",
+                self.0
+            )));
+        }
+        Ok(Arc::new(Compiled(self.0, p)))
+    }
+}
+fn segment_distance(a: Vec3, b: Vec3, p: Vec3) -> f32 {
+    let ab = b - a;
+    let t = if ab.length_squared() < 1e-12 {
+        0.
+    } else {
+        ((p - a).dot(ab) / ab.length_squared()).clamp(0., 1.)
+    };
+    p.distance(a + ab * t)
+}
+impl ShapeOp for Compiled {
+    fn contains(&self, c: Vec3, dir: Vec3, p: Vec3) -> bool {
+        let s = &self.1;
+        let d = p - c;
+        match self.0 {
+            "sphere" => d.length() <= s.radius,
+            "cone" => {
+                let along = d.dot(dir);
+                along >= 0.
+                    && along <= s.length
+                    && (d.length() < 1e-6
+                        || d.normalize().dot(dir) >= (s.angle_degrees.to_radians() * 0.5).cos())
+            }
+            "box" => {
+                let flat = Vec3::new(dir.x, 0., dir.z);
+                let forward = if flat.length_squared() < 1e-8 {
+                    Vec3::Z
+                } else {
+                    flat.normalize()
+                };
+                let right = Vec3::Y.cross(forward);
+                d.dot(right).abs() <= s.half_extents[0]
+                    && d.y.abs() <= s.half_extents[1]
+                    && d.dot(forward).abs() <= s.half_extents[2]
+            }
+            "ring" => {
+                let r = Vec3::new(d.x, 0., d.z).length();
+                r >= s.inner && r <= s.outer && d.y.abs() <= s.half_height
+            }
+            "line" => segment_distance(c, c + dir * s.length, p) <= s.radius,
+            _ => {
+                let h = dir * s.length * 0.5;
+                segment_distance(c - h, c + h, p) <= s.radius
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- native carriers
+
+struct InstantKind;
+struct Instant;
+impl CarrierKind for InstantKind {
+    fn compile(&self, _: &serde_json::Value, _: &Scene) -> Result<Arc<dyn CarrierOp>> {
+        Ok(Arc::new(Instant))
+    }
+}
+impl CarrierOp for Instant {
+    fn launch(&self, _: &mut dyn World, cx: &LaunchCx<'_>) -> Result<Launched> {
+        Ok(Launched {
+            deliveries: vec![Delivery {
+                point: cx.selection.point,
+                direction: cx.selection.direction,
+                targets: cx.selection.targets.clone(),
+                magnitude: cx.value.program[1],
+                ..Default::default()
+            }],
+            bodies: vec![],
+            persist: Persist::None,
+        })
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RayParams {
+    range: f32,
+    #[serde(default)]
+    offset: [f32; 3],
+}
+struct RayKind;
+struct Ray(RayParams);
+impl CarrierKind for RayKind {
+    fn compile(&self, params: &serde_json::Value, _: &Scene) -> Result<Arc<dyn CarrierOp>> {
+        let p: RayParams = parse(params, "Ray carrier")?;
+        if !bounded(p.range, 0.01, super::MAX_RANGE)
+            || !p.offset.iter().all(|v| bounded(*v, -10., 10.))
+        {
+            return Err(invalid("Ray carrier: range0.01..2000m, offset ±10m"));
+        }
+        Ok(Arc::new(Ray(p)))
+    }
+}
+impl CarrierOp for Ray {
+    fn launch(&self, world: &mut dyn World, cx: &LaunchCx<'_>) -> Result<Launched> {
+        let from =
+            world.position(cx.caster).unwrap_or(cx.selection.point) + Vec3::from(self.0.offset);
+        let dir = cx.selection.direction;
+        let deliveries = match world.raycast(from, dir, self.0.range, cx.caster) {
+            Some((point, hit)) => vec![Delivery {
+                point,
+                direction: dir,
+                targets: hit.into_iter().collect(),
+                magnitude: f64::from(point.distance(from)),
+                ..Default::default()
+            }],
+            None => vec![],
+        };
+        Ok(Launched {
+            deliveries,
+            bodies: vec![],
+            persist: Persist::None,
+        })
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BodyParams {
+    template: String,
+    speed: Value,
+    #[serde(default)]
+    offset: [f32; 3],
+    #[serde(default)]
+    pitch_degrees: f32,
+    #[serde(default)]
+    rope: Option<super::RopeSpec>,
+}
+struct BodyKind;
+struct Body(BodyParams);
+impl CarrierKind for BodyKind {
+    fn compile(&self, params: &serde_json::Value, scene: &Scene) -> Result<Arc<dyn CarrierOp>> {
+        let p: BodyParams = parse(params, "Body carrier")?;
+        p.speed.validate(0)?;
+        let m = &scene.mechanics;
+        let template = m.template(&p.template);
+        let rope_ok = p.rope.as_ref().is_none_or(|r| {
+            m.rope_template(&r.template).is_some_and(|t| {
+                r.length
+                    .is_none_or(|l| bounded(l, t.min_length, t.max_length))
+            }) && template
+                .is_some_and(|t| t.representation == crate::mechanics::Representation::Rigid)
+        });
+        if template.is_none()
+            || !rope_ok
+            || !p.offset.iter().all(|v| bounded(*v, -10., 10.))
+            || !bounded(p.pitch_degrees, -89., 89.)
+        {
+            return Err(invalid(
+                "Body carrier: a body template of the scene's mechanics, ropes only on rigid templates with a known rope template, offset ±10m, pitch ±89°",
+            ));
+        }
+        Ok(Arc::new(Body(p)))
+    }
+}
+impl CarrierOp for Body {
+    fn launch(&self, world: &mut dyn World, cx: &LaunchCx<'_>) -> Result<Launched> {
+        let p = &self.0;
+        let mut dir = cx.selection.direction;
+        if p.pitch_degrees != 0. {
+            let flat = Vec3::new(dir.x, 0., dir.z);
+            let flat = if flat.length_squared() < 1e-8 {
+                Vec3::Z
+            } else {
+                flat.normalize()
+            };
+            let a = p.pitch_degrees.to_radians();
+            dir = flat * a.cos() + Vec3::Y * a.sin();
+        }
+        let speed = p.speed.eval(cx.value).clamp(0., 2000.) as f32;
+        let id = format!("{}.0", cx.prefix);
+        world.throw(ThrowSpec {
+            id: id.clone(),
+            template: &p.template,
+            caster: cx.caster,
+            offset: Vec3::from(p.offset),
+            direction: dir,
+            speed,
+            rope: p.rope.as_ref().map(|r| (r.template.as_str(), r.length)),
+        })?;
+        Ok(Launched {
+            deliveries: vec![],
+            bodies: vec![id],
+            persist: Persist::None,
+        })
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AssemblyParams {
+    assembly: String,
+    speed: Value,
+    #[serde(default)]
+    offset: [f32; 3],
+    #[serde(default)]
+    pitch_degrees: f32,
+    #[serde(default)]
+    tether: Option<super::Tether>,
+}
+struct AssemblyKind;
+struct AssemblyCarrier(AssemblyParams);
+impl CarrierKind for AssemblyKind {
+    fn compile(&self, params: &serde_json::Value, scene: &Scene) -> Result<Arc<dyn CarrierOp>> {
+        let p: AssemblyParams = parse(params, "Assembly carrier")?;
+        p.speed.validate(0)?;
+        let m = &scene.mechanics;
+        let assembly = m.assembly(&p.assembly);
+        let tether_ok = p.tether.as_ref().is_none_or(|t| {
+            assembly.is_some_and(|a| a.parts.iter().any(|x| x.id == t.part))
+                && m.link_template(&t.template).is_some_and(|l| {
+                    let (min, max) = l.length_bounds();
+                    t.length
+                        .is_none_or(|v| bounded(v, min.max(0.01), max.max(0.01)))
+                })
+        });
+        if assembly.is_none()
+            || !tether_ok
+            || !p.offset.iter().all(|v| bounded(*v, -10., 10.))
+            || !bounded(p.pitch_degrees, -89., 89.)
+        {
+            return Err(invalid(
+                "Assembly carrier: an assembly of the scene's mechanics, a tether naming one of its parts and a link template (length within it), offset ±10m, pitch ±89°",
+            ));
+        }
+        Ok(Arc::new(AssemblyCarrier(p)))
+    }
+}
+fn lob(direction: Vec3, pitch_degrees: f32) -> Vec3 {
+    if pitch_degrees == 0. {
+        return direction;
+    }
+    let flat = Vec3::new(direction.x, 0., direction.z);
+    let flat = if flat.length_squared() < 1e-8 {
+        Vec3::Z
+    } else {
+        flat.normalize()
+    };
+    let a = pitch_degrees.to_radians();
+    flat * a.cos() + Vec3::Y * a.sin()
+}
+impl CarrierOp for AssemblyCarrier {
+    fn launch(&self, world: &mut dyn World, cx: &LaunchCx<'_>) -> Result<Launched> {
+        let p = &self.0;
+        let dir = lob(cx.selection.direction, p.pitch_degrees);
+        let speed = p.speed.eval(cx.value).clamp(0., 2000.) as f32;
+        let bodies = world.spawn_assembly(AssemblySpec {
+            id: cx.prefix.to_string(),
+            assembly: &p.assembly,
+            caster: cx.caster,
+            offset: Vec3::from(p.offset),
+            direction: dir,
+            speed,
+            tether: p.tether.as_ref().map(|t| {
+                (
+                    t.template.as_str(),
+                    t.part.as_str(),
+                    t.socket.as_deref(),
+                    t.length,
+                )
+            }),
+        })?;
+        Ok(Launched {
+            deliveries: vec![],
+            bodies,
+            persist: Persist::None,
+        })
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct VolumeParams {
+    shape: Shape,
+    every_ticks: u32,
+    pulses: u32,
+    #[serde(default)]
+    on_target: bool,
+    #[serde(default)]
+    filter: Filter,
+}
+struct VolumeKind {
+    aura: bool,
+}
+struct Volume {
+    aura: bool,
+    p: VolumeParams,
+    shape: Arc<dyn ShapeOp>,
+}
+impl CarrierKind for VolumeKind {
+    fn compile(&self, params: &serde_json::Value, _: &Scene) -> Result<Arc<dyn CarrierOp>> {
+        let p: VolumeParams = parse(params, "Volume carrier")?;
+        if !(1..=36_000).contains(&p.every_ticks)
+            || !(1..=3600).contains(&p.pulses)
+            || (!self.aura && p.on_target)
+            || !(1..=super::MAX_TARGETS as u8).contains(&p.filter.max_targets)
+        {
+            return Err(invalid(
+                "Volume/aura carrier: every1..36000 ticks, pulses1..3600, max_targets1..32; on_target only for auras",
+            ));
+        }
+        let shape = registry().shape(&p.shape)?;
+        Ok(Arc::new(Volume {
+            aura: self.aura,
+            p,
+            shape,
+        }))
+    }
+}
+impl CarrierOp for Volume {
+    fn pulse_shape(&self) -> Option<Arc<dyn ShapeOp>> {
+        Some(self.shape.clone())
+    }
+    fn launch(&self, _: &mut dyn World, cx: &LaunchCx<'_>) -> Result<Launched> {
+        let anchor = if self.aura {
+            let who = if self.p.on_target {
+                cx.selection.targets.first().cloned()
+            } else {
+                Some(cx.caster.to_string())
+            };
+            match who {
+                Some(w) => Err(w),
+                None => Ok(cx.selection.point),
+            }
+        } else {
+            Ok(cx.selection.point)
+        };
+        Ok(Launched {
+            deliveries: vec![],
+            bodies: vec![],
+            persist: Persist::Pulses {
+                every: self.p.every_ticks,
+                count: self.p.pulses,
+                shape: self.shape.clone(),
+                filter: self.p.filter.clone(),
+                anchor,
+            },
+        })
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ChainParams {
+    jumps: u8,
+    radius: f32,
+    #[serde(default = "super::one_f64")]
+    falloff: f64,
+    #[serde(default)]
+    delay_ticks: u32,
+    #[serde(default)]
+    filter: Filter,
+}
+struct ChainKind;
+struct Chain(ChainParams);
+impl CarrierKind for ChainKind {
+    fn compile(&self, params: &serde_json::Value, _: &Scene) -> Result<Arc<dyn CarrierOp>> {
+        let p: ChainParams = parse(params, "Chain carrier")?;
+        if p.jumps > 16
+            || !bounded(p.radius, 0.1, 500.)
+            || !p.falloff.is_finite()
+            || !(0. ..=4.).contains(&p.falloff)
+            || p.delay_ticks > 3600
+        {
+            return Err(invalid(
+                "Chain carrier: jumps<=16, radius0.1..500m, falloff0..4, delay<=3600 ticks",
+            ));
+        }
+        Ok(Arc::new(Chain(p)))
+    }
+}
+impl CarrierOp for Chain {
+    fn launch(&self, world: &mut dyn World, cx: &LaunchCx<'_>) -> Result<Launched> {
+        let first = cx.selection.targets.first().cloned();
+        let deliveries = first
+            .iter()
+            .map(|t| Delivery {
+                point: world.position(t).unwrap_or(cx.selection.point),
+                direction: cx.selection.direction,
+                targets: vec![t.clone()],
+                magnitude: 1.,
+                ..Default::default()
+            })
+            .collect();
+        Ok(Launched {
+            deliveries,
+            bodies: vec![],
+            persist: if first.is_some() {
+                Persist::Chain {
+                    jumps: self.0.jumps,
+                    radius: self.0.radius,
+                    falloff: self.0.falloff,
+                    delay: self.0.delay_ticks,
+                    filter: self.0.filter.clone(),
+                }
+            } else {
+                Persist::None
+            },
+        })
+    }
+}
+
+struct LegacyKind;
+struct Legacy;
+impl CarrierKind for LegacyKind {
+    fn compile(&self, _: &serde_json::Value, _: &Scene) -> Result<Arc<dyn CarrierOp>> {
+        Ok(Arc::new(Legacy))
+    }
+}
+impl CarrierOp for Legacy {
+    fn launch(&self, _: &mut dyn World, _: &LaunchCx<'_>) -> Result<Launched> {
+        Err(invalid(
+            "The legacy carrier runs through the ability executor (activate the definition)",
+        ))
+    }
+}
+
+// ---------------------------------------------------------------- native effects
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct InfluenceParams {
+    components: Vec<EmittedComponent>,
+}
+struct InfluenceKind;
+struct Influence(Vec<EmittedComponent>);
+impl EffectKind for InfluenceKind {
+    fn compile(&self, params: &serde_json::Value, scene: &Scene) -> Result<Arc<dyn EffectOp>> {
+        let p: InfluenceParams = parse(params, "Influence effect")?;
+        let c = crate::influence::Compiled::new(&scene.influence)
+            .map_err(|_| invalid("Influence effects need a valid influence document"))?;
+        if p.components.is_empty() || p.components.len() > crate::influence::MAX_COMPONENTS {
+            return Err(invalid("Influence effect: 1..16 components"));
+        }
+        for comp in &p.components {
+            c.natures.mask(&comp.natures)?;
+            comp.amount.validate(0)?;
+            if let Some(b) = &comp.bar
+                && !c.bar_index.contains_key(b)
+            {
+                return Err(invalid(format!("Influence effect: unknown bar {b}")));
+            }
+        }
+        Ok(Arc::new(Influence(p.components)))
+    }
+}
+impl EffectOp for Influence {
+    fn actions(&self, _: &EmitContext<'_>, out: &mut Vec<Action>) {
+        out.push(Action::Influence {
+            components: self.0.clone(),
+        });
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ImpulseParams {
+    strength: Value,
+    #[serde(default)]
+    direction: PushDirection,
+}
+struct ImpulseKind;
+struct Impulse(ImpulseParams);
+impl EffectKind for ImpulseKind {
+    fn compile(&self, params: &serde_json::Value, _: &Scene) -> Result<Arc<dyn EffectOp>> {
+        let p: ImpulseParams = parse(params, "Impulse effect")?;
+        p.strength.validate(0)?;
+        Ok(Arc::new(Impulse(p)))
+    }
+}
+impl EffectOp for Impulse {
+    fn actions(&self, cx: &EmitContext<'_>, out: &mut Vec<Action>) {
+        out.push(Action::Impulse {
+            strength: self.0.strength.eval(cx).clamp(-1e7, 1e7),
+            direction: self.0.direction,
+        });
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReelParams {
+    stage: String,
+    speed: f32,
+}
+struct ReelKind;
+struct Reel(ReelParams);
+impl EffectKind for ReelKind {
+    fn compile(&self, params: &serde_json::Value, _: &Scene) -> Result<Arc<dyn EffectOp>> {
+        let p: ReelParams = parse(params, "Reel effect")?;
+        if !bounded(p.speed, -100., 100.) {
+            return Err(invalid("Reel effect: speed ±100m/s"));
+        }
+        Ok(Arc::new(Reel(p)))
+    }
+}
+impl EffectOp for Reel {
+    fn actions(&self, _: &EmitContext<'_>, out: &mut Vec<Action>) {
+        out.push(Action::Reel {
+            stage: self.0.stage.clone(),
+            speed: self.0.speed,
+        });
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SignalParams {
+    name: String,
+}
+struct SignalKind;
+struct Signal(String);
+impl EffectKind for SignalKind {
+    fn compile(&self, params: &serde_json::Value, _: &Scene) -> Result<Arc<dyn EffectOp>> {
+        let p: SignalParams = parse(params, "Signal effect")?;
+        if p.name.is_empty() || p.name.len() > 80 {
+            return Err(invalid("Signal effect: name1..80"));
+        }
+        Ok(Arc::new(Signal(p.name)))
+    }
+}
+impl EffectOp for Signal {
+    fn actions(&self, _: &EmitContext<'_>, out: &mut Vec<Action>) {
+        out.push(Action::Signal {
+            name: self.0.clone(),
+        });
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StatusParams {
+    status: String,
+    #[serde(default)]
+    ticks: Option<Value>,
+}
+struct StatusKind;
+struct StatusEffect(StatusParams);
+impl EffectKind for StatusKind {
+    fn compile(&self, params: &serde_json::Value, _: &Scene) -> Result<Arc<dyn EffectOp>> {
+        let p: StatusParams = parse(params, "Status effect")?;
+        if let Some(t) = &p.ticks {
+            t.validate(0)?;
+        }
+        Ok(Arc::new(StatusEffect(p)))
+    }
+}
+impl EffectOp for StatusEffect {
+    fn actions(&self, cx: &EmitContext<'_>, out: &mut Vec<Action>) {
+        out.push(Action::Status {
+            status: self.0.status.clone(),
+            ticks: self
+                .0
+                .ticks
+                .as_ref()
+                .map(|t| t.eval(cx).clamp(1., 3_600_000.) as u32),
+        });
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DispelParams {
+    tags: Vec<String>,
+}
+struct DispelKind;
+struct Dispel(Vec<String>);
+impl EffectKind for DispelKind {
+    fn compile(&self, params: &serde_json::Value, _: &Scene) -> Result<Arc<dyn EffectOp>> {
+        let p: DispelParams = parse(params, "Dispel effect")?;
+        if p.tags.is_empty() || p.tags.len() > 16 || !p.tags.iter().all(|t| super::label(t)) {
+            return Err(invalid("Dispel effect: 1..16 label tags"));
+        }
+        Ok(Arc::new(Dispel(p.tags)))
+    }
+}
+impl EffectOp for Dispel {
+    fn actions(&self, _: &EmitContext<'_>, out: &mut Vec<Action>) {
+        out.push(Action::Dispel {
+            tags: self.0.clone(),
+        });
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DisplaceParams {
+    #[serde(default)]
+    who: super::Mover,
+    motion: super::Motion,
+}
+struct DisplaceKind;
+struct Displace(DisplaceParams);
+impl EffectKind for DisplaceKind {
+    fn compile(&self, params: &serde_json::Value, _: &Scene) -> Result<Arc<dyn EffectOp>> {
+        let p: DisplaceParams = parse(params, "Displace effect")?;
+        let ok = match &p.motion {
+            super::Motion::Teleport { distance, max_drop } => {
+                if let Some(d) = distance {
+                    d.validate(0)?;
+                }
+                bounded(*max_drop, 0., 100.)
+            }
+            super::Motion::Dash {
+                distance, ticks, ..
+            } => {
+                distance.validate(0)?;
+                (1..=600).contains(ticks)
+            }
+            super::Motion::Swap => p.who == super::Mover::Caster,
+        };
+        if !ok {
+            return Err(invalid(
+                "Displace effect: teleport max_drop0..100m, dash 1..600 ticks, swap moves the caster",
+            ));
+        }
+        Ok(Arc::new(Displace(p)))
+    }
+}
+impl EffectOp for Displace {
+    fn actions(&self, cx: &EmitContext<'_>, out: &mut Vec<Action>) {
+        let motion = match &self.0.motion {
+            super::Motion::Teleport { distance, max_drop } => Move::Teleport {
+                distance: distance
+                    .as_ref()
+                    .map(|d| d.eval(cx).clamp(0., f64::from(super::MAX_RANGE)) as f32),
+                max_drop: *max_drop,
+            },
+            super::Motion::Dash {
+                heading,
+                distance,
+                ticks,
+            } => Move::Dash {
+                heading: *heading,
+                distance: distance.eval(cx).clamp(-500., 500.) as f32,
+                ticks: *ticks,
+            },
+            super::Motion::Swap => Move::Swap,
+        };
+        out.push(Action::Displace {
+            who: self.0.who,
+            motion,
+        });
+    }
+}

@@ -16,6 +16,8 @@ pub mod editor_window;
 pub mod engine;
 pub mod footsteps;
 pub mod game_ui;
+pub mod influence;
+pub mod programs;
 pub mod interactions;
 pub mod mcp;
 pub mod mesh_screen;
@@ -23,6 +25,7 @@ pub mod mesh_surface;
 pub mod source_pool;
 
 pub mod landmark_projection;
+pub mod mechanics;
 pub mod mesh_chamfer_boxes;
 pub mod mesh_topology;
 pub mod model;

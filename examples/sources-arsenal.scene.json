@@ -1,0 +1,2157 @@
+{
+ "version": 142,
+ "name": "sources-arsenal",
+ "npc_capacity": 24,
+ "camera": {
+  "position": [
+   5,
+   18,
+   -22
+  ],
+  "target": [
+   5,
+   0,
+   5
+  ],
+  "fov_degrees": 55.0
+ },
+ "light": {
+  "direction": [
+   -0.5,
+   -1.0,
+   -0.3
+  ],
+  "ambient": 0.32
+ },
+ "entities": [
+  {
+   "id": "floor",
+   "name": "floor",
+   "transform": {
+    "position": [
+     7,
+     -0.25,
+     5
+    ],
+    "size": [
+     64,
+     0.5,
+     60
+    ]
+   },
+   "color": [
+    0.13,
+    0.19,
+    0.25
+   ],
+   "body": "fixed"
+  },
+  {
+   "id": "atirador",
+   "name": "atirador",
+   "transform": {
+    "position": [
+     0,
+     0.9,
+     0
+    ],
+    "size": [
+     0.6,
+     1.8,
+     0.6
+    ]
+   },
+   "color": [
+    0.4,
+    0.5,
+    1.0
+   ],
+   "body": "npc",
+   "npc": {
+    "objectives": [
+     {
+      "priority": 1,
+      "when": "always",
+      "action": {
+       "kind": "wait"
+      }
+     }
+    ],
+    "surface": "floor",
+    "speed": 2.0,
+    "stop_distance": 1.0,
+    "enabled": true,
+    "awareness": {
+     "mode": "perceptive",
+     "vision_range": 4.0,
+     "fov_degrees": 150.0,
+     "initial_facing_degrees": 0.0,
+     "memory_ticks": 90,
+     "search_ticks": 120,
+     "search_turn_degrees_per_second": 90.0,
+     "hearing": {
+      "range": 12.0
+     }
+    }
+   },
+   "vitality": {
+    "initial": 100,
+    "maximum": 100,
+    "scale": 1
+   },
+   "faction": "herois"
+  },
+  {
+   "id": "alvo_rifle",
+   "name": "alvo_rifle",
+   "transform": {
+    "position": [
+     0,
+     0.9,
+     14
+    ],
+    "size": [
+     0.6,
+     1.8,
+     0.6
+    ]
+   },
+   "color": [
+    0.4,
+    0.7,
+    0.3
+   ],
+   "body": "npc",
+   "npc": {
+    "objectives": [
+     {
+      "priority": 1,
+      "when": "always",
+      "action": {
+       "kind": "wait"
+      }
+     }
+    ],
+    "surface": "floor",
+    "speed": 2.0,
+    "stop_distance": 1.0,
+    "enabled": true,
+    "awareness": {
+     "mode": "perceptive",
+     "vision_range": 4.0,
+     "fov_degrees": 150.0,
+     "initial_facing_degrees": 0.0,
+     "memory_ticks": 90,
+     "search_ticks": 120,
+     "search_turn_degrees_per_second": 90.0,
+     "hearing": {
+      "range": 12.0
+     }
+    }
+   },
+   "vitality": {
+    "initial": 100,
+    "maximum": 100,
+    "scale": 1
+   },
+   "faction": "orcs"
+  },
+  {
+   "id": "guerreiro",
+   "name": "guerreiro",
+   "transform": {
+    "position": [
+     10,
+     0.9,
+     0
+    ],
+    "size": [
+     0.6,
+     1.8,
+     0.6
+    ]
+   },
+   "color": [
+    0.85,
+    0.75,
+    0.3
+   ],
+   "body": "npc",
+   "npc": {
+    "objectives": [
+     {
+      "priority": 1,
+      "when": "always",
+      "action": {
+       "kind": "wait"
+      }
+     }
+    ],
+    "surface": "floor",
+    "speed": 2.0,
+    "stop_distance": 1.0,
+    "enabled": true,
+    "awareness": {
+     "mode": "perceptive",
+     "vision_range": 4.0,
+     "fov_degrees": 150.0,
+     "initial_facing_degrees": 0.0,
+     "memory_ticks": 90,
+     "search_ticks": 120,
+     "search_turn_degrees_per_second": 90.0,
+     "hearing": {
+      "range": 12.0
+     }
+    }
+   },
+   "vitality": {
+    "initial": 100,
+    "maximum": 100,
+    "scale": 1
+   },
+   "faction": "herois"
+  },
+  {
+   "id": "orc_golpe",
+   "name": "orc_golpe",
+   "transform": {
+    "position": [
+     10,
+     0.9,
+     1.6
+    ],
+    "size": [
+     0.6,
+     1.8,
+     0.6
+    ]
+   },
+   "color": [
+    0.4,
+    0.7,
+    0.3
+   ],
+   "body": "npc",
+   "npc": {
+    "objectives": [
+     {
+      "priority": 1,
+      "when": "always",
+      "action": {
+       "kind": "wait"
+      }
+     }
+    ],
+    "surface": "floor",
+    "speed": 2.0,
+    "stop_distance": 1.0,
+    "enabled": true,
+    "awareness": {
+     "mode": "perceptive",
+     "vision_range": 4.0,
+     "fov_degrees": 150.0,
+     "initial_facing_degrees": 0.0,
+     "memory_ticks": 90,
+     "search_ticks": 120,
+     "search_turn_degrees_per_second": 90.0,
+     "hearing": {
+      "range": 12.0
+     }
+    }
+   },
+   "vitality": {
+    "initial": 100,
+    "maximum": 100,
+    "scale": 1
+   },
+   "faction": "orcs"
+  },
+  {
+   "id": "piromante",
+   "name": "piromante",
+   "transform": {
+    "position": [
+     -10,
+     0.9,
+     0
+    ],
+    "size": [
+     0.6,
+     1.8,
+     0.6
+    ]
+   },
+   "color": [
+    1.0,
+    0.45,
+    0.2
+   ],
+   "body": "npc",
+   "npc": {
+    "objectives": [
+     {
+      "priority": 1,
+      "when": "always",
+      "action": {
+       "kind": "wait"
+      }
+     }
+    ],
+    "surface": "floor",
+    "speed": 2.0,
+    "stop_distance": 1.0,
+    "enabled": true,
+    "awareness": {
+     "mode": "perceptive",
+     "vision_range": 4.0,
+     "fov_degrees": 150.0,
+     "initial_facing_degrees": 0.0,
+     "memory_ticks": 90,
+     "search_ticks": 120,
+     "search_turn_degrees_per_second": 90.0,
+     "hearing": {
+      "range": 12.0
+     }
+    }
+   },
+   "vitality": {
+    "initial": 100,
+    "maximum": 100,
+    "scale": 1
+   },
+   "faction": "herois"
+  },
+  {
+   "id": "orc_perto",
+   "name": "orc_perto",
+   "transform": {
+    "position": [
+     -10,
+     0.9,
+     10
+    ],
+    "size": [
+     0.6,
+     1.8,
+     0.6
+    ]
+   },
+   "color": [
+    0.4,
+    0.7,
+    0.3
+   ],
+   "body": "npc",
+   "npc": {
+    "objectives": [
+     {
+      "priority": 1,
+      "when": "always",
+      "action": {
+       "kind": "wait"
+      }
+     }
+    ],
+    "surface": "floor",
+    "speed": 2.0,
+    "stop_distance": 1.0,
+    "enabled": true,
+    "awareness": {
+     "mode": "perceptive",
+     "vision_range": 4.0,
+     "fov_degrees": 150.0,
+     "initial_facing_degrees": 0.0,
+     "memory_ticks": 90,
+     "search_ticks": 120,
+     "search_turn_degrees_per_second": 90.0,
+     "hearing": {
+      "range": 12.0
+     }
+    }
+   },
+   "vitality": {
+    "initial": 100,
+    "maximum": 100,
+    "scale": 1
+   },
+   "faction": "orcs"
+  },
+  {
+   "id": "orc_longe",
+   "name": "orc_longe",
+   "transform": {
+    "position": [
+     -14.5,
+     0.9,
+     10
+    ],
+    "size": [
+     0.6,
+     1.8,
+     0.6
+    ]
+   },
+   "color": [
+    0.4,
+    0.7,
+    0.3
+   ],
+   "body": "npc",
+   "npc": {
+    "objectives": [
+     {
+      "priority": 1,
+      "when": "always",
+      "action": {
+       "kind": "wait"
+      }
+     }
+    ],
+    "surface": "floor",
+    "speed": 2.0,
+    "stop_distance": 1.0,
+    "enabled": true,
+    "awareness": {
+     "mode": "perceptive",
+     "vision_range": 4.0,
+     "fov_degrees": 150.0,
+     "initial_facing_degrees": 0.0,
+     "memory_ticks": 90,
+     "search_ticks": 120,
+     "search_turn_degrees_per_second": 90.0,
+     "hearing": {
+      "range": 12.0
+     }
+    }
+   },
+   "vitality": {
+    "initial": 100,
+    "maximum": 100,
+    "scale": 1
+   },
+   "faction": "orcs"
+  },
+  {
+   "id": "feiticeiro",
+   "name": "feiticeiro",
+   "transform": {
+    "position": [
+     20,
+     0.9,
+     0
+    ],
+    "size": [
+     0.6,
+     1.8,
+     0.6
+    ]
+   },
+   "color": [
+    0.6,
+    0.3,
+    0.9
+   ],
+   "body": "npc",
+   "npc": {
+    "objectives": [
+     {
+      "priority": 1,
+      "when": "always",
+      "action": {
+       "kind": "wait"
+      }
+     }
+    ],
+    "surface": "floor",
+    "speed": 2.0,
+    "stop_distance": 1.0,
+    "enabled": true,
+    "awareness": {
+     "mode": "perceptive",
+     "vision_range": 4.0,
+     "fov_degrees": 150.0,
+     "initial_facing_degrees": 0.0,
+     "memory_ticks": 90,
+     "search_ticks": 120,
+     "search_turn_degrees_per_second": 90.0,
+     "hearing": {
+      "range": 12.0
+     }
+    }
+   },
+   "vitality": {
+    "initial": 100,
+    "maximum": 100,
+    "scale": 1
+   },
+   "faction": "herois"
+  },
+  {
+   "id": "duelista",
+   "name": "duelista",
+   "transform": {
+    "position": [
+     20,
+     0.9,
+     6
+    ],
+    "size": [
+     0.6,
+     1.8,
+     0.6
+    ]
+   },
+   "color": [
+    0.9,
+    0.3,
+    0.3
+   ],
+   "body": "npc",
+   "npc": {
+    "objectives": [
+     {
+      "priority": 1,
+      "when": "always",
+      "action": {
+       "kind": "wait"
+      }
+     }
+    ],
+    "surface": "floor",
+    "speed": 2.0,
+    "stop_distance": 1.0,
+    "enabled": true,
+    "awareness": {
+     "mode": "perceptive",
+     "vision_range": 4.0,
+     "fov_degrees": 150.0,
+     "initial_facing_degrees": 0.0,
+     "memory_ticks": 90,
+     "search_ticks": 120,
+     "search_turn_degrees_per_second": 90.0,
+     "hearing": {
+      "range": 12.0
+     }
+    }
+   },
+   "vitality": {
+    "initial": 100,
+    "maximum": 100,
+    "scale": 1
+   },
+   "faction": "orcs"
+  },
+  {
+   "id": "guardiao",
+   "name": "guardiao",
+   "transform": {
+    "position": [
+     23,
+     0.9,
+     6
+    ],
+    "size": [
+     0.6,
+     1.8,
+     0.6
+    ]
+   },
+   "color": [
+    0.9,
+    0.6,
+    0.3
+   ],
+   "body": "npc",
+   "npc": {
+    "objectives": [
+     {
+      "priority": 1,
+      "when": "always",
+      "action": {
+       "kind": "wait"
+      }
+     }
+    ],
+    "surface": "floor",
+    "speed": 2.0,
+    "stop_distance": 1.0,
+    "enabled": true,
+    "awareness": {
+     "mode": "perceptive",
+     "vision_range": 4.0,
+     "fov_degrees": 150.0,
+     "initial_facing_degrees": 0.0,
+     "memory_ticks": 90,
+     "search_ticks": 120,
+     "search_turn_degrees_per_second": 90.0,
+     "hearing": {
+      "range": 12.0
+     }
+    }
+   },
+   "vitality": {
+    "initial": 100,
+    "maximum": 100,
+    "scale": 1
+   },
+   "faction": "orcs"
+  },
+  {
+   "id": "ladino",
+   "name": "ladino",
+   "transform": {
+    "position": [
+     32,
+     0.9,
+     0
+    ],
+    "size": [
+     0.6,
+     1.8,
+     0.6
+    ]
+   },
+   "color": [
+    0.3,
+    0.9,
+    0.7
+   ],
+   "body": "npc",
+   "npc": {
+    "objectives": [
+     {
+      "priority": 1,
+      "when": "always",
+      "action": {
+       "kind": "wait"
+      }
+     }
+    ],
+    "surface": "floor",
+    "speed": 2.0,
+    "stop_distance": 1.0,
+    "enabled": true,
+    "awareness": {
+     "mode": "perceptive",
+     "vision_range": 4.0,
+     "fov_degrees": 150.0,
+     "initial_facing_degrees": 0.0,
+     "memory_ticks": 90,
+     "search_ticks": 120,
+     "search_turn_degrees_per_second": 90.0,
+     "hearing": {
+      "range": 12.0
+     }
+    }
+   },
+   "vitality": {
+    "initial": 100,
+    "maximum": 100,
+    "scale": 1
+   },
+   "faction": "herois"
+  },
+  {
+   "id": "orc_empurra",
+   "name": "orc_empurra",
+   "transform": {
+    "position": [
+     32,
+     0.9,
+     3
+    ],
+    "size": [
+     0.6,
+     1.8,
+     0.6
+    ]
+   },
+   "color": [
+    0.4,
+    0.7,
+    0.3
+   ],
+   "body": "npc",
+   "npc": {
+    "objectives": [
+     {
+      "priority": 1,
+      "when": "always",
+      "action": {
+       "kind": "wait"
+      }
+     }
+    ],
+    "surface": "floor",
+    "speed": 2.0,
+    "stop_distance": 1.0,
+    "enabled": true,
+    "awareness": {
+     "mode": "perceptive",
+     "vision_range": 4.0,
+     "fov_degrees": 150.0,
+     "initial_facing_degrees": 0.0,
+     "memory_ticks": 90,
+     "search_ticks": 120,
+     "search_turn_degrees_per_second": 90.0,
+     "hearing": {
+      "range": 12.0
+     }
+    }
+   },
+   "vitality": {
+    "initial": 100,
+    "maximum": 100,
+    "scale": 1
+   },
+   "faction": "orcs"
+  },
+  {
+   "id": "orc_puxa",
+   "name": "orc_puxa",
+   "transform": {
+    "position": [
+     36,
+     0.9,
+     8
+    ],
+    "size": [
+     0.6,
+     1.8,
+     0.6
+    ]
+   },
+   "color": [
+    0.4,
+    0.7,
+    0.3
+   ],
+   "body": "npc",
+   "npc": {
+    "objectives": [
+     {
+      "priority": 1,
+      "when": "always",
+      "action": {
+       "kind": "wait"
+      }
+     }
+    ],
+    "surface": "floor",
+    "speed": 2.0,
+    "stop_distance": 1.0,
+    "enabled": true,
+    "awareness": {
+     "mode": "perceptive",
+     "vision_range": 4.0,
+     "fov_degrees": 150.0,
+     "initial_facing_degrees": 0.0,
+     "memory_ticks": 90,
+     "search_ticks": 120,
+     "search_turn_degrees_per_second": 90.0,
+     "hearing": {
+      "range": 12.0
+     }
+    }
+   },
+   "vitality": {
+    "initial": 100,
+    "maximum": 100,
+    "scale": 1
+   },
+   "faction": "orcs"
+  },
+  {
+   "id": "muro",
+   "name": "muro",
+   "transform": {
+    "position": [
+     32,
+     1.5,
+     12
+    ],
+    "size": [
+     8,
+     3,
+     1
+    ]
+   },
+   "color": [
+    0.5,
+    0.5,
+    0.55
+   ],
+   "body": "fixed"
+  },
+  {
+   "id": "druida",
+   "name": "druida",
+   "transform": {
+    "position": [
+     -22,
+     0.9,
+     0
+    ],
+    "size": [
+     0.6,
+     1.8,
+     0.6
+    ]
+   },
+   "color": [
+    0.3,
+    0.7,
+    0.35
+   ],
+   "body": "npc",
+   "npc": {
+    "objectives": [
+     {
+      "priority": 1,
+      "when": "always",
+      "action": {
+       "kind": "wait"
+      }
+     }
+    ],
+    "surface": "floor",
+    "speed": 2.0,
+    "stop_distance": 1.0,
+    "enabled": true,
+    "awareness": {
+     "mode": "perceptive",
+     "vision_range": 4.0,
+     "fov_degrees": 150.0,
+     "initial_facing_degrees": 0.0,
+     "memory_ticks": 90,
+     "search_ticks": 120,
+     "search_turn_degrees_per_second": 90.0,
+     "hearing": {
+      "range": 12.0
+     }
+    }
+   },
+   "vitality": {
+    "initial": 100,
+    "maximum": 100,
+    "scale": 1
+   },
+   "faction": "herois"
+  },
+  {
+   "id": "orc_urso",
+   "name": "orc_urso",
+   "transform": {
+    "position": [
+     -22,
+     0.9,
+     1.8
+    ],
+    "size": [
+     0.6,
+     1.8,
+     0.6
+    ]
+   },
+   "color": [
+    0.4,
+    0.7,
+    0.3
+   ],
+   "body": "npc",
+   "npc": {
+    "objectives": [
+     {
+      "priority": 1,
+      "when": "always",
+      "action": {
+       "kind": "wait"
+      }
+     }
+    ],
+    "surface": "floor",
+    "speed": 2.0,
+    "stop_distance": 1.0,
+    "enabled": true,
+    "awareness": {
+     "mode": "perceptive",
+     "vision_range": 4.0,
+     "fov_degrees": 150.0,
+     "initial_facing_degrees": 0.0,
+     "memory_ticks": 90,
+     "search_ticks": 120,
+     "search_turn_degrees_per_second": 90.0,
+     "hearing": {
+      "range": 12.0
+     }
+    }
+   },
+   "vitality": {
+    "initial": 100,
+    "maximum": 100,
+    "scale": 1
+   },
+   "faction": "orcs"
+  },
+  {
+   "id": "jogador",
+   "name": "jogador",
+   "transform": {
+    "position": [
+     26,
+     0.9,
+     0
+    ],
+    "size": [
+     0.6,
+     1.8,
+     0.6
+    ]
+   },
+   "color": [
+    0.15,
+    0.55,
+    1.0
+   ],
+   "body": "player",
+   "vitality": {
+    "initial": 100,
+    "maximum": 100,
+    "scale": 1
+   },
+   "faction": "herois",
+   "locomotion": {
+    "walk": {
+     "speed": 3.0,
+     "noise_multiplier": 0.5
+    },
+    "sneak": {
+     "speed": 1.0,
+     "noise_multiplier": 0.1
+    },
+    "run": {
+     "speed": 5.0,
+     "noise_multiplier": 1.2
+    }
+   }
+  }
+ ],
+ "faction_relations": [
+  {
+   "from": "herois",
+   "to": "orcs",
+   "attitude": "hostile"
+  },
+  {
+   "from": "orcs",
+   "to": "herois",
+   "attitude": "hostile"
+  }
+ ],
+ "spatial_network": {
+  "nodes": [],
+  "links": []
+ },
+ "mechanics": {
+  "version": 2,
+  "body_templates": [
+   {
+    "id": "rifle",
+    "tags": [
+     "arma"
+    ],
+    "shape": {
+     "kind": "box",
+     "half_extents": [
+      0.03,
+      0.04,
+      0.45
+     ]
+    },
+    "mass_kg": 3.5,
+    "friction": 0.8,
+    "color": [
+     0.25,
+     0.22,
+     0.2
+    ]
+   },
+   {
+    "id": "bala",
+    "tags": [
+     "bala"
+    ],
+    "representation": "point",
+    "shape": {
+     "kind": "sphere",
+     "radius": 0.004
+    },
+    "mass_kg": 0.0095,
+    "drag_coefficient": 0.3,
+    "remove_on_impact": true,
+    "lifetime_ticks": 120,
+    "color": [
+     0.9,
+     0.8,
+     0.3
+    ]
+   },
+   {
+    "id": "bola_fogo",
+    "tags": [
+     "fogo"
+    ],
+    "representation": "point",
+    "shape": {
+     "kind": "sphere",
+     "radius": 0.25
+    },
+    "mass_kg": 1.0,
+    "gravity_scale": 0.0,
+    "remove_on_impact": true,
+    "lifetime_ticks": 600,
+    "color": [
+     1.0,
+     0.45,
+     0.1
+    ]
+   }
+  ],
+  "bodies": [
+   {
+    "id": "rifle",
+    "template": "rifle",
+    "position": [
+     0.9,
+     0.06,
+     0.6
+    ]
+   }
+  ],
+  "sockets": [
+   {
+    "entity": "atirador",
+    "name": "mao",
+    "offset": [
+     0.3,
+     0.3,
+     0.3
+    ]
+   }
+  ],
+  "link_templates": [
+   {
+    "id": "pegada",
+    "bend": {
+     "kind": "locked"
+    },
+    "twist": {
+     "kind": "locked"
+    }
+   }
+  ]
+ },
+ "influence": {
+  "version": 1,
+  "natures": [
+   "fogo",
+   "explosao",
+   "perfuracao",
+   "corte",
+   "impacto",
+   "veneno",
+   "magia"
+  ],
+  "bars": [
+   {
+    "id": "vida",
+    "storage": {
+     "kind": "vitality"
+    }
+   },
+   {
+    "id": "mana",
+    "capacity": 100,
+    "initial": 100,
+    "rate": {
+     "delta": 1,
+     "every_ticks": 30
+    }
+   }
+  ],
+  "profiles": [
+   {
+    "id": "ser",
+    "bars": [
+     "vida"
+    ],
+    "default_bar": "vida"
+   },
+   {
+    "id": "mago",
+    "bars": [
+     "vida",
+     "mana"
+    ],
+    "default_bar": "vida",
+    "attributes": {
+     "poder": 1.0
+    }
+   },
+   {
+    "id": "fera",
+    "bars": [
+     "vida"
+    ],
+    "default_bar": "vida",
+    "attributes": {
+     "forca": 1.0
+    }
+   }
+  ],
+  "holders": [
+   {
+    "subject": {
+     "kind": "entity",
+     "id": "atirador"
+    },
+    "profile": "ser"
+   },
+   {
+    "subject": {
+     "kind": "entity",
+     "id": "alvo_rifle"
+    },
+    "profile": "ser"
+   },
+   {
+    "subject": {
+     "kind": "entity",
+     "id": "guerreiro"
+    },
+    "profile": "ser"
+   },
+   {
+    "subject": {
+     "kind": "entity",
+     "id": "orc_golpe"
+    },
+    "profile": "ser"
+   },
+   {
+    "subject": {
+     "kind": "entity",
+     "id": "piromante"
+    },
+    "profile": "mago"
+   },
+   {
+    "subject": {
+     "kind": "entity",
+     "id": "orc_perto"
+    },
+    "profile": "ser"
+   },
+   {
+    "subject": {
+     "kind": "entity",
+     "id": "orc_longe"
+    },
+    "profile": "ser"
+   },
+   {
+    "subject": {
+     "kind": "entity",
+     "id": "feiticeiro"
+    },
+    "profile": "mago"
+   },
+   {
+    "subject": {
+     "kind": "entity",
+     "id": "duelista"
+    },
+    "profile": "ser"
+   },
+   {
+    "subject": {
+     "kind": "entity",
+     "id": "guardiao"
+    },
+    "profile": "ser"
+   },
+   {
+    "subject": {
+     "kind": "entity",
+     "id": "ladino"
+    },
+    "profile": "ser"
+   },
+   {
+    "subject": {
+     "kind": "entity",
+     "id": "orc_empurra"
+    },
+    "profile": "ser"
+   },
+   {
+    "subject": {
+     "kind": "entity",
+     "id": "orc_puxa"
+    },
+    "profile": "ser"
+   },
+   {
+    "subject": {
+     "kind": "entity",
+     "id": "druida"
+    },
+    "profile": "fera"
+   },
+   {
+    "subject": {
+     "kind": "entity",
+     "id": "orc_urso"
+    },
+    "profile": "ser"
+   },
+   {
+    "subject": {
+     "kind": "entity",
+     "id": "jogador"
+    },
+    "profile": "ser"
+   }
+  ]
+ },
+ "programs": {
+  "version": 2,
+  "programs": [
+   {
+    "id": "atirar",
+    "tags": [
+     "arma"
+    ],
+    "range": 50,
+    "cooldown": {
+     "ticks": 60
+    },
+    "stages": [
+     {
+      "id": "disparo",
+      "select": {
+       "kind": "direction"
+      },
+      "carrier": {
+       "kind": "body",
+       "template": "bala",
+       "speed": {
+        "kind": "param",
+        "name": "velocidade",
+        "default": 300
+       },
+       "offset": [
+        0,
+        0.5,
+        0.4
+       ]
+      },
+      "effects": [
+       {
+        "kind": "influence",
+        "components": [
+         {
+          "natures": [
+           "perfuracao"
+          ],
+          "polarity": "subtract",
+          "amount": {
+           "kind": "param",
+           "name": "dano",
+           "default": 10
+          },
+          "natures_param": "tipo"
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "golpe",
+    "tags": [
+     "arma"
+    ],
+    "cooldown": {
+     "ticks": 45
+    },
+    "stages": [
+     {
+      "id": "corte",
+      "select": {
+       "kind": "query",
+       "shape": {
+        "kind": "cone",
+        "length": 2.5,
+        "angle_degrees": 100
+       },
+       "center": "caster",
+       "filter": {
+        "relation": "hostile",
+        "max_targets": 3
+       }
+      },
+      "effects": [
+       {
+        "kind": "influence",
+        "components": [
+         {
+          "natures": [
+           "impacto"
+          ],
+          "polarity": "subtract",
+          "amount": {
+           "kind": "param",
+           "name": "dano",
+           "default": 5
+          },
+          "natures_param": "tipo"
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "bola_de_fogo",
+    "tags": [
+     "magia",
+     "fogo"
+    ],
+    "range": 40,
+    "cooldown": {
+     "ticks": 90
+    },
+    "stages": [
+     {
+      "id": "lancar",
+      "select": {
+       "kind": "target"
+      },
+      "carrier": {
+       "kind": "body",
+       "template": "bola_fogo",
+       "speed": {
+        "kind": "literal",
+        "value": 12
+       },
+       "offset": [
+        0,
+        0.5,
+        0
+       ]
+      },
+      "effects": [
+       {
+        "kind": "influence",
+        "components": [
+         {
+          "natures": [
+           "fogo"
+          ],
+          "polarity": "subtract",
+          "amount": {
+           "kind": "literal",
+           "value": 20
+          }
+         }
+        ]
+       }
+      ],
+      "next": [
+       "explosao"
+      ]
+     },
+     {
+      "id": "explosao",
+      "when": {
+       "kind": "impact"
+      },
+      "select": {
+       "kind": "query",
+       "shape": {
+        "kind": "sphere",
+        "radius": 3
+       },
+       "center": "inherit",
+       "filter": {
+        "relation": "hostile"
+       }
+      },
+      "effects": [
+       {
+        "kind": "influence",
+        "components": [
+         {
+          "natures": [
+           "explosao"
+          ],
+          "polarity": "subtract",
+          "amount": {
+           "kind": "literal",
+           "value": 25
+          }
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "atordoar",
+    "tags": [
+     "magia",
+     "controle"
+    ],
+    "range": 20,
+    "cooldown": {
+     "ticks": 30
+    },
+    "stages": [
+     {
+      "id": "s",
+      "select": {
+       "kind": "target"
+      },
+      "effects": [
+       {
+        "kind": "status",
+        "status": "atordoado"
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "silenciar",
+    "tags": [
+     "magia",
+     "controle"
+    ],
+    "range": 20,
+    "cooldown": {
+     "ticks": 30
+    },
+    "stages": [
+     {
+      "id": "s",
+      "select": {
+       "kind": "target"
+      },
+      "effects": [
+       {
+        "kind": "status",
+        "status": "silenciado"
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "enraizar",
+    "tags": [
+     "magia",
+     "controle"
+    ],
+    "range": 20,
+    "cooldown": {
+     "ticks": 30
+    },
+    "stages": [
+     {
+      "id": "s",
+      "select": {
+       "kind": "target"
+      },
+      "effects": [
+       {
+        "kind": "status",
+        "status": "enraizado"
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "lentidao",
+    "tags": [
+     "magia",
+     "controle"
+    ],
+    "range": 20,
+    "cooldown": {
+     "ticks": 30
+    },
+    "stages": [
+     {
+      "id": "s",
+      "select": {
+       "kind": "target"
+      },
+      "effects": [
+       {
+        "kind": "status",
+        "status": "lento"
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "envenenar",
+    "tags": [
+     "magia"
+    ],
+    "range": 20,
+    "cooldown": {
+     "ticks": 10
+    },
+    "stages": [
+     {
+      "id": "s",
+      "select": {
+       "kind": "target"
+      },
+      "effects": [
+       {
+        "kind": "status",
+        "status": "veneno"
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "faisca",
+    "tags": [
+     "magia"
+    ],
+    "range": 20,
+    "cooldown": {
+     "ticks": 20
+    },
+    "stages": [
+     {
+      "id": "s",
+      "select": {
+       "kind": "target"
+      },
+      "effects": [
+       {
+        "kind": "influence",
+        "components": [
+         {
+          "natures": [
+           "magia"
+          ],
+          "polarity": "subtract",
+          "amount": {
+           "kind": "literal",
+           "value": 5
+          }
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "chute",
+    "tags": [
+     "fisico"
+    ],
+    "range": 3,
+    "cooldown": {
+     "ticks": 20
+    },
+    "stages": [
+     {
+      "id": "s",
+      "select": {
+       "kind": "target"
+      },
+      "effects": [
+       {
+        "kind": "influence",
+        "components": [
+         {
+          "natures": [
+           "impacto"
+          ],
+          "polarity": "subtract",
+          "amount": {
+           "kind": "literal",
+           "value": 4
+          }
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "teleporte",
+    "tags": [
+     "magia"
+    ],
+    "range": 15,
+    "cooldown": {
+     "ticks": 30
+    },
+    "stages": [
+     {
+      "id": "s",
+      "select": {
+       "kind": "point"
+      },
+      "effects": [
+       {
+        "kind": "displace",
+        "who": "caster",
+        "motion": {
+         "kind": "teleport"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "investida",
+    "tags": [
+     "fisico"
+    ],
+    "cooldown": {
+     "ticks": 30
+    },
+    "stages": [
+     {
+      "id": "s",
+      "select": {
+       "kind": "direction"
+      },
+      "effects": [
+       {
+        "kind": "displace",
+        "who": "caster",
+        "motion": {
+         "kind": "dash",
+         "heading": "along",
+         "distance": {
+          "kind": "literal",
+          "value": 6
+         },
+         "ticks": 12
+        }
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "troca",
+    "tags": [
+     "magia"
+    ],
+    "range": 20,
+    "cooldown": {
+     "ticks": 30
+    },
+    "stages": [
+     {
+      "id": "s",
+      "select": {
+       "kind": "target"
+      },
+      "effects": [
+       {
+        "kind": "displace",
+        "who": "caster",
+        "motion": {
+         "kind": "swap"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "empurrao",
+    "tags": [
+     "fisico"
+    ],
+    "range": 4,
+    "cooldown": {
+     "ticks": 30
+    },
+    "stages": [
+     {
+      "id": "s",
+      "select": {
+       "kind": "target"
+      },
+      "effects": [
+       {
+        "kind": "displace",
+        "who": "targets",
+        "motion": {
+         "kind": "dash",
+         "heading": "away",
+         "distance": {
+          "kind": "literal",
+          "value": 5
+         },
+         "ticks": 15
+        }
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "puxao",
+    "tags": [
+     "magia"
+    ],
+    "range": 15,
+    "cooldown": {
+     "ticks": 30
+    },
+    "stages": [
+     {
+      "id": "s",
+      "select": {
+       "kind": "target"
+      },
+      "effects": [
+       {
+        "kind": "displace",
+        "who": "targets",
+        "motion": {
+         "kind": "dash",
+         "heading": "to_caster",
+         "distance": {
+          "kind": "literal",
+          "value": 8
+         },
+         "ticks": 20
+        }
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "forma_urso",
+    "tags": [
+     "magia",
+     "forma"
+    ],
+    "cooldown": {
+     "ticks": 30
+    },
+    "stages": [
+     {
+      "id": "s",
+      "select": {
+       "kind": "caster"
+      },
+      "effects": [
+       {
+        "kind": "status",
+        "status": "urso"
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "patada",
+    "tags": [
+     "fisico"
+    ],
+    "cooldown": {
+     "ticks": 30
+    },
+    "requires": {
+     "status_tags": [
+      "forma"
+     ]
+    },
+    "stages": [
+     {
+      "id": "s",
+      "select": {
+       "kind": "query",
+       "shape": {
+        "kind": "cone",
+        "length": 2.5,
+        "angle_degrees": 100
+       },
+       "center": "caster",
+       "filter": {
+        "relation": "hostile",
+        "max_targets": 3
+       }
+      },
+      "effects": [
+       {
+        "kind": "influence",
+        "components": [
+         {
+          "natures": [
+           "impacto"
+          ],
+          "polarity": "subtract",
+          "amount": {
+           "kind": "product",
+           "terms": [
+            {
+             "kind": "attribute",
+             "name": "forca",
+             "default": 1
+            },
+            {
+             "kind": "literal",
+             "value": 10
+            }
+           ]
+          }
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "voltar",
+    "tags": [],
+    "cooldown": {
+     "ticks": 10
+    },
+    "stages": [
+     {
+      "id": "s",
+      "select": {
+       "kind": "caster"
+      },
+      "effects": [
+       {
+        "kind": "dispel",
+        "tags": [
+         "forma"
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  ],
+  "grants": [
+   {
+    "entity": "piromante",
+    "programs": [
+     "bola_de_fogo"
+    ]
+   },
+   {
+    "entity": "feiticeiro",
+    "programs": [
+     "atordoar",
+     "silenciar",
+     "enraizar",
+     "lentidao",
+     "envenenar"
+    ]
+   },
+   {
+    "entity": "duelista",
+    "programs": [
+     "faisca",
+     "chute"
+    ]
+   },
+   {
+    "entity": "ladino",
+    "programs": [
+     "teleporte",
+     "investida",
+     "troca",
+     "empurrao",
+     "puxao"
+    ]
+   },
+   {
+    "entity": "druida",
+    "programs": [
+     "forma_urso",
+     "faisca"
+    ]
+   }
+  ],
+  "sources": [
+   {
+    "id": "rifle",
+    "kind": "weapon",
+    "programs": [
+     "atirar"
+    ],
+    "params": {
+     "values": {
+      "dano": 35,
+      "velocidade": 400
+     },
+     "natures": {
+      "tipo": [
+       "perfuracao"
+      ]
+     },
+     "cooldown_ticks": 20,
+     "range": 200
+    }
+   },
+   {
+    "id": "espada",
+    "kind": "weapon",
+    "programs": [
+     "golpe"
+    ],
+    "params": {
+     "values": {
+      "dano": 12
+     },
+     "natures": {
+      "tipo": [
+       "corte"
+      ]
+     },
+     "cooldown_ticks": 30
+    }
+   },
+   {
+    "id": "machado",
+    "kind": "weapon",
+    "programs": [
+     "golpe"
+    ],
+    "params": {
+     "values": {
+      "dano": 22
+     },
+     "natures": {
+      "tipo": [
+       "corte",
+       "impacto"
+      ]
+     },
+     "cooldown_ticks": 60
+    }
+   },
+   {
+    "id": "ignicao",
+    "kind": "talent",
+    "patches": [
+     "explosao_maior"
+    ]
+   },
+   {
+    "id": "urso",
+    "kind": "form",
+    "programs": [
+     "patada",
+     "voltar"
+    ]
+   }
+  ],
+  "patches": [
+   {
+    "id": "explosao_maior",
+    "program": "bola_de_fogo",
+    "ops": [
+     {
+      "stage": "explosao",
+      "path": "/select/shape/radius",
+      "op": "set",
+      "value": 6
+     },
+     {
+      "stage": "explosao",
+      "path": "/effects/0/components/0/amount",
+      "op": "multiply",
+      "value": 1.6
+     }
+    ]
+   }
+  ],
+  "statuses": [
+   {
+    "id": "atordoado",
+    "tags": [
+     "controle",
+     "controle.atordoar"
+    ],
+    "duration_ticks": 120,
+    "blocks": {
+     "all": true
+    },
+    "tint": [
+     1.0,
+     0.95,
+     0.3
+    ]
+   },
+   {
+    "id": "silenciado",
+    "tags": [
+     "controle",
+     "controle.silenciar"
+    ],
+    "duration_ticks": 180,
+    "blocks": {
+     "program_tags": [
+      "magia"
+     ]
+    },
+    "tint": [
+     0.6,
+     0.6,
+     0.9
+    ]
+   },
+   {
+    "id": "enraizado",
+    "tags": [
+     "controle",
+     "controle.enraizar"
+    ],
+    "duration_ticks": 120,
+    "blocks": {
+     "movement": true
+    },
+    "tint": [
+     0.45,
+     0.3,
+     0.15
+    ]
+   },
+   {
+    "id": "lento",
+    "tags": [
+     "controle",
+     "controle.lentidao"
+    ],
+    "duration_ticks": 180,
+    "speed_multiplier": 0.4,
+    "tint": [
+     0.4,
+     0.8,
+     1.0
+    ]
+   },
+   {
+    "id": "veneno",
+    "tags": [
+     "veneno"
+    ],
+    "duration_ticks": 150,
+    "stacking": {
+     "kind": "stack",
+     "max": 3
+    },
+    "pulse": {
+     "every_ticks": 30,
+     "components": [
+      {
+       "natures": [
+        "veneno"
+       ],
+       "polarity": "subtract",
+       "amount": {
+        "kind": "literal",
+        "value": 2
+       }
+      }
+     ]
+    }
+   },
+   {
+    "id": "inabalavel",
+    "tags": [
+     "bencao"
+    ],
+    "duration_ticks": 3600,
+    "immune_tags": [
+     "controle"
+    ],
+    "tint": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   },
+   {
+    "id": "urso",
+    "tags": [
+     "forma",
+     "forma.urso"
+    ],
+    "duration_ticks": 900,
+    "modifiers": [
+     {
+      "attribute": "forca",
+      "multiply": 2.5
+     }
+    ],
+    "sources": [
+     "urso"
+    ],
+    "form": {
+     "size": [
+      1.1,
+      1.5,
+      1.6
+     ],
+     "color": [
+      0.42,
+      0.27,
+      0.13
+     ],
+     "replace_loadout": true
+    }
+   }
+  ],
+  "objects": [
+   {
+    "object": {
+     "kind": "template",
+     "id": "rifle"
+    },
+    "source": "rifle"
+   }
+  ],
+  "loadouts": [
+   {
+    "entity": "guerreiro",
+    "slots": {
+     "mao": "espada"
+    }
+   }
+  ]
+ }
+}
