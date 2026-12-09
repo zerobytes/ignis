@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, sync::Arc};
 pub(crate) mod codec;
 pub(crate) mod compiler;
+pub mod generated;
 mod regions;
 mod selection;
 pub(crate) use regions::ordered_geometry;

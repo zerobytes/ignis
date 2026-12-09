@@ -1,0 +1,418 @@
+//! Generator-owned levels of detail. A procedural generator that knows its own
+//! structure hands Horizon coarser representations of what it built; Horizon
+//! picks a level by camera distance and swaps it in for drawing only. The
+//! scene, its saved files, collision and the source meshes are never changed.
+//!
+//! One pack describes one generated object as a set of source assets. Every
+//! group of instances that places all of them with one shared pose is that
+//! object, and it switches level as a whole, so levels never leave gaps
+//! between parts. Copies of an object choose independently.
+use crate::{
+    meshes::{self, Asset, Geometry},
+    model::{Result, invalid},
+    render::RenderFrame,
+};
+use glam::{Quat, Vec3};
+use serde::Serialize;
+use std::{collections::BTreeMap, sync::Arc};
+
+pub const MAX_LEVELS: usize = 4;
+
+#[derive(Clone)]
+pub struct Level {
+    /// Camera distance from the object's centre (metres, scaled with the
+    /// instance) at which this level starts.
+    pub distance_m: f32,
+    /// Assets in the source assets' local frame, with their instance colour.
+    pub assets: Vec<(Asset, [f32; 3])>,
+}
+
+#[derive(Clone)]
+pub struct Pack {
+    /// Generator and object, for inspection, e.g. `massif:north-wall`.
+    pub owner: String,
+    /// Source assets; the pack applies only while these exact geometries are
+    /// in the scene, so any change to the source makes it stale.
+    pub source: Vec<(String, Arc<Geometry>)>,
+    pub source_triangles: usize,
+    /// Centre in the source frame.
+    pub center: [f32; 3],
+    /// Fractional widening of each switching distance against the previous
+    /// choice, so a camera at a boundary does not flicker.
+    pub hysteresis: f32,
+    pub levels: Vec<Level>,
+}
+
+impl Pack {
+    pub fn validate(&self) -> Result<()> {
+        if self.owner.is_empty()
+            || self.owner.len() > 96
+            || self.source.is_empty()
+            || self.levels.is_empty()
+            || self.levels.len() > MAX_LEVELS
+            || !Vec3::from(self.center).is_finite()
+            || !(0. ..=0.5).contains(&self.hysteresis)
+        {
+            return Err(invalid(
+                "Generated LOD pack needs an owner, sources, 1..4 levels and hysteresis 0..0.5",
+            ));
+        }
+        let mut previous = 0.;
+        for l in &self.levels {
+            if !l.distance_m.is_finite() || l.distance_m <= previous {
+                return Err(invalid(
+                    "Generated LOD distances must be finite and increasing",
+                ));
+            }
+            previous = l.distance_m;
+            for (a, _) in &l.assets {
+                a.geometry.validate()?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether the scene still holds the exact source this pack was made from.
+    pub fn matches(&self, doc: &meshes::Document) -> bool {
+        self.source.iter().all(|(id, g)| {
+            doc.assets
+                .iter()
+                .any(|a| &a.id == id && Arc::ptr_eq(&a.geometry, g))
+        })
+    }
+
+    pub fn owns(&self, asset: &str) -> bool {
+        self.source.iter().any(|(id, _)| id == asset)
+    }
+
+    pub fn inspect(&self) -> serde_json::Value {
+        serde_json::json!({
+            "owner": self.owner,
+            "source_assets": self.source.len(),
+            "source_triangles": self.source_triangles,
+            "levels": self.levels.iter().map(|l| serde_json::json!({
+                "distance_m": l.distance_m,
+                "assets": l.assets.len(),
+                "triangles": l.assets.iter().map(|(a, _)| a.geometry.triangles.len()).sum::<usize>(),
+            })).collect::<Vec<_>>(),
+        })
+    }
+}
+
+#[derive(Default, Serialize)]
+pub(crate) struct Stats {
+    pub objects: usize,
+    pub replaced: usize,
+    pub source_triangles: usize,
+    pub selected_triangles: usize,
+    pub per_level: [usize; MAX_LEVELS],
+    pub cpu_ms: f64,
+}
+
+struct Group {
+    pack: usize,
+    /// Indices of the member instances in the source document.
+    members: Vec<usize>,
+    /// Members drawn from the frame's unique vertex stream, not shared.
+    unique: Vec<std::ops::Range<usize>>,
+}
+
+#[derive(Default)]
+pub(crate) struct Selector {
+    packs: Vec<Arc<Pack>>,
+    source: meshes::Document,
+    doc: meshes::Document,
+    /// Catalog slot of each level asset, per pack and level.
+    slots: Vec<Vec<Vec<usize>>>,
+    groups: Vec<Group>,
+    prior: Vec<usize>,
+    templates: Vec<crate::distant::selection::Draw>,
+    pub frame: Option<Box<RenderFrame>>,
+    pub stats: Stats,
+}
+
+impl Selector {
+    /// Returns true when `frame` holds a substituted frame to draw instead.
+    pub fn prepare(&mut self, input: &RenderFrame) -> Result<bool> {
+        let started = std::time::Instant::now();
+        self.stats = Stats::default();
+        let packs = &input.mesh_lods.generated;
+        if packs.is_empty()
+            || input.selection.is_some()
+            || input.selection_mesh.is_some()
+            || input.planet_air.is_some()
+            || input.meshes.canonical_planet
+        {
+            return Ok(false);
+        }
+        let source = &input.meshes.source;
+        let catalog_changed = self.packs.len() != packs.len()
+            || self
+                .packs
+                .iter()
+                .zip(packs)
+                .any(|(a, b)| !Arc::ptr_eq(a, b))
+            || self.source.assets.len() != source.assets.len()
+            || self.source.assets.iter().zip(&source.assets).any(|(a, b)| {
+                a.id != b.id || !Arc::ptr_eq(&a.geometry, &b.geometry) || a.material != b.material
+            });
+        if catalog_changed || self.source.instances != source.instances {
+            if catalog_changed {
+                self.packs = packs.clone();
+                self.doc = source.clone();
+                self.slots.clear();
+                for p in &self.packs {
+                    let live = p.matches(source);
+                    self.slots.push(
+                        p.levels
+                            .iter()
+                            .map(|l| {
+                                if !live {
+                                    return vec![];
+                                }
+                                l.assets
+                                    .iter()
+                                    .map(|(a, _)| {
+                                        self.doc.assets.push(a.clone());
+                                        self.doc.assets.len() - 1
+                                    })
+                                    .collect()
+                            })
+                            .collect(),
+                    );
+                }
+                self.templates.clear();
+                self.frame = None;
+            }
+            self.source.clone_from(source);
+            self.group(input);
+        }
+        if self.groups.is_empty() {
+            return Ok(false);
+        }
+        let eye = Vec3::from(input.camera.position);
+        let mut levels = vec![0usize; self.groups.len()];
+        for (gi, g) in self.groups.iter().enumerate() {
+            let p = &self.packs[g.pack];
+            let root = &source.instances[g.members[0]];
+            let center = Quat::from_array(root.rotation) * (Vec3::from(p.center) * root.scale)
+                + Vec3::from(root.position);
+            let d = center.distance(eye) / root.scale.abs().max(1e-6);
+            let old = self.prior[gi];
+            let mut level = p.levels.iter().filter(|l| d >= l.distance_m).count();
+            // Stay at the previous level until the camera is clearly past it.
+            let rising = level > old && d < p.levels[level - 1].distance_m * (1. + p.hysteresis);
+            let falling = level < old && d > p.levels[old - 1].distance_m * (1. - p.hysteresis);
+            if rising || falling {
+                level = old;
+            }
+            self.prior[gi] = level;
+            levels[gi] = level;
+            self.stats.objects += 1;
+            if level > 0 {
+                self.stats.replaced += 1;
+                self.stats.per_level[level - 1] += 1;
+                self.stats.source_triangles += p.source_triangles;
+                self.stats.selected_triangles += p.levels[level - 1]
+                    .assets
+                    .iter()
+                    .map(|(a, _)| a.geometry.triangles.len())
+                    .sum::<usize>();
+            }
+        }
+        if self.stats.replaced == 0 {
+            return Ok(false);
+        }
+        // Drop replaced members, then place each group's level at its pose.
+        let mut hidden = vec![false; source.instances.len()];
+        for (g, &level) in self.groups.iter().zip(&levels) {
+            if level > 0 {
+                for &m in &g.members {
+                    hidden[m] = true;
+                }
+            }
+        }
+        self.doc.instances.clear();
+        self.doc.instances.extend(
+            source
+                .instances
+                .iter()
+                .zip(&hidden)
+                .filter(|(_, h)| !**h)
+                .map(|(i, _)| i.clone()),
+        );
+        for (gi, (g, &level)) in self.groups.iter().zip(&levels).enumerate() {
+            if level == 0 {
+                continue;
+            }
+            let root = &source.instances[g.members[0]];
+            let slots = &self.slots[g.pack][level - 1];
+            for (n, ((_, colour), &slot)) in self.packs[g.pack].levels[level - 1]
+                .assets
+                .iter()
+                .zip(slots)
+                .enumerate()
+            {
+                self.doc.instances.push(meshes::Instance {
+                    id: format!("{}~lod{gi}.{level}.{n}", root.id),
+                    asset: self.doc.assets[slot].id.clone(),
+                    position: root.position,
+                    rotation: root.rotation,
+                    scale: root.scale,
+                    color: *colour,
+                    playback: None,
+                    attachment: None,
+                });
+            }
+        }
+        self.doc.objects = source.objects.clone();
+        let frame = self.frame.get_or_insert_with(|| {
+            Box::new(RenderFrame {
+                clip: input.clip,
+                planet_air: None,
+                suppress_diagnostic_grid: input.suppress_diagnostic_grid,
+                meshes: Default::default(),
+                particles: Default::default(),
+                distant_meshes: input.distant_meshes.clone(),
+                mesh_lods: input.mesh_lods.clone(),
+                mesh_lod_settings: input.mesh_lod_settings,
+                camera: input.camera.clone(),
+                light: input.light.clone(),
+                boxes: vec![],
+                player_primitives: vec![],
+                vision_guides: vec![],
+                hearing_guides: vec![],
+                noise_guides: vec![],
+                route_guides: vec![],
+                truncated_navigation_paths: 0,
+                selection: None,
+                selection_mesh: None,
+            })
+        });
+        frame.camera = input.camera.clone();
+        frame.light = input.light.clone();
+        frame.clip = input.clip;
+        frame.suppress_diagnostic_grid = input.suppress_diagnostic_grid;
+        frame.mesh_lods = input.mesh_lods.clone();
+        frame.mesh_lod_settings = input.mesh_lod_settings;
+        frame.distant_meshes = input.distant_meshes.clone();
+        frame.particles.samples.clone_from(&input.particles.samples);
+        frame
+            .particles
+            .materials
+            .clone_from(&input.particles.materials);
+        frame.particles.stats.clone_from(&input.particles.stats);
+        frame.boxes.clone_from(&input.boxes);
+        frame.player_primitives.clone_from(&input.player_primitives);
+        frame.vision_guides.clone_from(&input.vision_guides);
+        frame.hearing_guides.clone_from(&input.hearing_guides);
+        frame.noise_guides.clone_from(&input.noise_guides);
+        frame.route_guides.clone_from(&input.route_guides);
+        frame.truncated_navigation_paths = input.truncated_navigation_paths;
+        if self.templates.is_empty() {
+            self.templates = frame.meshes.prepare_botanical_catalog(&self.doc)?;
+        }
+        frame
+            .meshes
+            .set_botanical_instances(&self.doc, &self.templates, &input.meshes)?;
+        // Hidden members drawn from the unique stream keep their vertices
+        // there; collapse them so no trailing range is drawn by position.
+        for (g, &level) in self.groups.iter().zip(&levels) {
+            if level == 0 {
+                continue;
+            }
+            for r in &g.unique {
+                if let Some(vertices) = frame.meshes.vertices.get_mut(r.clone())
+                    && let Some(first) = vertices.first().map(|v| v.position)
+                {
+                    for v in vertices {
+                        v.position = first;
+                    }
+                }
+            }
+        }
+        frame.resolve_automatic_depth();
+        self.stats.cpu_ms = started.elapsed().as_secs_f64() * 1000.;
+        Ok(true)
+    }
+
+    /// Finds the instances that together place every source asset of a pack
+    /// with one shared pose.
+    fn group(&mut self, input: &RenderFrame) {
+        let source = &self.source;
+        let mut owners = BTreeMap::new();
+        for (pi, p) in self.packs.iter().enumerate() {
+            if self.slots[pi].iter().all(Vec::is_empty) {
+                continue;
+            }
+            for (part, (id, _)) in p.source.iter().enumerate() {
+                owners.insert(id.as_str(), (pi, part));
+            }
+        }
+        let drawn: BTreeMap<_, _> = input
+            .meshes
+            .draws
+            .iter()
+            .enumerate()
+            .map(|(n, d)| (d.instance.as_str(), n))
+            .collect();
+        let mut found = BTreeMap::<(usize, [u32; 8]), (Vec<usize>, Vec<bool>)>::new();
+        let mut excluded = std::collections::BTreeSet::new();
+        for (n, i) in source.instances.iter().enumerate() {
+            let Some(&draw) = drawn.get(i.id.as_str()) else {
+                continue;
+            };
+            let Some(&(pi, part)) = owners.get(i.asset.as_str()) else {
+                continue;
+            };
+            let key = [
+                i.position[0].to_bits(),
+                i.position[1].to_bits(),
+                i.position[2].to_bits(),
+                i.rotation[0].to_bits(),
+                i.rotation[1].to_bits(),
+                i.rotation[2].to_bits(),
+                i.rotation[3].to_bits(),
+                i.scale.to_bits(),
+            ];
+            // Animated, attached, wind-moved or live-material parts keep
+            // their own path; their object is then left at full detail.
+            if i.attachment.is_some()
+                || i.playback.is_some()
+                || !input.meshes.botanical_static_draw(draw)
+            {
+                excluded.insert((pi, key));
+                continue;
+            }
+            let entry = found
+                .entry((pi, key))
+                .or_insert_with(|| (vec![], vec![false; self.packs[pi].source.len()]));
+            entry.0.push(n);
+            entry.1[part] = true;
+        }
+        let groups: Vec<Group> = found
+            .into_iter()
+            // An incomplete arrangement is not the object the levels show.
+            .filter(|(k, (_, parts))| !excluded.contains(k) && parts.iter().all(|p| *p))
+            .map(|((pack, _), (members, _))| Group {
+                pack,
+                unique: members
+                    .iter()
+                    .map(|&m| &input.meshes.draws[drawn[source.instances[m].id.as_str()]])
+                    .filter(|d| !d.shared)
+                    .map(|d| d.range.clone())
+                    .collect(),
+                members,
+            })
+            .collect();
+        if groups.len() != self.groups.len()
+            || groups
+                .iter()
+                .zip(&self.groups)
+                .any(|(a, b)| a.pack != b.pack || a.members != b.members)
+        {
+            self.prior = vec![0; groups.len()];
+        }
+        self.groups = groups;
+    }
+}

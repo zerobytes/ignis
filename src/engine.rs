@@ -1184,7 +1184,7 @@ impl Engine {
         scene.validate()?;
         scene.normalize();
         let simulation = Simulation::new(&scene);
-        Ok(Self {
+        let mut engine = Self {
             baseline: None,
             baseline_tick: 0,
             baseline_sequences: [0; 3],
@@ -1224,7 +1224,11 @@ impl Engine {
             consumed_ability_inputs: 0,
             population_inputs: Vec::new(),
             consumed_population_inputs: 0,
-        })
+        };
+        for error in crate::massif::refresh_lods(&engine.scene, &mut engine.mesh_lods) {
+            eprintln!("Massif LOD unavailable, drawing full detail: {error}");
+        }
+        Ok(engine)
     }
     pub fn new_with_mode(scene: Scene, mode: ExecutionMode) -> Result<Self> {
         let mut engine = Self::new(scene)?;
@@ -1626,8 +1630,13 @@ impl Engine {
             .packs
             .iter()
             .any(|p| !self.scene.meshes.assets.iter().any(|a| p.matches(a)))
+            || self.mesh_lods.generated.iter().any(|p| !p.matches(&self.scene.meshes))
         {
             self.mesh_lods = std::sync::Arc::new(self.mesh_lods.filtered(&self.scene.meshes));
+        }
+        // Generators hand Horizon their own levels; rebuilt only when stale.
+        for error in crate::massif::refresh_lods(&self.scene, &mut self.mesh_lods) {
+            eprintln!("Massif LOD unavailable, drawing full detail: {error}");
         }
         self.player_view = None;
         self.baseline = None;

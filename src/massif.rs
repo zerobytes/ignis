@@ -201,6 +201,28 @@ pub struct Massif {
     pub collision: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub material: Option<Box<crate::materials::Material>>,
+    /// Coarser copies drawn from a distance. None draws full detail always.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lod: Option<Lod>,
+}
+
+/// Levels of detail: each level doubles the resolution and tile edge of the
+/// one before. The massif switches as a whole by camera distance to its
+/// centre, so levels never leave gaps; only full detail has collision.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Lod {
+    /// Coarse levels after full detail (1..3).
+    #[serde(default = "lod_levels")]
+    pub levels: u8,
+    /// Camera distance (metres) where the first coarse level starts; each
+    /// next level starts at twice the previous. 0 picks 600 × resolution,
+    /// where a coarse cell covers about 3 pixels of a 1000-pixel, 60° view.
+    #[serde(default)]
+    pub distance: f32,
+}
+fn lod_levels() -> u8 {
+    2
 }
 
 fn one() -> f32 {
@@ -264,6 +286,11 @@ fn yes() -> bool {
 impl Massif {
     pub fn validate(&self) -> Result<()> {
         let within = |v: f32, lo: f32, hi: f32| v.is_finite() && (lo..=hi).contains(&v);
+        if let Some(l) = &self.lod
+            && (!(1..=3).contains(&l.levels) || !within(l.distance, 0., 100_000.))
+        {
+            return Err(invalid("Massif lod: levels 1..3, distance 0..100000"));
+        }
         if self.id.is_empty()
             || self.id.len() > 40
             || !self
@@ -785,17 +812,176 @@ pub struct Piece {
     pub geometry: crate::meshes::Geometry,
     pub centre: DVec3,
     pub colour: usize,
+    /// Level of detail, 0 is full detail.
+    pub level: u8,
 }
 
 /// Meshes the massif in local space. Tiles run in parallel on one lattice.
 pub fn build(m: &Massif) -> Result<(Vec<Piece>, serde_json::Value)> {
     m.validate()?;
+    mesh(m, f64::from(m.resolution), f64::from(m.tile))
+}
+
+/// Coarse levels for Horizon: each doubles the resolution and tile edge of
+/// the one before.
+pub fn build_levels(m: &Massif) -> Result<Vec<Vec<Piece>>> {
+    let Some(lod) = &m.lod else {
+        return Ok(vec![]);
+    };
+    (1..=lod.levels)
+        .map(|level| {
+            let scale = f64::from(1u32 << level);
+            let (pieces, _) = mesh(
+                m,
+                f64::from(m.resolution) * scale,
+                f64::from(m.tile) * scale,
+            )?;
+            Ok(pieces.into_iter().map(|p| Piece { level, ..p }).collect())
+        })
+        .collect()
+}
+
+/// Geometry in the massif's frame: pieces are meshed around their tile
+/// centre; all parts of a massif share one pose so it switches as a whole.
+fn placed(piece: Piece) -> crate::meshes::Geometry {
+    let c = piece.centre.as_vec3();
+    let mut g = piece.geometry;
+    for p in &mut g.positions {
+        *p = (Vec3::from(*p) + c).to_array();
+    }
+    g
+}
+
+/// Horizon pack with the massif's coarse levels, for its meshes in `scene`.
+pub(crate) fn lod_pack(
+    scene: &crate::model::Scene,
+    m: &Massif,
+) -> Result<Option<crate::horizon_lod::generated::Pack>> {
+    if m.lod.is_none() {
+        return Ok(None);
+    }
+    let prefix = asset_prefix(&m.id);
+    let source: Vec<_> = scene
+        .meshes
+        .assets
+        .iter()
+        .filter(|a| generated_by(&m.id, &a.id))
+        .map(|a| (a.id.clone(), a.geometry.clone()))
+        .collect();
+    if source.is_empty() {
+        return Ok(None);
+    }
+    let material = m.material.as_deref().cloned().unwrap_or_default();
+    let ranges = lod_ranges(m);
+    let levels = build_levels(m)?
+        .into_iter()
+        .enumerate()
+        .map(|(k, pieces)| crate::horizon_lod::generated::Level {
+            distance_m: ranges[k + 1][0],
+            assets: pieces
+                .into_iter()
+                .enumerate()
+                .map(|(n, piece)| {
+                    let colour = m.palette[piece.colour];
+                    (
+                        crate::meshes::Asset {
+                            id: format!("{prefix}lod{}-{n}", k + 1),
+                            geometry: std::sync::Arc::new(placed(piece)),
+                            shading: crate::meshes::Shading::Flat,
+                            material: material.clone(),
+                            rig: None,
+                            clips: Vec::new(),
+                        },
+                        colour,
+                    )
+                })
+                .collect(),
+        })
+        .collect();
+    let pack = crate::horizon_lod::generated::Pack {
+        owner: format!("massif:{}", m.id),
+        source_triangles: source.iter().map(|(_, g)| g.triangles.len()).sum(),
+        source,
+        center: [0., m.shape.height * 0.5, 0.],
+        hysteresis: 0.1,
+        levels,
+    };
+    pack.validate()?;
+    Ok(Some(pack))
+}
+
+/// Brings the Horizon packs of the scene's massifs up to date: stale and
+/// orphaned ones go, missing ones are built. Failures leave full detail.
+pub(crate) fn refresh_lods(
+    scene: &crate::model::Scene,
+    lods: &mut std::sync::Arc<crate::mesh_lods::Document>,
+) -> Vec<String> {
+    let owner = |m: &Massif| format!("massif:{}", m.id);
+    let wanted: Vec<_> = scene.massifs.iter().filter(|m| m.lod.is_some()).collect();
+    let keep = |p: &crate::horizon_lod::generated::Pack| {
+        !p.owner.starts_with("massif:")
+            || (p.matches(&scene.meshes) && wanted.iter().any(|m| owner(m) == p.owner))
+    };
+    let missing: Vec<_> = wanted
+        .iter()
+        .filter(|m| {
+            !lods
+                .generated
+                .iter()
+                .any(|p| p.owner == owner(m) && p.matches(&scene.meshes))
+        })
+        .collect();
+    if missing.is_empty() && lods.generated.iter().all(|p| keep(p)) {
+        return vec![];
+    }
+    let mut errors = vec![];
+    let document = std::sync::Arc::make_mut(lods);
+    document.generated.retain(|p| keep(p));
+    for m in missing {
+        match lod_pack(scene, m) {
+            Ok(Some(p)) => document.generated.push(std::sync::Arc::new(p)),
+            Ok(None) => {}
+            Err(e) => errors.push(format!("massif {}: {}", m.id, e.message)),
+        }
+    }
+    errors
+}
+
+/// Camera distance range per level, measured from the massif's centre.
+pub fn lod_ranges(m: &Massif) -> Vec<[f32; 2]> {
+    let Some(lod) = &m.lod else {
+        return vec![[0., f32::MAX]];
+    };
+    let first = if lod.distance > 0. {
+        lod.distance
+    } else {
+        // A coarse cell of 2 × resolution then spans about 3 pixels of a
+        // 1000-pixel-high, 60° view.
+        600. * m.resolution
+    };
+    (0..=lod.levels)
+        .map(|level| {
+            let near = if level == 0 {
+                0.
+            } else {
+                first * f32::from(1u16 << (level - 1))
+            };
+            let far = if level == lod.levels {
+                f32::MAX
+            } else {
+                first * f32::from(1u16 << level)
+            };
+            [near, far]
+        })
+        .collect()
+}
+
+fn mesh(m: &Massif, step: f64, tile: f64) -> Result<(Vec<Piece>, serde_json::Value)> {
     let started = std::time::Instant::now();
     let field = Field::new(m);
-    let step = f64::from(m.resolution);
     let (lo, hi) = field.bounds();
     let lo = (lo / step).floor() * step;
-    let tile_cells = (f64::from(m.tile) / step).round().max(4.) as usize;
+    let tile_cells = (tile / step).round().max(4.) as usize;
     let span = tile_cells as f64 * step;
     let counts = ((hi - lo) / span).ceil().as_uvec3();
     let tiles: Vec<[u32; 3]> = (0..counts.z)
@@ -907,6 +1093,7 @@ pub fn build(m: &Massif) -> Result<(Vec<Piece>, serde_json::Value)> {
                 },
                 centre,
                 colour,
+                level: 0,
             });
         }
     }
@@ -992,6 +1179,16 @@ fn grounded(tiles: &[(DVec3, crate::meshes::Geometry)], base: f64) -> (Vec<Vec<b
 pub const SCENE_VERSION: u32 = 142;
 pub const MAX_MASSIFS: usize = 64;
 
+/// Whether `asset` is one of the meshes generated for massif `id`; a massif
+/// named `a` never claims the meshes of one named `a-b`.
+fn generated_by(id: &str, asset: &str) -> bool {
+    asset
+        .strip_prefix("massif-")
+        .and_then(|r| r.strip_prefix(id))
+        .and_then(|r| r.strip_prefix('-'))
+        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
 fn asset_prefix(id: &str) -> String {
     format!("massif-{id}-")
 }
@@ -1023,17 +1220,16 @@ pub(crate) fn validate_scene(scene: &crate::model::Scene) -> Result<()> {
 
 /// Removes the meshes generated for massif `id`; true if any existed.
 pub(crate) fn remove_outputs(scene: &mut crate::model::Scene, id: &str) -> bool {
-    let prefix = asset_prefix(id);
     let meshes = &mut scene.meshes;
     let before = meshes.assets.len() + meshes.instances.len();
     let gone: std::collections::BTreeSet<String> = meshes
         .instances
         .iter()
-        .filter(|i| i.asset.starts_with(&prefix))
+        .filter(|i| generated_by(id, &i.asset))
         .map(|i| i.id.clone())
         .collect();
     meshes.instances.retain(|i| !gone.contains(&i.id));
-    meshes.assets.retain(|a| !a.id.starts_with(&prefix));
+    meshes.assets.retain(|a| !generated_by(id, &a.id));
     scene.collision_meshes.retain(|c| !gone.contains(c));
     before != meshes.assets.len() + meshes.instances.len()
 }
@@ -1046,6 +1242,7 @@ pub(crate) fn install(scene: &mut crate::model::Scene, m: &Massif) -> Result<ser
     let rotation = rotation(m);
     let origin = DVec3::from_array(m.position.map(f64::from));
     for (n, piece) in pieces.into_iter().enumerate() {
+        let colour = m.palette[piece.colour];
         let asset = format!("{}{n}", asset_prefix(&m.id));
         let instance = format!("{}-{n}", m.id);
         if scene.meshes.instances.iter().any(|i| i.id == instance) {
@@ -1056,7 +1253,7 @@ pub(crate) fn install(scene: &mut crate::model::Scene, m: &Massif) -> Result<ser
         }
         scene.meshes.assets.push(crate::meshes::Asset {
             id: asset.clone(),
-            geometry: std::sync::Arc::new(piece.geometry),
+            geometry: std::sync::Arc::new(placed(piece)),
             shading: crate::meshes::Shading::Flat,
             material: m.material.as_deref().cloned().unwrap_or_default(),
             rig: None,
@@ -1065,10 +1262,10 @@ pub(crate) fn install(scene: &mut crate::model::Scene, m: &Massif) -> Result<ser
         scene.meshes.instances.push(crate::meshes::Instance {
             id: instance.clone(),
             asset,
-            position: (origin + rotation * piece.centre).as_vec3().to_array(),
+            position: origin.as_vec3().to_array(),
             rotation: rotation.as_quat().to_array(),
             scale: 1.,
-            color: m.palette[piece.colour],
+            color: colour,
             playback: None,
             attachment: None,
         });
@@ -1086,12 +1283,11 @@ pub(crate) fn install(scene: &mut crate::model::Scene, m: &Massif) -> Result<ser
 pub(crate) fn materialize(scene: &mut crate::model::Scene) -> Result<()> {
     let recipes = scene.massifs.clone();
     for m in &recipes {
-        let prefix = asset_prefix(&m.id);
         if !scene
             .meshes
             .assets
             .iter()
-            .any(|a| a.id.starts_with(&prefix))
+            .any(|a| generated_by(&m.id, &a.id))
         {
             install(scene, m)?;
         }

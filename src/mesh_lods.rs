@@ -73,6 +73,8 @@ impl Pack {
 #[derive(Clone, Default)]
 pub struct Document {
     pub botanical: Vec<Arc<crate::botany::representations::Pack>>,
+    /// Levels handed over by procedural generators (see horizon_lod::generated).
+    pub generated: Vec<Arc<crate::horizon_lod::generated::Pack>>,
     pub packs: Vec<Arc<Pack>>,
     pub(crate) generic: Option<Arc<crate::horizon_lod::Pack>>,
     pub(crate) preview_level: Option<usize>,
@@ -91,6 +93,7 @@ impl Document {
     pub fn filtered(&self, m: &Meshes) -> Self {
         Self {
             botanical: self.botanical.iter().filter_map(|p|{let mut p=(**p).clone();p.bind(m).ok().map(|_|Arc::new(p))}).collect(),
+            generated: self.generated.iter().filter(|p| p.matches(m)).cloned().collect(),
             generic: self.generic.as_ref().map(|g| Arc::new(g.filtered(m))),
             preview_level: None,
             external_sources: self
@@ -124,6 +127,7 @@ impl Document {
                     preview_level: None,
                     external_sources: Default::default(),
                     botanical: vec![],
+                    generated: vec![],
                 }
                 .byte_len()
                 + g.byte_len()
@@ -149,6 +153,7 @@ impl Document {
                 preview_level: None,
                 external_sources: Default::default(),
                     botanical: vec![],
+                    generated: vec![],
             }
             .encode();
             return crate::horizon_lod::codec::wrap(&legacy, g);

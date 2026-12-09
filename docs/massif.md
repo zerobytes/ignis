@@ -33,6 +33,7 @@ edit the recipe rather than the instances. A 5-massif demo scene went from
 | `resolution`, `tile` | Sampling interval and mesh tile edge (metres) |
 | `palette` (≤ 6) | Colours; with strata each layer takes one |
 | `collision`, `material` | Static mesh collision per tile; optional surface material |
+| `lod` | `levels` (1..3 coarse levels, each twice as coarse) and `distance` (where the first starts, m; 0 = 600 × resolution). Horizon draws them by distance; see [generated LODs](horizon-generated-lods.md) |
 
 The report gives pieces, tiles, vertices, triangles, density samples and time.
 Running a massif again with the same `id` replaces it. Example recipes for the
@@ -68,7 +69,7 @@ Performance (release, 14 workers): a 100 m fractured peak at 1 m resolution is
 
 ## Limits
 
-- No LOD or streaming; one mesh per tile and colour.
+- Levels switch per massif as a whole, discretely (no crossfade); no streaming.
 - Colour changes per triangle, so stratum edges are stepped at the resolution.
 - Not destructible yet; scree and boulders come from `rocks.scatter`, which
   already lands on the massif's collision.

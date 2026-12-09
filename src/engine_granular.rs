@@ -116,6 +116,13 @@ impl Engine {
         scene.version = scene.version.max(crate::massif::SCENE_VERSION);
         self.replace(scene)?;
         report["recipe_stored"] = json!(true);
+        let owner = format!("massif:{}", massif.id);
+        report["lod"] = self
+            .mesh_lods
+            .generated
+            .iter()
+            .find(|p| p.owner == owner)
+            .map_or(Value::Null, |p| p.inspect());
         Ok(report)
     }
 

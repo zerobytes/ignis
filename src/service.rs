@@ -1395,7 +1395,7 @@ impl Service {
                     for id in p.source_asset_ids(){document.unregister_external(id);}
                     if p.matches(&self.engine.scene.meshes) {for id in p.source_asset_ids(){document.register_external(self.engine.scene.meshes.asset(id)?);}}
                 }
-                document.botanical=provided.botanical.clone();
+                document.botanical=provided.botanical.clone();document.generated=provided.generated.clone();
                 for p in &document.botanical {if p.matches(&self.engine.scene.meshes) {for s in &p.source {document.external_sources.insert(s.id.clone(),s.hash);}}}
                 let output_written=compiling&&(!document.packs.is_empty()||document.generic.is_some());
                 let data=document.inspect();self.engine.mesh_lods=std::sync::Arc::new(document);
