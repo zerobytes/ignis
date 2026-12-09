@@ -94,6 +94,19 @@ pub struct ThrowSpec<'a> {
     pub direction: Vec3,
     pub speed: f32,
     pub rope: Option<(&'a str, Option<f32>)>,
+    pub guidance: Option<ThrowGuidance>,
+}
+
+/// Guided flight resolved at launch.
+pub struct ThrowGuidance {
+    /// The followed entity, else a fixed point.
+    pub homing: Option<std::result::Result<String, Vec3>>,
+    /// Radians per tick.
+    pub turn: f32,
+    pub pierce: u8,
+    pub bounce: u8,
+    pub restitution: f32,
+    pub return_after: Option<u32>,
 }
 
 /// Saved runs keep no compiled shape; restore takes it back from the carrier.
@@ -127,6 +140,20 @@ pub enum Persist {
         falloff: f64,
         delay: u32,
         filter: Filter,
+    },
+    /// Stimuli along the flight of the run's bodies and at their impacts.
+    Flight {
+        stimulus: Option<super::FlightStimulus>,
+        impact: Option<super::Stimulus>,
+    },
+    /// A hit volume moved along `path` for `ticks` ticks; each target once.
+    Sweep {
+        path: super::SweepPath,
+        radius: f32,
+        ticks: u32,
+        start: u32,
+        filter: Filter,
+        last: Option<Vec3>,
     },
 }
 
@@ -283,6 +310,7 @@ impl Registry {
         r.carrier_kind("instant", Arc::new(InstantKind))
             .carrier_kind("ray", Arc::new(RayKind))
             .carrier_kind("body", Arc::new(BodyKind))
+            .carrier_kind("sweep", Arc::new(SweepKind))
             .carrier_kind("assembly", Arc::new(AssemblyKind))
             .carrier_kind("volume", Arc::new(VolumeKind { aura: false }))
             .carrier_kind("aura", Arc::new(VolumeKind { aura: true }))
@@ -492,6 +520,19 @@ struct BodyParams {
     pitch_degrees: f32,
     #[serde(default)]
     rope: Option<super::RopeSpec>,
+    #[serde(default = "one_u8")]
+    count: u8,
+    #[serde(default)]
+    spread_degrees: f32,
+    #[serde(default)]
+    guidance: Option<super::Guidance>,
+    #[serde(default)]
+    flight_stimulus: Option<super::FlightStimulus>,
+    #[serde(default)]
+    impact_stimulus: Option<super::Stimulus>,
+}
+fn one_u8() -> u8 {
+    1
 }
 struct BodyKind;
 struct Body(BodyParams);
@@ -508,13 +549,37 @@ impl CarrierKind for BodyKind {
             }) && template
                 .is_some_and(|t| t.representation == crate::mechanics::Representation::Rigid)
         });
+        let point =
+            template.is_some_and(|t| t.representation == crate::mechanics::Representation::Point);
+        let guidance_ok = p.guidance.as_ref().is_none_or(|g| {
+            point
+                && g.pierce <= 16
+                && g.bounce <= 16
+                && bounded(g.restitution, 0., 1.)
+                && g.return_after_ticks.is_none_or(|t| (1..=3600).contains(&t))
+                && g.homing
+                    .as_ref()
+                    .is_none_or(|h| bounded(h.turn_degrees_per_second, 0., 3600.))
+        });
+        let stimuli_ok = p
+            .flight_stimulus
+            .as_ref()
+            .is_none_or(|f| (1..=600).contains(&f.every_ticks) && f.stimulus.validate().is_ok())
+            && p.impact_stimulus
+                .as_ref()
+                .is_none_or(|s| s.validate().is_ok());
         if template.is_none()
             || !rope_ok
             || !p.offset.iter().all(|v| bounded(*v, -10., 10.))
             || !bounded(p.pitch_degrees, -89., 89.)
+            || !(1..=16).contains(&p.count)
+            || !bounded(p.spread_degrees, 0., 360.)
+            || (p.count > 1 && p.rope.is_some())
+            || !guidance_ok
+            || !stimuli_ok
         {
             return Err(invalid(
-                "Body carrier: a body template of the scene's mechanics, ropes only on rigid templates with a known rope template, offset ±10m, pitch ±89°",
+                "Body carrier: a body template of the scene's mechanics, ropes only on rigid templates with a known rope template and a single body, offset ±10m, pitch ±89°, count1..16, spread0..360°; guidance only on point templates (pierce and bounce<=16, restitution0..1, return after1..3600 ticks, turn0..3600°/s); flight stimuli every1..600 ticks",
             ));
         }
         Ok(Arc::new(Body(p)))
@@ -535,20 +600,125 @@ impl CarrierOp for Body {
             dir = flat * a.cos() + Vec3::Y * a.sin();
         }
         let speed = p.speed.eval(cx.value).clamp(0., 2000.) as f32;
-        let id = format!("{}.0", cx.prefix);
-        world.throw(ThrowSpec {
-            id: id.clone(),
-            template: &p.template,
-            caster: cx.caster,
-            offset: Vec3::from(p.offset),
-            direction: dir,
-            speed,
-            rope: p.rope.as_ref().map(|r| (r.template.as_str(), r.length)),
-        })?;
+        let mut bodies = vec![];
+        for k in 0..p.count {
+            // Fanned evenly around the aim; a full circle leaves no double at the ends.
+            let yaw = if p.count < 2 {
+                0.
+            } else if p.spread_degrees >= 360. {
+                360. * f32::from(k) / f32::from(p.count)
+            } else {
+                -p.spread_degrees * 0.5 + p.spread_degrees * f32::from(k) / f32::from(p.count - 1)
+            };
+            let direction = glam::Quat::from_rotation_y(yaw.to_radians()) * dir;
+            let guidance = p.guidance.as_ref().map(|g| ThrowGuidance {
+                homing: g.homing.as_ref().map(|h| match h.to {
+                    super::HomingTo::Target => cx
+                        .selection
+                        .targets
+                        .first()
+                        .cloned()
+                        .ok_or(cx.selection.point),
+                    super::HomingTo::Point => Err(cx.selection.point),
+                }),
+                turn: g
+                    .homing
+                    .as_ref()
+                    .map_or(0., |h| (h.turn_degrees_per_second / 60.).to_radians()),
+                pierce: g.pierce,
+                bounce: g.bounce,
+                restitution: g.restitution,
+                return_after: g.return_after_ticks,
+            });
+            let id = format!("{}.{k}", cx.prefix);
+            world.throw(ThrowSpec {
+                id: id.clone(),
+                template: &p.template,
+                caster: cx.caster,
+                offset: Vec3::from(p.offset),
+                direction,
+                speed,
+                rope: p.rope.as_ref().map(|r| (r.template.as_str(), r.length)),
+                guidance,
+            })?;
+            bodies.push(id);
+        }
+        let persist = if p.flight_stimulus.is_some() || p.impact_stimulus.is_some() {
+            Persist::Flight {
+                stimulus: p.flight_stimulus.clone(),
+                impact: p.impact_stimulus.clone(),
+            }
+        } else {
+            Persist::None
+        };
         Ok(Launched {
             deliveries: vec![],
-            bodies: vec![id],
-            persist: Persist::None,
+            bodies,
+            persist,
+        })
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SweepParams {
+    path: super::SweepPath,
+    radius: f32,
+    #[serde(default)]
+    start_ticks: u32,
+    end_ticks: u32,
+    #[serde(default)]
+    filter: Filter,
+}
+struct SweepKind;
+struct Sweep(SweepParams);
+impl CarrierKind for SweepKind {
+    fn compile(&self, params: &serde_json::Value, scene: &Scene) -> Result<Arc<dyn CarrierOp>> {
+        let p: SweepParams = parse(params, "Sweep carrier")?;
+        let path_ok = match &p.path {
+            super::SweepPath::Arc {
+                from_degrees,
+                to_degrees,
+                reach,
+                height,
+            } => {
+                bounded(*from_degrees, -360., 360.)
+                    && bounded(*to_degrees, -360., 360.)
+                    && bounded(*reach, 0., 20.)
+                    && bounded(*height, -5., 5.)
+            }
+            super::SweepPath::Socket { name } => {
+                scene.mechanics.sockets.iter().any(|s| s.name == *name)
+            }
+            super::SweepPath::Body { id } => !id.is_empty(),
+        };
+        if !path_ok
+            || !bounded(p.radius, 0.05, 10.)
+            || p.start_ticks > p.end_ticks
+            || p.end_ticks > 600
+            || !(1..=super::MAX_TARGETS as u8).contains(&p.filter.max_targets)
+        {
+            return Err(invalid(
+                "Sweep carrier: arc yaw ±360°, reach0..20m, height ±5m; a declared socket name; or a body ID; radius0.05..10m; start<=end<=600 ticks; max_targets1..32",
+            ));
+        }
+        Ok(Arc::new(Sweep(p)))
+    }
+}
+impl CarrierOp for Sweep {
+    fn launch(&self, _: &mut dyn World, _: &LaunchCx<'_>) -> Result<Launched> {
+        let p = &self.0;
+        Ok(Launched {
+            deliveries: vec![],
+            bodies: vec![],
+            persist: Persist::Sweep {
+                path: p.path.clone(),
+                radius: p.radius,
+                ticks: p.end_ticks - p.start_ticks + 1,
+                start: p.start_ticks,
+                filter: p.filter.clone(),
+                last: None,
+            },
         })
     }
 }

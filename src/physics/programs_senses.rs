@@ -352,4 +352,92 @@ impl Simulation {
             "tick": self.tick,
         })
     }
+
+    /// Where a sweep's volume is at fraction `t` of its window.
+    pub(super) fn sweep_point(
+        &self,
+        actor: &str,
+        path: &crate::programs::SweepPath,
+        aim: Vec3,
+        t: f32,
+    ) -> Option<Vec3> {
+        use crate::programs::SweepPath;
+        let flat = Vec3::new(aim.x, 0., aim.z).normalize_or(Vec3::Z);
+        let yaw = glam::Quat::from_rotation_arc(Vec3::Z, flat);
+        match path {
+            SweepPath::Arc {
+                from_degrees,
+                to_degrees,
+                reach,
+                height,
+            } => {
+                let at = self.entity_position(actor)?;
+                let a = (from_degrees + (to_degrees - from_degrees) * t).to_radians();
+                Some(at + glam::Quat::from_rotation_y(a) * flat * *reach + Vec3::Y * *height)
+            }
+            SweepPath::Socket { name } => {
+                let at = self.entity_position(actor)?;
+                let s = self.scene.mechanics.socket(actor, name)?;
+                Some(at + yaw * Vec3::from(s.offset))
+            }
+            SweepPath::Body { id } => self.mechanics_body(id).map(|b| b.0),
+        }
+    }
+
+    /// Flight stimuli of the runs' bodies that are due this tick.
+    pub(super) fn flight_stimuli(&mut self) {
+        let tick = self.tick;
+        let mut due = vec![];
+        for r in &mut self.programs.runs {
+            let Persist::Flight {
+                stimulus: Some(f), ..
+            } = &r.persist
+            else {
+                continue;
+            };
+            if tick < r.next {
+                continue;
+            }
+            r.next = tick + u64::from(f.every_ticks);
+            due.push((r.execution, r.stage, r.bodies.clone(), f.stimulus.clone()));
+        }
+        for (execution, stage, bodies, stimulus) in due {
+            let Some(e) = self.programs.executions.iter().find(|e| e.id == execution) else {
+                continue;
+            };
+            let actor = e.actor.clone();
+            let p = &self.programs.effective[e.program];
+            let origin = format!("{}.{}.flight", p.id, p.stages[stage].id);
+            for b in bodies {
+                if let Some((at, _, _)) = self.mechanics_body(&b) {
+                    self.emit_stimulus(&stimulus, at, &actor, origin.clone());
+                }
+            }
+        }
+    }
+
+    /// The impact stimulus of run `ri`, if its carrier has one.
+    pub(super) fn impact_stimulus(&mut self, ri: usize, at: Vec3) {
+        let r = &self.programs.runs[ri];
+        let Persist::Flight {
+            impact: Some(stimulus),
+            ..
+        } = &r.persist
+        else {
+            return;
+        };
+        let stimulus = stimulus.clone();
+        let Some(e) = self
+            .programs
+            .executions
+            .iter()
+            .find(|e| e.id == r.execution)
+        else {
+            return;
+        };
+        let actor = e.actor.clone();
+        let p = &self.programs.effective[e.program];
+        let origin = format!("{}.{}.impact", p.id, p.stages[r.stage].id);
+        self.emit_stimulus(&stimulus, at, &actor, origin);
+    }
 }

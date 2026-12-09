@@ -12,11 +12,14 @@ use std::sync::Arc;
 
 #[path = "mechanics_collision.rs"]
 mod collision;
+#[path = "mechanics_flight.rs"]
+mod flight;
 #[path = "mechanics_links.rs"]
 mod links;
 #[path = "mechanics_portable.rs"]
 mod portable;
 pub(crate) use collision::ContactFilter;
+pub(crate) use flight::{Flight, Homing};
 pub(crate) use links::{Carried, Instance, Link};
 pub(crate) use portable::Portable;
 
@@ -111,6 +114,9 @@ pub(crate) struct Runtime {
     /// Pairs that must not touch (holder and held, assembly parts); rebuilt each tick.
     #[serde(skip)]
     pub contact_filter: ContactFilter,
+    /// Guided flight of point bodies thrown by programs, by body ID.
+    #[serde(default)]
+    pub flights: std::collections::BTreeMap<String, Flight>,
 }
 
 /// Binding of a rope particle to something outside the rope.
@@ -301,7 +307,15 @@ impl Simulation {
         ignore: Option<RigidBodyHandle>,
         fixed: bool,
     ) {
-        self.spawn_body_rotated(id, template, position, glam::Quat::IDENTITY, velocity, ignore, fixed);
+        self.spawn_body_rotated(
+            id,
+            template,
+            position,
+            glam::Quat::IDENTITY,
+            velocity,
+            ignore,
+            fixed,
+        );
     }
     #[allow(clippy::too_many_arguments)]
     fn spawn_body_rotated(
@@ -684,7 +698,8 @@ impl Simulation {
                         let b = &mut self.bodies[h];
                         match at {
                             Some(at) => {
-                                let p = v3(b.translation()) + v3(&(b.rotation() * na(Vec3::from(at))));
+                                let p =
+                                    v3(b.translation()) + v3(&(b.rotation() * na(Vec3::from(at))));
                                 b.apply_impulse_at_point(
                                     na(Vec3::from(impulse)),
                                     point![p.x, p.y, p.z],
@@ -1119,6 +1134,17 @@ impl Simulation {
                     if b.resting {
                         (b.position, Vec3::ZERO)
                     } else {
+                        let id = b.id.clone();
+                        let mut velocity = b.velocity;
+                        let mut returning = false;
+                        if let Some(mut f) = self.mechanics.flights.get(&id).cloned() {
+                            let goal = f.goal(self);
+                            velocity = f.steer(b.age, b.position, b.velocity, goal);
+                            returning = f.returning;
+                            self.mechanics.flights.insert(id.clone(), f);
+                        }
+                        let skip = self.flight_ignored(&id);
+                        let b = &self.mechanics.bodies[i];
                         let medium = document.media.iter().find(|m| inside(m, b.position));
                         let (density, drag, flow) = medium.map_or(
                             (document.air_density, t.drag_coefficient, Vec3::ZERO),
@@ -1130,18 +1156,22 @@ impl Simulation {
                                 )
                             },
                         );
-                        let relative = b.velocity - flow;
-                        let mut a = GRAVITY * t.gravity_scale;
-                        if drag > 0. {
+                        let relative = velocity - flow;
+                        let mut a = if returning {
+                            Vec3::ZERO
+                        } else {
+                            GRAVITY * t.gravity_scale
+                        };
+                        if drag > 0. && !returning {
                             a -= 0.5 * drag * density * t.shape.area() / t.mass_kg
                                 * relative.length()
                                 * relative;
                         }
-                        let mut v = b.velocity + a * dt;
+                        let mut v = velocity + a * dt;
                         if (v - flow).dot(relative) < 0. {
                             v = flow;
                         }
-                        let delta = (b.velocity + v) * 0.5 * dt;
+                        let delta = (velocity + v) * 0.5 * dt;
                         let start = b.position;
                         let distance = delta.length();
                         let mut end_position = start + delta;
@@ -1149,6 +1179,7 @@ impl Simulation {
                             let ignore = b.ignore;
                             let predicate = |_: ColliderHandle, c: &Collider| {
                                 ignore.is_none_or(|h| c.parent() != Some(h))
+                                    && !c.parent().is_some_and(|p| skip.contains(&p))
                             };
                             let query = self.broad.as_query_pipeline(
                                 self.narrow.query_dispatcher(),
@@ -1174,6 +1205,18 @@ impl Simulation {
                                         true,
                                     );
                                 }
+                                let entity = other.0.clone();
+                                let entity = self
+                                    .scene
+                                    .entities
+                                    .iter()
+                                    .any(|e| e.id == entity)
+                                    .then_some(entity);
+                                let normal = v3(&hit.normal);
+                                let outcome =
+                                    self.mechanics.flights.get_mut(&id).map(|f| {
+                                        f.impact(entity.as_deref(), end_position, normal, v)
+                                    });
                                 events.push((
                                     EventKind::Impact,
                                     i,
@@ -1181,11 +1224,22 @@ impl Simulation {
                                     end_position,
                                     v.length(),
                                 ));
-                                v = Vec3::ZERO;
-                                if t.remove_on_impact {
-                                    self.mechanics.bodies[i].remove = true;
+                                match outcome {
+                                    Some(flight::Outcome::Continue(at, nv)) => {
+                                        end_position = at;
+                                        v = nv;
+                                    }
+                                    _ => {
+                                        v = Vec3::ZERO;
+                                        if t.remove_on_impact {
+                                            self.mechanics.bodies[i].remove = true;
+                                        }
+                                    }
                                 }
                             }
+                        }
+                        if self.flight_arrived(&id, end_position) {
+                            self.mechanics.bodies[i].remove = true;
                         }
                         let b = &mut self.mechanics.bodies[i];
                         b.position = end_position;
@@ -1419,6 +1473,7 @@ impl Simulation {
             }
         }
         self.mechanics.bodies.retain(|b| !b.remove);
+        self.mechanics.flights.retain(|id, _| !removed.contains(id));
         for r in &mut self.mechanics.ropes {
             for e in [&mut r.start, &mut r.end] {
                 if matches!(e, End::Body(id, _) if removed.contains(id)) {
@@ -1605,7 +1660,6 @@ impl Simulation {
             "excluded_contact_pairs":self.mechanics.contact_filter.len(),"carried":self.mechanics.carried.iter().map(|c|json!({"entity":c.entity,"instigator":c.instigator})).collect::<Vec<_>>()})
     }
 }
-
 
 /// Velocity change of a body point per unit impulse there:
 /// K = M⁻¹ + [r]ₓᵀ I⁻¹ [r]ₓ, with `r` from the centre of mass.

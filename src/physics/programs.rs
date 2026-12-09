@@ -322,7 +322,32 @@ impl World for SimWorld<'_> {
             companions: vec![],
         };
         action.validate(&self.sim.scene.mechanics, &self.sim.scene)?;
-        self.sim.queue_mechanics(action)
+        let id = match &action {
+            Action::Throw { id, .. } => id.clone(),
+            _ => unreachable!(),
+        };
+        self.sim.queue_mechanics(action)?;
+        if let Some(g) = spec.guidance {
+            use crate::physics::mechanics::{Flight, Homing};
+            self.sim.set_flight(
+                &id,
+                Flight {
+                    homing: g.homing.map(|h| match h {
+                        Ok(e) => Homing::Entity(e),
+                        Err(p) => Homing::Point(p),
+                    }),
+                    turn: g.turn,
+                    pierce: g.pierce,
+                    bounce: g.bounce,
+                    restitution: g.restitution,
+                    return_after: g.return_after,
+                    owner: spec.caster.to_string(),
+                    returning: false,
+                    hit: vec![],
+                },
+            );
+        }
+        Ok(())
     }
     fn spawn_assembly(&mut self, spec: AssemblySpec<'_>) -> crate::model::Result<Vec<String>> {
         use crate::mechanics::{Action, Anchor, PlacedLink};
@@ -742,6 +767,7 @@ impl Simulation {
                     .collect(),
             };
             if e.kind == MechanicsEvent::Impact {
+                self.impact_stimulus(ri, Vec3::from(e.position));
                 let delivery = Delivery {
                     point: selection.point,
                     direction: selection.direction,
@@ -1477,8 +1503,10 @@ impl Simulation {
         let (left, every) = match &launched.persist {
             Persist::Pulses { count, every, .. } => (*count, *every),
             Persist::Chain { jumps, delay, .. } => (u32::from(*jumps), *delay),
-            Persist::None => (0, 0),
+            Persist::Sweep { ticks, start, .. } => (*ticks, *start),
+            Persist::None | Persist::Flight { .. } => (0, 0),
         };
+        let sweep = matches!(launched.persist, Persist::Sweep { .. });
         self.programs.runs.push(Run {
             id: run_id,
             execution,
@@ -1491,7 +1519,11 @@ impl Simulation {
             next: tick + u64::from(every),
             left,
             pulses: 0,
-            visited: selection.targets.iter().take(1).cloned().collect(),
+            visited: if sweep {
+                vec![]
+            } else {
+                selection.targets.iter().take(1).cloned().collect()
+            },
             factor: 1.,
         });
         for d in launched.deliveries {
@@ -1872,10 +1904,55 @@ impl Simulation {
                         ..Default::default()
                     }
                 }
-                Persist::None => continue,
+                Persist::Sweep {
+                    path,
+                    radius,
+                    filter,
+                    last,
+                    ..
+                } => {
+                    let (path, radius, filter, last) =
+                        (path.clone(), *radius, filter.clone(), *last);
+                    let aim = r.selection.direction;
+                    let total = r.pulses + r.left;
+                    let t = if total < 2 {
+                        0.
+                    } else {
+                        r.pulses as f32 / (total - 1) as f32
+                    };
+                    let Some(now) = self.sweep_point(&actor, &path, aim, t) else {
+                        self.programs.runs[ri].left = 0;
+                        continue;
+                    };
+                    let from = last.unwrap_or(now);
+                    let segment = SegmentShape(from, now, radius);
+                    let visited = r.visited.clone();
+                    let targets =
+                        self.query(&actor, &segment, now, aim, &filter, &candidates, &visited);
+                    let rr = &mut self.programs.runs[ri];
+                    rr.left -= 1;
+                    rr.next = tick + 1;
+                    rr.pulses += 1;
+                    if let Persist::Sweep { last, .. } = &mut rr.persist {
+                        *last = Some(now);
+                    }
+                    if targets.is_empty() {
+                        continue;
+                    }
+                    rr.visited.extend(targets.iter().cloned());
+                    Delivery {
+                        point: now,
+                        direction: (now - from).normalize_or(aim),
+                        targets,
+                        magnitude: 1.,
+                        ..Default::default()
+                    }
+                }
+                Persist::None | Persist::Flight { .. } => continue,
             };
             self.deliver(id, delivery, false);
         }
+        self.flight_stimuli();
         // Runs end when nothing is carried any more.
         self.programs
             .runs
@@ -1926,6 +2003,21 @@ impl Simulation {
             "variants": r.variants.iter().map(|(b, p)| json!({"program": r.document.programs[*b].id, "patches": p})).collect::<Vec<_>>(),
             "tick": self.tick,
         })
+    }
+}
+
+/// Points within a radius of a segment (a sweep's path this tick).
+struct SegmentShape(Vec3, Vec3, f32);
+impl ShapeOp for SegmentShape {
+    fn contains(&self, _: Vec3, _: Vec3, p: Vec3) -> bool {
+        let (a, b) = (self.0, self.1);
+        let ab = b - a;
+        let t = if ab.length_squared() < 1e-8 {
+            0.
+        } else {
+            ((p - a).dot(ab) / ab.length_squared()).clamp(0., 1.)
+        };
+        p.distance(a + ab * t) <= self.2
     }
 }
 
