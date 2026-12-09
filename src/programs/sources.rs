@@ -155,6 +155,11 @@ pub struct Status {
     /// Movement speed factor (slow < 1); the lowest active factor wins.
     #[serde(default = "one", skip_serializing_if = "is_one")]
     pub speed_multiplier: f32,
+    /// Version 11: gravity factor on the holder's character controller (0
+    /// floats, 0.2 glides or swims, 1 normal), 0..2; the lowest wins. It also
+    /// scales the fastest fall.
+    #[serde(default = "one", skip_serializing_if = "is_one")]
+    pub gravity_multiplier: f32,
     /// Statuses carrying one of these tags are refused while this one lasts.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub immune_tags: Vec<String>,
@@ -371,7 +376,35 @@ pub enum Motion {
     },
     /// Caster and first target trade places.
     Swap,
+    /// Version 11: along a straight line until standing on the delivery
+    /// point, `stop_distance` short of it (negative: past it, onto a ledge),
+    /// over `ticks` (a grappling hook). Climbs edges up to a metre; stops at
+    /// other obstacles.
+    Pull {
+        ticks: u32,
+        #[serde(default = "one_f32")]
+        stop_distance: f32,
+    },
+    /// Version 11: a pendulum under the delivery point (the anchor), from
+    /// where the mover hangs through the bottom to the same height on the
+    /// far side along the aim, over `ticks`. Climbs edges up to a metre;
+    /// stops at other obstacles.
+    Swing { ticks: u32 },
+    /// Version 11: carried sitting on top of the first target (a mount),
+    /// moved by `offset`, for `ticks`, or until a `release`, the mount's
+    /// death or its removal.
+    Ride {
+        ticks: u32,
+        #[serde(default)]
+        offset: [f32; 3],
+    },
+    /// Version 11: ends the movers' program motions (dismount, let go).
+    Release {},
 }
+fn one_f32() -> f32 {
+    1.
+}
+
 fn drop() -> f32 {
     3.
 }
@@ -467,6 +500,8 @@ pub(super) fn validate(d: &super::Document, scene: &Scene) -> Result<()> {
             })
             && s.speed_multiplier.is_finite()
             && (0. ..=10.).contains(&s.speed_multiplier)
+            && s.gravity_multiplier.is_finite()
+            && (0. ..=2.).contains(&s.gravity_multiplier)
             && s.sources.len() <= 8
             && s.sources.iter().all(|x| d.source(x).is_some())
             && s.form.as_ref().is_none_or(|f| {

@@ -26,6 +26,7 @@ criadas do lado das habilidades, como dados e consultas, prontas para a migraç�
 | 11 (item 5.2) | Cadência, pente e reserva, recarga por `transfer`, recuo e mira por atributos da dispersão | [#18](https://github.com/zerobytes/ignis/pull/18) |
 | 12 (item 5.3) | Invocações com dono, lado, duração e limite; holders por template; muros fixos; armadilhas que armam | [#19](https://github.com/zerobytes/ignis/pull/19) |
 | 13 (item 5.4) | Campos com tags e regras entre si e com meios: fogo alastra, água apaga, fumaça cega | [#20](https://github.com/zerobytes/ignis/pull/20) |
+| 14 (item 5.5) | Gancho, balanço, montaria e soltar; gravidade por status para planar, flutuar e nadar | (PR deste marco) |
 
 ## Fila
 
@@ -119,7 +120,7 @@ Sub-itens, cada um vira marco quando chegar a vez:
    - armadilhas por gatilho de contato ou meio, com estímulos (§1).
 4. **Mundo reativo** — `feito` ([programs.md](../programs.md#mundo-reativo--marco-13-versão-10)): materiais e naturezas reagindo (fogo em grama, água apagando), meios
    alterando percepção (fumaça §5).
-5. **Movimento:**
+5. **Movimento** — `feito` ([programs.md](../programs.md#movimento--marco-14-versão-11)):
    - gancho e balanço (Link com recolher, que já existe);
    - movimento em meio (nado, voo);
    - montaria como fonte (L5).
