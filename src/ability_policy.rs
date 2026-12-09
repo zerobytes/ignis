@@ -111,6 +111,58 @@ impl Policy {
         Ok(())
     }
 }
+/// How an NPC uses a program from its control slot (`use_program`). The
+/// evidence a program needs comes from its own `decision`; the rest lives here.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ProgramPolicy {
+    /// The NPC's attitude the target must have; any when absent (then a root
+    /// query's relation filter, if any).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relation: Option<Attitude>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allies: Option<Allies>,
+    /// Only on a target carrying a status tag one of the program's dispels removes.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub require_dispel_match: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vitality_below: Option<Threshold>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approach: Option<Approach>,
+    /// Decision range, metres, when the program's own range is not the one to
+    /// use (bodies thrown freely have range 0).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub range: Option<f32>,
+}
+impl ProgramPolicy {
+    pub fn validate(self) -> Result<()> {
+        if self
+            .range
+            .is_some_and(|r| !r.is_finite() || !(0.1..=100.).contains(&r))
+            || self
+                .vitality_below
+                .is_some_and(|t| !(1..=10000).contains(&t.basis_points))
+            || self
+                .approach
+                .is_some_and(|a| !a.margin.is_finite() || !(0.1..=50.).contains(&a.margin))
+        {
+            return Err(invalid(
+                "Program policy: range 0.1..100 m, vitality 1..10000 basis points, approach margin 0.1..50 m",
+            ));
+        }
+        Ok(())
+    }
+    /// The flat policy the shared evaluator reads (range comes in the offer).
+    pub fn policy(self) -> Policy {
+        Policy {
+            require_dispel_match: self.require_dispel_match,
+            allies: self.allies,
+            spatial_aim: None,
+            vitality_below: self.vitality_below,
+            approach: self.approach,
+        }
+    }
+}
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum Phase {
@@ -129,6 +181,12 @@ pub enum Phase {
     Approaching,
     Ready,
     Casting,
+    /// The program's evidence requirement is not met (memory, sound, report).
+    NoEvidence,
+    /// The target or point is outside the NPC's territory.
+    OutsideTerritory,
+    /// Waiting after a refused activation.
+    Retrying,
 }
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Decision {

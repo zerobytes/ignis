@@ -659,6 +659,221 @@ pub fn update_with_stimuli(
         },
     );
 }
+/// What an NPC's `use_program` objective may know of its program now
+/// (Marco 21). The simulation builds it before sensing; perception reads it
+/// without touching the world.
+#[derive(Debug, Clone)]
+pub(crate) struct ProgramOffer {
+    pub selection: crate::abilities::Selection,
+    /// A root query around the caster: decide on a target, activate without it.
+    pub area: bool,
+    pub range: f32,
+    pub relation: Option<crate::targeting::Attitude>,
+    /// Granted, off cooldown, with charges, not blocked, not waiting a retry.
+    pub ready: bool,
+    pub retrying: bool,
+    pub affordable: bool,
+    pub evidence: crate::programs::Evidence,
+    /// Status tags the program's dispels remove.
+    pub dispels: Vec<String>,
+    /// Declares the `heal` role (support reservations).
+    pub heal: bool,
+    /// A charge or channel in progress, with its target.
+    pub casting: Option<Option<u16>>,
+}
+#[derive(Debug, Default)]
+pub(crate) struct ProgramSense {
+    /// Per NPC, one entry per objective.
+    pub offers: BTreeMap<String, Vec<Option<ProgramOffer>>>,
+    /// Status tags per actor slot, when some policy matches dispels.
+    pub status_tags: Vec<Vec<String>>,
+    /// Heal targets a live NPC execution holds: group, target, holder.
+    pub reserved: Vec<(u16, u16, u16)>,
+}
+/// A `use_program` decision over this tick's accepted evidence.
+#[allow(clippy::too_many_arguments)]
+fn program_decision(
+    p: crate::ability_policy::ProgramPolicy,
+    offer: &ProgramOffer,
+    sense: &ProgramSense,
+    actor: u16,
+    own: [f32; 3],
+    health: &[Option<crate::vitality::Health>],
+    observation: Option<Observation>,
+    memory: Option<Observation>,
+    support: &[Option<Observation>],
+    actors: &crate::targeting::Catalog,
+    dead: crate::actor_set::ActorSet,
+    tick: u64,
+    previous: crate::ability_policy::Decision,
+    territory: Option<crate::territory::Config>,
+    group: Option<u16>,
+) -> (
+    crate::ability_policy::Decision,
+    Option<crate::objectives::ProgramAim>,
+) {
+    use crate::abilities::Selection;
+    use crate::ability_policy::{self as ap, Phase};
+    use crate::programs::Evidence;
+    let no = |phase| {
+        (
+            ap::Decision {
+                phase,
+                target: None,
+            },
+            None,
+        )
+    };
+    if !offer.ready {
+        return no(if offer.retrying {
+            Phase::Retrying
+        } else {
+            Phase::Unavailable
+        });
+    }
+    let policy = p.policy();
+    let self_only = offer.evidence == Evidence::SelfOnly || offer.selection == Selection::SelfActor;
+    let terms = ap::Offer {
+        selection: if self_only {
+            Selection::SelfActor
+        } else {
+            offer.selection
+        },
+        range: offer.range,
+        relation: p.relation.or(offer.relation),
+        affordable: offer.affordable,
+        cast_target: offer.casting.flatten(),
+    };
+    let mut evidence = ap::Evidence {
+        actor,
+        position: own,
+        health: health[actor as usize],
+        target: None,
+    };
+    let matches = |t: u16| {
+        (!p.require_dispel_match
+            || sense
+                .status_tags
+                .get(t as usize)
+                .is_some_and(|tags| tags.iter().any(|x| offer.dispels.contains(x))))
+            && !(offer.heal
+                && group.is_some_and(|g| {
+                    sense
+                        .reserved
+                        .iter()
+                        .any(|r| r.0 == g && r.1 == t && r.2 != actor)
+                }))
+    };
+    let (mut decision, point, source, at) = match offer.evidence {
+        Evidence::Memory | Evidence::Sound | Evidence::Report if !self_only => {
+            // Indirect knowledge gives a point to aim at, never an actor.
+            let accepted = |o: &Observation| match offer.evidence {
+                Evidence::Memory => o.source.is_visual(),
+                Evidence::Sound => o.source.is_visual() || o.source == Source::Sound,
+                _ => true,
+            };
+            let Some(m) = observation
+                .filter(|o| accepted(o))
+                .or(memory.filter(|o| accepted(o)))
+            else {
+                return no(Phase::NoEvidence);
+            };
+            if !offer.affordable {
+                return no(Phase::InsufficientResources);
+            }
+            if let Some(t) = p.vitality_below {
+                let Some(h) = health[actor as usize]
+                    .filter(|_| t.subject == crate::abilities::Recipient::Source)
+                else {
+                    return no(Phase::MissingVitality);
+                };
+                if h.units * 10000 >= h.maximum * i64::from(t.basis_points) {
+                    return no(Phase::VitalitySatisfied);
+                }
+            }
+            let far =
+                Vec3::from(own).distance_squared(m.position.into()) > offer.range * offer.range;
+            let phase = if far { Phase::OutOfRange } else { Phase::Ready };
+            (
+                ap::Decision {
+                    phase,
+                    target: None,
+                },
+                m.position,
+                m.source,
+                m.tick,
+            )
+        }
+        _ if self_only => (
+            ap::evaluate(policy, &terms, &evidence, previous),
+            own,
+            Source::Vision,
+            tick,
+        ),
+        _ if p.allies.is_some() => {
+            let candidates = actors
+                .order()
+                .iter()
+                .copied()
+                .take(actors.actors.len())
+                .map(usize::from)
+                .filter_map(|a| {
+                    let position = if a == actor as usize {
+                        own
+                    } else {
+                        support[a]?.position
+                    };
+                    if dead.contains(a) {
+                        return None;
+                    }
+                    Some(ap::Target {
+                        actor: a as u16,
+                        position,
+                        health: health[a],
+                        relation: actors.attitude(actor, a as u16),
+                    })
+                });
+            let d = ap::choose_ally(policy, &terms, &evidence, previous, candidates, matches);
+            let at = d.target.and_then(|t| {
+                if t == actor {
+                    Some(own)
+                } else {
+                    support[t as usize].map(|o| o.position)
+                }
+            });
+            (d, at.unwrap_or(own), Source::Vision, tick)
+        }
+        _ => {
+            let current = observation.filter(|o| {
+                o.tick == tick && o.source.is_visual() && o.current_actor(actors).is_some()
+            });
+            evidence.target = current.and_then(|o| {
+                o.actor_index.map(|target| ap::Target {
+                    actor: target,
+                    position: o.position,
+                    health: health[target as usize],
+                    relation: actors.attitude(actor, target),
+                })
+            });
+            let mut d = ap::evaluate(policy, &terms, &evidence, previous);
+            if d.eligible() && !matches(d.target.unwrap()) {
+                d.phase = Phase::NoMatchingEffect;
+            }
+            (d, current.map_or(own, |o| o.position), Source::Vision, tick)
+        }
+    };
+    if decision.eligible() && territory.is_some_and(|c| !c.contains(point)) {
+        decision.phase = Phase::OutsideTerritory;
+    }
+    let aim = decision
+        .eligible()
+        .then_some(crate::objectives::ProgramAim {
+            point,
+            source,
+            tick: at,
+        });
+    (decision, aim)
+}
 pub struct AbilityContext<'a> {
     pub runtime: &'a crate::abilities::Runtime,
     pub health: &'a [Option<crate::vitality::Health>],
@@ -691,6 +906,7 @@ pub fn update_with_context(
         sensors,
         None,
         &mut reports,
+        None,
     );
 }
 #[allow(clippy::too_many_arguments)]
@@ -704,6 +920,7 @@ pub(crate) fn update_with_spatial(
     sensors: Sensors<'_>,
     spatial: Option<&crate::combat_spatial::Index>,
     reports: &mut crate::communication::Reports,
+    programs: Option<&ProgramSense>,
 ) {
     let Sensors {
         lives,
@@ -952,6 +1169,44 @@ pub(crate) fn update_with_spatial(
                         }
                     }
                 }
+                if let crate::objectives::Action::UseProgram { policy: p, .. } = objective.action {
+                    let offer =
+                        programs.and_then(|s| Some((s, s.offers.get(id)?.get(i)?.as_ref()?)));
+                    let (decision, aim) = match (offer, &ability_policy) {
+                        (Some((sense, offer)), Some(context)) => program_decision(
+                            p,
+                            offer,
+                            sense,
+                            actor,
+                            positions[id],
+                            context.health,
+                            observation,
+                            active_memory,
+                            &state.support.observations,
+                            actors,
+                            dead,
+                            tick,
+                            previous,
+                            config.territory,
+                            config
+                                .cooperation
+                                .filter(|c| c.reserve_support)
+                                .map(|c| c.group),
+                        ),
+                        _ => (
+                            crate::ability_policy::Decision {
+                                phase: crate::ability_policy::Phase::Unavailable,
+                                target: None,
+                            },
+                            None,
+                        ),
+                    };
+                    state.objectives.ability_decisions[i] = decision;
+                    state.objectives.program_aims[i] = aim;
+                    if !decision.eligible() {
+                        eligible &= !(1 << i);
+                    }
+                }
             }
         }
         let mind_context = config.mind.map(|mind| {
@@ -1033,17 +1288,37 @@ pub(crate) fn update_with_spatial(
                 },
             });
         }
-        if let Some(crate::objectives::Action::UseAbility {
-            slot: grant,
-            policy: Some(p),
-            ..
-        }) = action
+        // Range to close in to, and whether the target is an ally.
+        let approach = match action {
+            Some(crate::objectives::Action::UseAbility {
+                slot: grant,
+                policy: Some(p),
+                ..
+            }) => ability_policy.as_ref().map(|c| {
+                (
+                    p.range(c.runtime.policy_range(actor as usize, grant))
+                        - p.approach.map_or(0., |a| a.margin),
+                    p.allies.is_some(),
+                )
+            }),
+            Some(crate::objectives::Action::UseProgram { policy: p, .. }) => state
+                .objectives
+                .active
+                .and_then(|i| programs?.offers.get(id)?.get(i as usize)?.as_ref())
+                .map(|o| {
+                    (
+                        o.range - p.approach.map_or(0., |a| a.margin),
+                        p.allies.is_some(),
+                    )
+                }),
+            _ => None,
+        };
+        if let Some((range, allies)) = approach
             && let Some(i) = state.objectives.active
             && state.objectives.ability_decisions[i as usize].phase
                 == crate::ability_policy::Phase::Approaching
-            && let Some(context) = &ability_policy
             && let Some(target) = state.objectives.ability_decisions[i as usize].target
-            && let Some(observation) = if p.allies.is_some() {
+            && let Some(observation) = if allies {
                 state.support.observations[target as usize]
             } else {
                 observation.filter(|o| {
@@ -1051,8 +1326,6 @@ pub(crate) fn update_with_spatial(
                 })
             }
         {
-            let range = p.range(context.runtime.policy_range(actor as usize, grant))
-                - p.approach.unwrap().margin;
             // Ground navigation measures XZ; account for centre-height separation.
             let stop = if config.mobility.is_none() {
                 let dy = positions[id][1] - observation.position[1];
@@ -1073,10 +1346,12 @@ pub(crate) fn update_with_spatial(
             state.objectives.evidence_tick = Some(observation.tick);
         } else if matches!(
             action,
-            Some(crate::objectives::Action::UseAbility {
-                policy: Some(_),
-                ..
-            })
+            Some(
+                crate::objectives::Action::UseAbility {
+                    policy: Some(_),
+                    ..
+                } | crate::objectives::Action::UseProgram { .. }
+            )
         ) {
             state.objectives.destination = None;
             state.objectives.evidence_tick = None;
@@ -1115,6 +1390,8 @@ fn observe_support(
         os.iter().any(|o| {
             matches!(o.action,
         crate::objectives::Action::UseAbility { policy: Some(p), .. } if p.allies.is_some())
+                || matches!(o.action,
+        crate::objectives::Action::UseProgram { policy: p, .. } if p.allies.is_some())
         })
     });
     if !enabled {

@@ -1298,6 +1298,7 @@ impl Simulation {
         }
         let mut ready = std::mem::take(&mut self.ability_ready);
         self.abilities.fill_ready_masks(self.tick, &mut ready);
+        let program_sense = self.program_sense();
         crate::perception::update_with_spatial(
             &self.scene,
             positions,
@@ -1322,7 +1323,11 @@ impl Simulation {
             },
             Some(&self.combat_spatial),
             &mut self.report_scratch,
+            program_sense.as_ref(),
         );
+        if let Some(sense) = &program_sense {
+            self.npc_programs(sense);
+        }
         self.ability_ready = ready;
         self.abilities.step(
             crate::abilities::World {

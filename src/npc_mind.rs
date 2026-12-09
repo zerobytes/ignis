@@ -176,7 +176,7 @@ fn utility(profile: Profile, action: Action, injury: i32, threat: i32, uncertain
             (courage + aggression) * threat / SCALE + if uncertain { curiosity } else { 0 }
                 - (fear + caution) * injury / SCALE
         }
-        Action::UseAbility { .. } => {
+        Action::UseAbility { .. } | Action::UseProgram { .. } => {
             (courage + aggression) * threat / SCALE + concern * injury / SCALE
                 - fear * injury / SCALE
         }
