@@ -87,89 +87,35 @@ impl Engine {
                 if self.playing || self.planet_active() {
                     return Err(invalid("Pause the ordinary scene before editing massifs"));
                 }
-                let edits = self.massif_removal(id);
-                if edits.is_empty() {
+                let mut scene = self.scene.clone();
+                let meshes = crate::massif::remove_outputs(&mut scene, id);
+                let before = scene.massifs.len();
+                scene.massifs.retain(|m| &m.id != id);
+                let recipe = before != scene.massifs.len();
+                if !meshes && !recipe {
                     return Err(invalid(format!("No massif {id} in the scene")));
                 }
-                let removed = edits.len();
-                self.apply_edit_batches(edits)?;
-                Ok(json!({"removed_massif": id, "edits": removed}))
+                self.replace(scene)?;
+                Ok(json!({"removed_massif": id, "recipe_removed": recipe}))
             }
         }
-    }
-
-    fn massif_removal(&self, id: &str) -> Vec<SceneEdit> {
-        let asset_prefix = format!("massif-{id}-");
-        let mut edits = Vec::new();
-        for i in &self.scene.meshes.instances {
-            if i.asset.starts_with(&asset_prefix) {
-                edits.push(SceneEdit::SetMeshCollision {
-                    instance: i.id.clone(),
-                    enabled: false,
-                });
-                edits.push(SceneEdit::Mesh {
-                    edit: crate::meshes::Edit::RemoveInstance { id: i.id.clone() },
-                });
-            }
-        }
-        for a in &self.scene.meshes.assets {
-            if a.id.starts_with(&asset_prefix) {
-                edits.push(SceneEdit::Mesh {
-                    edit: crate::meshes::Edit::RemoveAsset { id: a.id.clone() },
-                });
-            }
-        }
-        edits
     }
 
     fn build_massif(&mut self, massif: &crate::massif::Massif) -> Result<Value> {
         if self.playing || self.planet_active() {
             return Err(invalid("Pause the ordinary scene before building a massif"));
         }
-        let (pieces, mut report) = crate::massif::build(massif)?;
-        let rotation = crate::massif::rotation(massif);
-        let origin = glam::DVec3::from_array(massif.position.map(f64::from));
-        let mut edits = self.massif_removal(&massif.id);
-        let replaced = !edits.is_empty();
-        for (n, piece) in pieces.into_iter().enumerate() {
-            let asset = format!("massif-{}-{n}", massif.id);
-            let instance = format!("{}-{n}", massif.id);
-            edits.push(SceneEdit::Mesh {
-                edit: crate::meshes::Edit::PutAsset {
-                    asset: crate::meshes::Asset {
-                        id: asset.clone(),
-                        geometry: std::sync::Arc::new(piece.geometry),
-                        shading: crate::meshes::Shading::Flat,
-                        material: massif.material.as_deref().cloned().unwrap_or_default(),
-                        rig: None,
-                        clips: Vec::new(),
-                    },
-                },
-            });
-            edits.push(SceneEdit::Mesh {
-                edit: crate::meshes::Edit::PutInstance {
-                    instance: crate::meshes::Instance {
-                        id: instance.clone(),
-                        asset,
-                        position: (origin + rotation * piece.centre).as_vec3().to_array(),
-                        rotation: rotation.as_quat().to_array(),
-                        scale: 1.,
-                        color: massif.palette[piece.colour],
-                        playback: None,
-                        attachment: None,
-                    },
-                },
-            });
-            if massif.collision {
-                edits.push(SceneEdit::SetMeshCollision {
-                    instance,
-                    enabled: true,
-                });
-            }
+        massif.validate()?;
+        let mut scene = self.scene.clone();
+        let mut report = crate::massif::install(&mut scene, massif)?;
+        // The recipe is stored so files keep it instead of the meshes.
+        match scene.massifs.iter_mut().find(|m| m.id == massif.id) {
+            Some(m) => *m = massif.clone(),
+            None => scene.massifs.push(massif.clone()),
         }
-        self.apply_edit_batches(edits)?;
-        report["massif"] = json!(massif.id);
-        report["replaced_previous"] = json!(replaced);
+        scene.version = scene.version.max(crate::massif::SCENE_VERSION);
+        self.replace(scene)?;
+        report["recipe_stored"] = json!(true);
         Ok(report)
     }
 

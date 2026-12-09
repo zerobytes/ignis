@@ -988,6 +988,130 @@ fn grounded(tiles: &[(DVec3, crate::meshes::Geometry)], base: f64) -> (Vec<Vec<b
     (keep, removed)
 }
 
+/// Scenes that store massif recipes.
+pub const SCENE_VERSION: u32 = 142;
+pub const MAX_MASSIFS: usize = 64;
+
+fn asset_prefix(id: &str) -> String {
+    format!("massif-{id}-")
+}
+
+/// Validates the recipes a scene stores.
+pub(crate) fn validate_scene(scene: &crate::model::Scene) -> Result<()> {
+    if scene.massifs.is_empty() {
+        return Ok(());
+    }
+    if scene.version < SCENE_VERSION {
+        return Err(invalid(format!(
+            "Massif recipes require scene{SCENE_VERSION} or newer"
+        )));
+    }
+    if scene.massifs.len() > MAX_MASSIFS {
+        return Err(invalid(format!(
+            "A scene stores at most {MAX_MASSIFS} massifs"
+        )));
+    }
+    let mut ids = std::collections::BTreeSet::new();
+    for m in &scene.massifs {
+        m.validate()?;
+        if !ids.insert(m.id.as_str()) {
+            return Err(invalid(format!("Duplicate massif id {}", m.id)));
+        }
+    }
+    Ok(())
+}
+
+/// Removes the meshes generated for massif `id`; true if any existed.
+pub(crate) fn remove_outputs(scene: &mut crate::model::Scene, id: &str) -> bool {
+    let prefix = asset_prefix(id);
+    let meshes = &mut scene.meshes;
+    let before = meshes.assets.len() + meshes.instances.len();
+    let gone: std::collections::BTreeSet<String> = meshes
+        .instances
+        .iter()
+        .filter(|i| i.asset.starts_with(&prefix))
+        .map(|i| i.id.clone())
+        .collect();
+    meshes.instances.retain(|i| !gone.contains(&i.id));
+    meshes.assets.retain(|a| !a.id.starts_with(&prefix));
+    scene.collision_meshes.retain(|c| !gone.contains(c));
+    before != meshes.assets.len() + meshes.instances.len()
+}
+
+/// Builds massif `m` into the scene, replacing meshes generated earlier
+/// under the same id. The recipe itself is not stored here.
+pub(crate) fn install(scene: &mut crate::model::Scene, m: &Massif) -> Result<serde_json::Value> {
+    let (pieces, mut report) = build(m)?;
+    let replaced = remove_outputs(scene, &m.id);
+    let rotation = rotation(m);
+    let origin = DVec3::from_array(m.position.map(f64::from));
+    for (n, piece) in pieces.into_iter().enumerate() {
+        let asset = format!("{}{n}", asset_prefix(&m.id));
+        let instance = format!("{}-{n}", m.id);
+        if scene.meshes.instances.iter().any(|i| i.id == instance) {
+            return Err(invalid(format!(
+                "Instance {instance} already exists and is not part of massif {}",
+                m.id
+            )));
+        }
+        scene.meshes.assets.push(crate::meshes::Asset {
+            id: asset.clone(),
+            geometry: std::sync::Arc::new(piece.geometry),
+            shading: crate::meshes::Shading::Flat,
+            material: m.material.as_deref().cloned().unwrap_or_default(),
+            rig: None,
+            clips: Vec::new(),
+        });
+        scene.meshes.instances.push(crate::meshes::Instance {
+            id: instance.clone(),
+            asset,
+            position: (origin + rotation * piece.centre).as_vec3().to_array(),
+            rotation: rotation.as_quat().to_array(),
+            scale: 1.,
+            color: m.palette[piece.colour],
+            playback: None,
+            attachment: None,
+        });
+        if m.collision {
+            scene.collision_meshes.push(instance);
+        }
+    }
+    report["massif"] = serde_json::json!(m.id);
+    report["replaced_previous"] = serde_json::json!(replaced);
+    Ok(report)
+}
+
+/// Rebuilds stored recipes whose meshes are absent, as after loading a
+/// scene file, which stores the recipe but not the generated meshes.
+pub(crate) fn materialize(scene: &mut crate::model::Scene) -> Result<()> {
+    let recipes = scene.massifs.clone();
+    for m in &recipes {
+        let prefix = asset_prefix(&m.id);
+        if !scene
+            .meshes
+            .assets
+            .iter()
+            .any(|a| a.id.starts_with(&prefix))
+        {
+            install(scene, m)?;
+        }
+    }
+    Ok(())
+}
+
+/// The scene as written to a file: massif meshes are derived from the stored
+/// recipes and left out. None when the scene stores no recipe.
+pub(crate) fn without_outputs(scene: &crate::model::Scene) -> Option<crate::model::Scene> {
+    if scene.massifs.is_empty() {
+        return None;
+    }
+    let mut copy = scene.clone();
+    for m in &scene.massifs {
+        remove_outputs(&mut copy, &m.id);
+    }
+    Some(copy)
+}
+
 /// World rotation of a massif.
 pub fn rotation(m: &Massif) -> DQuat {
     DQuat::from_rotation_y(f64::from(m.yaw_degrees).to_radians())

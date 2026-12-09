@@ -3,7 +3,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
-pub const SCENE_VERSION: u32 = 141;
+pub const SCENE_VERSION: u32 = 142;
 pub const DIRECT_COLOR_SCENE_VERSION: u32 = 120;
 pub const FIXED_DT: f32 = 1.0 / 60.0;
 pub const MAX_ENTITIES: usize = 4096;
@@ -469,6 +469,9 @@ pub struct Scene {
     /// Many convex stones with contact, stacking and removal. Empty by default.
     #[serde(default, skip_serializing_if = "crate::granular::document::document_empty")]
     pub granular: std::sync::Arc<crate::granular::document::Document>,
+    /// Rock massif recipes; their meshes are rebuilt from these on load.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub massifs: Vec<crate::massif::Massif>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub botany: Vec<crate::botany::Recipe>,
     /// Editor recipes link separately stored sources to their baked meshes.
@@ -1122,6 +1125,7 @@ impl Scene {
             });
         }
         crate::passages::validate(self)?;
+        crate::massif::validate_scene(self)?;
         crate::abilities::validate(self)?;
         crate::vitality::validate(self)?;
         if self.name.is_empty() || self.name.len() > 120 {
@@ -1666,6 +1670,7 @@ impl RoomRecipe {
             spatial_network: Default::default(),
             navigation_generation: None,
             ability_catalog: Default::default(),
+            massifs: Vec::new(),
             version: SCENE_VERSION,
             name: "Procedural laboratory".into(),
             camera: Camera {

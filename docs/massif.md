@@ -10,6 +10,12 @@ cliffs, banded colour) by parameters only.
 
 `rocks` → `remove_massif {id}` removes one. Both need a paused scene.
 
+The scene stores the recipe (`massifs`, scene format 142), not the meshes:
+saving writes only the recipe and opening a scene file rebuilds the meshes
+(`massif-<id>-<n>` assets, `<id>-<n>` instances). Those meshes are derived;
+edit the recipe rather than the instances. A 5-massif demo scene went from
+32 MB to 1.6 MB and reopens in about 3 s.
+
 ## Recipe
 
 | Field | Meaning |
@@ -60,10 +66,8 @@ five forms: `../rock-massifs/tools/recipes.py`.
 Performance (release, 14 workers): a 100 m fractured peak at 1 m resolution is
 7.5 M samples and 360 k triangles in 0.35 s; spires at 0.5 m in 0.37 s.
 
-## Limits (phase 1)
+## Limits
 
-- The scene stores the generated meshes (a 5-massif scene is ~35 MB); the
-  recipe is not yet persisted and rebuilt on load.
 - No LOD or streaming; one mesh per tile and colour.
 - Colour changes per triangle, so stratum edges are stepped at the resolution.
 - Not destructible yet; scree and boulders come from `rocks.scatter`, which

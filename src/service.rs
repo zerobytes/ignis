@@ -442,8 +442,12 @@ impl Service {
         if !file.metadata().map_err(io_error)?.is_file() {
             return Err(invalid("Scene must be a regular local file"));
         }
-        serde_json::from_reader(BufReader::new(file))
-            .map_err(|e| invalid(format!("Invalid scene document: {e}")))
+        let mut scene: Scene = serde_json::from_reader(BufReader::new(file))
+            .map_err(|e| invalid(format!("Invalid scene document: {e}")))?;
+        // Massif meshes are rebuilt from their stored recipes.
+        crate::massif::validate_scene(&scene)?;
+        crate::massif::materialize(&mut scene)?;
+        Ok(scene)
     }
     fn write_scene_document(&self, path: &str, scene: &Scene, new_file: bool) -> Result<PathBuf> {
         let dest = self.resolve(path)?;
@@ -455,7 +459,9 @@ impl Service {
         let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(io_error)?;
         {
             let mut writer = BufWriter::new(temp.as_file_mut());
-            serde_json::to_writer(&mut writer, scene).map_err(io_error)?;
+            let stripped = crate::massif::without_outputs(scene);
+            serde_json::to_writer(&mut writer, stripped.as_ref().unwrap_or(scene))
+                .map_err(io_error)?;
             writer.flush().map_err(io_error)?;
         }
         temp.as_file().sync_all().map_err(io_error)?;
