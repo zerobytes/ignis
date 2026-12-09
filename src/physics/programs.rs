@@ -19,6 +19,8 @@ use glam::Vec3;
 use serde_json::{Value as Json, json};
 use std::sync::Arc;
 
+#[path = "programs_cues.rs"]
+mod cues;
 #[path = "programs_fields.rs"]
 mod fields;
 #[path = "programs_items.rs"]
@@ -268,6 +270,22 @@ pub(crate) struct Runtime {
     pub(crate) inventories: BTreeMap<String, items::Inventory>,
     #[serde(default)]
     pub(crate) built: u64,
+    /// Version 13: cues played (kept for clients), the event they read up to.
+    #[serde(default)]
+    pub(crate) cue_log: std::collections::VecDeque<cues::CuePlayed>,
+    #[serde(default)]
+    cue_cursor: u64,
+    #[serde(default)]
+    cue_sequence: u64,
+    #[serde(default)]
+    pub dropped_cues: u64,
+    #[serde(default)]
+    cues_playing: usize,
+    /// The scene's particles with the playing cues; rebuilt, never saved.
+    #[serde(skip)]
+    cue_particles: Option<Arc<crate::particles::Document>>,
+    #[serde(skip)]
+    cue_particles_dirty: bool,
 }
 
 impl Runtime {
@@ -936,6 +954,7 @@ impl Simulation {
             let e = self.programs.executions.remove(i);
             self.program_event(EventKind::Finished, &e, |_| {});
         }
+        self.step_cues();
     }
 
     fn program_mechanics_events(&mut self) {
