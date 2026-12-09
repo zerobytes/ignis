@@ -1,0 +1,563 @@
+{
+ "version": 142,
+ "name": "program-items",
+ "npc_capacity": 4,
+ "camera": {
+  "position": [
+   8,
+   10,
+   -8
+  ],
+  "target": [
+   0,
+   0.5,
+   4
+  ],
+  "fov_degrees": 55.0
+ },
+ "light": {
+  "direction": [
+   -0.5,
+   -1.0,
+   -0.3
+  ],
+  "ambient": 0.32
+ },
+ "entities": [
+  {
+   "id": "floor",
+   "name": "floor",
+   "transform": {
+    "position": [
+     0,
+     -0.25,
+     6
+    ],
+    "size": [
+     30,
+     0.5,
+     24
+    ]
+   },
+   "color": [
+    0.25,
+    0.3,
+    0.2
+   ],
+   "body": "fixed"
+  },
+  {
+   "id": "jogador",
+   "name": "jogador",
+   "transform": {
+    "position": [
+     0,
+     0.9,
+     0
+    ],
+    "size": [
+     0.6,
+     1.8,
+     0.6
+    ]
+   },
+   "color": [
+    0.15,
+    0.55,
+    1.0
+   ],
+   "body": "player",
+   "vitality": {
+    "initial": 100,
+    "maximum": 100,
+    "scale": 1
+   },
+   "faction": "herois",
+   "locomotion": {
+    "walk": {
+     "speed": 3.0,
+     "noise_multiplier": 0.5
+    },
+    "sneak": {
+     "speed": 1.0,
+     "noise_multiplier": 0.1
+    },
+    "run": {
+     "speed": 5.0,
+     "noise_multiplier": 1.2
+    }
+   }
+  },
+  {
+   "id": "orc",
+   "name": "orc",
+   "transform": {
+    "position": [
+     1.5,
+     0.9,
+     1.5
+    ],
+    "size": [
+     0.6,
+     1.8,
+     0.6
+    ]
+   },
+   "color": [
+    0.4,
+    0.7,
+    0.3
+   ],
+   "body": "npc",
+   "npc": {
+    "objectives": [
+     {
+      "priority": 1,
+      "when": "always",
+      "action": {
+       "kind": "wait"
+      }
+     }
+    ],
+    "surface": "floor",
+    "speed": 2.0,
+    "stop_distance": 1.0,
+    "enabled": true,
+    "awareness": {
+     "mode": "perceptive",
+     "vision_range": 4.0,
+     "fov_degrees": 150.0,
+     "initial_facing_degrees": 0.0,
+     "memory_ticks": 90,
+     "search_ticks": 120,
+     "search_turn_degrees_per_second": 90.0,
+     "hearing": {
+      "range": 12.0
+     }
+    }
+   },
+   "vitality": {
+    "initial": 100,
+    "maximum": 100,
+    "scale": 1
+   },
+   "faction": "orcs"
+  },
+  {
+   "id": "orc_longe",
+   "name": "orc_longe",
+   "transform": {
+    "position": [
+     0,
+     0.9,
+     12
+    ],
+    "size": [
+     0.6,
+     1.8,
+     0.6
+    ]
+   },
+   "color": [
+    0.5,
+    0.6,
+    0.3
+   ],
+   "body": "npc",
+   "npc": {
+    "objectives": [
+     {
+      "priority": 1,
+      "when": "always",
+      "action": {
+       "kind": "wait"
+      }
+     }
+    ],
+    "surface": "floor",
+    "speed": 2.0,
+    "stop_distance": 1.0,
+    "enabled": true,
+    "awareness": {
+     "mode": "perceptive",
+     "vision_range": 4.0,
+     "fov_degrees": 150.0,
+     "initial_facing_degrees": 0.0,
+     "memory_ticks": 90,
+     "search_ticks": 120,
+     "search_turn_degrees_per_second": 90.0,
+     "hearing": {
+      "range": 12.0
+     }
+    }
+   },
+   "vitality": {
+    "initial": 100,
+    "maximum": 100,
+    "scale": 1
+   },
+   "faction": "orcs"
+  },
+  {
+   "id": "arvore",
+   "name": "arvore",
+   "transform": {
+    "position": [
+     -3,
+     2,
+     2
+    ],
+    "size": [
+     0.6,
+     4,
+     0.6
+    ]
+   },
+   "color": [
+    0.4,
+    0.28,
+    0.15
+   ],
+   "body": "fixed"
+  }
+ ],
+ "faction_relations": [
+  {
+   "from": "herois",
+   "to": "orcs",
+   "attitude": "hostile"
+  },
+  {
+   "from": "orcs",
+   "to": "herois",
+   "attitude": "hostile"
+  }
+ ],
+ "spatial_network": {
+  "nodes": [],
+  "links": []
+ },
+ "mechanics": {
+  "version": 2,
+  "body_templates": [
+   {
+    "id": "flecha",
+    "tags": [
+     "projetil"
+    ],
+    "representation": "point",
+    "shape": {
+     "kind": "sphere",
+     "radius": 0.02
+    },
+    "mass_kg": 0.05,
+    "gravity_scale": 0.3,
+    "remove_on_impact": true,
+    "lifetime_ticks": 120,
+    "color": [
+     0.8,
+     0.7,
+     0.5
+    ]
+   },
+   {
+    "id": "muro_madeira",
+    "tags": [
+     "estrutura"
+    ],
+    "shape": {
+     "kind": "box",
+     "half_extents": [
+      1.0,
+      1.0,
+      0.15
+     ]
+    },
+    "mass_kg": 200,
+    "color": [
+     0.55,
+     0.38,
+     0.2
+    ]
+   }
+  ]
+ },
+ "influence": {
+  "version": 3,
+  "natures": [
+   "corte",
+   "perfuracao"
+  ],
+  "bars": [
+   {
+    "id": "vida",
+    "storage": {
+     "kind": "vitality"
+    }
+   }
+  ],
+  "profiles": [
+   {
+    "id": "ser",
+    "bars": [
+     "vida"
+    ],
+    "default_bar": "vida"
+   }
+  ],
+  "holders": [
+   {
+    "subject": {
+     "kind": "entity",
+     "id": "jogador"
+    },
+    "profile": "ser"
+   },
+   {
+    "subject": {
+     "kind": "entity",
+     "id": "orc"
+    },
+    "profile": "ser"
+   },
+   {
+    "subject": {
+     "kind": "entity",
+     "id": "orc_longe"
+    },
+    "profile": "ser"
+   }
+  ]
+ },
+ "programs": {
+  "version": 12,
+  "programs": [
+   {
+    "id": "golpe",
+    "tags": [
+     "arma"
+    ],
+    "cooldown": {
+     "ticks": 30
+    },
+    "stages": [
+     {
+      "id": "corte",
+      "select": {
+       "kind": "query",
+       "shape": {
+        "kind": "cone",
+        "length": 2.5,
+        "angle_degrees": 100
+       },
+       "center": "caster",
+       "filter": {
+        "relation": "hostile",
+        "max_targets": 3
+       }
+      },
+      "effects": [
+       {
+        "kind": "influence",
+        "components": [
+         {
+          "natures": [
+           "corte"
+          ],
+          "polarity": "subtract",
+          "amount": {
+           "kind": "param",
+           "name": "dano",
+           "default": 5
+          },
+          "natures_param": "tipo"
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "arco",
+    "range": 40,
+    "cooldown": {
+     "ticks": 20
+    },
+    "consumes": [
+     {
+      "item": "flecha",
+      "count": 1
+     }
+    ],
+    "stages": [
+     {
+      "id": "tiro",
+      "select": {
+       "kind": "direction"
+      },
+      "carrier": {
+       "kind": "body",
+       "template": "flecha",
+       "speed": {
+        "kind": "literal",
+        "value": 40
+       },
+       "offset": [
+        0,
+        0.6,
+        0.3
+       ]
+      },
+      "effects": [
+       {
+        "kind": "influence",
+        "components": [
+         {
+          "natures": [
+           "perfuracao"
+          ],
+          "polarity": "subtract",
+          "amount": {
+           "kind": "literal",
+           "value": 20
+          },
+          "natures_param": "tipo"
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "colher_madeira",
+    "range": 3,
+    "cooldown": {
+     "ticks": 30
+    },
+    "stages": [
+     {
+      "id": "s",
+      "select": {
+       "kind": "caster"
+      },
+      "effects": [
+       {
+        "kind": "give",
+        "item": "madeira",
+        "count": 3
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "construir_muro",
+    "range": 6,
+    "cooldown": {
+     "ticks": 10
+    },
+    "stages": [
+     {
+      "id": "s",
+      "select": {
+       "kind": "point"
+      },
+      "effects": [
+       {
+        "kind": "build",
+        "structure": "muro_madeira"
+       }
+      ]
+     }
+    ]
+   }
+  ],
+  "sources": [
+   {
+    "id": "espada",
+    "kind": "weapon",
+    "programs": [
+     "golpe"
+    ],
+    "params": {
+     "values": {
+      "dano": 12
+     },
+     "natures": {
+      "tipo": [
+       "corte"
+      ]
+     }
+    }
+   }
+  ],
+  "items": [
+   {
+    "id": "espada",
+    "tags": [
+     "arma"
+    ],
+    "source": "espada"
+   },
+   {
+    "id": "flecha",
+    "tags": [
+     "municao"
+    ],
+    "stack": 20
+   },
+   {
+    "id": "madeira",
+    "tags": [
+     "material"
+    ],
+    "stack": 10
+   }
+  ],
+  "inventories": [
+   {
+    "entity": "jogador",
+    "capacity": 4,
+    "items": [
+     {
+      "item": "espada"
+     },
+     {
+      "item": "flecha",
+      "count": 2
+     },
+     {
+      "item": "madeira",
+      "count": 2
+     }
+    ]
+   }
+  ],
+  "structures": [
+   {
+    "id": "muro_madeira",
+    "template": "muro_madeira",
+    "cost": [
+     {
+      "item": "madeira",
+      "count": 4
+     }
+    ],
+    "grid": 1.0,
+    "yaw_step_degrees": 90
+   }
+  ],
+  "grants": [
+   {
+    "entity": "jogador",
+    "programs": [
+     "arco",
+     "colher_madeira",
+     "construir_muro"
+    ]
+   }
+  ]
+ }
+}

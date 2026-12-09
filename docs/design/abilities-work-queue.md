@@ -27,6 +27,7 @@ criadas do lado das habilidades, como dados e consultas, prontas para a migraç�
 | 12 (item 5.3) | Invocações com dono, lado, duração e limite; holders por template; muros fixos; armadilhas que armam | [#19](https://github.com/zerobytes/ignis/pull/19) |
 | 13 (item 5.4) | Campos com tags e regras entre si e com meios: fogo alastra, água apaga, fumaça cega | [#20](https://github.com/zerobytes/ignis/pull/20) |
 | 14 (item 5.5) | Gancho, balanço, montaria e soltar; gravidade por status para planar, flutuar e nadar | [#21](https://github.com/zerobytes/ignis/pull/21) |
+| 15 (item 5.6) | Itens empilháveis, inventário por pilhas, item equipado como fonte, custo em item, dar e construir | [#22](https://github.com/zerobytes/ignis/pull/22) |
 
 ## Fila
 
@@ -124,7 +125,7 @@ Sub-itens, cada um vira marco quando chegar a vez:
    - gancho e balanço (Link com recolher, que já existe);
    - movimento em meio (nado, voo);
    - montaria como fonte (L5).
-6. **Itens, inventário e construir:** objeto como fonte (já há grab), inventário por slots, e
+6. **Itens, inventário e construir** — `feito` ([programs.md](../programs.md#itens-inventário-e-construir--marco-15-versão-12)): objeto como fonte (já há grab), inventário por slots, e
    colocar estruturas.
 7. **Apresentação:**
    - eventos de programa para animação, VFX (partículas existentes) e som;

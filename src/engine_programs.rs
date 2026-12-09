@@ -131,6 +131,12 @@ impl Engine {
                     "tick": self.simulation.tick}),
                 )
             }
+            Op::Inventory { actor } => {
+                if self.simulation.actor_slot_by_id(actor).is_none() {
+                    return Err(invalid(format!("{actor} is not an actor")));
+                }
+                Ok(self.simulation.inspect_inventory(actor))
+            }
             Op::Loadout { actor } => {
                 if self.simulation.actor_slot_by_id(actor).is_none() {
                     return Err(invalid(format!("{actor} is not an actor")));
@@ -141,6 +147,8 @@ impl Engine {
             | Op::Release { .. }
             | Op::Cancel { .. }
             | Op::Equip { .. }
+            | Op::Give { .. }
+            | Op::EquipItem { .. }
             | Op::ApplyStatus { .. }
             | Op::RemoveStatus { .. } => {
                 if self.planet_active() {
