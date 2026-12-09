@@ -1,4 +1,4 @@
-# Programas de habilidade — Marcos 2, 5 a 13 (cena 142, programas versão 10)
+# Programas de habilidade — Marcos 2, 5 a 14 (cena 142, programas versão 11)
 
 Este é o contrato implementado da camada L4 do [design de habilidades](design/abilities-architecture.md).
 Uma habilidade, um uso de item, um perigo ou uma interação são o mesmo objeto: um **programa**,
@@ -869,6 +869,44 @@ participa de mais nada no mesmo tick.
 - um balde que cria uma poça que apaga o fogo.
 
 Roda com `python3 scripts/show_demo.py fields`.
+
+## Movimento — Marco 14 (versão 11)
+
+O efeito `displace` ganha quatro movimentos. Os três primeiros são trajetos: o motor põe o ator no
+ponto do trajeto a cada tick, sem gravidade e sem o controle normal dele. Se o caminho estiver
+ocupado, ele sobe até um metro para passar a beirada. Se ainda assim não couber, o trajeto acaba
+ali e o ator cai.
+
+| Movimento | O que faz |
+|---|---|
+| `pull {ticks, stop_distance = 1}` | Gancho: linha reta até ficar em pé no ponto de entrega, `stop_distance` antes dele. Com valor negativo, passa do ponto e sobe na beirada |
+| `swing {ticks}` | Balanço: pêndulo sob o ponto de entrega (a âncora). Vai de onde o ator está, pelo fundo, até a mesma altura do outro lado, na direção da mira. Recusado (`swing_refused`) se a âncora não estiver acima |
+| `ride {ticks, offset = [0,0,0]}` | Montaria: o ator vai sentado em cima do primeiro alvo, mais `offset`. Acaba com `release`, quando o tempo passa ou quando a montaria morre ou sai |
+| `release {}` | Encerra os movimentos de programa de quem se move: desmontar, soltar a corda, parar um avanço |
+
+O status ganha `gravity_multiplier` (0..2, o menor vale), que escala a gravidade e a queda máxima
+de quem o tem:
+
+- 0 flutua;
+- 0,15 plana;
+- 1 é o normal.
+
+O nado é um campo de água funda cujo status tem gravidade 0 e velocidade 0,6. O empuxo do meio
+continua só para corpos da mecânica.
+
+Os eventos `displaced` trazem `pull`, `swing`, `ride` e `release`, e o `inspect` lista os
+`motions`. Checkpoint, save portátil e replay guardam os trajetos e a gravidade original dos
+corpos.
+
+[`examples/program-movement.scene.json`](../examples/program-movement.scene.json) mostra:
+
+- o gancho subindo na plataforma;
+- o balanço sob a viga cruzando o vão até a outra plataforma;
+- o planar descendo devagar da borda (depois de 2 s ainda não desceu metade dos 4 m, que sem ele cai em menos de 1 s);
+- a montaria indo junto no galope do cavalo;
+- o campo do lago deixando quem entra nadando.
+
+Roda com `python3 scripts/show_demo.py movement`.
 
 ## MCP
 

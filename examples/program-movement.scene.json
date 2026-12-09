@@ -1,0 +1,619 @@
+{
+ "version": 142,
+ "name": "program-movement",
+ "npc_capacity": 4,
+ "camera": {
+  "position": [
+   16,
+   12,
+   6
+  ],
+  "target": [
+   0,
+   4,
+   14
+  ],
+  "fov_degrees": 60.0
+ },
+ "light": {
+  "direction": [
+   -0.5,
+   -1.0,
+   -0.3
+  ],
+  "ambient": 0.32
+ },
+ "entities": [
+  {
+   "id": "floor",
+   "name": "floor",
+   "transform": {
+    "position": [
+     0,
+     -0.25,
+     8
+    ],
+    "size": [
+     40,
+     0.5,
+     30
+    ]
+   },
+   "color": [
+    0.2,
+    0.22,
+    0.2
+   ],
+   "body": "fixed"
+  },
+  {
+   "id": "jogador",
+   "name": "jogador",
+   "transform": {
+    "position": [
+     0,
+     0.9,
+     0
+    ],
+    "size": [
+     0.6,
+     1.8,
+     0.6
+    ]
+   },
+   "color": [
+    0.15,
+    0.55,
+    1.0
+   ],
+   "body": "player",
+   "vitality": {
+    "initial": 100,
+    "maximum": 100,
+    "scale": 1
+   },
+   "faction": "herois",
+   "locomotion": {
+    "walk": {
+     "speed": 3.0,
+     "noise_multiplier": 0.5
+    },
+    "sneak": {
+     "speed": 1.0,
+     "noise_multiplier": 0.1
+    },
+    "run": {
+     "speed": 5.0,
+     "noise_multiplier": 1.2
+    }
+   }
+  },
+  {
+   "id": "cavalo",
+   "name": "cavalo",
+   "transform": {
+    "position": [
+     -3,
+     0.8,
+     2
+    ],
+    "size": [
+     0.9,
+     1.6,
+     1.8
+    ]
+   },
+   "color": [
+    0.55,
+    0.35,
+    0.2
+   ],
+   "body": "npc",
+   "npc": {
+    "objectives": [
+     {
+      "priority": 1,
+      "when": "always",
+      "action": {
+       "kind": "wait"
+      }
+     }
+    ],
+    "surface": "floor",
+    "speed": 2.0,
+    "stop_distance": 1.0,
+    "enabled": true,
+    "awareness": {
+     "mode": "perceptive",
+     "vision_range": 4.0,
+     "fov_degrees": 150.0,
+     "initial_facing_degrees": 0.0,
+     "memory_ticks": 90,
+     "search_ticks": 120,
+     "search_turn_degrees_per_second": 90.0,
+     "hearing": {
+      "range": 12.0
+     }
+    }
+   },
+   "vitality": {
+    "initial": 100,
+    "maximum": 100,
+    "scale": 1
+   },
+   "faction": "herois"
+  },
+  {
+   "id": "plataforma_a",
+   "name": "plataforma_a",
+   "transform": {
+    "position": [
+     0,
+     2,
+     12
+    ],
+    "size": [
+     6,
+     4,
+     4
+    ]
+   },
+   "color": [
+    0.45,
+    0.42,
+    0.4
+   ],
+   "body": "fixed"
+  },
+  {
+   "id": "plataforma_b",
+   "name": "plataforma_b",
+   "transform": {
+    "position": [
+     0,
+     2,
+     24
+    ],
+    "size": [
+     6,
+     4,
+     4
+    ]
+   },
+   "color": [
+    0.45,
+    0.42,
+    0.4
+   ],
+   "body": "fixed"
+  },
+  {
+   "id": "viga",
+   "name": "viga",
+   "transform": {
+    "position": [
+     0,
+     12.2,
+     18
+    ],
+    "size": [
+     8,
+     0.4,
+     0.4
+    ]
+   },
+   "color": [
+    0.5,
+    0.35,
+    0.2
+   ],
+   "body": "fixed"
+  },
+  {
+   "id": "pilar_a",
+   "name": "pilar_a",
+   "transform": {
+    "position": [
+     -4,
+     6.1,
+     18
+    ],
+    "size": [
+     0.4,
+     12.2,
+     0.4
+    ]
+   },
+   "color": [
+    0.5,
+    0.35,
+    0.2
+   ],
+   "body": "fixed"
+  },
+  {
+   "id": "pilar_b",
+   "name": "pilar_b",
+   "transform": {
+    "position": [
+     4,
+     6.1,
+     18
+    ],
+    "size": [
+     0.4,
+     12.2,
+     0.4
+    ]
+   },
+   "color": [
+    0.5,
+    0.35,
+    0.2
+   ],
+   "body": "fixed"
+  }
+ ],
+ "faction_relations": [
+  {
+   "from": "herois",
+   "to": "orcs",
+   "attitude": "hostile"
+  },
+  {
+   "from": "orcs",
+   "to": "herois",
+   "attitude": "hostile"
+  }
+ ],
+ "spatial_network": {
+  "nodes": [],
+  "links": []
+ },
+ "mechanics": {
+  "version": 2,
+  "media": [
+   {
+    "id": "lago",
+    "tags": [
+     "agua"
+    ],
+    "min": [
+     -14,
+     -0.5,
+     4
+    ],
+    "max": [
+     -8,
+     0.6,
+     12
+    ],
+    "density": 1000,
+    "color": [
+     0.2,
+     0.4,
+     0.8
+    ]
+   }
+  ],
+  "body_templates": [
+   {
+    "id": "gancho",
+    "tags": [
+     "gancho"
+    ],
+    "representation": "point",
+    "shape": {
+     "kind": "sphere",
+     "radius": 0.05
+    },
+    "mass_kg": 0.3,
+    "gravity_scale": 0.0,
+    "remove_on_impact": true,
+    "lifetime_ticks": 60,
+    "color": [
+     0.8,
+     0.8,
+     0.85
+    ]
+   }
+  ]
+ },
+ "programs": {
+  "version": 11,
+  "programs": [
+   {
+    "id": "gancho",
+    "range": 25,
+    "cooldown": {
+     "ticks": 20
+    },
+    "stages": [
+     {
+      "id": "lancar",
+      "select": {
+       "kind": "direction"
+      },
+      "carrier": {
+       "kind": "body",
+       "template": "gancho",
+       "speed": {
+        "kind": "literal",
+        "value": 40
+       },
+       "offset": [
+        0,
+        0.5,
+        0
+       ]
+      },
+      "effects": [],
+      "next": [
+       "prender"
+      ]
+     },
+     {
+      "id": "prender",
+      "when": {
+       "kind": "impact"
+      },
+      "select": {
+       "kind": "inherit"
+      },
+      "effects": [
+       {
+        "kind": "displace",
+        "motion": {
+         "kind": "pull",
+         "ticks": 40,
+         "stop_distance": -0.8
+        }
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "balanco",
+    "range": 25,
+    "cooldown": {
+     "ticks": 20
+    },
+    "stages": [
+     {
+      "id": "lancar",
+      "select": {
+       "kind": "direction"
+      },
+      "carrier": {
+       "kind": "body",
+       "template": "gancho",
+       "speed": {
+        "kind": "literal",
+        "value": 40
+       },
+       "offset": [
+        0,
+        0.5,
+        0
+       ]
+      },
+      "effects": [],
+      "next": [
+       "prender"
+      ]
+     },
+     {
+      "id": "prender",
+      "when": {
+       "kind": "impact"
+      },
+      "select": {
+       "kind": "inherit"
+      },
+      "effects": [
+       {
+        "kind": "displace",
+        "motion": {
+         "kind": "swing",
+         "ticks": 90
+        }
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "planar",
+    "range": 1,
+    "cooldown": {
+     "ticks": 30
+    },
+    "stages": [
+     {
+      "id": "s",
+      "select": {
+       "kind": "caster"
+      },
+      "effects": [
+       {
+        "kind": "status",
+        "status": "planando"
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "montar",
+    "range": 5,
+    "stages": [
+     {
+      "id": "s",
+      "select": {
+       "kind": "target"
+      },
+      "effects": [
+       {
+        "kind": "displace",
+        "motion": {
+         "kind": "ride",
+         "ticks": 3600
+        }
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "desmontar",
+    "range": 1,
+    "stages": [
+     {
+      "id": "s",
+      "select": {
+       "kind": "caster"
+      },
+      "effects": [
+       {
+        "kind": "displace",
+        "motion": {
+         "kind": "release"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "impulso",
+    "range": 1,
+    "cooldown": {
+     "ticks": 20
+    },
+    "stages": [
+     {
+      "id": "s",
+      "select": {
+       "kind": "direction"
+      },
+      "effects": [
+       {
+        "kind": "displace",
+        "motion": {
+         "kind": "dash",
+         "distance": {
+          "kind": "literal",
+          "value": 2.8
+         },
+         "ticks": 25
+        }
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "galope",
+    "range": 1,
+    "stages": [
+     {
+      "id": "s",
+      "select": {
+       "kind": "direction"
+      },
+      "effects": [
+       {
+        "kind": "displace",
+        "motion": {
+         "kind": "dash",
+         "distance": {
+          "kind": "literal",
+          "value": 8
+         },
+         "ticks": 60
+        }
+       }
+      ]
+     }
+    ]
+   }
+  ],
+  "statuses": [
+   {
+    "id": "planando",
+    "tags": [
+     "voo"
+    ],
+    "duration_ticks": 240,
+    "gravity_multiplier": 0.15,
+    "tint": [
+     0.7,
+     0.9,
+     1.0
+    ]
+   },
+   {
+    "id": "nadando",
+    "tags": [
+     "agua"
+    ],
+    "duration_ticks": 20,
+    "gravity_multiplier": 0.0,
+    "speed_multiplier": 0.6,
+    "tint": [
+     0.4,
+     0.6,
+     1.0
+    ]
+   }
+  ],
+  "fields": [
+   {
+    "id": "agua_funda",
+    "tags": [
+     "agua"
+    ],
+    "radius": 3.5,
+    "height": 2.5,
+    "ticks": 0,
+    "status": "nadando",
+    "every_ticks": 5,
+    "color": [
+     0.25,
+     0.45,
+     0.85
+    ]
+   }
+  ],
+  "placed_fields": [
+   {
+    "field": "agua_funda",
+    "position": [
+     -11,
+     -0.5,
+     8
+    ]
+   }
+  ],
+  "grants": [
+   {
+    "entity": "jogador",
+    "programs": [
+     "gancho",
+     "balanco",
+     "planar",
+     "impulso",
+     "montar",
+     "desmontar"
+    ]
+   },
+   {
+    "entity": "cavalo",
+    "programs": [
+     "galope"
+    ]
+   }
+  ]
+ }
+}

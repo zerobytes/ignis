@@ -14,6 +14,7 @@ Usage:
     python3 scripts/show_demo.py shooting   # fire rate, magazine, reload, recoil, aiming (program-shooting)
     python3 scripts/show_demo.py summons    # summons, walls and traps (program-summons)
     python3 scripts/show_demo.py fields     # fire spreading on grass, water, smoke (program-fields)
+    python3 scripts/show_demo.py movement   # hook, swing, glide, swim and mount (program-movement)
 
 Options: --binary PATH (default target/debug/ignis), --pace SECONDS (scale of the
 pauses, default 1), --check (no window: step the clock instead of waiting and
@@ -430,6 +431,31 @@ def fields(show):
     show.wait(2)
 
 
+def movement(show):
+    scene = "examples/program-movement.scene.json"
+    show.scene(scene, "gancho, balanço, planar, nado e montaria", [16, 12, 6], [0, 4, 14])
+    a = lambda actor="jogador", **op: show.program(op="activate", actor=actor, **op)
+    a(program="gancho", direction=[0, 2.5, 10])  # puxa e sobe na plataforma
+    show.wait(1.4)
+    a(program="impulso", direction=[0, 0, 1])  # até a borda
+    show.wait(0.7)
+    a(program="balanco", direction=[0, 6.6, 4.5])  # pendula sob a viga até a outra plataforma
+    show.wait(1.8)
+    a(program="planar")  # gravidade a 15%
+    a(program="impulso", direction=[1, 0, 0])  # sai da borda e desce devagar
+    show.wait(2.5)
+    show.scene(scene, "montaria e nado", [-4, 10, -8], [-5, 0, 5])
+    a(program="montar", target="cavalo")
+    show.wait(0.3)
+    a(actor="cavalo", program="galope", direction=[1, 0, 0])  # o cavaleiro vai junto
+    show.wait(1.2)
+    a(program="desmontar")
+    show.wait(0.5)
+    for _ in range(5):  # até o lago: o campo de água funda deixa nadando
+        a(program="impulso", direction=[-1, 0, 0.6])
+        show.wait(0.5)
+
+
 def ice(show):
     show.scene("examples/influence-ice-cube.scene.json", "cubos de gelo: humano, homem das neves e cavaleiro",
                [4, 3, -9], [4, 0.9, 0])
@@ -442,14 +468,14 @@ def ice(show):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("demo", choices=["links", "programs", "ice", "sources", "controls", "flight", "reactions", "values", "melee", "shooting", "summons", "fields"])
+    parser.add_argument("demo", choices=["links", "programs", "ice", "sources", "controls", "flight", "reactions", "values", "melee", "shooting", "summons", "fields", "movement"])
     parser.add_argument("--binary", type=Path, default=ROOT / "target/debug/ignis")
     parser.add_argument("--pace", type=float, default=1.0)
     parser.add_argument("--check", action="store_true", help="no window; step the clock instead")
     args = parser.parse_args()
     show = Show(args.binary.resolve(), not args.check, args.pace)
     try:
-        {"links": links, "programs": programs, "ice": ice, "sources": sources, "controls": controls, "flight": flight, "reactions": reactions, "values": values, "melee": melee, "shooting": shooting, "summons": summons, "fields": fields}[args.demo](show)
+        {"links": links, "programs": programs, "ice": ice, "sources": sources, "controls": controls, "flight": flight, "reactions": reactions, "values": values, "melee": melee, "shooting": shooting, "summons": summons, "fields": fields, "movement": movement}[args.demo](show)
         print("fim", flush=True)
         if not args.check:
             time.sleep(3 * args.pace)

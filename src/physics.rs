@@ -1093,6 +1093,7 @@ impl Simulation {
             self.broad
                 .set_aabb(&params, handle, collider.compute_aabb());
         }
+        let gravity_factors = self.program_gravity();
         // All movement queries see the same pre-physics positions, including other characters.
         for (id, state) in &mut self.character_controllers {
             if !state.active || state.airborne {
@@ -1110,8 +1111,12 @@ impl Simulation {
                 (w.config.document.surface_gravity_mps2
                     * (r / (r + w.actor_pose.altitude_meters)).powi(2)) as f32
             });
-            state.vertical_velocity =
-                (state.vertical_velocity - gravity * FIXED_DT).max(-config.max_fall_speed);
+            let factor = gravity_factors.get(id).copied().unwrap_or(1.);
+            if factor.is_nan() {
+                continue;
+            }
+            state.vertical_velocity = (state.vertical_velocity - gravity * factor * FIXED_DT)
+                .max(-config.max_fall_speed * factor);
             let desired = vector![
                 state.requested_velocity[0],
                 state.vertical_velocity,
