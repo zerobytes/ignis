@@ -80,6 +80,8 @@ pub enum Evidence {
     Report,
     /// Only the caster itself.
     SelfOnly,
+    /// A target revealed by a mark status (version 5).
+    Mark,
 }
 
 /// What a program is for, as the game declares it; deciders score with it and
@@ -220,6 +222,12 @@ pub enum AimKind {
     Report,
     /// An MCP client or a game rule.
     Script,
+    /// A passive starting by itself (version 5).
+    Passive,
+    /// A reaction; `actor` is the other party.
+    Reaction,
+    /// A data listener; `actor` is the signal's emitter.
+    Listener,
 }
 
 /// Screen position of a player's aim.
