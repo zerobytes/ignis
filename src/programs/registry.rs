@@ -220,6 +220,11 @@ pub enum Action {
     },
     Stimulus(super::Stimulus),
     Interrupt,
+    /// A field at the delivery point.
+    Field {
+        field: String,
+        ticks: Option<u32>,
+    },
     /// Actors spawned from an NPC template around the delivery point.
     Summon {
         template: String,
@@ -344,7 +349,8 @@ impl Registry {
             .effect_kind("stimulus", Arc::new(StimulusKind))
             .effect_kind("interrupt", Arc::new(InterruptKind))
             .effect_kind("transfer", Arc::new(TransferKind))
-            .effect_kind("summon", Arc::new(SummonKind));
+            .effect_kind("summon", Arc::new(SummonKind))
+            .effect_kind("field", Arc::new(FieldKind));
         r
     }
 }
@@ -1093,6 +1099,37 @@ impl EffectOp for Reel {
         out.push(Action::Reel {
             stage: self.0.stage.clone(),
             speed: self.0.speed,
+        });
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FieldParams {
+    field: String,
+    #[serde(default)]
+    ticks: Option<u32>,
+}
+struct FieldKind;
+struct FieldEffect(FieldParams);
+impl EffectKind for FieldKind {
+    fn compile(&self, params: &serde_json::Value, scene: &Scene) -> Result<Arc<dyn EffectOp>> {
+        let p: FieldParams = parse(params, "Field effect")?;
+        if !scene.programs.fields.iter().any(|f| f.id == p.field)
+            || p.ticks.is_some_and(|t| !(1..=3_600_000).contains(&t))
+        {
+            return Err(invalid(
+                "Field effect: a field of the programs document, ticks1..3600000",
+            ));
+        }
+        Ok(Arc::new(FieldEffect(p)))
+    }
+}
+impl EffectOp for FieldEffect {
+    fn actions(&self, _: &EmitContext<'_>, out: &mut Vec<Action>) {
+        out.push(Action::Field {
+            field: self.0.field.clone(),
+            ticks: self.0.ticks,
         });
     }
 }

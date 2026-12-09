@@ -19,6 +19,8 @@ use glam::Vec3;
 use serde_json::{Value as Json, json};
 use std::sync::Arc;
 
+#[path = "programs_fields.rs"]
+mod fields;
 #[path = "programs_reactions.rs"]
 mod reactions;
 #[path = "programs_senses.rs"]
@@ -234,6 +236,17 @@ pub(crate) struct Runtime {
     /// Live summons (version 9).
     #[serde(default)]
     pub(crate) summons: Vec<summons::Summoned>,
+    /// Live fields, their counter, overlaps waiting on rules (version 10).
+    #[serde(default)]
+    pub(crate) fields: Vec<fields::FieldLive>,
+    #[serde(default)]
+    next_field: u64,
+    #[serde(default)]
+    field_contacts: BTreeMap<String, u64>,
+    #[serde(default)]
+    fields_placed: bool,
+    #[serde(default)]
+    pub dropped_fields: u64,
 }
 
 impl Runtime {
@@ -283,6 +296,10 @@ impl Runtime {
             .statuses
             .iter()
             .any(|x| x.status >= saved.document.statuses.len())
+            || saved
+                .fields
+                .iter()
+                .any(|f| f.def >= saved.document.fields.len())
         {
             return Err(bad());
         }
@@ -774,6 +791,7 @@ impl Simulation {
         let tick = self.tick;
         self.step_statuses();
         self.step_summons();
+        self.step_fields();
         // Recharge.
         for s in self.programs.actors.values_mut() {
             for (p, (count, next)) in s.charges.iter_mut() {
@@ -2073,6 +2091,24 @@ impl Simulation {
                 Action::Interrupt => {
                     applied += self.interrupt(&e.actor, &delivery.targets);
                 }
+                Action::Field { field, ticks } => {
+                    if let Some(def) = self
+                        .programs
+                        .document
+                        .fields
+                        .iter()
+                        .position(|f| f.id == field)
+                    {
+                        let made = self.create_field(
+                            def,
+                            delivery.point,
+                            ticks,
+                            Some(e.actor.clone()),
+                            "effect",
+                        );
+                        applied += f64::from(u8::from(made.is_some()));
+                    }
+                }
                 Action::Summon {
                     template,
                     count,
@@ -2389,7 +2425,9 @@ impl Simulation {
             }))).collect::<BTreeMap<_, _>>(),
             "events": r.events.iter().rev().take(32).collect::<Vec<_>>(),
             "last_event": r.sequence,
-            "dropped": {"events": r.dropped_events, "firings": r.dropped_firings, "reactions": r.dropped_reactions},
+            "dropped": {"events": r.dropped_events, "firings": r.dropped_firings, "reactions": r.dropped_reactions, "fields": r.dropped_fields},
+            "fields": self.inspect_fields(),
+            "summons": r.summons.iter().map(|x| json!({"entity": x.entity, "owner": x.owner, "until": x.until})).collect::<Vec<_>>(),
             "passives": r.passives.iter().map(|(a, p)| json!({"actor": a, "program": r.document.programs[*p].id})).collect::<Vec<_>>(),
             "requests_total": r.requests_total,
             "equipped": r.equipped,
