@@ -19,7 +19,7 @@ criadas do lado das habilidades, como dados e consultas, prontas para a migraç�
 |---|---|---|
 | 1–5 | Influência, programas, ligações e Assemblies, filtro de colisão e persistência, fontes, status, deslocamento e forma | [#12](https://github.com/zerobytes/ignis/pull/12) |
 | 6 (item 1) | Slots do jogador, estímulos, ficha de decisão, origem da mira, movimento no cast, interrupção e percepção em status | [#13](https://github.com/zerobytes/ignis/pull/13) |
-| 7 (item 2) | Varredura, disparos múltiplos, teleguiado, perfurar, quicar, voltar e estímulos de voo e de impacto | (PR deste marco) |
+| 7 (item 2) | Varredura, disparos múltiplos, teleguiado, perfurar, quicar, voltar e estímulos de voo e de impacto | [#14](https://github.com/zerobytes/ignis/pull/14) |
 
 ## Fila
 
