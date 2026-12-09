@@ -72,5 +72,6 @@ Performance (release, 14 workers): a 100 m fractured peak at 1 m resolution is
 - Levels switch per massif as a whole, discretely (no crossfade); no streaming.
 - Colour changes per triangle, so stratum edges are stepped at the resolution.
 - Not destructible yet; scree and boulders come from `rocks.scatter`, which
-  already lands on the massif's collision.
+  lands on the massif's collision and can select wall feet (`rise`) and
+  ledges (`drop`) by their surroundings.
 - No editor panel (MCP first).

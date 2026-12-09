@@ -739,6 +739,20 @@ pub struct Rule {
     /// Surface height range in metres.
     #[serde(default = "any_height")]
     pub height: [f32; 2],
+    /// Radius (metres) of the surroundings `rise` and `drop` look at; 0
+    /// ignores them. The surface is probed in eight directions at this
+    /// distance.
+    #[serde(default)]
+    pub context_radius: f32,
+    /// How far the highest nearby surface stands above this point (metres):
+    /// a high minimum keeps the foot of walls and cliffs.
+    #[serde(default = "any_relief")]
+    pub rise: [f32; 2],
+    /// How far the lowest nearby surface lies below this point (metres;
+    /// open air counts as a drop to `bottom`): a high minimum keeps ledges
+    /// and cliff edges.
+    #[serde(default = "any_relief")]
+    pub drop: [f32; 2],
     /// Clumping: 0 uniform .. 1 tight patches of `cluster_size` metres.
     #[serde(default)]
     pub clustering: f32,
@@ -785,6 +799,9 @@ pub enum Output {
 }
 fn any_slope() -> [f32; 2] {
     [0., 90.]
+}
+fn any_relief() -> [f32; 2] {
+    [-200_000., 200_000.]
 }
 fn any_height() -> [f32; 2] {
     [-100_000., 100_000.]
@@ -838,6 +855,9 @@ impl Scatter {
                 || !(0. ..=100.).contains(&r.density)
                 || !range(r.slope_degrees, 0., 90.)
                 || !range(r.height, -100_000., 100_000.)
+                || !(0. ..=100.).contains(&r.context_radius)
+                || !range(r.rise, -200_000., 200_000.)
+                || !range(r.drop, -200_000., 200_000.)
                 || !(0. ..=1.).contains(&r.clustering)
                 || !(0.1..=1000.).contains(&r.cluster_size)
                 || !range(r.scale, 0.01, 100.)
@@ -845,7 +865,7 @@ impl Scatter {
                 || !(0. ..=1.).contains(&r.align)
             {
                 return Err(invalid(format!(
-                    "Scatter rule {}: unique id of 1..16 letters/digits/_, density 0..100 per m², slope 0..90, height and scale ranges low<=high (scale 0.01..100), clustering 0..1, cluster_size 0.1..1000, sink 0..0.9, align 0..1",
+                    "Scatter rule {}: unique id of 1..16 letters/digits/_, density 0..100 per m², slope 0..90, context_radius 0..100, height/rise/drop and scale ranges low<=high (scale 0.01..100), clustering 0..1, cluster_size 0.1..1000, sink 0..0.9, align 0..1",
                     r.id
                 )));
             }

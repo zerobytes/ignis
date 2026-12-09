@@ -126,6 +126,54 @@ impl Engine {
         Ok(report)
     }
 
+    /// Rise and drop of the surroundings of each hit that passes the rule's
+    /// slope and height filters, probed at `context_radius` in 8 directions.
+    fn surface_context(
+        &self,
+        scatter: &crate::rocks::Scatter,
+        rule: &crate::rocks::Rule,
+        hits: &[Option<(glam::Vec3, glam::Vec3)>],
+    ) -> std::collections::HashMap<usize, (f32, f32)> {
+        let mut out = std::collections::HashMap::new();
+        if rule.context_radius <= 0. {
+            return out;
+        }
+        let mut which = Vec::new();
+        let mut probes = Vec::new();
+        for (index, hit) in hits.iter().enumerate() {
+            let Some((surface, normal)) = hit else {
+                continue;
+            };
+            let slope = normal.y.clamp(-1., 1.).acos().to_degrees();
+            if slope < rule.slope_degrees[0]
+                || slope > rule.slope_degrees[1]
+                || surface.y < rule.height[0]
+                || surface.y > rule.height[1]
+            {
+                continue;
+            }
+            which.push((index, surface.y));
+            for d in 0..8 {
+                let a = d as f32 * std::f32::consts::FRAC_PI_4;
+                probes.push([
+                    surface.x + rule.context_radius * a.cos(),
+                    surface.z + rule.context_radius * a.sin(),
+                ]);
+            }
+        }
+        let around = self
+            .simulation
+            .surface_hits(&probes, scatter.top, scatter.bottom);
+        for ((index, y), ring) in which.into_iter().zip(around.chunks(8)) {
+            let heights = ring.iter().map(|h| h.map_or(scatter.bottom, |(p, _)| p.y));
+            let (low, high) = heights.fold((f32::INFINITY, f32::NEG_INFINITY), |(l, h), v| {
+                (l.min(v), h.max(v))
+            });
+            out.insert(index, (high - y, y - low));
+        }
+        out
+    }
+
     fn scatter_rocks(&mut self, scatter: &crate::rocks::Scatter) -> Result<Value> {
         use crate::rocks::Output;
         use glam::{Quat, Vec3};
@@ -214,6 +262,8 @@ impl Engine {
                 .surface_hits(&candidates, scatter.top, scatter.bottom);
             let mut random = scatter.randoms(k);
             let (mut missed, mut slope_rejected, mut height_rejected, mut placed) = (0, 0, 0, 0);
+            let mut context_rejected = 0;
+            let context = self.surface_context(scatter, rule, &hits);
             // Fixed rocks share a few generated variants.
             let variants: Vec<(String, f32)> = match &rule.output {
                 Output::Fixed {
@@ -255,7 +305,7 @@ impl Engine {
                     vec![(t.id.clone(), t.size * 0.6)]
                 }
             };
-            for hit in hits {
+            for (index, hit) in hits.into_iter().enumerate() {
                 let [yaw, scale, variant, color, pick] = random();
                 let Some((surface, normal)) = hit else {
                     missed += 1;
@@ -268,6 +318,15 @@ impl Engine {
                 }
                 if surface.y < rule.height[0] || surface.y > rule.height[1] {
                     height_rejected += 1;
+                    continue;
+                }
+                if let Some(&(rise, drop)) = context.get(&index)
+                    && (rise < rule.rise[0]
+                        || rise > rule.rise[1]
+                        || drop < rule.drop[0]
+                        || drop > rule.drop[1])
+                {
+                    context_rejected += 1;
                     continue;
                 }
                 let scale = rule.scale[0] + (rule.scale[1] - rule.scale[0]) * scale;
@@ -344,7 +403,8 @@ impl Engine {
                 placed += 1;
             }
             report.push(json!({"rule": rule.id, "candidates": candidates.len(), "placed": placed,
-                "missed_surface": missed, "slope_rejected": slope_rejected, "height_rejected": height_rejected}));
+                "missed_surface": missed, "slope_rejected": slope_rejected, "height_rejected": height_rejected,
+                "context_rejected": context_rejected}));
         }
         if granular.placements.iter().any(|p| p.group == scatter.id) {
             granular.validate(

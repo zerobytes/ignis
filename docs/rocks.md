@@ -67,6 +67,12 @@ up to 16 `rules`. Each rule:
 - casts each down onto fixed colliders and keeps it when the surface slope
   (`slope_degrees`, 0 flat .. 90 vertical) and height (`height`, m) are in
   range;
+- optionally reads the surroundings: with `context_radius` (m) the surface is
+  probed in eight directions at that distance; `rise` keeps points where the
+  highest neighbour stands that many metres above (foot of walls and cliffs)
+  and `drop` where the lowest lies that far below (ledges, cliff edges; open
+  air counts as a drop to `bottom`). This is generic over any fixed collider,
+  massifs included;
 - places with random yaw, a `scale` range, `sink` (fraction buried) and
   `align` (0 upright .. 1 along the surface normal);
 - outputs either `fixed` scenery (a `recipe` with `variants` shared mesh
@@ -77,7 +83,7 @@ up to 16 `rules`. Each rule:
 
 Running a scatter again with the same `id` replaces its previous output. The
 report counts candidates, placed rocks and why the rest were rejected.
-Limits: 20 000 candidates per rule, 4 000 fixed rocks per scatter. Example:
+Limits: 20 000 candidates and 4 000 fixed rocks per scatter. Example:
 `../stone-world` (outcrops on cliffs, boulders on mid slopes, an anchored scree
 gully).
 
