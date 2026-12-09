@@ -1,0 +1,594 @@
+{
+ "version": 142,
+ "name": "program-fields",
+ "npc_capacity": 4,
+ "camera": {
+  "position": [
+   6,
+   16,
+   -8
+  ],
+  "target": [
+   6,
+   0,
+   6
+  ],
+  "fov_degrees": 55.0
+ },
+ "light": {
+  "direction": [
+   -0.5,
+   -1.0,
+   -0.3
+  ],
+  "ambient": 0.32
+ },
+ "entities": [
+  {
+   "id": "floor",
+   "name": "floor",
+   "transform": {
+    "position": [
+     6,
+     -0.25,
+     6
+    ],
+    "size": [
+     30,
+     0.5,
+     24
+    ]
+   },
+   "color": [
+    0.22,
+    0.2,
+    0.17
+   ],
+   "body": "fixed"
+  },
+  {
+   "id": "jogador",
+   "name": "jogador",
+   "transform": {
+    "position": [
+     -4,
+     0.9,
+     0
+    ],
+    "size": [
+     0.6,
+     1.8,
+     0.6
+    ]
+   },
+   "color": [
+    0.15,
+    0.55,
+    1.0
+   ],
+   "body": "player",
+   "vitality": {
+    "initial": 100,
+    "maximum": 100,
+    "scale": 1
+   },
+   "faction": "herois",
+   "locomotion": {
+    "walk": {
+     "speed": 3.0,
+     "noise_multiplier": 0.5
+    },
+    "sneak": {
+     "speed": 1.0,
+     "noise_multiplier": 0.1
+    },
+    "run": {
+     "speed": 5.0,
+     "noise_multiplier": 1.2
+    }
+   }
+  },
+  {
+   "id": "orc",
+   "name": "orc",
+   "transform": {
+    "position": [
+     7.5,
+     0.9,
+     6
+    ],
+    "size": [
+     0.6,
+     1.8,
+     0.6
+    ]
+   },
+   "color": [
+    0.4,
+    0.7,
+    0.3
+   ],
+   "body": "npc",
+   "npc": {
+    "objectives": [
+     {
+      "priority": 1,
+      "when": "always",
+      "action": {
+       "kind": "wait"
+      }
+     }
+    ],
+    "surface": "floor",
+    "speed": 2.0,
+    "stop_distance": 1.0,
+    "enabled": true,
+    "awareness": {
+     "mode": "perceptive",
+     "vision_range": 4.0,
+     "fov_degrees": 150.0,
+     "initial_facing_degrees": 0.0,
+     "memory_ticks": 90,
+     "search_ticks": 120,
+     "search_turn_degrees_per_second": 90.0,
+     "hearing": {
+      "range": 12.0
+     }
+    }
+   },
+   "vitality": {
+    "initial": 200,
+    "maximum": 200,
+    "scale": 1
+   },
+   "faction": "orcs"
+  },
+  {
+   "id": "vigia",
+   "name": "vigia",
+   "transform": {
+    "position": [
+     2,
+     0.9,
+     13
+    ],
+    "size": [
+     0.6,
+     1.8,
+     0.6
+    ]
+   },
+   "color": [
+    0.7,
+    0.4,
+    0.3
+   ],
+   "body": "npc",
+   "npc": {
+    "objectives": [
+     {
+      "priority": 1,
+      "when": "always",
+      "action": {
+       "kind": "wait"
+      }
+     }
+    ],
+    "surface": "floor",
+    "speed": 2.0,
+    "stop_distance": 1.0,
+    "enabled": true,
+    "awareness": {
+     "mode": "perceptive",
+     "vision_range": 4.0,
+     "fov_degrees": 150.0,
+     "initial_facing_degrees": 0.0,
+     "memory_ticks": 90,
+     "search_ticks": 120,
+     "search_turn_degrees_per_second": 90.0,
+     "hearing": {
+      "range": 12.0
+     }
+    }
+   },
+   "vitality": {
+    "initial": 200,
+    "maximum": 200,
+    "scale": 1
+   },
+   "faction": "orcs"
+  }
+ ],
+ "faction_relations": [
+  {
+   "from": "herois",
+   "to": "orcs",
+   "attitude": "hostile"
+  },
+  {
+   "from": "orcs",
+   "to": "herois",
+   "attitude": "hostile"
+  }
+ ],
+ "spatial_network": {
+  "nodes": [],
+  "links": []
+ },
+ "mechanics": {
+  "version": 2,
+  "media": [
+   {
+    "id": "lago",
+    "tags": [
+     "agua"
+    ],
+    "min": [
+     12,
+     -0.5,
+     3
+    ],
+    "max": [
+     17,
+     0.05,
+     9
+    ],
+    "density": 1000,
+    "color": [
+     0.2,
+     0.4,
+     0.8
+    ]
+   }
+  ],
+  "body_templates": [
+   {
+    "id": "bola_fogo",
+    "tags": [
+     "fogo"
+    ],
+    "representation": "point",
+    "shape": {
+     "kind": "sphere",
+     "radius": 0.15
+    },
+    "mass_kg": 0.5,
+    "gravity_scale": 1.0,
+    "remove_on_impact": true,
+    "lifetime_ticks": 240,
+    "color": [
+     1,
+     0.5,
+     0.1
+    ]
+   }
+  ]
+ },
+ "influence": {
+  "version": 3,
+  "natures": [
+   "fogo"
+  ],
+  "bars": [
+   {
+    "id": "vida",
+    "storage": {
+     "kind": "vitality"
+    }
+   }
+  ],
+  "profiles": [
+   {
+    "id": "ser",
+    "bars": [
+     "vida"
+    ],
+    "default_bar": "vida"
+   }
+  ],
+  "holders": [
+   {
+    "subject": {
+     "kind": "entity",
+     "id": "jogador"
+    },
+    "profile": "ser"
+   },
+   {
+    "subject": {
+     "kind": "entity",
+     "id": "orc"
+    },
+    "profile": "ser"
+   },
+   {
+    "subject": {
+     "kind": "entity",
+     "id": "vigia"
+    },
+    "profile": "ser"
+   }
+  ]
+ },
+ "programs": {
+  "version": 10,
+  "programs": [
+   {
+    "id": "bola_de_fogo",
+    "range": 40,
+    "stages": [
+     {
+      "id": "voo",
+      "select": {
+       "kind": "direction"
+      },
+      "carrier": {
+       "kind": "body",
+       "template": "bola_fogo",
+       "speed": {
+        "kind": "literal",
+        "value": 11.5
+       },
+       "offset": [
+        0,
+        0.5,
+        0
+       ],
+       "pitch_degrees": 20
+      },
+      "effects": [],
+      "next": [
+       "chamas"
+      ]
+     },
+     {
+      "id": "chamas",
+      "when": {
+       "kind": "impact"
+      },
+      "select": {
+       "kind": "inherit"
+      },
+      "effects": [
+       {
+        "kind": "field",
+        "field": "fogo"
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "bomba_de_fumaca",
+    "range": 30,
+    "stages": [
+     {
+      "id": "s",
+      "select": {
+       "kind": "point"
+      },
+      "effects": [
+       {
+        "kind": "field",
+        "field": "fumaca"
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "balde",
+    "range": 30,
+    "stages": [
+     {
+      "id": "s",
+      "select": {
+       "kind": "point"
+      },
+      "effects": [
+       {
+        "kind": "field",
+        "field": "poca"
+       }
+      ]
+     }
+    ]
+   }
+  ],
+  "statuses": [
+   {
+    "id": "queimando",
+    "tags": [
+     "fogo"
+    ],
+    "duration_ticks": 45,
+    "tint": [
+     1,
+     0.5,
+     0.2
+    ],
+    "pulse": {
+     "every_ticks": 15,
+     "components": [
+      {
+       "natures": [
+        "fogo"
+       ],
+       "polarity": "subtract",
+       "amount": {
+        "kind": "literal",
+        "value": 3
+       }
+      }
+     ]
+    }
+   },
+   {
+    "id": "na_fumaca",
+    "tags": [
+     "fumaca"
+    ],
+    "duration_ticks": 20,
+    "perception": {
+     "seen_range": 0.25,
+     "sight_range": 0.3
+    }
+   }
+  ],
+  "fields": [
+   {
+    "id": "grama",
+    "tags": [
+     "grama"
+    ],
+    "radius": 1.5,
+    "height": 0.6,
+    "ticks": 0,
+    "color": [
+     0.25,
+     0.55,
+     0.2
+    ],
+    "every_ticks": 15
+   },
+   {
+    "id": "fogo",
+    "tags": [
+     "fogo"
+    ],
+    "radius": 1.5,
+    "height": 2,
+    "ticks": 300,
+    "color": [
+     1.0,
+     0.45,
+     0.1
+    ],
+    "every_ticks": 15,
+    "status": "queimando"
+   },
+   {
+    "id": "fumaca",
+    "tags": [
+     "fumaca"
+    ],
+    "radius": 3.0,
+    "height": 3,
+    "ticks": 360,
+    "color": [
+     0.55,
+     0.55,
+     0.6
+    ],
+    "every_ticks": 15,
+    "status": "na_fumaca"
+   },
+   {
+    "id": "vapor",
+    "tags": [
+     "fumaca",
+     "vapor"
+    ],
+    "radius": 2.0,
+    "height": 3,
+    "ticks": 180,
+    "color": [
+     0.8,
+     0.85,
+     0.9
+    ],
+    "every_ticks": 15,
+    "status": "na_fumaca"
+   },
+   {
+    "id": "poca",
+    "tags": [
+     "agua"
+    ],
+    "radius": 2.0,
+    "height": 0.5,
+    "ticks": 240,
+    "color": [
+     0.25,
+     0.45,
+     0.85
+    ],
+    "every_ticks": 15
+   }
+  ],
+  "field_rules": [
+   {
+    "a": "fogo",
+    "b": "grama",
+    "after_ticks": 45,
+    "b_becomes": "fogo"
+   },
+   {
+    "a": "fogo",
+    "b": "agua",
+    "remove_a": true,
+    "create": "vapor"
+   }
+  ],
+  "placed_fields": [
+   {
+    "field": "grama",
+    "position": [
+     0,
+     0,
+     6
+    ]
+   },
+   {
+    "field": "grama",
+    "position": [
+     2.5,
+     0,
+     6
+    ]
+   },
+   {
+    "field": "grama",
+    "position": [
+     5,
+     0,
+     6
+    ]
+   },
+   {
+    "field": "grama",
+    "position": [
+     7.5,
+     0,
+     6
+    ]
+   },
+   {
+    "field": "grama",
+    "position": [
+     10,
+     0,
+     6
+    ]
+   },
+   {
+    "field": "grama",
+    "position": [
+     12.5,
+     0,
+     6
+    ]
+   }
+  ],
+  "grants": [
+   {
+    "entity": "jogador",
+    "programs": [
+     "bola_de_fogo",
+     "bomba_de_fumaca",
+     "balde"
+    ]
+   }
+  ]
+ }
+}

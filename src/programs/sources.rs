@@ -660,6 +660,14 @@ fn number(v: f64) -> serde_json::Value {
 
 /// Effects referring to statuses must name known ones.
 pub(super) fn validate_effect(effect: &Effect, scene: &Scene) -> Result<()> {
+    if let Effect::Field { field, ticks } = effect
+        && (!scene.programs.fields.iter().any(|f| f.id == *field)
+            || ticks.is_some_and(|t| !(1..=3_600_000).contains(&t)))
+    {
+        return Err(invalid(format!(
+            "Field effect {field}: a field of the document, ticks1..3600000"
+        )));
+    }
     if let Effect::Status { status, .. } = effect
         && scene.programs.status(status).is_none()
     {
