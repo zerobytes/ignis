@@ -212,6 +212,7 @@ impl Simulation {
                 .and_then(|r| self.influence.attributes_of(r, &lookup)),
             target: self.influence.attributes_of(&f.target, &lookup),
             program: [0.; 3],
+            params: None,
         };
         let mut components: Vec<RawComponent> = Vec::new();
         emitter.generator.emit(&cx, &mut components);

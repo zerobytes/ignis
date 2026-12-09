@@ -21,8 +21,15 @@ use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, sync::Arc};
 
 pub mod registry;
+pub mod sources;
+pub use sources::{
+    Blocks, Form, Heading, Loadout, Modifier, Motion, Mover, ObjectRef, ObjectSource, ParameterSet,
+    Patch, PatchKind, PatchOp, Pulse, Requires, Source, Stacking, Status,
+};
 
-pub const VERSION: u16 = 1;
+/// Version 2 adds sources, patches, statuses, objects, loadouts, program
+/// requirements and the status, dispel and displace effects.
+pub const VERSION: u16 = 2;
 pub const SCENE_VERSION: u32 = 142;
 pub const MAX_PROGRAMS: usize = 64;
 pub const MAX_STAGES: usize = 16;
@@ -71,9 +78,22 @@ pub struct Document {
     pub version: u16,
     #[serde(default)]
     pub programs: Vec<Program>,
-    /// Which entities may activate which programs.
+    /// Which entities may activate which programs (the character source).
     #[serde(default)]
     pub grants: Vec<Grant>,
+    /// Version 2: what grants programs and with which parameters.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sources: Vec<Source>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub patches: Vec<Patch>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub statuses: Vec<Status>,
+    /// Grabbed objects that grant a source to the holder.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub objects: Vec<ObjectSource>,
+    /// Initial equipment per actor.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub loadouts: Vec<Loadout>,
 }
 impl Default for Document {
     fn default() -> Self {
@@ -81,6 +101,11 @@ impl Default for Document {
             version: VERSION,
             programs: vec![],
             grants: vec![],
+            sources: vec![],
+            patches: vec![],
+            statuses: vec![],
+            objects: vec![],
+            loadouts: vec![],
         }
     }
 }
@@ -116,6 +141,9 @@ pub struct Program {
     /// Maximum distance from the caster to an explicit target or point, metres.
     #[serde(default = "range")]
     pub range: f32,
+    /// Status tags the caster must (or must not) carry.
+    #[serde(default, skip_serializing_if = "Requires::is_empty")]
+    pub requires: Requires,
     /// Stages. Roots are the stages no other stage names in `next`; they fire on
     /// activation phases (`start`, `release`, `pulse`, `recast`).
     pub stages: Vec<Stage>,
@@ -576,6 +604,21 @@ pub enum Effect {
     Reel { stage: String, speed: f32 },
     /// A named execution event; armed `event` stages with the name fire.
     Signal { name: String },
+    /// Applies a status to every target (the caster with a `caster` selector).
+    Status {
+        status: String,
+        /// Overrides the status duration; may read params and charge.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ticks: Option<Value>,
+    },
+    /// Removes the targets' statuses carrying any of these tags.
+    Dispel { tags: Vec<String> },
+    /// Moves the caster or the targets: teleport, dash, push, pull, swap.
+    Displace {
+        #[serde(default)]
+        who: Mover,
+        motion: Motion,
+    },
     Custom {
         name: String,
         #[serde(default)]
@@ -589,6 +632,9 @@ impl Effect {
             Self::Impulse { .. } => "impulse",
             Self::Reel { .. } => "reel",
             Self::Signal { .. } => "signal",
+            Self::Status { .. } => "status",
+            Self::Dispel { .. } => "dispel",
+            Self::Displace { .. } => "displace",
             Self::Custom { name, .. } => name,
         }
     }
@@ -642,6 +688,27 @@ pub enum Operation {
         #[serde(default)]
         after: u64,
     },
+    /// Put a source in a loadout slot (none empties it); applied next tick.
+    Equip {
+        actor: String,
+        slot: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source: Option<String>,
+    },
+    /// Apply a status to an actor (a game rule, a trap); applied next tick.
+    ApplyStatus {
+        target: String,
+        status: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        instigator: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ticks: Option<u32>,
+    },
+    /// Remove an actor's statuses with this ID; applied next tick.
+    RemoveStatus { target: String, status: String },
+    /// An actor's loadout now: granted programs with their source and origin,
+    /// statuses and the patches in effect.
+    Loadout { actor: String },
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
@@ -657,6 +724,11 @@ pub enum EventKind {
     Signal,
     Finished,
     BudgetExceeded,
+    Equipped,
+    StatusApplied,
+    StatusRemoved,
+    StatusRefused,
+    Displaced,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
@@ -681,11 +753,17 @@ pub struct Event {
     /// Influence packets resolved by this delivery.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub packets: Vec<u64>,
+    /// The source that granted the program (activations).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+    /// The status of status events.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
 }
 
 // ---------------------------------------------------------------- validation
 
-fn label(s: &str) -> bool {
+pub(crate) fn label(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= 80
         && s.bytes()
@@ -707,6 +785,36 @@ impl Document {
         self.grants
             .iter()
             .any(|g| g.entity == entity && g.programs.iter().any(|p| p == program))
+    }
+    pub fn source(&self, id: &str) -> Option<&Source> {
+        self.sources.iter().find(|s| s.id == id)
+    }
+    pub fn patch(&self, id: &str) -> Option<&Patch> {
+        self.patches.iter().find(|s| s.id == id)
+    }
+    pub fn status(&self, id: &str) -> Option<&Status> {
+        self.statuses.iter().find(|s| s.id == id)
+    }
+    /// Uses version-2 pieces.
+    pub fn uses_sources(&self) -> bool {
+        !self.sources.is_empty()
+            || !self.patches.is_empty()
+            || !self.statuses.is_empty()
+            || !self.objects.is_empty()
+            || !self.loadouts.is_empty()
+            || self.programs.iter().any(|p| {
+                !p.requires.is_empty()
+                    || p.stages.iter().any(|s| {
+                        s.effects.iter().any(|e| {
+                            matches!(
+                                e,
+                                Effect::Status { .. }
+                                    | Effect::Dispel { .. }
+                                    | Effect::Displace { .. }
+                            )
+                        })
+                    })
+            })
     }
     /// Merge by ID (later entries replace earlier ones); grants by entity.
     pub fn upsert(&mut self, programs: &[Program], grants: &[Grant]) {
@@ -730,11 +838,14 @@ impl Document {
         if scene.version < SCENE_VERSION {
             return Err(invalid("Programs require scene142"));
         }
-        if self.version != VERSION
+        if !(1..=VERSION).contains(&self.version)
+            || (self.version < 2 && self.uses_sources())
             || self.programs.len() > MAX_PROGRAMS
             || self.grants.len() > MAX_GRANTS
         {
-            return Err(invalid("Programs version1, programs<=64, grants<=64"));
+            return Err(invalid(
+                "Programs version1..2 (sources, patches, statuses and their effects need 2), programs<=64, grants<=64",
+            ));
         }
         let mut ids = BTreeSet::new();
         for p in &self.programs {
@@ -756,7 +867,7 @@ impl Document {
                 )));
             }
         }
-        Ok(())
+        sources::validate(self, scene)
     }
 }
 
@@ -813,6 +924,14 @@ impl Program {
             || !(1..=MAX_RUNS as u16).contains(&self.budget.max_live)
             || !(1..=1024).contains(&self.budget.max_runs)
             || !bounded(self.range, 0., MAX_RANGE)
+            || self.requires.status_tags.len() > 8
+            || self.requires.without_tags.len() > 8
+            || !self
+                .requires
+                .status_tags
+                .iter()
+                .chain(&self.requires.without_tags)
+                .all(|t| label(t))
             || self.stages.is_empty()
             || self.stages.len() > MAX_STAGES
         {
@@ -908,6 +1027,7 @@ impl Program {
             }
             for e in &s.effects {
                 reg.effect(e, scene)?;
+                sources::validate_effect(e, scene)?;
                 if let Effect::Reel { stage, .. } = e {
                     let ok = self.stage(stage).is_some_and(|k| {
                         matches!(
@@ -945,6 +1065,7 @@ pub fn adapt(d: &crate::abilities::Definition) -> Program {
         charges: None,
         budget: Budget::default(),
         range: d.range.min(MAX_RANGE),
+        requires: Requires::default(),
         stages: vec![Stage {
             id: "execute".into(),
             when: Trigger::Start,

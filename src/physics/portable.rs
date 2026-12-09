@@ -271,7 +271,7 @@ impl Saved {
             _ => return Err(invalid("Portable save influence does not match the scene")),
         }
         match (self.programs, out.programs.is_active()) {
-            (Some(p), true) => out.programs.restore(p)?,
+            (Some(p), true) => out.restore_programs(p)?,
             (None, false) => {}
             _ => return Err(invalid("Portable save programs do not match the scene")),
         }

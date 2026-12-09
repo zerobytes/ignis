@@ -467,6 +467,10 @@ pub struct EmittedComponent {
     /// Fixes the target bar (mana drain); otherwise routing decides.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bar: Option<String>,
+    /// Programs: natures taken from the granting source's parameter set under
+    /// this name (a weapon's damage types); `natures` when it has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub natures_param: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]

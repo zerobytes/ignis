@@ -73,7 +73,18 @@ impl Engine {
                 queued["adapter"] = json!("legacy");
                 Ok(queued)
             }
-            Op::Activate { .. } | Op::Release { .. } | Op::Cancel { .. } => {
+            Op::Loadout { actor } => {
+                if self.simulation.actor_slot_by_id(actor).is_none() {
+                    return Err(invalid(format!("{actor} is not an actor")));
+                }
+                Ok(self.simulation.inspect_loadout(actor))
+            }
+            Op::Activate { .. }
+            | Op::Release { .. }
+            | Op::Cancel { .. }
+            | Op::Equip { .. }
+            | Op::ApplyStatus { .. }
+            | Op::RemoveStatus { .. } => {
                 if self.planet_active() {
                     return Err(invalid("Programs run in the ordinary scene"));
                 }

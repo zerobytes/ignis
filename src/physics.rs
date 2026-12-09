@@ -1215,6 +1215,7 @@ impl Simulation {
         self.vitality.state.died_this_tick = crate::actor_set::ActorSet::EMPTY;
         self.vitality.state.revived_this_tick = crate::actor_set::ActorSet::EMPTY;
         self.propagate_link_attributes();
+        self.apply_status_attributes();
         self.step_influence();
         self.step_programs();
         if !self.routines.is_empty() {
@@ -1375,8 +1376,9 @@ impl Simulation {
         self.interactions
             .cleanup(&self.actors, &self.vitality, self.tick);
         self.process_routines(positions);
-        let locks =
-            self.abilities.movement_locks() | self.interactions.movement_locks(&self.actors);
+        let locks = self.abilities.movement_locks()
+            | self.interactions.movement_locks(&self.actors)
+            | self.program_movement_locks();
         for (a, &index) in self.actors.actors.iter().enumerate() {
             if !positions.contains_key(&self.scene.entities[index as usize].id) {
                 continue;
@@ -1867,6 +1869,7 @@ impl Simulation {
             body.set_next_kinematic_translation(m.target.into());
             Some((entity_index, airborne, collider, enabled))
         });
+        self.apply_program_motion();
         self.move_ground_characters();
         let positions = &position_snapshot;
         let substeps = if self.wind.bodies.is_empty() {

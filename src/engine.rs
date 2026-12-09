@@ -1996,19 +1996,26 @@ impl Engine {
                                 box_index,
                             });
                     }
+                    let dead = self
+                        .simulation
+                        .vitality
+                        .dead(self.simulation.actors.slot(index) as usize);
+                    let mut position = self.simulation.position(&e.id).expect("present placement");
+                    let mut size = e.transform.size;
+                    let mut color = e.color;
+                    // A form or a status tint changes how the entity is drawn.
+                    if let Some((s, c)) = self.simulation.entity_visual(&e.id) {
+                        if let Some(s) = s {
+                            position[1] += (s[1] - size[1]) * 0.5;
+                            size = s;
+                        }
+                        color = c.unwrap_or(color);
+                    }
                     crate::render::RenderBox {
                         geometry: e.geometry,
-                        position: self.simulation.position(&e.id).expect("present placement"),
-                        size: e.transform.size,
-                        color: if self
-                            .simulation
-                            .vitality
-                            .dead(self.simulation.actors.slot(index) as usize)
-                        {
-                            [0.22, 0.22, 0.24]
-                        } else {
-                            e.color
-                        },
+                        position,
+                        size,
+                        color: if dead { [0.22, 0.22, 0.24] } else { color },
                     }
                 }),
         );

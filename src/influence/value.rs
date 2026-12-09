@@ -28,6 +28,13 @@ pub enum Value {
         #[serde(default)]
         default: f64,
     },
+    /// A value of the parameter set the granting source injects (programs;
+    /// `default` elsewhere or when the source has none).
+    Param {
+        name: String,
+        #[serde(default)]
+        default: f64,
+    },
     Product {
         terms: Vec<Value>,
     },
@@ -82,6 +89,8 @@ pub struct EmitContext<'a> {
     pub target: Option<&'a BTreeMap<String, f64>>,
     /// Program context (charge, magnitude, previous); zero outside programs.
     pub program: [f64; 3],
+    /// Parameter set of the source that granted the program.
+    pub params: Option<&'a BTreeMap<String, f64>>,
 }
 
 /// Round to the nearest unit and saturate to 0..LIMIT.
@@ -101,7 +110,7 @@ impl Value {
         let ok = match self {
             Self::Literal { value } => value.is_finite() && value.abs() <= 1e15,
             Self::Context { .. } => true,
-            Self::Attribute { name, default, .. } => {
+            Self::Attribute { name, default, .. } | Self::Param { name, default } => {
                 !name.is_empty() && name.len() <= 80 && default.is_finite()
             }
             Self::Product { terms } | Self::Sum { terms } => {
@@ -154,6 +163,11 @@ impl Value {
                 };
                 map.and_then(|m| m.get(name)).copied().unwrap_or(*default)
             }
+            Self::Param { name, default } => cx
+                .params
+                .and_then(|m| m.get(name))
+                .copied()
+                .unwrap_or(*default),
             Self::Product { terms } => terms.iter().map(|t| t.eval(cx)).product(),
             Self::Sum { terms } => terms.iter().map(|t| t.eval(cx)).sum(),
             Self::Power { base, exponent } => base.eval(cx).powf(*exponent),

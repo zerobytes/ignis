@@ -19,6 +19,9 @@ use glam::Vec3;
 use serde_json::{Value as Json, json};
 use std::sync::Arc;
 
+#[path = "programs_status.rs"]
+mod status;
+
 #[derive(Clone)]
 struct CompiledProgram {
     roots: Vec<usize>,
@@ -43,6 +46,21 @@ enum Request {
     Cancel {
         actor: String,
         program: usize,
+    },
+    Equip {
+        actor: String,
+        slot: String,
+        source: Option<String>,
+    },
+    ApplyStatus {
+        target: String,
+        status: usize,
+        instigator: Option<String>,
+        ticks: Option<u32>,
+    },
+    RemoveStatus {
+        target: String,
+        status: usize,
     },
 }
 
@@ -77,7 +95,16 @@ struct Listener {
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 struct Execution {
     id: u64,
+    /// Effective program (the document's, or a patched variant).
     program: usize,
+    /// Document program it was activated as (cooldowns, charges, requests).
+    #[serde(default)]
+    base: usize,
+    /// Source that granted it and the parameters it brought.
+    #[serde(default)]
+    source: Option<String>,
+    #[serde(default)]
+    params: pg::ParameterSet,
     actor: String,
     target: Option<String>,
     point: Option<Vec3>,
@@ -114,6 +141,16 @@ pub(crate) struct Runtime {
     pub document: Arc<pg::Document>,
     #[serde(skip)]
     compiled: Vec<CompiledProgram>,
+    /// Document programs, then patched variants; rebuilt on restore.
+    #[serde(skip)]
+    pub(crate) effective: Vec<pg::Program>,
+    /// Patched variants in creation order: document program and patch IDs.
+    pub(crate) variants: Vec<(usize, Vec<String>)>,
+    /// Loadout slots per actor: slot → source.
+    pub(crate) equipped: BTreeMap<String, BTreeMap<String, String>>,
+    pub(crate) statuses: Vec<status::StatusInstance>,
+    pub(crate) motions: Vec<status::MotionState>,
+    pub(crate) next_status: u64,
     pending: Vec<Request>,
     executions: Vec<Execution>,
     runs: Vec<Run>,
@@ -134,13 +171,15 @@ impl Runtime {
     pub fn is_active(&self) -> bool {
         !self.compiled.is_empty()
     }
-    /// Takes a saved state over this freshly compiled runtime: the document and
-    /// compiled programs stay, pulse shapes come back from their carriers.
+    /// Takes a saved state over this freshly compiled runtime (variants already
+    /// rebuilt, see `restore_programs`): the document and compiled programs
+    /// stay, pulse shapes come back from their carriers.
     pub(crate) fn restore(&mut self, mut saved: Runtime) -> crate::model::Result<()> {
         let bad = || crate::model::invalid("Saved programs do not match the scene");
         saved.document = self.document.clone();
         saved.compiled = std::mem::take(&mut self.compiled);
-        let stages = |p: usize| saved.document.programs.get(p).map(|p| p.stages.len());
+        saved.effective = std::mem::take(&mut self.effective);
+        let stages = |p: usize| saved.effective.get(p).map(|p| p.stages.len());
         for e in &saved.executions {
             let n = stages(e.program).ok_or_else(bad)?;
             if e.listeners.iter().any(|l| l.stage >= n) {
@@ -167,7 +206,15 @@ impl Runtime {
             Request::Activate { program, .. }
             | Request::Release { program, .. }
             | Request::Cancel { program, .. } => stages(*program).is_none(),
-        }) {
+            Request::ApplyStatus { status, .. } | Request::RemoveStatus { status, .. } => {
+                *status >= saved.document.statuses.len()
+            }
+            Request::Equip { .. } => false,
+        }) || saved
+            .statuses
+            .iter()
+            .any(|x| x.status >= saved.document.statuses.len())
+        {
             return Err(bad());
         }
         *self = saved;
@@ -356,48 +403,57 @@ impl Simulation {
             ..Default::default()
         };
         if !document.is_empty() {
-            let reg = reg::registry();
             for p in &document.programs {
-                let compiled = (|| -> crate::model::Result<CompiledProgram> {
-                    Ok(CompiledProgram {
-                        roots: p.roots(),
-                        carriers: p
-                            .stages
-                            .iter()
-                            .map(|s| reg.carrier(&s.carrier, &self.scene))
-                            .collect::<crate::model::Result<_>>()?,
-                        effects: p
-                            .stages
-                            .iter()
-                            .map(|s| {
-                                s.effects
-                                    .iter()
-                                    .map(|e| reg.effect(e, &self.scene))
-                                    .collect::<crate::model::Result<Vec<_>>>()
-                            })
-                            .collect::<crate::model::Result<_>>()?,
-                        queries: p
-                            .stages
-                            .iter()
-                            .map(|s| match &s.select {
-                                Selector::Query { shape, .. } => reg.shape(shape).map(Some),
-                                _ => Ok(None),
-                            })
-                            .collect::<crate::model::Result<_>>()?,
-                    })
-                })();
+                let compiled = self.compile_program(p);
                 match compiled {
-                    Ok(c) => r.compiled.push(c),
+                    Ok(c) => {
+                        r.compiled.push(c);
+                        r.effective.push(p.clone());
+                    }
                     // Validated with the scene; a registry change after loading
                     // leaves the document inactive rather than half compiled.
                     Err(_) => {
                         r.compiled.clear();
+                        r.effective.clear();
                         break;
                     }
                 }
             }
+            for l in &document.loadouts {
+                r.equipped.insert(l.entity.clone(), l.slots.clone());
+            }
         }
         self.programs = r;
+    }
+
+    fn compile_program(&self, p: &pg::Program) -> crate::model::Result<CompiledProgram> {
+        let reg = reg::registry();
+        Ok(CompiledProgram {
+            roots: p.roots(),
+            carriers: p
+                .stages
+                .iter()
+                .map(|s| reg.carrier(&s.carrier, &self.scene))
+                .collect::<crate::model::Result<_>>()?,
+            effects: p
+                .stages
+                .iter()
+                .map(|s| {
+                    s.effects
+                        .iter()
+                        .map(|e| reg.effect(e, &self.scene))
+                        .collect::<crate::model::Result<Vec<_>>>()
+                })
+                .collect::<crate::model::Result<_>>()?,
+            queries: p
+                .stages
+                .iter()
+                .map(|s| match &s.select {
+                    Selector::Query { shape, .. } => reg.shape(shape).map(Some),
+                    _ => Ok(None),
+                })
+                .collect::<crate::model::Result<_>>()?,
+        })
     }
 
     /// Validate and queue a request for the next tick.
@@ -420,10 +476,23 @@ impl Simulation {
                 .iter()
                 .position(|p| p.id == program)
                 .ok_or_else(|| invalid(format!("Unknown program {program}")))?;
-            if !r.document.granted(actor, program) {
+            if self.grant_for(actor, p).is_none() {
                 return Err(invalid(format!("{actor} is not granted {program}")));
             }
             Ok(p)
+        };
+        let status_index = |status: &str| -> crate::model::Result<usize> {
+            r.document
+                .statuses
+                .iter()
+                .position(|s| s.id == status)
+                .ok_or_else(|| invalid(format!("Unknown status {status}")))
+        };
+        let actor_known = |actor: &str| -> crate::model::Result<()> {
+            if self.actor_slot_by_id(actor).is_none() {
+                return Err(invalid(format!("{actor} is not an actor")));
+            }
+            Ok(())
         };
         let request = match operation {
             pg::Operation::Activate {
@@ -465,6 +534,56 @@ impl Simulation {
                 actor: actor.clone(),
                 program: program_index(actor, program)?,
             },
+            pg::Operation::Equip {
+                actor,
+                slot,
+                source,
+            } => {
+                actor_known(actor)?;
+                if !pg::label(slot)
+                    || source
+                        .as_ref()
+                        .is_some_and(|s| r.document.source(s).is_none())
+                {
+                    return Err(invalid("Equip: a label slot and a known source"));
+                }
+                let slots = r.equipped.get(actor).map_or(0, |s| s.len());
+                if source.is_some() && slots >= pg::sources::MAX_SLOTS {
+                    return Err(invalid("Equip: at most 16 slots per actor"));
+                }
+                Request::Equip {
+                    actor: actor.clone(),
+                    slot: slot.clone(),
+                    source: source.clone(),
+                }
+            }
+            pg::Operation::ApplyStatus {
+                target,
+                status,
+                instigator,
+                ticks,
+            } => {
+                actor_known(target)?;
+                if let Some(i) = instigator {
+                    actor_known(i)?;
+                }
+                if ticks.is_some_and(|t| !(1..=3_600_000).contains(&t)) {
+                    return Err(invalid("Apply status: ticks1..3600000"));
+                }
+                Request::ApplyStatus {
+                    target: target.clone(),
+                    status: status_index(status)?,
+                    instigator: instigator.clone(),
+                    ticks: *ticks,
+                }
+            }
+            pg::Operation::RemoveStatus { target, status } => {
+                actor_known(target)?;
+                Request::RemoveStatus {
+                    target: target.clone(),
+                    status: status_index(status)?,
+                }
+            }
             _ => unreachable!("only requests are queued"),
         };
         self.programs.pending.push(request);
@@ -484,7 +603,7 @@ impl Simulation {
             tick: self.tick,
             kind,
             execution: e.id,
-            program: r.document.programs[e.program].id.clone(),
+            program: r.effective[e.program].id.clone(),
             actor: e.actor.clone(),
             stage: None,
             reason: None,
@@ -492,6 +611,8 @@ impl Simulation {
             point: None,
             value: 0.,
             packets: vec![],
+            source: None,
+            status: None,
         };
         f(&mut event);
         self.programs.events.push_back(event);
@@ -503,6 +624,7 @@ impl Simulation {
         program: [f64; 3],
         mass: Option<f32>,
         speed: Option<f32>,
+        params: &'a pg::ParameterSet,
     ) -> value::EmitContext<'a> {
         value::EmitContext {
             mass,
@@ -511,6 +633,7 @@ impl Simulation {
             instigator: attributes.0.as_ref(),
             target: attributes.1.as_ref(),
             program,
+            params: Some(&params.values),
         }
     }
 
@@ -521,13 +644,12 @@ impl Simulation {
         }
         self.programs.firings_this_tick = 0;
         let tick = self.tick;
+        self.step_statuses();
         // Recharge.
         for s in self.programs.actors.values_mut() {
             for (p, (count, next)) in s.charges.iter_mut() {
-                let max = self.programs.document.programs[*p]
-                    .charges
-                    .map_or(0, |c| c.max);
-                let every = self.programs.document.programs[*p]
+                let max = self.programs.effective[*p].charges.map_or(0, |c| c.max);
+                let every = self.programs.effective[*p]
                     .charges
                     .map_or(1, |c| c.recharge_ticks);
                 while *count < max && tick >= *next {
@@ -621,15 +743,13 @@ impl Simulation {
                 continue;
             };
             let p = self.programs.executions[e_index].program;
-            let next: Vec<usize> = self.programs.document.programs[p].stages[stage]
+            let next: Vec<usize> = self.programs.effective[p].stages[stage]
                 .next
                 .iter()
-                .filter_map(|n| self.programs.document.programs[p].stage(n))
+                .filter_map(|n| self.programs.effective[p].stage(n))
                 .collect();
             for child in next {
-                let when = self.programs.document.programs[p].stages[child]
-                    .when
-                    .clone();
+                let when = self.programs.effective[p].stages[child].when.clone();
                 let fires = match (&when, e.kind) {
                     (Trigger::EnteredMedium { tags }, MechanicsEvent::EnteredMedium)
                     | (Trigger::LeftMedium { tags }, MechanicsEvent::LeftMedium) => {
@@ -662,6 +782,9 @@ impl Simulation {
         let e = Execution {
             id: 0,
             program,
+            base: program,
+            source: None,
+            params: Default::default(),
             actor: actor.to_string(),
             target: None,
             point: None,
@@ -679,7 +802,7 @@ impl Simulation {
     /// Choose and pay the costs of one phase, all or nothing.
     fn pay_phase(&mut self, e: usize, phase: Phase) -> Result<(), String> {
         let ex = &self.programs.executions[e];
-        let program = &self.programs.document.programs[ex.program];
+        let program = &self.programs.effective[ex.program];
         let costs: Vec<pg::Cost> = program
             .costs
             .iter()
@@ -694,7 +817,7 @@ impl Simulation {
             self.influence_attributes(&holder),
             None::<BTreeMap<String, f64>>,
         );
-        let cx = self.value_context(&attributes, [ex.charge, 0., 0.], None, None);
+        let cx = self.value_context(&attributes, [ex.charge, 0., 0.], None, None, &ex.params);
         let mut chosen: Vec<(String, i64)> = Vec::new();
         for c in &costs {
             let options = std::iter::once((&c.bar, &c.units))
@@ -733,7 +856,6 @@ impl Simulation {
                 point,
                 direction,
             } => {
-                let def = self.programs.document.programs[program].clone();
                 if self
                     .actor_slot_by_id(&actor)
                     .is_none_or(|a| self.vitality.dead(a as usize))
@@ -741,10 +863,11 @@ impl Simulation {
                     return self.reject(&actor, program, "actor_unavailable");
                 }
                 // A live execution of the same program: recast, toggle off or busy.
-                if let Some(i) =
-                    self.programs.executions.iter().position(|e| {
-                        e.actor == actor && e.program == program && e.mode != Mode::Done
-                    })
+                if let Some(i) = self
+                    .programs
+                    .executions
+                    .iter()
+                    .position(|e| e.actor == actor && e.base == program && e.mode != Mode::Done)
                 {
                     match self.programs.executions[i].mode {
                         Mode::Toggle { .. } => {
@@ -768,6 +891,32 @@ impl Simulation {
                         _ => self.reject(&actor, program, "busy"),
                     }
                     return;
+                }
+                // The loadout now: which source grants it, with which parameters
+                // and patches; then the actor's blocks and requirements.
+                let Some(grant) = self.grant_for(&actor, program) else {
+                    return self.reject(&actor, program, "not_granted");
+                };
+                let params = grant
+                    .source
+                    .as_ref()
+                    .and_then(|s| self.programs.document.source(s))
+                    .map(|s| s.params.clone())
+                    .unwrap_or_default();
+                let patches = self.patches_for(&actor, program);
+                let effective = match self.program_variant(program, &patches) {
+                    Ok(i) => i,
+                    Err(_) => return self.reject(&actor, program, "patch_invalid"),
+                };
+                let mut def = self.programs.effective[effective].clone();
+                if let Some(t) = params.cooldown_ticks {
+                    def.cooldown.ticks = t;
+                }
+                if let Some(r) = params.range {
+                    def.range = r;
+                }
+                if let Some(reason) = self.program_blocked(&actor, &def) {
+                    return self.reject(&actor, program, &reason);
                 }
                 if self.programs.executions.len() >= pg::MAX_EXECUTIONS {
                     return self.reject(&actor, program, "execution_budget");
@@ -824,7 +973,10 @@ impl Simulation {
                 };
                 self.programs.executions.push(Execution {
                     id,
-                    program,
+                    program: effective,
+                    base: program,
+                    source: grant.source.clone(),
+                    params,
                     actor: actor.clone(),
                     target,
                     point: aim_point,
@@ -859,17 +1011,20 @@ impl Simulation {
                     *slot = (*slot).max(until);
                 }
                 let e = e_clone(&self.programs.executions[i]);
+                let origin = grant.origin.clone();
                 self.program_event(EventKind::Activated, &e, |ev| {
                     ev.targets = e.target.iter().cloned().collect();
                     ev.point = e.point.map(|p| p.to_array());
+                    ev.source = e.source.clone();
+                    ev.reason = Some(origin);
+                    ev.stage =
+                        (!patches.is_empty()).then(|| format!("patches:{}", patches.join(",")));
                 });
                 self.fire_roots(id, Phase::Start);
             }
             Request::Release { actor, program } => {
                 let Some(i) = self.programs.executions.iter().position(|e| {
-                    e.actor == actor
-                        && e.program == program
-                        && matches!(e.mode, Mode::Charging { .. })
+                    e.actor == actor && e.base == program && matches!(e.mode, Mode::Charging { .. })
                 }) else {
                     return self.reject(&actor, program, "not_charging");
                 };
@@ -878,7 +1033,7 @@ impl Simulation {
             Request::Cancel { actor, program } => {
                 let Some(i) =
                     self.programs.executions.iter().position(|e| {
-                        e.actor == actor && e.program == program && e.mode != Mode::Done
+                        e.actor == actor && e.base == program && e.mode != Mode::Done
                     })
                 else {
                     return self.reject(&actor, program, "no_active_execution");
@@ -886,6 +1041,49 @@ impl Simulation {
                 self.programs.executions[i].mode = Mode::Done;
                 let e = e_clone(&self.programs.executions[i]);
                 self.program_event(EventKind::Cancelled, &e, |_| {});
+            }
+            Request::Equip {
+                actor,
+                slot,
+                source,
+            } => {
+                let slots = self.programs.equipped.entry(actor.clone()).or_default();
+                match &source {
+                    Some(s) => {
+                        slots.insert(slot.clone(), s.clone());
+                    }
+                    None => {
+                        slots.remove(&slot);
+                    }
+                }
+                self.push_program_event(pg::Event {
+                    sequence: 0,
+                    tick,
+                    kind: EventKind::Equipped,
+                    execution: 0,
+                    program: String::new(),
+                    actor,
+                    stage: None,
+                    reason: Some(slot),
+                    targets: vec![],
+                    point: None,
+                    value: 0.,
+                    packets: vec![],
+                    source,
+                    status: None,
+                });
+            }
+            Request::ApplyStatus {
+                target,
+                status,
+                instigator,
+                ticks,
+            } => {
+                self.apply_status(&target, status, instigator.as_deref(), ticks);
+            }
+            Request::RemoveStatus { target, status } => {
+                let id = self.programs.document.statuses[status].id.clone();
+                self.remove_statuses(&target, "removed", |s| s.id == id);
             }
         }
     }
@@ -898,7 +1096,7 @@ impl Simulation {
         let Activation::Hold {
             min_ticks,
             max_ticks,
-        } = self.programs.document.programs[self.programs.executions[i].program].activation
+        } = self.programs.effective[self.programs.executions[i].program].activation
         else {
             return;
         };
@@ -926,7 +1124,7 @@ impl Simulation {
         let mut i = 0;
         while i < self.programs.executions.len() {
             let program = self.programs.executions[i].program;
-            let activation = self.programs.document.programs[program].activation;
+            let activation = self.programs.effective[program].activation;
             match (self.programs.executions[i].mode, activation) {
                 (Mode::Charging { since }, Activation::Hold { max_ticks, .. })
                     if tick >= since + u64::from(max_ticks) =>
@@ -964,14 +1162,19 @@ impl Simulation {
                     self.influence_attributes(&holder),
                     None::<BTreeMap<String, f64>>,
                 );
-                let program = &self.programs.document.programs[e.program];
+                let program = &self.programs.effective[e.program];
                 for (k, l) in e.listeners.iter().enumerate() {
                     if let Trigger::Condition {
                         value, at_least, ..
                     } = &program.stages[l.stage].when
                     {
-                        let cx =
-                            self.value_context(&attributes, [e.charge, 0., l.previous], None, None);
+                        let cx = self.value_context(
+                            &attributes,
+                            [e.charge, 0., l.previous],
+                            None,
+                            None,
+                            &e.params,
+                        );
                         if value.eval(&cx) >= *at_least {
                             fire.push(k);
                         }
@@ -1018,7 +1221,7 @@ impl Simulation {
             .roots
             .iter()
             .copied()
-            .filter(|&s| self.programs.document.programs[p].stages[s].when.phase() == Some(phase))
+            .filter(|&s| self.programs.effective[p].stages[s].when.phase() == Some(phase))
             .collect();
         let e = &self.programs.executions[i];
         let caster = self.entity_position(&e.actor).unwrap_or(Vec3::ZERO);
@@ -1034,7 +1237,7 @@ impl Simulation {
 
     /// Resolve a stage's selector.
     fn select(&self, e: &Execution, stage: usize, inherited: &Selection) -> Selection {
-        let p = &self.programs.document.programs[e.program];
+        let p = &self.programs.effective[e.program];
         let caster = self.entity_position(&e.actor).unwrap_or(Vec3::ZERO);
         let target_point = e.target.as_ref().and_then(|t| self.entity_position(t));
         let world = |s: &Self| -> Vec<(String, Vec3)> {
@@ -1143,7 +1346,7 @@ impl Simulation {
             return;
         };
         let p = self.programs.executions[i].program;
-        let budget = self.programs.document.programs[p].budget;
+        let budget = self.programs.effective[p].budget;
         let live = self
             .programs
             .runs
@@ -1155,7 +1358,7 @@ impl Simulation {
             || live >= budget.max_live as usize
             || self.programs.runs.len() >= pg::MAX_RUNS
             || self.programs.firings_this_tick >= pg::MAX_FIRINGS_PER_TICK;
-        let stage_id = self.programs.document.programs[p].stages[stage].id.clone();
+        let stage_id = self.programs.effective[p].stages[stage].id.clone();
         if over {
             self.programs.dropped_firings += 1;
             let e = e_clone(&self.programs.executions[i]);
@@ -1184,6 +1387,7 @@ impl Simulation {
                 instigator: attributes.0.as_ref(),
                 target: None,
                 program,
+                params: Some(&e.params.values),
             };
             let actor = e.actor.clone();
             let mut world = SimWorld { sim: self };
@@ -1214,13 +1418,13 @@ impl Simulation {
         });
         // Event and condition listeners armed by this stage.
         let tick = self.tick;
-        let next: Vec<usize> = self.programs.document.programs[p].stages[stage]
+        let next: Vec<usize> = self.programs.effective[p].stages[stage]
             .next
             .iter()
-            .filter_map(|n| self.programs.document.programs[p].stage(n))
+            .filter_map(|n| self.programs.effective[p].stage(n))
             .collect();
         for child in next {
-            let until = match &self.programs.document.programs[p].stages[child].when {
+            let until = match &self.programs.effective[p].stages[child].when {
                 Trigger::Event { .. } => None,
                 Trigger::Condition { within_ticks, .. } => Some(tick + u64::from(*within_ticks)),
                 _ => continue,
@@ -1274,14 +1478,20 @@ impl Simulation {
         };
         let e = e_clone(&self.programs.executions[i]);
         let p = e.program;
-        let program_id = self.programs.document.programs[p].id.clone();
-        let stage_id = self.programs.document.programs[p].stages[stage].id.clone();
+        let program_id = self.programs.effective[p].id.clone();
+        let stage_id = self.programs.effective[p].stages[stage].id.clone();
         let caster_attributes = self.influence_attributes(&HolderRef::Entity(e.actor.clone()));
         let program_values = [e.charge, delivery.magnitude, previous];
         let mut actions = Vec::new();
         {
             let attributes = (caster_attributes.clone(), None::<BTreeMap<String, f64>>);
-            let cx = self.value_context(&attributes, program_values, delivery.mass, delivery.speed);
+            let cx = self.value_context(
+                &attributes,
+                program_values,
+                delivery.mass,
+                delivery.speed,
+                &e.params,
+            );
             for op in &self.programs.compiled[p].effects[stage] {
                 op.actions(&cx, &mut actions);
             }
@@ -1305,13 +1515,22 @@ impl Simulation {
                             program_values,
                             delivery.mass,
                             delivery.speed,
+                            &e.params,
                         );
                         let raw: Vec<RawComponent> = components
                             .iter()
                             .filter_map(|comp| {
                                 Some(RawComponent {
                                     amount: value::units(comp.amount.eval(&cx)),
-                                    natures: c.natures.mask(&comp.natures).ok()?,
+                                    natures: c
+                                        .natures
+                                        .mask(
+                                            comp.natures_param
+                                                .as_ref()
+                                                .and_then(|n| e.params.natures.get(n))
+                                                .unwrap_or(&comp.natures),
+                                        )
+                                        .ok()?,
                                     polarity: comp.polarity,
                                     bar: comp
                                         .bar
@@ -1375,7 +1594,7 @@ impl Simulation {
                     }
                 }
                 Action::Reel { stage: s, speed } => {
-                    let Some(k) = self.programs.document.programs[p].stage(&s) else {
+                    let Some(k) = self.programs.effective[p].stage(&s) else {
                         continue;
                     };
                     let rope = self
@@ -1388,6 +1607,41 @@ impl Simulation {
                     if let Some(rope) = rope {
                         let _ =
                             self.queue_mechanics(crate::mechanics::Action::Reel { rope, speed });
+                    }
+                }
+                Action::Status { status, ticks } => {
+                    let Some(k) = self
+                        .programs
+                        .document
+                        .statuses
+                        .iter()
+                        .position(|s| s.id == status)
+                    else {
+                        continue;
+                    };
+                    for target in &delivery.targets {
+                        if self.apply_status(target, k, Some(&e.actor), ticks) {
+                            applied += 1.;
+                        }
+                    }
+                }
+                Action::Dispel { tags } => {
+                    for target in &delivery.targets {
+                        applied += self.remove_statuses(target, "dispelled", |s| {
+                            s.tags.iter().any(|t| tags.contains(t))
+                        }) as f64;
+                    }
+                }
+                Action::Displace { who, motion } => {
+                    if self.displace(
+                        &e.actor,
+                        who,
+                        &motion,
+                        delivery.point,
+                        delivery.direction,
+                        &delivery.targets,
+                    ) {
+                        applied += 1.;
                     }
                 }
                 Action::Signal { name } => {
@@ -1405,7 +1659,7 @@ impl Simulation {
                     let listeners = std::mem::take(&mut self.programs.executions[i].listeners);
                     let mut keep = Vec::new();
                     for l in listeners {
-                        match &self.programs.document.programs[p].stages[l.stage].when {
+                        match &self.programs.effective[p].stages[l.stage].when {
                             Trigger::Event { name: n } if *n == name => fire.push(l),
                             _ => keep.push(l),
                         }
@@ -1437,10 +1691,10 @@ impl Simulation {
             ev.packets = packets;
         });
         // After / impact children.
-        let next: Vec<usize> = self.programs.document.programs[p].stages[stage]
+        let next: Vec<usize> = self.programs.effective[p].stages[stage]
             .next
             .iter()
-            .filter_map(|n| self.programs.document.programs[p].stage(n))
+            .filter_map(|n| self.programs.effective[p].stage(n))
             .collect();
         let selection = Selection {
             point: delivery.point,
@@ -1448,7 +1702,7 @@ impl Simulation {
             targets: delivery.targets.clone(),
         };
         for child in next {
-            let fires = match &self.programs.document.programs[p].stages[child].when {
+            let fires = match &self.programs.effective[p].stages[child].when {
                 Trigger::After => true,
                 Trigger::Impact { min_speed, hit } => {
                     impact
@@ -1600,14 +1854,14 @@ impl Simulation {
             "document": r.document,
             "registry": reg::registry().names(),
             "executions": r.executions.iter().map(|e| json!({
-                "id": e.id, "program": r.document.programs[e.program].id, "actor": e.actor,
+                "id": e.id, "program": r.effective[e.program].id, "actor": e.actor,
                 "target": e.target, "charge": e.charge, "mode": mode(&e.mode), "stage_runs": e.fired,
-                "listeners": e.listeners.iter().map(|l| r.document.programs[e.program].stages[l.stage].id.clone()).collect::<Vec<_>>(),
+                "listeners": e.listeners.iter().map(|l| r.effective[e.program].stages[l.stage].id.clone()).collect::<Vec<_>>(),
             })).collect::<Vec<_>>(),
             "runs": r.runs.iter().map(|x| {
                 let program = r.executions.iter().find(|e| e.id == x.execution).map(|e| e.program);
                 json!({"id": x.id, "execution": x.execution,
-                    "stage": program.map(|p| r.document.programs[p].stages[x.stage].id.clone()),
+                    "stage": program.map(|p| r.effective[p].stages[x.stage].id.clone()),
                     "depth": x.depth, "bodies": x.bodies, "remaining": x.left, "visited": x.visited})
             }).collect::<Vec<_>>(),
             "cooldowns": r.actors.iter().map(|(a, s)| (a.clone(), json!({
@@ -1619,6 +1873,13 @@ impl Simulation {
             "last_event": r.sequence,
             "dropped": {"events": r.dropped_events, "firings": r.dropped_firings},
             "requests_total": r.requests_total,
+            "equipped": r.equipped,
+            "statuses": r.statuses.iter().map(|x| json!({
+                "status": r.document.statuses[x.status].id, "target": x.target,
+                "instigator": x.instigator, "stacks": x.stacks, "since": x.since, "until": x.until,
+            })).collect::<Vec<_>>(),
+            "motions": r.motions.iter().map(|m| json!({"actor": m.actor, "velocity": m.velocity.to_array(), "until": m.until})).collect::<Vec<_>>(),
+            "variants": r.variants.iter().map(|(b, p)| json!({"program": r.document.programs[*b].id, "patches": p})).collect::<Vec<_>>(),
             "tick": self.tick,
         })
     }
@@ -1636,6 +1897,9 @@ fn e_clone(e: &Execution) -> Box<Execution> {
     Box::new(Execution {
         id: e.id,
         program: e.program,
+        base: e.base,
+        source: e.source.clone(),
+        params: e.params.clone(),
         actor: e.actor.clone(),
         target: e.target.clone(),
         point: e.point,

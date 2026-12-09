@@ -175,6 +175,31 @@ pub enum Action {
     Signal {
         name: String,
     },
+    Status {
+        status: String,
+        ticks: Option<u32>,
+    },
+    Dispel {
+        tags: Vec<String>,
+    },
+    Displace {
+        who: super::Mover,
+        motion: Move,
+    },
+}
+/// A displacement with its numbers evaluated.
+#[derive(Clone, Debug)]
+pub enum Move {
+    Teleport {
+        distance: Option<f32>,
+        max_drop: f32,
+    },
+    Dash {
+        heading: super::Heading,
+        distance: f32,
+        ticks: u32,
+    },
+    Swap,
 }
 pub trait EffectOp: Send + Sync {
     fn actions(&self, cx: &EmitContext<'_>, out: &mut Vec<Action>);
@@ -264,7 +289,10 @@ impl Registry {
         r.effect_kind("influence", Arc::new(InfluenceKind))
             .effect_kind("impulse", Arc::new(ImpulseKind))
             .effect_kind("reel", Arc::new(ReelKind))
-            .effect_kind("signal", Arc::new(SignalKind));
+            .effect_kind("signal", Arc::new(SignalKind))
+            .effect_kind("status", Arc::new(StatusKind))
+            .effect_kind("dispel", Arc::new(DispelKind))
+            .effect_kind("displace", Arc::new(DisplaceKind));
         r
     }
 }
@@ -858,6 +886,123 @@ impl EffectOp for Signal {
     fn actions(&self, _: &EmitContext<'_>, out: &mut Vec<Action>) {
         out.push(Action::Signal {
             name: self.0.clone(),
+        });
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StatusParams {
+    status: String,
+    #[serde(default)]
+    ticks: Option<Value>,
+}
+struct StatusKind;
+struct StatusEffect(StatusParams);
+impl EffectKind for StatusKind {
+    fn compile(&self, params: &serde_json::Value, _: &Scene) -> Result<Arc<dyn EffectOp>> {
+        let p: StatusParams = parse(params, "Status effect")?;
+        if let Some(t) = &p.ticks {
+            t.validate(0)?;
+        }
+        Ok(Arc::new(StatusEffect(p)))
+    }
+}
+impl EffectOp for StatusEffect {
+    fn actions(&self, cx: &EmitContext<'_>, out: &mut Vec<Action>) {
+        out.push(Action::Status {
+            status: self.0.status.clone(),
+            ticks: self
+                .0
+                .ticks
+                .as_ref()
+                .map(|t| t.eval(cx).clamp(1., 3_600_000.) as u32),
+        });
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DispelParams {
+    tags: Vec<String>,
+}
+struct DispelKind;
+struct Dispel(Vec<String>);
+impl EffectKind for DispelKind {
+    fn compile(&self, params: &serde_json::Value, _: &Scene) -> Result<Arc<dyn EffectOp>> {
+        let p: DispelParams = parse(params, "Dispel effect")?;
+        if p.tags.is_empty() || p.tags.len() > 16 || !p.tags.iter().all(|t| super::label(t)) {
+            return Err(invalid("Dispel effect: 1..16 label tags"));
+        }
+        Ok(Arc::new(Dispel(p.tags)))
+    }
+}
+impl EffectOp for Dispel {
+    fn actions(&self, _: &EmitContext<'_>, out: &mut Vec<Action>) {
+        out.push(Action::Dispel {
+            tags: self.0.clone(),
+        });
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DisplaceParams {
+    #[serde(default)]
+    who: super::Mover,
+    motion: super::Motion,
+}
+struct DisplaceKind;
+struct Displace(DisplaceParams);
+impl EffectKind for DisplaceKind {
+    fn compile(&self, params: &serde_json::Value, _: &Scene) -> Result<Arc<dyn EffectOp>> {
+        let p: DisplaceParams = parse(params, "Displace effect")?;
+        let ok = match &p.motion {
+            super::Motion::Teleport { distance, max_drop } => {
+                if let Some(d) = distance {
+                    d.validate(0)?;
+                }
+                bounded(*max_drop, 0., 100.)
+            }
+            super::Motion::Dash {
+                distance, ticks, ..
+            } => {
+                distance.validate(0)?;
+                (1..=600).contains(ticks)
+            }
+            super::Motion::Swap => p.who == super::Mover::Caster,
+        };
+        if !ok {
+            return Err(invalid(
+                "Displace effect: teleport max_drop0..100m, dash 1..600 ticks, swap moves the caster",
+            ));
+        }
+        Ok(Arc::new(Displace(p)))
+    }
+}
+impl EffectOp for Displace {
+    fn actions(&self, cx: &EmitContext<'_>, out: &mut Vec<Action>) {
+        let motion = match &self.0.motion {
+            super::Motion::Teleport { distance, max_drop } => Move::Teleport {
+                distance: distance
+                    .as_ref()
+                    .map(|d| d.eval(cx).clamp(0., f64::from(super::MAX_RANGE)) as f32),
+                max_drop: *max_drop,
+            },
+            super::Motion::Dash {
+                heading,
+                distance,
+                ticks,
+            } => Move::Dash {
+                heading: *heading,
+                distance: distance.eval(cx).clamp(-500., 500.) as f32,
+                ticks: *ticks,
+            },
+            super::Motion::Swap => Move::Swap,
+        };
+        out.push(Action::Displace {
+            who: self.0.who,
+            motion,
         });
     }
 }

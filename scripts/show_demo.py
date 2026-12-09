@@ -5,6 +5,7 @@ Usage:
     python3 scripts/show_demo.py links      # the six link cases (links-arsenal)
     python3 scripts/show_demo.py programs   # the program arsenal (programs-arsenal)
     python3 scripts/show_demo.py ice        # the influence ice cubes (influence-ice-cube)
+    python3 scripts/show_demo.py sources    # sources, statuses and displacement (sources-arsenal)
 
 Options: --binary PATH (default target/debug/ignis), --pace SECONDS (scale of the
 pauses, default 1), --check (no window: step the clock instead of waiting and
@@ -41,7 +42,8 @@ class Show:
                                                    "arguments": {"command": {"op": op, **arguments}}})
         result = reply.get("result", reply)
         if result.get("isError") or "error" in reply:
-            print("  ERRO", op, json.dumps(reply)[:400], flush=True)
+            message = (result.get("structuredContent") or {}).get("message") or json.dumps(reply)[:400]
+            print("  recusado:", op, message, flush=True)
             return None
         return json.loads(result["content"][0]["text"])
 
@@ -80,9 +82,13 @@ class Show:
         p = self.program(op="events", after=self.cursor["programs"])
         if p:
             for e in p["events"]:
-                if e["kind"] in ("started", "rejected", "finished", "cancelled"):
+                if e["kind"] in ("activated", "rejected", "cancelled", "equipped", "status_applied",
+                                 "status_removed", "status_refused", "displaced"):
+                    what = e["program"] or e.get("status") or e.get("source") or ""
                     reason = f" ({e['reason']})" if e.get("reason") else ""
-                    print(f"  programa t{e['tick']} {e['program']} {e['kind']}{reason}", flush=True)
+                    if e["kind"] == "displaced":
+                        what = f"{e['value']:.1f} m"
+                    print(f"  programa t{e['tick']} {e['actor']} {e['kind']} {what}{reason}", flush=True)
             self.cursor["programs"] = p["last"]
 
     def close(self):
@@ -163,6 +169,76 @@ def programs(show):
     show.wait(1)
 
 
+def sources(show):
+    scene = "examples/sources-arsenal.scene.json"
+    show.scene(scene, "1. rifle no chão: pegar concede \"atirar\" com os números da arma", [3, 3, -4], [0, 0.9, 7])
+    show.program(op="activate", actor="atirador", program="atirar", direction=[0, 0, 1])
+    show.act({"action": "grab", "holder": "atirador", "socket": "mao", "target": "rifle", "template": "pegada", "reach": 3})
+    show.wait(1)
+    show.program(op="activate", actor="atirador", program="atirar", direction=[0, 0, 1])
+    show.wait(1.5)
+    show.act({"action": "drop", "holder": "atirador"})
+    show.wait(1)
+
+    show.scene(scene, "2. espada × machado: o mesmo golpe, outros parâmetros", [13, 3, -3], [10, 0.9, 1])
+    show.program(op="activate", actor="guerreiro", program="golpe", direction=[0, 0, 1])
+    show.wait(1.5)
+    show.program(op="equip", actor="guerreiro", slot="mao", source="machado")
+    show.wait(0.5)
+    show.program(op="activate", actor="guerreiro", program="golpe", direction=[0, 0, 1])
+    show.wait(1.5)
+
+    show.scene(scene, "3. talento: a bola de fogo explode numa área maior", [-6, 6, 1], [-12, 0.9, 9])
+    show.program(op="activate", actor="piromante", program="bola_de_fogo", target="orc_perto")
+    show.wait(2.5)
+    show.program(op="equip", actor="piromante", slot="talento", source="ignicao")
+    show.program(op="activate", actor="piromante", program="bola_de_fogo", target="orc_perto")
+    show.wait(2.5)
+
+    show.scene(scene, "4. silêncio, atordoamento, imunidade, veneno, lentidão e raiz", [23, 5, -5], [22, 0.9, 3])
+    show.program(op="activate", actor="feiticeiro", program="silenciar", target="duelista")
+    show.wait(0.5)
+    show.program(op="activate", actor="duelista", program="faisca", target="feiticeiro")
+    show.program(op="activate", actor="duelista", program="chute", target="guardiao")
+    show.wait(1)
+    show.program(op="activate", actor="feiticeiro", program="atordoar", target="duelista")
+    show.wait(0.5)
+    show.program(op="activate", actor="duelista", program="chute", target="guardiao")
+    show.program(op="apply_status", target="guardiao", status="inabalavel")
+    show.wait(0.5)
+    show.program(op="activate", actor="feiticeiro", program="atordoar", target="guardiao")
+    show.wait(0.5)
+    show.program(op="activate", actor="feiticeiro", program="envenenar", target="guardiao")
+    show.wait(1)
+    show.call("set_input", input={"x": 0, "z": 1})
+    show.wait(1)
+    show.program(op="activate", actor="feiticeiro", program="lentidao", target="jogador")
+    show.wait(1.5)
+    show.program(op="activate", actor="feiticeiro", program="enraizar", target="jogador")
+    show.wait(1.5)
+    show.call("set_input", input={"x": 0, "z": 0})
+
+    show.scene(scene, "5. empurrar, puxar, investida, teleporte e troca", [34, 9, -6], [34, 0.9, 5])
+    show.program(op="activate", actor="ladino", program="empurrao", target="orc_empurra")
+    show.wait(1)
+    show.program(op="activate", actor="ladino", program="puxao", target="orc_puxa")
+    show.wait(1)
+    show.program(op="activate", actor="ladino", program="investida", direction=[1, 0, 0])
+    show.wait(1)
+    show.program(op="activate", actor="ladino", program="teleporte", point=[32, 0, 12])
+    show.wait(1)
+    show.program(op="activate", actor="ladino", program="troca", target="orc_puxa")
+    show.wait(1.5)
+
+    show.scene(scene, "6. forma de urso: outro corpo, força e loadout enquanto durar", [-19, 3, -4], [-22, 0.9, 1])
+    show.program(op="activate", actor="druida", program="forma_urso")
+    show.wait(1.5)
+    show.program(op="activate", actor="druida", program="patada", direction=[0, 0, 1])
+    show.wait(1.5)
+    show.program(op="activate", actor="druida", program="voltar")
+    show.wait(1.5)
+
+
 def ice(show):
     show.scene("examples/influence-ice-cube.scene.json", "cubos de gelo: humano, homem das neves e cavaleiro",
                [4, 3, -9], [4, 0.9, 0])
@@ -175,14 +251,14 @@ def ice(show):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("demo", choices=["links", "programs", "ice"])
+    parser.add_argument("demo", choices=["links", "programs", "ice", "sources"])
     parser.add_argument("--binary", type=Path, default=ROOT / "target/debug/ignis")
     parser.add_argument("--pace", type=float, default=1.0)
     parser.add_argument("--check", action="store_true", help="no window; step the clock instead")
     args = parser.parse_args()
     show = Show(args.binary.resolve(), not args.check, args.pace)
     try:
-        {"links": links, "programs": programs, "ice": ice}[args.demo](show)
+        {"links": links, "programs": programs, "ice": ice, "sources": sources}[args.demo](show)
         print("fim", flush=True)
         if not args.check:
             time.sleep(3 * args.pace)

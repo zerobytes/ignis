@@ -1,4 +1,4 @@
-# Programas de habilidade — Marco 2 (cena 142)
+# Programas de habilidade — Marcos 2 e 5 (cena 142, programas versão 2)
 
 Este é o contrato implementado da camada L4 do [design de habilidades](design/abilities-architecture.md).
 Uma habilidade, um uso de item, um perigo ou uma interação são o mesmo objeto: um **programa**,
@@ -20,7 +20,9 @@ Código:
 |---|---|
 | `src/programs.rs` | Documento, validação, operações MCP e o adaptador `adapt` |
 | `src/programs/registry.rs` | Traits e registro por nome de formas, portadores e efeitos, com as peças nativas |
+| `src/programs/sources.rs` | Fontes, conjuntos de parâmetros, patches de talento, status, formas e deslocamento (versão 2) |
 | `src/physics/programs.rs` | Runtime: execuções, estágios vivos, custos, recargas, cargas e eventos, além da ordem no tick |
+| `src/physics/programs_status.rs` | Loadout, variantes com patch, status vivos, movimentos forçados e aparência de forma |
 | `src/engine_programs.rs` | Comando `programs` e a rota de compatibilidade das habilidades planas |
 
 ## Documento
@@ -243,6 +245,112 @@ que delega ao executor existente.
 pela rota antiga e responde com `"adapter": "legacy"`. O portador `legacy` não pode ser escrito
 num documento. Ele só descreve as habilidades planas.
 
+## Fontes, status e deslocamento — Marco 5 (versão 2)
+
+O documento `version: 2` acrescenta cinco listas opcionais. Um documento versão 1 continua
+válido; usar qualquer peça nova exige `version: 2`.
+
+| Campo | Conteúdo |
+|---|---|
+| `sources` | Até 64 fontes `{id, kind, programs, params, patches}`. `kind` é um rótulo livre (`weapon`, `talent`, `form`, `item`…) |
+| `patches` | Até 64 patches de talento `{id, program, ops}` |
+| `statuses` | Até 64 status |
+| `objects` | `[{object: {kind: template\|assembly\|entity, id}, source}]`: o que um objeto segurado concede |
+| `loadouts` | `[{entity, slots: {slot: source}}]`: equipamento inicial |
+
+### Fonte, Grant e loadout
+
+O loadout de um ator é a lista do que ele pode ativar agora, com a origem de cada concessão:
+
+1. formas ativas (`status:<id>`), que substituem todo o resto enquanto duram;
+2. fontes de outros status (`status:<id>`);
+3. objetos segurados (`held:<objeto>`): o `grab` da mecânica concede as fontes do template, da
+   Assembly ou da entidade segurada, e o `drop` tira;
+4. slots equipados (`slot:<slot>`);
+5. `grants` do personagem (`character`).
+
+Trocar de arma é `equip {actor, slot, source}` (sem `source` esvazia o slot). O evento
+`activated` traz `source` e, em `reason`, a origem da concessão. Pedir um programa que o
+loadout não concede é recusado na hora (`not granted`).
+
+### Conjunto de parâmetros
+
+`params` de uma fonte injeta números no programa que ela concede:
+
+| Campo | Efeito |
+|---|---|
+| `values` | Lidos por `{"kind":"param","name":…,"default":…}` em qualquer valor do programa |
+| `natures` | Um componente com `natures_param: "tipo"` usa as naturezas da fonte |
+| `cooldown_ticks`, `range` | Substituem a recarga e o alcance do programa |
+
+Na demo, `golpe` é um só programa: a espada traz `dano 12` de `corte` com recarga 30, e o
+machado traz `dano 22` de `corte + impacto` com recarga 60.
+
+### Patch de talento
+
+Um patch muda parâmetros ou estágios de outro programa. Cada operação é
+`{stage?, path, op: set|add|multiply|append, value}`:
+
+- `path` é um JSON Pointer; com `stage`, é relativo ao estágio;
+- `set` troca ou insere, `add` e `multiply` somam ou multiplicam números (ou embrulham um
+  valor em soma ou produto), e `append` acrescenta a uma lista;
+- o patch não pode trocar o `id` do programa, e cada patch sozinho precisa produzir um programa
+  válido.
+
+Os patches valem quando uma fonte ativa do ator os lista (um talento num slot, um status, uma
+forma). O runtime monta e compila uma **variante** por combinação de programa e patches, uma vez
+(até 64 variantes). O `activated` traz `stage: "patches:…"`.
+
+### Status
+
+| Campo | Efeito |
+|---|---|
+| `tags` | Usadas por imunidade, `dispel` e requisitos |
+| `duration_ticks` | Duração; `apply_status`/efeito `status` podem trocar com `ticks` |
+| `stacking` | `refresh` (padrão), `stack {max}` ou `ignore` |
+| `modifiers` | `[{attribute, add, multiply}]` sobre os atributos de influência, por pilha |
+| `blocks` | `all` (atordoar: bloqueia tudo, cancela execuções e movimentos), `program_tags` (silêncio), `movement` (raiz) |
+| `speed_multiplier` | Lentidão: fator na velocidade de jogador e NPC |
+| `immune_tags` | Recusa status com essas tags (`status_refused`, `reason: immune:<id>`) |
+| `pulse` | `{every_ticks, components}`: influência periódica, vezes as pilhas, com recibo |
+| `sources` | Fontes que o status concede enquanto dura |
+| `form` | `{size, color, replace_loadout}`: metamorfose |
+| `tint` | Cor de desenho enquanto dura |
+
+Um programa pode exigir status com `requires {status_tags, without_tags}`. A recusa vem como
+`rejected` com `blocked:<status>` ou `requirement`.
+
+### Efeitos novos
+
+| Efeito | Ação |
+|---|---|
+| `status {status, ticks?}` | Aplica um status aos alvos, com o ator como instigador |
+| `dispel {tags}` | Remove dos alvos os status com alguma dessas tags |
+| `displace {who: caster\|targets, motion}` | Move o ator ou os alvos |
+
+`motion` pode ser:
+
+- `teleport {distance?, max_drop}`: vai ao ponto (ou `distance` na direção). O destino precisa
+  ter chão até `max_drop` metros abaixo e não sobrepor nada; senão, recua pelo caminho até achar
+  um lugar válido;
+- `dash {heading: along|away|towards|to_caster, distance, ticks}`: movimento forçado. `away` é
+  empurrar e `to_caster` é puxar. Vale para jogador, NPCs (corpos dinâmicos guiados por
+  velocidade) e controladores de personagem, que param em obstáculos;
+- `swap`: troca o ator de lugar com o primeiro alvo.
+
+Cada movimento emite `displaced` (`actor` é quem se move, `value` é a distância e `reason` é o
+tipo). Durante o movimento o ator não anda por conta própria.
+
+### Metamorfose
+
+Uma `form` troca, enquanto o status dura:
+
+- o desenho (tamanho e cor da caixa, com a base no chão);
+- os atributos (`modifiers`);
+- o loadout (`replace_loadout`, padrão `true`: só as fontes da forma concedem).
+
+Ao terminar (expirar ou `dispel`), tudo volta. A forma não troca o colisor.
+
 ## MCP
 
 `programs {operation}`:
@@ -255,6 +363,9 @@ num documento. Ele só descreve as habilidades planas.
 | `release {actor, program}`, `cancel {actor, program}` | Soltar uma carga ou canal, ou cancelar |
 | `adapt {definition}` | Forma de programa de uma habilidade plana |
 | `events {after}` | Eventos com sequência maior que `after` |
+| `equip {actor, slot, source?}` | Equipa ou esvazia um slot no próximo tick (evento `equipped`) |
+| `apply_status {target, status, instigator?, ticks?}`, `remove_status {target, status}` | Status pelo MCP, no próximo tick |
+| `loadout {actor}` | Concessões com origem, fonte e patches; slots; status; se está em movimento forçado |
 
 Os eventos são:
 
@@ -266,7 +377,12 @@ Os eventos são:
   recibos);
 - `signal`;
 - `finished`;
-- `budget_exceeded`.
+- `budget_exceeded`;
+- `equipped`, `status_applied`, `status_removed` (`expired`, `dispelled`, `removed`),
+  `status_refused` e `displaced`, com os campos `source` e `status`. Nos eventos de status,
+  `targets` traz o instigador.
+
+`inspect` também lista `equipped`, `statuses`, `motions` e `variants`.
 
 ## Demo
 
@@ -303,13 +419,33 @@ Para a granada, use `activate` com `direction: [-1,0,0]`, avance 40 ticks e ent�
 Para o anzol, use `activate` com `direction: [0.6,0,-0.8]`, avance ~150 ticks (o sinal
 `anzol_na_agua` aparece) e `activate` de novo para recolher.
 
+### Demo do Marco 5
+
+[`examples/sources-arsenal.scene.json`](../examples/sources-arsenal.scene.json) tem seis áreas:
+
+| Área | O que mostra |
+|---|---|
+| `atirador` e `rifle` no chão | `atirar` é recusado sem o rifle; com `grab` passa a valer com os números da arma (35 de perfuração, 400 m/s) e some com `drop` |
+| `guerreiro` | `golpe` com a espada (12 de corte) e, após `equip` do machado, 22 de corte + impacto |
+| `piromante` | Com o talento `ignicao`, a explosão da `bola_de_fogo` vai de 3 m para 6 m e de 25 para 40, alcançando `orc_longe` |
+| `feiticeiro`, `duelista`, `guardiao` e `jogador` | Silêncio bloqueia `magia` e deixa `chute`; atordoar bloqueia tudo; `inabalavel` dá imunidade a `controle`; veneno acumula 3 pilhas; lentidão e raiz no jogador |
+| `ladino` | Empurrar e puxar NPCs, investida, teleporte para dentro do muro (recua até um lugar livre) e troca de lugar |
+| `druida` | Forma de urso: caixa marrom maior, força ×2,5, só `patada` e `voltar` no loadout; `voltar` desfaz tudo |
+
+`python3 scripts/show_demo.py sources` mostra as seis áreas numa janela (`--check` roda sem
+janela).
+
 ## Limites conhecidos
 
 - Execuções, estágios vivos, recargas e cargas entram no checkpoint nativo e no save portátil;
   `activate`/`release`/`cancel` entram no replay ([persistência](links.md#persistência)).
   Multiplayer e planeta continuam recusados em cenas com programas.
 - `ray` entrega a atores e superfícies, mas não a corpos da mecânica.
-- O `impulse` só move corpos dinâmicos. Atores cinemáticos (NPCs) não são empurrados.
+- O `impulse` só move corpos dinâmicos. Para empurrar ou puxar qualquer ator, use `displace`.
+- A forma troca o desenho, não o colisor. Um controlador de personagem no ar faz o `dash` sem
+  colisão.
+- Status, slots, movimentos e variantes entram no checkpoint, no save portátil e no replay
+  (`equip`, `apply_status` e `remove_status` gravados no tick).
 - Habilidades planas pela rota antiga continuam com os recibos do executor
   (`damage_components`), como descrito em [influence.md](influence.md). Recibo de influência por
   componente só existe para programas.

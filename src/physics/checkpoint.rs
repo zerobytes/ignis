@@ -35,7 +35,7 @@ impl Simulation {
         };
         self.mechanics.restore(saved.mechanics)?;
         self.influence.restore(saved.influence)?;
-        self.programs.restore(saved.programs)
+        self.restore_programs(saved.programs)
     }
 }
 #[derive(Clone, Serialize, Deserialize)]

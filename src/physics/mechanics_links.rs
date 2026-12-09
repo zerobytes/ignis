@@ -496,6 +496,48 @@ impl Simulation {
             .clone()
     }
 
+    /// What an entity holds through its grab links, with everything linked to
+    /// it: (object, body template, assembly of its instance). Entities carry
+    /// no template.
+    pub(crate) fn held_objects(
+        &self,
+        holder: &str,
+    ) -> Vec<(String, Option<String>, Option<String>)> {
+        let doc = &self.mechanics.document;
+        let mut out: Vec<(String, Option<String>, Option<String>)> = Vec::new();
+        for l in self
+            .mechanics
+            .links
+            .iter()
+            .filter(|l| !l.remove && !l.broken && l.holder.as_deref() == Some(holder))
+        {
+            let held = [end_name(&l.start), end_name(&l.end)]
+                .into_iter()
+                .flatten()
+                .find(|n| *n != holder);
+            let Some(held) = held else { continue };
+            for object in self.connected(held, holder) {
+                if out.iter().any(|o| o.0 == object) {
+                    continue;
+                }
+                let body = self
+                    .mechanics
+                    .bodies
+                    .iter()
+                    .find(|b| b.id == object && !b.remove);
+                let template = body.map(|b| doc.body_templates[b.template].id.clone());
+                let assembly = self
+                    .mechanics
+                    .instances
+                    .iter()
+                    .find(|i| i.bodies.contains(&object))
+                    .map(|i| doc.assemblies[i.assembly].id.clone());
+                out.push((object, template, assembly));
+            }
+        }
+        out
+    }
+
     /// Bodies and entities reachable from `seed` through live links, not
     /// crossing `skip` (the holder).
     pub(super) fn connected(&self, seed: &str, skip: &str) -> Vec<String> {
