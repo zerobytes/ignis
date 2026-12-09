@@ -170,6 +170,12 @@ pub struct Status {
     /// Drawn colour of the holder while active (a stunned glow).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tint: Option<[f32; 3]>,
+    /// Perception multipliers on the holder (version 3).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub perception: Option<super::Perception>,
+    /// Emitted at the holder when applied (version 3).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stimulus: Option<super::Stimulus>,
 }
 fn one() -> f32 {
     1.

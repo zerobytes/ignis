@@ -6,6 +6,7 @@ Usage:
     python3 scripts/show_demo.py programs   # the program arsenal (programs-arsenal)
     python3 scripts/show_demo.py ice        # the influence ice cubes (influence-ice-cube)
     python3 scripts/show_demo.py sources    # sources, statuses and displacement (sources-arsenal)
+    python3 scripts/show_demo.py controls   # player slots, stimuli, interruption (program-controls)
 
 Options: --binary PATH (default target/debug/ignis), --pace SECONDS (scale of the
 pauses, default 1), --check (no window: step the clock instead of waiting and
@@ -35,7 +36,7 @@ class Show:
         self.client.request("initialize", {"protocolVersion": "2025-11-25", "capabilities": {},
                                            "clientInfo": {"name": "show-demo", "version": "1"}})
         self.client.request("notifications/initialized", notification=True)
-        self.cursor = {"receipts": 0, "mechanics": 0, "programs": 0}
+        self.cursor = {"receipts": 0, "mechanics": 0, "programs": 0, "stimuli": 0}
 
     def call(self, op, **arguments):
         reply = self.client.request("tools/call", {"name": "engine_command",
@@ -65,7 +66,7 @@ class Show:
         print(f"== {title}", flush=True)
         self.call("pause")
         self.call("load_scene", path=path)
-        self.cursor = {"receipts": 0, "mechanics": 0, "programs": 0}
+        self.cursor = {"receipts": 0, "mechanics": 0, "programs": 0, "stimuli": 0}
         if self.window:
             if camera:
                 self.call("set_camera", camera={"position": camera, "target": target, "fov_degrees": 55})
@@ -90,6 +91,13 @@ class Show:
                         what = f"{e['value']:.1f} m"
                     print(f"  programa t{e['tick']} {e['actor']} {e['kind']} {what}{reason}", flush=True)
             self.cursor["programs"] = p["last"]
+        s = self.program(op="stimuli", after=self.cursor["stimuli"])
+        if s:
+            for x in s["stimuli"]:
+                where = ", ".join(f"{v:.1f}" for v in x["position"])
+                print(f"  estímulo t{x['tick']} {x['kind']} {x['radius']:.1f} m em ({where}) de {x['origin']}",
+                      flush=True)
+            self.cursor["stimuli"] = s["last"]
 
     def close(self):
         self.client.process.kill()
@@ -239,6 +247,38 @@ def sources(show):
     show.wait(1.5)
 
 
+def controls(show):
+    scene = "examples/program-controls.scene.json"
+    show.scene(scene, "teclas 1–5 do jogador: o mesmo comando que a janela envia", [0, 12, -12], [0, 0, 5])
+    show.call("select_entity", id="orc")
+    show.program(op="use", actor="jogador", slot=1)  # bola de fogo no orc selecionado
+    show.wait(1.5)
+    show.program(op="use", actor="jogador", slot=2)  # meditar (canal); andar cancela
+    show.wait(1)
+    show.call("set_input", input={"x": 0, "z": 1})
+    show.wait(0.3)
+    show.call("set_input", input={"x": 0, "z": 0})
+    show.program(op="use", actor="jogador", slot=4)  # furtividade: som próprio a 25%
+    show.wait(0.5)
+    show.program(op="perception", actor="jogador")
+    show.call("select_entity", id=None)
+    show.program(op="use", actor="jogador", slot=3)  # clarão para a frente da câmera: cega o orc
+    show.wait(2)
+    print("  percepção do orc:", show.program(op="perception", actor="orc")["perception"], flush=True)
+    show.program(op="activate", actor="xama", program="ritual")
+    show.program(op="activate", actor="guardiao", program="ritual_firme")
+    show.wait(0.5)
+    show.call("select_entity", id="xama")
+    show.program(op="use", actor="jogador", slot=5)  # chute interrompe o xamã
+    show.wait(1)
+    show.call("select_entity", id="guardiao")
+    show.program(op="use", actor="jogador", slot=5)  # o guardião não é interrompível
+    show.wait(1)
+    sheet = show.program(op="sheet", actor="jogador", program="bola_de_fogo")
+    print("  ficha da bola de fogo:", {k: sheet[k] for k in ("usable", "roles", "expects", "evidence", "range", "affordable")},
+          flush=True)
+
+
 def ice(show):
     show.scene("examples/influence-ice-cube.scene.json", "cubos de gelo: humano, homem das neves e cavaleiro",
                [4, 3, -9], [4, 0.9, 0])
@@ -251,14 +291,14 @@ def ice(show):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("demo", choices=["links", "programs", "ice", "sources"])
+    parser.add_argument("demo", choices=["links", "programs", "ice", "sources", "controls"])
     parser.add_argument("--binary", type=Path, default=ROOT / "target/debug/ignis")
     parser.add_argument("--pace", type=float, default=1.0)
     parser.add_argument("--check", action="store_true", help="no window; step the clock instead")
     args = parser.parse_args()
     show = Show(args.binary.resolve(), not args.check, args.pace)
     try:
-        {"links": links, "programs": programs, "ice": ice, "sources": sources}[args.demo](show)
+        {"links": links, "programs": programs, "ice": ice, "sources": sources, "controls": controls}[args.demo](show)
         print("fim", flush=True)
         if not args.check:
             time.sleep(3 * args.pace)

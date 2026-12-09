@@ -1,4 +1,4 @@
-# Programas de habilidade — Marcos 2 e 5 (cena 142, programas versão 2)
+# Programas de habilidade — Marcos 2, 5 e 6 (cena 142, programas versão 3)
 
 Este é o contrato implementado da camada L4 do [design de habilidades](design/abilities-architecture.md).
 Uma habilidade, um uso de item, um perigo ou uma interação são o mesmo objeto: um **programa**,
@@ -23,6 +23,8 @@ Código:
 | `src/programs/sources.rs` | Fontes, conjuntos de parâmetros, patches de talento, status, formas e deslocamento (versão 2) |
 | `src/physics/programs.rs` | Runtime: execuções, estágios vivos, custos, recargas, cargas e eventos, além da ordem no tick |
 | `src/physics/programs_status.rs` | Loadout, variantes com patch, status vivos, movimentos forçados e aparência de forma |
+| `src/programs/senses.rs` | Estímulos, campos de decisão, movimento no cast, percepção em status, slots do jogador e origem da mira (versão 3) |
+| `src/physics/programs_senses.rs` | Fila de estímulos, cancelamento por movimento, interrupção, ficha de decisão e slots |
 | `src/engine_programs.rs` | Comando `programs` e a rota de compatibilidade das habilidades planas |
 
 ## Documento
@@ -351,6 +353,111 @@ Uma `form` troca, enquanto o status dura:
 
 Ao terminar (expirar ou `dispel`), tudo volta. A forma não troca o colisor.
 
+## Jogador, percepção e decisão — Marco 6 (versão 3)
+
+A versão 3 prepara os programas para o jogador e para a IA dos NPCs. Os conceitos vêm de
+[design/npc-ability-concepts.md](design/npc-ability-concepts.md). Os NPCs ainda **não** leem
+nada disto: sensores e políticas passam a usar estas peças na migração (item 7 da
+[fila](design/abilities-work-queue.md)). Usar qualquer campo novo exige `version: 3`.
+
+### Slots do jogador
+
+`controls: [{entity, slots: [programa]}]` liga até 10 programas às teclas. Sem `controls`, a ordem
+do loadout vale como slots.
+
+`use {actor, slot, release?, cursor?}` é o que a janela manda. Ele vira a ativação resolvida, que
+é a que fica gravada no replay:
+
+- o alvo é a seleção atual, quando o estágio raiz seleciona `target`;
+- o ponto é o cursor no plano da altura do ator, ou, sem cursor, a frente da câmera até o alcance
+  (no máximo 10 m);
+- a direção vai do ator ao ponto, ou segue a frente da câmera;
+- `release` solta um programa `hold`.
+
+`stop {actor}` cancela tudo o que está vivo do ator.
+
+Na janela, as teclas 1–6 usam os slots (soltar a tecla solta) e X para tudo. Isso vale só quando o
+jogador não tem habilidade plana naquela tecla; o caminho antigo continua igual.
+
+### Estímulos
+
+Um estímulo é `{sound?: {radius}, sight?: {radius, ticks, reveals}}`:
+
+- o **som** é anônimo: diz um ponto, não quem fez;
+- a **visão** dura `ticks` e exige linha de visão até o ponto; `reveals` permite que quem vê saiba
+  quem emitiu (um clarão de cano), senão só o ponto.
+
+Onde nasce:
+
+| Onde | Quando e onde |
+|---|---|
+| `stage.stimulus` | Quando o estágio dispara: no lançador, se é raiz (o som do cast), ou no ponto da seleção, se é armado |
+| Efeito `stimulus` | No ponto da entrega (impacto, explosão) |
+| `status.stimulus` | No portador, quando aplicado |
+
+A fila guarda até 1024 estímulos, com cota de 16 por fonte e tick (como os ruídos das
+habilidades). `stimuli {after}` a lê. Um som a até 2 m do emissor é multiplicado pelo
+`sound_emitted` da percepção dele (furtividade); uma explosão longe não.
+
+### Decisão e evidência
+
+`decision {roles, expects, evidence}` diz para que o programa serve, o que se espera dele e que
+conhecimento um decisor automático precisa para escolher alvo:
+
+- `evidence` pode ser `vision_current` (padrão, a regra das habilidades planas), `memory`,
+  `sound`, `report` ou `self_only`;
+- o jogador mira livre; quem aplica a evidência é a política do NPC.
+
+`sheet {actor, program}` devolve a **ficha de decisão** sem mudar nada:
+
+- o programa efetivo, depois dos parâmetros da fonte e dos patches;
+- alcance e custos com nível e `affordable`;
+- recarga, cargas e bloqueio;
+- `usable`;
+- `roles`, `expects`, `evidence`, `cast_movement` e `interruptible`;
+- os estágios com os valores avaliados (naturezas e quantidades).
+
+`activate` aceita `aim {kind, actor?, tick?}`, a origem da mira (`cursor`, `selection`, `vision`,
+`memory`, `sound`, `report` ou `script`). Ela fica na execução e no evento `activated`.
+
+### Cast e interrupção
+
+- `cast_movement`, durante `hold` e `channel`, pode ser:
+  - `free` (padrão);
+  - `interrupt {speed_tolerance}`: andar acima da tolerância cancela, com `reason: moved`;
+  - `lock`: o lançador não anda.
+- `interruptible` tem padrão `true`.
+- O efeito `interrupt` para o `hold` ou `channel` dos alvos (`cancelled`,
+  `interrupted:<quem>`). Num programa não interrompível, ele registra `rejected`
+  `protected_from:<quem>`.
+
+### Percepção em status
+
+`status.perception {seen_range, recognition, sight_range, hearing_range, sound_emitted}` são
+multiplicadores (1 = igual, 0..10) que se combinam entre os status do portador:
+
+- invisibilidade e camuflagem: `seen_range` e `recognition`;
+- cegueira e surdez: `sight_range` e `hearing_range`;
+- furtividade: `sound_emitted`.
+
+`perception {actor}` mostra o efeito combinado.
+
+### Demo
+
+[`examples/program-controls.scene.json`](../examples/program-controls.scene.json) tem o jogador
+com cinco slots:
+
+1. bola de fogo, com som de cast e explosão com som e clarão;
+2. meditar, canal que andar cancela;
+3. clarão: granada de luz que cega (`sight_range` 0);
+4. furtividade: os próprios sons a 25%;
+5. chute que interrompe.
+
+Também tem um xamã com um ritual interrompível e um guardião com um ritual que não é interrompível
+e trava o movimento.
+
+`python3 scripts/show_demo.py controls` roda a demo. Na janela, as teclas 1–5 fazem o mesmo.
+
 ## MCP
 
 `programs {operation}`:
@@ -366,6 +473,10 @@ Ao terminar (expirar ou `dispel`), tudo volta. A forma não troca o colisor.
 | `equip {actor, slot, source?}` | Equipa ou esvazia um slot no próximo tick (evento `equipped`) |
 | `apply_status {target, status, instigator?, ticks?}`, `remove_status {target, status}` | Status pelo MCP, no próximo tick |
 | `loadout {actor}` | Concessões com origem, fonte e patches; slots; status; se está em movimento forçado |
+| `use {actor, slot, release?, cursor?}`, `stop {actor}` | Slots do jogador, gravados como as ativações e cancelamentos resolvidos |
+| `sheet {actor, program}` | Ficha de decisão, sem efeitos |
+| `stimuli {after}` | Estímulos emitidos (som e visão) |
+| `perception {actor}` | Multiplicadores de percepção dos status do ator |
 
 Os eventos são:
 

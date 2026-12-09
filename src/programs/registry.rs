@@ -186,6 +186,8 @@ pub enum Action {
         who: super::Mover,
         motion: Move,
     },
+    Stimulus(super::Stimulus),
+    Interrupt,
 }
 /// A displacement with its numbers evaluated.
 #[derive(Clone, Debug)]
@@ -292,7 +294,9 @@ impl Registry {
             .effect_kind("signal", Arc::new(SignalKind))
             .effect_kind("status", Arc::new(StatusKind))
             .effect_kind("dispel", Arc::new(DispelKind))
-            .effect_kind("displace", Arc::new(DisplaceKind));
+            .effect_kind("displace", Arc::new(DisplaceKind))
+            .effect_kind("stimulus", Arc::new(StimulusKind))
+            .effect_kind("interrupt", Arc::new(InterruptKind));
         r
     }
 }
@@ -1004,5 +1008,37 @@ impl EffectOp for Displace {
             who: self.0.who,
             motion,
         });
+    }
+}
+
+struct StimulusKind;
+struct StimulusEffect(super::Stimulus);
+impl EffectKind for StimulusKind {
+    fn compile(&self, params: &serde_json::Value, _: &Scene) -> Result<Arc<dyn EffectOp>> {
+        let p: super::Stimulus = parse(params, "Stimulus effect")?;
+        p.validate()?;
+        Ok(Arc::new(StimulusEffect(p)))
+    }
+}
+impl EffectOp for StimulusEffect {
+    fn actions(&self, _: &EmitContext<'_>, out: &mut Vec<Action>) {
+        out.push(Action::Stimulus(self.0.clone()));
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct InterruptParams {}
+struct InterruptKind;
+struct InterruptEffect;
+impl EffectKind for InterruptKind {
+    fn compile(&self, params: &serde_json::Value, _: &Scene) -> Result<Arc<dyn EffectOp>> {
+        let _: InterruptParams = parse(params, "Interrupt effect")?;
+        Ok(Arc::new(InterruptEffect))
+    }
+}
+impl EffectOp for InterruptEffect {
+    fn actions(&self, _: &EmitContext<'_>, out: &mut Vec<Action>) {
+        out.push(Action::Interrupt);
     }
 }

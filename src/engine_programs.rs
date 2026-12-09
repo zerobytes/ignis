@@ -73,6 +73,58 @@ impl Engine {
                 queued["adapter"] = json!("legacy");
                 Ok(queued)
             }
+            Op::Use {
+                actor,
+                slot,
+                release,
+                cursor,
+            } => {
+                let resolved = self.resolve_use(actor, *slot, *release, cursor.as_ref())?;
+                let Some(op) = resolved else {
+                    return Ok(json!({"ignored": "not_held"}));
+                };
+                let mut out = self.programs_command(&op)?;
+                out["resolved"] = serde_json::to_value(&op).unwrap_or_default();
+                Ok(out)
+            }
+            Op::Stop { actor } => {
+                if self.simulation.actor_slot_by_id(actor).is_none() {
+                    return Err(invalid(format!("{actor} is not an actor")));
+                }
+                let mut stopped = Vec::new();
+                for program in self.simulation.live_programs(actor) {
+                    self.programs_command(&Op::Cancel {
+                        actor: actor.clone(),
+                        program: program.clone(),
+                    })?;
+                    stopped.push(program);
+                }
+                Ok(json!({"cancelled": stopped}))
+            }
+            Op::Sheet { actor, program } => {
+                if self.simulation.actor_slot_by_id(actor).is_none() {
+                    return Err(invalid(format!("{actor} is not an actor")));
+                }
+                let base = self
+                    .scene
+                    .programs
+                    .programs
+                    .iter()
+                    .position(|p| p.id == *program)
+                    .filter(|_| self.simulation.programs.is_active())
+                    .ok_or_else(|| invalid(format!("Unknown program {program}")))?;
+                self.simulation.program_sheet(actor, base)
+            }
+            Op::Stimuli { after } => Ok(self.simulation.inspect_stimuli(*after)),
+            Op::Perception { actor } => {
+                if self.simulation.actor_slot_by_id(actor).is_none() {
+                    return Err(invalid(format!("{actor} is not an actor")));
+                }
+                Ok(
+                    json!({"actor": actor, "perception": self.simulation.perception_of(actor),
+                    "tick": self.simulation.tick}),
+                )
+            }
             Op::Loadout { actor } => {
                 if self.simulation.actor_slot_by_id(actor).is_none() {
                     return Err(invalid(format!("{actor} is not an actor")));
@@ -105,5 +157,99 @@ impl Engine {
                 }))
             }
         }
+    }
+
+    /// A control slot press or release, as the activation it stands for: the
+    /// selection is the target, the cursor on the caster's height (or the
+    /// camera's forward) gives the point and direction.
+    fn resolve_use(
+        &self,
+        actor: &str,
+        slot: u8,
+        release: bool,
+        cursor: Option<&crate::programs::Cursor>,
+    ) -> Result<Option<Op>> {
+        use crate::programs::{Activation, AimKind, AimSource, Selector};
+        let caster = self
+            .simulation
+            .position(actor)
+            .filter(|_| self.simulation.actor_slot_by_id(actor).is_some())
+            .ok_or_else(|| invalid(format!("{actor} is not an actor")))?;
+        if !(1..=crate::programs::senses::MAX_CONTROL_SLOTS as u8).contains(&slot)
+            || !self.simulation.programs.is_active()
+        {
+            return Err(invalid("Use: slot 1..10 of a scene with programs"));
+        }
+        let program = self
+            .simulation
+            .control_slot(actor, slot)
+            .ok_or_else(|| invalid(format!("{actor} has no program in slot {slot}")))?;
+        let def = self
+            .scene
+            .programs
+            .program(&program)
+            .ok_or_else(|| invalid(format!("Unknown program {program}")))?;
+        if release {
+            return Ok(
+                matches!(def.activation, Activation::Hold { .. }).then(|| Op::Release {
+                    actor: actor.to_string(),
+                    program,
+                }),
+            );
+        }
+        let roots: Vec<&Selector> = def
+            .roots()
+            .into_iter()
+            .map(|i| &def.stages[i].select)
+            .collect();
+        let wants = |f: fn(&Selector) -> bool| roots.iter().any(|s| f(s));
+        let caster = glam::Vec3::from(caster);
+        let point = match cursor {
+            Some(c) => Some(glam::Vec3::from(crate::picking::point_on_plane(
+                &self.scene.camera,
+                c.x,
+                c.y,
+                c.width,
+                c.height,
+                caster.y,
+            )?)),
+            None => None,
+        };
+        let forward = {
+            let c = &self.scene.camera;
+            let f = glam::Vec3::from(c.target) - glam::Vec3::from(c.position);
+            glam::Vec3::new(f.x, 0., f.z).normalize_or(glam::Vec3::Z)
+        };
+        let direction = point
+            .map(|p| glam::Vec3::new(p.x - caster.x, 0., p.z - caster.z))
+            .filter(|d| d.length_squared() > 1e-6)
+            .map_or(forward, |d| d.normalize());
+        let target = self
+            .selected_id()
+            .filter(|t| *t != actor && self.simulation.actor_slot_by_id(t).is_some())
+            .filter(|_| wants(|s| matches!(s, Selector::Target)))
+            .map(str::to_owned);
+        let point = wants(|s| matches!(s, Selector::Point))
+            .then(|| point.unwrap_or(caster + forward * def.range.min(10.)))
+            .filter(|_| target.is_none());
+        let aim = Some(AimSource {
+            kind: if target.is_some() {
+                AimKind::Selection
+            } else if cursor.is_some() {
+                AimKind::Cursor
+            } else {
+                AimKind::Script
+            },
+            actor: target.clone(),
+            tick: Some(self.simulation.tick),
+        });
+        Ok(Some(Op::Activate {
+            actor: actor.to_string(),
+            program,
+            target,
+            point: point.map(|p| p.to_array()),
+            direction: Some(direction.to_array()),
+            aim,
+        }))
     }
 }
