@@ -76,6 +76,9 @@ between the two:
     up to `solver.cascade_limit` per tick. A freed stone that stays in place
     keeps holding the stones above it.
 - `anchor` fixes every stone in a region where it is.
+- `placements` (scene data, usually written by `rocks.scatter`) put single
+  stones at exact positions and rotations, each `anchored` or loose, in a
+  named `group`. They are created before generators run.
 
 Materials that list them report `released` (cause in `other`, speed change in
 `value`) and `anchored` events. Fixed stones also hold up bodies: a grenade

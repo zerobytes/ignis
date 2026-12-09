@@ -81,7 +81,247 @@ impl Engine {
                 )?;
                 Ok(json!({"placed": id, "rock": summary}))
             }
+            R::Scatter { scatter } => self.scatter_rocks(scatter),
         }
+    }
+
+    fn scatter_rocks(&mut self, scatter: &crate::rocks::Scatter) -> Result<Value> {
+        use crate::rocks::Output;
+        use glam::{Quat, Vec3};
+        if self.playing || self.planet_active() {
+            return Err(invalid("Pause the ordinary scene before scattering rocks"));
+        }
+        scatter.validate()?;
+        // Loose stones need the granular templates and materials they name.
+        for r in &scatter.rules {
+            if let Output::Stones {
+                template,
+                materials,
+                ..
+            } = &r.output
+            {
+                let doc = &self.scene.granular;
+                if doc.template(template).is_none()
+                    || materials.is_empty()
+                    || materials.iter().any(|w| {
+                        doc.material(&w.material).is_none()
+                            || !w.weight.is_finite()
+                            || w.weight < 0.
+                    })
+                    || materials.iter().map(|w| w.weight).sum::<f32>() <= 0.
+                {
+                    return Err(invalid(format!(
+                        "Scatter rule {}: the scene's granular document must define template {template} and the weighted materials",
+                        r.id
+                    )));
+                }
+            }
+        }
+        // Remove this scatter's earlier output so rays see the bare surface.
+        let instance_prefix = format!("{}-", scatter.id);
+        let asset_prefix = format!("rock-{}-", scatter.id);
+        let old_instances: Vec<String> = self
+            .scene
+            .meshes
+            .instances
+            .iter()
+            .filter(|i| i.id.starts_with(&instance_prefix) && i.asset.starts_with(&asset_prefix))
+            .map(|i| i.id.clone())
+            .collect();
+        let old_assets: Vec<String> = self
+            .scene
+            .meshes
+            .assets
+            .iter()
+            .filter(|a| a.id.starts_with(&asset_prefix))
+            .map(|a| a.id.clone())
+            .collect();
+        let mut granular = (*self.scene.granular).clone();
+        let old_placements = granular.placements.len();
+        granular.placements.retain(|p| p.group != scatter.id);
+        let removed_placements = old_placements - granular.placements.len();
+        if !old_instances.is_empty() || !old_assets.is_empty() || removed_placements > 0 {
+            let mut edits = Vec::new();
+            for id in &old_instances {
+                edits.push(SceneEdit::SetMeshCollision {
+                    instance: id.clone(),
+                    enabled: false,
+                });
+                edits.push(SceneEdit::Mesh {
+                    edit: crate::meshes::Edit::RemoveInstance { id: id.clone() },
+                });
+            }
+            for id in &old_assets {
+                edits.push(SceneEdit::Mesh {
+                    edit: crate::meshes::Edit::RemoveAsset { id: id.clone() },
+                });
+            }
+            if removed_placements > 0 {
+                edits.push(SceneEdit::SetGranular {
+                    document: std::sync::Arc::new(granular.clone()),
+                });
+            }
+            self.apply_edit_batches(edits)?;
+        }
+        let mut edits = Vec::new();
+        let mut report = Vec::new();
+        let mut fixed_total = 0;
+        for (k, rule) in scatter.rules.iter().enumerate() {
+            let candidates = scatter.candidates(k);
+            let hits = self
+                .simulation
+                .surface_hits(&candidates, scatter.top, scatter.bottom);
+            let mut random = scatter.randoms(k);
+            let (mut missed, mut slope_rejected, mut height_rejected, mut placed) = (0, 0, 0, 0);
+            // Fixed rocks share a few generated variants.
+            let variants: Vec<(String, f32)> = match &rule.output {
+                Output::Fixed {
+                    recipe,
+                    variants,
+                    material,
+                    ..
+                } => {
+                    let mut out = Vec::new();
+                    for v in 0..*variants {
+                        let mut r = recipe.clone();
+                        r.seed = recipe.seed.wrapping_add(u64::from(v) * 7919);
+                        let rock = crate::rocks::generate(&r)?;
+                        let height = rock.extents()[1];
+                        let id = format!("{asset_prefix}{}-{v}", rule.id);
+                        edits.push(SceneEdit::Mesh {
+                            edit: crate::meshes::Edit::PutAsset {
+                                asset: crate::meshes::Asset {
+                                    id: id.clone(),
+                                    geometry: std::sync::Arc::new(rock.geometry),
+                                    shading: if r.smooth() {
+                                        crate::meshes::Shading::Smooth
+                                    } else {
+                                        crate::meshes::Shading::Flat
+                                    },
+                                    material: material.as_deref().cloned().unwrap_or_default(),
+                                    rig: None,
+                                    clips: Vec::new(),
+                                },
+                            },
+                        });
+                        out.push((id, height));
+                    }
+                    out
+                }
+                Output::Stones { template, .. } => {
+                    let t = &self.scene.granular.templates
+                        [self.scene.granular.template(template).expect("checked")];
+                    vec![(t.id.clone(), t.size * 0.6)]
+                }
+            };
+            for hit in hits {
+                let [yaw, scale, variant, color, pick] = random();
+                let Some((surface, normal)) = hit else {
+                    missed += 1;
+                    continue;
+                };
+                let slope = normal.y.clamp(-1., 1.).acos().to_degrees();
+                if slope < rule.slope_degrees[0] || slope > rule.slope_degrees[1] {
+                    slope_rejected += 1;
+                    continue;
+                }
+                if surface.y < rule.height[0] || surface.y > rule.height[1] {
+                    height_rejected += 1;
+                    continue;
+                }
+                let scale = rule.scale[0] + (rule.scale[1] - rule.scale[0]) * scale;
+                let (asset, height) =
+                    &variants[((variant * variants.len() as f32) as usize).min(variants.len() - 1)];
+                let tilt =
+                    Quat::IDENTITY.slerp(Quat::from_rotation_arc(Vec3::Y, normal), rule.align);
+                let rotation = tilt * Quat::from_rotation_y(yaw * std::f32::consts::TAU);
+                let up = rotation * Vec3::Y;
+                let centre = surface + up * (height * scale) * (0.5 - rule.sink);
+                match &rule.output {
+                    Output::Fixed {
+                        color: base,
+                        color_jitter,
+                        collision,
+                        ..
+                    } => {
+                        if fixed_total >= crate::rocks::MAX_FIXED_ROCKS {
+                            return Err(invalid(format!(
+                                "Scatter places more than {} fixed rocks; lower densities",
+                                crate::rocks::MAX_FIXED_ROCKS
+                            )));
+                        }
+                        let id = format!("{instance_prefix}{}-{placed}", rule.id);
+                        let shade = 1. + (color * 2. - 1.) * color_jitter;
+                        edits.push(SceneEdit::Mesh {
+                            edit: crate::meshes::Edit::PutInstance {
+                                instance: crate::meshes::Instance {
+                                    id: id.clone(),
+                                    asset: asset.clone(),
+                                    position: centre.to_array(),
+                                    rotation: rotation.to_array(),
+                                    scale,
+                                    color: base.map(|c| (c * shade).clamp(0., 1.)),
+                                    playback: None,
+                                    attachment: None,
+                                },
+                            },
+                        });
+                        if *collision {
+                            edits.push(SceneEdit::SetMeshCollision {
+                                instance: id,
+                                enabled: true,
+                            });
+                        }
+                        fixed_total += 1;
+                    }
+                    Output::Stones {
+                        template,
+                        materials,
+                        anchored,
+                    } => {
+                        let total: f32 = materials.iter().map(|w| w.weight).sum();
+                        let mut edge = 0.;
+                        let material = materials
+                            .iter()
+                            .find(|w| {
+                                edge += w.weight / total;
+                                pick <= edge
+                            })
+                            .unwrap_or(materials.last().expect("checked"));
+                        granular
+                            .placements
+                            .push(crate::granular::document::Placement {
+                                group: scatter.id.clone(),
+                                template: template.clone(),
+                                material: material.material.clone(),
+                                position: centre.to_array(),
+                                rotation: rotation.to_array(),
+                                anchored: *anchored,
+                            });
+                    }
+                }
+                placed += 1;
+            }
+            report.push(json!({"rule": rule.id, "candidates": candidates.len(), "placed": placed,
+                "missed_surface": missed, "slope_rejected": slope_rejected, "height_rejected": height_rejected}));
+        }
+        if granular.placements.iter().any(|p| p.group == scatter.id) {
+            granular.validate(
+                self.scene
+                    .version
+                    .max(crate::granular::document::SCENE_VERSION),
+            )?;
+            edits.push(SceneEdit::SetGranular {
+                document: std::sync::Arc::new(granular),
+            });
+        }
+        if !edits.is_empty() {
+            self.apply_edit_batches(edits)?;
+        }
+        Ok(
+            json!({"scatter": scatter.id, "rules": report, "fixed_rocks": fixed_total,
+            "removed_previous": {"instances": old_instances.len(), "placements": removed_placements}}),
+        )
     }
 
     pub(crate) fn granular_command(&mut self, operation: &Op) -> Result<Value> {

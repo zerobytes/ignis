@@ -693,6 +693,228 @@ pub enum Operation {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         material: Option<Box<crate::materials::Material>>,
     },
+    /// Cover the scene's fixed surfaces (terrain, landforms, fixed bodies)
+    /// with rocks by rules (paused scene). Replaces this scatter's earlier output.
+    Scatter { scatter: Box<Scatter> },
+}
+
+pub const MAX_RULES: usize = 16;
+pub const MAX_SCATTER_CANDIDATES: usize = 20_000;
+pub const MAX_FIXED_ROCKS: usize = 4_000;
+
+/// Rule-based placement over the scene's fixed surfaces, seen from above.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Scatter {
+    /// Names the output: instances `<id>-<rule>-<n>`, assets
+    /// `rock-<id>-<rule>-<variant>`, granular placements in group `<id>`.
+    pub id: String,
+    /// Area in x/z (metres).
+    pub min: [f32; 2],
+    pub max: [f32; 2],
+    /// Rays go down from `top` to `bottom` (metres).
+    pub top: f32,
+    pub bottom: f32,
+    #[serde(default)]
+    pub seed: u64,
+    pub rules: Vec<Rule>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Rule {
+    pub id: String,
+    /// Candidates per square metre over the whole area (before the filters
+    /// below); `clustering` gathers them into patches without changing the total.
+    pub density: f32,
+    /// Surface slope range in degrees (0 flat, 90 vertical).
+    #[serde(default = "any_slope")]
+    pub slope_degrees: [f32; 2],
+    /// Surface height range in metres.
+    #[serde(default = "any_height")]
+    pub height: [f32; 2],
+    /// Clumping: 0 uniform .. 1 tight patches of `cluster_size` metres.
+    #[serde(default)]
+    pub clustering: f32,
+    #[serde(default = "cluster_size")]
+    pub cluster_size: f32,
+    /// Random uniform scale range.
+    #[serde(default = "unit_range")]
+    pub scale: [f32; 2],
+    /// Fraction of a rock's height buried in the surface (0..0.9).
+    #[serde(default)]
+    pub sink: f32,
+    /// 0 keeps rocks upright .. 1 aligns them to the surface.
+    #[serde(default)]
+    pub align: f32,
+    pub output: Output,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Output {
+    /// Fixed scenery: mesh instances sharing `variants` generated assets.
+    Fixed {
+        recipe: Recipe,
+        #[serde(default = "one_variant")]
+        variants: u8,
+        #[serde(default = "rock_color")]
+        color: [f32; 3],
+        /// Per-rock brightness variation (0..0.5).
+        #[serde(default)]
+        color_jitter: f32,
+        #[serde(default = "yes")]
+        collision: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        material: Option<Box<crate::materials::Material>>,
+    },
+    /// Granular stones of an existing template, fixed (`anchored`) until
+    /// disturbed or loose from the start.
+    Stones {
+        template: String,
+        materials: Vec<crate::granular::document::Weighted>,
+        #[serde(default)]
+        anchored: bool,
+    },
+}
+fn any_slope() -> [f32; 2] {
+    [0., 90.]
+}
+fn any_height() -> [f32; 2] {
+    [-100_000., 100_000.]
+}
+fn cluster_size() -> f32 {
+    6.
+}
+fn unit_range() -> [f32; 2] {
+    [1., 1.]
+}
+fn one_variant() -> u8 {
+    1
+}
+
+impl Scatter {
+    pub fn validate(&self) -> Result<()> {
+        let finite = |v: &[f32]| v.iter().all(|x| x.is_finite() && x.abs() <= 100_000.);
+        let area = (self.max[0] - self.min[0]) * (self.max[1] - self.min[1]);
+        if self.id.is_empty()
+            || self.id.len() > 32
+            || !self
+                .id
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+            || !finite(&self.min)
+            || !finite(&self.max)
+            || self.min[0] >= self.max[0]
+            || self.min[1] >= self.max[1]
+            || self.max[0] - self.min[0] > 4000.
+            || self.max[1] - self.min[1] > 4000.
+            || !finite(&[self.top, self.bottom])
+            || self.bottom >= self.top
+            || self.rules.is_empty()
+            || self.rules.len() > MAX_RULES
+        {
+            return Err(invalid(
+                "Scatter: id of 1..32 letters/digits/_/-, area min<max up to 4 km a side, bottom<top, 1..16 rules",
+            ));
+        }
+        let mut candidates = 0.;
+        let mut ids = std::collections::BTreeSet::new();
+        for r in &self.rules {
+            let range = |v: [f32; 2], lo: f32, hi: f32| {
+                v[0].is_finite() && v[1].is_finite() && lo <= v[0] && v[0] <= v[1] && v[1] <= hi
+            };
+            if r.id.is_empty()
+                || r.id.len() > 16
+                || !r.id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+                || !ids.insert(r.id.as_str())
+                || !r.density.is_finite()
+                || !(0. ..=100.).contains(&r.density)
+                || !range(r.slope_degrees, 0., 90.)
+                || !range(r.height, -100_000., 100_000.)
+                || !(0. ..=1.).contains(&r.clustering)
+                || !(0.1..=1000.).contains(&r.cluster_size)
+                || !range(r.scale, 0.01, 100.)
+                || !(0. ..=0.9).contains(&r.sink)
+                || !(0. ..=1.).contains(&r.align)
+            {
+                return Err(invalid(format!(
+                    "Scatter rule {}: unique id of 1..16 letters/digits/_, density 0..100 per m², slope 0..90, height and scale ranges low<=high (scale 0.01..100), clustering 0..1, cluster_size 0.1..1000, sink 0..0.9, align 0..1",
+                    r.id
+                )));
+            }
+            if let Output::Fixed {
+                recipe,
+                variants,
+                color,
+                color_jitter,
+                ..
+            } = &r.output
+            {
+                recipe.validate()?;
+                if !(1..=16).contains(variants)
+                    || !color.iter().all(|c| (0. ..=1.).contains(c))
+                    || !(0. ..=0.5).contains(color_jitter)
+                {
+                    return Err(invalid(format!(
+                        "Scatter rule {}: variants 1..16, color 0..1, color_jitter 0..0.5",
+                        r.id
+                    )));
+                }
+            }
+            candidates += r.density * area;
+        }
+        if candidates > MAX_SCATTER_CANDIDATES as f32 {
+            return Err(invalid(format!(
+                "Scatter: {candidates:.0} candidates exceed {MAX_SCATTER_CANDIDATES}; lower densities or the area"
+            )));
+        }
+        Ok(())
+    }
+
+    /// Candidate (x, z) points of a rule: seeded uniform samples thinned by a
+    /// clumping mask.
+    pub fn candidates(&self, rule: usize) -> Vec<[f32; 2]> {
+        let r = &self.rules[rule];
+        let area = (self.max[0] - self.min[0]) * (self.max[1] - self.min[1]);
+        let count = (r.density * area).round() as usize;
+        let mut random =
+            Random::new(self.seed ^ (rule as u64 + 1).wrapping_mul(0x2545_f491_4f6c_dd1d));
+        let mask_seed = random.next();
+        let mut out = Vec::with_capacity(count);
+        // Clustering redistributes the same number of points into patches:
+        // draw until `count` are kept (bounded, so a sparse mask cannot spin).
+        let mut attempts = count.saturating_mul(64);
+        while out.len() < count && attempts > 0 {
+            attempts -= 1;
+            let x = self.min[0] + random.unit() * (self.max[0] - self.min[0]);
+            let z = self.min[1] + random.unit() * (self.max[1] - self.min[1]);
+            if r.clustering > 0. {
+                let n = fbm(Vec3::new(x, 0., z) / r.cluster_size, mask_seed, 3) * 0.5 + 0.5;
+                let keep = ((n - r.clustering * 0.5) / (1. - r.clustering * 0.5)).clamp(0., 1.);
+                if random.unit() > keep.powf(1. + 3. * r.clustering) {
+                    continue;
+                }
+            }
+            out.push([x, z]);
+        }
+        out
+    }
+
+    /// Per-candidate random values (yaw, scale, tilt, variant, colour), seeded.
+    pub fn randoms(&self, rule: usize) -> impl FnMut() -> [f32; 5] {
+        let mut random =
+            Random::new(self.seed ^ (rule as u64 + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ 0xabcd);
+        move || {
+            [
+                random.unit(),
+                random.unit(),
+                random.unit(),
+                random.unit(),
+                random.unit(),
+            ]
+        }
+    }
 }
 fn one() -> f32 {
     1.

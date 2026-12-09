@@ -124,6 +124,31 @@ pub struct Document {
     pub generators: Vec<Generator>,
     #[serde(default)]
     pub solver: Solver,
+    /// Individual stones placed by authoring tools such as `rocks.scatter`,
+    /// created when the simulation starts.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub placements: Vec<Placement>,
+}
+
+/// One stone at an exact pose (meters).
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Placement {
+    /// Authoring group (a scatter replaces its own group).
+    #[serde(default)]
+    pub group: String,
+    pub template: String,
+    pub material: String,
+    pub position: [f32; 3],
+    /// Quaternion x, y, z, w.
+    #[serde(default = "identity")]
+    pub rotation: [f32; 4],
+    /// Fixed in place where placed, and again whenever it comes to rest.
+    #[serde(default)]
+    pub anchored: bool,
+}
+fn identity() -> [f32; 4] {
+    [0., 0., 0., 1.]
 }
 impl Default for Document {
     fn default() -> Self {
@@ -135,6 +160,7 @@ impl Default for Document {
             container: None,
             generators: vec![],
             solver: Solver::default(),
+            placements: vec![],
         }
     }
 }
@@ -686,9 +712,24 @@ impl Document {
             .filter(|g| g.on_start)
             .map(|g| g.count)
             .sum();
-        if initial > self.capacity {
+        for (k, p) in self.placements.iter().enumerate() {
+            let norm: f32 = p.rotation.iter().map(|v| v * v).sum::<f32>().sqrt();
+            if self.template(&p.template).is_none()
+                || self.material(&p.material).is_none()
+                || p.group.len() > 64
+                || !coordinate(p.position)
+                || !p.rotation.iter().all(|v| v.is_finite())
+                || (norm - 1.).abs() > 1e-3
+            {
+                return Err(invalid(format!(
+                    "Placement {k}: known template and material, group<=64 chars, finite position and unit rotation"
+                )));
+            }
+        }
+        let initial = initial as usize + self.placements.len();
+        if initial > self.capacity as usize {
             return Err(invalid(format!(
-                "Start generators place {initial} stones above capacity {}",
+                "Start generators and placements make {initial} stones above capacity {}",
                 self.capacity
             )));
         }

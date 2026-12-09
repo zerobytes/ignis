@@ -177,6 +177,48 @@ impl Simulation {
         }
     }
 
+    /// First fixed surface (terrain, landform, fixed mesh or entity) under each
+    /// (x, z), casting down from `top` to `bottom`: point and upward normal.
+    /// Works while paused; does not depend on the broad phase being stepped.
+    pub(crate) fn surface_hits(
+        &self,
+        points: &[[f32; 2]],
+        top: f32,
+        bottom: f32,
+    ) -> Vec<Option<(Vec3, Vec3)>> {
+        let fixed: Vec<(&Collider, rapier3d::parry::bounding_volume::Aabb)> = self
+            .colliders
+            .iter()
+            .filter(|(_, c)| {
+                c.is_enabled()
+                    && !c.is_sensor()
+                    && c.parent().is_none_or(|h| self.bodies.get(h).is_some_and(|b| b.is_fixed()))
+            })
+            .map(|(_, c)| (c, c.compute_aabb()))
+            .collect();
+        points
+            .iter()
+            .map(|&[x, z]| {
+                let ray = rapier3d::parry::query::Ray::new(point![x, top, z], vector![0., -1., 0.]);
+                let mut best: Option<(f32, Vec3)> = None;
+                for (c, aabb) in &fixed {
+                    if x < aabb.mins.x || x > aabb.maxs.x || z < aabb.mins.z || z > aabb.maxs.z {
+                        continue;
+                    }
+                    let limit = best.map_or(top - bottom, |b| b.0);
+                    if let Some(hit) =
+                        c.shape()
+                            .cast_ray_and_get_normal(c.position(), &ray, limit, true)
+                    {
+                        let n = Vec3::new(hit.normal.x, hit.normal.y, hit.normal.z);
+                        best = Some((hit.time_of_impact, if n.y < 0. { -n } else { n }));
+                    }
+                }
+                best.map(|(t, n)| (Vec3::new(x, top - t, z), n.normalize_or(Vec3::Y)))
+            })
+            .collect()
+    }
+
     /// Scene colliders around the stones and the mechanics media, for this tick.
     fn gather_granular_scene(&mut self) {
         let Some(world) = self.granular.world.as_mut() else {

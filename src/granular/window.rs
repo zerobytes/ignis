@@ -94,6 +94,7 @@ fn preset(profile: SizeProfile, count: usize) -> Result<gd::Document> {
             collide_scene: false,
             ..Default::default()
         },
+        placements: Vec::new(),
     };
     document.validate(gd::SCENE_VERSION)?;
     Ok(document)

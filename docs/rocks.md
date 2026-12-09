@@ -55,6 +55,32 @@ render with smooth normals; broken ones keep flat facets.
   stones); contacts use its convex hull, and `size` rescales the largest
   extent. Clusters (columns, crystals) collide as the hull of the cluster.
 
+## Scatter
+
+`rocks` → `scatter {scatter}` dresses a terrain, landform or any fixed
+collider with rocks by rules, in one undoable scene change. A scatter has an
+`id`, an x/z area (`min`, `max`), a ray range (`top` to `bottom`), a `seed` and
+up to 16 `rules`. Each rule:
+
+- draws `density` candidates per m² over the area; `clustering` (0..1) and
+  `cluster_size` (m) gather them into patches without changing the total;
+- casts each down onto fixed colliders and keeps it when the surface slope
+  (`slope_degrees`, 0 flat .. 90 vertical) and height (`height`, m) are in
+  range;
+- places with random yaw, a `scale` range, `sink` (fraction buried) and
+  `align` (0 upright .. 1 along the surface normal);
+- outputs either `fixed` scenery (a `recipe` with `variants` shared mesh
+  assets `rock-<id>-<rule>-<v>`, instances `<id>-<rule>-<n>`, `color`,
+  `color_jitter`, `collision`, `material`) or granular `stones` (an existing
+  template, weighted `materials`, `anchored`) stored as scene `placements` in
+  group `<id>`.
+
+Running a scatter again with the same `id` replaces its previous output. The
+report counts candidates, placed rocks and why the rest were rejected.
+Limits: 20 000 candidates per rule, 4 000 fixed rocks per scatter. Example:
+`../stone-world` (outcrops on cliffs, boulders on mid slopes, an anchored scree
+gully).
+
 ## Limits
 
 - Masses are star-shaped from their centre: no overhangs or through-holes.

@@ -534,6 +534,7 @@ impl World {
             contact_templates: Vec::new(),
             query_pool: pool,
         };
+        world.place(document);
         for g in document.generators.iter().filter(|g| g.on_start) {
             world.spawn(document, g, g.count, false);
         }
@@ -766,8 +767,6 @@ impl World {
         self.spawn_calls += 1;
         let mut random = Random::new(g.seed ^ self.spawn_calls.wrapping_mul(0x9e37_79b9_7f4a_7c15));
         let jitter = g.jitter * size / self.unit_m;
-        let data = &self.templates[template];
-        let (base_mass, base_inertia) = (data.inverse_mass, data.inverse_inertia);
         for i in 0..count.min(columns * layers * rows) {
             let layer = i / (columns * rows);
             let x = i % columns;
@@ -791,32 +790,69 @@ impl World {
                 .find(|(_, edge)| pick <= *edge)
                 .unwrap_or(materials.last().expect("validated weights"))
                 .0;
-            let density = self.materials[material as usize].density_scale;
-            self.stones.push(Stone {
-                id: self.next_id,
-                position,
-                rotation,
-                template: template as u16,
-                material,
-                alive: true,
-                previous_position: position,
-                previous_rotation: rotation,
-                velocity: Vec3::ZERO,
-                angular_velocity: Vec3::ZERO,
-                inverse_mass: base_mass / density,
-                inverse_inertia: base_inertia / density,
-                observed_velocity: Vec3::ZERO,
-                still_ticks: 0,
-                anchor: position,
-                anchored: false,
-                anchor_on_sleep: g.anchored,
-                rest_reported: false,
-                impact_cooldown: 0,
-                sleeping: false,
-            });
-            self.next_id += 1;
+            self.push_stone(template, material, position, rotation, g.anchored);
         }
         count.min(columns * layers * rows)
+    }
+
+    /// Add a stone at rest (solver units).
+    fn push_stone(
+        &mut self,
+        template: usize,
+        material: u16,
+        position: Vec3,
+        rotation: Quat,
+        anchor_on_sleep: bool,
+    ) {
+        let data = &self.templates[template];
+        let density = self.materials[material as usize].density_scale;
+        self.stones.push(Stone {
+            id: self.next_id,
+            position,
+            rotation,
+            template: template as u16,
+            material,
+            alive: true,
+            previous_position: position,
+            previous_rotation: rotation,
+            velocity: Vec3::ZERO,
+            angular_velocity: Vec3::ZERO,
+            inverse_mass: data.inverse_mass / density,
+            inverse_inertia: data.inverse_inertia / density,
+            observed_velocity: Vec3::ZERO,
+            still_ticks: 0,
+            anchor: position,
+            anchored: false,
+            anchor_on_sleep,
+            rest_reported: false,
+            impact_cooldown: 0,
+            sleeping: false,
+        });
+        self.next_id += 1;
+    }
+
+    /// Authored placements: anchored ones start fixed where they are.
+    fn place(&mut self, document: &Document) {
+        for p in &document.placements {
+            if self.stones.len() >= self.capacity {
+                break;
+            }
+            let template = document.template(&p.template).expect("validated template");
+            let material = document.material(&p.material).expect("validated material") as u16;
+            let rotation = Quat::from_array(p.rotation).normalize();
+            self.push_stone(
+                template,
+                material,
+                Vec3::from(p.position) / self.unit_m,
+                rotation,
+                p.anchored,
+            );
+            if p.anchored {
+                let s = self.stones.last_mut().expect("just pushed");
+                s.anchored = true;
+                s.sleeping = true;
+            }
+        }
     }
 
     fn kill(&mut self, index: usize, cause: Option<&str>) {

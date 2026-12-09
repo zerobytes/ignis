@@ -1354,10 +1354,27 @@ impl Engine {
         Ok(())
     }
     fn staged_edits(&self, edits: impl ExactSizeIterator<Item = SceneEdit>) -> Result<Scene> {
+        self.stage_onto(self.scene.clone(), edits)
+    }
+    /// Engine-generated edits larger than one batch: staged in batches on one
+    /// copy of the scene and applied together, so a failure changes nothing.
+    pub(crate) fn apply_edit_batches(&mut self, mut edits: Vec<SceneEdit>) -> Result<()> {
+        let mut scene = self.scene.clone();
+        while !edits.is_empty() {
+            let rest = edits.split_off(edits.len().min(MAX_SCENE_EDITS));
+            scene = self.stage_onto(scene, edits.into_iter())?;
+            edits = rest;
+        }
+        self.replace(scene)
+    }
+    fn stage_onto(
+        &self,
+        mut scene: Scene,
+        edits: impl ExactSizeIterator<Item = SceneEdit>,
+    ) -> Result<Scene> {
         if edits.len() == 0 || edits.len() > MAX_SCENE_EDITS {
             return Err(invalid("Scene edit batch requires 1..512 operations"));
         }
-        let mut scene = self.scene.clone();
         let mut changed_meshes = std::collections::BTreeSet::new();
         for (index, edit) in edits.enumerate() {
             match edit {
