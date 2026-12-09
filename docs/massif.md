@@ -33,6 +33,8 @@ edit the recipe rather than the instances. A 5-massif demo scene went from
 | `resolution`, `tile` | Sampling interval and mesh tile edge (metres) |
 | `palette` (≤ 6) | Colours; with strata each layer takes one |
 | `collision`, `material` | Static mesh collision per tile; optional surface material |
+| `bodies[]` (≤ 8) | Other rock inside: `id` (rock type, e.g. `marble`, `iron_ore`), `color`, `density` (kg/m³ of its stones), `tags`, `noise` (irregular edge, m) and `shape`: `vein` (sheet through `point`, `azimuth_degrees`, `dip_degrees` 0 bed..90 dyke, `thickness`, `waviness`, optional `extent` radius), `pocket` (`centre`, `radii`) or `nodules` (`count` pockets of about `radius` in a box). They change colour and what extracted stones are, not the shape |
+| `cuts[]` (≤ 256) | Rock removed (written by `rocks.break_massif`): `centre` (massif frame), `shape` sphere or box, `roughness` |
 | `lod` | `levels` (1..3 coarse levels, each twice as coarse) and `distance` (where the first starts, m; 0 = 600 × resolution). Horizon draws them by distance; see [generated LODs](horizon-generated-lods.md) |
 
 The report gives pieces, tiles, vertices, triangles, density samples and time.
@@ -67,38 +69,56 @@ five forms: `../rock-massifs/tools/recipes.py`.
 Performance (release, 14 workers): a 100 m fractured peak at 1 m resolution is
 7.5 M samples and 360 k triangles in 0.35 s; spires at 0.5 m in 0.37 s.
 
-## Breaking rock
+## Extracting rock
 
-`rocks.break_massif` (paused scene) breaks a region (sphere or box, world
-centre; a box's yaw is in world degrees) out of a massif:
+`rocks.break_massif` (paused scene) takes a region (sphere or box) out of a
+massif. Place it with `centre` (world) or `aim` (a ray from the tool; the
+region sits `depth` metres behind the first fixed surface it meets, and the
+report gives the struck point and normal). A box's yaw is in world degrees.
 
-1. The region becomes a `cut` in the recipe (massif frame, rough edge
-   `roughness`), so the hole is saved with the scene and rebuilt on load.
-   Recipes take up to 256 cuts; the volume is `min(rock, cuts)`.
-2. The rock that filled it is sampled at a quarter of `fragment_size` and
-   split into Voronoi cells of about that size. Each cell keeps its outline in
-   26 directions and its stratum colour.
-3. The first break of a massif keeps `variants` (1..8) representative outlines
-   as granular hull templates `massif-<id>-shard-<k>`; every fragment uses the
-   one nearest its size. Materials default to one per palette colour
-   (`massif-<id>-rock-<c>`, 2600 kg/m³) or take `material`.
-4. Fragments become granular placements (group `massif-<id>-break`) where they
-   broke; with `anchored` they stay until disturbed, otherwise they fall when
-   the simulation runs. Capacity rises to fit them.
+1. The region becomes a cut in the recipe, so the hole is saved with the
+   scene and rebuilt on load. Only the mesh tiles the cut reaches are
+   extracted again (a recent build's tiles are kept per massif and step;
+   colours and bodies reuse every tile).
+2. The region and a margin around it are sampled. Rock in the region comes
+   out; rock outside it that no longer connects to the margin's edge and
+   touches the cut (a pinnacle cut at its foot, an overhang) comes loose too.
+3. `tool` decides the pieces:
+   - `break` (default): Voronoi cells of about `fragment_size`, rough
+     `roughness` walls. The massif's first break keeps `variants` (1..8)
+     outlines as hull templates `massif-<id>-shard-<k>`; each piece uses the
+     largest that fits.
+   - `saw` (box regions): blocks of `block` edge lengths on a grid aligned
+     with the box, clean faces; whole blocks use one box template per size
+     (`massif-<id>-block-<cm>x<cm>x<cm>`), partial ones (at the surface or the
+     box edge) come out as irregular pieces.
+4. Each piece's rock type is the majority at its centre and around it: a
+   body (material `massif-<id>-<body>`, its colour, density and tags plus
+   `rock`, `massif` and the body id) or the host rock (one material per
+   palette colour, `massif-<id>-rock-<c>`, or `material`).
+5. Pieces become granular placements (group `massif-<id>-break`); with
+   `anchored` they stay until disturbed. Fixed rocks (`rocks.place`,
+   `rocks.scatter`) on rock that went are removed; anchored stones there are
+   freed. The report counts stones, whole blocks, loose pieces and volume per
+   material.
 
-A 10 m sphere from a wall at 1 m resolution: 1065 stones, 3157 m³ of rock, in
-1.8 s including the rebuild; they settle at the foot in about 6 s of simulation
-(about 38 ms per tick for that pile).
+Rebuilding a massif with a recipe whose cuts no longer extend the stored
+ones, or removing it, removes its broken-out stones.
+
+In the demo (`../rock-massifs`): a saw in a marble vein gives 184 marble and
+67 host pieces (115 whole 2 × 1.6 × 2 m blocks); an 8 m blast gives 980
+pieces, 41 of them iron ore; a cut through a spire's foot drops it as 180
+loose pieces. Each takes 1.4–2.2 s, of which the rebuild is about 0.15 s.
 
 ## Limits
 
 - Levels switch per massif as a whole, discretely (no crossfade); no streaming.
 - Colour changes per triangle, so stratum edges are stepped at the resolution.
-- Breaking runs on the paused scene; breaking while the game runs (live
-  collider swap, saves and checkpoints) is not done yet. The whole massif is
-  rebuilt, and rock left floating by a cut is dropped, not turned into stones.
-  Fixed scattered rocks inside the region stay where they were.
-- Stone shapes are a few representative outlines, not each fragment's own.
+- Extraction runs on the paused scene; extracting while the game runs (live
+  collider swap, saves and checkpoints) is not done yet.
+- Irregular pieces share a few outlines, not each piece's own shape.
+- Large piles are slow in the granular solver: about 1500 stones next to the
+  massifs took 50–100 ms per tick.
 - Scree and boulders also come from `rocks.scatter`, which lands on the
   massif's collision and can select wall feet (`rise`) and ledges (`drop`) by
   their surroundings.

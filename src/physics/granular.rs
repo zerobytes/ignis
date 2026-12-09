@@ -219,6 +219,44 @@ impl Simulation {
             .collect()
     }
 
+    /// First hit of a ray on the scene's fixed surfaces: point and outward
+    /// normal.
+    pub(crate) fn surface_ray(
+        &self,
+        origin: Vec3,
+        direction: Vec3,
+        max_distance: f32,
+    ) -> Option<(Vec3, Vec3)> {
+        let d = direction.normalize_or_zero();
+        if d == Vec3::ZERO {
+            return None;
+        }
+        let ray = rapier3d::parry::query::Ray::new(
+            point![origin.x, origin.y, origin.z],
+            vector![d.x, d.y, d.z],
+        );
+        let mut best: Option<(f32, Vec3)> = None;
+        for (_, c) in self.colliders.iter() {
+            if !c.is_enabled()
+                || c.is_sensor()
+                || !c
+                    .parent()
+                    .is_none_or(|h| self.bodies.get(h).is_some_and(|b| b.is_fixed()))
+            {
+                continue;
+            }
+            let limit = best.map_or(max_distance, |b| b.0);
+            if let Some(hit) = c
+                .shape()
+                .cast_ray_and_get_normal(c.position(), &ray, limit, true)
+            {
+                let n = Vec3::new(hit.normal.x, hit.normal.y, hit.normal.z);
+                best = Some((hit.time_of_impact, if n.dot(d) > 0. { -n } else { n }));
+            }
+        }
+        best.map(|(t, n)| (origin + d * t, n.normalize_or(-d)))
+    }
+
     /// Scene colliders around the stones and the mechanics media, for this tick.
     fn gather_granular_scene(&mut self) {
         let Some(world) = self.granular.world.as_mut() else {

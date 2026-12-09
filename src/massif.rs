@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 
 pub const MAX_JOINT_SETS: usize = 3;
 pub const MAX_CUTS: usize = 256;
+pub const MAX_BODIES: usize = 8;
 pub const MAX_PALETTE: usize = 6;
 pub const MAX_SPIRES: u8 = 48;
 /// Density samples over every tile together.
@@ -208,6 +209,230 @@ pub struct Massif {
     /// Rock removed from the volume, in order (broken out, dug, carved).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cuts: Vec<Cut>,
+    /// Other rock inside the massif (marble, granite, ore): veins, pockets
+    /// and nodules with their own colour and, when extracted, their own
+    /// granular material. They change what the rock is, not its shape.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bodies: Vec<Body>,
+}
+
+/// A rock type inside the massif.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Body {
+    /// Rock type, also the stones' material: `marble`, `granite`, `iron_ore`.
+    pub id: String,
+    pub color: [f32; 3],
+    /// kg/m³ of the extracted stones.
+    #[serde(default = "body_density")]
+    pub density: f32,
+    /// Reported with the stones' events (with `rock`, `massif` and `id`).
+    #[serde(default)]
+    pub tags: Vec<String>,
+    pub shape: BodyShape,
+    /// Irregular edge (metres).
+    #[serde(default = "body_noise")]
+    pub noise: f32,
+}
+fn body_density() -> f32 {
+    2700.
+}
+fn body_noise() -> f32 {
+    0.5
+}
+
+/// Where a body lies, in the massif's local frame (metres).
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum BodyShape {
+    /// A sheet through `point`: a vein, dyke or bed.
+    Vein {
+        point: [f32; 3],
+        #[serde(default)]
+        azimuth_degrees: f32,
+        /// 0 is a horizontal bed, 90 a vertical dyke.
+        #[serde(default)]
+        dip_degrees: f32,
+        thickness: f32,
+        /// Sideways meander (metres).
+        #[serde(default)]
+        waviness: f32,
+        /// Radius of the sheet; none runs through the whole massif.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        extent: Option<f32>,
+    },
+    /// One ellipsoidal pocket (lens, intrusion).
+    Pocket { centre: [f32; 3], radii: [f32; 3] },
+    /// `count` small pockets scattered in a box (ore nodules).
+    Nodules {
+        centre: [f32; 3],
+        half_extents: [f32; 3],
+        count: u16,
+        /// Typical nodule radius; each varies 0.5..1.5 times.
+        radius: f32,
+    },
+}
+
+impl Body {
+    fn validate(&self) -> Result<()> {
+        let ok = |v: f32, lo: f32, hi: f32| v.is_finite() && (lo..=hi).contains(&v);
+        let point = |p: &[f32; 3]| p.iter().all(|&v| ok(v, -10_000., 10_000.));
+        let label = |t: &str| {
+            !t.is_empty()
+                && t.len() <= 32
+                && t.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+        };
+        let shape = match &self.shape {
+            BodyShape::Vein {
+                point: p,
+                azimuth_degrees,
+                dip_degrees,
+                thickness,
+                waviness,
+                extent,
+            } => {
+                point(p)
+                    && azimuth_degrees.is_finite()
+                    && ok(*dip_degrees, 0., 90.)
+                    && ok(*thickness, 0.1, 1000.)
+                    && ok(*waviness, 0., 500.)
+                    && extent.is_none_or(|e| ok(e, 0.5, 10_000.))
+            }
+            BodyShape::Pocket { centre, radii } => {
+                point(centre) && radii.iter().all(|&r| ok(r, 0.2, 2000.))
+            }
+            BodyShape::Nodules {
+                centre,
+                half_extents,
+                count,
+                radius,
+            } => {
+                point(centre)
+                    && half_extents.iter().all(|&h| ok(h, 0.1, 5000.))
+                    && (1..=512).contains(count)
+                    && ok(*radius, 0.1, 50.)
+            }
+        };
+        if !label(&self.id)
+            || !self.color.iter().all(|&c| ok(c, 0., 1.))
+            || !ok(self.density, 100., 25_000.)
+            || self.tags.len() > 8
+            || !self.tags.iter().all(|t| label(t))
+            || !ok(self.noise, 0., 50.)
+            || !shape
+        {
+            return Err(invalid(format!(
+                "Massif body {}: id/tags 1..32 letters, digits, _ or -, colour 0..1, density 100..25000, noise 0..50; vein thickness 0.1..1000, dip 0..90, waviness 0..500, extent 0.5..10000; pocket radii 0.2..2000; nodules count 1..512, radius 0.1..50",
+                self.id
+            )));
+        }
+        Ok(())
+    }
+}
+
+/// A body ready for evaluation: signed distance, negative inside.
+enum Lode {
+    Sheet {
+        point: DVec3,
+        normal: DVec3,
+        half: f64,
+        waviness: f64,
+        extent: Option<f64>,
+    },
+    Spheres(Vec<(DVec3, DVec3)>),
+}
+struct Lodes {
+    shape: Lode,
+    noise: f64,
+    seed: u64,
+}
+impl Lodes {
+    fn new(b: &Body, seed: u64) -> Self {
+        let v = |p: &[f32; 3]| DVec3::from_array(p.map(f64::from));
+        let shape = match &b.shape {
+            BodyShape::Vein {
+                point,
+                azimuth_degrees,
+                dip_degrees,
+                thickness,
+                waviness,
+                extent,
+            } => {
+                let dip = f64::from(*dip_degrees).to_radians();
+                let az = f64::from(*azimuth_degrees).to_radians();
+                Lode::Sheet {
+                    point: v(point),
+                    normal: DVec3::new(az.cos() * dip.sin(), dip.cos(), az.sin() * dip.sin()),
+                    half: f64::from(*thickness) * 0.5,
+                    waviness: f64::from(*waviness),
+                    extent: extent.map(f64::from),
+                }
+            }
+            BodyShape::Pocket { centre, radii } => Lode::Spheres(vec![(v(centre), v(radii))]),
+            BodyShape::Nodules {
+                centre,
+                half_extents,
+                count,
+                radius,
+            } => Lode::Spheres(
+                (0..i64::from(*count))
+                    .map(|i| {
+                        let r = |k: u64| unit(i, seed ^ k);
+                        let o = DVec3::new(r(1), r(2), r(3)) * 2. - DVec3::ONE;
+                        let size = f64::from(*radius) * (0.5 + r(4));
+                        (
+                            v(centre) + o * v(half_extents),
+                            DVec3::new(1., 0.6 + 0.8 * r(5), 1.) * size,
+                        )
+                    })
+                    .collect(),
+            ),
+        };
+        Self {
+            shape,
+            noise: f64::from(b.noise),
+            seed,
+        }
+    }
+    fn distance(&self, q: DVec3) -> f64 {
+        let d = match &self.shape {
+            Lode::Sheet {
+                point,
+                normal,
+                half,
+                waviness,
+                extent,
+            } => {
+                let p = q - *point;
+                let across = p.dot(*normal);
+                let wave = waviness * n3(q / (waviness * 4. + 20.), self.seed ^ 0x5e, 2);
+                let d = (across + wave).abs() - half;
+                match extent {
+                    Some(e) => d.max((p - *normal * across).length() - e),
+                    None => d,
+                }
+            }
+            Lode::Spheres(list) => list
+                .iter()
+                .map(|(c, r)| ((q - *c) / *r).length().mul_add(1., -1.) * r.min_element())
+                .fold(f64::INFINITY, f64::min),
+        };
+        if self.noise > 0. {
+            d + self.noise * n3(q / (self.noise * 4. + 1.), self.seed, 2)
+        } else {
+            d
+        }
+    }
+}
+
+/// Mesh colours: the palette, then one per body.
+pub fn colours(m: &Massif) -> Vec<[f32; 3]> {
+    m.palette
+        .iter()
+        .copied()
+        .chain(m.bodies.iter().map(|b| b.color))
+        .collect()
 }
 
 /// A region taken out of the massif's rock.
@@ -444,6 +669,14 @@ impl Massif {
         for c in &self.cuts {
             c.validate()?;
         }
+        if self.bodies.len() > MAX_BODIES {
+            return Err(invalid(format!(
+                "A massif takes at most {MAX_BODIES} bodies"
+            )));
+        }
+        for b in &self.bodies {
+            b.validate()?;
+        }
         if self.joints.len() > MAX_JOINT_SETS {
             return Err(invalid("A massif takes at most 3 joint sets"));
         }
@@ -554,6 +787,7 @@ pub struct Field {
     seed: u64,
     palette: usize,
     cuts: Vec<Carve>,
+    bodies: Vec<Lodes>,
 }
 
 impl Field {
@@ -634,6 +868,12 @@ impl Field {
                 .collect(),
             seed,
             palette: m.palette.len(),
+            bodies: m
+                .bodies
+                .iter()
+                .enumerate()
+                .map(|(i, b)| Lodes::new(b, m.seed ^ (0xb0d1 + i as u64)))
+                .collect(),
         }
     }
 
@@ -916,7 +1156,11 @@ impl Field {
     }
 
     /// Palette index at a local point: one colour per stratum.
+    /// Colour index: a body (the last that holds `q`), else the stratum's.
     pub fn colour(&self, q: DVec3) -> usize {
+        if let Some(b) = self.bodies.iter().rposition(|b| b.distance(q) < 0.) {
+            return self.palette + b;
+        }
         match &self.strata {
             Some(strata) if self.palette > 1 => {
                 let (k, _, _) = self.layer(self.warped(q), strata);
@@ -992,6 +1236,7 @@ pub(crate) fn lod_pack(
         return Ok(None);
     }
     let material = m.material.as_deref().cloned().unwrap_or_default();
+    let palette = colours(m);
     let ranges = lod_ranges(m);
     let levels = build_levels(m)?
         .into_iter()
@@ -1002,7 +1247,7 @@ pub(crate) fn lod_pack(
                 .into_iter()
                 .enumerate()
                 .map(|(n, piece)| {
-                    let colour = m.palette[piece.colour];
+                    let colour = palette[piece.colour];
                     (
                         crate::meshes::Asset {
                             id: format!("{prefix}lod{}-{n}", k + 1),
@@ -1096,6 +1341,43 @@ pub fn lod_ranges(m: &Massif) -> Vec<[f32; 2]> {
         .collect()
 }
 
+/// Raw tile surfaces of recent builds, per massif and sampling step: a new
+/// cut re-extracts only the tiles it reaches. Colours, bodies and placement
+/// do not change the surface, so changing them reuses every tile.
+struct TileCache {
+    id: String,
+    step: u64,
+    tile: u64,
+    shape: Massif,
+    tiles: Vec<crate::meshes::Geometry>,
+}
+const CACHED_BUILDS: usize = 12;
+static TILE_CACHE: std::sync::Mutex<Vec<TileCache>> = std::sync::Mutex::new(Vec::new());
+
+/// The recipe fields that decide the surface, without its cuts.
+fn surface_recipe(m: &Massif) -> Massif {
+    Massif {
+        position: [0.; 3],
+        yaw_degrees: 0.,
+        palette: vec![],
+        collision: true,
+        material: None,
+        lod: None,
+        cuts: vec![],
+        bodies: vec![],
+        ..m.clone()
+    }
+}
+
+fn empty_geometry() -> crate::meshes::Geometry {
+    crate::meshes::Geometry {
+        positions: vec![],
+        triangles: vec![],
+        material_coordinates: None,
+        material_edge: None,
+    }
+}
+
 fn mesh(m: &Massif, step: f64, tile: f64) -> Result<(Vec<Piece>, serde_json::Value)> {
     let started = std::time::Instant::now();
     let field = Field::new(m);
@@ -1115,6 +1397,47 @@ fn mesh(m: &Massif, step: f64, tile: f64) -> Result<(Vec<Piece>, serde_json::Val
         )));
     }
     let eps = step / 64.;
+    // Tiles a cached build of the same surface already has: all but those a
+    // later cut reaches.
+    let shape = surface_recipe(m);
+    let key = (m.id.clone(), step.to_bits(), tile.to_bits());
+    let cached: Option<(Vec<crate::meshes::Geometry>, Vec<bool>)> = {
+        let cache = TILE_CACHE.lock().unwrap();
+        cache
+            .iter()
+            .find(|c| {
+                (c.id.as_str(), c.step, c.tile) == (key.0.as_str(), key.1, key.2)
+                    && c.tiles.len() == tiles.len()
+                    && c.shape.cuts.len() <= m.cuts.len()
+                    && c.shape.cuts[..] == m.cuts[..c.shape.cuts.len()]
+                    && Massif {
+                        cuts: vec![],
+                        ..c.shape.clone()
+                    } == shape
+            })
+            .map(|c| {
+                let fresh = &m.cuts[c.shape.cuts.len()..];
+                let dirty = tiles
+                    .iter()
+                    .map(|t| {
+                        let min = lo + DVec3::new(t[0] as f64, t[1] as f64, t[2] as f64) * span
+                            - DVec3::splat(step * 2.);
+                        let max = min + DVec3::splat(span + step * 4.);
+                        fresh.iter().any(|cut| {
+                            let r = f64::from(cut.reach());
+                            let c = DVec3::from_array(cut.centre.map(f64::from));
+                            (c - DVec3::splat(r)).cmple(max).all()
+                                && (c + DVec3::splat(r)).cmpge(min).all()
+                        })
+                    })
+                    .collect();
+                (c.tiles.clone(), dirty)
+            })
+    };
+    let todo: Vec<usize> = match &cached {
+        Some((_, dirty)) => (0..tiles.len()).filter(|&i| dirty[i]).collect(),
+        None => (0..tiles.len()).collect(),
+    };
     let workers = std::thread::available_parallelism()
         .map(|n| n.get())
         .unwrap_or(4)
@@ -1125,8 +1448,9 @@ fn mesh(m: &Massif, step: f64, tile: f64) -> Result<(Vec<Piece>, serde_json::Val
         for _ in 0..workers {
             scope.spawn(|| {
                 loop {
-                    let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    let Some(t) = tiles.get(i) else { break };
+                    let k = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let Some(&i) = todo.get(k) else { break };
+                    let t = &tiles[i];
                     let min = lo + DVec3::new(t[0] as f64, t[1] as f64, t[2] as f64) * span;
                     let max = min + DVec3::splat(span);
                     let result = crate::rock_wall::dual::extract_owned(
@@ -1145,13 +1469,36 @@ fn mesh(m: &Massif, step: f64, tile: f64) -> Result<(Vec<Piece>, serde_json::Val
             });
         }
     });
-    let mut results = results.into_inner().unwrap();
-    results.sort_by_key(|r| r.0);
-    let mut tiles_out = Vec::with_capacity(results.len());
-    for (_, centre, result) in results {
-        let (geometry, _) = result?;
+    let mut all: Vec<crate::meshes::Geometry> = match cached {
+        Some((reused, _)) => reused,
+        None => vec![empty_geometry(); tiles.len()],
+    };
+    for (i, _, result) in results.into_inner().unwrap() {
+        all[i] = result?.0;
+    }
+    let reextracted = todo.len();
+    {
+        let mut cache = TILE_CACHE.lock().unwrap();
+        cache.retain(|c| (c.id.as_str(), c.step, c.tile) != (key.0.as_str(), key.1, key.2));
+        if cache.len() >= CACHED_BUILDS {
+            cache.remove(0);
+        }
+        cache.push(TileCache {
+            id: key.0,
+            step: key.1,
+            tile: key.2,
+            shape: Massif {
+                cuts: m.cuts.clone(),
+                ..shape
+            },
+            tiles: all.clone(),
+        });
+    }
+    let mut tiles_out = Vec::with_capacity(all.len());
+    for (t, geometry) in tiles.iter().zip(all) {
         if !geometry.triangles.is_empty() {
-            tiles_out.push((centre, geometry));
+            let min = lo + DVec3::new(t[0] as f64, t[1] as f64, t[2] as f64) * span;
+            tiles_out.push((min + DVec3::splat(span * 0.5), geometry));
         }
     }
     let (keep, floating) = grounded(&tiles_out, -f64::from(m.base_depth) + step * 2.);
@@ -1160,7 +1507,7 @@ fn mesh(m: &Massif, step: f64, tile: f64) -> Result<(Vec<Piece>, serde_json::Val
     let occupied = tiles_out.len();
     for (tile, (centre, geometry)) in tiles_out.into_iter().enumerate() {
         // Split by colour and keep only referenced vertices.
-        let mut groups: Vec<Vec<[u32; 3]>> = vec![Vec::new(); m.palette.len()];
+        let mut groups: Vec<Vec<[u32; 3]>> = vec![Vec::new(); m.palette.len() + m.bodies.len()];
         for (index, t) in geometry.triangles.iter().enumerate() {
             if !keep[tile][index] {
                 continue;
@@ -1225,7 +1572,7 @@ fn mesh(m: &Massif, step: f64, tile: f64) -> Result<(Vec<Piece>, serde_json::Val
         "vertices": vertices, "triangles": triangles, "density_samples": samples,
         "resolution_m": step, "local_bounds": [lo.to_array(), hi.to_array()],
         "seconds": started.elapsed().as_secs_f64(), "workers": workers,
-        "floating_triangles_removed": floating,
+        "floating_triangles_removed": floating, "tiles_extracted": reextracted,
         "extraction": "dual_contouring_tiles",
     });
     Ok((pieces, report))
@@ -1301,8 +1648,13 @@ fn grounded(tiles: &[(DVec3, crate::meshes::Geometry)], base: f64) -> (Vec<Vec<b
 #[serde(deny_unknown_fields)]
 pub struct Break {
     pub massif: String,
-    /// World centre of the region (metres).
-    pub centre: [f32; 3],
+    /// World centre of the region (metres). Give this or `aim`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub centre: Option<[f32; 3]>,
+    /// Place the region where a ray first meets the scene's fixed surfaces,
+    /// `depth` metres into the rock: how a tool aimed at a face strikes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub aim: Option<Aim>,
     /// Region shape; a box's yaw is in world degrees.
     pub shape: CutShape,
     /// Broken, uneven surface left in the massif (metres).
@@ -1321,7 +1673,41 @@ pub struct Break {
     /// Keep the stones fixed where they broke until something disturbs them.
     #[serde(default)]
     pub anchored: bool,
+    /// How the rock comes out.
+    #[serde(default)]
+    pub tool: Tool,
 }
+
+/// What does the extracting, which decides the pieces.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Tool {
+    /// Blasting, picks or collapse: irregular pieces of about
+    /// `fragment_size`, and a rough wall left behind.
+    #[default]
+    Break,
+    /// A quarry saw: a box region comes out as rectangular blocks of `block`
+    /// edge lengths (metres) on a grid aligned with the box, and leaves clean
+    /// faces. Blocks that are not nearly all rock (at the surface or the
+    /// box's edge) come out as irregular pieces.
+    Saw { block: [f32; 3] },
+}
+/// A ray from a tool to the rock face (world metres).
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Aim {
+    pub origin: [f32; 3],
+    pub direction: [f32; 3],
+    /// How far behind the face the region's centre lies (metres).
+    #[serde(default)]
+    pub depth: f32,
+    #[serde(default = "aim_reach")]
+    pub max_distance: f32,
+}
+fn aim_reach() -> f32 {
+    500.
+}
+
 fn fragment_size() -> f32 {
     1.5
 }
@@ -1332,6 +1718,20 @@ fn fragment_variants() -> u8 {
 impl Break {
     pub fn validate(&self) -> Result<()> {
         let ok = |v: f32, lo: f32, hi: f32| v.is_finite() && (lo..=hi).contains(&v);
+        match (&self.centre, &self.aim) {
+            (Some(c), None) if c.iter().all(|&v| ok(v, -100_000., 100_000.)) => {}
+            (None, Some(a))
+                if a.origin.iter().all(|&v| ok(v, -100_000., 100_000.))
+                    && a.direction.iter().all(|v| v.is_finite())
+                    && Vec3::from(a.direction).length() > 1e-6
+                    && ok(a.depth, -500., 500.)
+                    && ok(a.max_distance, 0.1, 10_000.) => {}
+            _ => {
+                return Err(invalid(
+                    "Massif break: give centre or aim (origin, direction, depth -500..500, max_distance 0.1..10000)",
+                ));
+            }
+        }
         if !ok(self.fragment_size, 0.2, 20.) || !(1..=8).contains(&self.variants) {
             return Err(invalid(
                 "Massif break: fragment_size 0.2..20, variants 1..8",
@@ -1351,10 +1751,10 @@ impl Break {
         }
         .validate()
     }
-    /// The cut in the massif's frame.
-    pub fn cut(&self, m: &Massif) -> Cut {
+    /// The cut in the massif's frame, around world point `centre`.
+    pub fn cut(&self, m: &Massif, centre: [f32; 3]) -> Cut {
         let local = rotation(m).inverse()
-            * (DVec3::from_array(self.centre.map(f64::from))
+            * (DVec3::from_array(centre.map(f64::from))
                 - DVec3::from_array(m.position.map(f64::from)));
         let shape = match self.shape {
             CutShape::Box {
@@ -1369,38 +1769,95 @@ impl Break {
         Cut {
             centre: local.as_vec3().to_array(),
             shape,
-            roughness: self.roughness,
+            // Sawn faces are clean.
+            roughness: match self.tool {
+                Tool::Saw { .. } => 0.,
+                Tool::Break => self.roughness,
+            },
         }
     }
 }
 
-/// One piece of broken rock in the massif's frame.
+/// One piece of extracted rock in the massif's frame.
 pub struct Fragment {
     pub centre: DVec3,
-    /// Outline points relative to `centre`.
+    /// Outline points relative to `centre` (irregular pieces).
     pub points: Vec<DVec3>,
-    /// Largest extent along the massif's axes (metres).
+    /// A whole sawn block: its edge lengths, turned by `turn`.
+    pub block: Option<DVec3>,
+    pub turn: DQuat,
+    /// Largest extent (metres).
     pub extent: f64,
     pub colour: usize,
     pub volume: f64,
+    /// Came loose: rock outside the region that the cut left hanging.
+    pub loose: bool,
+}
+
+pub struct Extraction {
+    pub fragments: Vec<Fragment>,
+    /// Sampling interval used (metres).
+    pub step: f64,
 }
 
 pub const MAX_FRAGMENTS: usize = 4000;
+const MAX_EXTRACTION_SAMPLES: f64 = 8.0e6;
+/// Share of a sawn block that must be rock for it to come out whole.
+const WHOLE_BLOCK: f64 = 0.92;
 
-/// The rock a cut removes, split into fragments: solid samples inside the
-/// cut are grouped by nearest jittered seed (Voronoi cells of about `size`)
-/// and each group keeps its outline in 26 directions.
-pub fn fragments(m: &Massif, cut: &Cut, size: f64) -> Result<Vec<Fragment>> {
-    let field = Field::new(m);
-    let carve = Carve::new(cut, m.seed ^ (0xc07 + m.cuts.len() as u64));
-    let reach = f64::from(cut.reach());
-    let mut step = (size / 4.).max(0.05);
-    while (2. * reach / step).powi(3) > 4.0e6 {
-        step *= 1.25;
+/// Outline of a group of samples in 26 directions, relative to their mean.
+fn outline(samples: &[DVec3], step: f64) -> Option<(DVec3, Vec<DVec3>, f64)> {
+    if samples.len() < 4 {
+        return None;
     }
-    let lo = carve.centre - DVec3::splat(reach);
-    let n = (2. * reach / step).ceil() as i64;
-    let seed = m.seed ^ 0xf4a6 ^ m.cuts.len() as u64;
+    let centre = samples.iter().copied().sum::<DVec3>() / samples.len() as f64;
+    let mut points: Vec<DVec3> = Vec::new();
+    for z in -1..=1 {
+        for y in -1..=1 {
+            for x in -1..=1 {
+                let d = DVec3::new(f64::from(x), f64::from(y), f64::from(z));
+                if d == DVec3::ZERO {
+                    continue;
+                }
+                let d = d.normalize();
+                let p = samples
+                    .iter()
+                    .copied()
+                    .max_by(|a, b| a.dot(d).total_cmp(&b.dot(d)))
+                    .expect("non-empty");
+                let p = p - centre + d * step * 0.5;
+                if !points.iter().any(|q| q.distance_squared(p) < 1e-9) {
+                    points.push(p);
+                }
+            }
+        }
+    }
+    let (min, max) = points.iter().fold(
+        (DVec3::splat(f64::INFINITY), DVec3::splat(f64::NEG_INFINITY)),
+        |(a, b), p| (a.min(*p), b.max(*p)),
+    );
+    if points.len() < 4 || (max - min).min_element() < step * 0.5 {
+        return None;
+    }
+    Some((centre, points, (max - min).max_element()))
+}
+
+/// The rock type most of a piece is: votes at its centre and halfway to
+/// each outline point.
+fn majority(field: &Field, centre: DVec3, points: &[DVec3]) -> usize {
+    let mut votes = std::collections::BTreeMap::<usize, usize>::new();
+    *votes.entry(field.colour(centre)).or_default() += 2;
+    for p in points {
+        *votes.entry(field.colour(centre + *p * 0.5)).or_default() += 1;
+    }
+    votes
+        .into_iter()
+        .max_by_key(|&(c, n)| (n, std::cmp::Reverse(c)))
+        .map_or(0, |(c, _)| c)
+}
+
+/// Groups samples by nearest jittered seed: Voronoi cells of about `size`.
+fn voronoi(samples: Vec<DVec3>, size: f64, seed: u64) -> Vec<Vec<DVec3>> {
     let site = |c: [i64; 3]| {
         let h = |k: u64| {
             unit(
@@ -1415,82 +1872,268 @@ pub fn fragments(m: &Massif, cut: &Cut, size: f64) -> Result<Vec<Fragment>> {
             + (DVec3::new(h(1), h(2), h(3)) - DVec3::splat(0.5)) * 0.8)
             * size
     };
-    let mut cells = std::collections::HashMap::<[i64; 3], Vec<DVec3>>::new();
+    let mut cells = std::collections::BTreeMap::<[i64; 3], Vec<DVec3>>::new();
+    for q in samples {
+        let c = (q / size).floor();
+        let c = [c.x as i64, c.y as i64, c.z as i64];
+        let mut best = (f64::INFINITY, c);
+        for dz in -1..=1 {
+            for dy in -1..=1 {
+                for dx in -1..=1 {
+                    let o = [c[0] + dx, c[1] + dy, c[2] + dz];
+                    let d = site(o).distance_squared(q);
+                    if d < best.0 {
+                        best = (d, o);
+                    }
+                }
+            }
+        }
+        cells.entry(best.1).or_default().push(q);
+    }
+    cells.into_values().collect()
+}
+
+/// The rock a cut takes out, and the rock it leaves hanging, as pieces.
+///
+/// The region and a margin around it are sampled on a grid. Rock inside the
+/// cut comes out; rock outside it that no longer connects to the margin's
+/// edge (and so to the rest of the massif) and touches the cut comes loose
+/// too. `Break` splits both into Voronoi cells of about `size`; `Saw` cuts
+/// the region into blocks on a grid aligned with its box, and blocks that
+/// are not nearly all rock come out as irregular pieces.
+pub fn extract(m: &Massif, cut: &Cut, tool: &Tool, size: f64) -> Result<Extraction> {
+    let field = Field::new(m);
+    let carve = Carve::new(cut, m.seed ^ (0xc07 + m.cuts.len() as u64));
+    let reach = f64::from(cut.reach());
+    let half = reach * 2. + 2.;
+    let mut step = match tool {
+        Tool::Break => size / 4.,
+        Tool::Saw { block } => f64::from(block.iter().copied().fold(f32::MAX, f32::min)) / 6.,
+    }
+    .max(0.05);
+    while (2. * half / step).powi(3) > MAX_EXTRACTION_SAMPLES {
+        step *= 1.25;
+    }
+    let n = (2. * half / step).ceil() as usize;
+    let lo = carve.centre - DVec3::splat(half);
+    let at = |i: usize, j: usize, k: usize| {
+        lo + (DVec3::new(i as f64, j as f64, k as f64) + DVec3::splat(0.5)) * step
+    };
+    // 0 air, 1 rock in the cut, 2 rock outside it, 3 air in the cut.
+    let mut label = vec![0u8; n * n * n];
+    {
+        let rows = std::sync::Mutex::new(&mut label);
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let workers = std::thread::available_parallelism()
+            .map(|w| w.get())
+            .unwrap_or(4)
+            .clamp(1, 16);
+        std::thread::scope(|scope| {
+            for _ in 0..workers {
+                scope.spawn(|| {
+                    loop {
+                        let k = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        if k >= n {
+                            break;
+                        }
+                        let mut slab = vec![0u8; n * n];
+                        for j in 0..n {
+                            for i in 0..n {
+                                let q = at(i, j, k);
+                                let inside = carve.distance(q) < 0.;
+                                let rock = field.density(q) > 0.;
+                                slab[j * n + i] = match (inside, rock) {
+                                    (true, true) => 1,
+                                    (true, false) => 3,
+                                    (false, true) => 2,
+                                    (false, false) => 0,
+                                };
+                            }
+                        }
+                        rows.lock().unwrap()[k * n * n..(k + 1) * n * n].copy_from_slice(&slab);
+                    }
+                });
+            }
+        });
+    }
+    let index = |i: usize, j: usize, k: usize| (k * n + j) * n + i;
+    let neighbours = |c: usize| {
+        let (i, j, k) = (c % n, (c / n) % n, c / (n * n));
+        let mut out = [usize::MAX; 6];
+        if i > 0 {
+            out[0] = c - 1;
+        }
+        if i + 1 < n {
+            out[1] = c + 1;
+        }
+        if j > 0 {
+            out[2] = c - n;
+        }
+        if j + 1 < n {
+            out[3] = c + n;
+        }
+        if k > 0 {
+            out[4] = c - n * n;
+        }
+        if k + 1 < n {
+            out[5] = c + n * n;
+        }
+        out
+    };
+    // Rock outside the cut that reaches the margin's edge stays attached.
+    let mut attached = vec![false; label.len()];
+    let mut stack = Vec::new();
     for k in 0..n {
         for j in 0..n {
             for i in 0..n {
-                let q = lo + (DVec3::new(i as f64, j as f64, k as f64) + DVec3::splat(0.5)) * step;
-                if carve.distance(q) >= 0. || field.density(q) <= 0. {
+                let edge = i == 0 || j == 0 || k == 0 || i + 1 == n || j + 1 == n || k + 1 == n;
+                let c = index(i, j, k);
+                if edge && label[c] == 2 {
+                    attached[c] = true;
+                    stack.push(c);
+                }
+            }
+        }
+    }
+    while let Some(c) = stack.pop() {
+        for o in neighbours(c) {
+            if o != usize::MAX && label[o] == 2 && !attached[o] {
+                attached[o] = true;
+                stack.push(o);
+            }
+        }
+    }
+    // Hanging rock: components that touch the cut.
+    let mut loose = Vec::new();
+    let mut seen = vec![false; label.len()];
+    for start in 0..label.len() {
+        if label[start] != 2 || attached[start] || seen[start] {
+            continue;
+        }
+        let mut component = vec![start];
+        seen[start] = true;
+        let mut touches = false;
+        let mut k = 0;
+        while k < component.len() {
+            for o in neighbours(component[k]) {
+                if o == usize::MAX {
                     continue;
                 }
-                let c = (q / size).floor();
-                let c = [c.x as i64, c.y as i64, c.z as i64];
-                let mut best = (f64::INFINITY, c);
-                for dz in -1..=1 {
-                    for dy in -1..=1 {
-                        for dx in -1..=1 {
-                            let o = [c[0] + dx, c[1] + dy, c[2] + dz];
-                            let d = site(o).distance_squared(q);
-                            if d < best.0 {
-                                best = (d, o);
-                            }
-                        }
-                    }
+                touches |= label[o] == 1 || label[o] == 3;
+                if label[o] == 2 && !attached[o] && !seen[o] {
+                    seen[o] = true;
+                    component.push(o);
                 }
-                cells.entry(best.1).or_default().push(q);
             }
+            k += 1;
+        }
+        if touches {
+            loose.extend(component);
         }
     }
-    let mut keys: Vec<_> = cells.keys().copied().collect();
-    keys.sort();
-    let directions: Vec<DVec3> = (-1..=1)
-        .flat_map(|z| {
-            (-1..=1)
-                .flat_map(move |y| (-1..=1).map(move |x| DVec3::new(x as f64, y as f64, z as f64)))
-        })
-        .filter(|d| *d != DVec3::ZERO)
-        .map(|d| d.normalize())
+    let point = |c: usize| at(c % n, (c / n) % n, c / (n * n));
+    let inside: Vec<DVec3> = (0..label.len())
+        .filter(|&c| label[c] == 1)
+        .map(point)
         .collect();
+    let hanging: Vec<DVec3> = loose.into_iter().map(point).collect();
+    let seed = m.seed ^ 0xf4a6 ^ m.cuts.len() as u64;
+    let cell = step.powi(3);
     let mut out = Vec::new();
-    for key in keys {
-        let samples = &cells[&key];
-        if samples.len() < 4 {
-            continue;
+    let piece = |samples: &[DVec3], loose: bool, out: &mut Vec<Fragment>| -> Result<()> {
+        if let Some((centre, points, extent)) = outline(samples, step) {
+            let colour = majority(&field, centre, &points);
+            out.push(Fragment {
+                centre,
+                points,
+                block: None,
+                turn: DQuat::IDENTITY,
+                extent,
+                colour,
+                volume: samples.len() as f64 * cell,
+                loose,
+            });
         }
-        let centre = samples.iter().copied().sum::<DVec3>() / samples.len() as f64;
-        let mut points: Vec<DVec3> = Vec::new();
-        for d in &directions {
-            let p = samples
-                .iter()
-                .copied()
-                .max_by(|a, b| a.dot(*d).total_cmp(&b.dot(*d)))
-                .expect("non-empty");
-            let p = p - centre + *d * step * 0.5;
-            if !points.iter().any(|q| q.distance_squared(p) < 1e-9) {
-                points.push(p);
-            }
-        }
-        let (min, max) = points.iter().fold(
-            (DVec3::splat(f64::INFINITY), DVec3::splat(f64::NEG_INFINITY)),
-            |(a, b), p| (a.min(*p), b.max(*p)),
-        );
-        if points.len() < 4 || (max - min).min_element() < step * 0.5 {
-            continue;
-        }
-        out.push(Fragment {
-            centre,
-            points,
-            extent: (max - min).max_element(),
-            colour: field.colour(centre),
-            volume: samples.len() as f64 * step.powi(3),
-        });
         if out.len() > MAX_FRAGMENTS {
             return Err(invalid(format!(
-                "The break makes more than {MAX_FRAGMENTS} fragments; raise fragment_size or shrink the region"
+                "The cut makes more than {MAX_FRAGMENTS} pieces; use larger pieces or a smaller region"
             )));
         }
+        Ok(())
+    };
+    match tool {
+        Tool::Break => {
+            for group in voronoi(inside, size, seed) {
+                piece(&group, false, &mut out)?;
+            }
+        }
+        Tool::Saw { block } => {
+            let block = DVec3::from_array(block.map(f64::from));
+            let CutShape::Box { half_extents, .. } = cut.shape else {
+                return Err(invalid("A saw cuts a box"));
+            };
+            let h = DVec3::from_array(half_extents.map(f64::from));
+            let turn = carve.turn.inverse();
+            let mut cells = std::collections::BTreeMap::<[i64; 3], Vec<DVec3>>::new();
+            for q in inside {
+                let c = ((carve.turn * (q - carve.centre) + h) / block).floor();
+                cells
+                    .entry([c.x as i64, c.y as i64, c.z as i64])
+                    .or_default()
+                    .push(q);
+            }
+            for (c, samples) in cells {
+                let min = DVec3::new(c[0] as f64, c[1] as f64, c[2] as f64) * block - h;
+                let max = (min + block).min(h);
+                let size = max - min;
+                let full = (block.x * block.y * block.z) / cell;
+                if (size - block).abs().max_element() < 1e-6
+                    && samples.len() as f64 >= full * WHOLE_BLOCK
+                {
+                    let centre = carve.centre + turn * ((min + max) * 0.5);
+                    let corners: Vec<DVec3> = (0..8)
+                        .map(|k| {
+                            let s = DVec3::new(
+                                if k & 1 == 0 { -0.5 } else { 0.5 },
+                                if k & 2 == 0 { -0.5 } else { 0.5 },
+                                if k & 4 == 0 { -0.5 } else { 0.5 },
+                            );
+                            turn * (s * block)
+                        })
+                        .collect();
+                    out.push(Fragment {
+                        centre,
+                        points: vec![],
+                        block: Some(block),
+                        turn,
+                        extent: block.max_element(),
+                        colour: majority(&field, centre, &corners),
+                        volume: block.x * block.y * block.z,
+                        loose: false,
+                    });
+                } else {
+                    piece(&samples, false, &mut out)?;
+                }
+            }
+        }
     }
-    Ok(out)
+    let loose_size = match tool {
+        Tool::Break => size,
+        Tool::Saw { block } => f64::from(block.iter().copied().fold(0., f32::max)),
+    };
+    for group in voronoi(hanging, loose_size, seed ^ 0x100) {
+        piece(&group, true, &mut out)?;
+    }
+    Ok(Extraction {
+        fragments: out,
+        step,
+    })
+}
+
+/// Signed distance from the region `cut` removes, in the massif's frame,
+/// for a cut about to be added to `m`.
+pub fn cut_distance(m: &Massif, cut: &Cut, q: DVec3) -> f64 {
+    Carve::new(cut, m.seed ^ (0xc07 + m.cuts.len() as u64)).distance(q)
 }
 
 /// Scenes that store massif recipes.
@@ -1559,8 +2202,9 @@ pub(crate) fn install(scene: &mut crate::model::Scene, m: &Massif) -> Result<ser
     let replaced = remove_outputs(scene, &m.id);
     let rotation = rotation(m);
     let origin = DVec3::from_array(m.position.map(f64::from));
+    let palette = colours(m);
     for (n, piece) in pieces.into_iter().enumerate() {
-        let colour = m.palette[piece.colour];
+        let colour = palette[piece.colour];
         let asset = format!("{}{n}", asset_prefix(&m.id));
         let instance = format!("{}-{n}", m.id);
         if scene.meshes.instances.iter().any(|i| i.id == instance) {

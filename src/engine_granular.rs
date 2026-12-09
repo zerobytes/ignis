@@ -96,8 +96,11 @@ impl Engine {
                 if !meshes && !recipe {
                     return Err(invalid(format!("No massif {id} in the scene")));
                 }
+                let stones = drop_break_stones(&mut scene, id);
                 self.replace(scene)?;
-                Ok(json!({"removed_massif": id, "recipe_removed": recipe}))
+                Ok(
+                    json!({"removed_massif": id, "recipe_removed": recipe, "break_stones_removed": stones}),
+                )
             }
         }
     }
@@ -108,7 +111,22 @@ impl Engine {
         }
         massif.validate()?;
         let mut scene = self.scene.clone();
+        // Stones broken out under a cut history this recipe no longer has
+        // would sit inside restored rock.
+        let rewritten = scene
+            .massifs
+            .iter()
+            .find(|m| m.id == massif.id)
+            .is_some_and(|old| {
+                old.cuts.len() > massif.cuts.len() || massif.cuts[..old.cuts.len()] != old.cuts[..]
+            });
+        let stones = if rewritten {
+            drop_break_stones(&mut scene, &massif.id)
+        } else {
+            0
+        };
         let mut report = crate::massif::install(&mut scene, massif)?;
+        report["break_stones_removed"] = json!(stones);
         // The recipe is stored so files keep it instead of the meshes.
         match scene.massifs.iter_mut().find(|m| m.id == massif.id) {
             Some(m) => *m = massif.clone(),
@@ -127,15 +145,20 @@ impl Engine {
         Ok(report)
     }
 
-    /// Cut a region out of a massif and turn the rock that filled it into
-    /// loose granular stones. Stone shapes are outlines of this massif's own
-    /// fragments, kept as at most `variants` templates; each fragment uses the
-    /// template nearest its size.
+    /// Cut a region out of a massif and turn the rock that filled it, and
+    /// the rock the cut leaves hanging, into loose granular stones. Broken
+    /// pieces use a few outlines of this massif's own fragments (hull
+    /// templates, the largest that fits); sawn blocks use box templates of
+    /// their exact size. Each rock type (palette colour or body) has its own
+    /// granular material. Fixed rocks the cut takes away go; stones anchored
+    /// there are freed.
     fn break_massif(&mut self, request: &crate::massif::Break) -> Result<Value> {
         use crate::granular::document as g;
+        use crate::massif::Tool;
         if self.playing || self.planet_active() {
             return Err(invalid("Pause the ordinary scene before breaking a massif"));
         }
+        let started = std::time::Instant::now();
         request.validate()?;
         let Some(massif) = self
             .scene
@@ -152,14 +175,65 @@ impl Engine {
         if massif.cuts.len() >= crate::massif::MAX_CUTS {
             return Err(invalid("This massif already has the most cuts it takes"));
         }
-        let cut = request.cut(&massif);
+        let (centre, struck) = match (&request.centre, &request.aim) {
+            (Some(c), _) => (*c, None),
+            (None, Some(a)) => {
+                let origin = glam::Vec3::from(a.origin);
+                let direction = glam::Vec3::from(a.direction).normalize();
+                let Some((hit, normal)) =
+                    self.simulation
+                        .surface_ray(origin, direction, a.max_distance)
+                else {
+                    return Err(invalid("The aim meets no fixed surface"));
+                };
+                (
+                    (hit + direction * a.depth).to_array(),
+                    Some(json!({"point": hit.to_array(), "normal": normal.to_array()})),
+                )
+            }
+            (None, None) => unreachable!("validated"),
+        };
+        let cut = request.cut(&massif, centre);
         let size = f64::from(request.fragment_size);
-        let fragments = crate::massif::fragments(&massif, &cut, size)?;
+        let extraction = crate::massif::extract(&massif, &cut, &request.tool, size)?;
+        let fragments = &extraction.fragments;
         if fragments.is_empty() {
             return Err(invalid("The region holds no rock of this massif"));
         }
         let mut granular = (*self.scene.granular).clone();
-        // Stone shapes: reuse this massif's, else outline representative fragments.
+        let free =
+            |granular: &g::Document| g::MAX_TEMPLATES.saturating_sub(granular.templates.len());
+        // Sawn blocks: one box template per block size.
+        let mut new_templates = 0;
+        let mut block_template = std::collections::BTreeMap::<[i64; 3], String>::new();
+        for f in fragments {
+            let Some(b) = f.block else { continue };
+            let cm = b.to_array().map(|v| (v * 100.).round() as i64);
+            if block_template.contains_key(&cm) {
+                continue;
+            }
+            let id = format!("massif-{}-block-{}x{}x{}", massif.id, cm[0], cm[1], cm[2]);
+            if granular.template(&id).is_none() {
+                if free(&granular) == 0 {
+                    return Err(invalid(
+                        "The granular document has no room for another stone shape",
+                    ));
+                }
+                let extents = b.as_vec3().to_array();
+                granular.templates.push(g::Template {
+                    id: id.clone(),
+                    shape: g::Shape::ChamferedBox {
+                        extents,
+                        bevel: extents.iter().copied().fold(f32::MAX, f32::min) * 0.03,
+                    },
+                    linear: None,
+                    size: b.max_element() as f32,
+                });
+                new_templates += 1;
+            }
+            block_template.insert(cm, id);
+        }
+        // Irregular pieces: reuse this massif's outlines, else keep some.
         let prefix = format!("massif-{}-shard-", massif.id);
         let mut shapes: Vec<(String, f32)> = granular
             .templates
@@ -167,19 +241,20 @@ impl Engine {
             .filter(|t| t.id.starts_with(&prefix))
             .map(|t| (t.id.clone(), t.size))
             .collect();
-        let mut new_templates = 0;
-        if shapes.is_empty() {
-            let mut order: Vec<usize> = (0..fragments.len()).collect();
-            order.sort_by(|a, b| fragments[*a].extent.total_cmp(&fragments[*b].extent));
+        let irregular: Vec<&crate::massif::Fragment> =
+            fragments.iter().filter(|f| f.block.is_none()).collect();
+        if shapes.is_empty() && !irregular.is_empty() {
+            let mut order: Vec<usize> = (0..irregular.len()).collect();
+            order.sort_by(|a, b| irregular[*a].extent.total_cmp(&irregular[*b].extent));
             let count = usize::from(request.variants).min(order.len());
-            if granular.templates.len() + count > g::MAX_TEMPLATES {
+            if count > free(&granular) {
                 return Err(invalid(format!(
                     "The granular document has room for {} more stone shapes; lower variants",
-                    g::MAX_TEMPLATES.saturating_sub(granular.templates.len())
+                    free(&granular)
                 )));
             }
             for k in 0..count {
-                let f = &fragments[order[(k * 2 + 1) * order.len() / (count * 2)]];
+                let f = irregular[order[(k * 2 + 1) * order.len() / (count * 2)]];
                 let id = format!("{prefix}{k}");
                 let size = (f.extent as f32).clamp(0.05, 20.);
                 granular.templates.push(g::Template {
@@ -194,56 +269,107 @@ impl Engine {
                 new_templates += 1;
             }
         }
-        // Materials: the requested one, else one per rock colour.
-        let materials: Vec<String> = match &request.material {
-            Some(id) => {
-                if granular.material(id).is_none() {
-                    return Err(invalid(format!("No granular material {id}")));
+        // Materials: per palette colour (or the requested one), then per body.
+        let mut materials = Vec::new();
+        for (c, colour) in massif.palette.iter().enumerate() {
+            materials.push(match &request.material {
+                Some(id) => {
+                    if granular.material(id).is_none() {
+                        return Err(invalid(format!("No granular material {id}")));
+                    }
+                    id.clone()
                 }
-                vec![id.clone()]
-            }
-            None => massif
-                .palette
-                .iter()
-                .enumerate()
-                .map(|(c, colour)| {
+                None => {
                     let id = format!("massif-{}-rock-{c}", massif.id);
                     if granular.material(&id).is_none() {
-                        let m: g::Material = serde_json::from_value(json!({
-                            "id": id, "tags": ["rock", "massif"], "color": colour,
-                        }))
-                        .expect("default rock material");
-                        granular.materials.push(m);
+                        granular.materials.push(
+                            serde_json::from_value(json!({
+                                "id": id, "tags": ["rock", "massif"], "color": colour,
+                            }))
+                            .expect("default rock material"),
+                        );
                     }
-                    Ok::<_, crate::model::Error>(id)
-                })
-                .collect::<std::result::Result<_, _>>()?,
-        };
+                    id
+                }
+            });
+        }
+        for body in &massif.bodies {
+            let id = format!("massif-{}-{}", massif.id, body.id);
+            let mut tags = vec!["rock".to_string(), "massif".into(), body.id.clone()];
+            tags.extend(
+                body.tags
+                    .iter()
+                    .filter(|t| !tags.contains(t))
+                    .cloned()
+                    .collect::<Vec<_>>(),
+            );
+            tags.truncate(16);
+            let material: g::Material = serde_json::from_value(json!({
+                "id": id, "tags": tags, "color": body.color, "density": body.density,
+            }))
+            .expect("body material");
+            match granular.materials.iter_mut().find(|m| m.id == id) {
+                Some(m) => {
+                    m.tags = material.tags;
+                    m.color = material.color;
+                    m.density = material.density;
+                }
+                None => granular.materials.push(material),
+            }
+            materials.push(id);
+        }
         let turn = crate::massif::rotation(&massif);
         let origin = glam::DVec3::from_array(massif.position.map(f64::from));
+        let local =
+            |p: [f32; 3]| turn.inverse() * (glam::DVec3::from_array(p.map(f64::from)) - origin);
         let group = format!("massif-{}-break", massif.id);
-        let mut volume = 0.;
-        for f in &fragments {
-            let extent = f.extent as f32;
-            let (template, _) = shapes
-                .iter()
-                .min_by(|a, b| {
-                    (a.1 / extent)
-                        .ln()
-                        .abs()
-                        .total_cmp(&(b.1 / extent).ln().abs())
-                })
-                .expect("at least one shape");
+        let mut by_material = std::collections::BTreeMap::<String, (usize, f64)>::new();
+        let (mut blocks, mut loose) = (0, 0);
+        for f in fragments {
+            let template = match f.block {
+                Some(b) => {
+                    blocks += 1;
+                    block_template[&b.to_array().map(|v| (v * 100.).round() as i64)].clone()
+                }
+                None => {
+                    // The largest shape that fits, so neighbours start apart
+                    // rather than overlapping; else the smallest.
+                    let extent = f.extent as f32 * 1.05;
+                    shapes
+                        .iter()
+                        .filter(|s| s.1 <= extent)
+                        .max_by(|a, b| a.1.total_cmp(&b.1))
+                        .or_else(|| shapes.iter().min_by(|a, b| a.1.total_cmp(&b.1)))
+                        .expect("at least one shape")
+                        .0
+                        .clone()
+                }
+            };
+            loose += usize::from(f.loose);
             let material = materials[f.colour.min(materials.len() - 1)].clone();
+            let entry = by_material.entry(material.clone()).or_default();
+            entry.0 += 1;
+            entry.1 += f.volume;
             granular.placements.push(g::Placement {
                 group: group.clone(),
-                template: template.clone(),
+                template,
                 material,
                 position: (origin + turn * f.centre).as_vec3().to_array(),
-                rotation: turn.as_quat().to_array(),
+                rotation: (turn * f.turn).as_quat().to_array(),
                 anchored: request.anchored,
             });
-            volume += f.volume;
+        }
+        // Stones fixed where rock went now fall.
+        let mut freed = 0;
+        for p in &mut granular.placements {
+            if p.anchored && p.group != group {
+                let reach = granular_size(&granular.templates, &p.template);
+                if crate::massif::cut_distance(&massif, &cut, local(p.position)) < f64::from(reach)
+                {
+                    p.anchored = false;
+                    freed += 1;
+                }
+            }
         }
         let needed = granular.placements.len() as u32
             + granular
@@ -259,24 +385,51 @@ impl Engine {
             .max(crate::massif::SCENE_VERSION)
             .max(g::SCENE_VERSION);
         granular.validate(scene.version)?;
+        // Fixed rocks (rocks.place, rocks.scatter) on rock that went.
+        let gone: std::collections::BTreeSet<String> = scene
+            .meshes
+            .instances
+            .iter()
+            .filter(|i| i.asset.starts_with("rock-"))
+            .filter(|i| {
+                let q = local(i.position);
+                let margin = f64::from(i.scale) * 0.5 + 0.5;
+                crate::massif::cut_distance(&massif, &cut, q) < margin
+                    || fragments
+                        .iter()
+                        .any(|f| f.loose && f.centre.distance(q) < f.extent * 0.5 + margin)
+            })
+            .map(|i| i.id.clone())
+            .collect();
+        scene.meshes.instances.retain(|i| !gone.contains(&i.id));
+        scene.collision_meshes.retain(|c| !gone.contains(c));
         let mut recipe = massif.clone();
         recipe.cuts.push(cut);
         recipe.validate()?;
-        let mut report = crate::massif::install(&mut scene, &recipe)?;
+        let report = crate::massif::install(&mut scene, &recipe)?;
         if let Some(m) = scene.massifs.iter_mut().find(|m| m.id == recipe.id) {
             *m = recipe.clone();
         }
         scene.granular = std::sync::Arc::new(granular);
         self.replace(scene)?;
-        report["recipe_stored"] = json!(true);
         Ok(json!({
             "massif": recipe.id,
+            "centre": centre,
+            "struck": struck,
+            "tool": match request.tool { Tool::Break => "break", Tool::Saw { .. } => "saw" },
             "cuts": recipe.cuts.len(),
             "stones": fragments.len(),
-            "rock_volume_m3": (volume * 10.).round() / 10.,
+            "whole_blocks": blocks,
+            "came_loose": loose,
+            "by_material": by_material.into_iter().map(|(m, (n, v))| json!({
+                "material": m, "stones": n, "volume_m3": (v * 10.).round() / 10.,
+            })).collect::<Vec<_>>(),
             "new_stone_shapes": new_templates,
-            "stone_shapes": shapes.iter().map(|s| json!({"template": s.0, "size": s.1})).collect::<Vec<_>>(),
+            "sampling_m": extraction.step,
+            "anchored_stones_freed": freed,
+            "fixed_rocks_removed": gone.len(),
             "group": group,
+            "seconds": started.elapsed().as_secs_f64(),
             "rebuild": report,
         }))
     }
@@ -662,4 +815,21 @@ impl Engine {
             }
         }
     }
+}
+
+/// Largest extent of a granular template (metres), 1 when unknown.
+fn granular_size(templates: &[crate::granular::document::Template], id: &str) -> f32 {
+    templates.iter().find(|t| t.id == id).map_or(1., |t| t.size)
+}
+
+/// Removes the stones broken out of massif `id`; returns how many.
+fn drop_break_stones(scene: &mut crate::model::Scene, id: &str) -> usize {
+    let group = format!("massif-{id}-break");
+    if !scene.granular.placements.iter().any(|p| p.group == group) {
+        return 0;
+    }
+    let granular = std::sync::Arc::make_mut(&mut scene.granular);
+    let before = granular.placements.len();
+    granular.placements.retain(|p| p.group != group);
+    before - granular.placements.len()
 }
