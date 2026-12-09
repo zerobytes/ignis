@@ -593,7 +593,7 @@ fn adjacency(count: usize, triangles: &[[u32; 3]]) -> Vec<Vec<u32>> {
     out
 }
 
-fn hash(x: i32, y: i32, z: i32, seed: u64) -> f32 {
+pub(crate) fn hash(x: i32, y: i32, z: i32, seed: u64) -> f32 {
     let mut h = seed
         ^ (x as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15)
         ^ (y as u64).wrapping_mul(0xc2b2_ae3d_27d4_eb4f)
@@ -605,7 +605,7 @@ fn hash(x: i32, y: i32, z: i32, seed: u64) -> f32 {
 }
 
 /// Smooth value noise in [-1, 1].
-fn value_noise(p: Vec3, seed: u64) -> f32 {
+pub(crate) fn value_noise(p: Vec3, seed: u64) -> f32 {
     let i = p.floor();
     let f = p - i;
     let s = f * f * (Vec3::splat(3.) - 2. * f);
@@ -627,7 +627,7 @@ fn value_noise(p: Vec3, seed: u64) -> f32 {
     )
 }
 
-fn fbm(p: Vec3, seed: u64, octaves: u32) -> f32 {
+pub(crate) fn fbm(p: Vec3, seed: u64, octaves: u32) -> f32 {
     let (mut sum, mut amplitude, mut frequency, mut norm) = (0., 1., 1., 0.);
     for o in 0..octaves {
         sum += value_noise(p * frequency, seed.wrapping_add(o as u64)) * amplitude;
@@ -696,6 +696,12 @@ pub enum Operation {
     /// Cover the scene's fixed surfaces (terrain, landforms, fixed bodies)
     /// with rocks by rules (paused scene). Replaces this scatter's earlier output.
     Scatter { scatter: Box<Scatter> },
+    /// Build a rock massif: a mountain made of rock (form, strata, joints,
+    /// weathering) as fixed mesh tiles with collision (paused scene).
+    /// Replaces this massif's earlier output.
+    Massif { massif: Box<crate::massif::Massif> },
+    /// Remove a massif's output.
+    RemoveMassif { id: String },
 }
 
 pub const MAX_RULES: usize = 16;

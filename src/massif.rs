@@ -1,0 +1,830 @@
+//! Rock massifs: mountains made of rock rather than rock on a height map.
+//!
+//! A massif is a signed volume (positive is solid) built from a recipe:
+//! a large form (peak, ridge, mesa, wall or spires), bedding strata of
+//! alternating hardness (ledges, recesses, terraced cliffs), up to three joint
+//! sets (cracks, gullies, towers, pinnacles) and weathering (rounded edges,
+//! surface noise). The volume is meshed by Dual Contouring in 3D tiles on one
+//! lattice, so walls can be vertical and overhang. It is a procedural
+//! geometric model, not a simulation of geology or erosion.
+use crate::model::{Result, invalid};
+use glam::{DQuat, DVec3, Vec3};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+pub const MAX_JOINT_SETS: usize = 3;
+pub const MAX_PALETTE: usize = 6;
+pub const MAX_SPIRES: u8 = 48;
+/// Density samples over every tile together.
+pub const MAX_SAMPLES: usize = 80_000_000;
+pub const MAX_TRIANGLES: usize = 3_000_000;
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Form {
+    /// One main summit over a round footprint.
+    Peak,
+    /// A long crest along local X.
+    Ridge,
+    /// Flat top on steep sides (butte, mesa, tower block).
+    Mesa,
+    /// A cliff face looking toward local +Z, backed by a flat top.
+    Wall,
+    /// A cluster of pinnacles on a low base.
+    Spires,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Shape {
+    pub form: Form,
+    /// Metres above the base.
+    pub height: f32,
+    /// Footprint extents along local X and Z (metres).
+    pub width: f32,
+    pub depth: f32,
+    /// Side profile: 1 straight cone, below 1 concave (sharp horn, wide
+    /// base), above 1 convex (steep walls, rounded top). 0.2..8.
+    #[serde(default = "one")]
+    pub profile: f32,
+    /// Lobed, irregular footprint (0..1).
+    #[serde(default = "irregularity")]
+    pub irregularity: f32,
+    /// Crest height variation: several summits along the top (0..1).
+    #[serde(default = "summits")]
+    pub summits: f32,
+    /// Mesa and wall: how much narrower the top is than the base (0..0.9).
+    #[serde(default = "taper")]
+    pub taper: f32,
+    /// Spires: number of pinnacles (1..48).
+    #[serde(default = "spires")]
+    pub count: u8,
+}
+
+/// Bedding: parallel layers whose hardness alternates. Hard layers stand out
+/// as cliffs and ledges; soft layers recede into slopes and alcoves.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Strata {
+    /// Mean layer thickness (metres).
+    pub thickness: f32,
+    /// Thickness variation between layers (0..1).
+    #[serde(default = "half")]
+    pub jitter: f32,
+    /// Tilt of the bedding (0 horizontal .. 80).
+    #[serde(default)]
+    pub dip_degrees: f32,
+    /// Direction the layers dip toward, around +Y.
+    #[serde(default)]
+    pub dip_azimuth_degrees: f32,
+    /// 0 every layer alike .. 1 sharply hard or soft.
+    #[serde(default = "half")]
+    pub contrast: f32,
+    /// How far soft layers recede behind hard ones (metres).
+    #[serde(default = "one")]
+    pub recess: f32,
+    /// 0 smooth slope .. 1 hard layers become vertical cliffs with ledges.
+    #[serde(default = "half")]
+    pub terracing: f32,
+}
+
+/// One set of parallel fractures cut in from the surface.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Joints {
+    /// Direction the fracture planes face, around +Y.
+    #[serde(default)]
+    pub azimuth_degrees: f32,
+    /// 90 vertical planes .. 10 nearly flat.
+    #[serde(default = "vertical")]
+    pub dip_degrees: f32,
+    /// Mean distance between fractures (metres).
+    pub spacing: f32,
+    /// Irregular spacing (0..1).
+    #[serde(default = "half")]
+    pub jitter: f32,
+    /// How deep cracks reach in from the surface (metres). Deep cracks cut
+    /// the mass into towers and pinnacles.
+    pub depth: f32,
+    /// Crack width at depth (metres).
+    #[serde(default = "width")]
+    pub width: f32,
+    /// Extra width at the surface (metres): V-shaped gullies and couloirs.
+    #[serde(default = "one")]
+    pub flare: f32,
+    /// 1 every crack runs through .. 0 short broken cracks.
+    #[serde(default = "continuity")]
+    pub continuity: f32,
+    /// Wavy, non-planar cracks (0..1).
+    #[serde(default = "waviness")]
+    pub waviness: f32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Weathering {
+    /// Rounds edges of cracks, ledges and summits (metres).
+    #[serde(default = "rounding")]
+    pub rounding: f32,
+    /// Surface relief amplitude (metres).
+    #[serde(default = "noise")]
+    pub noise: f32,
+    /// Surface relief feature size (metres).
+    #[serde(default = "noise_scale")]
+    pub noise_scale: f32,
+}
+impl Default for Weathering {
+    fn default() -> Self {
+        Self {
+            rounding: rounding(),
+            noise: noise(),
+            noise_scale: noise_scale(),
+        }
+    }
+}
+
+/// A rock massif recipe and its placement.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Massif {
+    /// Names the output: assets `massif-<id>-<n>`, instances `<id>-<n>`.
+    pub id: String,
+    /// World position of the base centre.
+    pub position: [f32; 3],
+    #[serde(default)]
+    pub yaw_degrees: f32,
+    #[serde(default)]
+    pub seed: u64,
+    pub shape: Shape,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub strata: Option<Strata>,
+    #[serde(default)]
+    pub joints: Vec<Joints>,
+    #[serde(default)]
+    pub weathering: Weathering,
+    /// Solid kept below the base so the massif sits in the ground (metres).
+    #[serde(default = "base_depth")]
+    pub base_depth: f32,
+    /// Sampling interval (metres): smaller is finer and slower.
+    #[serde(default = "one")]
+    pub resolution: f32,
+    /// Edge of one mesh tile (metres).
+    #[serde(default = "tile")]
+    pub tile: f32,
+    /// Rock colours. With strata, each layer takes one of them.
+    #[serde(default = "palette")]
+    pub palette: Vec<[f32; 3]>,
+    #[serde(default = "yes")]
+    pub collision: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub material: Option<Box<crate::materials::Material>>,
+}
+
+fn one() -> f32 {
+    1.
+}
+fn half() -> f32 {
+    0.5
+}
+fn irregularity() -> f32 {
+    0.35
+}
+fn summits() -> f32 {
+    0.2
+}
+fn taper() -> f32 {
+    0.15
+}
+fn spires() -> u8 {
+    7
+}
+fn vertical() -> f32 {
+    90.
+}
+fn width() -> f32 {
+    0.3
+}
+fn continuity() -> f32 {
+    0.75
+}
+fn waviness() -> f32 {
+    0.3
+}
+fn rounding() -> f32 {
+    0.4
+}
+fn noise() -> f32 {
+    0.4
+}
+fn noise_scale() -> f32 {
+    5.
+}
+fn base_depth() -> f32 {
+    3.
+}
+fn tile() -> f32 {
+    32.
+}
+fn palette() -> Vec<[f32; 3]> {
+    vec![[0.55, 0.53, 0.5]]
+}
+fn yes() -> bool {
+    true
+}
+
+impl Massif {
+    pub fn validate(&self) -> Result<()> {
+        let within = |v: f32, lo: f32, hi: f32| v.is_finite() && (lo..=hi).contains(&v);
+        if self.id.is_empty()
+            || self.id.len() > 40
+            || !self
+                .id
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-')
+        {
+            return Err(invalid(
+                "Massif ID must be 1..40 ASCII letters, digits, _ or -",
+            ));
+        }
+        let s = &self.shape;
+        if !self
+            .position
+            .iter()
+            .all(|v| within(*v, -100_000., 100_000.))
+            || !self.yaw_degrees.is_finite()
+            || !within(s.height, 1., 3000.)
+            || !within(s.width, 1., 5000.)
+            || !within(s.depth, 1., 5000.)
+            || !within(s.profile, 0.2, 8.)
+            || !within(s.irregularity, 0., 1.)
+            || !within(s.summits, 0., 1.)
+            || !within(s.taper, 0., 0.9)
+            || !(1..=MAX_SPIRES).contains(&s.count)
+        {
+            return Err(invalid(
+                "Massif shape: height 1..3000, width/depth 1..5000, profile 0.2..8, irregularity/summits 0..1, taper 0..0.9, count 1..48",
+            ));
+        }
+        if let Some(t) = &self.strata
+            && (!within(t.thickness, 0.2, 500.)
+                || !within(t.jitter, 0., 1.)
+                || !within(t.dip_degrees, 0., 80.)
+                || !t.dip_azimuth_degrees.is_finite()
+                || !within(t.contrast, 0., 1.)
+                || !within(t.recess, 0., 100.)
+                || !within(t.terracing, 0., 1.))
+        {
+            return Err(invalid(
+                "Massif strata: thickness 0.2..500, jitter/contrast/terracing 0..1, dip 0..80, recess 0..100",
+            ));
+        }
+        if self.joints.len() > MAX_JOINT_SETS {
+            return Err(invalid("A massif takes at most 3 joint sets"));
+        }
+        for j in &self.joints {
+            if !j.azimuth_degrees.is_finite()
+                || !within(j.dip_degrees, 10., 90.)
+                || !within(j.spacing, 0.5, 1000.)
+                || !within(j.jitter, 0., 1.)
+                || !within(j.depth, 0.1, 3000.)
+                || !within(j.width, 0., 100.)
+                || !within(j.flare, 0., 200.)
+                || !within(j.continuity, 0., 1.)
+                || !within(j.waviness, 0., 1.)
+            {
+                return Err(invalid(
+                    "Massif joints: dip 10..90, spacing 0.5..1000, depth 0.1..3000, width 0..100, flare 0..200, jitter/continuity/waviness 0..1",
+                ));
+            }
+        }
+        let w = &self.weathering;
+        if !within(w.rounding, 0., 50.)
+            || !within(w.noise, 0., 50.)
+            || !within(w.noise_scale, 0.5, 1000.)
+            || !within(self.base_depth, 0.5, 500.)
+            || !within(self.resolution, 0.1, 50.)
+            || !within(self.tile, 4., 1024.)
+            || self.tile < 4. * self.resolution
+            || self.palette.is_empty()
+            || self.palette.len() > MAX_PALETTE
+            || !self.palette.iter().flatten().all(|c| within(*c, 0., 1.))
+        {
+            return Err(invalid(
+                "Massif: rounding/noise 0..50, noise_scale 0.5..1000, base_depth 0.5..500, resolution 0.1..50, tile 4..1024 and at least 4 resolutions, palette 1..6 colours 0..1",
+            ));
+        }
+        Ok(())
+    }
+}
+
+fn n3(p: DVec3, seed: u64, octaves: u32) -> f64 {
+    f64::from(crate::rocks::fbm(p.as_vec3(), seed, octaves))
+}
+fn unit(i: i64, seed: u64) -> f64 {
+    f64::from(crate::rocks::hash(i as i32, (i >> 32) as i32, 7, seed)) * 0.5 + 0.5
+}
+fn smoothstep(a: f64, b: f64, x: f64) -> f64 {
+    let t = ((x - a) / (b - a)).clamp(0., 1.);
+    t * t * (3. - 2. * t)
+}
+/// Polynomial smooth minimum; `k` is the blend width.
+fn smin(a: f64, b: f64, k: f64) -> f64 {
+    if k <= 0. {
+        return a.min(b);
+    }
+    let h = (k - (a - b).abs()).max(0.) / k;
+    a.min(b) - h * h * k * 0.25
+}
+fn smax(a: f64, b: f64, k: f64) -> f64 {
+    -smin(-a, -b, k)
+}
+
+struct Set {
+    normal: DVec3,
+    spacing: f64,
+    jitter: f64,
+    depth: f64,
+    width: f64,
+    flare: f64,
+    continuity: f64,
+    waviness: f64,
+    seed: u64,
+}
+
+struct Spire {
+    x: f64,
+    z: f64,
+    radius: f64,
+    height: f64,
+}
+
+/// The prepared volume in massif-local metres (base centre at the origin).
+pub struct Field {
+    form: Form,
+    rx: f64,
+    rz: f64,
+    height: f64,
+    profile: f64,
+    irregularity: f64,
+    summits: f64,
+    taper: f64,
+    strata: Option<(DVec3, Strata)>,
+    sets: Vec<Set>,
+    spires: Vec<Spire>,
+    rounding: f64,
+    noise: f64,
+    noise_scale: f64,
+    base_depth: f64,
+    seed: u64,
+    palette: usize,
+}
+
+impl Field {
+    pub fn new(m: &Massif) -> Self {
+        let s = &m.shape;
+        let seed = m.seed;
+        let strata = m.strata.clone().map(|t| {
+            let dip = f64::from(t.dip_degrees).to_radians();
+            let az = f64::from(t.dip_azimuth_degrees).to_radians();
+            let n = DVec3::new(az.cos() * dip.sin(), dip.cos(), az.sin() * dip.sin());
+            (n, t)
+        });
+        let sets = m
+            .joints
+            .iter()
+            .enumerate()
+            .map(|(i, j)| {
+                let dip = f64::from(j.dip_degrees).to_radians();
+                let az = f64::from(j.azimuth_degrees).to_radians();
+                Set {
+                    normal: DVec3::new(az.cos() * dip.sin(), dip.cos(), az.sin() * dip.sin()),
+                    spacing: f64::from(j.spacing),
+                    jitter: f64::from(j.jitter),
+                    depth: f64::from(j.depth),
+                    width: f64::from(j.width),
+                    flare: f64::from(j.flare),
+                    continuity: f64::from(j.continuity),
+                    waviness: f64::from(j.waviness),
+                    seed: seed.wrapping_add(101 + i as u64 * 31),
+                }
+            })
+            .collect();
+        let (rx, rz) = (f64::from(s.width) * 0.5, f64::from(s.depth) * 0.5);
+        let height = f64::from(s.height);
+        let mut spires = Vec::new();
+        if s.form == Form::Spires {
+            for k in 0..i64::from(s.count) {
+                let a = unit(k * 4, seed ^ 0x5151) * std::f64::consts::TAU;
+                let r = unit(k * 4 + 1, seed ^ 0x5151).sqrt() * 0.7;
+                spires.push(Spire {
+                    x: a.cos() * r * rx,
+                    z: a.sin() * r * rz,
+                    radius: rx.min(rz) * (0.1 + 0.12 * unit(k * 4 + 2, seed ^ 0x5151)),
+                    height: height * (0.5 + 0.5 * unit(k * 4 + 3, seed ^ 0x5151)),
+                });
+            }
+        }
+        Self {
+            form: s.form,
+            rx,
+            rz,
+            height,
+            profile: f64::from(s.profile),
+            irregularity: f64::from(s.irregularity),
+            summits: f64::from(s.summits),
+            taper: f64::from(s.taper),
+            strata,
+            sets,
+            spires,
+            rounding: f64::from(m.weathering.rounding),
+            noise: f64::from(m.weathering.noise),
+            noise_scale: f64::from(m.weathering.noise_scale),
+            base_depth: f64::from(m.base_depth),
+            seed,
+            palette: m.palette.len(),
+        }
+    }
+
+    /// Local box that contains every solid point, with margin.
+    pub fn bounds(&self) -> (DVec3, DVec3) {
+        let spread = 1. + 0.5 * self.irregularity;
+        let margin = self.noise + self.rounding + 2.;
+        let (x, z) = match self.form {
+            Form::Wall => (self.rx, self.rz * (1. + 0.25 * self.irregularity)),
+            _ => (self.rx * spread, self.rz * spread),
+        };
+        let top = self.height * (1. + 0.6 * self.summits);
+        (
+            DVec3::new(-x - margin, -self.base_depth - margin, -z - margin),
+            DVec3::new(x + margin, top + margin, z + margin),
+        )
+    }
+
+    fn crest(&self, x: f64, z: f64) -> f64 {
+        let h = self.height;
+        let varied = h
+            * (1.
+                + self.summits
+                    * n3(
+                        DVec3::new(x / (self.rx * 0.35), 0.5, z / (self.rz * 0.35)),
+                        self.seed ^ 0x31,
+                        2,
+                    ));
+        let along = match self.form {
+            Form::Ridge => 1. - 0.45 * (x / self.rx).powi(2),
+            _ => 1.,
+        };
+        (varied * along).max(h * 0.15)
+    }
+
+    /// Side profile: allowed fraction of the footprint radius at height `h`.
+    fn radius(&self, h: f64, top: f64) -> f64 {
+        let t = (h / top).max(0.);
+        match self.form {
+            Form::Peak | Form::Ridge | Form::Spires => 1. - t.powf(self.profile),
+            Form::Mesa => 1. - self.taper * t.powf(self.profile),
+            Form::Wall => 1. - self.taper * 2. * t.powf(self.profile),
+        }
+    }
+
+    /// Horizontal footprint distance divided by the side slope, so the
+    /// result approximates metres along the surface normal on any slope.
+    fn slanted(&self, inset: f64, hp: f64, top: f64, lobes: f64, scale: f64) -> f64 {
+        let dh = (top * 0.01).max(0.05);
+        let lower = (hp - dh).max(top * 0.02);
+        let slope = (self.radius(lower, top) - self.radius(lower + 2. * dh, top)) / (2. * dh)
+            * lobes
+            * scale;
+        inset / (1. + slope * slope).sqrt()
+    }
+
+    /// The large form, with the side profile evaluated at `hp` (terracing
+    /// moves `hp` to a layer's base so hard layers stand vertical).
+    fn form(&self, q: DVec3, hp: f64, lobes: f64, top: f64) -> f64 {
+        let scale = self.rx.min(self.rz);
+        match self.form {
+            Form::Peak | Form::Ridge => {
+                let rho = if self.form == Form::Ridge {
+                    ((q.x / self.rx).abs().powi(6) + (q.z / self.rz).powi(2)).sqrt()
+                } else {
+                    ((q.x / self.rx).powi(2) + (q.z / self.rz).powi(2)).sqrt()
+                };
+                self.slanted(
+                    (self.radius(hp, top) * lobes - rho) * scale,
+                    hp,
+                    top,
+                    lobes,
+                    scale,
+                )
+            }
+            Form::Mesa => {
+                let rho = ((q.x / self.rx).powi(2) + (q.z / self.rz).powi(2)).sqrt();
+                smin(
+                    self.slanted(
+                        (self.radius(hp, top) * lobes - rho) * scale,
+                        hp,
+                        top,
+                        lobes,
+                        scale,
+                    ),
+                    top - q.y,
+                    self.rounding * 2.,
+                )
+            }
+            Form::Wall => {
+                // Back at z = -rz; the face retreats from +rz as it rises.
+                let face = -self.rz + 2. * self.rz * self.radius(hp, top) * lobes;
+                let front = self.slanted(face - q.z, hp, top, lobes, 2. * self.rz);
+                let ends = self.rx * lobes - q.x.abs();
+                smin(
+                    smin(
+                        front,
+                        smin(ends, q.z + self.rz, self.rounding * 4.),
+                        self.rounding,
+                    ),
+                    top - q.y,
+                    self.rounding * 2.,
+                )
+            }
+            Form::Spires => {
+                let rho = ((q.x / self.rx).powi(2) + (q.z / self.rz).powi(2)).sqrt();
+                let base_top = top * 0.25;
+                let t = (hp / base_top).max(0.);
+                let mut d = ((1. - t) * lobes - rho) * scale;
+                for s in &self.spires {
+                    let t = (hp / s.height).max(0.);
+                    let r = s.radius * (1. - t.powf(self.profile.max(0.6))) * lobes;
+                    let dist = ((q.x - s.x).powi(2) + (q.z - s.z).powi(2)).sqrt();
+                    d = smax(d, r - dist, self.rounding.max(s.radius * 0.3));
+                }
+                d
+            }
+        }
+    }
+
+    /// Layer index and hardness (blended near boundaries), plus the height
+    /// offset that terracing applies.
+    fn layer(&self, q: DVec3, strata: &(DVec3, Strata)) -> (i64, f64, f64) {
+        let (n, t) = strata;
+        let thick = f64::from(t.thickness);
+        let seed = self.seed ^ 0x77;
+        let u = q.dot(*n) + 0.15 * thick * n3(q / (thick * 6.), seed, 2);
+        let boundary =
+            |k: i64| k as f64 * thick + (unit(k, seed) - 0.5) * f64::from(t.jitter) * thick * 0.8;
+        let mut k = (u / thick).floor() as i64;
+        while boundary(k) > u {
+            k -= 1;
+        }
+        while boundary(k + 1) <= u {
+            k += 1;
+        }
+        let (b0, b1) = (boundary(k), boundary(k + 1));
+        let contrast = f64::from(t.contrast);
+        let hard =
+            |i: i64| (0.5 + (unit(i, seed ^ 0x99) - 0.5) * (1. + 6. * contrast)).clamp(0., 1.);
+        let own = hard(k);
+        let band = self.rounding.max(thick * 0.08);
+        let (to_low, to_high) = (u - b0, b1 - u);
+        let blended = if to_low < to_high {
+            own + (hard(k - 1) - own) * 0.5 * (1. - smoothstep(0., band, to_low))
+        } else {
+            own + (hard(k + 1) - own) * 0.5 * (1. - smoothstep(0., band, to_high))
+        };
+        // Hard layers keep the footprint of their base, then step back in a
+        // ledge at their top: the profile height ramps back over `band`.
+        let ramp = smoothstep(b1 - band, b1, u);
+        let drop = (u - b0) * (1. - ramp);
+        (k, blended, drop * own * f64::from(t.terracing))
+    }
+
+    pub fn density(&self, q: DVec3) -> f64 {
+        let top = self.crest(q.x, q.z);
+        let lobes = 1.
+            + self.irregularity
+                * 0.5
+                * n3(
+                    DVec3::new(
+                        q.x / (self.rx * 0.55),
+                        // Mesas and walls keep their outline up the cliff.
+                        q.y / (self.height
+                            * if matches!(self.form, Form::Mesa | Form::Wall) {
+                                3.
+                            } else {
+                                0.6
+                            }),
+                        q.z / (self.rz * 0.55),
+                    ),
+                    self.seed ^ 0x11,
+                    3,
+                );
+        let mut d = if let Some(strata) = &self.strata {
+            let (_, hard, drop) = self.layer(q, strata);
+            let d = self.form(q, q.y - drop, lobes, top);
+            d - f64::from(strata.1.recess) * (1. - hard)
+        } else {
+            self.form(q, q.y, lobes, top)
+        };
+        for s in &self.sets {
+            let before = d;
+            if before < -self.rounding - 1. {
+                continue;
+            }
+            let wave = s.waviness * s.spacing * 0.25 * n3(q / (s.spacing * 1.5), s.seed, 2);
+            let along = q.dot(s.normal) + wave;
+            let k0 = (along / s.spacing).round() as i64;
+            let mut gap = f64::INFINITY;
+            let mut open = 0.;
+            for k in k0 - 1..=k0 + 1 {
+                let centre = (k as f64 + (unit(k, s.seed) - 0.5) * s.jitter) * s.spacing;
+                let dist = (along - centre).abs();
+                if dist >= gap {
+                    continue;
+                }
+                let present = if s.continuity >= 1. {
+                    1.
+                } else {
+                    let c = f64::from(crate::rocks::value_noise(
+                        (q / (s.spacing * 2.5)).as_vec3() + Vec3::splat(k as f32 * 7.31),
+                        s.seed ^ 0xc0,
+                    ));
+                    let threshold = 1. - 2. * s.continuity;
+                    smoothstep(threshold, threshold + 0.35, c)
+                };
+                gap = dist;
+                open = present;
+            }
+            if open <= 0. {
+                continue;
+            }
+            let near_surface = (1. - before / s.depth).clamp(0., 1.);
+            let w = (s.width + s.flare * near_surface) * open;
+            let crack = (gap - w * 0.5).max(before - s.depth);
+            d = smin(d, crack, self.rounding);
+        }
+        d += self.noise * n3(q / self.noise_scale, self.seed ^ 0x5a, 3);
+        d.min(q.y + self.base_depth)
+    }
+
+    pub fn normal(&self, q: DVec3, eps: f64) -> DVec3 {
+        DVec3::new(
+            self.density(q - DVec3::X * eps) - self.density(q + DVec3::X * eps),
+            self.density(q - DVec3::Y * eps) - self.density(q + DVec3::Y * eps),
+            self.density(q - DVec3::Z * eps) - self.density(q + DVec3::Z * eps),
+        )
+        .try_normalize()
+        .unwrap_or(DVec3::Y)
+    }
+
+    /// Palette index at a local point: one colour per stratum.
+    pub fn colour(&self, q: DVec3) -> usize {
+        match &self.strata {
+            Some(strata) if self.palette > 1 => {
+                let (k, _, _) = self.layer(q, strata);
+                ((unit(k, self.seed ^ 0xc010) * self.palette as f64) as usize).min(self.palette - 1)
+            }
+            _ => 0,
+        }
+    }
+}
+
+/// One mesh piece: geometry relative to `centre` (local metres) and its colour.
+pub struct Piece {
+    pub geometry: crate::meshes::Geometry,
+    pub centre: DVec3,
+    pub colour: usize,
+}
+
+/// Meshes the massif in local space. Tiles run in parallel on one lattice.
+pub fn build(m: &Massif) -> Result<(Vec<Piece>, serde_json::Value)> {
+    m.validate()?;
+    let started = std::time::Instant::now();
+    let field = Field::new(m);
+    let step = f64::from(m.resolution);
+    let (lo, hi) = field.bounds();
+    let lo = (lo / step).floor() * step;
+    let tile_cells = (f64::from(m.tile) / step).round().max(4.) as usize;
+    let span = tile_cells as f64 * step;
+    let counts = ((hi - lo) / span).ceil().as_uvec3();
+    let tiles: Vec<[u32; 3]> = (0..counts.z)
+        .flat_map(|z| (0..counts.y).flat_map(move |y| (0..counts.x).map(move |x| [x, y, z])))
+        .collect();
+    let per_tile = (tile_cells + 3).pow(3);
+    let samples = per_tile.saturating_mul(tiles.len());
+    if samples > MAX_SAMPLES {
+        return Err(invalid(format!(
+            "Massif needs about {samples} density samples (limit {MAX_SAMPLES}); raise resolution or reduce the size"
+        )));
+    }
+    let eps = step / 64.;
+    let workers = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4)
+        .clamp(1, 16);
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let results = std::sync::Mutex::new(Vec::new());
+    std::thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| {
+                loop {
+                    let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let Some(t) = tiles.get(i) else { break };
+                    let min = lo + DVec3::new(t[0] as f64, t[1] as f64, t[2] as f64) * span;
+                    let max = min + DVec3::splat(span);
+                    let result = crate::rock_wall::dual::extract_owned(
+                        |p| field.density(p),
+                        |p| field.normal(p, eps),
+                        min - DVec3::splat(step),
+                        [tile_cells + 2; 3],
+                        step,
+                        Some((min, max)),
+                    );
+                    results
+                        .lock()
+                        .unwrap()
+                        .push((i, min + DVec3::splat(span * 0.5), result));
+                }
+            });
+        }
+    });
+    let mut results = results.into_inner().unwrap();
+    results.sort_by_key(|r| r.0);
+    let mut pieces = Vec::new();
+    let (mut vertices, mut triangles) = (0usize, 0usize);
+    let mut occupied = 0;
+    for (_, centre, result) in results {
+        let (geometry, _) = result?;
+        if geometry.triangles.is_empty() {
+            continue;
+        }
+        occupied += 1;
+        // Split by colour and keep only referenced vertices.
+        let mut groups: Vec<Vec<[u32; 3]>> = vec![Vec::new(); m.palette.len()];
+        for t in &geometry.triangles {
+            let c = t
+                .iter()
+                .map(|&i| DVec3::from_array(geometry.positions[i as usize].map(f64::from)))
+                .sum::<DVec3>()
+                / 3.;
+            groups[field.colour(c)].push(*t);
+        }
+        for (colour, group) in groups.into_iter().enumerate() {
+            if group.is_empty() {
+                continue;
+            }
+            let mut map = vec![u32::MAX; geometry.positions.len()];
+            let mut positions = Vec::new();
+            let mut tris = Vec::with_capacity(group.len());
+            for t in group {
+                let t = t.map(|i| {
+                    let slot = &mut map[i as usize];
+                    if *slot == u32::MAX {
+                        *slot = positions.len() as u32;
+                        let p = DVec3::from_array(geometry.positions[i as usize].map(f64::from));
+                        positions.push((p - centre).as_vec3().to_array());
+                    }
+                    *slot
+                });
+                let [a, b, c] = t.map(|i| Vec3::from_array(positions[i as usize]));
+                if (b - a).cross(c - a).length_squared() > 0. {
+                    tris.push(t);
+                }
+            }
+            if tris.is_empty() {
+                continue;
+            }
+            vertices += positions.len();
+            triangles += tris.len();
+            if triangles > MAX_TRIANGLES {
+                return Err(invalid(
+                    "Massif exceeds 3M triangles; raise resolution or reduce the size",
+                ));
+            }
+            pieces.push(Piece {
+                geometry: crate::meshes::Geometry {
+                    positions,
+                    triangles: tris,
+                    material_edge: None,
+                    material_coordinates: None,
+                },
+                centre,
+                colour,
+            });
+        }
+    }
+    if pieces.is_empty() {
+        return Err(invalid("Massif produced no surface"));
+    }
+    let report = serde_json::json!({
+        "pieces": pieces.len(), "tiles": tiles.len(), "occupied_tiles": occupied,
+        "vertices": vertices, "triangles": triangles, "density_samples": samples,
+        "resolution_m": step, "local_bounds": [lo.to_array(), hi.to_array()],
+        "seconds": started.elapsed().as_secs_f64(), "workers": workers,
+        "extraction": "dual_contouring_tiles",
+    });
+    Ok((pieces, report))
+}
+
+/// World rotation of a massif.
+pub fn rotation(m: &Massif) -> DQuat {
+    DQuat::from_rotation_y(f64::from(m.yaw_degrees).to_radians())
+}
