@@ -36,7 +36,7 @@ pub use sources::{
 /// requirements and the status, dispel and displace effects. Version 3 adds
 /// stimuli, decision fields, cast movement, interruption, perception
 /// modifiers and player control slots.
-pub const VERSION: u16 = 3;
+pub const VERSION: u16 = 4;
 pub const SCENE_VERSION: u32 = 142;
 pub const MAX_PROGRAMS: usize = 64;
 pub const MAX_STAGES: usize = 16;
@@ -520,6 +520,32 @@ pub enum Carrier {
         pitch_degrees: f32,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         rope: Option<RopeSpec>,
+        /// Version 4: bodies launched at once, 1..16, fanned over `spread_degrees`.
+        #[serde(default = "one_u8", skip_serializing_if = "is_one_u8")]
+        count: u8,
+        #[serde(default, skip_serializing_if = "is_zero_f32")]
+        spread_degrees: f32,
+        /// Version 4: guided flight (point templates only).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        guidance: Option<Guidance>,
+        /// Version 4: stimuli along the flight and at every impact.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        flight_stimulus: Option<FlightStimulus>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        impact_stimulus: Option<Stimulus>,
+    },
+    /// Version 4: a hit volume carried along a path for a window of ticks (a
+    /// blade's swing between two animation events). Each target is hit once.
+    Sweep {
+        path: SweepPath,
+        /// Hit radius around the path, metres (to entity centres).
+        radius: f32,
+        /// Window after the stage fires, ticks.
+        #[serde(default)]
+        start_ticks: u32,
+        end_ticks: u32,
+        #[serde(default)]
+        filter: Filter,
     },
     /// A persistent volume at the selection point that pulses on whoever is inside.
     Volume {
@@ -581,6 +607,7 @@ impl Carrier {
             Self::Instant => "instant",
             Self::Ray { .. } => "ray",
             Self::Body { .. } => "body",
+            Self::Sweep { .. } => "sweep",
             Self::Assembly { .. } => "assembly",
             Self::Volume { .. } => "volume",
             Self::Aura { .. } => "aura",
@@ -589,6 +616,84 @@ impl Carrier {
             Self::Custom { name, .. } => name,
         }
     }
+}
+
+fn is_one_u8(v: &u8) -> bool {
+    *v == 1
+}
+fn is_zero_f32(v: &f32) -> bool {
+    *v == 0.
+}
+fn one_f32() -> f32 {
+    1.
+}
+
+/// Guided flight of a point body (version 4).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Guidance {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub homing: Option<HomingSpec>,
+    /// Entities it passes through before stopping, 0..16.
+    #[serde(default)]
+    pub pierce: u8,
+    /// Surfaces it bounces off, 0..16.
+    #[serde(default)]
+    pub bounce: u8,
+    /// Speed kept after a bounce, 0..1.
+    #[serde(default = "one_f32")]
+    pub restitution: f32,
+    /// Flies back to the caster after this many ticks (or at the first wall);
+    /// removed when it arrives.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub return_after_ticks: Option<u32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct HomingSpec {
+    /// `target`: the selection's first target, frozen at cast and followed;
+    /// `point`: the selection point.
+    #[serde(default)]
+    pub to: HomingTo,
+    /// Maximum turn, degrees per second (0..3600).
+    pub turn_degrees_per_second: f32,
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum HomingTo {
+    #[default]
+    Target,
+    Point,
+}
+
+/// A stimulus repeated along a flight.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct FlightStimulus {
+    pub stimulus: Stimulus,
+    pub every_ticks: u32,
+}
+
+/// Where a sweep's volume is each tick.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum SweepPath {
+    /// An arc around the caster, from one yaw to another relative to the aim
+    /// (positive turns +Z toward +X), at `reach` metres and `height` above its
+    /// centre.
+    Arc {
+        from_degrees: f32,
+        to_degrees: f32,
+        reach: f32,
+        #[serde(default)]
+        height: f32,
+    },
+    /// A socket of the caster (a hand), turned with the aim.
+    Socket { name: String },
+    /// A mechanics body (an assembly part such as a nunchaku head).
+    Body { id: String },
 }
 
 /// A link from the caster (a socket, or its centre) to one part of a launched assembly.
@@ -868,6 +973,30 @@ impl Document {
         self.statuses.iter().find(|s| s.id == id)
     }
     /// Uses version-2 pieces.
+    /// Version-4 carriers: sweeps, several bodies, guidance, flight stimuli.
+    pub fn uses_flight(&self) -> bool {
+        self.programs
+            .iter()
+            .flat_map(|p| &p.stages)
+            .any(|s| match &s.carrier {
+                Carrier::Sweep { .. } => true,
+                Carrier::Body {
+                    count,
+                    spread_degrees,
+                    guidance,
+                    flight_stimulus,
+                    impact_stimulus,
+                    ..
+                } => {
+                    *count != 1
+                        || *spread_degrees != 0.
+                        || guidance.is_some()
+                        || flight_stimulus.is_some()
+                        || impact_stimulus.is_some()
+                }
+                _ => false,
+            })
+    }
     pub fn uses_sources(&self) -> bool {
         !self.sources.is_empty()
             || !self.patches.is_empty()
@@ -913,11 +1042,12 @@ impl Document {
         if !(1..=VERSION).contains(&self.version)
             || (self.version < 2 && self.uses_sources())
             || (self.version < 3 && senses::uses(self))
+            || (self.version < 4 && self.uses_flight())
             || self.programs.len() > MAX_PROGRAMS
             || self.grants.len() > MAX_GRANTS
         {
             return Err(invalid(
-                "Programs version1..3 (sources, patches, statuses and their effects need 2; stimuli, decision, cast movement, interruption, perception and controls need 3), programs<=64, grants<=64",
+                "Programs version1..4 (sources, patches, statuses and their effects need 2; stimuli, decision, cast movement, interruption, perception and controls need 3; sweeps, multiple bodies, guidance and flight stimuli need 4), programs<=64, grants<=64",
             ));
         }
         let mut ids = BTreeSet::new();
