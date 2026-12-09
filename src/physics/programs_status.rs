@@ -275,7 +275,9 @@ impl Simulation {
             }
             self.program_variant(base, &patches)?;
         }
-        self.programs.restore(saved)
+        self.programs.restore(saved)?;
+        self.restore_forms();
+        Ok(())
     }
 
     /// Why an actor's statuses or requirements stop this program, if they do.
@@ -408,6 +410,23 @@ impl Simulation {
                 instigator,
             );
         } else {
+            if let Some(size) = def
+                .form
+                .as_ref()
+                .filter(|f| f.collider)
+                .and_then(|f| f.size)
+                && self.actor_size(target) != Some(size)
+                && !self.form_fits(target, size)
+            {
+                self.status_event(
+                    EventKind::StatusRefused,
+                    target,
+                    &def.id,
+                    Some("no_space".into()),
+                    instigator,
+                );
+                return false;
+            }
             if self.programs.statuses.len() >= pg::sources::MAX_STATUS_INSTANCES {
                 self.status_event(
                     EventKind::StatusRefused,
@@ -722,12 +741,7 @@ impl Simulation {
         let &h = self.handles.get(actor)?;
         let collider = *self.bodies[h].colliders().first()?;
         let shape = self.colliders[collider].shared_shape().clone();
-        let half = self
-            .scene
-            .entities
-            .iter()
-            .find(|e| e.id == actor)
-            .map_or(0.9, |e| e.transform.size[1] * 0.5);
+        let half = self.actor_size(actor).map_or(0.9, |s| s[1] * 0.5);
         let mechanics = self.mechanics.rapier_bodies();
         let predicate = |_: ColliderHandle, c: &Collider| {
             c.parent().is_none_or(|b| b != h && !mechanics.contains(&b))
@@ -794,11 +808,7 @@ impl Simulation {
         }
     }
     fn half_height(&self, actor: &str) -> f32 {
-        self.scene
-            .entities
-            .iter()
-            .find(|e| e.id == actor)
-            .map_or(0.9, |e| e.transform.size[1] * 0.5)
+        self.actor_size(actor).map_or(0.9, |s| s[1] * 0.5)
     }
     /// Gravity statuses on actors that are dynamic bodies (not walking
     /// character controllers): scale their gravity, restore it afterwards.

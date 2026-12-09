@@ -2016,7 +2016,9 @@ impl Engine {
                     // A form or a status tint changes how the entity is drawn.
                     if let Some((s, c)) = self.simulation.entity_visual(&e.id) {
                         if let Some(s) = s {
-                            position[1] += (s[1] - size[1]) * 0.5;
+                            // Feet on the collider: its own size, or a form's.
+                            let body = self.simulation.actor_size(&e.id).unwrap_or(size);
+                            position[1] += (s[1] - body[1]) * 0.5;
                             size = s;
                         }
                         color = c.unwrap_or(color);
