@@ -576,6 +576,28 @@ impl Simulation {
         };
         self.influence.level(holder, b, &store).map(|l| l.0)
     }
+    /// Level and capacity of one of a holder's bars.
+    pub(crate) fn influence_level_capacity(
+        &self,
+        holder: &HolderRef,
+        bar: &str,
+    ) -> Option<(i64, i64)> {
+        let c = self.influence.compiled.clone()?;
+        let b = *c.bar_index.get(bar)?;
+        let positions = BTreeMap::new();
+        let bodies = self.influence_bodies(&[]);
+        let store = AdapterRead {
+            inner: SimStoreRead {
+                positions: &positions,
+                bodies: &bodies,
+                scene: &self.scene,
+            },
+            actors: &self.actors,
+            vitality: &self.vitality,
+            abilities: &self.abilities,
+        };
+        self.influence.level(holder, b, &store).map(|l| (l.0, l.1))
+    }
     /// Pay `(bar name, units)` costs from a holder's bars, all or nothing.
     pub(crate) fn pay_influence(&mut self, holder: &HolderRef, costs: &[(String, i64)]) -> bool {
         let Some(c) = self.influence.compiled.clone() else {

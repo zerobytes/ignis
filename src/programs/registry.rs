@@ -215,6 +215,12 @@ pub enum Action {
     },
     Stimulus(super::Stimulus),
     Interrupt,
+    /// Units between two bars of each target; None moves all that fits.
+    Transfer {
+        from: String,
+        to: String,
+        amount: Option<i64>,
+    },
 }
 /// A displacement with its numbers evaluated.
 #[derive(Clone, Debug)]
@@ -324,7 +330,8 @@ impl Registry {
             .effect_kind("dispel", Arc::new(DispelKind))
             .effect_kind("displace", Arc::new(DisplaceKind))
             .effect_kind("stimulus", Arc::new(StimulusKind))
-            .effect_kind("interrupt", Arc::new(InterruptKind));
+            .effect_kind("interrupt", Arc::new(InterruptKind))
+            .effect_kind("transfer", Arc::new(TransferKind));
         r
     }
 }
@@ -527,6 +534,8 @@ struct BodyParams {
     #[serde(default)]
     scatter_degrees: f32,
     #[serde(default)]
+    scatter: Option<Value>,
+    #[serde(default)]
     guidance: Option<super::Guidance>,
     #[serde(default)]
     flight_stimulus: Option<super::FlightStimulus>,
@@ -542,6 +551,9 @@ impl CarrierKind for BodyKind {
     fn compile(&self, params: &serde_json::Value, scene: &Scene) -> Result<Arc<dyn CarrierOp>> {
         let p: BodyParams = parse(params, "Body carrier")?;
         p.speed.validate(0)?;
+        if let Some(s) = &p.scatter {
+            s.validate(0)?;
+        }
         let m = &scene.mechanics;
         let template = m.template(&p.template);
         let rope_ok = p.rope.as_ref().is_none_or(|r| {
@@ -603,6 +615,9 @@ impl CarrierOp for Body {
             dir = flat * a.cos() + Vec3::Y * a.sin();
         }
         let speed = p.speed.eval(cx.value).clamp(0., 2000.) as f32;
+        let scatter = (p.scatter_degrees
+            + p.scatter.as_ref().map_or(0., |s| s.eval(cx.value) as f32))
+        .clamp(0., 45.);
         let mut bodies = vec![];
         for k in 0..p.count {
             // Fanned evenly around the aim; a full circle leaves no double at the ends.
@@ -615,12 +630,12 @@ impl CarrierOp for Body {
             };
             let mut direction = glam::Quat::from_rotation_y(yaw.to_radians()) * dir;
             // Scatter: a random deviation inside a cone, from the execution's stream.
-            if p.scatter_degrees > 0.
+            if scatter > 0.
                 && let Some(rng) = cx.value.rng
             {
                 let spin = (crate::influence::value::next_unit(rng) * std::f64::consts::TAU) as f32;
-                let off = (crate::influence::value::next_unit(rng).sqrt() as f32)
-                    * p.scatter_degrees.to_radians();
+                let off =
+                    (crate::influence::value::next_unit(rng).sqrt() as f32) * scatter.to_radians();
                 let side = direction.cross(Vec3::Y).normalize_or(Vec3::X);
                 let axis = glam::Quat::from_axis_angle(direction, spin) * side;
                 direction = glam::Quat::from_axis_angle(axis, off) * direction;
@@ -1050,6 +1065,45 @@ impl EffectOp for Reel {
         out.push(Action::Reel {
             stage: self.0.stage.clone(),
             speed: self.0.speed,
+        });
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TransferParams {
+    from: String,
+    to: String,
+    #[serde(default)]
+    amount: Option<Value>,
+}
+struct TransferKind;
+struct Transfer(TransferParams);
+impl EffectKind for TransferKind {
+    fn compile(&self, params: &serde_json::Value, scene: &Scene) -> Result<Arc<dyn EffectOp>> {
+        let p: TransferParams = parse(params, "Transfer effect")?;
+        if let Some(a) = &p.amount {
+            a.validate(0)?;
+        }
+        let known = |b: &str| scene.influence.bars.iter().any(|x| x.id == b);
+        if p.from == p.to || !known(&p.from) || !known(&p.to) {
+            return Err(invalid(
+                "Transfer effect: two different bars of the scene's influence",
+            ));
+        }
+        Ok(Arc::new(Transfer(p)))
+    }
+}
+impl EffectOp for Transfer {
+    fn actions(&self, cx: &EmitContext<'_>, out: &mut Vec<Action>) {
+        out.push(Action::Transfer {
+            from: self.0.from.clone(),
+            to: self.0.to.clone(),
+            amount: self
+                .0
+                .amount
+                .as_ref()
+                .map(|a| crate::influence::value::units(a.eval(cx))),
         });
     }
 }
