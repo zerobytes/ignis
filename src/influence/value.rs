@@ -50,6 +50,25 @@ pub enum Value {
         min: f64,
         max: f64,
     },
+    /// Programs version 6: piecewise-linear curve of `input` through `points`
+    /// (`[x, y]`, x increasing, 2..16), flat beyond the ends.
+    Curve {
+        input: Box<Value>,
+        points: Vec<[f64; 2]>,
+    },
+    /// Programs version 6: uniform in `min..max` from the execution's random
+    /// stream (the midpoint outside programs).
+    Random {
+        min: f64,
+        max: f64,
+    },
+    /// Programs version 6: `then` with probability `chance` (clamped 0..1)
+    /// from the execution's random stream, else `otherwise` (a critical hit).
+    Chance {
+        chance: Box<Value>,
+        then: Box<Value>,
+        otherwise: Box<Value>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
@@ -68,6 +87,14 @@ pub enum ContextName {
     Magnitude,
     /// Units applied by the previous stage of a program (life steal; 0 elsewhere).
     Previous,
+    /// Programs version 6: metres from the caster to the target (0 elsewhere).
+    CasterDistance,
+    /// Programs version 6: metres from the delivery point (an explosion's
+    /// centre) to the target (0 elsewhere).
+    PointDistance,
+    /// Programs version 6: where on the target's height the delivery point is,
+    /// 0 at the feet and 1 at the top (a headshot zone; 0.5 elsewhere).
+    HitHeight,
 }
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
@@ -91,6 +118,56 @@ pub struct EmitContext<'a> {
     pub program: [f64; 3],
     /// Parameter set of the source that granted the program.
     pub params: Option<&'a BTreeMap<String, f64>>,
+    /// Programs: caster distance, point distance and hit height (see `ContextName`).
+    pub geometry: [f64; 3],
+    /// Programs: the execution's random stream.
+    pub rng: Option<&'a std::cell::Cell<u64>>,
+}
+
+/// Whether a serialized document holds a version-6 value anywhere.
+pub fn json_uses_rich(v: &serde_json::Value) -> bool {
+    match v {
+        serde_json::Value::Object(m) => {
+            let kind = m.get("kind").and_then(|k| k.as_str());
+            let name = m.get("name").and_then(|k| k.as_str());
+            matches!(kind, Some("curve" | "random" | "chance"))
+                || (kind == Some("context")
+                    && matches!(
+                        name,
+                        Some("caster_distance" | "point_distance" | "hit_height")
+                    ))
+                || m.values().any(json_uses_rich)
+        }
+        serde_json::Value::Array(a) => a.iter().any(json_uses_rich),
+        _ => false,
+    }
+}
+
+/// Next number in 0..1 from a splitmix64 stream.
+pub fn next_unit(state: &std::cell::Cell<u64>) -> f64 {
+    let s = state.get().wrapping_add(0x9e37_79b9_7f4a_7c15);
+    state.set(s);
+    let mut z = s;
+    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    z ^= z >> 31;
+    (z >> 11) as f64 / (1u64 << 53) as f64
+}
+
+impl Value {
+    /// Whether it uses anything of programs version 6.
+    pub fn is_rich(&self) -> bool {
+        match self {
+            Self::Curve { .. } | Self::Random { .. } | Self::Chance { .. } => true,
+            Self::Context { name } => matches!(
+                name,
+                ContextName::CasterDistance | ContextName::PointDistance | ContextName::HitHeight
+            ),
+            Self::Product { terms } | Self::Sum { terms } => terms.iter().any(Self::is_rich),
+            Self::Power { base: v, .. } | Self::Clamp { value: v, .. } => v.is_rich(),
+            _ => false,
+        }
+    }
 }
 
 /// Round to the nearest unit and saturate to 0..LIMIT.
@@ -131,12 +208,33 @@ impl Value {
                 value.validate(depth + 1)?;
                 min.is_finite() && max.is_finite() && min <= max
             }
+            Self::Curve { input, points } => {
+                input.validate(depth + 1)?;
+                (2..=16).contains(&points.len())
+                    && points
+                        .iter()
+                        .all(|p| p[0].is_finite() && p[1].is_finite() && p[1].abs() <= 1e15)
+                    && points.windows(2).all(|w| w[0][0] < w[1][0])
+            }
+            Self::Random { min, max } => {
+                min.is_finite() && max.is_finite() && min <= max && max.abs() <= 1e15
+            }
+            Self::Chance {
+                chance,
+                then,
+                otherwise,
+            } => {
+                chance.validate(depth + 1)?;
+                then.validate(depth + 1)?;
+                otherwise.validate(depth + 1)?;
+                true
+            }
         };
         if ok {
             Ok(())
         } else {
             Err(invalid(
-                "Value: finite literals, 1..8 terms, |exponent|<=8, min<=max",
+                "Value: finite literals, 1..8 terms, |exponent|<=8, min<=max, curves of 2..16 points with increasing x",
             ))
         }
     }
@@ -153,6 +251,9 @@ impl Value {
                     ContextName::Charge => cx.program[0],
                     ContextName::Magnitude => cx.program[1],
                     ContextName::Previous => cx.program[2],
+                    ContextName::CasterDistance => cx.geometry[0],
+                    ContextName::PointDistance => cx.geometry[1],
+                    ContextName::HitHeight => cx.geometry[2],
                 }
             }
             Self::Attribute { name, of, default } => {
@@ -172,6 +273,41 @@ impl Value {
             Self::Sum { terms } => terms.iter().map(|t| t.eval(cx)).sum(),
             Self::Power { base, exponent } => base.eval(cx).powf(*exponent),
             Self::Clamp { value, min, max } => value.eval(cx).clamp(*min, *max),
+            Self::Curve { input, points } => {
+                let x = input.eval(cx);
+                let first = points[0];
+                let last = points[points.len() - 1];
+                if x <= first[0] {
+                    first[1]
+                } else if x >= last[0] {
+                    last[1]
+                } else {
+                    points
+                        .windows(2)
+                        .find(|w| x <= w[1][0])
+                        .map_or(last[1], |w| {
+                            let t = (x - w[0][0]) / (w[1][0] - w[0][0]);
+                            w[0][1] + (w[1][1] - w[0][1]) * t
+                        })
+                }
+            }
+            Self::Random { min, max } => match cx.rng {
+                Some(r) => min + (max - min) * next_unit(r),
+                None => (min + max) * 0.5,
+            },
+            Self::Chance {
+                chance,
+                then,
+                otherwise,
+            } => {
+                let p = chance.eval(cx).clamp(0., 1.);
+                let hit = cx.rng.is_some_and(|r| next_unit(r) < p);
+                if hit {
+                    then.eval(cx)
+                } else {
+                    otherwise.eval(cx)
+                }
+            }
         };
         if v.is_finite() { v } else { 0. }
     }

@@ -24,7 +24,7 @@ pub mod value;
 pub use pipeline::{Hooks, Work, Works};
 pub use value::Value;
 
-pub const VERSION: u16 = 1;
+pub const VERSION: u16 = 2;
 pub const SCENE_VERSION: u32 = 141;
 pub const MAX_NATURES: usize = 128;
 pub const MAX_BARS: usize = 64;
@@ -276,6 +276,16 @@ pub enum Reception {
         #[serde(default = "hundred")]
         percent: f64,
     },
+    /// Version 2: armour from the target's profile attribute `armor`, less the
+    /// instigator's (or causer's) attribute `penetration`, keeps
+    /// `scale / (scale + armour)` of the amount.
+    Armor {
+        armor: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        penetration: Option<String>,
+        #[serde(default = "hundred")]
+        scale: f64,
+    },
     Custom {
         name: String,
         #[serde(default)]
@@ -290,6 +300,7 @@ impl Reception {
             Self::Immune {} => "immune",
             Self::Convert { .. } => "convert",
             Self::Reflect { .. } => "reflect",
+            Self::Armor { .. } => "armor",
             Self::Custom { name, .. } => name,
         }
     }
@@ -718,6 +729,11 @@ impl Document {
         if scene.version < SCENE_VERSION {
             return Err(invalid("Influence requires scene141"));
         }
+        if serde_json::to_value(self).is_ok_and(|v| value::json_uses_rich(&v)) {
+            return Err(invalid(
+                "Influence documents cannot use curves, random, chance or program geometry values; programs version 6 can",
+            ));
+        }
         let compiled = Compiled::new(self)?;
         for h in &self.holders {
             let profile = &compiled.profiles[compiled.profile_index[&h.profile] as usize];
@@ -909,14 +925,20 @@ pub fn empty() -> &'static Compiled {
 
 impl Compiled {
     pub fn new(d: &Document) -> Result<Self> {
-        if d.version != VERSION
+        let armor = d
+            .profiles
+            .iter()
+            .flat_map(|p| &p.reception)
+            .any(|r| matches!(r.operation, Reception::Armor { .. }));
+        if !(1..=VERSION).contains(&d.version)
+            || (d.version < 2 && armor)
             || d.natures.len() > MAX_NATURES
             || d.bars.len() > MAX_BARS
             || d.profiles.len() > MAX_PROFILES
             || d.holders.len() > MAX_HOLDERS
         {
             return Err(invalid(
-                "Influence version1, natures<=128, bars<=64, profiles<=64, holders<=1024",
+                "Influence version1..2 (armor needs 2), natures<=128, bars<=64, profiles<=64, holders<=1024",
             ));
         }
         // Natures: unique, dotted, parents registered first.

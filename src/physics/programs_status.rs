@@ -289,6 +289,7 @@ impl Simulation {
             source: None,
             status: Some(status.to_string()),
             aim: None,
+            seed: None,
         });
         if self.programs.delivering_chain > 0 {
             let sequence = self.programs.sequence;
@@ -474,6 +475,8 @@ impl Simulation {
             target: attributes.1.as_ref(),
             program: [0., f64::from(s.stacks), 0.],
             params: None,
+            geometry: [0.; 3],
+            rng: None,
         };
         let raw: Vec<RawComponent> = pulse
             .components
@@ -700,6 +703,7 @@ impl Simulation {
             source: None,
             status: None,
             aim: None,
+            seed: None,
         });
     }
 
