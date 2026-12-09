@@ -27,6 +27,8 @@ mod fields;
 mod forms;
 #[path = "programs_items.rs"]
 mod items;
+#[path = "programs_npc.rs"]
+mod npc;
 #[path = "programs_reactions.rs"]
 mod reactions;
 #[path = "programs_senses.rs"]
@@ -272,6 +274,15 @@ pub(crate) struct Runtime {
     pub(crate) inventories: BTreeMap<String, items::Inventory>,
     #[serde(default)]
     pub(crate) built: u64,
+    /// Version 15: NPC activations waiting for their outcome, and when each
+    /// NPC control slot may try again after a refusal.
+    #[serde(default)]
+    npc_requests: Vec<npc::NpcRequest>,
+    #[serde(default)]
+    pub(crate) npc_retry: BTreeMap<String, BTreeMap<u8, u64>>,
+    /// Heal targets held for support groups (cooperation `reserve_support`).
+    #[serde(default)]
+    pub(crate) npc_leases: Vec<npc::NpcLease>,
     /// Version 14: actors whose collider a form resized.
     #[serde(default)]
     pub(crate) resized: BTreeMap<String, forms::Resized>,
@@ -996,9 +1007,11 @@ impl Simulation {
         self.program_automatic();
         at = self.programs.profile.record(4, at);
         let requests = std::mem::take(&mut self.programs.pending);
+        let from = self.programs.sequence;
         for request in requests {
             self.program_request(request);
         }
+        self.npc_retries(from);
         at = self.programs.profile.record(5, at);
         self.program_timers();
         self.cast_movement();

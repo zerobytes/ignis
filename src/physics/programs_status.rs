@@ -113,7 +113,7 @@ impl Simulation {
             .filter(move |s| s.target == actor)
             .map(|s| (s, self.status_def(s.status)))
     }
-    fn status_tags(&self, actor: &str) -> Vec<String> {
+    pub(super) fn status_tags(&self, actor: &str) -> Vec<String> {
         self.statuses_of(actor)
             .flat_map(|(_, d)| d.tags.iter().cloned())
             .collect()
