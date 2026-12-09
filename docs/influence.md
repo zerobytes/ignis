@@ -22,7 +22,7 @@ sem ele carregam e se comportam como antes; ele é omitido ao salvar quando vazi
 | `natures` | Naturezas registradas pelo jogo, hierárquicas por ponto. `elemental.gelo` exige `elemental` registrado antes. Até 128 |
 | `bars` | Definições de barra: `id` livre, `storage`, `capacity`, `initial`, `scale`, `rate`, `thresholds`. Até 64 |
 | `profiles` | Perfis: barras, rotas, recepção, modificadores de emissão, interface, camadas, atributos e emissores. Até 64 |
-| `holders` | Quem tem qual perfil: `entity` (qualquer entidade da cena, ator ou objeto), `body` (instância da mecânica), `body_tag` (todo corpo cujo template tem a tag) ou `medium` |
+| `holders` | Quem tem qual perfil: `entity` (qualquer entidade da cena, ator ou objeto), `body` (instância da mecânica), `body_tag` (todo corpo cujo template tem a tag), `medium` ou, na versão 3 do documento, `template` (todo ator que nasce daquele template de NPC, por gerador ou invocação) |
 | `stages` | Ordem das etapas de transformação por nome registrado. Ausente usa o padrão da engine |
 
 ### Barras

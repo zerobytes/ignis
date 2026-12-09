@@ -186,6 +186,13 @@ impl Runtime {
         self.holder_index(r, store)
             .map(|h| &c.holders[h].attributes)
     }
+    /// Give a spawned entity the holder of its template (fresh bars).
+    pub fn adopt(&mut self, r: HolderRef, holder: usize) {
+        if let Some(c) = self.compiled.clone() {
+            self.touched = true;
+            self.holders.insert(r, Self::fresh(&c, holder as u16));
+        }
+    }
     /// Instantiate a body or medium holder on first use.
     pub fn ensure(&mut self, r: &HolderRef, store: &dyn Store) -> bool {
         if self.holders.contains_key(r) {

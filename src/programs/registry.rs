@@ -95,6 +95,8 @@ pub struct ThrowSpec<'a> {
     pub speed: f32,
     pub rope: Option<(&'a str, Option<f32>)>,
     pub guidance: Option<ThrowGuidance>,
+    /// A fixed body facing `direction` (a wall).
+    pub fixed: bool,
 }
 
 /// Guided flight resolved at launch.
@@ -133,6 +135,9 @@ pub enum Persist {
         filter: Filter,
         /// Fixed centre, or the entity it follows.
         anchor: std::result::Result<Vec3, String>,
+        /// A trap: checks left before it is armed, and uses left.
+        #[serde(default)]
+        trap: Option<(u32, u8)>,
     },
     Chain {
         jumps: u8,
@@ -215,6 +220,13 @@ pub enum Action {
     },
     Stimulus(super::Stimulus),
     Interrupt,
+    /// Actors spawned from an NPC template around the delivery point.
+    Summon {
+        template: String,
+        count: u8,
+        ticks: u32,
+        limit: u8,
+    },
     /// Units between two bars of each target; None moves all that fits.
     Transfer {
         from: String,
@@ -331,7 +343,8 @@ impl Registry {
             .effect_kind("displace", Arc::new(DisplaceKind))
             .effect_kind("stimulus", Arc::new(StimulusKind))
             .effect_kind("interrupt", Arc::new(InterruptKind))
-            .effect_kind("transfer", Arc::new(TransferKind));
+            .effect_kind("transfer", Arc::new(TransferKind))
+            .effect_kind("summon", Arc::new(SummonKind));
         r
     }
 }
@@ -536,6 +549,8 @@ struct BodyParams {
     #[serde(default)]
     scatter: Option<Value>,
     #[serde(default)]
+    fixed: bool,
+    #[serde(default)]
     guidance: Option<super::Guidance>,
     #[serde(default)]
     flight_stimulus: Option<super::FlightStimulus>,
@@ -590,6 +605,13 @@ impl CarrierKind for BodyKind {
             || !bounded(p.spread_degrees, 0., 360.)
             || !bounded(p.scatter_degrees, 0., 45.)
             || (p.count > 1 && p.rope.is_some())
+            || (p.fixed
+                && (p.count > 1
+                    || p.rope.is_some()
+                    || p.guidance.is_some()
+                    || !template.is_some_and(|t| {
+                        t.representation == crate::mechanics::Representation::Rigid
+                    })))
             || !guidance_ok
             || !stimuli_ok
         {
@@ -669,6 +691,7 @@ impl CarrierOp for Body {
                 speed,
                 rope: p.rope.as_ref().map(|r| (r.template.as_str(), r.length)),
                 guidance,
+                fixed: p.fixed,
             })?;
             bodies.push(id);
         }
@@ -844,6 +867,8 @@ struct VolumeParams {
     on_target: bool,
     #[serde(default)]
     filter: Filter,
+    #[serde(default)]
+    trap: Option<super::Trap>,
 }
 struct VolumeKind {
     aura: bool,
@@ -860,9 +885,11 @@ impl CarrierKind for VolumeKind {
             || !(1..=3600).contains(&p.pulses)
             || (!self.aura && p.on_target)
             || !(1..=super::MAX_TARGETS as u8).contains(&p.filter.max_targets)
+            || p.trap
+                .is_some_and(|t| self.aura || !(1..=32).contains(&t.uses) || t.arm_checks > 36_000)
         {
             return Err(invalid(
-                "Volume/aura carrier: every1..36000 ticks, pulses1..3600, max_targets1..32; on_target only for auras",
+                "Volume/aura carrier: every1..36000 ticks, pulses1..3600, max_targets1..32; on_target only for auras; traps only for volumes, uses1..32, arm_checks<=36000",
             ));
         }
         let shape = registry().shape(&p.shape)?;
@@ -900,6 +927,7 @@ impl CarrierOp for Volume {
                 shape: self.shape.clone(),
                 filter: self.p.filter.clone(),
                 anchor,
+                trap: self.p.trap.map(|t| (t.arm_checks, t.uses)),
             },
         })
     }
@@ -1065,6 +1093,44 @@ impl EffectOp for Reel {
         out.push(Action::Reel {
             stage: self.0.stage.clone(),
             speed: self.0.speed,
+        });
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SummonParams {
+    template: String,
+    #[serde(default = "one_u8")]
+    count: u8,
+    ticks: u32,
+    #[serde(default)]
+    limit: u8,
+}
+struct SummonKind;
+struct Summon(SummonParams);
+impl EffectKind for SummonKind {
+    fn compile(&self, params: &serde_json::Value, scene: &Scene) -> Result<Arc<dyn EffectOp>> {
+        let p: SummonParams = parse(params, "Summon effect")?;
+        if !scene.npc_templates.iter().any(|t| t.id == p.template)
+            || !(1..=8).contains(&p.count)
+            || !(1..=360_000).contains(&p.ticks)
+            || p.limit > 32
+        {
+            return Err(invalid(
+                "Summon effect: an NPC template of the scene, count1..8, ticks1..360000, limit<=32",
+            ));
+        }
+        Ok(Arc::new(Summon(p)))
+    }
+}
+impl EffectOp for Summon {
+    fn actions(&self, _: &EmitContext<'_>, out: &mut Vec<Action>) {
+        out.push(Action::Summon {
+            template: self.0.template.clone(),
+            count: self.0.count,
+            ticks: self.0.ticks,
+            limit: self.0.limit,
         });
     }
 }

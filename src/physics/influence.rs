@@ -119,13 +119,36 @@ impl Simulation {
         });
         self.influence.mechanics_cursor = self.mechanics.sequence;
     }
+    /// A spawned actor takes the holder of its template, when the document has one.
+    pub(crate) fn influence_adopt_spawn(&mut self, id: &str, template: usize) {
+        let Some(t) = self.scene.npc_templates.get(template) else {
+            return;
+        };
+        if let Some(h) = self
+            .influence
+            .compiled
+            .as_ref()
+            .and_then(|c| c.template_holder(&t.id))
+        {
+            self.influence.adopt(HolderRef::Entity(id.to_string()), h);
+        }
+    }
     pub(crate) fn influence_positions(&self) -> BTreeMap<String, Vec3> {
         let mut out = BTreeMap::new();
         let Some(c) = self.influence.compiled.as_ref() else {
             return out;
         };
-        for h in &c.holders {
-            if let Subject::Entity { id } = &h.subject {
+        // Declared entity holders, then spawned ones that took a template's.
+        let spawned = self.influence.holders.keys().filter_map(|h| match h {
+            HolderRef::Entity(id) if c.entity_holder(id).is_none() => Some(id),
+            _ => None,
+        });
+        let declared = c.holders.iter().filter_map(|h| match &h.subject {
+            Subject::Entity { id } => Some(id),
+            _ => None,
+        });
+        for id in declared.chain(spawned) {
+            {
                 let p = match self.handles.get(id) {
                     Some(handle) => {
                         let t = self.bodies[*handle].translation();

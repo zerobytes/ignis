@@ -1,4 +1,4 @@
-# Programas de habilidade — Marcos 2, 5, 6, 7, 8, 9, 10 e 11 (cena 142, programas versão 8)
+# Programas de habilidade — Marcos 2, 5 a 12 (cena 142, programas versão 9)
 
 Este é o contrato implementado da camada L4 do [design de habilidades](design/abilities-architecture.md).
 Uma habilidade, um uso de item, um perigo ou uma interação são o mesmo objeto: um **programa**,
@@ -753,6 +753,62 @@ Medi pelo MCP o desvio médio de cinco balas:
 | Mirando | 0,4° | 1,0° |
 
 Roda com `python3 scripts/show_demo.py shooting`.
+
+## Invocações, muros e armadilhas — Marco 12 (versão 9)
+
+### Invocação
+
+O efeito `summon {template, count = 1, ticks, limit = 0}` cria `count` atores de um template de NPC
+da cena (`npc_templates`) em volta do ponto da entrega:
+
+- os atores nascem no chão do lançador e ficam do lado dele (a facção do lançador);
+- quando um lugar está ocupado, a engine tenta anéis mais largos;
+- usam a capacidade de NPCs da cena;
+- saem quando o tempo acaba (`expired`), quando morrem (`died`) ou quando o lançador morre
+  (`owner_gone`);
+- com `limit`, invocações além do limite do mesmo programa e lançador tiram as mais antigas
+  (`limit`).
+
+Eventos:
+
+- `summoned`: `targets` são os atores novos;
+- `dismissed`: `reason` diz por que o ator saiu;
+- `rejected` com `summon:<motivo>`: quando nenhum lugar serviu ou a capacidade acabou.
+
+As invocações são salvas no checkpoint e no save portátil, com a facção.
+
+Para levar barras e perfil, o documento de influência (versão 3) aceita
+`holder {subject: {kind: template, id}}`. Todo ator que nasce desse template, por gerador ou por
+invocação, recebe o perfil quando aparece.
+
+### Muro
+
+O portador `body` aceita `fixed: true`: o corpo nasce fixo, virado para a mira, e só vale para
+templates rígidos, um corpo e sem corda. O `lifetime_ticks` do template é a duração do muro. O
+muro bloqueia corpos e projéteis.
+
+### Armadilha
+
+O portador `volume` aceita `trap {arm_checks, uses = 1}`:
+
+- o volume verifica a cada `every_ticks`, por `pulses` verificações;
+- as primeiras `arm_checks` verificações só armam;
+- depois disso, entrega apenas quando há alguém que o filtro aceita dentro;
+- cada entrega gasta um uso, e sem usos a armadilha some.
+
+Com `relation: hostile`, os aliados e as invocações do lançador passam por cima sem disparar.
+
+### Demo
+
+[`examples/program-summons.scene.json`](../examples/program-summons.scene.json) mostra:
+
+- dois lobos invocados, com o limite de 3 tirando o mais antigo;
+- um muro que segura a flecha do orc e some depois de 5 s;
+- uma armadilha que pega o orc quando ele avança;
+- uma armadilha embaixo de um orc parado, que só dispara depois de armar;
+- os lobos indo embora quando o tempo acaba.
+
+Roda com `python3 scripts/show_demo.py summons`.
 
 ## MCP
 
