@@ -1,0 +1,113 @@
+# Performance baseline (editable world, step 1)
+
+Step 1 of the [editable world roadmap](editable-world-roadmap.md): measure
+before changing architecture. Measured on 10 December 2026, Apple M4 Pro,
+release build, through MCP.
+
+## How to measure
+
+- `inspect_performance` (optional `"reset": true`): wall time per phase of the
+  60 Hz simulation tick (last, mean, peak since the last reset), the viewport
+  presentation sample and scene counts (meshes, collision triangles, live and
+  sleeping granular stones, massifs). Phases: `setup`, `influence_programs`,
+  `actors`, `rigid_bodies`, `mechanics`, `granular_scene`, `granular_solver`,
+  `after_step`. Always on; one clock read per phase.
+- `capture` with `"profile": true`: draws the view twice on a timed offscreen
+  renderer and reports GPU pass timestamps of the second draw, CPU draw time,
+  triangles, draw calls and instances.
+- `granular` `inspect` `stats`: per solver step, `broadphase_ms`,
+  `narrowphase_ms` (of which `scene_ms` against scene colliders) and
+  `solve_ms` (constraint iterations).
+
+Wall times include waiting inside a phase; they are not CPU time. The
+offscreen GPU time is not presentation FPS.
+
+## Results
+
+| Case | Tick mean / peak | Where |
+| --- | --- | --- |
+| Rock massifs demo, idle (5 massifs, 1241 collision meshes, 2.16 M collision triangles) | 0.5 ms / 54 ms (first tick) | Rapier |
+| Same, after one blast (1066 stones), first 2 s | 55 ms / 264 ms | granular solver |
+| Same, seconds 2–6 | 72–75 ms / 172 ms | granular solver; at 4 s one solver step is 167 ms |
+| stone-world (1942 stones, 22 scene colliders, 2 steps per tick) | 35 ms → 32 ms, falling as stones sleep | granular solver |
+| 5000 stones on a flat floor (no scene colliders), settling | 86 ms / 245 ms; a settled step about 10 ms | granular solver |
+
+Inside the solver after the blast (ms per solver step, at 1, 2, 3, 4 s):
+
+| | 1 s | 2 s | 3 s | 4 s |
+| --- | --- | --- | --- | --- |
+| Candidate pairs | 24.8 k | 34.0 k | 48.6 k | 101.6 k |
+| Broadphase | 4.9 | 8.3 | 8.4 | 15.2 |
+| Stone–stone contacts | 7.4 | 14.5 | 14.7 | 30.9 |
+| **Stone–scene contacts** | **16.2** | **35.3** | **51.4** | **113.4** |
+| Constraint solve | 4.9 | 7.3 | 6.2 | 7.1 |
+| Stones still moving | 1066 | 1053 | 1025 | 979 |
+
+GPU, 1920×1080 offscreen:
+
+| View | GPU | Triangles | Draw calls |
+| --- | --- | --- | --- |
+| Massif overview | 7.3 ms (scene pass 5.4) | 2.16 M | 289 |
+| Blast close-up with 1066 stones | 5.4 ms | 2.21 M | 383 |
+| stone-world | 2.1 ms | 0.97 M | 294 |
+
+## Reading
+
+1. **Rendering is not the bottleneck.** The GPU draws these scenes in 2–7 ms
+   at 1080p. The earlier 37 FPS editor overview is editor and presentation
+   cost, to be measured separately with the viewport sample.
+2. **Granular stones against scene colliders are.** About 70–80% of the
+   solver step is stones queried against massif tile meshes: each moving
+   stone runs an exact hull–triangle-mesh query against every nearby collider,
+   single-threaded, every substep and again whenever contacts drift.
+3. **The rubble does not go to sleep.** Four seconds after the blast 92% of
+   the stones still move, candidate pairs quadruple and the cost keeps
+   growing. On a flat floor or in stone-world stones settle and the cost falls
+   to about 10 ms per step.
+4. Stone–stone contacts and the constraint solve are moderate: they already
+   use four query workers.
+
+## What this means for the roadmap
+
+- Do not simulate rubble as rigid stones after it lands. Pieces that settle
+  become loose material in the world (height or volume layer with an angle of
+  repose), and only the active front stays as stones. This is step 3 of the
+  roadmap, moved forward in importance.
+- Scene queries need a cheaper path: contact against the world's own
+  signed-distance field or height instead of mesh queries, cached per stone
+  between substeps, and spread over the query workers.
+- Sleeping needs to work in piles: islands of resting stones should sleep
+  together.
+- A per-system frame budget (roadmap step 5) can use these phase timings.
+
+## Dirt Town (reference study)
+
+Dirt Town (Skyturns, early access since 4 December 2026, Windows and Apple
+silicon Macs) is the earthmoving sim the owner pointed to. From its store
+page, patch notes and developer posts, not from its code:
+
+- Its own C++ engine, judging by the small install, hard AVX2 requirement
+  and DX12 SM 6.2 or Apple-silicon-only Macs; the engine is not named
+  officially.
+- Sites up to 1024 m a side (Workshop); a 10×10 km region is the stated long
+  term goal. Terrain comes from real elevation data.
+- One persistent material simulation for the whole site: layered materials,
+  piles keep shape and volume in the save, ore tracked by mass and mixed into
+  dirt (separated by a screener). Sand flows, clay holds: per-material angle
+  of repose (fan-collected values: sand 34°, gravel 38°, topsoil 45°, clay
+  50°), bearing and grip, with moisture changing them.
+- Rock is drilled, blasted or broken, then crushed into gravel: rock is a
+  material state, not thousands of rigid bodies.
+- Machines (dozer, loaders, hauler, excavator with thumb and breaker,
+  compactor) push and carry material; the bucket's load feeds back into the
+  vehicle. Grading aids hold a target level.
+- Flowing water: rain makes creeks and puddles, pipes carry water under
+  roads; the pipe logic ran on the GPU (it crashed M1/M2 GPUs and was
+  disabled there).
+- Requirements: 6-core AVX2 CPU, RTX 3060 class GPU, 16 GB; M2 Pro minimum
+  on Mac. Physics is multithreaded; 4-player co-op shares one simulation.
+
+The lesson matches the measurements: the scale comes from treating soil and
+broken rock as a material field (columns or coarse volume with repose and
+flow) and keeping per-body physics for machines and the few pieces in
+flight, with water as a grid on the GPU.

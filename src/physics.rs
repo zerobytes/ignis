@@ -57,6 +57,8 @@ pub struct Simulation {
     pub(crate) wind: wind::Runtime,
     pub(crate) mechanics: mechanics::Runtime,
     pub(crate) granular: granular::Runtime,
+    /// Wall time per phase of recent ticks.
+    pub(crate) tick_profile: crate::tick_profile::TickProfile,
     /// Dynamic body behind each granular external collider this tick.
     granular_bodies: Vec<Option<RigidBodyHandle>>,
     pub influence: crate::influence::runtime::Runtime,
@@ -140,6 +142,7 @@ impl Simulation {
             mechanics: Default::default(),
             granular: Default::default(),
             granular_bodies: Vec::new(),
+            tick_profile: Default::default(),
             influence: Default::default(),
             programs: Default::default(),
             planet: None,
@@ -1244,6 +1247,8 @@ impl Simulation {
         population: &[crate::population::Entry],
         inspection: Option<crate::engine::inspection_flight::Motion>,
     ) {
+        self.tick_profile.open();
+        let at = std::time::Instant::now();
         self.interactions
             .cleanup(&self.actors, &self.vitality, self.tick);
         self.apply_population(population);
@@ -1255,8 +1260,10 @@ impl Simulation {
         self.vitality.state.revived_this_tick = crate::actor_set::ActorSet::EMPTY;
         self.propagate_link_attributes();
         self.apply_status_attributes();
+        let at = self.tick_profile.record(0, at);
         self.step_influence();
         self.step_programs();
+        let at = self.tick_profile.record(1, at);
         if !self.routines.is_empty() {
             let mut changes = Vec::new();
             for (actor, &index) in self.actors.actors.iter().enumerate() {
@@ -1963,6 +1970,7 @@ impl Simulation {
         } else {
             self.scene.wind.substeps
         };
+        let at = self.tick_profile.record(2, at);
         self.prepare_wind_kinematics(substeps);
         self.mechanics_before_step();
         for substep in 0..substeps {
@@ -2019,8 +2027,11 @@ impl Simulation {
             }
         }
         self.tick += 1;
+        let at = self.tick_profile.record(3, at);
         self.mechanics_after_step();
+        let at = self.tick_profile.record(4, at);
         self.granular_after_step();
+        let at = self.tick_profile.record(5, at);
         for (a, &index) in self.actors.actors.iter().enumerate() {
             if !positions.contains_key(&self.scene.entities[index as usize].id) {
                 continue;
@@ -2218,6 +2229,8 @@ impl Simulation {
         std::mem::swap(&mut self.contacts, &mut self.next_contacts);
         self.positions_before_step = position_snapshot;
         self.update_presentation();
+        self.tick_profile.record(7, at);
+        self.tick_profile.close();
     }
     pub fn movement_profile(
         &self,

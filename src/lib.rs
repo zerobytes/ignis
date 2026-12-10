@@ -197,6 +197,7 @@ pub mod rock_wall;
 pub mod massif;
 pub mod rocks;
 pub mod terrain_workshop;
+pub mod tick_profile;
 pub mod volume_terrain;
 
 pub mod mesh_chamfer;

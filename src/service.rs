@@ -75,6 +75,8 @@ pub struct Service {
     pub(crate) saved_scene_revision: u64,
     editor_capture: Option<crate::editor_ui::Graphics>,
     capture_renderer: Option<Renderer>,
+    /// Capture renderer with GPU pass timestamps, made on the first profiled capture.
+    profiled_renderer: Option<Renderer>,
     volume_gpu: Option<crate::volume_terrain::gpu::Gpu>,
     planet_capture: Option<crate::planet::view::Gpu>,
     network_host: Option<crate::network::host::Host>,
@@ -327,6 +329,7 @@ impl Service {
             engine: Engine::new(scene)?,
             root,
             capture_renderer: None,
+            profiled_renderer: None,
             volume_gpu: None,
             planet_capture: None,
             editor: crate::editor::State::default(),
@@ -1464,6 +1467,32 @@ impl Service {
                 self.viewport_performance.inspect()
             }
             Command::InspectViewportPerformance => self.viewport_performance.inspect(),
+            Command::InspectPerformance { reset } => {
+                let scene = &self.engine.scene;
+                let result = json!({
+                    "tick": self.engine.simulation.tick_profile.inspect(),
+                    "viewport": self.viewport_performance.inspect(),
+                    "scene": {
+                        "entities": scene.entities.len(),
+                        "mesh_assets": scene.meshes.assets.len(),
+                        "mesh_instances": scene.meshes.instances.len(),
+                        "mesh_triangles": scene.meshes.assets.iter().map(|a| a.geometry.triangles.len()).sum::<usize>(),
+                        "collision_meshes": scene.collision_meshes.len(),
+                        "collision_triangles": scene.collision_meshes.iter().filter_map(|id| {
+                            let i = scene.meshes.instances.iter().find(|i| &i.id == id)?;
+                            scene.meshes.assets.iter().find(|a| a.id == i.asset).map(|a| a.geometry.triangles.len())
+                        }).sum::<usize>(),
+                        "granular_live_stones": self.engine.simulation.granular.world.as_ref().map_or(0, |w| w.alive()),
+                        "granular_sleeping_stones": self.engine.simulation.granular.world.as_ref().map_or(0, |w| w.sleeping_count()),
+                        "massifs": scene.massifs.len(),
+                    },
+                    "render": "Use capture with profile: true for GPU pass times, draw calls and triangles of a view",
+                });
+                if *reset {
+                    self.engine.simulation.tick_profile.reset();
+                }
+                result
+            }
             Command::PreviewMeshLod {level} => {
                 if let Some(level)=level {
                     let g=self.engine.mesh_lods.generic.as_ref().ok_or_else(||invalid("Load compiled IGL2 representations before previewing"))?;
@@ -1854,6 +1883,7 @@ impl Service {
                 height,
                 clip,
                 camera,
+                profile,
             } => {
                 self.validate_capture(path, *width, *height)?;
                 if let Some(c)=clip {c.validate()?;if self.engine.planet_active(){return Err(invalid("Explicit capture clipping is for local scenes; preserve the planetary projection"));}}
@@ -1869,7 +1899,11 @@ impl Service {
                 if let Some(c) = camera {
                     frame.camera = c.clone();
                 }
-                let mut reply = self.capture_frame(&frame, path, *width, *height)?;
+                let mut reply = if *profile {
+                    self.profiled_capture(&frame, path, *width, *height)?
+                } else {
+                    self.capture_frame(&frame, path, *width, *height)?
+                };
                 if clip.is_some(){reply.data["clip"]=json!(clip);}
                 reply.data["tick"] = json!(self.engine.simulation.tick);
                 reply.data["revision"] = json!(self.engine.revision);
@@ -1923,6 +1957,50 @@ impl Service {
             return Err(invalid("Capture width/height must be in [64,2048]"));
         }
         Ok(())
+    }
+    /// A capture timed by GPU pass timestamps: drawn once to prepare and
+    /// upload, then again for the reported times.
+    fn profiled_capture(
+        &mut self,
+        frame: &RenderFrame,
+        path: &str,
+        width: u32,
+        height: u32,
+    ) -> Result<Reply> {
+        if self.profiled_renderer.is_none() {
+            let instance = wgpu::Instance::new(&Default::default());
+            self.profiled_renderer = Some(
+                pollster::block_on(Renderer::new_profiled(&instance, None)).map_err(|e| Error {
+                    code: "graphics_unavailable",
+                    message: e.to_string(),
+                })?,
+            );
+        }
+        let renderer = self.profiled_renderer.as_mut().unwrap();
+        let failed = |e: anyhow::Error| Error {
+            code: "capture_failed",
+            message: e.to_string(),
+        };
+        let started = std::time::Instant::now();
+        renderer.capture(frame, width, height).map_err(failed)?;
+        let first_ms = started.elapsed().as_secs_f64() * 1000.;
+        renderer.read_gpu_timing().map_err(failed)?;
+        let started = std::time::Instant::now();
+        let bytes = renderer.capture(frame, width, height).map_err(failed)?;
+        let warm_ms = started.elapsed().as_secs_f64() * 1000.;
+        let gpu = renderer.read_gpu_timing().map_err(failed)?;
+        let adapter = renderer.info();
+        let dest = self.write(path, &bytes)?;
+        let data = json!({"path":dest,"mime_type":"image/png","width":width,"height":height,
+            "camera":frame.camera,
+            "profiling":{"gpu":gpu,"first_capture_wall_ms":first_ms,"warm_capture_wall_ms":warm_ms,
+                "method":"Offscreen GPU pass timestamps of the second draw; capture wall includes draw, readback and PNG encoding, not presentation FPS"},
+            "renderer":adapter,
+            "mesh_triangle_count":frame.meshes.triangle_count(),"mesh_resident_vertex_count":frame.meshes.resident_vertex_count()});
+        Ok(Reply {
+            data,
+            png: Some(bytes),
+        })
     }
     fn capture_frame(
         &mut self,

@@ -134,6 +134,10 @@ pub struct Stats {
     pub workers: usize,
     pub broadphase_ms: f64,
     pub narrowphase_ms: f64,
+    /// Part of `narrowphase_ms` spent against scene colliders.
+    pub scene_ms: f64,
+    /// Time in the constraint iterations, all substeps.
+    pub solve_ms: f64,
 }
 
 /// A template resolved into solver units.
@@ -1116,6 +1120,7 @@ impl World {
         )?;
         self.stats.workers = self.stats.workers.max(workers);
         self.external_planes.clear();
+        let scene_started = Instant::now();
         if self.collide_scene {
             for (i, stone) in self.stones.iter().enumerate() {
                 if !stone.alive {
@@ -1150,6 +1155,7 @@ impl World {
                 }
             }
         }
+        self.stats.scene_ms += scene_started.elapsed().as_secs_f64() * 1000.;
         self.stats.narrowphase_ms += narrow_started.elapsed().as_secs_f64() * 1000.;
         self.stats.contact_refreshes += 1;
         Ok(())
@@ -1181,6 +1187,8 @@ impl World {
         self.stats.workers = 1;
         self.stats.broadphase_ms = 0.;
         self.stats.narrowphase_ms = 0.;
+        self.stats.scene_ms = 0.;
+        self.stats.solve_ms = 0.;
         if self.reactions.len() != self.externals.len() {
             self.reactions.clear();
             self.reactions.resize(
@@ -1229,6 +1237,8 @@ impl World {
                     (Quat::from_scaled_axis(s.angular_velocity * dt) * s.rotation).normalize();
             }
             self.prepare_contacts()?;
+            let solving = Instant::now();
+            let refreshing = self.stats.broadphase_ms + self.stats.narrowphase_ms;
             for iteration in 0..self.iterations {
                 // Reuse local surface anchors while correcting the constraints.
                 // Large translations/rotations invalidate the cache immediately.
@@ -1398,6 +1408,9 @@ impl World {
                     }
                 }
             }
+            // Contact refreshes inside the iterations count as queries, not solve.
+            self.stats.solve_ms += solving.elapsed().as_secs_f64() * 1000.
+                - (self.stats.broadphase_ms + self.stats.narrowphase_ms - refreshing);
             for s in self.stones.iter_mut().filter(|s| s.alive && !s.sleeping) {
                 // Corrections may add at most `separation_speed` to the speed a
                 // stone had before the solve: a stone squeezed between two

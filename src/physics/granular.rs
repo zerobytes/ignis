@@ -116,12 +116,14 @@ impl Simulation {
             return;
         };
         let mut failure = None;
+        let solving = std::time::Instant::now();
         for _ in 0..world.steps_per_tick {
             if let Err(error) = world.step() {
                 failure = Some(error.to_string());
                 break;
             }
         }
+        self.tick_profile.solver(solving);
         // Reaction impulses from stones on dynamic bodies, at the mean contact point.
         let reactions = std::mem::take(&mut world.reactions);
         for (k, (push, support, weighted, total)) in reactions.into_iter().enumerate() {
@@ -367,7 +369,7 @@ impl Simulation {
                 "contact_corrections_last_step":st.contacts,"candidate_pairs_last_step":st.candidates,
                 "maximum_penetration_m":st.maximum_penetration*world.unit_m,
                 "simulated_seconds":st.simulated_seconds,"query_workers":st.workers,
-                "broadphase_ms":st.broadphase_ms,"narrowphase_ms":st.narrowphase_ms},
+                "broadphase_ms":st.broadphase_ms,"narrowphase_ms":st.narrowphase_ms,"scene_ms":st.scene_ms,"solve_ms":st.solve_ms},
         });
         if stones {
             let listed: Vec<_> = world
