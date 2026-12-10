@@ -1540,6 +1540,7 @@ impl Simulation {
             &self.navigation,
             &mut self.goals,
         );
+        let offense_ranges = self.offense_ranges();
         for &index in &self.actors.actors {
             let entity = &self.scene.entities[index as usize];
             let Some(npc) = &entity.npc else { continue };
@@ -1576,6 +1577,10 @@ impl Simulation {
             let previous = state
                 .tactics
                 .filter(|_| !state.objectives.changed_this_tick);
+            let program_range = configuration
+                .range_from_programs
+                .then(|| offense_ranges.get(&entity.id).copied())
+                .flatten();
             let decision = crate::npc_tactics::choose(
                 crate::npc_tactics::Context {
                     scene: &self.scene,
@@ -1586,6 +1591,7 @@ impl Simulation {
                     health: self.vitality.state.actors[actor],
                     profile: state.mind_profile,
                     tick: self.tick,
+                    program_range,
                 },
                 configuration,
                 evidence,

@@ -154,19 +154,17 @@ impl Simulation {
                 .reference(&s.emitter)
                 .filter(|r| self.actors.actor_slot(*r).is_some());
             match s.kind {
-                StimulusKind::Sound if s.tick == tick => {
-                    sense.sounds.push(crate::noise::Noise {
-                        emitter_instance: emitter,
-                        id: crate::noise::event_id(
-                            crate::noise::Domain::Program,
-                            s.sequence.min(crate::noise::MAX_SERIAL),
-                        ),
-                        tick,
-                        position: s.position,
-                        radius: s.radius.clamp(0.1, 100.),
-                        emitter_index: None,
-                    })
-                }
+                StimulusKind::Sound if s.tick == tick => sense.sounds.push(crate::noise::Noise {
+                    emitter_instance: emitter,
+                    id: crate::noise::event_id(
+                        crate::noise::Domain::Program,
+                        s.sequence.min(crate::noise::MAX_SERIAL),
+                    ),
+                    tick,
+                    position: s.position,
+                    radius: s.radius.clamp(0.1, 100.),
+                    emitter_index: None,
+                }),
                 StimulusKind::Sight if s.tick <= tick && tick <= s.until => {
                     sense.flashes.push(crate::perception::Flash {
                         id: crate::noise::event_id(
@@ -222,6 +220,41 @@ impl Simulation {
                 }
             }
         }
+    }
+
+    /// For NPCs whose tactics keep their programs' distance: the longest
+    /// range of their offensive `use_program` objectives, cooling down or not.
+    pub(crate) fn offense_ranges(&self) -> BTreeMap<String, f32> {
+        let mut out = BTreeMap::new();
+        if !self.programs.is_active() {
+            return out;
+        }
+        for (index, list) in self.program_objectives() {
+            let e = &self.scene.entities[index];
+            let wants = e
+                .npc
+                .as_ref()
+                .and_then(|n| n.objectives.as_ref())
+                .is_some_and(|os| {
+                    os.iter().any(|o| {
+                        matches!(o.action, crate::objectives::Action::Tactical { configuration }
+                            if configuration.range_from_programs)
+                    })
+                });
+            if !wants {
+                continue;
+            }
+            let best = list
+                .iter()
+                .filter_map(|&(_, slot, _, _)| self.program_offer(&e.id, slot))
+                .filter(|o| o.roles & crate::npc_mind::ROLE_OFFENSE != 0)
+                .map(|o| o.range)
+                .fold(None, |m: Option<f32>, r| Some(m.map_or(r, |m| m.max(r))));
+            if let Some(r) = best {
+                out.insert(e.id.clone(), r);
+            }
+        }
+        out
     }
 
     /// One objective's view of the program in its control slot.
@@ -351,6 +384,7 @@ impl Simulation {
             evidence: decision.evidence,
             dispels,
             heal: decision.roles.iter().any(|r| r == "heal"),
+            roles: crate::npc_mind::role_bits(&decision.roles),
             casting,
         })
     }

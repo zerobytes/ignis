@@ -35,6 +35,7 @@ criadas do lado das habilidades, como dados e consultas, prontas para a migraç�
 | 20 (item 6) | Multiplayer com o host como autoridade: intenção `program`, HUD do dono, corpos e formas no quadro | [#27](https://github.com/zerobytes/ignis/pull/27) |
 | 21 (item 7.1) | Objetivo `use_program` dos NPCs com a política completa (programas versão 15) | [#28](https://github.com/zerobytes/ignis/pull/28) |
 | 22 (item 7.2) | Sensores dos NPCs lendo sons, clarões, marcas e modificadores de percepção dos programas | [#29](https://github.com/zerobytes/ignis/pull/29) |
+| 23 (item 7.3) | Mente pontuando objetivos de programa pelos papéis da ficha; tática guardando o alcance dos programas | (PR deste marco) |
 
 ## Fila
 
@@ -155,8 +156,9 @@ Marcos:
   `use_program` com a política abaixo.
 - **7.2 — `feito`** ([programs.md](../programs.md#sentidos-dos-npcs--marco-22)): sensores lendo
   os estímulos dos programas, as marcas e os modificadores de percepção.
-- **7.3 — `próximo`:** mente e tática pontuando pela ficha.
-- **7.4:** conversor do catálogo plano e migração das 36 cenas e das suítes antigas.
+- **7.3 — `feito`** ([programs.md](../programs.md#mente-e-tática-pela-ficha--marco-23)): mente e
+  tática pontuando pela ficha.
+- **7.4 — `próximo`:** conversor do catálogo plano e migração das 36 cenas e das suítes antigas.
 - **7.5:** aposentar o executor antigo.
 
 Conteúdo:

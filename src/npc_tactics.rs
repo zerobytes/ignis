@@ -18,6 +18,10 @@ pub struct Config {
     pub cover: f32,
     pub flank: f32,
     pub max_candidates: u8,
+    /// Keep the distance of the NPC's offensive programs (80% of the
+    /// longest range of its `use_program` objectives) instead of `range`.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub range_from_programs: bool,
 }
 impl Default for Config {
     fn default() -> Self {
@@ -27,6 +31,7 @@ impl Default for Config {
             cover: 0.5,
             flank: 0.5,
             max_candidates: 32,
+            range_from_programs: false,
         }
     }
 }
@@ -150,6 +155,8 @@ pub struct Context<'a> {
     pub health: Option<crate::vitality::Health>,
     pub profile: Option<Profile>,
     pub tick: u64,
+    /// Longest range of the NPC's offensive programs, from their sheets.
+    pub program_range: Option<f32>,
 }
 pub fn choose(
     context: Context<'_>,
@@ -166,6 +173,7 @@ pub fn choose(
         health,
         profile,
         tick,
+        program_range,
     } = context;
     let profile = profile.unwrap_or(Profile {
         intelligence: 5000,
@@ -183,8 +191,11 @@ pub fn choose(
     }
     let traits = profile.traits.map(|v| v as f32 / 10_000.);
     let injury = health.map_or(0., |h| 1. - h.units as f32 / h.maximum.max(1) as f32);
-    let wanted =
-        config.range * (1. + injury * (traits[1] + traits[3] - traits[4] * 0.5).max(0.) * 0.5);
+    let base = match program_range {
+        Some(r) if config.range_from_programs => (r * 0.8).clamp(0.5, 32.),
+        _ => config.range,
+    };
+    let wanted = base * (1. + injury * (traits[1] + traits[3] - traits[4] * 0.5).max(0.) * 0.5);
     let cue = Vec3::from(evidence.position);
     let axis = (own - cue).with_y(0.).try_normalize().unwrap_or(Vec3::X);
     let right = Vec3::new(-axis.z, 0., axis.x);
