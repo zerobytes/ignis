@@ -258,6 +258,24 @@ preparação, com a madeira do próprio nível e a aresta proporcional à
 tolerância. Os níveis levam dezenas de segundos para assar, então pertencem à
 preparação do ambiente, não ao carregamento.
 
+## Fase 3: o custo real da árvore no Mundo era o material
+
+Com o Mundo completo (árvore no planeta, 1600×1000, M4 Pro), a árvore sozinha
+custava ~986 ms de GPU por quadro; com materiais uniformes, 25 ms. Desligando
+só a casca anatômica, 83 ms. O horizonte finito (20 km) obrigava todo objeto
+do planeta a usar a entrada de fragmento com descarte de horizonte, e o
+caminho pré-assado da anatomia exige a entrada opaca, então a casca era
+avaliada ao vivo por pixel. Agora um draw cujos limites estão inteiros dentro
+do horizonte usa o caminho opaco (`Visibility::within`).
+
+| Medida | Antes | Depois |
+|---|---:|---:|
+| Árvore, sem grama | 986 ms | 27 ms |
+| Mundo com grama | ~590 ms | ~55 ms |
+
+A imagem fica igual a olho (0,003% dos pixels acima de 32 níveis). O que sobra
+acima dos 25 ms uniformes é o musgo triplanar com normais por pixel.
+
 ## Coordenação
 
 - A frente da montanha de rocha criou `horizon_lod::generated` (commit 6cde61b2,
