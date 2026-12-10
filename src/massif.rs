@@ -2137,7 +2137,7 @@ pub fn cut_distance(m: &Massif, cut: &Cut, q: DVec3) -> f64 {
 }
 
 /// Scenes that store massif recipes.
-pub const SCENE_VERSION: u32 = 142;
+pub const SCENE_VERSION: u32 = 144;
 pub const MAX_MASSIFS: usize = 64;
 
 /// Whether `asset` is one of the meshes generated for massif `id`; a massif

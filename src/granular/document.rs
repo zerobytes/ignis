@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, sync::Arc};
 
 pub const VERSION: u16 = 1;
-pub const SCENE_VERSION: u32 = 141;
+pub const SCENE_VERSION: u32 = 143;
 /// Hard ceiling for live stones; a document chooses its own capacity below it.
 pub const MAX_CAPACITY: u32 = 20_000;
 pub const MAX_TEMPLATES: usize = 16;
@@ -542,7 +542,7 @@ impl Document {
             return Ok(());
         }
         if scene_version < SCENE_VERSION {
-            return Err(invalid("Granular worlds require scene141"));
+            return Err(invalid("Granular worlds require scene143"));
         }
         let s = &self.solver;
         if self.version != VERSION

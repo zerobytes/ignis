@@ -10,7 +10,7 @@ cliffs, banded colour) by parameters only.
 
 `rocks` → `remove_massif {id}` removes one. Both need a paused scene.
 
-The scene stores the recipe (`massifs`, scene format 142), not the meshes:
+The scene stores the recipe (`massifs`, scene format 144), not the meshes:
 saving writes only the recipe and opening a scene file rebuilds the meshes
 (`massif-<id>-<n>` assets, `<id>-<n>` instances). Those meshes are derived;
 edit the recipe rather than the instances. A 5-massif demo scene went from

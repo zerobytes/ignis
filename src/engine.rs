@@ -63,6 +63,12 @@ pub enum SceneEdit {
     SetGranular {
         document: std::sync::Arc<crate::granular::document::Document>,
     },
+    SetInfluence {
+        document: std::sync::Arc<crate::influence::Document>,
+    },
+    SetPrograms {
+        document: std::sync::Arc<crate::programs::Document>,
+    },
     SetParticles {
         document: std::sync::Arc<crate::particles::Document>,
     },
@@ -168,6 +174,14 @@ pub enum Command {
     /// Procedural rocks: generate (read-only) or place a fixed rock mesh.
     Rocks {
         operation: Box<crate::rocks::Operation>,
+    },
+    /// Influence pipeline: natures, bars, reception, layers, emitters, explicit packets and receipts.
+    Influence {
+        operation: Box<crate::influence::Operation>,
+    },
+    /// Abilities as programs: stage graphs with activation, selectors, carriers and effects.
+    Programs {
+        operation: Box<crate::programs::Operation>,
     },
     Particles {
         operation: Box<crate::particles::Operation>,
@@ -431,6 +445,20 @@ pub enum Command {
         plane_y: Option<f32>,
     },
     CancelMultiplayerAbility,
+    /// Press or release a program control slot of the owned remote actor.
+    /// Aim with `target`, `point`, or `cursor` on the remote view (on the
+    /// actor's height); with none the host aims along its view.
+    UseMultiplayerProgram {
+        slot: u8,
+        #[serde(default)]
+        release: bool,
+        #[serde(default)]
+        target: Option<crate::network::protocol::Target>,
+        #[serde(default)]
+        point: Option<[f32; 3]>,
+        #[serde(default)]
+        cursor: Option<crate::programs::Cursor>,
+    },
     SetMultiplayerView {
         camera: Camera,
     },
@@ -1060,7 +1088,8 @@ impl From<Command> for Request {
     }
 }
 
-pub const REPLAY_VERSION: u32 = 149;
+/// 150 records mechanics actions, program requests and influence packets.
+pub const REPLAY_VERSION: u32 = 150;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1111,6 +1140,11 @@ pub struct Replay {
     pub expected_triggers: crate::trigger::State,
     pub expected_patrols: std::collections::BTreeMap<String, crate::patrol::State>,
     pub expected_positions: std::collections::BTreeMap<String, [f32; 3]>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub runtime_inputs: Vec<RuntimeInput>,
+    /// Digest of mechanics, influence and program state at the end.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_runtime: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, Default, Serialize, PartialEq, Eq)]
@@ -1133,6 +1167,13 @@ mod wind;
 mod mechanics;
 #[path = "engine_granular.rs"]
 mod granular;
+#[path = "engine_influence.rs"]
+mod influence;
+#[path = "engine_programs.rs"]
+mod programs;
+#[path = "engine_runtime_inputs.rs"]
+mod runtime_inputs;
+pub use runtime_inputs::{RuntimeCommand, RuntimeInput};
 
 #[path = "engine_particles.rs"]
 mod particles;
@@ -1177,6 +1218,11 @@ pub struct Engine {
     consumed_ability_inputs: usize,
     population_inputs: Vec<crate::population::Entry>,
     consumed_population_inputs: usize,
+    /// Mechanics actions, program requests and explicit influence packets of
+    /// a recorded execution, in admission order.
+    runtime_inputs: Vec<RuntimeInput>,
+    /// True while a replay re-runs a recorded runtime command.
+    replaying_runtime: bool,
 }
 
 impl Engine {
@@ -1224,6 +1270,8 @@ impl Engine {
             consumed_ability_inputs: 0,
             population_inputs: Vec::new(),
             consumed_population_inputs: 0,
+            runtime_inputs: Vec::new(),
+            replaying_runtime: false,
         };
         for error in crate::massif::refresh_lods(&engine.scene, &mut engine.mesh_lods) {
             eprintln!("Massif LOD unavailable, drawing full detail: {error}");
@@ -1398,6 +1446,18 @@ impl Engine {
                         scene.version = scene.version.max(crate::mechanics::SCENE_VERSION);
                     }
                     scene.mechanics = document;
+                }
+                SceneEdit::SetInfluence { document } => {
+                    if !document.is_empty() {
+                        scene.version = scene.version.max(crate::influence::SCENE_VERSION);
+                    }
+                    scene.influence = document;
+                }
+                SceneEdit::SetPrograms { document } => {
+                    if !document.is_empty() {
+                        scene.version = scene.version.max(crate::programs::SCENE_VERSION);
+                    }
+                    scene.programs = document;
                 }
                 SceneEdit::SetBotanySeason {world,recipes,document} => {
                     crate::botany::seasons::apply_scene(&mut scene,world,recipes,document)?;
@@ -1668,6 +1728,7 @@ impl Engine {
         self.consumed_ability_inputs = 0;
         self.population_inputs.clear();
         self.consumed_population_inputs = 0;
+        self.runtime_inputs.clear();
         self.input = Input::default();
         self.input_revision += 1;
         self.playing = false;
@@ -1852,6 +1913,16 @@ impl Engine {
         self.update_render_frame(&mut frame);
         frame
     }
+    /// The scene's particles, with the playing program cues unless previewing.
+    pub(crate) fn drawn_particles(&self) -> &std::sync::Arc<crate::particles::Document> {
+        match self.particle_preview {
+            Some(_) => &self.scene.particles,
+            None => self
+                .simulation
+                .cue_particles()
+                .unwrap_or(&self.scene.particles),
+        }
+    }
     pub fn update_render_frame(&self, frame: &mut crate::render::RenderFrame) {
         self.update_render_frame_with_meshes(frame, &self.scene.meshes);
     }
@@ -1865,7 +1936,7 @@ impl Engine {
             frame.particles.clear();
         } else {
             frame.particles.update(
-                &self.scene.particles,
+                self.drawn_particles(),
                 self.particle_preview.unwrap_or(self.simulation.tick),
             );
         }
@@ -2007,24 +2078,34 @@ impl Engine {
                                 box_index,
                             });
                     }
+                    let dead = self
+                        .simulation
+                        .vitality
+                        .dead(self.simulation.actors.slot(index) as usize);
+                    let mut position = self.simulation.position(&e.id).expect("present placement");
+                    let mut size = e.transform.size;
+                    let mut color = e.color;
+                    // A form or a status tint changes how the entity is drawn.
+                    if let Some((s, c)) = self.simulation.entity_visual(&e.id) {
+                        if let Some(s) = s {
+                            // Feet on the collider: its own size, or a form's.
+                            let body = self.simulation.actor_size(&e.id).unwrap_or(size);
+                            position[1] += (s[1] - body[1]) * 0.5;
+                            size = s;
+                        }
+                        color = c.unwrap_or(color);
+                    }
                     crate::render::RenderBox {
                         geometry: e.geometry,
-                        position: self.simulation.position(&e.id).expect("present placement"),
-                        size: e.transform.size,
-                        color: if self
-                            .simulation
-                            .vitality
-                            .dead(self.simulation.actors.slot(index) as usize)
-                        {
-                            [0.22, 0.22, 0.24]
-                        } else {
-                            e.color
-                        },
+                        position,
+                        size,
+                        color: if dead { [0.22, 0.22, 0.24] } else { color },
                     }
                 }),
         );
         self.simulation.mechanics_boxes(&mut frame.boxes);
         self.simulation.granular_boxes(&mut frame.boxes);
+        self.simulation.program_field_boxes(&mut frame.boxes);
         for shot in &self.simulation.abilities.state.projectiles.active {
             frame.boxes.push(crate::render::RenderBox {
                 geometry: Default::default(),
@@ -2493,6 +2574,8 @@ impl Engine {
             expected_mobility: self.simulation.mobility.states.clone(),
             expected_passages: self.simulation.passages.clone(),
             expected_positions: self.simulation.positions(),
+            runtime_inputs: self.runtime_inputs.clone(),
+            expected_runtime: self.runtime_digest(),
             expected_npcs: self.simulation.npcs.clone(),
             expected_footsteps: self.simulation.footsteps.clone(),
             expected_triggers: self.simulation.triggers.state.clone(),
@@ -2638,6 +2721,19 @@ impl Engine {
                 .ok_or_else(|| invalid("Control before baseline"))?;
         }
         crate::controls::validate_order(&control_order, replay.inputs.len())?;
+        if replay.runtime_inputs.len() > runtime_inputs::MAX_RUNTIME_INPUTS
+            || replay
+                .runtime_inputs
+                .windows(2)
+                .any(|w| w[1].tick < w[0].tick)
+            || replay
+                .runtime_inputs
+                .iter()
+                .any(|e| e.tick < start_tick || e.tick > end_tick)
+        {
+            return Err(invalid("Invalid runtime command order or tick"));
+        }
+        let mut runtime_cursor = 0;
         let mut control_cursor = 0;
         let mut population_cursor = 0;
         let mut cursor = 0;
@@ -2648,6 +2744,12 @@ impl Engine {
             {
                 engine.admit_control(replay.control_events[control_cursor].operation)?;
                 control_cursor += 1;
+            }
+            while runtime_cursor < replay.runtime_inputs.len()
+                && replay.runtime_inputs[runtime_cursor].tick == engine.simulation.tick
+            {
+                engine.replay_runtime(&replay.runtime_inputs[runtime_cursor].command)?;
+                runtime_cursor += 1;
             }
             if *input != Input::default()
                 && (engine.simulation.player_count() > 1
@@ -2705,6 +2807,15 @@ impl Engine {
             engine.admit_control(replay.control_events[control_cursor].operation)?;
             control_cursor += 1;
         }
+        while runtime_cursor < replay.runtime_inputs.len()
+            && replay.runtime_inputs[runtime_cursor].tick == selected_absolute
+        {
+            engine.replay_runtime(&replay.runtime_inputs[runtime_cursor].command)?;
+            runtime_cursor += 1;
+        }
+        engine
+            .runtime_inputs
+            .extend_from_slice(&replay.runtime_inputs[..runtime_cursor]);
 
         engine.consumed_population_inputs = population_cursor;
         while population_cursor < replay.population_inputs.len()
@@ -2761,7 +2872,8 @@ impl Engine {
         let instances_matched = simulation.actors.instance_snapshot() == replay.expected_instances;
         let controls_matched = self.controls.state == replay.expected_controls;
         let interactions_matched = simulation.interactions.state == replay.expected_interactions;
-        json!({"wind_matched":wind_matched,"character_controllers_matched":simulation.character_controllers==replay.expected_character_controllers,"controls_matched":controls_matched,"meshes_matched":meshes_matched,"generators_matched":generators_matched,"population_matched":population_matched,"instances_matched":instances_matched,"vitality_matched":simulation.vitality.state==replay.expected_vitality,"abilities_matched":simulation.abilities.state==replay.expected_abilities,"interactions_matched":interactions_matched,"presentation_matched":simulation.presentation==replay.expected_presentation,"matched":wind_matched && simulation.presentation==replay.expected_presentation && interactions_matched && simulation.character_controllers==replay.expected_character_controllers && controls_matched && meshes_matched && generators_matched && population_matched && instances_matched && simulation.vitality.state==replay.expected_vitality && simulation.abilities.state==replay.expected_abilities && actual==replay.expected_positions && simulation.mobility.states==replay.expected_mobility && simulation.passages==replay.expected_passages && simulation.navigation==replay.expected_navigation && simulation.npcs==replay.expected_npcs && simulation.footsteps==replay.expected_footsteps && simulation.patrols==replay.expected_patrols && simulation.triggers.state==replay.expected_triggers,"mobility_matched":simulation.mobility.states==replay.expected_mobility,"passages_matched":simulation.passages==replay.expected_passages,"triggers_matched":simulation.triggers.state==replay.expected_triggers,"patrols_matched":simulation.patrols==replay.expected_patrols,"footsteps_matched":simulation.footsteps==replay.expected_footsteps,"npcs_matched":simulation.npcs==replay.expected_npcs,"navigation_matched":simulation.navigation==replay.expected_navigation,"ticks":simulation.tick,"actual_positions":actual,"expected_positions":replay.expected_positions,"recorded_platform":replay.platform,"current_platform":format!("{}-{}",std::env::consts::OS,std::env::consts::ARCH)})
+        let runtime_matched = self.runtime_digest() == replay.expected_runtime;
+        json!({"wind_matched":wind_matched,"character_controllers_matched":simulation.character_controllers==replay.expected_character_controllers,"controls_matched":controls_matched,"meshes_matched":meshes_matched,"generators_matched":generators_matched,"population_matched":population_matched,"instances_matched":instances_matched,"vitality_matched":simulation.vitality.state==replay.expected_vitality,"abilities_matched":simulation.abilities.state==replay.expected_abilities,"interactions_matched":interactions_matched,"presentation_matched":simulation.presentation==replay.expected_presentation,"runtime_matched":runtime_matched,"matched":runtime_matched && wind_matched && simulation.presentation==replay.expected_presentation && interactions_matched && simulation.character_controllers==replay.expected_character_controllers && controls_matched && meshes_matched && generators_matched && population_matched && instances_matched && simulation.vitality.state==replay.expected_vitality && simulation.abilities.state==replay.expected_abilities && actual==replay.expected_positions && simulation.mobility.states==replay.expected_mobility && simulation.passages==replay.expected_passages && simulation.navigation==replay.expected_navigation && simulation.npcs==replay.expected_npcs && simulation.footsteps==replay.expected_footsteps && simulation.patrols==replay.expected_patrols && simulation.triggers.state==replay.expected_triggers,"mobility_matched":simulation.mobility.states==replay.expected_mobility,"passages_matched":simulation.passages==replay.expected_passages,"triggers_matched":simulation.triggers.state==replay.expected_triggers,"patrols_matched":simulation.patrols==replay.expected_patrols,"footsteps_matched":simulation.footsteps==replay.expected_footsteps,"npcs_matched":simulation.npcs==replay.expected_npcs,"navigation_matched":simulation.navigation==replay.expected_navigation,"ticks":simulation.tick,"actual_positions":actual,"expected_positions":replay.expected_positions,"recorded_platform":replay.platform,"current_platform":format!("{}-{}",std::env::consts::OS,std::env::consts::ARCH)})
     }
     fn inspect_instances(&self) -> Value {
         let entries: Vec<_> = self.simulation.definitions().entities.iter().enumerate().filter_map(|(i,e)| {
@@ -3375,6 +3487,12 @@ impl Engine {
         }
         if let Command::Rocks { operation } = &request.command {
             return self.rocks_command(operation);
+        }
+        if let Command::Influence { operation } = &request.command {
+            return self.influence_command(operation);
+        }
+        if let Command::Programs { operation } = &request.command {
+            return self.programs_command(operation);
         }
         if let Command::Particles { operation } = &request.command {
             return self.particles_command(operation);
@@ -4921,6 +5039,8 @@ impl Engine {
             Command::Mechanics { .. } => unreachable!("mechanics command handled before dispatch"),
             Command::Granular { .. } => unreachable!("granular command handled before dispatch"),
             Command::Rocks { .. } => unreachable!("rocks command handled before dispatch"),
+            Command::Influence { .. } => unreachable!("influence command handled before dispatch"),
+            Command::Programs { .. } => unreachable!("programs command handled before dispatch"),
             Command::OpenWindow { .. } => {
                 return Err(invalid("Opening a window requires the host service"));
             }
@@ -4994,7 +5114,7 @@ impl Engine {
     pub(crate) fn capture_checkpoint(&self) -> Result<crate::checkpoint::Checkpoint> {
         if self.planet_active() {
             return Err(invalid(
-                "Planet runtime primaries are not part of checkpoint3; refusing an incomplete save",
+                "Planet runtime primaries are not part of checkpoint4; refusing an incomplete save",
             ));
         }
         if self.playing

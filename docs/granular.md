@@ -9,7 +9,7 @@ Code: `src/granular/document.rs` (data and validation), `src/granular/solver.rs`
 contact queries), `src/physics/granular.rs` (simulation runtime, rendering,
 events), `src/engine_granular.rs` (command).
 
-## Data (scene format 141)
+## Data (scene format 143)
 
 The scene's optional `granular` document holds:
 

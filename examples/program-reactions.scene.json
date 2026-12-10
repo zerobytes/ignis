@@ -1,0 +1,934 @@
+{
+ "version": 142,
+ "name": "program-reactions",
+ "npc_capacity": 8,
+ "camera": {
+  "position": [
+   0,
+   14,
+   -10
+  ],
+  "target": [
+   0,
+   0,
+   4
+  ],
+  "fov_degrees": 55.0
+ },
+ "light": {
+  "direction": [
+   -0.5,
+   -1.0,
+   -0.3
+  ],
+  "ambient": 0.32
+ },
+ "entities": [
+  {
+   "id": "floor",
+   "name": "floor",
+   "transform": {
+    "position": [
+     0,
+     -0.25,
+     4
+    ],
+    "size": [
+     40,
+     0.5,
+     40
+    ]
+   },
+   "color": [
+    0.13,
+    0.19,
+    0.25
+   ],
+   "body": "fixed"
+  },
+  {
+   "id": "jogador",
+   "name": "jogador",
+   "transform": {
+    "position": [
+     0,
+     0.9,
+     0
+    ],
+    "size": [
+     0.6,
+     1.8,
+     0.6
+    ]
+   },
+   "color": [
+    0.15,
+    0.55,
+    1.0
+   ],
+   "body": "player",
+   "vitality": {
+    "initial": 100,
+    "maximum": 100,
+    "scale": 1
+   },
+   "faction": "herois",
+   "locomotion": {
+    "walk": {
+     "speed": 3.0,
+     "noise_multiplier": 0.5
+    },
+    "sneak": {
+     "speed": 1.0,
+     "noise_multiplier": 0.1
+    },
+    "run": {
+     "speed": 5.0,
+     "noise_multiplier": 1.2
+    }
+   }
+  },
+  {
+   "id": "orc",
+   "name": "orc",
+   "transform": {
+    "position": [
+     1.5,
+     0.9,
+     1.5
+    ],
+    "size": [
+     0.6,
+     1.8,
+     0.6
+    ]
+   },
+   "color": [
+    0.4,
+    0.7,
+    0.3
+   ],
+   "body": "npc",
+   "npc": {
+    "objectives": [
+     {
+      "priority": 1,
+      "when": "always",
+      "action": {
+       "kind": "wait"
+      }
+     }
+    ],
+    "surface": "floor",
+    "speed": 2.0,
+    "stop_distance": 1.0,
+    "enabled": true,
+    "awareness": {
+     "mode": "perceptive",
+     "vision_range": 4.0,
+     "fov_degrees": 150.0,
+     "initial_facing_degrees": 0.0,
+     "memory_ticks": 90,
+     "search_ticks": 120,
+     "search_turn_degrees_per_second": 90.0,
+     "hearing": {
+      "range": 12.0
+     }
+    }
+   },
+   "vitality": {
+    "initial": 100,
+    "maximum": 100,
+    "scale": 1
+   },
+   "faction": "orcs"
+  },
+  {
+   "id": "orc_longe",
+   "name": "orc_longe",
+   "transform": {
+    "position": [
+     -6,
+     0.9,
+     8
+    ],
+    "size": [
+     0.6,
+     1.8,
+     0.6
+    ]
+   },
+   "color": [
+    0.4,
+    0.7,
+    0.3
+   ],
+   "body": "npc",
+   "npc": {
+    "objectives": [
+     {
+      "priority": 1,
+      "when": "always",
+      "action": {
+       "kind": "wait"
+      }
+     }
+    ],
+    "surface": "floor",
+    "speed": 2.0,
+    "stop_distance": 1.0,
+    "enabled": true,
+    "awareness": {
+     "mode": "perceptive",
+     "vision_range": 4.0,
+     "fov_degrees": 150.0,
+     "initial_facing_degrees": 0.0,
+     "memory_ticks": 90,
+     "search_ticks": 120,
+     "search_turn_degrees_per_second": 90.0,
+     "hearing": {
+      "range": 12.0
+     }
+    }
+   },
+   "vitality": {
+    "initial": 100,
+    "maximum": 100,
+    "scale": 1
+   },
+   "faction": "orcs"
+  },
+  {
+   "id": "orc_marcado",
+   "name": "orc_marcado",
+   "transform": {
+    "position": [
+     6,
+     0.9,
+     10
+    ],
+    "size": [
+     0.6,
+     1.8,
+     0.6
+    ]
+   },
+   "color": [
+    0.6,
+    0.5,
+    0.2
+   ],
+   "body": "npc",
+   "npc": {
+    "objectives": [
+     {
+      "priority": 1,
+      "when": "always",
+      "action": {
+       "kind": "wait"
+      }
+     }
+    ],
+    "surface": "floor",
+    "speed": 2.0,
+    "stop_distance": 1.0,
+    "enabled": true,
+    "awareness": {
+     "mode": "perceptive",
+     "vision_range": 4.0,
+     "fov_degrees": 150.0,
+     "initial_facing_degrees": 0.0,
+     "memory_ticks": 90,
+     "search_ticks": 120,
+     "search_turn_degrees_per_second": 90.0,
+     "hearing": {
+      "range": 12.0
+     }
+    }
+   },
+   "vitality": {
+    "initial": 100,
+    "maximum": 100,
+    "scale": 1
+   },
+   "faction": "orcs"
+  },
+  {
+   "id": "aliado",
+   "name": "aliado",
+   "transform": {
+    "position": [
+     -2,
+     0.9,
+     -1
+    ],
+    "size": [
+     0.6,
+     1.8,
+     0.6
+    ]
+   },
+   "color": [
+    0.3,
+    0.5,
+    0.9
+   ],
+   "body": "npc",
+   "npc": {
+    "objectives": [
+     {
+      "priority": 1,
+      "when": "always",
+      "action": {
+       "kind": "wait"
+      }
+     }
+    ],
+    "surface": "floor",
+    "speed": 2.0,
+    "stop_distance": 1.0,
+    "enabled": true,
+    "awareness": {
+     "mode": "perceptive",
+     "vision_range": 4.0,
+     "fov_degrees": 150.0,
+     "initial_facing_degrees": 0.0,
+     "memory_ticks": 90,
+     "search_ticks": 120,
+     "search_turn_degrees_per_second": 90.0,
+     "hearing": {
+      "range": 12.0
+     }
+    }
+   },
+   "vitality": {
+    "initial": 100,
+    "maximum": 100,
+    "scale": 1
+   },
+   "faction": "herois"
+  },
+  {
+   "id": "guarda",
+   "name": "guarda",
+   "transform": {
+    "position": [
+     -4,
+     0.9,
+     -3
+    ],
+    "size": [
+     0.6,
+     1.8,
+     0.6
+    ]
+   },
+   "color": [
+    0.8,
+    0.8,
+    0.3
+   ],
+   "body": "npc",
+   "npc": {
+    "objectives": [
+     {
+      "priority": 1,
+      "when": "always",
+      "action": {
+       "kind": "wait"
+      }
+     }
+    ],
+    "surface": "floor",
+    "speed": 2.0,
+    "stop_distance": 1.0,
+    "enabled": true,
+    "awareness": {
+     "mode": "perceptive",
+     "vision_range": 4.0,
+     "fov_degrees": 150.0,
+     "initial_facing_degrees": 0.0,
+     "memory_ticks": 90,
+     "search_ticks": 120,
+     "search_turn_degrees_per_second": 90.0,
+     "hearing": {
+      "range": 12.0
+     }
+    }
+   },
+   "vitality": {
+    "initial": 100,
+    "maximum": 100,
+    "scale": 1
+   },
+   "faction": "herois"
+  }
+ ],
+ "faction_relations": [
+  {
+   "from": "herois",
+   "to": "orcs",
+   "attitude": "hostile"
+  },
+  {
+   "from": "orcs",
+   "to": "herois",
+   "attitude": "hostile"
+  }
+ ],
+ "spatial_network": {
+  "nodes": [],
+  "links": []
+ },
+ "mechanics": {
+  "version": 2,
+  "media": [
+   {
+    "id": "lago",
+    "tags": [
+     "agua"
+    ],
+    "min": [
+     -3,
+     -0.5,
+     4
+    ],
+    "max": [
+     3,
+     1.2,
+     7
+    ],
+    "density": 1000,
+    "color": [
+     0.2,
+     0.4,
+     0.8
+    ]
+   }
+  ]
+ },
+ "influence": {
+  "version": 1,
+  "natures": [
+   "corte",
+   "sangramento",
+   "cura"
+  ],
+  "bars": [
+   {
+    "id": "vida",
+    "storage": {
+     "kind": "vitality"
+    }
+   }
+  ],
+  "profiles": [
+   {
+    "id": "ser",
+    "bars": [
+     "vida"
+    ],
+    "default_bar": "vida"
+   }
+  ],
+  "holders": [
+   {
+    "subject": {
+     "kind": "entity",
+     "id": "jogador"
+    },
+    "profile": "ser"
+   },
+   {
+    "subject": {
+     "kind": "entity",
+     "id": "orc"
+    },
+    "profile": "ser"
+   },
+   {
+    "subject": {
+     "kind": "entity",
+     "id": "orc_longe"
+    },
+    "profile": "ser"
+   },
+   {
+    "subject": {
+     "kind": "entity",
+     "id": "orc_marcado"
+    },
+    "profile": "ser"
+   },
+   {
+    "subject": {
+     "kind": "entity",
+     "id": "aliado"
+    },
+    "profile": "ser"
+   },
+   {
+    "subject": {
+     "kind": "entity",
+     "id": "guarda"
+    },
+    "profile": "ser"
+   }
+  ]
+ },
+ "programs": {
+  "version": 5,
+  "programs": [
+   {
+    "id": "regeneracao",
+    "tags": [
+     "passiva"
+    ],
+    "activation": {
+     "kind": "passive",
+     "pulse_ticks": 60
+    },
+    "stages": [
+     {
+      "id": "pulso",
+      "when": {
+       "kind": "pulse"
+      },
+      "select": {
+       "kind": "caster"
+      },
+      "effects": [
+       {
+        "kind": "influence",
+        "components": [
+         {
+          "natures": [
+           "cura"
+          ],
+          "polarity": "add",
+          "amount": {
+           "kind": "literal",
+           "value": 2
+          }
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "espinhos",
+    "tags": [
+     "reacao"
+    ],
+    "activation": {
+     "kind": "reaction"
+    },
+    "range": 5,
+    "reaction": {
+     "on": {
+      "kind": "received",
+      "natures": [
+       "corte"
+      ],
+      "min_amount": 1
+     }
+    },
+    "stages": [
+     {
+      "id": "s",
+      "select": {
+       "kind": "target"
+      },
+      "effects": [
+       {
+        "kind": "influence",
+        "components": [
+         {
+          "natures": [
+           "corte"
+          ],
+          "polarity": "subtract",
+          "amount": {
+           "kind": "literal",
+           "value": 3
+          }
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "sangrar",
+    "tags": [
+     "proc"
+    ],
+    "activation": {
+     "kind": "reaction"
+    },
+    "range": 5,
+    "reaction": {
+     "on": {
+      "kind": "dealt",
+      "natures": [
+       "corte"
+      ],
+      "min_amount": 5
+     },
+     "chance": 0.5
+    },
+    "stages": [
+     {
+      "id": "s",
+      "select": {
+       "kind": "target"
+      },
+      "effects": [
+       {
+        "kind": "status",
+        "status": "sangrando"
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "encharcar",
+    "tags": [
+     "reacao"
+    ],
+    "activation": {
+     "kind": "reaction"
+    },
+    "reaction": {
+     "on": {
+      "kind": "entered_medium",
+      "tags": [
+       "agua"
+      ]
+     }
+    },
+    "stages": [
+     {
+      "id": "s",
+      "select": {
+       "kind": "caster"
+      },
+      "effects": [
+       {
+        "kind": "status",
+        "status": "molhado"
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "golpe",
+    "tags": [
+     "fisico"
+    ],
+    "range": 3,
+    "cooldown": {
+     "ticks": 10
+    },
+    "stages": [
+     {
+      "id": "s",
+      "select": {
+       "kind": "target"
+      },
+      "effects": [
+       {
+        "kind": "influence",
+        "components": [
+         {
+          "natures": [
+           "corte"
+          ],
+          "polarity": "subtract",
+          "amount": {
+           "kind": "literal",
+           "value": 8
+          }
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "marcar",
+    "tags": [
+     "tecnica"
+    ],
+    "range": 30,
+    "cooldown": {
+     "ticks": 10
+    },
+    "stages": [
+     {
+      "id": "s",
+      "select": {
+       "kind": "target"
+      },
+      "effects": [
+       {
+        "kind": "status",
+        "status": "marcado"
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "chuva_de_flechas",
+    "tags": [
+     "tecnica"
+    ],
+    "cooldown": {
+     "ticks": 30
+    },
+    "decision": {
+     "roles": [
+      "offense"
+     ],
+     "expects": [
+      "dano"
+     ],
+     "evidence": "mark"
+    },
+    "stages": [
+     {
+      "id": "s",
+      "select": {
+       "kind": "query",
+       "shape": {
+        "kind": "sphere",
+        "radius": 30
+       },
+       "center": "caster",
+       "filter": {
+        "status": "marcado",
+        "status_by_caster": true
+       }
+      },
+      "effects": [
+       {
+        "kind": "influence",
+        "components": [
+         {
+          "natures": [
+           "corte"
+          ],
+          "polarity": "subtract",
+          "amount": {
+           "kind": "literal",
+           "value": 6
+          }
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "apito",
+    "tags": [
+     "tecnica"
+    ],
+    "cooldown": {
+     "ticks": 30
+    },
+    "stages": [
+     {
+      "id": "s",
+      "select": {
+       "kind": "caster"
+      },
+      "effects": [
+       {
+        "kind": "signal",
+        "name": "alarme"
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "atender_alarme",
+    "tags": [
+     "regra"
+    ],
+    "stages": [
+     {
+      "id": "s",
+      "select": {
+       "kind": "caster"
+      },
+      "effects": [
+       {
+        "kind": "status",
+        "status": "alerta"
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "machado",
+    "tags": [
+     "fisico"
+    ],
+    "range": 3,
+    "cooldown": {
+     "ticks": 20
+    },
+    "stages": [
+     {
+      "id": "s",
+      "select": {
+       "kind": "target"
+      },
+      "effects": [
+       {
+        "kind": "influence",
+        "components": [
+         {
+          "natures": [
+           "corte"
+          ],
+          "polarity": "subtract",
+          "amount": {
+           "kind": "literal",
+           "value": 10
+          }
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  ],
+  "grants": [
+   {
+    "entity": "jogador",
+    "programs": [
+     "regeneracao",
+     "espinhos",
+     "sangrar",
+     "encharcar",
+     "golpe",
+     "marcar",
+     "chuva_de_flechas",
+     "apito"
+    ]
+   },
+   {
+    "entity": "orc",
+    "programs": [
+     "machado",
+     "espinhos"
+    ]
+   }
+  ],
+  "statuses": [
+   {
+    "id": "sangrando",
+    "tags": [
+     "dano_continuo"
+    ],
+    "duration_ticks": 120,
+    "pulse": {
+     "every_ticks": 30,
+     "components": [
+      {
+       "natures": [
+        "sangramento"
+       ],
+       "polarity": "subtract",
+       "amount": {
+        "kind": "literal",
+        "value": 2
+       }
+      }
+     ]
+    },
+    "tint": [
+     0.8,
+     0.1,
+     0.1
+    ]
+   },
+   {
+    "id": "molhado",
+    "tags": [
+     "agua"
+    ],
+    "duration_ticks": 300,
+    "speed_multiplier": 0.8,
+    "tint": [
+     0.4,
+     0.6,
+     1.0
+    ]
+   },
+   {
+    "id": "marcado",
+    "tags": [
+     "marca"
+    ],
+    "duration_ticks": 600,
+    "mark": {
+     "share": "allies"
+    },
+    "tint": [
+     1.0,
+     0.9,
+     0.2
+    ]
+   },
+   {
+    "id": "alerta",
+    "tags": [
+     "alerta"
+    ],
+    "duration_ticks": 300,
+    "tint": [
+     1.0,
+     0.6,
+     0.1
+    ]
+   }
+  ],
+  "listeners": [
+   {
+    "id": "alarme_chama_guarda",
+    "signal": "alarme",
+    "from_program": "apito",
+    "program": "atender_alarme",
+    "actor": {
+     "kind": "entity",
+     "id": "guarda"
+    }
+   }
+  ],
+  "controls": [
+   {
+    "entity": "jogador",
+    "slots": [
+     "golpe",
+     "marcar",
+     "chuva_de_flechas",
+     "apito"
+    ]
+   }
+  ]
+ }
+}

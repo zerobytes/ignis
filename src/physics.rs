@@ -2,10 +2,12 @@ mod avatar_support;
 mod checkpoint;
 mod gameplay;
 pub(crate) mod granular;
+pub(crate) mod influence;
 pub(crate) mod mechanics;
 mod planet;
 mod player_view;
 mod portable;
+pub(crate) mod programs;
 pub(crate) mod wind;
 use crate::model::{BodyKind, FIXED_DT, Scene};
 pub(crate) use checkpoint::Saved as SavedSimulation;
@@ -57,6 +59,8 @@ pub struct Simulation {
     pub(crate) granular: granular::Runtime,
     /// Dynamic body behind each granular external collider this tick.
     granular_bodies: Vec<Option<RigidBodyHandle>>,
+    pub influence: crate::influence::runtime::Runtime,
+    pub(crate) programs: programs::Runtime,
     pub(crate) planet: Option<Box<crate::planet::runtime::World>>,
     pub(crate) physical_surfaces: Vec<crate::surfaces::Surface>,
     surface_bodies: BTreeMap<String, RigidBodyHandle>,
@@ -100,7 +104,7 @@ pub struct Simulation {
     multibody: MultibodyJointSet,
     ccd: CCDSolver,
     handles: BTreeMap<String, RigidBodyHandle>,
-    names: HashMap<ColliderHandle, usize>,
+    pub(crate) names: HashMap<ColliderHandle, usize>,
     contact_names: Vec<String>,
     contact_instances: Vec<Option<crate::identity::Reference>>,
     contact_slots: Vec<usize>,
@@ -136,6 +140,8 @@ impl Simulation {
             mechanics: Default::default(),
             granular: Default::default(),
             granular_bodies: Vec::new(),
+            influence: Default::default(),
+            programs: Default::default(),
             planet: None,
             physical_surfaces: crate::surfaces::prepare(scene),
             surface_bodies: BTreeMap::new(),
@@ -249,6 +255,8 @@ impl Simulation {
         s.insert_aerodynamics();
         s.insert_mechanics();
         s.insert_granular();
+        s.insert_influence();
+        s.insert_programs();
         for point in 0..s.interactions.points.len() {
             if !s.interactions.document.points[point].mutable {
                 continue;
@@ -869,6 +877,16 @@ impl Simulation {
         position: [f32; 3],
         target: Option<crate::identity::Reference>,
     ) -> std::result::Result<(u16, crate::identity::Reference), crate::population::Outcome> {
+        self.spawn_as(template, position, target, None)
+    }
+    /// Spawn from a template, on another faction when given (summons).
+    pub(crate) fn spawn_as(
+        &mut self,
+        template: u8,
+        position: [f32; 3],
+        target: Option<crate::identity::Reference>,
+        faction: Option<&str>,
+    ) -> std::result::Result<(u16, crate::identity::Reference), crate::population::Outcome> {
         use crate::population::Outcome;
         let actor = self
             .actors
@@ -936,7 +954,7 @@ impl Simulation {
             target.and_then(|r| self.actors.label(&self.scene, r).map(str::to_owned));
         let reference = self
             .actors
-            .insert(actor, entity.faction.as_deref())
+            .insert(actor, faction.or(entity.faction.as_deref()))
             .map_err(|_| Outcome::IdentityExhausted)?;
         entity.id = format!("_ignis_spawn_{}", reference.id());
         self.scene.install(index, entity, reference);
@@ -987,6 +1005,7 @@ impl Simulation {
         self.abilities
             .install_actor(&self.scene, &self.actors, actor, template as usize);
         self.insert_body(index, position);
+        self.influence_adopt_spawn(&id, template as usize);
         self.positions_before_step.insert(id, position);
         Ok((actor, reference))
     }
@@ -1037,6 +1056,12 @@ impl Simulation {
             self.names.retain(|h, _| self.colliders.contains(*h));
         }
         self.positions_before_step.remove(id);
+        self.influence
+            .holders
+            .remove(&crate::influence::HolderRef::Entity(id.to_string()));
+        self.influence
+            .linked
+            .remove(&crate::influence::HolderRef::Entity(id.to_string()));
         self.npcs.remove(id);
         self.routines.remove(id);
         self.navigation.remove(id);
@@ -1075,6 +1100,7 @@ impl Simulation {
             self.broad
                 .set_aabb(&params, handle, collider.compute_aabb());
         }
+        let gravity_factors = self.program_gravity();
         // All movement queries see the same pre-physics positions, including other characters.
         for (id, state) in &mut self.character_controllers {
             if !state.active || state.airborne {
@@ -1092,18 +1118,27 @@ impl Simulation {
                 (w.config.document.surface_gravity_mps2
                     * (r / (r + w.actor_pose.altitude_meters)).powi(2)) as f32
             });
-            state.vertical_velocity =
-                (state.vertical_velocity - gravity * FIXED_DT).max(-config.max_fall_speed);
+            let factor = gravity_factors.get(id).copied().unwrap_or(1.);
+            if factor.is_nan() {
+                continue;
+            }
+            state.vertical_velocity = (state.vertical_velocity - gravity * factor * FIXED_DT)
+                .max(-config.max_fall_speed * factor);
             let desired = vector![
                 state.requested_velocity[0],
                 state.vertical_velocity,
                 state.requested_velocity[1]
             ] * FIXED_DT;
             self.character_collisions.clear();
-            let enabled = |_: ColliderHandle, c: &Collider| c.is_enabled();
+            let own = body.colliders().first().copied();
+            let held = &self.mechanics.contact_filter;
+            let enabled = |h: ColliderHandle, c: &Collider| {
+                c.is_enabled() && own.is_none_or(|o| !held.excludes(o, h))
+            };
             let filter = QueryFilter::default()
                 .exclude_rigid_body(body_handle)
                 .exclude_sensors()
+                .groups(collider.collision_groups())
                 .predicate(&enabled);
             let movement = controller.move_shape(
                 FIXED_DT,
@@ -1208,6 +1243,10 @@ impl Simulation {
             .cleanup(&self.actors, &self.vitality, self.tick);
         self.vitality.state.died_this_tick = crate::actor_set::ActorSet::EMPTY;
         self.vitality.state.revived_this_tick = crate::actor_set::ActorSet::EMPTY;
+        self.propagate_link_attributes();
+        self.apply_status_attributes();
+        self.step_influence();
+        self.step_programs();
         if !self.routines.is_empty() {
             for (actor, &index) in self.actors.actors.iter().enumerate() {
                 if self.vitality.dead(actor) {
@@ -1266,6 +1305,37 @@ impl Simulation {
         }
         let mut ready = std::mem::take(&mut self.ability_ready);
         self.abilities.fill_ready_masks(self.tick, &mut ready);
+        let program_sense = self.program_sense();
+        // Program sounds join the ability noises; stealth muffles footsteps.
+        let program_noises: Option<Vec<crate::noise::Noise>> = program_sense
+            .as_ref()
+            .filter(|s| !s.sounds.is_empty())
+            .map(|s| {
+                self.abilities
+                    .state
+                    .noises
+                    .iter()
+                    .chain(&s.sounds)
+                    .copied()
+                    .collect()
+            });
+        let quiet_steps: Option<Vec<crate::noise::Noise>> = program_sense
+            .as_ref()
+            .filter(|s| !s.perception.is_empty())
+            .map(|s| {
+                self.footsteps
+                    .pending
+                    .iter()
+                    .map(|n| {
+                        let mut n = *n;
+                        if let Some(a) = n.emitter_instance.and_then(|r| self.actors.actor_slot(r)) {
+                            n.radius *= s.mods(a as u16).sound_emitted;
+                        }
+                        n
+                    })
+                    .filter(|n| n.radius >= 0.01)
+                    .collect()
+            });
         crate::perception::update_with_spatial(
             &self.scene,
             positions,
@@ -1284,19 +1354,26 @@ impl Simulation {
                 dead: self.vitality.dead_mask(),
                 stimuli: crate::perception::Stimuli {
                     manual: noises,
-                    automatic: &self.footsteps.pending,
-                    abilities: &self.abilities.state.noises,
+                    automatic: quiet_steps.as_deref().unwrap_or(&self.footsteps.pending),
+                    abilities: program_noises
+                        .as_deref()
+                        .unwrap_or(&self.abilities.state.noises),
                 },
             },
             Some(&self.combat_spatial),
             &mut self.report_scratch,
+            program_sense.as_ref(),
         );
+        if let Some(sense) = &program_sense {
+            self.npc_programs(sense);
+        }
         self.ability_ready = ready;
         self.abilities.step(
             crate::abilities::World {
                 scene: &self.scene,
                 spatial: Some(&self.combat_spatial),
                 vitality: &mut self.vitality,
+                influence: &mut self.influence,
                 actors: &self.actors,
                 positions,
                 npcs: &self.npcs,
@@ -1365,8 +1442,9 @@ impl Simulation {
         self.interactions
             .cleanup(&self.actors, &self.vitality, self.tick);
         self.process_routines(positions);
-        let locks =
-            self.abilities.movement_locks() | self.interactions.movement_locks(&self.actors);
+        let locks = self.abilities.movement_locks()
+            | self.interactions.movement_locks(&self.actors)
+            | self.program_movement_locks();
         for (a, &index) in self.actors.actors.iter().enumerate() {
             if !positions.contains_key(&self.scene.entities[index as usize].id) {
                 continue;
@@ -1857,6 +1935,7 @@ impl Simulation {
             body.set_next_kinematic_translation(m.target.into());
             Some((entity_index, airborne, collider, enabled))
         });
+        self.apply_program_motion();
         self.move_ground_characters();
         let positions = &position_snapshot;
         let substeps = if self.wind.bodies.is_empty() {
@@ -1888,7 +1967,7 @@ impl Simulation {
                 &mut self.impulse,
                 &mut self.multibody,
                 &mut self.ccd,
-                &(),
+                &self.mechanics.contact_filter,
                 &(),
             );
         }

@@ -65,4 +65,14 @@ contradictions today include closed enums for effects and deliveries
 (`src/abilities.rs`, `src/projectiles.rs`), a fixed `Entity` structure with a
 hard-coded set of optional components (`src/model.rs`) and the absence of a
 plugin registry. The [extension model](extension-model.md) discusses how to
-resolve them.
+resolve them. The first registry is in place: the
+[influence pipeline](influence.md) (`src/influence/registry.rs`) registers its
+stages, reception operations, contact factors and emitter kinds by name, with
+the engine's own pieces going through the same registry. Damage, healing and
+resource effects now resolve through it, and bars are game data on any entity;
+the `Effect` enum itself is still closed for flat abilities. [Ability programs](programs.md)
+(`src/programs/registry.rs`) add the second registry: shapes, carriers and effects are
+registered by name, and flat abilities run through an adapter until they migrate.
+[Links](links.md) make rope, chain, rod, hinge, spring, slider and weld one parametric
+family whose solver follows its parameters, so the same pieces build a nunchaku, a
+kusarigama and a fishing rod.

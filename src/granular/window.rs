@@ -27,8 +27,16 @@ impl SizeProfile {
 /// The laboratory's tray, stone and three materials as a granular document.
 fn preset(profile: SizeProfile, count: usize) -> Result<gd::Document> {
     let size = profile.size();
-    let side = if profile == SizeProfile::Gravel || count > 4096 { 32 } else { 8 };
-    let half_width = if side == 32 { side as f32 * 1.14 * 0.5 + 2. } else { 7.5 } * size;
+    let side = if profile == SizeProfile::Gravel || count > 4096 {
+        32
+    } else {
+        8
+    };
+    let half_width = if side == 32 {
+        side as f32 * 1.14 * 0.5 + 2.
+    } else {
+        7.5
+    } * size;
     let pitch = 1.14 * size;
     let layers = count.div_ceil(side * side) as f32;
     let extent = (side as f32 + 0.5) * pitch;

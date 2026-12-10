@@ -1,0 +1,1374 @@
+{
+ "version": 142,
+ "name": "programs-arsenal",
+ "npc_capacity": 16,
+ "camera": {
+  "position": [
+   6,
+   10,
+   -16
+  ],
+  "target": [
+   0,
+   1,
+   4
+  ],
+  "fov_degrees": 55.0
+ },
+ "light": {
+  "direction": [
+   -0.5,
+   -1.0,
+   -0.3
+  ],
+  "ambient": 0.32
+ },
+ "recipe": null,
+ "entities": [
+  {
+   "id": "floor",
+   "name": "floor",
+   "transform": {
+    "position": [
+     0,
+     -0.25,
+     0
+    ],
+    "size": [
+     60,
+     0.5,
+     60
+    ]
+   },
+   "color": [
+    0.13,
+    0.19,
+    0.25
+   ],
+   "body": "fixed"
+  },
+  {
+   "id": "plataforma",
+   "name": "plataforma",
+   "transform": {
+    "position": [
+     0,
+     -0.25,
+     300
+    ],
+    "size": [
+     8,
+     0.5,
+     8
+    ]
+   },
+   "color": [
+    0.2,
+    0.2,
+    0.25
+   ],
+   "body": "fixed"
+  },
+  {
+   "id": "mago",
+   "name": "mago",
+   "transform": {
+    "position": [
+     0,
+     0.9,
+     0
+    ],
+    "size": [
+     0.6,
+     1.8,
+     0.6
+    ]
+   },
+   "color": [
+    0.4,
+    0.5,
+    1.0
+   ],
+   "body": "npc",
+   "npc": {
+    "objectives": [
+     {
+      "priority": 1,
+      "when": "always",
+      "action": {
+       "kind": "wait"
+      }
+     }
+    ],
+    "surface": "floor",
+    "speed": 2.0,
+    "stop_distance": 1.0,
+    "enabled": true,
+    "awareness": {
+     "mode": "perceptive",
+     "vision_range": 4.0,
+     "fov_degrees": 150.0,
+     "initial_facing_degrees": 0.0,
+     "memory_ticks": 90,
+     "search_ticks": 120,
+     "search_turn_degrees_per_second": 90.0,
+     "hearing": {
+      "range": 12.0
+     }
+    }
+   },
+   "vitality": {
+    "initial": 60,
+    "maximum": 100,
+    "scale": 1
+   },
+   "faction": "herois"
+  },
+  {
+   "id": "orc1",
+   "name": "orc1",
+   "transform": {
+    "position": [
+     2,
+     0.9,
+     10
+    ],
+    "size": [
+     0.6,
+     1.8,
+     0.6
+    ]
+   },
+   "color": [
+    0.4,
+    0.7,
+    0.3
+   ],
+   "body": "npc",
+   "npc": {
+    "objectives": [
+     {
+      "priority": 1,
+      "when": "always",
+      "action": {
+       "kind": "wait"
+      }
+     }
+    ],
+    "surface": "floor",
+    "speed": 2.0,
+    "stop_distance": 1.0,
+    "enabled": true,
+    "awareness": {
+     "mode": "perceptive",
+     "vision_range": 4.0,
+     "fov_degrees": 150.0,
+     "initial_facing_degrees": 0.0,
+     "memory_ticks": 90,
+     "search_ticks": 120,
+     "search_turn_degrees_per_second": 90.0,
+     "hearing": {
+      "range": 12.0
+     }
+    }
+   },
+   "vitality": {
+    "initial": 100,
+    "maximum": 100,
+    "scale": 1
+   },
+   "faction": "orcs"
+  },
+  {
+   "id": "orc2",
+   "name": "orc2",
+   "transform": {
+    "position": [
+     3.5,
+     0.9,
+     11
+    ],
+    "size": [
+     0.6,
+     1.8,
+     0.6
+    ]
+   },
+   "color": [
+    0.4,
+    0.7,
+    0.3
+   ],
+   "body": "npc",
+   "npc": {
+    "objectives": [
+     {
+      "priority": 1,
+      "when": "always",
+      "action": {
+       "kind": "wait"
+      }
+     }
+    ],
+    "surface": "floor",
+    "speed": 2.0,
+    "stop_distance": 1.0,
+    "enabled": true,
+    "awareness": {
+     "mode": "perceptive",
+     "vision_range": 4.0,
+     "fov_degrees": 150.0,
+     "initial_facing_degrees": 0.0,
+     "memory_ticks": 90,
+     "search_ticks": 120,
+     "search_turn_degrees_per_second": 90.0,
+     "hearing": {
+      "range": 12.0
+     }
+    }
+   },
+   "vitality": {
+    "initial": 100,
+    "maximum": 100,
+    "scale": 1
+   },
+   "faction": "orcs"
+  },
+  {
+   "id": "orc3",
+   "name": "orc3",
+   "transform": {
+    "position": [
+     -8,
+     0.9,
+     0
+    ],
+    "size": [
+     0.6,
+     1.8,
+     0.6
+    ]
+   },
+   "color": [
+    0.4,
+    0.7,
+    0.3
+   ],
+   "body": "npc",
+   "npc": {
+    "objectives": [
+     {
+      "priority": 1,
+      "when": "always",
+      "action": {
+       "kind": "wait"
+      }
+     }
+    ],
+    "surface": "floor",
+    "speed": 2.0,
+    "stop_distance": 1.0,
+    "enabled": true,
+    "awareness": {
+     "mode": "perceptive",
+     "vision_range": 4.0,
+     "fov_degrees": 150.0,
+     "initial_facing_degrees": 0.0,
+     "memory_ticks": 90,
+     "search_ticks": 120,
+     "search_turn_degrees_per_second": 90.0,
+     "hearing": {
+      "range": 12.0
+     }
+    }
+   },
+   "vitality": {
+    "initial": 100,
+    "maximum": 100,
+    "scale": 1
+   },
+   "faction": "orcs"
+  },
+  {
+   "id": "orc4",
+   "name": "orc4",
+   "transform": {
+    "position": [
+     3,
+     0.9,
+     -1
+    ],
+    "size": [
+     0.6,
+     1.8,
+     0.6
+    ]
+   },
+   "color": [
+    0.4,
+    0.7,
+    0.3
+   ],
+   "body": "npc",
+   "npc": {
+    "objectives": [
+     {
+      "priority": 1,
+      "when": "always",
+      "action": {
+       "kind": "wait"
+      }
+     }
+    ],
+    "surface": "floor",
+    "speed": 2.0,
+    "stop_distance": 1.0,
+    "enabled": true,
+    "awareness": {
+     "mode": "perceptive",
+     "vision_range": 4.0,
+     "fov_degrees": 150.0,
+     "initial_facing_degrees": 0.0,
+     "memory_ticks": 90,
+     "search_ticks": 120,
+     "search_turn_degrees_per_second": 90.0,
+     "hearing": {
+      "range": 12.0
+     }
+    }
+   },
+   "vitality": {
+    "initial": 100,
+    "maximum": 100,
+    "scale": 1
+   },
+   "faction": "orcs"
+  },
+  {
+   "id": "alvo_300",
+   "name": "alvo 300",
+   "transform": {
+    "position": [
+     0,
+     0.9,
+     300
+    ],
+    "size": [
+     0.6,
+     1.8,
+     0.6
+    ]
+   },
+   "color": [
+    0.8,
+    0.2,
+    0.2
+   ],
+   "body": "npc",
+   "npc": {
+    "objectives": [
+     {
+      "priority": 1,
+      "when": "always",
+      "action": {
+       "kind": "wait"
+      }
+     }
+    ],
+    "surface": "plataforma",
+    "speed": 2.0,
+    "stop_distance": 1.0,
+    "enabled": true,
+    "awareness": {
+     "mode": "perceptive",
+     "vision_range": 4.0,
+     "fov_degrees": 150.0,
+     "initial_facing_degrees": 0.0,
+     "memory_ticks": 90,
+     "search_ticks": 120,
+     "search_turn_degrees_per_second": 90.0,
+     "hearing": {
+      "range": 12.0
+     }
+    }
+   },
+   "vitality": {
+    "initial": 100,
+    "maximum": 100,
+    "scale": 1
+   },
+   "faction": "orcs"
+  },
+  {
+   "id": "aliado1",
+   "name": "aliado1",
+   "transform": {
+    "position": [
+     -3,
+     0.9,
+     -3
+    ],
+    "size": [
+     0.6,
+     1.8,
+     0.6
+    ]
+   },
+   "color": [
+    0.5,
+    0.8,
+    1.0
+   ],
+   "body": "npc",
+   "npc": {
+    "objectives": [
+     {
+      "priority": 1,
+      "when": "always",
+      "action": {
+       "kind": "wait"
+      }
+     }
+    ],
+    "surface": "floor",
+    "speed": 2.0,
+    "stop_distance": 1.0,
+    "enabled": true,
+    "awareness": {
+     "mode": "perceptive",
+     "vision_range": 4.0,
+     "fov_degrees": 150.0,
+     "initial_facing_degrees": 0.0,
+     "memory_ticks": 90,
+     "search_ticks": 120,
+     "search_turn_degrees_per_second": 90.0,
+     "hearing": {
+      "range": 12.0
+     }
+    }
+   },
+   "vitality": {
+    "initial": 40,
+    "maximum": 100,
+    "scale": 1
+   },
+   "faction": "herois"
+  },
+  {
+   "id": "aliado2",
+   "name": "aliado2",
+   "transform": {
+    "position": [
+     -6,
+     0.9,
+     -4
+    ],
+    "size": [
+     0.6,
+     1.8,
+     0.6
+    ]
+   },
+   "color": [
+    0.5,
+    0.8,
+    1.0
+   ],
+   "body": "npc",
+   "npc": {
+    "objectives": [
+     {
+      "priority": 1,
+      "when": "always",
+      "action": {
+       "kind": "wait"
+      }
+     }
+    ],
+    "surface": "floor",
+    "speed": 2.0,
+    "stop_distance": 1.0,
+    "enabled": true,
+    "awareness": {
+     "mode": "perceptive",
+     "vision_range": 4.0,
+     "fov_degrees": 150.0,
+     "initial_facing_degrees": 0.0,
+     "memory_ticks": 90,
+     "search_ticks": 120,
+     "search_turn_degrees_per_second": 90.0,
+     "hearing": {
+      "range": 12.0
+     }
+    }
+   },
+   "vitality": {
+    "initial": 40,
+    "maximum": 100,
+    "scale": 1
+   },
+   "faction": "herois"
+  },
+  {
+   "id": "aliado3",
+   "name": "aliado3",
+   "transform": {
+    "position": [
+     -8,
+     0.9,
+     -7
+    ],
+    "size": [
+     0.6,
+     1.8,
+     0.6
+    ]
+   },
+   "color": [
+    0.5,
+    0.8,
+    1.0
+   ],
+   "body": "npc",
+   "npc": {
+    "objectives": [
+     {
+      "priority": 1,
+      "when": "always",
+      "action": {
+       "kind": "wait"
+      }
+     }
+    ],
+    "surface": "floor",
+    "speed": 2.0,
+    "stop_distance": 1.0,
+    "enabled": true,
+    "awareness": {
+     "mode": "perceptive",
+     "vision_range": 4.0,
+     "fov_degrees": 150.0,
+     "initial_facing_degrees": 0.0,
+     "memory_ticks": 90,
+     "search_ticks": 120,
+     "search_turn_degrees_per_second": 90.0,
+     "hearing": {
+      "range": 12.0
+     }
+    }
+   },
+   "vitality": {
+    "initial": 40,
+    "maximum": 100,
+    "scale": 1
+   },
+   "faction": "herois"
+  }
+ ],
+ "faction_relations": [
+  {
+   "from": "herois",
+   "to": "orcs",
+   "attitude": "hostile"
+  },
+  {
+   "from": "orcs",
+   "to": "herois",
+   "attitude": "hostile"
+  }
+ ],
+ "spatial_network": {
+  "nodes": [],
+  "links": []
+ },
+ "mechanics": {
+  "version": 1,
+  "media": [
+   {
+    "id": "lago",
+    "tags": [
+     "agua"
+    ],
+    "min": [
+     3,
+     -0.5,
+     -14
+    ],
+    "max": [
+     14,
+     0.3,
+     -3
+    ],
+    "density": 1000,
+    "drag_coefficient": 1.2
+   }
+  ],
+  "body_templates": [
+   {
+    "id": "bola_fogo",
+    "tags": [
+     "fogo"
+    ],
+    "representation": "point",
+    "shape": {
+     "kind": "sphere",
+     "radius": 0.25
+    },
+    "mass_kg": 1.0,
+    "gravity_scale": 0.0,
+    "remove_on_impact": true,
+    "lifetime_ticks": 600,
+    "color": [
+     1.0,
+     0.45,
+     0.1
+    ]
+   },
+   {
+    "id": "granada",
+    "tags": [
+     "granada"
+    ],
+    "shape": {
+     "kind": "sphere",
+     "radius": 0.05
+    },
+    "mass_kg": 0.4,
+    "restitution": 0.35,
+    "friction": 0.6,
+    "fuse_ticks": 180,
+    "explosion": {
+     "radius": 5.0,
+     "impulse": 3.0
+    },
+    "remove_on_fuse": true,
+    "color": [
+     0.25,
+     0.35,
+     0.2
+    ]
+   },
+   {
+    "id": "bala_762",
+    "tags": [
+     "bala"
+    ],
+    "representation": "point",
+    "shape": {
+     "kind": "sphere",
+     "radius": 0.004
+    },
+    "mass_kg": 0.0095,
+    "drag_coefficient": 0.3,
+    "remove_on_impact": true,
+    "lifetime_ticks": 120,
+    "color": [
+     0.9,
+     0.8,
+     0.3
+    ]
+   },
+   {
+    "id": "anzol",
+    "tags": [
+     "anzol"
+    ],
+    "shape": {
+     "kind": "sphere",
+     "radius": 0.015
+    },
+    "mass_kg": 0.03,
+    "drag_coefficient": 0.5,
+    "restitution": 0.1,
+    "rest_speed": 0.35,
+    "color": [
+     0.75,
+     0.75,
+     0.8
+    ]
+   }
+  ],
+  "rope_templates": [
+   {
+    "id": "linha",
+    "tags": [
+     "linha"
+    ],
+    "particles": 48,
+    "linear_density": 0.002,
+    "stretch_compliance": 0.0001,
+    "break_tension": 120,
+    "radius": 0.006,
+    "min_length": 1,
+    "max_length": 40,
+    "color": [
+     0.9,
+     0.9,
+     0.85
+    ]
+   }
+  ]
+ },
+ "influence": {
+  "version": 1,
+  "natures": [
+   "fogo",
+   "explosao",
+   "perfuracao",
+   "sombra",
+   "cura"
+  ],
+  "bars": [
+   {
+    "id": "vida",
+    "storage": {
+     "kind": "vitality"
+    }
+   },
+   {
+    "id": "mana",
+    "capacity": 100,
+    "initial": 100,
+    "rate": {
+     "delta": 1,
+     "every_ticks": 30
+    }
+   }
+  ],
+  "profiles": [
+   {
+    "id": "ser",
+    "bars": [
+     "vida"
+    ],
+    "default_bar": "vida"
+   },
+   {
+    "id": "mago",
+    "bars": [
+     "vida",
+     "mana"
+    ],
+    "default_bar": "vida",
+    "attributes": {
+     "poder": 1.0
+    }
+   }
+  ],
+  "holders": [
+   {
+    "subject": {
+     "kind": "entity",
+     "id": "mago"
+    },
+    "profile": "mago"
+   },
+   {
+    "subject": {
+     "kind": "entity",
+     "id": "orc1"
+    },
+    "profile": "ser"
+   },
+   {
+    "subject": {
+     "kind": "entity",
+     "id": "orc2"
+    },
+    "profile": "ser"
+   },
+   {
+    "subject": {
+     "kind": "entity",
+     "id": "orc3"
+    },
+    "profile": "ser"
+   },
+   {
+    "subject": {
+     "kind": "entity",
+     "id": "orc4"
+    },
+    "profile": "ser"
+   },
+   {
+    "subject": {
+     "kind": "entity",
+     "id": "alvo_300"
+    },
+    "profile": "ser"
+   },
+   {
+    "subject": {
+     "kind": "entity",
+     "id": "aliado1"
+    },
+    "profile": "ser"
+   },
+   {
+    "subject": {
+     "kind": "entity",
+     "id": "aliado2"
+    },
+    "profile": "ser"
+   },
+   {
+    "subject": {
+     "kind": "entity",
+     "id": "aliado3"
+    },
+    "profile": "ser"
+   }
+  ]
+ },
+ "programs": {
+  "version": 1,
+  "programs": [
+   {
+    "id": "bola_de_fogo",
+    "tags": [
+     "fogo"
+    ],
+    "costs": [
+     {
+      "bar": "mana",
+      "units": {
+       "kind": "literal",
+       "value": 20
+      },
+      "fallback": [
+       {
+        "bar": "vida",
+        "units": {
+         "kind": "literal",
+         "value": 10
+        }
+       }
+      ]
+     }
+    ],
+    "cooldown": {
+     "ticks": 120,
+     "global_ticks": 10,
+     "tags": [
+      {
+       "tag": "fogo",
+       "ticks": 60
+      }
+     ]
+    },
+    "range": 40,
+    "stages": [
+     {
+      "id": "lancar",
+      "when": {
+       "kind": "start"
+      },
+      "select": {
+       "kind": "target"
+      },
+      "carrier": {
+       "kind": "body",
+       "template": "bola_fogo",
+       "speed": {
+        "kind": "literal",
+        "value": 8
+       },
+       "offset": [
+        0,
+        0.5,
+        0
+       ]
+      },
+      "effects": [
+       {
+        "kind": "influence",
+        "components": [
+         {
+          "natures": [
+           "fogo"
+          ],
+          "polarity": "subtract",
+          "amount": {
+           "kind": "literal",
+           "value": 20
+          }
+         }
+        ]
+       }
+      ],
+      "next": [
+       "explosao",
+       "chamas"
+      ]
+     },
+     {
+      "id": "explosao",
+      "when": {
+       "kind": "impact"
+      },
+      "select": {
+       "kind": "query",
+       "shape": {
+        "kind": "sphere",
+        "radius": 3
+       },
+       "center": "inherit",
+       "filter": {
+        "relation": "hostile"
+       }
+      },
+      "effects": [
+       {
+        "kind": "influence",
+        "components": [
+         {
+          "natures": [
+           "explosao"
+          ],
+          "polarity": "subtract",
+          "amount": {
+           "kind": "literal",
+           "value": 25
+          }
+         }
+        ]
+       },
+       {
+        "kind": "impulse",
+        "strength": {
+         "kind": "literal",
+         "value": 2
+        }
+       }
+      ]
+     },
+     {
+      "id": "chamas",
+      "when": {
+       "kind": "impact"
+      },
+      "select": {
+       "kind": "inherit"
+      },
+      "carrier": {
+       "kind": "volume",
+       "shape": {
+        "kind": "sphere",
+        "radius": 3
+       },
+       "every_ticks": 30,
+       "pulses": 5,
+       "filter": {
+        "relation": "hostile"
+       }
+      },
+      "effects": [
+       {
+        "kind": "influence",
+        "components": [
+         {
+          "natures": [
+           "fogo"
+          ],
+          "polarity": "subtract",
+          "amount": {
+           "kind": "literal",
+           "value": 4
+          }
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "granada",
+    "activation": {
+     "kind": "hold",
+     "min_ticks": 6,
+     "max_ticks": 60
+    },
+    "costs": [
+     {
+      "phase": "release",
+      "bar": "mana",
+      "units": {
+       "kind": "literal",
+       "value": 10
+      }
+     }
+    ],
+    "cooldown": {
+     "ticks": 60
+    },
+    "stages": [
+     {
+      "id": "arremessar",
+      "when": {
+       "kind": "release"
+      },
+      "select": {
+       "kind": "direction"
+      },
+      "carrier": {
+       "kind": "body",
+       "template": "granada",
+       "speed": {
+        "kind": "sum",
+        "terms": [
+         {
+          "kind": "literal",
+          "value": 4
+         },
+         {
+          "kind": "product",
+          "terms": [
+           {
+            "kind": "literal",
+            "value": 8
+           },
+           {
+            "kind": "context",
+            "name": "charge"
+           }
+          ]
+         }
+        ]
+       },
+       "pitch_degrees": 45,
+       "offset": [
+        0,
+        0.6,
+        0
+       ]
+      },
+      "next": [
+       "explodir"
+      ]
+     },
+     {
+      "id": "explodir",
+      "when": {
+       "kind": "fuse"
+      },
+      "select": {
+       "kind": "query",
+       "shape": {
+        "kind": "sphere",
+        "radius": 5
+       },
+       "center": "inherit"
+      },
+      "effects": [
+       {
+        "kind": "influence",
+        "components": [
+         {
+          "natures": [
+           "explosao"
+          ],
+          "polarity": "subtract",
+          "amount": {
+           "kind": "literal",
+           "value": 40
+          }
+         }
+        ]
+       },
+       {
+        "kind": "impulse",
+        "strength": {
+         "kind": "literal",
+         "value": 3
+        }
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "fuzil_762",
+    "charges": {
+     "max": 3,
+     "recharge_ticks": 120
+    },
+    "cooldown": {
+     "ticks": 20
+    },
+    "range": 2000,
+    "stages": [
+     {
+      "id": "disparo",
+      "when": {
+       "kind": "start"
+      },
+      "select": {
+       "kind": "direction"
+      },
+      "carrier": {
+       "kind": "body",
+       "template": "bala_762",
+       "speed": {
+        "kind": "literal",
+        "value": 850
+       },
+       "offset": [
+        0,
+        0.6,
+        0
+       ]
+      },
+      "effects": [
+       {
+        "kind": "influence",
+        "components": [
+         {
+          "natures": [
+           "perfuracao"
+          ],
+          "polarity": "subtract",
+          "amount": {
+           "kind": "product",
+           "terms": [
+            {
+             "kind": "literal",
+             "value": 0.02
+            },
+            {
+             "kind": "context",
+             "name": "kinetic_energy"
+            }
+           ]
+          }
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "cura_em_cadeia",
+    "costs": [
+     {
+      "bar": "mana",
+      "units": {
+       "kind": "literal",
+       "value": 15
+      }
+     }
+    ],
+    "range": 20,
+    "stages": [
+     {
+      "id": "saltar",
+      "when": {
+       "kind": "start"
+      },
+      "select": {
+       "kind": "target"
+      },
+      "carrier": {
+       "kind": "chain",
+       "jumps": 2,
+       "radius": 5,
+       "falloff": 0.75,
+       "delay_ticks": 6,
+       "filter": {
+        "relation": "allied"
+       }
+      },
+      "effects": [
+       {
+        "kind": "influence",
+        "components": [
+         {
+          "natures": [
+           "cura"
+          ],
+          "polarity": "add",
+          "amount": {
+           "kind": "product",
+           "terms": [
+            {
+             "kind": "literal",
+             "value": 30
+            },
+            {
+             "kind": "context",
+             "name": "magnitude"
+            }
+           ]
+          }
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "roubo_de_vida",
+    "costs": [
+     {
+      "bar": "mana",
+      "units": {
+       "kind": "literal",
+       "value": 10
+      }
+     }
+    ],
+    "range": 8,
+    "stages": [
+     {
+      "id": "drenar",
+      "when": {
+       "kind": "start"
+      },
+      "select": {
+       "kind": "target"
+      },
+      "effects": [
+       {
+        "kind": "influence",
+        "components": [
+         {
+          "natures": [
+           "sombra"
+          ],
+          "polarity": "subtract",
+          "amount": {
+           "kind": "literal",
+           "value": 25
+          }
+         }
+        ]
+       }
+      ],
+      "next": [
+       "devolver"
+      ]
+     },
+     {
+      "id": "devolver",
+      "when": {
+       "kind": "after"
+      },
+      "select": {
+       "kind": "caster"
+      },
+      "effects": [
+       {
+        "kind": "influence",
+        "components": [
+         {
+          "natures": [
+           "cura"
+          ],
+          "polarity": "add",
+          "amount": {
+           "kind": "product",
+           "terms": [
+            {
+             "kind": "context",
+             "name": "previous"
+            },
+            {
+             "kind": "literal",
+             "value": 0.5
+            }
+           ]
+          }
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "anzol",
+    "activation": {
+     "kind": "recast",
+     "window_ticks": 1800
+    },
+    "range": 40,
+    "stages": [
+     {
+      "id": "lancar",
+      "when": {
+       "kind": "start"
+      },
+      "select": {
+       "kind": "direction"
+      },
+      "carrier": {
+       "kind": "body",
+       "template": "anzol",
+       "speed": {
+        "kind": "literal",
+        "value": 10
+       },
+       "pitch_degrees": 35,
+       "offset": [
+        0,
+        0.8,
+        0
+       ],
+       "rope": {
+        "template": "linha",
+        "length": 20
+       }
+      },
+      "next": [
+       "na_agua"
+      ]
+     },
+     {
+      "id": "na_agua",
+      "when": {
+       "kind": "entered_medium",
+       "tags": [
+        "agua"
+       ]
+      },
+      "effects": [
+       {
+        "kind": "signal",
+        "name": "anzol_na_agua"
+       }
+      ]
+     },
+     {
+      "id": "recolher",
+      "when": {
+       "kind": "recast"
+      },
+      "effects": [
+       {
+        "kind": "reel",
+        "stage": "lancar",
+        "speed": 4
+       }
+      ]
+     }
+    ]
+   }
+  ],
+  "grants": [
+   {
+    "entity": "mago",
+    "programs": [
+     "bola_de_fogo",
+     "granada",
+     "fuzil_762",
+     "cura_em_cadeia",
+     "roubo_de_vida",
+     "anzol"
+    ]
+   }
+  ]
+ }
+}

@@ -1,0 +1,267 @@
+{
+  "version": 142,
+  "name": "program-forms",
+  "camera": {
+    "position": [
+      7,
+      6,
+      -8
+    ],
+    "target": [
+      0,
+      0.8,
+      2
+    ],
+    "fov_degrees": 55.0
+  },
+  "light": {
+    "direction": [
+      -0.5,
+      -1.0,
+      -0.3
+    ],
+    "ambient": 0.32
+  },
+  "entities": [
+    {
+      "id": "floor",
+      "name": "floor",
+      "transform": {
+        "position": [
+          0,
+          -0.25,
+          0
+        ],
+        "size": [
+          30,
+          0.5,
+          30
+        ]
+      },
+      "color": [
+        0.22,
+        0.22,
+        0.24
+      ],
+      "body": "fixed"
+    },
+    {
+      "id": "jogador",
+      "name": "jogador",
+      "transform": {
+        "position": [
+          0,
+          0.9,
+          -4
+        ],
+        "size": [
+          0.6,
+          1.8,
+          0.6
+        ]
+      },
+      "color": [
+        0.15,
+        0.55,
+        1.0
+      ],
+      "body": "player",
+      "vitality": {
+        "initial": 100,
+        "maximum": 100,
+        "scale": 1
+      },
+      "faction": "herois",
+      "locomotion": {
+        "walk": {
+          "speed": 3.0,
+          "noise_multiplier": 0.5
+        },
+        "sneak": {
+          "speed": 1.0,
+          "noise_multiplier": 0.1
+        },
+        "run": {
+          "speed": 5.0,
+          "noise_multiplier": 1.2
+        }
+      }
+    },
+    {
+      "id": "teto",
+      "name": "teto",
+      "transform": {
+        "position": [
+          0,
+          1.25,
+          4
+        ],
+        "size": [
+          3,
+          0.5,
+          6
+        ]
+      },
+      "color": [
+        0.5,
+        0.45,
+        0.4
+      ],
+      "body": "fixed"
+    },
+    {
+      "id": "parede_a",
+      "name": "parede_a",
+      "transform": {
+        "position": [
+          -1.75,
+          0.75,
+          4
+        ],
+        "size": [
+          0.5,
+          1.5,
+          6
+        ]
+      },
+      "color": [
+        0.45,
+        0.4,
+        0.35
+      ],
+      "body": "fixed"
+    },
+    {
+      "id": "parede_b",
+      "name": "parede_b",
+      "transform": {
+        "position": [
+          1.75,
+          0.75,
+          4
+        ],
+        "size": [
+          0.5,
+          1.5,
+          6
+        ]
+      },
+      "color": [
+        0.45,
+        0.4,
+        0.35
+      ],
+      "body": "fixed"
+    }
+  ],
+  "faction_relations": [
+    {
+      "from": "herois",
+      "to": "orcs",
+      "attitude": "hostile"
+    },
+    {
+      "from": "orcs",
+      "to": "herois",
+      "attitude": "hostile"
+    }
+  ],
+  "spatial_network": {
+    "nodes": [],
+    "links": []
+  },
+  "programs": {
+    "version": 14,
+    "statuses": [
+      {
+        "id": "urso",
+        "tags": [
+          "forma"
+        ],
+        "duration_ticks": 120,
+        "form": {
+          "size": [
+            1.2,
+            2.4,
+            1.2
+          ],
+          "color": [
+            0.45,
+            0.3,
+            0.15
+          ],
+          "collider": true,
+          "replace_loadout": false
+        }
+      },
+      {
+        "id": "rato",
+        "tags": [
+          "forma"
+        ],
+        "duration_ticks": 240,
+        "form": {
+          "size": [
+            0.4,
+            0.4,
+            0.5
+          ],
+          "color": [
+            0.6,
+            0.6,
+            0.6
+          ],
+          "collider": true,
+          "replace_loadout": false
+        }
+      }
+    ],
+    "programs": [
+      {
+        "id": "virar_urso",
+        "range": 1,
+        "stages": [
+          {
+            "id": "s",
+            "select": {
+              "kind": "caster"
+            },
+            "effects": [
+              {
+                "kind": "status",
+                "status": "urso"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "virar_rato",
+        "range": 1,
+        "stages": [
+          {
+            "id": "s",
+            "select": {
+              "kind": "caster"
+            },
+            "effects": [
+              {
+                "kind": "status",
+                "status": "rato"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "grants": [
+      {
+        "entity": "jogador",
+        "programs": [
+          "virar_urso",
+          "virar_rato"
+        ]
+      }
+    ]
+  }
+}

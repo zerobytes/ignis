@@ -43,6 +43,13 @@ pub enum Action {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         policy: Option<crate::ability_policy::Policy>,
     },
+    /// Use the program in a control slot of the NPC (programs version 15).
+    UseProgram {
+        slot: u8,
+        retry_ticks: u32,
+        #[serde(default)]
+        policy: crate::ability_policy::ProgramPolicy,
+    },
     Wait,
 }
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
@@ -55,6 +62,7 @@ pub enum Kind {
     Patrol,
     Guard,
     UseAbility,
+    UseProgram,
     Wait,
 }
 impl Action {
@@ -68,6 +76,7 @@ impl Action {
             Self::Guard { .. } | Self::Guard3d { .. } => Kind::Guard,
             Self::Wait => Kind::Wait,
             Self::UseAbility { .. } => Kind::UseAbility,
+            Self::UseProgram { .. } => Kind::UseProgram,
         }
     }
 }
@@ -85,6 +94,20 @@ pub fn validate(objectives: &[Objective], has_patrol: bool) -> Result<()> {
     for o in objectives {
         match o.action {
             Action::Tactical { configuration } => configuration.validate()?,
+            Action::UseProgram {
+                slot,
+                retry_ticks,
+                policy,
+            } => {
+                if !(1..=crate::programs::senses::MAX_CONTROL_SLOTS as u8).contains(&slot)
+                    || !(1..=3600).contains(&retry_ticks)
+                {
+                    return Err(invalid(
+                        "Program objective requires control slot 1..10 and retry 1..3600 ticks",
+                    ));
+                }
+                policy.validate()?;
+            }
             Action::Patrol if !has_patrol => {
                 return Err(invalid("Patrol objective requires a patrol route"));
             }
@@ -150,6 +173,17 @@ pub struct State {
     pub changed_this_tick: bool,
     pub destination: Option<[f32; 3]>,
     pub evidence_tick: Option<u64>,
+    /// Frozen aim of each `use_program` objective this tick: the point and
+    /// the evidence it came from.
+    #[serde(default)]
+    pub program_aims: [Option<ProgramAim>; 8],
+}
+/// Where an NPC aims a program, and what evidence gave the point.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+pub struct ProgramAim {
+    pub point: [f32; 3],
+    pub source: Source,
+    pub tick: u64,
 }
 impl State {
     pub fn territory_suspend(&mut self) {

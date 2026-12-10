@@ -51,6 +51,8 @@ pub struct Service {
     pub animation_library: crate::animation::State,
     pub game_ui: crate::game_ui::State,
     pub wind_panel_open: bool,
+    /// The editor's programs panel (abilities, sources, statuses, cues).
+    pub programs_panel_open: bool,
     /// Set by `OpenWindow`; the host process opens the native window on its main thread.
     pub window_request: Option<bool>,
     /// A native window is (or was) presenting this session. winit allows one per process.
@@ -134,6 +136,16 @@ impl Service {
             .iter()
             .find(|g| g.slot == slot)
             .map(|g| g.selection)
+    }
+    /// Whether the remote owner reports program slots (a world with programs).
+    pub(crate) fn remote_programs(&self) -> bool {
+        self.remote_state().is_ok_and(|s| {
+            s.lock()
+                .unwrap()
+                .owner
+                .as_ref()
+                .is_some_and(|o| o.programs.is_some())
+        })
     }
     fn issue_remote(&mut self, operation: crate::network::protocol::Operation) -> Result<Value> {
         self.network_client
@@ -305,6 +317,7 @@ impl Service {
             content_revision: 0,
             documents: Default::default(),
             wind_panel_open: false,
+            programs_panel_open: false,
             window_request: None,
             window_used: false,
             listeners: Default::default(),
@@ -515,12 +528,21 @@ impl Service {
         {
             return Err(invalid("Inspection flight is offline only"));
         }
-        if matches!(&request.command, Command::Mechanics { .. } | Command::Granular { .. })
+        if matches!(
+            &request.command,
+            Command::Mechanics { .. } | Command::Influence { .. } | Command::Programs { .. }
+        ) && self.remote_client()
+        {
+            return Err(invalid(
+                "Mechanics, influence and programs run on the host; a remote client sends intents",
+            ));
+        }
+        if matches!(&request.command, Command::Granular { .. })
             && (self.remote_client() || self.network_host.is_some())
         {
-            return Err(invalid("Mechanics and granular worlds require the offline local world"));
+            return Err(invalid("Granular stones require the offline local world"));
         }
-        if (!self.engine.scene.mechanics.is_empty() || !self.engine.scene.granular.is_empty())
+        if !self.engine.scene.granular.is_empty()
             && matches!(
                 &request.command,
                 Command::SaveCheckpoint { .. }
@@ -532,7 +554,19 @@ impl Service {
             )
         {
             return Err(invalid(
-                "Mechanics (media, thrown bodies, ropes) and granular stones are not yet saved in checkpoints, replicated or planetary",
+                "Granular stones are not yet saved in checkpoints, replicated or planetary",
+            ));
+        }
+        if (!self.engine.scene.influence.is_empty()
+            || !self.engine.scene.programs.is_empty()
+            || !self.engine.scene.mechanics.is_empty())
+            && matches!(
+                &request.command,
+                Command::SetPlanetRuntime { .. } | Command::LoadPlanetRuntime { .. }
+            )
+        {
+            return Err(invalid(
+                "Mechanics, influence and programs are not yet planetary",
             ));
         }
 
@@ -579,6 +613,15 @@ impl Service {
             Command::Botany { .. } | Command::OpenCharacterPanel { .. } | Command::Particles { .. }
         ) {
             self.wind_panel_open = false;
+        }
+        if matches!(
+            &request.command,
+            Command::Botany { .. }
+                | Command::OpenCharacterPanel { .. }
+                | Command::Particles { .. }
+                | Command::Wind { .. }
+        ) {
+            self.programs_panel_open = false;
         }
         let clear_botany = (clear_mesh
             && !matches!(&request.command, Command::SelectEntity { .. }))
@@ -628,6 +671,21 @@ impl Service {
                 operation,
                 expected_ui_revision,
             } => self.ui_command(operation, *expected_ui_revision)?,
+            Command::Programs { operation }
+                if matches!(**operation, crate::programs::Operation::Open { .. }) =>
+            {
+                let crate::programs::Operation::Open { open } = **operation else {
+                    unreachable!()
+                };
+                self.programs_panel_open = open;
+                if open {
+                    self.botany.open = false;
+                    self.character_editor.open = false;
+                    self.particle_panel_open = false;
+                    self.wind_panel_open = false;
+                }
+                json!({"open": open})
+            }
             Command::Particles { operation } => self.particles_command(operation)?,
             Command::Material { operation } => self.material_command(operation)?,
             Command::Wind { operation } => self.wind_command(operation)?,
@@ -884,6 +942,57 @@ impl Service {
                     *slot,
                     None,
                     Some(crate::abilities::Aim::Point { position }),
+                )?;
+                drop(state);
+                self.issue_remote(operation)?
+            }
+            Command::UseMultiplayerProgram {
+                slot,
+                release,
+                target,
+                point,
+                cursor,
+            } => {
+                let shared = self.remote_state()?;
+                let state = shared.lock().unwrap();
+                let owner = state
+                    .owner
+                    .as_ref()
+                    .ok_or_else(|| invalid("Remote owner not ready"))?;
+                if owner.programs.is_none() {
+                    return Err(invalid("The remote world has no programs"));
+                }
+                let point = match (point, cursor) {
+                    (Some(p), _) => Some(*p),
+                    (None, Some(c)) => {
+                        let camera = self
+                            .network_camera
+                            .as_ref()
+                            .or_else(|| state.content.as_ref().map(|c| &c.camera))
+                            .ok_or_else(|| invalid("Remote camera is not ready"))?;
+                        Some(crate::picking::point_on_plane(
+                            camera,
+                            c.x,
+                            c.y,
+                            c.width,
+                            c.height,
+                            owner.position[1],
+                        )?)
+                    }
+                    (None, None) => None,
+                };
+                if let Some(t) = target {
+                    crate::network::controls::Controls::target(&state, *t)?;
+                }
+                let target = target.or(self.network_controls.selected);
+                let operation = self.network_controls.prepare_operation(
+                    &state,
+                    crate::network::protocol::Intent::Program {
+                        slot: *slot,
+                        release: *release,
+                        target,
+                        point,
+                    },
                 )?;
                 drop(state);
                 self.issue_remote(operation)?
