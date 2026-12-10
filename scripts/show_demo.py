@@ -513,6 +513,16 @@ def senses(show):
     print("sentido guarda_a invisivel", reason("guarda_a"))
 
 
+def mind(show):
+    scene = "examples/program-mind.scene.json"
+    show.scene(scene, "mente e tática pela ficha: o sábio cura antes de atacar; o arqueiro guarda a distância do dardo", [0, 16, -10], [0, 0.9, 8])
+    npcs = lambda: show.call("inspect")["npcs"]
+    show.wait(3.2)  # aliado ferido: a cura pontua acima do ataque e sai primeiro
+    t = npcs()["orc_arqueiro"].get("tactics") or {}
+    c = (t.get("choice") or {}).get("position")
+    print("tatica arqueiro distancia", c and round((c[0] ** 2 + c[2] ** 2) ** 0.5, 1))
+
+
 def scale(show):
     scene = "examples/program-scale.scene.json"
     show.scene(scene, "escala: 120 atores, 64 auras e rajadas de bolas de fogo", [0, 40, -40], [0, 0, 0])
@@ -586,14 +596,14 @@ def ice(show):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("demo", choices=["links", "programs", "ice", "sources", "controls", "flight", "reactions", "values", "melee", "shooting", "summons", "fields", "movement", "items", "cues", "scale", "forms", "npc", "senses"])
+    parser.add_argument("demo", choices=["links", "programs", "ice", "sources", "controls", "flight", "reactions", "values", "melee", "shooting", "summons", "fields", "movement", "items", "cues", "scale", "forms", "npc", "senses", "mind"])
     parser.add_argument("--binary", type=Path, default=ROOT / "target/debug/ignis")
     parser.add_argument("--pace", type=float, default=1.0)
     parser.add_argument("--check", action="store_true", help="no window; step the clock instead")
     args = parser.parse_args()
     show = Show(args.binary.resolve(), not args.check, args.pace)
     try:
-        {"links": links, "programs": programs, "ice": ice, "sources": sources, "controls": controls, "flight": flight, "reactions": reactions, "values": values, "melee": melee, "shooting": shooting, "summons": summons, "fields": fields, "movement": movement, "items": items, "cues": cues, "scale": scale, "forms": forms, "npc": npc, "senses": senses}[args.demo](show)
+        {"links": links, "programs": programs, "ice": ice, "sources": sources, "controls": controls, "flight": flight, "reactions": reactions, "values": values, "melee": melee, "shooting": shooting, "summons": summons, "fields": fields, "movement": movement, "items": items, "cues": cues, "scale": scale, "forms": forms, "npc": npc, "senses": senses, "mind": mind}[args.demo](show)
         print("fim", flush=True)
         if not args.check:
             time.sleep(3 * args.pace)

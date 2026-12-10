@@ -147,8 +147,91 @@ pub struct Context {
     pub profile: Profile,
     pub instance: u64,
     pub health: Option<crate::vitality::Health>,
+    /// Per objective, the roles its program declares (`ROLE_*` bits); 0 for
+    /// other objectives and programs without roles.
+    pub roles: [u8; 8],
+    /// Per objective, the injury of the target its decision chose (0..10000):
+    /// what a heal would mend.
+    pub need: [u16; 8],
 }
-fn utility(profile: Profile, action: Action, injury: i32, threat: i32, uncertain: bool) -> i32 {
+pub const ROLE_OFFENSE: u8 = 1;
+pub const ROLE_HEAL: u8 = 2;
+pub const ROLE_CONTROL: u8 = 4;
+pub const ROLE_MOBILITY: u8 = 8;
+pub const ROLE_DEFENSE: u8 = 16;
+pub const ROLE_UTILITY: u8 = 32;
+/// Role bits of a program's declared roles (game labels count for nothing).
+pub fn role_bits(roles: &[String]) -> u8 {
+    roles.iter().fold(0, |bits, r| {
+        bits | match r.as_str() {
+            "offense" => ROLE_OFFENSE,
+            "heal" => ROLE_HEAL,
+            "control" => ROLE_CONTROL,
+            "mobility" => ROLE_MOBILITY,
+            "defense" => ROLE_DEFENSE,
+            "utility" => ROLE_UTILITY,
+            _ => 0,
+        }
+    })
+}
+/// A program objective's utility from the roles its sheet declares: the best
+/// of them. No roles scores like a flat ability.
+fn program_utility(traits: [i32; 9], roles: u8, injury: i32, threat: i32, need: i32) -> i32 {
+    let [
+        anxiety,
+        caution,
+        concern,
+        fear,
+        courage,
+        _curiosity,
+        aggression,
+        sociability,
+        discipline,
+    ] = traits;
+    let risk = threat + injury;
+    let offense =
+        (courage + aggression) * threat / SCALE + concern * injury / SCALE - fear * injury / SCALE;
+    if roles == 0 {
+        return offense;
+    }
+    let mut best = i32::MIN;
+    let mut consider = |bit: u8, score: i32| {
+        if roles & bit != 0 {
+            best = best.max(score);
+        }
+    };
+    consider(ROLE_OFFENSE, offense);
+    consider(
+        ROLE_HEAL,
+        (concern + sociability / 2) * need / SCALE + discipline / 4,
+    );
+    consider(
+        ROLE_CONTROL,
+        (caution + courage) * threat / SCALE + discipline / 4,
+    );
+    consider(
+        ROLE_DEFENSE,
+        (caution + fear) * risk / SCALE + discipline / 4,
+    );
+    consider(
+        ROLE_MOBILITY,
+        (fear + anxiety) * risk / SCALE - courage * threat / (2 * SCALE),
+    );
+    consider(ROLE_UTILITY, _curiosity / 2 + discipline / 2);
+    best
+}
+fn utility(
+    profile: Profile,
+    action: Action,
+    injury: i32,
+    threat: i32,
+    uncertain: bool,
+    roles: u8,
+    need: i32,
+) -> i32 {
+    if let Action::UseProgram { .. } = action {
+        return program_utility(profile.traits.map(i32::from), roles, injury, threat, need);
+    }
     let [
         anxiety,
         caution,
@@ -237,6 +320,8 @@ pub fn choose(
                 injury,
                 threat,
                 memory.is_some_and(|m| !m.source.is_visual()),
+                context.roles[i],
+                i32::from(context.need[i]),
             ))
         } else {
             None
