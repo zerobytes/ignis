@@ -36,6 +36,7 @@ criadas do lado das habilidades, como dados e consultas, prontas para a migraç�
 | 21 (item 7.1) | Objetivo `use_program` dos NPCs com a política completa (programas versão 15) | [#28](https://github.com/zerobytes/ignis/pull/28) |
 | 22 (item 7.2) | Sensores dos NPCs lendo sons, clarões, marcas e modificadores de percepção dos programas | [#29](https://github.com/zerobytes/ignis/pull/29) |
 | 23 (item 7.3) | Mente pontuando objetivos de programa pelos papéis da ficha; tática guardando o alcance dos programas | [#30](https://github.com/zerobytes/ignis/pull/30) |
+| 24 (item 7.4) | Reviver, linha de visão, dispel com limite, requisito de barra, lançamento fixo e pose nos programas (versão 16); interações e rotinas nas barras da influência | [#32](https://github.com/zerobytes/ignis/pull/32) |
 
 ## Fila
 
@@ -158,8 +159,14 @@ Marcos:
   os estímulos dos programas, as marcas e os modificadores de percepção.
 - **7.3 — `feito`** ([programs.md](../programs.md#mente-e-tática-pela-ficha--marco-23)): mente e
   tática pontuando pela ficha.
-- **7.4 — `próximo`:** conversor do catálogo plano e migração das 36 cenas e das suítes antigas.
-- **7.5:** aposentar o executor antigo.
+- **7.4 — `feito`** ([programs.md](../programs.md#o-que-faltava-para-aposentar-as-habilidades-planas--marco-24)):
+  o que só o executor antigo fazia passa a existir nos programas (reviver, linha de visão, dispel
+  com limite, requisito de barra, lançamento fixo, pose de lançamento) e interações e rotinas
+  passam a usar as barras da influência.
+- **7.5 — `próximo`:** migração das 36 cenas e das suítes que usam habilidades de passagem.
+- **7.6:** remover o executor antigo, seus comandos, intenções de rede, formato e docs. Como
+  ninguém usa a engine fora daqui, não há conversor permanente nem compatibilidade com cenas
+  antigas.
 
 Conteúdo:
 

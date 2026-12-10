@@ -353,7 +353,7 @@ impl Simulation {
             .iter()
             .flat_map(|s| &s.effects)
             .filter_map(|e| match e {
-                pg::Effect::Dispel { tags } => Some(tags.clone()),
+                pg::Effect::Dispel { tags, .. } => Some(tags.clone()),
                 _ => None,
             })
             .flatten()

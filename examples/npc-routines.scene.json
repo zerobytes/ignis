@@ -232,7 +232,7 @@
       }
     ]
   },
-  "version": 94,
+  "version": 142,
   "name": "Procedural laboratory",
   "camera": {
     "position": [
@@ -380,23 +380,7 @@
         }
       },
       "abilities": {
-        "resources": [
-          {
-            "resource": "charge",
-            "initial": 0,
-            "capacity": 100
-          },
-          {
-            "resource": "bold",
-            "initial": 0,
-            "capacity": 100
-          },
-          {
-            "resource": "safe",
-            "initial": 0,
-            "capacity": 100
-          }
-        ],
+        "resources": [],
         "grants": []
       },
       "vitality": {
@@ -534,23 +518,7 @@
         }
       },
       "abilities": {
-        "resources": [
-          {
-            "resource": "charge",
-            "initial": 0,
-            "capacity": 100
-          },
-          {
-            "resource": "bold",
-            "initial": 0,
-            "capacity": 100
-          },
-          {
-            "resource": "safe",
-            "initial": 0,
-            "capacity": 100
-          }
-        ],
+        "resources": [],
         "grants": []
       },
       "vitality": {
@@ -709,13 +677,7 @@
       ],
       "body": "player",
       "abilities": {
-        "resources": [
-          {
-            "resource": "energy",
-            "initial": 10,
-            "capacity": 10
-          }
-        ],
+        "resources": [],
         "grants": []
       }
     },
@@ -857,24 +819,71 @@
     "links": []
   },
   "ability_catalog": {
-    "resources": [
-      {
-        "id": "charge",
-        "scale": 1
-      },
+    "resources": [],
+    "abilities": []
+  },
+  "influence": {
+    "version": 3,
+    "bars": [
       {
         "id": "bold",
-        "scale": 1
+        "capacity": 100,
+        "initial": 0
       },
       {
-        "id": "safe",
-        "scale": 1
+        "id": "charge",
+        "capacity": 100,
+        "initial": 0
       },
       {
         "id": "energy",
-        "scale": 1
+        "capacity": 10,
+        "initial": 10
+      },
+      {
+        "id": "safe",
+        "capacity": 100,
+        "initial": 0
       }
     ],
-    "abilities": []
+    "profiles": [
+      {
+        "id": "bold_charge_safe",
+        "bars": [
+          "bold",
+          "charge",
+          "safe"
+        ]
+      },
+      {
+        "id": "energy",
+        "bars": [
+          "energy"
+        ]
+      }
+    ],
+    "holders": [
+      {
+        "subject": {
+          "kind": "entity",
+          "id": "brave"
+        },
+        "profile": "bold_charge_safe"
+      },
+      {
+        "subject": {
+          "kind": "entity",
+          "id": "careful"
+        },
+        "profile": "bold_charge_safe"
+      },
+      {
+        "subject": {
+          "kind": "entity",
+          "id": "player"
+        },
+        "profile": "energy"
+      }
+    ]
   }
 }

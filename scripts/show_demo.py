@@ -523,6 +523,30 @@ def mind(show):
     print("tatica arqueiro distancia", c and round((c[0] ** 2 + c[2] ** 2) ** 0.5, 1))
 
 
+def life(show):
+    scene = "examples/program-life.scene.json"
+    show.scene(scene, "reviver, linha de visão, dispel com limite, requisito de barra e lançamento fixo", [0, 14, -10], [0, 0.9, 6])
+    a = lambda program, **o: show.program(op="activate", actor="jogador", program=program, **o)
+    life = lambda: {k: v["units"] for k, v in show.call("inspect_vitality")["actors"].items()}
+    a("rajada")  # o orc atrás do muro não é atingido
+    show.wait(0.1)
+    print("vida rajada", life())
+    a("golpe_fatal", target="orc_a")
+    a("golpe_fatal", target="orc_b")
+    show.wait(0.1)
+    a("ressuscitar", point=[0, 0.9, 8])  # lançamento fixo de 60 ticks, depois revive quem está morto no raio
+    show.wait(1.2)
+    print("vida revividos", life())
+    a("envenenar", target="orc_c")
+    show.wait(0.05)
+    a("purgar", target="orc_c")  # tira só o status mais novo
+    show.wait(0.05)
+    a("folego_final")
+    show.wait(0.05)
+    a("folego_final")  # recusado: o fôlego já passou de metade
+    show.wait(0.1)
+
+
 def scale(show):
     scene = "examples/program-scale.scene.json"
     show.scene(scene, "escala: 120 atores, 64 auras e rajadas de bolas de fogo", [0, 40, -40], [0, 0, 0])
@@ -596,14 +620,14 @@ def ice(show):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("demo", choices=["links", "programs", "ice", "sources", "controls", "flight", "reactions", "values", "melee", "shooting", "summons", "fields", "movement", "items", "cues", "scale", "forms", "npc", "senses", "mind"])
+    parser.add_argument("demo", choices=["links", "programs", "ice", "sources", "controls", "flight", "reactions", "values", "melee", "shooting", "summons", "fields", "movement", "items", "cues", "scale", "forms", "npc", "senses", "mind", "life"])
     parser.add_argument("--binary", type=Path, default=ROOT / "target/debug/ignis")
     parser.add_argument("--pace", type=float, default=1.0)
     parser.add_argument("--check", action="store_true", help="no window; step the clock instead")
     args = parser.parse_args()
     show = Show(args.binary.resolve(), not args.check, args.pace)
     try:
-        {"links": links, "programs": programs, "ice": ice, "sources": sources, "controls": controls, "flight": flight, "reactions": reactions, "values": values, "melee": melee, "shooting": shooting, "summons": summons, "fields": fields, "movement": movement, "items": items, "cues": cues, "scale": scale, "forms": forms, "npc": npc, "senses": senses, "mind": mind}[args.demo](show)
+        {"links": links, "programs": programs, "ice": ice, "sources": sources, "controls": controls, "flight": flight, "reactions": reactions, "values": values, "melee": melee, "shooting": shooting, "summons": summons, "fields": fields, "movement": movement, "items": items, "cues": cues, "scale": scale, "forms": forms, "npc": npc, "senses": senses, "mind": mind, "life": life}[args.demo](show)
         print("fim", flush=True)
         if not args.check:
             time.sleep(3 * args.pace)

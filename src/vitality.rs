@@ -218,6 +218,46 @@ impl Runtime {
         }
         self.state.actors[actor] = Some(h);
     }
+    /// Brings a dead actor back with `units` (clamped to 1..maximum), a new
+    /// life and a revival record. False when the actor is alive or has no
+    /// vitality.
+    pub(crate) fn revive(
+        &mut self,
+        actor: usize,
+        units: i64,
+        tick: u64,
+        identities: &Catalog,
+        source: usize,
+        execution_id: u64,
+    ) -> bool {
+        let Some(mut h) = self.state.actors.get(actor).copied().flatten() else {
+            return false;
+        };
+        if h.units > 0 {
+            return false;
+        }
+        h.units = units.clamp(1, h.maximum);
+        self.state.lives[actor] = self.state.lives[actor]
+            .checked_add(1)
+            .expect("validated life budget");
+        self.state.revived_this_tick.insert(actor);
+        if self.state.revivals.len() == 256 {
+            self.state.revivals.pop_front();
+            self.state.dropped_revivals += 1;
+        }
+        self.state.revivals.push_back(Revival {
+            actor_instance: identities.reference(actor as u16),
+            source_instance: identities.reference(source as u16),
+            tick,
+            actor: actor as u16,
+            source: source as u16,
+            execution_id,
+            life: self.state.lives[actor],
+            units: h.units,
+        });
+        self.state.actors[actor] = Some(h);
+        true
+    }
     pub fn inspect(&self, scene: &Scene, actors: &Catalog) -> serde_json::Value {
         use serde_json::json;
         let states:serde_json::Map<String,serde_json::Value>=actors.actors.iter().enumerate().filter_map(|(a,_)| self.state.actors[a].map(|h| (actors.id(scene,a as u16).into(),json!({"units":h.units,"maximum":h.maximum,"scale":h.scale,"life_index":self.state.lives[a],"life":if h.units==0 {"dead"} else {"alive"}})))).collect();
