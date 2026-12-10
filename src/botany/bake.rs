@@ -1946,6 +1946,29 @@ fn bundle_skin(
 pub struct Detail {
     pub tolerance: f64,
 }
+impl Detail {
+    /// The recipe's own resolution controls raised to this tolerance: the
+    /// wood skin's meshing error and cell, and the moss cushions' mesh edge.
+    /// Pair it with `compile_with(.., Some(self))` for blades and plain axes,
+    /// and with `compile_static_moss` for world moss on the coarser wood.
+    pub fn recipe(&self, recipe: &Recipe) -> Recipe {
+        let mut r = recipe.clone();
+        let e = self.tolerance;
+        if let Some(c) = r.settings.cable_network.as_mut() {
+            c.error_m = c.error_m.max(e);
+            c.cell_m = c.cell_m.max(8. * e);
+        }
+        if let Some(relief) = r
+            .settings
+            .moss_layer
+            .as_mut()
+            .and_then(|m| m.relief.as_mut())
+        {
+            relief.mesh_edge_m = relief.mesh_edge_m.max(8. * e);
+        }
+        r
+    }
+}
 pub fn compile(recipe: &Recipe) -> Result<Compiled> {
     compile_with(recipe, None)
 }
@@ -2049,6 +2072,7 @@ pub fn compile_with(recipe: &Recipe, detail: Option<Detail>) -> Result<Compiled>
         moss_recipe,
         skin.as_ref(),
         &mut layer_document,
+        detail,
     )?;
     let mut anatomical_coordinates = surface.as_ref().map(|_| builders[0].positions.clone());
     if let Some(moss) = recipe
@@ -2238,12 +2262,16 @@ pub fn compile_with(recipe: &Recipe, detail: Option<Detail>) -> Result<Compiled>
 /// Derive only a static coating from already placed source-local surfaces.
 /// No trunk/branch/leaf regeneration or synthetic skeletal bindings are used.
 pub fn compile_static_moss(recipe:&Recipe, wood:&meshes::Geometry, foliage:Option<&meshes::Geometry>, scale:f32) -> Result<meshes::Asset> {
+    compile_static_moss_with(recipe, wood, foliage, scale, None)
+}
+/// World moss on a level's wood, resolved only as finely as `detail`.
+pub fn compile_static_moss_with(recipe:&Recipe, wood:&meshes::Geometry, foliage:Option<&meshes::Geometry>, scale:f32, detail:Option<Detail>) -> Result<meshes::Asset> {
     recipe.validate()?;wood.validate()?;
     let builder=|g:Option<&meshes::Geometry>| {let mut b=Builder::new();
         if let Some(g)=g {b.positions=g.positions.iter().map(|p|p.map(|v|v*scale)).collect();b.triangles=g.triangles.clone();} b};
     let wood=builder(Some(wood));let foliage=builder(foliage);
     let mut document=meshes::Document::default();
-    moss_layer::append(&wood,&foliage,&[],recipe,None,&mut document)?;
+    moss_layer::append(&wood,&foliage,&[],recipe,None,&mut document,detail)?;
     let mut asset=document.assets.pop().ok_or_else(||invalid("A moss layer is required for static coating preparation"))?;
     // Material coordinates stay in metric local space for fixed world texel size.
     let geometry=Arc::make_mut(&mut asset.geometry);

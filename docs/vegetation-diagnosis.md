@@ -236,6 +236,21 @@ com `compile_with`, subindo junto o erro da rede de cabos da madeira
 | 3 cm | 813.247 | 270.148 | 34 s |
 | 8 cm | 168.680 | 93.696 | 7 s |
 
+Com o musgo de mundo preparado sobre a madeira de cada nível
+(`compile_static_moss_with`, tolerância também na subdivisão das manchas e nas
+faixas da borda):
+
+| Tolerância | Musgo | Total da árvore | Distância (0,4 px, 1000 px, 60°) |
+|---:|---:|---:|---:|
+| fonte | 5.514.934 | 10.578.105 | — |
+| 1 cm | 4.734.371 | 6.634.861 | ~22 m |
+| 3 cm | 1.760.024 | 2.843.420 | ~65 m |
+| 8 cm | 278.121 | 540.498 | ~173 m |
+| 20 cm | 31.264 | 169.487 | ~433 m |
+
+As folhas param em ~94 mil (duas faces por folha em 49 mil folhas): abaixo
+disso é preciso menos folhas ou cartões.
+
 O musgo (5,5 M triângulos) não sai desse bake: é musgo "de mundo", preparado
 depois do posicionamento (`prepare_world_moss`) sobre a madeira já colocada,
 com aresta de relevo de 7,5 cm. Os níveis do musgo precisam passar por essa
