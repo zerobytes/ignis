@@ -613,6 +613,13 @@ pub enum Command {
         settings: crate::viewport_performance::Settings,
     },
     InspectViewportPerformance,
+    /// Where time goes: wall time per phase of recent simulation ticks, the
+    /// viewport's presentation sample and scene counts. `reset` starts a new
+    /// tick sample after reading.
+    InspectPerformance {
+        #[serde(default)]
+        reset: bool,
+    },
     CompileMeshLods {
         path: String,
     },
@@ -1068,6 +1075,10 @@ pub enum Command {
         /// simulation stay untouched (a camera edit would reset the runtime).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         camera: Option<Camera>,
+        /// Time the GPU passes with a separate timed renderer. The frame is
+        /// drawn twice and the second, warmed-up draw is reported.
+        #[serde(default)]
+        profile: bool,
     },
     Exit,
 }
