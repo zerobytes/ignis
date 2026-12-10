@@ -45,6 +45,16 @@ impl Knowledge {
     }
     /// Called once for each sensor-visible eligible actor in the shared pre-physics snapshot.
     pub fn observe(&mut self, config: Option<Config>, observation: Observation) -> bool {
+        self.observe_scaled(config, observation, 1.)
+    }
+    /// As `observe`, with evidence gathered `factor` times as fast (a
+    /// camouflaged target below 1). Omniscience and marks confirm at once.
+    pub fn observe_scaled(
+        &mut self,
+        config: Option<Config>,
+        observation: Observation,
+        factor: f32,
+    ) -> bool {
         let Some(config) = config else {
             return true;
         };
@@ -62,10 +72,15 @@ impl Knowledge {
         }
         track.visible = true;
         track.last_seen = Some(observation);
-        track.evidence = if observation.source == Source::Omniscient {
+        track.evidence = if matches!(observation.source, Source::Omniscient | Source::Mark) {
             self.threshold
         } else {
-            (track.evidence + config.decay_ticks).min(self.threshold)
+            let step = if factor == 1. {
+                config.decay_ticks
+            } else {
+                (config.decay_ticks as f32 * factor.max(0.)).round() as u32
+            };
+            (track.evidence + step).min(self.threshold)
         };
         track.confirmed |= track.evidence == self.threshold;
         track.confirmed

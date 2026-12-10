@@ -34,6 +34,7 @@ criadas do lado das habilidades, como dados e consultas, prontas para a migraç�
 | 19 (item 5.10) | Colisor da forma com validação de espaço (programas versão 14) | [#26](https://github.com/zerobytes/ignis/pull/26) |
 | 20 (item 6) | Multiplayer com o host como autoridade: intenção `program`, HUD do dono, corpos e formas no quadro | [#27](https://github.com/zerobytes/ignis/pull/27) |
 | 21 (item 7.1) | Objetivo `use_program` dos NPCs com a política completa (programas versão 15) | [#28](https://github.com/zerobytes/ignis/pull/28) |
+| 22 (item 7.2) | Sensores dos NPCs lendo sons, clarões, marcas e modificadores de percepção dos programas | [#29](https://github.com/zerobytes/ignis/pull/29) |
 
 ## Fila
 
@@ -148,18 +149,19 @@ e som) no cliente, predição e o planeta.
 
 ### 7. Migração das habilidades antigas e da IA dos NPCs — `próximo` (por último)
 
-- Converter `ability_catalog` e os `grants` planos em programas, fontes e status.
 Marcos:
 
 - **7.1 — `feito`** ([programs.md](../programs.md#npcs-usando-programas--marco-21)): o objetivo
   `use_program` com a política abaixo.
-- **7.2 — `próximo`:** sensores lendo os estímulos dos programas e os modificadores de percepção.
-- **7.3:** mente e tática pontuando pela ficha.
+- **7.2 — `feito`** ([programs.md](../programs.md#sentidos-dos-npcs--marco-22)): sensores lendo
+  os estímulos dos programas, as marcas e os modificadores de percepção.
+- **7.3 — `próximo`:** mente e tática pontuando pela ficha.
 - **7.4:** conversor do catálogo plano e migração das 36 cenas e das suítes antigas.
 - **7.5:** aposentar o executor antigo.
 
 Conteúdo:
 
+- Converter `ability_catalog` e os `grants` planos em programas, fontes e status.
 - Objetivo `use_program` nos NPCs com a política completa (§2–§4):
   - evidência;
   - aliados;

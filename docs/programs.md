@@ -1,4 +1,4 @@
-# Programas de habilidade — Marcos 2, 5 a 21 (cena 142, programas versão 15)
+# Programas de habilidade — Marcos 2, 5 a 22 (cena 142, programas versão 15)
 
 Este é o contrato implementado da camada L4 do [design de habilidades](design/abilities-architecture.md).
 Uma habilidade, um uso de item, um perigo ou uma interação são o mesmo objeto: um **programa**,
@@ -1244,6 +1244,37 @@ As fases novas da decisão são `no_evidence`, `outside_territory` e `retrying`.
 
 Checkpoint nativo, save portátil (deriva 0,00 mm) e replay conferem.
 
+## Sentidos dos NPCs — Marco 22
+
+Os sensores dos NPCs passam a ler o que os programas emitem e o que os status mudam. Tudo sai por
+canal sensorial explícito: eventos, recibos e inspeção continuam fora da percepção.
+
+| Fonte | O sensor recebe |
+|---|---|
+| Som de estímulo (`stimulus.sound`) | Um ruído no tick em que soa, ao lado dos ruídos das habilidades (domínio próprio de IDs). Passa pela audição, pela transmissão de som dos obstáculos e pelo território; o emissor nunca ouve o próprio som |
+| Clarão (`stimulus.sight`) | Enquanto dura, um NPC que tem linha de visão até o ponto e está dentro do raio e do próprio alcance de visão nota o ponto (`flash`). Com `reveals`, recebe o ponto onde o emissor está: uma direção, nunca a identidade |
+| Marca (`mark`) | O NPC que aplicou a marca (e seus aliados, com `share: allies`) vê o portador como evidência confirmada `mark`, mesmo sem visão direta. Não é onisciência: vale só enquanto a marca dura |
+| `seen_range` do alvo | Multiplica a distância a que os NPCs o veem (invisibilidade) |
+| `recognition` do alvo | Multiplica a velocidade do reconhecimento gradual (camuflagem) |
+| `sight_range` e `hearing_range` do NPC | Multiplicam o alcance de visão e de audição dele (cegueira e surdez com 0) |
+| `sound_emitted` do emissor | Já abafava os estímulos; agora abafa também os passos |
+
+As fontes novas de memória são `flash` (ponto, sem ator, motivo `sight_cue`) e `mark` (ator,
+conta como visual). Um programa com evidência `sound` aceita também um clarão; com `vision_current`
+ou `mark`, aceita um ator marcado.
+
+### Demo
+
+[`examples/program-senses.scene.json`](../examples/program-senses.scene.json)
+(`show_demo.py senses`):
+
+- o guarda de costas ouve o estalo do jogador; surdo, não ouve, mas vê o clarão;
+- o batedor vê o jogador e o marca, e o guarda atrás do muro passa a vê-lo pela marca;
+- invisível, o jogador some da vista do guarda da frente; camuflado, o guarda demora quatro vezes
+  mais para confirmá-lo; cego, o guarda não vê ninguém.
+
+Checkpoint nativo, save portátil (deriva 0,00 mm) e replay conferem.
+
 ## MCP
 
 `programs {operation}`:
@@ -1339,8 +1370,9 @@ janela).
   `activate`/`release`/`cancel` entram no replay ([persistência](links.md#persistência)).
   Cenas com programas rodam no multiplayer com o host como autoridade
   ([Multiplayer](#multiplayer--marco-20)); o planeta continua recusado.
-- NPCs com `use_program` ainda pontuam na mente como `use_ability` (a ficha entra no 7.3), e os
-  sensores ainda não leem os estímulos dos programas (7.2).
+- NPCs com `use_program` ainda pontuam na mente como `use_ability` (a ficha entra no 7.3).
+- Um clarão é notado sem campo de visão (só alcance e linha de visão); a camuflagem só muda a
+  velocidade do reconhecimento gradual, então não faz efeito em NPCs sem `recognition`.
 - `ray` entrega a atores e superfícies, mas não a corpos da mecânica.
 - O `impulse` só move corpos dinâmicos. Para empurrar ou puxar qualquer ator, use `displace`.
 - Sem `collider`, a forma troca o desenho e não o colisor. Um controlador de personagem no ar

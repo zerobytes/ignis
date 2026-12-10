@@ -1299,6 +1299,36 @@ impl Simulation {
         let mut ready = std::mem::take(&mut self.ability_ready);
         self.abilities.fill_ready_masks(self.tick, &mut ready);
         let program_sense = self.program_sense();
+        // Program sounds join the ability noises; stealth muffles footsteps.
+        let program_noises: Option<Vec<crate::noise::Noise>> = program_sense
+            .as_ref()
+            .filter(|s| !s.sounds.is_empty())
+            .map(|s| {
+                self.abilities
+                    .state
+                    .noises
+                    .iter()
+                    .chain(&s.sounds)
+                    .copied()
+                    .collect()
+            });
+        let quiet_steps: Option<Vec<crate::noise::Noise>> = program_sense
+            .as_ref()
+            .filter(|s| !s.perception.is_empty())
+            .map(|s| {
+                self.footsteps
+                    .pending
+                    .iter()
+                    .map(|n| {
+                        let mut n = *n;
+                        if let Some(a) = n.emitter_instance.and_then(|r| self.actors.actor_slot(r)) {
+                            n.radius *= s.mods(a as u16).sound_emitted;
+                        }
+                        n
+                    })
+                    .filter(|n| n.radius >= 0.01)
+                    .collect()
+            });
         crate::perception::update_with_spatial(
             &self.scene,
             positions,
@@ -1317,8 +1347,10 @@ impl Simulation {
                 dead: self.vitality.dead_mask(),
                 stimuli: crate::perception::Stimuli {
                     manual: noises,
-                    automatic: &self.footsteps.pending,
-                    abilities: &self.abilities.state.noises,
+                    automatic: quiet_steps.as_deref().unwrap_or(&self.footsteps.pending),
+                    abilities: program_noises
+                        .as_deref()
+                        .unwrap_or(&self.abilities.state.noises),
                 },
             },
             Some(&self.combat_spatial),

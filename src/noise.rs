@@ -10,6 +10,8 @@ pub enum Domain {
     Manual = 0,
     Ability = 1,
     Footstep = 2,
+    /// Sounds of ability programs (stimuli).
+    Program = 3,
 }
 /// Interleave namespaces without reusing IDs when a counter passes its old30bit lane.
 /// Initial IDs remain compatible with the previous manual/ability/footstep ranges.
