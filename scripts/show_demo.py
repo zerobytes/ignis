@@ -489,6 +489,30 @@ def npc(show):
             print("npc", e["tick"], e["kind"], e["actor"], e["program"], (e.get("aim") or {}).get("kind"), e.get("targets"))
 
 
+def senses(show):
+    scene = "examples/program-senses.scene.json"
+    reason = lambda who: (show.call("inspect")["npcs"][who].get("memory") or {}).get("source", "nada")
+    show.scene(scene, "sentidos: invisível, camuflado, cego, som, surdo, clarão e marca", [0, 16, -12], [0, 0.9, 5])
+    a = lambda program, **o: show.program(op="activate", actor="jogador", program=program, **o)
+    a("estalo")  # o guarda de costas ouve
+    show.wait(0.1)
+    print("sentido guarda_c", reason("guarda_c"))
+    show.wait(0.8)  # o batedor vê e marca o jogador; o guarda atrás do muro passa a vê-lo pela marca
+    print("sentido guarda_a", reason("guarda_a"), "guarda_b", reason("guarda_b"))
+    show.scene(scene, "clarão: o guarda de costas e surdo vê o brilho", [0, 16, -12], [0, 0.9, 5])
+    show.program(op="apply_status", target="guarda_c", status="surdo")
+    a("estalo")
+    show.wait(0.1)
+    print("sentido guarda_c surdo", reason("guarda_c"))
+    a("clarao")
+    show.wait(0.1)
+    print("sentido guarda_c clarao", reason("guarda_c"))
+    show.scene(scene, "invisível e camuflado", [0, 16, -12], [0, 0.9, 5])
+    a("sumir")
+    show.wait(0.6)
+    print("sentido guarda_a invisivel", reason("guarda_a"))
+
+
 def scale(show):
     scene = "examples/program-scale.scene.json"
     show.scene(scene, "escala: 120 atores, 64 auras e rajadas de bolas de fogo", [0, 40, -40], [0, 0, 0])
@@ -562,14 +586,14 @@ def ice(show):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("demo", choices=["links", "programs", "ice", "sources", "controls", "flight", "reactions", "values", "melee", "shooting", "summons", "fields", "movement", "items", "cues", "scale", "forms", "npc"])
+    parser.add_argument("demo", choices=["links", "programs", "ice", "sources", "controls", "flight", "reactions", "values", "melee", "shooting", "summons", "fields", "movement", "items", "cues", "scale", "forms", "npc", "senses"])
     parser.add_argument("--binary", type=Path, default=ROOT / "target/debug/ignis")
     parser.add_argument("--pace", type=float, default=1.0)
     parser.add_argument("--check", action="store_true", help="no window; step the clock instead")
     args = parser.parse_args()
     show = Show(args.binary.resolve(), not args.check, args.pace)
     try:
-        {"links": links, "programs": programs, "ice": ice, "sources": sources, "controls": controls, "flight": flight, "reactions": reactions, "values": values, "melee": melee, "shooting": shooting, "summons": summons, "fields": fields, "movement": movement, "items": items, "cues": cues, "scale": scale, "forms": forms, "npc": npc}[args.demo](show)
+        {"links": links, "programs": programs, "ice": ice, "sources": sources, "controls": controls, "flight": flight, "reactions": reactions, "values": values, "melee": melee, "shooting": shooting, "summons": summons, "fields": fields, "movement": movement, "items": items, "cues": cues, "scale": scale, "forms": forms, "npc": npc, "senses": senses}[args.demo](show)
         print("fim", flush=True)
         if not args.check:
             time.sleep(3 * args.pace)

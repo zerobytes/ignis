@@ -65,10 +65,8 @@ impl Simulation {
             return None;
         }
         let objectives = self.program_objectives();
-        if objectives.is_empty() {
-            return None;
-        }
         let mut sense = ProgramSense::default();
+        self.sense_stimuli(&mut sense);
         let mut dispels = false;
         for (index, list) in objectives {
             let e = &self.scene.entities[index];
@@ -137,6 +135,93 @@ impl Simulation {
             }
         }
         Some(sense)
+    }
+
+    /// What sensors read from programs: perception multipliers, this tick's
+    /// sounds, flashes still visible and the marks shared with each NPC.
+    fn sense_stimuli(&self, sense: &mut ProgramSense) {
+        use senses::StimulusKind;
+        let tick = self.tick;
+        for (slot, &index) in self.actors.actors.iter().enumerate() {
+            let id = &self.scene.entities[index as usize].id;
+            if self.statuses_of(id).any(|(_, d)| d.perception.is_some()) {
+                sense.perception.insert(slot as u16, self.perception_of(id));
+            }
+        }
+        for s in &self.programs.stimuli {
+            let emitter = self
+                .scene
+                .reference(&s.emitter)
+                .filter(|r| self.actors.actor_slot(*r).is_some());
+            match s.kind {
+                StimulusKind::Sound if s.tick == tick => {
+                    sense.sounds.push(crate::noise::Noise {
+                        emitter_instance: emitter,
+                        id: crate::noise::event_id(
+                            crate::noise::Domain::Program,
+                            s.sequence.min(crate::noise::MAX_SERIAL),
+                        ),
+                        tick,
+                        position: s.position,
+                        radius: s.radius.clamp(0.1, 100.),
+                        emitter_index: None,
+                    })
+                }
+                StimulusKind::Sight if s.tick <= tick && tick <= s.until => {
+                    sense.flashes.push(crate::perception::Flash {
+                        id: crate::noise::event_id(
+                            crate::noise::Domain::Program,
+                            s.sequence.min(crate::noise::MAX_SERIAL),
+                        ),
+                        tick: s.tick,
+                        position: s.position,
+                        radius: s.radius,
+                        emitter,
+                        emitter_id: s.emitter.clone(),
+                        origin: if s.reveals {
+                            self.entity_position(&s.emitter).map(|p| p.to_array())
+                        } else {
+                            None
+                        },
+                    })
+                }
+                _ => {}
+            }
+        }
+        // Marks: the instigator, and its allies when shared, see the holder.
+        let d = &self.programs.document;
+        for st in &self.programs.statuses {
+            let Some(mark) = d.statuses[st.status].mark else {
+                continue;
+            };
+            let (Some(instigator), Some(target), Some(at)) = (
+                st.instigator.as_deref(),
+                self.actor_slot_by_id(&st.target),
+                self.entity_position(&st.target),
+            ) else {
+                continue;
+            };
+            let by = self.actor_slot_by_id(instigator);
+            for (slot, &index) in self.actors.actors.iter().enumerate() {
+                let e = &self.scene.entities[index as usize];
+                if e.npc.is_none() || e.id == st.target {
+                    continue;
+                }
+                let shared = e.id == instigator
+                    || (mark.share == pg::automatic::MarkShare::Allies
+                        && by.is_some_and(|b| {
+                            self.actors.attitude(slot as u16, b)
+                                == crate::targeting::Attitude::Allied
+                        }));
+                if shared {
+                    sense
+                        .marks
+                        .entry(e.id.clone())
+                        .or_default()
+                        .push((target, at.to_array()));
+                }
+            }
+        }
     }
 
     /// One objective's view of the program in its control slot.
@@ -396,8 +481,8 @@ impl Simulation {
                     None
                 };
                 let kind = match aim.source {
-                    Source::Vision | Source::Omniscient => pg::AimKind::Vision,
-                    Source::Sound => pg::AimKind::Sound,
+                    Source::Vision | Source::Omniscient | Source::Mark => pg::AimKind::Vision,
+                    Source::Sound | Source::Flash => pg::AimKind::Sound,
                     Source::Report => pg::AimKind::Report,
                 };
                 let observed = decision

@@ -53,10 +53,15 @@ pub enum Source {
     Omniscient,
     Sound,
     Report,
+    /// A program's sight stimulus (a flash): a point seen, not an actor.
+    Flash,
+    /// An actor revealed by a mark status shared with this NPC: confirmed
+    /// evidence labelled `mark`, never omniscience.
+    Mark,
 }
 impl Source {
     pub fn is_visual(self) -> bool {
-        matches!(self, Self::Vision | Self::Omniscient)
+        matches!(self, Self::Vision | Self::Omniscient | Self::Mark)
     }
 }
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
@@ -393,6 +398,7 @@ fn observe(
     tick: u64,
     policy: &Awareness,
     spatial: Option<&crate::combat_spatial::Index>,
+    seen: f32,
 ) -> Option<Observation> {
     let position = crate::runtime_world::position(positions, target_id)?;
     let source = match policy {
@@ -406,7 +412,7 @@ fn observe(
             let eye = Vec3::from(positions[&npc.id]) + Vec3::Y * npc.transform.size[1] * 0.35;
             let target = Vec3::from(position);
             let offset = target - eye;
-            if offset.length() > *vision_range {
+            if offset.length() > *vision_range * seen {
                 return None;
             }
             if *fov_degrees < 360. {
@@ -689,6 +695,134 @@ pub(crate) struct ProgramSense {
     pub status_tags: Vec<Vec<String>>,
     /// Heal targets a live NPC execution holds: group, target, holder.
     pub reserved: Vec<(u16, u16, u16)>,
+    /// Perception multipliers of actors carrying statuses that set them.
+    pub perception: BTreeMap<u16, crate::programs::Perception>,
+    /// Program sound stimuli of this tick, as noises.
+    pub sounds: Vec<crate::noise::Noise>,
+    /// Program sight stimuli still visible.
+    pub flashes: Vec<Flash>,
+    /// Actors each NPC sees through marks: slot and position.
+    pub marks: BTreeMap<String, Vec<(u16, [f32; 3])>>,
+}
+/// A program sight stimulus a sensor may notice when it has a line of sight
+/// to the point.
+#[derive(Debug, Clone)]
+pub(crate) struct Flash {
+    pub id: u64,
+    pub tick: u64,
+    pub position: [f32; 3],
+    pub radius: f32,
+    pub emitter: Option<crate::identity::Reference>,
+    /// The emitting entity, which never hides its own flash.
+    pub emitter_id: String,
+    /// Where the emitter stood, when the stimulus reveals it (a direction,
+    /// never an identity).
+    pub origin: Option<[f32; 3]>,
+}
+impl ProgramSense {
+    pub(crate) fn mods(&self, slot: u16) -> crate::programs::Perception {
+        self.perception.get(&slot).copied().unwrap_or_default()
+    }
+    fn mark(&self, observer: &str, slot: u16, tick: u64) -> Option<Observation> {
+        let &(_, position) = self.marks.get(observer)?.iter().find(|m| m.0 == slot)?;
+        Some(Observation {
+            instance: None,
+            life: None,
+            position,
+            tick,
+            source: Source::Mark,
+            noise_id: None,
+            actor_index: None,
+        })
+    }
+}
+/// What a sensor sees of an actor: its own sight scaled by the target's
+/// `seen_range`, or a mark shared with it.
+#[allow(clippy::too_many_arguments)]
+fn sense_actor(
+    scene: &Scene,
+    npc: &Entity,
+    target_id: &str,
+    slot: u16,
+    positions: &BTreeMap<String, [f32; 3]>,
+    state: &NpcState,
+    tick: u64,
+    policy: &Awareness,
+    spatial: Option<&crate::combat_spatial::Index>,
+    programs: Option<&ProgramSense>,
+) -> Option<Observation> {
+    let seen = programs.map_or(1., |p| p.mods(slot).seen_range);
+    observe(
+        scene, npc, target_id, positions, state, tick, policy, spatial, seen,
+    )
+    .or_else(|| programs?.mark(&npc.id, slot, tick))
+}
+/// A flash the NPC can see: within its radius and the NPC's sight, with no
+/// vision blocker between. It gives a point (or the emitter's), never an actor.
+fn glimpse(
+    scene: &Scene,
+    npc: &Entity,
+    listener: crate::identity::Reference,
+    positions: &BTreeMap<String, [f32; 3]>,
+    policy: &Awareness,
+    flashes: &[Flash],
+    spatial: Option<&crate::combat_spatial::Index>,
+) -> Option<Observation> {
+    let Awareness::Perceptive { vision_range, .. } = policy else {
+        return None;
+    };
+    let eye = Vec3::from(positions[&npc.id]) + Vec3::Y * npc.transform.size[1] * 0.35;
+    let territory = npc.npc.as_ref().and_then(|n| n.territory);
+    let mut best: Option<(Observation, f32)> = None;
+    for f in flashes {
+        if f.emitter == Some(listener) {
+            continue;
+        }
+        let point = Vec3::from(f.position);
+        let d = eye.distance(point);
+        if d > f.radius.min(*vision_range) {
+            continue;
+        }
+        let blocked = |index: usize| {
+            let e = &scene.entities[index];
+            e.id != npc.id
+                && e.id != f.emitter_id
+                && e.blocks_vision.unwrap_or(e.body.is_some())
+                && positions.contains_key(&e.id)
+                && segment_intersects_entity(
+                    eye,
+                    point,
+                    e,
+                    spatial
+                        .and_then(|s| s.position(index))
+                        .unwrap_or_else(|| positions[&e.id].into()),
+                )
+        };
+        let occluded = spatial.map_or_else(
+            || (0..scene.entities.len()).any(blocked),
+            |s| s.sight_candidates(eye, point).any(|(i, _)| blocked(i)),
+        );
+        let at = f.origin.unwrap_or(f.position);
+        if occluded || territory.is_some_and(|c| !c.contains(at)) {
+            continue;
+        }
+        let strength = 1. - d / f.radius.max(0.01);
+        if best.as_ref().is_none_or(|(_, s)| strength > *s) {
+            best = Some((
+                Observation {
+                    instance: None,
+                    life: None,
+                    position: at,
+                    tick: f.tick,
+                    source: Source::Flash,
+                    noise_id: Some(f.id),
+                    actor_index: None,
+                },
+                strength,
+            ));
+        }
+    }
+    best.map(|b| b.0)
 }
 /// A `use_program` decision over this tick's accepted evidence.
 #[allow(clippy::too_many_arguments)]
@@ -769,7 +903,9 @@ fn program_decision(
             // Indirect knowledge gives a point to aim at, never an actor.
             let accepted = |o: &Observation| match offer.evidence {
                 Evidence::Memory => o.source.is_visual(),
-                Evidence::Sound => o.source.is_visual() || o.source == Source::Sound,
+                Evidence::Sound => {
+                    o.source.is_visual() || matches!(o.source, Source::Sound | Source::Flash)
+                }
                 _ => true,
             };
             let Some(m) = observation
@@ -953,7 +1089,21 @@ pub(crate) fn update_with_spatial(
             .find(|(_, e)| e.id == *id)
             .unwrap();
         let config = npc.npc.as_ref().unwrap();
-        let policy = config.awareness.clone().unwrap_or_default();
+        let mut policy = config.awareness.clone().unwrap_or_default();
+        // The NPC's own statuses scale its sight and hearing.
+        if let Some(p) = programs
+            && let Awareness::Perceptive {
+                vision_range,
+                hearing,
+                ..
+            } = &mut policy
+        {
+            let m = p.mods(actors.slot(npc_index));
+            *vision_range *= m.sight_range;
+            if let Some(h) = hearing {
+                h.range *= m.hearing_range;
+            }
+        }
         state.size_actor_storage(actors.actors.len());
         state.decision_tick = tick;
         state.support.observations.fill(None);
@@ -1012,11 +1162,13 @@ pub(crate) fn update_with_spatial(
         }
         observe_support(
             scene, npc_index, positions, tick, &policy, state, actors, dead, lives, spatial,
+            programs,
         );
         let active_memory = state.unexpired_memory(&policy, tick);
         state.sound_attention.begin(active_memory);
         let visual = select_observation(
             scene, npc_index, positions, tick, &policy, state, actors, dead, lives, spatial,
+            programs,
         );
         // A confirmed corpse can invalidate memory; hidden deaths cannot.
         let active_memory = state.unexpired_memory(&policy, tick);
@@ -1047,6 +1199,18 @@ pub(crate) fn update_with_spatial(
                 active_memory,
                 spatial,
             )
+            .or_else(|| {
+                let flashes = &programs?.flashes;
+                glimpse(
+                    scene,
+                    npc,
+                    actors.entity_reference(npc_index).unwrap(),
+                    positions,
+                    &policy,
+                    flashes,
+                    spatial,
+                )
+            })
         };
         let observation = direct.or_else(|| {
             crate::communication::receive(
@@ -1383,6 +1547,7 @@ fn observe_support(
     dead: crate::actor_set::ActorSet,
     lives: &[u64],
     spatial: Option<&crate::combat_spatial::Index>,
+    programs: Option<&ProgramSense>,
 ) {
     let npc = &scene.entities[npc_index];
     let config = npc.npc.as_ref().unwrap();
@@ -1412,15 +1577,17 @@ fn observe_support(
         {
             continue;
         }
-        let Some(mut o) = observe(
+        let Some(mut o) = sense_actor(
             scene,
             npc,
             &scene.entities[index as usize].id,
+            a as u16,
             positions,
             state,
             tick,
             policy,
             spatial,
+            programs,
         ) else {
             continue;
         };
@@ -1430,7 +1597,12 @@ fn observe_support(
         if config.territory.is_some_and(|c| !c.contains(o.position)) {
             continue;
         }
-        if !state.support.knowledge.observe(config.recognition, o) {
+        let factor = programs.map_or(1., |p| p.mods(a as u16).recognition);
+        if !state
+            .support
+            .knowledge
+            .observe_scaled(config.recognition, o, factor)
+        {
             continue;
         }
         if state.recognize_death(o, dead) {
@@ -1454,6 +1626,7 @@ fn select_observation(
     dead: crate::actor_set::ActorSet,
     lives: &[u64],
     spatial: Option<&crate::combat_spatial::Index>,
+    programs: Option<&ProgramSense>,
 ) -> Option<Observation> {
     use crate::targeting::{Attitude, Reason, Selection};
     let npc = &scene.entities[npc_index];
@@ -1461,20 +1634,37 @@ fn select_observation(
     state.targeting = Selection::default();
     if let Some(target) = &config.target {
         let prior_memory = state.unexpired_memory(policy, tick);
-        let observation = observe(scene, npc, target, positions, state, tick, policy, spatial)
-            .map(|mut o| {
-                let index = scene.entities.iter().position(|e| e.id == *target).unwrap();
-                o.actor_index = Some(actors.slot(index));
-                o.instance = Some(actors.reference(actors.slot(index)));
-                o.life = Some(lives[actors.slot(index) as usize]);
-                o
-            })
-            .filter(|o| {
-                state
-                    .territory
-                    .allow_visual(config.territory, *o, prior_memory)
-            });
-        let confirmed = observation.is_some_and(|o| state.knowledge.observe(config.recognition, o));
+        let target_slot = actors.slot(scene.entities.iter().position(|e| e.id == *target).unwrap());
+        let observation = sense_actor(
+            scene,
+            npc,
+            target,
+            target_slot,
+            positions,
+            state,
+            tick,
+            policy,
+            spatial,
+            programs,
+        )
+        .map(|mut o| {
+            let index = scene.entities.iter().position(|e| e.id == *target).unwrap();
+            o.actor_index = Some(actors.slot(index));
+            o.instance = Some(actors.reference(actors.slot(index)));
+            o.life = Some(lives[actors.slot(index) as usize]);
+            o
+        })
+        .filter(|o| {
+            state
+                .territory
+                .allow_visual(config.territory, *o, prior_memory)
+        });
+        let factor = programs.map_or(1., |p| p.mods(target_slot).recognition);
+        let confirmed = observation.is_some_and(|o| {
+            state
+                .knowledge
+                .observe_scaled(config.recognition, o, factor)
+        });
         if let Some(o) = observation.filter(|_| confirmed)
             && state.recognize_death(o, dead)
         {
@@ -1526,15 +1716,17 @@ fn select_observation(
         }
         state.targeting.eligible_candidates += 1;
         let candidate = &scene.entities[index];
-        let Some(mut observation) = observe(
+        let Some(mut observation) = sense_actor(
             scene,
             npc,
             &candidate.id,
+            slot,
             positions,
             state,
             tick,
             policy,
             spatial,
+            programs,
         ) else {
             continue;
         };
@@ -1549,7 +1741,11 @@ fn select_observation(
             continue;
         }
         state.targeting.observed_candidates += 1;
-        if !state.knowledge.observe(config.recognition, observation) {
+        let factor = programs.map_or(1., |p| p.mods(slot).recognition);
+        if !state
+            .knowledge
+            .observe_scaled(config.recognition, observation, factor)
+        {
             continue;
         }
         state.targeting.confirmed_candidates += 1;
@@ -1622,6 +1818,8 @@ fn decide(
             Source::Omniscient => "omniscient_policy",
             Source::Sound => "sound_cue",
             Source::Report => "radio_report",
+            Source::Flash => "sight_cue",
+            Source::Mark => "mark",
         };
         reason.clone_into(&mut state.reason);
         state.confidence = 1.;
@@ -1714,6 +1912,7 @@ fn decide(
     (match memory.source {
         Source::Sound => "last_heard_position",
         Source::Report => "last_reported_position",
+        Source::Flash => "last_seen_flash",
         _ => "last_known_position",
     })
     .clone_into(&mut state.reason);
