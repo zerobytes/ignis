@@ -595,6 +595,10 @@ impl Simulation {
         };
         self.influence.level(holder, b, &store).map(|l| l.0)
     }
+    /// Level and capacity of an entity's bar by name.
+    pub fn bar_level(&self, entity: &str, bar: &str) -> Option<(i64, i64)> {
+        self.influence_level_capacity(&HolderRef::Entity(entity.to_string()), bar)
+    }
     /// Level and capacity of one of a holder's bars.
     pub(crate) fn influence_level_capacity(
         &self,
@@ -737,6 +741,71 @@ impl SimStoreRead<'_> {
                 .iter()
                 .find(|m| m.id == *id)
                 .map(|m| (Vec3::from(m.min) + Vec3::from(m.max)) * 0.5),
+        }
+    }
+}
+
+/// Actors' influence bars for interactions and routine needs, borrowing only
+/// what reading a level needs.
+pub(crate) struct SimBars<'a> {
+    pub scene: &'a Scene,
+    pub actors: &'a crate::targeting::Catalog,
+    pub vitality: &'a crate::vitality::Runtime,
+    pub abilities: &'a crate::abilities::Runtime,
+    pub influence: &'a crate::influence::runtime::Runtime,
+}
+impl crate::interactions::Bars for SimBars<'_> {
+    fn bar(&self, actor: usize, bar: u8) -> Option<(i64, i64)> {
+        let c = self.influence.compiled.as_ref()?;
+        let b = *c.bar_index.get(&self.scene.influence.bars.get(bar as usize)?.id)?;
+        let entity = &self.scene.entities[*self.actors.actors.get(actor)? as usize].id;
+        let positions = BTreeMap::new();
+        let bodies = BTreeMap::new();
+        let store = AdapterRead {
+            inner: SimStoreRead {
+                positions: &positions,
+                bodies: &bodies,
+                scene: self.scene,
+            },
+            actors: self.actors,
+            vitality: self.vitality,
+            abilities: self.abilities,
+        };
+        self.influence
+            .level(&HolderRef::Entity(entity.clone()), b, &store)
+            .map(|l| (l.0, l.1))
+    }
+}
+
+impl crate::interactions::Bars for Simulation {
+    fn bar(&self, actor: usize, bar: u8) -> Option<(i64, i64)> {
+        self.sim_bars().bar(actor, bar)
+    }
+}
+
+impl Simulation {
+    pub(crate) fn sim_bars(&self) -> SimBars<'_> {
+        SimBars {
+            scene: &self.scene,
+            actors: &self.actors,
+            vitality: &self.vitality,
+            abilities: &self.abilities,
+            influence: &self.influence,
+        }
+    }
+    /// Moves an actor's bar (index in `influence.bars`) by `delta`, clamped to
+    /// 0..capacity.
+    pub(crate) fn add_actor_bar(&mut self, actor: usize, bar: u8, delta: i64) {
+        let Some((level, capacity)) = crate::interactions::Bars::bar(&self.sim_bars(), actor, bar)
+        else {
+            return;
+        };
+        let to = level.saturating_add(delta).clamp(0, capacity);
+        if to != level {
+            let id = self.scene.influence.bars[bar as usize].id.clone();
+            let holder =
+                HolderRef::Entity(self.scene.entities[self.actors.actors[actor] as usize].id.clone());
+            self.pay_influence(&holder, &[(id, level - to)]);
         }
     }
 }

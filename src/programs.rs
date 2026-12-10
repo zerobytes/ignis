@@ -35,16 +35,16 @@ pub use senses::{
     Sound, Stimulus,
 };
 pub use sources::{
-    Blocks, Defense, DefenseKind, Form, Heading, Loadout, Modifier, Motion, Mover, ObjectRef,
-    ObjectSource, ParameterSet, Patch, PatchKind, PatchOp, PostureCost, Pulse, Requires, Source,
-    Stacking, Status,
+    BarRequirement, Blocks, Defense, DefenseKind, Form, Heading, Loadout, Modifier, Motion, Mover,
+    ObjectRef, ObjectSource, ParameterSet, Patch, PatchKind, PatchOp, PostureCost, Pulse, Requires,
+    Source, Stacking, Status,
 };
 
 /// Version 2 adds sources, patches, statuses, objects, loadouts, program
 /// requirements and the status, dispel and displace effects. Version 3 adds
 /// stimuli, decision fields, cast movement, interruption, perception
 /// modifiers and player control slots.
-pub const VERSION: u16 = 15;
+pub const VERSION: u16 = 16;
 pub const SCENE_VERSION: u32 = 142;
 pub const MAX_PROGRAMS: usize = 64;
 pub const MAX_STAGES: usize = 16;
@@ -264,6 +264,10 @@ pub enum Activation {
     /// (2..`steps`). After the last step, or when the window closes, the next
     /// press starts over (and pays the cooldown).
     Combo { window_ticks: u32, steps: u8 },
+    /// Version 16: a fixed cast. `start` stages fire at once; after `ticks`
+    /// the `release` stages fire by themselves (charge 1). Releasing by hand
+    /// does nothing; a cancel or an interrupt stops it.
+    Cast { ticks: u32 },
 }
 fn one_u32() -> u32 {
     1
@@ -503,6 +507,13 @@ pub struct Filter {
     /// With `status`: only when the caster applied it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub status_by_caster: bool,
+    /// Version 16: only dead actors (a resurrection's corpses).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub dead: bool,
+    /// Version 16: only candidates with a clear line from the query's center
+    /// (bodies that block vision stop it).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub line_of_sight: bool,
 }
 impl Default for Filter {
     fn default() -> Self {
@@ -512,6 +523,8 @@ impl Default for Filter {
             max_targets: max_targets(),
             status: None,
             status_by_caster: false,
+            dead: false,
+            line_of_sight: false,
         }
     }
 }
@@ -849,8 +862,19 @@ pub enum Effect {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         ticks: Option<Value>,
     },
-    /// Removes the targets' statuses carrying any of these tags.
-    Dispel { tags: Vec<String> },
+    /// Removes the targets' statuses carrying any of these tags (version 16:
+    /// at most `max` of them per target, newest first).
+    Dispel {
+        tags: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        max: Option<u8>,
+    },
+    /// Version 16: brings dead targets back with `units` of vitality (all of
+    /// it when absent) and a new life. Living targets are untouched.
+    Revive {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        units: Option<Value>,
+    },
     /// Moves the caster or the targets: teleport, dash, push, pull, swap.
     Displace {
         #[serde(default)]
@@ -924,6 +948,7 @@ impl Effect {
             Self::Stimulus { .. } => "stimulus",
             Self::Interrupt { .. } => "interrupt",
             Self::Transfer { .. } => "transfer",
+            Self::Revive { .. } => "revive",
             Self::Summon { .. } => "summon",
             Self::Field { .. } => "field",
             Self::Give { .. } => "give",
@@ -1337,6 +1362,20 @@ impl Document {
                 .flat_map(|p| &p.stages)
                 .any(|s| s.effects.iter().any(|e| matches!(e, Effect::Field { .. })))
     }
+    /// Version-16 pieces: fixed casts, revivals, dead or line-of-sight
+    /// filters, capped dispels and bar requirements.
+    pub fn uses_v16(&self) -> bool {
+        self.programs.iter().any(|p| {
+            matches!(p.activation, Activation::Cast { .. })
+                || !p.requires.bars.is_empty()
+                || p.stages.iter().any(|s| {
+                    matches!(&s.select, Selector::Query { filter, .. } if filter.dead || filter.line_of_sight)
+                        || s.effects.iter().any(|e| {
+                            matches!(e, Effect::Revive { .. } | Effect::Dispel { max: Some(_), .. })
+                        })
+                })
+        })
+    }
     /// Version-9 summons, traps and fixed bodies (walls).
     pub fn uses_summons(&self) -> bool {
         self.programs.iter().flat_map(|p| &p.stages).any(|s| {
@@ -1476,6 +1515,7 @@ impl Document {
             || (self.version < 13 && cues::uses(self))
             || (self.version < 14 && self.uses_form_colliders())
             || (self.version < 15 && npc_programs)
+            || (self.version < 16 && self.uses_v16())
             || self.programs.len() > MAX_PROGRAMS
             || self.grants.len() > MAX_GRANTS
         {
@@ -1550,6 +1590,7 @@ impl Program {
                 steps,
             } => (1..=TICKS).contains(&window_ticks) && (2..=8).contains(&steps),
             Activation::Reaction => true,
+            Activation::Cast { ticks } => (1..=TICKS).contains(&ticks),
         };
         if !label(&self.id)
             || self.tags.len() > 16
@@ -1586,6 +1627,18 @@ impl Program {
                 "label ID, tags<=16, valid activation ticks, costs<=8, cooldowns<=3600000 ticks, charges1..32, depth1..32, live1..256, runs1..1024, range0..2000m, 1..16 stages",
             );
         }
+        if self.requires.bars.len() > 8
+            || self.requires.bars.iter().any(|b| {
+                !scene.influence.bars.iter().any(|x| x.id == b.bar)
+                    || (b.below.is_none() && b.at_least.is_none())
+                    || b.below.is_some_and(|v| !(1..=10_000).contains(&v))
+                    || b.at_least.is_some_and(|v| v > 10_000)
+            })
+        {
+            return err(
+                "requires.bars: up to 8 bars of the scene's influence, each with below (1..10000) and/or at_least (0..10000) basis points",
+            );
+        }
         let influence = crate::influence::Compiled::new(&scene.influence).ok();
         let bar_ok = |b: &str| {
             influence
@@ -1620,7 +1673,10 @@ impl Program {
             let phase = s.when.phase();
             let phase_ok = match phase {
                 Some(Phase::Start) => true,
-                Some(Phase::Release) => matches!(self.activation, Activation::Hold { .. }),
+                Some(Phase::Release) => matches!(
+                    self.activation,
+                    Activation::Hold { .. } | Activation::Cast { .. }
+                ),
                 Some(Phase::Pulse) => {
                     matches!(
                         self.activation,

@@ -9,7 +9,12 @@ pub const POINTS: usize = 64;
 pub const ACTIONS: usize = 32;
 pub const VALUES: usize = 64;
 pub const RECEIPTS: usize = 256;
-const LIMIT: i64 = crate::abilities::LIMIT;
+const LIMIT: i64 = crate::influence::LIMIT;
+/// An actor's influence bars by index in the scene's `influence.bars`:
+/// level and capacity.
+pub(crate) trait Bars {
+    fn bar(&self, actor: usize, bar: u8) -> Option<(i64, i64)>;
+}
 fn label(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= 80
@@ -173,7 +178,7 @@ impl Document {
         Ok(())
     }
     fn resource(&self, scene: &Scene, id: &str) -> bool {
-        scene.ability_catalog.resources.iter().any(|r| r.id == id)
+        scene.influence.bars.iter().any(|r| r.id == id)
     }
     fn validate_conditions(&self, conditions: &[Condition], scene: &Scene) -> Result<()> {
         if conditions.len() > 8 {
@@ -607,7 +612,7 @@ pub(crate) struct World<'a> {
     pub scene: &'a Scene,
     pub actors: &'a crate::targeting::Catalog,
     pub vitality: &'a crate::vitality::Runtime,
-    pub abilities: &'a crate::abilities::Runtime,
+    pub bars: &'a dyn Bars,
     pub position: &'a dyn Fn(u16) -> Option<[f32; 3]>,
     pub can_close: &'a dyn Fn(u16) -> bool,
     pub actor: u16,
@@ -679,8 +684,8 @@ impl Runtime {
             let value = |key: &str| document.values.iter().position(|v| v.id == key).unwrap() as u8;
             let resource = |id: &str| {
                 scene
-                    .ability_catalog
-                    .resources
+                    .influence
+                    .bars
                     .iter()
                     .position(|r| r.id == id)
                     .unwrap() as u8
@@ -904,8 +909,8 @@ impl Runtime {
         program.tests.iter().all(|test| match *test {
             Test::Value(i, min, max) => (min..=max).contains(&self.state.values[i as usize]),
             Test::Resource(i, min, max) => w
-                .abilities
-                .resource_level(w.actor as usize, i as usize)
+                .bars
+                .bar(w.actor as usize, i)
                 .is_some_and(|(v, _)| (min..=max).contains(&v)),
         })
     }
@@ -934,8 +939,8 @@ impl Runtime {
                 }
                 Write::Resource(i, delta) => {
                     let (before, capacity) = w
-                        .abilities
-                        .resource_level(w.actor as usize, i as usize)
+                        .bars
+                        .bar(w.actor as usize, i)
                         .ok_or(Outcome::InsufficientResource)?;
                     let value = plan.resources.get_or_insert(i, || before);
                     *value = value
@@ -1262,9 +1267,7 @@ impl Runtime {
                 let Write::Resource(i, delta) = *write else {
                     return true;
                 };
-                let Some((value, capacity)) =
-                    w.abilities.resource_level(w.actor as usize, i as usize)
-                else {
+                let Some((value, capacity)) = w.bars.bar(w.actor as usize, i) else {
                     return false;
                 };
                 let value = costs.get_or_insert(i, || value);

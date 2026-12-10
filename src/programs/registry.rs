@@ -213,6 +213,11 @@ pub enum Action {
     },
     Dispel {
         tags: Vec<String>,
+        max: Option<u8>,
+    },
+    /// Dead targets come back with these units (all when None).
+    Revive {
+        units: Option<i64>,
     },
     Displace {
         who: super::Mover,
@@ -370,6 +375,7 @@ impl Registry {
             .effect_kind("stimulus", Arc::new(StimulusKind))
             .effect_kind("interrupt", Arc::new(InterruptKind))
             .effect_kind("transfer", Arc::new(TransferKind))
+            .effect_kind("revive", Arc::new(ReviveKind))
             .effect_kind("summon", Arc::new(SummonKind))
             .effect_kind("give", Arc::new(GiveKind))
             .effect_kind("build", Arc::new(BuildKind))
@@ -1354,22 +1360,57 @@ impl EffectOp for StatusEffect {
 #[serde(deny_unknown_fields)]
 struct DispelParams {
     tags: Vec<String>,
+    #[serde(default)]
+    max: Option<u8>,
 }
 struct DispelKind;
-struct Dispel(Vec<String>);
+struct Dispel(Vec<String>, Option<u8>);
 impl EffectKind for DispelKind {
     fn compile(&self, params: &serde_json::Value, _: &Scene) -> Result<Arc<dyn EffectOp>> {
         let p: DispelParams = parse(params, "Dispel effect")?;
-        if p.tags.is_empty() || p.tags.len() > 16 || !p.tags.iter().all(|t| super::label(t)) {
-            return Err(invalid("Dispel effect: 1..16 label tags"));
+        if p.tags.is_empty()
+            || p.tags.len() > 16
+            || !p.tags.iter().all(|t| super::label(t))
+            || p.max == Some(0)
+        {
+            return Err(invalid("Dispel effect: 1..16 label tags, max >= 1"));
         }
-        Ok(Arc::new(Dispel(p.tags)))
+        Ok(Arc::new(Dispel(p.tags, p.max)))
     }
 }
 impl EffectOp for Dispel {
     fn actions(&self, _: &EmitContext<'_>, out: &mut Vec<Action>) {
         out.push(Action::Dispel {
             tags: self.0.clone(),
+            max: self.1,
+        });
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReviveParams {
+    #[serde(default)]
+    units: Option<Value>,
+}
+struct ReviveKind;
+struct Revive(Option<Value>);
+impl EffectKind for ReviveKind {
+    fn compile(&self, params: &serde_json::Value, _: &Scene) -> Result<Arc<dyn EffectOp>> {
+        let p: ReviveParams = parse(params, "Revive effect")?;
+        if let Some(u) = &p.units {
+            u.validate(0)?;
+        }
+        Ok(Arc::new(Revive(p.units)))
+    }
+}
+impl EffectOp for Revive {
+    fn actions(&self, cx: &EmitContext<'_>, out: &mut Vec<Action>) {
+        out.push(Action::Revive {
+            units: self
+                .0
+                .as_ref()
+                .map(|u| crate::influence::value::units(u.eval(cx))),
         });
     }
 }

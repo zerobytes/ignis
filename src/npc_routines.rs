@@ -76,7 +76,7 @@ pub struct Schedule {
     pub priority: u8,
 }
 impl Config {
-    pub fn validate(&self, scene: &Scene, e: &Entity) -> Result<()> {
+    pub fn validate(&self, scene: &Scene) -> Result<()> {
         if !(60..=36000).contains(&self.max_trip_ticks)
             || !(60..=86_400_000).contains(&self.cycle_ticks)
             || self.offset_ticks >= self.cycle_ticks
@@ -108,20 +108,11 @@ impl Config {
             if n.below >= n.satisfied
                 || n.satisfied > 10000
                 || !(1..=36000).contains(&n.interval_ticks)
-                || !(-crate::abilities::LIMIT..=crate::abilities::LIMIT).contains(&n.delta)
+                || !(-crate::influence::LIMIT..=crate::influence::LIMIT).contains(&n.delta)
                 || n.personality_weights
                     .iter()
                     .any(|v| v.unsigned_abs() > 1000)
-                || !scene
-                    .ability_catalog
-                    .resources
-                    .iter()
-                    .any(|r| r.id == n.resource)
-                || !e.abilities.as_ref().is_some_and(|l| {
-                    l.resources
-                        .iter()
-                        .any(|p| p.resource == n.resource && p.capacity > 0)
-                })
+                || !scene.influence.bars.iter().any(|r| r.id == n.resource)
                 || !scene
                     .interactions
                     .points
@@ -299,8 +290,8 @@ impl Runtime {
                 let action = action(&n.action);
                 CompiledNeed {
                     resource: scene
-                        .ability_catalog
-                        .resources
+                        .influence
+                        .bars
                         .iter()
                         .position(|r| r.id == n.resource)
                         .unwrap() as u8,
@@ -350,8 +341,8 @@ impl Runtime {
         instance: u64,
         actor: usize,
         npc: &mut crate::perception::NpcState,
-        abilities: &mut crate::abilities::Runtime,
         tick: u64,
+        changes: &mut Vec<(usize, u8, i64)>,
     ) {
         let Some(c) = self.profiles.get(id) else {
             return;
@@ -367,12 +358,7 @@ impl Runtime {
             if tick < state.next_needs[i] {
                 continue;
             }
-            let (before, capacity) = abilities
-                .resource_level(actor, n.resource as usize)
-                .expect("validated own need resource");
-            abilities.state.balances[actor][n.resource as usize] = before
-                .saturating_add(c.configuration.needs[i].delta)
-                .clamp(0, capacity);
+            changes.push((actor, n.resource, c.configuration.needs[i].delta));
             state.next_needs[i] =
                 tick.saturating_add(u64::from(c.configuration.needs[i].interval_ticks));
             state.resource_updates = state.resource_updates.saturating_add(1);
@@ -383,7 +369,7 @@ impl Runtime {
 pub(crate) struct Context<'a> {
     pub scene: &'a Scene,
     pub interactions: &'a crate::interactions::Runtime,
-    pub abilities: &'a crate::abilities::Runtime,
+    pub bars: &'a dyn crate::interactions::Bars,
     pub entity: &'a Entity,
     pub actor: usize,
     pub position: [f32; 3],
@@ -399,11 +385,12 @@ pub(crate) struct Update {
     pub use_point: Option<(u8, u8)>,
     pub close_dialogue: Option<u64>,
 }
-fn ratio(abilities: &crate::abilities::Runtime, actor: usize, resource: u8) -> u16 {
-    let (value, capacity) = abilities
-        .resource_level(actor, resource as usize)
-        .expect("compiled need resource");
-    (value as u64 * 10000 / capacity.max(1) as u64) as u16
+/// The need's bar as basis points of its capacity; satisfied without one.
+fn ratio(bars: &dyn crate::interactions::Bars, actor: usize, resource: u8) -> u16 {
+    bars.bar(actor, resource)
+        .map_or(10000, |(value, capacity)| {
+            (value.max(0) as u64 * 10000 / capacity.max(1) as u64).min(10000) as u16
+        })
 }
 fn fail(state: &mut State, point: u8, tick: u64, profile: Profile) {
     let until = tick.saturating_add(60 + (10000 - u64::from(profile.intelligence)) * 180 / 10000);
@@ -431,7 +418,7 @@ impl Runtime {
         let Context {
             scene,
             interactions,
-            abilities,
+            bars,
             entity,
             actor,
             position: own,
@@ -459,7 +446,7 @@ impl Runtime {
         }
         let old_needs = state.active_needs;
         for (i, n) in c.needs.iter().enumerate() {
-            let value = ratio(abilities, actor, n.resource);
+            let value = ratio(bars, actor, n.resource);
             if value < c.configuration.needs[i].below {
                 state.active_needs |= 1 << i;
             }
@@ -598,7 +585,7 @@ impl Runtime {
                     continue;
                 }
                 let definition = &c.configuration.needs[i];
-                let value = i32::from(ratio(abilities, actor, n.resource));
+                let value = i32::from(ratio(bars, actor, n.resource));
                 let urgency = 10000 - value;
                 let bias = definition
                     .personality_weights

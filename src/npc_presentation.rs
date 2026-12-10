@@ -413,9 +413,10 @@ impl crate::physics::Simulation {
             };
             let slot = self.actors.actor_slot(instance).unwrap();
             let velocity = self.velocity_for_presentation(id);
+            let program_cast = self.program_casting(id);
             let phase = if self.vitality.dead(slot) {
                 Phase::Dead
-            } else if self.abilities.state.casts[slot].is_some() {
+            } else if self.abilities.state.casts[slot].is_some() || program_cast.is_some() {
                 Phase::Cast
             } else if self
                 .character_controllers
@@ -443,7 +444,10 @@ impl crate::physics::Simulation {
             } else {
                 Phase::Idle
             };
-            let activity = self.abilities.state.casts[slot].map_or(0, |c| c.id);
+            let activity = self.abilities.state.casts[slot]
+                .map(|c| c.id)
+                .or(program_cast.map(|id| id | 1 << 63))
+                .unwrap_or(0);
             let changed = next.actors.get(id).is_none_or(|s| {
                 s.instance != instance
                     || s.life != life

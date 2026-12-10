@@ -411,6 +411,12 @@ fn portable_restore_preserves_paid_effects_identity_and_continuation() {
                     "names",
                     "players",
                     "physical",
+                    // Influence, programs and mechanics: one `layers` block
+                    // natively, their own fields in the portable save.
+                    "layers",
+                    "influence",
+                    "programs",
+                    "mechanics",
                 ]
                 .contains(k)
             })

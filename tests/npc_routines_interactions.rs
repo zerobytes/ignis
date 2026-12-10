@@ -38,27 +38,36 @@ fn slot(e: &Engine, id: &str) -> usize {
         .find(|&a| e.simulation.definitions().entities[e.simulation.actors.entity(a)].id == id)
         .unwrap() as usize
 }
-fn level(e: &Engine, id: &str, resource: &str) -> i64 {
-    let r = e
-        .scene
-        .ability_catalog
-        .resources
-        .iter()
-        .position(|r| r.id == resource)
-        .unwrap();
-    e.simulation
-        .abilities
-        .resource_level(slot(e, id), r)
-        .unwrap()
-        .0
+fn level(e: &Engine, id: &str, bar: &str) -> i64 {
+    e.simulation.bar_level(id, bar).unwrap().0
+}
+fn influence(s: &mut Scene, holders: &[(&str, &str)]) {
+    s.version = ignis::model::SCENE_VERSION;
+    s.influence = serde_json::from_value(json!({"version":3,
+        "bars":[{"id":"charge","capacity":100,"initial":0},{"id":"bold","capacity":100,"initial":0},
+                {"id":"safe","capacity":100,"initial":0},{"id":"energy","capacity":10,"initial":10},
+                {"id":"vida","storage":{"kind":"vitality"}}],
+        "profiles":[{"id":"needs","bars":["charge","bold","safe","vida"],"default_bar":"vida"},
+                    {"id":"player","bars":["energy"]},
+                    {"id":"plain","bars":["vida"],"default_bar":"vida"}],
+        "holders":holders.iter().map(|(id, p)| json!({"subject":{"kind":"entity","id":id},"profile":p})).collect::<Vec<_>>()
+    })).unwrap();
 }
 fn routines() -> Scene {
     let mut s = base();
-    s.ability_catalog=serde_json::from_value(json!({"resources":[{"id":"charge","scale":1},{"id":"bold","scale":1},{"id":"safe","scale":1},{"id":"energy","scale":1}],"abilities":[
-        {"id":"kill","selection":"actor","range":20,"cast_ticks":0,"cooldown_ticks":0,"costs":[],"effects":[{"kind":"damage","recipient":"target","amount":100}]},
-        {"id":"revive","selection":"actor","range":20,"cast_ticks":0,"cooldown_ticks":0,"costs":[],"effects":[{"kind":"resurrect","recipient":"target","amount":40}]}
-    ]})).unwrap();
-    s.entities.iter_mut().find(|e|e.id=="player").unwrap().abilities=Some(serde_json::from_value(json!({"resources":[{"resource":"energy","initial":10,"capacity":10}],"grants":["kill","revive"]})).unwrap());
+    influence(
+        &mut s,
+        &[
+            ("player", "player"),
+            ("guide", "plain"),
+            ("brave", "needs"),
+            ("careful", "needs"),
+        ],
+    );
+    s.programs = serde_json::from_value(json!({"version":16,"programs":[
+        {"id":"kill","range":20,"stages":[{"id":"s","select":{"kind":"target"},"effects":[{"kind":"influence","components":[{"polarity":"subtract","amount":{"kind":"literal","value":100}}]}]}]},
+        {"id":"revive","range":20,"stages":[{"id":"s","select":{"kind":"target"},"effects":[{"kind":"revive","units":{"kind":"literal","value":40}}]}]}
+    ],"grants":[{"entity":"player","programs":["kill","revive"]}]})).unwrap();
     s.entities.extend([
         object("well", [4., 0.8, 0.], [0.2, 0.2, 0.2], false),
         object("shrine", [5., 0.8, 0.], [0.2, 0.2, 0.2], false),
@@ -71,7 +80,6 @@ fn routines() -> Scene {
     s.entities.push(guide);
     for (id, z, courage, fear) in [("brave", -2., 1., 0.), ("careful", 2., 0., 1.)] {
         let mut n = actor(id, [-3., 0.81, z]);
-        n.abilities=Some(serde_json::from_value(json!({"resources":[{"resource":"charge","initial":0,"capacity":100},{"resource":"bold","initial":0,"capacity":100},{"resource":"safe","initial":0,"capacity":100}],"grants":[]})).unwrap());
         let c = n.npc.as_mut().unwrap();
         c.mind.as_mut().unwrap().personality.courage = courage;
         c.mind.as_mut().unwrap().personality.fear = fear;
@@ -112,19 +120,7 @@ fn doors() -> Scene {
         .unwrap()
         .transform
         .position = [-2., 0.8, 4.];
-    s.ability_catalog =
-        serde_json::from_value(json!({"resources":[{"id":"energy","scale":1}],"abilities":[]}))
-            .unwrap();
-    s.entities
-        .iter_mut()
-        .find(|e| e.id == "player")
-        .unwrap()
-        .abilities = Some(
-        serde_json::from_value(
-            json!({"resources":[{"resource":"energy","initial":10,"capacity":10}],"grants":[]}),
-        )
-        .unwrap(),
-    );
+    influence(&mut s, &[("player", "player")]);
     s.entities
         .push(object("door", [0., 1.5, 4.], [0.6, 3., 1.], true));
     let mut traveller = actor("traveller", [-4., 0.81, 0.]);
@@ -223,7 +219,7 @@ fn routines_dialogue_and_objects_preserve_atomicity_life_revision_physics_replic
     let guide = e.simulation.character_controllers["guide"].instance;
     command(
         &mut e,
-        json!({"op":"activate_ability","actor":"player","slot":1,"target":"guide"}),
+        json!({"op":"programs","operation":{"op":"activate","actor":"player","program":"kill","target":"guide"}}),
     );
     e.advance(1).unwrap();
     assert_eq!(
@@ -232,7 +228,7 @@ fn routines_dialogue_and_objects_preserve_atomicity_life_revision_physics_replic
     );
     command(
         &mut e,
-        json!({"op":"activate_ability","actor":"player","slot":2,"target":"guide"}),
+        json!({"op":"programs","operation":{"op":"activate","actor":"player","program":"revive","target":"guide"}}),
     );
     e.advance(1).unwrap();
     assert_eq!(e.simulation.character_controllers["guide"].instance, guide);
@@ -250,7 +246,7 @@ fn routines_dialogue_and_objects_preserve_atomicity_life_revision_physics_replic
     let bold = level(&e, "brave", "bold");
     command(
         &mut e,
-        json!({"op":"activate_ability","actor":"player","slot":1,"target":"brave"}),
+        json!({"op":"programs","operation":{"op":"activate","actor":"player","program":"kill","target":"brave"}}),
     );
     e.advance(1).unwrap();
     assert_eq!(
@@ -259,7 +255,7 @@ fn routines_dialogue_and_objects_preserve_atomicity_life_revision_physics_replic
     );
     command(
         &mut e,
-        json!({"op":"activate_ability","actor":"player","slot":2,"target":"brave"}),
+        json!({"op":"programs","operation":{"op":"activate","actor":"player","program":"revive","target":"brave"}}),
     );
     e.advance(1).unwrap();
     e.advance(60).unwrap();
