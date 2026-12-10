@@ -862,7 +862,10 @@ impl Gpu {
                 .surface
                 .as_ref()
                 .is_none_or(|s| s.mode == crate::materials::BlendMode::Opaque)
-                && frame.meshes.horizon_distance.is_none_or(|d| d <= 0.);
+                // The horizon discard only matters for an object that reaches it.
+                && frame.meshes.horizon_distance.is_none_or(|d| {
+                    d <= 0. || visibility.within(frame, n, glam::Vec3::from(frame.camera.position), d)
+                });
             let anatomy = material
                 .procedural
                 .as_ref()
@@ -1324,6 +1327,7 @@ impl Gpu {
                 && last.mask == mask
                 && last.key == key
                 && last.asset == draw.asset
+                && last.opaque_no_discard == opaque_no_discard
                 && matches!(self.commands.last(), Some(Command::Shared(_)))
             {
                 last.instances.end += 1;

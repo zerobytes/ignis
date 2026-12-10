@@ -20,7 +20,9 @@ pub struct Rendering {
     pub shared_templates: bool,
     /// Bake every level with the botanical generator at the geometric
     /// tolerance of the distance where it is drawn, instead of simplifying the
-    /// full mesh. Thin laminae become two-sided sheets.
+    /// full mesh. Thin laminae become two-sided sheets. Omitted when off, so
+    /// configs, keys and prepared masks from before it stay identical.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub generated_levels: bool,
 }
 impl Rendering {

@@ -372,6 +372,29 @@ impl Visibility {
         }
         saved as f64 > groups as f64 * 1.25
     }
+    /// Whether every point of draw `n` lies within `distance` of `eye`.
+    /// Unknown or stale bounds answer no.
+    pub fn within(&self, frame: &RenderFrame, n: usize, eye: Vec3, distance: f32) -> bool {
+        let (Some(b), Some(draw)) = (self.bounds.get(n), frame.meshes.draws.get(n)) else {
+            return false;
+        };
+        if self.bounds.len() != frame.meshes.draws.len() || !b.lo.is_finite() || !b.hi.is_finite() {
+            return false;
+        }
+        let world = if draw.shared {
+            render_world(frame, draw)
+        } else {
+            Mat4::IDENTITY
+        };
+        (0..8).all(|c| {
+            let corner = Vec3::new(
+                if c & 1 == 0 { b.lo.x } else { b.hi.x },
+                if c & 2 == 0 { b.lo.y } else { b.hi.y },
+                if c & 4 == 0 { b.lo.z } else { b.hi.z },
+            );
+            world.transform_point3(corner).distance(eye) <= distance
+        })
+    }
     pub fn occlusion_bound(&self, n: usize) -> crate::render_occlusion::Bound {
         let r = self.camera_rects[n];
         let lo = glam::Vec2::new(r.lo.x * 0.5 + 0.5, 0.5 - r.hi.y * 0.5) * self.viewport;
