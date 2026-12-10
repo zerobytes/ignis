@@ -223,6 +223,26 @@ para manter a cobertura: 21–22 M para 12–13 M triângulos. No caminho aparec
 um bug do gerador: a densidade de folhas da receita usa um hash que dá quase o
 mesmo valor para as 24 folhas da gramínea, então ela mantém todas ou nenhuma.
 
+## Fase 3: medidas da árvore ancestral
+
+A receita da árvore (embutida no prop, 49.354 órgãos) assada por tolerância
+com `compile_with`, subindo junto o erro da rede de cabos da madeira
+(`cable_network.error_m`, `cell_m`):
+
+| Tolerância | Madeira | Folhas | Bake |
+|---:|---:|---:|---:|
+| fonte | 1.502.723 | 3.560.448 | 45 s |
+| 1 cm | 876.661 | 1.023.828 | 35 s |
+| 3 cm | 813.247 | 270.148 | 34 s |
+| 8 cm | 168.680 | 93.696 | 7 s |
+
+O musgo (5,5 M triângulos) não sai desse bake: é musgo "de mundo", preparado
+depois do posicionamento (`prepare_world_moss`) sobre a madeira já colocada,
+com aresta de relevo de 7,5 cm. Os níveis do musgo precisam passar por essa
+preparação, com a madeira do próprio nível e a aresta proporcional à
+tolerância. Os níveis levam dezenas de segundos para assar, então pertencem à
+preparação do ambiente, não ao carregamento.
+
 ## Coordenação
 
 - A frente da montanha de rocha criou `horizon_lod::generated` (commit 6cde61b2,
