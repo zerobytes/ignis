@@ -1,4 +1,4 @@
-# Programas de habilidade — Marcos 2, 5 a 22 (cena 142, programas versão 15)
+# Programas de habilidade — Marcos 2, 5 a 23 (cena 142, programas versão 15)
 
 Este é o contrato implementado da camada L4 do [design de habilidades](design/abilities-architecture.md).
 Uma habilidade, um uso de item, um perigo ou uma interação são o mesmo objeto: um **programa**,
@@ -1275,6 +1275,41 @@ ou `mark`, aceita um ator marcado.
 
 Checkpoint nativo, save portátil (deriva 0,00 mm) e replay conferem.
 
+## Mente e tática pela ficha — Marco 23
+
+A mente (`npc.mind`) deixa de pontuar um objetivo `use_program` como uma habilidade plana: ela lê
+os papéis que a ficha de decisão do programa declara (`decision.roles`) e dá ao objetivo a melhor
+nota entre eles. Cada nota mistura a personalidade com o que o NPC sabe: ameaça e lesão próprias
+(como antes) e, para cura, a lesão do alvo que a decisão escolheu.
+
+| Papel | Nota (traços entre 0 e 1, escala 10000) |
+|---|---|
+| `offense` | (coragem + agressão) × ameaça + (preocupação − medo) × lesão própria |
+| `heal` | (preocupação + sociabilidade/2) × lesão do alvo + disciplina/4 |
+| `control` | (cautela + coragem) × ameaça + disciplina/4 |
+| `defense` | (cautela + medo) × (ameaça + lesão própria) + disciplina/4 |
+| `mobility` | (medo + ansiedade) × (ameaça + lesão própria) − coragem × ameaça/2 |
+| `utility` | curiosidade/2 + disciplina/2 |
+
+Um programa sem papéis pontua como ataque. A prioridade continua mandando: a nota só desempata
+objetivos de mesma prioridade, com a histerese e o intervalo de reflexão de sempre. As notas
+aparecem em `inspect` em `objectives.mind.scores`.
+
+A tática (`tactical`) ganhou `range_from_programs`: com ele, o NPC guarda 80% do maior alcance
+entre os programas ofensivos dos seus objetivos `use_program` (prontos ou em recarga), em vez de
+`range` (que vale quando não há nenhum). O resultado fica limitado a 0,5..32 m.
+
+### Demo
+
+[`examples/program-mind.scene.json`](../examples/program-mind.scene.json) (`show_demo.py mind`):
+
+- o sábio (preocupado e sociável) tem ataque e cura na mesma prioridade; com o aliado ferido, a
+  cura pontua 9050 contra 8000 do ataque e sai primeiro;
+- o arqueiro se aproxima até o alcance do dardo (10 m), atira e, na recarga, a tática o mantém a
+  8 m do jogador.
+
+Checkpoint nativo, save portátil (deriva 0,00 mm) e replay conferem.
+
 ## MCP
 
 `programs {operation}`:
@@ -1370,7 +1405,6 @@ janela).
   `activate`/`release`/`cancel` entram no replay ([persistência](links.md#persistência)).
   Cenas com programas rodam no multiplayer com o host como autoridade
   ([Multiplayer](#multiplayer--marco-20)); o planeta continua recusado.
-- NPCs com `use_program` ainda pontuam na mente como `use_ability` (a ficha entra no 7.3).
 - Um clarão é notado sem campo de visão (só alcance e linha de visão); a camuflagem só muda a
   velocidade do reconhecimento gradual, então não faz efeito em NPCs sem `recognition`.
 - `ray` entrega a atores e superfícies, mas não a corpos da mecânica.

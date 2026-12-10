@@ -684,6 +684,8 @@ pub(crate) struct ProgramOffer {
     pub dispels: Vec<String>,
     /// Declares the `heal` role (support reservations).
     pub heal: bool,
+    /// Declared roles as `npc_mind::ROLE_*` bits.
+    pub roles: u8,
     /// A charge or channel in progress, with its target.
     pub casting: Option<Option<u16>>,
 }
@@ -1378,12 +1380,34 @@ pub(crate) fn update_with_spatial(
             let profile = *state
                 .mind_profile
                 .get_or_insert_with(|| mind.resolve(instance));
+            let mut roles = [0u8; 8];
+            let mut need = [0u16; 8];
+            if let (Some(objectives), Some(offers)) = (
+                config.objectives.as_ref(),
+                programs.and_then(|p| p.offers.get(id)),
+            ) {
+                for (i, _) in objectives.iter().enumerate().take(8) {
+                    let Some(o) = offers.get(i).and_then(Option::as_ref) else {
+                        continue;
+                    };
+                    roles[i] = o.roles;
+                    need[i] = state.objectives.ability_decisions[i]
+                        .target
+                        .and_then(|t| ability_policy.as_ref()?.health[t as usize])
+                        .map_or(0, |h| {
+                            ((h.maximum - h.units).max(0) as i128 * 10_000
+                                / h.maximum.max(1) as i128) as u16
+                        });
+                }
+            }
             crate::npc_mind::Context {
                 profile,
                 instance,
                 health: ability_policy
                     .as_ref()
                     .and_then(|c| c.health[actor as usize]),
+                roles,
+                need,
             }
         });
         let action = state.objectives.select_minded(
