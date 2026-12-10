@@ -192,7 +192,7 @@ impl Runtime {
         Ok(())
     }
     #[allow(clippy::too_many_arguments)]
-    fn push(
+    pub(crate) fn push(
         &mut self,
         tick: u64,
         kind: EventKind,
@@ -1412,6 +1412,9 @@ impl Simulation {
             }
         }
         for (center, e) in explosions {
+            if let Some(world) = self.granular.world.as_mut() {
+                world.explode(center, e.radius, e.impulse);
+            }
             for (_, body) in self.bodies.iter_mut() {
                 if !body.is_dynamic() {
                     continue;
