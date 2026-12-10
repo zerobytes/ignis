@@ -308,7 +308,8 @@ impl Simulation {
                                 "bar": c.bar, "amount": c.amount.eval(&cx)}))
                             .collect::<Vec<_>>()}),
                         pg::Effect::Status { status, .. } => json!({"status": status}),
-                        pg::Effect::Dispel { tags } => json!({"dispel": tags}),
+                        pg::Effect::Dispel { tags, max } => json!({"dispel": tags, "max": max}),
+                        pg::Effect::Revive { .. } => json!({"revive": true}),
                         pg::Effect::Displace { who, motion } => {
                             json!({"displace": {"who": who, "motion": motion}})
                         }

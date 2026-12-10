@@ -326,6 +326,22 @@ pub struct Requires {
     /// The caster must carry no status with any of these tags.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub without_tags: Vec<String>,
+    /// Version 16: levels of the caster's influence bars (hunger below a
+    /// mark before eating, mana above one before a big spell).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bars: Vec<BarRequirement>,
+}
+/// A bar level the caster needs, as basis points of the bar's capacity.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct BarRequirement {
+    pub bar: String,
+    /// Level must be below this share (1..10000).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub below: Option<u16>,
+    /// Level must be at least this share (0..10000).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at_least: Option<u16>,
 }
 impl Requires {
     pub fn is_empty(&self) -> bool {

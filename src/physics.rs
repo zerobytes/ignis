@@ -402,7 +402,7 @@ impl Simulation {
             scene: &self.scene,
             actors: &self.actors,
             vitality: &self.vitality,
-            abilities: &self.abilities,
+            bars: self,
             position,
             can_close,
             actor,
@@ -460,7 +460,10 @@ impl Simulation {
             Err(outcome) => (outcome, [None; 8]),
             Ok(plan) => {
                 for &(resource, value) in plan.resources.iter() {
-                    self.abilities.state.balances[actor as usize][resource as usize] = value;
+                    let before =
+                        crate::interactions::Bars::bar(&self.sim_bars(), actor as usize, resource)
+                            .map_or(value, |l| l.0);
+                    self.add_actor_bar(actor as usize, resource, value - before);
                 }
                 for &(point, value) in plan.objects.iter() {
                     let index = self.interactions.points[point as usize].entity as usize;
@@ -532,6 +535,13 @@ impl Simulation {
             };
             let (update, profile) = {
                 let e = &self.scene.entities[index];
+                let bars = influence::SimBars {
+                    scene: &self.scene,
+                    actors: &self.actors,
+                    vitality: &self.vitality,
+                    abilities: &self.abilities,
+                    influence: &self.influence,
+                };
                 let state = self.npcs.get_mut(&e.id).unwrap();
                 let profile = state.mind_profile;
                 let selected = state.objectives.action == Some(crate::objectives::Kind::Routine)
@@ -543,7 +553,7 @@ impl Simulation {
                     crate::npc_routines::Context {
                         scene: &self.scene,
                         interactions: &self.interactions,
-                        abilities: &self.abilities,
+                        bars: &bars,
                         entity: e,
                         actor: actor as usize,
                         position: own,
@@ -1241,6 +1251,7 @@ impl Simulation {
         self.step_influence();
         self.step_programs();
         if !self.routines.is_empty() {
+            let mut changes = Vec::new();
             for (actor, &index) in self.actors.actors.iter().enumerate() {
                 if self.vitality.dead(actor) {
                     continue;
@@ -1252,10 +1263,13 @@ impl Simulation {
                         self.actors.reference(actor as u16).instance,
                         actor,
                         state,
-                        &mut self.abilities,
                         self.tick,
+                        &mut changes,
                     );
                 }
+            }
+            for (actor, bar, delta) in changes {
+                self.add_actor_bar(actor, bar, delta);
             }
         }
         let mut position_snapshot = std::mem::take(&mut self.positions_before_step);

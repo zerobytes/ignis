@@ -1339,7 +1339,7 @@ impl Scene {
                     if self.version < 94 {
                         return Err(invalid("NPC routines require scene94"));
                     }
-                    routine.validate(self, e)?;
+                    routine.validate(self)?;
                 }
                 if n.objectives.as_ref().is_some_and(|os| {
                     os.iter()

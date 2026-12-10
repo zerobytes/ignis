@@ -1417,7 +1417,9 @@ impl Simulation {
                 };
                 let mode = match def.activation {
                     Activation::Press => Mode::Done,
-                    Activation::Hold { .. } => Mode::Charging { since: tick },
+                    Activation::Hold { .. } | Activation::Cast { .. } => {
+                        Mode::Charging { since: tick }
+                    }
                     Activation::Channel { pulse_ticks, .. } => Mode::Channel {
                         since: tick,
                         next: tick + u64::from(pulse_ticks),
@@ -1552,13 +1554,16 @@ impl Simulation {
         let Mode::Charging { since } = self.programs.executions[i].mode else {
             return;
         };
-        let Activation::Hold {
-            min_ticks,
-            max_ticks,
-        } = self.programs.effective[self.programs.executions[i].program].activation
-        else {
-            return;
-        };
+        let (min_ticks, max_ticks) =
+            match self.programs.effective[self.programs.executions[i].program].activation {
+                Activation::Hold {
+                    min_ticks,
+                    max_ticks,
+                } => (min_ticks, max_ticks),
+                // A cast fires by itself when its time is up; a manual release waits.
+                Activation::Cast { ticks } if tick >= since + u64::from(ticks) => (ticks, ticks),
+                _ => return,
+            };
         let held = tick.saturating_sub(since);
         self.programs.executions[i].mode = Mode::Done;
         if held < u64::from(min_ticks) {
@@ -1586,6 +1591,7 @@ impl Simulation {
             let activation = self.programs.effective[program].activation;
             match (self.programs.executions[i].mode, activation) {
                 (Mode::Charging { since }, Activation::Hold { max_ticks, .. })
+                | (Mode::Charging { since }, Activation::Cast { ticks: max_ticks })
                     if tick >= since + u64::from(max_ticks) =>
                 {
                     self.release(i);
@@ -1842,15 +1848,27 @@ impl Simulation {
         }
     }
 
+    /// The execution an actor is charging, casting or channelling, if any:
+    /// what its presentation shows as a cast.
+    pub(crate) fn program_casting(&self, actor: &str) -> Option<u64> {
+        self.programs
+            .executions
+            .iter()
+            .find(|e| {
+                e.actor == actor && matches!(e.mode, Mode::Charging { .. } | Mode::Channel { .. })
+            })
+            .map(|e| e.id)
+    }
+
     /// Resolve a stage's selector.
     fn select(&self, e: &Execution, stage: usize, inherited: &Selection) -> Selection {
         let p = &self.programs.effective[e.program];
         let caster = self.entity_position(&e.actor).unwrap_or(Vec3::ZERO);
         let target_point = e.target.as_ref().and_then(|t| self.entity_position(t));
-        let world = |s: &Self| -> Vec<(String, Vec3)> {
+        let world = |s: &Self, dead: bool| -> Vec<(String, Vec3)> {
             let mut out = Vec::new();
             for (a, &index) in s.actors.actors.iter().enumerate() {
-                if s.vitality.dead(a) {
+                if s.vitality.dead(a) != dead {
                     continue;
                 }
                 let id = &s.scene.entities[index as usize].id;
@@ -1896,10 +1914,31 @@ impl Simulation {
                 Selection {
                     point: c,
                     direction,
-                    targets: self.query(&e.actor, &*shape, c, direction, filter, &world(self), &[]),
+                    targets: self.query(
+                        &e.actor,
+                        &*shape,
+                        c,
+                        direction,
+                        filter,
+                        &world(self, filter.dead),
+                        &[],
+                    ),
                 }
             }
         }
+    }
+
+    /// No fixed or dynamic body (that blocks vision) crosses the segment;
+    /// `ignore` are the ends' own bodies.
+    pub(crate) fn line_clear(&self, from: Vec3, to: Vec3, ignore: &[&str]) -> bool {
+        !self.scene.entities.iter().any(|e| {
+            matches!(e.body, Some(BodyKind::Fixed | BodyKind::Dynamic))
+                && e.blocks_vision != Some(false)
+                && !ignore.contains(&e.id.as_str())
+                && self
+                    .entity_position(&e.id)
+                    .is_some_and(|c| crate::perception::segment_intersects_entity(from, to, e, c))
+        })
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1923,6 +1962,7 @@ impl Simulation {
                     && filter.status.as_ref().is_none_or(|s| {
                         self.carries_status(id, s, filter.status_by_caster.then_some(caster))
                     })
+                    && (!filter.line_of_sight || self.line_clear(center, *p, &[caster, id]))
                     && filter.relation.is_none_or(|r| {
                         caster_slot
                             .zip(self.actor_slot_by_id(id))
@@ -2272,11 +2312,43 @@ impl Simulation {
                         }
                     }
                 }
-                Action::Dispel { tags } => {
+                Action::Dispel { tags, max } => {
                     for target in &delivery.targets {
-                        applied += self.remove_statuses(target, "dispelled", |s| {
-                            s.tags.iter().any(|t| tags.contains(t))
-                        }) as f64;
+                        let doc = &self.programs.document;
+                        let mut ids: Vec<u64> = self
+                            .programs
+                            .statuses
+                            .iter()
+                            .filter(|s| {
+                                s.target == *target
+                                    && doc.statuses[s.status].tags.iter().any(|t| tags.contains(t))
+                            })
+                            .map(|s| s.id)
+                            .collect();
+                        // Newest first.
+                        ids.sort_unstable_by(|a, b| b.cmp(a));
+                        if let Some(m) = max {
+                            ids.truncate(m as usize);
+                        }
+                        applied += self.remove_status_instances(target, "dispelled", &ids) as f64;
+                    }
+                }
+                Action::Revive { units } => {
+                    let source = self.actor_slot_by_id(&e.actor);
+                    for target in &delivery.targets {
+                        let (Some(a), Some(s)) = (self.actor_slot_by_id(target), source) else {
+                            continue;
+                        };
+                        if self.vitality.revive(
+                            a as usize,
+                            units.unwrap_or(i64::MAX),
+                            self.tick,
+                            &self.actors,
+                            s as usize,
+                            e.id,
+                        ) {
+                            applied += 1.;
+                        }
                     }
                 }
                 Action::Displace { who, motion } => {

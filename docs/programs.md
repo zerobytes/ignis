@@ -1,4 +1,4 @@
-# Programas de habilidade — Marcos 2, 5 a 23 (cena 142, programas versão 15)
+# Programas de habilidade — Marcos 2, 5 a 24 (cena 142, programas versão 15)
 
 Este é o contrato implementado da camada L4 do [design de habilidades](design/abilities-architecture.md).
 Uma habilidade, um uso de item, um perigo ou uma interação são o mesmo objeto: um **programa**,
@@ -1309,6 +1309,39 @@ entre os programas ofensivos dos seus objetivos `use_program` (prontos ou em rec
   8 m do jogador.
 
 Checkpoint nativo, save portátil (deriva 0,00 mm) e replay conferem.
+
+## O que faltava para aposentar as habilidades planas — Marco 24
+
+Programas versão 16 trazem o que antes só o executor plano fazia:
+
+| Peça | Como se escreve |
+|---|---|
+| Lançamento fixo | `activation {kind: cast, ticks}`: os estágios `start` disparam já; passados `ticks`, os estágios `release` disparam sozinhos (carga 1). Soltar à mão não faz nada; cancelar ou interromper para o lançamento |
+| Reviver | efeito `revive {units?}`: alvos mortos voltam com `units` de vida (toda a vida sem `units`) e uma vida nova, com registro em `inspect_vitality.revivals`. Alvos vivos ficam como estão |
+| Alvos mortos | `filter.dead` numa consulta: só atores mortos (os corpos que um reviver procura) |
+| Linha de visão | `filter.line_of_sight` numa consulta: só candidatos sem corpo fixo ou dinâmico (que bloqueia a visão) entre o centro e eles |
+| Dispel com limite | `dispel {tags, max?}`: no máximo `max` status por alvo, os mais novos primeiro |
+| Requisito de barra | `requires.bars [{bar, below?, at_least?}]`, em pontos-base da capacidade (comer só com fome abaixo de metade, magia grande só com mana acima de 80%). Sem a barra, o programa é recusado com `requirement` |
+
+A apresentação dos NPCs mostra a pose de lançamento (`cast`) enquanto um programa carrega, lança
+ou canaliza.
+
+As interações e as necessidades das rotinas dos NPCs deixam de ler recursos das habilidades
+planas: `resource` passa a nomear uma barra da influência (`influence.bars`) do ator.
+Condições comparam o nível da barra; efeitos somam ao nível, limitado a 0..capacidade; uma
+necessidade sobe ou desce a barra no intervalo dela, e um ator sem a barra conta como satisfeito.
+
+### Demo
+
+[`examples/program-life.scene.json`](../examples/program-life.scene.json) (`show_demo.py life`):
+
+- a rajada atinge os dois orcs à vista e poupa o que está atrás do muro;
+- dois golpes fatais derrubam dois orcs; o reviver lança por 60 ticks e devolve os dois com 50 de
+  vida;
+- o purgar tira só o status mais novo dos dois venenos;
+- o fôlego final é aceito com o fôlego abaixo da metade e recusado depois (`requirement`).
+
+Checkpoint nativo e save portátil feitos no meio do lançamento, e o replay, conferem.
 
 ## MCP
 

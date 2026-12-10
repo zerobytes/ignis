@@ -3125,7 +3125,7 @@
     ],
     "instances": []
   },
-  "version": 97,
+  "version": 142,
   "name": "NPC v1: guarda, civil, aliado e criatura",
   "camera": {
     "position": [
@@ -3644,23 +3644,7 @@
         }
       },
       "abilities": {
-        "resources": [
-          {
-            "resource": "charge",
-            "initial": 0,
-            "capacity": 100
-          },
-          {
-            "resource": "bold",
-            "initial": 0,
-            "capacity": 100
-          },
-          {
-            "resource": "safe",
-            "initial": 0,
-            "capacity": 100
-          }
-        ],
+        "resources": [],
         "grants": []
       },
       "vitality": {
@@ -4829,18 +4813,6 @@
       {
         "id": "energy",
         "scale": 1
-      },
-      {
-        "id": "charge",
-        "scale": 1
-      },
-      {
-        "id": "bold",
-        "scale": 1
-      },
-      {
-        "id": "safe",
-        "scale": 1
       }
     ],
     "abilities": [
@@ -4893,6 +4865,45 @@
           }
         ],
         "requires_below": null
+      }
+    ]
+  },
+  "influence": {
+    "version": 3,
+    "bars": [
+      {
+        "id": "bold",
+        "capacity": 100,
+        "initial": 0
+      },
+      {
+        "id": "charge",
+        "capacity": 100,
+        "initial": 0
+      },
+      {
+        "id": "safe",
+        "capacity": 100,
+        "initial": 0
+      }
+    ],
+    "profiles": [
+      {
+        "id": "bold_charge_safe",
+        "bars": [
+          "bold",
+          "charge",
+          "safe"
+        ]
+      }
+    ],
+    "holders": [
+      {
+        "subject": {
+          "kind": "entity",
+          "id": "civil"
+        },
+        "profile": "bold_charge_safe"
       }
     ]
   }

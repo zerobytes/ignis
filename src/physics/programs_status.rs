@@ -308,6 +308,18 @@ impl Simulation {
         {
             return Some("requirement".into());
         }
+        let holder = HolderRef::Entity(actor.to_string());
+        for b in &program.requires.bars {
+            let Some((level, capacity)) = self.influence_level_capacity(&holder, &b.bar) else {
+                return Some("requirement".into());
+            };
+            let share = (level.max(0) as i128 * 10_000 / capacity.max(1) as i128) as i64;
+            if b.below.is_some_and(|v| share >= i64::from(v))
+                || b.at_least.is_some_and(|v| share < i64::from(v))
+            {
+                return Some("requirement".into());
+            }
+        }
         None
     }
 
@@ -484,6 +496,30 @@ impl Simulation {
         let (gone, keep): (Vec<_>, Vec<_>) = std::mem::take(&mut self.programs.statuses)
             .into_iter()
             .partition(|s| s.target == target && matches(&doc.statuses[s.status]));
+        self.programs.statuses = keep;
+        for s in &gone {
+            self.status_event(
+                EventKind::StatusRemoved,
+                target,
+                &doc.statuses[s.status].id,
+                Some(reason.into()),
+                None,
+            );
+        }
+        gone.len()
+    }
+
+    /// Removes these status instances of `target`; how many went.
+    pub(crate) fn remove_status_instances(
+        &mut self,
+        target: &str,
+        reason: &str,
+        ids: &[u64],
+    ) -> usize {
+        let doc = self.programs.document.clone();
+        let (gone, keep): (Vec<_>, Vec<_>) = std::mem::take(&mut self.programs.statuses)
+            .into_iter()
+            .partition(|s| s.target == target && ids.contains(&s.id));
         self.programs.statuses = keep;
         for s in &gone {
             self.status_event(
