@@ -60,6 +60,9 @@ pub enum SceneEdit {
     SetMechanics {
         document: std::sync::Arc<crate::mechanics::Document>,
     },
+    SetGranular {
+        document: std::sync::Arc<crate::granular::document::Document>,
+    },
     SetInfluence {
         document: std::sync::Arc<crate::influence::Document>,
     },
@@ -163,6 +166,14 @@ pub enum Command {
     /// Media, thrown bodies, ropes and their event stream.
     Mechanics {
         operation: Box<crate::mechanics::Operation>,
+    },
+    /// Granular stones: many convex bodies with contact, stacking and removal.
+    Granular {
+        operation: Box<crate::granular::document::Operation>,
+    },
+    /// Procedural rocks: generate (read-only) or place a fixed rock mesh.
+    Rocks {
+        operation: Box<crate::rocks::Operation>,
     },
     /// Influence pipeline: natures, bars, reception, layers, emitters, explicit packets and receipts.
     Influence {
@@ -1154,6 +1165,8 @@ mod wind;
 
 #[path = "engine_mechanics.rs"]
 mod mechanics;
+#[path = "engine_granular.rs"]
+mod granular;
 #[path = "engine_influence.rs"]
 mod influence;
 #[path = "engine_programs.rs"]
@@ -1217,7 +1230,7 @@ impl Engine {
         scene.validate()?;
         scene.normalize();
         let simulation = Simulation::new(&scene);
-        Ok(Self {
+        let mut engine = Self {
             baseline: None,
             baseline_tick: 0,
             baseline_sequences: [0; 3],
@@ -1259,7 +1272,11 @@ impl Engine {
             consumed_population_inputs: 0,
             runtime_inputs: Vec::new(),
             replaying_runtime: false,
-        })
+        };
+        for error in crate::massif::refresh_lods(&engine.scene, &mut engine.mesh_lods) {
+            eprintln!("Massif LOD unavailable, drawing full detail: {error}");
+        }
+        Ok(engine)
     }
     pub fn new_with_mode(scene: Scene, mode: ExecutionMode) -> Result<Self> {
         let mut engine = Self::new(scene)?;
@@ -1324,6 +1341,16 @@ impl Engine {
                 "Continuous execution has no complete replay history",
             ));
         }
+        if self.simulation.mechanics.actions_total > 0 {
+            return Err(invalid(
+                "Mechanics actions are not yet recorded in replays; reset before exporting",
+            ));
+        }
+        if self.simulation.granular.actions_total > 0 {
+            return Err(invalid(
+                "Granular actions are not yet recorded in replays; reset before exporting",
+            ));
+        }
         Ok(self.replay())
     }
     pub fn guard(&self, revision: Option<u64>) -> Result<()> {
@@ -1379,10 +1406,27 @@ impl Engine {
         Ok(())
     }
     fn staged_edits(&self, edits: impl ExactSizeIterator<Item = SceneEdit>) -> Result<Scene> {
+        self.stage_onto(self.scene.clone(), edits)
+    }
+    /// Engine-generated edits larger than one batch: staged in batches on one
+    /// copy of the scene and applied together, so a failure changes nothing.
+    pub(crate) fn apply_edit_batches(&mut self, mut edits: Vec<SceneEdit>) -> Result<()> {
+        let mut scene = self.scene.clone();
+        while !edits.is_empty() {
+            let rest = edits.split_off(edits.len().min(MAX_SCENE_EDITS));
+            scene = self.stage_onto(scene, edits.into_iter())?;
+            edits = rest;
+        }
+        self.replace(scene)
+    }
+    fn stage_onto(
+        &self,
+        mut scene: Scene,
+        edits: impl ExactSizeIterator<Item = SceneEdit>,
+    ) -> Result<Scene> {
         if edits.len() == 0 || edits.len() > MAX_SCENE_EDITS {
             return Err(invalid("Scene edit batch requires 1..512 operations"));
         }
-        let mut scene = self.scene.clone();
         let mut changed_meshes = std::collections::BTreeSet::new();
         for (index, edit) in edits.enumerate() {
             match edit {
@@ -1390,6 +1434,12 @@ impl Engine {
                     document.validate()?;
                     scene.version = scene.version.max(crate::wind::SCENE_VERSION);
                     scene.wind = document;
+                }
+                SceneEdit::SetGranular { document } => {
+                    if !document.is_empty() {
+                        scene.version = scene.version.max(crate::granular::document::SCENE_VERSION);
+                    }
+                    scene.granular = document;
                 }
                 SceneEdit::SetMechanics { document } => {
                     if !document.is_empty() {
@@ -1640,8 +1690,13 @@ impl Engine {
             .packs
             .iter()
             .any(|p| !self.scene.meshes.assets.iter().any(|a| p.matches(a)))
+            || self.mesh_lods.generated.iter().any(|p| !p.matches(&self.scene.meshes))
         {
             self.mesh_lods = std::sync::Arc::new(self.mesh_lods.filtered(&self.scene.meshes));
+        }
+        // Generators hand Horizon their own levels; rebuilt only when stale.
+        for error in crate::massif::refresh_lods(&self.scene, &mut self.mesh_lods) {
+            eprintln!("Massif LOD unavailable, drawing full detail: {error}");
         }
         self.player_view = None;
         self.baseline = None;
@@ -1920,6 +1975,9 @@ impl Engine {
                 .render_excluding(meshes, lod_camera, &frame.meshes.source, &self.mesh_lods.botanical)
         };
         let meshes = lod_document.as_deref().unwrap_or(meshes);
+        // Live stones are instances of shared template assets, rebuilt per frame.
+        let granular_document = self.simulation.granular_meshes(meshes);
+        let meshes = granular_document.as_ref().unwrap_or(meshes);
         let scene = self.simulation.definitions();
         frame.meshes.update_aerodynamic(
             meshes,
@@ -2046,6 +2104,7 @@ impl Engine {
                 }),
         );
         self.simulation.mechanics_boxes(&mut frame.boxes);
+        self.simulation.granular_boxes(&mut frame.boxes);
         self.simulation.program_field_boxes(&mut frame.boxes);
         for shot in &self.simulation.abilities.state.projectiles.active {
             frame.boxes.push(crate::render::RenderBox {
@@ -3422,6 +3481,12 @@ impl Engine {
         }
         if let Command::Mechanics { operation } = &request.command {
             return self.mechanics_command(operation);
+        }
+        if let Command::Granular { operation } = &request.command {
+            return self.granular_command(operation);
+        }
+        if let Command::Rocks { operation } = &request.command {
+            return self.rocks_command(operation);
         }
         if let Command::Influence { operation } = &request.command {
             return self.influence_command(operation);
@@ -4972,6 +5037,8 @@ impl Engine {
             }
             Command::Wind { .. } => unreachable!("wind command handled before dispatch"),
             Command::Mechanics { .. } => unreachable!("mechanics command handled before dispatch"),
+            Command::Granular { .. } => unreachable!("granular command handled before dispatch"),
+            Command::Rocks { .. } => unreachable!("rocks command handled before dispatch"),
             Command::Influence { .. } => unreachable!("influence command handled before dispatch"),
             Command::Programs { .. } => unreachable!("programs command handled before dispatch"),
             Command::OpenWindow { .. } => {

@@ -540,6 +540,10 @@ pub enum EventKind {
     RopeTension,
     RopeBroke,
     Removed,
+    /// A fixed (anchored) granular stone came loose; `other` names the cause.
+    Released,
+    /// A loose granular stone became fixed.
+    Anchored,
     /// A link was created at runtime (attach, grab).
     Attached,
     /// A link was removed (detach, drop, a removed body).

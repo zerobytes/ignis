@@ -12,6 +12,8 @@ open -n /Applications/Ignis.app --args --stone-world
 /Applications/Ignis.app/Contents/MacOS/ignis --stone-world
 # Or launch the same current executable directly:
 target/release/ignis --stone-world --stones 768
+# Centimeter-scale stress scene (starts paused):
+open -n /Applications/Ignis.app --args --stone-world --stone-size gravel --stones 20000
 ```
 
 The laboratory starts paused. **Iniciar / Space** drops the stones. **Um passo / N**
@@ -24,8 +26,46 @@ removes neighboring stone centers within that radius. **Impulso** gives nearby
 stones an outward/upward velocity. An impulse can be queued while paused.
 **Soltar mais 64 pedras** adds stones above the current pile and resumes.
 Each live stone has a stable session ID; removal never silently reassigns that
-ID. A reset starts a fresh session. The finite laboratory permits 4,096 live
+ID. A reset starts a fresh session. The finite laboratory permits 20,000 live
 stones, independently of any future world capacity.
+
+## Gravel profile and scheduling
+
+The **Brita 1 · 20 mil pedras** button prepares 20,000 stones and pauses. Size and
+count selectors also apply on reset. CLI `--stone-size gravel` defaults to 20,000;
+`blocks` retains the original default of 768. The gravel profile reuses the same
+convex template/orientation system at an approximately 18mm maximum local-axis
+span. This is one representative grain size, not a sampled grading curve or a
+certified sieve distribution. Typical brita 1 spans 9.5–19mm
+([manufacturer reference](https://www.kerberecia.com.br/produto-britagem.html)).
+
+Solver and rendering coordinates remain near unit grain size for numerical
+conditioning; a per-profile conversion maps them to meters. Geometry, picking,
+contact tolerances, the grid and boundary planes share those units. Gravity in
+solver units is `9.81 / meters_per_unit`; seconds remain physical seconds. A
+fixed tick `1/60 * sqrt(meters_per_unit)` preserves the original scale of spatial
+travel per step, with the same default three substeps/six iterations. The smaller
+tick is explicitly displayed and costs more steps per physical second; simply
+shrinking the visual mesh would not maintain contact resolution. Material mass
+ratios/inertia remain normalized, not calibrated grams or crushing mechanics.
+
+Gravel is spawned in 32×32 layers in a roughly 0.8m square tray, instead of a
+very tall 8×8 column. Ten alternating 1cm divisions mark a 10cm ruler along the
+tray edge. Removal radii and displayed dimensions are meters; impulses use a
+scale-adjusted speed and a three-grain-unit influence radius. Captures now store
+positions, shared template vertices and maximum transient penetration in meters;
+`camera_render_units` and `meters_per_render_unit` identify the rendering basis.
+The session snapshot is not a persistent file format.
+
+**Priorizar física** allows up to eight ticks / 50ms of work between presented
+images, versus four ticks / 20ms normally. Budgets are checked between ticks, so
+one expensive tick can exceed them. It trades visual responsiveness for more
+physics work when there is spare capacity. It never enlarges a physical timestep,
+invents frames, or guarantees real-time speed under CPU saturation. Excess
+wall-clock backlog is discarded to avoid an unbounded catch-up loop; the UI and
+capture expose discarded seconds, recent pace and steps per image. Pause/resume,
+reset and occlusion start a fresh clock interval. Both modes remain interactive
+research controls rather than performance guarantees.
 
 ## Representation and contacts
 
@@ -56,7 +96,7 @@ stones, independently of any future world capacity.
   the next iteration. This bounded approximation is not continuous collision
   detection or a full contact manifold. Traversal alternates direction to avoid
   consistently favoring the same ID.
-- The default tick is 1/60 second, with three substeps and six iterations. All
+- The original-block tick is 1/60 second, with three substeps and six iterations. All
   stones participate, including settled ones. Independent convex queries use a
   persistent pool of up to four CPU threads (bounded by available parallelism),
   with a serial path for fewer than 512 candidates. Pose and result buffers are
@@ -64,8 +104,9 @@ stones, independently of any future world capacity.
   completion order; position/friction constraints are still solved serially.
   Inertial gradients are reused between effective-mass evaluation and correction.
   Sleeping, GPU compute and parallel constraint solving are not implemented.
-- A static floor at y=0 and four vertical containment planes at x/z=±7.5m bound
-  the sandbox. The floor slab is visible; the lateral planes are an explicit
+- A static floor at y=0 and four vertical containment planes bound the sandbox
+  (x/z=±7.5m for original blocks up to 4,096 stones; larger block batches
+  also use the wider 32×32 layout). The floor slab is visible; the lateral planes are an explicit
   laboratory boundary, not authored terrain/caves. Stone/floor uses the convex
   vertices. Stone/stone currently uses one contact witness per pair/query;
   contact manifolds and more stable deep stacks remain future work.

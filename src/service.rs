@@ -455,8 +455,12 @@ impl Service {
         if !file.metadata().map_err(io_error)?.is_file() {
             return Err(invalid("Scene must be a regular local file"));
         }
-        serde_json::from_reader(BufReader::new(file))
-            .map_err(|e| invalid(format!("Invalid scene document: {e}")))
+        let mut scene: Scene = serde_json::from_reader(BufReader::new(file))
+            .map_err(|e| invalid(format!("Invalid scene document: {e}")))?;
+        // Massif meshes are rebuilt from their stored recipes.
+        crate::massif::validate_scene(&scene)?;
+        crate::massif::materialize(&mut scene)?;
+        Ok(scene)
     }
     fn write_scene_document(&self, path: &str, scene: &Scene, new_file: bool) -> Result<PathBuf> {
         let dest = self.resolve(path)?;
@@ -468,7 +472,9 @@ impl Service {
         let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(io_error)?;
         {
             let mut writer = BufWriter::new(temp.as_file_mut());
-            serde_json::to_writer(&mut writer, scene).map_err(io_error)?;
+            let stripped = crate::massif::without_outputs(scene);
+            serde_json::to_writer(&mut writer, stripped.as_ref().unwrap_or(scene))
+                .map_err(io_error)?;
             writer.flush().map_err(io_error)?;
         }
         temp.as_file().sync_all().map_err(io_error)?;
@@ -529,6 +535,26 @@ impl Service {
         {
             return Err(invalid(
                 "Mechanics, influence and programs run on the host; a remote client sends intents",
+            ));
+        }
+        if matches!(&request.command, Command::Granular { .. })
+            && (self.remote_client() || self.network_host.is_some())
+        {
+            return Err(invalid("Granular stones require the offline local world"));
+        }
+        if !self.engine.scene.granular.is_empty()
+            && matches!(
+                &request.command,
+                Command::SaveCheckpoint { .. }
+                    | Command::SavePortableSave { .. }
+                    | Command::StartMultiplayerHost { .. }
+                    | Command::ConnectMultiplayer { .. }
+                    | Command::SetPlanetRuntime { .. }
+                    | Command::LoadPlanetRuntime { .. }
+            )
+        {
+            return Err(invalid(
+                "Granular stones are not yet saved in checkpoints, replicated or planetary",
             ));
         }
         if (!self.engine.scene.influence.is_empty()
@@ -1478,7 +1504,7 @@ impl Service {
                     for id in p.source_asset_ids(){document.unregister_external(id);}
                     if p.matches(&self.engine.scene.meshes) {for id in p.source_asset_ids(){document.register_external(self.engine.scene.meshes.asset(id)?);}}
                 }
-                document.botanical=provided.botanical.clone();
+                document.botanical=provided.botanical.clone();document.generated=provided.generated.clone();
                 for p in &document.botanical {if p.matches(&self.engine.scene.meshes) {for s in &p.source {document.external_sources.insert(s.id.clone(),s.hash);}}}
                 let output_written=compiling&&(!document.packs.is_empty()||document.generic.is_some());
                 let data=document.inspect();self.engine.mesh_lods=std::sync::Arc::new(document);

@@ -151,6 +151,44 @@ pub(crate) fn extract_density(
     spacing: f64,
     owner: Option<[f64; 4]>,
 ) -> Result<(crate::meshes::Geometry, serde_json::Value)> {
+    extract_impl(
+        density,
+        normal,
+        origin,
+        cells,
+        spacing,
+        false,
+        owner.map(|[x0, z0, x1, z1]| {
+            (
+                DVec3::new(x0, f64::NEG_INFINITY, z0),
+                DVec3::new(x1, f64::INFINITY, z1),
+            )
+        }),
+    )
+}
+/// Like `extract_density`, but emits only the quads whose lattice edge starts
+/// inside the half-open box `owner` (min inclusive, max exclusive), so
+/// neighbouring boxes on one lattice tile a surface without overlap.
+/// A box that holds no surface yields an empty geometry instead of an error.
+pub(crate) fn extract_owned(
+    density: impl Fn(DVec3) -> f64,
+    normal: impl Fn(DVec3) -> DVec3,
+    origin: DVec3,
+    cells: [usize; 3],
+    spacing: f64,
+    owner: Option<(DVec3, DVec3)>,
+) -> Result<(crate::meshes::Geometry, serde_json::Value)> {
+    extract_impl(density, normal, origin, cells, spacing, true, owner)
+}
+fn extract_impl(
+    density: impl Fn(DVec3) -> f64,
+    normal: impl Fn(DVec3) -> DVec3,
+    origin: DVec3,
+    cells: [usize; 3],
+    spacing: f64,
+    allow_empty: bool,
+    owner: Option<(DVec3, DVec3)>,
+) -> Result<(crate::meshes::Geometry, serde_json::Value)> {
     let n = cells.map(|v| v + 1);
     let count = n.iter().product::<usize>();
     if count > crate::volume_terrain::MAX_POINTS {
@@ -251,12 +289,9 @@ pub(crate) fn extract_density(
                     if edge == u32::MAX {
                         continue;
                     }
-                    if let Some([x0, z0, x1, z1]) = owner {
+                    if let Some((min, max)) = owner {
                         let anchor = world(p);
-                        if anchor.x < x0 - 1e-10
-                            || anchor.z < z0 - 1e-10
-                            || anchor.x >= x1 - 1e-10
-                            || anchor.z >= z1 - 1e-10
+                        if (0..3).any(|i| anchor[i] < min[i] - 1e-10 || anchor[i] >= max[i] - 1e-10)
                         {
                             continue;
                         }
@@ -320,8 +355,11 @@ pub(crate) fn extract_density(
     let geometry = crate::meshes::Geometry {
         positions,
         triangles,
-        material_edge: None, material_coordinates: None,
+        material_edge: None,
+        material_coordinates: None,
     };
-    geometry.validate()?;
+    if !(allow_empty && geometry.triangles.is_empty()) {
+        geometry.validate()?;
+    }
     Ok((geometry, report))
 }

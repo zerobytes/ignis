@@ -1,6 +1,7 @@
 mod avatar_support;
 mod checkpoint;
 mod gameplay;
+pub(crate) mod granular;
 pub(crate) mod influence;
 pub(crate) mod mechanics;
 mod planet;
@@ -55,6 +56,9 @@ fn player_input(legacy: Input, controls: &[Option<Input>], actor: usize, players
 pub struct Simulation {
     pub(crate) wind: wind::Runtime,
     pub(crate) mechanics: mechanics::Runtime,
+    pub(crate) granular: granular::Runtime,
+    /// Dynamic body behind each granular external collider this tick.
+    granular_bodies: Vec<Option<RigidBodyHandle>>,
     pub influence: crate::influence::runtime::Runtime,
     pub(crate) programs: programs::Runtime,
     pub(crate) planet: Option<Box<crate::planet::runtime::World>>,
@@ -134,6 +138,8 @@ impl Simulation {
         let mut s = Self {
             wind: Default::default(),
             mechanics: Default::default(),
+            granular: Default::default(),
+            granular_bodies: Vec::new(),
             influence: Default::default(),
             programs: Default::default(),
             planet: None,
@@ -248,6 +254,7 @@ impl Simulation {
         s.insert_surfaces();
         s.insert_aerodynamics();
         s.insert_mechanics();
+        s.insert_granular();
         s.insert_influence();
         s.insert_programs();
         for point in 0..s.interactions.points.len() {
@@ -1999,6 +2006,7 @@ impl Simulation {
         }
         self.tick += 1;
         self.mechanics_after_step();
+        self.granular_after_step();
         for (a, &index) in self.actors.actors.iter().enumerate() {
             if !positions.contains_key(&self.scene.entities[index as usize].id) {
                 continue;
