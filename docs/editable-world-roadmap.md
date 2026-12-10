@@ -50,7 +50,7 @@ that decides the architecture.
 
 | Step | Content | Done when |
 | --- | --- | --- |
-| 1 | Performance measurement: one MCP profile command (frame split by render CPU, GPU, physics, granular, vegetation, Horizon; draw calls, triangles) run on the demos | A map of the top bottlenecks with numbers |
+| 1 | Performance measurement: one MCP profile command (frame split by render CPU, GPU, physics, granular, vegetation, Horizon; draw calls, triangles) run on the demos | A map of the top bottlenecks with numbers: done, see [performance baseline](performance-baseline.md) |
 | 2 | Editable chunk world: chunk format with material, brushes, off-frame meshing and colliders, generators writing chunks, saves storing chunk edits; massif cuts become chunk edits | Dig and fill at play time within budget on a massif and terrain |
 | 3 | Loose material layer: repose relaxation, dig and dump conserving volume; granular capped and settling back | A bucket moves soil around without frame drops |
 | 4 | Shallow water on the GPU, coupled to the ground | A dug channel fills and a dam holds a lake |
