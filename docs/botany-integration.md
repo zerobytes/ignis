@@ -1,5 +1,7 @@
 # Plantas completas: autoria e dinâmica nativas
 
+English: [walkthrough with tested commands](botany-walkthrough.md).
+
 EAF-194 acrescenta [forquilhas terminais e copas volumétricas](botany-architecture.md), fonte/receita4 com leitor1..4, preservando os contratos nativos descritos abaixo.
 
 EAF-193 acrescenta [idade cronológica por perfil](botany-age.md), fonte/receita3
