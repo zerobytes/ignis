@@ -36,6 +36,10 @@ pub struct Limb {
     pub reach: f32,
     /// Largest step up or down handled by the leg rather than refused.
     pub step: f32,
+    /// Outline of the sole in the effector bone's space (asset units): the
+    /// lowest skinned vertices of the effector and its children at rest.
+    /// Contact resolution keeps every one of them above the ground.
+    pub sole: Vec<Vec3>,
 }
 
 /// A registered part kind checks the binding and may compile limb data.
@@ -266,6 +270,53 @@ struct LimbParams {
     step: Option<f32>,
 }
 struct LimbKind;
+
+/// Lowest rest vertices owned by the effector (or its children), reduced to
+/// the extremes in eight ground directions, in the effector's bone space.
+fn sole_outline(rig: &RigView<'_>, asset: &Asset, effector: u8) -> Vec<Vec3> {
+    let Some(r) = asset.rig.as_ref() else {
+        return vec![];
+    };
+    let owned: Vec<Vec3> = asset
+        .geometry
+        .positions
+        .iter()
+        .zip(&r.weights)
+        .filter(|(_, w)| {
+            let (j, _) = w
+                .joints
+                .iter()
+                .zip(&w.weights)
+                .fold(
+                    (0u8, -1f32),
+                    |m, (j, w)| if *w > m.1 { (*j, *w) } else { m },
+                );
+            j == effector || rig.descends(j, effector)
+        })
+        .map(|(p, _)| Vec3::from(*p))
+        .collect();
+    let Some(low) = owned.iter().map(|p| p.y).reduce(f32::min) else {
+        return vec![];
+    };
+    let span = owned.iter().map(|p| p.y).fold(low, f32::max) - low;
+    let band = (span * 0.15).max(0.005);
+    let bottom: Vec<Vec3> = owned.into_iter().filter(|p| p.y <= low + band).collect();
+    let inverse = rig.rest[effector as usize].inverse();
+    let mut out: Vec<Vec3> = Vec::new();
+    for k in 0..8 {
+        let a = k as f32 * std::f32::consts::FRAC_PI_4;
+        let d = Vec3::new(a.cos(), 0., a.sin());
+        if let Some(p) = bottom.iter().max_by(|x, y| x.dot(d).total_cmp(&y.dot(d))) {
+            let p = Vec3::new(p.x, low, p.z);
+            if out.iter().all(|q| q.distance(p) > 0.005) {
+                out.push(p);
+            }
+        }
+    }
+    out.into_iter()
+        .map(|p| inverse.transform_point3(p))
+        .collect()
+}
 impl PartKind for LimbKind {
     fn compile(
         &self,
@@ -334,7 +385,9 @@ impl PartKind for LimbKind {
             max_slope_degrees: 50.,
         };
         chain.validate_ancestry(rig.rig)?;
+        let sole = sole_outline(rig, asset, c);
         Ok(Some(Limb {
+            sole,
             chain,
             support: matches!(p.role, Role::Support),
             footprint,
