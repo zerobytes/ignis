@@ -11,6 +11,9 @@ mod selection;
 pub(crate) use selection::Selector;
 const MAGIC: &[u8; 8] = b"IGPLANT3";
 pub const MAX_BYTES: usize = 512 * 1024 * 1024;
+/// A package's optional near level (`levels[2]`) serves plants up to this
+/// multiple of the geometric level's maximum diameter; larger draws the source.
+pub const NEAR_FACTOR: f32 = 4.;
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Source {
     pub id: String,
@@ -100,7 +103,7 @@ impl Pack {
             || !Vec3::from(self.center).is_finite()
             || !self.radius.is_finite()
             || self.radius <= 0.
-            || self.levels.len() != 2
+            || !(2..=3).contains(&self.levels.len())
             || self.assets.len() > 512
             || self.materials.len() > 512
             || self.views.len() > 64
@@ -174,7 +177,7 @@ impl Pack {
         Ok(())
     }
     pub fn inspect(&self) -> serde_json::Value {
-        serde_json::json!({"prefix":self.prefix,"format":"IGPLANT3","automatic":true,"groups":self.groups.len(),"source_triangles":self.source_triangles,"geometric_lod_triangles":self.levels[0].iter().map(|i|self.assets[*i].geometry.triangles.len()).sum::<usize>(),"card_triangles":self.levels[1].iter().map(|i|self.assets[*i].geometry.triangles.len()).sum::<usize>(),"impostor_views":self.views.len(),"impostor_triangles":self.views.first().map(|v|self.assets[v.image].geometry.triangles.len()),"billboard_triangles":self.views.first().map(|v|self.assets[v.billboard].geometry.triangles.len()),"maximum_diameter_px":self.limits_px,"texture_sample_bytes":self.materials.iter().filter_map(|m|m.procedural.as_ref()?.fixed.as_ref()).map(|f|f.samples.len()*std::mem::size_of::<materials::recipe::Sample>()).sum::<usize>(),"preview":self.preview,"warnings":self.warnings,"physics":"source_unchanged","image_error_is_certified":false})
+        serde_json::json!({"prefix":self.prefix,"format":"IGPLANT3","automatic":true,"groups":self.groups.len(),"source_triangles":self.source_triangles,"geometric_lod_triangles":self.levels[0].iter().map(|i|self.assets[*i].geometry.triangles.len()).sum::<usize>(),"card_triangles":self.levels[1].iter().map(|i|self.assets[*i].geometry.triangles.len()).sum::<usize>(),"near_triangles":self.levels.get(2).map(|l|l.iter().map(|i|self.assets[*i].geometry.triangles.len()).sum::<usize>()),"near_maximum_diameter_px":self.limits_px[0]*NEAR_FACTOR,"impostor_views":self.views.len(),"impostor_triangles":self.views.first().map(|v|self.assets[v.image].geometry.triangles.len()),"billboard_triangles":self.views.first().map(|v|self.assets[v.billboard].geometry.triangles.len()),"maximum_diameter_px":self.limits_px,"texture_sample_bytes":self.materials.iter().filter_map(|m|m.procedural.as_ref()?.fixed.as_ref()).map(|f|f.samples.len()*std::mem::size_of::<materials::recipe::Sample>()).sum::<usize>(),"preview":self.preview,"warnings":self.warnings,"physics":"source_unchanged","image_error_is_certified":false})
     }
     pub fn encode(&self) -> Result<Vec<u8>> {
         self.validate()?;
@@ -353,7 +356,11 @@ pub fn compile(recipe: &Recipe, doc: &meshes::Document, full: &bake::Compiled) -
             }
         }
     };
-    let levels = [baked(limits_px[0]), baked(limits_px[1])];
+    let levels = [
+        baked(limits_px[0]),
+        baked(limits_px[1]),
+        baked(limits_px[0] * NEAR_FACTOR),
+    ];
     let level_part = |level: usize, part: usize| -> Option<Arc<meshes::Geometry>> {
         let (d, c) = levels[level].as_ref().ok()?;
         let id = &local.assets.get(part)?.id;
@@ -408,7 +415,7 @@ pub fn compile(recipe: &Recipe, doc: &meshes::Document, full: &bake::Compiled) -
         preview: None,
         refs: vec![],
     };
-    let generated = levels.iter().all(Result::is_ok);
+    let generated = levels[..2].iter().all(Result::is_ok);
     let lod = if generated {
         Err(invalid("generator levels"))
     } else {
@@ -489,6 +496,21 @@ pub fn compile(recipe: &Recipe, doc: &meshes::Document, full: &bake::Compiled) -
         };
         p.levels[1].push(ci);
     }
+    // The near level only exists when the generator made it for every part.
+    let near = (0..local.assets.len())
+        .map(|part| level_part(2, part))
+        .collect::<Option<Vec<_>>>();
+    if let Some(near) = near {
+        let mut slots = vec![];
+        for (part, (a, g)) in local.assets.iter().zip(near).enumerate() {
+            let mut a = a.clone();
+            a.id = format!("{}_plant_near_{part}", recipe.prefix);
+            a.geometry = g;
+            let n = normals(&a.geometry);
+            slots.push(p.add(a, n));
+        }
+        p.levels.push(slots);
+    }
     let shadow = local.assets.first().map(|a| a.material.shadows);
     let supported = local.assets.iter().all(|a| {
         a.rig.is_none()
@@ -565,7 +587,7 @@ pub fn recipe_hash(r: &Recipe) -> Result<[u8; 32]> {
     }
     let mut sink = Sink(ring::digest::Context::new(&ring::digest::SHA256));
     // Bumped when the generator changes how levels are derived from a recipe.
-    sink.0.update(b"ignis-plant-levels-2");
+    sink.0.update(b"ignis-plant-levels-3");
     serde_json::to_writer(&mut sink, r).map_err(|e| invalid(e.to_string()))?;
     Ok(sink.0.finish().as_ref().try_into().unwrap())
 }

@@ -3,6 +3,7 @@ use crate::render::RenderFrame;
 #[derive(Default, Serialize)]
 pub(crate) struct Stats {
     pub instances: usize,
+    pub near: usize,
     pub geometric: usize,
     pub cards: usize,
     pub impostors: usize,
@@ -193,34 +194,38 @@ impl Selector {
                 continue;
             }
             let px = 2. * radius * focal / (z - radius) * (1. + delta.cross(forward).length() / z);
-            let mut level = if px <= p.limits_px[3] {
-                4
-            } else if px <= p.limits_px[2] {
-                3
-            } else if px <= p.limits_px[1] {
-                2
-            } else if px <= p.limits_px[0] {
-                1
-            } else {
-                0
-            };
+            // Ranks from finest to coarsest: source, near, geometric, cards,
+            // depth impostor, billboard. Each threshold is its rank's largest
+            // projected diameter.
+            let near = p.levels.len() > 2;
+            let th = [
+                p.limits_px[0] * NEAR_FACTOR,
+                p.limits_px[0],
+                p.limits_px[1],
+                p.limits_px[2],
+                p.limits_px[3],
+            ];
+            let mut rank = th.iter().take_while(|t| px <= **t).count() as u8;
             let old = self.prior[gi];
-            if level > old && old < 4 && px > p.limits_px[old as usize] * 0.9 {
-                level = old;
-            } else if level < old && old > 0 && px < p.limits_px[(old - 1) as usize] * 1.1 {
-                level = old;
+            if rank > old && old < 5 && px > th[old as usize] * 0.9 {
+                rank = old;
+            } else if rank < old && old > 0 && px < th[(old - 1) as usize] * 1.1 {
+                rank = old;
             }
             if let Some(preview) = p.preview {
-                level = preview.min(4);
+                rank = [0, 2, 3, 4, 5][preview.min(4) as usize];
             }
-            if level >= 3 && (!complete || p.views.is_empty()) {
-                level = 2;
+            if rank == 1 && !near {
+                rank = 0;
             }
-            if level == 0 {
+            if rank >= 4 && (!complete || p.views.is_empty()) {
+                rank = 3;
+            }
+            if rank == 0 {
                 self.prior[gi] = 0;
                 continue;
             }
-            let view = if level >= 3 {
+            let view = if rank >= 4 {
                 let local = Quat::from_array(root.rotation).conjugate() * (eye - center);
                 let direction = local.normalize();
                 p.views
@@ -243,10 +248,11 @@ impl Selector {
             };
             let mut selected = 0;
             for &(instance, part) in &g.members {
-                let asset = match level {
-                    1 | 2 => Some(p.levels[(level - 1) as usize][part]),
-                    3 if part == 0 => Some(p.views[view].image),
-                    4 if part == 0 => Some(p.views[view].billboard),
+                let asset = match rank {
+                    1 => Some(p.levels[2][part]),
+                    2 | 3 => Some(p.levels[(rank - 2) as usize][part]),
+                    4 if part == 0 => Some(p.views[view].image),
+                    5 if part == 0 => Some(p.views[view].billboard),
                     _ => None,
                 };
                 plan[instance] = Some(asset.map(|i| (g.pack, i)));
@@ -260,15 +266,16 @@ impl Selector {
                 }
                 continue;
             }
-            self.prior[gi] = level;
+            self.prior[gi] = rank;
             self.stats.instances += 1;
             self.stats.source_triangles += p.source_triangles;
             self.stats.selected_triangles += selected;
-            match level {
-                1 => self.stats.geometric += 1,
-                2 => self.stats.cards += 1,
-                3 => self.stats.impostors += 1,
-                4 => self.stats.billboards += 1,
+            match rank {
+                1 => self.stats.near += 1,
+                2 => self.stats.geometric += 1,
+                3 => self.stats.cards += 1,
+                4 => self.stats.impostors += 1,
+                5 => self.stats.billboards += 1,
                 _ => {}
             }
         }
