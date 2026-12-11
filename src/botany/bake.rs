@@ -1957,6 +1957,9 @@ impl Detail {
         if let Some(c) = r.settings.cable_network.as_mut() {
             c.error_m = c.error_m.max(e);
             c.cell_m = c.cell_m.max(8. * e);
+            // Section structure finer than the level resolves is smoothed out,
+            // so the cords still coarsen instead of refusing the level.
+            c.wavelength_m = c.wavelength_m.max(4. * c.cell_m);
         }
         if let Some(relief) = r
             .settings
