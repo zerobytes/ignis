@@ -195,6 +195,16 @@ pub fn animate(c: &Compiled, s: &mut State, input: &Input, ground: &mut impl Gro
         Some((_, p)) if elapsed <= 1. => input.base - p,
         _ => Vec3::ZERO,
     };
+    // A controller that pops the body up or down a step moves the base in
+    // one tick. Keep the hips and the feet where they are in the world and
+    // let the pelvis settle instead.
+    if travelled.y.abs() > 0.02 * (height / c.document.reference_height) {
+        s.pelvis -= travelled.y;
+        for foot in &mut s.feet {
+            foot.lift -= travelled.y;
+            foot.land -= travelled.y;
+        }
+    }
     s.last = Some((input.clock, input.base));
 
     // -------------------------------------------------------------- heading
@@ -480,15 +490,44 @@ pub fn animate(c: &Compiled, s: &mut State, input: &Input, ground: &mut impl Gro
                     .then_some((p, n))
             });
             let support = held.or_else(|| {
-                let (p, n) = probe(&mut query, tip_w)?;
-                // The whole sole must rest on one surface.
-                let along = forward_w * (limb.footprint[1] * 0.5 * k);
-                let across = right_w * (limb.footprint[0] * 0.5 * k);
-                let flat = [along, -along, across, -across].into_iter().all(|o| {
-                    probe(&mut query, p + o)
-                        .is_some_and(|(q, m)| m.dot(n) > 0.9 && n.dot(q - p).abs() < 0.04 * k)
-                });
-                (flat && (p.y + sole - tip_w.y).abs() <= step).then_some((p, n))
+                // Foothold search: the whole sole must rest on one surface.
+                // Nudge the touchdown along the travel line (off a step
+                // edge, away from a riser) before giving up.
+                let outline: Vec<Vec3> = if limb.sole.is_empty() {
+                    let along = forward_w * (limb.footprint[1] * 0.5 * k);
+                    let across = right_w * (limb.footprint[0] * 0.5 * k);
+                    vec![along, -along, across, -across]
+                } else {
+                    limb.sole
+                        .iter()
+                        .map(|q| {
+                            let w =
+                                world.transform_point3(globals[tip].transform_point3(*q)) - tip_w;
+                            Vec3::new(w.x, 0., w.z)
+                        })
+                        .collect()
+                };
+                let mut fallback = None;
+                for shift in [0., -0.04, 0.04, -0.08, 0.08, -0.12, 0.12, -0.16] {
+                    let at = tip_w + forward_w * (shift * k);
+                    let Some((p, n)) = probe(&mut query, at) else {
+                        continue;
+                    };
+                    if (p.y + sole - tip_w.y).abs() > step {
+                        continue;
+                    }
+                    fallback.get_or_insert((p, n));
+                    let flat = outline.iter().all(|o| {
+                        probe(&mut query, p + *o)
+                            .is_some_and(|(q, m)| m.dot(n) > 0.9 && n.dot(q - p).abs() < 0.015 * k)
+                    });
+                    if flat {
+                        return Some((p, n));
+                    }
+                }
+                // No clean foothold: stand on the best one; contact
+                // resolution below keeps the sole out of the geometry.
+                fallback
             });
             if let Some((p, _)) = support
                 && foot.anchor.is_none()
@@ -513,7 +552,8 @@ pub fn animate(c: &Compiled, s: &mut State, input: &Input, ground: &mut impl Gro
                     .length()
                     .min(length);
                 let drop = (a.y - target.y) - (length * length - reach_h * reach_h).sqrt();
-                lower = lower.min(-drop.clamp(0., step) * edge);
+                // A committed foot must reach its ground: lower fully.
+                lower = lower.min(-drop.clamp(0., step) * edge.max(0.85));
                 let normal = animated_normal.lerp(n, edge).normalize_or_zero();
                 targets.push((pi, target, normal));
             }
@@ -560,7 +600,9 @@ pub fn animate(c: &Compiled, s: &mut State, input: &Input, ground: &mut impl Gro
     }
 
     // -------------------------------------------------------------- pelvis
-    s.pelvis += (lower - s.pelvis) * (1. - (-dt * 14.).exp());
+    // Drop quickly to reach a lower support, rise gently.
+    let rate = if lower < s.pelvis { 30. } else { 10. };
+    s.pelvis += (lower - s.pelvis) * (1. - (-dt * rate).exp());
     if s.pelvis.abs() > 0.00001 {
         let shift = up * (s.pelvis / scale);
         let root = c.root as usize;
@@ -584,6 +626,60 @@ pub fn animate(c: &Compiled, s: &mut State, input: &Input, ground: &mut impl Gro
         }
     }
 
+    // -------------------------------------------------------------- contact
+    // Final pass against the world: no point of a sole below the ground it
+    // is over. A foot that would cut into a step or stone is raised (and the
+    // leg re-solved) by the deepest penetration.
+    let mut contacts = Vec::new();
+    for (slot, &pi) in supports.iter().enumerate() {
+        let limb = c.parts[pi].limb.as_ref().unwrap();
+        if limb.sole.is_empty() || !input.grounded {
+            continue;
+        }
+        let tip = limb.chain.bones[2] as usize;
+        let step = limb.step * k;
+        let mut gap = f32::INFINITY;
+        for _ in 0..3 {
+            let g = crate::avatar_ik::globals(rig, &locals);
+            let mut deepest = 0f32;
+            gap = f32::INFINITY;
+            for q in &limb.sole {
+                let w = world.transform_point3(g[tip].transform_point3(*q));
+                let from = Vec3::new(w.x, input.base.y.max(w.y) + step + 0.3 * k, w.z);
+                if let Some((hit, _)) = ground.probe(from, from.y - w.y + step + 0.3 * k) {
+                    gap = gap.min(w.y - hit.y);
+                    deepest = deepest.max(hit.y - w.y);
+                }
+            }
+            // A planted sole also settles onto its ground when it hovers.
+            let planted = s.feet[slot].anchor.is_some();
+            let settle = if planted && gap.is_finite() && gap > 0.003 * k {
+                -gap.min(0.04 * k)
+            } else {
+                0.
+            };
+            if deepest <= 0.002 * k && settle == 0. {
+                break;
+            }
+            let deepest = if deepest > 0.002 * k { deepest } else { settle };
+            let end = world.transform_point3(g[tip].transform_point3(Vec3::ZERO));
+            let rotation = g[tip].to_scale_rotation_translation().1;
+            let normal = rotation * Vec3::from(limb.chain.normal_axis);
+            let goal = inverse.transform_point3(end + Vec3::Y * (deepest + 0.001 * k));
+            if !crate::avatar_ik::solve(rig, &mut locals, &limb.chain, goal, normal) {
+                limited += 1;
+                break;
+            }
+        }
+        if gap.is_finite() {
+            contacts.push(serde_json::json!({
+                "part": c.parts[pi].id,
+                "planted": s.feet[slot].anchor.is_some(),
+                "gap": gap,
+            }));
+        }
+    }
+
     run(Stage::Secondary, &mut locals);
     s.behaviors = behaviors;
 
@@ -603,6 +699,7 @@ pub fn animate(c: &Compiled, s: &mut State, input: &Input, ground: &mut impl Gro
             "gaits": c.gaits.iter().zip(&weights).filter(|(_, w)| **w > 0.).map(|(g, w)| serde_json::json!({"name": g.name, "weight": w})).collect::<Vec<_>>(),
             "planted": supports.iter().zip(&s.feet).filter(|(_, f)| f.anchor.is_some()).map(|(p, _)| c.parts[*p].id.clone()).collect::<Vec<_>>(),
             "limited": limited,
+            "contacts": contacts,
         }),
     }
 }
