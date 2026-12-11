@@ -298,12 +298,92 @@ pub fn compile(recipe: &Recipe, doc: &meshes::Document, full: &bake::Compiled) -
             local.instances.push(i);
         }
     }
+    // World moss is a coating prepared after placement, outside the bake. It
+    // joins the plant's levels so a distant plant never keeps a full-detail coat.
+    let moss = world_moss(recipe, doc);
+    let mut source = source;
+    let mut warnings = vec![];
+    match &moss {
+        // The bake already lists the canonical coating (deferred, empty): `local`
+        // took the placed coating from `doc`; only its levels are generated here.
+        Ok(Some((coating, _, _))) if source.iter().any(|s| s.id == coating.id) => {}
+        Ok(Some((coating, _, _))) => {
+            source.push(Source {
+                id: coating.id.clone(),
+                hash: crate::distant::digest(coating),
+                tint: [1.; 3],
+            });
+            local.assets.push(coating.clone());
+            local.instances.push(meshes::Instance {
+                id: coating.id.clone(),
+                asset: coating.id.clone(),
+                position: [0.; 3],
+                rotation: [0., 0., 0., 1.],
+                scale: 1.,
+                color: [1.; 3],
+                playback: None,
+                attachment: None,
+            });
+        }
+        Ok(None) => {}
+        Err(e) => warnings.push(format!("World moss kept outside the levels: {}", e.message)),
+    }
     let mut lo = Vec3::splat(f32::INFINITY);
     let mut hi = -lo;
     for a in &local.assets {
         for p in &a.geometry.positions {
             lo = lo.min(Vec3::from(*p));
             hi = hi.max(Vec3::from(*p));
+        }
+    }
+    let limits_px = [600., 140., 40., 10.];
+    // Generator-owned geometric levels: regrow the plant at the tolerance its
+    // level's largest projected diameter allows (about one pixel of error).
+    let span = f64::from((hi - lo).length());
+    // A coarse request beyond what the recipe's structure can be extracted at
+    // settles on the coarsest tolerance the generator accepts.
+    let baked = |px: f32| -> Result<(bake::Detail, bake::Compiled)> {
+        let mut tolerance = span / f64::from(px);
+        loop {
+            let d = bake::Detail { tolerance };
+            match bake::compile_with(&d.recipe(recipe), Some(d)) {
+                Ok(c) => return Ok((d, c)),
+                Err(e) if tolerance * 600. < span => return Err(e),
+                Err(_) => tolerance *= 0.5,
+            }
+        }
+    };
+    let levels = [baked(limits_px[0]), baked(limits_px[1])];
+    let level_part = |level: usize, part: usize| -> Option<Arc<meshes::Geometry>> {
+        let (d, c) = levels[level].as_ref().ok()?;
+        let id = &local.assets.get(part)?.id;
+        let Ok(Some((_, layer, scale))) =
+            moss.as_ref().map(|m| m.as_ref().filter(|m| m.0.id == *id))
+        else {
+            return c.document.asset(id).ok().map(|a| a.geometry.clone());
+        };
+        let mut r = recipe.clone();
+        r.settings.moss_layer = Some(layer.clone());
+        let r = d.recipe(&r);
+        let wood = c.document.asset(&full.document.assets.first()?.id).ok()?;
+        let leaves = full
+            .document
+            .assets
+            .get(1)
+            .and_then(|a| c.document.asset(&a.id).ok());
+        bake::compile_static_moss_with(
+            &r,
+            &wood.geometry,
+            leaves.map(|a| &*a.geometry),
+            *scale,
+            Some(*d),
+        )
+        .ok()
+        .map(|a| a.geometry)
+    };
+    for l in &levels {
+        if let Err(e) = l {
+            warnings.push(format!("Generator level fallback: {}", e.message));
         }
     }
     let mut p = Pack {
@@ -323,21 +403,30 @@ pub fn compile(recipe: &Recipe, doc: &meshes::Document, full: &bake::Compiled) -
         assets: vec![],
         levels: vec![vec![], vec![]],
         views: vec![],
-        limits_px: [600., 140., 40., 10.],
-        warnings: vec![],
+        limits_px,
+        warnings,
         preview: None,
         refs: vec![],
     };
-    let lod = super::lod::compile_prepared(recipe, &local, Default::default(), full);
-    if let Err(e) = &lod {
+    let generated = levels.iter().all(Result::is_ok);
+    let lod = if generated {
+        Err(invalid("generator levels"))
+    } else {
+        super::lod::compile_prepared(recipe, &local, Default::default(), full)
+    };
+    if let (false, Err(e)) = (generated, &lod) {
         p.warnings
             .push(format!("Wood/semantic LOD fallback: {}", e.message));
     }
     for (part, a) in local.assets.iter().enumerate() {
         let mut near = a.clone();
         near.id = format!("{}_plant_geometry_{part}", recipe.prefix);
-        if let Ok(l) = &lod {
-            near.geometry = l.stored.levels[0].geometry[part].clone();
+        if let Some(g) = level_part(0, part) {
+            near.geometry = g;
+        } else if let Ok(l) = &lod
+            && let Some(g) = l.stored.levels[0].geometry.get(part)
+        {
+            near.geometry = g.clone();
         }
         let n = normals(&near.geometry);
         let ni = p.add(near, n);
@@ -379,6 +468,12 @@ pub fn compile(recipe: &Recipe, doc: &meshes::Document, full: &bake::Compiled) -
         let ci = if let Some((mut a, n, _)) = cards {
             a.material.shadows = recipe.settings.shadows;
             p.add(a, n)
+        } else if let Some(g) = level_part(1, part) {
+            let mut coarse = a.clone();
+            coarse.id = format!("{}_plant_cards_{part}", recipe.prefix);
+            coarse.geometry = g;
+            let normal = normals(&coarse.geometry);
+            p.add(coarse, normal)
         } else if part == 0 {
             if let Ok(l) = &lod {
                 let mut wood = a.clone();
@@ -431,6 +526,32 @@ pub fn compile(recipe: &Recipe, doc: &meshes::Document, full: &bake::Compiled) -
     Ok(p)
 }
 
+/// The plant's canonical world moss coating, when one is prepared in `doc`:
+/// the coating asset, its effective layer and its placement scale.
+fn world_moss(
+    recipe: &Recipe,
+    doc: &meshes::Document,
+) -> Result<Option<(meshes::Asset, super::moss_layer::Layer, f32)>> {
+    if !recipe
+        .settings
+        .moss_layer
+        .as_ref()
+        .is_some_and(|m| m.world.is_some())
+    {
+        return Ok(None);
+    }
+    let target = super::moss_world::canonical(recipe);
+    let input = super::moss_world::inputs(recipe, doc, &target, &mut Default::default())?;
+    let Ok(coating) = doc.asset(&input.coating) else {
+        return Ok(None);
+    };
+    // A freshly published plant defers its coat until world moss is prepared.
+    if coating.geometry.triangles.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some((coating.clone(), input.layer, input.placement.scale)))
+}
+
 pub fn recipe_hash(r: &Recipe) -> Result<[u8; 32]> {
     struct Sink(ring::digest::Context);
     impl std::io::Write for Sink {
@@ -443,6 +564,8 @@ pub fn recipe_hash(r: &Recipe) -> Result<[u8; 32]> {
         }
     }
     let mut sink = Sink(ring::digest::Context::new(&ring::digest::SHA256));
+    // Bumped when the generator changes how levels are derived from a recipe.
+    sink.0.update(b"ignis-plant-levels-2");
     serde_json::to_writer(&mut sink, r).map_err(|e| invalid(e.to_string()))?;
     Ok(sink.0.finish().as_ref().try_into().unwrap())
 }
