@@ -513,6 +513,7 @@ impl State {
                 suppress_diagnostic_grid: source.suppress_diagnostic_grid,
                 meshes: Default::default(),
                 particles: Default::default(),
+                earthwork: Vec::new(),
                 distant_meshes: source.distant_meshes.clone(),
                 mesh_lods: source.mesh_lods.clone(),
                 mesh_lod_settings: source.mesh_lod_settings,
@@ -530,6 +531,7 @@ impl State {
             })
         });
         frame.camera = source.camera.clone();
+        frame.earthwork.clone_from(&source.earthwork);
         frame.light = source.light.clone();
         frame.suppress_diagnostic_grid = source.suppress_diagnostic_grid;
         frame.distant_meshes = source.distant_meshes.clone();

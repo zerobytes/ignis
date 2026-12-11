@@ -1,0 +1,1686 @@
+//! Earthwork: ground made of material columns that tools dig, dump, push,
+//! level and fracture, and that settles at each material's angle of repose.
+//!
+//! A site is a grid of columns over a fixed floor. Each column holds layers of
+//! material (bottom to top), so a cut shows the strata it goes through. Tools
+//! move volume between columns and a carried load; nothing becomes a body.
+//! Settling only visits columns that changed, so the cost follows what is
+//! being worked on, not the size of the site. It is a height field: no
+//! tunnels or overhangs.
+use crate::model::{Result, invalid};
+use base64::Engine as _;
+use glam::{Vec2, Vec3};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+pub const SCENE_VERSION: u32 = 145;
+pub const MAX_SITES: usize = 4;
+pub const MAX_MATERIALS: usize = 32;
+pub const MAX_SITE_LAYERS: usize = 8;
+/// Layers one column holds; more are merged into the thicker neighbour.
+pub const MAX_LAYERS: usize = 8;
+pub const MAX_CELLS: u32 = 512;
+pub const CHUNK: usize = 32;
+pub const MAX_ACTIONS: usize = 64;
+/// Columns one action may touch.
+pub const MAX_ACTION_COLUMNS: usize = 250_000;
+pub const MAX_SAMPLES: usize = 1024;
+
+// ---------------------------------------------------------------- document
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Document {
+    #[serde(default)]
+    pub materials: Vec<Material>,
+    #[serde(default)]
+    pub sites: Vec<Site>,
+    /// Column visits per tick for settling, over all sites.
+    #[serde(default = "settle_budget")]
+    pub settle_budget: u32,
+    /// Chunks remeshed and recollided per tick, over all sites.
+    #[serde(default = "chunk_budget")]
+    pub chunk_budget: u32,
+    /// Granular stones that become ground: resting ones over a site, and
+    /// the slowest moving ones while more than `max_moving_stones` move.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub absorb: Vec<Absorb>,
+    /// Stones absorbed per tick at most.
+    #[serde(default = "absorb_budget")]
+    pub absorb_budget: u32,
+    /// Moving granular stones allowed over sites before the slowest become ground.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_moving_stones: Option<u32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Absorb {
+    /// Granular material IDs or tags this rule takes (any match).
+    pub stones: Vec<String>,
+    /// Earthwork material the stones become.
+    pub material: String,
+    /// Seconds a stone rests before it becomes ground (0: as soon as it sleeps).
+    #[serde(default)]
+    pub rest_seconds: f32,
+}
+
+fn absorb_budget() -> u32 {
+    256
+}
+
+pub fn document_empty(d: &Arc<Document>) -> bool {
+    d.sites.is_empty() && d.materials.is_empty()
+}
+
+fn settle_budget() -> u32 {
+    40_000
+}
+fn chunk_budget() -> u32 {
+    24
+}
+fn one() -> f32 {
+    1.
+}
+fn density() -> f32 {
+    1600.
+}
+fn repose() -> f32 {
+    35.
+}
+fn hardness() -> f32 {
+    0.2
+}
+fn yes() -> bool {
+    true
+}
+fn strength() -> f32 {
+    0.5
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Material {
+    pub id: String,
+    pub color: [f32; 3],
+    /// kg/m³ in place.
+    #[serde(default = "density")]
+    pub density: f32,
+    /// Steepest stable slope in degrees; 90 never slides (intact rock).
+    #[serde(default = "repose")]
+    pub repose_degrees: f32,
+    /// 0..1. A tool digs a layer only if its strength reaches this.
+    #[serde(default = "hardness")]
+    pub hardness: f32,
+    /// Material this one becomes when fractured (rock to rubble).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub broken: Option<String>,
+    /// Volume gained when fractured into this material (1 none, 1.3 rubble).
+    #[serde(default = "one")]
+    pub swell: f32,
+    #[serde(default = "roughness")]
+    pub roughness: f32,
+}
+fn roughness() -> f32 {
+    0.92
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Site {
+    pub id: String,
+    /// Corner of the grid at the floor: columns go +X and +Z from here.
+    pub origin: [f32; 3],
+    /// Column width in metres.
+    pub cell_size: f32,
+    /// Columns along X and Z.
+    pub cells: [u32; 2],
+    /// Layers from the floor up, generated once.
+    pub layers: Vec<LayerRecipe>,
+    /// Draw the strata on the site's outer walls.
+    #[serde(default = "yes")]
+    pub walls: bool,
+    /// Edited chunks, "cx,cz" to encoded columns. Written by edits made
+    /// while paused and by `bake`; everything else is generated.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub chunks: BTreeMap<String, String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct LayerRecipe {
+    pub material: String,
+    /// Metres.
+    pub thickness: f32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub noise: Option<Noise>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Noise {
+    /// Metres added or removed at most.
+    pub amplitude: f32,
+    /// Metres between features.
+    pub wavelength: f32,
+    #[serde(default)]
+    pub seed: u64,
+    #[serde(default = "octaves")]
+    pub octaves: u32,
+}
+fn octaves() -> u32 {
+    3
+}
+
+fn finite(v: &[f32]) -> bool {
+    v.iter().all(|x| x.is_finite() && x.abs() <= 100_000.)
+}
+fn valid_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 48
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
+impl Document {
+    pub fn is_empty(&self) -> bool {
+        self.sites.is_empty() && self.materials.is_empty()
+    }
+    pub fn material(&self, id: &str) -> Option<usize> {
+        self.materials.iter().position(|m| m.id == id)
+    }
+    pub fn site(&self, id: &str) -> Option<usize> {
+        self.sites.iter().position(|s| s.id == id)
+    }
+    pub fn validate(&self, version: u32) -> Result<()> {
+        if self.is_empty() {
+            return Ok(());
+        }
+        if version < SCENE_VERSION {
+            return Err(invalid(format!("Earthwork requires scene{SCENE_VERSION}")));
+        }
+        if self.materials.is_empty() || self.materials.len() > MAX_MATERIALS {
+            return Err(invalid("Earthwork needs 1..32 materials"));
+        }
+        if self.sites.len() > MAX_SITES {
+            return Err(invalid("Earthwork holds at most 4 sites"));
+        }
+        for a in &self.absorb {
+            if a.stones.is_empty()
+                || a.stones.len() > 16
+                || self.material(&a.material).is_none()
+                || !(0. ..=600.).contains(&a.rest_seconds)
+            {
+                return Err(invalid(
+                    "Absorb rules need 1..16 stone filters, a known material and rest 0..600 s",
+                ));
+            }
+        }
+        if !(1..=20_000).contains(&self.absorb_budget)
+            || self.max_moving_stones.is_some_and(|m| m > 20_000)
+        {
+            return Err(invalid(
+                "absorb_budget is 1..20000 and max_moving_stones at most 20000",
+            ));
+        }
+        if !(1_000..=2_000_000).contains(&self.settle_budget)
+            || !(1..=1024).contains(&self.chunk_budget)
+        {
+            return Err(invalid(
+                "settle_budget is 1000..2000000 and chunk_budget 1..1024",
+            ));
+        }
+        for (i, m) in self.materials.iter().enumerate() {
+            if !valid_id(&m.id) || self.materials[..i].iter().any(|o| o.id == m.id) {
+                return Err(invalid(format!(
+                    "Material ID `{}` is invalid or repeated",
+                    m.id
+                )));
+            }
+            if !m.color.iter().all(|c| (0. ..=1.).contains(c))
+                || !(100. ..=25_000.).contains(&m.density)
+                || !(0. ..=90.).contains(&m.repose_degrees)
+                || !(0. ..=1.).contains(&m.hardness)
+                || !(1. ..=2.).contains(&m.swell)
+                || !(0. ..=1.).contains(&m.roughness)
+            {
+                return Err(invalid(format!(
+                    "Material `{}`: color and hardness 0..1, density 100..25000, repose 0..90, swell 1..2",
+                    m.id
+                )));
+            }
+            if let Some(b) = &m.broken
+                && (self.material(b).is_none() || b == &m.id)
+            {
+                return Err(invalid(format!(
+                    "Material `{}` breaks into unknown material `{b}`",
+                    m.id
+                )));
+            }
+        }
+        for (i, s) in self.sites.iter().enumerate() {
+            if !valid_id(&s.id) || self.sites[..i].iter().any(|o| o.id == s.id) {
+                return Err(invalid(format!(
+                    "Site ID `{}` is invalid or repeated",
+                    s.id
+                )));
+            }
+            if !finite(&s.origin)
+                || !(0.1..=4.).contains(&s.cell_size)
+                || !s.cells.iter().all(|c| (2..=MAX_CELLS).contains(c))
+            {
+                return Err(invalid(format!(
+                    "Site `{}`: finite origin, cell_size 0.1..4 m, 2..512 cells per axis",
+                    s.id
+                )));
+            }
+            if s.layers.is_empty() || s.layers.len() > MAX_SITE_LAYERS {
+                return Err(invalid(format!("Site `{}` needs 1..8 layers", s.id)));
+            }
+            for l in &s.layers {
+                if self.material(&l.material).is_none() {
+                    return Err(invalid(format!(
+                        "Site `{}` uses unknown material `{}`",
+                        s.id, l.material
+                    )));
+                }
+                if !(0. ..=500.).contains(&l.thickness) {
+                    return Err(invalid("Layer thickness is 0..500 m"));
+                }
+                if let Some(n) = &l.noise
+                    && (!(0. ..=500.).contains(&n.amplitude)
+                        || !(0.5..=10_000.).contains(&n.wavelength)
+                        || !(1..=6).contains(&n.octaves))
+                {
+                    return Err(invalid(
+                        "Layer noise: amplitude 0..500 m, wavelength 0.5..10000 m, 1..6 octaves",
+                    ));
+                }
+            }
+            let (cx, cz) = chunk_counts(s.cells);
+            for (key, data) in &s.chunks {
+                let (x, z) = parse_key(key)
+                    .filter(|&(x, z)| x < cx && z < cz)
+                    .ok_or_else(|| invalid(format!("Site `{}`: bad chunk key `{key}`", s.id)))?;
+                decode_chunk(s, x, z, data, self.materials.len())?;
+            }
+        }
+        Ok(())
+    }
+}
+
+fn chunk_counts(cells: [u32; 2]) -> (usize, usize) {
+    (
+        (cells[0] as usize).div_ceil(CHUNK),
+        (cells[1] as usize).div_ceil(CHUNK),
+    )
+}
+fn parse_key(key: &str) -> Option<(usize, usize)> {
+    let (a, b) = key.split_once(',')?;
+    Some((a.parse().ok()?, b.parse().ok()?))
+}
+fn chunk_range(cells: [u32; 2], cx: usize, cz: usize) -> (usize, usize, usize, usize) {
+    let x0 = cx * CHUNK;
+    let z0 = cz * CHUNK;
+    (
+        x0,
+        (x0 + CHUNK).min(cells[0] as usize),
+        z0,
+        (z0 + CHUNK).min(cells[1] as usize),
+    )
+}
+
+// ---------------------------------------------------------------- shapes
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Shape {
+    Sphere {
+        centre: [f32; 3],
+        radius: f32,
+    },
+    /// Box turned about Y.
+    Box {
+        centre: [f32; 3],
+        half_extents: [f32; 3],
+        #[serde(default)]
+        yaw_degrees: f32,
+    },
+    /// Vertical cylinder.
+    Cylinder {
+        centre: [f32; 3],
+        radius: f32,
+        half_height: f32,
+    },
+}
+
+impl Shape {
+    fn validate(&self) -> Result<()> {
+        let ok = match self {
+            Shape::Sphere { centre, radius } => finite(centre) && (0.01..=60.).contains(radius),
+            Shape::Box {
+                centre,
+                half_extents,
+                yaw_degrees,
+            } => {
+                finite(centre)
+                    && yaw_degrees.is_finite()
+                    && half_extents.iter().all(|h| (0.01..=60.).contains(h))
+            }
+            Shape::Cylinder {
+                centre,
+                radius,
+                half_height,
+            } => {
+                finite(centre)
+                    && (0.01..=60.).contains(radius)
+                    && (0.01..=200.).contains(half_height)
+            }
+        };
+        if ok {
+            Ok(())
+        } else {
+            Err(invalid(
+                "Shape needs a finite centre and sizes 0.01..60 m (cylinder height 0.01..200)",
+            ))
+        }
+    }
+    fn centre(&self) -> Vec3 {
+        match self {
+            Shape::Sphere { centre, .. }
+            | Shape::Box { centre, .. }
+            | Shape::Cylinder { centre, .. } => Vec3::from(*centre),
+        }
+    }
+    /// Horizontal reach from the centre.
+    fn reach(&self) -> f32 {
+        match self {
+            Shape::Sphere { radius, .. } | Shape::Cylinder { radius, .. } => *radius,
+            Shape::Box { half_extents, .. } => half_extents[0].hypot(half_extents[2]),
+        }
+    }
+    /// The shape's vertical extent over the point (x, z), world Y.
+    fn span(&self, x: f32, z: f32) -> Option<(f32, f32)> {
+        match self {
+            Shape::Sphere { centre, radius } => {
+                let d2 = (x - centre[0]).powi(2) + (z - centre[2]).powi(2);
+                (d2 <= radius * radius).then(|| {
+                    let h = (radius * radius - d2).sqrt();
+                    (centre[1] - h, centre[1] + h)
+                })
+            }
+            Shape::Box {
+                centre,
+                half_extents,
+                yaw_degrees,
+            } => {
+                let local = turn(Vec2::new(x - centre[0], z - centre[2]), -*yaw_degrees);
+                (local.x.abs() <= half_extents[0] && local.y.abs() <= half_extents[2])
+                    .then(|| (centre[1] - half_extents[1], centre[1] + half_extents[1]))
+            }
+            Shape::Cylinder {
+                centre,
+                radius,
+                half_height,
+            } => {
+                let d2 = (x - centre[0]).powi(2) + (z - centre[2]).powi(2);
+                (d2 <= radius * radius).then(|| (centre[1] - half_height, centre[1] + half_height))
+            }
+        }
+    }
+}
+
+/// Turns (x, z) by `degrees` about Y (right-handed, +X toward -Z).
+fn turn(v: Vec2, degrees: f32) -> Vec2 {
+    let (s, c) = degrees.to_radians().sin_cos();
+    Vec2::new(c * v.x + s * v.y, -s * v.x + c * v.y)
+}
+
+// ---------------------------------------------------------------- actions
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Load {
+    pub material: String,
+    /// m³.
+    pub volume: f32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Action {
+    /// Removes material inside the shape from the surface down (a bucket,
+    /// shovel or trench). Stops at layers harder than `strength`. Returns
+    /// the removed volume per material.
+    Dig {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        site: Option<String>,
+        shape: Shape,
+        #[serde(default = "strength")]
+        strength: f32,
+    },
+    /// Drops volumes on a disc (unloading a bucket or truck); settling then
+    /// forms the pile.
+    Dump {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        site: Option<String>,
+        centre: [f32; 3],
+        radius: f32,
+        load: Vec<Load>,
+    },
+    /// Raises the ground inside the shape up to the shape's top with one material.
+    Fill {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        site: Option<String>,
+        shape: Shape,
+        material: String,
+    },
+    /// A blade: cuts above `height` inside the footprint and pushes the
+    /// material into the strip ahead (local +Z after `yaw_degrees`).
+    Push {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        site: Option<String>,
+        centre: [f32; 3],
+        /// Half width (X) and half length (Z) of the blade's sweep.
+        half_extents: [f32; 2],
+        #[serde(default)]
+        yaw_degrees: f32,
+        /// Blade bottom, world Y.
+        height: f32,
+        #[serde(default = "strength")]
+        strength: f32,
+    },
+    /// A grader: cuts above `height` and fills below it from what was cut,
+    /// inside the footprint. What is left over is returned as removed.
+    Level {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        site: Option<String>,
+        centre: [f32; 3],
+        half_extents: [f32; 2],
+        #[serde(default)]
+        yaw_degrees: f32,
+        height: f32,
+        #[serde(default = "strength")]
+        strength: f32,
+    },
+    /// Drilling, blasting or a breaker: material inside the shape with a
+    /// `broken` form and hardness up to `strength` becomes that form.
+    Fracture {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        site: Option<String>,
+        shape: Shape,
+        #[serde(default = "one")]
+        strength: f32,
+    },
+}
+
+impl Action {
+    pub fn site(&self) -> Option<&str> {
+        match self {
+            Action::Dig { site, .. }
+            | Action::Dump { site, .. }
+            | Action::Fill { site, .. }
+            | Action::Push { site, .. }
+            | Action::Level { site, .. }
+            | Action::Fracture { site, .. } => site.as_deref(),
+        }
+    }
+    fn point(&self) -> Vec3 {
+        match self {
+            Action::Dig { shape, .. }
+            | Action::Fill { shape, .. }
+            | Action::Fracture { shape, .. } => shape.centre(),
+            Action::Dump { centre, .. }
+            | Action::Push { centre, .. }
+            | Action::Level { centre, .. } => Vec3::from(*centre),
+        }
+    }
+    pub fn validate(&self, d: &Document) -> Result<()> {
+        let strength_ok = |s: f32| (0. ..=1.).contains(&s);
+        let rect = |c: &[f32; 3], h: &[f32; 2], yaw: f32, height: f32| {
+            finite(c)
+                && yaw.is_finite()
+                && height.is_finite()
+                && h.iter().all(|v| (0.05..=60.).contains(v))
+        };
+        let ok = match self {
+            Action::Dig {
+                shape, strength, ..
+            }
+            | Action::Fracture {
+                shape, strength, ..
+            } => {
+                shape.validate()?;
+                strength_ok(*strength)
+            }
+            Action::Fill {
+                shape, material, ..
+            } => {
+                shape.validate()?;
+                if d.material(material).is_none() {
+                    return Err(invalid(format!("Unknown earthwork material `{material}`")));
+                }
+                true
+            }
+            Action::Dump {
+                centre,
+                radius,
+                load,
+                ..
+            } => {
+                for l in load {
+                    if d.material(&l.material).is_none() {
+                        return Err(invalid(format!(
+                            "Unknown earthwork material `{}`",
+                            l.material
+                        )));
+                    }
+                }
+                finite(centre)
+                    && (0.05..=60.).contains(radius)
+                    && (1..=8).contains(&load.len())
+                    && load.iter().all(|l| (0. ..=100_000.).contains(&l.volume))
+            }
+            Action::Push {
+                centre,
+                half_extents,
+                yaw_degrees,
+                height,
+                strength,
+                ..
+            }
+            | Action::Level {
+                centre,
+                half_extents,
+                yaw_degrees,
+                height,
+                strength,
+                ..
+            } => rect(centre, half_extents, *yaw_degrees, *height) && strength_ok(*strength),
+        };
+        if !ok {
+            return Err(invalid(
+                "Earthwork action needs finite positions, sizes 0.05..60 m, strength 0..1 and 1..8 loads of 0..100000 m³",
+            ));
+        }
+        if let Some(site) = self.site()
+            && d.site(site).is_none()
+        {
+            return Err(invalid(format!("Unknown earthwork site `{site}`")));
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Operation {
+    /// Sites, volumes per material, settling and chunk state.
+    Inspect,
+    /// Paused scene: replaces the document and regenerates every site.
+    Replace { document: Arc<Document> },
+    /// Applies tools in order. Paused, the result is stored in the scene
+    /// (undoable); playing, it is runtime state until `bake`.
+    Act { actions: Vec<Action> },
+    /// Ground height and layers at points (x, z).
+    Sample {
+        points: Vec<[f32; 2]>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        site: Option<String>,
+    },
+    /// Paused scene: stores the current ground of every site in the scene.
+    Bake,
+}
+
+// ---------------------------------------------------------------- grid
+
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Layer {
+    pub material: u8,
+    pub thickness: f32,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Column {
+    pub count: u8,
+    pub layers: [Layer; MAX_LAYERS],
+    /// Top above the floor, metres.
+    pub height: f32,
+}
+
+impl Column {
+    fn layers(&self) -> &[Layer] {
+        &self.layers[..self.count as usize]
+    }
+    fn refresh(&mut self) {
+        let mut n = 0;
+        // Drop empty layers and merge equal neighbours.
+        for i in 0..self.count as usize {
+            let l = self.layers[i];
+            if l.thickness <= 1e-6 {
+                continue;
+            }
+            if n > 0 && self.layers[n - 1].material == l.material {
+                self.layers[n - 1].thickness += l.thickness;
+            } else {
+                self.layers[n] = l;
+                n += 1;
+            }
+        }
+        self.count = n as u8;
+        self.height = self.layers().iter().map(|l| l.thickness).sum();
+    }
+    /// Adds material on top.
+    fn add(&mut self, material: u8, thickness: f32) {
+        if thickness <= 0. {
+            return;
+        }
+        let n = self.count as usize;
+        if n > 0 && self.layers[n - 1].material == material {
+            self.layers[n - 1].thickness += thickness;
+        } else {
+            if n == MAX_LAYERS {
+                self.squeeze();
+            }
+            let n = self.count as usize;
+            self.layers[n] = Layer {
+                material,
+                thickness,
+            };
+            self.count += 1;
+        }
+        self.height += thickness;
+    }
+    /// Makes room for one layer: merges the thinnest layer into the thicker
+    /// of its neighbours.
+    fn squeeze(&mut self) {
+        let n = self.count as usize;
+        let (k, _) = self.layers[..n]
+            .iter()
+            .enumerate()
+            .min_by(|a, b| a.1.thickness.total_cmp(&b.1.thickness))
+            .unwrap();
+        let into = if k == 0 {
+            1
+        } else if k == n - 1 || self.layers[k - 1].thickness >= self.layers[k + 1].thickness {
+            k - 1
+        } else {
+            k + 1
+        };
+        self.layers[into].thickness += self.layers[k].thickness;
+        self.layers[k].thickness = 0.;
+        self.refresh();
+    }
+    /// Removes from the top down to `floor` (above the column floor), stopping
+    /// at a layer harder than `strength`. Adds what was removed to `out`.
+    fn cut(&mut self, floor: f32, strength: f32, materials: &[Material], out: &mut [f32]) -> f32 {
+        let mut removed = 0.;
+        while self.count > 0 && self.height > floor + 1e-6 {
+            let n = self.count as usize - 1;
+            let l = self.layers[n];
+            if materials[l.material as usize].hardness > strength + 1e-6 {
+                break;
+            }
+            let take = l.thickness.min(self.height - floor);
+            out[l.material as usize] += take;
+            removed += take;
+            self.layers[n].thickness -= take;
+            self.height -= take;
+            if self.layers[n].thickness <= 1e-6 {
+                self.count -= 1;
+            }
+        }
+        if removed > 0. {
+            self.refresh();
+        }
+        removed
+    }
+    /// The layer at height `y` above the floor (the top one above it).
+    fn material_at(&self, y: f32) -> Option<u8> {
+        let mut bottom = 0.;
+        for l in self.layers() {
+            if y < bottom + l.thickness {
+                return Some(l.material);
+            }
+            bottom += l.thickness;
+        }
+        self.layers().last().map(|l| l.material)
+    }
+}
+
+/// One site's columns at run time.
+#[derive(Clone)]
+pub struct Grid {
+    pub origin: Vec3,
+    pub cell: f32,
+    pub nx: usize,
+    pub nz: usize,
+    pub columns: Vec<Column>,
+    active: Vec<u32>,
+    queued: Vec<bool>,
+    /// Chunks whose mesh and collider are stale.
+    pub stale: Vec<bool>,
+    /// Chunks that differ from the document.
+    pub changed: Vec<bool>,
+    pub chunks_x: usize,
+    pub chunks_z: usize,
+}
+
+impl Grid {
+    pub fn new(site: &Site, document: &Document) -> Result<Self> {
+        let (nx, nz) = (site.cells[0] as usize, site.cells[1] as usize);
+        let (chunks_x, chunks_z) = chunk_counts(site.cells);
+        let layers: Vec<(u8, &LayerRecipe)> = site
+            .layers
+            .iter()
+            .map(|l| (document.material(&l.material).unwrap() as u8, l))
+            .collect();
+        let mut columns = vec![Column::default(); nx * nz];
+        for k in 0..nz {
+            for i in 0..nx {
+                let x = site.origin[0] + (i as f32 + 0.5) * site.cell_size;
+                let z = site.origin[2] + (k as f32 + 0.5) * site.cell_size;
+                let c = &mut columns[k * nx + i];
+                for &(m, l) in &layers {
+                    let mut t = l.thickness;
+                    if let Some(n) = &l.noise {
+                        let p = Vec3::new(x / n.wavelength, 0.37, z / n.wavelength);
+                        t += n.amplitude * crate::rocks::fbm(p, n.seed, n.octaves);
+                    }
+                    c.add(m, t.max(0.));
+                }
+            }
+        }
+        for (key, data) in &site.chunks {
+            let (cx, cz) = parse_key(key).unwrap();
+            let decoded = decode_chunk(site, cx, cz, data, document.materials.len())?;
+            let (x0, x1, z0, z1) = chunk_range(site.cells, cx, cz);
+            let mut it = decoded.into_iter();
+            for k in z0..z1 {
+                for i in x0..x1 {
+                    columns[k * nx + i] = it.next().unwrap();
+                }
+            }
+        }
+        Ok(Self {
+            origin: Vec3::from(site.origin),
+            cell: site.cell_size,
+            nx,
+            nz,
+            columns,
+            active: Vec::new(),
+            queued: vec![false; nx * nz],
+            stale: vec![true; chunks_x * chunks_z],
+            changed: vec![false; chunks_x * chunks_z],
+            chunks_x,
+            chunks_z,
+        })
+    }
+    fn index(&self, i: usize, k: usize) -> usize {
+        k * self.nx + i
+    }
+    fn centre(&self, i: usize, k: usize) -> (f32, f32) {
+        (
+            self.origin.x + (i as f32 + 0.5) * self.cell,
+            self.origin.z + (k as f32 + 0.5) * self.cell,
+        )
+    }
+    pub fn contains(&self, p: Vec3) -> bool {
+        let l = (p - self.origin) / self.cell;
+        l.x >= 0. && l.z >= 0. && l.x < self.nx as f32 && l.z < self.nz as f32
+    }
+    /// Columns whose centres lie within `reach` of (x, z), clamped to the grid.
+    fn window(&self, p: Vec3, reach: f32) -> (usize, usize, usize, usize) {
+        let lo =
+            |v: f32, n: usize| (((v - reach) / self.cell - 0.5).floor().max(0.) as usize).min(n);
+        let hi = |v: f32, n: usize| {
+            (((v + reach) / self.cell - 0.5).ceil() as i64 + 1).clamp(0, n as i64) as usize
+        };
+        let l = p - self.origin;
+        (
+            lo(l.x, self.nx),
+            hi(l.x, self.nx),
+            lo(l.z, self.nz),
+            hi(l.z, self.nz),
+        )
+    }
+    fn touch(&mut self, index: usize) {
+        let (i, k) = (index % self.nx, index / self.nx);
+        let chunk = (k / CHUNK) * self.chunks_x + i / CHUNK;
+        self.stale[chunk] = true;
+        self.changed[chunk] = true;
+        // A border column also shapes the neighbouring chunk's mesh.
+        if i % CHUNK == 0 && i > 0 {
+            self.stale[chunk - 1] = true;
+        }
+        if k % CHUNK == 0 && k > 0 {
+            self.stale[chunk - self.chunks_x] = true;
+            if i % CHUNK == 0 && i > 0 {
+                self.stale[chunk - self.chunks_x - 1] = true;
+            }
+        }
+        self.wake(index);
+    }
+    fn wake(&mut self, index: usize) {
+        if !self.queued[index] {
+            self.queued[index] = true;
+            self.active.push(index as u32);
+        }
+    }
+    fn wake_around(&mut self, index: usize) {
+        let (i, k) = ((index % self.nx) as i64, (index / self.nx) as i64);
+        for (di, dk) in NEIGHBOURS {
+            let (a, b) = (i + di, k + dk);
+            if a >= 0 && b >= 0 && (a as usize) < self.nx && (b as usize) < self.nz {
+                self.wake(b as usize * self.nx + a as usize);
+            }
+        }
+    }
+    pub fn active(&self) -> usize {
+        self.active.len()
+    }
+    /// Surface height (world Y) at (x, z), bilinear between column centres.
+    pub fn height_at(&self, x: f32, z: f32) -> Option<f32> {
+        let p = Vec3::new(x, 0., z);
+        if !self.contains(p) {
+            return None;
+        }
+        let u = ((x - self.origin.x) / self.cell - 0.5).clamp(0., (self.nx - 1) as f32);
+        let v = ((z - self.origin.z) / self.cell - 0.5).clamp(0., (self.nz - 1) as f32);
+        let (i, k) = ((u as usize).min(self.nx - 2), (v as usize).min(self.nz - 2));
+        let (fu, fv) = (u - i as f32, v - k as f32);
+        let h = |i, k| self.columns[self.index(i, k)].height;
+        let a = h(i, k) + (h(i + 1, k) - h(i, k)) * fu;
+        let b = h(i, k + 1) + (h(i + 1, k + 1) - h(i, k + 1)) * fu;
+        Some(self.origin.y + a + (b - a) * fv)
+    }
+}
+
+const NEIGHBOURS: [(i64, i64); 8] = [
+    (1, 0),
+    (-1, 0),
+    (0, 1),
+    (0, -1),
+    (1, 1),
+    (-1, -1),
+    (1, -1),
+    (-1, 1),
+];
+
+/// Volumes (m³) per material moved by one action.
+#[derive(Debug, Default, Serialize)]
+pub struct Outcome {
+    pub removed: BTreeMap<String, f32>,
+    pub added: BTreeMap<String, f32>,
+    /// Material that fell outside the site and was lost.
+    pub spilled: f32,
+    pub columns: usize,
+    pub mass_kg: f32,
+}
+
+impl Outcome {
+    fn from(materials: &[Material], removed: &[f32], added: &[f32], area: f32) -> Self {
+        let mut o = Outcome::default();
+        for (m, mat) in materials.iter().enumerate() {
+            if removed[m] > 0. {
+                o.removed.insert(mat.id.clone(), removed[m] * area);
+                o.mass_kg += removed[m] * area * mat.density;
+            }
+            if added[m] > 0. {
+                o.added.insert(mat.id.clone(), added[m] * area);
+            }
+        }
+        o
+    }
+}
+
+/// Applies one action to a grid. Thicknesses are tracked per column and
+/// turned into volumes by the cell area.
+pub fn apply(grid: &mut Grid, materials: &[Material], action: &Action) -> Result<Outcome> {
+    let area = grid.cell * grid.cell;
+    let mut removed = vec![0f32; materials.len()];
+    let mut added = vec![0f32; materials.len()];
+    let mut touched = 0usize;
+    let mut spilled = 0f32;
+    let check = |w: (usize, usize, usize, usize)| {
+        if (w.1 - w.0) * (w.3 - w.2) > MAX_ACTION_COLUMNS {
+            Err(invalid("Earthwork action reaches too many columns"))
+        } else {
+            Ok(w)
+        }
+    };
+    match action {
+        Action::Dig {
+            shape, strength, ..
+        } => {
+            let (x0, x1, z0, z1) = check(grid.window(shape.centre(), shape.reach()))?;
+            for k in z0..z1 {
+                for i in x0..x1 {
+                    let (x, z) = grid.centre(i, k);
+                    let Some((lo, hi)) = shape.span(x, z) else {
+                        continue;
+                    };
+                    let idx = grid.index(i, k);
+                    let top = grid.origin.y + grid.columns[idx].height;
+                    // A height field digs from the surface: the shape must
+                    // reach it (half a cell of slack).
+                    if lo >= top || hi < top - 0.5 * grid.cell {
+                        continue;
+                    }
+                    let floor = (lo - grid.origin.y).max(0.);
+                    if grid.columns[idx].cut(floor, *strength, materials, &mut removed) > 0. {
+                        touched += 1;
+                        grid.touch(idx);
+                        grid.wake_around(idx);
+                    }
+                }
+            }
+        }
+        Action::Fracture {
+            shape, strength, ..
+        } => {
+            let (x0, x1, z0, z1) = check(grid.window(shape.centre(), shape.reach()))?;
+            for k in z0..z1 {
+                for i in x0..x1 {
+                    let (x, z) = grid.centre(i, k);
+                    let Some((lo, hi)) = shape.span(x, z) else {
+                        continue;
+                    };
+                    let idx = grid.index(i, k);
+                    let (lo, hi) = (lo - grid.origin.y, hi - grid.origin.y);
+                    if fracture(
+                        &mut grid.columns[idx],
+                        lo,
+                        hi,
+                        *strength,
+                        materials,
+                        &mut added,
+                    ) {
+                        touched += 1;
+                        grid.touch(idx);
+                        grid.wake_around(idx);
+                    }
+                }
+            }
+        }
+        Action::Fill {
+            shape, material, ..
+        } => {
+            let m = materials.iter().position(|x| &x.id == material).unwrap();
+            let (x0, x1, z0, z1) = check(grid.window(shape.centre(), shape.reach()))?;
+            for k in z0..z1 {
+                for i in x0..x1 {
+                    let (x, z) = grid.centre(i, k);
+                    let Some((_, hi)) = shape.span(x, z) else {
+                        continue;
+                    };
+                    let idx = grid.index(i, k);
+                    let rise = hi - grid.origin.y - grid.columns[idx].height;
+                    if rise > 1e-5 {
+                        grid.columns[idx].add(m as u8, rise);
+                        added[m] += rise;
+                        touched += 1;
+                        grid.touch(idx);
+                        grid.wake_around(idx);
+                    }
+                }
+            }
+        }
+        Action::Dump {
+            centre,
+            radius,
+            load,
+            ..
+        } => {
+            let c = Vec3::from(*centre);
+            let (x0, x1, z0, z1) = check(grid.window(c, *radius))?;
+            let disc: Vec<usize> = (z0..z1)
+                .flat_map(|k| (x0..x1).map(move |i| (i, k)))
+                .filter(|&(i, k)| {
+                    let (x, z) = grid.centre(i, k);
+                    (x - c.x).powi(2) + (z - c.z).powi(2) <= radius * radius
+                })
+                .map(|(i, k)| grid.index(i, k))
+                .collect();
+            let total: f32 = load.iter().map(|l| l.volume).sum();
+            if disc.is_empty() {
+                spilled = total;
+            } else {
+                // A cone: twice the mean thickness at the centre, none at the rim.
+                let weights: Vec<f32> = disc
+                    .iter()
+                    .map(|&idx| {
+                        let (x, z) = grid.centre(idx % grid.nx, idx / grid.nx);
+                        1.05 - ((x - c.x).powi(2) + (z - c.z).powi(2)).sqrt()
+                            / radius.max(grid.cell)
+                    })
+                    .collect();
+                let sum: f32 = weights.iter().sum();
+                for l in load {
+                    let m = materials.iter().position(|x| x.id == l.material).unwrap();
+                    for (&idx, &w) in disc.iter().zip(&weights) {
+                        let t = l.volume / area * w / sum;
+                        grid.columns[idx].add(m as u8, t);
+                        added[m] += t;
+                    }
+                }
+                for &idx in &disc {
+                    grid.touch(idx);
+                    grid.wake_around(idx);
+                }
+                touched = disc.len();
+            }
+        }
+        Action::Push {
+            centre,
+            half_extents,
+            yaw_degrees,
+            height,
+            strength,
+            ..
+        } => {
+            let c = Vec3::from(*centre);
+            let ahead = 2. * grid.cell;
+            let reach = half_extents[0].hypot(half_extents[1] + ahead) + grid.cell;
+            let (x0, x1, z0, z1) = check(grid.window(c, reach))?;
+            let floor = height - grid.origin.y;
+            let mut strip = Vec::new();
+            for k in z0..z1 {
+                for i in x0..x1 {
+                    let (x, z) = grid.centre(i, k);
+                    let local = turn(Vec2::new(x - c.x, z - c.z), -*yaw_degrees);
+                    if local.x.abs() > half_extents[0] {
+                        continue;
+                    }
+                    let idx = grid.index(i, k);
+                    if local.y.abs() <= half_extents[1] {
+                        if grid.columns[idx].cut(floor.max(0.), *strength, materials, &mut removed)
+                            > 0.
+                        {
+                            touched += 1;
+                            grid.touch(idx);
+                            grid.wake_around(idx);
+                        }
+                    } else if local.y > half_extents[1] && local.y <= half_extents[1] + ahead {
+                        strip.push(idx);
+                    }
+                }
+            }
+            // What the blade cut piles up in front of it.
+            if strip.is_empty() {
+                spilled = removed.iter().sum::<f32>() * area;
+            } else {
+                let n = strip.len() as f32;
+                for (m, &t) in removed.iter().enumerate() {
+                    if t > 0. {
+                        for &idx in &strip {
+                            grid.columns[idx].add(m as u8, t / n);
+                        }
+                        added[m] += t;
+                    }
+                }
+                for &idx in &strip {
+                    grid.touch(idx);
+                    grid.wake_around(idx);
+                }
+            }
+        }
+        Action::Level {
+            centre,
+            half_extents,
+            yaw_degrees,
+            height,
+            strength,
+            ..
+        } => {
+            let c = Vec3::from(*centre);
+            let (x0, x1, z0, z1) = check(grid.window(c, half_extents[0].hypot(half_extents[1])))?;
+            let level = height - grid.origin.y;
+            let mut low = Vec::new();
+            for k in z0..z1 {
+                for i in x0..x1 {
+                    let (x, z) = grid.centre(i, k);
+                    let local = turn(Vec2::new(x - c.x, z - c.z), -*yaw_degrees);
+                    if local.x.abs() > half_extents[0] || local.y.abs() > half_extents[1] {
+                        continue;
+                    }
+                    let idx = grid.index(i, k);
+                    let h = grid.columns[idx].height;
+                    if h > level + 1e-5 {
+                        if grid.columns[idx].cut(level.max(0.), *strength, materials, &mut removed)
+                            > 0.
+                        {
+                            touched += 1;
+                            grid.touch(idx);
+                            grid.wake_around(idx);
+                        }
+                    } else if h < level - 1e-5 {
+                        low.push((idx, level - h));
+                    }
+                }
+            }
+            // Fill the low columns from what was cut, in proportion.
+            let need: f32 = low.iter().map(|l| l.1).sum();
+            let have: f32 = removed.iter().sum();
+            if need > 0. && have > 0. {
+                let share = (have / need).min(1.);
+                for m in 0..removed.len() {
+                    let part = removed[m] / have;
+                    if part <= 0. {
+                        continue;
+                    }
+                    for &(idx, deficit) in &low {
+                        let t = deficit * share * part;
+                        grid.columns[idx].add(m as u8, t);
+                        added[m] += t;
+                    }
+                }
+                for &(idx, _) in &low {
+                    touched += 1;
+                    grid.touch(idx);
+                    grid.wake_around(idx);
+                }
+                let used = need * share;
+                for r in removed.iter_mut() {
+                    *r -= used * (*r / have);
+                }
+                // `added` counts what moved inside the footprint; `removed`
+                // what is left over for the tool.
+            }
+        }
+    }
+    let mut outcome = Outcome::from(materials, &removed, &added, area);
+    outcome.spilled = spilled;
+    outcome.columns = touched;
+    Ok(outcome)
+}
+
+/// Converts the part of the column inside [lo, hi] (above the floor) into
+/// broken material where hardness allows.
+fn fracture(
+    c: &mut Column,
+    lo: f32,
+    hi: f32,
+    strength: f32,
+    materials: &[Material],
+    added: &mut [f32],
+) -> bool {
+    let (lo, hi) = (lo.max(0.), hi.min(c.height));
+    if hi <= lo {
+        return false;
+    }
+    let mut out: Vec<Layer> = Vec::with_capacity(MAX_LAYERS + 2);
+    let mut bottom = 0.;
+    let mut changed = false;
+    for l in c.layers() {
+        let top = bottom + l.thickness;
+        let m = &materials[l.material as usize];
+        let broken = m
+            .broken
+            .as_ref()
+            .filter(|_| m.hardness <= strength + 1e-6)
+            .and_then(|b| materials.iter().position(|x| &x.id == b));
+        let (a, b) = (lo.max(bottom), hi.min(top));
+        match broken {
+            Some(into) if b > a => {
+                let swell = materials[into].swell;
+                out.push(Layer {
+                    material: l.material,
+                    thickness: a - bottom,
+                });
+                out.push(Layer {
+                    material: into as u8,
+                    thickness: (b - a) * swell,
+                });
+                added[into] += (b - a) * swell;
+                out.push(Layer {
+                    material: l.material,
+                    thickness: top - b,
+                });
+                changed = true;
+            }
+            _ => out.push(*l),
+        }
+        bottom = top;
+    }
+    if !changed {
+        return false;
+    }
+    // Rebuild, merging when the column runs out of layers.
+    c.count = 0;
+    c.height = 0.;
+    for l in out.into_iter().filter(|l| l.thickness > 1e-6) {
+        c.add(l.material, l.thickness);
+    }
+    c.refresh();
+    true
+}
+
+/// Settles active columns toward their materials' angles of repose, visiting
+/// at most `budget` columns. Returns the columns visited.
+pub fn settle(grid: &mut Grid, slopes: &[f32], budget: usize) -> usize {
+    let mut visited = 0;
+    let mut next = Vec::new();
+    while visited < budget && !grid.active.is_empty() {
+        let batch = std::mem::take(&mut grid.active);
+        for (n, &index) in batch.iter().enumerate() {
+            if visited >= budget {
+                // Keep the rest for the next tick.
+                next.extend_from_slice(&batch[n..]);
+                break;
+            }
+            visited += 1;
+            let index = index as usize;
+            grid.queued[index] = false;
+            relax(grid, index, slopes);
+        }
+        if visited >= budget {
+            break;
+        }
+    }
+    for index in next {
+        grid.wake(index as usize);
+    }
+    visited
+}
+
+fn relax(grid: &mut Grid, index: usize, slopes: &[f32]) {
+    let c = grid.columns[index];
+    let Some(top) = c.layers().last().copied() else {
+        return;
+    };
+    let slope = slopes[top.material as usize];
+    if !slope.is_finite() {
+        return;
+    }
+    let (i, k) = ((index % grid.nx) as i64, (index / grid.nx) as i64);
+    // Excess over the stable drop toward each lower neighbour.
+    let mut excess = [(0usize, 0f32); 8];
+    let mut count = 0;
+    let mut total = 0.;
+    for (di, dk) in NEIGHBOURS {
+        let (a, b) = (i + di, k + dk);
+        if a < 0 || b < 0 || a as usize >= grid.nx || b as usize >= grid.nz {
+            continue;
+        }
+        let n = b as usize * grid.nx + a as usize;
+        let distance = if di != 0 && dk != 0 {
+            std::f32::consts::SQRT_2
+        } else {
+            1.
+        } * grid.cell;
+        let e = c.height - grid.columns[n].height - slope * distance;
+        if e > 1e-4 {
+            excess[count] = (n, e);
+            count += 1;
+            total += e;
+        }
+    }
+    if count == 0 {
+        return;
+    }
+    // Move half the largest excess (shared by the neighbours' excess), but
+    // only from the top layer: the layer below moves on a later visit.
+    let largest = excess[..count].iter().map(|e| e.1).fold(0., f32::max);
+    let amount = (largest * 0.5).min(top.thickness);
+    if amount <= 1e-5 {
+        return;
+    }
+    let mut column = c;
+    let n = column.count as usize - 1;
+    column.layers[n].thickness -= amount;
+    column.height -= amount;
+    if column.layers[n].thickness <= 1e-6 {
+        column.count -= 1;
+    }
+    grid.columns[index] = column;
+    grid.touch(index);
+    for &(n, e) in &excess[..count] {
+        grid.columns[n].add(top.material, amount * e / total);
+        grid.touch(n);
+    }
+}
+
+// ---------------------------------------------------------------- persistence
+
+fn encode_chunk(grid: &Grid, cx: usize, cz: usize) -> String {
+    let (x0, x1, z0, z1) = chunk_range([grid.nx as u32, grid.nz as u32], cx, cz);
+    let mut bytes = Vec::with_capacity((x1 - x0) * (z1 - z0) * 6);
+    for k in z0..z1 {
+        for i in x0..x1 {
+            let c = &grid.columns[grid.index(i, k)];
+            bytes.push(c.count);
+            for l in c.layers() {
+                bytes.push(l.material);
+                bytes.extend_from_slice(&l.thickness.to_le_bytes());
+            }
+        }
+    }
+    base64::engine::general_purpose::STANDARD.encode(bytes)
+}
+
+fn decode_chunk(
+    site: &Site,
+    cx: usize,
+    cz: usize,
+    data: &str,
+    materials: usize,
+) -> Result<Vec<Column>> {
+    let bad = || invalid(format!("Site `{}`: chunk {cx},{cz} is corrupt", site.id));
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(data)
+        .map_err(|_| bad())?;
+    let (x0, x1, z0, z1) = chunk_range(site.cells, cx, cz);
+    let mut out = Vec::with_capacity((x1 - x0) * (z1 - z0));
+    let mut at = 0;
+    for _ in 0..(x1 - x0) * (z1 - z0) {
+        let count = *bytes.get(at).ok_or_else(bad)? as usize;
+        at += 1;
+        if count > MAX_LAYERS {
+            return Err(bad());
+        }
+        let mut c = Column::default();
+        for _ in 0..count {
+            let raw = bytes.get(at..at + 5).ok_or_else(bad)?;
+            let material = raw[0];
+            let thickness = f32::from_le_bytes(raw[1..5].try_into().unwrap());
+            if material as usize >= materials
+                || !thickness.is_finite()
+                || !(0. ..=10_000.).contains(&thickness)
+            {
+                return Err(bad());
+            }
+            c.add(material, thickness);
+            at += 5;
+        }
+        c.refresh();
+        out.push(c);
+    }
+    if at != bytes.len() {
+        return Err(bad());
+    }
+    Ok(out)
+}
+
+/// The document with every changed chunk of `grids` stored.
+pub fn baked(document: &Document, grids: &[Grid]) -> Document {
+    let mut out = document.clone();
+    for (site, grid) in out.sites.iter_mut().zip(grids) {
+        for cz in 0..grid.chunks_z {
+            for cx in 0..grid.chunks_x {
+                if grid.changed[cz * grid.chunks_x + cx] {
+                    site.chunks
+                        .insert(format!("{cx},{cz}"), encode_chunk(grid, cx, cz));
+                }
+            }
+        }
+    }
+    out
+}
+
+// ---------------------------------------------------------------- meshing
+
+/// Triangles of one chunk in world space, three vertices each, coloured by
+/// the material exposed there; smooth normals from the height field.
+pub fn chunk_vertices(
+    grid: &Grid,
+    cx: usize,
+    cz: usize,
+    walls: bool,
+    materials: &[Material],
+    stride: usize,
+) -> Vec<crate::render::Vertex> {
+    let (x0, x1, z0, z1) = chunk_range([grid.nx as u32, grid.nz as u32], cx, cz);
+    // Vertices at column centres, one past the chunk so chunks meet.
+    let (x1v, z1v) = ((x1 + 1).min(grid.nx), (z1 + 1).min(grid.nz));
+    let h = |i: usize, k: usize| grid.columns[grid.index(i, k)].height;
+    let point = |i: usize, k: usize| {
+        [
+            grid.origin.x + (i as f32 + 0.5) * grid.cell,
+            grid.origin.y + h(i, k),
+            grid.origin.z + (k as f32 + 0.5) * grid.cell,
+        ]
+    };
+    let normal = |i: usize, k: usize| {
+        let (a, b) = (i.saturating_sub(1), (i + 1).min(grid.nx - 1));
+        let (c, d) = (k.saturating_sub(1), (k + 1).min(grid.nz - 1));
+        let dx = (h(b, k) - h(a, k)) / ((b - a).max(1) as f32 * grid.cell);
+        let dz = (h(i, d) - h(i, c)) / ((d - c).max(1) as f32 * grid.cell);
+        Vec3::new(-dx, 1., -dz).normalize().to_array()
+    };
+    let vertex = |p: [f32; 3], n: [f32; 3], color: [f32; 3]| crate::render::Vertex {
+        position: p,
+        normal: n,
+        color,
+        rest_position: p,
+        material: 0,
+        material_projection_weights: [1. / 3.; 3],
+    };
+    let mut out = Vec::with_capacity((x1v - x0) * (z1v - z0) * 6);
+    // The colour at a vertex is the material exposed at its height in the
+    // highest neighbouring column: on a cut slope that is the stratum the
+    // slope passes through, blended between vertices; on flat ground, the top.
+    let exposed = |i: usize, k: usize| {
+        let y = h(i, k);
+        let mut high = grid.index(i, k);
+        for (di, dk) in NEIGHBOURS {
+            let (a, b) = (i as i64 + di, k as i64 + dk);
+            if a >= 0 && b >= 0 && (a as usize) < grid.nx && (b as usize) < grid.nz {
+                let n = grid.index(a as usize, b as usize);
+                if grid.columns[n].height > grid.columns[high].height {
+                    high = n;
+                }
+            }
+        }
+        let column = &grid.columns[high];
+        let m = column
+            .material_at(y.min(column.height - 1e-4))
+            .map_or(0, |m| m as usize);
+        materials[m].color
+    };
+    // Coarser levels skip columns; the last row and column always close the chunk.
+    let (xl, zl) = (x1v - 1, z1v - 1);
+    let steps = |a: usize, last: usize| {
+        let mut v: Vec<usize> = (a..last).step_by(stride).collect();
+        v.push(last);
+        v
+    };
+    let (xs, zs) = (steps(x0, xl), steps(z0, zl));
+    for kk in zs.windows(2) {
+        for ii in xs.windows(2) {
+            let (i, k, i2, k2) = (ii[0], kk[0], ii[1], kk[1]);
+            let corners = [(i, k), (i2, k), (i2, k2), (i, k2)];
+            for t in [0, 2, 1, 0, 3, 2] {
+                let (i, k) = corners[t];
+                out.push(vertex(point(i, k), normal(i, k), exposed(i, k)));
+            }
+        }
+    }
+    if stride > 1 {
+        // Skirts under the chunk's inner edges hide cracks against a
+        // neighbour drawn at another level.
+        let depth = 2. * stride as f32 * grid.cell;
+        let mut skirt = |a: (usize, usize), b: (usize, usize)| {
+            let (pa, pb) = (point(a.0, a.1), point(b.0, b.1));
+            let column = &grid.columns[grid.index(a.0, a.1)];
+            let color = column
+                .layers()
+                .last()
+                .map_or([0.5; 3], |l| materials[l.material as usize].color);
+            let n = normal(a.0, a.1);
+            let q = [
+                pa,
+                pb,
+                [pb[0], pb[1] - depth, pb[2]],
+                [pa[0], pa[1] - depth, pa[2]],
+            ];
+            // Both faces, so the skirt shows from either side.
+            for t in [0, 1, 2, 0, 2, 3, 0, 2, 1, 0, 3, 2] {
+                out.push(vertex(q[t], n, color));
+            }
+        };
+        for w in xs.windows(2) {
+            if z0 > 0 {
+                skirt((w[0], z0), (w[1], z0));
+            }
+            if zl < grid.nz - 1 {
+                skirt((w[0], zl), (w[1], zl));
+            }
+        }
+        for w in zs.windows(2) {
+            if x0 > 0 {
+                skirt((x0, w[0]), (x0, w[1]));
+            }
+            if xl < grid.nx - 1 {
+                skirt((xl, w[0]), (xl, w[1]));
+            }
+        }
+    }
+    if walls {
+        // Outer walls of the site, split at layer boundaries.
+        let mut wall = |a: (usize, usize), b: (usize, usize), outward: [f32; 2]| {
+            let (ha, hb) = (h(a.0, a.1), h(b.0, b.1));
+            let edge = |i: usize, k: usize| {
+                [
+                    grid.origin.x + (i as f32 + 0.5 + outward[0] * 0.5) * grid.cell,
+                    grid.origin.z + (k as f32 + 0.5 + outward[1] * 0.5) * grid.cell,
+                ]
+            };
+            let (pa, pb) = (edge(a.0, a.1), edge(b.0, b.1));
+            let column = if ha >= hb {
+                &grid.columns[grid.index(a.0, a.1)]
+            } else {
+                &grid.columns[grid.index(b.0, b.1)]
+            };
+            let n = [outward[0], 0., outward[1]];
+            // Facing outward: (b - a) x up points along `outward` or against it.
+            let flip = (pb[0] - pa[0]) * outward[1] - (pb[1] - pa[1]) * outward[0] > 0.;
+            let y = grid.origin.y;
+            let mut bottom = 0.;
+            for l in column.layers() {
+                let top = bottom + l.thickness;
+                let (ya, yb) = (top.min(ha), top.min(hb));
+                let (ba, bb) = (bottom.min(ha), bottom.min(hb));
+                if ya > ba || yb > bb {
+                    let q = [
+                        [pa[0], y + ba, pa[1]],
+                        [pb[0], y + bb, pb[1]],
+                        [pb[0], y + yb, pb[1]],
+                        [pa[0], y + ya, pa[1]],
+                    ];
+                    let order = if flip {
+                        [0, 2, 1, 0, 3, 2]
+                    } else {
+                        [0, 1, 2, 0, 2, 3]
+                    };
+                    let color = materials[l.material as usize].color;
+                    for t in order {
+                        out.push(vertex(q[t], n, color));
+                    }
+                }
+                bottom = top;
+            }
+        };
+        let (nx, nz) = (grid.nx, grid.nz);
+        let xe = x1v.saturating_sub(1);
+        let ze = z1v.saturating_sub(1);
+        if z0 == 0 {
+            for i in x0..xe {
+                wall((i, 0), (i + 1, 0), [0., -1.]);
+            }
+        }
+        if z1 == nz {
+            for i in x0..xe {
+                wall((i, nz - 1), (i + 1, nz - 1), [0., 1.]);
+            }
+        }
+        if x0 == 0 {
+            for k in z0..ze {
+                wall((0, k), (0, k + 1), [-1., 0.]);
+            }
+        }
+        if x1 == nx {
+            for k in z0..ze {
+                wall((nx - 1, k), (nx - 1, k + 1), [1., 0.]);
+            }
+        }
+    }
+    out
+}
+
+/// Column-centre heights of one chunk (plus the shared border), rows along Z.
+pub fn chunk_heights(grid: &Grid, cx: usize, cz: usize) -> (usize, usize, usize, usize, Vec<f32>) {
+    let (x0, x1, z0, z1) = chunk_range([grid.nx as u32, grid.nz as u32], cx, cz);
+    let (x1v, z1v) = ((x1 + 1).min(grid.nx), (z1 + 1).min(grid.nz));
+    let mut h = Vec::with_capacity((x1v - x0) * (z1v - z0));
+    // Column-major for nalgebra: rows (Z) vary fastest.
+    for i in x0..x1v {
+        for k in z0..z1v {
+            h.push(grid.columns[grid.index(i, k)].height);
+        }
+    }
+    (x0, x1v, z0, z1v, h)
+}
+
+/// Slope (rise per metre) each material holds; infinite never slides.
+pub fn slopes(materials: &[Material]) -> Vec<f32> {
+    materials
+        .iter()
+        .map(|m| {
+            if m.repose_degrees >= 89.9 {
+                f32::INFINITY
+            } else {
+                m.repose_degrees.to_radians().tan()
+            }
+        })
+        .collect()
+}
+
+/// Ground height and layers at a point.
+pub fn sample(grid: &Grid, materials: &[Material], x: f32, z: f32) -> serde_json::Value {
+    let Some(height) = grid.height_at(x, z) else {
+        return serde_json::Value::Null;
+    };
+    let i = (((x - grid.origin.x) / grid.cell) as usize).min(grid.nx - 1);
+    let k = (((z - grid.origin.z) / grid.cell) as usize).min(grid.nz - 1);
+    let c = &grid.columns[grid.index(i, k)];
+    serde_json::json!({
+        "height": height,
+        "layers": c.layers().iter().rev().map(|l| serde_json::json!({
+            "material": materials[l.material as usize].id, "thickness": l.thickness
+        })).collect::<Vec<_>>(),
+    })
+}
+
+/// Total volume per material over a grid, m³.
+pub fn volumes(grid: &Grid, materials: &[Material]) -> BTreeMap<String, f64> {
+    let mut v = vec![0f64; materials.len()];
+    for c in &grid.columns {
+        for l in c.layers() {
+            v[l.material as usize] += f64::from(l.thickness);
+        }
+    }
+    let area = f64::from(grid.cell * grid.cell);
+    materials
+        .iter()
+        .zip(v)
+        .map(|(m, t)| (m.id.clone(), (t * area * 1000.).round() / 1000.))
+        .collect()
+}
+
+/// Which site an action works on: named, or the one under its point.
+pub fn site_for(document: &Document, grids: &[Grid], action: &Action) -> Result<usize> {
+    if let Some(id) = action.site() {
+        return document
+            .site(id)
+            .ok_or_else(|| invalid(format!("Unknown earthwork site `{id}`")));
+    }
+    let p = action.point();
+    grids
+        .iter()
+        .position(|g| g.contains(p))
+        .ok_or_else(|| invalid("The action is outside every earthwork site; name a site"))
+}

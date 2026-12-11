@@ -476,6 +476,9 @@ pub struct Scene {
     /// Rock massif recipes; their meshes are rebuilt from these on load.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub massifs: Vec<crate::massif::Massif>,
+    /// Ground made of material columns that tools dig, dump and push. Empty by default.
+    #[serde(default, skip_serializing_if = "crate::earthwork::document_empty")]
+    pub earthwork: std::sync::Arc<crate::earthwork::Document>,
     /// Natures, bars, reception profiles, layers and emitters. Empty by default.
     #[serde(default, skip_serializing_if = "crate::influence::document_empty")]
     pub influence: std::sync::Arc<crate::influence::Document>,
@@ -617,6 +620,7 @@ impl Scene {
         crate::creature::validate_scene(self)?;
         self.mechanics.validate(self)?;
         self.granular.validate(self.version)?;
+        self.earthwork.validate(self.version)?;
         self.influence.validate(self)?;
         self.programs.validate(self)?;
         if self.version < 105
@@ -1682,6 +1686,7 @@ impl RoomRecipe {
             spatial_network: Default::default(),
             navigation_generation: None,
             massifs: Vec::new(),
+            earthwork: Default::default(),
             version: SCENE_VERSION,
             name: "Procedural laboratory".into(),
             camera: Camera {

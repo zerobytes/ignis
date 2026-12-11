@@ -311,6 +311,8 @@ pub struct RenderFrame {
     pub suppress_diagnostic_grid: bool,
     pub meshes: crate::meshes::Frame,
     pub particles: crate::particles::Frame,
+    /// Earthwork ground, one entry per chunk.
+    pub earthwork: Vec<crate::render_earthwork::Chunk>,
     pub distant_meshes: std::sync::Arc<Vec<crate::distant::Pack>>,
     pub mesh_lods: std::sync::Arc<crate::mesh_lods::Document>,
     pub mesh_lod_settings: crate::mesh_lods::Settings,
@@ -560,6 +562,7 @@ pub struct Renderer {
     transparent_pipeline: wgpu::RenderPipeline,
     transparency: crate::render_transparency::Transparency,
     particles: crate::render_particles::Gpu,
+    earthwork: crate::render_earthwork::Gpu,
     surface_field: Option<crate::surface_field::Gpu>,
     planet_grass: Option<(
         [u8; 32],
@@ -1246,6 +1249,7 @@ impl Renderer {
             transparent_pipeline,
             transparency: Default::default(),
             particles,
+            earthwork: Default::default(),
             surface_field: None,
             planet_grass: None,
             mesh_proxy: None,
@@ -1540,7 +1544,7 @@ impl Renderer {
     }
     pub fn info(&self) -> serde_json::Value {
         let info = self.adapter.get_info();
-        serde_json::json!({"camera_depth":self.camera_depth,"name":info.name,"backend":format!("{:?}",info.backend),"device_type":format!("{:?}",info.device_type),"environment_preparation":self.environment.stats(),"distant_selection":self.distant.stats,"mesh_lods":self.distant.lods.stats,"plant_representations":self.plant_representations.as_ref().map(|p|&p.stats),"generated_lods":self.generated_lods.as_ref().map(|g|&g.stats),"generic_lod":self.generic_lod.as_ref().map(|g|&g.stats),"instancing":self.instanced.stats,"collective_lod":self.collective.as_ref().map(|g|&g.stats),"object_impostor":self.object_impostor_info(),"planet_grass":self.planet_grass.as_ref().map(|(_,_,g)|&g.stats),"visibility":self.visibility.stats,"occlusion":self.instanced.occlusion.stats,"regional_visibility":self.instanced.regions.stats,"device_limits":{"max_buffer_bytes":self.device.limits().max_buffer_size,"max_material_binding_bytes":self.device.limits().max_storage_buffer_binding_size},"selection_outline":self.outline.info(),"atmospheric_edges":self.atmosphere_edges.info(),"screen_occlusion":self.screen_occlusion.info(),"world_ambient":self.world_ambient.stats,"transparency":self.transparency.info(),"particles":self.particles.inspect(),"shadow_cache":{"enabled":self.shadow_cache_enabled,"eligible":self.shadow_cache_eligible,"renders":self.shadow_renders,"hits":self.shadow_cache_hits,"dynamic_passes":self.shadow_dynamic_passes,"extra_depth_bytes":self.shadow_static.as_ref().map_or(0,|(size,_)|u64::from(*size)*u64::from(*size)*4)},"procedural_materials":{"storage_bytes":self.procedural_buffer.size(),"texture_bytes":self.fixed_materials.bytes,"texture_uploads":self.fixed_materials.uploads,"uploads":self.procedural_uploads,"materials":self.material_source.iter().filter(|m|m.procedural.is_some()).count()}})
+        serde_json::json!({"camera_depth":self.camera_depth,"name":info.name,"backend":format!("{:?}",info.backend),"device_type":format!("{:?}",info.device_type),"environment_preparation":self.environment.stats(),"distant_selection":self.distant.stats,"mesh_lods":self.distant.lods.stats,"plant_representations":self.plant_representations.as_ref().map(|p|&p.stats),"generated_lods":self.generated_lods.as_ref().map(|g|&g.stats),"generic_lod":self.generic_lod.as_ref().map(|g|&g.stats),"instancing":self.instanced.stats,"collective_lod":self.collective.as_ref().map(|g|&g.stats),"object_impostor":self.object_impostor_info(),"planet_grass":self.planet_grass.as_ref().map(|(_,_,g)|&g.stats),"visibility":self.visibility.stats,"occlusion":self.instanced.occlusion.stats,"regional_visibility":self.instanced.regions.stats,"device_limits":{"max_buffer_bytes":self.device.limits().max_buffer_size,"max_material_binding_bytes":self.device.limits().max_storage_buffer_binding_size},"selection_outline":self.outline.info(),"atmospheric_edges":self.atmosphere_edges.info(),"screen_occlusion":self.screen_occlusion.info(),"world_ambient":self.world_ambient.stats,"transparency":self.transparency.info(),"particles":self.particles.inspect(),"earthwork":self.earthwork.stats,"shadow_cache":{"enabled":self.shadow_cache_enabled,"eligible":self.shadow_cache_eligible,"renders":self.shadow_renders,"hits":self.shadow_cache_hits,"dynamic_passes":self.shadow_dynamic_passes,"extra_depth_bytes":self.shadow_static.as_ref().map_or(0,|(size,_)|u64::from(*size)*u64::from(*size)*4)},"procedural_materials":{"storage_bytes":self.procedural_buffer.size(),"texture_bytes":self.fixed_materials.bytes,"texture_uploads":self.fixed_materials.uploads,"uploads":self.procedural_uploads,"materials":self.material_source.iter().filter(|m|m.procedural.is_some()).count()}})
     }
     pub fn draw(
         &mut self,
@@ -2118,6 +2122,12 @@ impl Renderer {
                 ],
             }),
         );
+        self.earthwork.prepare(
+            &self.device,
+            &self.queue,
+            &scene.earthwork,
+            glam::Vec3::from(scene.camera.position),
+        );
         let mut dirty = self.geometry.update(&self.visibility.boxes);
         let count = self.geometry.vertices.len();
         if count > self.vertex_capacity {
@@ -2519,6 +2529,7 @@ impl Renderer {
             for range in &self.visibility.box_camera {
                 pass.draw(range.clone(), 0..1);
             }
+            self.earthwork.draw(&mut pass);
             self.instanced.draw(
                 &mut pass,
                 crate::render_instances::Pass::Opaque,
@@ -2696,6 +2707,7 @@ impl Renderer {
             for range in &self.visibility.box_shadow {
                 pass.draw(range.clone(), 0..1);
             }
+            self.earthwork.draw(&mut pass);
         }
         self.instanced.draw(
             &mut pass,

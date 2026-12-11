@@ -273,6 +273,7 @@ impl Selector {
                 suppress_diagnostic_grid: input.suppress_diagnostic_grid,
                 meshes: Default::default(),
                 particles: Default::default(),
+                earthwork: Vec::new(),
                 distant_meshes: input.distant_meshes.clone(),
                 mesh_lods: input.mesh_lods.clone(),
                 mesh_lod_settings: input.mesh_lod_settings,
@@ -290,6 +291,7 @@ impl Selector {
             })
         });
         frame.camera = input.camera.clone();
+        frame.earthwork.clone_from(&input.earthwork);
         frame.light = input.light.clone();
         frame.clip = input.clip;
         frame.suppress_diagnostic_grid = input.suppress_diagnostic_grid;
