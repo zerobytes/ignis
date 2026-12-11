@@ -53,7 +53,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if standalone != recipe {
                 return Err("Prepared scene and standalone botanical source differ".into());
             }
-            if !botany::moss_world::inspect(&scene, &[recipe.prefix.clone()])?["ready"]
+            if !botany::moss_world::inspect(&scene, std::slice::from_ref(&recipe.prefix))?["ready"]
                 .as_bool()
                 .unwrap_or(false)
             {
@@ -170,13 +170,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         preview_recipe.settings.axis_samples = 8;
         preview_recipe.settings.sides = 6;
         preview_recipe.settings.blade_samples = 4;
-        if portable {
-            if let Some(layer) = &mut preview_recipe.settings.moss_layer {
-                if let Some(relief) = &mut layer.relief {
+        if portable
+            && let Some(layer) = &mut preview_recipe.settings.moss_layer
+                && let Some(relief) = &mut layer.relief {
                     relief.mesh_edge_m = relief.mesh_edge_m.max(0.25);
                 }
-            }
-        }
         let mut preview_document = compile(&preview_recipe, input)?;
         if let Some(layer) = preview_recipe
             .settings

@@ -758,9 +758,8 @@ pub(super) fn properties(
                         if index!=0 && index+1!=count && ui.button("Remover ponto").clicked(){remove=Some(index);}
                     });}
                     if let Some(index)=remove{state.edit.radius_profile.remove(index);}
-                    if enabled && count<32 && ui.button("Inserir ponto no maior intervalo").clicked(){
-                        if let Some(index)=state.edit.radius_profile.windows(2).enumerate().max_by(|(_,a),(_,b)|(a[1][0]-a[0][0]).total_cmp(&(b[1][0]-b[0][0]))).map(|(i,_)|i){let a=state.edit.radius_profile[index];let b=state.edit.radius_profile[index+1];state.edit.radius_profile.insert(index+1,[(a[0]+b[0])*0.5,(a[1]+b[1])*0.5]);}
-                    }
+                    if enabled && count<32 && ui.button("Inserir ponto no maior intervalo").clicked()
+                        && let Some(index)=state.edit.radius_profile.windows(2).enumerate().max_by(|(_,a),(_,b)|(a[1][0]-a[0][0]).total_cmp(&(b[1][0]-b[0][0]))).map(|(i,_)|i){let a=state.edit.radius_profile[index];let b=state.edit.radius_profile[index+1];state.edit.radius_profile.insert(index+1,[(a[0]+b[0])*0.5,(a[1]+b[1])*0.5]);}
                     ui.label("Os pontos devem permanecer em ordem. Aplicar ajuste ao órgão publica o perfil.");
                 });
             }

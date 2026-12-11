@@ -34,17 +34,19 @@ human second. The native editor and MCP clients drive the same typed command API
 - **Offline first.** Single player must work without network, account or server.
 - **Games live outside this repository** (for example `../land-of-survivors`).
   Never add game projects, game assets or game-specific code here.
-- **No new automated tests for now.** Do not create or extend automated tests
-  until the owner lifts this policy. Validate with build, clippy and direct use
-  through MCP or the app (see docs/development.md). Keep existing tests.
+- **No automated tests until the engine is far more complete.** Breaking
+  decisions happen all the time, so tests would be rewritten constantly. Do not
+  write, port or fix tests; delete a suite that stops compiling. Validate each
+  milestone with the build, clippy, the demos over MCP (`scripts/show_demo.py
+  <demo> --check`) and checkpoint/replay through MCP (see docs/development.md).
 - Do not push or publish without the owner's authorization.
 
 ## Checks used by CI
 
 ```bash
-cargo fmt --all -- --check
 cargo clippy --locked --no-default-features --all-targets -- -D warnings
 cargo build --locked --no-default-features --bin ignis
 ```
 
-CI also runs `cargo test --locked --no-default-features --test local_transactions --test portable_save`.
+The repository is not rustfmt-clean, so CI does not check formatting; run
+rustfmt only on files you create.
