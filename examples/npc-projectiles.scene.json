@@ -1,5 +1,5 @@
 {
-  "version": 30,
+  "version": 142,
   "name": "Procedural laboratory",
   "camera": {
     "position": [
@@ -95,20 +95,6 @@
         0.08
       ],
       "body": "player",
-      "abilities": {
-        "resources": [
-          {
-            "resource": "energy",
-            "initial": 1000,
-            "capacity": 1000
-          }
-        ],
-        "grants": [
-          "bolt",
-          "heal",
-          "healing_bolt"
-        ]
-      },
       "vitality": {
         "initial": 100,
         "maximum": 100,
@@ -143,13 +129,9 @@
             "priority": 2,
             "when": "always",
             "action": {
-              "kind": "use_ability",
+              "kind": "use_program",
               "slot": 1,
-              "retry_ticks": 30,
-              "policy": {
-                "vitality_below": null,
-                "approach": null
-              }
+              "retry_ticks": 30
             }
           },
           {
@@ -176,18 +158,6 @@
             "range": 12.0
           }
         }
-      },
-      "abilities": {
-        "resources": [
-          {
-            "resource": "energy",
-            "initial": 1000,
-            "capacity": 1000
-          }
-        ],
-        "grants": [
-          "enemy_bolt"
-        ]
       },
       "vitality": {
         "initial": 100,
@@ -345,125 +315,420 @@
     "nodes": [],
     "links": []
   },
-  "ability_catalog": {
-    "resources": [
+  "influence": {
+    "version": 3,
+    "bars": [
       {
         "id": "energy",
-        "scale": 1
+        "capacity": 1000,
+        "initial": 1000
+      },
+      {
+        "id": "vida",
+        "storage": {
+          "kind": "vitality"
+        }
       }
     ],
-    "abilities": [
+    "profiles": [
       {
-        "delivery": {
-          "kind": "projectile",
-          "speed": 6.0,
-          "half_extent": 0.14,
-          "max_distance": 18.0
+        "id": "energy_vida",
+        "bars": [
+          "energy",
+          "vida"
+        ],
+        "default_bar": "vida"
+      },
+      {
+        "id": "vida",
+        "bars": [
+          "vida"
+        ],
+        "default_bar": "vida"
+      }
+    ],
+    "holders": [
+      {
+        "subject": {
+          "kind": "entity",
+          "id": "player"
         },
+        "profile": "energy_vida"
+      },
+      {
+        "subject": {
+          "kind": "entity",
+          "id": "shooter"
+        },
+        "profile": "energy_vida"
+      },
+      {
+        "subject": {
+          "kind": "entity",
+          "id": "target"
+        },
+        "profile": "vida"
+      }
+    ],
+    "natures": [
+      "dano",
+      "cura",
+      "recurso"
+    ]
+  },
+  "programs": {
+    "version": 16,
+    "programs": [
+      {
         "id": "bolt",
-        "selection": "actor",
         "range": 18.0,
-        "relation": null,
-        "cast_ticks": 45,
-        "cooldown_ticks": 90,
+        "cooldown": {
+          "ticks": 90
+        },
+        "activation": {
+          "kind": "cast",
+          "ticks": 45
+        },
         "costs": [
           {
-            "resource": "energy",
-            "units": 5
+            "bar": "energy",
+            "units": {
+              "kind": "literal",
+              "value": 5
+            }
           }
         ],
-        "effects": [
+        "stages": [
           {
-            "kind": "damage",
-            "recipient": "target",
-            "amount": 20
+            "id": "voo",
+            "select": {
+              "kind": "direction"
+            },
+            "carrier": {
+              "kind": "body",
+              "template": "proj_bolt",
+              "speed": {
+                "kind": "literal",
+                "value": 6.0
+              },
+              "offset": [
+                0,
+                0.5,
+                0.4
+              ]
+            },
+            "effects": [],
+            "next": [
+              "acerto"
+            ],
+            "when": {
+              "kind": "release"
+            }
+          },
+          {
+            "id": "acerto",
+            "when": {
+              "kind": "impact",
+              "hit": "actor"
+            },
+            "select": {
+              "kind": "inherit"
+            },
+            "effects": [
+              {
+                "kind": "influence",
+                "components": [
+                  {
+                    "natures": [
+                      "dano"
+                    ],
+                    "polarity": "subtract",
+                    "amount": {
+                      "kind": "literal",
+                      "value": 20
+                    }
+                  }
+                ]
+              }
+            ]
           }
-        ],
-        "requires_below": null
+        ]
       },
       {
-        "movement": {
-          "mode": "lock"
-        },
         "id": "heal",
-        "selection": "self_actor",
-        "range": 0.0,
-        "relation": null,
-        "cast_ticks": 30,
-        "cooldown_ticks": 120,
-        "costs": [
-          {
-            "resource": "energy",
-            "units": 5
-          }
-        ],
-        "effects": [
-          {
-            "kind": "heal",
-            "recipient": "target",
-            "amount": 20
-          }
-        ],
-        "requires_below": null
-      },
-      {
-        "delivery": {
-          "kind": "projectile",
-          "speed": 6.0,
-          "half_extent": 0.14,
-          "max_distance": 18.0
+        "range": 0.1,
+        "cooldown": {
+          "ticks": 120
         },
-        "id": "healing_bolt",
-        "selection": "actor",
-        "range": 18.0,
-        "relation": null,
-        "cast_ticks": 45,
-        "cooldown_ticks": 60,
-        "costs": [
-          {
-            "resource": "energy",
-            "units": 5
-          }
-        ],
-        "effects": [
-          {
-            "kind": "heal",
-            "recipient": "target",
-            "amount": 20
-          }
-        ],
-        "requires_below": null
-      },
-      {
-        "delivery": {
-          "kind": "projectile",
-          "speed": 5.0,
-          "half_extent": 0.14,
-          "max_distance": 18.0
-        },
-        "movement": {
+        "cast_movement": {
           "mode": "lock"
         },
-        "id": "enemy_bolt",
-        "selection": "actor",
-        "range": 18.0,
-        "relation": null,
-        "cast_ticks": 60,
-        "cooldown_ticks": 120,
+        "activation": {
+          "kind": "cast",
+          "ticks": 30
+        },
         "costs": [
           {
-            "resource": "energy",
-            "units": 5
+            "bar": "energy",
+            "units": {
+              "kind": "literal",
+              "value": 5
+            }
           }
         ],
-        "effects": [
+        "stages": [
           {
-            "kind": "damage",
-            "recipient": "target",
-            "amount": 10
+            "id": "alvo",
+            "select": {
+              "kind": "caster"
+            },
+            "effects": [
+              {
+                "kind": "influence",
+                "components": [
+                  {
+                    "natures": [
+                      "cura"
+                    ],
+                    "polarity": "add",
+                    "amount": {
+                      "kind": "literal",
+                      "value": 20
+                    }
+                  }
+                ]
+              }
+            ],
+            "when": {
+              "kind": "release"
+            }
+          }
+        ]
+      },
+      {
+        "id": "healing_bolt",
+        "range": 18.0,
+        "cooldown": {
+          "ticks": 60
+        },
+        "activation": {
+          "kind": "cast",
+          "ticks": 45
+        },
+        "costs": [
+          {
+            "bar": "energy",
+            "units": {
+              "kind": "literal",
+              "value": 5
+            }
           }
         ],
-        "requires_below": null
+        "stages": [
+          {
+            "id": "voo",
+            "select": {
+              "kind": "direction"
+            },
+            "carrier": {
+              "kind": "body",
+              "template": "proj_healing_bolt",
+              "speed": {
+                "kind": "literal",
+                "value": 6.0
+              },
+              "offset": [
+                0,
+                0.5,
+                0.4
+              ]
+            },
+            "effects": [],
+            "next": [
+              "acerto"
+            ],
+            "when": {
+              "kind": "release"
+            }
+          },
+          {
+            "id": "acerto",
+            "when": {
+              "kind": "impact",
+              "hit": "actor"
+            },
+            "select": {
+              "kind": "inherit"
+            },
+            "effects": [
+              {
+                "kind": "influence",
+                "components": [
+                  {
+                    "natures": [
+                      "cura"
+                    ],
+                    "polarity": "add",
+                    "amount": {
+                      "kind": "literal",
+                      "value": 20
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "enemy_bolt",
+        "range": 18.0,
+        "cooldown": {
+          "ticks": 120
+        },
+        "cast_movement": {
+          "mode": "lock"
+        },
+        "activation": {
+          "kind": "cast",
+          "ticks": 60
+        },
+        "costs": [
+          {
+            "bar": "energy",
+            "units": {
+              "kind": "literal",
+              "value": 5
+            }
+          }
+        ],
+        "stages": [
+          {
+            "id": "voo",
+            "select": {
+              "kind": "direction"
+            },
+            "carrier": {
+              "kind": "body",
+              "template": "proj_enemy_bolt",
+              "speed": {
+                "kind": "literal",
+                "value": 5.0
+              },
+              "offset": [
+                0,
+                0.5,
+                0.4
+              ]
+            },
+            "effects": [],
+            "next": [
+              "acerto"
+            ],
+            "when": {
+              "kind": "release"
+            }
+          },
+          {
+            "id": "acerto",
+            "when": {
+              "kind": "impact",
+              "hit": "actor"
+            },
+            "select": {
+              "kind": "inherit"
+            },
+            "effects": [
+              {
+                "kind": "influence",
+                "components": [
+                  {
+                    "natures": [
+                      "dano"
+                    ],
+                    "polarity": "subtract",
+                    "amount": {
+                      "kind": "literal",
+                      "value": 10
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "grants": [
+      {
+        "entity": "player",
+        "programs": [
+          "bolt",
+          "heal",
+          "healing_bolt"
+        ]
+      },
+      {
+        "entity": "shooter",
+        "programs": [
+          "enemy_bolt"
+        ]
+      }
+    ]
+  },
+  "mechanics": {
+    "version": 2,
+    "body_templates": [
+      {
+        "id": "proj_bolt",
+        "representation": "point",
+        "shape": {
+          "kind": "sphere",
+          "radius": 0.14
+        },
+        "mass_kg": 0.2,
+        "gravity_scale": 0.0,
+        "remove_on_impact": true,
+        "lifetime_ticks": 180,
+        "color": [
+          1,
+          0.8,
+          0.3
+        ]
+      },
+      {
+        "id": "proj_healing_bolt",
+        "representation": "point",
+        "shape": {
+          "kind": "sphere",
+          "radius": 0.14
+        },
+        "mass_kg": 0.2,
+        "gravity_scale": 0.0,
+        "remove_on_impact": true,
+        "lifetime_ticks": 180,
+        "color": [
+          1,
+          0.8,
+          0.3
+        ]
+      },
+      {
+        "id": "proj_enemy_bolt",
+        "representation": "point",
+        "shape": {
+          "kind": "sphere",
+          "radius": 0.14
+        },
+        "mass_kg": 0.2,
+        "gravity_scale": 0.0,
+        "remove_on_impact": true,
+        "lifetime_ticks": 216,
+        "color": [
+          1,
+          0.8,
+          0.3
+        ]
       }
     ]
   }

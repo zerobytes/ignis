@@ -1,12 +1,13 @@
 use ignis::{
-    abilities::{Effect, Outcome, Recipient},
     engine::{Command, Engine},
     model::{BodyKind, RoomRecipe, Scene},
     physics::Input,
 };
-use serde_json::json;
+use serde_json::{Value, json};
 
-fn scene(players: usize, effects: serde_json::Value) -> Scene {
+/// A room with `players` player bodies sharing one influence profile (life,
+/// energy and sixteen spare bars) and the programs given.
+fn scene(players: usize, programs: Value) -> Scene {
     let mut scene = RoomRecipe {
         width: 32.,
         depth: 28.,
@@ -15,9 +16,7 @@ fn scene(players: usize, effects: serde_json::Value) -> Scene {
     }
     .generate()
     .unwrap();
-    scene.ability_catalog = serde_json::from_value(json!({"resources":[{"id":"energy","scale":1}],
-        "attributes":{"buffs":[{"id":"boost","duration_ticks":60,"reapply":"refresh","modifiers":[{"attribute":"combat.damage_dealt.multiplier","operation":{"kind":"multiply","basis_points":20000}}]}]},
-        "abilities":[{"id":"mixed","selection":"actor","range":30,"cast_ticks":0,"cooldown_ticks":0,"costs":[{"resource":"energy","units":7}],"effects":effects}]})).unwrap();
+    scene.version = ignis::model::SCENE_VERSION;
     let player = scene
         .entities
         .iter_mut()
@@ -27,16 +26,61 @@ fn scene(players: usize, effects: serde_json::Value) -> Scene {
     player.footsteps = None;
     player.vitality =
         Some(serde_json::from_value(json!({"initial":100,"maximum":100,"scale":1})).unwrap());
-    player.abilities = Some(serde_json::from_value(json!({"resources":[{"resource":"energy","initial":100,"capacity":100}],"grants":["mixed"]})).unwrap());
     let original = player.clone();
+    let mut ids = vec!["player".to_string()];
     for i in 1..players {
         let mut partner = original.clone();
         partner.id = format!("partner{i}");
         partner.name = partner.id.clone();
         partner.transform.position = [-4. + 3. * i as f32, 0.8, 0.];
+        ids.push(partner.id.clone());
         scene.entities.push(partner);
     }
+    let mut bars = vec![
+        json!({"id":"vida","storage":{"kind":"vitality"}}),
+        json!({"id":"energy","capacity":200,"initial":100}),
+    ];
+    bars.extend((0..16).map(|i| json!({"id":format!("r{i}"),"capacity":200,"initial":100})));
+    let names: Vec<Value> = bars.iter().map(|b| b["id"].clone()).collect();
+    scene.influence = serde_json::from_value(json!({"version":3,"natures":["dano","cura"],
+        "bars":bars,
+        "profiles":[{"id":"ser","bars":names,"default_bar":"vida"}],
+        "holders":ids.iter().map(|id| json!({"subject":{"kind":"entity","id":id},"profile":"ser"})).collect::<Vec<_>>()}))
+    .unwrap();
+    let list: Vec<Value> = programs.as_array().unwrap().iter().map(|p| p["id"].clone()).collect();
+    scene.programs = serde_json::from_value(json!({"version":16,"programs":programs,
+        "statuses":[{"id":"boost","duration_ticks":60}],
+        "grants":ids.iter().map(|id| json!({"entity":id,"programs":list})).collect::<Vec<_>>()}))
+    .unwrap();
     scene
+}
+fn amount(polarity: &str, units: i64, bar: Option<&str>) -> Value {
+    let mut c = json!({"natures":[if polarity == "add" {"cura"} else {"dano"}],"polarity":polarity,"amount":{"kind":"literal","value":units}});
+    if let Some(b) = bar {
+        c["bar"] = json!(b);
+        c.as_object_mut().unwrap().remove("natures");
+    }
+    c
+}
+fn stage(id: &str, select: &str, effects: Value) -> Value {
+    json!({"id":id,"select":{"kind":select},"effects":effects})
+}
+fn influence(components: Vec<Value>) -> Value {
+    json!({"kind":"influence","components":components})
+}
+fn command(e: &mut Engine, v: Value) -> Value {
+    e.execute(serde_json::from_value::<Command>(v).unwrap().into())
+        .unwrap()
+}
+fn activate(e: &mut Engine, actor: &str, program: &str, target: &str) {
+    command(
+        e,
+        json!({"op":"programs","operation":{"op":"activate","actor":actor,"program":program,"target":target}}),
+    );
+}
+fn cast(e: &mut Engine, target: &str) {
+    activate(e, "player", "mixed", target);
+    e.advance(1).unwrap();
 }
 fn slot(e: &Engine, id: &str) -> usize {
     e.simulation
@@ -46,27 +90,27 @@ fn slot(e: &Engine, id: &str) -> usize {
         .position(|&i| e.scene.entities[i as usize].id == id)
         .unwrap()
 }
-fn cast(e: &mut Engine, target: &str) {
-    e.execute(
-        Command::ActivateAbility {
-            actor: "player".into(),
-            slot: 1,
-            target: Some(target.into()),
-        }
-        .into(),
-    )
-    .unwrap();
-    e.advance(1).unwrap();
+fn level(e: &Engine, id: &str, bar: &str) -> i64 {
+    e.simulation.bar_level(id, bar).unwrap().0
+}
+fn events(e: &mut Engine) -> Vec<Value> {
+    command(
+        e,
+        json!({"op":"programs","operation":{"op":"events","after":0}}),
+    )["events"]
+        .as_array()
+        .unwrap()
+        .clone()
+}
+fn influence_state(e: &Engine) -> Value {
+    serde_json::to_value(&e.simulation.influence).unwrap()
 }
 fn verify(e: &Engine) {
     let replay = serde_json::from_str(&serde_json::to_string(&e.replay()).unwrap()).unwrap();
     assert_eq!(Engine::verify_replay(&replay).unwrap()["matched"], true);
     let mut prefix = Engine::replay_at(&replay, Some(e.simulation.tick - 1)).unwrap();
     prefix.advance(1).unwrap();
-    assert_eq!(
-        prefix.simulation.abilities.state,
-        e.simulation.abilities.state
-    );
+    assert_eq!(influence_state(&prefix), influence_state(e));
     assert_eq!(
         prefix.simulation.vitality.state,
         e.simulation.vitality.state
@@ -74,26 +118,28 @@ fn verify(e: &Engine) {
 }
 
 #[test]
-fn self_alias_cost_and_repeated_effects_share_one_write_without_overwriting_other_players() {
+fn self_targeted_cost_and_repeated_effects_change_only_the_caster() {
     let mut e = Engine::new(scene(
         3,
-        json!([
-            {"kind":"resource","recipient":"source","resource":"energy","delta":20},
-            {"kind":"resource","recipient":"target","resource":"energy","delta":-11},
-            {"kind":"damage","recipient":"source","amount":40},
-            {"kind":"heal","recipient":"target","amount":10}
-        ]),
+        json!([{"id":"mixed","range":30,
+            "costs":[{"bar":"energy","units":{"kind":"literal","value":7}}],
+            "stages":[
+                stage("a", "caster", json!([influence(vec![amount("add", 20, Some("energy"))])])),
+                stage("b", "target", json!([influence(vec![amount("subtract", 11, Some("energy"))])])),
+                stage("c", "caster", json!([influence(vec![amount("subtract", 40, None)])])),
+                stage("d", "target", json!([influence(vec![amount("add", 10, None)])]))]}]),
     ))
     .unwrap();
     cast(&mut e, "player");
-    let player = slot(&e, "player");
-    assert_eq!(e.simulation.abilities.state.balances[player][0], 89);
+    assert_eq!(level(&e, "player", "energy"), 102);
     assert_eq!(
-        e.simulation.vitality.state.actors[player].unwrap().units,
+        e.simulation.vitality.state.actors[slot(&e, "player")]
+            .unwrap()
+            .units,
         70
     );
     for id in ["partner1", "partner2"] {
-        assert_eq!(e.simulation.abilities.state.balances[slot(&e, id)][0], 100);
+        assert_eq!(level(&e, id, "energy"), 100);
         assert_eq!(
             e.simulation.vitality.state.actors[slot(&e, id)]
                 .unwrap()
@@ -101,94 +147,68 @@ fn self_alias_cost_and_repeated_effects_share_one_write_without_overwriting_othe
             100
         );
     }
-    let receipt = e.simulation.abilities.state.receipts.back().unwrap();
-    assert_eq!(receipt.effects[0].unwrap().applied, 7);
-    assert_eq!(receipt.effects[1].unwrap().applied, -11);
     verify(&e);
 }
 
 #[test]
-fn dual_lethal_changes_commit_in_instance_order_and_leave_bystander_cast_running() {
-    let mut s = scene(
+fn lethal_exchange_records_both_deaths_in_instance_order_and_leaves_bystander_cast_running() {
+    let mut e = Engine::new(scene(
         3,
         json!([
-            {"kind":"damage","recipient":"target","amount":100},
-            {"kind":"damage","recipient":"source","amount":100}
-        ]),
-    );
-    let mut long = s.ability_catalog.abilities[0].clone();
-    long.id = "long".into();
-    long.cast_ticks = 100;
-    long.effects = vec![Effect::Heal {
-        recipient: Recipient::Target,
-        amount: 1,
-    }];
-    s.ability_catalog.abilities.push(long);
-    for p in s
-        .entities
-        .iter_mut()
-        .filter(|e| e.body == Some(BodyKind::Player))
-    {
-        p.abilities.as_mut().unwrap().grants.push("long".into());
-    }
-    let mut e = Engine::new(s).unwrap();
+            {"id":"mixed","range":30,"stages":[
+                stage("t", "target", json!([influence(vec![amount("subtract", 100, None)])])),
+                stage("c", "caster", json!([influence(vec![amount("subtract", 100, None)])]))]},
+            {"id":"long","range":30,"activation":{"kind":"cast","ticks":100},"stages":[
+                {"id":"s","when":{"kind":"release"},"select":{"kind":"target"},
+                 "effects":[influence(vec![amount("add", 1, None)])]}]}]),
+    ))
+    .unwrap();
     for actor in ["partner1", "partner2"] {
-        e.execute(
-            Command::ActivateAbility {
-                actor: actor.into(),
-                slot: 2,
-                target: Some(actor.into()),
-            }
-            .into(),
-        )
-        .unwrap();
+        activate(&mut e, actor, "long", actor);
     }
     e.advance(1).unwrap();
     cast(&mut e, "partner1");
     let deaths = &e.simulation.vitality.state.deaths;
     assert_eq!(deaths.len(), 2);
     assert!(deaths[0].actor_instance.id() < deaths[1].actor_instance.id());
-    let causes: Vec<_> = deaths.iter().map(|d| (d.actor, d.effect_index)).collect();
-    assert!(causes.contains(&(slot(&e, "partner1") as u16, 0)));
-    assert!(causes.contains(&(slot(&e, "player") as u16, 1)));
-    assert!(e.simulation.abilities.state.casts[slot(&e, "partner1")].is_none());
-    assert!(e.simulation.abilities.state.casts[slot(&e, "partner2")].is_some());
+    let dead: Vec<_> = deaths.iter().map(|d| d.actor as usize).collect();
+    assert!(dead.contains(&slot(&e, "partner1")) && dead.contains(&slot(&e, "player")));
+    e.advance(1).unwrap();
+    let ev = events(&mut e);
+    let ended = |actor: &str| {
+        ev.iter().any(|x| {
+            x["actor"] == actor
+                && x["program"] == "long"
+                && matches!(x["kind"].as_str(), Some("cancelled" | "finished"))
+        })
+    };
+    assert!(ended("partner1"));
+    assert!(!ended("partner2"));
     verify(&e);
 }
 
 #[test]
-fn late_missing_target_resource_discards_cost_health_buff_noise_and_resource_writes() {
-    let mut s = scene(
+fn unaffordable_cost_refuses_the_activation_without_any_write() {
+    let mut e = Engine::new(scene(
         3,
-        json!([
-            {"kind":"resource","recipient":"source","resource":"energy","delta":-11},
-            {"kind":"damage","recipient":"target","amount":100},
-            {"kind":"apply_buff","recipient":"source","buff":"boost"},
-            {"kind":"noise","radius":4},
-            {"kind":"resource","recipient":"target","resource":"energy","delta":10}
-        ]),
-    );
-    s.entities
-        .iter_mut()
-        .find(|e| e.id == "partner1")
-        .unwrap()
-        .abilities = None;
-    let mut e = Engine::new(s).unwrap();
+        json!([{"id":"mixed","range":30,
+            "costs":[{"bar":"energy","units":{"kind":"literal","value":500}}],
+            "stages":[
+                stage("t", "target", json!([influence(vec![amount("subtract", 100, None)]),
+                    {"kind":"status","status":"boost"},
+                    {"kind":"stimulus","sound":{"radius":4}}])),
+                stage("c", "caster", json!([influence(vec![amount("subtract", 11, Some("energy"))])]))]}]),
+    ))
+    .unwrap();
+    let before = influence_state(&e);
     cast(&mut e, "partner1");
-    assert_eq!(
-        e.simulation
-            .abilities
-            .state
-            .receipts
-            .back()
-            .unwrap()
-            .outcome,
-        Outcome::MissingResource
+    let ev = events(&mut e);
+    assert!(
+        ev.iter()
+            .any(|x| x["kind"] == "rejected" && x["program"] == "mixed")
     );
-    assert_eq!(
-        e.simulation.abilities.state.balances[slot(&e, "player")][0],
-        100
-    );
+    assert!(!ev.iter().any(|x| x["kind"] == "activated"));
+    assert_eq!(level(&e, "player", "energy"), 100);
     assert_eq!(
         e.simulation.vitality.state.actors[slot(&e, "partner1")]
             .unwrap()
@@ -196,73 +216,35 @@ fn late_missing_target_resource_discards_cost_health_buff_noise_and_resource_wri
         100
     );
     assert!(e.simulation.vitality.state.deaths.is_empty());
-    assert!(e.simulation.abilities.state.buffs.active.is_empty());
-    assert_eq!(e.simulation.abilities.state.buffs.next_id, 1);
-    assert_eq!(e.simulation.abilities.state.emitted, 0);
+    assert_eq!(
+        before["holders"], influence_state(&e)["holders"],
+        "no bar changed"
+    );
     verify(&e);
 }
 
 #[test]
-fn eight_sparse_costs_and_eight_distinct_target_writes_fit_the_operation_budget() {
-    let mut s = scene(3, json!([]));
-    let resources: Vec<_> = (0..32)
-        .map(|i| json!({"id":format!("r{i}"),"scale":1}))
+fn eight_costs_and_eight_target_bars_each_apply_once() {
+    let costs: Vec<Value> = (8..16)
+        .map(|i| json!({"bar":format!("r{i}"),"units":{"kind":"literal","value":1}}))
         .collect();
-    s.ability_catalog.resources = serde_json::from_value(json!(resources)).unwrap();
-    s.ability_catalog.abilities[0].costs = serde_json::from_value(json!(
-        (24..32)
-            .map(|i| json!({"resource":format!("r{i}"),"units":1}))
-            .collect::<Vec<_>>()
+    let writes: Vec<Value> = (0..8)
+        .map(|i| amount("add", 1, Some(&format!("r{i}"))))
+        .collect();
+    let mut e = Engine::new(scene(
+        3,
+        json!([{"id":"mixed","range":30,"costs":costs,
+            "stages":[stage("t", "target", json!([influence(writes)]))]}]),
     ))
     .unwrap();
-    s.ability_catalog.abilities[0].effects = (0..8)
-        .map(|i| Effect::Resource {
-            recipient: Recipient::Target,
-            resource: format!("r{i}"),
-            delta: 1,
-        })
-        .collect();
-    for p in s
-        .entities
-        .iter_mut()
-        .filter(|e| e.body == Some(BodyKind::Player))
-    {
-        p.abilities.as_mut().unwrap().resources = serde_json::from_value(json!(
-            (0..8)
-                .chain(24..32)
-                .map(|i| json!({"resource":format!("r{i}"),"initial":100,"capacity":200}))
-                .collect::<Vec<_>>()
-        ))
-        .unwrap();
-    }
-    let mut e = Engine::new(s).unwrap();
     cast(&mut e, "partner1");
-    assert_eq!(
-        e.simulation
-            .abilities
-            .state
-            .receipts
-            .back()
-            .unwrap()
-            .outcome,
-        Outcome::Completed
-    );
-    let source = &e.simulation.abilities.state.balances[slot(&e, "player")];
-    assert!(source[24..].iter().all(|v| *v == 99));
-    assert!(source[..8].iter().all(|v| *v == 100));
-    assert!(source[8..24].iter().all(|v| *v == 0));
-    let target = &e.simulation.abilities.state.balances[slot(&e, "partner1")];
-    assert!(target[..8].iter().all(|v| *v == 101));
-    assert!(target[8..24].iter().all(|v| *v == 0));
-    assert!(target[24..].iter().all(|v| *v == 100));
-    let bystander = &e.simulation.abilities.state.balances[slot(&e, "partner2")];
-    assert!(
-        bystander[..8]
-            .iter()
-            .chain(&bystander[24..])
-            .all(|v| *v == 100)
-    );
-    assert!(bystander[8..24].iter().all(|v| *v == 0));
+    for i in 0..16 {
+        let bar = format!("r{i}");
+        let (source, target) = if i < 8 { (100, 101) } else { (99, 100) };
+        assert_eq!(level(&e, "player", &bar), source, "{bar}");
+        assert_eq!(level(&e, "partner1", &bar), target, "{bar}");
+        assert_eq!(level(&e, "partner2", &bar), 100, "{bar}");
+    }
     verify(&e);
 }
 
@@ -270,10 +252,9 @@ fn eight_sparse_costs_and_eight_distinct_target_writes_fit_the_operation_budget(
 fn offline_single_player_legacy_and_explicit_control_share_simulation_and_combat() {
     let s = scene(
         1,
-        json!([
-            {"kind":"damage","recipient":"target","amount":40},
-            {"kind":"resource","recipient":"source","resource":"energy","delta":3}
-        ]),
+        json!([{"id":"mixed","range":30,"stages":[
+            stage("t", "target", json!([influence(vec![amount("subtract", 40, None)])])),
+            stage("c", "caster", json!([influence(vec![amount("add", 3, Some("energy"))])]))]}]),
     );
     let mut local = Engine::new(s.clone()).unwrap();
     let mut controlled = Engine::new(s).unwrap();
@@ -308,14 +289,12 @@ fn offline_single_player_legacy_and_explicit_control_share_simulation_and_combat
         local.simulation.positions(),
         controlled.simulation.positions()
     );
-    assert_eq!(
-        local.simulation.abilities.state,
-        controlled.simulation.abilities.state
-    );
+    assert_eq!(influence_state(&local), influence_state(&controlled));
     assert_eq!(
         local.simulation.vitality.state,
         controlled.simulation.vitality.state
     );
+    assert_eq!(level(&local, "player", "energy"), 103);
     verify(&local);
     verify(&controlled);
 }

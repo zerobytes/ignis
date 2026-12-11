@@ -1,5 +1,5 @@
 {
-  "version": 40,
+  "version": 142,
   "name": "Procedural laboratory",
   "camera": {
     "position": [
@@ -78,13 +78,9 @@
             "priority": 2,
             "when": "always",
             "action": {
-              "kind": "use_ability",
+              "kind": "use_program",
               "slot": 1,
-              "retry_ticks": 30,
-              "policy": {
-                "vitality_below": null,
-                "approach": null
-              }
+              "retry_ticks": 30
             }
           },
           {
@@ -111,18 +107,6 @@
             "range": 12.0
           }
         }
-      },
-      "abilities": {
-        "resources": [
-          {
-            "resource": "energy",
-            "initial": 1000,
-            "capacity": 1000
-          }
-        ],
-        "grants": [
-          "own_half"
-        ]
       },
       "vitality": {
         "initial": 1000,
@@ -158,13 +142,9 @@
             "priority": 2,
             "when": "always",
             "action": {
-              "kind": "use_ability",
+              "kind": "use_program",
               "slot": 1,
-              "retry_ticks": 30,
-              "policy": {
-                "vitality_below": null,
-                "approach": null
-              }
+              "retry_ticks": 30
             }
           },
           {
@@ -191,18 +171,6 @@
             "range": 12.0
           }
         }
-      },
-      "abilities": {
-        "resources": [
-          {
-            "resource": "energy",
-            "initial": 1000,
-            "capacity": 1000
-          }
-        ],
-        "grants": [
-          "own_immune"
-        ]
       },
       "vitality": {
         "initial": 1000,
@@ -232,23 +200,6 @@
         0.08
       ],
       "body": "player",
-      "abilities": {
-        "resources": [
-          {
-            "resource": "energy",
-            "initial": 1000,
-            "capacity": 1000
-          }
-        ],
-        "grants": [
-          "mixed",
-          "projectile",
-          "periodic",
-          "power_self",
-          "clean",
-          "heal"
-        ]
-      },
       "vitality": {
         "initial": 1000,
         "maximum": 1000,
@@ -403,321 +354,579 @@
     "nodes": [],
     "links": []
   },
-  "ability_catalog": {
-    "attributes": {
-      "definitions": [],
-      "bases": [],
-      "buffs": [
-        {
-          "id": "half_ice",
-          "duration_ticks": 216000,
-          "reapply": "refresh",
-          "modifiers": [
-            {
-              "attribute": "combat.damage_received.multiplier",
-              "operation": {
-                "kind": "multiply",
-                "basis_points": 5000
-              },
-              "priority": 0,
-              "tags_all": [
-                "ice"
-              ],
-              "abilities": []
-            }
-          ],
-          "category": "resistance",
-          "dispellable": true
-        },
-        {
-          "id": "immune_ice",
-          "duration_ticks": 216000,
-          "reapply": "refresh",
-          "modifiers": [
-            {
-              "attribute": "combat.damage_received.multiplier",
-              "operation": {
-                "kind": "multiply",
-                "basis_points": 0
-              },
-              "priority": 0,
-              "tags_all": [
-                "ice"
-              ],
-              "abilities": []
-            }
-          ],
-          "category": "resistance",
-          "dispellable": true
-        },
-        {
-          "id": "power",
-          "duration_ticks": 600,
-          "reapply": "refresh",
-          "modifiers": [
-            {
-              "attribute": "combat.damage_dealt.multiplier",
-              "operation": {
-                "kind": "multiply",
-                "basis_points": 12500
-              },
-              "priority": 0,
-              "tags_all": [
-                "fire"
-              ],
-              "abilities": []
-            }
-          ],
-          "category": "power",
-          "dispellable": true
-        }
-      ],
-      "tags": [
-        "fire",
-        "ice",
-        "magical",
-        "theme"
-      ]
-    },
-    "resources": [
+  "influence": {
+    "version": 4,
+    "bars": [
       {
         "id": "energy",
-        "scale": 1
+        "capacity": 1000,
+        "initial": 1000
+      },
+      {
+        "id": "vida",
+        "storage": {
+          "kind": "vitality"
+        }
       }
     ],
-    "abilities": [
+    "profiles": [
       {
-        "tags": [
-          "theme"
+        "id": "energy_vida",
+        "bars": [
+          "energy",
+          "vida"
         ],
+        "default_bar": "vida",
+        "reception": [
+          {
+            "nature": "dano",
+            "polarity": "subtract",
+            "operation": {
+              "op": "scale",
+              "target": "dano_recebido",
+              "instigator": "dano_causado"
+            }
+          },
+          {
+            "nature": "dano.fire",
+            "polarity": "subtract",
+            "operation": {
+              "op": "scale",
+              "target": "dano_recebido_fire",
+              "instigator": "dano_causado_fire"
+            }
+          },
+          {
+            "nature": "dano.ice",
+            "polarity": "subtract",
+            "operation": {
+              "op": "scale",
+              "target": "dano_recebido_ice",
+              "instigator": "dano_causado_ice"
+            }
+          }
+        ],
+        "attributes": {
+          "dano_causado": 1.0,
+          "dano_causado_fire": 1.0,
+          "dano_causado_ice": 1.0,
+          "dano_recebido": 1.0,
+          "dano_recebido_fire": 1.0,
+          "dano_recebido_ice": 1.0
+        }
+      },
+      {
+        "id": "vida",
+        "bars": [
+          "vida"
+        ],
+        "default_bar": "vida",
+        "reception": [
+          {
+            "nature": "dano",
+            "polarity": "subtract",
+            "operation": {
+              "op": "scale",
+              "target": "dano_recebido",
+              "instigator": "dano_causado"
+            }
+          },
+          {
+            "nature": "dano.fire",
+            "polarity": "subtract",
+            "operation": {
+              "op": "scale",
+              "target": "dano_recebido_fire",
+              "instigator": "dano_causado_fire"
+            }
+          },
+          {
+            "nature": "dano.ice",
+            "polarity": "subtract",
+            "operation": {
+              "op": "scale",
+              "target": "dano_recebido_ice",
+              "instigator": "dano_causado_ice"
+            }
+          }
+        ],
+        "attributes": {
+          "dano_causado": 1.0,
+          "dano_causado_fire": 1.0,
+          "dano_causado_ice": 1.0,
+          "dano_recebido": 1.0,
+          "dano_recebido_fire": 1.0,
+          "dano_recebido_ice": 1.0
+        }
+      }
+    ],
+    "holders": [
+      {
+        "subject": {
+          "kind": "entity",
+          "id": "half_ice"
+        },
+        "profile": "energy_vida"
+      },
+      {
+        "subject": {
+          "kind": "entity",
+          "id": "immune_ice"
+        },
+        "profile": "energy_vida"
+      },
+      {
+        "subject": {
+          "kind": "entity",
+          "id": "player"
+        },
+        "profile": "energy_vida"
+      },
+      {
+        "subject": {
+          "kind": "entity",
+          "id": "unprotected"
+        },
+        "profile": "vida"
+      }
+    ],
+    "natures": [
+      "dano",
+      "cura",
+      "recurso",
+      "dano.fire",
+      "dano.magical",
+      "dano.ice"
+    ]
+  },
+  "programs": {
+    "version": 16,
+    "programs": [
+      {
         "id": "mixed",
-        "selection": "actor",
         "range": 12.0,
-        "relation": null,
-        "cast_ticks": 0,
-        "cooldown_ticks": 0,
+        "tags": [
+          "theme"
+        ],
         "costs": [
           {
-            "resource": "energy",
-            "units": 5
+            "bar": "energy",
+            "units": {
+              "kind": "literal",
+              "value": 5
+            }
           }
         ],
-        "effects": [
+        "stages": [
           {
-            "kind": "damage_components",
-            "recipient": "target",
-            "components": [
+            "id": "alvo",
+            "select": {
+              "kind": "target"
+            },
+            "effects": [
               {
-                "amount": 40,
-                "tags": [
-                  "fire",
-                  "magical"
-                ]
-              },
-              {
-                "amount": 60,
-                "tags": [
-                  "ice",
-                  "magical"
+                "kind": "influence",
+                "components": [
+                  {
+                    "natures": [
+                      "dano",
+                      "dano.fire",
+                      "dano.magical"
+                    ],
+                    "polarity": "subtract",
+                    "amount": {
+                      "kind": "literal",
+                      "value": 40
+                    }
+                  },
+                  {
+                    "natures": [
+                      "dano",
+                      "dano.ice",
+                      "dano.magical"
+                    ],
+                    "polarity": "subtract",
+                    "amount": {
+                      "kind": "literal",
+                      "value": 60
+                    }
+                  }
                 ]
               }
             ]
           }
-        ],
-        "requires_below": null
+        ]
       },
       {
-        "tags": [
-          "theme"
-        ],
-        "delivery": {
-          "kind": "projectile",
-          "speed": 8.0,
-          "half_extent": 0.1,
-          "max_distance": 20.0
-        },
         "id": "projectile",
-        "selection": "actor",
         "range": 12.0,
-        "relation": null,
-        "cast_ticks": 0,
-        "cooldown_ticks": 0,
-        "costs": [
-          {
-            "resource": "energy",
-            "units": 5
-          }
-        ],
-        "effects": [
-          {
-            "kind": "damage_components",
-            "recipient": "target",
-            "components": [
-              {
-                "amount": 40,
-                "tags": [
-                  "fire",
-                  "magical"
-                ]
-              },
-              {
-                "amount": 60,
-                "tags": [
-                  "ice",
-                  "magical"
-                ]
-              }
-            ]
-          }
-        ],
-        "requires_below": null
-      },
-      {
         "tags": [
           "theme"
         ],
-        "periodic": {
-          "interval_ticks": 60,
-          "pulses": 3,
-          "reapply": "refresh"
-        },
-        "id": "periodic",
-        "selection": "actor",
-        "range": 12.0,
-        "relation": null,
-        "cast_ticks": 0,
-        "cooldown_ticks": 0,
         "costs": [
           {
-            "resource": "energy",
-            "units": 5
+            "bar": "energy",
+            "units": {
+              "kind": "literal",
+              "value": 5
+            }
           }
         ],
-        "effects": [
+        "stages": [
           {
-            "kind": "damage_components",
-            "recipient": "target",
-            "components": [
-              {
-                "amount": 40,
-                "tags": [
-                  "fire",
-                  "magical"
-                ]
+            "id": "voo",
+            "select": {
+              "kind": "direction"
+            },
+            "carrier": {
+              "kind": "body",
+              "template": "proj_projectile",
+              "speed": {
+                "kind": "literal",
+                "value": 8.0
               },
+              "offset": [
+                0,
+                0.5,
+                0.4
+              ]
+            },
+            "effects": [],
+            "next": [
+              "acerto"
+            ]
+          },
+          {
+            "id": "acerto",
+            "when": {
+              "kind": "impact",
+              "hit": "actor"
+            },
+            "select": {
+              "kind": "inherit"
+            },
+            "effects": [
               {
-                "amount": 60,
-                "tags": [
-                  "ice",
-                  "magical"
+                "kind": "influence",
+                "components": [
+                  {
+                    "natures": [
+                      "dano",
+                      "dano.fire",
+                      "dano.magical"
+                    ],
+                    "polarity": "subtract",
+                    "amount": {
+                      "kind": "literal",
+                      "value": 40
+                    }
+                  },
+                  {
+                    "natures": [
+                      "dano",
+                      "dano.ice",
+                      "dano.magical"
+                    ],
+                    "polarity": "subtract",
+                    "amount": {
+                      "kind": "literal",
+                      "value": 60
+                    }
+                  }
                 ]
               }
             ]
           }
+        ]
+      },
+      {
+        "id": "periodic",
+        "range": 12.0,
+        "tags": [
+          "theme"
         ],
-        "requires_below": null
+        "costs": [
+          {
+            "bar": "energy",
+            "units": {
+              "kind": "literal",
+              "value": 5
+            }
+          }
+        ],
+        "stages": [
+          {
+            "id": "alvo",
+            "select": {
+              "kind": "target"
+            },
+            "effects": [
+              {
+                "kind": "status",
+                "status": "periodic_periodo"
+              }
+            ]
+          }
+        ]
       },
       {
         "id": "power_self",
-        "selection": "self_actor",
-        "range": 0.0,
-        "relation": null,
-        "cast_ticks": 0,
-        "cooldown_ticks": 0,
+        "range": 0.1,
         "costs": [
           {
-            "resource": "energy",
-            "units": 5
+            "bar": "energy",
+            "units": {
+              "kind": "literal",
+              "value": 5
+            }
           }
         ],
-        "effects": [
+        "stages": [
           {
-            "kind": "apply_buff",
-            "recipient": "target",
-            "buff": "power"
+            "id": "alvo",
+            "select": {
+              "kind": "caster"
+            },
+            "effects": [
+              {
+                "kind": "status",
+                "status": "power"
+              }
+            ]
           }
-        ],
-        "requires_below": null
+        ]
       },
       {
         "id": "clean",
-        "selection": "actor",
         "range": 12.0,
-        "relation": null,
-        "cast_ticks": 0,
-        "cooldown_ticks": 0,
         "costs": [
           {
-            "resource": "energy",
-            "units": 5
+            "bar": "energy",
+            "units": {
+              "kind": "literal",
+              "value": 5
+            }
           }
         ],
-        "effects": [
+        "stages": [
           {
-            "kind": "dispel",
-            "recipient": "target",
-            "category": "power",
-            "max_instances": 8,
-            "require_match": true
+            "id": "alvo",
+            "select": {
+              "kind": "target"
+            },
+            "effects": [
+              {
+                "kind": "dispel",
+                "tags": [
+                  "power"
+                ],
+                "max": 8
+              }
+            ]
           }
-        ],
-        "requires_below": null
+        ]
       },
       {
         "id": "heal",
-        "selection": "actor",
         "range": 12.0,
-        "relation": null,
-        "cast_ticks": 0,
-        "cooldown_ticks": 0,
         "costs": [
           {
-            "resource": "energy",
-            "units": 5
+            "bar": "energy",
+            "units": {
+              "kind": "literal",
+              "value": 5
+            }
           }
         ],
-        "effects": [
+        "stages": [
           {
-            "kind": "heal",
-            "recipient": "target",
-            "amount": 500
+            "id": "alvo",
+            "select": {
+              "kind": "target"
+            },
+            "effects": [
+              {
+                "kind": "influence",
+                "components": [
+                  {
+                    "natures": [
+                      "cura"
+                    ],
+                    "polarity": "add",
+                    "amount": {
+                      "kind": "literal",
+                      "value": 500
+                    }
+                  }
+                ]
+              }
+            ]
           }
-        ],
-        "requires_below": null
+        ]
       },
       {
         "id": "own_half",
-        "selection": "self_actor",
-        "range": 0.0,
-        "relation": null,
-        "cast_ticks": 0,
-        "cooldown_ticks": 3600,
-        "costs": [],
-        "effects": [
+        "range": 0.1,
+        "cooldown": {
+          "ticks": 3600
+        },
+        "stages": [
           {
-            "kind": "apply_buff",
-            "recipient": "target",
-            "buff": "half_ice"
+            "id": "alvo",
+            "select": {
+              "kind": "caster"
+            },
+            "effects": [
+              {
+                "kind": "status",
+                "status": "half_ice"
+              }
+            ]
           }
-        ],
-        "requires_below": null
+        ]
       },
       {
         "id": "own_immune",
-        "selection": "self_actor",
-        "range": 0.0,
-        "relation": null,
-        "cast_ticks": 0,
-        "cooldown_ticks": 3600,
-        "costs": [],
-        "effects": [
+        "range": 0.1,
+        "cooldown": {
+          "ticks": 3600
+        },
+        "stages": [
           {
-            "kind": "apply_buff",
-            "recipient": "target",
-            "buff": "immune_ice"
+            "id": "alvo",
+            "select": {
+              "kind": "caster"
+            },
+            "effects": [
+              {
+                "kind": "status",
+                "status": "immune_ice"
+              }
+            ]
           }
+        ]
+      }
+    ],
+    "grants": [
+      {
+        "entity": "half_ice",
+        "programs": [
+          "own_half"
+        ]
+      },
+      {
+        "entity": "immune_ice",
+        "programs": [
+          "own_immune"
+        ]
+      },
+      {
+        "entity": "player",
+        "programs": [
+          "mixed",
+          "projectile",
+          "periodic",
+          "power_self",
+          "clean",
+          "heal"
+        ]
+      }
+    ],
+    "statuses": [
+      {
+        "id": "periodic_periodo",
+        "tags": [],
+        "duration_ticks": 180,
+        "pulse": {
+          "every_ticks": 60,
+          "components": [
+            {
+              "natures": [
+                "dano",
+                "dano.fire",
+                "dano.magical"
+              ],
+              "polarity": "subtract",
+              "amount": {
+                "kind": "literal",
+                "value": 40
+              }
+            },
+            {
+              "natures": [
+                "dano",
+                "dano.ice",
+                "dano.magical"
+              ],
+              "polarity": "subtract",
+              "amount": {
+                "kind": "literal",
+                "value": 60
+              }
+            }
+          ]
+        }
+      },
+      {
+        "id": "power",
+        "tags": [
+          "power"
         ],
-        "requires_below": null
+        "duration_ticks": 600,
+        "modifiers": [
+          {
+            "attribute": "dano_causado_fire",
+            "multiply": 1.25
+          }
+        ]
+      },
+      {
+        "id": "half_ice",
+        "tags": [
+          "resistance"
+        ],
+        "duration_ticks": 216000,
+        "modifiers": [
+          {
+            "attribute": "dano_recebido_ice",
+            "multiply": 0.5
+          }
+        ]
+      },
+      {
+        "id": "immune_ice",
+        "tags": [
+          "resistance"
+        ],
+        "duration_ticks": 216000,
+        "modifiers": [
+          {
+            "attribute": "dano_recebido_ice",
+            "multiply": 0.0
+          }
+        ]
+      }
+    ]
+  },
+  "mechanics": {
+    "version": 2,
+    "body_templates": [
+      {
+        "id": "proj_projectile",
+        "representation": "point",
+        "shape": {
+          "kind": "sphere",
+          "radius": 0.1
+        },
+        "mass_kg": 0.2,
+        "gravity_scale": 0.0,
+        "remove_on_impact": true,
+        "lifetime_ticks": 150,
+        "color": [
+          1,
+          0.8,
+          0.3
+        ]
       }
     ]
   }

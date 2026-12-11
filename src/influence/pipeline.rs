@@ -234,6 +234,10 @@ pub struct Ctx<'a> {
     pub hooks: &'a dyn Hooks,
     /// Current value of one of the target's bars (for layers).
     pub read_bar: &'a dyn Fn(u16) -> Option<i64>,
+    /// Live attributes (profile, holder overrides and statuses) of the target
+    /// and of the instigator, when known.
+    pub target_attributes: Option<&'a std::collections::BTreeMap<String, f64>>,
+    pub instigator_attributes: Option<&'a std::collections::BTreeMap<String, f64>>,
 }
 
 /// Run the transform stages in the compiled order.

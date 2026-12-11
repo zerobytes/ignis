@@ -1343,6 +1343,31 @@ necessidade sobe ou desce a barra no intervalo dela, e um ator sem a barra conta
 
 Checkpoint nativo e save portátil feitos no meio do lançamento, e o replay, conferem.
 
+## Cenas antigas convertidas — Marco 25
+
+As 36 cenas que ainda usavam o catálogo plano de habilidades agora usam programas (versão 16) e
+a influência:
+
+- cada recurso vira uma barra; a vida, a barra `vida` (vitalidade); custos e efeitos de recurso
+  usam a barra;
+- dano vira influência da natureza `dano` (com `dano.<tag>` para cada tag de componente), cura,
+  da natureza `cura`;
+- buffs viram status; seus multiplicadores de dano recebido e causado viram `modifiers` sobre os
+  atributos `dano_recebido` e `dano_causado` (ou `dano_recebido_<tag>`), lidos pela recepção
+  `scale` da influência versão 4;
+- periódicos viram status com `pulse`; projéteis, corpos da mecânica; áreas, consultas (com
+  `line_of_sight` quando havia oclusão); áreas persistentes, `volume` ou `aura`; canais,
+  `activation channel`; lançamentos, `activation cast`; ruído, o efeito `stimulus`;
+- `use_ability` vira `use_program`, com a mesma política.
+
+`grants` e `controls` aceitam um modelo de NPC (`npc_templates`) no lugar de uma entidade: quem
+nasce do modelo recebe os programas e os slots dele, a menos que tenha os seus. A ativação aceita
+também a referência de instância (`ignis:<escopo>:<instância>`) como ator ou alvo, como os
+demais comandos.
+
+As suítes que usavam habilidades só de passagem (transações locais, saves, checkpoint, navegação,
+geradores, nascimento, população, apresentação, identidade e cooperação) usam programas.
+
 ## MCP
 
 `programs {operation}`:

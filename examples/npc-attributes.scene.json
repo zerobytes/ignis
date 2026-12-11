@@ -1,5 +1,5 @@
 {
-  "version": 38,
+  "version": 142,
   "name": "Procedural laboratory",
   "camera": {
     "position": [
@@ -56,12 +56,11 @@
             "priority": 2,
             "when": "always",
             "action": {
-              "kind": "use_ability",
+              "kind": "use_program",
               "slot": 1,
               "retry_ticks": 30,
               "policy": {
-                "vitality_below": null,
-                "approach": null
+                "require_dispel_match": true
               }
             }
           },
@@ -89,18 +88,6 @@
             "range": 12.0
           }
         }
-      },
-      "abilities": {
-        "resources": [
-          {
-            "resource": "energy",
-            "initial": 1000,
-            "capacity": 1000
-          }
-        ],
-        "grants": [
-          "antidote"
-        ]
       },
       "vitality": {
         "initial": 1000,
@@ -137,13 +124,9 @@
             "priority": 2,
             "when": "always",
             "action": {
-              "kind": "use_ability",
+              "kind": "use_program",
               "slot": 1,
-              "retry_ticks": 30,
-              "policy": {
-                "vitality_below": null,
-                "approach": null
-              }
+              "retry_ticks": 30
             }
           },
           {
@@ -170,18 +153,6 @@
             "range": 12.0
           }
         }
-      },
-      "abilities": {
-        "resources": [
-          {
-            "resource": "energy",
-            "initial": 1000,
-            "capacity": 1000
-          }
-        ],
-        "grants": [
-          "fire"
-        ]
       },
       "vitality": {
         "initial": 1000,
@@ -240,13 +211,9 @@
             "priority": 2,
             "when": "always",
             "action": {
-              "kind": "use_ability",
+              "kind": "use_program",
               "slot": 1,
-              "retry_ticks": 30,
-              "policy": {
-                "vitality_below": null,
-                "approach": null
-              }
+              "retry_ticks": 30
             }
           },
           {
@@ -273,18 +240,6 @@
             "range": 12.0
           }
         }
-      },
-      "abilities": {
-        "resources": [
-          {
-            "resource": "energy",
-            "initial": 1000,
-            "capacity": 1000
-          }
-        ],
-        "grants": [
-          "ice"
-        ]
       },
       "vitality": {
         "initial": 1000,
@@ -321,13 +276,9 @@
             "priority": 2,
             "when": "always",
             "action": {
-              "kind": "use_ability",
+              "kind": "use_program",
               "slot": 1,
-              "retry_ticks": 30,
-              "policy": {
-                "vitality_below": null,
-                "approach": null
-              }
+              "retry_ticks": 30
             }
           },
           {
@@ -354,18 +305,6 @@
             "range": 12.0
           }
         }
-      },
-      "abilities": {
-        "resources": [
-          {
-            "resource": "energy",
-            "initial": 1000,
-            "capacity": 1000
-          }
-        ],
-        "grants": [
-          "cut"
-        ]
       },
       "vitality": {
         "initial": 1000,
@@ -395,23 +334,6 @@
         0.08
       ],
       "body": "player",
-      "abilities": {
-        "resources": [
-          {
-            "resource": "energy",
-            "initial": 1000,
-            "capacity": 1000
-          }
-        ],
-        "grants": [
-          "focus",
-          "polar",
-          "immune",
-          "channel",
-          "poison",
-          "clean"
-        ]
-      },
       "vitality": {
         "initial": 100,
         "maximum": 200,
@@ -511,394 +433,660 @@
     "nodes": [],
     "links": []
   },
-  "ability_catalog": {
-    "attributes": {
-      "definitions": [
-        {
-          "key": "craft.temperature",
-          "default": {
-            "kind": "number",
-            "units": 10000
-          },
-          "minimum": 0,
-          "maximum": 100000
-        }
-      ],
-      "bases": [
-        {
-          "entity": "floor",
-          "attribute": "craft.temperature",
-          "value": {
-            "kind": "number",
-            "units": 20000
-          }
-        }
-      ],
-      "buffs": [
-        {
-          "id": "focus",
-          "duration_ticks": 600,
-          "reapply": "refresh",
-          "modifiers": [
-            {
-              "attribute": "ability.interruptible",
-              "operation": {
-                "kind": "set",
-                "value": {
-                  "kind": "bool",
-                  "value": false
-                }
-              },
-              "priority": 0,
-              "tags_all": [],
-              "abilities": []
-            },
-            {
-              "attribute": "effect.dispellable",
-              "operation": {
-                "kind": "set",
-                "value": {
-                  "kind": "bool",
-                  "value": false
-                }
-              },
-              "priority": 0,
-              "tags_all": [
-                "poison"
-              ],
-              "abilities": []
-            },
-            {
-              "attribute": "craft.temperature",
-              "operation": {
-                "kind": "add",
-                "units": 5000
-              },
-              "priority": 0,
-              "tags_all": [],
-              "abilities": []
-            }
-          ],
-          "category": "enhancement",
-          "dispellable": true
-        },
-        {
-          "id": "polar",
-          "duration_ticks": 600,
-          "reapply": "refresh",
-          "modifiers": [
-            {
-              "attribute": "combat.damage_received.multiplier",
-              "operation": {
-                "kind": "multiply",
-                "basis_points": 0
-              },
-              "priority": 0,
-              "tags_all": [
-                "ice"
-              ],
-              "abilities": []
-            },
-            {
-              "attribute": "combat.damage_received.multiplier",
-              "operation": {
-                "kind": "multiply",
-                "basis_points": 15000
-              },
-              "priority": 0,
-              "tags_all": [
-                "fire"
-              ],
-              "abilities": []
-            }
-          ],
-          "category": "enhancement",
-          "dispellable": true
-        },
-        {
-          "id": "immune",
-          "duration_ticks": 600,
-          "reapply": "refresh",
-          "modifiers": [
-            {
-              "attribute": "combat.damage_received.multiplier",
-              "operation": {
-                "kind": "multiply",
-                "basis_points": 0
-              },
-              "priority": 0,
-              "tags_all": [],
-              "abilities": []
-            }
-          ],
-          "category": "enhancement",
-          "dispellable": true
-        }
-      ],
-      "tags": []
-    },
-    "resources": [
+  "influence": {
+    "version": 4,
+    "bars": [
       {
         "id": "energy",
-        "scale": 1
+        "capacity": 1000,
+        "initial": 1000
+      },
+      {
+        "id": "vida",
+        "storage": {
+          "kind": "vitality"
+        }
       }
     ],
-    "abilities": [
+    "profiles": [
+      {
+        "id": "energy_vida",
+        "bars": [
+          "energy",
+          "vida"
+        ],
+        "default_bar": "vida",
+        "reception": [
+          {
+            "nature": "dano",
+            "polarity": "subtract",
+            "operation": {
+              "op": "scale",
+              "target": "dano_recebido",
+              "instigator": "dano_causado"
+            }
+          },
+          {
+            "nature": "dano.fire",
+            "polarity": "subtract",
+            "operation": {
+              "op": "scale",
+              "target": "dano_recebido_fire",
+              "instigator": "dano_causado_fire"
+            }
+          },
+          {
+            "nature": "dano.ice",
+            "polarity": "subtract",
+            "operation": {
+              "op": "scale",
+              "target": "dano_recebido_ice",
+              "instigator": "dano_causado_ice"
+            }
+          }
+        ],
+        "attributes": {
+          "dano_causado": 1.0,
+          "dano_causado_fire": 1.0,
+          "dano_causado_ice": 1.0,
+          "dano_recebido": 1.0,
+          "dano_recebido_fire": 1.0,
+          "dano_recebido_ice": 1.0
+        }
+      }
+    ],
+    "holders": [
+      {
+        "subject": {
+          "kind": "entity",
+          "id": "cleanser"
+        },
+        "profile": "energy_vida"
+      },
+      {
+        "subject": {
+          "kind": "entity",
+          "id": "fire_caster"
+        },
+        "profile": "energy_vida"
+      },
+      {
+        "subject": {
+          "kind": "entity",
+          "id": "ice_caster"
+        },
+        "profile": "energy_vida"
+      },
+      {
+        "subject": {
+          "kind": "entity",
+          "id": "interrupter"
+        },
+        "profile": "energy_vida"
+      },
+      {
+        "subject": {
+          "kind": "entity",
+          "id": "player"
+        },
+        "profile": "energy_vida"
+      }
+    ],
+    "natures": [
+      "dano",
+      "cura",
+      "recurso",
+      "dano.ice",
+      "dano.fire"
+    ]
+  },
+  "programs": {
+    "version": 16,
+    "programs": [
       {
         "id": "focus",
-        "selection": "self_actor",
-        "range": 0.0,
-        "relation": null,
-        "cast_ticks": 0,
-        "cooldown_ticks": 0,
+        "range": 0.1,
         "costs": [
           {
-            "resource": "energy",
-            "units": 5
+            "bar": "energy",
+            "units": {
+              "kind": "literal",
+              "value": 5
+            }
           }
         ],
-        "effects": [
+        "stages": [
           {
-            "kind": "apply_buff",
-            "recipient": "target",
-            "buff": "focus"
+            "id": "alvo",
+            "select": {
+              "kind": "caster"
+            },
+            "effects": [
+              {
+                "kind": "status",
+                "status": "focus"
+              }
+            ]
           }
-        ],
-        "requires_below": null
+        ]
       },
       {
         "id": "polar",
-        "selection": "self_actor",
-        "range": 0.0,
-        "relation": null,
-        "cast_ticks": 0,
-        "cooldown_ticks": 0,
+        "range": 0.1,
         "costs": [
           {
-            "resource": "energy",
-            "units": 5
+            "bar": "energy",
+            "units": {
+              "kind": "literal",
+              "value": 5
+            }
           }
         ],
-        "effects": [
+        "stages": [
           {
-            "kind": "apply_buff",
-            "recipient": "target",
-            "buff": "polar"
+            "id": "alvo",
+            "select": {
+              "kind": "caster"
+            },
+            "effects": [
+              {
+                "kind": "status",
+                "status": "polar"
+              }
+            ]
           }
-        ],
-        "requires_below": null
+        ]
       },
       {
         "id": "immune",
-        "selection": "self_actor",
-        "range": 0.0,
-        "relation": null,
-        "cast_ticks": 0,
-        "cooldown_ticks": 0,
+        "range": 0.1,
         "costs": [
           {
-            "resource": "energy",
-            "units": 5
+            "bar": "energy",
+            "units": {
+              "kind": "literal",
+              "value": 5
+            }
           }
         ],
-        "effects": [
+        "stages": [
           {
-            "kind": "apply_buff",
-            "recipient": "target",
-            "buff": "immune"
+            "id": "alvo",
+            "select": {
+              "kind": "caster"
+            },
+            "effects": [
+              {
+                "kind": "status",
+                "status": "immune"
+              }
+            ]
           }
-        ],
-        "requires_below": null
+        ]
       },
       {
-        "channel": {
-          "interval_ticks": 60,
-          "pulses": 10,
-          "cost_mode": "on_start"
-        },
         "id": "channel",
-        "selection": "self_actor",
-        "range": 0.0,
-        "relation": null,
-        "cast_ticks": 30,
-        "cooldown_ticks": 60,
+        "range": 0.1,
+        "cooldown": {
+          "ticks": 60
+        },
+        "activation": {
+          "kind": "channel",
+          "pulse_ticks": 60,
+          "max_ticks": 600
+        },
         "costs": [
           {
-            "resource": "energy",
-            "units": 5
+            "bar": "energy",
+            "units": {
+              "kind": "literal",
+              "value": 5
+            }
           }
         ],
-        "effects": [
+        "stages": [
           {
-            "kind": "heal",
-            "recipient": "target",
-            "amount": 10
+            "id": "alvo",
+            "select": {
+              "kind": "caster"
+            },
+            "effects": [
+              {
+                "kind": "influence",
+                "components": [
+                  {
+                    "natures": [
+                      "cura"
+                    ],
+                    "polarity": "add",
+                    "amount": {
+                      "kind": "literal",
+                      "value": 10
+                    }
+                  }
+                ]
+              }
+            ],
+            "when": {
+              "kind": "pulse"
+            }
           }
-        ],
-        "requires_below": null
+        ]
       },
       {
+        "id": "poison",
+        "range": 12.0,
         "tags": [
           "poison"
         ],
-        "periodic_category": "poison",
-        "periodic": {
-          "interval_ticks": 60,
-          "pulses": 12,
-          "reapply": "refresh"
+        "cooldown": {
+          "ticks": 30
         },
-        "id": "poison",
-        "selection": "actor",
-        "range": 12.0,
-        "relation": null,
-        "cast_ticks": 0,
-        "cooldown_ticks": 30,
         "costs": [
           {
-            "resource": "energy",
-            "units": 5
+            "bar": "energy",
+            "units": {
+              "kind": "literal",
+              "value": 5
+            }
           }
         ],
-        "effects": [
+        "stages": [
           {
-            "kind": "damage",
-            "recipient": "target",
-            "amount": 5
+            "id": "alvo",
+            "select": {
+              "kind": "target"
+            },
+            "effects": [
+              {
+                "kind": "status",
+                "status": "poison_periodo"
+              }
+            ]
           }
-        ],
-        "requires_below": null
+        ]
       },
       {
         "id": "clean",
-        "selection": "self_actor",
-        "range": 0.0,
-        "relation": null,
-        "cast_ticks": 0,
-        "cooldown_ticks": 0,
+        "range": 0.1,
         "costs": [
           {
-            "resource": "energy",
-            "units": 5
+            "bar": "energy",
+            "units": {
+              "kind": "literal",
+              "value": 5
+            }
           }
         ],
-        "effects": [
+        "stages": [
           {
-            "kind": "dispel",
-            "recipient": "target",
-            "category": "enhancement",
-            "max_instances": 8,
-            "require_match": true
+            "id": "alvo",
+            "select": {
+              "kind": "caster"
+            },
+            "effects": [
+              {
+                "kind": "dispel",
+                "tags": [
+                  "enhancement"
+                ],
+                "max": 8
+              }
+            ]
           }
-        ],
-        "requires_below": null
+        ]
       },
       {
+        "id": "fire",
+        "range": 12.0,
         "tags": [
           "fire"
         ],
-        "delivery": {
-          "kind": "projectile",
-          "speed": 6.0,
-          "half_extent": 0.1,
-          "max_distance": 20.0
+        "cooldown": {
+          "ticks": 90
         },
-        "id": "fire",
-        "selection": "actor",
-        "range": 12.0,
-        "relation": null,
-        "cast_ticks": 30,
-        "cooldown_ticks": 90,
+        "activation": {
+          "kind": "cast",
+          "ticks": 30
+        },
         "costs": [
           {
-            "resource": "energy",
-            "units": 5
+            "bar": "energy",
+            "units": {
+              "kind": "literal",
+              "value": 5
+            }
           }
         ],
-        "effects": [
+        "stages": [
           {
-            "kind": "damage",
-            "recipient": "target",
-            "amount": 3
+            "id": "voo",
+            "select": {
+              "kind": "direction"
+            },
+            "carrier": {
+              "kind": "body",
+              "template": "proj_fire",
+              "speed": {
+                "kind": "literal",
+                "value": 6.0
+              },
+              "offset": [
+                0,
+                0.5,
+                0.4
+              ]
+            },
+            "effects": [],
+            "next": [
+              "acerto"
+            ],
+            "when": {
+              "kind": "release"
+            }
+          },
+          {
+            "id": "acerto",
+            "when": {
+              "kind": "impact",
+              "hit": "actor"
+            },
+            "select": {
+              "kind": "inherit"
+            },
+            "effects": [
+              {
+                "kind": "influence",
+                "components": [
+                  {
+                    "natures": [
+                      "dano"
+                    ],
+                    "polarity": "subtract",
+                    "amount": {
+                      "kind": "literal",
+                      "value": 3
+                    }
+                  }
+                ]
+              }
+            ]
           }
-        ],
-        "requires_below": null
+        ]
       },
       {
+        "id": "ice",
+        "range": 12.0,
         "tags": [
           "ice"
         ],
-        "delivery": {
-          "kind": "projectile",
-          "speed": 6.0,
-          "half_extent": 0.1,
-          "max_distance": 20.0
+        "cooldown": {
+          "ticks": 90
         },
-        "id": "ice",
-        "selection": "actor",
-        "range": 12.0,
-        "relation": null,
-        "cast_ticks": 30,
-        "cooldown_ticks": 90,
+        "activation": {
+          "kind": "cast",
+          "ticks": 30
+        },
         "costs": [
           {
-            "resource": "energy",
-            "units": 5
+            "bar": "energy",
+            "units": {
+              "kind": "literal",
+              "value": 5
+            }
           }
         ],
-        "effects": [
+        "stages": [
           {
-            "kind": "damage",
-            "recipient": "target",
-            "amount": 3
+            "id": "voo",
+            "select": {
+              "kind": "direction"
+            },
+            "carrier": {
+              "kind": "body",
+              "template": "proj_ice",
+              "speed": {
+                "kind": "literal",
+                "value": 6.0
+              },
+              "offset": [
+                0,
+                0.5,
+                0.4
+              ]
+            },
+            "effects": [],
+            "next": [
+              "acerto"
+            ],
+            "when": {
+              "kind": "release"
+            }
+          },
+          {
+            "id": "acerto",
+            "when": {
+              "kind": "impact",
+              "hit": "actor"
+            },
+            "select": {
+              "kind": "inherit"
+            },
+            "effects": [
+              {
+                "kind": "influence",
+                "components": [
+                  {
+                    "natures": [
+                      "dano"
+                    ],
+                    "polarity": "subtract",
+                    "amount": {
+                      "kind": "literal",
+                      "value": 3
+                    }
+                  }
+                ]
+              }
+            ]
           }
-        ],
-        "requires_below": null
+        ]
       },
       {
         "id": "cut",
-        "selection": "actor",
         "range": 12.0,
-        "relation": null,
-        "cast_ticks": 0,
-        "cooldown_ticks": 120,
+        "cooldown": {
+          "ticks": 120
+        },
         "costs": [
           {
-            "resource": "energy",
-            "units": 5
+            "bar": "energy",
+            "units": {
+              "kind": "literal",
+              "value": 5
+            }
           }
         ],
-        "effects": [
+        "stages": [
           {
-            "kind": "interrupt",
-            "recipient": "target",
-            "require_active": true
+            "id": "alvo",
+            "select": {
+              "kind": "target"
+            },
+            "effects": [
+              {
+                "kind": "interrupt"
+              }
+            ]
           }
-        ],
-        "requires_below": null
+        ]
       },
       {
         "id": "antidote",
-        "selection": "self_actor",
-        "range": 0.0,
-        "relation": null,
-        "cast_ticks": 0,
-        "cooldown_ticks": 0,
+        "range": 0.1,
         "costs": [
           {
-            "resource": "energy",
-            "units": 5
+            "bar": "energy",
+            "units": {
+              "kind": "literal",
+              "value": 5
+            }
           }
         ],
-        "effects": [
+        "stages": [
           {
-            "kind": "dispel",
-            "recipient": "target",
-            "category": "poison",
-            "max_instances": 2,
-            "require_match": true
+            "id": "alvo",
+            "select": {
+              "kind": "caster"
+            },
+            "effects": [
+              {
+                "kind": "dispel",
+                "tags": [
+                  "poison"
+                ],
+                "max": 2
+              }
+            ]
           }
+        ]
+      }
+    ],
+    "grants": [
+      {
+        "entity": "cleanser",
+        "programs": [
+          "antidote"
+        ]
+      },
+      {
+        "entity": "fire_caster",
+        "programs": [
+          "fire"
+        ]
+      },
+      {
+        "entity": "ice_caster",
+        "programs": [
+          "ice"
+        ]
+      },
+      {
+        "entity": "interrupter",
+        "programs": [
+          "cut"
+        ]
+      },
+      {
+        "entity": "player",
+        "programs": [
+          "focus",
+          "polar",
+          "immune",
+          "channel",
+          "poison",
+          "clean"
+        ]
+      }
+    ],
+    "statuses": [
+      {
+        "id": "focus",
+        "tags": [
+          "enhancement"
         ],
-        "requires_below": null
+        "duration_ticks": 600
+      },
+      {
+        "id": "polar",
+        "tags": [
+          "enhancement"
+        ],
+        "duration_ticks": 600,
+        "modifiers": [
+          {
+            "attribute": "dano_recebido_ice",
+            "multiply": 0.0
+          },
+          {
+            "attribute": "dano_recebido_fire",
+            "multiply": 1.5
+          }
+        ]
+      },
+      {
+        "id": "immune",
+        "tags": [
+          "enhancement"
+        ],
+        "duration_ticks": 600,
+        "modifiers": [
+          {
+            "attribute": "dano_recebido",
+            "multiply": 0.0
+          }
+        ]
+      },
+      {
+        "id": "poison_periodo",
+        "tags": [
+          "poison"
+        ],
+        "duration_ticks": 720,
+        "pulse": {
+          "every_ticks": 60,
+          "components": [
+            {
+              "natures": [
+                "dano"
+              ],
+              "polarity": "subtract",
+              "amount": {
+                "kind": "literal",
+                "value": 5
+              }
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "mechanics": {
+    "version": 2,
+    "body_templates": [
+      {
+        "id": "proj_fire",
+        "representation": "point",
+        "shape": {
+          "kind": "sphere",
+          "radius": 0.1
+        },
+        "mass_kg": 0.2,
+        "gravity_scale": 0.0,
+        "remove_on_impact": true,
+        "lifetime_ticks": 200,
+        "color": [
+          1,
+          0.8,
+          0.3
+        ]
+      },
+      {
+        "id": "proj_ice",
+        "representation": "point",
+        "shape": {
+          "kind": "sphere",
+          "radius": 0.1
+        },
+        "mass_kg": 0.2,
+        "gravity_scale": 0.0,
+        "remove_on_impact": true,
+        "lifetime_ticks": 200,
+        "color": [
+          1,
+          0.8,
+          0.3
+        ]
       }
     ]
   }

@@ -1,5 +1,5 @@
 {
-  "version": 26,
+  "version": 142,
   "name": "Procedural laboratory",
   "camera": {
     "position": [
@@ -56,7 +56,7 @@
             "priority": 2,
             "when": "always",
             "action": {
-              "kind": "use_ability",
+              "kind": "use_program",
               "slot": 1,
               "retry_ticks": 60
             }
@@ -85,23 +85,6 @@
             "range": 12.0
           }
         }
-      },
-      "abilities": {
-        "resources": [
-          {
-            "resource": "energy",
-            "initial": 100,
-            "capacity": 100
-          },
-          {
-            "resource": "focus",
-            "initial": 0,
-            "capacity": 100
-          }
-        ],
-        "grants": [
-          "recover"
-        ]
       },
       "faction": "team"
     },
@@ -189,25 +172,6 @@
         0.08
       ],
       "body": "player",
-      "abilities": {
-        "resources": [
-          {
-            "resource": "energy",
-            "initial": 100,
-            "capacity": 100
-          },
-          {
-            "resource": "focus",
-            "initial": 0,
-            "capacity": 100
-          }
-        ],
-        "grants": [
-          "convert",
-          "support",
-          "signal"
-        ]
-      },
       "faction": "team"
     },
     {
@@ -238,9 +202,12 @@
             "priority": 2,
             "when": "visible_target",
             "action": {
-              "kind": "use_ability",
+              "kind": "use_program",
               "slot": 1,
-              "retry_ticks": 60
+              "retry_ticks": 60,
+              "policy": {
+                "relation": "allied"
+              }
             }
           },
           {
@@ -267,23 +234,6 @@
             "range": 12.0
           }
         }
-      },
-      "abilities": {
-        "resources": [
-          {
-            "resource": "energy",
-            "initial": 100,
-            "capacity": 100
-          },
-          {
-            "resource": "focus",
-            "initial": 0,
-            "capacity": 100
-          }
-        ],
-        "grants": [
-          "support"
-        ]
       },
       "faction": "team"
     },
@@ -380,110 +330,266 @@
     "nodes": [],
     "links": []
   },
-  "ability_catalog": {
-    "resources": [
+  "influence": {
+    "version": 3,
+    "bars": [
       {
         "id": "energy",
-        "scale": 1
+        "capacity": 100,
+        "initial": 100
       },
       {
         "id": "focus",
-        "scale": 1
+        "capacity": 100,
+        "initial": 0
+      },
+      {
+        "id": "vida",
+        "storage": {
+          "kind": "vitality"
+        }
       }
     ],
-    "abilities": [
+    "profiles": [
+      {
+        "id": "energy_focus",
+        "bars": [
+          "energy",
+          "focus"
+        ]
+      }
+    ],
+    "holders": [
+      {
+        "subject": {
+          "kind": "entity",
+          "id": "converter"
+        },
+        "profile": "energy_focus"
+      },
+      {
+        "subject": {
+          "kind": "entity",
+          "id": "player"
+        },
+        "profile": "energy_focus"
+      },
+      {
+        "subject": {
+          "kind": "entity",
+          "id": "supporter"
+        },
+        "profile": "energy_focus"
+      }
+    ],
+    "natures": [
+      "dano",
+      "cura",
+      "recurso"
+    ]
+  },
+  "programs": {
+    "version": 16,
+    "programs": [
       {
         "id": "convert",
-        "selection": "self_actor",
         "range": 8.0,
-        "relation": null,
-        "cast_ticks": 90,
-        "cooldown_ticks": 120,
+        "cooldown": {
+          "ticks": 120
+        },
+        "activation": {
+          "kind": "cast",
+          "ticks": 90
+        },
         "costs": [
           {
-            "resource": "energy",
-            "units": 20
+            "bar": "energy",
+            "units": {
+              "kind": "literal",
+              "value": 20
+            }
           }
         ],
-        "effects": [
+        "stages": [
           {
-            "kind": "resource",
-            "recipient": "source",
-            "resource": "focus",
-            "delta": 30
+            "id": "alvo",
+            "select": {
+              "kind": "caster"
+            },
+            "effects": [
+              {
+                "kind": "influence",
+                "components": [
+                  {
+                    "polarity": "add",
+                    "amount": {
+                      "kind": "literal",
+                      "value": 30
+                    },
+                    "bar": "focus"
+                  }
+                ]
+              }
+            ],
+            "when": {
+              "kind": "release"
+            }
           }
-        ],
-        "requires_below": null
+        ]
       },
       {
         "id": "support",
-        "selection": "actor",
         "range": 8.0,
-        "relation": "allied",
-        "cast_ticks": 60,
-        "cooldown_ticks": 120,
+        "cooldown": {
+          "ticks": 120
+        },
+        "activation": {
+          "kind": "cast",
+          "ticks": 60
+        },
         "costs": [
           {
-            "resource": "energy",
-            "units": 15
+            "bar": "energy",
+            "units": {
+              "kind": "literal",
+              "value": 15
+            }
           }
         ],
-        "effects": [
+        "stages": [
           {
-            "kind": "resource",
-            "recipient": "target",
-            "resource": "focus",
-            "delta": 25
+            "id": "alvo",
+            "select": {
+              "kind": "target"
+            },
+            "effects": [
+              {
+                "kind": "influence",
+                "components": [
+                  {
+                    "polarity": "add",
+                    "amount": {
+                      "kind": "literal",
+                      "value": 25
+                    },
+                    "bar": "focus"
+                  }
+                ]
+              }
+            ],
+            "when": {
+              "kind": "release"
+            }
           }
-        ],
-        "requires_below": null
+        ]
       },
       {
         "id": "signal",
-        "selection": "self_actor",
         "range": 8.0,
-        "relation": null,
-        "cast_ticks": 0,
-        "cooldown_ticks": 120,
+        "cooldown": {
+          "ticks": 120
+        },
         "costs": [
           {
-            "resource": "energy",
-            "units": 5
+            "bar": "energy",
+            "units": {
+              "kind": "literal",
+              "value": 5
+            }
           }
         ],
-        "effects": [
+        "stages": [
           {
-            "kind": "noise",
-            "radius": 12.0
+            "id": "alvo",
+            "select": {
+              "kind": "caster"
+            },
+            "effects": [
+              {
+                "kind": "stimulus",
+                "sound": {
+                  "radius": 12.0
+                }
+              }
+            ]
           }
-        ],
-        "requires_below": null
+        ]
       },
       {
         "id": "recover",
-        "selection": "self_actor",
         "range": 8.0,
-        "relation": null,
-        "cast_ticks": 90,
-        "cooldown_ticks": 120,
+        "cooldown": {
+          "ticks": 120
+        },
+        "activation": {
+          "kind": "cast",
+          "ticks": 90
+        },
         "costs": [
           {
-            "resource": "energy",
-            "units": 20
+            "bar": "energy",
+            "units": {
+              "kind": "literal",
+              "value": 20
+            }
           }
         ],
-        "effects": [
+        "requires": {
+          "bars": [
+            {
+              "bar": "focus",
+              "below": 6000
+            }
+          ]
+        },
+        "stages": [
           {
-            "kind": "resource",
-            "recipient": "source",
-            "resource": "focus",
-            "delta": 30
+            "id": "alvo",
+            "select": {
+              "kind": "caster"
+            },
+            "effects": [
+              {
+                "kind": "influence",
+                "components": [
+                  {
+                    "polarity": "add",
+                    "amount": {
+                      "kind": "literal",
+                      "value": 30
+                    },
+                    "bar": "focus"
+                  }
+                ]
+              }
+            ],
+            "when": {
+              "kind": "release"
+            }
           }
-        ],
-        "requires_below": {
-          "resource": "focus",
-          "units": 60
-        }
+        ]
+      }
+    ],
+    "grants": [
+      {
+        "entity": "converter",
+        "programs": [
+          "recover"
+        ]
+      },
+      {
+        "entity": "player",
+        "programs": [
+          "convert",
+          "support",
+          "signal"
+        ]
+      },
+      {
+        "entity": "supporter",
+        "programs": [
+          "support"
+        ]
       }
     ]
   }

@@ -8,6 +8,8 @@ use ignis::{
     waves::Phase,
 };
 use serde_json::{Value, json};
+#[path = "support/programs.rs"]
+mod programs;
 fn choices() -> Vec<Choice> {
     vec![
         Choice {
@@ -454,14 +456,7 @@ fn retirement_receipt_keeps_original_template_after_wave_changes() {
     let mut e = Engine::new(s).unwrap();
     e.advance(1).unwrap();
     let target = names(&e)[0].clone();
-    run(
-        &mut e,
-        Command::ActivateAbility {
-            actor: "player".into(),
-            slot: 1,
-            target: Some(target),
-        },
-    );
+    programs::activate(&mut e, "player", "kill", Some(&*target));
     e.advance(1).unwrap();
     e.advance(6).unwrap();
     let retired = e

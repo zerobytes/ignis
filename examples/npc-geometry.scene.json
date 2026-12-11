@@ -1,5 +1,5 @@
 {
-  "version": 75,
+  "version": 142,
   "name": "Procedural laboratory",
   "camera": {
     "position": [
@@ -139,15 +139,7 @@
         0.5,
         0.08
       ],
-      "body": "player",
-      "abilities": {
-        "resources": [],
-        "grants": [
-          "direct",
-          "shot",
-          "area"
-        ]
-      }
+      "body": "player"
     },
     {
       "id": "ramp",
@@ -346,71 +338,197 @@
     "nodes": [],
     "links": []
   },
-  "ability_catalog": {
-    "resources": [],
-    "abilities": [
+  "influence": {
+    "version": 3,
+    "bars": [
+      {
+        "id": "vida",
+        "storage": {
+          "kind": "vitality"
+        }
+      }
+    ],
+    "profiles": [
+      {
+        "id": "vida",
+        "bars": [
+          "vida"
+        ],
+        "default_bar": "vida"
+      }
+    ],
+    "holders": [
+      {
+        "subject": {
+          "kind": "entity",
+          "id": "flyer"
+        },
+        "profile": "vida"
+      }
+    ],
+    "natures": [
+      "dano",
+      "cura",
+      "recurso"
+    ]
+  },
+  "programs": {
+    "version": 16,
+    "programs": [
       {
         "id": "direct",
-        "selection": "actor",
         "range": 20.0,
-        "relation": null,
-        "cast_ticks": 0,
-        "cooldown_ticks": 0,
-        "costs": [],
-        "effects": [
+        "stages": [
           {
-            "kind": "damage",
-            "recipient": "target",
-            "amount": 20
+            "id": "alvo",
+            "select": {
+              "kind": "target"
+            },
+            "effects": [
+              {
+                "kind": "influence",
+                "components": [
+                  {
+                    "natures": [
+                      "dano"
+                    ],
+                    "polarity": "subtract",
+                    "amount": {
+                      "kind": "literal",
+                      "value": 20
+                    }
+                  }
+                ]
+              }
+            ]
           }
-        ],
-        "requires_below": null
+        ]
       },
       {
-        "delivery": {
-          "kind": "projectile",
-          "speed": 30.0,
-          "half_extent": 0.05,
-          "max_distance": 20.0
-        },
         "id": "shot",
-        "selection": "spatial",
-        "range": 0.0,
-        "relation": null,
-        "cast_ticks": 0,
-        "cooldown_ticks": 0,
-        "costs": [],
-        "effects": [
+        "range": 0.1,
+        "stages": [
           {
-            "kind": "damage",
-            "recipient": "target",
-            "amount": 20
+            "id": "voo",
+            "select": {
+              "kind": "direction"
+            },
+            "carrier": {
+              "kind": "body",
+              "template": "proj_shot",
+              "speed": {
+                "kind": "literal",
+                "value": 30.0
+              },
+              "offset": [
+                0,
+                0.5,
+                0.4
+              ]
+            },
+            "effects": [],
+            "next": [
+              "acerto"
+            ]
+          },
+          {
+            "id": "acerto",
+            "when": {
+              "kind": "impact",
+              "hit": "actor"
+            },
+            "select": {
+              "kind": "inherit"
+            },
+            "effects": [
+              {
+                "kind": "influence",
+                "components": [
+                  {
+                    "natures": [
+                      "dano"
+                    ],
+                    "polarity": "subtract",
+                    "amount": {
+                      "kind": "literal",
+                      "value": 20
+                    }
+                  }
+                ]
+              }
+            ]
           }
-        ],
-        "requires_below": null
+        ]
       },
       {
-        "area": {
-          "radius": 9.0,
-          "max_targets": 9,
-          "include_source": false,
-          "occlusion": true
-        },
         "id": "area",
-        "selection": "spatial",
         "range": 20.0,
-        "relation": null,
-        "cast_ticks": 0,
-        "cooldown_ticks": 0,
-        "costs": [],
-        "effects": [
+        "stages": [
           {
-            "kind": "damage",
-            "recipient": "target",
-            "amount": 20
+            "id": "area",
+            "select": {
+              "kind": "query",
+              "shape": {
+                "kind": "sphere",
+                "radius": 9.0
+              },
+              "center": "point",
+              "filter": {
+                "max_targets": 9,
+                "line_of_sight": true
+              }
+            },
+            "effects": [
+              {
+                "kind": "influence",
+                "components": [
+                  {
+                    "natures": [
+                      "dano"
+                    ],
+                    "polarity": "subtract",
+                    "amount": {
+                      "kind": "literal",
+                      "value": 20
+                    }
+                  }
+                ]
+              }
+            ]
           }
-        ],
-        "requires_below": null
+        ]
+      }
+    ],
+    "grants": [
+      {
+        "entity": "player",
+        "programs": [
+          "direct",
+          "shot",
+          "area"
+        ]
+      }
+    ]
+  },
+  "mechanics": {
+    "version": 2,
+    "body_templates": [
+      {
+        "id": "proj_shot",
+        "representation": "point",
+        "shape": {
+          "kind": "sphere",
+          "radius": 0.05
+        },
+        "mass_kg": 0.2,
+        "gravity_scale": 0.0,
+        "remove_on_impact": true,
+        "lifetime_ticks": 40,
+        "color": [
+          1,
+          0.8,
+          0.3
+        ]
       }
     ]
   }

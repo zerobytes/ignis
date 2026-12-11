@@ -379,10 +379,6 @@
           "search_turn_degrees_per_second": 90.0
         }
       },
-      "abilities": {
-        "resources": [],
-        "grants": []
-      },
       "vitality": {
         "initial": 100,
         "maximum": 100,
@@ -516,10 +512,6 @@
           "search_ticks": 180,
           "search_turn_degrees_per_second": 90.0
         }
-      },
-      "abilities": {
-        "resources": [],
-        "grants": []
       },
       "vitality": {
         "initial": 100,
@@ -675,11 +667,7 @@
         0.5,
         0.08
       ],
-      "body": "player",
-      "abilities": {
-        "resources": [],
-        "grants": []
-      }
+      "body": "player"
     },
     {
       "id": "shrine",
@@ -818,10 +806,6 @@
     "nodes": [],
     "links": []
   },
-  "ability_catalog": {
-    "resources": [],
-    "abilities": []
-  },
   "influence": {
     "version": 3,
     "bars": [
@@ -844,22 +828,37 @@
         "id": "safe",
         "capacity": 100,
         "initial": 0
+      },
+      {
+        "id": "vida",
+        "storage": {
+          "kind": "vitality"
+        }
       }
     ],
     "profiles": [
       {
-        "id": "bold_charge_safe",
+        "id": "bold_charge_safe_vida",
         "bars": [
           "bold",
           "charge",
-          "safe"
-        ]
+          "safe",
+          "vida"
+        ],
+        "default_bar": "vida"
       },
       {
         "id": "energy",
         "bars": [
           "energy"
         ]
+      },
+      {
+        "id": "vida",
+        "bars": [
+          "vida"
+        ],
+        "default_bar": "vida"
       }
     ],
     "holders": [
@@ -868,14 +867,21 @@
           "kind": "entity",
           "id": "brave"
         },
-        "profile": "bold_charge_safe"
+        "profile": "bold_charge_safe_vida"
       },
       {
         "subject": {
           "kind": "entity",
           "id": "careful"
         },
-        "profile": "bold_charge_safe"
+        "profile": "bold_charge_safe_vida"
+      },
+      {
+        "subject": {
+          "kind": "entity",
+          "id": "guide"
+        },
+        "profile": "vida"
       },
       {
         "subject": {
@@ -884,6 +890,16 @@
         },
         "profile": "energy"
       }
+    ],
+    "natures": [
+      "dano",
+      "cura",
+      "recurso"
     ]
+  },
+  "programs": {
+    "version": 16,
+    "programs": [],
+    "grants": []
   }
 }

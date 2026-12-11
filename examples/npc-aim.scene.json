@@ -1,5 +1,5 @@
 {
-  "version": 32,
+  "version": 142,
   "name": "Procedural laboratory",
   "camera": {
     "position": [
@@ -94,20 +94,6 @@
         0.08
       ],
       "body": "player",
-      "abilities": {
-        "resources": [
-          {
-            "resource": "energy",
-            "initial": 1000,
-            "capacity": 1000
-          }
-        ],
-        "grants": [
-          "player_bolt",
-          "self_heal",
-          "tracked_bolt"
-        ]
-      },
       "vitality": {
         "initial": 100,
         "maximum": 100,
@@ -142,16 +128,11 @@
             "priority": 2,
             "when": "always",
             "action": {
-              "kind": "use_ability",
+              "kind": "use_program",
               "slot": 1,
               "retry_ticks": 30,
               "policy": {
-                "spatial_aim": {
-                  "mode": "observed_point",
-                  "range": 18.0
-                },
-                "vitality_below": null,
-                "approach": null
+                "range": 18.0
               }
             }
           },
@@ -179,18 +160,6 @@
             "range": 12.0
           }
         }
-      },
-      "abilities": {
-        "resources": [
-          {
-            "resource": "energy",
-            "initial": 1000,
-            "capacity": 1000
-          }
-        ],
-        "grants": [
-          "observed_bolt"
-        ]
       },
       "vitality": {
         "initial": 100,
@@ -227,13 +196,9 @@
             "priority": 2,
             "when": "always",
             "action": {
-              "kind": "use_ability",
+              "kind": "use_program",
               "slot": 1,
-              "retry_ticks": 30,
-              "policy": {
-                "vitality_below": null,
-                "approach": null
-              }
+              "retry_ticks": 30
             }
           },
           {
@@ -260,18 +225,6 @@
             "range": 12.0
           }
         }
-      },
-      "abilities": {
-        "resources": [
-          {
-            "resource": "energy",
-            "initial": 1000,
-            "capacity": 1000
-          }
-        ],
-        "grants": [
-          "tracked_bolt"
-        ]
       },
       "vitality": {
         "initial": 100,
@@ -373,131 +326,425 @@
     "nodes": [],
     "links": []
   },
-  "ability_catalog": {
-    "resources": [
+  "influence": {
+    "version": 3,
+    "bars": [
       {
         "id": "energy",
-        "scale": 1
+        "capacity": 1000,
+        "initial": 1000
+      },
+      {
+        "id": "vida",
+        "storage": {
+          "kind": "vitality"
+        }
       }
     ],
-    "abilities": [
+    "profiles": [
       {
-        "delivery": {
-          "kind": "projectile",
-          "speed": 6.0,
-          "half_extent": 0.14,
-          "max_distance": 18.0
+        "id": "energy_vida",
+        "bars": [
+          "energy",
+          "vida"
+        ],
+        "default_bar": "vida"
+      }
+    ],
+    "holders": [
+      {
+        "subject": {
+          "kind": "entity",
+          "id": "player"
         },
-        "movement": {
-          "mode": "lock"
+        "profile": "energy_vida"
+      },
+      {
+        "subject": {
+          "kind": "entity",
+          "id": "shooter"
         },
+        "profile": "energy_vida"
+      },
+      {
+        "subject": {
+          "kind": "entity",
+          "id": "tracker"
+        },
+        "profile": "energy_vida"
+      }
+    ],
+    "natures": [
+      "dano",
+      "cura",
+      "recurso"
+    ]
+  },
+  "programs": {
+    "version": 16,
+    "programs": [
+      {
         "id": "observed_bolt",
-        "selection": "spatial",
-        "range": 0.0,
-        "relation": null,
-        "cast_ticks": 90,
-        "cooldown_ticks": 180,
-        "costs": [
-          {
-            "resource": "energy",
-            "units": 5
-          }
-        ],
-        "effects": [
-          {
-            "kind": "damage",
-            "recipient": "target",
-            "amount": 10
-          }
-        ],
-        "requires_below": null
-      },
-      {
-        "delivery": {
-          "kind": "projectile",
-          "speed": 6.0,
-          "half_extent": 0.14,
-          "max_distance": 18.0
+        "range": 0.1,
+        "cooldown": {
+          "ticks": 180
         },
-        "movement": {
+        "cast_movement": {
           "mode": "lock"
         },
+        "activation": {
+          "kind": "cast",
+          "ticks": 90
+        },
+        "costs": [
+          {
+            "bar": "energy",
+            "units": {
+              "kind": "literal",
+              "value": 5
+            }
+          }
+        ],
+        "stages": [
+          {
+            "id": "voo",
+            "select": {
+              "kind": "direction"
+            },
+            "carrier": {
+              "kind": "body",
+              "template": "proj_observed_bolt",
+              "speed": {
+                "kind": "literal",
+                "value": 6.0
+              },
+              "offset": [
+                0,
+                0.5,
+                0.4
+              ]
+            },
+            "effects": [],
+            "next": [
+              "acerto"
+            ],
+            "when": {
+              "kind": "release"
+            }
+          },
+          {
+            "id": "acerto",
+            "when": {
+              "kind": "impact",
+              "hit": "actor"
+            },
+            "select": {
+              "kind": "inherit"
+            },
+            "effects": [
+              {
+                "kind": "influence",
+                "components": [
+                  {
+                    "natures": [
+                      "dano"
+                    ],
+                    "polarity": "subtract",
+                    "amount": {
+                      "kind": "literal",
+                      "value": 10
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
         "id": "tracked_bolt",
-        "selection": "actor",
         "range": 18.0,
-        "relation": null,
-        "cast_ticks": 90,
-        "cooldown_ticks": 180,
-        "costs": [
-          {
-            "resource": "energy",
-            "units": 5
-          }
-        ],
-        "effects": [
-          {
-            "kind": "damage",
-            "recipient": "target",
-            "amount": 10
-          }
-        ],
-        "requires_below": null
-      },
-      {
-        "movement": {
+        "cooldown": {
+          "ticks": 180
+        },
+        "cast_movement": {
           "mode": "lock"
         },
+        "activation": {
+          "kind": "cast",
+          "ticks": 90
+        },
+        "costs": [
+          {
+            "bar": "energy",
+            "units": {
+              "kind": "literal",
+              "value": 5
+            }
+          }
+        ],
+        "stages": [
+          {
+            "id": "voo",
+            "select": {
+              "kind": "direction"
+            },
+            "carrier": {
+              "kind": "body",
+              "template": "proj_tracked_bolt",
+              "speed": {
+                "kind": "literal",
+                "value": 6.0
+              },
+              "offset": [
+                0,
+                0.5,
+                0.4
+              ]
+            },
+            "effects": [],
+            "next": [
+              "acerto"
+            ],
+            "when": {
+              "kind": "release"
+            }
+          },
+          {
+            "id": "acerto",
+            "when": {
+              "kind": "impact",
+              "hit": "actor"
+            },
+            "select": {
+              "kind": "inherit"
+            },
+            "effects": [
+              {
+                "kind": "influence",
+                "components": [
+                  {
+                    "natures": [
+                      "dano"
+                    ],
+                    "polarity": "subtract",
+                    "amount": {
+                      "kind": "literal",
+                      "value": 10
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
         "id": "self_heal",
-        "selection": "self_actor",
-        "range": 0.0,
-        "relation": null,
-        "cast_ticks": 30,
-        "cooldown_ticks": 90,
-        "costs": [
-          {
-            "resource": "energy",
-            "units": 5
-          }
-        ],
-        "effects": [
-          {
-            "kind": "heal",
-            "recipient": "target",
-            "amount": 25
-          }
-        ],
-        "requires_below": null
-      },
-      {
-        "delivery": {
-          "kind": "projectile",
-          "speed": 6.0,
-          "half_extent": 0.14,
-          "max_distance": 18.0
+        "range": 0.1,
+        "cooldown": {
+          "ticks": 90
         },
-        "movement": {
+        "cast_movement": {
           "mode": "lock"
         },
-        "id": "player_bolt",
-        "selection": "spatial",
-        "range": 0.0,
-        "relation": null,
-        "cast_ticks": 30,
-        "cooldown_ticks": 45,
+        "activation": {
+          "kind": "cast",
+          "ticks": 30
+        },
         "costs": [
           {
-            "resource": "energy",
-            "units": 5
+            "bar": "energy",
+            "units": {
+              "kind": "literal",
+              "value": 5
+            }
           }
         ],
-        "effects": [
+        "stages": [
           {
-            "kind": "damage",
-            "recipient": "target",
-            "amount": 20
+            "id": "alvo",
+            "select": {
+              "kind": "caster"
+            },
+            "effects": [
+              {
+                "kind": "influence",
+                "components": [
+                  {
+                    "natures": [
+                      "cura"
+                    ],
+                    "polarity": "add",
+                    "amount": {
+                      "kind": "literal",
+                      "value": 25
+                    }
+                  }
+                ]
+              }
+            ],
+            "when": {
+              "kind": "release"
+            }
+          }
+        ]
+      },
+      {
+        "id": "player_bolt",
+        "range": 0.1,
+        "cooldown": {
+          "ticks": 45
+        },
+        "cast_movement": {
+          "mode": "lock"
+        },
+        "activation": {
+          "kind": "cast",
+          "ticks": 30
+        },
+        "costs": [
+          {
+            "bar": "energy",
+            "units": {
+              "kind": "literal",
+              "value": 5
+            }
           }
         ],
-        "requires_below": null
+        "stages": [
+          {
+            "id": "voo",
+            "select": {
+              "kind": "direction"
+            },
+            "carrier": {
+              "kind": "body",
+              "template": "proj_player_bolt",
+              "speed": {
+                "kind": "literal",
+                "value": 6.0
+              },
+              "offset": [
+                0,
+                0.5,
+                0.4
+              ]
+            },
+            "effects": [],
+            "next": [
+              "acerto"
+            ],
+            "when": {
+              "kind": "release"
+            }
+          },
+          {
+            "id": "acerto",
+            "when": {
+              "kind": "impact",
+              "hit": "actor"
+            },
+            "select": {
+              "kind": "inherit"
+            },
+            "effects": [
+              {
+                "kind": "influence",
+                "components": [
+                  {
+                    "natures": [
+                      "dano"
+                    ],
+                    "polarity": "subtract",
+                    "amount": {
+                      "kind": "literal",
+                      "value": 20
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "grants": [
+      {
+        "entity": "player",
+        "programs": [
+          "player_bolt",
+          "self_heal",
+          "tracked_bolt"
+        ]
+      },
+      {
+        "entity": "shooter",
+        "programs": [
+          "observed_bolt"
+        ]
+      },
+      {
+        "entity": "tracker",
+        "programs": [
+          "tracked_bolt"
+        ]
+      }
+    ]
+  },
+  "mechanics": {
+    "version": 2,
+    "body_templates": [
+      {
+        "id": "proj_observed_bolt",
+        "representation": "point",
+        "shape": {
+          "kind": "sphere",
+          "radius": 0.14
+        },
+        "mass_kg": 0.2,
+        "gravity_scale": 0.0,
+        "remove_on_impact": true,
+        "lifetime_ticks": 180,
+        "color": [
+          1,
+          0.8,
+          0.3
+        ]
+      },
+      {
+        "id": "proj_tracked_bolt",
+        "representation": "point",
+        "shape": {
+          "kind": "sphere",
+          "radius": 0.14
+        },
+        "mass_kg": 0.2,
+        "gravity_scale": 0.0,
+        "remove_on_impact": true,
+        "lifetime_ticks": 180,
+        "color": [
+          1,
+          0.8,
+          0.3
+        ]
+      },
+      {
+        "id": "proj_player_bolt",
+        "representation": "point",
+        "shape": {
+          "kind": "sphere",
+          "radius": 0.14
+        },
+        "mass_kg": 0.2,
+        "gravity_scale": 0.0,
+        "remove_on_impact": true,
+        "lifetime_ticks": 180,
+        "color": [
+          1,
+          0.8,
+          0.3
+        ]
       }
     ]
   }

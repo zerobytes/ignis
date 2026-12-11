@@ -10,6 +10,29 @@ impl Engine {
             }
             Ok(())
         };
+        // Scoped instance references (`ignis:<scope>:<instance>`) name the
+        // actor and target of an activation like their IDs do.
+        if let Op::Activate { actor, target, .. } = operation
+            && (actor.starts_with("ignis:")
+                || target.as_deref().is_some_and(|t| t.starts_with("ignis:")))
+        {
+            let id = |engine: &Self, r: &str| -> Result<String> {
+                let slot = engine.actor_slot(r)?;
+                Ok(engine
+                    .simulation
+                    .actors
+                    .id(engine.simulation.definitions(), slot)
+                    .to_owned())
+            };
+            let mut resolved = operation.clone();
+            if let Op::Activate { actor, target, .. } = &mut resolved {
+                *actor = id(self, actor)?;
+                if let Some(t) = target {
+                    *t = id(self, t)?;
+                }
+            }
+            return self.programs_command(&resolved);
+        }
         match operation {
             Op::Inspect => Ok(self.simulation.inspect_programs()),
             Op::Replace { document } => {

@@ -4,6 +4,8 @@ use ignis::{
     model::{Entity, RoomRecipe, Scene},
 };
 use serde_json::{Value, json};
+#[path = "support/programs.rs"]
+mod programs;
 fn box_(id: &str, p: [f32; 3], size: [f32; 3]) -> Entity {
     serde_json::from_value(json!({"id":id,"name":id,"body":"fixed","color":[0.2,0.6,0.5],"transform":{"position":p,"size":size}})).unwrap()
 }
@@ -166,9 +168,7 @@ fn complete_local_failure_is_distinct_from_candidate_truncation() {
 fn lock_cast_freezes_active_connector_deadline_then_resumes() {
     let mut s = scene();
     s.spatial_network = Default::default();
-    s.ability_catalog=serde_json::from_value(json!({"resources":[],"abilities":[{"id":"hold","selection":"self_actor","range":0,"cast_ticks":150,"cooldown_ticks":0,"movement":{"mode":"lock"},"costs":[],"effects":[{"kind":"noise","radius":3}]}]})).unwrap();
-    npc_mut(&mut s).abilities =
-        Some(serde_json::from_value(json!({"resources":[],"grants":["hold"]})).unwrap());
+    programs::programs(&mut s, json!([{"id":"hold","range":1,"activation":{"kind":"cast","ticks":150},"cast_movement":{"mode":"lock"},"stages":[{"id":"s","when":{"kind":"release"},"select":{"kind":"caster"},"effects":[{"kind":"stimulus","sound":{"radius":3}}]}]}]), json!([]), &[("npc", &["hold"])]);
     let mut e = Engine::new(s).unwrap();
     e.advance(95).unwrap();
     let state = &e.simulation.mobility.states["npc"];
@@ -176,14 +176,7 @@ fn lock_cast_freezes_active_connector_deadline_then_resumes() {
     let started = state.started_tick;
     assert!(connector.is_some());
     let p = e.simulation.positions()["npc"];
-    run(
-        &mut e,
-        Command::ActivateAbility {
-            actor: "npc".into(),
-            slot: 1,
-            target: None,
-        },
-    );
+    programs::activate(&mut e, "npc", "hold", None);
     e.advance(140).unwrap();
     let state = &e.simulation.mobility.states["npc"];
     assert_eq!(state.connector, connector);

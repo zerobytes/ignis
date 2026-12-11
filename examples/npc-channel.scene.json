@@ -1,5 +1,5 @@
 {
-  "version": 36,
+  "version": 142,
   "name": "Procedural laboratory",
   "camera": {
     "position": [
@@ -155,15 +155,14 @@
             "priority": 2,
             "when": "always",
             "action": {
-              "kind": "use_ability",
+              "kind": "use_program",
               "slot": 1,
               "retry_ticks": 30,
               "policy": {
                 "vitality_below": {
                   "subject": "source",
                   "basis_points": 10000
-                },
-                "approach": null
+                }
               }
             }
           },
@@ -191,18 +190,6 @@
             "range": 12.0
           }
         }
-      },
-      "abilities": {
-        "resources": [
-          {
-            "resource": "energy",
-            "initial": 1000,
-            "capacity": 1000
-          }
-        ],
-        "grants": [
-          "npc_channel"
-        ]
       },
       "vitality": {
         "initial": 50,
@@ -232,21 +219,6 @@
         0.08
       ],
       "body": "player",
-      "abilities": {
-        "resources": [
-          {
-            "resource": "energy",
-            "initial": 1000,
-            "capacity": 1000
-          }
-        ],
-        "grants": [
-          "beam",
-          "self_channel",
-          "support_channel",
-          "poison"
-        ]
-      },
       "vitality": {
         "initial": 70,
         "maximum": 100,
@@ -281,11 +253,10 @@
             "priority": 2,
             "when": "always",
             "action": {
-              "kind": "use_ability",
+              "kind": "use_program",
               "slot": 1,
               "retry_ticks": 30,
               "policy": {
-                "vitality_below": null,
                 "approach": {
                   "margin": 0.5
                 }
@@ -316,18 +287,6 @@
             "range": 12.0
           }
         }
-      },
-      "abilities": {
-        "resources": [
-          {
-            "resource": "energy",
-            "initial": 1000,
-            "capacity": 1000
-          }
-        ],
-        "grants": [
-          "enemy_channel"
-        ]
       },
       "vitality": {
         "initial": 100,
@@ -429,189 +388,420 @@
     "nodes": [],
     "links": []
   },
-  "ability_catalog": {
-    "resources": [
+  "influence": {
+    "version": 3,
+    "bars": [
       {
         "id": "energy",
-        "scale": 1
-      }
-    ],
-    "abilities": [
-      {
-        "channel": {
-          "interval_ticks": 30,
-          "pulses": 6,
-          "cost_mode": "per_pulse"
-        },
-        "id": "beam",
-        "selection": "actor",
-        "range": 12.0,
-        "relation": null,
-        "cast_ticks": 30,
-        "cooldown_ticks": 60,
-        "costs": [
-          {
-            "resource": "energy",
-            "units": 5
-          }
-        ],
-        "effects": [
-          {
-            "kind": "damage",
-            "recipient": "target",
-            "amount": 5
-          }
-        ],
-        "requires_below": null
+        "capacity": 1000,
+        "initial": 1000
       },
       {
-        "channel": {
-          "interval_ticks": 30,
-          "pulses": 6,
-          "cost_mode": "on_start"
+        "id": "vida",
+        "storage": {
+          "kind": "vitality"
+        }
+      }
+    ],
+    "profiles": [
+      {
+        "id": "energy_vida",
+        "bars": [
+          "energy",
+          "vida"
+        ],
+        "default_bar": "vida"
+      },
+      {
+        "id": "vida",
+        "bars": [
+          "vida"
+        ],
+        "default_bar": "vida"
+      }
+    ],
+    "holders": [
+      {
+        "subject": {
+          "kind": "entity",
+          "id": "dummy"
         },
-        "movement": {
+        "profile": "vida"
+      },
+      {
+        "subject": {
+          "kind": "entity",
+          "id": "healer"
+        },
+        "profile": "energy_vida"
+      },
+      {
+        "subject": {
+          "kind": "entity",
+          "id": "player"
+        },
+        "profile": "energy_vida"
+      },
+      {
+        "subject": {
+          "kind": "entity",
+          "id": "shooter"
+        },
+        "profile": "energy_vida"
+      }
+    ],
+    "natures": [
+      "dano",
+      "cura",
+      "recurso"
+    ]
+  },
+  "programs": {
+    "version": 16,
+    "programs": [
+      {
+        "id": "beam",
+        "range": 12.0,
+        "cooldown": {
+          "ticks": 60
+        },
+        "activation": {
+          "kind": "channel",
+          "pulse_ticks": 30,
+          "max_ticks": 180
+        },
+        "costs": [
+          {
+            "bar": "energy",
+            "units": {
+              "kind": "literal",
+              "value": 5
+            },
+            "phase": "pulse"
+          }
+        ],
+        "stages": [
+          {
+            "id": "alvo",
+            "select": {
+              "kind": "target"
+            },
+            "effects": [
+              {
+                "kind": "influence",
+                "components": [
+                  {
+                    "natures": [
+                      "dano"
+                    ],
+                    "polarity": "subtract",
+                    "amount": {
+                      "kind": "literal",
+                      "value": 5
+                    }
+                  }
+                ]
+              }
+            ],
+            "when": {
+              "kind": "pulse"
+            }
+          }
+        ]
+      },
+      {
+        "id": "self_channel",
+        "range": 0.1,
+        "cooldown": {
+          "ticks": 60
+        },
+        "cast_movement": {
           "mode": "interrupt",
           "speed_tolerance": 0.2
         },
-        "id": "self_channel",
-        "selection": "self_actor",
-        "range": 0.0,
-        "relation": null,
-        "cast_ticks": 30,
-        "cooldown_ticks": 60,
+        "activation": {
+          "kind": "channel",
+          "pulse_ticks": 30,
+          "max_ticks": 180
+        },
         "costs": [
           {
-            "resource": "energy",
-            "units": 15
+            "bar": "energy",
+            "units": {
+              "kind": "literal",
+              "value": 15
+            }
           }
         ],
-        "effects": [
+        "stages": [
           {
-            "kind": "heal",
-            "recipient": "target",
-            "amount": 5
+            "id": "alvo",
+            "select": {
+              "kind": "caster"
+            },
+            "effects": [
+              {
+                "kind": "influence",
+                "components": [
+                  {
+                    "natures": [
+                      "cura"
+                    ],
+                    "polarity": "add",
+                    "amount": {
+                      "kind": "literal",
+                      "value": 5
+                    }
+                  }
+                ]
+              }
+            ],
+            "when": {
+              "kind": "pulse"
+            }
           }
-        ],
-        "requires_below": null
+        ]
       },
       {
-        "channel": {
-          "interval_ticks": 30,
-          "pulses": 6,
-          "cost_mode": "per_pulse"
-        },
-        "movement": {
-          "mode": "lock"
-        },
         "id": "support_channel",
-        "selection": "actor",
         "range": 12.0,
-        "relation": null,
-        "cast_ticks": 30,
-        "cooldown_ticks": 60,
+        "cooldown": {
+          "ticks": 60
+        },
+        "cast_movement": {
+          "mode": "lock"
+        },
+        "activation": {
+          "kind": "channel",
+          "pulse_ticks": 30,
+          "max_ticks": 180
+        },
         "costs": [
           {
-            "resource": "energy",
-            "units": 5
+            "bar": "energy",
+            "units": {
+              "kind": "literal",
+              "value": 5
+            },
+            "phase": "pulse"
           }
         ],
-        "effects": [
+        "stages": [
           {
-            "kind": "heal",
-            "recipient": "target",
-            "amount": 5
+            "id": "alvo",
+            "select": {
+              "kind": "target"
+            },
+            "effects": [
+              {
+                "kind": "influence",
+                "components": [
+                  {
+                    "natures": [
+                      "cura"
+                    ],
+                    "polarity": "add",
+                    "amount": {
+                      "kind": "literal",
+                      "value": 5
+                    }
+                  }
+                ]
+              }
+            ],
+            "when": {
+              "kind": "pulse"
+            }
           }
-        ],
-        "requires_below": null
+        ]
       },
       {
-        "periodic_category": "poison",
-        "periodic": {
-          "interval_ticks": 60,
-          "pulses": 4,
-          "reapply": "refresh"
-        },
         "id": "poison",
-        "selection": "actor",
         "range": 12.0,
-        "relation": null,
-        "cast_ticks": 30,
-        "cooldown_ticks": 60,
+        "cooldown": {
+          "ticks": 60
+        },
+        "activation": {
+          "kind": "cast",
+          "ticks": 30
+        },
         "costs": [
           {
-            "resource": "energy",
-            "units": 5
+            "bar": "energy",
+            "units": {
+              "kind": "literal",
+              "value": 5
+            }
           }
         ],
-        "effects": [
+        "stages": [
           {
-            "kind": "damage",
-            "recipient": "target",
-            "amount": 3
+            "id": "alvo",
+            "select": {
+              "kind": "target"
+            },
+            "effects": [
+              {
+                "kind": "status",
+                "status": "poison_periodo"
+              }
+            ],
+            "when": {
+              "kind": "release"
+            }
           }
-        ],
-        "requires_below": null
+        ]
       },
       {
-        "channel": {
-          "interval_ticks": 45,
-          "pulses": 4,
-          "cost_mode": "on_start"
-        },
-        "movement": {
-          "mode": "lock"
-        },
         "id": "enemy_channel",
-        "selection": "actor",
         "range": 8.0,
-        "relation": null,
-        "cast_ticks": 30,
-        "cooldown_ticks": 240,
-        "costs": [
-          {
-            "resource": "energy",
-            "units": 5
-          }
-        ],
-        "effects": [
-          {
-            "kind": "damage",
-            "recipient": "target",
-            "amount": 3
-          }
-        ],
-        "requires_below": null
-      },
-      {
-        "channel": {
-          "interval_ticks": 30,
-          "pulses": 6,
-          "cost_mode": "on_start"
+        "cooldown": {
+          "ticks": 240
         },
-        "movement": {
+        "cast_movement": {
           "mode": "lock"
         },
-        "id": "npc_channel",
-        "selection": "self_actor",
-        "range": 0.0,
-        "relation": null,
-        "cast_ticks": 30,
-        "cooldown_ticks": 240,
+        "activation": {
+          "kind": "channel",
+          "pulse_ticks": 45,
+          "max_ticks": 180
+        },
         "costs": [
           {
-            "resource": "energy",
-            "units": 10
+            "bar": "energy",
+            "units": {
+              "kind": "literal",
+              "value": 5
+            }
           }
         ],
-        "effects": [
+        "stages": [
           {
-            "kind": "heal",
-            "recipient": "target",
-            "amount": 5
+            "id": "alvo",
+            "select": {
+              "kind": "target"
+            },
+            "effects": [
+              {
+                "kind": "influence",
+                "components": [
+                  {
+                    "natures": [
+                      "dano"
+                    ],
+                    "polarity": "subtract",
+                    "amount": {
+                      "kind": "literal",
+                      "value": 3
+                    }
+                  }
+                ]
+              }
+            ],
+            "when": {
+              "kind": "pulse"
+            }
+          }
+        ]
+      },
+      {
+        "id": "npc_channel",
+        "range": 0.1,
+        "cooldown": {
+          "ticks": 240
+        },
+        "cast_movement": {
+          "mode": "lock"
+        },
+        "activation": {
+          "kind": "channel",
+          "pulse_ticks": 30,
+          "max_ticks": 180
+        },
+        "costs": [
+          {
+            "bar": "energy",
+            "units": {
+              "kind": "literal",
+              "value": 10
+            }
           }
         ],
-        "requires_below": null
+        "stages": [
+          {
+            "id": "alvo",
+            "select": {
+              "kind": "caster"
+            },
+            "effects": [
+              {
+                "kind": "influence",
+                "components": [
+                  {
+                    "natures": [
+                      "cura"
+                    ],
+                    "polarity": "add",
+                    "amount": {
+                      "kind": "literal",
+                      "value": 5
+                    }
+                  }
+                ]
+              }
+            ],
+            "when": {
+              "kind": "pulse"
+            }
+          }
+        ]
+      }
+    ],
+    "grants": [
+      {
+        "entity": "healer",
+        "programs": [
+          "npc_channel"
+        ]
+      },
+      {
+        "entity": "player",
+        "programs": [
+          "beam",
+          "self_channel",
+          "support_channel",
+          "poison"
+        ]
+      },
+      {
+        "entity": "shooter",
+        "programs": [
+          "enemy_channel"
+        ]
+      }
+    ],
+    "statuses": [
+      {
+        "id": "poison_periodo",
+        "tags": [
+          "poison"
+        ],
+        "duration_ticks": 240,
+        "pulse": {
+          "every_ticks": 60,
+          "components": [
+            {
+              "natures": [
+                "dano"
+              ],
+              "polarity": "subtract",
+              "amount": {
+                "kind": "literal",
+                "value": 3
+              }
+            }
+          ]
+        }
       }
     ]
   }

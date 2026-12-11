@@ -1,5 +1,5 @@
 {
-  "version": 35,
+  "version": 142,
   "name": "Procedural laboratory",
   "camera": {
     "position": [
@@ -78,12 +78,11 @@
             "priority": 2,
             "when": "always",
             "action": {
-              "kind": "use_ability",
+              "kind": "use_program",
               "slot": 1,
               "retry_ticks": 30,
               "policy": {
-                "vitality_below": null,
-                "approach": null
+                "require_dispel_match": true
               }
             }
           },
@@ -111,18 +110,6 @@
             "range": 12.0
           }
         }
-      },
-      "abilities": {
-        "resources": [
-          {
-            "resource": "energy",
-            "initial": 1000,
-            "capacity": 1000
-          }
-        ],
-        "grants": [
-          "npc_antidote"
-        ]
       },
       "vitality": {
         "initial": 100,
@@ -229,21 +216,6 @@
         0.08
       ],
       "body": "player",
-      "abilities": {
-        "resources": [
-          {
-            "resource": "energy",
-            "initial": 1000,
-            "capacity": 1000
-          }
-        ],
-        "grants": [
-          "poison",
-          "self_antidote",
-          "antidote",
-          "regeneration"
-        ]
-      },
       "vitality": {
         "initial": 100,
         "maximum": 100,
@@ -278,13 +250,9 @@
             "priority": 2,
             "when": "always",
             "action": {
-              "kind": "use_ability",
+              "kind": "use_program",
               "slot": 1,
-              "retry_ticks": 30,
-              "policy": {
-                "vitality_below": null,
-                "approach": null
-              }
+              "retry_ticks": 30
             }
           },
           {
@@ -311,18 +279,6 @@
             "range": 12.0
           }
         }
-      },
-      "abilities": {
-        "resources": [
-          {
-            "resource": "energy",
-            "initial": 1000,
-            "capacity": 1000
-          }
-        ],
-        "grants": [
-          "enemy_venom"
-        ]
       },
       "vitality": {
         "initial": 100,
@@ -424,182 +380,459 @@
     "nodes": [],
     "links": []
   },
-  "ability_catalog": {
-    "resources": [
+  "influence": {
+    "version": 3,
+    "bars": [
       {
         "id": "energy",
-        "scale": 1
+        "capacity": 1000,
+        "initial": 1000
+      },
+      {
+        "id": "vida",
+        "storage": {
+          "kind": "vitality"
+        }
       }
     ],
-    "abilities": [
+    "profiles": [
       {
-        "periodic_category": "poison",
-        "periodic": {
-          "interval_ticks": 60,
-          "pulses": 6,
-          "reapply": "independent"
+        "id": "energy_vida",
+        "bars": [
+          "energy",
+          "vida"
+        ],
+        "default_bar": "vida"
+      },
+      {
+        "id": "vida",
+        "bars": [
+          "vida"
+        ],
+        "default_bar": "vida"
+      }
+    ],
+    "holders": [
+      {
+        "subject": {
+          "kind": "entity",
+          "id": "defender"
         },
+        "profile": "energy_vida"
+      },
+      {
+        "subject": {
+          "kind": "entity",
+          "id": "dummy"
+        },
+        "profile": "vida"
+      },
+      {
+        "subject": {
+          "kind": "entity",
+          "id": "player"
+        },
+        "profile": "energy_vida"
+      },
+      {
+        "subject": {
+          "kind": "entity",
+          "id": "shooter"
+        },
+        "profile": "energy_vida"
+      }
+    ],
+    "natures": [
+      "dano",
+      "cura",
+      "recurso"
+    ]
+  },
+  "programs": {
+    "version": 16,
+    "programs": [
+      {
         "id": "poison",
-        "selection": "actor",
         "range": 12.0,
-        "relation": null,
-        "cast_ticks": 30,
-        "cooldown_ticks": 30,
+        "cooldown": {
+          "ticks": 30
+        },
+        "activation": {
+          "kind": "cast",
+          "ticks": 30
+        },
         "costs": [
           {
-            "resource": "energy",
-            "units": 5
+            "bar": "energy",
+            "units": {
+              "kind": "literal",
+              "value": 5
+            }
           }
         ],
-        "effects": [
+        "stages": [
           {
-            "kind": "damage",
-            "recipient": "target",
-            "amount": 5
+            "id": "alvo",
+            "select": {
+              "kind": "target"
+            },
+            "effects": [
+              {
+                "kind": "status",
+                "status": "poison_periodo"
+              }
+            ],
+            "when": {
+              "kind": "release"
+            }
           }
-        ],
-        "requires_below": null
+        ]
       },
       {
         "id": "self_antidote",
-        "selection": "self_actor",
-        "range": 0.0,
-        "relation": null,
-        "cast_ticks": 30,
-        "cooldown_ticks": 30,
+        "range": 0.1,
+        "cooldown": {
+          "ticks": 30
+        },
+        "activation": {
+          "kind": "cast",
+          "ticks": 30
+        },
         "costs": [
           {
-            "resource": "energy",
-            "units": 5
+            "bar": "energy",
+            "units": {
+              "kind": "literal",
+              "value": 5
+            }
           }
         ],
-        "effects": [
+        "stages": [
           {
-            "kind": "dispel",
-            "recipient": "target",
-            "category": "poison",
-            "max_instances": 2,
-            "require_match": true
+            "id": "alvo",
+            "select": {
+              "kind": "caster"
+            },
+            "effects": [
+              {
+                "kind": "dispel",
+                "tags": [
+                  "poison"
+                ],
+                "max": 2
+              }
+            ],
+            "when": {
+              "kind": "release"
+            }
           }
-        ],
-        "requires_below": null
+        ]
       },
       {
         "id": "antidote",
-        "selection": "actor",
         "range": 12.0,
-        "relation": null,
-        "cast_ticks": 30,
-        "cooldown_ticks": 30,
+        "cooldown": {
+          "ticks": 30
+        },
+        "activation": {
+          "kind": "cast",
+          "ticks": 30
+        },
         "costs": [
           {
-            "resource": "energy",
-            "units": 5
+            "bar": "energy",
+            "units": {
+              "kind": "literal",
+              "value": 5
+            }
           }
         ],
-        "effects": [
+        "stages": [
           {
-            "kind": "dispel",
-            "recipient": "target",
-            "category": "poison",
-            "max_instances": 2,
-            "require_match": true
+            "id": "alvo",
+            "select": {
+              "kind": "target"
+            },
+            "effects": [
+              {
+                "kind": "dispel",
+                "tags": [
+                  "poison"
+                ],
+                "max": 2
+              }
+            ],
+            "when": {
+              "kind": "release"
+            }
           }
-        ],
-        "requires_below": null
+        ]
       },
       {
-        "periodic_category": "regeneration",
-        "periodic": {
-          "interval_ticks": 60,
-          "pulses": 6,
-          "reapply": "independent"
-        },
         "id": "regeneration",
-        "selection": "actor",
         "range": 12.0,
-        "relation": null,
-        "cast_ticks": 30,
-        "cooldown_ticks": 30,
+        "cooldown": {
+          "ticks": 30
+        },
+        "activation": {
+          "kind": "cast",
+          "ticks": 30
+        },
         "costs": [
           {
-            "resource": "energy",
-            "units": 5
+            "bar": "energy",
+            "units": {
+              "kind": "literal",
+              "value": 5
+            }
           }
         ],
-        "effects": [
+        "stages": [
           {
-            "kind": "heal",
-            "recipient": "target",
-            "amount": 5
+            "id": "alvo",
+            "select": {
+              "kind": "target"
+            },
+            "effects": [
+              {
+                "kind": "status",
+                "status": "regeneration_periodo"
+              }
+            ],
+            "when": {
+              "kind": "release"
+            }
           }
-        ],
-        "requires_below": null
+        ]
       },
       {
-        "dispellable": false,
-        "periodic_category": "poison",
-        "periodic": {
-          "interval_ticks": 60,
-          "pulses": 4,
-          "reapply": "refresh"
-        },
-        "delivery": {
-          "kind": "projectile",
-          "speed": 6.0,
-          "half_extent": 0.14,
-          "max_distance": 18.0
-        },
-        "movement": {
-          "mode": "lock"
-        },
         "id": "enemy_venom",
-        "selection": "actor",
         "range": 12.0,
-        "relation": null,
-        "cast_ticks": 60,
-        "cooldown_ticks": 480,
-        "costs": [
-          {
-            "resource": "energy",
-            "units": 5
-          }
-        ],
-        "effects": [
-          {
-            "kind": "damage",
-            "recipient": "target",
-            "amount": 4
-          }
-        ],
-        "requires_below": null
-      },
-      {
-        "movement": {
+        "cooldown": {
+          "ticks": 480
+        },
+        "cast_movement": {
           "mode": "lock"
         },
-        "id": "npc_antidote",
-        "selection": "self_actor",
-        "range": 0.0,
-        "relation": null,
-        "cast_ticks": 90,
-        "cooldown_ticks": 180,
+        "activation": {
+          "kind": "cast",
+          "ticks": 60
+        },
         "costs": [
           {
-            "resource": "energy",
-            "units": 5
+            "bar": "energy",
+            "units": {
+              "kind": "literal",
+              "value": 5
+            }
           }
         ],
-        "effects": [
+        "stages": [
           {
-            "kind": "dispel",
-            "recipient": "target",
-            "category": "poison",
-            "max_instances": 2,
-            "require_match": true
+            "id": "voo",
+            "select": {
+              "kind": "direction"
+            },
+            "carrier": {
+              "kind": "body",
+              "template": "proj_enemy_venom",
+              "speed": {
+                "kind": "literal",
+                "value": 6.0
+              },
+              "offset": [
+                0,
+                0.5,
+                0.4
+              ]
+            },
+            "effects": [],
+            "next": [
+              "acerto"
+            ],
+            "when": {
+              "kind": "release"
+            }
+          },
+          {
+            "id": "acerto",
+            "when": {
+              "kind": "impact",
+              "hit": "actor"
+            },
+            "select": {
+              "kind": "inherit"
+            },
+            "effects": [
+              {
+                "kind": "status",
+                "status": "enemy_venom_periodo"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "npc_antidote",
+        "range": 0.1,
+        "cooldown": {
+          "ticks": 180
+        },
+        "cast_movement": {
+          "mode": "lock"
+        },
+        "activation": {
+          "kind": "cast",
+          "ticks": 90
+        },
+        "costs": [
+          {
+            "bar": "energy",
+            "units": {
+              "kind": "literal",
+              "value": 5
+            }
           }
         ],
-        "requires_below": null
+        "stages": [
+          {
+            "id": "alvo",
+            "select": {
+              "kind": "caster"
+            },
+            "effects": [
+              {
+                "kind": "dispel",
+                "tags": [
+                  "poison"
+                ],
+                "max": 2
+              }
+            ],
+            "when": {
+              "kind": "release"
+            }
+          }
+        ]
+      }
+    ],
+    "grants": [
+      {
+        "entity": "defender",
+        "programs": [
+          "npc_antidote"
+        ]
+      },
+      {
+        "entity": "player",
+        "programs": [
+          "poison",
+          "self_antidote",
+          "antidote",
+          "regeneration"
+        ]
+      },
+      {
+        "entity": "shooter",
+        "programs": [
+          "enemy_venom"
+        ]
+      }
+    ],
+    "statuses": [
+      {
+        "id": "poison_periodo",
+        "tags": [
+          "poison"
+        ],
+        "duration_ticks": 360,
+        "pulse": {
+          "every_ticks": 60,
+          "components": [
+            {
+              "natures": [
+                "dano"
+              ],
+              "polarity": "subtract",
+              "amount": {
+                "kind": "literal",
+                "value": 5
+              }
+            }
+          ]
+        },
+        "stacking": {
+          "kind": "stack",
+          "max": 8
+        }
+      },
+      {
+        "id": "regeneration_periodo",
+        "tags": [
+          "regeneration"
+        ],
+        "duration_ticks": 360,
+        "pulse": {
+          "every_ticks": 60,
+          "components": [
+            {
+              "natures": [
+                "cura"
+              ],
+              "polarity": "add",
+              "amount": {
+                "kind": "literal",
+                "value": 5
+              }
+            }
+          ]
+        },
+        "stacking": {
+          "kind": "stack",
+          "max": 8
+        }
+      },
+      {
+        "id": "enemy_venom_periodo",
+        "tags": [],
+        "duration_ticks": 240,
+        "pulse": {
+          "every_ticks": 60,
+          "components": [
+            {
+              "natures": [
+                "dano"
+              ],
+              "polarity": "subtract",
+              "amount": {
+                "kind": "literal",
+                "value": 4
+              }
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "mechanics": {
+    "version": 2,
+    "body_templates": [
+      {
+        "id": "proj_enemy_venom",
+        "representation": "point",
+        "shape": {
+          "kind": "sphere",
+          "radius": 0.14
+        },
+        "mass_kg": 0.2,
+        "gravity_scale": 0.0,
+        "remove_on_impact": true,
+        "lifetime_ticks": 180,
+        "color": [
+          1,
+          0.8,
+          0.3
+        ]
       }
     ]
   }
