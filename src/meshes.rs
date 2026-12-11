@@ -2328,40 +2328,104 @@ impl Frame {
             };
             let world = avatar_world(p, anchor);
             let sk = avatar_skeleton(asset, p);
-            evaluate(asset, &sk, world, &mut positions);
-            let smooth = asset.shading == Shading::Smooth;
-            normals.resize(asset.geometry.positions.len(), Vec3::ZERO);
-            if smooth {
-                crate::mesh_normals::accumulate(
-                    &asset.geometry.triangles,
-                    &positions[..asset.geometry.positions.len()],
-                    &mut normals[..asset.geometry.positions.len()],
-                );
-            }
-            let weights = self.projection_cache.get(&asset.geometry);
-            for tri in &asset.geometry.triangles {
-                let corners = tri.map(|i| Vec3::from(positions[i as usize]));
-                let face = crate::mesh_normals::face(corners).0;
-                for (index, point) in tri.iter().zip(corners) {
-                    let index = *index as usize;
-                    self.vertices.push(crate::render::Vertex {
-                        position: point.to_array(),
-                        normal: crate::mesh_normals::corner(smooth, normals[index], face)
-                            .to_array(),
-                        color,
-                        rest_position: asset
-                            .geometry
-                            .material_coordinates
-                            .as_ref()
-                            .unwrap_or(&asset.geometry.positions)[index],
-                        material: p.asset + 1,
-                        material_projection_weights: weights[index],
-                    });
-                }
-            }
+            self.push_skinned(asset, p.asset, &sk, world, color, &mut positions, &mut normals);
             self.drawn_avatars.push(p.actor);
         }
         Ok(())
+    }
+
+    /// Skin one asset with explicit bone locals (a creature pose) and append
+    /// it, plus rigid attachments that follow bones (eyes, horns, gear).
+    #[allow(clippy::too_many_arguments)]
+    pub fn append_creature(
+        &mut self,
+        document: &Document,
+        asset: usize,
+        locals: &[Mat4],
+        world: Mat4,
+        color: [f32; 3],
+        actor: u64,
+        attachments: &[(usize, u8)],
+    ) -> Result<()> {
+        let a = document
+            .assets
+            .get(asset)
+            .ok_or_else(|| invalid("Creature asset is absent in visual content"))?;
+        let rig = a.rig.as_ref().ok_or_else(|| invalid("Creature asset has no rig"))?;
+        if locals.len() != rig.bones.len() {
+            return Err(invalid("Creature pose does not match its rig"));
+        }
+        self.generation = next_frame_generation();
+        let mut local = [Mat4::IDENTITY; MAX_BONES];
+        local[..locals.len()].copy_from_slice(locals);
+        let globals = crate::avatar_ik::globals(rig, &local);
+        let bind = rig.bind_globals();
+        let count = rig.bones.len();
+        let sk = Skeleton {
+            clip_tick: None,
+            posed: globals[..count].to_vec(),
+            skin: (0..count).map(|i| globals[i] * bind[i].inverse()).collect(),
+        };
+        let (mut positions, mut normals) = (Vec::new(), Vec::new());
+        self.push_skinned(a, asset as u32, &sk, world, color, &mut positions, &mut normals);
+        for &(index, bone) in attachments {
+            let part = document
+                .assets
+                .get(index)
+                .ok_or_else(|| invalid("Creature attachment asset is absent"))?;
+            if bone as usize >= count {
+                return Err(invalid("Creature attachment bone is absent"));
+            }
+            let rigid = Skeleton { clip_tick: None, posed: vec![], skin: vec![] };
+            let mut static_part = part.clone();
+            static_part.rig = None;
+            self.push_skinned(&static_part, index as u32, &rigid, world * globals[bone as usize], color, &mut positions, &mut normals);
+        }
+        self.drawn_avatars.push(actor);
+        Ok(())
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn push_skinned(
+        &mut self,
+        asset: &Asset,
+        asset_index: u32,
+        sk: &Skeleton,
+        world: Mat4,
+        color: [f32; 3],
+        positions: &mut Vec<[f32; 3]>,
+        normals: &mut Vec<Vec3>,
+    ) {
+        evaluate(asset, sk, world, positions);
+        let smooth = asset.shading == Shading::Smooth;
+        normals.resize(asset.geometry.positions.len(), Vec3::ZERO);
+        if smooth {
+            crate::mesh_normals::accumulate(
+                &asset.geometry.triangles,
+                &positions[..asset.geometry.positions.len()],
+                &mut normals[..asset.geometry.positions.len()],
+            );
+        }
+        let weights = self.projection_cache.get(&asset.geometry);
+        for tri in &asset.geometry.triangles {
+            let corners = tri.map(|i| Vec3::from(positions[i as usize]));
+            let face = crate::mesh_normals::face(corners).0;
+            for (index, point) in tri.iter().zip(corners) {
+                let index = *index as usize;
+                self.vertices.push(crate::render::Vertex {
+                    position: point.to_array(),
+                    normal: crate::mesh_normals::corner(smooth, normals[index], face)
+                        .to_array(),
+                    color,
+                    rest_position: asset
+                        .geometry
+                        .material_coordinates
+                        .as_ref()
+                        .unwrap_or(&asset.geometry.positions)[index],
+                    material: asset_index + 1,
+                    material_projection_weights: weights[index],
+                });
+            }
+        }
     }
 }
 pub(crate) fn avatar_world(p: &crate::npc_presentation::Pose, anchor: [f32; 3]) -> Mat4 {

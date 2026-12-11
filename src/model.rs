@@ -3,7 +3,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
-pub const SCENE_VERSION: u32 = 144;
+pub const SCENE_VERSION: u32 = 145;
 pub const DIRECT_COLOR_SCENE_VERSION: u32 = 120;
 pub const FIXED_DT: f32 = 1.0 / 60.0;
 pub const MAX_ENTITIES: usize = 4096;
@@ -44,6 +44,9 @@ pub enum BodyKind {
 pub struct Entity {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub avatar: Option<crate::npc_presentation::Config>,
+    /// Creature document drawing and animating this actor (players and NPCs).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub creature: Option<String>,
     pub id: String,
     pub name: String,
     pub transform: Transform,
@@ -461,6 +464,9 @@ pub struct Scene {
     pub botany_calendar: Option<crate::botany::seasons::World>,
     #[serde(default, skip_serializing_if = "crate::wind::document_empty")]
     pub wind: std::sync::Arc<crate::wind::Document>,
+    /// Creature body plans, bindings, behaviours and gaits.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub creatures: Vec<std::sync::Arc<crate::creature::Document>>,
     /// Media, thrown bodies and ropes. Empty by default.
     #[serde(default, skip_serializing_if = "crate::mechanics::document_empty")]
     pub mechanics: std::sync::Arc<crate::mechanics::Document>,
@@ -608,6 +614,7 @@ impl Scene {
         crate::botany::seasons::validate_scene(self)?;
         crate::botany::validate_scene(self)?;
         self.wind.validate_scene(self)?;
+        crate::creature::validate_scene(self)?;
         self.mechanics.validate(self)?;
         self.granular.validate(self.version)?;
         self.influence.validate(self)?;
@@ -1569,6 +1576,7 @@ impl RoomRecipe {
         let mut add = |id: &str, p, size, color, body| {
             entities.push(Entity {
                 avatar: None,
+                creature: None,
                 geometry: Default::default(),
                 id: id.into(),
                 name: id.replace('_', " "),
@@ -1660,6 +1668,7 @@ impl RoomRecipe {
             botany_calendar: None,
             botany: Vec::new(),
             wind: Default::default(),
+            creatures: Vec::new(),
             mechanics: Default::default(),
             granular: Default::default(),
             influence: Default::default(),

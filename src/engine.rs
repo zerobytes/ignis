@@ -51,6 +51,12 @@ pub const MAX_SCENE_EDITS: usize = 512;
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum SceneEdit {
+    PutCreature {
+        document: std::sync::Arc<crate::creature::Document>,
+    },
+    RemoveCreature {
+        id: String,
+    },
     SetWind {
         document: std::sync::Arc<crate::wind::Document>,
     },
@@ -150,6 +156,10 @@ pub enum Command {
     },
     Wind {
         operation: Box<crate::wind::Operation>,
+    },
+    /// Creatures: semantic body plans bound to rigs, part behaviours, gaits.
+    Creature {
+        operation: Box<crate::creature::Operation>,
     },
     /// Open the native window on this session from a headless `--mcp` process,
     /// so a human can watch what an agent builds. One window per process.
@@ -1111,6 +1121,8 @@ struct Selected {
 
 #[path = "engine_wind.rs"]
 mod wind;
+#[path = "engine_creature.rs"]
+mod creature;
 
 #[path = "engine_mechanics.rs"]
 mod mechanics;
@@ -1148,6 +1160,8 @@ pub struct Engine {
     inspection_flight: Option<inspection_flight::State>,
     planet_view: Option<crate::planet::orbit::Atlas>,
     pub particle_preview: Option<u64>,
+    /// Per-actor creature presentation (feet, heading, behaviours). Visual only.
+    creatures: std::sync::Mutex<creature::Presentation>,
     pub(crate) mesh_lods: std::sync::Arc<crate::mesh_lods::Document>,
     pub mesh_lod_settings: crate::mesh_lods::Settings,
     pub botany_lods: crate::botany::lod::Cache,
@@ -1202,6 +1216,7 @@ impl Engine {
             inspection_flight: None,
             planet_view: None,
             particle_preview: None,
+            creatures: Default::default(),
             mesh_lods: Default::default(),
             mesh_lod_settings: Default::default(),
             botany_lods: Default::default(),
@@ -1369,6 +1384,20 @@ impl Engine {
         let mut changed_meshes = std::collections::BTreeSet::new();
         for (index, edit) in edits.enumerate() {
             match edit {
+                SceneEdit::PutCreature { document } => {
+                    scene.version = scene.version.max(crate::creature::SCENE_VERSION);
+                    match scene.creatures.iter_mut().find(|c| c.id == document.id) {
+                        Some(slot) => *slot = document,
+                        None => scene.creatures.push(document),
+                    }
+                }
+                SceneEdit::RemoveCreature { id } => {
+                    let before = scene.creatures.len();
+                    scene.creatures.retain(|c| c.id != id);
+                    if scene.creatures.len() == before {
+                        return Err(invalid(format!("Unknown creature {id}")));
+                    }
+                }
                 SceneEdit::SetWind { document } => {
                     document.validate()?;
                     scene.version = scene.version.max(crate::wind::SCENE_VERSION);
@@ -1946,6 +1975,7 @@ impl Engine {
                     })
             })
             .expect("validated avatar projection");
+        let creature_drawn = self.append_creatures(frame, meshes, view_actor);
         frame.distant_meshes = self.scene.distant_meshes.clone();
         if let Some(world) = &self.simulation.planet {
             frame.distant_meshes = world.packs.clone();
@@ -1982,6 +2012,7 @@ impl Engine {
                 .enumerate()
                 .filter(|(index, e)| {
                     e.visible != Some(false)
+                        && !creature_drawn.contains(index)
                         && view_actor
                             .is_none_or(|a| self.simulation.actors.entity(a as u16) != *index)
                         && self.simulation.position(&e.id).is_some()
@@ -3103,6 +3134,9 @@ impl Engine {
         self.guard(request.expected_revision)?;
         if let Command::Wind { operation } = &request.command {
             return self.wind_command(operation);
+        }
+        if let Command::Creature { operation } = &request.command {
+            return self.creature_command(operation);
         }
         if let Command::Mechanics { operation } = &request.command {
             return self.mechanics_command(operation);
@@ -4514,6 +4548,7 @@ impl Engine {
                 self.apply_edits(std::iter::once(SceneEdit::SetCamera { camera }))?
             }
             Command::Wind { .. } => unreachable!("wind command handled before dispatch"),
+            Command::Creature { .. } => unreachable!("creature command handled before dispatch"),
             Command::Mechanics { .. } => unreachable!("mechanics command handled before dispatch"),
             Command::Granular { .. } => unreachable!("granular command handled before dispatch"),
             Command::Rocks { .. } => unreachable!("rocks command handled before dispatch"),
