@@ -4,6 +4,8 @@ use ignis::{
     passages::{Config, Phase, Reason},
 };
 use serde_json::json;
+#[path = "support/programs.rs"]
+mod programs;
 fn scene() -> Scene {
     let mut s = RoomRecipe {
         width: 18.,
@@ -382,29 +384,23 @@ fn authoring_rejects_overlap_bad_slots_unknown_surfaces_and_diagonal_lanes() {
 #[test]
 fn death_releases_reservation_in_same_tick_without_removing_body() {
     let mut s = scene();
-    s.ability_catalog=serde_json::from_value(json!({"resources":[],"abilities":[{"id":"expire","selection":"self_actor","range":0,"cast_ticks":0,"cooldown_ticks":0,"costs":[],"effects":[{"kind":"damage","recipient":"source","amount":1}]}]})).unwrap();
     let n = s.entities.iter_mut().find(|e| e.id == "alpha").unwrap();
     n.vitality = Some(ignis::vitality::Config {
         initial: 1,
         maximum: 1,
         scale: 1,
     });
-    n.abilities = Some(ignis::abilities::Loadout {
-        resources: vec![],
-        grants: vec!["expire".into()],
-    });
+    programs::life(&mut s, json!([]));
+    programs::programs(
+        &mut s,
+        json!([programs::program("expire", "caster", json!([programs::influence(-1)]))]),
+        json!([]),
+        &[("alpha", &["expire"])],
+    );
     let mut e = Engine::new(s.clone()).unwrap();
     step(&mut e, 1);
     assert_eq!(owner(&e), Some("alpha"));
-    e.execute(
-        Command::ActivateAbility {
-            actor: "alpha".into(),
-            slot: 1,
-            target: None,
-        }
-        .into(),
-    )
-    .unwrap();
+    programs::activate(&mut e, "alpha", "expire", None);
     step(&mut e, 1);
     assert_ne!(owner(&e), Some("alpha"));
     assert_eq!(e.simulation.passages.agents["alpha"].phase, Phase::Idle);
@@ -424,15 +420,7 @@ fn death_releases_reservation_in_same_tick_without_removing_body() {
     }
     assert!(e.simulation.position("alpha").unwrap()[0].abs() < 0.25);
     assert_eq!(owner(&e), Some("alpha"));
-    e.execute(
-        Command::ActivateAbility {
-            actor: "alpha".into(),
-            slot: 1,
-            target: None,
-        }
-        .into(),
-    )
-    .unwrap();
+    programs::activate(&mut e, "alpha", "expire", None);
     step(&mut e, 1);
     assert_eq!(owner(&e), None);
     assert!(e.simulation.passages.slots[0].occupied);

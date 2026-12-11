@@ -35,7 +35,6 @@ pub fn scene() -> Scene {
     p.vitality = Some(
         serde_json::from_value(json!({"initial":1000000,"maximum":1000000,"scale":1})).unwrap(),
     );
-    p.abilities=Some(serde_json::from_value(json!({"resources":[{"resource":"energy","initial":1000000,"capacity":1000000}],"grants":["hit","kill"]})).unwrap());
     let mut pi = 0;
     let mut ni = 0;
     for cell in 0..600 {
@@ -53,12 +52,29 @@ pub fn scene() -> Scene {
             pi += 1;
         } else {
             let name = npc(ni);
-            let e=serde_json::from_value(json!({"id":name,"name":name,"body":"npc","color":[0.6,0.2,0.8],"blocks_vision":false,"faction":"enemies","transform":{"position":position,"size":[0.6,1.6,0.6]},"character_controller":{},"vitality":{"initial":1000000,"maximum":1000000,"scale":1},"abilities":{"resources":[{"resource":"energy","initial":1000000,"capacity":1000000}],"grants":["hit"]},"npc":{"surface":"floor","speed":2,"stop_distance":0.5,"enabled":true,"mind":{"intelligence":(ni%3)as f32*0.5,"personality":{"courage":(ni%2)as f32,"fear":1.-(ni%2)as f32}},"awareness":{"mode":"perceptive","vision_range":if ni%2==0{40}else{1},"fov_degrees":360,"initial_facing_degrees":0,"memory_ticks":120,"search_ticks":30,"search_turn_degrees_per_second":0,"hearing":{"range":25}},"targeting":{"kind":"hostile_nearest","switch_margin":0.25},"communication":{"mode":"radio","channel":1,"range":100,"cooldown_ticks":10,"max_age_ticks":60,"send":true,"receive":true},"objectives":[{"priority":1,"when":"always","action":{"kind":"use_ability","slot":1,"retry_ticks":1}},{"priority":0,"when":"always","action":{"kind":"wait"}}]}})).unwrap();
+            let e=serde_json::from_value(json!({"id":name,"name":name,"body":"npc","color":[0.6,0.2,0.8],"blocks_vision":false,"faction":"enemies","transform":{"position":position,"size":[0.6,1.6,0.6]},"character_controller":{},"vitality":{"initial":1000000,"maximum":1000000,"scale":1},"npc":{"surface":"floor","speed":2,"stop_distance":0.5,"enabled":true,"mind":{"intelligence":(ni%3)as f32*0.5,"personality":{"courage":(ni%2)as f32,"fear":1.-(ni%2)as f32}},"awareness":{"mode":"perceptive","vision_range":if ni%2==0{40}else{1},"fov_degrees":360,"initial_facing_degrees":0,"memory_ticks":120,"search_ticks":30,"search_turn_degrees_per_second":0,"hearing":{"range":25}},"targeting":{"kind":"hostile_nearest","switch_margin":0.25},"communication":{"mode":"radio","channel":1,"range":100,"cooldown_ticks":10,"max_age_ticks":60,"send":true,"receive":true},"objectives":[{"priority":1,"when":"always","action":{"kind":"use_program","slot":1,"retry_ticks":1}},{"priority":0,"when":"always","action":{"kind":"wait"}}]}})).unwrap();
             s.entities.push(e);
             ni += 1;
         }
     }
-    s.ability_catalog=serde_json::from_value(json!({"resources":[{"id":"energy","scale":1}],"abilities":[{"id":"hit","selection":"actor","range":100,"cast_ticks":0,"cooldown_ticks":0,"costs":[{"resource":"energy","units":1}],"effects":[{"kind":"damage","recipient":"target","amount":1}]},{"id":"kill","selection":"actor","range":100,"cast_ticks":0,"cooldown_ticks":0,"costs":[],"effects":[{"kind":"damage","recipient":"target","amount":1000000}]}]})).unwrap();
+    s.version = ignis::model::SCENE_VERSION;
+    let ids: Vec<String> = s
+        .entities
+        .iter()
+        .filter(|e| e.vitality.is_some())
+        .map(|e| e.id.clone())
+        .collect();
+    let hit = |units: i64| json!([{"id":"s","select":{"kind":"target"},"effects":[{"kind":"influence","components":[{"natures":["dano"],"polarity":"subtract","amount":{"kind":"literal","value":units}}]}]}]);
+    s.influence = serde_json::from_value(json!({"version":3,"natures":["dano"],
+        "bars":[{"id":"vida","storage":{"kind":"vitality"}},{"id":"energy","capacity":1000000,"initial":1000000}],
+        "profiles":[{"id":"ser","bars":["vida","energy"],"default_bar":"vida"}],
+        "holders":ids.iter().map(|id| json!({"subject":{"kind":"entity","id":id},"profile":"ser"})).chain([json!({"subject":{"kind":"template","id":"npc_template"},"profile":"ser"})]).collect::<Vec<_>>()}))
+    .unwrap();
+    s.programs = serde_json::from_value(json!({"version":16,"programs":[
+        {"id":"hit","range":100,"costs":[{"bar":"energy","units":{"kind":"literal","value":1}}],"decision":{"roles":["offense"]},"stages":hit(1)},
+        {"id":"kill","range":100,"stages":hit(1000000)}],
+        "grants":ids.iter().map(|id| json!({"entity":id,"programs":if id.starts_with("z_n") {json!(["hit"])} else {json!(["hit","kill"])}})).chain([json!({"entity":"npc_template","programs":["hit"]})]).collect::<Vec<_>>()}))
+    .unwrap();
     s.faction_relations =
         serde_json::from_value(json!([{"from":"enemies","to":"players","attitude":"hostile"}]))
             .unwrap();

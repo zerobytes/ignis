@@ -2892,7 +2892,7 @@
     ],
     "instances": []
   },
-  "version": 95,
+  "version": 142,
   "name": "Procedural laboratory",
   "camera": {
     "position": [
@@ -3115,18 +3115,6 @@
           "search_turn_degrees_per_second": 90.0
         }
       },
-      "abilities": {
-        "resources": [
-          {
-            "resource": "energy",
-            "initial": 50,
-            "capacity": 100
-          }
-        ],
-        "grants": [
-          "meditate"
-        ]
-      },
       "vitality": {
         "initial": 100,
         "maximum": 100,
@@ -3336,18 +3324,6 @@
           "search_ticks": 180,
           "search_turn_degrees_per_second": 90.0
         }
-      },
-      "abilities": {
-        "resources": [
-          {
-            "resource": "energy",
-            "initial": 50,
-            "capacity": 100
-          }
-        ],
-        "grants": [
-          "meditate"
-        ]
       },
       "vitality": {
         "initial": 100,
@@ -3582,18 +3558,6 @@
           "search_turn_degrees_per_second": 90.0
         }
       },
-      "abilities": {
-        "resources": [
-          {
-            "resource": "energy",
-            "initial": 50,
-            "capacity": 100
-          }
-        ],
-        "grants": [
-          "meditate"
-        ]
-      },
       "vitality": {
         "initial": 100,
         "maximum": 100,
@@ -3621,14 +3585,7 @@
         0.5,
         0.08
       ],
-      "body": "player",
-      "abilities": {
-        "resources": [],
-        "grants": [
-          "kill",
-          "revive"
-        ]
-      }
+      "body": "player"
     },
     {
       "id": "wall_east",
@@ -3913,18 +3870,6 @@
           "search_turn_degrees_per_second": 90.0
         }
       },
-      "abilities": {
-        "resources": [
-          {
-            "resource": "energy",
-            "initial": 50,
-            "capacity": 100
-          }
-        ],
-        "grants": [
-          "meditate"
-        ]
-      },
       "vitality": {
         "initial": 100,
         "maximum": 100,
@@ -3964,65 +3909,195 @@
       }
     ]
   },
-  "ability_catalog": {
-    "resources": [
+  "influence": {
+    "version": 3,
+    "bars": [
       {
         "id": "energy",
-        "scale": 1
+        "capacity": 100,
+        "initial": 50
+      },
+      {
+        "id": "vida",
+        "storage": {
+          "kind": "vitality"
+        }
       }
     ],
-    "abilities": [
+    "profiles": [
+      {
+        "id": "energy_vida",
+        "bars": [
+          "energy",
+          "vida"
+        ],
+        "default_bar": "vida"
+      }
+    ],
+    "holders": [
+      {
+        "subject": {
+          "kind": "entity",
+          "id": "a"
+        },
+        "profile": "energy_vida"
+      },
+      {
+        "subject": {
+          "kind": "entity",
+          "id": "b"
+        },
+        "profile": "energy_vida"
+      },
+      {
+        "subject": {
+          "kind": "entity",
+          "id": "flyer"
+        },
+        "profile": "energy_vida"
+      },
+      {
+        "subject": {
+          "kind": "template",
+          "id": "new_creature"
+        },
+        "profile": "energy_vida"
+      }
+    ],
+    "natures": [
+      "dano",
+      "cura",
+      "recurso"
+    ]
+  },
+  "programs": {
+    "version": 16,
+    "programs": [
       {
         "id": "kill",
-        "selection": "actor",
         "range": 30.0,
-        "relation": null,
-        "cast_ticks": 0,
-        "cooldown_ticks": 0,
-        "costs": [],
-        "effects": [
+        "stages": [
           {
-            "kind": "damage",
-            "recipient": "target",
-            "amount": 100
+            "id": "alvo",
+            "select": {
+              "kind": "target"
+            },
+            "effects": [
+              {
+                "kind": "influence",
+                "components": [
+                  {
+                    "natures": [
+                      "dano"
+                    ],
+                    "polarity": "subtract",
+                    "amount": {
+                      "kind": "literal",
+                      "value": 100
+                    }
+                  }
+                ]
+              }
+            ]
           }
-        ],
-        "requires_below": null
+        ]
       },
       {
         "id": "revive",
-        "selection": "actor",
         "range": 30.0,
-        "relation": null,
-        "cast_ticks": 0,
-        "cooldown_ticks": 0,
-        "costs": [],
-        "effects": [
+        "stages": [
           {
-            "kind": "resurrect",
-            "recipient": "target",
-            "amount": 100
+            "id": "alvo",
+            "select": {
+              "kind": "query",
+              "shape": {
+                "kind": "sphere",
+                "radius": 1.0
+              },
+              "center": "target",
+              "filter": {
+                "dead": true,
+                "max_targets": 1
+              }
+            },
+            "effects": [
+              {
+                "kind": "revive",
+                "units": {
+                  "kind": "literal",
+                  "value": 100
+                }
+              }
+            ]
           }
-        ],
-        "requires_below": null
+        ]
       },
       {
         "id": "meditate",
-        "selection": "self_actor",
-        "range": 0.0,
-        "relation": null,
-        "cast_ticks": 60,
-        "cooldown_ticks": 0,
-        "costs": [],
-        "effects": [
+        "range": 0.1,
+        "activation": {
+          "kind": "cast",
+          "ticks": 60
+        },
+        "stages": [
           {
-            "kind": "resource",
-            "recipient": "source",
-            "resource": "energy",
-            "delta": 1
+            "id": "alvo",
+            "select": {
+              "kind": "caster"
+            },
+            "effects": [
+              {
+                "kind": "influence",
+                "components": [
+                  {
+                    "polarity": "add",
+                    "amount": {
+                      "kind": "literal",
+                      "value": 1
+                    },
+                    "bar": "energy"
+                  }
+                ]
+              }
+            ],
+            "when": {
+              "kind": "release"
+            }
           }
-        ],
-        "requires_below": null
+        ]
+      }
+    ],
+    "grants": [
+      {
+        "entity": "a",
+        "programs": [
+          "meditate"
+        ]
+      },
+      {
+        "entity": "b",
+        "programs": [
+          "meditate"
+        ]
+      },
+      {
+        "entity": "flyer",
+        "programs": [
+          "meditate"
+        ]
+      },
+      {
+        "entity": "player",
+        "programs": [
+          "kill",
+          "revive"
+        ]
+      },
+      {
+        "entity": "new_creature",
+        "programs": [
+          "meditate"
+        ]
       }
     ]
   }

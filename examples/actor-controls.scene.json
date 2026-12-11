@@ -1,5 +1,5 @@
 {
-  "version": 77,
+  "version": 142,
   "name": "Procedural laboratory",
   "camera": {
     "position": [
@@ -72,20 +72,6 @@
         1.0
       ],
       "body": "player",
-      "abilities": {
-        "resources": [
-          {
-            "resource": "energy",
-            "initial": 100,
-            "capacity": 100
-          }
-        ],
-        "grants": [
-          "lock",
-          "kill",
-          "return"
-        ]
-      },
       "vitality": {
         "initial": 100,
         "maximum": 100,
@@ -134,20 +120,6 @@
         0.1
       ],
       "body": "player",
-      "abilities": {
-        "resources": [
-          {
-            "resource": "energy",
-            "initial": 100,
-            "capacity": 100
-          }
-        ],
-        "grants": [
-          "lock",
-          "kill",
-          "return"
-        ]
-      },
       "vitality": {
         "initial": 100,
         "maximum": 100,
@@ -254,71 +226,171 @@
     "nodes": [],
     "links": []
   },
-  "ability_catalog": {
-    "resources": [
+  "influence": {
+    "version": 3,
+    "bars": [
       {
         "id": "energy",
-        "scale": 1
+        "capacity": 100,
+        "initial": 100
+      },
+      {
+        "id": "vida",
+        "storage": {
+          "kind": "vitality"
+        }
       }
     ],
-    "abilities": [
+    "profiles": [
       {
-        "movement": {
+        "id": "energy_vida",
+        "bars": [
+          "energy",
+          "vida"
+        ],
+        "default_bar": "vida"
+      }
+    ],
+    "holders": [
+      {
+        "subject": {
+          "kind": "entity",
+          "id": "partner"
+        },
+        "profile": "energy_vida"
+      },
+      {
+        "subject": {
+          "kind": "entity",
+          "id": "player"
+        },
+        "profile": "energy_vida"
+      }
+    ],
+    "natures": [
+      "dano",
+      "cura",
+      "recurso"
+    ]
+  },
+  "programs": {
+    "version": 16,
+    "programs": [
+      {
+        "id": "lock",
+        "range": 0.1,
+        "cast_movement": {
           "mode": "lock"
         },
-        "id": "lock",
-        "selection": "self_actor",
-        "range": 0.0,
-        "relation": null,
-        "cast_ticks": 12,
-        "cooldown_ticks": 0,
+        "activation": {
+          "kind": "cast",
+          "ticks": 12
+        },
         "costs": [
           {
-            "resource": "energy",
-            "units": 7
+            "bar": "energy",
+            "units": {
+              "kind": "literal",
+              "value": 7
+            }
           }
         ],
-        "effects": [
+        "stages": [
           {
-            "kind": "noise",
-            "radius": 1.0
+            "id": "alvo",
+            "select": {
+              "kind": "caster"
+            },
+            "effects": [
+              {
+                "kind": "stimulus",
+                "sound": {
+                  "radius": 1.0
+                }
+              }
+            ],
+            "when": {
+              "kind": "release"
+            }
           }
-        ],
-        "requires_below": null
+        ]
       },
       {
         "id": "kill",
-        "selection": "actor",
         "range": 30.0,
-        "relation": null,
-        "cast_ticks": 0,
-        "cooldown_ticks": 0,
-        "costs": [],
-        "effects": [
+        "stages": [
           {
-            "kind": "damage",
-            "recipient": "target",
-            "amount": 100
+            "id": "alvo",
+            "select": {
+              "kind": "target"
+            },
+            "effects": [
+              {
+                "kind": "influence",
+                "components": [
+                  {
+                    "natures": [
+                      "dano"
+                    ],
+                    "polarity": "subtract",
+                    "amount": {
+                      "kind": "literal",
+                      "value": 100
+                    }
+                  }
+                ]
+              }
+            ]
           }
-        ],
-        "requires_below": null
+        ]
       },
       {
         "id": "return",
-        "selection": "actor",
         "range": 30.0,
-        "relation": null,
-        "cast_ticks": 0,
-        "cooldown_ticks": 0,
-        "costs": [],
-        "effects": [
+        "stages": [
           {
-            "kind": "resurrect",
-            "recipient": "target",
-            "amount": 50
+            "id": "alvo",
+            "select": {
+              "kind": "query",
+              "shape": {
+                "kind": "sphere",
+                "radius": 1.0
+              },
+              "center": "target",
+              "filter": {
+                "dead": true,
+                "max_targets": 1
+              }
+            },
+            "effects": [
+              {
+                "kind": "revive",
+                "units": {
+                  "kind": "literal",
+                  "value": 50
+                }
+              }
+            ]
           }
-        ],
-        "requires_below": null
+        ]
+      }
+    ],
+    "grants": [
+      {
+        "entity": "partner",
+        "programs": [
+          "lock",
+          "kill",
+          "return"
+        ]
+      },
+      {
+        "entity": "player",
+        "programs": [
+          "lock",
+          "kill",
+          "return"
+        ]
       }
     ]
   }

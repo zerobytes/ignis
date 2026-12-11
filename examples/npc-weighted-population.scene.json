@@ -1,5 +1,5 @@
 {
-  "version": 65,
+  "version": 142,
   "name": "Procedural laboratory",
   "camera": {
     "position": [
@@ -123,14 +123,7 @@
         0.5,
         0.08
       ],
-      "body": "player",
-      "abilities": {
-        "resources": [],
-        "grants": [
-          "kill",
-          "revive"
-        ]
-      }
+      "body": "player"
     },
     {
       "id": "spawn_obstacle",
@@ -468,42 +461,124 @@
     "nodes": [],
     "links": []
   },
-  "ability_catalog": {
-    "resources": [],
-    "abilities": [
+  "influence": {
+    "version": 3,
+    "bars": [
+      {
+        "id": "vida",
+        "storage": {
+          "kind": "vitality"
+        }
+      }
+    ],
+    "profiles": [
+      {
+        "id": "vida",
+        "bars": [
+          "vida"
+        ],
+        "default_bar": "vida"
+      }
+    ],
+    "holders": [
+      {
+        "subject": {
+          "kind": "template",
+          "id": "boss"
+        },
+        "profile": "vida"
+      },
+      {
+        "subject": {
+          "kind": "template",
+          "id": "elite"
+        },
+        "profile": "vida"
+      },
+      {
+        "subject": {
+          "kind": "template",
+          "id": "guard"
+        },
+        "profile": "vida"
+      }
+    ],
+    "natures": [
+      "dano",
+      "cura",
+      "recurso"
+    ]
+  },
+  "programs": {
+    "version": 16,
+    "programs": [
       {
         "id": "kill",
-        "selection": "actor",
         "range": 20.0,
-        "relation": null,
-        "cast_ticks": 0,
-        "cooldown_ticks": 0,
-        "costs": [],
-        "effects": [
+        "stages": [
           {
-            "kind": "damage",
-            "recipient": "target",
-            "amount": 100
+            "id": "alvo",
+            "select": {
+              "kind": "target"
+            },
+            "effects": [
+              {
+                "kind": "influence",
+                "components": [
+                  {
+                    "natures": [
+                      "dano"
+                    ],
+                    "polarity": "subtract",
+                    "amount": {
+                      "kind": "literal",
+                      "value": 100
+                    }
+                  }
+                ]
+              }
+            ]
           }
-        ],
-        "requires_below": null
+        ]
       },
       {
         "id": "revive",
-        "selection": "actor",
         "range": 20.0,
-        "relation": null,
-        "cast_ticks": 0,
-        "cooldown_ticks": 0,
-        "costs": [],
-        "effects": [
+        "stages": [
           {
-            "kind": "resurrect",
-            "recipient": "target",
-            "amount": 40
+            "id": "alvo",
+            "select": {
+              "kind": "query",
+              "shape": {
+                "kind": "sphere",
+                "radius": 1.0
+              },
+              "center": "target",
+              "filter": {
+                "dead": true,
+                "max_targets": 1
+              }
+            },
+            "effects": [
+              {
+                "kind": "revive",
+                "units": {
+                  "kind": "literal",
+                  "value": 40
+                }
+              }
+            ]
           }
-        ],
-        "requires_below": null
+        ]
+      }
+    ],
+    "grants": [
+      {
+        "entity": "player",
+        "programs": [
+          "kill",
+          "revive"
+        ]
       }
     ]
   }

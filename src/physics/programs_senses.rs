@@ -202,7 +202,7 @@ impl Simulation {
     pub(crate) fn control_slot(&self, actor: &str, slot: u8) -> Option<String> {
         let d = &self.programs.document;
         let k = usize::from(slot).checked_sub(1)?;
-        if let Some(c) = d.controls.iter().find(|c| c.entity == actor) {
+        if let Some(c) = d.controls.iter().find(|c| c.entity == self.grant_entity(actor)) {
             return c.slots.get(k).cloned();
         }
         let mut seen = Vec::new();

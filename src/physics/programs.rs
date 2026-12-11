@@ -283,6 +283,10 @@ pub(crate) struct Runtime {
     /// Heal targets held for support groups (cooperation `reserve_support`).
     #[serde(default)]
     pub(crate) npc_leases: Vec<npc::NpcLease>,
+    /// Version 16: spawned actors and the NPC template they came from; grants
+    /// and controls naming the template apply to them.
+    #[serde(default)]
+    pub(crate) spawned: BTreeMap<String, String>,
     /// Version 14: actors whose collider a form resized.
     #[serde(default)]
     pub(crate) resized: BTreeMap<String, forms::Resized>,
@@ -1845,6 +1849,21 @@ impl Simulation {
         };
         for s in roots {
             self.fire(execution, s, 1, selection.clone(), 0., 0.);
+        }
+    }
+
+    /// Whose grants and controls an actor uses: its own, else (spawned) its
+    /// template's.
+    pub(crate) fn grant_entity<'a>(&'a self, actor: &'a str) -> &'a str {
+        let d = &self.programs.document;
+        match self.programs.spawned.get(actor) {
+            Some(t)
+                if !d.grants.iter().any(|g| g.entity == actor)
+                    && !d.controls.iter().any(|c| c.entity == actor) =>
+            {
+                t
+            }
+            _ => actor,
         }
     }
 

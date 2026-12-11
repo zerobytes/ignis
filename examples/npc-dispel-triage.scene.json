@@ -1,5 +1,5 @@
 {
-  "version": 45,
+  "version": 142,
   "name": "Procedural laboratory",
   "camera": {
     "position": [
@@ -56,7 +56,7 @@
             "priority": 1,
             "when": "always",
             "action": {
-              "kind": "use_ability",
+              "kind": "use_program",
               "slot": 1,
               "retry_ticks": 15
             }
@@ -85,18 +85,6 @@
             "range": 12.0
           }
         }
-      },
-      "abilities": {
-        "resources": [
-          {
-            "resource": "energy",
-            "initial": 1000,
-            "capacity": 1000
-          }
-        ],
-        "grants": [
-          "self_protected"
-        ]
       },
       "vitality": {
         "initial": 50,
@@ -133,7 +121,7 @@
             "priority": 1,
             "when": "always",
             "action": {
-              "kind": "use_ability",
+              "kind": "use_program",
               "slot": 1,
               "retry_ticks": 15
             }
@@ -162,18 +150,6 @@
             "range": 12.0
           }
         }
-      },
-      "abilities": {
-        "resources": [
-          {
-            "resource": "energy",
-            "initial": 1000,
-            "capacity": 1000
-          }
-        ],
-        "grants": [
-          "self_poison"
-        ]
       },
       "vitality": {
         "initial": 100,
@@ -289,16 +265,16 @@
             "priority": 2,
             "when": "always",
             "action": {
-              "kind": "use_ability",
+              "kind": "use_program",
               "slot": 1,
               "retry_ticks": 15,
               "policy": {
-                "require_dispel_match": true,
+                "relation": "allied",
                 "allies": {
                   "ranking": "lowest_health_ratio",
                   "include_self": true
                 },
-                "vitality_below": null,
+                "require_dispel_match": true,
                 "approach": {
                   "margin": 0.4
                 }
@@ -329,18 +305,6 @@
             "range": 12.0
           }
         }
-      },
-      "abilities": {
-        "resources": [
-          {
-            "resource": "energy",
-            "initial": 1000,
-            "capacity": 1000
-          }
-        ],
-        "grants": [
-          "cleanse"
-        ]
       },
       "vitality": {
         "initial": 100,
@@ -377,7 +341,7 @@
             "priority": 1,
             "when": "always",
             "action": {
-              "kind": "use_ability",
+              "kind": "use_program",
               "slot": 1,
               "retry_ticks": 15
             }
@@ -406,18 +370,6 @@
             "range": 12.0
           }
         }
-      },
-      "abilities": {
-        "resources": [
-          {
-            "resource": "energy",
-            "initial": 1000,
-            "capacity": 1000
-          }
-        ],
-        "grants": [
-          "self_poison"
-        ]
       },
       "vitality": {
         "initial": 100,
@@ -448,23 +400,6 @@
         0.08
       ],
       "body": "player",
-      "abilities": {
-        "resources": [
-          {
-            "resource": "energy",
-            "initial": 1000,
-            "capacity": 1000
-          }
-        ],
-        "grants": [
-          "poison",
-          "protected",
-          "restore",
-          "hex",
-          "player_poison",
-          "self_restore"
-        ]
-      },
       "vitality": {
         "initial": 100,
         "maximum": 100,
@@ -587,235 +522,501 @@
     "nodes": [],
     "links": []
   },
-  "ability_catalog": {
-    "attributes": {
-      "definitions": [],
-      "bases": [],
-      "buffs": [
-        {
-          "id": "hex",
-          "duration_ticks": 600,
-          "reapply": "independent",
-          "modifiers": [
-            {
-              "attribute": "combat.damage_received.multiplier",
-              "operation": {
-                "kind": "multiply",
-                "basis_points": 12000
-              },
-              "priority": 0,
-              "tags_all": [],
-              "abilities": []
-            }
-          ],
-          "category": "ailment",
-          "dispellable": true
-        }
-      ],
-      "tags": []
-    },
-    "resources": [
+  "influence": {
+    "version": 4,
+    "bars": [
       {
         "id": "energy",
-        "scale": 1
+        "capacity": 1000,
+        "initial": 1000
+      },
+      {
+        "id": "vida",
+        "storage": {
+          "kind": "vitality"
+        }
       }
     ],
-    "abilities": [
+    "profiles": [
+      {
+        "id": "energy_vida",
+        "bars": [
+          "energy",
+          "vida"
+        ],
+        "default_bar": "vida",
+        "reception": [
+          {
+            "nature": "dano",
+            "polarity": "subtract",
+            "operation": {
+              "op": "scale",
+              "target": "dano_recebido",
+              "instigator": "dano_causado"
+            }
+          }
+        ],
+        "attributes": {
+          "dano_causado": 1.0,
+          "dano_recebido": 1.0
+        }
+      },
+      {
+        "id": "vida",
+        "bars": [
+          "vida"
+        ],
+        "default_bar": "vida",
+        "reception": [
+          {
+            "nature": "dano",
+            "polarity": "subtract",
+            "operation": {
+              "op": "scale",
+              "target": "dano_recebido",
+              "instigator": "dano_causado"
+            }
+          }
+        ],
+        "attributes": {
+          "dano_causado": 1.0,
+          "dano_recebido": 1.0
+        }
+      }
+    ],
+    "holders": [
+      {
+        "subject": {
+          "kind": "entity",
+          "id": "ally_a"
+        },
+        "profile": "energy_vida"
+      },
+      {
+        "subject": {
+          "kind": "entity",
+          "id": "ally_b"
+        },
+        "profile": "energy_vida"
+      },
+      {
+        "subject": {
+          "kind": "entity",
+          "id": "enemy"
+        },
+        "profile": "vida"
+      },
+      {
+        "subject": {
+          "kind": "entity",
+          "id": "healer"
+        },
+        "profile": "energy_vida"
+      },
+      {
+        "subject": {
+          "kind": "entity",
+          "id": "hidden_ally"
+        },
+        "profile": "energy_vida"
+      },
+      {
+        "subject": {
+          "kind": "entity",
+          "id": "player"
+        },
+        "profile": "energy_vida"
+      }
+    ],
+    "natures": [
+      "dano",
+      "cura",
+      "recurso"
+    ]
+  },
+  "programs": {
+    "version": 16,
+    "programs": [
       {
         "id": "cleanse",
-        "selection": "actor",
         "range": 4.0,
-        "relation": "allied",
-        "cast_ticks": 60,
-        "cooldown_ticks": 120,
+        "cooldown": {
+          "ticks": 120
+        },
+        "activation": {
+          "kind": "cast",
+          "ticks": 60
+        },
         "costs": [
           {
-            "resource": "energy",
-            "units": 5
+            "bar": "energy",
+            "units": {
+              "kind": "literal",
+              "value": 5
+            }
           }
         ],
-        "effects": [
+        "stages": [
           {
-            "kind": "dispel",
-            "recipient": "target",
-            "category": "ailment",
-            "max_instances": 1,
-            "require_match": false
+            "id": "alvo",
+            "select": {
+              "kind": "target"
+            },
+            "effects": [
+              {
+                "kind": "dispel",
+                "tags": [
+                  "ailment"
+                ],
+                "max": 1
+              }
+            ],
+            "when": {
+              "kind": "release"
+            }
           }
-        ],
-        "requires_below": null
+        ]
       },
       {
-        "periodic_category": "ailment",
-        "periodic": {
-          "interval_ticks": 60,
-          "pulses": 10,
-          "reapply": "independent"
-        },
         "id": "poison",
-        "selection": "actor",
         "range": 20.0,
-        "relation": null,
-        "cast_ticks": 0,
-        "cooldown_ticks": 0,
-        "costs": [],
-        "effects": [
+        "stages": [
           {
-            "kind": "damage",
-            "recipient": "target",
-            "amount": 2
+            "id": "alvo",
+            "select": {
+              "kind": "target"
+            },
+            "effects": [
+              {
+                "kind": "status",
+                "status": "poison_periodo"
+              }
+            ]
           }
-        ],
-        "requires_below": null
+        ]
       },
       {
-        "dispellable": false,
-        "periodic_category": "ailment",
-        "periodic": {
-          "interval_ticks": 60,
-          "pulses": 10,
-          "reapply": "independent"
-        },
         "id": "protected",
-        "selection": "actor",
         "range": 20.0,
-        "relation": null,
-        "cast_ticks": 0,
-        "cooldown_ticks": 0,
-        "costs": [],
-        "effects": [
+        "stages": [
           {
-            "kind": "damage",
-            "recipient": "target",
-            "amount": 2
+            "id": "alvo",
+            "select": {
+              "kind": "target"
+            },
+            "effects": [
+              {
+                "kind": "status",
+                "status": "protected_periodo"
+              }
+            ]
           }
-        ],
-        "requires_below": null
+        ]
       },
       {
         "id": "restore",
-        "selection": "actor",
         "range": 20.0,
-        "relation": null,
-        "cast_ticks": 0,
-        "cooldown_ticks": 0,
-        "costs": [],
-        "effects": [
+        "stages": [
           {
-            "kind": "dispel",
-            "recipient": "target",
-            "category": "ailment",
-            "max_instances": 1,
-            "require_match": false
+            "id": "alvo",
+            "select": {
+              "kind": "target"
+            },
+            "effects": [
+              {
+                "kind": "dispel",
+                "tags": [
+                  "ailment"
+                ],
+                "max": 1
+              }
+            ]
           }
-        ],
-        "requires_below": null
+        ]
       },
       {
         "id": "hex",
-        "selection": "actor",
         "range": 20.0,
-        "relation": null,
-        "cast_ticks": 0,
-        "cooldown_ticks": 0,
-        "costs": [],
-        "effects": [
+        "stages": [
           {
-            "kind": "apply_buff",
-            "recipient": "target",
-            "buff": "hex"
+            "id": "alvo",
+            "select": {
+              "kind": "target"
+            },
+            "effects": [
+              {
+                "kind": "status",
+                "status": "hex"
+              }
+            ]
           }
-        ],
-        "requires_below": null
+        ]
       },
       {
-        "periodic_category": "ailment",
-        "periodic": {
-          "interval_ticks": 60,
-          "pulses": 10,
-          "reapply": "independent"
-        },
         "id": "self_poison",
-        "selection": "self_actor",
-        "range": 0.0,
-        "relation": null,
-        "cast_ticks": 0,
-        "cooldown_ticks": 3600,
-        "costs": [],
-        "effects": [
+        "range": 0.1,
+        "cooldown": {
+          "ticks": 3600
+        },
+        "stages": [
           {
-            "kind": "damage",
-            "recipient": "target",
-            "amount": 2
+            "id": "alvo",
+            "select": {
+              "kind": "caster"
+            },
+            "effects": [
+              {
+                "kind": "status",
+                "status": "self_poison_periodo"
+              }
+            ]
           }
-        ],
-        "requires_below": null
+        ]
       },
       {
-        "dispellable": false,
-        "periodic_category": "ailment",
-        "periodic": {
-          "interval_ticks": 60,
-          "pulses": 10,
-          "reapply": "independent"
-        },
         "id": "self_protected",
-        "selection": "self_actor",
-        "range": 0.0,
-        "relation": null,
-        "cast_ticks": 0,
-        "cooldown_ticks": 3600,
-        "costs": [],
-        "effects": [
+        "range": 0.1,
+        "cooldown": {
+          "ticks": 3600
+        },
+        "stages": [
           {
-            "kind": "damage",
-            "recipient": "target",
-            "amount": 2
+            "id": "alvo",
+            "select": {
+              "kind": "caster"
+            },
+            "effects": [
+              {
+                "kind": "status",
+                "status": "self_protected_periodo"
+              }
+            ]
           }
-        ],
-        "requires_below": null
+        ]
       },
       {
         "id": "self_restore",
-        "selection": "self_actor",
-        "range": 0.0,
-        "relation": null,
-        "cast_ticks": 0,
-        "cooldown_ticks": 0,
-        "costs": [],
-        "effects": [
+        "range": 0.1,
+        "stages": [
           {
-            "kind": "dispel",
-            "recipient": "target",
-            "category": "ailment",
-            "max_instances": 1,
-            "require_match": false
+            "id": "alvo",
+            "select": {
+              "kind": "caster"
+            },
+            "effects": [
+              {
+                "kind": "dispel",
+                "tags": [
+                  "ailment"
+                ],
+                "max": 1
+              }
+            ]
           }
-        ],
-        "requires_below": null
+        ]
       },
       {
-        "periodic_category": "ailment",
-        "periodic": {
-          "interval_ticks": 60,
-          "pulses": 10,
-          "reapply": "independent"
-        },
         "id": "player_poison",
-        "selection": "self_actor",
-        "range": 0.0,
-        "relation": null,
-        "cast_ticks": 0,
-        "cooldown_ticks": 30,
-        "costs": [],
-        "effects": [
+        "range": 0.1,
+        "cooldown": {
+          "ticks": 30
+        },
+        "stages": [
           {
-            "kind": "damage",
-            "recipient": "target",
-            "amount": 2
+            "id": "alvo",
+            "select": {
+              "kind": "caster"
+            },
+            "effects": [
+              {
+                "kind": "status",
+                "status": "player_poison_periodo"
+              }
+            ]
           }
+        ]
+      }
+    ],
+    "grants": [
+      {
+        "entity": "ally_a",
+        "programs": [
+          "self_protected"
+        ]
+      },
+      {
+        "entity": "ally_b",
+        "programs": [
+          "self_poison"
+        ]
+      },
+      {
+        "entity": "healer",
+        "programs": [
+          "cleanse"
+        ]
+      },
+      {
+        "entity": "hidden_ally",
+        "programs": [
+          "self_poison"
+        ]
+      },
+      {
+        "entity": "player",
+        "programs": [
+          "poison",
+          "protected",
+          "restore",
+          "hex",
+          "player_poison",
+          "self_restore"
+        ]
+      }
+    ],
+    "statuses": [
+      {
+        "id": "poison_periodo",
+        "tags": [
+          "ailment"
         ],
-        "requires_below": null
+        "duration_ticks": 600,
+        "pulse": {
+          "every_ticks": 60,
+          "components": [
+            {
+              "natures": [
+                "dano"
+              ],
+              "polarity": "subtract",
+              "amount": {
+                "kind": "literal",
+                "value": 2
+              }
+            }
+          ]
+        },
+        "stacking": {
+          "kind": "stack",
+          "max": 8
+        }
+      },
+      {
+        "id": "protected_periodo",
+        "tags": [],
+        "duration_ticks": 600,
+        "pulse": {
+          "every_ticks": 60,
+          "components": [
+            {
+              "natures": [
+                "dano"
+              ],
+              "polarity": "subtract",
+              "amount": {
+                "kind": "literal",
+                "value": 2
+              }
+            }
+          ]
+        },
+        "stacking": {
+          "kind": "stack",
+          "max": 8
+        }
+      },
+      {
+        "id": "hex",
+        "tags": [
+          "ailment"
+        ],
+        "duration_ticks": 600,
+        "stacking": {
+          "kind": "stack",
+          "max": 8
+        },
+        "modifiers": [
+          {
+            "attribute": "dano_recebido",
+            "multiply": 1.2
+          }
+        ]
+      },
+      {
+        "id": "self_poison_periodo",
+        "tags": [
+          "ailment"
+        ],
+        "duration_ticks": 600,
+        "pulse": {
+          "every_ticks": 60,
+          "components": [
+            {
+              "natures": [
+                "dano"
+              ],
+              "polarity": "subtract",
+              "amount": {
+                "kind": "literal",
+                "value": 2
+              }
+            }
+          ]
+        },
+        "stacking": {
+          "kind": "stack",
+          "max": 8
+        }
+      },
+      {
+        "id": "self_protected_periodo",
+        "tags": [],
+        "duration_ticks": 600,
+        "pulse": {
+          "every_ticks": 60,
+          "components": [
+            {
+              "natures": [
+                "dano"
+              ],
+              "polarity": "subtract",
+              "amount": {
+                "kind": "literal",
+                "value": 2
+              }
+            }
+          ]
+        },
+        "stacking": {
+          "kind": "stack",
+          "max": 8
+        }
+      },
+      {
+        "id": "player_poison_periodo",
+        "tags": [
+          "ailment"
+        ],
+        "duration_ticks": 600,
+        "pulse": {
+          "every_ticks": 60,
+          "components": [
+            {
+              "natures": [
+                "dano"
+              ],
+              "polarity": "subtract",
+              "amount": {
+                "kind": "literal",
+                "value": 2
+              }
+            }
+          ]
+        },
+        "stacking": {
+          "kind": "stack",
+          "max": 8
+        }
       }
     ]
   }

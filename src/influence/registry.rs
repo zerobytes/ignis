@@ -139,6 +139,7 @@ impl Registry {
             .reception_kind("convert", Arc::new(ConvertKind))
             .reception_kind("reflect", Arc::new(ReflectKind))
             .reception_kind("armor", Arc::new(ArmorKind))
+            .reception_kind("scale", Arc::new(ScaleKind))
             .interface_kind("zone", Arc::new(ZoneKind))
             .interface_kind("speed", Arc::new(SpeedKind))
             .emitter_kind("kinetic_impact", Arc::new(KineticKind));
@@ -337,6 +338,66 @@ impl ReceptionKind for ArmorKind {
             armor: p.armor,
             penetration: p.penetration,
             scale: p.scale,
+        }))
+    }
+}
+
+/// Keeps the target's live attribute `target` (damage taken) times the
+/// instigator's `instigator` (damage dealt); unset attributes are 1.
+struct ScaleKind;
+struct ScaleOp {
+    target: Option<String>,
+    instigator: Option<String>,
+}
+fn factor(
+    name: &Option<String>,
+    live: Option<&std::collections::BTreeMap<String, f64>>,
+    profile: Option<&crate::influence::CompiledProfile>,
+) -> f64 {
+    name.as_ref().map_or(1., |n| {
+        live.and_then(|a| a.get(n))
+            .or_else(|| profile.and_then(|p| p.attributes.get(n)))
+            .copied()
+            .unwrap_or(1.)
+            .clamp(0., 100.)
+    })
+}
+impl ReceptionOp for ScaleOp {
+    fn apply(&self, _: &Work, cx: &Ctx<'_>) -> ReceptionResult {
+        let f = factor(&self.target, cx.target_attributes, cx.target)
+            * factor(
+                &self.instigator,
+                cx.instigator_attributes,
+                cx.instigator.or(cx.causer),
+            );
+        ReceptionResult {
+            keep: crate::influence::bp(f),
+            convert: None,
+            reflect: 0,
+        }
+    }
+}
+impl ReceptionKind for ScaleKind {
+    fn compile(&self, p: &serde_json::Value, _: &Natures) -> Result<Arc<dyn ReceptionOp>> {
+        #[derive(serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct P {
+            #[serde(default)]
+            target: Option<String>,
+            #[serde(default)]
+            instigator: Option<String>,
+        }
+        let p: P = params(p, "scale")?;
+        if p.target.is_none() && p.instigator.is_none()
+            || [&p.target, &p.instigator]
+                .iter()
+                .any(|n| n.as_ref().is_some_and(|n| n.is_empty() || n.len() > 80))
+        {
+            return Err(invalid("scale: a target or instigator attribute name"));
+        }
+        Ok(Arc::new(ScaleOp {
+            target: p.target,
+            instigator: p.instigator,
         }))
     }
 }

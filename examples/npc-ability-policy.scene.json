@@ -1,5 +1,5 @@
 {
-  "version": 28,
+  "version": 142,
   "name": "Procedural laboratory",
   "camera": {
     "position": [
@@ -57,11 +57,10 @@
             "priority": 2,
             "when": "always",
             "action": {
-              "kind": "use_ability",
+              "kind": "use_program",
               "slot": 1,
               "retry_ticks": 30,
               "policy": {
-                "vitality_below": null,
                 "approach": {
                   "margin": 0.4
                 }
@@ -106,18 +105,6 @@
             "range": 12.0
           }
         }
-      },
-      "abilities": {
-        "resources": [
-          {
-            "resource": "energy",
-            "initial": 1000,
-            "capacity": 1000
-          }
-        ],
-        "grants": [
-          "enemy_strike"
-        ]
       },
       "vitality": {
         "initial": 100,
@@ -176,7 +163,7 @@
             "priority": 2,
             "when": "always",
             "action": {
-              "kind": "use_ability",
+              "kind": "use_program",
               "slot": 1,
               "retry_ticks": 30,
               "policy": {
@@ -215,18 +202,6 @@
           }
         }
       },
-      "abilities": {
-        "resources": [
-          {
-            "resource": "energy",
-            "initial": 1000,
-            "capacity": 1000
-          }
-        ],
-        "grants": [
-          "support"
-        ]
-      },
       "vitality": {
         "initial": 100,
         "maximum": 100,
@@ -255,20 +230,6 @@
         0.08
       ],
       "body": "player",
-      "abilities": {
-        "resources": [
-          {
-            "resource": "energy",
-            "initial": 1000,
-            "capacity": 1000
-          }
-        ],
-        "grants": [
-          "strike",
-          "self_heal",
-          "ally_heal"
-        ]
-      },
       "vitality": {
         "initial": 100,
         "maximum": 100,
@@ -302,15 +263,14 @@
             "priority": 2,
             "when": "always",
             "action": {
-              "kind": "use_ability",
+              "kind": "use_program",
               "slot": 1,
               "retry_ticks": 30,
               "policy": {
                 "vitality_below": {
                   "subject": "source",
                   "basis_points": 5000
-                },
-                "approach": null
+                }
               }
             }
           },
@@ -338,18 +298,6 @@
             "range": 12.0
           }
         }
-      },
-      "abilities": {
-        "resources": [
-          {
-            "resource": "energy",
-            "initial": 1000,
-            "capacity": 1000
-          }
-        ],
-        "grants": [
-          "recover"
-        ]
       },
       "vitality": {
         "initial": 100,
@@ -473,145 +421,385 @@
     "nodes": [],
     "links": []
   },
-  "ability_catalog": {
-    "resources": [
+  "influence": {
+    "version": 3,
+    "bars": [
       {
         "id": "energy",
-        "scale": 1
+        "capacity": 1000,
+        "initial": 1000
+      },
+      {
+        "id": "vida",
+        "storage": {
+          "kind": "vitality"
+        }
       }
     ],
-    "abilities": [
+    "profiles": [
+      {
+        "id": "energy_vida",
+        "bars": [
+          "energy",
+          "vida"
+        ],
+        "default_bar": "vida"
+      }
+    ],
+    "holders": [
+      {
+        "subject": {
+          "kind": "entity",
+          "id": "enemy"
+        },
+        "profile": "energy_vida"
+      },
+      {
+        "subject": {
+          "kind": "entity",
+          "id": "healer"
+        },
+        "profile": "energy_vida"
+      },
+      {
+        "subject": {
+          "kind": "entity",
+          "id": "player"
+        },
+        "profile": "energy_vida"
+      },
+      {
+        "subject": {
+          "kind": "entity",
+          "id": "recoverer"
+        },
+        "profile": "energy_vida"
+      }
+    ],
+    "natures": [
+      "dano",
+      "cura",
+      "recurso"
+    ]
+  },
+  "programs": {
+    "version": 16,
+    "programs": [
       {
         "id": "strike",
-        "selection": "actor",
         "range": 6.0,
-        "relation": null,
-        "cast_ticks": 15,
-        "cooldown_ticks": 30,
+        "cooldown": {
+          "ticks": 30
+        },
+        "activation": {
+          "kind": "cast",
+          "ticks": 15
+        },
         "costs": [
           {
-            "resource": "energy",
-            "units": 5
+            "bar": "energy",
+            "units": {
+              "kind": "literal",
+              "value": 5
+            }
           }
         ],
-        "effects": [
+        "stages": [
           {
-            "kind": "damage",
-            "recipient": "target",
-            "amount": 35
+            "id": "alvo",
+            "select": {
+              "kind": "target"
+            },
+            "effects": [
+              {
+                "kind": "influence",
+                "components": [
+                  {
+                    "natures": [
+                      "dano"
+                    ],
+                    "polarity": "subtract",
+                    "amount": {
+                      "kind": "literal",
+                      "value": 35
+                    }
+                  }
+                ]
+              }
+            ],
+            "when": {
+              "kind": "release"
+            }
           }
-        ],
-        "requires_below": null
+        ]
       },
       {
         "id": "self_heal",
-        "selection": "self_actor",
-        "range": 0.0,
-        "relation": null,
-        "cast_ticks": 30,
-        "cooldown_ticks": 60,
+        "range": 0.1,
+        "cooldown": {
+          "ticks": 60
+        },
+        "activation": {
+          "kind": "cast",
+          "ticks": 30
+        },
         "costs": [
           {
-            "resource": "energy",
-            "units": 5
+            "bar": "energy",
+            "units": {
+              "kind": "literal",
+              "value": 5
+            }
           }
         ],
-        "effects": [
+        "stages": [
           {
-            "kind": "heal",
-            "recipient": "target",
-            "amount": 35
+            "id": "alvo",
+            "select": {
+              "kind": "caster"
+            },
+            "effects": [
+              {
+                "kind": "influence",
+                "components": [
+                  {
+                    "natures": [
+                      "cura"
+                    ],
+                    "polarity": "add",
+                    "amount": {
+                      "kind": "literal",
+                      "value": 35
+                    }
+                  }
+                ]
+              }
+            ],
+            "when": {
+              "kind": "release"
+            }
           }
-        ],
-        "requires_below": null
+        ]
       },
       {
         "id": "ally_heal",
-        "selection": "actor",
         "range": 6.0,
-        "relation": null,
-        "cast_ticks": 30,
-        "cooldown_ticks": 60,
+        "cooldown": {
+          "ticks": 60
+        },
+        "activation": {
+          "kind": "cast",
+          "ticks": 30
+        },
         "costs": [
           {
-            "resource": "energy",
-            "units": 5
+            "bar": "energy",
+            "units": {
+              "kind": "literal",
+              "value": 5
+            }
           }
         ],
-        "effects": [
+        "stages": [
           {
-            "kind": "heal",
-            "recipient": "target",
-            "amount": 35
+            "id": "alvo",
+            "select": {
+              "kind": "target"
+            },
+            "effects": [
+              {
+                "kind": "influence",
+                "components": [
+                  {
+                    "natures": [
+                      "cura"
+                    ],
+                    "polarity": "add",
+                    "amount": {
+                      "kind": "literal",
+                      "value": 35
+                    }
+                  }
+                ]
+              }
+            ],
+            "when": {
+              "kind": "release"
+            }
           }
-        ],
-        "requires_below": null
+        ]
       },
       {
         "id": "enemy_strike",
-        "selection": "actor",
         "range": 2.5,
-        "relation": null,
-        "cast_ticks": 30,
-        "cooldown_ticks": 120,
+        "cooldown": {
+          "ticks": 120
+        },
+        "activation": {
+          "kind": "cast",
+          "ticks": 30
+        },
         "costs": [
           {
-            "resource": "energy",
-            "units": 5
+            "bar": "energy",
+            "units": {
+              "kind": "literal",
+              "value": 5
+            }
           }
         ],
-        "effects": [
+        "stages": [
           {
-            "kind": "damage",
-            "recipient": "target",
-            "amount": 15
+            "id": "alvo",
+            "select": {
+              "kind": "target"
+            },
+            "effects": [
+              {
+                "kind": "influence",
+                "components": [
+                  {
+                    "natures": [
+                      "dano"
+                    ],
+                    "polarity": "subtract",
+                    "amount": {
+                      "kind": "literal",
+                      "value": 15
+                    }
+                  }
+                ]
+              }
+            ],
+            "when": {
+              "kind": "release"
+            }
           }
-        ],
-        "requires_below": null
+        ]
       },
       {
         "id": "support",
-        "selection": "actor",
         "range": 4.0,
-        "relation": null,
-        "cast_ticks": 45,
-        "cooldown_ticks": 180,
+        "cooldown": {
+          "ticks": 180
+        },
+        "activation": {
+          "kind": "cast",
+          "ticks": 45
+        },
         "costs": [
           {
-            "resource": "energy",
-            "units": 5
+            "bar": "energy",
+            "units": {
+              "kind": "literal",
+              "value": 5
+            }
           }
         ],
-        "effects": [
+        "stages": [
           {
-            "kind": "heal",
-            "recipient": "target",
-            "amount": 20
+            "id": "alvo",
+            "select": {
+              "kind": "target"
+            },
+            "effects": [
+              {
+                "kind": "influence",
+                "components": [
+                  {
+                    "natures": [
+                      "cura"
+                    ],
+                    "polarity": "add",
+                    "amount": {
+                      "kind": "literal",
+                      "value": 20
+                    }
+                  }
+                ]
+              }
+            ],
+            "when": {
+              "kind": "release"
+            }
           }
-        ],
-        "requires_below": null
+        ]
       },
       {
         "id": "recover",
-        "selection": "self_actor",
-        "range": 0.0,
-        "relation": null,
-        "cast_ticks": 45,
-        "cooldown_ticks": 120,
+        "range": 0.1,
+        "cooldown": {
+          "ticks": 120
+        },
+        "activation": {
+          "kind": "cast",
+          "ticks": 45
+        },
         "costs": [
           {
-            "resource": "energy",
-            "units": 5
+            "bar": "energy",
+            "units": {
+              "kind": "literal",
+              "value": 5
+            }
           }
         ],
-        "effects": [
+        "stages": [
           {
-            "kind": "heal",
-            "recipient": "target",
-            "amount": 30
+            "id": "alvo",
+            "select": {
+              "kind": "caster"
+            },
+            "effects": [
+              {
+                "kind": "influence",
+                "components": [
+                  {
+                    "natures": [
+                      "cura"
+                    ],
+                    "polarity": "add",
+                    "amount": {
+                      "kind": "literal",
+                      "value": 30
+                    }
+                  }
+                ]
+              }
+            ],
+            "when": {
+              "kind": "release"
+            }
           }
-        ],
-        "requires_below": null
+        ]
+      }
+    ],
+    "grants": [
+      {
+        "entity": "enemy",
+        "programs": [
+          "enemy_strike"
+        ]
+      },
+      {
+        "entity": "healer",
+        "programs": [
+          "support"
+        ]
+      },
+      {
+        "entity": "player",
+        "programs": [
+          "strike",
+          "self_heal",
+          "ally_heal"
+        ]
+      },
+      {
+        "entity": "recoverer",
+        "programs": [
+          "recover"
+        ]
       }
     ]
   }

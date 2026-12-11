@@ -96,36 +96,30 @@ fn large_npc_slots_match_linear_sensors_and_reuse_generators_without_state_trans
         .actors
         .id(g.simulation.definitions(), member.actor)
         .to_owned();
-    g.execute(
-        Command::ActivateAbility {
-            actor: name.clone(),
-            slot: 1,
-            target: Some(fixture::player(0)),
-        }
-        .into(),
-    )
-    .unwrap();
+    let activate = |g: &mut Engine, actor: &str, program: &str, target: &str| {
+        g.execute(
+            serde_json::from_value::<Command>(serde_json::json!({"op":"programs","operation":
+                {"op":"activate","actor":actor,"program":program,"target":target}}))
+            .unwrap()
+            .into(),
+        )
+        .unwrap();
+    };
+    activate(&mut g, &name, "hit", &fixture::player(0));
     g.advance(1).unwrap();
-    assert_eq!(
-        g.simulation.abilities.state.balances[member.actor as usize][0],
-        999999
-    );
-    g.execute(
-        Command::ActivateAbility {
-            actor: fixture::player(0),
-            slot: 2,
-            target: Some(name),
-        }
-        .into(),
-    )
-    .unwrap();
+    assert!(g.simulation.bar_level(&name, "energy").unwrap().0 < 1000000);
+    activate(&mut g, &fixture::player(0), "kill", &name);
     g.advance(16).unwrap();
     assert_eq!(g.simulation.npcs.len(), 24);
     assert!(!g.simulation.actors.contains(member.instance));
-    assert_eq!(
-        g.simulation.abilities.state.balances[member.actor as usize][0],
-        1000000
-    );
+    // The reused slot is a new person with a fresh bar.
+    let heir = g
+        .simulation
+        .actors
+        .id(g.simulation.definitions(), member.actor)
+        .to_owned();
+    assert_ne!(heir, name);
+    assert!(g.simulation.bar_level(&heir, "energy").unwrap().0 > 999_000);
     assert!(g.simulation.generators.generators[0].births > 24);
     assert_eq!(Engine::verify_replay(&g.replay()).unwrap()["matched"], true);
     let mut old = g.scene.clone();

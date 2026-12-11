@@ -79,6 +79,13 @@ impl Simulation {
         } else {
             let mut c: BTreeSet<&str> = granted.keys().copied().collect();
             c.extend(sourced.iter().copied());
+            c.extend(
+                self.programs
+                    .spawned
+                    .iter()
+                    .filter(|(_, t)| granted.contains_key(t.as_str()))
+                    .map(|(e, _)| e.as_str()),
+            );
             c.into_iter().map(str::to_owned).collect()
         };
         for actor in candidates {
@@ -97,7 +104,7 @@ impl Simulation {
                         now.insert((actor.clone(), g.program));
                     }
                 }
-            } else if let Some(list) = granted.get(actor.as_str()) {
+            } else if let Some(list) = granted.get(self.grant_entity(&actor)) {
                 for p in list {
                     now.insert((actor.clone(), *p));
                 }

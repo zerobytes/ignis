@@ -3331,10 +3331,11 @@
             "priority": 2,
             "when": "always",
             "action": {
-              "kind": "use_ability",
+              "kind": "use_program",
               "slot": 1,
               "retry_ticks": 10,
               "policy": {
+                "relation": "allied",
                 "allies": {
                   "ranking": "lowest_health_ratio",
                   "include_self": false
@@ -3342,8 +3343,7 @@
                 "vitality_below": {
                   "subject": "target",
                   "basis_points": 9000
-                },
-                "approach": null
+                }
               }
             }
           },
@@ -3379,18 +3379,6 @@
           "search_ticks": 180,
           "search_turn_degrees_per_second": 0.0
         }
-      },
-      "abilities": {
-        "resources": [
-          {
-            "resource": "energy",
-            "initial": 100,
-            "capacity": 100
-          }
-        ],
-        "grants": [
-          "heal"
-        ]
       },
       "vitality": {
         "initial": 100,
@@ -3643,10 +3631,6 @@
           "search_turn_degrees_per_second": 90.0
         }
       },
-      "abilities": {
-        "resources": [],
-        "grants": []
-      },
       "vitality": {
         "initial": 100,
         "maximum": 100,
@@ -3877,16 +3861,6 @@
           "search_ticks": 180,
           "search_turn_degrees_per_second": 90.0
         }
-      },
-      "abilities": {
-        "resources": [
-          {
-            "resource": "energy",
-            "initial": 100,
-            "capacity": 100
-          }
-        ],
-        "grants": []
       },
       "vitality": {
         "initial": 100,
@@ -4128,7 +4102,7 @@
             "priority": 2,
             "when": "evidence",
             "action": {
-              "kind": "use_ability",
+              "kind": "use_program",
               "slot": 1,
               "retry_ticks": 10
             }
@@ -4183,18 +4157,6 @@
           }
         }
       },
-      "abilities": {
-        "resources": [
-          {
-            "resource": "energy",
-            "initial": 100,
-            "capacity": 100
-          }
-        ],
-        "grants": [
-          "bolt"
-        ]
-      },
       "vitality": {
         "initial": 100,
         "maximum": 100,
@@ -4234,10 +4196,6 @@
         0.08
       ],
       "body": "player",
-      "abilities": {
-        "resources": [],
-        "grants": []
-      },
       "vitality": {
         "initial": 30,
         "maximum": 100,
@@ -4592,16 +4550,6 @@
           "search_turn_degrees_per_second": 90.0
         }
       },
-      "abilities": {
-        "resources": [
-          {
-            "resource": "energy",
-            "initial": 100,
-            "capacity": 100
-          }
-        ],
-        "grants": []
-      },
       "vitality": {
         "initial": 100,
         "maximum": 100,
@@ -4808,66 +4756,6 @@
     "max_probes": 1024,
     "max_virtual_ticks": 76800
   },
-  "ability_catalog": {
-    "resources": [
-      {
-        "id": "energy",
-        "scale": 1
-      }
-    ],
-    "abilities": [
-      {
-        "delivery": {
-          "kind": "projectile",
-          "speed": 3.0,
-          "half_extent": 0.06,
-          "max_distance": 20.0
-        },
-        "id": "bolt",
-        "selection": "actor",
-        "range": 8.0,
-        "relation": null,
-        "cast_ticks": 15,
-        "cooldown_ticks": 90,
-        "costs": [
-          {
-            "resource": "energy",
-            "units": 2
-          }
-        ],
-        "effects": [
-          {
-            "kind": "damage",
-            "recipient": "target",
-            "amount": 5
-          }
-        ],
-        "requires_below": null
-      },
-      {
-        "id": "heal",
-        "selection": "actor",
-        "range": 8.0,
-        "relation": "allied",
-        "cast_ticks": 90,
-        "cooldown_ticks": 90,
-        "costs": [
-          {
-            "resource": "energy",
-            "units": 5
-          }
-        ],
-        "effects": [
-          {
-            "kind": "heal",
-            "recipient": "target",
-            "amount": 70
-          }
-        ],
-        "requires_below": null
-      }
-    ]
-  },
   "influence": {
     "version": 3,
     "bars": [
@@ -4882,28 +4770,260 @@
         "initial": 0
       },
       {
+        "id": "energy",
+        "capacity": 100,
+        "initial": 100
+      },
+      {
         "id": "safe",
         "capacity": 100,
         "initial": 0
+      },
+      {
+        "id": "vida",
+        "storage": {
+          "kind": "vitality"
+        }
       }
     ],
     "profiles": [
       {
-        "id": "bold_charge_safe",
+        "id": "bold_charge_safe_vida",
         "bars": [
           "bold",
           "charge",
-          "safe"
-        ]
+          "safe",
+          "vida"
+        ],
+        "default_bar": "vida"
+      },
+      {
+        "id": "energy_vida",
+        "bars": [
+          "energy",
+          "vida"
+        ],
+        "default_bar": "vida"
+      },
+      {
+        "id": "vida",
+        "bars": [
+          "vida"
+        ],
+        "default_bar": "vida"
       }
     ],
     "holders": [
       {
         "subject": {
           "kind": "entity",
+          "id": "ally"
+        },
+        "profile": "energy_vida"
+      },
+      {
+        "subject": {
+          "kind": "entity",
           "id": "civil"
         },
-        "profile": "bold_charge_safe"
+        "profile": "bold_charge_safe_vida"
+      },
+      {
+        "subject": {
+          "kind": "entity",
+          "id": "creature"
+        },
+        "profile": "energy_vida"
+      },
+      {
+        "subject": {
+          "kind": "entity",
+          "id": "guard"
+        },
+        "profile": "energy_vida"
+      },
+      {
+        "subject": {
+          "kind": "entity",
+          "id": "player"
+        },
+        "profile": "vida"
+      },
+      {
+        "subject": {
+          "kind": "template",
+          "id": "creature_template"
+        },
+        "profile": "energy_vida"
+      }
+    ],
+    "natures": [
+      "dano",
+      "cura",
+      "recurso"
+    ]
+  },
+  "programs": {
+    "version": 16,
+    "programs": [
+      {
+        "id": "bolt",
+        "range": 8.0,
+        "cooldown": {
+          "ticks": 90
+        },
+        "activation": {
+          "kind": "cast",
+          "ticks": 15
+        },
+        "costs": [
+          {
+            "bar": "energy",
+            "units": {
+              "kind": "literal",
+              "value": 2
+            }
+          }
+        ],
+        "stages": [
+          {
+            "id": "voo",
+            "select": {
+              "kind": "direction"
+            },
+            "carrier": {
+              "kind": "body",
+              "template": "proj_bolt",
+              "speed": {
+                "kind": "literal",
+                "value": 3.0
+              },
+              "offset": [
+                0,
+                0.5,
+                0.4
+              ]
+            },
+            "effects": [],
+            "next": [
+              "acerto"
+            ],
+            "when": {
+              "kind": "release"
+            }
+          },
+          {
+            "id": "acerto",
+            "when": {
+              "kind": "impact",
+              "hit": "actor"
+            },
+            "select": {
+              "kind": "inherit"
+            },
+            "effects": [
+              {
+                "kind": "influence",
+                "components": [
+                  {
+                    "natures": [
+                      "dano"
+                    ],
+                    "polarity": "subtract",
+                    "amount": {
+                      "kind": "literal",
+                      "value": 5
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "heal",
+        "range": 8.0,
+        "cooldown": {
+          "ticks": 90
+        },
+        "activation": {
+          "kind": "cast",
+          "ticks": 90
+        },
+        "costs": [
+          {
+            "bar": "energy",
+            "units": {
+              "kind": "literal",
+              "value": 5
+            }
+          }
+        ],
+        "stages": [
+          {
+            "id": "alvo",
+            "select": {
+              "kind": "target"
+            },
+            "effects": [
+              {
+                "kind": "influence",
+                "components": [
+                  {
+                    "natures": [
+                      "cura"
+                    ],
+                    "polarity": "add",
+                    "amount": {
+                      "kind": "literal",
+                      "value": 70
+                    }
+                  }
+                ]
+              }
+            ],
+            "when": {
+              "kind": "release"
+            }
+          }
+        ]
+      }
+    ],
+    "grants": [
+      {
+        "entity": "ally",
+        "programs": [
+          "heal"
+        ]
+      },
+      {
+        "entity": "guard",
+        "programs": [
+          "bolt"
+        ]
+      }
+    ]
+  },
+  "mechanics": {
+    "version": 2,
+    "body_templates": [
+      {
+        "id": "proj_bolt",
+        "representation": "point",
+        "shape": {
+          "kind": "sphere",
+          "radius": 0.06
+        },
+        "mass_kg": 0.2,
+        "gravity_scale": 0.0,
+        "remove_on_impact": true,
+        "lifetime_ticks": 400,
+        "color": [
+          1,
+          0.8,
+          0.3
+        ]
       }
     ]
   }

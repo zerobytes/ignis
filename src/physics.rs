@@ -1019,6 +1019,11 @@ impl Simulation {
             .install_actor(&self.scene, &self.actors, actor, template as usize);
         self.insert_body(index, position);
         self.influence_adopt_spawn(&id, template as usize);
+        if self.programs.is_active()
+            && let Some(t) = self.scene.npc_templates.get(template as usize)
+        {
+            self.programs.spawned.insert(id.clone(), t.id.clone());
+        }
         self.positions_before_step.insert(id, position);
         Ok((actor, reference))
     }
@@ -1055,6 +1060,7 @@ impl Simulation {
             self.events.pop_front();
             self.dropped_events += 1;
         }
+        self.programs.spawned.remove(&self.scene.entities[index].id);
         let id = self.scene.entities[index].id.as_str();
         if let Some(handle) = self.handles.remove(id) {
             self.players.retain(|p| p.body != handle);

@@ -1,5 +1,6 @@
+#[path = "support/programs.rs"]
+mod programs;
 use ignis::{
-    abilities::CastMovement,
     controls::{Operation, PER_TICK},
     engine::{Command, Engine},
     model::{BodyKind, Entity, MovementMode, RoomRecipe, SCENE_VERSION, Scene},
@@ -75,33 +76,38 @@ fn check_replay(e: &Engine) {
     assert_eq!(result["controls_matched"], true);
     assert_eq!(result["matched"], true, "{result}");
 }
-fn ability_scene(mode: CastMovement) -> Scene {
+fn ability_scene(mode: Value) -> Scene {
     let mut s = scene(2);
-    s.ability_catalog = serde_json::from_value(json!({"resources":[{"id":"energy","scale":1}],"abilities":[
-        {"id":"cast","selection":"self_actor","range":0,"cast_ticks":12,"cooldown_ticks":30,"costs":[{"resource":"energy","units":7}],"effects":[{"kind":"noise","radius":1}]},
-        {"id":"kill","selection":"actor","range":30,"cast_ticks":0,"cooldown_ticks":0,"costs":[],"effects":[{"kind":"damage","recipient":"target","amount":100}]},
-        {"id":"return","selection":"actor","range":30,"cast_ticks":0,"cooldown_ticks":0,"costs":[],"effects":[{"kind":"resurrect","recipient":"target","amount":50}]}
-    ]})).unwrap();
-    s.ability_catalog.abilities[0].movement = mode;
-    for p in s
+    programs::life(&mut s, json!([{"id":"energy","capacity":100,"initial":100}]));
+    let players: Vec<String> = s
         .entities
         .iter_mut()
         .filter(|e| e.body == Some(BodyKind::Player))
-    {
-        p.abilities = Some(serde_json::from_value(json!({"resources":[{"resource":"energy","initial":100,"capacity":100}],"grants":["cast","kill","return"]})).unwrap());
-        p.blocks_vision = Some(false);
-    }
+        .map(|p| {
+            p.blocks_vision = Some(false);
+            p.id.clone()
+        })
+        .collect();
+    let grants: Vec<(&str, &[&str])> = players
+        .iter()
+        .map(|p| (p.as_str(), &["cast", "kill", "return"][..]))
+        .collect();
+    programs::programs(
+        &mut s,
+        json!([
+            {"id":"cast","range":1,"cooldown":{"ticks":30},"activation":{"kind":"cast","ticks":12},"cast_movement":mode,
+             "costs":[{"phase":"release","bar":"energy","units":programs::literal(7)}],
+             "stages":[{"id":"s","when":{"kind":"release"},"select":{"kind":"caster"},"effects":[{"kind":"stimulus","sound":{"radius":1}}]}]},
+            programs::program("kill", "target", json!([programs::influence(-100)])),
+            programs::program("return", "target", json!([{"kind":"revive","units":programs::literal(50)}]))
+        ]),
+        json!([]),
+        &grants,
+    );
     s
 }
 fn activate(e: &mut Engine, actor: &str, slot: u8, target: Option<&str>) {
-    run(
-        e,
-        Command::ActivateAbility {
-            actor: actor.into(),
-            slot,
-            target: target.map(Into::into),
-        },
-    );
+    programs::activate(e, actor, ["cast", "kill", "return"][slot as usize - 1], target);
 }
 fn actor_slot(e: &Engine, id: &str) -> usize {
     e.simulation
@@ -316,7 +322,7 @@ fn reset_edit_undo_and_failed_edit_do_not_reuse_control_handles() {
 
 #[test]
 fn movement_lock_is_per_player_and_other_players_do_not_interrupt_a_cast() {
-    let mut e = Engine::new(ability_scene(CastMovement::Lock {})).unwrap();
+    let mut e = Engine::new(ability_scene(json!({"mode":"lock"}))).unwrap();
     let a = bind(&mut e, "player");
     let b = bind(&mut e, "player1");
     drive(&mut e, &a, 1., 0., MovementMode::Walk);
@@ -329,28 +335,25 @@ fn movement_lock_is_per_player_and_other_players_do_not_interrupt_a_cast() {
     e.advance(10).unwrap();
     assert!(e.simulation.positions()["player"][0] > before["player"][0]);
     check_replay(&e);
-    let mut e = Engine::new(ability_scene(CastMovement::Interrupt {
-        speed_tolerance: 0.2,
-    }))
+    let mut e = Engine::new(ability_scene(json!({"mode":"interrupt","speed_tolerance":0.2})))
     .unwrap();
     let a = bind(&mut e, "player");
     let b = bind(&mut e, "player1");
     activate(&mut e, "player", 1, None);
     drive(&mut e, &b, 1., 0., MovementMode::Walk);
     e.advance(5).unwrap();
-    assert!(e.simulation.abilities.state.casts[actor_slot(&e, "player")].is_some());
+    assert!(programs::running(&e, "player", "cast"));
     drive(&mut e, &a, 1., 0., MovementMode::Walk);
     e.advance(1).unwrap();
-    let slot = actor_slot(&e, "player");
-    assert!(e.simulation.abilities.state.casts[slot].is_none());
-    assert_eq!(e.simulation.abilities.state.balances[slot][0], 100);
+    assert!(!programs::running(&e, "player", "cast"));
+    assert_eq!(programs::level(&e, "player", "energy"), 100);
     check_replay(&e);
 }
 
 #[test]
 fn death_clears_only_the_victims_input_and_revival_does_not_restore_it() {
     for enabled in [false, true] {
-        let mut s = ability_scene(CastMovement::Free {});
+        let mut s = ability_scene(json!({"mode":"free"}));
         if enabled {
             for p in s
                 .entities
@@ -440,7 +443,7 @@ fn simultaneous_players_collide_with_each_other_and_walls() {
 
 #[test]
 fn death_and_return_in_one_tick_do_not_apply_old_input_to_the_new_life() {
-    let mut s = ability_scene(CastMovement::Free {});
+    let mut s = ability_scene(json!({"mode":"free"}));
     let mut third = s
         .entities
         .iter()

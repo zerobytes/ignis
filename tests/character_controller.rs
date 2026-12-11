@@ -5,6 +5,8 @@ use ignis::{
     physics::Input,
 };
 use serde_json::json;
+#[path = "support/programs.rs"]
+mod programs;
 fn box_(id: &str, p: [f32; 3], size: [f32; 3], body: &str) -> Entity {
     serde_json::from_value(json!({"id":id,"name":id,"body":body,"color":[0.2,0.6,0.5],"transform":{"position":p,"size":size}})).unwrap()
 }
@@ -335,31 +337,20 @@ fn versions_local_ground_motor_and_rejects_air_and_older_templates() {
 fn death_and_resurrection_keep_identity_and_reenter_controller() {
     let mut s = scene();
     s.entities.push(npc());
-    let p = s.entities.iter_mut().find(|e| e.id == "player").unwrap();
-    p.abilities =
-        Some(serde_json::from_value(json!({"resources":[],"grants":["kill","revive"]})).unwrap());
-    s.ability_catalog=serde_json::from_value(json!({"resources":[],"abilities":[{"id":"kill","selection":"actor","range":20,"cast_ticks":0,"cooldown_ticks":0,"costs":[],"effects":[{"kind":"damage","recipient":"target","amount":100}]},{"id":"revive","selection":"actor","range":20,"cast_ticks":0,"cooldown_ticks":0,"costs":[],"effects":[{"kind":"resurrect","recipient":"target","amount":50}]}]})).unwrap();
+    programs::life(&mut s, json!([]));
+    programs::programs(
+        &mut s,
+        json!([programs::kill(), programs::revive(50)]),
+        json!([]),
+        &[("player", &["kill", "revive"])],
+    );
     let mut e = Engine::new(s).unwrap();
     e.advance(2).unwrap();
     let instance = e.simulation.character_controllers["npc"].instance;
-    run(
-        &mut e,
-        Command::ActivateAbility {
-            actor: "player".into(),
-            slot: 1,
-            target: Some("npc".into()),
-        },
-    );
+    programs::activate(&mut e, "player", "kill", Some("npc"));
     e.advance(2).unwrap();
     assert!(!e.simulation.character_controllers["npc"].active);
-    run(
-        &mut e,
-        Command::ActivateAbility {
-            actor: "player".into(),
-            slot: 2,
-            target: Some("npc".into()),
-        },
-    );
+    programs::activate(&mut e, "player", "revive", Some("npc"));
     e.advance(2).unwrap();
     assert!(e.simulation.character_controllers["npc"].active);
     assert_eq!(e.simulation.character_controllers["npc"].instance, instance);
@@ -421,22 +412,20 @@ fn cast_lock_stops_intention_but_not_gravity_and_interrupt_uses_actual_motion() 
         if mode == "interrupt" {
             movement["speed_tolerance"] = json!(0.1);
         }
-        s.ability_catalog=serde_json::from_value(json!({"resources":[],"abilities":[{"id":"cast","selection":"self_actor","range":0,"cast_ticks":20,"cooldown_ticks":30,"movement":movement,"costs":[],"effects":[{"kind":"noise","radius":5}]}]})).unwrap();
+        programs::programs(
+            &mut s,
+            json!([{"id":"cast","range":1,"cooldown":{"ticks":30},"activation":{"kind":"cast","ticks":20},
+                "cast_movement":movement,"stages":[{"id":"s","when":{"kind":"release"},"select":{"kind":"caster"},
+                "effects":[{"kind":"stimulus","sound":{"radius":5}}]}]}]),
+            json!([]),
+            &[("player", &["cast"])],
+        );
         let p = s.entities.iter_mut().find(|e| e.id == "player").unwrap();
-        p.abilities =
-            Some(serde_json::from_value(json!({"resources":[],"grants":["cast"]})).unwrap());
         if mode == "lock" {
             p.transform.position[1] = 3.;
         }
         let mut e = Engine::new(s).unwrap();
-        run(
-            &mut e,
-            Command::ActivateAbility {
-                actor: "player".into(),
-                slot: 1,
-                target: None,
-            },
-        );
+        programs::activate(&mut e, "player", "cast", None);
         e.advance(1).unwrap();
         walk(&mut e, 10, 1.);
         if mode == "lock" {
@@ -448,16 +437,7 @@ fn cast_lock_stops_intention_but_not_gravity_and_interrupt_uses_actual_motion() 
             );
         } else {
             assert!(pos(&e)[0] > -1.);
-            assert_eq!(
-                e.simulation
-                    .abilities
-                    .state
-                    .receipts
-                    .back()
-                    .unwrap()
-                    .outcome,
-                ignis::abilities::Outcome::InterruptedByMovement
-            );
+            assert_eq!(programs::count(&mut e, "cast", "cancelled"), 1);
         }
         replay(&e);
     }

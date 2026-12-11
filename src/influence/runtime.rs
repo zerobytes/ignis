@@ -468,6 +468,12 @@ impl Runtime {
                 relative_speed: packet.relative_speed,
                 hooks: &NoHooks as &dyn Hooks,
                 read_bar: &read,
+                target_attributes: this.attributes_of(&target_ref, store_ref),
+                instigator_attributes: packet
+                    .instigator
+                    .as_ref()
+                    .or(packet.causer.as_ref())
+                    .and_then(|r| this.attributes_of(r, store_ref)),
             };
             pipeline::transform(&mut cx, &mut works);
         }
