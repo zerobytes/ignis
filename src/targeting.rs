@@ -6,6 +6,47 @@ use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
 pub const MAX_ACTORS: usize = 1024;
+/// Largest absolute amount any bar, vitality or influence value holds.
+pub const LIMIT: i64 = 1_000_000_000_000;
+/// What a program's root stage selects: the caster, an actor or a place.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum TargetMode {
+    SelfActor,
+    Actor,
+    Spatial,
+}
+/// Explicit spatial intent, independent of actor identity. Frozen when queued.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Aim {
+    Direction { vector: [f32; 3] },
+    Point { position: [f32; 3] },
+}
+impl Aim {
+    pub fn validate(self) -> Result<()> {
+        let values = match self {
+            Self::Direction { vector } => vector,
+            Self::Point { position } => position,
+        };
+        if values.iter().any(|v| !v.is_finite() || v.abs() > 10_000.)
+            || matches!(self, Self::Direction { .. })
+                && glam::Vec3::from(values).length_squared() < 0.000001
+        {
+            return Err(invalid(
+                "Spatial aim requires finite components within +/-10000 and a nonzero direction (length >= 0.001)",
+            ));
+        }
+        Ok(())
+    }
+    pub fn direction(self, origin: glam::Vec3) -> Option<glam::Vec3> {
+        let delta = match self {
+            Self::Direction { vector } => vector.into(),
+            Self::Point { position } => glam::Vec3::from(position) - origin,
+        };
+        (delta.is_finite() && delta.length_squared() >= 0.000001).then(|| delta.normalize())
+    }
+}
 pub const MAX_PLAYERS: usize = 1000;
 pub const MAX_FACTIONS: usize = 32;
 pub const MAX_RELATIONS: usize = 64;
@@ -204,12 +245,6 @@ impl Catalog {
         self.references[entity as usize] = None;
         self.rebuild_order();
     }
-    #[cfg(test)]
-    pub(crate) fn remove_for_test(&mut self, entity: u16) {
-        if let Some(reference) = self.references[entity as usize] {
-            self.remove(reference);
-        }
-    }
     pub fn reference(&self, actor: u16) -> crate::identity::Reference {
         self.entity_reference(self.entity(actor))
             .expect("actor instance")
@@ -244,14 +279,6 @@ impl Catalog {
             .resolve(reference)
             .and_then(|e| scene.entities.get(e as usize))
             .map(|e| e.id.as_str())
-    }
-    #[cfg(test)]
-    pub(crate) fn recycle_for_test(&mut self, entity: u16) -> crate::identity::Reference {
-        self.remove_for_test(entity);
-        let next = self.instances.insert(entity).unwrap();
-        self.references[entity as usize] = Some(next);
-        self.rebuild_order();
-        next
     }
     pub(crate) fn insert(
         &mut self,
@@ -385,8 +412,8 @@ impl Catalog {
                 ))
                 .collect::<std::collections::BTreeMap<_, _>>()
         );
-        for (i, decision) in state.objectives.ability_decisions.iter().enumerate() {
-            value["objectives"]["ability_decisions"][i]["target_id"] =
+        for (i, decision) in state.objectives.program_decisions.iter().enumerate() {
+            value["objectives"]["program_decisions"][i]["target_id"] =
                 json!(decision.target.map(|target| self.id(scene, target)));
         }
         value["support"]["observed_allies"] = json!(state.support.observations.iter().flatten().map(|o| json!({

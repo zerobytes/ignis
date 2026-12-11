@@ -86,8 +86,7 @@ impl Connector {
         ensure!(
             welcome.version == VERSION
                 && welcome.world != 0
-                && welcome.results.len() <= RESULTS + OPERATIONS
-                && welcome.grants.len() <= crate::abilities::GRANTS,
+                && welcome.results.len() <= RESULTS + OPERATIONS,
             "Invalid welcome"
         );
         let mut initial = State::connected(&welcome);
@@ -130,7 +129,6 @@ pub struct State {
     pub actor: Target,
     pub last_operation: u64,
     pub owner: Option<OwnerView>,
-    pub grants: Vec<Grant>,
     pub replica: Replica,
     pub content: Option<Arc<super::content::Content>>,
     pub results: VecDeque<OperationResult>,
@@ -154,7 +152,6 @@ impl State {
             actor: w.actor,
             last_operation: w.last_operation,
             owner: None,
-            grants: w.grants.clone(),
             replica: Replica::new(w.world),
             content: None,
             results: w
@@ -186,7 +183,7 @@ impl State {
         self.results.push_back(result);
     }
     pub fn inspect(&self, actors: bool) -> serde_json::Value {
-        serde_json::json!({"handshake_attempts":self.handshake_attempts,"state":if self.connected{"connected"}else{"disconnected"},"error":self.error,"world":self.world,"session":self.session,"connection":self.connection,"actor":self.actor,"last_operation":self.last_operation,"owner":self.owner,"grants":self.grants,"replica_tick":self.replica.tick(),"actor_count":self.replica.actor_count(),"entity_count":self.replica.actors().len(),"projectile_count":self.replica.projectiles().len(),"omitted_projectiles":self.replica.omitted_projectiles(),"content":self.content.as_ref().map(|c|serde_json::json!({"version":c.version,"world":c.world,"camera":c.camera,"assets":c.meshes.assets.len(),"instances":c.meshes.instances.len()})),"actors":actors.then(||self.replica.actors()),"results":self.results,"dropped_results":self.dropped_results,"full_frames":self.full_frames,"delta_frames":self.delta_frames,"need_baseline":self.need_baseline})
+        serde_json::json!({"handshake_attempts":self.handshake_attempts,"state":if self.connected{"connected"}else{"disconnected"},"error":self.error,"world":self.world,"session":self.session,"connection":self.connection,"actor":self.actor,"last_operation":self.last_operation,"owner":self.owner,"replica_tick":self.replica.tick(),"actor_count":self.replica.actor_count(),"entity_count":self.replica.actors().len(),"projectile_count":self.replica.projectiles().len(),"omitted_projectiles":self.replica.omitted_projectiles(),"content":self.content.as_ref().map(|c|serde_json::json!({"version":c.version,"world":c.world,"camera":c.camera,"assets":c.meshes.assets.len(),"instances":c.meshes.instances.len()})),"actors":actors.then(||self.replica.actors()),"results":self.results,"dropped_results":self.dropped_results,"full_frames":self.full_frames,"delta_frames":self.delta_frames,"need_baseline":self.need_baseline})
     }
 }
 pub struct Client {
@@ -285,8 +282,7 @@ async fn run(
                     }
                     if let Some(owner) = owner {
                         ensure!(
-                            owner.actor.actor == state.actor.actor
-                                && owner.resources.len() <= crate::abilities::RESOURCES,
+                            owner.actor.actor == state.actor.actor,
                             "Private owner mismatch/budget"
                         );
                         state.actor = owner.actor;
@@ -563,7 +559,3 @@ fn send_held(
     sequence.store(next, Ordering::Relaxed);
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "client_tests.rs"]
-mod tests;

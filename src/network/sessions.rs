@@ -1,7 +1,6 @@
 //! One authoritative owner per Player. This module performs no socket I/O.
 use super::protocol::*;
 use crate::{
-    abilities::{Outcome, RequestResult},
     engine::{Command, Engine, ExecutionMode},
     identity::Reference,
     model::{BodyKind, Result, invalid},
@@ -66,8 +65,6 @@ pub struct Authority {
     max_sessions: usize,
     sessions: BTreeMap<u64, Session>,
     owners: BTreeMap<u64, u64>,
-    requests: BTreeMap<u64, (u64, u64)>,
-    last_result_tick: Option<u64>,
     closed: bool,
 }
 impl Authority {
@@ -80,13 +77,9 @@ impl Authority {
         if !(1..=crate::targeting::MAX_PLAYERS).contains(&max_sessions) {
             return Err(invalid("Invalid session capacity"));
         }
-        if engine.simulation.abilities.request_results_enabled() {
-            return Err(invalid("An invocation observer already owns this runtime"));
-        }
         let mut bytes = [0; 8];
         getrandom::fill(&mut bytes).map_err(|_| invalid("World epoch entropy unavailable"))?;
         engine.set_execution_mode(ExecutionMode::Continuous)?;
-        engine.simulation.abilities.enable_request_results(true);
         Ok(Self {
             scope: engine.runtime_scope().into(),
             world: u64::from_le_bytes(bytes).max(1),
@@ -94,8 +87,6 @@ impl Authority {
             max_sessions,
             sessions: BTreeMap::new(),
             owners: BTreeMap::new(),
-            requests: BTreeMap::new(),
-            last_result_tick: None,
             closed: false,
         })
     }
@@ -135,36 +126,12 @@ impl Authority {
             secret: s.secret.clone(),
             last_operation: s.last_operation,
             results: s.recent.iter().chain(s.pending.values()).cloned().collect(),
-            grants: engine.simulation.definitions().entities
-                [engine.simulation.actors.entity(s.actor)]
-            .abilities
-            .as_ref()
-            .map_or_else(Vec::new, |loadout| {
-                loadout
-                    .grants
-                    .iter()
-                    .enumerate()
-                    .map(|(slot, id)| Grant {
-                        slot: slot as u8 + 1,
-                        id: id.clone(),
-                        selection: engine
-                            .simulation
-                            .definitions()
-                            .ability_catalog
-                            .abilities
-                            .iter()
-                            .find(|d| d.id == *id)
-                            .expect("compiled grant")
-                            .selection,
-                    })
-                    .collect()
-            }),
         }
     }
     pub fn join(&mut self, engine: &mut Engine, now_ms: u64) -> Result<Welcome> {
         self.check(engine)
             .map_err(|_| invalid("Session world is not current"))?;
-        self.expire(engine, now_ms);
+        self.expire(now_ms);
         if self.sessions.len() >= self.max_sessions {
             return Err(invalid("Session capacity exhausted"));
         }
@@ -244,7 +211,7 @@ impl Authority {
         now_ms: u64,
     ) -> NetResult<Welcome> {
         self.check(engine)?;
-        self.expire(engine, now_ms);
+        self.expire(now_ms);
         let old = self.sessions.get(&id).ok_or(Rejection::UnknownSession)?;
         if !old.secret.matches(secret) {
             return Err(Rejection::Unavailable);
@@ -356,35 +323,6 @@ impl Authority {
         s.record(result.clone());
         Ok(result)
     }
-    fn command(engine: &Engine, s: &Session, operation: Operation) -> NetResult<Command> {
-        if !engine.simulation.actors.matches(s.actor, s.reference) {
-            return Err(Rejection::Unavailable);
-        }
-        if operation.life != engine.simulation.vitality.state.lives[s.actor as usize] {
-            return Err(Rejection::StaleLife);
-        }
-        let actor = engine
-            .simulation
-            .actors
-            .id(engine.simulation.definitions(), s.actor)
-            .to_owned();
-        Ok(match operation.intent {
-            Intent::Activate { slot, target } => {
-                let target = Self::target_id(engine, target)?;
-                Command::ActivateAbility {
-                    actor,
-                    slot,
-                    target,
-                }
-            }
-            Intent::Aim { slot, aim } => Command::AimAbility { actor, slot, aim },
-            Intent::Cancel { execution } => Command::CancelAbility {
-                actor,
-                execution_id: execution,
-            },
-            Intent::Program { .. } => return Err(Rejection::InvalidOperation),
-        })
-    }
     /// The entity ID of a live remote target.
     fn target_id(engine: &Engine, target: Option<Target>) -> NetResult<Option<String>> {
         target
@@ -406,17 +344,14 @@ impl Authority {
             .transpose()
     }
     /// A program slot press or release: resolved and queued on the host's
-    /// programs, with no ability request to follow.
+    /// programs.
     fn program(engine: &mut Engine, s: &Session, operation: Operation) -> NetResult<()> {
         let Intent::Program {
             slot,
             release,
             target,
             point,
-        } = operation.intent
-        else {
-            return Err(Rejection::InvalidOperation);
-        };
+        } = operation.intent;
         if !engine.simulation.actors.matches(s.actor, s.reference) {
             return Err(Rejection::Unavailable);
         }
@@ -446,7 +381,7 @@ impl Authority {
     }
     pub fn before_tick(&mut self, engine: &mut Engine, now_ms: u64) -> NetResult<()> {
         self.check(engine)?;
-        self.expire(engine, now_ms);
+        self.expire(now_ms);
         let ids: Vec<_> = self.sessions.keys().copied().collect();
         for id in ids {
             if self.sessions[&id].slow {
@@ -497,85 +432,21 @@ impl Authority {
                 s.input_at = None;
             }
             while let Some(operation) = s.queue.pop_front() {
-                if matches!(operation.intent, Intent::Program { .. }) {
-                    let status = match Self::program(engine, s, operation) {
-                        Ok(()) => Status::Accepted,
-                        Err(reason) => Status::Rejected { reason },
-                    };
-                    s.record(OperationResult {
-                        id: operation.id,
-                        tick: engine.simulation.tick,
-                        status,
-                    });
-                    continue;
-                }
-                let result = Self::command(engine, s, operation).and_then(|command| {
-                    engine
-                        .execute(command.into())
-                        .map_err(|_| Rejection::InvalidOperation)
+                let status = match Self::program(engine, s, operation) {
+                    Ok(()) => Status::Accepted,
+                    Err(reason) => Status::Rejected { reason },
+                };
+                s.record(OperationResult {
+                    id: operation.id,
+                    tick: engine.simulation.tick,
+                    status,
                 });
-                match result {
-                    Ok(value) => {
-                        let request = value["request_id"].as_u64().expect("queued request");
-                        if engine.simulation.abilities.watch_request(request).is_err() {
-                            return Err(Rejection::Capacity);
-                        }
-                        self.requests.insert(request, (id, operation.id));
-                        s.record(OperationResult {
-                            id: operation.id,
-                            tick: engine.simulation.tick,
-                            status: Status::Queued,
-                        });
-                    }
-                    Err(reason) => s.record(OperationResult {
-                        id: operation.id,
-                        tick: engine.simulation.tick,
-                        status: Status::Rejected { reason },
-                    }),
-                }
             }
         }
         Ok(())
     }
     pub fn after_tick(&mut self, engine: &Engine) -> NetResult<()> {
-        self.check(engine)?;
-        if engine.simulation.abilities.dropped_request_results() != 0 {
-            return Err(Rejection::Capacity);
-        }
-        if self.last_result_tick == Some(engine.simulation.tick) {
-            return Ok(());
-        }
-        self.last_result_tick = Some(engine.simulation.tick);
-        for &RequestResult {
-            tick,
-            actor,
-            request,
-            execution,
-            outcome,
-        } in engine.simulation.abilities.request_results()
-        {
-            if let Some(&(id, operation)) = self.requests.get(&request) {
-                let status = if outcome == Outcome::Started {
-                    Status::Started { execution }
-                } else {
-                    Status::Resolved { outcome, execution }
-                };
-                let terminal = status.terminal();
-                if let Some(s) = self.sessions.get_mut(&id)
-                    && s.reference == actor
-                {
-                    s.record(OperationResult {
-                        id: operation,
-                        tick,
-                        status,
-                    });
-                }
-                if terminal {
-                    self.requests.remove(&request);
-                }
-            }
-        }
-        Ok(())
+        self.check(engine)
     }
     pub fn connections(&self) -> impl Iterator<Item = (u64, u64)> + '_ {
         self.sessions
@@ -602,20 +473,6 @@ impl Authority {
         if !engine.simulation.actors.matches(s.actor, s.reference) {
             return Err(Rejection::Unavailable);
         }
-        let resources = (0..engine
-            .simulation
-            .definitions()
-            .ability_catalog
-            .resources
-            .len())
-            .filter_map(|r| {
-                engine
-                    .simulation
-                    .abilities
-                    .resource_level(s.actor as usize, r)
-                    .map(|(value, capacity)| (r as u8, value, capacity))
-            })
-            .collect();
         Ok(OwnerView {
             actor: Target {
                 actor: s.reference.instance,
@@ -632,10 +489,7 @@ impl Authority {
                         .id(engine.simulation.definitions(), s.actor),
                 )
                 .ok_or(Rejection::Unavailable)?,
-            resources,
-            ready_at: engine.simulation.abilities.state.ready_at[s.actor as usize],
             alive: !engine.simulation.vitality.dead(s.actor as usize),
-            cast_execution: engine.simulation.abilities.state.casts[s.actor as usize].map(|c| c.id),
             programs: engine.simulation.programs.is_active().then(|| {
                 engine.simulation.hud(
                     engine
@@ -669,7 +523,7 @@ impl Authority {
             });
         }
     }
-    fn expire(&mut self, engine: &mut Engine, now_ms: u64) {
+    fn expire(&mut self, now_ms: u64) {
         let expired: Vec<_> = self
             .sessions
             .iter()
@@ -682,14 +536,6 @@ impl Authority {
         for id in expired {
             let s = self.sessions.remove(&id).unwrap();
             self.owners.remove(&s.reference.instance);
-            self.requests.retain(|&request, (session, _)| {
-                if *session == id {
-                    engine.simulation.abilities.unwatch_request(request);
-                    false
-                } else {
-                    true
-                }
-            });
         }
     }
     pub fn close(&mut self, engine: &mut Engine) {
@@ -706,16 +552,14 @@ impl Authority {
             for (id, connection) in ids {
                 self.disconnect(engine, id, connection, 0);
             }
-            engine.simulation.abilities.enable_request_results(false);
         }
         self.sessions.clear();
         self.owners.clear();
-        self.requests.clear();
         self.closed = true;
     }
     pub fn inspect(&self) -> serde_json::Value {
         serde_json::json!({"world":self.world,"capacity":self.max_sessions,"sessions":self.sessions.iter().map(|(&id,s)|serde_json::json!({
             "session":id,"connection":s.connection,"actor":s.reference.instance,"connected":s.connected,"pending":s.pending.len(),"queued":s.queue.len(),"recent":s.recent.len(),"outgoing":s.outgoing.len(),"input_ack":s.input_ack,"last_operation":s.last_operation,"slow":s.slow
-        })).collect::<Vec<_>>(),"requests":self.requests.len()})
+        })).collect::<Vec<_>>()})
     }
 }

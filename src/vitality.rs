@@ -1,4 +1,4 @@
-//! Optional vital state, independent of ability grants. Mutations commit with an ability plan.
+//! Optional vital state. Programs change it through the influence pipeline.
 use crate::{
     model::{BodyKind, Result, Scene, invalid},
     targeting::Catalog,
@@ -20,7 +20,7 @@ pub fn validate(scene: &Scene) -> Result<()> {
             if scene.version < 27 || !matches!(e.body, Some(BodyKind::Player | BodyKind::Npc)) {
                 return Err(invalid("Vitality requires scene version 27 and an actor"));
             }
-            if !(1..=crate::abilities::LIMIT).contains(&c.maximum)
+            if !(1..=crate::targeting::LIMIT).contains(&c.maximum)
                 || !(0..=c.maximum).contains(&c.initial)
                 || !(1..=1_000_000).contains(&c.scale)
             {
@@ -69,13 +69,6 @@ pub struct State {
     pub deaths: VecDeque<Death>,
     pub dropped_deaths: u64,
 }
-/// Final health and lethal cause for one touched actor; never a world snapshot.
-#[derive(Clone, Copy)]
-pub(crate) struct ChangeSet {
-    pub health: Option<Health>,
-    pub cause: Option<u8>,
-}
-pub(crate) type Changes = crate::transaction::Writes<usize, ChangeSet, 2>;
 pub struct Runtime {
     pub state: State,
 }
@@ -122,61 +115,7 @@ impl Runtime {
         }
         result
     }
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn commit(
-        &mut self,
-        changes: &mut Changes,
-        tick: u64,
-        source: u16,
-        execution_id: u64,
-        identities: &Catalog,
-        source_instance: crate::identity::Reference,
-    ) {
-        changes.sort_by_key(|a| identities.instance_order(a as u16));
-        for &(a, change) in changes.iter() {
-            let h = &change.health;
-            if self.dead(a) && h.is_some_and(|h| h.units > 0) {
-                self.state.lives[a] = self.state.lives[a]
-                    .checked_add(1)
-                    .expect("validated life budget");
-                self.state.revived_this_tick.insert(a);
-                if self.state.revivals.len() == 256 {
-                    self.state.revivals.pop_front();
-                    self.state.dropped_revivals += 1;
-                }
-                self.state.revivals.push_back(Revival {
-                    actor_instance: identities.reference(a as u16),
-                    source_instance,
-                    tick,
-                    actor: a as u16,
-                    source,
-                    execution_id,
-                    life: self.state.lives[a],
-                    units: h.unwrap().units,
-                });
-            }
-            if !self.dead(a) && h.is_some_and(|h| h.units == 0) {
-                self.state.died_this_tick.insert(a);
-                if self.state.deaths.len() == 256 {
-                    self.state.deaths.pop_front();
-                    self.state.dropped_deaths += 1;
-                }
-                self.state.deaths.push_back(Death {
-                    actor_instance: identities.reference(a as u16),
-                    source_instance,
-                    life: self.state.lives[a],
-                    tick,
-                    actor: a as u16,
-                    source,
-                    execution_id,
-                    effect_index: change.cause.expect("lethal plan has damage cause"),
-                });
-            }
-            self.state.actors[a] = change.health;
-        }
-    }
-    /// Change made by the influence pipeline outside the ability transaction
-    /// (vitality as a bar). Never revives: positive changes on the dead are
+    /// Change made by the influence pipeline (vitality as a bar). Never revives: positive changes on the dead are
     /// discarded before they get here. A lethal change records a death whose
     /// execution is the influence packet and whose effect is the component.
     #[allow(clippy::too_many_arguments)]

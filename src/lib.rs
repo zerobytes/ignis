@@ -1,5 +1,4 @@
-pub mod abilities;
-pub mod ability_policy;
+pub mod program_policy;
 pub mod actor_set;
 pub mod animation;
 pub mod botany;
@@ -22,7 +21,6 @@ pub mod interactions;
 pub mod mcp;
 pub mod mesh_screen;
 pub mod mesh_surface;
-pub mod source_pool;
 
 pub mod landmark_projection;
 pub mod mechanics;
@@ -37,7 +35,6 @@ pub mod perception;
 pub mod physics;
 pub mod picking;
 pub mod player_view;
-pub mod projectiles;
 pub mod recognition;
 pub mod render;
 mod render_transparency;
@@ -64,29 +61,10 @@ pub mod mobility;
 pub mod flight;
 pub mod walk_support;
 
-pub mod periodic;
-
-pub mod channel;
-
-pub mod attributes;
-
-pub mod damage;
-
-pub mod area;
-
-pub mod persistent_area;
-
 pub mod identity;
 pub mod image_similarity;
 
-#[cfg(test)]
-mod identity_bindings_tests;
-
-pub mod origins;
 pub mod runtime_world;
-
-#[cfg(test)]
-mod world_origins_tests;
 
 pub mod population;
 

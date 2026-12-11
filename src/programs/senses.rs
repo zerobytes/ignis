@@ -4,8 +4,7 @@
 //! decision sheet fields AI reads (roles, expected outcomes, evidence it needs
 //! to pick a target); movement during charge and channel; interruption;
 //! perception modifiers carried by statuses; player control slots; and where
-//! an activation's aim came from. Sensors and NPC policies consume these in
-//! the migration (docs/design/abilities-work-queue.md, item 7).
+//! an activation's aim came from. NPC sensors and policies consume these.
 use super::{Document, Effect, label};
 use crate::model::{Result, invalid};
 use schemars::JsonSchema;
@@ -13,7 +12,7 @@ use serde::{Deserialize, Serialize};
 
 pub const MAX_CONTROL_SLOTS: usize = 10;
 pub const MAX_CONTROLS: usize = 64;
-/// Stimuli one source may emit per tick, as ability noises.
+/// Stimuli one source may emit per tick.
 pub const STIMULI_PER_SOURCE: u8 = 16;
 /// Stimuli kept for sensors and inspection.
 pub const STIMULI_KEPT: usize = 1024;
@@ -36,7 +35,7 @@ pub struct Stimulus {
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Sound {
-    /// Audible radius, metres (0.1..100, like ability noises).
+    /// Audible radius, metres (0.1..100).
     pub radius: f32,
 }
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq)]
@@ -69,7 +68,7 @@ impl Stimulus {
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum Evidence {
-    /// A confirmed sighting this tick (the flat abilities' rule).
+    /// A confirmed sighting this tick.
     #[default]
     VisionCurrent,
     /// A remembered sighting: a point, never a hidden position now.

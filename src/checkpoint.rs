@@ -6,7 +6,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use std::io::{Read, Write};
 /// Version 4 adds mechanics, influence and program layers.
-pub const VERSION: u16 = 4;
+pub const VERSION: u16 = 5;
 pub const MAX_BYTES: usize = 128 * 1024 * 1024;
 const HEADER: usize = 50;
 const MAGIC: &[u8; 8] = b"IGNISCPT";

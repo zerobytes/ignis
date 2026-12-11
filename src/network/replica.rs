@@ -9,6 +9,8 @@ const MAX_OBJECTS: usize = crate::model::MAX_ENTITIES;
 pub const MAX_PROJECTILE_VISUALS: usize = 4096;
 /// Replica keys of mechanics bodies start here, far above execution IDs.
 const MECHANICS_KEYS: u64 = 1 << 48;
+/// Upper bound of body visuals per actor a frame may say it omitted.
+const BODY_VISUALS_PER_ACTOR: usize = 64;
 pub const MAX_FRAME_BYTES: usize = 1024 * 1024;
 const MAGIC: &[u8; 4] = b"IGNR";
 const LIVE: u8 = 1;
@@ -156,42 +158,11 @@ impl Frame {
             });
         }
         actors.sort_unstable_by_key(|a| a.id);
-        let active = &engine.simulation.abilities.state.projectiles.active;
-        let mut projectiles = Vec::with_capacity(active.len().min(MAX_PROJECTILE_VISUALS));
-        // Four per source first: one crowded source cannot hide all other emitters.
-        let mut counts = [0u8; crate::targeting::MAX_ACTORS];
-        for shot in active.iter() {
-            let count = &mut counts[shot.actor as usize];
-            if *count < 4 {
-                *count += 1;
-                projectiles.push(Projectile {
-                    execution: shot.cast.id,
-                    millimeters: quantize(shot.position)?,
-                    half_extent: shot.half_extent,
-                });
-            }
-        }
-        if projectiles.len() < MAX_PROJECTILE_VISUALS {
-            counts.fill(0);
-            for shot in active.iter() {
-                let count = &mut counts[shot.actor as usize];
-                *count += 1;
-                if *count > 4 {
-                    projectiles.push(Projectile {
-                        execution: shot.cast.id,
-                        millimeters: quantize(shot.position)?,
-                        half_extent: shot.half_extent,
-                    });
-                    if projectiles.len() == MAX_PROJECTILE_VISUALS {
-                        break;
-                    }
-                }
-            }
-        }
-        // Program and mechanics bodies (fireballs, arrows, walls) after the
-        // ability projectiles, keyed apart from execution IDs.
+        // Program and mechanics bodies (fireballs, arrows, walls), keyed apart
+        // from other visual identities.
         let bodies = engine.simulation.mechanics_visuals();
-        let total = active.len() + bodies.len();
+        let total = bodies.len();
+        let mut projectiles = Vec::with_capacity(total.min(MAX_PROJECTILE_VISUALS));
         for (i, (p, half)) in bodies.into_iter().enumerate() {
             if projectiles.len() >= MAX_PROJECTILE_VISUALS {
                 break;
@@ -344,7 +315,7 @@ impl Frame {
             > crate::targeting::MAX_ACTORS
             || self.projectiles.len() > MAX_PROJECTILE_VISUALS
             || u64::from(self.omitted_projectiles) + self.projectiles.len() as u64
-                > (crate::targeting::MAX_ACTORS * crate::projectiles::CAPACITY) as u64
+                > (crate::targeting::MAX_ACTORS * BODY_VISUALS_PER_ACTOR) as u64
             || self
                 .projectiles
                 .windows(2)
@@ -465,7 +436,7 @@ fn valid_health(h: Health) -> bool {
     h.units >= 0
         && h.maximum > 0
         && h.units <= h.maximum
-        && h.maximum <= crate::abilities::LIMIT
+        && h.maximum <= crate::targeting::LIMIT
         && h.scale > 0
 }
 fn var(out: &mut Vec<u8>, mut value: u64) {
@@ -779,7 +750,7 @@ impl Replica {
         let shots = usize::try_from(r.var()?).map_err(|_| invalid("Projectile visual count"))?;
         if shots > MAX_PROJECTILE_VISUALS
             || u64::from(omitted_projectiles) + shots as u64
-                > (crate::targeting::MAX_ACTORS * crate::projectiles::CAPACITY) as u64
+                > (crate::targeting::MAX_ACTORS * BODY_VISUALS_PER_ACTOR) as u64
         {
             return Err(invalid("Projectile visual budget"));
         }

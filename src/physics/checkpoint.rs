@@ -3,7 +3,7 @@ use super::*;
 use crate::model::{Result, invalid};
 
 /// Runtime state of mechanics (bodies, ropes, links, assembly instances, held
-/// objects), influence (bars, receipts, events) and ability programs
+/// objects), influence (bars, receipts, events) and programs
 /// (executions, live stages, cooldowns, charges). Documents and compiled
 /// tables are not saved: they are rebuilt from the scene.
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -47,7 +47,6 @@ pub(crate) struct Saved {
     wind: Vec<super::wind::Primary>,
     world: crate::runtime_world::RuntimeWorld,
     actors: crate::targeting::Catalog,
-    abilities: crate::abilities::SavedRuntime,
     vitality: crate::vitality::State,
     npcs: BTreeMap<String, crate::perception::NpcState>,
     population: crate::population::State,
@@ -94,7 +93,6 @@ impl Simulation {
             wind: self.wind_primaries(),
             world: self.scene.clone(),
             actors: self.actors.clone(),
-            abilities: self.abilities.checkpoint(),
             vitality: self.vitality.state.clone(),
             npcs: self.npcs.clone(),
             population: self.population.clone(),
@@ -146,9 +144,6 @@ impl Simulation {
             ));
         }
         out.actors = data.actors;
-        out.abilities = crate::abilities::Runtime::with_actors(&out.scene, &out.actors);
-        out.abilities
-            .restore_checkpoint(data.abilities, &out.scene, &out.actors)?;
         let expanded = crate::templates::expand(author);
         out.interactions = crate::interactions::Runtime::new(&expanded, &out.actors);
         out.interactions.state = data.interactions;
@@ -241,7 +236,7 @@ impl Saved {
             if let Some(h) = self.vitality.actors[a]
                 && (h.units < 0
                     || h.units > h.maximum
-                    || h.maximum > crate::abilities::LIMIT
+                    || h.maximum > crate::targeting::LIMIT
                     || h.maximum <= 0
                     || h.scale == 0)
             {

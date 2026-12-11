@@ -30,9 +30,7 @@ pub enum ExecutionMode {
 }
 #[derive(Default)]
 struct Admission {
-    ability_counts: Vec<u8>,
     control_touched: Vec<u64>,
-    ability: u64,
     population: u64,
     control: u64,
     noise: u64,
@@ -42,7 +40,6 @@ struct Admission {
 impl Admission {
     fn new(actors: usize) -> Self {
         Self {
-            ability_counts: vec![0; actors],
             control_touched: vec![u64::MAX; actors],
             ..Default::default()
         }
@@ -117,9 +114,6 @@ pub enum SceneEdit {
     },
     SetNpcTemplates {
         templates: Vec<Entity>,
-    },
-    SetAbilityCatalog {
-        catalog: crate::abilities::Catalog,
     },
     SetSpatialNetwork {
         network: crate::mobility::Network,
@@ -428,23 +422,6 @@ pub enum Command {
         width: u32,
         height: u32,
     },
-    UseMultiplayerAbility {
-        slot: u8,
-        #[serde(default)]
-        target: Option<crate::network::protocol::Target>,
-        #[serde(default)]
-        aim: Option<crate::abilities::Aim>,
-    },
-    UseMultiplayerAbilityAt {
-        slot: u8,
-        x: f32,
-        y: f32,
-        width: u32,
-        height: u32,
-        #[serde(default)]
-        plane_y: Option<f32>,
-    },
-    CancelMultiplayerAbility,
     /// Press or release a program control slot of the owned remote actor.
     /// Aim with `target`, `point`, or `cursor` on the remote view (on the
     /// actor's height); with none the host aims along its view.
@@ -846,7 +823,6 @@ pub enum Command {
         end: [f32; 3],
     },
     InspectWorld,
-    InspectOrigins,
     InspectPopulation,
     InspectTemplates,
     QuerySpawnSupport {
@@ -876,40 +852,7 @@ pub enum Command {
     DespawnActor {
         actor: String,
     },
-    InspectAbilities,
-    InspectAttribute {
-        entity: String,
-        attribute: String,
-        #[serde(default)]
-        ability: Option<String>,
-        #[serde(default)]
-        tags: Vec<String>,
-    },
-    InspectResources,
     InspectVitality,
-    ActivateAbility {
-        actor: String,
-        slot: u8,
-        target: Option<String>,
-    },
-    AimAbility {
-        actor: String,
-        slot: u8,
-        aim: crate::abilities::Aim,
-    },
-    AimAbilityAt {
-        actor: String,
-        slot: u8,
-        x: f32,
-        y: f32,
-        width: u32,
-        height: u32,
-        plane_y: f32,
-    },
-    CancelAbility {
-        actor: String,
-        execution_id: u64,
-    },
     InspectNavigation,
     InspectNpcs,
     InspectNpcMind,
@@ -940,9 +883,6 @@ pub enum Command {
     },
     SetNpcTemplates {
         templates: Vec<Entity>,
-    },
-    SetAbilityCatalog {
-        catalog: crate::abilities::Catalog,
     },
     SetSpatialNetwork {
         network: crate::mobility::Network,
@@ -1100,7 +1040,7 @@ impl From<Command> for Request {
 }
 
 /// 150 records mechanics actions, program requests and influence packets.
-pub const REPLAY_VERSION: u32 = 150;
+pub const REPLAY_VERSION: u32 = 151;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1131,7 +1071,6 @@ pub struct Replay {
     pub control_events: Vec<crate::controls::Entry>,
     pub expected_controls: crate::controls::State,
     pub noises: Vec<Noise>,
-    pub ability_inputs: Vec<crate::abilities::Entry>,
     pub population_inputs: Vec<crate::population::Entry>,
     pub expected_population: crate::population::State,
     #[serde(default, skip_serializing_if = "crate::interactions::State::is_empty")]
@@ -1139,7 +1078,6 @@ pub struct Replay {
     pub expected_generators: crate::generators::State,
     pub expected_meshes: Vec<crate::meshes::Pose>,
     pub expected_instances: crate::identity::Snapshot,
-    pub expected_abilities: crate::abilities::State,
     pub expected_vitality: crate::vitality::State,
     pub expected_navigation: std::collections::BTreeMap<String, crate::navigation::NavState>,
     pub expected_character_controllers:
@@ -1225,8 +1163,6 @@ pub struct Engine {
     dropped_manual_noises: u64,
     noises: Vec<Noise>,
     consumed_noises: usize,
-    ability_inputs: Vec<crate::abilities::Entry>,
-    consumed_ability_inputs: usize,
     population_inputs: Vec<crate::population::Entry>,
     consumed_population_inputs: usize,
     /// Mechanics actions, program requests and explicit influence packets of
@@ -1277,8 +1213,6 @@ impl Engine {
             inputs: Vec::new(),
             noises: Vec::new(),
             consumed_noises: 0,
-            ability_inputs: Vec::new(),
-            consumed_ability_inputs: 0,
             population_inputs: Vec::new(),
             consumed_population_inputs: 0,
             runtime_inputs: Vec::new(),
@@ -1320,7 +1254,6 @@ impl Engine {
         }
         if self.playing
             || self.simulation.tick != 0
-            || self.admission.ability != 0
             || self.admission.population != 0
             || self.admission.control != 0
             || self.admission.noise != 0
@@ -1338,11 +1271,11 @@ impl Engine {
     }
     pub fn inspect_execution(&self) -> Value {
         json!({"mode":self.execution_mode,"replay_available":self.recording(),
-            "admitted":{"controls":self.admission.control,"abilities":self.admission.ability,"population":self.admission.population,"noises":self.admission.noise},
-            "retained":{"ticks":self.inputs.len(),"controls":self.control_events.len(),"abilities":self.ability_inputs.len(),"population":self.population_inputs.len(),"noises":self.noises.len()},
-            "pending":{"abilities":self.ability_inputs.len()-self.consumed_ability_inputs,"population":self.population_inputs.len()-self.consumed_population_inputs,"noises":self.noises.len()-self.consumed_noises},
+            "admitted":{"controls":self.admission.control,"population":self.admission.population,"noises":self.admission.noise},
+            "retained":{"ticks":self.inputs.len(),"controls":self.control_events.len(),"population":self.population_inputs.len(),"noises":self.noises.len()},
+            "pending":{"population":self.population_inputs.len()-self.consumed_population_inputs,"noises":self.noises.len()-self.consumed_noises},
             "diagnostics":{"recent_manual_noises":self.recent_manual_noises.len(),"capacity":RECENT_MANUAL_NOISES,"dropped_manual_noises":self.dropped_manual_noises},
-            "admission_limits":{"abilities_per_actor":crate::abilities::PER_ACTOR_PER_TICK,"abilities_per_tick":crate::abilities::input_capacity(self.simulation.actors.actors.len()),"control_budget_unit":if self.recording(){"events"}else{"touched_actors"}},
+            "admission_limits":{"control_budget_unit":if self.recording(){"events"}else{"touched_actors"}},
             "recording_tick_limit":MAX_TICKS})
     }
     /// A continuous run has no complete command history; never persist it as a replay.
@@ -1603,7 +1536,6 @@ impl Engine {
                 SceneEdit::SetInteractions { document } => scene.interactions = document,
                 SceneEdit::SetNpcGenerators { generators } => scene.npc_generators = generators,
                 SceneEdit::SetNpcTemplates { templates } => scene.npc_templates = templates,
-                SceneEdit::SetAbilityCatalog { catalog } => scene.ability_catalog = catalog,
                 SceneEdit::SetCamera { camera } => scene.camera = camera,
                 SceneEdit::CompileDistantMeshes => {
                     scene.distant_meshes = crate::distant::compile(&scene.meshes)?
@@ -1730,8 +1662,6 @@ impl Engine {
         self.inputs.clear();
         self.noises.clear();
         self.consumed_noises = 0;
-        self.ability_inputs.clear();
-        self.consumed_ability_inputs = 0;
         self.population_inputs.clear();
         self.consumed_population_inputs = 0;
         self.runtime_inputs.clear();
@@ -1804,7 +1734,6 @@ impl Engine {
                 },
                 controls,
                 &self.noises[self.consumed_noises..],
-                &self.ability_inputs[self.consumed_ability_inputs..],
                 &self.population_inputs[self.consumed_population_inputs..],
                 inspection_motion,
             );
@@ -1820,9 +1749,7 @@ impl Engine {
                 self.selection = None;
                 self.view_revision += 1;
             }
-            self.consumed_ability_inputs = self.ability_inputs.len();
             self.consumed_noises = self.noises.len();
-            self.admission.ability_counts.fill(0);
             if self.recording() {
                 self.inputs.push(self.input);
             } else {
@@ -1841,8 +1768,6 @@ impl Engine {
                     self.recent_manual_noises.pop_front();
                 }
                 self.consumed_noises = 0;
-                self.ability_inputs.clear();
-                self.consumed_ability_inputs = 0;
                 self.population_inputs.clear();
                 self.consumed_population_inputs = 0;
             }
@@ -2112,39 +2037,15 @@ impl Engine {
         self.simulation.mechanics_boxes(&mut frame.boxes);
         self.simulation.granular_boxes(&mut frame.boxes);
         self.simulation.program_field_boxes(&mut frame.boxes);
-        for shot in &self.simulation.abilities.state.projectiles.active {
-            frame.boxes.push(crate::render::RenderBox {
-                geometry: Default::default(),
-                position: shot.position,
-                size: [shot.half_extent * 2.; 3],
-                color: [1., 0.72, 0.12],
-            });
-        }
         if self.debug_view.npc_routes {
-            let periodic_mask = self.simulation.abilities.state.periodic.active.iter().fold(
-                crate::actor_set::ActorSet::EMPTY,
-                |mut mask, e| {
-                    mask.insert(e.cast.target.unwrap() as usize);
-                    mask
-                },
-            );
             for (a, &index) in self.simulation.actors.actors.iter().enumerate() {
                 let e = &scene.entities[index as usize];
-                if e.visible == Some(false) || (e.abilities.is_none() && e.vitality.is_none()) {
+                if e.visible == Some(false) || e.vitality.is_none() {
                     continue;
                 }
                 let Some(p) = self.simulation.position(&e.id) else {
                     continue;
                 };
-                let mut row = 0;
-                if periodic_mask.contains(a) {
-                    frame.boxes.push(crate::render::RenderBox {
-                        geometry: Default::default(),
-                        position: [p[0], p[1] + e.transform.size[1] * 0.5 + 0.08, p[2]],
-                        size: [0.7, 0.06, 0.12],
-                        color: [0.8, 0.4, 1.],
-                    });
-                }
                 if let Some(h) = self.simulation.vitality.state.actors[a] {
                     let ratio = h.units as f32 / h.maximum as f32;
                     let y = p[1] + e.transform.size[1] * 0.5 + 0.25;
@@ -2164,105 +2065,6 @@ impl Engine {
                             position: [p[0] - 0.5 + ratio * 0.5, y, p[2] + 0.04],
                             size: [ratio, 0.07, 0.09],
                             color: [0.25, 1., 0.35],
-                        });
-                    }
-                    row += 1;
-                }
-                for r in 0..scene.ability_catalog.resources.len() {
-                    if let Some((units, capacity)) = self.simulation.abilities.resource_level(a, r)
-                    {
-                        let ratio = if capacity == 0 {
-                            0.
-                        } else {
-                            units as f32 / capacity as f32
-                        };
-                        let y = p[1] + e.transform.size[1] * 0.5 + 0.25 + row as f32 * 0.16;
-                        row += 1;
-                        frame.boxes.push(crate::render::RenderBox {
-                            geometry: Default::default(),
-                            position: [p[0], y, p[2]],
-                            size: [1., 0.09, 0.09],
-                            color: [0.15, 0.15, 0.18],
-                        });
-                        if ratio > 0. {
-                            frame.boxes.push(crate::render::RenderBox {
-                                geometry: Default::default(),
-                                position: [p[0] - 0.5 + ratio * 0.5, y, p[2] + 0.04],
-                                size: [ratio, 0.07, 0.09],
-                                color: [[0.1, 0.7, 1.], [0.3, 1., 0.3], [1., 0.35, 0.7]][r % 3],
-                            });
-                        }
-                    }
-                }
-                // Show the earliest live buff deadline; inspection lists every contribution.
-                if let Some(buff) = self
-                    .simulation
-                    .abilities
-                    .state
-                    .buffs
-                    .active
-                    .iter()
-                    .filter(|b| b.owner == index && self.simulation.tick < b.expires_at)
-                    .min_by_key(|b| (b.expires_at, b.id))
-                {
-                    let ratio = (buff.expires_at - self.simulation.tick) as f32
-                        / (buff.expires_at - buff.applied_tick) as f32;
-                    let y = p[1] + e.transform.size[1] * 0.5 + 0.25 + row as f32 * 0.16;
-                    row += 1;
-                    frame.boxes.push(crate::render::RenderBox {
-                        geometry: Default::default(),
-                        position: [p[0], y, p[2]],
-                        size: [1., 0.09, 0.09],
-                        color: [0.18, 0.25, 0.1],
-                    });
-                    frame.boxes.push(crate::render::RenderBox {
-                        geometry: Default::default(),
-                        position: [p[0] - 0.5 + ratio * 0.5, y, p[2] + 0.04],
-                        size: [ratio, 0.07, 0.09],
-                        color: [0.6, 1., 0.15],
-                    });
-                }
-                if let Some(c) = self.simulation.abilities.state.casts[a] {
-                    if c.aim_observation.is_some()
-                        && let Some(crate::abilities::Aim::Point { position }) = c.aim
-                    {
-                        for axis in 0..3 {
-                            let mut size = [0.04; 3];
-                            size[axis] = 0.6;
-                            frame.boxes.push(crate::render::RenderBox {
-                                geometry: Default::default(),
-                                position,
-                                size,
-                                color: [1., 0.72, 0.12],
-                            });
-                        }
-                    }
-
-                    let (ratio, color) = if let Some(progress) = c.channel {
-                        let duration = progress.finishes_at - progress.started;
-                        let remaining = progress.finishes_at.saturating_sub(self.simulation.tick);
-                        (remaining as f32 / duration as f32, [0.1, 0.95, 0.85])
-                    } else {
-                        (
-                            (self.simulation.tick.saturating_sub(c.started) as f32
-                                / (c.execute_at - c.started).max(1) as f32)
-                                .min(1.),
-                            [1., 0.85, 0.1],
-                        )
-                    };
-                    let y = p[1] + e.transform.size[1] * 0.5 + 0.25 + row as f32 * 0.16;
-                    frame.boxes.push(crate::render::RenderBox {
-                        geometry: Default::default(),
-                        position: [p[0], y, p[2]],
-                        size: [1., 0.09, 0.09],
-                        color: [0.3, 0.25, 0.1],
-                    });
-                    if ratio > 0. {
-                        frame.boxes.push(crate::render::RenderBox {
-                            geometry: Default::default(),
-                            position: [p[0] - 0.5 + ratio * 0.5, y, p[2] + 0.04],
-                            size: [ratio, 0.07, 0.09],
-                            color,
                         });
                     }
                 }
@@ -2390,62 +2192,6 @@ impl Engine {
             }
         }
         crate::debug_routes::fill(self, frame);
-        if self.debug_view.npc_routes {
-            for i in &self.simulation.abilities.state.persistent_areas.active {
-                crate::area::sphere(
-                    &mut frame.route_guides,
-                    i.center,
-                    i.area.radius,
-                    if i.schedule().anchor == crate::persistent_area::Anchor::Source {
-                        [0.35, 0.65, 1.]
-                    } else {
-                        [0.65, 0.9, 0.25]
-                    },
-                );
-            }
-            for r in self
-                .simulation
-                .abilities
-                .state
-                .areas
-                .receipts
-                .iter()
-                .rev()
-                .filter(|r| r.pulse.is_none())
-                .take(8)
-            {
-                if self.simulation.tick.saturating_sub(r.tick) <= 60 {
-                    crate::area::sphere(
-                        &mut frame.route_guides,
-                        r.center,
-                        r.area.radius,
-                        [1., 0.5, 0.1],
-                    );
-                }
-            }
-            for c in self.simulation.abilities.state.casts.iter().flatten() {
-                let d = &scene.ability_catalog.abilities[c.definition as usize];
-                if let Some(area) = d.area
-                    && d.delivery.is_direct()
-                {
-                    let center = match c.aim {
-                        Some(crate::abilities::Aim::Point { position }) => Some(position),
-                        _ => c.target.and_then(|t| {
-                            self.simulation
-                                .position(self.simulation.actors.id(scene, t))
-                        }),
-                    };
-                    if let Some(center) = center {
-                        crate::area::sphere(
-                            &mut frame.route_guides,
-                            center,
-                            area.radius,
-                            [0.2, 0.9, 1.],
-                        );
-                    }
-                }
-            }
-        }
         frame.noise_guides.clear();
         if self.debug_view.noise_events {
             let mut manual = self
@@ -2454,18 +2200,14 @@ impl Engine {
                 .chain(self.noises.iter())
                 .rev()
                 .peekable();
-            // Retained ability events and footsteps are VecDeque; index without allocating.
+            // Retained footsteps are a VecDeque; index without allocating.
             let mut foot = self.simulation.footsteps.recent.len();
-            let mut ability = self.simulation.abilities.state.recent_noises.len();
             for _ in 0..MAX_NOISES_PER_TICK {
                 let m = manual.peek().copied();
                 let f = foot
                     .checked_sub(1)
                     .map(|i| &self.simulation.footsteps.recent[i]);
-                let a = ability
-                    .checked_sub(1)
-                    .map(|i| &self.simulation.abilities.state.recent_noises[i]);
-                let next = [m, f, a]
+                let next = [m, f]
                     .into_iter()
                     .enumerate()
                     .filter_map(|(i, n)| n.map(|n| (i, n)))
@@ -2475,8 +2217,7 @@ impl Engine {
                         0 => {
                             manual.next();
                         }
-                        1 => foot -= 1,
-                        _ => ability -= 1,
+                        _ => foot -= 1,
                     };
                     n
                 });
@@ -2547,7 +2288,7 @@ impl Engine {
         json!({"tick":self.simulation.tick,"npcs":npcs})
     }
     pub fn snapshot(&self) -> Value {
-        json!({"execution":self.inspect_execution(),"revision":self.revision,"selection":self.selected_id(),"mesh_selection":self.mesh_selection,"debug_view":self.debug_view,"view_revision":self.view_revision,"tick":self.simulation.tick,"fixed_dt":FIXED_DT,"playing":self.playing,"input":self.input,"controls":self.inspect_controls(),"player_motion":(self.simulation.player_count()<=1).then(||self.simulation.movement_profile(self.input.mode)),"scene":self.scene,"runtime_wind":self.simulation.wind_primaries(),"runtime_positions":self.simulation.positions(),"contacts":self.simulation.contacts(),"navigation":self.simulation.navigation,"passages":self.simulation.passages,"mobility":self.simulation.mobility.states,"character_controllers":self.simulation.character_controllers,"npcs":self.npc_snapshot(),"history":{"undo":self.undo.len(),"redo":self.redo.len()},"recorded_ticks":self.inputs.len(),"footsteps":self.simulation.footsteps.states,"patrols":self.simulation.patrols,"triggers":self.simulation.triggers.inspect(),"generated_footsteps":self.simulation.footsteps.total_emitted,"recorded_noises":self.noises.len(),"pending_noises":self.noises.len()-self.consumed_noises,"abilities":self.inspect_abilities(),"vitality":self.simulation.vitality.inspect(self.simulation.definitions(),&self.simulation.actors),"population":self.inspect_population(),"generators":self.inspect_generators(),"interactions":self.simulation.interactions.state,"presentation":self.simulation.presentation,"build_id":env!("IGNIS_BUILD_ID")})
+        json!({"execution":self.inspect_execution(),"revision":self.revision,"selection":self.selected_id(),"mesh_selection":self.mesh_selection,"debug_view":self.debug_view,"view_revision":self.view_revision,"tick":self.simulation.tick,"fixed_dt":FIXED_DT,"playing":self.playing,"input":self.input,"controls":self.inspect_controls(),"player_motion":(self.simulation.player_count()<=1).then(||self.simulation.movement_profile(self.input.mode)),"scene":self.scene,"runtime_wind":self.simulation.wind_primaries(),"runtime_positions":self.simulation.positions(),"contacts":self.simulation.contacts(),"navigation":self.simulation.navigation,"passages":self.simulation.passages,"mobility":self.simulation.mobility.states,"character_controllers":self.simulation.character_controllers,"npcs":self.npc_snapshot(),"history":{"undo":self.undo.len(),"redo":self.redo.len()},"recorded_ticks":self.inputs.len(),"footsteps":self.simulation.footsteps.states,"patrols":self.simulation.patrols,"triggers":self.simulation.triggers.inspect(),"generated_footsteps":self.simulation.footsteps.total_emitted,"recorded_noises":self.noises.len(),"pending_noises":self.noises.len()-self.consumed_noises,"programs":self.simulation.inspect_programs(),"vitality":self.simulation.vitality.inspect(self.simulation.definitions(),&self.simulation.actors),"population":self.inspect_population(),"generators":self.inspect_generators(),"interactions":self.simulation.interactions.state,"presentation":self.simulation.presentation,"build_id":env!("IGNIS_BUILD_ID")})
     }
     pub fn replay(&self) -> Replay {
         Replay {
@@ -2565,7 +2306,6 @@ impl Engine {
             control_events: self.control_events.clone(),
             expected_controls: self.controls.state.clone(),
             noises: self.noises.clone(),
-            ability_inputs: self.ability_inputs.clone(),
             population_inputs: self.population_inputs.clone(),
             expected_population: self.simulation.population.clone(),
             expected_interactions: self.simulation.interactions.state.clone(),
@@ -2573,7 +2313,6 @@ impl Engine {
             expected_wind: self.simulation.wind_primaries(),
             expected_meshes: self.scene.meshes.poses(self.simulation.tick),
             expected_instances: self.simulation.actors.instance_snapshot(),
-            expected_abilities: self.simulation.abilities.state.clone(),
             expected_vitality: self.simulation.vitality.state.clone(),
             expected_navigation: self.simulation.navigation.clone(),
             expected_character_controllers: self.simulation.character_controllers.clone(),
@@ -2673,40 +2412,6 @@ impl Engine {
             last_tick = Some(noise.tick);
         }
 
-        if replay.ability_inputs.len() > crate::abilities::MAX_INPUTS {
-            return Err(invalid("Too many ability inputs"));
-        }
-        let mut last = None;
-        let mut count = 0;
-        let mut by_actor = vec![0u8; engine.simulation.actors.actors.len()];
-        for (index, e) in replay.ability_inputs.iter().enumerate() {
-            if e.sequence
-                != sequences[1]
-                    .checked_add(index as u64)
-                    .ok_or_else(|| invalid("Ability sequence exhausted"))?
-                || e.tick < start_tick
-                || e.tick > end_tick
-                || e.tick.saturating_sub(start_tick) >= MAX_TICKS as u64
-                || last.is_some_and(|t| e.tick < t)
-            {
-                return Err(invalid("Invalid ability input order, sequence or tick"));
-            }
-            count = if last == Some(e.tick) { count + 1 } else { 1 };
-            if count > crate::abilities::input_capacity(by_actor.len()) {
-                return Err(invalid("Too many ability inputs in tick"));
-            }
-            if last != Some(e.tick) {
-                by_actor.fill(0);
-            }
-            let actor_count = by_actor
-                .get_mut(e.actor as usize)
-                .ok_or_else(|| invalid("Invalid ability actor slot"))?;
-            if *actor_count as usize >= crate::abilities::PER_ACTOR_PER_TICK {
-                return Err(invalid("Too many ability inputs for one actor in tick"));
-            }
-            *actor_count += 1;
-            last = Some(e.tick);
-        }
         let mut population_order = replay.population_inputs.clone();
         for e in &mut population_order {
             e.tick = e
@@ -2743,7 +2448,6 @@ impl Engine {
         let mut control_cursor = 0;
         let mut population_cursor = 0;
         let mut cursor = 0;
-        let mut ability_cursor = 0;
         for input in &replay.inputs[..tick as usize] {
             while control_cursor < replay.control_events.len()
                 && replay.control_events[control_cursor].tick == engine.simulation.tick
@@ -2769,16 +2473,6 @@ impl Engine {
             {
                 cursor += 1;
             }
-            let ability_start = ability_cursor;
-            while ability_cursor < replay.ability_inputs.len()
-                && replay.ability_inputs[ability_cursor].tick == engine.simulation.tick
-            {
-                engine.simulation.abilities.validate_entry(
-                    replay.ability_inputs[ability_cursor],
-                    &engine.simulation.actors,
-                )?;
-                ability_cursor += 1;
-            }
             let population_start = population_cursor;
             while population_cursor < replay.population_inputs.len()
                 && replay.population_inputs[population_cursor].tick == engine.simulation.tick
@@ -2795,7 +2489,6 @@ impl Engine {
                 *input,
                 controls,
                 &replay.noises[start..cursor],
-                &replay.ability_inputs[ability_start..ability_cursor],
                 &replay.population_inputs[population_start..population_cursor],
             );
             engine
@@ -2835,19 +2528,6 @@ impl Engine {
         engine
             .population_inputs
             .extend_from_slice(&replay.population_inputs[..population_cursor]);
-        engine.consumed_ability_inputs = ability_cursor;
-        while ability_cursor < replay.ability_inputs.len()
-            && replay.ability_inputs[ability_cursor].tick == selected_absolute
-        {
-            engine.simulation.abilities.validate_entry(
-                replay.ability_inputs[ability_cursor],
-                &engine.simulation.actors,
-            )?;
-            ability_cursor += 1;
-        }
-        engine
-            .ability_inputs
-            .extend_from_slice(&replay.ability_inputs[..ability_cursor]);
         engine.consumed_noises = cursor;
         while cursor < replay.noises.len() && replay.noises[cursor].tick == selected_absolute {
             cursor += 1;
@@ -2856,12 +2536,8 @@ impl Engine {
         engine
             .inputs
             .extend_from_slice(&replay.inputs[..tick as usize]);
-        engine.admission.ability = sequences[1] + engine.ability_inputs.len() as u64;
         engine.admission.population = sequences[2] + engine.population_inputs.len() as u64;
         engine.admission.noise = sequences[0] + engine.noises.len() as u64;
-        for entry in &engine.ability_inputs[engine.consumed_ability_inputs..] {
-            engine.admission.ability_counts[entry.actor as usize] += 1;
-        }
         Ok(engine)
     }
     /// Verification uses the same reconstruction as inspection and capture.
@@ -2879,7 +2555,7 @@ impl Engine {
         let controls_matched = self.controls.state == replay.expected_controls;
         let interactions_matched = simulation.interactions.state == replay.expected_interactions;
         let runtime_matched = self.runtime_digest() == replay.expected_runtime;
-        json!({"wind_matched":wind_matched,"character_controllers_matched":simulation.character_controllers==replay.expected_character_controllers,"controls_matched":controls_matched,"meshes_matched":meshes_matched,"generators_matched":generators_matched,"population_matched":population_matched,"instances_matched":instances_matched,"vitality_matched":simulation.vitality.state==replay.expected_vitality,"abilities_matched":simulation.abilities.state==replay.expected_abilities,"interactions_matched":interactions_matched,"presentation_matched":simulation.presentation==replay.expected_presentation,"runtime_matched":runtime_matched,"matched":runtime_matched && wind_matched && simulation.presentation==replay.expected_presentation && interactions_matched && simulation.character_controllers==replay.expected_character_controllers && controls_matched && meshes_matched && generators_matched && population_matched && instances_matched && simulation.vitality.state==replay.expected_vitality && simulation.abilities.state==replay.expected_abilities && actual==replay.expected_positions && simulation.mobility.states==replay.expected_mobility && simulation.passages==replay.expected_passages && simulation.navigation==replay.expected_navigation && simulation.npcs==replay.expected_npcs && simulation.footsteps==replay.expected_footsteps && simulation.patrols==replay.expected_patrols && simulation.triggers.state==replay.expected_triggers,"mobility_matched":simulation.mobility.states==replay.expected_mobility,"passages_matched":simulation.passages==replay.expected_passages,"triggers_matched":simulation.triggers.state==replay.expected_triggers,"patrols_matched":simulation.patrols==replay.expected_patrols,"footsteps_matched":simulation.footsteps==replay.expected_footsteps,"npcs_matched":simulation.npcs==replay.expected_npcs,"navigation_matched":simulation.navigation==replay.expected_navigation,"ticks":simulation.tick,"actual_positions":actual,"expected_positions":replay.expected_positions,"recorded_platform":replay.platform,"current_platform":format!("{}-{}",std::env::consts::OS,std::env::consts::ARCH)})
+        json!({"wind_matched":wind_matched,"character_controllers_matched":simulation.character_controllers==replay.expected_character_controllers,"controls_matched":controls_matched,"meshes_matched":meshes_matched,"generators_matched":generators_matched,"population_matched":population_matched,"instances_matched":instances_matched,"vitality_matched":simulation.vitality.state==replay.expected_vitality,"interactions_matched":interactions_matched,"presentation_matched":simulation.presentation==replay.expected_presentation,"runtime_matched":runtime_matched,"matched":runtime_matched && wind_matched && simulation.presentation==replay.expected_presentation && interactions_matched && simulation.character_controllers==replay.expected_character_controllers && controls_matched && meshes_matched && generators_matched && population_matched && instances_matched && simulation.vitality.state==replay.expected_vitality && actual==replay.expected_positions && simulation.mobility.states==replay.expected_mobility && simulation.passages==replay.expected_passages && simulation.navigation==replay.expected_navigation && simulation.npcs==replay.expected_npcs && simulation.footsteps==replay.expected_footsteps && simulation.patrols==replay.expected_patrols && simulation.triggers.state==replay.expected_triggers,"mobility_matched":simulation.mobility.states==replay.expected_mobility,"passages_matched":simulation.passages==replay.expected_passages,"triggers_matched":simulation.triggers.state==replay.expected_triggers,"patrols_matched":simulation.patrols==replay.expected_patrols,"footsteps_matched":simulation.footsteps==replay.expected_footsteps,"npcs_matched":simulation.npcs==replay.expected_npcs,"navigation_matched":simulation.navigation==replay.expected_navigation,"ticks":simulation.tick,"actual_positions":actual,"expected_positions":replay.expected_positions,"recorded_platform":replay.platform,"current_platform":format!("{}-{}",std::env::consts::OS,std::env::consts::ARCH)})
     }
     fn inspect_instances(&self) -> Value {
         let entries: Vec<_> = self.simulation.definitions().entities.iter().enumerate().filter_map(|(i,e)| {
@@ -3342,63 +3018,6 @@ impl Engine {
         self.simulation
             .actor_slot_by_id(id)
             .ok_or_else(|| invalid("Unknown actor ID"))
-    }
-    fn queue_ability(
-        &mut self,
-        actor: u16,
-        operation: crate::abilities::Operation,
-    ) -> Result<Value> {
-        if self.recording() && self.ability_inputs.len() >= crate::abilities::MAX_INPUTS
-            || self.ability_inputs.len() - self.consumed_ability_inputs
-                >= crate::abilities::input_capacity(self.simulation.actors.actors.len())
-            || self.admission.ability_counts[actor as usize] as usize
-                >= crate::abilities::PER_ACTOR_PER_TICK
-            || !self.clock_open()
-        {
-            return Err(invalid("Ability input budget exceeded"));
-        }
-        let target = match operation {
-            crate::abilities::Operation::Activate { target, .. } => Some(target.unwrap_or(actor)),
-            _ => None,
-        };
-        let entry = crate::abilities::Entry {
-            life: crate::abilities::LifeStamp {
-                source_instance: self.simulation.actors.reference(actor),
-                target_instance: target.map(|t| self.simulation.actors.reference(t)),
-                actor: self.simulation.vitality.state.lives[actor as usize],
-                target: target.map(|t| self.simulation.vitality.state.lives[t as usize]),
-            },
-            tick: self.simulation.tick,
-            sequence: self.admission.ability,
-            actor,
-            operation,
-        };
-        self.simulation
-            .abilities
-            .validate_entry(entry, &self.simulation.actors)?;
-        let next = self
-            .admission
-            .ability
-            .checked_add(1)
-            .ok_or_else(|| invalid("Ability sequence exhausted"))?;
-        self.ability_inputs.push(entry);
-        self.admission.ability = next;
-        self.admission.ability_counts[actor as usize] += 1;
-        Ok(json!({"request_id":entry.sequence,"tick":entry.tick,"queued":true}))
-    }
-    fn inspect_abilities(&self) -> Value {
-        let mut value = self.simulation.abilities.inspect(
-            self.simulation.definitions(),
-            &self.simulation.actors,
-            self.simulation.tick,
-        );
-        value["pending_inputs"] = json!(self.ability_inputs[self.consumed_ability_inputs..].iter().map(|e|{
-            let operation=match e.operation{crate::abilities::Operation::Activate{slot,target}=>json!({"kind":"activate","slot":slot,"target":target.and(e.life.target_instance).and_then(|r|self.simulation.actors.label(self.simulation.definitions(),r))}),crate::abilities::Operation::Aim{slot,aim}=>json!({"kind":"aim","slot":slot,"aim":aim}),crate::abilities::Operation::Cancel{execution_id}=>json!({"kind":"cancel","execution_id":execution_id})};
-            json!({"tick":e.tick,"request_id":e.sequence,"actor":self.simulation.actors.label(self.simulation.definitions(),e.life.source_instance),"operation":operation,"life":e.life})
-        }).collect::<Vec<_>>());
-        value["tick"] = json!(self.simulation.tick);
-        value["input_limits"] = json!({"per_actor_per_tick":crate::abilities::PER_ACTOR_PER_TICK,"per_tick":crate::abilities::input_capacity(self.simulation.actors.actors.len()),"recorded_total":self.recording().then_some(crate::abilities::MAX_INPUTS)});
-        value
     }
     pub(crate) fn runtime_scope(&self) -> &str {
         &self.execution_scope
@@ -4328,7 +3947,6 @@ impl Engine {
                     json!({"tick":self.simulation.tick,"authored_entities":self.simulation.definitions().entities.len(),"positions":self.simulation.positions(),"dynamic_population":true,"spawn_supported":true,"despawn_supported":true}),
                 );
             }
-            Command::InspectOrigins => return Ok(self.simulation.abilities.inspect_origins()),
             Command::InspectGenerators => return Ok(self.inspect_generators()),
             Command::ControlNpcGenerator { generator, action } => {
                 let index = self
@@ -4601,160 +4219,15 @@ impl Engine {
                     (id.clone(),json!({"configuration":config.cooperation,"profile":state.mind_profile,"order":state.order,"navigation":self.simulation.navigation[id]}))
                 }).collect();
                 return Ok(
-                    json!({"tick":self.simulation.tick,"npcs":npcs,"support_claims":self.simulation.programs.npc_leases,"support_decisions":self.simulation.abilities.state.support_coordination}),
+                    json!({"tick":self.simulation.tick,"npcs":npcs,"support_claims":self.simulation.programs.npc_leases}),
                 );
             }
             Command::DespawnActor { actor } => return self.queue_despawn(&actor),
-            Command::InspectAttribute {
-                entity,
-                attribute,
-                ability,
-                tags,
-            } => {
-                let owner = self
-                    .simulation
-                    .definitions()
-                    .entities
-                    .iter()
-                    .position(|e| e.id == entity)
-                    .ok_or_else(|| invalid("Unknown entity"))? as u16;
-                if self.simulation.position(&entity).is_none() {
-                    return Err(invalid(
-                        "Attribute owner is not present in the runtime world",
-                    ));
-                }
-                let runtime = &self.simulation.abilities;
-                let registry = &runtime.attributes;
-                let key = registry
-                    .key(&attribute)
-                    .ok_or_else(|| invalid("Unknown attribute"))?;
-                let definition = ability
-                    .as_ref()
-                    .map(|id| {
-                        self.scene
-                            .ability_catalog
-                            .abilities
-                            .iter()
-                            .position(|a| a.id == *id)
-                            .ok_or_else(|| invalid("Unknown context ability"))
-                    })
-                    .transpose()?;
-                if tags.len() > 64 {
-                    return Err(invalid("At most64 context tags"));
-                }
-                let mut context = definition.map_or_else(Default::default, |d| registry.context(d));
-                if matches!(
-                    key,
-                    crate::attributes::DAMAGE_RECEIVED | crate::attributes::DAMAGE_DEALT
-                ) {
-                    context.tags = 0;
-                }
-                for t in tags {
-                    context.tags |= 1u64
-                        << registry
-                            .tags
-                            .iter()
-                            .position(|s| *s == t)
-                            .ok_or_else(|| invalid("Unknown context tag"))?;
-                }
-                let fallback = definition.map_or(registry.default_value(key), |i| {
-                    let d = &self.scene.ability_catalog.abilities[i];
-                    match key {
-                        crate::attributes::INTERRUPTIBLE => {
-                            crate::attributes::Value::boolean(d.interruptible)
-                        }
-                        crate::attributes::DISPELLABLE => {
-                            crate::attributes::Value::boolean(d.dispellable)
-                        }
-                        _ => registry.default_value(key),
-                    }
-                });
-                let mut result = registry.inspect_value(
-                    &self.simulation.actors,
-                    &runtime.state.buffs,
-                    owner,
-                    key,
-                    fallback,
-                    context,
-                    self.simulation.tick,
-                    self.simulation.definitions(),
-                );
-                result["ability"] = json!(ability);
-                result["tags"] = json!(
-                    registry
-                        .tags
-                        .iter()
-                        .enumerate()
-                        .filter(|(i, _)| context.tags & (1u64 << i) != 0)
-                        .map(|(_, t)| t)
-                        .collect::<Vec<_>>()
-                );
-                result["tick"] = json!(self.simulation.tick);
-                return Ok(result);
-            }
             Command::InspectVitality => {
                 return Ok(self
                     .simulation
                     .vitality
                     .inspect(self.simulation.definitions(), &self.simulation.actors));
-            }
-            Command::InspectAbilities | Command::InspectResources => {
-                return Ok(self.inspect_abilities());
-            }
-            Command::SetAbilityCatalog { catalog } => {
-                self.apply_edits(std::iter::once(SceneEdit::SetAbilityCatalog { catalog }))?
-            }
-            Command::ActivateAbility {
-                actor,
-                slot,
-                target,
-            } => {
-                let a = self.actor_slot(&actor)?;
-                let t = target
-                    .as_deref()
-                    .map(|id| self.actor_slot(id))
-                    .transpose()?;
-                return self
-                    .queue_ability(a, crate::abilities::Operation::Activate { slot, target: t });
-            }
-            Command::AimAbility { actor, slot, aim } => {
-                let a = self.actor_slot(&actor)?;
-                return self.queue_ability(a, crate::abilities::Operation::Aim { slot, aim });
-            }
-            Command::AimAbilityAt {
-                actor,
-                slot,
-                x,
-                y,
-                width,
-                height,
-                plane_y,
-            } => {
-                let a = self.actor_slot(&actor)?;
-                let position = crate::picking::point_on_plane(
-                    &self.scene.camera,
-                    x,
-                    y,
-                    width,
-                    height,
-                    plane_y,
-                )?;
-                let mut result = self.queue_ability(
-                    a,
-                    crate::abilities::Operation::Aim {
-                        slot,
-                        aim: crate::abilities::Aim::Point { position },
-                    },
-                )?;
-                result["aim_point"] = json!(position);
-                return Ok(result);
-            }
-            Command::CancelAbility {
-                actor,
-                execution_id,
-            } => {
-                let a = self.actor_slot(&actor)?;
-                return self.queue_ability(a, crate::abilities::Operation::Cancel { execution_id });
             }
             Command::InspectSelection => return Ok(self.inspect_selection()),
             Command::SelectEntity { id } => {
@@ -4849,7 +4322,6 @@ impl Engine {
             Command::InspectNoises => {
                 return Ok(
                     json!({"tick":self.simulation.tick,"noises":self.noises,"recent_manual":self.recent_manual_noises,
-                    "ability_noises":self.simulation.abilities.state.noises,"recent_ability_noises":self.simulation.abilities.state.recent_noises,"ability_limits":{"per_source_per_tick":crate::abilities::NOISES_PER_SOURCE,"per_tick":crate::abilities::noise_capacity(self.simulation.actors.actors.len()),"recent_capacity":crate::abilities::RECENT_NOISES},
                     "footsteps":self.simulation.footsteps.recent,"pending_footsteps":self.simulation.footsteps.pending,"dropped_footsteps":self.simulation.footsteps.dropped_recent,"pending":self.noises.len()-self.consumed_noises,"capacity":self.recording().then_some(MAX_NOISES),"per_tick_capacity":MAX_NOISES_PER_TICK}),
                 );
             }
@@ -5120,11 +4592,10 @@ impl Engine {
     pub(crate) fn capture_checkpoint(&self) -> Result<crate::checkpoint::Checkpoint> {
         if self.planet_active() {
             return Err(invalid(
-                "Planet runtime primaries are not part of checkpoint4; refusing an incomplete save",
+                "Planet runtime primaries are not part of checkpoint5; refusing an incomplete save",
             ));
         }
         if self.playing
-            || self.consumed_ability_inputs != self.ability_inputs.len()
             || self.consumed_population_inputs != self.population_inputs.len()
             || self.consumed_noises != self.noises.len()
         {
@@ -5153,7 +4624,8 @@ impl Engine {
             mode: self.execution_mode,
             sequences: [
                 self.admission.noise,
-                self.admission.ability,
+                // Lane 1 belonged to the retired flat abilities.
+                0,
                 self.admission.population,
             ],
             manual,
@@ -5173,7 +4645,6 @@ impl Engine {
                 candidate.baseline_tick = candidate.simulation.tick;
                 candidate.baseline_sequences = saved.sequences;
                 candidate.admission.noise = saved.sequences[0];
-                candidate.admission.ability = saved.sequences[1];
                 candidate.admission.population = saved.sequences[2];
                 candidate.recent_manual_noises = saved.manual;
                 candidate.dropped_manual_noises = saved.dropped_manual;

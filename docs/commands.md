@@ -137,10 +137,6 @@ Uma chamada MCP usa a ferramenta `engine_command`. Argumentos: `{ "expected_revi
 | `inspect_plant_sampling` | id | Base construtiva corrente, coordenadas materiais, identidade de superfície por vértice, faces e relatório de trajetória; consulta pura com revisão, sem escultura/assembly |
 | `inspect_mesh_material_domain` | asset, faces?, options? | Consulta pura do domínio material na geometria local; referência de sessão, taxas/anisotropia/colapsos e amostras limitadas |
 | `preview_mesh_material_domain` | source: Geometry, faces?, options? | Mesma análise de geometria explícita, sem publicar; opções/limites em [mesh-material-domain.md](mesh-material-domain.md) |
-| `set_ability_catalog` | `catalog`: resources/abilities | Autoria validada, reset e undo; também em edit_scene |
-| `activate_ability` | actor, slot (1..16), target? | Enfileira; resultado de gameplay nos recibos |
-| `cancel_ability` | actor, execution_id | Cancelamento por instância no próximo passo |
-| `inspect_abilities`, `inspect_resources` | — | Saldos, casts, prazos, resultados e fila pendente; [contrato](abilities.md) |
 | `inspect_vitality` | — | Vida/máximo/escala/estado e eventos de morte; [contrato](vitality.md) |
 | `inspect` | — | Documento, posições, contatos, navegação, conhecimento dos NPCs, revisão e passo |
 | `select_entity` | `id`: string ou null | Seleciona entidade existente ou limpa; estado de sessão |
@@ -768,20 +764,6 @@ Razões: disabled, no_report, direct_evidence, existing_evidence, filtered, acce
 
 Demo examples/npc-radio.scene.json: roxo observa parado e transmite no canal1, azul investiga atrás da parede, cinza usa canal2 e só reage à própria visão. Tudo gerado pelo MCP em scripts/verify_communication.py. Sem áudio de dispositivo, gritos, retransmissão, reputação ou protocolos de rede.
 
-
-## Habilidades compartilhadas (cena/replay26)
-
-Contrato completo, limites, ordenação, erros e demo em [abilities.md](abilities.md). Cena26 normaliza cenas antigas sem adicionar habilidades; replay26 exige o mesmo build. `npc_routes` também controla barras de recursos/cast; `noise_events` inclui sinais gerados por habilidades. O formato JSON continua na autoria/inspeção/transporte MCP; o executor usa índices/arrays/enums compilados.
-
-
-## Movimento de cast (cena/replay29)
-
-`set_ability_catalog`/`edit_scene` aceitam `abilities[].movement`: `{"mode":"free"}` (omitido por padrão), `{"mode":"interrupt","speed_tolerance":0.2}` ou `{"mode":"lock"}`. Tolerância0,01..2m/s; rejeição atômica de versão/valor/campos inválidos. `inspect_abilities` publica política dos grants, `movement_locked`, `motion` e resultados `moving`, `interrupted_by_movement`, `movement_lock_unavailable`. Entrada, ativação e cancelamento existentes atendem os três modos; nenhuma tecla ou API exclusiva. [Contrato, ordem física e demonstração](cast-movement.md).
-
-
-## Entrega por projétil (cena/replay30)
-
-`set_ability_catalog`/`edit_scene` aceitam `abilities[].delivery`: `{"kind":"direct"}` (default) ou `{"kind":"projectile","speed":6,"half_extent":0.14,"max_distance":18}`. Mesmos `activate_ability`, `cancel_ability`, `inspect_abilities`, reset e replay. Inspeção inclui `projectiles.active`, `projectiles.receipts` e descarte/capacidade, com IDs públicos resolvidos. Recibos distinguem launched/impacted e projectile_budget/invalid_aim. [Limites, cobrança e colisão](projectiles.md). Cubos renderizados são observáveis também por capture/capture_replay offscreen; não há configuração exclusivamente visual.
 
 ## Autoria nativa de malhas
 

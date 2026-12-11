@@ -2169,7 +2169,7 @@ Binário corrente atualizado em target/release/ignis. `lsof` encontrou a demo an
 
 ## EAF-58 — ressurreição do mesmo indivíduo (25/10/2026)
 
-macOS Apple Silicon/Metal, cena/replay46, build `aarch64-apple-darwin|release|rustc 1.97.1 (8bab26f4f 2026-07-14)|9e734a8d82ffc860`. Efeito direto no alvo morto, preserva corpo/posição, recursos e deadlines; nova vida invalida intenções antigas, limpa transições mesmo no mesmo tick e exige nova evidência de observadores. Contrato em [resurrection.md](resurrection.md), revisão estática antes/depois em [performance.md](performance.md).
+macOS Apple Silicon/Metal, cena/replay46, build `aarch64-apple-darwin|release|rustc 1.97.1 (8bab26f4f 2026-07-14)|9e734a8d82ffc860`. Efeito direto no alvo morto, preserva corpo/posição, recursos e deadlines; nova vida invalida intenções antigas, limpa transições mesmo no mesmo tick e exige nova evidência de observadores. Contrato em resurrection.md, revisão estática antes/depois em [performance.md](performance.md).
 
 - `cargo test --locked --release --all-targets`: **573 testes aprovados**, incluindo14 em resurrection e7 em vitality_perception (2 novos), com exit0. Log corrente: artifacts/resurrection-tests.log.
 - `cargo fmt --all -- --check`, `cargo clippy --locked --release --all-targets -- -D warnings` e build release aprovados. Aviso preexistente de futura incompatibilidade de block0.1.6 permanece separado. Logs: artifacts/resurrection-clippy.log e resurrection-build.log.
@@ -2205,7 +2205,7 @@ Plataforma: macOS Apple Silicon/Metal; cena/replay44; build `aarch64-apple-darwi
 - `IGNIS_MCP_STARTUP_TIMEOUT=600 python3 scripts/run_verifications.py`:51 cenários/211 grupos, report completed/passed/native_window:false em artifacts/mcp-validation/report.json. Nenhuma janela aberta/focada/fechada.
 - Cenário triage:4 grupos, autoria real da demo pelo MCP, menor fração vital, alvo sensorial independente, compromisso/cancelamento sem custo, aliado oculto, erro atômico, undo/redo/reset/load, replay completo/prefixo e PNG idêntico. Captura final triage-demo.png inspecionada; câmera mostra verde, aliados e a parede.
 
-Rust cobre também confirmação visual, som anônimo, FOV/perda com memória ainda válida, XYZ, alcance antes do ranking, desempate, inclusão própria, aproximação física, território/morte, revalidação no mesmo tick antes de custo, versão/combinações e edição atômica. Contrato e teste humano em [ally-triage.md](ally-triage.md).
+Rust cobre também confirmação visual, som anônimo, FOV/perda com memória ainda válida, XYZ, alcance antes do ranking, desempate, inclusão própria, aproximação física, território/morte, revalidação no mesmo tick antes de custo, versão/combinações e edição atômica. Contrato e teste humano em ally-triage.md.
 
 Incidente de infraestrutura: a primeira regressão MCP parou em initialize do cenário attributes após120s, antes de comandos de gameplay; encerramento também falhou, deixando processo próprio órfão. Amostras de executáveis próprios mostraram `_dyld_start` antes do Rust. Client agora encerra/recolhe seu próprio processo após falha de transporte e valida orçamento opt-in1..600s antes de spawn (default120); os budgets de comandos continuam iguais. Um servidor de teste deliberadamente sem resposta comprovou cleanup/fechamento dos streams; prazo inválido não lança processo. Regressão completa foi repetida com600s e passou. Isso não altera segurança do sistema nem comprova melhoria de inicialização/FPS.
 
