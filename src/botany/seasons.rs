@@ -84,18 +84,17 @@ pub enum Activity {
 }
 impl Activity {
     fn validate(&self) -> Result<()> {
-        if let Self::Window { start, end, fade } = self {
-            if [*start, *end, *fade]
+        if let Self::Window { start, end, fade } = self
+            && ([*start, *end, *fade]
                 .iter()
                 .any(|v| !v.is_finite() || !(0. ..=1.).contains(v))
                 || (end - start).rem_euclid(1.) == 0.
-                || *fade > 0.5
+                || *fade > 0.5)
             {
                 return Err(invalid(
                     "Annual window needs distinct phases0..1 and fade0..0.5",
                 ));
             }
-        }
         Ok(())
     }
     fn span(&self) -> (f64, f64) {
@@ -226,17 +225,16 @@ impl Profile {
                 return Err(invalid("Invalid retained foliage fraction"));
             }
         }
-        if let Some(t) = &self.turnover {
-            if !t.lifespan_days.is_finite()
+        if let Some(t) = &self.turnover
+            && (!t.lifespan_days.is_finite()
                 || t.lifespan_days <= 0.
                 || !t.variation.is_finite()
-                || !(0. ..1.).contains(&t.variation)
+                || !(0. ..1.).contains(&t.variation))
             {
                 return Err(invalid("Invalid leaf longevity/variation"));
             }
-        }
-        if let Some(keys) = &self.colors {
-            if keys.len() < 2
+        if let Some(keys) = &self.colors
+            && (keys.len() < 2
                 || keys.len() > 64
                 || keys[0].phase != 0.
                 || keys.last().unwrap().phase != 1.
@@ -244,15 +242,14 @@ impl Profile {
                 || keys.windows(2).any(|w| w[0].phase >= w[1].phase)
                 || keys.iter().any(|k| {
                     !k.phase.is_finite() || !(0. ..=1.).contains(&k.phase) || !rgb(k.color)
-                })
+                }))
             {
                 return Err(invalid(
                     "Leaf palette needs ordered0..1 annual keys and a continuous seam",
                 ));
             }
-        }
-        if let Some(l) = &self.litter {
-            if !l.ground_y.is_finite()
+        if let Some(l) = &self.litter
+            && (!l.ground_y.is_finite()
                 || !l.fall_speed_m_s.is_finite()
                 || l.fall_speed_m_s <= 0.
                 || !l.wind_gain.is_finite()
@@ -261,11 +258,10 @@ impl Profile {
                 || l.decay_days <= 0.
                 || l.max_visible == 0
                 || l.max_visible > MAX_ORGANS
-                || !rgb(l.color)
+                || !rgb(l.color))
             {
                 return Err(invalid("Invalid falling-leaf transport/residency budget"));
             }
-        }
         Ok(())
     }
     pub fn preset(name: &str) -> Result<Self> {
@@ -489,11 +485,10 @@ fn next_drop(
         d = born
             + t.lifespan_days * (1. + t.variation * (2. * random(seed, id, generation + 71) - 1.));
     }
-    if let Some(s) = &profile.shedding {
-        if random(seed, id, 1001) >= s.retain_fraction {
+    if let Some(s) = &profile.shedding
+        && random(seed, id, 1001) >= s.retain_fraction {
             d = d.min(s.window.next(after + 1e-9, clock, random(seed, id, 1002)));
         }
-    }
     d.max(after + 1e-9)
 }
 /// Update persistent leaf generations. A refused budget never mutates the caller.
@@ -605,10 +600,9 @@ pub fn advance(
                     let seconds = (clock.day - at) * clock.seconds_per_day;
                     let duration =
                         ((center.y - litter.ground_y).max(0.) / litter.fall_speed_m_s).max(0.05);
-                    if (seconds < f64::from(duration) && litter.falling)
-                        || (litter.ground && clock.day - at < litter.decay_days)
-                    {
-                        if let Some(ts) = triangles.get(&index) {
+                    if ((seconds < f64::from(duration) && litter.falling)
+                        || (litter.ground && clock.day - at < litter.decay_days))
+                        && let Some(ts) = triangles.get(&index) {
                             let source = &full.document.assets[1].geometry;
                             let mut map = BTreeMap::new();
                             let mut g = meshes::Geometry {
@@ -661,7 +655,6 @@ pub fn advance(
                                 ));
                             }
                         }
-                    }
                 }
             }
             leaf.generation = leaf
@@ -952,9 +945,11 @@ pub fn litter_document(recipe: &Recipe) -> Result<meshes::Document> {
         if g.positions.len() > MAX_VERTICES || g.triangles.len() > MAX_TRIANGLES {
             return Err(invalid("Leaf litter geometry budget exceeded"));
         }
-        let mut material = materials::Material::default();
-        material.season_color = Some(l.color);
-        material.shadows = recipe.settings.shadows;
+        let material = materials::Material {
+            season_color: Some(l.color),
+            shadows: recipe.settings.shadows,
+            ..Default::default()
+        };
         if !airborne {
             for (p, w) in g.positions.iter_mut().zip(&weights) {
                 let i = w.joints[0] as usize;
@@ -1034,7 +1029,7 @@ pub fn fruit_fraction(recipe: &Recipe, id: &production::FruitId) -> f64 {
         && let Some(a @ Activity::Window { .. }) = &b.profile.flowering
     {
         let (start, span) = a.span();
-        let year = if id.cohort % 2 == 0 {
+        let year = if id.cohort.is_multiple_of(2) {
             (id.cohort / 2) as f64
         } else {
             -((id.cohort / 2 + 1) as f64)

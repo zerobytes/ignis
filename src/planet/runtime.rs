@@ -658,9 +658,8 @@ impl World {
                     .collect(),
             );
         }
-        if visual_changed {
-            if let Some(e) = &self.environment {e.append_assets(&mut self.meshes,&mut self.normals);}
-        }
+        if visual_changed
+            && let Some(e) = &self.environment {e.append_assets(&mut self.meshes,&mut self.normals);}
         self.refresh_props();
         self.refresh_surfaces();
         Ok(true)

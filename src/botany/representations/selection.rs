@@ -205,9 +205,10 @@ impl Selector {
                 0
             };
             let old = self.prior[gi];
-            if level > old && old < 4 && px > p.limits_px[old as usize] * 0.9 {
-                level = old;
-            } else if level < old && old > 0 && px < p.limits_px[(old - 1) as usize] * 1.1 {
+            // Hysteresis: stay on the old level near either threshold.
+            if (level > old && old < 4 && px > p.limits_px[old as usize] * 0.9)
+                || (level < old && old > 0 && px < p.limits_px[(old - 1) as usize] * 1.1)
+            {
                 level = old;
             }
             if let Some(preview) = p.preview {

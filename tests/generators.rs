@@ -48,7 +48,7 @@ fn first(e: &Engine) -> String {
         .into()
 }
 fn cast(e: &mut Engine, slot: u8, target: &str) {
-    programs::activate(e, "player", if slot == 1 { "kill" } else { "revive" }, Some(&*target));
+    programs::activate(e, "player", if slot == 1 { "kill" } else { "revive" }, Some(target));
     e.advance(1).unwrap();
 }
 fn replay(e: &Engine) {

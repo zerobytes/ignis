@@ -548,8 +548,8 @@ pub(crate) fn plant_cards(
             hi,
             (hi - lo).max_element().max(0.001) * fraction,
             id,
-        )? {
-            if candidate
+        )?
+            && candidate
                 .0
                 .material
                 .procedural
@@ -559,17 +559,15 @@ pub(crate) fn plant_cards(
             {
                 return Ok(Some(candidate));
             }
-        }
     }
     Ok(None)
 }
 
 /// Native fixed-atlas views. Alpha, surface response, normal and depth all come
 /// from source triangles. Eight-pixel atlas gutters are excluded from UV domains.
-pub(crate) fn plant_images(
-    doc: &meshes::Document,
-    prefix: &str,
-) -> Result<Vec<(Asset, Vec<[f32; 3]>, Asset, Vec<[f32; 3]>, f32, f32)>> {
+/// One entry of [`plant_images`].
+type PlantImage = (Asset, Vec<[f32; 3]>, Asset, Vec<[f32; 3]>, f32, f32);
+pub(crate) fn plant_images(doc: &meshes::Document, prefix: &str) -> Result<Vec<PlantImage>> {
     let mut lo = Vec3::splat(f32::INFINITY);
     let mut hi = -lo;
     for a in &doc.assets {

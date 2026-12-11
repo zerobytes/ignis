@@ -483,12 +483,11 @@ impl Service {
             Some((source, compiled)) if source == recipe => compiled,
             _ => bake::compile(&recipe)?,
         };
-        if recipe.settings.moss_layer.as_ref().is_some_and(|m|m.world.is_some()) {
-            if let Some(wood)=self.engine.scene.meshes.instances.iter().find(|i|i.id==recipe.parts()[0]) {
+        if recipe.settings.moss_layer.as_ref().is_some_and(|m|m.world.is_some())
+            && let Some(wood)=self.engine.scene.meshes.instances.iter().find(|i|i.id==recipe.parts()[0]) {
                 let placement=b::moss_world::Placement::of(wood);
                 for i in &mut compiled.document.instances {placement.apply(i);}
             }
-        }
         compiled.document = self.botanical_materials(compiled.document, policy);
         let render_package = self.prepare_plant_package(&recipe,&compiled.document,&compiled,render_sidecar);
         let lod_settings = self
@@ -828,7 +827,7 @@ impl Service {
             }
             Op::SetRepresentationPolicy {prefix,maximum_diameter_px} => {
                 let source=self.engine.mesh_lods.botanical.iter().find(|p|p.prefix==*prefix).ok_or_else(||invalid("Plant package not prepared"))?;
-                let mut candidate=(**source).clone();candidate.limits_px=*maximum_diameter_px;candidate.validate()?;
+                let mut candidate=(**source).clone();candidate.limits_px= *maximum_diameter_px;candidate.validate()?;
                 self.write(&format!("artifacts/plant-render/{prefix}.ignis-plant-render"),&candidate.encode()?)?;
                 let report=candidate.inspect();let d=std::sync::Arc::make_mut(&mut self.engine.mesh_lods);d.botanical.retain(|p|p.prefix!=*prefix);d.botanical.push(std::sync::Arc::new(candidate));self.engine.view_revision+=1;Ok(report)
             }
@@ -837,7 +836,7 @@ impl Service {
             Op::PreviewRepresentation {prefix,level} => {
                 if level.is_some_and(|l|l>4){return Err(invalid("Plant representation level0..4"));}
                 let p=std::sync::Arc::make_mut(&mut self.engine.mesh_lods).botanical.iter_mut().find(|p|p.prefix==*prefix).ok_or_else(||invalid("Plant render package not prepared"))?;
-                std::sync::Arc::make_mut(p).preview=*level;self.engine.view_revision+=1;Ok(p.inspect())
+                std::sync::Arc::make_mut(p).preview= *level;self.engine.view_revision+=1;Ok(p.inspect())
             }
             Op::InspectLods => Ok(self.engine.botany_lods.inspect(&self.engine.scene.meshes)),
             Op::SetLodsEnabled { prefix, enabled } => {

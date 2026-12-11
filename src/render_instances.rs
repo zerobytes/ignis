@@ -1960,10 +1960,14 @@ impl Gpu {
                     &self.planet
                 }
             } else if !shadow && !transparent && self.reverse_z {
-                if batch.fixed_recipe && self.inspection_reverse.is_some() {
-                    &self.inspection_reverse.as_ref().unwrap()[if compact { 3 } else { 2 }]
-                } else if minimal && batch.opaque_no_discard && self.inspection_reverse.is_some() {
-                    &self.inspection_reverse.as_ref().unwrap()[4]
+                if let Some(inspection) = self.inspection_reverse.as_ref().filter(|_| batch.fixed_recipe) {
+                    &inspection[if compact { 3 } else { 2 }]
+                } else if let Some(inspection) = self
+                    .inspection_reverse
+                    .as_ref()
+                    .filter(|_| minimal && batch.opaque_no_discard)
+                {
+                    &inspection[4]
                 } else {
                     &self.full_reverse[if minimal {
                         2

@@ -77,7 +77,7 @@ fn name(e: &Engine) -> String {
         .to_owned()
 }
 fn cast(e: &mut Engine, slot: u8, id: &str) {
-    programs::activate(e, "player", if slot == 1 { "kill" } else { "revive" }, Some(&*id));
+    programs::activate(e, "player", if slot == 1 { "kill" } else { "revive" }, Some(id));
     e.advance(1).unwrap();
 }
 fn replay(e: &Engine) {

@@ -430,13 +430,11 @@ impl Templates {
                                     result = candidate;
                                 }
                             }
-                            if coarse_support && level >= 3 {
-                                if let Some(sampled) = sampled_support(&positions) {
-                                    if result.is_empty() || sampled.len() < result.len() {
+                            if coarse_support && level >= 3
+                                && let Some(sampled) = sampled_support(&positions)
+                                    && (result.is_empty() || sampled.len() < result.len()) {
                                         result = sampled;
                                     }
-                                }
-                            }
                             if result.is_empty() {
                                 result = local.clone();
                             }

@@ -1774,8 +1774,8 @@ impl Simulation {
                 continue;
             }
             let entity = &self.scene.entities[index as usize];
-            if let Some(npc) = &entity.npc {
-                if npc.circulation.is_some() && !self.vitality.dead(a) {
+            if let Some(npc) = &entity.npc
+                && npc.circulation.is_some() && !self.vitality.dead(a) {
                     let body = &mut self.bodies[self.handles[&entity.id]];
                     let mut velocity = glam::Vec3::from_array((*body.linvel()).into());
                     if let Some(controller) = self.character_controllers.get(&entity.id)
@@ -1840,7 +1840,6 @@ impl Simulation {
                         }
                     }
                 }
-            }
         }
         // Inspection owns only this living player's kinematic target for this step.
         // Disable its collider during noclip and restore before public post-step state.
