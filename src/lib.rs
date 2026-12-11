@@ -109,6 +109,7 @@ pub mod project_content;
 pub mod mesh_tools;
 
 pub mod character_controller;
+pub mod creature;
 
 pub mod ground_navigation;
 
