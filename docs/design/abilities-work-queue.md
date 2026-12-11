@@ -37,7 +37,7 @@ criadas do lado das habilidades, como dados e consultas, prontas para a migraç�
 | 22 (item 7.2) | Sensores dos NPCs lendo sons, clarões, marcas e modificadores de percepção dos programas | [#29](https://github.com/zerobytes/ignis/pull/29) |
 | 23 (item 7.3) | Mente pontuando objetivos de programa pelos papéis da ficha; tática guardando o alcance dos programas | [#30](https://github.com/zerobytes/ignis/pull/30) |
 | 24 (item 7.4) | Reviver, linha de visão, dispel com limite, requisito de barra, lançamento fixo e pose nos programas (versão 16); interações e rotinas nas barras da influência | [#32](https://github.com/zerobytes/ignis/pull/32) |
-| 25 (item 7.5) | As 36 cenas antigas e as suítes de passagem em programas; programas de modelos de NPC; recepção `scale` (influência versão 4) | (PR deste marco) |
+| 25 (item 7.5) | As 36 cenas antigas e as suítes de passagem em programas; programas de modelos de NPC; recepção `scale` (influência versão 4) | [#34](https://github.com/zerobytes/ignis/pull/34) |
 
 ## Fila
 
