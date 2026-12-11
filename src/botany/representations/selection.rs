@@ -207,9 +207,10 @@ impl Selector {
             ];
             let mut rank = th.iter().take_while(|t| px <= **t).count() as u8;
             let old = self.prior[gi];
-            if rank > old && old < 5 && px > th[old as usize] * 0.9 {
-                rank = old;
-            } else if rank < old && old > 0 && px < th[(old - 1) as usize] * 1.1 {
+            // Ten-percent hysteresis around the boundary the plant would cross.
+            if (rank > old && old < 5 && px > th[old as usize] * 0.9)
+                || (rank < old && old > 0 && px < th[(old - 1) as usize] * 1.1)
+            {
                 rank = old;
             }
             if let Some(preview) = p.preview {
