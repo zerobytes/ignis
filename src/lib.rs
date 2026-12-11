@@ -13,6 +13,7 @@ pub mod editor_modeling;
 pub mod editor_transform;
 pub mod editor_ui;
 pub mod editor_window;
+pub mod earthwork;
 pub mod engine;
 pub mod footsteps;
 pub mod game_ui;
@@ -190,6 +191,7 @@ pub mod particles;
 
 pub mod mesh_proxy;
 mod render_particles;
+pub(crate) mod render_earthwork;
 pub mod surface_field;
 
 pub mod procedural_fields;

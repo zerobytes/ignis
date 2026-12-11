@@ -4,8 +4,10 @@
 //! simulation thread, not CPU time, and include any waiting inside a phase.
 use serde_json::{Value, json};
 
-/// Phases of `Simulation::step`, in order.
-pub const PHASES: [&str; 8] = [
+const N: usize = PHASES.len();
+
+/// Phases of `Simulation::step`.
+pub const PHASES: [&str; 9] = [
     "setup",
     "influence_programs",
     "actors",
@@ -14,14 +16,15 @@ pub const PHASES: [&str; 8] = [
     "granular_scene",
     "granular_solver",
     "after_step",
+    "earthwork",
 ];
 
 #[derive(Clone, Debug, Default)]
 pub struct TickProfile {
     ticks: u64,
-    last: [u64; 8],
-    total: [u64; 8],
-    peak: [u64; 8],
+    last: [u64; N],
+    total: [u64; N],
+    peak: [u64; N],
     last_tick: u64,
     total_tick: u64,
     peak_tick: u64,
@@ -37,12 +40,12 @@ impl TickProfile {
     }
     /// Starts a tick: clears the per-tick values.
     pub fn open(&mut self) {
-        self.last = [0; 8];
+        self.last = [0; N];
     }
     /// Ends a tick.
     pub fn close(&mut self) {
         let sum: u64 = self.last.iter().sum();
-        for i in 0..8 {
+        for i in 0..N {
             self.total[i] += self.last[i];
             self.peak[i] = self.peak[i].max(self.last[i]);
         }

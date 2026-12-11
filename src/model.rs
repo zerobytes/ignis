@@ -3,7 +3,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
-pub const SCENE_VERSION: u32 = 144;
+pub const SCENE_VERSION: u32 = 145;
 pub const DIRECT_COLOR_SCENE_VERSION: u32 = 120;
 pub const FIXED_DT: f32 = 1.0 / 60.0;
 pub const MAX_ENTITIES: usize = 4096;
@@ -472,6 +472,9 @@ pub struct Scene {
     /// Rock massif recipes; their meshes are rebuilt from these on load.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub massifs: Vec<crate::massif::Massif>,
+    /// Ground made of material columns that tools dig, dump and push. Empty by default.
+    #[serde(default, skip_serializing_if = "crate::earthwork::document_empty")]
+    pub earthwork: std::sync::Arc<crate::earthwork::Document>,
     /// Natures, bars, reception profiles, layers and emitters. Empty by default.
     #[serde(default, skip_serializing_if = "crate::influence::document_empty")]
     pub influence: std::sync::Arc<crate::influence::Document>,
@@ -615,6 +618,7 @@ impl Scene {
         self.wind.validate_scene(self)?;
         self.mechanics.validate(self)?;
         self.granular.validate(self.version)?;
+        self.earthwork.validate(self.version)?;
         self.influence.validate(self)?;
         self.programs.validate(self)?;
         if self.version < 105
@@ -1681,6 +1685,7 @@ impl RoomRecipe {
             navigation_generation: None,
             ability_catalog: Default::default(),
             massifs: Vec::new(),
+            earthwork: Default::default(),
             version: SCENE_VERSION,
             name: "Procedural laboratory".into(),
             camera: Camera {

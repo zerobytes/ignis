@@ -63,6 +63,9 @@ pub enum SceneEdit {
     SetGranular {
         document: std::sync::Arc<crate::granular::document::Document>,
     },
+    SetEarthwork {
+        document: std::sync::Arc<crate::earthwork::Document>,
+    },
     SetInfluence {
         document: std::sync::Arc<crate::influence::Document>,
     },
@@ -170,6 +173,11 @@ pub enum Command {
     /// Granular stones: many convex bodies with contact, stacking and removal.
     Granular {
         operation: Box<crate::granular::document::Operation>,
+    },
+    /// Earthwork: ground of material columns that tools dig, dump, push,
+    /// level and fracture, settling at each material's angle of repose.
+    Earthwork {
+        operation: Box<crate::earthwork::Operation>,
     },
     /// Procedural rocks: generate (read-only) or place a fixed rock mesh.
     Rocks {
@@ -1178,6 +1186,8 @@ mod wind;
 mod mechanics;
 #[path = "engine_granular.rs"]
 mod granular;
+#[path = "engine_earthwork.rs"]
+mod earthwork;
 #[path = "engine_influence.rs"]
 mod influence;
 #[path = "engine_programs.rs"]
@@ -1445,6 +1455,12 @@ impl Engine {
                     document.validate()?;
                     scene.version = scene.version.max(crate::wind::SCENE_VERSION);
                     scene.wind = document;
+                }
+                SceneEdit::SetEarthwork { document } => {
+                    if !document.is_empty() {
+                        scene.version = scene.version.max(crate::earthwork::SCENE_VERSION);
+                    }
+                    scene.earthwork = document;
                 }
                 SceneEdit::SetGranular { document } => {
                     if !document.is_empty() {
@@ -1906,6 +1922,7 @@ impl Engine {
             suppress_diagnostic_grid: self.planet_active(),
             meshes: Default::default(),
             particles: Default::default(),
+            earthwork: Vec::new(),
             distant_meshes: self.scene.distant_meshes.clone(),
             mesh_lods: self.mesh_lods.clone(),
             mesh_lod_settings: self.mesh_lod_settings,
@@ -1989,6 +2006,9 @@ impl Engine {
         // Live stones are instances of shared template assets, rebuilt per frame.
         let granular_document = self.simulation.granular_meshes(meshes);
         let meshes = granular_document.as_ref().unwrap_or(meshes);
+        // Earthwork chunks keep their buffers until their ground changes.
+        self.simulation
+            .earthwork_chunks(glam::Vec3::from(lod_camera.position), &mut frame.earthwork);
         let scene = self.simulation.definitions();
         frame.meshes.update_aerodynamic(
             meshes,
@@ -3495,6 +3515,9 @@ impl Engine {
         }
         if let Command::Granular { operation } = &request.command {
             return self.granular_command(operation);
+        }
+        if let Command::Earthwork { operation } = &request.command {
+            return self.earthwork_command(operation);
         }
         if let Command::Rocks { operation } = &request.command {
             return self.rocks_command(operation);
@@ -5049,6 +5072,7 @@ impl Engine {
             Command::Wind { .. } => unreachable!("wind command handled before dispatch"),
             Command::Mechanics { .. } => unreachable!("mechanics command handled before dispatch"),
             Command::Granular { .. } => unreachable!("granular command handled before dispatch"),
+            Command::Earthwork { .. } => unreachable!("earthwork command handled before dispatch"),
             Command::Rocks { .. } => unreachable!("rocks command handled before dispatch"),
             Command::Influence { .. } => unreachable!("influence command handled before dispatch"),
             Command::Programs { .. } => unreachable!("programs command handled before dispatch"),
