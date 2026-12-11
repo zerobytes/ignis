@@ -2,7 +2,7 @@ use crate::physics::Input;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use subtle::ConstantTimeEq;
-pub const VERSION: u16 = 7;
+pub const VERSION: u16 = 8;
 pub const OPERATIONS: usize = 16;
 pub const RESULTS: usize = 64;
 pub const INPUT_TTL_MS: u64 = 250;
@@ -52,6 +52,18 @@ pub enum Intent {
         target: Option<Target>,
         #[serde(default)]
         point: Option<[f32; 3]>,
+        /// Protocol 8: aim inputs for the program's aim sources. A direction
+        /// the game gives, the client's view and its pointer ray.
+        #[serde(default)]
+        direction: Option<[f32; 3]>,
+        #[serde(default)]
+        view: Option<crate::programs::aim::Ray>,
+        #[serde(default)]
+        pointer: Option<crate::programs::aim::Ray>,
+        /// Protocol 8: update the aim of the slot's live execution instead of
+        /// pressing it (a beam steered by the camera).
+        #[serde(default)]
+        steer: bool,
     },
 }
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, schemars::JsonSchema, PartialEq)]

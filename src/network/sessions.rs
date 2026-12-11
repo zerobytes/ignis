@@ -351,6 +351,10 @@ impl Authority {
             release,
             target,
             point,
+            direction,
+            view,
+            pointer,
+            steer,
         } = operation.intent;
         if !engine.simulation.actors.matches(s.actor, s.reference) {
             return Err(Rejection::Unavailable);
@@ -364,9 +368,30 @@ impl Authority {
             .id(engine.simulation.definitions(), s.actor)
             .to_owned();
         let target = Self::target_id(engine, target)?;
-        let op = engine
-            .remote_use(&actor, slot, release, target, point)
-            .map_err(|_| Rejection::InvalidOperation)?;
+        let inputs = crate::programs::aim::Inputs {
+            view,
+            pointer,
+            direction,
+        };
+        let op = if steer {
+            let program = engine
+                .simulation
+                .control_slot(&actor, slot)
+                .ok_or(Rejection::InvalidOperation)?;
+            inputs.validate().map_err(|_| Rejection::InvalidOperation)?;
+            Some(crate::programs::Operation::Aim {
+                actor: actor.clone(),
+                program,
+                target,
+                direction: inputs.direction,
+                view: inputs.view,
+                pointer: inputs.pointer,
+            })
+        } else {
+            engine
+                .remote_use(&actor, slot, release, target, point, inputs)
+                .map_err(|_| Rejection::InvalidOperation)?
+        };
         if let Some(op) = op {
             engine
                 .execute(

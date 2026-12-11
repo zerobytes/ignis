@@ -18,6 +18,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, sync::Arc};
 
+pub mod aim;
 pub mod automatic;
 pub mod cues;
 pub mod fields;
@@ -42,7 +43,7 @@ pub use sources::{
 /// requirements and the status, dispel and displace effects. Version 3 adds
 /// stimuli, decision fields, cast movement, interruption, perception
 /// modifiers and player control slots.
-pub const VERSION: u16 = 16;
+pub const VERSION: u16 = 17;
 pub const SCENE_VERSION: u32 = 142;
 pub const MAX_PROGRAMS: usize = 64;
 pub const MAX_STAGES: usize = 16;
@@ -378,6 +379,15 @@ pub struct Stage {
     /// Emitted where and when the stage fires (a cast sound, a muzzle flash).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stimulus: Option<Stimulus>,
+    /// Version 17: where the stage points (camera, direction, actor, cursor,
+    /// socket, last known, intercept, impact normal or reflection, or a
+    /// registered source).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub aim: Option<aim::Aim>,
+    /// Version 17: resolve the aim again at every firing with the latest
+    /// inputs, and home point bodies on a followed actor. Frozen otherwise.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub follow: bool,
 }
 
 /// When a stage fires. Activation triggers are for root stages; the others are
@@ -1006,6 +1016,27 @@ pub enum Operation {
         /// Where the aim came from (version 3 bookkeeping, any document).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         aim: Option<AimSource>,
+        /// The view ray (camera position and forward) for `camera` aims.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        view: Option<aim::Ray>,
+        /// The pointer ray (through the cursor) for `cursor` aims.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pointer: Option<aim::Ray>,
+    },
+    /// Update the aim inputs of an actor's live execution of a program (a held
+    /// beam steered by the camera, a channel following the cursor). Stages
+    /// with `follow` read them at their next firing.
+    Aim {
+        actor: String,
+        program: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        target: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        direction: Option<[f32; 3]>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        view: Option<aim::Ray>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pointer: Option<aim::Ray>,
     },
     /// Release a held activation.
     Release { actor: String, program: String },
@@ -1074,6 +1105,9 @@ pub enum Operation {
         release: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         cursor: Option<Cursor>,
+        /// A direction the game gives (its arrow, a stick), for `direction` aims.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        direction: Option<[f32; 3]>,
     },
     /// Cancel every live charge, channel, toggle and recast of an actor.
     Stop { actor: String },
@@ -1508,11 +1542,12 @@ impl Document {
             || (self.version < 14 && self.uses_form_colliders())
             || (self.version < 15 && npc_programs)
             || (self.version < 16 && self.uses_v16())
+            || (self.version < 17 && aim::uses(self))
             || self.programs.len() > MAX_PROGRAMS
             || self.grants.len() > MAX_GRANTS
         {
             return Err(invalid(
-                "Programs version1..4 (sources, patches, statuses and their effects need 2; stimuli, decision, cast movement, interruption, perception and controls need 3; sweeps, multiple bodies, guidance and flight stimuli need 4; passives, reactions, marks, status filters and listeners need 5; curves, random, chance, distance and hit height values and body scatter need 6; combos, defenses and bar-zeroed reactions need 7; transfers and scatter values need 8; summons, traps and fixed bodies need 9; fields need 10; pull, swing, ride, release and gravity need 11; items, inventories, structures, consumes, give and build need 12; cues need 13; form colliders need 14; NPC use_program objectives need 15), programs<=64, grants<=1024",
+                "Programs version1..4 (sources, patches, statuses and their effects need 2; stimuli, decision, cast movement, interruption, perception and controls need 3; sweeps, multiple bodies, guidance and flight stimuli need 4; passives, reactions, marks, status filters and listeners need 5; curves, random, chance, distance and hit height values and body scatter need 6; combos, defenses and bar-zeroed reactions need 7; transfers and scatter values need 8; summons, traps and fixed bodies need 9; fields need 10; pull, swing, ride, release and gravity need 11; items, inventories, structures, consumes, give and build need 12; cues need 13; form colliders need 14; NPC use_program objectives need 15; aim sources and follow need 17), programs<=64, grants<=1024",
             ));
         }
         let mut ids = BTreeSet::new();
@@ -1726,6 +1761,12 @@ impl Program {
                 }
             }
             reg.carrier(&s.carrier, scene)?;
+            if let Some(a) = &s.aim {
+                reg.aim(a)?;
+            }
+            if s.follow && s.aim.is_none() {
+                return err("follow needs an aim source");
+            }
             for e in &s.effects {
                 reg.effect(e, scene)?;
                 sources::validate_effect(e, scene)?;

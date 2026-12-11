@@ -19,6 +19,8 @@ use glam::Vec3;
 use serde_json::{Value as Json, json};
 use std::sync::Arc;
 
+#[path = "programs_aim.rs"]
+mod aim;
 #[path = "programs_cues.rs"]
 mod cues;
 #[path = "programs_fields.rs"]
@@ -44,6 +46,7 @@ struct CompiledProgram {
     carriers: Vec<Arc<dyn CarrierOp>>,
     effects: Vec<Vec<Arc<dyn EffectOp>>>,
     queries: Vec<Option<Arc<dyn ShapeOp>>>,
+    aims: Vec<Option<Arc<dyn pg::aim::AimOp>>>,
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -58,10 +61,20 @@ enum Request {
         aim: Option<pg::AimSource>,
         #[serde(default)]
         chain: u8,
+        /// Version 17 aim inputs (view, pointer, given direction).
+        #[serde(default)]
+        inputs: pg::aim::Inputs,
     },
     Release {
         actor: String,
         program: usize,
+    },
+    /// Version 17: new aim inputs (and target) for a live execution.
+    Aim {
+        actor: String,
+        program: usize,
+        target: Option<String>,
+        inputs: pg::aim::Inputs,
     },
     Cancel {
         actor: String,
@@ -170,6 +183,12 @@ struct Execution {
     seed: u64,
     #[serde(default)]
     rng: u64,
+    /// Version 17: the aim inputs, updated by the `aim` operation.
+    #[serde(default)]
+    inputs: pg::aim::Inputs,
+    /// Version 17: root stages' frozen aims.
+    #[serde(default)]
+    frozen: Vec<aim::FrozenAim>,
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -402,6 +421,7 @@ impl Runtime {
         if saved.pending.iter().any(|r| match r {
             Request::Activate { program, .. }
             | Request::Release { program, .. }
+            | Request::Aim { program, .. }
             | Request::Cancel { program, .. } => stages(*program).is_none(),
             Request::ApplyStatus { status, .. } | Request::RemoveStatus { status, .. } => {
                 *status >= saved.document.statuses.len()
@@ -494,9 +514,14 @@ impl World for SimWorld<'_> {
         let action = Action::Throw {
             id: spec.id,
             template: spec.template.to_string(),
-            origin: Origin::Entity {
-                id: spec.caster.to_string(),
-                offset: spec.offset.to_array(),
+            origin: match spec.at {
+                Some(at) => Origin::Point {
+                    position: at.to_array(),
+                },
+                None => Origin::Entity {
+                    id: spec.caster.to_string(),
+                    offset: spec.offset.to_array(),
+                },
             },
             direction: spec.direction.to_array(),
             speed: spec.speed,
@@ -722,6 +747,11 @@ impl Simulation {
                     _ => Ok(None),
                 })
                 .collect::<crate::model::Result<_>>()?,
+            aims: p
+                .stages
+                .iter()
+                .map(|s| s.aim.as_ref().map(|a| reg.aim(a)).transpose())
+                .collect::<crate::model::Result<_>>()?,
         })
     }
 
@@ -771,8 +801,16 @@ impl Simulation {
                 point,
                 direction,
                 aim,
+                view,
+                pointer,
             } => {
                 let p = program_index(actor, program)?;
+                let inputs = pg::aim::Inputs {
+                    view: *view,
+                    pointer: *pointer,
+                    direction: *direction,
+                };
+                inputs.validate()?;
                 if self.actor_slot_by_id(actor).is_none() {
                     return Err(invalid("Programs are activated by actors"));
                 }
@@ -802,12 +840,40 @@ impl Simulation {
                     direction: direction.map(|d| Vec3::from(d).normalize()),
                     aim: aim.clone(),
                     chain: 0,
+                    inputs,
                 }
             }
             pg::Operation::Release { actor, program } => Request::Release {
                 actor: actor.clone(),
                 program: program_index(actor, program)?,
             },
+            pg::Operation::Aim {
+                actor,
+                program,
+                target,
+                direction,
+                view,
+                pointer,
+            } => {
+                let inputs = pg::aim::Inputs {
+                    view: *view,
+                    pointer: *pointer,
+                    direction: *direction,
+                };
+                inputs.validate()?;
+                if target
+                    .as_ref()
+                    .is_some_and(|t| self.actor_slot_by_id(t).is_none())
+                {
+                    return Err(invalid("Program aim: a known target actor"));
+                }
+                Request::Aim {
+                    actor: actor.clone(),
+                    program: program_index(actor, program)?,
+                    target: target.clone(),
+                    inputs,
+                }
+            }
             pg::Operation::Cancel { actor, program } => Request::Cancel {
                 actor: actor.clone(),
                 program: program_index(actor, program)?,
@@ -1080,6 +1146,7 @@ impl Simulation {
                     })
                     .cloned()
                     .collect(),
+                ..Default::default()
             };
             if e.kind == MechanicsEvent::Impact {
                 self.impact_stimulus(ri, Vec3::from(e.position));
@@ -1091,6 +1158,8 @@ impl Simulation {
                     body: Some(e.subject.clone()),
                     speed: Some(e.value),
                     mass: (e.mass > 0.).then_some(e.mass),
+                    normal: e.normal.map(Vec3::from),
+                    incoming: e.incoming.map(Vec3::from),
                 };
                 self.deliver(run_id, delivery, true);
                 continue;
@@ -1157,6 +1226,8 @@ impl Simulation {
             chain: 0,
             seed: 0,
             rng: 0,
+            inputs: Default::default(),
+            frozen: vec![],
         };
         self.program_event(EventKind::Rejected, &e, |ev| {
             ev.reason = Some(reason.to_string())
@@ -1252,6 +1323,7 @@ impl Simulation {
                 direction,
                 aim,
                 chain,
+                inputs,
             } => {
                 if self
                     .actor_slot_by_id(&actor)
@@ -1465,6 +1537,8 @@ impl Simulation {
                     chain,
                     seed,
                     rng: seed,
+                    inputs,
+                    frozen: vec![],
                 });
                 let i = self.programs.executions.len() - 1;
                 if let Err(reason) = self.pay_phase(i, Phase::Start) {
@@ -1504,6 +1578,33 @@ impl Simulation {
                         (!patches.is_empty()).then(|| format!("patches:{}", patches.join(",")));
                 });
                 self.fire_roots(id, Phase::Start);
+            }
+            Request::Aim {
+                actor,
+                program,
+                target,
+                inputs,
+            } => {
+                // Only what was sent changes; a done execution ignores it.
+                if let Some(e) = self
+                    .programs
+                    .executions
+                    .iter_mut()
+                    .find(|e| e.actor == actor && e.base == program && e.mode != Mode::Done)
+                {
+                    if target.is_some() {
+                        e.target = target;
+                    }
+                    if inputs.view.is_some() {
+                        e.inputs.view = inputs.view;
+                    }
+                    if inputs.pointer.is_some() {
+                        e.inputs.pointer = inputs.pointer;
+                    }
+                    if inputs.direction.is_some() {
+                        e.inputs.direction = inputs.direction;
+                    }
+                }
             }
             Request::Release { actor, program } => {
                 let Some(i) = self.programs.executions.iter().position(|e| {
@@ -1703,6 +1804,7 @@ impl Simulation {
             point: e.point.unwrap_or(caster),
             direction: e.direction,
             targets: e.target.iter().cloned().collect(),
+            ..Default::default()
         };
         for s in roots {
             self.fire(execution, s, 1, selection.clone(), 0., 0.);
@@ -1846,6 +1948,7 @@ impl Simulation {
             point: e.point.unwrap_or(caster),
             direction: e.direction,
             targets: e.target.iter().cloned().collect(),
+            ..Default::default()
         };
         for s in roots {
             self.fire(execution, s, 1, selection.clone(), 0., 0.);
@@ -1880,7 +1983,40 @@ impl Simulation {
     }
 
     /// Resolve a stage's selector.
-    fn select(&self, e: &Execution, stage: usize, inherited: &Selection) -> Selection {
+    fn select(
+        &self,
+        e: &Execution,
+        stage: usize,
+        inherited: &Selection,
+        aimed: Option<pg::aim::Aimed>,
+    ) -> Selection {
+        let mut selection = self.select_unaimed(e, stage, inherited, aimed.as_ref());
+        if let Some(a) = aimed {
+            selection.direction = a.direction;
+            if matches!(self.programs.effective[e.program].stages[stage].select, Selector::Inherit)
+                && let Some(point) = a.point
+            {
+                selection.point = point;
+            }
+            selection.follow = a.follow;
+            selection.origin = a.origin;
+        }
+        selection
+    }
+
+    /// A stage's selector, with an aim's point and direction standing for the
+    /// activation's.
+    fn select_unaimed(
+        &self,
+        e: &Execution,
+        stage: usize,
+        inherited: &Selection,
+        aimed: Option<&pg::aim::Aimed>,
+    ) -> Selection {
+        let (e_point, e_direction) = match aimed {
+            Some(a) => (a.point.or(e.point), a.direction),
+            None => (e.point, e.direction),
+        };
         let p = &self.programs.effective[e.program];
         let caster = self.entity_position(&e.actor).unwrap_or(Vec3::ZERO);
         let target_point = e.target.as_ref().and_then(|t| self.entity_position(t));
@@ -1901,30 +2037,34 @@ impl Simulation {
             Selector::Inherit => inherited.clone(),
             Selector::Caster => Selection {
                 point: caster,
-                direction: e.direction,
+                direction: e_direction,
                 targets: vec![e.actor.clone()],
+                ..Default::default()
             },
             Selector::Target => Selection {
                 point: target_point.unwrap_or(inherited.point),
-                direction: e.direction,
+                direction: e_direction,
                 targets: e.target.iter().cloned().collect(),
+                ..Default::default()
             },
             Selector::Point => Selection {
-                point: e.point.or(target_point).unwrap_or(inherited.point),
-                direction: e.direction,
+                point: e_point.or(target_point).unwrap_or(inherited.point),
+                direction: e_direction,
                 targets: vec![],
+                ..Default::default()
             },
             Selector::Direction => Selection {
                 point: caster,
-                direction: e.direction,
+                direction: e_direction,
                 targets: vec![],
+                ..Default::default()
             },
             Selector::Query { center, filter, .. } => {
                 let c = match center {
                     Center::Inherit => inherited.point,
                     Center::Caster => caster,
                     Center::Target => target_point.unwrap_or(inherited.point),
-                    Center::Point => e.point.or(target_point).unwrap_or(inherited.point),
+                    Center::Point => e_point.or(target_point).unwrap_or(inherited.point),
                 };
                 let direction = inherited.direction;
                 let shape = self.programs.compiled[e.program].queries[stage]
@@ -1942,6 +2082,7 @@ impl Simulation {
                         &world(self, filter.dead),
                         &[],
                     ),
+                    ..Default::default()
                 }
             }
         }
@@ -2037,8 +2178,9 @@ impl Simulation {
         }
         self.programs.firings_this_tick += 1;
         self.programs.executions[i].fired += 1;
+        let aimed = self.stage_aim(i, stage, &inherited);
         let e = e_clone(&self.programs.executions[i]);
-        let selection = self.select(&e, stage, &inherited);
+        let selection = self.select(&e, stage, &inherited, aimed);
         self.programs.next_run += 1;
         let run_id = self.programs.next_run;
         let prefix = format!("pg{}.{}.{}", e.id, stage_id, run_id);
@@ -2468,6 +2610,9 @@ impl Simulation {
                             point: delivery.point,
                             direction: delivery.direction,
                             targets: delivery.targets.clone(),
+                            normal: delivery.normal,
+                            incoming: delivery.incoming,
+                            ..Default::default()
                         };
                         self.fire(
                             execution,
@@ -2507,6 +2652,9 @@ impl Simulation {
             point: delivery.point,
             direction: delivery.direction,
             targets: delivery.targets.clone(),
+            normal: delivery.normal,
+            incoming: delivery.incoming,
+            ..Default::default()
         };
         for child in next {
             let fires = match &self.programs.effective[p].stages[child].when {
@@ -2807,6 +2955,8 @@ fn e_clone(e: &Execution) -> Box<Execution> {
         chain: e.chain,
         seed: e.seed,
         rng: e.rng,
+        inputs: e.inputs.clone(),
+        frozen: vec![],
     })
 }
 impl Execution {

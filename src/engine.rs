@@ -445,6 +445,12 @@ pub enum Command {
         point: Option<[f32; 3]>,
         #[serde(default)]
         cursor: Option<crate::programs::Cursor>,
+        /// A direction the game gives (its arrow, a stick) for `direction` aims.
+        #[serde(default)]
+        direction: Option<[f32; 3]>,
+        /// Update the aim of the slot's live execution instead of pressing it.
+        #[serde(default)]
+        steer: bool,
     },
     SetMultiplayerView {
         camera: Camera,
