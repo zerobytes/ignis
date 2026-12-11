@@ -77,6 +77,8 @@ pub struct Wind {
 pub(super) struct Landmark {
     pub(super) anchor: Anchor,
     pub(super) meshes: meshes::Document,
+    /// The botanical recipe the resource was grown from, kept for preparation.
+    recipe: Option<crate::botany::Recipe>,
     normals: Vec<Arc<Vec<[f32; 3]>>>,
     grounding: Option<Grounding>,
 }
@@ -257,6 +259,8 @@ impl State {
             struct Resource {
                 version: u32,
                 meshes: meshes::Document,
+                #[serde(default)]
+                botany: Vec<crate::botany::Recipe>,
             }
             let resource: Resource = serde_json::from_reader(BufReader::with_capacity(
                 1024 * 1024,
@@ -267,6 +271,10 @@ impl State {
                 return Err(invalid("Unsupported landmark scene version"));
             }
             let mut meshes = resource.meshes;
+            // Only offline preparation regrows levels; runtime keeps no recipe.
+            let recipe = (!require_cache && resource.botany.len() == 1)
+                .then(|| resource.botany.into_iter().next())
+                .flatten();
             meshes.validate()?;
             if meshes
                 .assets
@@ -323,6 +331,7 @@ impl State {
             landmarks.push(Landmark {
                 anchor,
                 meshes,
+                recipe,
                 normals,
                 grounding,
             });
@@ -435,9 +444,54 @@ pub(crate) fn prepare_plant_packages(root:&Path,path:&str,runtime:&runtime::Conf
         if let Some(spec)=&prop.render_package {
             let foliage=spec.foliage_assets.iter().map(|id|format!("prop{index}_{id}")).collect::<Vec<_>>();
             for id in &foliage {landmark.meshes.asset(id)?;}
-            let pack=crate::botany::representations::compile_landmark(&format!("planet_prop{index}"),&landmark.meshes,&foliage)?;
+            let prefix=format!("planet_prop{index}");
+            let pack=match &landmark.recipe {
+                Some(recipe)=>generated_landmark(recipe,landmark,prop,runtime,&format!("prop{index}_"),&prefix)?,
+                None=>crate::botany::representations::compile_landmark(&prefix,&landmark.meshes,&foliage)?,
+            };
             result.push((spec.path.clone(),pack));
         }
     }
     Ok(result)
+}
+
+/// A landmark grown from a botanical recipe gets the generator's own levels,
+/// renamed and ground-fitted exactly like the resource it stands for.
+fn generated_landmark(
+    recipe: &crate::botany::Recipe,
+    landmark: &Landmark,
+    prop: &Prop,
+    runtime: &runtime::Config,
+    rename: &str,
+    prefix: &str,
+) -> Result<crate::botany::representations::Pack> {
+    use crate::botany::{bake, moss_world, representations};
+    let place = |doc: &mut meshes::Document| -> Result<()> {
+        for a in &mut doc.assets {
+            a.id = format!("{rename}{}", a.id);
+        }
+        for i in &mut doc.instances {
+            i.id = format!("{rename}{}", i.id);
+            i.asset = format!("{rename}{}", i.asset);
+            i.position = [0.; 3];
+            i.rotation = [0., 0., 0., 1.];
+            i.scale = 1.;
+        }
+        doc.objects = Default::default();
+        if let Some(fit) = &prop.ground_fit {
+            fit_ground(doc, fit, runtime, landmark.anchor)?;
+        }
+        Ok(())
+    };
+    let mut full = bake::compile(recipe)?;
+    place(&mut full.document)?;
+    let moss = moss_world::prepared_layer(recipe).and_then(|(layer, placement)| {
+        let id = format!("{rename}{}_moss_layer", recipe.prefix);
+        let coat = landmark.meshes.asset(&id).ok()?;
+        (!coat.geometry.triangles.is_empty()).then(|| (coat.clone(), layer, placement.scale))
+    });
+    let mut pack =
+        representations::compile_placed(recipe, &landmark.meshes, &full, &place, Ok(moss))?;
+    pack.reprefix(prefix);
+    Ok(pack)
 }

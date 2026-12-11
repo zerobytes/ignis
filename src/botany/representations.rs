@@ -236,6 +236,16 @@ impl Pack {
         p.bind(doc)?;
         Ok(p)
     }
+    /// Give the derived assets another package identity, e.g. one per placed
+    /// copy of the same recipe.
+    pub(crate) fn reprefix(&mut self, prefix: &str) {
+        for a in &mut self.assets {
+            if let Some(rest) = a.id.strip_prefix(self.prefix.as_str()) {
+                a.id = format!("{prefix}{rest}");
+            }
+        }
+        self.prefix = prefix.to_owned();
+    }
     fn add(&mut self, a: meshes::Asset, normals: Vec<[f32; 3]>) -> usize {
         let material = if let Some(i) = self.materials.iter().position(|m| *m == a.material) {
             i
@@ -273,6 +283,18 @@ fn normals(g: &meshes::Geometry) -> Vec<[f32; 3]> {
         .collect()
 }
 pub fn compile(recipe: &Recipe, doc: &meshes::Document, full: &bake::Compiled) -> Result<Pack> {
+    compile_placed(recipe, doc, full, &|_| Ok(()), world_moss(recipe, doc))
+}
+/// The plant's levels for a placed copy whose parts `doc` holds under other
+/// identities or a deformed base (a planet landmark). `full` is already placed;
+/// `place` applies the same placement to each regrown level before use.
+pub(crate) fn compile_placed(
+    recipe: &Recipe,
+    doc: &meshes::Document,
+    full: &bake::Compiled,
+    place: &dyn Fn(&mut meshes::Document) -> Result<()>,
+    moss: Result<Option<(meshes::Asset, super::moss_layer::Layer, f32)>>,
+) -> Result<Pack> {
     let source = full
         .document
         .assets
@@ -303,7 +325,6 @@ pub fn compile(recipe: &Recipe, doc: &meshes::Document, full: &bake::Compiled) -
     }
     // World moss is a coating prepared after placement, outside the bake. It
     // joins the plant's levels so a distant plant never keeps a full-detail coat.
-    let moss = world_moss(recipe, doc);
     let mut source = source;
     let mut warnings = vec![];
     match &moss {
@@ -349,7 +370,10 @@ pub fn compile(recipe: &Recipe, doc: &meshes::Document, full: &bake::Compiled) -
         let mut tolerance = span / f64::from(px);
         loop {
             let d = bake::Detail { tolerance };
-            match bake::compile_with(&d.recipe(recipe), Some(d)) {
+            match bake::compile_with(&d.recipe(recipe), Some(d)).and_then(|mut c| {
+                place(&mut c.document)?;
+                Ok(c)
+            }) {
                 Ok(c) => return Ok((d, c)),
                 Err(e) if tolerance * 600. < span => return Err(e),
                 Err(_) => tolerance *= 0.5,

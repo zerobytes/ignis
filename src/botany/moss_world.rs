@@ -254,6 +254,27 @@ pub fn canonical(r: &Recipe) -> Target {
         environment: None,
     }
 }
+/// The effective layer and placement of the plant's prepared canonical coat,
+/// for regrowing it on another level of the same plant without its scene.
+pub(crate) fn prepared_layer(r: &Recipe) -> Option<(moss_layer::Layer, Placement)> {
+    let cfg = r.settings.moss_layer.as_ref()?;
+    let world = cfg.world.as_ref()?;
+    let p = world
+        .prepared
+        .iter()
+        .find(|p| p.target.wood_instance == r.parts()[0])?;
+    let mut layer = cfg.clone();
+    layer.world = None;
+    layer.habitat = Some(
+        p.target
+            .environment
+            .as_ref()
+            .unwrap_or(&world.environment)
+            .local_habitat(&cfg.habitat.clone().unwrap_or_default(), &p.placement),
+    );
+    layer.validate().ok()?;
+    Some((layer, p.placement.clone()))
+}
 pub fn coating_id(t: &Target) -> Result<String> {
     if t.wood_instance == format!("{}_wood", t.prefix) {
         Ok(format!("{}_moss_layer", t.prefix))
