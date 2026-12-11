@@ -28,7 +28,7 @@ Código:
 | `src/programs/automatic.rs` | Reações, marcas, listeners de dados e o sorteio determinístico (versão 5) |
 | `src/physics/programs_reactions.rs` | Passivas, reações a recibos, status e meios, cadeia e orçamento, listeners e marcas |
 | `src/physics/mechanics_flight.rs` | Voo guiado de corpos pontuais: teleguiado, perfurar, quicar e voltar (versão 4) |
-| `src/engine_programs.rs` | Comando `programs` e a rota de compatibilidade das habilidades planas |
+| `src/engine_programs.rs` | Comando `programs` |
 
 ## Documento
 
@@ -242,18 +242,6 @@ As três peças são traits:
   `Action`s primitivas: influência, impulso, recolher e sinal.
 
 `programs inspect` lista os nomes registrados.
-
-## Adaptador das habilidades planas
-
-As definições planas de `abilities` continuam carregando e rodando como antes.
-
-`programs adapt {definition}` devolve a forma de programa de uma definição. É um estágio
-`execute` com gatilho `start`, seletor derivado da seleção da definição e portador `legacy`,
-que delega ao executor existente.
-
-`programs activate` com um id que não é programa, mas é uma habilidade concedida ao ator, segue
-pela rota antiga e responde com `"adapter": "legacy"`. O portador `legacy` não pode ser escrito
-num documento. Ele só descreve as habilidades planas.
 
 ## Fontes, status e deslocamento — Marco 5 (versão 2)
 
@@ -556,7 +544,6 @@ Regras:
 - **Cadeia:** cada ativação guarda a sua cadeia (0 à mão, 1 numa reação, 2 numa reação a uma
   reação). O que uma cadeia 2 causar não dispara nada.
 - **Contagem:** o que passa do limite ou da cadeia é contado em `dropped.reactions`.
-- **Só influência nova:** recibos das habilidades planas antigas não disparam reações.
 
 ### Marcas
 
@@ -1123,8 +1110,7 @@ ou desce metade da diferença de altura.
 ### Como funciona
 
 O host simula tudo: execuções, status, slots, movimentos, variantes, campos, itens e deixas. O
-cliente não simula nada. Ele manda intenções e recebe quadros, como no multiplayer das
-habilidades planas. Por isso cenas com programas, influência e mecânica agora podem ser
+cliente não simula nada. Ele manda intenções e recebe quadros. Por isso cenas com programas, influência e mecânica agora podem ser
 hospedadas; o planeta continua recusado.
 
 ### Protocolo 6
@@ -1140,7 +1126,7 @@ hospedadas; o planeta continua recusado.
   slots com recarga e cargas, status e inventário. Só o dono a recebe.
 - **Quadro público:**
   - corpos dos programas e da mecânica (bolas de fogo, flechas, muros) entram como caixas, depois
-    dos projéteis das habilidades planas;
+    numa lista própria;
   - formas e tintas mudam o tamanho e a cor dos atores como na vista local, e a caixa da forma
     fica apoiada na base do colisor.
 
@@ -1149,8 +1135,7 @@ hospedadas; o planeta continua recusado.
 - **Cliente:**
   - `use_multiplayer_program {slot, release?, target?, point?, cursor?}` manda a intenção.
     `cursor` vira um ponto na altura do ator, pela câmera remota.
-  - Na janela remota, as teclas 1–6 usam os slots de programa quando o slot não é de uma
-    habilidade plana. O ponto vem do cursor.
+  - Na janela remota, as teclas 1–6 usam os slots de programa. O ponto vem do cursor.
   - O cliente recusa `programs`, `influence` e `mechanics`: o mundo dele é só uma réplica.
 - **Host:** usa as mesmas operações de sempre pelo MCP. Por exemplo, ativa um programa de um ator
   que não está com nenhuma sessão.
@@ -1368,6 +1353,32 @@ demais comandos.
 As suítes que usavam habilidades só de passagem (transações locais, saves, checkpoint, navegação,
 geradores, nascimento, população, apresentação, identidade e cooperação) usam programas.
 
+## Executor antigo removido — Marco 26
+
+Os programas são o único sistema de habilidades. Saíram:
+
+- o executor plano (`abilities`, `attributes`, `origins`, periódicos, canais, áreas, áreas
+  persistentes, projéteis e dano composto), o adaptador `legacy` e `programs adapt`;
+- `Entity.abilities` e `Scene.ability_catalog`: cena com esses campos é recusada, sem conversor;
+- os comandos `set_ability_catalog`, `activate_ability`, `aim_ability`, `aim_ability_at`,
+  `cancel_ability`, `inspect_abilities`, `inspect_resources`, `inspect_attribute`,
+  `inspect_origins`, `use_multiplayer_ability`, `use_multiplayer_ability_at` e
+  `cancel_multiplayer_ability`;
+- o armazenamento `resource` da influência (as barras são da influência ou da vitalidade);
+- a pista de ruído das habilidades (a pista 1 de sequência fica sempre 0).
+
+Os formatos sobem: protocolo de rede 7 (a intenção remota é só `program`; o boas-vindas não
+traz mais grants; a vista do dono não traz recursos nem cast plano), replay 151, checkpoint 5 e
+save portátil 2. Na janela, as teclas 1–6 são sempre os slots de programa; X não cancela mais.
+
+Um programa de direção usado num slot com um ator como alvo (pela janela, pelo MCP ou pela rede)
+voa para onde o ator está; antes ia para a frente da câmera da cena.
+
+Validação: as 36 cenas convertidas no Marco 25 passam por replay, checkpoint e save portátil
+com o mesmo estado; as 21 demos rodam; host e cliente em dois processos com
+`program-multiplayer`: o slot 1 do cliente, mirado no orc, mostra a bola no quadro e tira vida
+dele, e o slot 2 põe `pele_de_pedra` no HUD do cliente.
+
 ## MCP
 
 `programs {operation}`:
@@ -1471,6 +1482,3 @@ janela).
   faz o `dash` sem colisão.
 - Status, slots, movimentos e variantes entram no checkpoint, no save portátil e no replay
   (`equip`, `apply_status` e `remove_status` gravados no tick).
-- Habilidades planas pela rota antiga continuam com os recibos do executor
-  (`damage_components`), como descrito em [influence.md](influence.md). Recibo de influência por
-  componente só existe para programas.

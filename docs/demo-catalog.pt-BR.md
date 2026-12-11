@@ -71,7 +71,7 @@ Nascimento e retirada de NPCs pelo MCP: `set_npc_templates`, `inspect_templates`
 
 Repositório público: [zerobytes/ignis](https://github.com/zerobytes/ignis). A menção Apache-2.0 pertence à publicação histórica. Para esta distribuição, consulte a licença comercial em LICENSE e NOTICE na raiz.
 
-Ressurreição do mesmo indivíduo: [contrato e teste](resurrection.md). Identidade de instâncias e tokens MCP: [contrato](instance-identity.md), cena47/replay51. Buffs, percepção e históricos: [vínculos persistentes](identity-bindings.md). Mundo em execução e contextos de origem: [contrato](runtime-world.md), `inspect_world` e `inspect_origins` no MCP. Spawn/despawn reutilizam slots com segurança, conforme o [contrato de templates](spawn-templates.md). Geradores e reposição automática são a próxima etapa.
+Ressurreição do mesmo indivíduo: contrato e teste. Identidade de instâncias e tokens MCP: [contrato](instance-identity.md), cena47/replay51. Buffs, percepção e históricos: [vínculos persistentes](identity-bindings.md). Mundo em execução e contextos de origem: [contrato](runtime-world.md), `inspect_world` e `inspect_origins` no MCP. Spawn/despawn reutilizam slots com segurança, conforme o [contrato de templates](spawn-templates.md). Geradores e reposição automática são a próxima etapa.
 
 ## Demo: ressurreição
 
@@ -84,10 +84,10 @@ P inicia; roxo gasta energia/entra em cooldown. Selecione-o e use1 para matá-lo
 
 `./target/release/ignis --scene examples/npc-dispel-triage.scene.json --window`
 
-Verde dissipa efeitos removíveis de aliados observados; azul protegido e cinza oculto não motivam a ação. P inicia, clique seleciona,1 aplica removível,2 protegido,3 dissipa selecionado,4 buff removível,5 aplica em si,6 dissipa em si. WASD/J/X/R. Contrato e resultados esperados em [docs/dispel-triage.md](dispel-triage.md).
+Verde dissipa efeitos removíveis de aliados observados; azul protegido e cinza oculto não motivam a ação. P inicia, clique seleciona,1 aplica removível,2 protegido,3 dissipa selecionado,4 buff removível,5 aplica em si,6 dissipa em si. WASD/J/X/R. Contrato e resultados esperados em docs/dispel-triage.md.
 
 
-Demo atual: [triagem de aliados observados](ally-triage.md). Verde escolhe feridos visíveis sem perder a memória do inimigo; roxo/azul recebem apoio e cinza oculto não recebe cura.
+Demo atual: triagem de aliados observados. Verde escolhe feridos visíveis sem perder a memória do inimigo; roxo/azul recebem apoio e cinza oculto não recebe cura.
 
 ```sh
 ./target/release/ignis --scene examples/npc-triage.scene.json --window
@@ -96,9 +96,9 @@ Demo atual: [triagem de aliados observados](ally-triage.md). Verde escolhe ferid
 P inicia; WASD move; clique seleciona;1 dano20,2 cura30 no selecionado,3 cura30 própria; J guias/barras, R reinicia.
 
 
-Demo atual de auras móveis: `./target/release/ignis --scene examples/npc-aura.scene.json --window`. **P** inicia, **WASD** move, **J** guias. **1** aura de dano em hostis; **2** aura de cura em aliados; **3** zona fixa para comparação; **4** buff; **5** cura instantânea; **6** dissipa resistências. Auras10s/pulsos1s. NPC verde voa com aura própria. Azul-claro acompanha o corpo, verde-lima permanece no mundo. [Contrato e roteiro](auras.md). Teste headless: `python3 scripts/run_verifications.py --only aura`.
+Demo atual de auras móveis: `./target/release/ignis --scene examples/npc-aura.scene.json --window`. **P** inicia, **WASD** move, **J** guias. **1** aura de dano em hostis; **2** aura de cura em aliados; **3** zona fixa para comparação; **4** buff; **5** cura instantânea; **6** dissipa resistências. Auras10s/pulsos1s. NPC verde voa com aura própria. Azul-claro acompanha o corpo, verde-lima permanece no mundo. Contrato e roteiro. Teste headless: `python3 scripts/run_verifications.py --only aura`.
 
-Demo de áreas persistentes: `./target/release/ignis --scene examples/npc-persistent-area.scene.json --window`. P inicia, J guias, WASD move. 1 projétil cria zona no impacto; 2 zona sob cursor, renova/reposiciona; 3 zona no chão que também afeta jogador (saia do raio); 4 buff de dano; 5 cura; 6 dissipa resistências. Zonas duram6s com pulsos a cada1s; guia verde-lima permanece durante a vida. [Contrato e controles](persistent-area.md). Validação headless: `python3 scripts/run_verifications.py --only persistent_area`.
+Demo de áreas persistentes: `./target/release/ignis --scene examples/npc-persistent-area.scene.json --window`. P inicia, J guias, WASD move. 1 projétil cria zona no impacto; 2 zona sob cursor, renova/reposiciona; 3 zona no chão que também afeta jogador (saia do raio); 4 buff de dano; 5 cura; 6 dissipa resistências. Zonas duram6s com pulsos a cada1s; guia verde-lima permanece durante a vida. Contrato e controles. Validação headless: `python3 scripts/run_verifications.py --only persistent_area`.
 
 ## Laboratório de áreas instantâneas 3D
 
@@ -106,10 +106,10 @@ Demo de áreas persistentes: `./target/release/ignis --scene examples/npc-persis
 
 **P** inicia; **WASD** move; clique seleciona; **J** mostra guias/barras; **X** cancela e **R** reinicia. **1** projétil explosivo no alvo selecionado; **2** explosão no ponto do cursor (plano na altura do jogador); **3** explosão ao redor do jogador; **4** poder próprio +25%fire/10s; **5** cura500 em área ao redor do jogador; **6** dissipa resistências na área do cursor.
 
-Mire2 no azul central: vermelho/azul/roxo recebem100/70/40, cinza atrás da parede permanece protegido. Com4, passam a110/80/50. A esfera ciano é a preparação; laranja é a área entregue, visível por1s de simulação. Raio4.5m; cura8m; alturas e paredes contam. NPCs são alvos passivos com suas resistências. Custo único e falhas por destinatário. [Contrato](instant-area.md). Teste sem janela: `python3 scripts/run_verifications.py --only area`.
+Mire2 no azul central: vermelho/azul/roxo recebem100/70/40, cinza atrás da parede permanece protegido. Com4, passam a110/80/50. A esfera ciano é a preparação; laranja é a área entregue, visível por1s de simulação. Raio4.5m; cura8m; alturas e paredes contam. NPCs são alvos passivos com suas resistências. Custo único e falhas por destinatário. Contrato. Teste sem janela: `python3 scripts/run_verifications.py --only area`.
 
 
-Demo de dano causado: `--scene examples/npc-outgoing.scene.json --window`. Clique seleciona; **1** dano direto (40fire+60ice), **2** projétil, **3** três pulsos, **4** buff próprio de +25%fire por10s, **5** dissipação de poder no selecionado, **6** cura. Vermelho/azul/roxo recebem100/70/40 sem buff e110/80/50 com buff. **P/WASD/J/X/R**. [Contrato, limites e roteiro](outgoing-damage.md).
+Demo de dano causado: `--scene examples/npc-outgoing.scene.json --window`. Clique seleciona; **1** dano direto (40fire+60ice), **2** projétil, **3** três pulsos, **4** buff próprio de +25%fire por10s, **5** dissipação de poder no selecionado, **6** cura. Vermelho/azul/roxo recebem100/70/40 sem buff e110/80/50 com buff. **P/WASD/J/X/R**. Contrato, limites e roteiro.
 
 **Da centelha da ideia a um mundo jogável.**
 
@@ -117,31 +117,31 @@ Engine 3D em Rust com controle por MCP e uma janela nativa sobre a mesma simula�
 
 ## Laboratório de dissipação
 
-`--scene examples/npc-dispel.scene.json --window`: **1** envenena o selecionado, **2** antídoto próprio, **3** antídoto no selecionado, **4** regeneração. Antídoto remove até duas instâncias poison e preserva regeneration; sem veneno removível, falha sem custo. Roxo passivo, azul usa antídoto próprio, vermelho lança veneno protegido (`dispellable:false`) no jogador; o antídoto não o remove. **P/WASD/J/X/R** e clique; faixa lilás indica qualquer agenda restante. [Contrato e roteiro](dispel.md). Teste MCP headless: `python3 scripts/run_verifications.py --only dispel`.
+`--scene examples/npc-dispel.scene.json --window`: **1** envenena o selecionado, **2** antídoto próprio, **3** antídoto no selecionado, **4** regeneração. Antídoto remove até duas instâncias poison e preserva regeneration; sem veneno removível, falha sem custo. Roxo passivo, azul usa antídoto próprio, vermelho lança veneno protegido (`dispellable:false`) no jogador; o antídoto não o remove. **P/WASD/J/X/R** e clique; faixa lilás indica qualquer agenda restante. Contrato e roteiro. Teste MCP headless: `python3 scripts/run_verifications.py --only dispel`.
 
 ## Laboratório de efeitos periódicos
 
-`--scene examples/npc-periodic.scene.json --window`: clique no roxo e use **1** para veneno direto, **2** para regeneração própria e **3** para projétil de veneno. **Vermelho** lança veneno no jogador observado. **P/WASD/J/R** iniciam, movimentam, mostram barras/faixa lilás e reiniciam. Vida muda em pulsos; custo é único, refresh renova e independent acumula agendas. [Contrato, limites e roteiro](periodic-effects.md). Verificação MCP sem janela: `python3 scripts/run_verifications.py --only periodic`.
+`--scene examples/npc-periodic.scene.json --window`: clique no roxo e use **1** para veneno direto, **2** para regeneração própria e **3** para projétil de veneno. **Vermelho** lança veneno no jogador observado. **P/WASD/J/R** iniciam, movimentam, mostram barras/faixa lilás e reiniciam. Vida muda em pulsos; custo é único, refresh renova e independent acumula agendas. Contrato, limites e roteiro. Verificação MCP sem janela: `python3 scripts/run_verifications.py --only periodic`.
 
 ## Laboratório de mira dos NPCs
 
-`--scene examples/npc-aim.scene.json`: **vermelho** congela o ponto observado no início do cast; **azul** mira no personagem até lançar. Mova durante a barra de preparo e compare os disparos. **J** mostra o marcador amarelo do ponto congelado. **P/WASD/R** iniciam, movimentam e reiniciam; jogador **1** tiro livre, **2** cura, **3** tiro por alvo. [Contrato, parâmetros e teste manual](npc-aim.md). Regra perceptiva e colisão são compartilhadas; `python3 scripts/run_verifications.py --only npc_aim` testa sem abrir janela.
+`--scene examples/npc-aim.scene.json`: **vermelho** congela o ponto observado no início do cast; **azul** mira no personagem até lançar. Mova durante a barra de preparo e compare os disparos. **J** mostra o marcador amarelo do ponto congelado. **P/WASD/R** iniciam, movimentam e reiniciam; jogador **1** tiro livre, **2** cura, **3** tiro por alvo. Contrato, parâmetros e teste manual. Regra perceptiva e colisão são compartilhadas; `python3 scripts/run_verifications.py --only npc_aim` testa sem abrir janela.
 
 ## Laboratório de mira livre
 
-`--scene examples/free-aim.scene.json`: **1** dispara na direção do cursor, sem selecionar personagem; aponte ao centro do corpo roxo. **2** cura própria; **3** projétil por alvo selecionado, para comparar. **P** inicia, **WASD** move, **X** cancela, **R** reinicia e **J** mostra barras. Vermelho mantém disparos contra o jogador, parede bloqueia e tiro no vazio consome energia. [Contrato XYZ, parâmetros e teste manual](free-aim.md). MCP e mouse usam o mesmo dispatcher; `python3 scripts/run_verifications.py --only free_aim` verifica sem janela.
+`--scene examples/free-aim.scene.json`: **1** dispara na direção do cursor, sem selecionar personagem; aponte ao centro do corpo roxo. **2** cura própria; **3** projétil por alvo selecionado, para comparar. **P** inicia, **WASD** move, **X** cancela, **R** reinicia e **J** mostra barras. Vermelho mantém disparos contra o jogador, parede bloqueia e tiro no vazio consome energia. Contrato XYZ, parâmetros e teste manual. MCP e mouse usam o mesmo dispatcher; `python3 scripts/run_verifications.py --only free_aim` verifica sem janela.
 
 ## Laboratório de projéteis
 
-`--scene examples/npc-projectiles.scene.json`: **vermelho** dispara contra o jogador; os cubos amarelos viajam em linha reta e podem ser desviados ou bloqueados pela parede verde. **P** inicia, **WASD** move, **J** barras e clique seleciona. Jogador: **1** projétil de dano, **2** cura própria, **3** projétil de cura; **X** cancela cast e **R** reinicia. **Roxo** é alvo passivo. Energia é cobrada no lançamento; efeito só no impacto. [Contrato e parâmetros](projectiles.md). Regressão MCP sem janela: `python3 scripts/run_verifications.py --only projectiles`.
+`--scene examples/npc-projectiles.scene.json`: **vermelho** dispara contra o jogador; os cubos amarelos viajam em linha reta e podem ser desviados ou bloqueados pela parede verde. **P** inicia, **WASD** move, **J** barras e clique seleciona. Jogador: **1** projétil de dano, **2** cura própria, **3** projétil de cura; **X** cancela cast e **R** reinicia. **Roxo** é alvo passivo. Energia é cobrada no lançamento; efeito só no impacto. Contrato e parâmetros. Regressão MCP sem janela: `python3 scripts/run_verifications.py --only projectiles`.
 
 ## Laboratório de cast e movimento
 
-`--scene examples/cast-movement.scene.json`: **1** ataque que permite andar, **2** cura que cancela ao andar, **3** cura que bloqueia a locomoção durante o cast. **P** inicia, **J** barras, clique no roxo para selecionar o alvo do ataque, **X** cancela e **R** reinicia. Cada preparação dura1,5s; segurar a direção no modo3 retoma o movimento ao concluir. [Contrato e teste manual](cast-movement.md). Tudo configurável por habilidade no MCP; regressão headless `python3 scripts/run_verifications.py --only cast_movement`.
+`--scene examples/cast-movement.scene.json`: **1** ataque que permite andar, **2** cura que cancela ao andar, **3** cura que bloqueia a locomoção durante o cast. **P** inicia, **J** barras, clique no roxo para selecionar o alvo do ataque, **X** cancela e **R** reinicia. Cada preparação dura1,5s; segurar a direção no modo3 retoma o movimento ao concluir. Contrato e teste manual. Tudo configurável por habilidade no MCP; regressão headless `python3 scripts/run_verifications.py --only cast_movement`.
 
 ## Laboratório de vitalidade
 
-`--scene examples/npc-ability-policy.scene.json`: **vermelho** aproxima e ataca, **azul** cura o jogador somente abaixo de70% de vida e **roxo** se cura abaixo de50%. Políticas opcionais com limiar, alcance/margem e decisões inspecionáveis pelo MCP. **P** inicia; **J** barras; clique seleciona; **1** dano, **2** cura própria, **3** cura do selecionado, **R** reinicia. [Contrato e teste manual](npc-ability-policy.md). Regressão: `python3 scripts/run_verifications.py --only ability_policy`.
+`--scene examples/npc-ability-policy.scene.json`: **vermelho** aproxima e ataca, **azul** cura o jogador somente abaixo de70% de vida e **roxo** se cura abaixo de50%. Políticas opcionais com limiar, alcance/margem e decisões inspecionáveis pelo MCP. **P** inicia; **J** barras; clique seleciona; **1** dano, **2** cura própria, **3** cura do selecionado, **R** reinicia. Contrato e teste manual. Regressão: `python3 scripts/run_verifications.py --only ability_policy`.
 
 `--scene examples/npc-vitality.scene.json`: **vermelho** ataca o jogador, **azul** cura e **roxo** é um alvo passivo. **P** inicia, **J** mostra vida/energia/cast; clique seleciona alvo. Jogador: **1** dano, **2** cura própria, **3** cura do selecionado, **X** cancela e **R** reinicia. Mortos ficam cinza, param de agir e mantêm o corpo físico. [Contrato e parâmetros do teste](vitality.md). Verificação via MCP sem janela: `python3 scripts/run_verifications.py --only vitality`.
 
@@ -149,7 +149,7 @@ Engine 3D em Rust com controle por MCP e uma janela nativa sobre a mesma simula�
 
 `--scene examples/npc-abilities.scene.json`: **roxo** converte energia em foco até atingir60; **azul** fornece foco ao jogador enquanto o vê; **cinza** investiga sinais sonoros. **P** inicia, **J** mostra barras (energia azul, foco verde, cast amarelo), **V/H** mostram sensores. Jogador: **1** converte, **2** energiza o ator selecionado por clique, **3** emite sinal e **X** cancela o cast. **R** restaura recursos. Não há dano ou combate neste recorte.
 
-Custos, tempos, comportamento esperado e limites em [habilidades compartilhadas](abilities.md). Tudo autorado/inspecionado pelo MCP; `python3 scripts/run_verifications.py --only abilities` verifica sem abrir janela.
+Custos, tempos, comportamento esperado e limites em habilidades compartilhadas. Tudo autorado/inspecionado pelo MCP; `python3 scripts/run_verifications.py --only abilities` verifica sem abrir janela.
 
 ## Laboratório de comunicação entre NPCs
 

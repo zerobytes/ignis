@@ -4192,7 +4192,7 @@ sem renderer/rede/pools ampliados. Rebuild por tick e pior caso linear mantidos.
 
 ## EAF-135 — projéteis e origens por fonte
 
-Decisão e revisão de10itens em [source-delivery-pools.md](source-delivery-pools.md).
+Decisão e revisão de10itens em source-delivery-pools.md.
 Pool denso/indexado/encapsulado; quotas64projéteis/32contextos por slot e teto
 real, leaseu16 e snapshot65/64reservado antes do custo. BVH filtra sweep, narrowphase
 TOI/ID intacto. BTree mantém alocações de nós, JSON/Rapier mantêm heap; não se
@@ -4201,7 +4201,7 @@ correta p95simulação2,838ms/total3,670ms; sem outros pools/render/rede medidos
 
 ## EAF-136 — agendas por fonte e seleção local de dissipação
 
-Decisão/revisão10itens em [scheduled-source-pools.md](scheduled-source-pools.md).
+Decisão/revisão10itens em scheduled-source-pools.md.
 Pool source/target, quotas64/16, IdSet512local sem custo quando vazio, cleanup
 marcado por tick/morte em vez de scan por lançamento.131Rust/14MCP57grupos e
 Clippy passaram. Carga1000periódicos p95simulação2,955ms;1000áreas/2000volumes de

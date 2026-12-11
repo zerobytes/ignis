@@ -129,16 +129,6 @@ impl Service {
         let shared = self.remote_state().ok()?;
         crate::network::controls::Context::current(&shared.lock().unwrap())
     }
-    pub(crate) fn remote_grant(&self, slot: u8) -> Option<crate::abilities::Selection> {
-        let shared = self.remote_state().ok()?;
-        shared
-            .lock()
-            .unwrap()
-            .grants
-            .iter()
-            .find(|g| g.slot == slot)
-            .map(|g| g.selection)
-    }
     /// Whether the remote owner reports program slots (a world with programs).
     pub(crate) fn remote_programs(&self) -> bool {
         self.remote_state().is_ok_and(|s| {
@@ -906,49 +896,6 @@ impl Service {
                 self.network_view_revision = revision;
                 json!({"target":target})
             }
-            Command::UseMultiplayerAbility { slot, target, aim } => {
-                let shared = self.remote_state()?;
-                let operation = self.network_controls.use_ability(
-                    &shared.lock().unwrap(),
-                    *slot,
-                    *target,
-                    *aim,
-                )?;
-                self.issue_remote(operation)?
-            }
-            Command::UseMultiplayerAbilityAt {
-                slot,
-                x,
-                y,
-                width,
-                height,
-                plane_y,
-            } => {
-                let shared = self.remote_state()?;
-                let state = shared.lock().unwrap();
-                let camera = self
-                    .network_camera
-                    .as_ref()
-                    .or_else(|| state.content.as_ref().map(|c| &c.camera))
-                    .ok_or_else(|| invalid("Remote camera is not ready"))?;
-                let plane = plane_y.unwrap_or(
-                    state
-                        .owner
-                        .as_ref()
-                        .ok_or_else(|| invalid("Remote owner not ready"))?
-                        .position[1],
-                );
-                let position =
-                    crate::picking::point_on_plane(camera, *x, *y, *width, *height, plane)?;
-                let operation = self.network_controls.use_ability(
-                    &state,
-                    *slot,
-                    None,
-                    Some(crate::abilities::Aim::Point { position }),
-                )?;
-                drop(state);
-                self.issue_remote(operation)?
-            }
             Command::UseMultiplayerProgram {
                 slot,
                 release,
@@ -996,21 +943,6 @@ impl Service {
                         target,
                         point,
                     },
-                )?;
-                drop(state);
-                self.issue_remote(operation)?
-            }
-            Command::CancelMultiplayerAbility => {
-                let shared = self.remote_state()?;
-                let state = shared.lock().unwrap();
-                let execution = state
-                    .owner
-                    .as_ref()
-                    .and_then(|o| o.cast_execution)
-                    .ok_or_else(|| invalid("No active remote cast"))?;
-                let operation = self.network_controls.prepare_operation(
-                    &state,
-                    crate::network::protocol::Intent::Cancel { execution },
                 )?;
                 drop(state);
                 self.issue_remote(operation)?

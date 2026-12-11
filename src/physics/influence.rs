@@ -1,10 +1,10 @@
-//! Simulation side of `crate::influence`: adapters (vitality, ability
-//! resources), positions, emitters driven by mechanics events and pulses.
+//! Simulation side of `crate::influence`: the vitality adapter, positions,
+//! emitters driven by mechanics events and pulses.
 //!
 //! Order: runs at the start of a tick, after the per-tick death/revival sets are
-//! cleared and before NPC perception and abilities, so a death caused by an
-//! impact of the previous tick goes through the same lifecycle handling as an
-//! ability death. Inside: bar rates, mechanics events (impact, entered_medium)
+//! cleared and before NPC perception and programs, so a death caused by an
+//! impact of the previous tick goes through the same lifecycle handling as a
+//! program death. Inside: bar rates, mechanics events (impact, entered_medium)
 //! in sequence order, pulses in holder order, reflections last.
 use super::*;
 use crate::influence::{
@@ -21,7 +21,6 @@ struct SimStore<'a> {
     scene: &'a Scene,
     actors: &'a crate::targeting::Catalog,
     vitality: &'a mut crate::vitality::Runtime,
-    abilities: &'a mut crate::abilities::Runtime,
     entity_positions: &'a BTreeMap<String, Vec3>,
     bodies: &'a BTreeMap<String, (Vec3, Vec<String>, f32)>,
 }
@@ -32,13 +31,6 @@ impl SimStore<'_> {
             .iter()
             .position(|&i| self.scene.entities[i as usize].id == entity)
     }
-    fn resource(&self, id: &str) -> Option<usize> {
-        self.scene
-            .ability_catalog
-            .resources
-            .iter()
-            .position(|r| r.id == id)
-    }
 }
 impl Store for SimStore<'_> {
     fn adapter(&self, entity: &str, storage: &Storage) -> Option<(i64, i64, bool)> {
@@ -47,11 +39,6 @@ impl Store for SimStore<'_> {
             Storage::Vitality => {
                 let h = self.vitality.state.actors.get(a).copied().flatten()?;
                 Some((h.units, h.maximum, h.units == 0))
-            }
-            Storage::Resource { resource } => {
-                let (value, capacity) =
-                    self.abilities.resource_level(a, self.resource(resource)?)?;
-                Some((value, capacity, false))
             }
             Storage::Owned => None,
         }
@@ -72,11 +59,6 @@ impl Store for SimStore<'_> {
                     cause.packet,
                     cause.component,
                 );
-            }
-            Storage::Resource { resource } => {
-                if let Some(r) = self.resource(resource) {
-                    self.abilities.state.balances[a][r] = value;
-                }
             }
             Storage::Owned => {}
         }
@@ -192,7 +174,6 @@ impl Simulation {
                 scene: &self.scene,
                 actors: &self.actors,
                 vitality: &mut self.vitality,
-                abilities: &mut self.abilities,
                 entity_positions: positions,
                 bodies,
             };
@@ -591,7 +572,6 @@ impl Simulation {
             },
             actors: &self.actors,
             vitality: &self.vitality,
-            abilities: &self.abilities,
         };
         self.influence.level(holder, b, &store).map(|l| l.0)
     }
@@ -617,7 +597,6 @@ impl Simulation {
             },
             actors: &self.actors,
             vitality: &self.vitality,
-            abilities: &self.abilities,
         };
         self.influence.level(holder, b, &store).map(|l| (l.0, l.1))
     }
@@ -639,7 +618,6 @@ impl Simulation {
             scene: &self.scene,
             actors: &self.actors,
             vitality: &mut self.vitality,
-            abilities: &mut self.abilities,
             entity_positions: &positions,
             bodies: &bodies,
         };
@@ -676,7 +654,6 @@ impl Simulation {
             inner: store,
             actors: &self.actors,
             vitality: &self.vitality,
-            abilities: &self.abilities,
         };
         self.influence.bars_json(only, &adapters)
     }
@@ -751,7 +728,6 @@ pub(crate) struct SimBars<'a> {
     pub scene: &'a Scene,
     pub actors: &'a crate::targeting::Catalog,
     pub vitality: &'a crate::vitality::Runtime,
-    pub abilities: &'a crate::abilities::Runtime,
     pub influence: &'a crate::influence::runtime::Runtime,
 }
 impl crate::interactions::Bars for SimBars<'_> {
@@ -769,7 +745,6 @@ impl crate::interactions::Bars for SimBars<'_> {
             },
             actors: self.actors,
             vitality: self.vitality,
-            abilities: self.abilities,
         };
         self.influence
             .level(&HolderRef::Entity(entity.clone()), b, &store)
@@ -789,7 +764,6 @@ impl Simulation {
             scene: &self.scene,
             actors: &self.actors,
             vitality: &self.vitality,
-            abilities: &self.abilities,
             influence: &self.influence,
         }
     }
@@ -815,7 +789,6 @@ struct AdapterRead<'a> {
     inner: SimStoreRead<'a>,
     actors: &'a crate::targeting::Catalog,
     vitality: &'a crate::vitality::Runtime,
-    abilities: &'a crate::abilities::Runtime,
 }
 impl Store for AdapterRead<'_> {
     fn adapter(&self, entity: &str, storage: &Storage) -> Option<(i64, i64, bool)> {
@@ -829,15 +802,6 @@ impl Store for AdapterRead<'_> {
             Storage::Vitality => {
                 let h = self.vitality.state.actors.get(a).copied().flatten()?;
                 Some((h.units, h.maximum, h.units == 0))
-            }
-            Storage::Resource { resource } => {
-                let r = scene
-                    .ability_catalog
-                    .resources
-                    .iter()
-                    .position(|x| x.id == *resource)?;
-                let (v, cap) = self.abilities.resource_level(a, r)?;
-                Some((v, cap, false))
             }
             Storage::Owned => None,
         }

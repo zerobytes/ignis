@@ -9,9 +9,7 @@
 //!
 //! Carriers, effects and query shapes are registered by name in
 //! [`registry`]; documents refer to them by name and validation fails on
-//! unknown names. Flat ability definitions keep running on the existing executor:
-//! [`adapt`] gives their one-stage program form, whose `legacy` carrier hands the
-//! activation to that executor.
+//! unknown names.
 //!
 //! Contract: `docs/programs.md`. Design: `docs/design/abilities-architecture.md`.
 use crate::influence::{EmittedComponent, Value};
@@ -698,8 +696,6 @@ pub enum Carrier {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         tether: Option<Tether>,
     },
-    /// Adapter for flat ability definitions: the existing executor runs the slot.
-    Legacy { definition: String },
     Custom {
         name: String,
         #[serde(default)]
@@ -717,7 +713,6 @@ impl Carrier {
             Self::Volume { .. } => "volume",
             Self::Aura { .. } => "aura",
             Self::Chain { .. } => "chain",
-            Self::Legacy { .. } => "legacy",
             Self::Custom { name, .. } => name,
         }
     }
@@ -998,8 +993,7 @@ pub enum Operation {
         #[serde(default)]
         grants: Vec<Grant>,
     },
-    /// Queue an activation for the next tick. A flat ability definition granted
-    /// to the actor runs through the existing executor (legacy adapter).
+    /// Queue an activation for the next tick.
     Activate {
         actor: String,
         program: String,
@@ -1017,8 +1011,6 @@ pub enum Operation {
     Release { actor: String, program: String },
     /// Stop a charging, channelled, toggled or recast-waiting execution.
     Cancel { actor: String, program: String },
-    /// The one-stage program form of a flat ability definition.
-    Adapt { definition: String },
     /// Execution events with sequence greater than `after`.
     Events {
         #[serde(default)]
@@ -1734,9 +1726,6 @@ impl Program {
                 }
             }
             reg.carrier(&s.carrier, scene)?;
-            if let Carrier::Legacy { .. } = &s.carrier {
-                return err("the legacy carrier is produced by the adapter, not authored");
-            }
             for e in &s.effects {
                 reg.effect(e, scene)?;
                 sources::validate_effect(e, scene)?;
@@ -1760,51 +1749,6 @@ impl Program {
             }
         }
         Ok(())
-    }
-}
-
-/// The one-stage program form of a flat ability definition. Its `legacy`
-/// carrier hands the activation to the existing executor, which keeps its own
-/// costs, cast, cooldown, delivery and effects.
-pub fn adapt(d: &crate::abilities::Definition) -> Program {
-    use crate::abilities::Selection;
-    Program {
-        id: d.id.clone(),
-        tags: d.tags.clone(),
-        activation: Activation::Press,
-        costs: vec![],
-        consumes: vec![],
-        cooldown: Cooldown::default(),
-        charges: None,
-        budget: Budget::default(),
-        range: d.range.min(MAX_RANGE),
-        requires: Requires::default(),
-        decision: None,
-        cast_movement: CastMovement::Free,
-        interruptible: d.interruptible,
-        reaction: None,
-        stages: vec![Stage {
-            id: "execute".into(),
-            when: Trigger::Start,
-            select: match d.selection {
-                Selection::SelfActor => Selector::Caster,
-                Selection::Actor => Selector::Target,
-                Selection::Spatial => Selector::Point,
-            },
-            carrier: Carrier::Legacy {
-                definition: d.id.clone(),
-            },
-            effects: vec![],
-            next: vec![],
-            // The flat noise effect is this stage's sound.
-            stimulus: d.effects.iter().find_map(|e| match e {
-                crate::abilities::Effect::Noise { radius } => Some(Stimulus {
-                    sound: Some(Sound { radius: *radius }),
-                    sight: None,
-                }),
-                _ => None,
-            }),
-        }],
     }
 }
 

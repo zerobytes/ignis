@@ -108,7 +108,7 @@ Decisões adotadas (recomendações do design):
 Quantidades são inteiros (0..10¹²). Cada componente carrega um racional exato; fatores
 (multiplicadores, zona, resistência, os atributos `combat.damage_*` das habilidades) são
 convertidos em pontos-base (1,0 = 10000) e a quantidade só é arredondada, em direção a zero,
-quando lida. Isso preserva o arredondamento único de [outgoing-damage.md](outgoing-damage.md)
+quando lida. Isso preserva o arredondamento único de outgoing-damage.md
 e reproduz o exemplo do design: 10 de gelo × 1,1 × 1,5 = 16,5 → 16 na interface e 3,3 → 3
 depois de 80% de resistência (13 resistidos). Somas `add` entram depois do fator do mesmo
 modificador.

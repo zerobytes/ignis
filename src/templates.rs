@@ -76,11 +76,6 @@ pub fn validate(scene: &Scene) -> Result<()> {
             }
         }
         probe.entities.push(t.clone());
-        probe
-            .ability_catalog
-            .attributes
-            .bases
-            .retain(|b| probe.entities.iter().any(|e| e.id == b.entity));
         probe.validate_inner(false)?;
     }
     Ok(())
@@ -99,7 +94,6 @@ pub(crate) fn expand(scene: &Scene) -> Scene {
     for i in count..capacity(scene) {
         let mut e = scene.npc_templates[0].clone();
         e.id = format!("_ignis_vacant_{i}");
-        e.abilities = None;
         e.vitality = None;
         e.footsteps = None;
         let n = e.npc.as_mut().unwrap();

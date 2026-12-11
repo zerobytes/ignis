@@ -136,7 +136,6 @@ impl RuntimeWorld {
     ) -> crate::model::Result<()> {
         if self.definitions.entities.len() != crate::templates::expand(authored).entities.len()
             || self.definitions.entities.len() > crate::model::MAX_ENTITIES
-            || self.definitions.ability_catalog != authored.ability_catalog
             || self.definitions.meshes != authored.meshes
             || self.definitions.collision_meshes != authored.collision_meshes
             || self.definitions.interactions != authored.interactions
@@ -239,9 +238,6 @@ impl RuntimeWorld {
                 n.target = None;
             }
         }
-        probe.ability_catalog.attributes.bases.retain(|b| {
-            names.contains(&b.entity) || probe.npc_templates.iter().any(|t| t.id == b.entity)
-        });
         probe.validate_inner(false)?;
         for (id, p) in &self.placements {
             let index = self

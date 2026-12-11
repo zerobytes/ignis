@@ -113,11 +113,6 @@ impl App {
             .entities
             .iter()
             .find(|a| a.body == Some(crate::model::BodyKind::Player))?;
-        // A flat ability on the key keeps it.
-        let flat = player.abilities.as_ref().map_or(0, |a| a.grants.len());
-        if slot > 0 && usize::from(slot) <= flat {
-            return None;
-        }
         let actor = player.id.clone();
         let operation = if slot == 0 {
             if release {
@@ -580,7 +575,6 @@ impl ApplicationHandler for App {
                                     event_loop.exit();
                                 }
                                 KeyCode::KeyR => self.command(Command::ReconnectMultiplayer),
-                                KeyCode::KeyX => self.command(Command::CancelMultiplayerAbility),
                                 KeyCode::Digit1
                                 | KeyCode::Digit2
                                 | KeyCode::Digit3
@@ -595,13 +589,8 @@ impl ApplicationHandler for App {
                                         KeyCode::Digit5 => 5,
                                         _ => 6,
                                     };
-                                    let (grant, programs) = {
-                                        let service = self.service.lock().unwrap();
-                                        (service.remote_grant(slot), service.remote_programs())
-                                    };
-                                    let spatial =
-                                        grant == Some(crate::abilities::Selection::Spatial);
-                                    if grant.is_none() && programs {
+                                    let programs = self.service.lock().unwrap().remote_programs();
+                                    if programs {
                                         let cursor = match (self.cursor, &self.window) {
                                             (Some([x, y]), Some(window)) => {
                                                 let size = window.inner_size();
@@ -620,26 +609,6 @@ impl ApplicationHandler for App {
                                             target: None,
                                             point: None,
                                             cursor,
-                                        });
-                                    } else if spatial {
-                                        if let (Some([x, y]), Some(window)) =
-                                            (self.cursor, &self.window)
-                                        {
-                                            let size = window.inner_size();
-                                            self.command(Command::UseMultiplayerAbilityAt {
-                                                slot,
-                                                x,
-                                                y,
-                                                width: size.width,
-                                                height: size.height,
-                                                plane_y: None,
-                                            });
-                                        }
-                                    } else {
-                                        self.command(Command::UseMultiplayerAbility {
-                                            slot,
-                                            target: None,
-                                            aim: None,
                                         });
                                     }
                                 }
@@ -876,80 +845,7 @@ impl ApplicationHandler for App {
                             | KeyCode::Digit5
                             | KeyCode::Digit6
                             | KeyCode::KeyX => {
-                                let command = {
-                                    let service = self.service.lock().unwrap();
-                                    let e = &service.engine;
-                                    e.scene
-                                        .entities
-                                        .iter()
-                                        .find(|a| a.body == Some(crate::model::BodyKind::Player))
-                                        .and_then(|player| {
-                                            if code == KeyCode::KeyX {
-                                                let entity = e
-                                                    .scene
-                                                    .entities
-                                                    .iter()
-                                                    .position(|a| a.id == player.id)
-                                                    .unwrap();
-                                                let slot = e.simulation.actors.slot(entity);
-                                                e.simulation.abilities.state.casts[slot as usize]
-                                                    .map(|c| Command::CancelAbility {
-                                                        actor: player.id.clone(),
-                                                        execution_id: c.id,
-                                                    })
-                                            } else {
-                                                let slot = match code {
-                                                    KeyCode::Digit1 => 1,
-                                                    KeyCode::Digit2 => 2,
-                                                    KeyCode::Digit3 => 3,
-                                                    KeyCode::Digit4 => 4,
-                                                    KeyCode::Digit5 => 5,
-                                                    _ => 6,
-                                                };
-                                                let id = player
-                                                    .abilities
-                                                    .as_ref()?
-                                                    .grants
-                                                    .get(slot - 1)?;
-                                                let definition = e
-                                                    .scene
-                                                    .ability_catalog
-                                                    .abilities
-                                                    .iter()
-                                                    .find(|d| d.id == *id)?;
-                                                if definition.selection
-                                                    == crate::abilities::Selection::Spatial
-                                                {
-                                                    let [x, y] = self.cursor?;
-                                                    let size = self.window.as_ref()?.inner_size();
-                                                    return Some(Command::AimAbilityAt {
-                                                        actor: player.id.clone(),
-                                                        slot: slot as u8,
-                                                        x,
-                                                        y,
-                                                        width: size.width,
-                                                        height: size.height,
-                                                        plane_y: e
-                                                            .simulation
-                                                            .position(&player.id)?[1],
-                                                    });
-                                                }
-                                                Some(Command::ActivateAbility {
-                                                    actor: player.id.clone(),
-                                                    slot: slot as u8,
-                                                    target: if definition.selection
-                                                        == crate::abilities::Selection::SelfActor
-                                                    {
-                                                        None
-                                                    } else {
-                                                        e.selected_id().map(str::to_owned)
-                                                    },
-                                                })
-                                            }
-                                        })
-                                };
-                                // Without a flat ability on the key, the player's programs.
-                                if let Some(c) = command.or_else(|| self.program_key(code, false)) {
+                                if let Some(c) = self.program_key(code, false) {
                                     self.command(c);
                                 }
                             }

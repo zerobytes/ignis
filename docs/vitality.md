@@ -1,8 +1,8 @@
 # Vitalidade, dano, cura e morte (EAF-39)
 
-EAF-58 acrescenta [ressurreição explícita](resurrection.md), life_index e eventos de retorno. Cura normal continua rejeitando mortos; os limites de morte terminal descritos abaixo documentam o recorte original EAF-39.
+EAF-58 acrescenta ressurreição explícita, life_index e eventos de retorno. Cura normal continua rejeitando mortos; os limites de morte terminal descritos abaixo documentam o recorte original EAF-39.
 
-Contrato aprovado antes da implementação. Vitalidade é um componente opcional de ator, independente de grants e pools de habilidades. O executor de habilidades aplica dano/cura tipados com os mesmos custos, condições e commits usados por jogador e NPC. Cena/replay27; cenas anteriores continuam carregando sem vitalidade. Nenhuma dependência nova.
+Contrato aprovado antes da implementação. Vitalidade é um componente opcional de ator. Desde2026-12-11 dano e cura chegam pelos programas e pelo pipeline de influência ([influência](influence.md)), com a vida como barra. Cena/replay27; cenas anteriores continuam carregando sem vitalidade. Nenhuma dependência nova.
 
 ## Dados e autoria
 
@@ -17,7 +17,7 @@ Efeitos adicionados ao catálogo:
 
 Amount é positivo, até10^12, na unidade inteira da vitalidade do destinatário. Não há conversão automática entre escalas de atores. O projeto deve padronizar escalas quando deseja magnitudes equivalentes entre destinatários. Dano satura em0; cura satura no máximo. Cada recibo mantém requested/applied e `vitality: {kind, before, after, excess}`. Applied e excess são magnitudes positivas; kind distingue operação. Efeitos genéricos de recurso continuam usando deltas com sinal.
 
-Autoria via `upsert` ou `edit_scene`, incluindo `set_ability_catalog` no mesmo lote; validação precede qualquer mudança. Edição/load/reset/undo/redo recompilam estado a partir do documento. Morte durante partida não altera `initial`, configuração enabled, IDs ou o documento salvo.
+Autoria via `upsert` ou `edit_scene`; validação precede qualquer mudança. Edição/load/reset/undo/redo recompilam estado a partir do documento. Morte durante partida não altera `initial`, configuração enabled, IDs ou o documento salvo.
 
 ## Transação e ordem
 
@@ -39,7 +39,7 @@ Outros NPCs não consultam o estado global de morte para descartar memória. Enq
 
 ## Inspeção, replay e performance
 
-`inspect_vitality` retorna atores com units/maximum/scale/life e eventos de morte. `inspect` inclui o mesmo estado; `inspect_abilities` inclui recibos de dano/cura e causas de falha/cancelamento. `inspect_npcs` mostra phase dead e IDs em known_dead quando observados. Inspeção global é ferramenta de diagnóstico, distinta do conhecimento individual dos NPCs.
+`inspect_vitality` retorna atores com units/maximum/scale/life e eventos de morte. `inspect` inclui o mesmo estado; os recibos de dano/cura ficam no `inspect` da influência. `inspect_npcs` mostra phase dead e IDs em known_dead quando observados. Inspeção global é ferramenta de diagnóstico, distinta do conhecimento individual dos NPCs.
 
 Runtime usa arrays de9 atores, IDs compilados, inteiros e enums. A transação copia9 estados vitais além da matriz de recursos existente. Sem JSON/parsing por efeito. Anel de256 mortes pré-alocado e recibos de habilidades limitados; inspeção fria serializa JSON. Desativação física acontece uma vez por ator, evitando acordar cadáveres a cada tick. Custos mantidos e checklist em [performance.md](performance.md).
 

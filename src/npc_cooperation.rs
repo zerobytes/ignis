@@ -199,39 +199,6 @@ pub enum Phase {
     Suspended,
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
-pub struct SupportLease {
-    pub group: u16,
-    pub actor: u16,
-    pub source: Reference,
-    pub source_life: u64,
-    pub target: u16,
-    pub target_instance: Reference,
-    pub target_life: u64,
-    pub execution: u64,
-    pub expires_at: u64,
-}
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
-pub struct SupportDecision {
-    pub group: u16,
-    pub source: Reference,
-    pub target: Reference,
-    pub target_life: u64,
-    pub reserved_by: Reference,
-    pub allowed: bool,
-    pub score: i32,
-}
-#[derive(Clone, Copy)]
-pub(crate) struct SupportCandidate {
-    pub group: u16,
-    pub source: u16,
-    pub source_instance: Reference,
-    pub target: u16,
-    pub target_instance: Reference,
-    pub target_life: u64,
-    pub score: i32,
-    pub existing: bool,
-}
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
 pub struct State {
     pub request: u64,

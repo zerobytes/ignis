@@ -8,13 +8,12 @@ pub const MAX_SERIAL: u64 = (1u64 << 62) - 1;
 #[derive(Clone, Copy)]
 pub enum Domain {
     Manual = 0,
-    Ability = 1,
     Footstep = 2,
-    /// Sounds of ability programs (stimuli).
+    /// Sounds of programs (stimuli).
     Program = 3,
 }
 /// Interleave namespaces without reusing IDs when a counter passes its old30bit lane.
-/// Initial IDs remain compatible with the previous manual/ability/footstep ranges.
+/// Lane 1 belonged to the retired flat abilities and stays unused.
 pub fn event_id(domain: Domain, serial: u64) -> u64 {
     assert!(serial <= MAX_SERIAL, "validated noise identity budget");
     ((serial >> 30) << 32) | ((domain as u64) << 30) | (serial & ((1 << 30) - 1))

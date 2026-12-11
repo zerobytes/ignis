@@ -1,11 +1,8 @@
-use crate::{
-    abilities::{Aim, Outcome},
-    physics::Input,
-};
+use crate::physics::Input;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use subtle::ConstantTimeEq;
-pub const VERSION: u16 = 6;
+pub const VERSION: u16 = 7;
 pub const OPERATIONS: usize = 16;
 pub const RESULTS: usize = 64;
 pub const INPUT_TTL_MS: u64 = 250;
@@ -45,19 +42,7 @@ pub struct Movement {
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, schemars::JsonSchema, PartialEq)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Intent {
-    Activate {
-        slot: u8,
-        target: Option<Target>,
-    },
-    Aim {
-        slot: u8,
-        aim: Aim,
-    },
-    Cancel {
-        execution: u64,
-    },
-    /// Press (or release) a program control slot of the session's actor
-    /// (version 6). The host resolves it as a local `use` would, aimed at
+    /// Press (or release) a program control slot of the session's actor. The host resolves it as a local `use` would, aimed at
     /// `target` or `point` when given.
     Program {
         slot: u8,
@@ -81,26 +66,16 @@ pub struct Operation {
 pub enum Status {
     Received,
     Queued,
-    Started {
-        execution: Option<u64>,
-    },
-    Resolved {
-        outcome: Outcome,
-        execution: Option<u64>,
-    },
     Rejected {
         reason: Rejection,
     },
     /// A program operation entered the host's programs queue; its outcome
-    /// shows in the owner's program HUD and events (version 6).
+    /// shows in the owner's program HUD and events.
     Accepted,
 }
 impl Status {
     pub fn terminal(&self) -> bool {
-        matches!(
-            self,
-            Self::Resolved { .. } | Self::Rejected { .. } | Self::Accepted
-        )
+        matches!(self, Self::Rejected { .. } | Self::Accepted)
     }
 }
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -124,12 +99,6 @@ pub struct OperationResult {
     pub tick: u64,
     pub status: Status,
 }
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Grant {
-    pub slot: u8,
-    pub id: String,
-    pub selection: crate::abilities::Selection,
-}
 fn alive_default() -> bool {
     true
 }
@@ -143,8 +112,6 @@ pub struct Welcome {
     pub secret: Secret,
     pub last_operation: u64,
     pub results: Vec<OperationResult>,
-    #[serde(default)]
-    pub grants: Vec<Grant>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OwnerView {
@@ -152,14 +119,10 @@ pub struct OwnerView {
     pub tick: u64,
     pub input_ack: u64,
     pub position: [f32; 3],
-    pub resources: Vec<(u8, i64, i64)>,
-    pub ready_at: [u64; 16],
     #[serde(default = "alive_default")]
     pub alive: bool,
-    #[serde(default)]
-    pub cast_execution: Option<u64>,
     /// The program HUD of the owned actor (bars, slots, cooldowns, charges,
-    /// statuses, inventory) in scenes with programs (version 6).
+    /// statuses, inventory) in scenes with programs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub programs: Option<serde_json::Value>,
 }

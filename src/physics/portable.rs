@@ -9,7 +9,6 @@ pub(crate) struct Saved {
     wind: Vec<super::wind::Primary>,
     world: crate::runtime_world::RuntimeWorld,
     actors: crate::targeting::Catalog,
-    abilities: crate::abilities::SavedRuntime,
     vitality: crate::vitality::State,
     npcs: BTreeMap<String, crate::perception::NpcState>,
     population: crate::population::State,
@@ -118,7 +117,6 @@ impl Simulation {
             wind: self.wind_primaries(),
             world: self.scene.clone(),
             actors: self.actors.clone(),
-            abilities: self.abilities.checkpoint(),
             vitality: self.vitality.state.clone(),
             npcs: self.npcs.clone(),
             population: self.population.clone(),
@@ -191,9 +189,6 @@ impl Saved {
         out.scene = self.world;
         out.actors = self.actors;
         out.vitality.state = self.vitality;
-        out.abilities = crate::abilities::Runtime::with_actors(&out.scene, &out.actors);
-        out.abilities
-            .restore_checkpoint(self.abilities, &out.scene, &out.actors)?;
         let expanded = crate::templates::expand(author);
         out.interactions = crate::interactions::Runtime::new(&expanded, &out.actors);
         out.interactions.state = self.interactions;

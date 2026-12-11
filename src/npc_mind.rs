@@ -175,7 +175,7 @@ pub fn role_bits(roles: &[String]) -> u8 {
     })
 }
 /// A program objective's utility from the roles its sheet declares: the best
-/// of them. No roles scores like a flat ability.
+/// of them. A program without roles scores like an attack.
 fn program_utility(traits: [i32; 9], roles: u8, injury: i32, threat: i32, need: i32) -> i32 {
     let [
         anxiety,
@@ -259,7 +259,7 @@ fn utility(
             (courage + aggression) * threat / SCALE + if uncertain { curiosity } else { 0 }
                 - (fear + caution) * injury / SCALE
         }
-        Action::UseAbility { .. } | Action::UseProgram { .. } => {
+        Action::UseProgram { .. } => {
             (courage + aggression) * threat / SCALE + concern * injury / SCALE
                 - fear * injury / SCALE
         }

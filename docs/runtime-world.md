@@ -10,7 +10,7 @@ Continuidade EAF-67: [population.md](population.md) publica retirada via MCP e r
 
 Uma entidade física só tem posição se sua instância está presente **e** seu corpo existe. Entidades sem corpo têm placement inicial próprio, também vinculado à instância. Ausência nunca recupera a posição do documento. Render, picking, observação, oclusão, colisão de projétil e seleção de área consultam presença. O snapshot de posições agora inclui também entidades sem corpo.
 
-`inspect_world` no dispatcher/MCP mostra posições presentes, tick, quantidade autorada e `dynamic_population:false`. `inspect_origins` mostra capacidade, reservas, identidade original e se o contexto está destacado. Ambos são somente leitura. `inspect_abilities` também inclui as reservas.
+`inspect_world` no dispatcher/MCP mostra posições presentes, tick, quantidade autorada e `dynamic_population:false`. É somente leitura. As origens destacadas (`inspect_origins`) saíram com o executor antigo de habilidades em2026-12-11.
 
 Cena continua no formato46; replay passa a49 porque Cast conserva definição/reserva, o estado de habilidades contém contextos e o conjunto de posições inclui placements sem corpo. Reset/load/edição válida reconstruem o mundo; erro de entrada preserva execução e autoria.
 

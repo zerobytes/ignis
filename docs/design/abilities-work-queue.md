@@ -8,8 +8,10 @@ Fila viva, em ordem. Cada item fecha como um marco:
 
 Status: `feito`, `em andamento`, `próximo` ou `na fila`.
 
-Regra até o item 7: **não mexer no sistema antigo de habilidades nem nos NPCs** (`src/abilities.rs`,
-`src/ability_policy.rs`, percepção, objetivos, mente, tática). As peças que os NPCs vão precisar são
+A fila terminou em 2026-12-11 com o item 7: os programas são o único sistema de habilidades.
+
+Regra até o item 7 (histórica): **não mexer no sistema antigo de habilidades nem nos NPCs**
+(`src/abilities.rs`, `src/ability_policy.rs`, percepção, objetivos, mente, tática). As peças que os NPCs vão precisar são
 criadas do lado das habilidades, como dados e consultas, prontas para a migração. Os conceitos vêm de
 [npc-ability-concepts.md](npc-ability-concepts.md) (seções §1 a §6).
 
@@ -38,6 +40,7 @@ criadas do lado das habilidades, como dados e consultas, prontas para a migraç�
 | 23 (item 7.3) | Mente pontuando objetivos de programa pelos papéis da ficha; tática guardando o alcance dos programas | [#30](https://github.com/zerobytes/ignis/pull/30) |
 | 24 (item 7.4) | Reviver, linha de visão, dispel com limite, requisito de barra, lançamento fixo e pose nos programas (versão 16); interações e rotinas nas barras da influência | [#32](https://github.com/zerobytes/ignis/pull/32) |
 | 25 (item 7.5) | As 36 cenas antigas e as suítes de passagem em programas; programas de modelos de NPC; recepção `scale` (influência versão 4) | [#34](https://github.com/zerobytes/ignis/pull/34) |
+| 26 (item 7.6) | Executor antigo, seus 12 comandos, intenções de rede, formato e docs removidos; protocolo 7, replay 151, checkpoint 5, save portátil 2 | [#35](https://github.com/zerobytes/ignis/pull/35) |
 
 ## Fila
 
@@ -150,7 +153,7 @@ O host simula execuções, status, slots, movimentos e variantes, e o cliente ma
 slot e recebe o HUD do dono e os corpos e formas no quadro. Ficam para depois: deixas (partículas
 e som) no cliente, predição e o planeta.
 
-### 7. Migração das habilidades antigas e da IA dos NPCs — `próximo` (por último)
+### 7. Migração das habilidades antigas e da IA dos NPCs — `feito`
 
 Marcos:
 
@@ -167,8 +170,9 @@ Marcos:
 - **7.5 — `feito`** ([programs.md](../programs.md#cenas-antigas-convertidas--marco-25)): as 36
   cenas e as suítes que usavam habilidades de passagem passam a usar programas; modelos de NPC
   recebem programas; recepção `scale` da influência para os multiplicadores de dano.
-- **7.6 — `próximo`:** remover o executor antigo, seus comandos, intenções de rede (com as suítes
-  de rede e de escala que ainda falam com ele), formato e docs. Como
+- **7.6 — `feito`** ([programs.md](../programs.md#executor-antigo-removido--marco-26)): removido o
+  executor antigo, seus comandos, intenções de rede (com as suítes de rede e de escala que ainda
+  falam com ele), formato e docs. Como
   ninguém usa a engine fora daqui, não há conversor permanente nem compatibilidade com cenas
   antigas.
 

@@ -151,14 +151,14 @@ Próximo contrato a detalhar: ações/habilidades compartilhadas entre jogador e
 
 ## Contrato de ações/habilidades preparado (EAF-37)
 
-[Estudo do runtime de referência e proposta](ability-runtime-study.md) concluído a partir de16 arquivos identificados de LandOfChaos7b97893, sem mutar aquele projeto ou incorporar GAS. Distingue autoria de294 programas de execução efetiva. Recomenda definição tipada/instância, recursos genéricos por unidades inteiras, commit atômico, cast/cancelamento/cooldown e entrega direta antes de grafo/eventos/projéteis.
+Estudo do runtime de referência e proposta concluído a partir de16 arquivos identificados de LandOfChaos7b97893, sem mutar aquele projeto ou incorporar GAS. Distingue autoria de294 programas de execução efetiva. Recomenda definição tipada/instância, recursos genéricos por unidades inteiras, commit atômico, cast/cancelamento/cooldown e entrega direta antes de grafo/eventos/projéteis.
 
 Primeiro incremento proposto: converter recursos próprios, energizar aliado observado e sinalizar por ruído, mesmos operadores/definições para jogador e NPC, configuração/inspeção/replay pelo MCP. Matriz de aceitação e limites no estudo. Números, cobrança e concorrência são contratos para alinhamento técnico; runtime/cena/replay25 permanecem inalterados. Habilidades não estão implementadas por concluir este estudo, e M08/M09 continuam parciais.
 
 
 ## Primeiro runtime de habilidades (EAF-38)
 
-Autorizado recorte A após o estudo: executor comum jogador/NPC, recursos inteiros/escala, custos/efeitos atômicos, cast/cancelamento/cooldown, condição de recurso próprio, retry e visão confirmada para alvo de NPC. Demo converter/aliado/sinal em `npc-abilities.scene.json`; comandos, limites e teste humano em [abilities.md](abilities.md). Implementação/validação automatizada e aceite humano são gates distintos. M08/M09 continuam parciais; próximo contrato é vida/morte e resolução de dano/cura, antes de projéteis/efeitos persistentes.
+Autorizado recorte A após o estudo: executor comum jogador/NPC, recursos inteiros/escala, custos/efeitos atômicos, cast/cancelamento/cooldown, condição de recurso próprio, retry e visão confirmada para alvo de NPC. Demo converter/aliado/sinal em `npc-abilities.scene.json`; comandos, limites e teste humano em abilities.md. Implementação/validação automatizada e aceite humano são gates distintos. M08/M09 continuam parciais; próximo contrato é vida/morte e resolução de dano/cura, antes de projéteis/efeitos persistentes.
 
 
 ## Vitalidade integrada às ações (EAF-39)
@@ -176,50 +176,50 @@ Recorte mantém o seletor de prioridades e o alvo sensorial existente. Ainda fal
 
 ## Movimento durante habilidades (EAF-41)
 
-EAF-40 recebeu aceite humano explícito ("ficou muito bom"). Novo recorte autorizado: free, interrupt e lock configuráveis por habilidade, executor comum, suspensão/retomada de patrulha e bloqueio aéreo incompatível diagnosticado. [Contrato e demo](cast-movement.md). Automação headless e aceite humano da demo permanecem gates separados. M08/M09 continuam parciais; não fecha canalização, entrega física/área, efeitos persistentes, triagem ou respawn.
+EAF-40 recebeu aceite humano explícito ("ficou muito bom"). Novo recorte autorizado: free, interrupt e lock configuráveis por habilidade, executor comum, suspensão/retomada de patrulha e bloqueio aéreo incompatível diagnosticado. Contrato e demo. Automação headless e aceite humano da demo permanecem gates separados. M08/M09 continuam parciais; não fecha canalização, entrega física/área, efeitos persistentes, triagem ou respawn.
 
 
 ## Entrega por projétil (EAF-42)
 
-EAF-41 recebeu aceite (“boa, pode seguir”) e foi encerrado. Próximo recorte implementado: lançamento pago, voo XYZ retilíneo sem homing e impacto posterior, compartilhados por jogador/NPC. Corpo bloqueia independentemente da elegibilidade; erro não reembolsa e morte do emissor não apaga disparos. [Contrato e limites](projectiles.md). Atirador da demo reage à visão atual para lançar, sem prever desvio nem consultar posição oculta em voo. Não acrescenta decisão de esquiva/tática do NPC. Aceite humano próprio permanece separado de automação; M08/M09 parciais, sem área/efeitos persistentes/canalização/respawn.
+EAF-41 recebeu aceite (“boa, pode seguir”) e foi encerrado. Próximo recorte implementado: lançamento pago, voo XYZ retilíneo sem homing e impacto posterior, compartilhados por jogador/NPC. Corpo bloqueia independentemente da elegibilidade; erro não reembolsa e morte do emissor não apaga disparos. Contrato e limites. Atirador da demo reage à visão atual para lançar, sem prever desvio nem consultar posição oculta em voo. Não acrescenta decisão de esquiva/tática do NPC. Aceite humano próprio permanece separado de automação; M08/M09 parciais, sem área/efeitos persistentes/canalização/respawn.
 
 
 ## Mira livre (EAF-43)
 
-EAF-42 recebeu aceite humano. Selection spatial permite ordens por direção/ponto XYZ no executor compartilhado, sem ator selecionado, mantendo NPC automático por alvo confirmado. Mira congelada no pedido, origem atual no lançamento e efeitos apenas no contato; API de cursor/plano disponível no MCP junto do teclado. Contrato/teste em [free-aim.md](free-aim.md). A habilidade espacial pode ser concedida a NPC, mas sua decisão automática baseada em pistas/antecipação requer contrato posterior; objetivos use_ability espaciais são rejeitados explicitamente. Este incremento não conclui tática, triagem, efeitos persistentes, área ou M08/M09.
+EAF-42 recebeu aceite humano. Selection spatial permite ordens por direção/ponto XYZ no executor compartilhado, sem ator selecionado, mantendo NPC automático por alvo confirmado. Mira congelada no pedido, origem atual no lançamento e efeitos apenas no contato; API de cursor/plano disponível no MCP junto do teclado. Contrato/teste em free-aim.md. A habilidade espacial pode ser concedida a NPC, mas sua decisão automática baseada em pistas/antecipação requer contrato posterior; objetivos use_ability espaciais são rejeitados explicitamente. Este incremento não conclui tática, triagem, efeitos persistentes, área ou M08/M09.
 
 
 ## Mira automática por observação (EAF-44)
 
-Continuidade autorizada após EAF-43, sem inferir confirmação de teste manual da demo anterior. `use_ability.policy.spatial_aim: observed_point` liga habilidades spatial à evidência atual, congela ponto/proveniência ao iniciar e cancela ao perder visão/identidade/alcance/condição. Aproximação opt-in usa alcance próprio. NPC vermelho e azul com modos distintos em npc-aim.scene.json; marcador pelo MCP/J. Contrato em [npc-aim.md](npc-aim.md). Não conclui antecipação, tática de esquiva/cobertura, pistas anônimas, triagem, efeitos persistentes, área ou M08/M09.
+Continuidade autorizada após EAF-43, sem inferir confirmação de teste manual da demo anterior. `use_ability.policy.spatial_aim: observed_point` liga habilidades spatial à evidência atual, congela ponto/proveniência ao iniciar e cancela ao perder visão/identidade/alcance/condição. Aproximação opt-in usa alcance próprio. NPC vermelho e azul com modos distintos em npc-aim.scene.json; marcador pelo MCP/J. Contrato em npc-aim.md. Não conclui antecipação, tática de esquiva/cobertura, pistas anônimas, triagem, efeitos persistentes, área ou M08/M09.
 
 
 ## Efeitos periódicos (EAF-45)
 
-Continuidade após EAF-44, sem inferir novo aceite manual. Agenda opcional de dano/cura/recursos, mesma entrega/executor para NPC/jogador, primeiro pulso atrasado, custo único e reaplicação refresh/independent. Morte do destinatário encerra; perder visão ou morrer a origem não remove o efeito entregue nem revela posição à IA. Demo npc-periodic, contrato [periodic-effects.md](periodic-effects.md). Automação e aceite humano separados. Efeitos persistentes agora têm este recorte; modificadores, dissipação, canalização, área, respawn e M08/M09 permanecem abertos.
+Continuidade após EAF-44, sem inferir novo aceite manual. Agenda opcional de dano/cura/recursos, mesma entrega/executor para NPC/jogador, primeiro pulso atrasado, custo único e reaplicação refresh/independent. Morte do destinatário encerra; perder visão ou morrer a origem não remove o efeito entregue nem revela posição à IA. Demo npc-periodic, contrato periodic-effects.md. Automação e aceite humano separados. Efeitos persistentes agora têm este recorte; modificadores, dissipação, canalização, área, respawn e M08/M09 permanecem abertos.
 
 
 ## Dissipação e resposta por habilidade (EAF-46)
 
-Categorias periódicas opcionais, antídotos/remoções como efeitos transacionais, entrega direta/projétil, limites/require_match e proveniência pelo MCP. NPC azul usa antídoto próprio pelo mesmo executor/retry que o jogador; não é triagem de aliados, reconhecimento geral de status ou imunidade. Contrato/demo em [dispel.md](dispel.md). Continuidade após EAF-45 não comprova novo teste manual; automação e aceite separados. Modificadores, canalização, área, respawn e integração de NPCs seguem abertos; M08/M09 parciais.
+Categorias periódicas opcionais, antídotos/remoções como efeitos transacionais, entrega direta/projétil, limites/require_match e proveniência pelo MCP. NPC azul usa antídoto próprio pelo mesmo executor/retry que o jogador; não é triagem de aliados, reconhecimento geral de status ou imunidade. Contrato/demo em dispel.md. Continuidade após EAF-45 não comprova novo teste manual; automação e aceite separados. Modificadores, canalização, área, respawn e integração de NPCs seguem abertos; M08/M09 parciais.
 
 EAF-46, extensão aprovada: proteção explícita `dispellable:false` por definição periódica, independente de categoria. Executor comum ignora protegidos no limite/require_match; self-antídoto NPC não inicia/paga por veneno apenas protegido. Demonstração: vermelho aplica veneno protegido, jogador aplica veneno removível ao azul. Não introduz classificação tática/triagem de aliados ou novos sentidos; aceite manual próprio continua separado.
 
 ## Canalização sustentada (EAF-47)
 
-Continuidade autorizada após proteção de efeitos, sem inferir novo aceite manual. Execução mantém o ator ocupado e revalida condições durante pulsos diretos; custo na entrada ou por pulso, cancelamento e políticas de movimento existentes. NPC pré-pago continua com saldo zero, perda visual encerra e guia ciano é diagnóstico. Contrato/demo em [channeling.md](channeling.md). Não conclui modificadores, área, triagem, respawn, corpo/apresentação ou M08/M09. Aceite manual próprio permanece separado.
+Continuidade autorizada após proteção de efeitos, sem inferir novo aceite manual. Execução mantém o ator ocupado e revalida condições durante pulsos diretos; custo na entrada ou por pulso, cancelamento e políticas de movimento existentes. NPC pré-pago continua com saldo zero, perda visual encerra e guia ciano é diagnóstico. Contrato/demo em channeling.md. Não conclui modificadores, área, triagem, respawn, corpo/apresentação ou M08/M09. Aceite manual próprio permanece separado.
 
 ## Interrupção externa (EAF-48)
 
-Execução atual de outro ator pode ser interrompida transacionalmente, com proteção por definição e entrega direta/projétil. NPC só consulta candidato sob visão atual e usa retry existente; sem silêncio por duração ou nova tática. Demo npc-interrupt permite interromper o roxo, comparar azul protegido e receber interrupção do vermelho. Contrato em [interrupts.md](interrupts.md). Continuidade não implica aceite manual da canalização; automação e aceite próprio separados. Área, modificadores/controle, triagem, respawn e integração permanecem abertos; M08/M09 parciais.
+Execução atual de outro ator pode ser interrompida transacionalmente, com proteção por definição e entrega direta/projétil. NPC só consulta candidato sob visão atual e usa retry existente; sem silêncio por duração ou nova tática. Demo npc-interrupt permite interromper o roxo, comparar azul protegido e receber interrupção do vermelho. Contrato em interrupts.md. Continuidade não implica aceite manual da canalização; automação e aceite próprio separados. Área, modificadores/controle, triagem, respawn e integração permanecem abertos; M08/M09 parciais.
 
 ## Atributos e buffs temporários (EAF-49)
 
-Guilherme ampliou explicitamente a abstração para atributos arbitrários por chave/operação/valor. Registro extensível bool/número, filtros/tags, duração/reaplicação e avaliação efetiva; primeiros consumidores: interrupção, dissipação de DoTs por autoria e dano recebido. NPC compartilha executor, percepção e retry; não ganhou tática de escolher buffs por contexto. Demo npc-attributes e contrato [attributes.md](attributes.md). Outros adaptadores/tipos, área, triagem, equipamentos e respawn continuam abertos. Continuidade não implica aceite manual de EAF-48; EAF-49 também tem gate humano separado. M08/M09 parciais.
+Guilherme ampliou explicitamente a abstração para atributos arbitrários por chave/operação/valor. Registro extensível bool/número, filtros/tags, duração/reaplicação e avaliação efetiva; primeiros consumidores: interrupção, dissipação de DoTs por autoria e dano recebido. NPC compartilha executor, percepção e retry; não ganhou tática de escolher buffs por contexto. Demo npc-attributes e contrato attributes.md. Outros adaptadores/tipos, área, triagem, equipamentos e respawn continuam abertos. Continuidade não implica aceite manual de EAF-48; EAF-49 também tem gate humano separado. M08/M09 parciais.
 
 EAF-50: dano composto compartilha executor de jogador/NPC, contexto perceptivo, projétil/pulso/canal. Não adiciona seleção tática de elementos ou buff; validação headless e aceite humano da demo continuam separados. Contrato em damage-components.md.
 
-EAF-51: dano causado consulta atributos do autor original no mesmo executor, inclusive NPC, com contexto por componente e momento dinâmico de impacto/pulso. Não acrescenta escolha tática de buffs/elementos; triagem, área, respawn e M08/M09 seguem parciais. Contrato em [outgoing-damage.md](outgoing-damage.md); automação e aceite físico separados.
+EAF-51: dano causado consulta atributos do autor original no mesmo executor, inclusive NPC, com contexto por componente e momento dinâmico de impacto/pulso. Não acrescenta escolha tática de buffs/elementos; triagem, área, respawn e M08/M09 seguem parciais. Contrato em outgoing-damage.md; automação e aceite físico separados.
 
 ## EAF-52 — área instantânea no executor compartilhado
 
@@ -242,7 +242,7 @@ EAF-55 recebeu aceite humano. Filtro require_dispel_match por objetivo permite p
 
 ## Ressurreição explícita — EAF-58
 
-Recorte de EAF-57 aprovado: mesmo indivíduo/corpo, recursos e cooldowns preservados, contador de vida e reativação transitória. NPC usa habilidade no cadáver do alvo explicitamente configurado com visão confirmada; observadores redescobrem por evidência, sem aviso global. [Contrato/demo](resurrection.md). Não conclui triagem/aproximação de cadáveres, spawn/despawn, savegame, NPCv1 ou M08/M09; aceite humano separado da automação.
+Recorte de EAF-57 aprovado: mesmo indivíduo/corpo, recursos e cooldowns preservados, contador de vida e reativação transitória. NPC usa habilidade no cadáver do alvo explicitamente configurado com visão confirmada; observadores redescobrem por evidência, sem aviso global. Contrato/demo. Não conclui triagem/aproximação de cadáveres, spawn/despawn, savegame, NPCv1 ou M08/M09; aceite humano separado da automação.
 
 ## Instâncias e população — estudo EAF-59
 

@@ -37,18 +37,12 @@ pub enum Action {
         point: [f32; 3],
         arrival_distance: f32,
     },
-    UseAbility {
-        slot: u8,
-        retry_ticks: u32,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        policy: Option<crate::ability_policy::Policy>,
-    },
     /// Use the program in a control slot of the NPC (programs version 15).
     UseProgram {
         slot: u8,
         retry_ticks: u32,
         #[serde(default)]
-        policy: crate::ability_policy::ProgramPolicy,
+        policy: crate::program_policy::ProgramPolicy,
     },
     Wait,
 }
@@ -61,7 +55,6 @@ pub enum Kind {
     Flee,
     Patrol,
     Guard,
-    UseAbility,
     UseProgram,
     Wait,
 }
@@ -75,7 +68,6 @@ impl Action {
             Self::Patrol => Kind::Patrol,
             Self::Guard { .. } | Self::Guard3d { .. } => Kind::Guard,
             Self::Wait => Kind::Wait,
-            Self::UseAbility { .. } => Kind::UseAbility,
             Self::UseProgram { .. } => Kind::UseProgram,
         }
     }
@@ -161,7 +153,7 @@ pub struct State {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mind: Option<crate::npc_mind::Decision>,
     pub active: Option<u8>,
-    pub ability_decisions: [crate::ability_policy::Decision; 8],
+    pub program_decisions: [crate::program_policy::Decision; 8],
     pub action: Option<Kind>,
     pub eligible_mask: u8,
     pub reason: Reason,
@@ -200,7 +192,7 @@ impl State {
         self.evidence_tick = None;
         self.resumed = false;
         self.reason = Reason::TerritoryReturn;
-        self.ability_decisions = Default::default();
+        self.program_decisions = Default::default();
     }
 
     /// First authored entry wins a priority tie. No sorting, allocation or world query.
@@ -211,31 +203,7 @@ impl State {
         visible: bool,
         tick: u64,
     ) -> Option<Action> {
-        self.select_with_abilities(config, memory, visible, tick, 0)
-    }
-    pub fn select_with_abilities(
-        &mut self,
-        config: Option<&[Objective]>,
-        memory: Option<Observation>,
-        visible: bool,
-        tick: u64,
-        ready: u16,
-    ) -> Option<Action> {
-        let mut eligible = 0;
-        if let Some(config) = config {
-            for (i, objective) in config.iter().enumerate() {
-                let available = match objective.action {
-                    Action::UseAbility { slot, .. } => {
-                        (1..=16).contains(&slot) && ready & (1 << (slot - 1)) != 0
-                    }
-                    _ => true,
-                };
-                if available {
-                    eligible |= 1 << i;
-                }
-            }
-        }
-        self.select_filtered(config, memory, visible, tick, eligible)
+        self.select_filtered(config, memory, visible, tick, u8::MAX)
     }
     pub fn select_filtered(
         &mut self,

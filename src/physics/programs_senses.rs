@@ -1,7 +1,7 @@
 //! What programs say to perception and to deciders, at runtime.
 //!
-//! Stimuli go to a bounded queue with a per-source quota, like ability noises;
-//! sensors read it in the migration. Cast movement cancels or locks charges
+//! Stimuli go to a bounded queue with a per-source quota, which NPC sensors
+//! read. Cast movement cancels or locks charges
 //! and channels; `interrupt` stops interruptible ones. The decision sheet
 //! reads everything without changing state.
 use super::*;

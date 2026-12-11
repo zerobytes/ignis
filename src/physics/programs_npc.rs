@@ -7,12 +7,12 @@
 //! channel that needs vision is cancelled when the NPC stops seeing its
 //! target. A refused activation waits `retry_ticks`.
 use super::*;
-use crate::abilities::Selection;
+use crate::targeting::TargetMode as Selection;
 use crate::perception::{ProgramOffer, ProgramSense, Source};
 use crate::programs::{Center, Evidence, Selector};
 
 /// An NPC objective using a program: index, slot, policy, retry ticks.
-type ProgramObjective = (usize, u8, crate::ability_policy::ProgramPolicy, u32);
+type ProgramObjective = (usize, u8, crate::program_policy::ProgramPolicy, u32);
 
 /// A heal target an NPC holds for its support group until `until`.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -475,7 +475,7 @@ impl Simulation {
                 else {
                     continue;
                 };
-                let decision = state.objectives.ability_decisions[i];
+                let decision = state.objectives.program_decisions[i];
                 let go = state.objectives.active == Some(i as u8) && decision.execute();
                 if offer.casting.is_some() {
                     // Frozen aim with continuous vision: stop when it is lost.

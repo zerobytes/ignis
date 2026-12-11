@@ -70,13 +70,11 @@ antiga no anel. O input continua independente e com token/vida próprios.
 | `inspect_multiplayer_controls` | seleção, revisão e operação emitida; não expõe token/segredo |
 | `select_multiplayer_target {target:{actor,life}}` | seleciona ator público atual; `null` limpa |
 | `pick_multiplayer {x,y,width,height}` | resolve o primeiro volume público no raio; chão/prop à frente impede selecionar ator |
-| `use_multiplayer_ability {slot,target?,aim?}` | usa grant do próprio dono e auto-ID; actor aceita seleção corrente, self recusa alvo externo, spatial exige aim |
-| `use_multiplayer_ability_at {slot,x,y,width,height,plane_y?}` | spatial no plano explícito ou altura atual do dono, câmera remota corrente |
-| `cancel_multiplayer_ability` | solicita cancel do execution informado pelo owner; servidor revalida |
+| `use_multiplayer_program {slot,release?,target?,point?,cursor?}` | aperta ou solta o slot de programa do próprio dono; o cursor mira no plano da altura do dono; o host revalida ([programas](programs.md)) |
 
 A janela jogável (`--window --mcp`) usa WASD/setas, Shift/Ctrl, clique esquerdo,
-1..6, X e R para os mesmos comandos. Habilidades espaciais usam cursor/plano na
-altura do dono; grants16 continuam disponíveis por MCP/API. R faz resume e
+1..6 e R para os mesmos comandos. As teclas1..6 são os slots de programa, com
+mira pelo cursor no plano da altura do dono. R faz resume e
 ressincroniza o ledger, sem repetir automaticamente ações. O editor `--editor`
 continua autoral/local e não encaminha suas teclas ao personagem remoto.
 Iniciar host/conectar/certificado seguem quic-transport.md; este incremento não

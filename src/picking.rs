@@ -127,7 +127,7 @@ pub fn point_on_plane(
         return Err(invalid("Aim plane is outside the forward camera segment"));
     }
     let position = (start + delta * t).to_array();
-    crate::abilities::Aim::Point { position }.validate()?;
+    crate::targeting::Aim::Point { position }.validate()?;
     Ok(position)
 }
 pub fn pick(

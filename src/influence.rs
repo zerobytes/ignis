@@ -44,7 +44,7 @@ pub const MAX_DEPTH: u8 = 4;
 pub const MAX_PACKETS_PER_TICK: usize = 256;
 pub const RECEIPTS: usize = 256;
 pub const EVENTS: usize = 1024;
-pub const LIMIT: i64 = crate::abilities::LIMIT;
+pub const LIMIT: i64 = crate::targeting::LIMIT;
 /// Factors are compiled to basis points (1.0 = 10000).
 pub const BP: i64 = 10_000;
 /// Default order of the transform stages; application, receipt and reactions always follow.
@@ -129,12 +129,10 @@ pub enum Storage {
     /// Kept by the influence runtime (any entity, body or medium).
     #[default]
     Owned,
-    /// Adapter over the actor's existing `vitality` (death, revival and the
-    /// ability executor keep their contracts). Capacity, initial and scale come
-    /// from the vitality component.
+    /// Adapter over the actor's existing `vitality` (death and revival keep
+    /// their contracts). Capacity, initial and scale come from the vitality
+    /// component.
     Vitality,
-    /// Adapter over an ability resource pool of the actor (mana, energy).
-    Resource { resource: String },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
@@ -772,18 +770,6 @@ impl Document {
                                 compiled.bars[b as usize].id
                             )));
                         }
-                        Storage::Resource { resource }
-                            if !scene
-                                .ability_catalog
-                                .resources
-                                .iter()
-                                .any(|r| r.id == *resource) =>
-                        {
-                            return Err(invalid(format!(
-                                "Influence bar {}: unknown ability resource {resource}",
-                                compiled.bars[b as usize].id
-                            )));
-                        }
                         _ => {}
                     }
                 }
@@ -1026,11 +1012,7 @@ impl Compiled {
                 })
                 && b.thresholds
                     .iter()
-                    .all(|t| label(&t.id) && (0..=LIMIT).contains(&t.value))
-                && match &b.storage {
-                    Storage::Resource { resource } => label(resource),
-                    _ => true,
-                };
+                    .all(|t| label(&t.id) && (0..=LIMIT).contains(&t.value));
             if !ok {
                 return Err(invalid(format!(
                     "Bar {}: unique ID, scale1..1000000, owned bars need capacity1..1e12 and initial0..capacity, adapters take capacity/initial/rate from their source, thresholds<=8 within0..1e12",
