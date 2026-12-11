@@ -17,6 +17,7 @@ Usage:
     python3 scripts/show_demo.py movement   # hook, swing, glide, swim and mount (program-movement)
     python3 scripts/show_demo.py items      # inventory, equipped sword, arrows, building (program-items)
     python3 scripts/show_demo.py cues       # particles, sounds and animation labels on program events (program-cues)
+    python3 scripts/show_demo.py aim        # aim sources: camera, arrow, lock-on, cursor, socket, memory, lead, ricochet (program-aim)
 
 Options: --binary PATH (default target/debug/ignis), --pace SECONDS (scale of the
 pauses, default 1), --check (no window: step the clock instead of waiting and
@@ -608,6 +609,64 @@ def movement(show):
         show.wait(0.5)
 
 
+def aim(show):
+    scene = "examples/program-aim.scene.json"
+    camera = [0, 16, -12], [0, 0, 6]
+
+    def ray(origin, toward):
+        d = [t - o for o, t in zip(origin, toward)]
+        return {"origin": origin, "direction": d}
+
+    def health(*ids):
+        v = show.call("inspect_vitality")["actors"]
+        print("  vida:", ", ".join(f"{i} {v[i]['units']}" for i in ids), flush=True)
+
+    a = lambda **op: show.program(op="activate", actor="jogador", **op)
+    show.scene(scene, "a) câmera: o que está sob a retícula, saindo do jogador", *camera)
+    a(program="reticula", view=ray([0, 5, -6], [-6, 0.9, 10]))  # a câmera olha para o alvo
+    show.wait(1.5)
+    health("alvo")
+    show.scene(scene, "b) seta do jogo, independente da câmera (analógico, seta desenhada)", *camera)
+    a(program="seta", direction=[0, 0, 1], view=ray([0, 5, -6], [-6, 0.9, 10]))  # a câmera olha para outro lado
+    show.wait(1.5)
+    health("boneco", "alvo")
+    show.scene(scene, "c) trava no ator: o orbe acompanha o corredor em voo", *camera)
+    a(program="trava", target="corredor")
+    show.wait(3)
+    health("corredor")
+    show.scene(scene, "d) cursor projetado no mundo: explosão onde o ponteiro toca o chão", *camera)
+    a(program="cursor", pointer=ray([0, 16, -12], [-6, 0, 10]))
+    show.wait(0.5)
+    health("alvo")
+    show.scene(scene, "e) socket: raio saindo do cano, para a frente do corpo", *camera)
+    a(program="cano")
+    show.wait(0.5)
+    health("boneco")
+    show.scene(scene, "g) interceptação: a flecha mira à frente do corredor", *camera)
+    show.wait(1)
+    a(program="lider", target="corredor")
+    show.wait(2.5)
+    health("corredor")
+    show.scene(scene, "h) ricochete: o eco sai refletido da parede; o estilhaço, pela normal", *camera)
+    a(program="ricochete", direction=[-1, 0, 0.6])
+    show.wait(2)
+    health("estatua")
+    show.scene(scene, "f) última posição conhecida: a sentinela ataca onde viu o jogador", *camera)
+    show.wait(1)  # a sentinela vê o jogador
+    show.call("set_input", input={"x": 0, "z": 1})
+    show.wait(1)  # o jogador vai para trás do pilar
+    show.call("set_input", input={"x": 0, "z": 0})
+    show.program(op="activate", actor="sentinela", program="memoria", target="jogador")
+    show.wait(0.5)
+    health("jogador")
+    show.scene(scene, "acompanhada: o feixe segue a câmera que o jogo manda a cada momento", *camera)
+    a(program="feixe", view=ray([0, 5, -6], [-6, 0.9, 10]))
+    show.wait(1)
+    show.program(op="aim", actor="jogador", program="feixe", view=ray([0, 5, -6], [0, 0.9, 8]))
+    show.wait(1)
+    health("alvo", "boneco")
+
+
 def ice(show):
     show.scene("examples/influence-ice-cube.scene.json", "cubos de gelo: humano, homem das neves e cavaleiro",
                [4, 3, -9], [4, 0.9, 0])
@@ -620,14 +679,14 @@ def ice(show):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("demo", choices=["links", "programs", "ice", "sources", "controls", "flight", "reactions", "values", "melee", "shooting", "summons", "fields", "movement", "items", "cues", "scale", "forms", "npc", "senses", "mind", "life"])
+    parser.add_argument("demo", choices=["links", "programs", "ice", "sources", "controls", "flight", "reactions", "values", "melee", "shooting", "summons", "fields", "movement", "items", "cues", "scale", "forms", "npc", "senses", "mind", "life", "aim"])
     parser.add_argument("--binary", type=Path, default=ROOT / "target/debug/ignis")
     parser.add_argument("--pace", type=float, default=1.0)
     parser.add_argument("--check", action="store_true", help="no window; step the clock instead")
     args = parser.parse_args()
     show = Show(args.binary.resolve(), not args.check, args.pace)
     try:
-        {"links": links, "programs": programs, "ice": ice, "sources": sources, "controls": controls, "flight": flight, "reactions": reactions, "values": values, "melee": melee, "shooting": shooting, "summons": summons, "fields": fields, "movement": movement, "items": items, "cues": cues, "scale": scale, "forms": forms, "npc": npc, "senses": senses, "mind": mind, "life": life}[args.demo](show)
+        {"links": links, "programs": programs, "ice": ice, "sources": sources, "controls": controls, "flight": flight, "reactions": reactions, "values": values, "melee": melee, "shooting": shooting, "summons": summons, "fields": fields, "movement": movement, "items": items, "cues": cues, "scale": scale, "forms": forms, "npc": npc, "senses": senses, "mind": mind, "life": life, "aim": aim}[args.demo](show)
         print("fim", flush=True)
         if not args.check:
             time.sleep(3 * args.pace)

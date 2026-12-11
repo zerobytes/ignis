@@ -540,6 +540,7 @@ impl Simulation {
                             tick: Some(aim.tick),
                         }),
                         chain: 0,
+                        inputs: Default::default(),
                     },
                     NpcRequest {
                         actor: e.id.clone(),

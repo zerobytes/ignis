@@ -139,6 +139,7 @@ impl Simulation {
                     tick: Some(tick),
                 }),
                 chain: 0,
+                inputs: Default::default(),
             });
         }
         self.programs.passives = now;
@@ -395,6 +396,7 @@ impl Simulation {
                         tick: Some(tick),
                     }),
                     chain: t.chain + 1,
+                    inputs: Default::default(),
                 });
             }
         }
@@ -464,6 +466,7 @@ impl Simulation {
                     tick: Some(tick),
                 }),
                 chain: chain + 1,
+                inputs: Default::default(),
             });
         }
     }

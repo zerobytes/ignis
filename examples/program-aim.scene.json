@@ -1,0 +1,1086 @@
+{
+ "version": 142,
+ "name": "program-aim",
+ "npc_capacity": 16,
+ "camera": {
+  "position": [
+   0,
+   16,
+   -12
+  ],
+  "target": [
+   0,
+   0,
+   6
+  ],
+  "fov_degrees": 60.0
+ },
+ "light": {
+  "direction": [
+   -0.5,
+   -1.0,
+   -0.3
+  ],
+  "ambient": 0.32
+ },
+ "entities": [
+  {
+   "id": "floor",
+   "name": "floor",
+   "transform": {
+    "position": [
+     0,
+     -0.25,
+     6
+    ],
+    "size": [
+     60,
+     0.5,
+     60
+    ]
+   },
+   "color": [
+    0.13,
+    0.19,
+    0.25
+   ],
+   "body": "fixed"
+  },
+  {
+   "id": "parede",
+   "name": "parede",
+   "transform": {
+    "position": [
+     -12,
+     2,
+     4
+    ],
+    "size": [
+     0.5,
+     4,
+     24
+    ]
+   },
+   "color": [
+    0.35,
+    0.35,
+    0.4
+   ],
+   "body": "fixed"
+  },
+  {
+   "id": "pilar",
+   "name": "pilar",
+   "transform": {
+    "position": [
+     2,
+     1.5,
+     1.5
+    ],
+    "size": [
+     1.5,
+     3,
+     1.5
+    ]
+   },
+   "color": [
+    0.4,
+    0.4,
+    0.45
+   ],
+   "body": "fixed"
+  },
+  {
+   "id": "jogador",
+   "name": "jogador",
+   "transform": {
+    "position": [
+     0,
+     0.9,
+     0
+    ],
+    "size": [
+     0.6,
+     1.8,
+     0.6
+    ]
+   },
+   "color": [
+    0.15,
+    0.55,
+    1.0
+   ],
+   "body": "player",
+   "vitality": {
+    "initial": 100,
+    "maximum": 100,
+    "scale": 1
+   },
+   "faction": "herois",
+   "locomotion": {
+    "walk": {
+     "speed": 3.0,
+     "noise_multiplier": 0.5
+    },
+    "sneak": {
+     "speed": 1.0,
+     "noise_multiplier": 0.1
+    },
+    "run": {
+     "speed": 5.0,
+     "noise_multiplier": 1.2
+    }
+   }
+  },
+  {
+   "id": "alvo",
+   "name": "alvo",
+   "transform": {
+    "position": [
+     -6,
+     0.9,
+     10
+    ],
+    "size": [
+     0.6,
+     1.8,
+     0.6
+    ]
+   },
+   "color": [
+    0.9,
+    0.8,
+    0.2
+   ],
+   "body": "npc",
+   "npc": {
+    "objectives": [
+     {
+      "priority": 1,
+      "when": "always",
+      "action": {
+       "kind": "wait"
+      }
+     }
+    ],
+    "surface": "floor",
+    "speed": 2.0,
+    "stop_distance": 1.0,
+    "enabled": true,
+    "awareness": {
+     "mode": "perceptive",
+     "vision_range": 4.0,
+     "fov_degrees": 150.0,
+     "initial_facing_degrees": 0.0,
+     "memory_ticks": 600,
+     "search_ticks": 120,
+     "search_turn_degrees_per_second": 90.0,
+     "hearing": {
+      "range": 12.0
+     }
+    }
+   },
+   "vitality": {
+    "initial": 100,
+    "maximum": 100,
+    "scale": 1
+   },
+   "faction": "orcs"
+  },
+  {
+   "id": "boneco",
+   "name": "boneco",
+   "transform": {
+    "position": [
+     0,
+     0.9,
+     8
+    ],
+    "size": [
+     0.6,
+     1.8,
+     0.6
+    ]
+   },
+   "color": [
+    0.8,
+    0.4,
+    0.3
+   ],
+   "body": "npc",
+   "npc": {
+    "objectives": [
+     {
+      "priority": 1,
+      "when": "always",
+      "action": {
+       "kind": "wait"
+      }
+     }
+    ],
+    "surface": "floor",
+    "speed": 2.0,
+    "stop_distance": 1.0,
+    "enabled": true,
+    "awareness": {
+     "mode": "perceptive",
+     "vision_range": 4.0,
+     "fov_degrees": 150.0,
+     "initial_facing_degrees": 0.0,
+     "memory_ticks": 600,
+     "search_ticks": 120,
+     "search_turn_degrees_per_second": 90.0,
+     "hearing": {
+      "range": 12.0
+     }
+    }
+   },
+   "vitality": {
+    "initial": 100,
+    "maximum": 100,
+    "scale": 1
+   },
+   "faction": "orcs"
+  },
+  {
+   "id": "corredor",
+   "name": "corredor",
+   "transform": {
+    "position": [
+     -6,
+     0.9,
+     16
+    ],
+    "size": [
+     0.6,
+     1.8,
+     0.6
+    ]
+   },
+   "color": [
+    0.5,
+    0.5,
+    0.9
+   ],
+   "body": "npc",
+   "npc": {
+    "objectives": [
+     {
+      "priority": 0,
+      "when": "always",
+      "action": {
+       "kind": "patrol"
+      }
+     }
+    ],
+    "surface": "floor",
+    "speed": 3.0,
+    "stop_distance": 1.0,
+    "enabled": true,
+    "awareness": {
+     "mode": "perceptive",
+     "vision_range": 4.0,
+     "fov_degrees": 150.0,
+     "initial_facing_degrees": 0.0,
+     "memory_ticks": 600,
+     "search_ticks": 120,
+     "search_turn_degrees_per_second": 90.0,
+     "hearing": {
+      "range": 12.0
+     }
+    },
+    "patrol": {
+     "route": {
+      "kind": "points",
+      "points": [
+       [
+        -8.0,
+        16.0
+       ],
+       [
+        8.0,
+        16.0
+       ]
+      ]
+     },
+     "traversal": "loop",
+     "wait_ticks": 0,
+     "travel_ticks": 1800,
+     "retry_ticks": 180,
+     "arrival_distance": 0.25
+    }
+   },
+   "vitality": {
+    "initial": 100,
+    "maximum": 100,
+    "scale": 1
+   },
+   "faction": "orcs"
+  },
+  {
+   "id": "sentinela",
+   "name": "sentinela",
+   "transform": {
+    "position": [
+     5,
+     0.9,
+     -3
+    ],
+    "size": [
+     0.6,
+     1.8,
+     0.6
+    ]
+   },
+   "color": [
+    0.85,
+    0.25,
+    0.25
+   ],
+   "body": "npc",
+   "npc": {
+    "objectives": [
+     {
+      "priority": 1,
+      "when": "always",
+      "action": {
+       "kind": "wait"
+      }
+     }
+    ],
+    "surface": "floor",
+    "speed": 2.0,
+    "stop_distance": 1.0,
+    "enabled": true,
+    "awareness": {
+     "mode": "perceptive",
+     "vision_range": 14.0,
+     "fov_degrees": 150.0,
+     "initial_facing_degrees": -90.0,
+     "memory_ticks": 600,
+     "search_ticks": 120,
+     "search_turn_degrees_per_second": 90.0,
+     "hearing": {
+      "range": 12.0
+     }
+    }
+   },
+   "vitality": {
+    "initial": 100,
+    "maximum": 100,
+    "scale": 1
+   },
+   "faction": "orcs"
+  },
+  {
+   "id": "estatua",
+   "name": "estatua",
+   "transform": {
+    "position": [
+     -8,
+     0.9,
+     9.3
+    ],
+    "size": [
+     0.6,
+     1.8,
+     0.6
+    ]
+   },
+   "color": [
+    0.6,
+    0.6,
+    0.6
+   ],
+   "body": "npc",
+   "npc": {
+    "objectives": [
+     {
+      "priority": 1,
+      "when": "always",
+      "action": {
+       "kind": "wait"
+      }
+     }
+    ],
+    "surface": "floor",
+    "speed": 2.0,
+    "stop_distance": 1.0,
+    "enabled": true,
+    "awareness": {
+     "mode": "perceptive",
+     "vision_range": 4.0,
+     "fov_degrees": 150.0,
+     "initial_facing_degrees": 0.0,
+     "memory_ticks": 600,
+     "search_ticks": 120,
+     "search_turn_degrees_per_second": 90.0,
+     "hearing": {
+      "range": 12.0
+     }
+    }
+   },
+   "vitality": {
+    "initial": 100,
+    "maximum": 100,
+    "scale": 1
+   },
+   "faction": "orcs"
+  }
+ ],
+ "faction_relations": [
+  {
+   "from": "herois",
+   "to": "orcs",
+   "attitude": "hostile"
+  },
+  {
+   "from": "orcs",
+   "to": "herois",
+   "attitude": "hostile"
+  }
+ ],
+ "spatial_network": {
+  "nodes": [],
+  "links": []
+ },
+ "mechanics": {
+  "version": 2,
+  "body_templates": [
+   {
+    "id": "bola",
+    "tags": [
+     "projetil"
+    ],
+    "representation": "point",
+    "shape": {
+     "kind": "sphere",
+     "radius": 0.1
+    },
+    "mass_kg": 0.2,
+    "gravity_scale": 0.0,
+    "remove_on_impact": true,
+    "lifetime_ticks": 240,
+    "color": [
+     1,
+     0.5,
+     0.2
+    ]
+   },
+   {
+    "id": "orbe",
+    "tags": [
+     "projetil"
+    ],
+    "representation": "point",
+    "shape": {
+     "kind": "sphere",
+     "radius": 0.1
+    },
+    "mass_kg": 0.2,
+    "gravity_scale": 0.0,
+    "remove_on_impact": true,
+    "lifetime_ticks": 240,
+    "color": [
+     0.6,
+     0.3,
+     1.0
+    ]
+   },
+   {
+    "id": "flecha",
+    "tags": [
+     "projetil"
+    ],
+    "representation": "point",
+    "shape": {
+     "kind": "sphere",
+     "radius": 0.1
+    },
+    "mass_kg": 0.2,
+    "gravity_scale": 0.0,
+    "remove_on_impact": true,
+    "lifetime_ticks": 240,
+    "color": [
+     0.9,
+     0.85,
+     0.6
+    ]
+   },
+   {
+    "id": "estilhaco",
+    "tags": [
+     "projetil"
+    ],
+    "representation": "point",
+    "shape": {
+     "kind": "sphere",
+     "radius": 0.1
+    },
+    "mass_kg": 0.2,
+    "gravity_scale": 0.0,
+    "remove_on_impact": true,
+    "lifetime_ticks": 240,
+    "color": [
+     0.8,
+     0.8,
+     0.8
+    ]
+   }
+  ],
+  "sockets": [
+   {
+    "entity": "jogador",
+    "name": "cano",
+    "offset": [
+     0.2,
+     0.4,
+     0.5
+    ]
+   }
+  ]
+ },
+ "influence": {
+  "version": 1,
+  "natures": [
+   "fogo",
+   "arcano",
+   "perfuracao"
+  ],
+  "bars": [
+   {
+    "id": "vida",
+    "storage": {
+     "kind": "vitality"
+    }
+   }
+  ],
+  "profiles": [
+   {
+    "id": "ser",
+    "bars": [
+     "vida"
+    ],
+    "default_bar": "vida"
+   }
+  ],
+  "holders": [
+   {
+    "subject": {
+     "kind": "entity",
+     "id": "jogador"
+    },
+    "profile": "ser"
+   },
+   {
+    "subject": {
+     "kind": "entity",
+     "id": "alvo"
+    },
+    "profile": "ser"
+   },
+   {
+    "subject": {
+     "kind": "entity",
+     "id": "boneco"
+    },
+    "profile": "ser"
+   },
+   {
+    "subject": {
+     "kind": "entity",
+     "id": "corredor"
+    },
+    "profile": "ser"
+   },
+   {
+    "subject": {
+     "kind": "entity",
+     "id": "sentinela"
+    },
+    "profile": "ser"
+   },
+   {
+    "subject": {
+     "kind": "entity",
+     "id": "estatua"
+    },
+    "profile": "ser"
+   }
+  ]
+ },
+ "programs": {
+  "version": 17,
+  "programs": [
+   {
+    "id": "reticula",
+    "range": 60,
+    "stages": [
+     {
+      "id": "tiro",
+      "select": {
+       "kind": "direction"
+      },
+      "aim": {
+       "source": "camera",
+       "reticle": true
+      },
+      "carrier": {
+       "kind": "body",
+       "template": "bola",
+       "speed": {
+        "kind": "literal",
+        "value": 25
+       },
+       "offset": [
+        0,
+        0.3,
+        0
+       ]
+      },
+      "effects": [
+       {
+        "kind": "influence",
+        "components": [
+         {
+          "natures": [
+           "fogo"
+          ],
+          "polarity": "subtract",
+          "amount": {
+           "kind": "literal",
+           "value": 10
+          }
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "seta",
+    "range": 60,
+    "stages": [
+     {
+      "id": "tiro",
+      "select": {
+       "kind": "direction"
+      },
+      "aim": {
+       "source": "direction"
+      },
+      "carrier": {
+       "kind": "body",
+       "template": "bola",
+       "speed": {
+        "kind": "literal",
+        "value": 25
+       },
+       "offset": [
+        0,
+        0.3,
+        0
+       ]
+      },
+      "effects": [
+       {
+        "kind": "influence",
+        "components": [
+         {
+          "natures": [
+           "fogo"
+          ],
+          "polarity": "subtract",
+          "amount": {
+           "kind": "literal",
+           "value": 10
+          }
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "trava",
+    "range": 60,
+    "stages": [
+     {
+      "id": "orbe",
+      "select": {
+       "kind": "direction"
+      },
+      "aim": {
+       "source": "actor",
+       "turn_degrees_per_second": 240
+      },
+      "follow": true,
+      "carrier": {
+       "kind": "body",
+       "template": "orbe",
+       "speed": {
+        "kind": "literal",
+        "value": 9
+       },
+       "offset": [
+        0,
+        0.3,
+        0
+       ]
+      },
+      "effects": [
+       {
+        "kind": "influence",
+        "components": [
+         {
+          "natures": [
+           "arcano"
+          ],
+          "polarity": "subtract",
+          "amount": {
+           "kind": "literal",
+           "value": 15
+          }
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "cursor",
+    "range": 60,
+    "stages": [
+     {
+      "id": "explosao",
+      "select": {
+       "kind": "query",
+       "shape": {
+        "kind": "sphere",
+        "radius": 1.5
+       },
+       "center": "point",
+       "filter": {
+        "relation": "hostile",
+        "max_targets": 8
+       }
+      },
+      "aim": {
+       "source": "cursor"
+      },
+      "effects": [
+       {
+        "kind": "influence",
+        "components": [
+         {
+          "natures": [
+           "fogo"
+          ],
+          "polarity": "subtract",
+          "amount": {
+           "kind": "literal",
+           "value": 12
+          }
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "cano",
+    "range": 60,
+    "stages": [
+     {
+      "id": "tiro",
+      "select": {
+       "kind": "direction"
+      },
+      "aim": {
+       "source": "socket",
+       "socket": "cano"
+      },
+      "carrier": {
+       "kind": "ray",
+       "range": 30
+      },
+      "effects": [
+       {
+        "kind": "influence",
+        "components": [
+         {
+          "natures": [
+           "perfuracao"
+          ],
+          "polarity": "subtract",
+          "amount": {
+           "kind": "literal",
+           "value": 8
+          }
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "memoria",
+    "range": 60,
+    "stages": [
+     {
+      "id": "chuva",
+      "select": {
+       "kind": "query",
+       "shape": {
+        "kind": "sphere",
+        "radius": 2
+       },
+       "center": "point",
+       "filter": {
+        "relation": "hostile",
+        "max_targets": 8
+       }
+      },
+      "aim": {
+       "source": "last_known"
+      },
+      "effects": [
+       {
+        "kind": "influence",
+        "components": [
+         {
+          "natures": [
+           "fogo"
+          ],
+          "polarity": "subtract",
+          "amount": {
+           "kind": "literal",
+           "value": 9
+          }
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "lider",
+    "range": 60,
+    "stages": [
+     {
+      "id": "tiro",
+      "select": {
+       "kind": "direction"
+      },
+      "aim": {
+       "source": "intercept",
+       "speed": 15
+      },
+      "carrier": {
+       "kind": "body",
+       "template": "flecha",
+       "speed": {
+        "kind": "literal",
+        "value": 15
+       },
+       "offset": [
+        0,
+        0.3,
+        0
+       ]
+      },
+      "effects": [
+       {
+        "kind": "influence",
+        "components": [
+         {
+          "natures": [
+           "perfuracao"
+          ],
+          "polarity": "subtract",
+          "amount": {
+           "kind": "literal",
+           "value": 10
+          }
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "ricochete",
+    "range": 60,
+    "stages": [
+     {
+      "id": "tiro",
+      "select": {
+       "kind": "direction"
+      },
+      "aim": {
+       "source": "direction"
+      },
+      "carrier": {
+       "kind": "body",
+       "template": "bola",
+       "speed": {
+        "kind": "literal",
+        "value": 20
+       },
+       "offset": [
+        0,
+        0.3,
+        0
+       ]
+      },
+      "next": [
+       "eco",
+       "estilhaco"
+      ]
+     },
+     {
+      "id": "eco",
+      "when": {
+       "kind": "impact",
+       "hit": "surface"
+      },
+      "aim": {
+       "source": "reflect"
+      },
+      "carrier": {
+       "kind": "ray",
+       "range": 25
+      },
+      "effects": [
+       {
+        "kind": "influence",
+        "components": [
+         {
+          "natures": [
+           "fogo"
+          ],
+          "polarity": "subtract",
+          "amount": {
+           "kind": "literal",
+           "value": 10
+          }
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "id": "estilhaco",
+      "when": {
+       "kind": "impact",
+       "hit": "surface"
+      },
+      "aim": {
+       "source": "normal"
+      },
+      "carrier": {
+       "kind": "body",
+       "template": "estilhaco",
+       "speed": {
+        "kind": "literal",
+        "value": 12
+       },
+       "offset": [
+        0,
+        0.3,
+        0
+       ]
+      }
+     }
+    ]
+   },
+   {
+    "id": "feixe",
+    "range": 60,
+    "stages": [
+     {
+      "id": "pulso",
+      "when": {
+       "kind": "pulse"
+      },
+      "select": {
+       "kind": "direction"
+      },
+      "aim": {
+       "source": "camera",
+       "reticle": true
+      },
+      "follow": true,
+      "carrier": {
+       "kind": "ray",
+       "range": 40
+      },
+      "effects": [
+       {
+        "kind": "influence",
+        "components": [
+         {
+          "natures": [
+           "arcano"
+          ],
+          "polarity": "subtract",
+          "amount": {
+           "kind": "literal",
+           "value": 3
+          }
+         }
+        ]
+       }
+      ]
+     }
+    ],
+    "activation": {
+     "kind": "channel",
+     "pulse_ticks": 15,
+     "max_ticks": 240
+    }
+   }
+  ],
+  "grants": [
+   {
+    "entity": "jogador",
+    "programs": [
+     "reticula",
+     "seta",
+     "trava",
+     "cursor",
+     "cano",
+     "lider",
+     "ricochete",
+     "feixe"
+    ]
+   },
+   {
+    "entity": "sentinela",
+    "programs": [
+     "memoria"
+    ]
+   }
+  ],
+  "controls": [
+   {
+    "entity": "jogador",
+    "slots": [
+     "reticula",
+     "seta",
+     "trava",
+     "cursor",
+     "cano",
+     "lider"
+    ]
+   }
+  ]
+ }
+}
