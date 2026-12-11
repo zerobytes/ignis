@@ -1,0 +1,82 @@
+# Criaturas: esqueleto semântico e locomoção reativa
+
+Etapa 1 do sistema de criaturas (desenho completo no documento de design do
+projeto). Uma criatura é um **plano de corpo semântico** ligado a um rig: partes
+de tipos registrados (`pelvis`, `spine`, `neck`, `head`, `limb`, `tail`, `wing`,
+`ear`, `jaw`, `digits`, `appendage`), cada uma com os ossos que ocupa,
+parâmetros e comportamentos. Nada no runtime conhece nomes de ossos humanos:
+uma `tail` funciona num cão, num dragão ou num humanoide, e o que muda é o
+parâmetro do comportamento.
+
+## Formato
+
+`Scene.creatures` (cena 145) guarda documentos `creature::Document` versão 1;
+`Entity.creature` aponta um jogador ou NPC para um deles. Uma entidade com
+criatura não usa `avatar`: a criatura substitui a caixa e a apresentação antiga.
+
+```json
+{"version":1,"id":"human","asset":"creation_body","reference_height":1.8,
+ "parts":[
+  {"id":"pelvis","kind":"pelvis","bones":["root"]},
+  {"id":"spine","kind":"spine","parent":"pelvis","bones":["spine05","spine04","spine03","spine02","spine01"],
+   "behaviors":[{"kind":"level","params":{"slope":0.3,"max_degrees":12}},{"kind":"breathe"}]},
+  {"id":"head","kind":"head","parent":"spine","bones":["head"],"behaviors":[{"kind":"look"}]},
+  {"id":"leg_l","kind":"limb","parent":"pelvis","side":"left",
+   "bones":["upperleg01_L","lowerleg01_L","foot_L"],"params":{"role":"support","pole":[0,0,-1]}}
+ ],
+ "gaits":[
+  {"name":"idle","clip":"los_idle","speed":0},
+  {"name":"walk","clip":"los_walk","speed":1.6,"stride":1.44,
+   "contacts":[{"part":"leg_l","stance":[0,0.6]},{"part":"leg_r","stance":[0.5,0.1]}]}
+ ],
+ "attachments":[{"asset":"eye_L","bone":"head"}]}
+```
+
+- `limb` tem três ossos (raiz, meio, ponta) e `role` `support`, `free` ou `wing`.
+  O lado de dobra (`pole`), a altura da sola e o eixo normal saem da pose de
+  repouso; `footprint`, `clearance`, `reach` e `step` são ajustáveis.
+- Marchas (`gaits`) em velocidade crescente; a primeira com `speed: 0` é a
+  postura parada. `stride` é a distância de um ciclo; `contacts` diz em que
+  fração do ciclo cada membro de apoio está no chão.
+- A validação recusa ossos que não descendem do pai, ossos repetidos entre
+  partes, tipos e comportamentos não registrados e contatos em membros que não
+  são de apoio.
+
+## Comando `creature` (MCP e editor)
+
+| Operação | Efeito |
+| --- | --- |
+| `inspect` | tipos de parte e comportamentos registrados, documentos, atores |
+| `template` | plano base (`humanoid`, `quadruped`) para copiar e ligar |
+| `rig_summary` | hierarquia, posições de repouso e lados do rig de um asset |
+| `validate` | compila um documento sem mudar a cena |
+| `put` / `remove` | edição de cena com desfazer |
+| `report` | estado atual de um ator: marchas, fase, pés plantados, eventos de passo |
+
+Fluxo pensado para IA: `rig_summary` → `template` → preencher os ossos →
+`validate` → `put` → `report` com a cena rodando.
+
+## Pipeline por quadro (visual, fora da simulação)
+
+1. Velocidade medida pelo deslocamento real do corpo; mistura de marchas por
+   velocidade; fase única avançada pela distância percorrida (sem patinar).
+2. Direção suave com limite de giro; NPC parado usa a direção da percepção.
+3. Comportamentos de postura (`level`, `look`, `breathe`, `counterbalance`).
+4. Apoios: pé em apoio fica preso ao chão do mundo, revalidado por sondagem; o
+   pé em balanço prevê onde vai pousar e passa por cima de calcanhar e ponta
+   (quinas de degrau, pedras). Parado, um pé longe de onde a pose quer
+   reposiciona com um passo curto.
+5. A pélvis desce só o que a perna precisa para alcançar; IK de dois ossos.
+6. Comportamentos secundários (`spring`, `wag`) e eventos de passo.
+
+Comportamentos e tipos de parte são registros nomeados
+(`creature::registry::register`), como os programas.
+
+## Limites desta etapa
+
+- Clipes ainda são os procedurais do jogo; importar clipes (glTF/BVH) é a
+  próxima etapa, junto com o quadrúpede.
+- A apresentação antiga (`avatar`, IK de `avatar_support`) segue para quem não
+  usa criatura; será removida quando os jogos migrarem.
+- Escalada, transpor muro e equilíbrio ficam para a etapa de ações de
+  travessia.

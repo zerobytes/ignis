@@ -1,5 +1,6 @@
 mod avatar_support;
 mod checkpoint;
+mod creature;
 mod gameplay;
 pub(crate) mod granular;
 pub(crate) mod influence;
