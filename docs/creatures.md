@@ -51,7 +51,7 @@ criatura não usa `avatar`: a criatura substitui a caixa e a apresentação anti
 | `rig_summary` | hierarquia, posições de repouso e lados do rig de um asset |
 | `validate` | compila um documento sem mudar a cena |
 | `put` / `remove` | edição de cena com desfazer |
-| `report` | estado atual de um ator: marchas, fase, pés plantados, eventos de passo |
+| `report` | estado atual de um ator: marchas, fase, pés plantados, folga de cada sola ao chão (`contacts`), eventos de passo |
 
 Fluxo pensado para IA: `rig_summary` → `template` → preencher os ossos →
 `validate` → `put` → `report` com a cena rodando.
@@ -67,7 +67,14 @@ Fluxo pensado para IA: `rig_summary` → `template` → preencher os ossos →
    (quinas de degrau, pedras). Parado, um pé longe de onde a pose quer
    reposiciona com um passo curto.
 5. A pélvis desce só o que a perna precisa para alcançar; IK de dois ossos.
-6. Comportamentos secundários (`spring`, `wag`) e eventos de passo.
+   Quando o controlador sobe ou desce o corpo de um degrau num tick, quadris e
+   pés ficam onde estavam no mundo e a pélvis se acomoda.
+6. Contato: o contorno real da sola (vértices mais baixos do pé e dedos na
+   pose de repouso) é testado contra o mundo depois do IK. Nenhum ponto fica
+   abaixo do chão sob ele; um pé apoiado que paira desce até o chão. A busca
+   de apoio desloca o pouso ao longo da passada para a sola caber inteira num
+   piso (fora da quina, longe do espelho do degrau).
+7. Comportamentos secundários (`spring`, `wag`) e eventos de passo.
 
 Comportamentos e tipos de parte são registros nomeados
 (`creature::registry::register`), como os programas.
