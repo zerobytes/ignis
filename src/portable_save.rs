@@ -5,7 +5,7 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use std::io::{Read, Write};
-pub const VERSION: u16 = 1;
+pub const VERSION: u16 = 2;
 pub const MAX_BYTES: usize = 128 * 1024 * 1024;
 const HEADER: usize = 50;
 const MAGIC: &[u8; 8] = b"IGNISPSV";

@@ -164,51 +164,6 @@ impl Controls {
     pub fn issued(&mut self, id: u64) {
         self.issued = self.issued.max(id);
     }
-    pub fn use_ability(
-        &mut self,
-        state: &State,
-        slot: u8,
-        target: Option<Target>,
-        aim: Option<crate::abilities::Aim>,
-    ) -> Result<Operation> {
-        self.sync(state);
-        let grant = state
-            .grants
-            .iter()
-            .find(|g| g.slot == slot)
-            .ok_or_else(|| invalid("Unknown remote granted slot"))?;
-        use crate::abilities::Selection;
-        let intent = match grant.selection {
-            Selection::SelfActor => {
-                if target.is_some() || aim.is_some() {
-                    return Err(invalid("Self ability takes no external target or aim"));
-                }
-                Intent::Activate { slot, target: None }
-            }
-            Selection::Actor => {
-                if aim.is_some() {
-                    return Err(invalid("Actor ability takes no spatial aim"));
-                }
-                let target = target
-                    .or(self.selected)
-                    .ok_or_else(|| invalid("Select a remote character"))?;
-                Self::target(state, target)?;
-                Intent::Activate {
-                    slot,
-                    target: Some(target),
-                }
-            }
-            Selection::Spatial => {
-                if target.is_some() {
-                    return Err(invalid("Spatial ability takes no actor target"));
-                }
-                let aim = aim.ok_or_else(|| invalid("Spatial ability requires explicit aim"))?;
-                aim.validate()?;
-                Intent::Aim { slot, aim }
-            }
-        };
-        self.prepare_operation(state, intent)
-    }
     pub fn inspect(&self) -> serde_json::Value {
         serde_json::json!({"held":self.held.is_some(),"revision":self.revision,"selected":self.selected,"last_issued_operation":self.issued,"mode":self.mode()})
     }

@@ -31,7 +31,6 @@ impl Engine {
             || e.body != Some(BodyKind::Player)
             || e.character_controller.is_none()
             || !e.geometry.is_box()
-            || e.abilities.is_some()
             || e.vitality.is_some()
             || e.avatar.is_some()
             || e.footsteps.is_some()
@@ -46,7 +45,6 @@ impl Engine {
             || !self.controls.state.bindings.is_empty()
             || self.input != Input::default()
             || !self.noises.is_empty()
-            || !self.ability_inputs.is_empty()
             || !self.population_inputs.is_empty()
         {
             return Err(invalid(

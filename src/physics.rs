@@ -90,7 +90,6 @@ pub struct Simulation {
     pub actors: crate::targeting::Catalog,
     pub population: crate::population::State,
     pub generators: crate::generators::State,
-    pub abilities: crate::abilities::Runtime,
     pub vitality: crate::vitality::Runtime,
     pub footsteps: crate::footsteps::Footsteps,
     pub patrols: BTreeMap<String, crate::patrol::State>,
@@ -111,7 +110,6 @@ pub struct Simulation {
     contact_instances: Vec<Option<crate::identity::Reference>>,
     contact_slots: Vec<usize>,
     players: Vec<PlayerDrive>,
-    ability_ready: Vec<u16>,
     deactivated_actors: crate::actor_set::ActorSet,
     contacts: Vec<(usize, usize)>,
     next_contacts: Vec<(usize, usize)>,
@@ -133,7 +131,6 @@ impl Simulation {
         let actor_count = actors.actors.len();
         let triggers = crate::trigger::Runtime::new(scene, &actors);
         let world = crate::runtime_world::RuntimeWorld::new(scene, &actors);
-        let abilities = crate::abilities::Runtime::with_actors(scene, &actors);
         let vitality = crate::vitality::Runtime::with_actors(scene, &actors);
         let interactions = crate::interactions::Runtime::new(scene, &actors);
         let routines = crate::npc_routines::Runtime::new(scene, &interactions);
@@ -163,7 +160,6 @@ impl Simulation {
             generators: crate::generators::State::new(scene, &actors),
             actors,
             population: Default::default(),
-            abilities,
             vitality,
             passages: crate::passages::Runtime::new(scene),
             mobility: crate::mobility::Runtime::new(scene),
@@ -233,7 +229,6 @@ impl Simulation {
                     .filter(|e| e.body == Some(BodyKind::Player))
                     .count(),
             ),
-            ability_ready: vec![0; actor_count],
             deactivated_actors: crate::actor_set::ActorSet::EMPTY,
             contacts: Vec::new(),
             next_contacts: Vec::new(),
@@ -549,7 +544,6 @@ impl Simulation {
                     scene: &self.scene,
                     actors: &self.actors,
                     vitality: &self.vitality,
-                    abilities: &self.abilities,
                     influence: &self.influence,
                 };
                 let state = self.npcs.get_mut(&e.id).unwrap();
@@ -1015,8 +1009,6 @@ impl Simulation {
         }
         self.mobility.install(&self.scene, e);
         self.footsteps.install(&self.scene, index);
-        self.abilities
-            .install_actor(&self.scene, &self.actors, actor, template as usize);
         self.insert_body(index, position);
         self.influence_adopt_spawn(&id, template as usize);
         if self.programs.is_active()
@@ -1027,16 +1019,9 @@ impl Simulation {
         self.positions_before_step.insert(id, position);
         Ok((actor, reference))
     }
-    #[cfg(test)]
-    pub(crate) fn remove_for_test(&mut self, id: &str) {
-        let index = self.scene.entities.iter().position(|e| e.id == id).unwrap();
-        self.remove_entity(index);
-    }
     pub(crate) fn remove_entity(&mut self, index: usize) {
         let actor = self.actors.slot(index);
         if (actor as usize) < crate::targeting::MAX_ACTORS {
-            self.abilities
-                .detach_origin(&self.actors, &self.vitality, actor, self.tick);
             self.vitality.state.actors[actor as usize] = None;
             self.deactivated_actors.remove(actor as usize);
         }
@@ -1215,41 +1200,30 @@ impl Simulation {
         self.step_with_noises(input, &[]);
     }
     pub fn step_with_noises(&mut self, input: Input, noises: &[crate::noise::Noise]) {
-        self.step_with_commands(input, noises, &[]);
-    }
-    pub fn step_with_commands(
-        &mut self,
-        input: Input,
-        noises: &[crate::noise::Noise],
-        entries: &[crate::abilities::Entry],
-    ) {
-        self.step_with_population(input, noises, entries, &[]);
+        self.step_with_population(input, noises, &[]);
     }
     pub(crate) fn step_with_population(
         &mut self,
         input: Input,
         noises: &[crate::noise::Noise],
-        entries: &[crate::abilities::Entry],
         population: &[crate::population::Entry],
     ) {
-        self.step_with_controls(input, &[], noises, entries, population);
+        self.step_with_controls(input, &[], noises, population);
     }
     pub(crate) fn step_with_controls(
         &mut self,
         input: Input,
         controls: &[Option<Input>],
         noises: &[crate::noise::Noise],
-        entries: &[crate::abilities::Entry],
         population: &[crate::population::Entry],
     ) {
-        self.step_with_inspection(input, controls, noises, entries, population, None);
+        self.step_with_inspection(input, controls, noises, population, None);
     }
     pub(crate) fn step_with_inspection(
         &mut self,
         input: Input,
         controls: &[Option<Input>],
         noises: &[crate::noise::Noise],
-        entries: &[crate::abilities::Entry],
         population: &[crate::population::Entry],
         inspection: Option<crate::engine::inspection_flight::Motion>,
     ) {
@@ -1309,43 +1283,8 @@ impl Simulation {
                 }));
         }
         let positions = &position_snapshot;
-        self.abilities
-            .state
-            .motion
-            .fill(crate::abilities::MotionSample::default());
-        for (a, &index) in self.actors.actors.iter().enumerate() {
-            if !positions.contains_key(&self.scene.entities[index as usize].id) {
-                continue;
-            }
-            let entity = &self.scene.entities[index as usize];
-            self.abilities.state.motion[a].speed_squared = self.bodies[self.handles[&entity.id]]
-                .linvel()
-                .norm_squared();
-            let drive = player_input(input, controls, a, self.players.len());
-            self.abilities.state.motion[a].requested =
-                entity.body == Some(BodyKind::Player) && (drive.x != 0. || drive.z != 0.);
-            self.abilities.state.motion[a].lock_supported = self
-                .mobility
-                .states
-                .get(&entity.id)
-                .is_none_or(|m| m.can_lock_movement(&self.scene.spatial_network));
-        }
-        let mut ready = std::mem::take(&mut self.ability_ready);
-        self.abilities.fill_ready_masks(self.tick, &mut ready);
         let program_sense = self.program_sense();
-        // Program sounds join the ability noises; stealth muffles footsteps.
-        let program_noises: Option<Vec<crate::noise::Noise>> = program_sense
-            .as_ref()
-            .filter(|s| !s.sounds.is_empty())
-            .map(|s| {
-                self.abilities
-                    .state
-                    .noises
-                    .iter()
-                    .chain(&s.sounds)
-                    .copied()
-                    .collect()
-            });
+        // Stealth muffles footsteps.
         let quiet_steps: Option<Vec<crate::noise::Noise>> = program_sense
             .as_ref()
             .filter(|s| !s.perception.is_empty())
@@ -1373,18 +1312,12 @@ impl Simulation {
             crate::perception::Sensors {
                 lives: &self.vitality.state.lives,
                 actors: &self.actors,
-                ability_ready: &ready,
-                ability_policy: Some(crate::perception::AbilityContext {
-                    runtime: &self.abilities,
-                    health: &self.vitality.state.actors,
-                }),
+                health: Some(&self.vitality.state.actors),
                 dead: self.vitality.dead_mask(),
                 stimuli: crate::perception::Stimuli {
                     manual: noises,
                     automatic: quiet_steps.as_deref().unwrap_or(&self.footsteps.pending),
-                    abilities: program_noises
-                        .as_deref()
-                        .unwrap_or(&self.abilities.state.noises),
+                    programs: program_sense.as_ref().map_or(&[], |s| &s.sounds),
                 },
             },
             Some(&self.combat_spatial),
@@ -1394,20 +1327,6 @@ impl Simulation {
         if let Some(sense) = &program_sense {
             self.npc_programs(sense);
         }
-        self.ability_ready = ready;
-        self.abilities.step(
-            crate::abilities::World {
-                scene: &self.scene,
-                spatial: Some(&self.combat_spatial),
-                vitality: &mut self.vitality,
-                influence: &mut self.influence,
-                actors: &self.actors,
-                positions,
-                npcs: &self.npcs,
-                tick: self.tick,
-            },
-            entries,
-        );
         // Consume every lifecycle transition, including death followed by revival in this tick.
         let changed = self.vitality.state.died_this_tick | self.vitality.state.revived_this_tick;
         for (a, &index) in self.actors.actors.iter().enumerate() {
@@ -1469,8 +1388,7 @@ impl Simulation {
         self.interactions
             .cleanup(&self.actors, &self.vitality, self.tick);
         self.process_routines(positions);
-        let locks = self.abilities.movement_locks()
-            | self.interactions.movement_locks(&self.actors)
+        let locks = self.interactions.movement_locks(&self.actors)
             | self.program_movement_locks();
         for (a, &index) in self.actors.actors.iter().enumerate() {
             if !positions.contains_key(&self.scene.entities[index as usize].id) {
@@ -1921,30 +1839,8 @@ impl Simulation {
                         }
                     }
                 }
-                let v = self.bodies[self.handles[&entity.id]].linvel();
-                self.abilities.state.motion[a].requested = (self.avatar_motion_enabled
-                    && self
-                        .presentation
-                        .motion
-                        .get(&entity.id)
-                        .is_some_and(|m| m.last_tick == self.tick && m.intended != [0.; 2]))
-                    || if let Some(state) = self.character_controllers.get(&entity.id) {
-                        if state.airborne {
-                            v.x != 0. || v.y != 0. || v.z != 0.
-                        } else {
-                            state.requested_velocity != [0.; 2]
-                        }
-                    } else if npc.mobility.is_some() {
-                        v.x != 0. || v.z != 0.
-                    } else {
-                        self.velocities
-                            .get(&entity.id)
-                            .is_some_and(|v| v[0] != 0. || v[1] != 0.)
-                    };
             }
         }
-        self.abilities
-            .interrupt_movement(&self.scene, &self.actors, self.tick);
         // Inspection owns only this living player's kinematic target for this step.
         // Disable its collider during noclip and restore before public post-step state.
         let inspection_restore = inspection.and_then(|m| {
@@ -2038,25 +1934,6 @@ impl Simulation {
         let at = self.tick_profile.record(4, at);
         self.granular_after_step();
         let at = self.tick_profile.record(5, at);
-        for (a, &index) in self.actors.actors.iter().enumerate() {
-            if !positions.contains_key(&self.scene.entities[index as usize].id) {
-                continue;
-            }
-            let entity = &self.scene.entities[index as usize];
-            let body = &self.bodies[self.handles[&entity.id]];
-            let after: [f32; 3] = (*body.translation()).into();
-            let displacement = glam::Vec3::from(after) - glam::Vec3::from(positions[&entity.id]);
-            self.abilities.state.motion[a].speed_squared = body
-                .linvel()
-                .norm_squared()
-                .max(displacement.length_squared() / (FIXED_DT * FIXED_DT));
-        }
-        self.abilities
-            .interrupt_movement(&self.scene, &self.actors, self.tick);
-        self.abilities.state.persistent_areas.sync_centers(|actor| {
-            let id = self.actors.id(&self.scene, actor);
-            (*self.bodies[self.handles[id]].translation()).into()
-        });
         self.triggers.update(self.tick, &self.actors, |id| {
             (*self.bodies[self.handles[id]].translation()).into()
         });

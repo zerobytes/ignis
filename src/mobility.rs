@@ -259,16 +259,6 @@ impl State {
     pub fn die(&mut self) {
         self.stop_for("actor_dead");
     }
-    pub(crate) fn can_lock_movement(&self, network: &Network) -> bool {
-        let mode = self
-            .connector
-            .map(|c| c.mode)
-            .or_else(|| self.edge.map(|i| network.links[i as usize].mode));
-        mode.is_none_or(|mode| mode == Mode::Walk)
-            && self
-                .flight
-                .is_none_or(|f| Vec3::from(f.velocity).length_squared() < 0.0001)
-    }
     pub(crate) fn pause_ground_for_cast(&mut self) {
         if self.edge.is_some() || self.connector.is_some() {
             self.started_tick = self.started_tick.saturating_add(1);

@@ -108,7 +108,7 @@ pub struct NpcState {
     pub targeting: crate::targeting::Selection,
     pub knowledge: crate::recognition::Knowledge,
     #[serde(default)]
-    pub support: crate::ability_policy::Support,
+    pub support: crate::program_policy::Support,
     pub sound_attention: crate::sound_attention::State,
     pub objectives: crate::objectives::State,
     pub territory: crate::territory::State,
@@ -473,7 +473,7 @@ fn observe(
 pub struct Stimuli<'a> {
     pub manual: &'a [crate::noise::Noise],
     pub automatic: &'a [crate::noise::Noise],
-    pub abilities: &'a [crate::noise::Noise],
+    pub programs: &'a [crate::noise::Noise],
 }
 
 /// Filter audible impulses before selecting the strongest; ties prefer the later command.
@@ -491,7 +491,7 @@ fn hear(
     spatial: Option<&crate::combat_spatial::Index>,
 ) -> Option<Observation> {
     use crate::sound_attention::Reason;
-    if stimuli.manual.is_empty() && stimuli.automatic.is_empty() && stimuli.abilities.is_empty() {
+    if stimuli.manual.is_empty() && stimuli.automatic.is_empty() && stimuli.programs.is_empty() {
         state.sound_attention.reason = Reason::NoStimuli;
         return None;
     }
@@ -512,7 +512,7 @@ fn hear(
     for noise in stimuli
         .automatic
         .iter()
-        .chain(stimuli.abilities)
+        .chain(stimuli.programs)
         .chain(stimuli.manual)
     {
         if noise.emitter_instance == Some(listener_instance) {
@@ -631,7 +631,7 @@ pub fn update_with_noises(
         Stimuli {
             manual: noises,
             automatic: &[],
-            abilities: &[],
+            programs: &[],
         },
     );
 }
@@ -647,7 +647,6 @@ pub fn update_with_stimuli(
 ) {
     let actors = crate::targeting::Catalog::new(scene);
     let lives = vec![0; actors.actors.len()];
-    let ability_ready = vec![0; actors.actors.len()];
     update_with_context(
         scene,
         positions,
@@ -659,8 +658,7 @@ pub fn update_with_stimuli(
             lives: &lives,
             stimuli,
             actors: &actors,
-            ability_ready: &ability_ready,
-            ability_policy: None,
+            health: None,
             dead: crate::actor_set::ActorSet::EMPTY,
         },
     );
@@ -670,7 +668,7 @@ pub fn update_with_stimuli(
 /// without touching the world.
 #[derive(Debug, Clone)]
 pub(crate) struct ProgramOffer {
-    pub selection: crate::abilities::Selection,
+    pub selection: crate::targeting::TargetMode,
     /// A root query around the caster: decide on a target, activate without it.
     pub area: bool,
     pub range: f32,
@@ -829,7 +827,7 @@ fn glimpse(
 /// A `use_program` decision over this tick's accepted evidence.
 #[allow(clippy::too_many_arguments)]
 fn program_decision(
-    p: crate::ability_policy::ProgramPolicy,
+    p: crate::program_policy::ProgramPolicy,
     offer: &ProgramOffer,
     sense: &ProgramSense,
     actor: u16,
@@ -841,15 +839,14 @@ fn program_decision(
     actors: &crate::targeting::Catalog,
     dead: crate::actor_set::ActorSet,
     tick: u64,
-    previous: crate::ability_policy::Decision,
+    previous: crate::program_policy::Decision,
     territory: Option<crate::territory::Config>,
     group: Option<u16>,
 ) -> (
-    crate::ability_policy::Decision,
+    crate::program_policy::Decision,
     Option<crate::objectives::ProgramAim>,
 ) {
-    use crate::abilities::Selection;
-    use crate::ability_policy::{self as ap, Phase};
+    use crate::program_policy::{self as ap, Phase};
     use crate::programs::Evidence;
     let no = |phase| {
         (
@@ -868,10 +865,10 @@ fn program_decision(
         });
     }
     let policy = p.policy();
-    let self_only = offer.evidence == Evidence::SelfOnly || offer.selection == Selection::SelfActor;
+    let self_only = offer.evidence == Evidence::SelfOnly || offer.selection == crate::targeting::TargetMode::SelfActor;
     let terms = ap::Offer {
         selection: if self_only {
-            Selection::SelfActor
+            crate::targeting::TargetMode::SelfActor
         } else {
             offer.selection
         },
@@ -921,7 +918,7 @@ fn program_decision(
             }
             if let Some(t) = p.vitality_below {
                 let Some(h) = health[actor as usize]
-                    .filter(|_| t.subject == crate::abilities::Recipient::Source)
+                    .filter(|_| t.subject == crate::program_policy::Recipient::Source)
                 else {
                     return no(Phase::MissingVitality);
                 };
@@ -1012,17 +1009,13 @@ fn program_decision(
         });
     (decision, aim)
 }
-pub struct AbilityContext<'a> {
-    pub runtime: &'a crate::abilities::Runtime,
-    pub health: &'a [Option<crate::vitality::Health>],
-}
 pub struct Sensors<'a> {
     pub lives: &'a [u64],
-    pub ability_policy: Option<AbilityContext<'a>>,
+    /// Vitality by actor slot, for program decisions and the mind.
+    pub health: Option<&'a [Option<crate::vitality::Health>]>,
     pub dead: crate::actor_set::ActorSet,
     pub stimuli: Stimuli<'a>,
     pub actors: &'a crate::targeting::Catalog,
-    pub ability_ready: &'a [u16],
 }
 pub fn update_with_context(
     scene: &Scene,
@@ -1064,8 +1057,7 @@ pub(crate) fn update_with_spatial(
         lives,
         stimuli,
         actors,
-        ability_ready,
-        ability_policy,
+        health: vitality,
         dead,
     } = sensors;
     for (a, &index) in actors.actors.iter().enumerate() {
@@ -1239,113 +1231,19 @@ pub(crate) fn update_with_spatial(
         let mut eligible = u8::MAX;
         if let Some(objectives) = &config.objectives {
             for (i, objective) in objectives.iter().enumerate() {
-                let previous = state.objectives.ability_decisions[i];
-                state.objectives.ability_decisions[i] = Default::default();
-                if let crate::objectives::Action::UseAbility {
-                    slot: grant,
-                    policy: decision_policy,
-                    ..
-                } = objective.action
-                {
-                    if ability_ready[actor as usize] & (1 << (grant - 1)) == 0 {
-                        eligible &= !(1 << i);
-                        if decision_policy.is_some() {
-                            state.objectives.ability_decisions[i].phase =
-                                crate::ability_policy::Phase::Unavailable;
-                        }
-                        continue;
-                    }
-                    if let Some(p) = decision_policy {
-                        let decision = if let Some(context) = &ability_policy {
-                            let evidence = crate::ability_policy::Evidence {
-                                actor,
-                                position: positions[id],
-                                health: context.health[actor as usize],
-                                target: observation
-                                    .filter(|o| {
-                                        o.tick == tick
-                                            && o.source.is_visual()
-                                            && o.current_actor(actors).is_some()
-                                    })
-                                    .and_then(|o| {
-                                        o.actor_index.map(|target| crate::ability_policy::Target {
-                                            actor: target,
-                                            position: o.position,
-                                            health: context.health[target as usize],
-                                            relation: actors.attitude(actor, target),
-                                        })
-                                    }),
-                            };
-                            let offer = context.runtime.policy_offer(actor as usize, grant);
-                            let matches_effects = |target| {
-                                !p.require_dispel_match
-                                    || context.runtime.policy_dispel_match(
-                                        scene, actors, tick, actor, grant, target,
-                                    )
-                            };
-                            if p.allies.is_some() {
-                                let candidates = actors
-                                    .order()
-                                    .iter()
-                                    .copied()
-                                    .take(actors.actors.len())
-                                    .map(usize::from)
-                                    .filter_map(|a| {
-                                        let own = a == actor as usize;
-                                        let position = if own {
-                                            positions[id]
-                                        } else {
-                                            state.support.observations[a]?.position
-                                        };
-                                        if dead.contains(a) {
-                                            return None;
-                                        }
-                                        Some(crate::ability_policy::Target {
-                                            actor: a as u16,
-                                            position,
-                                            health: context.health[a],
-                                            relation: actors.attitude(actor, a as u16),
-                                        })
-                                    });
-                                crate::ability_policy::choose_ally(
-                                    p,
-                                    &offer,
-                                    &evidence,
-                                    previous,
-                                    candidates,
-                                    matches_effects,
-                                )
-                            } else {
-                                let mut d =
-                                    crate::ability_policy::evaluate(p, &offer, &evidence, previous);
-                                if d.eligible() && !matches_effects(d.target.unwrap()) {
-                                    d.phase = crate::ability_policy::Phase::NoMatchingEffect;
-                                }
-                                d
-                            }
-                        } else {
-                            crate::ability_policy::Decision {
-                                phase: crate::ability_policy::Phase::Unavailable,
-                                target: None,
-                            }
-                        };
-                        state.objectives.ability_decisions[i] = decision;
-                        if !decision.eligible() {
-                            eligible &= !(1 << i);
-                        }
-                    }
-                }
+                let previous = state.objectives.program_decisions[i];
+                state.objectives.program_decisions[i] = Default::default();
                 if let crate::objectives::Action::UseProgram { policy: p, .. } = objective.action {
                     let offer =
                         programs.and_then(|s| Some((s, s.offers.get(id)?.get(i)?.as_ref()?)));
-                    let (decision, aim) = match (offer, &ability_policy) {
-                        (Some((sense, offer)), Some(context)) => program_decision(
+                    let (decision, aim) = match (offer, vitality) {
+                        (Some((sense, offer)), Some(health)) => program_decision(
                             p,
                             offer,
                             sense,
                             actor,
                             positions[id],
-                            context.health,
+                            health,
                             observation,
                             active_memory,
                             &state.support.observations,
@@ -1360,14 +1258,14 @@ pub(crate) fn update_with_spatial(
                                 .map(|c| c.group),
                         ),
                         _ => (
-                            crate::ability_policy::Decision {
-                                phase: crate::ability_policy::Phase::Unavailable,
+                            crate::program_policy::Decision {
+                                phase: crate::program_policy::Phase::Unavailable,
                                 target: None,
                             },
                             None,
                         ),
                     };
-                    state.objectives.ability_decisions[i] = decision;
+                    state.objectives.program_decisions[i] = decision;
                     state.objectives.program_aims[i] = aim;
                     if !decision.eligible() {
                         eligible &= !(1 << i);
@@ -1391,9 +1289,9 @@ pub(crate) fn update_with_spatial(
                         continue;
                     };
                     roles[i] = o.roles;
-                    need[i] = state.objectives.ability_decisions[i]
+                    need[i] = state.objectives.program_decisions[i]
                         .target
-                        .and_then(|t| ability_policy.as_ref()?.health[t as usize])
+                        .and_then(|t| vitality?[t as usize])
                         .map_or(0, |h| {
                             ((h.maximum - h.units).max(0) as i128 * 10_000
                                 / h.maximum.max(1) as i128) as u16
@@ -1403,9 +1301,7 @@ pub(crate) fn update_with_spatial(
             crate::npc_mind::Context {
                 profile,
                 instance,
-                health: ability_policy
-                    .as_ref()
-                    .and_then(|c| c.health[actor as usize]),
+                health: vitality.and_then(|h| h[actor as usize]),
                 roles,
                 need,
             }
@@ -1478,17 +1374,6 @@ pub(crate) fn update_with_spatial(
         }
         // Range to close in to, and whether the target is an ally.
         let approach = match action {
-            Some(crate::objectives::Action::UseAbility {
-                slot: grant,
-                policy: Some(p),
-                ..
-            }) => ability_policy.as_ref().map(|c| {
-                (
-                    p.range(c.runtime.policy_range(actor as usize, grant))
-                        - p.approach.map_or(0., |a| a.margin),
-                    p.allies.is_some(),
-                )
-            }),
             Some(crate::objectives::Action::UseProgram { policy: p, .. }) => state
                 .objectives
                 .active
@@ -1503,9 +1388,9 @@ pub(crate) fn update_with_spatial(
         };
         if let Some((range, allies)) = approach
             && let Some(i) = state.objectives.active
-            && state.objectives.ability_decisions[i as usize].phase
-                == crate::ability_policy::Phase::Approaching
-            && let Some(target) = state.objectives.ability_decisions[i as usize].target
+            && state.objectives.program_decisions[i as usize].phase
+                == crate::program_policy::Phase::Approaching
+            && let Some(target) = state.objectives.program_decisions[i as usize].target
             && let Some(observation) = if allies {
                 state.support.observations[target as usize]
             } else {
@@ -1534,12 +1419,7 @@ pub(crate) fn update_with_spatial(
             state.objectives.evidence_tick = Some(observation.tick);
         } else if matches!(
             action,
-            Some(
-                crate::objectives::Action::UseAbility {
-                    policy: Some(_),
-                    ..
-                } | crate::objectives::Action::UseProgram { .. }
-            )
+            Some(crate::objectives::Action::UseProgram { .. })
         ) {
             state.objectives.destination = None;
             state.objectives.evidence_tick = None;
@@ -1578,8 +1458,6 @@ fn observe_support(
     let enabled = config.objectives.as_ref().is_some_and(|os| {
         os.iter().any(|o| {
             matches!(o.action,
-        crate::objectives::Action::UseAbility { policy: Some(p), .. } if p.allies.is_some())
-                || matches!(o.action,
         crate::objectives::Action::UseProgram { policy: p, .. } if p.allies.is_some())
         })
     });

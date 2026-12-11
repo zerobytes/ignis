@@ -4,11 +4,10 @@ impl Engine {
     pub(crate) fn capture_portable_save(&self) -> Result<crate::portable_save::PortableSave> {
         if self.planet_active() {
             return Err(invalid(
-                "Planet runtime primaries are not part of PSV1; refusing an incomplete save",
+                "Planet runtime primaries are not part of PSV2; refusing an incomplete save",
             ));
         }
         if self.playing
-            || self.consumed_ability_inputs != self.ability_inputs.len()
             || self.consumed_population_inputs != self.population_inputs.len()
             || self.consumed_noises != self.noises.len()
         {
@@ -36,7 +35,8 @@ impl Engine {
             mode: self.execution_mode,
             sequences: [
                 self.admission.noise,
-                self.admission.ability,
+                // Lane 1 belonged to the retired flat abilities.
+                0,
                 self.admission.population,
             ],
             manual,
@@ -55,7 +55,6 @@ impl Engine {
             candidate.baseline_tick = candidate.simulation.tick;
             candidate.baseline_sequences = saved.sequences;
             candidate.admission.noise = saved.sequences[0];
-            candidate.admission.ability = saved.sequences[1];
             candidate.admission.population = saved.sequences[2];
             candidate.recent_manual_noises = saved.manual;
             candidate.dropped_manual_noises = saved.dropped_manual;

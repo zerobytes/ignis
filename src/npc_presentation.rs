@@ -239,7 +239,7 @@ impl StateSet {
             && self.dropped_voices == 0
     }
 }
-/// Explicit public pose; no goals, cues, abilities, routines or authoring data.
+/// Explicit public pose; no goals, cues, programs, routines or authoring data.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Pose {
@@ -416,7 +416,7 @@ impl crate::physics::Simulation {
             let program_cast = self.program_casting(id);
             let phase = if self.vitality.dead(slot) {
                 Phase::Dead
-            } else if self.abilities.state.casts[slot].is_some() || program_cast.is_some() {
+            } else if program_cast.is_some() {
                 Phase::Cast
             } else if self
                 .character_controllers
@@ -444,10 +444,7 @@ impl crate::physics::Simulation {
             } else {
                 Phase::Idle
             };
-            let activity = self.abilities.state.casts[slot]
-                .map(|c| c.id)
-                .or(program_cast.map(|id| id | 1 << 63))
-                .unwrap_or(0);
+            let activity = program_cast.map_or(0, |id| id | 1 << 63);
             let changed = next.actors.get(id).is_none_or(|s| {
                 s.instance != instance
                     || s.life != life

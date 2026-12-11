@@ -1,13 +1,13 @@
-//! NPC intent over current accepted evidence; never an alternative ability executor.
+//! How an NPC decides to use a program over current accepted evidence.
 use crate::{
-    abilities::{Recipient, Selection},
     model::{Result, invalid},
-    targeting::Attitude,
+    targeting::{Attitude, TargetMode as Selection},
     vitality::Health,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+/// The flat form of a [`ProgramPolicy`] the evaluator reads.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Policy {
@@ -41,7 +41,7 @@ pub struct Support {
     pub knowledge: crate::recognition::Knowledge,
     pub observations: Vec<Option<crate::perception::Observation>>,
 }
-/// How a spatial ability obtains an automatic aim. No actor tracking in flight.
+/// How a spatial program obtains an automatic aim. No actor tracking in flight.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq)]
 #[serde(tag = "mode", rename_all = "snake_case", deny_unknown_fields)]
 pub enum SpatialAim {
@@ -53,6 +53,13 @@ impl SpatialAim {
             Self::ObservedPoint { range } => range,
         }
     }
+}
+/// Whose vitality a threshold reads: the NPC itself or its target.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Recipient {
+    Source,
+    Target,
 }
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -69,46 +76,6 @@ pub struct Approach {
 impl Policy {
     pub fn range(self, actor_range: f32) -> f32 {
         self.spatial_aim.map_or(actor_range, SpatialAim::range)
-    }
-    pub fn validate(self, version: u32, selection: Selection, range: f32) -> Result<()> {
-        if version < 28 {
-            return Err(invalid("Ability policy requires scene version 28"));
-        }
-        if (selection == Selection::Spatial) != self.spatial_aim.is_some()
-            || self.spatial_aim.is_some_and(|a| {
-                version < 32 || !a.range().is_finite() || !(0.1..=100.).contains(&a.range())
-            })
-        {
-            return Err(invalid(
-                "Automatic spatial abilities require version32 and spatial_aim observed_point range0.1..100; other selections cannot use spatial_aim",
-            ));
-        }
-        if self.allies.is_some() && (version < 44 || selection != Selection::Actor) {
-            return Err(invalid("Ally triage requires scene44 and actor selection"));
-        }
-        if self.require_dispel_match && (version < 45 || selection == Selection::Spatial) {
-            return Err(invalid(
-                "Dispel policy requires scene45 and actor/self_actor selection",
-            ));
-        }
-        let range = self.range(range);
-        if self
-            .vitality_below
-            .is_some_and(|t| !(1..=10000).contains(&t.basis_points))
-        {
-            return Err(invalid("Vitality threshold requires 1..10000 basis points"));
-        }
-        if self.approach.is_some_and(|a| {
-            selection == Selection::SelfActor
-                || !a.margin.is_finite()
-                || a.margin < 0.1
-                || a.margin > range - 0.1
-        }) {
-            return Err(invalid(
-                "Approach requires actor/spatial selection and margin between 0.1 and range minus 0.1 metres",
-            ));
-        }
-        Ok(())
     }
 }
 /// How an NPC uses a program from its control slot (`use_program`). The

@@ -90,51 +90,6 @@ impl Engine {
                 }))?;
                 Ok(self.simulation.inspect_programs())
             }
-            Op::Adapt { definition } => {
-                let d = self
-                    .scene
-                    .ability_catalog
-                    .abilities
-                    .iter()
-                    .find(|d| d.id == *definition)
-                    .ok_or_else(|| invalid(format!("Unknown ability definition {definition}")))?;
-                Ok(json!({"program": crate::programs::adapt(d)}))
-            }
-            Op::Activate {
-                actor,
-                program,
-                target,
-                ..
-            } if self.scene.programs.program(program).is_none() => {
-                // Legacy adapter: a flat definition granted to the actor runs on
-                // the existing executor, in its grant slot.
-                let slot = self
-                    .scene
-                    .entities
-                    .iter()
-                    .find(|e| e.id == *actor)
-                    .and_then(|e| e.abilities.as_ref())
-                    .and_then(|l| l.grants.iter().position(|g| g == program))
-                    .ok_or_else(|| {
-                        invalid(format!(
-                            "{program} is neither a program nor an ability granted to {actor}"
-                        ))
-                    })?;
-                let a = self.actor_slot(actor)?;
-                let t = target
-                    .as_deref()
-                    .map(|id| self.actor_slot(id))
-                    .transpose()?;
-                let mut queued = self.queue_ability(
-                    a,
-                    crate::abilities::Operation::Activate {
-                        slot: (slot + 1) as u8,
-                        target: t,
-                    },
-                )?;
-                queued["adapter"] = json!("legacy");
-                Ok(queued)
-            }
             Op::Use {
                 actor,
                 slot,
@@ -342,7 +297,14 @@ impl Engine {
             let f = glam::Vec3::from(c.target) - glam::Vec3::from(c.position);
             glam::Vec3::new(f.x, 0., f.z).normalize_or(glam::Vec3::Z)
         };
-        let direction = point
+        // A direction program aimed at an actor flies toward where it stands.
+        let toward = point.or_else(|| {
+            selected
+                .as_deref()
+                .and_then(|t| self.simulation.position(t))
+                .map(glam::Vec3::from)
+        });
+        let direction = toward
             .map(|p| glam::Vec3::new(p.x - caster.x, 0., p.z - caster.z))
             .filter(|d| d.length_squared() > 1e-6)
             .map_or(forward, |d| d.normalize());

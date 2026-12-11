@@ -1,8 +1,7 @@
 //! Influence runtime state: owned bars per holder, receipts and events.
 //!
-//! Adapter bars (vitality, ability resources) are read and written through a
-//! [`Store`], so their own contracts (death, revival, the ability transaction)
-//! remain the single source of truth.
+//! Adapter bars (vitality) are read and written through a [`Store`], so their
+//! own contracts (death, revival) remain the single source of truth.
 use super::{
     BarChange, CauseKind, Compiled, ComponentReceipt, Direction, Document, EVENTS, Event,
     EventKind, HolderRef, MAX_COMPONENTS, MAX_DEPTH, Polarity, RECEIPTS, Receipt, Storage,
@@ -290,28 +289,6 @@ impl Runtime {
                 packet,
             });
         }
-    }
-    /// Commit an owned bar value planned elsewhere (a layer charged by the ability
-    /// transaction), with its threshold events.
-    pub fn set_owned(&mut self, holder: &HolderRef, bar: u16, value: i64, tick: u64) {
-        let Some(c) = self.compiled.clone() else {
-            return;
-        };
-        if !self.ensure(holder, &NullStore) {
-            return;
-        }
-        let state = self.holders.get_mut(holder).unwrap();
-        let profile = &c.profiles[c.holders[state.holder as usize].profile as usize];
-        let Some(slot) = profile.slot(bar) else {
-            return;
-        };
-        let before = state.bars[slot];
-        if before == value {
-            return;
-        }
-        state.bars[slot] = value;
-        self.touched = true;
-        self.bar_events(tick, holder, bar, before, value, None);
     }
     /// Pay costs from a holder's bars, all or nothing: `(bar, units)` pairs,
     /// summed per bar. Not a packet: no reception, layers or receipts. Returns

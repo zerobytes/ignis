@@ -363,8 +363,7 @@ impl Registry {
             .carrier_kind("assembly", Arc::new(AssemblyKind))
             .carrier_kind("volume", Arc::new(VolumeKind { aura: false }))
             .carrier_kind("aura", Arc::new(VolumeKind { aura: true }))
-            .carrier_kind("chain", Arc::new(ChainKind))
-            .carrier_kind("legacy", Arc::new(LegacyKind));
+            .carrier_kind("chain", Arc::new(ChainKind));
         r.effect_kind("influence", Arc::new(InfluenceKind))
             .effect_kind("impulse", Arc::new(ImpulseKind))
             .effect_kind("reel", Arc::new(ReelKind))
@@ -1026,21 +1025,6 @@ impl CarrierOp for Chain {
                 Persist::None
             },
         })
-    }
-}
-
-struct LegacyKind;
-struct Legacy;
-impl CarrierKind for LegacyKind {
-    fn compile(&self, _: &serde_json::Value, _: &Scene) -> Result<Arc<dyn CarrierOp>> {
-        Ok(Arc::new(Legacy))
-    }
-}
-impl CarrierOp for Legacy {
-    fn launch(&self, _: &mut dyn World, _: &LaunchCx<'_>) -> Result<Launched> {
-        Err(invalid(
-            "The legacy carrier runs through the ability executor (activate the definition)",
-        ))
     }
 }
 

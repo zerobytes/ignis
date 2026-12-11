@@ -12,7 +12,7 @@ leitura/serde, sem consultar estado futuro. [Contrato e custos](area-selection-r
 Scene87/replay95 estende Pool<T> a periódicos64/áreas16por slot, índice de alvo
 para dissipação e IdSet local512por transação. Refresh/compactação preservam
 ordem densa; cleanup de áreas só repete após tick/morte nova nos mesmos pontos.
-[Contrato, prova e gargalo de diagnóstico de área](scheduled-source-pools.md).
+Contrato, prova e gargalo de diagnóstico de área.
 
 ## EAF-135 — entregas e contextos por fonte
 
@@ -20,7 +20,7 @@ Scene87/replay94. Projéteis usam pool denso encapsulado/indexado por slot, quot
 por fonte e teto real slots×64. Origem retida quota32por slot, leaseu16, lookup
 por referência, alocação sob demanda e captura pre-reservada65/64; coletar valida
 lease+referência e mantém buffers para reuso. Sweep reutiliza snapshot espacial e
-preserva narrowphase/TOI/ID. [Contrato, custos e limites](source-delivery-pools.md).
+preserva narrowphase/TOI/ID. Contrato, custos e limites.
 
 ## EAF-134 — índice espacial do snapshot de combate
 
@@ -972,14 +972,14 @@ A integração de rampas/controlador estudada em EAF-35 ficou para retomada post
 
 ## Habilidades — proposta anterior à implementação (EAF-37)
 
-O [estudo de habilidades](ability-runtime-study.md) compara o runtime real do LandOfChaos com as necessidades da Ignis. Recomendação: definição tipada compilada, solicitações compartilhadas jogador/NPC/MCP, execução por ticks, custos múltiplos planejados antes do débito, entrega separada dos efeitos e recibos com resultado aplicado. A referência está identificada no inventário; sua auditoria de autoria não comprova execução de gameplay.
+O estudo de habilidades compara o runtime real do LandOfChaos com as necessidades da Ignis. Recomendação: definição tipada compilada, solicitações compartilhadas jogador/NPC/MCP, execução por ticks, custos múltiplos planejados antes do débito, entrega separada dos efeitos e recibos com resultado aplicado. A referência está identificada no inventário; sua auditoria de autoria não comprova execução de gameplay.
 
 Inteiros com escala para recursos, cobrança no commit e uma execução em cast por ator são propostas com tradeoffs explícitos, não decisões incorporadas ao schema. O primeiro recorte recomendado usa ações diretas não combativas, sem assumir vida/morte, grafo/eventos, projéteis ou ABI externa. Preservar privacidade dos sensores e ordem de execução/replay faz parte do contrato. Consultar o estudo antes da implementação; nenhum módulo novo ou migração de formato nesta unidade.
 
 
 ## Habilidades diretas compartilhadas (EAF-38)
 
-Após autorização para prosseguir com o recorte A, adotamos definições tipadas compiladas, i64/escala para saldos, cast único por ator e débito/cooldown no commit. [Contrato implementado](abilities.md) detalha as decisões propostas em EAF-37. Cena/replay26. Nenhuma dependência, VM, ABI pública, vida/morte ou entrega física adicionada.
+Após autorização para prosseguir com o recorte A, adotamos definições tipadas compiladas, i64/escala para saldos, cast único por ator e débito/cooldown no commit. Contrato implementado detalha as decisões propostas em EAF-37. Cena/replay26. Nenhuma dependência, VM, ABI pública, vida/morte ou entrega física adicionada.
 
 Catálogo e grants são compilados na edição; executor recebe intenções e entradas tipadas. Plano limitado calcula débitos/efeitos antes de mutar, permitindo falha atômica e recibos com deltas reais. A cópia de uma matriz9×32 i64 por tentativa é um custo consciente para atomicidade simples neste limite. Não transportar esse limite/layout como ABI. Sensores e intenção precedem commits; fases e IDs ordenados definem disputa determinística. Ruído gerado só é percebido no próximo passo. Dados de recursos não são JSON no tick; geometria ainda consulta os BTreeMaps existentes. Extensões futuras precisarão respeitar o mesmo orçamento/commit/resultado.
 
@@ -1039,12 +1039,12 @@ Recalcular até lançar já é o modo actor; previsão exigiria histórico perce
 
 ## Agenda de efeitos periódicos (EAF-45)
 
-Entrega e duração são fases distintas. Uma agenda opcional na definição reutiliza a lista de efeitos target-only; instanciação direta/impacto, pulsos transacionais, refresh por origem/definição/destino ou instâncias independentes. Primeiro pulso atrasado; custo único e vida da origem desacoplada. Escolha mantém executor tipado em vez de callbacks/timers livres; limita o primeiro recorte a listas uniformes, sem buff catalog, dissipação, canalização ou modificadores. Pool64 e anéis256, ordem estável e clocks da simulação; nenhuma identidade/localização oculta fornecida à decisão NPC. Alternativas, semântica de morte/reaplicação e controles em [periodic-effects.md](periodic-effects.md). Evolução de efeitos mistos/atributos exige nova decisão explícita.
+Entrega e duração são fases distintas. Uma agenda opcional na definição reutiliza a lista de efeitos target-only; instanciação direta/impacto, pulsos transacionais, refresh por origem/definição/destino ou instâncias independentes. Primeiro pulso atrasado; custo único e vida da origem desacoplada. Escolha mantém executor tipado em vez de callbacks/timers livres; limita o primeiro recorte a listas uniformes, sem buff catalog, dissipação, canalização ou modificadores. Pool64 e anéis256, ordem estável e clocks da simulação; nenhuma identidade/localização oculta fornecida à decisão NPC. Alternativas, semântica de morte/reaplicação e controles em periodic-effects.md. Evolução de efeitos mistos/atributos exige nova decisão explícita.
 
 
 ## Dissipação transacional por categoria (EAF-46)
 
-Uma categoria opcional por definição periódica, nomes autorados compilados em índice u8 (até64), e operador dispel com destinatário/limite/require_match. Alternativa de catálogo geral de buffs/tags adiada: classificação única e máscara u64 no plano existente cobrem antídotos/remoção de regeneração sem callbacks ou novo scheduler. Máscara seleciona ordem estável, exclui duplicações entre operadores e só compacta no commit; custo/vida/recursos/remoção são atômicos. Pulsos não contêm dispel, evitando mutação reentrante da agenda. Revalidação em fim de cast e vítima real no impacto; ordem dos pulsos precede dissipação, cancelamento não remove efeitos instalados. Percepção/controle compartilhados, nenhum conhecimento oculto novo; detalhes e limites em [dispel.md](dispel.md).
+Uma categoria opcional por definição periódica, nomes autorados compilados em índice u8 (até64), e operador dispel com destinatário/limite/require_match. Alternativa de catálogo geral de buffs/tags adiada: classificação única e máscara u64 no plano existente cobrem antídotos/remoção de regeneração sem callbacks ou novo scheduler. Máscara seleciona ordem estável, exclui duplicações entre operadores e só compacta no commit; custo/vida/recursos/remoção são atômicos. Pulsos não contêm dispel, evitando mutação reentrante da agenda. Revalidação em fim de cast e vítima real no impacto; ordem dos pulsos precede dissipação, cancelamento não remove efeitos instalados. Percepção/controle compartilhados, nenhum conhecimento oculto novo; detalhes e limites em dispel.md.
 
 ## EAF-46 — proteção explícita contra dissipação
 
@@ -1056,19 +1056,19 @@ Runtime compila um bool por definição e consulta no scan existente antes de co
 
 Continuidade de habilidades: channel opcional na definição, com intervalo/pulsos/cost_mode explícitos, validação antes de mutar e cena/replay36. Preparação → entrada → pulsos → término/cancelamento usa o Cast existente; nenhuma agenda independente disfarçada de execução sustentada. Estado Copy com prazos/contador, mesma ocupação por ator/cancelamento/movimento/percepção/retry.
 
-Alternativas/tradeoffs em [channeling.md](channeling.md): custo único on_start ou per_pulse, cooldown na entrada, atraso inicial e falhas não desfazem transações anteriores. Sem nova dependência/ABI/grafo/scheduler. Separar validação de execução do planejamento evita copiar saldos/vida a cada tick entre pulsos; visibilidade/alcance continuam consultados a cada tick para interromper prontamente. Barra ciano deriva de prazos numéricos do Cast, sem busca de nomes no render. Limite de execução/pulsos e tamanho fixo maior documentados em performance.md.
+Alternativas/tradeoffs em channeling.md: custo único on_start ou per_pulse, cooldown na entrada, atraso inicial e falhas não desfazem transações anteriores. Sem nova dependência/ABI/grafo/scheduler. Separar validação de execução do planejamento evita copiar saldos/vida a cada tick entre pulsos; visibilidade/alcance continuam consultados a cada tick para interromper prontamente. Barra ciano deriva de prazos numéricos do Cast, sem busca de nomes no render. Limite de execução/pulsos e tamanho fixo maior documentados em performance.md.
 
 ## EAF-48 — interrupção externa como efeito transacional
 
 Operador interrupt target-only no executor existente, direto/projétil, require_active explícito; interruptible defaulttrue compilado por definição. Não reutilizar cancel_ability de ferramentas como ação de gameplay: ele não valida custo/percepção/alcance do responsável. Não reutilizar dispel, pois agendas entregues e execuções ativas têm ciclos diferentes.
 
-Plano guarda um ID opcional de execução do único destinatário, exclui duplicação e só muta no commit conjunto. ID é reconsultado ao concluir preparação/impacto, coerente com seleção por ator, sem reserva de alvo. Recibos correlacionam ambos os lados; barreira de um tick impede reinício em intenção já coletada, com retry NPC separado. Alternativa de status geral de silêncio/controle ampliaria indevidamente o recorte; não adicionamos scheduler, dependência ou ABI. Tamanho fixo maior dos recibos é custo consciente documentado. Sem reversão de pulsos/lançamentos passados; ordem sequencial anterior preservada. [Contrato, tradeoffs e demo](interrupts.md).
+Plano guarda um ID opcional de execução do único destinatário, exclui duplicação e só muta no commit conjunto. ID é reconsultado ao concluir preparação/impacto, coerente com seleção por ator, sem reserva de alvo. Recibos correlacionam ambos os lados; barreira de um tick impede reinício em intenção já coletada, com retry NPC separado. Alternativa de status geral de silêncio/controle ampliaria indevidamente o recorte; não adicionamos scheduler, dependência ou ABI. Tamanho fixo maior dos recibos é custo consciente documentado. Sem reversão de pulsos/lançamentos passados; ordem sequencial anterior preservada. Contrato, tradeoffs e demo.
 
 ## EAF-49 — registro extensível de atributos e contribuições temporárias
 
 Decisão alinhada com Guilherme: chave/operação/valor, sem enum de nomes de atributos. Primeiro registro bool/número fixo, base por entidade, modifiers genéricos com prioridade/tags/ID de habilidade; consumidores iniciais de interrupção, dissipação de agendas por autoria e dano recebido. Registro aberto não é reflexão sobre todos os campos Rust: cada sistema deve consumir seu valor efetivo e tratar invariantes/invalidação. Outros tipos/adaptadores permanecem posteriores.
 
-Alternativas: mutar/restaurar configuração produz conflito entre buffs sobrepostos; callbacks/JSON por frame dispersariam validação e replay; cache de resultados condicionado por todas as tags/IDs exigiria invalidação mais complexa. Escolha mantém bases imutáveis e regras compiladas por chave, com avaliação no evento, limites explícitos e contribuições tipadas. Prioridade/ordem autorada/instância resolvem composição; números fixos arredondam em direção a zero, clamp por operação. Estado do início da transação define efeitos atuais; buff aplicado/removido afeta execuções posteriores. Expiração antes das ações, pool64/anel256, sem scheduler/dependência nova. Contrato completo, limites de custo e demo em [attributes.md](attributes.md).
+Alternativas: mutar/restaurar configuração produz conflito entre buffs sobrepostos; callbacks/JSON por frame dispersariam validação e replay; cache de resultados condicionado por todas as tags/IDs exigiria invalidação mais complexa. Escolha mantém bases imutáveis e regras compiladas por chave, com avaliação no evento, limites explícitos e contribuições tipadas. Prioridade/ordem autorada/instância resolvem composição; números fixos arredondam em direção a zero, clamp por operação. Estado do início da transação define efeitos atuais; buff aplicado/removido afeta execuções posteriores. Expiração antes das ações, pool64/anel256, sem scheduler/dependência nova. Contrato completo, limites de custo e demo em attributes.md.
 
 
 ## EAF-50 — classificação e composição de dano
@@ -1085,34 +1085,34 @@ Quarto consumidor nativo por chave: combat.damage_dealt.multiplier no autor orig
 
 Decisão: `area` opcional no contrato de habilidades, com seleção física no instante da entrega. A seleção não vira percepção de NPC. Centros XYZ, raio/limite/relação/oclusão, ordenação distância²/ID; custos únicos e executor existente por destinatário. A alternativa de um plano coletivo com rollback de todos os alvos foi preterida: faria uma ausência de recurso ou pool cheio em um alvo cancelar efeitos válidos nos demais e ampliaria o plano/coordenação de reservas. Falhas individuais e efeitos sequenciais são explícitos no MCP; buff/morte de uma transação pode alterar a próxima.
 
-Oclusão radial consulta interiores de corpos fixed/dynamic, independente de visão/visibilidade e sem atores como escudos. Coordenada espacial explícita não implica teste de visão para colocação; NPC automático continua exigindo evidência. Custo deliberado: até9 seleções/transações, scan de corpos e ring64 extra; não introduz índice espacial/ECS/ABI. Guias reutilizam linhas/cache e círculo unitário. Cena/replay41, sem dependências novas. Contrato completo em [instant-area.md](instant-area.md).
+Oclusão radial consulta interiores de corpos fixed/dynamic, independente de visão/visibilidade e sem atores como escudos. Coordenada espacial explícita não implica teste de visão para colocação; NPC automático continua exigindo evidência. Custo deliberado: até9 seleções/transações, scan de corpos e ring64 extra; não introduz índice espacial/ECS/ABI. Guias reutilizam linhas/cache e círculo unitário. Cena/replay41, sem dependências novas. Contrato completo em instant-area.md.
 
 ## EAF-53 — volumes fixos com amostragem por pulso
 
 `area.persistence` separa a vida de um volume da agenda por destinatário. Centro congelado na entrega, ocupantes consultados a cada pulso, duração exclusiva e custo único. Alternativa de manter conjunto contínuo de ocupantes/enter/exit foi adiada: adicionaria semântica de travessia e revogação de efeitos que não é necessária para zonas pulsantes. Auras móveis permanecem outra capacidade. Reutilizar a seleção/executor preserva transação individual, atributos atuais e privacidade dos NPCs.
 
-Refresh por autor/definição substitui centro e prazo; independent permite sobreposição. Rejeita-se chave espacial aproximada: introduziria tolerância implícita e agrupamento difícil de inspecionar. Pool16, ring128 e prazos u64; capacidade direta antes de pagar e no impacto do projétil sem reserva durante voo. Isso aceita impacto pago sem zona quando o pool enche, com falha explícita. Morte do autor configurável; pulso comprometido termina, próximos podem ser suprimidos. Cena/replay42, mesmo dispatcher/clock/render, sem dependências. Contrato e ordem em [persistent-area.md](persistent-area.md).
+Refresh por autor/definição substitui centro e prazo; independent permite sobreposição. Rejeita-se chave espacial aproximada: introduziria tolerância implícita e agrupamento difícil de inspecionar. Pool16, ring128 e prazos u64; capacidade direta antes de pagar e no impacto do projétil sem reserva durante voo. Isso aceita impacto pago sem zona quando o pool enche, com falha explícita. Morte do autor configurável; pulso comprometido termina, próximos podem ser suprimidos. Cena/replay42, mesmo dispatcher/clock/render, sem dependências. Contrato e ordem em persistent-area.md.
 
 ## EAF-54 — âncora física e fases de auras pulsantes
 
 Área persistente admite anchor fixed/source, default fixed. Source se limita à entrega direta self_actor: aceitar Point/projétil/terceiro sem contrato de identidade faria argumentos perderem significado. A extensão reaproveita pool, relógio e executor; não acompanha membros continuamente nem revoga buffs ao sair. Política de morte existente decide encerrar ou acompanhar corpo morto.
 
-Centro usado no pulso vem do snapshot pré-física e permanece no recibo. Centro vivo é atualizado após física para inspeção/guia, sem selecionar ocupantes novamente. Alternativa de atualizar apenas a cada pulso deixaria visual/diagnóstico atrasados; callback contínuo de membership adicionaria custo e semântica desnecessários. Até16 lookups por handles já existentes, nenhuma coleção/snapshot adicional; cache de linhas anterior. Cena/replay43 e MCP antes da UI. Contrato em [auras.md](auras.md); EAF-53 recebeu aceite humano.
+Centro usado no pulso vem do snapshot pré-física e permanece no recibo. Centro vivo é atualizado após física para inspeção/guia, sem selecionar ocupantes novamente. Alternativa de atualizar apenas a cada pulso deixaria visual/diagnóstico atrasados; callback contínuo de membership adicionaria custo e semântica desnecessários. Até16 lookups por handles já existentes, nenhuma coleção/snapshot adicional; cache de linhas anterior. Cena/replay43 e MCP antes da UI. Contrato em auras.md; EAF-53 recebeu aceite humano.
 
 ## EAF-55: apoio independente da memória de combate
 
-Política opcional por objetivo actor, evidência visual/reconhecimento de aliados em arrays limitados e ranking determinístico após elegibilidade. Alternativa de reutilizar/substituir alvo de perseguição rejeitada: curar não deve apagar memória do inimigo ou publicar aliado por rádio. Trilhas independentes evitam dupla confirmação; aceitamos até9 consultas sensoriais adicionais por NPC opt-in em troca de isolamento, sem cache espacial novo. Cast fixa destinatário enquanto válido; revalidação transacional de limiar precede custo. Cena/replay44; contrato/limites em [ally-triage.md](ally-triage.md).
+Política opcional por objetivo actor, evidência visual/reconhecimento de aliados em arrays limitados e ranking determinístico após elegibilidade. Alternativa de reutilizar/substituir alvo de perseguição rejeitada: curar não deve apagar memória do inimigo ou publicar aliado por rádio. Trilhas independentes evitam dupla confirmação; aceitamos até9 consultas sensoriais adicionais por NPC opt-in em troca de isolamento, sem cache espacial novo. Cast fixa destinatário enquanto válido; revalidação transacional de limiar precede custo. Cena/replay44; contrato/limites em ally-triage.md.
 
 ## EAF-56 — filtro de necessidade por dissipação
 
-Política require_dispel_match opt-in reutiliza o seletor do plano transacional, após visão própria/confirmada e antes do ranking. Duas máscaras u64 mantêm limite e ordem de operadores/periódicos/buffs; proteção efetiva não é duplicada. Alternativa de simular toda habilidade na decisão rejeitada: exigiria prever mutações/capacidades de operadores sem necessidade para este filtro. Sem cache/reserva coletiva; scans limitados aceitos e revalidação no commit obrigatória. Actor/self_actor, direto/projétil sem área/channel/periodic; cena/replay45. Contrato em [dispel-triage.md](dispel-triage.md).
+Política require_dispel_match opt-in reutiliza o seletor do plano transacional, após visão própria/confirmada e antes do ranking. Duas máscaras u64 mantêm limite e ordem de operadores/periódicos/buffs; proteção efetiva não é duplicada. Alternativa de simular toda habilidade na decisão rejeitada: exigiria prever mutações/capacidades de operadores sem necessidade para este filtro. Sem cache/reserva coletiva; scans limitados aceitos e revalidação no commit obrigatória. Actor/self_actor, direto/projétil sem área/channel/periodic; cena/replay45. Contrato em dispel-triage.md.
 # Proposta de ciclo de vida — EAF-57
 
 Estudo em [lifecycle-study.md](lifecycle-study.md), baseado no runtime de d590930. Ressurreição do mesmo indivíduo, nova instância de população e reset do laboratório têm contratos distintos. Recomendação: contador de vida para ressuscitar atores existentes; handle com geração antes de reciclar slots em spawn/despawn. Memória de morte precisa de nova evidência, e entregas persistentes mantêm autoria própria. Alternativas, fronteiras de transação/limpeza, custos e matriz de aceitação documentados. São propostas para alinhamento técnico, não schema ou migração aprovados; runtime/cena/replay45 inalterados.
 
 # Ressurreição do mesmo indivíduo — EAF-58
 
-Aprovado o primeiro recorte de EAF-57: efeito direto explícito no mesmo corpo, energia/cooldowns preservados e reativação sem teleporte. Contrato em [resurrection.md](resurrection.md). Catálogo fixo mantido; life_index u64 e stamps em entradas/casts/evidências distinguem vidas sem introduzir handles de população. Fonte/custos/efeitos atômicos; morte/retorno no mesmo tick consomem limpeza e reativação. Ressurreição compõe apenas recurso próprio/ruído além do efeito no alvo neste recorte.
+Aprovado o primeiro recorte de EAF-57: efeito direto explícito no mesmo corpo, energia/cooldowns preservados e reativação sem teleporte. Contrato em resurrection.md. Catálogo fixo mantido; life_index u64 e stamps em entradas/casts/evidências distinguem vidas sem introduzir handles de população. Fonte/custos/efeitos atômicos; morte/retorno no mesmo tick consomem limpeza e reativação. Ressurreição compõe apenas recurso próprio/ruído além do efeito no alvo neste recorte.
 
 Sondar corpos conhecidos mortos acrescenta consultas limitadas, mas evita o atalho incorreto de limpar crenças globalmente. Nova vida reinicia reconhecimento; relatos antigos não superam evidência mais recente. Corpse_visual separado permite alvo explícito de NPC sem transformar cadáver em alvo de perseguição/triagem de vivos. Projéteis/zonas sobreviventes selecionam contato/ocupantes correntes e preservam autoria dinâmica. Contadores/stamps e anel256 aumentam memória limitada; sem ECS/dependências/threads novos. Cena/replay46. Spawn/despawn/teleporte/triagem de cadáveres continuam posteriores.
 

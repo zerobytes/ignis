@@ -1,9 +1,8 @@
 //! Working form of a packet and the engine's transform stages.
 //!
 //! Amounts are exact rationals (numerator over a power of 10000) so a chain of
-//! factors rounds once, toward zero, when the amount is read. This keeps the
-//! ability executor's single-rounding contract (EAF-51) and the design's worked
-//! example (40 + 10 → 66 + 16 → 82; ice resisted 80% → 3).
+//! factors rounds once, toward zero, when the amount is read (single rounding,
+//! EAF-51), as in the design's worked example (40 + 10 → 66 + 16 → 82; ice resisted 80% → 3).
 use super::{
     BP, CauseKind, Compiled, CompiledProfile, LIMIT, MAX_WORK, Polarity,
     registry::{Registry, Stage},
@@ -15,7 +14,7 @@ use std::sync::Arc;
 /// Normalise when the denominator grows beyond this (precision 1e-16 of a unit).
 const MAX_DEN: i128 = 10_000_000_000_000_000;
 /// Saturate rationals far beyond any bar. A component may legitimately exceed
-/// the 1e12 bar limit before application (1e12 × two 100× ability factors =
+/// the 1e12 bar limit before application (1e12 × two 100× factors =
 /// 1e16, reported as `damage_before_limit`), so units saturate only at 1e18.
 const MAX_RATIO: i128 = 1_000_000_000_000_000_000;
 pub const MAX_ABSORBED_BY: usize = 4;
@@ -43,7 +42,7 @@ pub struct Work {
     pub polarity: Polarity,
     /// Definition index of the target bar, once fixed or routed.
     pub bar: Option<u16>,
-    /// The bar was fixed outside routing (component bar or a legacy ability effect).
+    /// The bar was fixed outside routing (a component's own bar).
     pub pinned: bool,
     num: i128,
     den: i128,
@@ -205,8 +204,8 @@ impl Works {
     }
 }
 
-/// Engine factors that do not come from the influence document, such as the
-/// ability executor's `combat.damage_dealt` / `combat.damage_received` attributes.
+/// Engine factors that do not come from the influence document (none by
+/// default; statuses scale damage through the `scale` reception).
 /// Basis points; 10000 is neutral.
 pub trait Hooks {
     fn dealt(&self, _component: u8) -> i64 {

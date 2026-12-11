@@ -14,7 +14,7 @@ Registro limitado a512 entidades, incluindo objetos sem ator. Inserção falha s
 
 `inspect_instances` retorna `execution_scope`, `tick`, `dynamic_population:false` e `instances`. Cada entrada contém `authored_id`, `instance_id`, `generation`, `reference`, `actor` e `life_index` (null para entidade sem ator). Seriais/gerações externos são strings hexadecimais de16 caracteres para não perder precisão em clientes JavaScript.
 
-`reference` é um token opaco `ignis:<execution_scope>:<instance_id>`. Use o valor retornado sem reconstruí-lo. `activate_ability` aceita token em `actor` e `target`; `aim_ability`, `aim_ability_at` e `cancel_ability` aceitam token em `actor`. IDs autorados continuam funcionando para o catálogo inicial. Os outros comandos de entidade continuam usando IDs autorados; não foi acrescentada resolução de tokens implicitamente a todas as APIs.
+`reference` é um token opaco `ignis:<execution_scope>:<instance_id>`. Use o valor retornado sem reconstruí-lo. A ativação de programas (`programs` → `activate`) aceita token em `actor` e `target`. IDs autorados continuam funcionando para o catálogo inicial. Os outros comandos de entidade continuam usando IDs autorados; não foi acrescentada resolução de tokens implicitamente a todas as APIs.
 
 Reset, edição bem-sucedida, undo/redo e load geram novo escopo e rejeitam tokens anteriores. Edição inválida não altera execução nem escopo. Ressurreição não troca token. Tokens de outra Engine, entidades sem ator e valores malformados são rejeitados antes de enfileirar ações. IDs autorados são aliases, não garantias de continuidade de um indivíduo entre resets.
 
@@ -22,11 +22,9 @@ Escopo de transporte usa início do processo, PID e nonce atômico monotônico. 
 
 ## Execução e replay
 
-`LifeStamp` acrescenta referências da origem/destinatário em entradas e casts; entregas já conservam o cast. Fila/replay validam os stamps contra o registro, e o executor revalida antes do plano/custo/efeito. Cast obsoleto produz `instance_changed`, distinto de `life_changed`. Cancelamento também confere a origem antes de tocar a execução. A resolução numérica é indexada e não interpreta strings por pulso.
+Programas guardam a referência e a vida da origem e do alvo em cada execução e revalidam antes de cada efeito ([programas](programs.md)). Os `LifeStamp` do executor antigo de habilidades saíram com ele em2026-12-11.
 
-Contato novo de projétil e candidato novo de área recebem o stamp do destinatário corrente, preservando o stamp original da origem. Isso mantém a distinção entre uma intenção dirigida a alguém e um contato físico novo. O catálogo fixo ainda impede testar substituição real no mundo; esta etapa não conclui o contexto de autor removido.
-
-`inspect_abilities.pending_inputs[].life` expõe os stamps junto da operação. Replay47 grava `expected_instances`; `run_replay` compara também `instances_matched`. Referências adulteradas em comandos gravados falham inclusive na inspeção de um prefixo; adulterar o registro esperado produz comparação final negativa. Nenhuma migração de replay antigo é prometida: o contrato existente exige build compatível. Scene permanece46 porque autoria não mudou.
+Replay47 grava `expected_instances`; `run_replay` compara também `instances_matched`. Referências adulteradas em comandos gravados falham inclusive na inspeção de um prefixo; adulterar o registro esperado produz comparação final negativa. Nenhuma migração de replay antigo é prometida: o contrato existente exige build compatível. Scene permanece46 porque autoria não mudou.
 
 ## Continuidade necessária
 

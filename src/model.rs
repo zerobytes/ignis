@@ -56,8 +56,6 @@ pub struct Entity {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub npc: Option<NpcConfig>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub abilities: Option<crate::abilities::Loadout>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vitality: Option<crate::vitality::Config>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub faction: Option<String>,
@@ -527,8 +525,6 @@ pub struct Scene {
     pub spatial_network: crate::mobility::Network,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub navigation_generation: Option<crate::npc_navigation_generation::Recipe>,
-    #[serde(default, skip_serializing_if = "crate::abilities::Catalog::is_empty")]
-    pub ability_catalog: crate::abilities::Catalog,
 }
 
 fn finite(values: &[f32], label: &str) -> Result<()> {
@@ -543,7 +539,6 @@ fn finite(values: &[f32], label: &str) -> Result<()> {
 impl Scene {
     /// Called only after validation, before the scene enters a running engine.
     pub fn normalize(&mut self) {
-        crate::attributes::migrate(self);
         for e in self
             .entities
             .iter_mut()
@@ -1134,7 +1129,6 @@ impl Scene {
         }
         crate::passages::validate(self)?;
         crate::massif::validate_scene(self)?;
-        crate::abilities::validate(self)?;
         crate::vitality::validate(self)?;
         if self.name.is_empty() || self.name.len() > 120 {
             return Err(invalid("Scene name must contain 1–120 bytes"));
@@ -1582,7 +1576,6 @@ impl RoomRecipe {
                 color,
                 body: Some(body),
                 npc: None,
-                abilities: None,
                 vitality: None,
                 faction: None,
                 blocks_vision: None,
@@ -1679,7 +1672,6 @@ impl RoomRecipe {
             passages: Vec::new(),
             spatial_network: Default::default(),
             navigation_generation: None,
-            ability_catalog: Default::default(),
             massifs: Vec::new(),
             version: SCENE_VERSION,
             name: "Procedural laboratory".into(),

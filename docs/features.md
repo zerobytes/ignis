@@ -201,7 +201,7 @@ NPC decisions combine available evidence, relationships, memory, intelligence an
 | Hearing and physical footsteps | Anonymous acoustic clues preserve emission position and time, acoustic transmission and attention arbitration. Footsteps derive from physical motion and locomotion profile. Presentation has a separate spatial-audio and PCM mixing system. | [Npc presentation complete](npc-presentation-complete.md) |
 | Factions, relationships and autonomous targets | NPCs can operate without targeting the player, perceive other NPCs and select observed hostiles. Factions, directional attitudes and hysteresis govern eligibility and switching. | [Commands](commands.md) |
 | Memory, search and communication | Last known positions, expiry, search hypotheses and explicit budgets. Allies can share confirmed observations through channels, XYZ radius and preserved TTL. | [Commands](commands.md) |
-| Inspectable decision policies | Priorities and conditions compose response, fleeing, guarding, waiting, patrol, tactics, interaction and abilities. Cognition and traits influence choices and effort; inspection exposes scores, reasons and next evaluation without implicit omniscience. | [Npc v1 closure](npc-v1-closure.md) |
+| Inspectable decision policies | Priorities and conditions compose response, fleeing, guarding, waiting, patrol, tactics, interaction and programs. Cognition and traits influence choices and effort; inspection exposes scores, reasons and next evaluation without implicit omniscience. | [Npc v1 closure](npc-v1-closure.md) |
 | Intelligence and personality | Intelligence controls deliberation effort and cadence without granting wall vision. Anxiety, caution, courage, curiosity, aggression, sociability and other traits vary independently per individual. | [Npc mind](npc-mind.md) · [Npc v1 closure](npc-v1-closure.md) |
 
 <details>
@@ -243,28 +243,20 @@ Combine body-aware movement with generated routes, local circulation, tactics, c
 
 ## Abilities and combat
 
-Players and NPCs use the same gameplay executor for costs, casts, effects, targets, cooldowns and cancellation.
+Players and NPCs use the same ability programs: stage graphs with activation, costs, cooldowns, carriers, effects and statuses, resolved through the influence pipeline.
 
 | Capability | What you can do | Technical contracts |
 | --- | --- | --- |
-| Shared ability executor | Player and NPC share one executor: scaled integer resources, atomic costs, casts, cooldowns and cancellation. Movement can remain free, interrupt or be locked by a cast. | [Commands](commands.md) |
-| Damage, healing, death and resurrection | Damage/healing and death are transactional, cancelling casts, reservations and motors. Explicit resurrection preserves identity, resources and cooldowns, advances life index and requires fresh evidence for observers unaware of the return. | [Resurrection](resurrection.md) |
-| Projectiles and free aim | Straight XYZ projectiles with AABB sweeps and first contact. Aim by direction, point or cursor on an explicit plane; automatic aim uses confirmed, frozen visual evidence. | [Commands](commands.md) |
-| Periodic effects and dispelling | Damage, healing and resource schedules; refresh or independent executions; category-based dispelling, limits and protection. Channeling, external interruption and attributes/buffs add composition without duplicating the ability executor. | [Attributes](attributes.md) |
-| Attributes, buffs and damage components | Scaled integer resources and configurable numeric/boolean attributes support temporary effects and modifiers. Damage is composed of classified components, with separate source and recipient factors. | [Attributes](attributes.md) · [Damage components](damage-components.md) · [Outgoing damage](outgoing-damage.md) |
-| Channeling and interruptions | An ability can prepare, channel pulses, be cancelled or receive external interruption. Initial or per-pulse charging, cooldown and interruption protection have distinct semantics. | [Channeling](channeling.md) · [Interrupts](interrupts.md) · [Dispel](dispel.md) |
-| Areas, auras and ally support | Instant spheres, persistent volumes and pulsing auras reuse relationships, occlusion and per-recipient transactions. NPCs choose injured or dispellable allies from authorized evidence. | [Instant area](instant-area.md) · [Persistent area](persistent-area.md) · [Auras](auras.md) · [Ally triage](ally-triage.md) · [Dispel triage](dispel-triage.md) |
+| Ability programs | Abilities as stage graphs: press, hold/charge, channel, toggle and recast; costs, cooldowns and charges; instant, ray, body, volume, aura, chain and sweep carriers; statuses, forms, items and sources. Movement can stay free, interrupt or lock a cast. | [Programs](programs.md) |
+| Damage, healing, death and revival | Damage and healing resolve through the influence pipeline into game-defined bars; vitality decides death. A `revive` effect brings the same individual back with a new life index. | [Influence](influence.md) · [Vitality](vitality.md) |
+| Aim and targets | Aim by actor, point or direction; remote players aim with the cursor on an explicit plane; NPCs aim from confirmed, frozen evidence. | [Programs](programs.md) |
+| NPC use | NPC `use_program` objectives read a side-effect-free offer of the program and decide on accepted evidence, with ally triage, dispel match, approach and support reservations. | [Programs](programs.md) |
 
 <details>
 <summary>Scope and validation notes</summary>
 
-- **Shared ability executor:** NPC policies revalidate conditions and evidence; an approach does not guarantee a viable route.
-- **Damage, healing, death and resurrection:** Resurrecting the same individual differs from template spawning or slot reuse.
-- **Projectiles and free aim:** Homing, ballistics and target prediction remain separate. Areas and tactics have dedicated contracts described in this atlas.
-- **Periodic effects and dispelling:** Categories, effects, duration and quotas are explicit; effects do not execute arbitrary scripts.
-- **Attributes, buffs and damage components:** Storage limits do not imply sustained worst-case 60 Hz.
-- **Channeling and interruptions:** Protection does not implicitly block death, self-cancellation or movement policy.
-- **Areas, auras and ally support:** Pulsing auras do not imply continuous enter/exit callbacks or universal tactical immunity.
+- **Ability programs:** Effects and carriers are registered by name; a game adds its own through the registry, not through a closed enum.
+- **NPC use:** Policies revalidate conditions and evidence; an approach does not guarantee a viable route.
 
 </details>
 
@@ -308,9 +300,9 @@ Networking is optional. Authoritative sessions, scoped client operations and rep
 
 | Capability | What you can do | Technical contracts |
 | --- | --- | --- |
-| Multi-actor load scenarios | Identity, queues, per-actor controls, local transactions and delivery pools were scaled beyond the initial laboratory. Continuous mode does not depend on an endless replay history. | [Scalable actor runtime](scalable-actor-runtime.md) · [Frame admission](frame-admission.md) · [Joint runtime load](joint-runtime-load.md) |
-| QUIC/TLS sessions and authority | Real QUIC transport with TLS, scoped ownership, deduplication, monotonic ACKs and resumption. Clients send allowed operations; connection does not grant administrative world access. | [Quic transport](quic-transport.md) · [Network session runtime](network-session-runtime.md) · [Joint network load](joint-network-load.md) |
-| Remote client controls and presentation | Public content, poses and remote controls reach a native window/capture without replicating private decision state. Picking, aiming, abilities and camera use the same ownership contracts. | [Remote controls](remote-controls.md) · [Remote presentation](remote-presentation.md) |
+| Multi-actor load scenarios | Identity, queues, per-actor controls, local transactions and delivery pools were scaled beyond the initial laboratory. Continuous mode does not depend on an endless replay history. | [Scalable actor runtime](scalable-actor-runtime.md) · [Frame admission](frame-admission.md) · Joint runtime load |
+| QUIC/TLS sessions and authority | Real QUIC transport with TLS, scoped ownership, deduplication, monotonic ACKs and resumption. Clients send allowed operations; connection does not grant administrative world access. | [Quic transport](quic-transport.md) · [Network session runtime](network-session-runtime.md) · Joint network load |
+| Remote client controls and presentation | Public content, poses and remote controls reach a native window/capture without replicating private decision state. Picking, aiming, program slots and camera use the same ownership contracts. | [Remote controls](remote-controls.md) · [Remote presentation](remote-presentation.md) |
 
 <details>
 <summary>Scope and validation notes</summary>

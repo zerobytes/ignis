@@ -1,6 +1,6 @@
 # Ciclo de vida: identidade, ressurreição e respawn
 
-O recorte de ressurreição do mesmo indivíduo foi aprovado por Guilherme em25/10/2026 e implementado em EAF-58; contrato vigente em [resurrection.md](resurrection.md). As alternativas de spawn/despawn abaixo continuam propostas. O restante deste documento preserva o estudo anterior à implementação.
+O recorte de ressurreição do mesmo indivíduo foi aprovado por Guilherme em25/10/2026 e implementado em EAF-58; contrato vigente em resurrection.md. As alternativas de spawn/despawn abaixo continuam propostas. O restante deste documento preserva o estudo anterior à implementação.
 
 EAF-57, estudo sobre o runtime de `d590930`, em 25/10/2026. Documento de proposta para discussão técnica; nenhuma capacidade de ressurreição, spawn ou savegame foi acrescentada. Cena/replay continuam na versão 45. A implementação deverá passar pelo checklist de performance e pelos testes abaixo quando o contrato for alinhado.
 
