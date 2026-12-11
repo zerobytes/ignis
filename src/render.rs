@@ -1534,11 +1534,9 @@ impl Renderer {
                 || self.object_impostor.is_some()
                 || self.collective.is_some()
                 || self.instanced.has_microgeometry())
-        {
-            if let Some(clip) = &mut frame.clip {
+            && let Some(clip) = &mut frame.clip {
                 clip.reverse_z = false;
             }
-        }
     }
     pub fn info(&self) -> serde_json::Value {
         let info = self.adapter.get_info();

@@ -721,7 +721,8 @@ fn field_bounds(pack: &Pack) -> Vec<Option<(Vec3, Vec3)>> {
     };
     // A procedural field may vary height up to its declared profile envelope.
     let max_y = max_y.max(pack.continuous.as_ref().map_or(0., |c| c.blade_height));
-    let bounds = pack
+    
+    pack
         .heights
         .chunks_exact((SIDE * SIDE) as usize)
         .enumerate()
@@ -773,8 +774,7 @@ fn field_bounds(pack: &Pack) -> Vec<Option<(Vec3, Vec3)>> {
                 Vec3::new(x + width + radius, hi + max_y, z + width + radius),
             ))
         })
-        .collect();
-    bounds
+        .collect()
 }
 impl Gpu {
     pub fn new(

@@ -1006,8 +1006,8 @@ impl Recipe {
                     "Pinned botanical bases require recipe19, an existing parent and zero translation offset",
                 ));
             }
-            if !e.radius_profile.is_empty() {
-                if self.version < 19
+            if !e.radius_profile.is_empty()
+                && (self.version < 19
                     || !woody
                     || e.wood_surface.is_some()
                     || e.wood_bundle.is_some()
@@ -1018,13 +1018,12 @@ impl Recipe {
                     || e.radius_profile
                         .iter()
                         .any(|k| !finite(k) || !(0. ..=1.).contains(&k[0]) || k[1] <= 0.)
-                    || e.radius_profile.windows(2).any(|k| k[1][0] <= k[0][0])
+                    || e.radius_profile.windows(2).any(|k| k[1][0] <= k[0][0]))
                 {
                     return Err(invalid(
                         "Axis radius profiles require recipe19, 2..32 increasing positive keys spanning0..1, and no competing wood surface or cable volume",
                     ));
                 }
-            }
             if let Some(surface) = &e.blade_surface {
                 if self.version < 18 || woody {
                     return Err(invalid("Blade surface requires recipe18 and a blade organ"));
@@ -1160,11 +1159,10 @@ pub fn validate_scene(scene: &crate::model::Scene) -> Result<()> {
         if recipe.living.is_some() && scene.version < LIVING_SCENE_VERSION {
             return Err(invalid("Living plants require scene121"));
         }
-        if let Some(world)=recipe.settings.moss_layer.as_ref().and_then(|m|m.world.as_ref()) {
-            if world.prepared.iter().any(|p|p.target.prefix!=recipe.prefix) {
+        if let Some(world)=recipe.settings.moss_layer.as_ref().and_then(|m|m.world.as_ref())
+            && world.prepared.iter().any(|p|p.target.prefix!=recipe.prefix) {
                 return Err(invalid("World moss preparation source prefix mismatch"));
             }
-        }
         for id in recipe.all_parts() {
             if !owned.insert(id.clone())
                 || !scene.meshes.assets.iter().any(|a| a.id == id)

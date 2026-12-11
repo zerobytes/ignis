@@ -606,7 +606,6 @@ impl Gpu {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                 label: Some("stable GPU culling"),
                 timestamp_writes: timing
-                    .as_deref_mut()
                     .map(|t| t.compute("occlusion_instances")),
             });
             pass.set_pipeline(if self.stats.fine_tiles {

@@ -388,6 +388,28 @@ impl Packet {
     }
 }
 
+/// Native prefiltered distant lighting, shared by all catalog assets.
+pub struct InspectionEnvironment {
+    pub specular: Vec<Vec<u8>>,
+    pub diffuse: Vec<u8>,
+    pub lut: Vec<u8>,
+}
+pub fn inspection_environment() -> InspectionEnvironment {
+    let probe = crate::environment::Environment {
+        sky: [0.42, 0.50, 0.62],
+        horizon: [0.48, 0.46, 0.40],
+        ground: [0.12, 0.14, 0.10],
+        axis: [0., 1., 0.],
+        intensity: 1.,
+    };
+    let baked = crate::environment::bake(probe.key());
+    InspectionEnvironment {
+        specular: baked.specular,
+        diffuse: baked.diffuse,
+        lut: crate::environment::bake_lut(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -436,27 +458,5 @@ mod tests {
         invalid.assets[0].shading = Shading::Flat;
         assert!(prepare(&invalid).is_err());
         assert!(prepare(&Document::default()).is_err());
-    }
-}
-
-/// Native prefiltered distant lighting, shared by all catalog assets.
-pub struct InspectionEnvironment {
-    pub specular: Vec<Vec<u8>>,
-    pub diffuse: Vec<u8>,
-    pub lut: Vec<u8>,
-}
-pub fn inspection_environment() -> InspectionEnvironment {
-    let probe = crate::environment::Environment {
-        sky: [0.42, 0.50, 0.62],
-        horizon: [0.48, 0.46, 0.40],
-        ground: [0.12, 0.14, 0.10],
-        axis: [0., 1., 0.],
-        intensity: 1.,
-    };
-    let baked = crate::environment::bake(probe.key());
-    InspectionEnvironment {
-        specular: baked.specular,
-        diffuse: baked.diffuse,
-        lut: crate::environment::bake_lut(),
     }
 }
