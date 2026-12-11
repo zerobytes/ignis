@@ -1352,11 +1352,6 @@ impl Engine {
                 "Continuous execution has no complete replay history",
             ));
         }
-        if self.simulation.mechanics.actions_total > 0 {
-            return Err(invalid(
-                "Mechanics actions are not yet recorded in replays; reset before exporting",
-            ));
-        }
         if self.simulation.granular.actions_total > 0 {
             return Err(invalid(
                 "Granular actions are not yet recorded in replays; reset before exporting",
@@ -4606,7 +4601,7 @@ impl Engine {
                     (id.clone(),json!({"configuration":config.cooperation,"profile":state.mind_profile,"order":state.order,"navigation":self.simulation.navigation[id]}))
                 }).collect();
                 return Ok(
-                    json!({"tick":self.simulation.tick,"npcs":npcs,"support_claims":self.simulation.abilities.state.support_claims,"support_decisions":self.simulation.abilities.state.support_coordination}),
+                    json!({"tick":self.simulation.tick,"npcs":npcs,"support_claims":self.simulation.programs.npc_leases,"support_decisions":self.simulation.abilities.state.support_coordination}),
                 );
             }
             Command::DespawnActor { actor } => return self.queue_despawn(&actor),

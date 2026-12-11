@@ -6,6 +6,8 @@ use ignis::{
     waves::{Completion, Config, EventKind, Phase},
 };
 use serde_json::{Value, json};
+#[path = "support/programs.rs"]
+mod programs;
 fn wave(count: u32) -> Config {
     Config {
         count,
@@ -70,14 +72,7 @@ fn remove_all(e: &mut Engine) {
     e.advance(1).unwrap();
 }
 fn cast(e: &mut Engine, slot: u8, id: &str) {
-    run(
-        e,
-        Command::ActivateAbility {
-            actor: "player".into(),
-            slot,
-            target: Some(id.into()),
-        },
-    );
+    programs::activate(e, "player", if slot == 1 { "kill" } else { "revive" }, Some(&*id));
     e.advance(1).unwrap();
 }
 fn replay(e: &Engine) {

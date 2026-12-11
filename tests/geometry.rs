@@ -1,12 +1,13 @@
 use glam::Vec3;
 use ignis::{
-    abilities::Aim,
     engine::{Command, Engine},
     geometry::{Geometry, Rise, Volume},
     model::{BodyKind, Entity, RoomRecipe, Scene},
 };
 use rapier3d::prelude::*;
 use serde_json::{Value, json};
+#[path = "support/programs.rs"]
+mod programs;
 
 fn wedge() -> Entity {
     serde_json::from_value(json!({"id":"ramp","name":"Ramp","geometry":{"kind":"wedge","rise":"positive_x"},"body":"fixed","color":[0.2,0.6,0.5],"transform":{"position":[0,1,0],"size":[6,2,4]},"sound_transmission":0})).unwrap()
@@ -48,15 +49,22 @@ fn combat(x: f32) -> Scene {
     let mut s = scene();
     let p = s.entities.iter_mut().find(|e| e.id == "player").unwrap();
     p.transform.position = [x, 0.8, -4.];
-    p.abilities = Some(
-        serde_json::from_value(json!({"resources":[],"grants":["direct","shot","area"]})).unwrap(),
-    );
     s.entities.push(actor("observer", x, 4.));
-    s.ability_catalog=serde_json::from_value(json!({"resources":[],"abilities":[
- {"id":"direct","selection":"actor","range":20,"cast_ticks":0,"cooldown_ticks":0,"costs":[],"effects":[{"kind":"damage","recipient":"target","amount":20}]},
- {"id":"shot","selection":"spatial","range":0,"cast_ticks":0,"cooldown_ticks":0,"costs":[],"delivery":{"kind":"projectile","speed":30,"half_extent":0.05,"max_distance":20},"effects":[{"kind":"damage","recipient":"target","amount":20}]},
- {"id":"area","selection":"spatial","range":20,"cast_ticks":0,"cooldown_ticks":0,"costs":[],"area":{"radius":9,"max_targets":9,"include_source":false,"occlusion":true},"effects":[{"kind":"damage","recipient":"target","amount":20}]}
- ]})).unwrap();
+    programs::life(&mut s, json!([]));
+    programs::bullet(&mut s);
+    let hit = json!([programs::influence(-20)]);
+    programs::programs(
+        &mut s,
+        json!([
+            {"id":"direct","range":20,"stages":[{"id":"s","select":{"kind":"query","center":"target",
+                "shape":{"kind":"sphere","radius":0.5},"filter":{"max_targets":1,"line_of_sight":true}},"effects":hit}]},
+            programs::shot("shot", 30, hit.clone()),
+            {"id":"area","range":20,"stages":[{"id":"s","select":{"kind":"query","center":"point",
+                "shape":{"kind":"sphere","radius":9},"filter":{"max_targets":9,"line_of_sight":true}},"effects":hit}]}
+        ]),
+        json!([]),
+        &[("player", &["direct", "shot", "area"])],
+    );
     s
 }
 fn hp(e: &Engine) -> i64 {
@@ -341,29 +349,11 @@ fn direct_projectile_and_area_use_the_same_solid() {
         for slot in 1..=3 {
             let mut e = Engine::new(combat(x)).unwrap();
             if slot == 1 {
-                run(
-                    &mut e,
-                    Command::ActivateAbility {
-                        actor: "player".into(),
-                        slot,
-                        target: Some("observer".into()),
-                    },
-                );
+                programs::activate(&mut e, "player", "direct", Some("observer"));
+            } else if slot == 2 {
+                programs::activate_at(&mut e, "player", "shot", [x, 0.8, 4.]);
             } else {
-                run(
-                    &mut e,
-                    Command::AimAbility {
-                        actor: "player".into(),
-                        slot,
-                        aim: Aim::Point {
-                            position: if slot == 2 {
-                                [x, 0.8, 4.]
-                            } else {
-                                [x, 0.8, -4.]
-                            },
-                        },
-                    },
-                );
+                programs::activate_at(&mut e, "player", "area", [x, 0.8, -4.]);
             }
             e.advance(40).unwrap();
             assert_eq!(hp(&e), if clear { 80 } else { 100 }, "x{x} slot{slot}");

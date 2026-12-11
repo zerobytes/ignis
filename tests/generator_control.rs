@@ -7,6 +7,8 @@ use ignis::{
     waves::Phase,
 };
 use serde_json::{Value, json};
+#[path = "support/programs.rs"]
+mod programs;
 fn scene(waves: bool) -> Scene {
     let mut s: Scene =
         serde_json::from_str(include_str!("../examples/npc-waves.scene.json")).unwrap();
@@ -56,14 +58,7 @@ fn name(e: &Engine) -> String {
         .to_owned()
 }
 fn cast(e: &mut Engine, slot: u8, target: &str) {
-    run(
-        e,
-        Command::ActivateAbility {
-            actor: "player".into(),
-            slot,
-            target: Some(target.into()),
-        },
-    );
+    programs::activate(e, "player", if slot == 1 { "kill" } else { "revive" }, Some(&*target));
     e.advance(1).unwrap();
 }
 fn replay(e: &Engine) {

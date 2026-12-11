@@ -1533,12 +1533,13 @@ impl Document {
         let mut entities = BTreeSet::new();
         for g in &self.grants {
             if !entities.insert(g.entity.as_str())
-                || !scene.entities.iter().any(|e| e.id == g.entity)
+                || !(scene.entities.iter().any(|e| e.id == g.entity)
+                    || scene.npc_templates.iter().any(|t| t.id == g.entity))
                 || g.programs.len() > MAX_PROGRAMS
                 || g.programs.iter().any(|p| self.program(p).is_none())
             {
                 return Err(invalid(format!(
-                    "Grant {}: one per known entity, known programs",
+                    "Grant {}: one per known entity or NPC template, known programs",
                     g.entity
                 )));
             }

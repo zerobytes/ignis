@@ -29,15 +29,6 @@ fn command(e: &mut Engine, v: Value) -> Value {
     e.execute(serde_json::from_value::<Command>(v).unwrap().into())
         .unwrap()
 }
-fn slot(e: &Engine, id: &str) -> usize {
-    e.simulation
-        .actors
-        .order()
-        .iter()
-        .copied()
-        .find(|&a| e.simulation.definitions().entities[e.simulation.actors.entity(a)].id == id)
-        .unwrap() as usize
-}
 fn level(e: &Engine, id: &str, bar: &str) -> i64 {
     e.simulation.bar_level(id, bar).unwrap().0
 }

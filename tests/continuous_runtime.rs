@@ -1,4 +1,6 @@
 //! Critical guards for bounded lifetime memory, command identity, and replay integrity.
+#[path = "support/programs.rs"]
+mod programs;
 use ignis::{
     engine::{Command, Engine, ExecutionMode, MAX_RUNTIME_TICK},
     model::{RoomRecipe, Scene},
@@ -14,17 +16,12 @@ fn scene() -> Scene {
     }
     .generate()
     .unwrap();
-    s.ability_catalog = serde_json::from_value(json!({"resources":[],"abilities":[
-        {"id":"signal","selection":"self_actor","range":0,"cast_ticks":0,"cooldown_ticks":0,
-         "costs":[],"effects":[{"kind":"noise","radius":1}]}
-    ]}))
-    .unwrap();
-    s.entities
-        .iter_mut()
-        .find(|e| e.id == "player")
-        .unwrap()
-        .abilities =
-        Some(serde_json::from_value(json!({"resources":[],"grants":["signal"]})).unwrap());
+    programs::programs(
+        &mut s,
+        json!([programs::program("signal", "caster", json!([{"kind":"stimulus","sound":{"radius":1}}]))]),
+        json!([]),
+        &[("player", &["signal"])],
+    );
     s
 }
 fn run(e: &mut Engine, c: Command) -> Value {
@@ -50,15 +47,7 @@ fn long_offline_execution_keeps_only_pending_inputs_and_cannot_forge_a_complete_
             },
         );
         assert_eq!(accepted["sequence"], i + 1);
-        let ability = run(
-            &mut e,
-            Command::ActivateAbility {
-                actor: "player".into(),
-                slot: 1,
-                target: None,
-            },
-        );
-        assert_eq!(ability["request_id"], i);
+        programs::activate(&mut e, "player", "signal", None);
         let noise = run(
             &mut e,
             Command::EmitNoise {
@@ -90,15 +79,12 @@ fn long_offline_execution_keeps_only_pending_inputs_and_cannot_forge_a_complete_
     );
     assert_eq!(input["sequence"], 5001);
     let state = e.inspect_execution();
-    assert_eq!(
-        state["admitted"],
-        json!({"controls":5002,"abilities":5000,"noises":5000,"population":0})
-    );
-    assert_eq!(
-        state["retained"],
-        json!({"ticks":0,"controls":0,"abilities":0,"noises":0,"population":0})
-    );
-    assert_eq!(e.simulation.abilities.state.emitted, 5000);
+    assert_eq!(state["admitted"]["controls"], 5002);
+    assert_eq!(state["admitted"]["noises"], 5000);
+    for kind in ["ticks", "controls", "noises", "population"] {
+        assert_eq!(state["retained"][kind], 0, "{kind}");
+    }
+    assert_eq!(e.simulation.inspect_programs()["requests_total"], 5000);
     assert!(e.recorded_replay().is_err());
     assert!(Engine::verify_replay(&e.replay()).is_err());
     let before = e.snapshot();
@@ -145,13 +131,9 @@ fn long_offline_execution_keeps_only_pending_inputs_and_cannot_forge_a_complete_
     e.advance(1).unwrap();
     assert!(e.advance(1).is_err());
     assert!(
-        e.execute(
-            Command::ActivateAbility {
-                actor: "player".into(),
-                slot: 1,
-                target: None
-            }
-            .into()
+        programs::command(
+            &mut e,
+            programs::operation(json!({"op":"activate","actor":"player","program":"signal"}))
         )
         .is_err()
     );

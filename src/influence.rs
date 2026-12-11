@@ -24,7 +24,7 @@ pub mod value;
 pub use pipeline::{Hooks, Work, Works};
 pub use value::Value;
 
-pub const VERSION: u16 = 3;
+pub const VERSION: u16 = 4;
 pub const SCENE_VERSION: u32 = 141;
 pub const MAX_NATURES: usize = 128;
 pub const MAX_BARS: usize = 64;
@@ -286,6 +286,16 @@ pub enum Reception {
         #[serde(default = "hundred")]
         scale: f64,
     },
+    /// Version 4: keeps the factor in the target's live attribute `target`
+    /// (damage taken) times the instigator's (or causer's) `instigator`
+    /// (damage dealt); an unset attribute is 1. Statuses change them through
+    /// their modifiers.
+    Scale {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        target: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        instigator: Option<String>,
+    },
     Custom {
         name: String,
         #[serde(default)]
@@ -301,6 +311,7 @@ impl Reception {
             Self::Convert { .. } => "convert",
             Self::Reflect { .. } => "reflect",
             Self::Armor { .. } => "armor",
+            Self::Scale { .. } => "scale",
             Self::Custom { name, .. } => name,
         }
     }
@@ -946,8 +957,14 @@ impl Compiled {
             .iter()
             .flat_map(|p| &p.reception)
             .any(|r| matches!(r.operation, Reception::Armor { .. }));
+        let scale = d
+            .profiles
+            .iter()
+            .flat_map(|p| &p.reception)
+            .any(|r| matches!(r.operation, Reception::Scale { .. }));
         if !(1..=VERSION).contains(&d.version)
             || (d.version < 2 && armor)
+            || (d.version < 4 && scale)
             || (d.version < 3 && templates)
             || d.natures.len() > MAX_NATURES
             || d.bars.len() > MAX_BARS
@@ -955,7 +972,7 @@ impl Compiled {
             || d.holders.len() > MAX_HOLDERS
         {
             return Err(invalid(
-                "Influence version1..3 (armor needs 2, template holders 3), natures<=128, bars<=64, profiles<=64, holders<=1024",
+                "Influence version1..4 (armor needs 2, template holders 3, scale 4), natures<=128, bars<=64, profiles<=64, holders<=1024",
             ));
         }
         // Natures: unique, dotted, parents registered first.

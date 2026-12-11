@@ -55,6 +55,9 @@ reação a `bar_zeroed`, fica para depois de o executor de habilidades virar pro
   `convert {nature?, polarity?, percent}`, `reflect {percent}` e, na versão 2 do documento,
   `armor {armor, penetration?, scale}`: a armadura (atributo do perfil do alvo menos a
   penetração, atributo do perfil de quem instigou) mantém `scale / (scale + armadura)`;
+  na versão 4, `scale {target?, instigator?}` mantém o atributo vivo `target` do alvo (dano
+  recebido) vezes o atributo `instigator` de quem instigou (dano causado), 1 quando ausente; os
+  `modifiers` dos status mudam esses atributos (proteção, fúria, vulnerável a gelo);
   `custom {name, params}` chama
   uma operação registrada por um jogo. Como a chave inclui a polaridade, resistir a gelo que
   subtrai não afeta cura de gelo.

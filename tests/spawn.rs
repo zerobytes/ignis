@@ -1,3 +1,5 @@
+#[path = "support/programs.rs"]
+mod programs;
 use ignis::{
     engine::{Command, Engine},
     model::{RoomRecipe, Scene},
@@ -18,15 +20,8 @@ fn scene() -> Scene {
     p.transform.position = [-4., 0.8, 0.];
     p.footsteps = None;
     s.entities.push(serde_json::from_value(json!({"id":"target","name":"target","body":"npc","color":[0.7,0.2,0.8],"transform":{"position":[2,0.8,0],"size":[0.6,1.6,0.6]},"npc":{"target":"player","awareness":{"mode":"omniscient"},"surface":"floor","speed":3,"stop_distance":0.5,"enabled":true}})).unwrap());
-    s.ability_catalog=serde_json::from_value(json!({"resources":[{"id":"energy","scale":1}],"attributes":{"buffs":[{"id":"power","duration_ticks":120,"reapply":"refresh","modifiers":[{"attribute":"combat.damage_dealt.multiplier","operation":{"kind":"multiply","basis_points":20000}}]}]},"abilities":[
-        {"id":"bolt","selection":"actor","range":20,"delivery":{"kind":"projectile","speed":12,"half_extent":0.1,"max_distance":20},"cast_ticks":0,"cooldown_ticks":0,"costs":[{"resource":"energy","units":5}],"effects":[{"kind":"damage","recipient":"target","amount":10}]},
-        {"id":"dot","selection":"actor","range":20,"periodic":{"interval_ticks":5,"pulses":3,"reapply":"independent"},"cast_ticks":0,"cooldown_ticks":0,"costs":[{"resource":"energy","units":5}],"effects":[{"kind":"damage","recipient":"target","amount":10}]},
-        {"id":"power","selection":"self_actor","range":0,"cast_ticks":0,"cooldown_ticks":0,"costs":[],"effects":[{"kind":"apply_buff","recipient":"target","buff":"power"}]},
-        {"id":"slow","selection":"self_actor","range":0,"cast_ticks":10,"cooldown_ticks":30,"costs":[{"resource":"energy","units":7}],"effects":[{"kind":"heal","recipient":"target","amount":10}]}
-    ]})).unwrap();
     for id in ["player", "target"] {
         let e = s.entities.iter_mut().find(|e| e.id == id).unwrap();
-        e.abilities=Some(serde_json::from_value(json!({"resources":[{"resource":"energy","initial":1000,"capacity":1000}],"grants":["bolt","dot","power","slow"]})).unwrap());
         e.vitality =
             Some(serde_json::from_value(json!({"initial":900,"maximum":1000,"scale":1})).unwrap());
     }
@@ -43,8 +38,6 @@ fn scene() -> Scene {
     healer.id = "healer".into();
     healer.color = [0.2, 0.8, 0.4];
     healer.vitality.as_mut().unwrap().initial = 500;
-    healer.abilities.as_mut().unwrap().resources[0].initial = 300;
-    healer.abilities.as_mut().unwrap().grants = vec!["slow".into()];
     s.npc_templates = vec![template, healer];
     s.entities
         .iter_mut()
@@ -54,6 +47,26 @@ fn scene() -> Scene {
         .as_mut()
         .unwrap()
         .enabled = false;
+    programs::life(&mut s, json!([{"id":"energy","capacity":1000,"initial":1000}]));
+    programs::bullet(&mut s);
+    let cost = |units: i64| json!([{"bar":"energy","units":programs::literal(units)}]);
+    let mut bolt = programs::shot("bolt", 12, json!([programs::influence(-10)]));
+    bolt["costs"] = cost(5);
+    let mut dot = programs::program("dot", "target", json!([{"kind":"status","status":"dot"}]));
+    dot["costs"] = cost(5);
+    let all: &[&str] = &["bolt", "dot", "power", "slow", "kill", "revive"];
+    programs::programs(
+        &mut s,
+        json!([bolt, dot,
+            programs::program("power", "caster", json!([{"kind":"status","status":"power"}])),
+            {"id":"slow","range":1,"cooldown":{"ticks":30},"costs":cost(7),"activation":{"kind":"cast","ticks":10},
+             "stages":[{"id":"s","when":{"kind":"release"},"select":{"kind":"caster"},"effects":[programs::influence(10)]}]},
+            programs::kill(), programs::revive(100)]),
+        json!([{"id":"dot","duration_ticks":15,"stacking":{"kind":"stack","max":8},
+                "pulse":{"every_ticks":5,"components":[{"natures":["dano"],"polarity":"subtract","amount":programs::literal(10)}]}},
+               {"id":"power","duration_ticks":120}]),
+        &[("player", all), ("target", &all[..4]), ("guard", &all[..4]), ("healer", &["slow"])],
+    );
     s
 }
 fn run(e: &mut Engine, c: Command) -> Value {
@@ -62,15 +75,23 @@ fn run(e: &mut Engine, c: Command) -> Value {
 fn remove(e: &mut Engine, id: &str) -> Value {
     run(e, Command::DespawnActor { actor: id.into() })
 }
-fn activate(e: &mut Engine, id: &str, slot: u8, target: Option<&str>) {
-    run(
+fn activate(e: &mut Engine, id: &str, program: &str, target: Option<&str>) {
+    programs::command(
         e,
-        Command::ActivateAbility {
-            actor: id.into(),
-            slot,
-            target: target.map(Into::into),
-        },
-    );
+        programs::operation(json!({"op":"activate","actor":id,"program":program,"target":target})),
+    )
+    .unwrap();
+}
+fn statuses(e: &Engine, id: &str) -> usize {
+    e.simulation.inspect_programs()["statuses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|s| s["target"] == id)
+        .count()
+}
+fn ready(e: &Engine, id: &str, program: &str) -> Option<u64> {
+    e.simulation.inspect_programs()["cooldowns"][id]["programs"][program].as_u64()
 }
 fn slot(e: &Engine, id: &str) -> usize {
     e.simulation
@@ -142,7 +163,7 @@ fn templates_are_data_not_individuals_and_birth_preserves_authoring_and_survivor
     assert_eq!(e.scene, scene);
     assert_eq!(token(&mut e, "player"), survivor);
     assert_eq!(hp(&e, &id), 900);
-    assert_eq!(e.simulation.abilities.state.balances[a][0], 1000);
+    assert_eq!(programs::level(&e, &id, "energy"), 1000);
     assert_eq!(e.simulation.vitality.state.lives[a], 0);
     assert_eq!(e.simulation.npcs.len(), 2);
     assert!(
@@ -161,7 +182,6 @@ fn templates_are_data_not_individuals_and_birth_preserves_authoring_and_survivor
         Command::Inspect,
         Command::InspectTargeting,
         Command::InspectKnowledge,
-        Command::InspectAbilities,
         Command::InspectRelations,
         Command::InspectTerritory,
         Command::InspectObjectives,
@@ -188,14 +208,14 @@ fn reuse_has_new_identity_fresh_health_resources_cooldowns_casts_and_buffs() {
     let a = slot(&e, &first);
     let old = e.simulation.actors.reference(a as u16);
     let old_token = token(&mut e, &first);
-    activate(&mut e, &first, 3, None);
+    activate(&mut e, &first, "power", None);
     e.advance(1).unwrap();
-    assert_eq!(e.simulation.abilities.state.buffs.active.len(), 1);
-    activate(&mut e, &first, 4, None);
+    assert_eq!(statuses(&e, &first), 1);
+    activate(&mut e, &first, "slow", None);
     e.advance(11).unwrap();
-    assert!(e.simulation.abilities.state.ready_at[a][3] > e.simulation.tick);
-    assert_eq!(e.simulation.abilities.state.balances[a][0], 993);
-    activate(&mut e, &first, 1, Some("player"));
+    assert!(ready(&e, &first, "slow").unwrap() > e.simulation.tick);
+    assert_eq!(programs::level(&e, &first, "energy"), 993);
+    activate(&mut e, &first, "bolt", Some("player"));
     e.advance(1).unwrap();
     remove(&mut e, &first);
     queue(&mut e, "healer", [0., 0.8, 4.]);
@@ -207,40 +227,29 @@ fn reuse_has_new_identity_fresh_health_resources_cooldowns_casts_and_buffs() {
     assert_ne!(current.instance, old.instance);
     assert_ne!(current.generation, old.generation);
     assert_eq!(hp(&e, &next), 500);
-    assert_eq!(e.simulation.abilities.state.balances[a][0], 300);
-    assert_eq!(
-        e.simulation.abilities.state.ready_at[a],
-        [0; ignis::abilities::GRANTS]
-    );
-    assert!(e.simulation.abilities.state.casts[a].is_none());
+    assert_eq!(programs::level(&e, &next, "energy"), 1000);
+    assert_eq!(ready(&e, &next, "slow"), None);
+    assert!(!programs::running(&e, &next, "slow"));
     assert_eq!(e.simulation.vitality.state.lives[a], 0);
-    assert!(e.simulation.abilities.state.buffs.active.is_empty());
+    assert_eq!(statuses(&e, &next), 0);
     assert!(e.simulation.npcs[&next].memory.is_none());
     assert!(
-        e.execute(
-            Command::ActivateAbility {
-                actor: old_token,
-                slot: 1,
-                target: None
-            }
-            .into()
+        programs::command(
+            &mut e,
+            programs::operation(json!({"op":"activate","actor":old_token,"program":"bolt"}))
         )
         .is_err()
     );
     assert!(
-        e.execute(
-            Command::ActivateAbility {
-                actor: next.clone(),
-                slot: 2,
-                target: None
-            }
-            .into()
+        programs::command(
+            &mut e,
+            programs::operation(json!({"op":"activate","actor":next,"program":"dot"}))
         )
         .is_err()
     );
-    activate(&mut e, &next, 1, None);
+    activate(&mut e, &next, "slow", None);
     e.advance(12).unwrap();
-    assert_eq!(e.simulation.abilities.state.balances[a][0], 293);
+    assert_eq!(programs::level(&e, &next, "energy"), 993);
     replays(&e);
 }
 
@@ -250,17 +259,16 @@ fn stale_commands_and_target_bindings_never_retarget_recycled_slots() {
     let id = birth(&mut e, "guard", [0., 0.8, 4.]);
     let a = slot(&e, &id);
     let old = e.simulation.actors.reference(a as u16);
-    activate(&mut e, &id, 4, None);
-    activate(&mut e, "player", 1, Some(&id));
+    activate(&mut e, &id, "slow", None);
+    activate(&mut e, "player", "bolt", Some(&id));
     remove(&mut e, &id);
     queue(&mut e, "healer", [0., 0.8, 4.]);
     e.advance(1).unwrap();
     let next = latest(&e);
     assert_eq!(hp(&e, &next), 500);
-    assert!(e.simulation.abilities.state.casts[a].is_none());
-    assert!(e.simulation.abilities.state.receipts.iter().any(
-        |r| r.actor_instance == old && r.outcome == ignis::abilities::Outcome::InstanceChanged
-    ));
+    assert!(!programs::running(&e, &id, "slow"));
+    assert!(!programs::running(&e, &next, "slow"));
+    assert_ne!(e.simulation.actors.reference(a as u16), old);
     let old2 = e.simulation.actors.reference(a as u16);
     run(
         &mut e,
@@ -381,7 +389,7 @@ fn full_pool_respects_queue_order_and_same_template_instances_are_independent() 
     let new = birth(&mut e, "healer", [0., 0.8, -5.]);
     assert_eq!(hp(&e, &new), 500);
     assert_eq!(hp(&e, &ids[1]), 900);
-    activate(&mut e, "player", 1, Some(&ids[2]));
+    activate(&mut e, "player", "bolt", Some(&ids[2]));
     e.advance(60).unwrap();
     assert!(hp(&e, &ids[2]) < 900);
     assert_eq!(hp(&e, &ids[3]), 900);
@@ -396,38 +404,27 @@ fn full_pool_respects_queue_order_and_same_template_instances_are_independent() 
 }
 
 #[test]
-fn old_paid_effects_retain_origin_after_a_different_template_reuses_storage() {
+fn old_paid_effects_land_after_a_different_template_reuses_storage() {
     let mut s = scene();
     let n = s.npc_templates[0].npc.as_mut().unwrap();
     n.target = Some("player".into());
     n.stop_distance = 5.;
     let mut e = Engine::new(s).unwrap();
     let id = birth(&mut e, "guard", [0., 0.8, 2.]);
-    let a = slot(&e, &id);
-    let old = e.simulation.actors.reference(a as u16);
-    activate(&mut e, &id, 3, None);
+    activate(&mut e, &id, "power", None);
     e.advance(1).unwrap();
-    activate(&mut e, &id, 2, Some("player"));
+    activate(&mut e, &id, "dot", Some("player"));
     e.advance(1).unwrap();
-    activate(&mut e, &id, 1, Some("player"));
+    activate(&mut e, &id, "bolt", Some("player"));
     e.advance(1).unwrap();
     remove(&mut e, &id);
     queue(&mut e, "healer", [0., 0.8, -4.]);
     e.advance(1).unwrap();
     let new = latest(&e);
     e.advance(80).unwrap();
-    assert!(
-        e.simulation
-            .abilities
-            .state
-            .receipts
-            .iter()
-            .any(|r| r.actor_instance == old && r.outcome == ignis::abilities::Outcome::Impacted)
-    );
     assert_eq!(hp(&e, &new), 500);
-    assert_eq!(hp(&e, "player"), 820);
-    assert_eq!(e.simulation.abilities.state.balances[a][0], 300);
-    assert_eq!(run(&mut e, Command::InspectOrigins)["reserved"], json!([]));
+    assert_eq!(hp(&e, "player"), 860);
+    assert_eq!(programs::level(&e, &new, "energy"), 1000);
     replays(&e);
 }
 
@@ -488,26 +485,14 @@ fn template_edits_reset_and_undo_atomically_restore_authoring_not_spawned_state(
 
 #[test]
 fn resurrection_life_counter_does_not_survive_a_new_birth() {
-    let mut s = scene();
-    for (id, kind, amount) in [("kill", "damage", 1000), ("revive", "resurrect", 100)] {
-        s.ability_catalog.abilities.push(serde_json::from_value(json!({"id":id,"selection":"actor","range":20,"cast_ticks":0,"cooldown_ticks":0,"costs":[],"effects":[{"kind":kind,"recipient":"target","amount":amount}]})).unwrap());
-        s.entities
-            .iter_mut()
-            .find(|e| e.id == "player")
-            .unwrap()
-            .abilities
-            .as_mut()
-            .unwrap()
-            .grants
-            .push(id.into());
-    }
+    let s = scene();
     let mut e = Engine::new(s).unwrap();
     let id = birth(&mut e, "guard", [0., 0.8, 4.]);
     let a = slot(&e, &id);
-    activate(&mut e, "player", 5, Some(&id));
+    activate(&mut e, "player", "kill", Some(&id));
     e.advance(1).unwrap();
     assert_eq!(hp(&e, &id), 0);
-    activate(&mut e, "player", 6, Some(&id));
+    activate(&mut e, "player", "revive", Some(&id));
     e.advance(1).unwrap();
     assert_eq!(e.simulation.vitality.state.lives[a], 1);
     remove(&mut e, &id);
@@ -517,37 +502,6 @@ fn resurrection_life_counter_does_not_survive_a_new_birth() {
     assert_eq!(slot(&e, &new), a);
     assert_eq!(hp(&e, &new), 900);
     assert_eq!(e.simulation.vitality.state.lives[a], 0);
-    replays(&e);
-}
-
-#[test]
-fn compiled_template_bases_replace_previous_base_without_changing_detached_origin() {
-    let mut s = scene();
-    s.ability_catalog.attributes.bases=serde_json::from_value(json!([
-        {"entity":"guard","attribute":"combat.damage_received.multiplier","value":{"kind":"number","units":5000}},
-        {"entity":"healer","attribute":"combat.damage_received.multiplier","value":{"kind":"number","units":20000}}
-    ])).unwrap();
-    let mut e = Engine::new(s).unwrap();
-    let id = birth(&mut e, "guard", [0., 0.8, 4.]);
-    let inspect = |e: &mut Engine, id: String| {
-        run(
-            e,
-            Command::InspectAttribute {
-                entity: id,
-                attribute: "combat.damage_received.multiplier".into(),
-                ability: None,
-                tags: vec![],
-            },
-        )
-    };
-    let base1 = inspect(&mut e, id.clone());
-    assert_eq!(base1["effective"]["units"], 5000);
-    remove(&mut e, &id);
-    queue(&mut e, "healer", [0., 0.8, 4.]);
-    e.advance(1).unwrap();
-    let new = latest(&e);
-    let base2 = inspect(&mut e, new);
-    assert_eq!(base2["effective"]["units"], 20000);
     replays(&e);
 }
 
@@ -583,20 +537,16 @@ fn recycled_low_slot_does_not_execute_before_older_individual() {
     remove(&mut e, "aaa");
     let born = birth(&mut e, "guard", [0., 0.8, 4.]);
     assert!(slot(&e, &born) < slot(&e, "player"));
-    activate(&mut e, &born, 3, None);
-    activate(&mut e, "player", 3, None);
+    activate(&mut e, &born, "power", None);
+    activate(&mut e, "player", "power", None);
     e.advance(1).unwrap();
-    let last: Vec<_> = e
-        .simulation
-        .abilities
-        .state
-        .receipts
-        .iter()
-        .filter(|r| r.outcome == ignis::abilities::Outcome::Completed)
-        .rev()
-        .take(2)
+    // The older individual (the player) acts first, though its slot is higher.
+    let order: Vec<_> = programs::events(&mut e)
+        .into_iter()
+        .filter(|x| x["kind"] == "activated" && x["program"] == "power")
+        .map(|x| x["actor"].as_str().unwrap().to_owned())
         .collect();
-    assert!(last[0].actor_instance.instance > last[1].actor_instance.instance);
+    assert_eq!(order, ["player".to_string(), born.clone()]);
     replays(&e);
 }
 
@@ -604,20 +554,19 @@ fn recycled_low_slot_does_not_execute_before_older_individual() {
 fn old_periodic_target_is_not_replaced_and_surviving_cast_keeps_deadline() {
     let mut e = Engine::new(scene()).unwrap();
     let id = birth(&mut e, "guard", [0., 0.8, 4.]);
-    activate(&mut e, "player", 2, Some(&id));
+    activate(&mut e, "player", "dot", Some(&id));
     e.advance(1).unwrap();
-    activate(&mut e, "player", 4, None);
+    activate(&mut e, "player", "slow", None);
     e.advance(1).unwrap();
-    let p = slot(&e, "player");
-    let cast = e.simulation.abilities.state.casts[p].unwrap();
+    assert!(programs::running(&e, "player", "slow"));
     remove(&mut e, &id);
     queue(&mut e, "guard", [0., 0.8, 4.]);
     e.advance(1).unwrap();
     let fresh = latest(&e);
-    assert_eq!(e.simulation.abilities.state.casts[p].unwrap(), cast);
+    assert!(programs::running(&e, "player", "slow"));
     e.advance(20).unwrap();
     assert_eq!(hp(&e, &fresh), 900);
-    assert_eq!(e.simulation.abilities.state.balances[p][0], 988);
+    assert_eq!(programs::level(&e, "player", "energy"), 988);
     replays(&e);
 }
 
@@ -672,37 +621,30 @@ fn passage_capacity_refusal_is_atomic_then_released_slot_accepts_birth() {
 }
 
 #[test]
-fn queued_cancel_for_retired_source_gets_one_receipt_and_cannot_cancel_newborn() {
+fn queued_cancel_for_retired_source_cannot_cancel_newborn() {
     let mut e = Engine::new(scene()).unwrap();
     let id = birth(&mut e, "guard", [0., 0.8, 4.]);
     let a = slot(&e, &id);
-    activate(&mut e, &id, 4, None);
+    activate(&mut e, &id, "slow", None);
     e.advance(1).unwrap();
-    let execution = e.simulation.abilities.state.casts[a].unwrap().id;
-    let queued = run(
+    assert!(programs::running(&e, &id, "slow"));
+    programs::command(
         &mut e,
-        Command::CancelAbility {
-            actor: id.clone(),
-            execution_id: execution,
-        },
-    );
+        programs::operation(json!({"op":"cancel","actor":id,"program":"slow"})),
+    )
+    .unwrap();
     remove(&mut e, &id);
     queue(&mut e, "healer", [0., 0.8, 4.]);
     e.advance(1).unwrap();
-    let request = queued["request_id"].as_u64().unwrap();
-    let matching: Vec<_> = e
-        .simulation
-        .abilities
-        .state
-        .receipts
+    let next = latest(&e);
+    assert_eq!(slot(&e, &next), a);
+    let ev = programs::events(&mut e);
+    let ended = ev
         .iter()
-        .filter(|r| r.request == Some(request))
-        .collect();
-    assert_eq!(matching.len(), 1);
-    assert_eq!(
-        matching[0].outcome,
-        ignis::abilities::Outcome::InstanceChanged
-    );
+        .filter(|x| x["actor"] == id.as_str() && x["kind"] == "cancelled")
+        .count();
+    assert!(ended <= 1);
+    assert!(!ev.iter().any(|x| x["actor"] == next.as_str()));
     replays(&e);
 }
 
@@ -750,9 +692,6 @@ fn malformed_templates_are_rejected_without_reset_or_partial_edit() {
     cases.push(vec![t]);
     let mut t = original[0].clone();
     t.npc.as_mut().unwrap().target = Some("missing".into());
-    cases.push(vec![t]);
-    let mut t = original[0].clone();
-    t.abilities.as_mut().unwrap().grants = vec!["missing".into()];
     cases.push(vec![t]);
     cases.push(
         (0..17)

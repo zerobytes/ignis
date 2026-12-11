@@ -1,3 +1,5 @@
+#[path = "support/programs.rs"]
+mod programs;
 use ignis::{
     engine::{Command, Engine},
     model::Scene,
@@ -55,14 +57,7 @@ fn public_avatar_life_reuse_codec_and_audio_preserve_identity_and_replay() {
         },
     );
     e.advance(2).unwrap();
-    call(
-        &mut e,
-        Command::ActivateAbility {
-            actor: "a".into(),
-            slot: 1,
-            target: None,
-        },
-    );
+    programs::activate(&mut e, "a", "meditate", None);
     e.advance(1).unwrap();
     assert_eq!(e.simulation.presentation.actors["a"].phase, Phase::Cast);
     let samples = pcm(
@@ -79,24 +74,10 @@ fn public_avatar_life_reuse_codec_and_audio_preserve_identity_and_replay() {
     assert_eq!(&wav[..4], b"RIFF");
     assert_eq!(wav.len(), 4844);
     let old = e.simulation.presentation.actors["a"];
-    call(
-        &mut e,
-        Command::ActivateAbility {
-            actor: "player".into(),
-            slot: 1,
-            target: Some("a".into()),
-        },
-    );
+    programs::activate(&mut e, "player", "kill", Some("a"));
     e.advance(1).unwrap();
     assert_eq!(e.simulation.presentation.actors["a"].phase, Phase::Dead);
-    call(
-        &mut e,
-        Command::ActivateAbility {
-            actor: "player".into(),
-            slot: 2,
-            target: Some("a".into()),
-        },
-    );
+    programs::activate(&mut e, "player", "revive", Some("a"));
     e.advance(1).unwrap();
     let new = e.simulation.presentation.actors["a"];
     assert_eq!(new.instance, old.instance);

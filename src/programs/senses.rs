@@ -266,7 +266,8 @@ pub fn validate(d: &Document, scene: &crate::model::Scene) -> Result<()> {
     let mut seen = std::collections::BTreeSet::new();
     for c in &d.controls {
         if !seen.insert(c.entity.as_str())
-            || !scene.entities.iter().any(|e| e.id == c.entity)
+            || !(scene.entities.iter().any(|e| e.id == c.entity)
+                || scene.npc_templates.iter().any(|t| t.id == c.entity))
             || c.slots.is_empty()
             || c.slots.len() > MAX_CONTROL_SLOTS
             || c.slots.iter().any(|p| d.program(p).is_none())

@@ -254,7 +254,7 @@ impl Simulation {
                     .document
                     .controls
                     .iter()
-                    .find(|c| c.entity == actor)
+                    .find(|c| c.entity == self.grant_entity(actor))
                     .and_then(|c| c.slots.iter().position(|s| *s == def.id))
                     .map(|i| i + 1);
                 json!({"program": def.id, "source": g.source, "origin": g.origin, "slot": slot,

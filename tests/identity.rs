@@ -1,3 +1,5 @@
+#[path = "support/programs.rs"]
+mod programs;
 use ignis::{
     engine::{Command, Engine, Replay},
     model::Scene,
@@ -29,13 +31,9 @@ fn token(v: &Value, id: &str) -> String {
         .into()
 }
 fn activate(e: &mut Engine, a: &str, t: &str) -> ignis::model::Result<Value> {
-    e.execute(
-        Command::ActivateAbility {
-            actor: a.into(),
-            slot: 1,
-            target: Some(t.into()),
-        }
-        .into(),
+    programs::command(
+        e,
+        programs::operation(json!({"op":"activate","actor":a,"program":"strike","target":t})),
     )
 }
 #[test]
@@ -122,28 +120,17 @@ fn identities_are_deterministic_but_transport_scope_is_not_replayed() {
         assert_eq!(a["generation"], b["generation"]);
     }
     activate(&mut e, "player", "patient").unwrap();
-    let pending = e.snapshot();
+    let pending = programs::state(&e);
     e.advance(3).unwrap();
     let replay = e.replay();
     let mut prefix = Engine::replay_at(&replay, Some(0)).unwrap();
-    assert_eq!(prefix.snapshot()["abilities"], pending["abilities"]);
+    assert_eq!(programs::state(&prefix), pending);
     assert_ne!(
         inspect(&mut prefix)["execution_scope"],
         a_ids["execution_scope"]
     );
     let serialized = serde_json::to_string(&replay).unwrap();
     assert!(!serialized.contains(a_ids["execution_scope"].as_str().unwrap()));
-    let mut bad = replay.clone();
-    bad.ability_inputs[0].life.source_instance.generation += 1;
-    assert!(Engine::replay_at(&bad, Some(0)).is_err());
-    let mut bad = replay.clone();
-    bad.ability_inputs[0]
-        .life
-        .target_instance
-        .as_mut()
-        .unwrap()
-        .instance += 1;
-    assert!(Engine::verify_replay(&bad).is_err());
     let mut tampered = serde_json::to_value(replay).unwrap();
     tampered["expected_instances"]["next_instance"] = json!(999);
     let tampered: Replay = serde_json::from_value(tampered).unwrap();
@@ -152,66 +139,3 @@ fn identities_are_deterministic_but_transport_scope_is_not_replayed() {
     assert_eq!(result["matched"], false);
 }
 
-#[test]
-fn queued_references_are_rechecked_at_consumption_and_cancel_cannot_cross_instances() {
-    use ignis::abilities::{Operation, Outcome};
-    for source in [true, false] {
-        let mut e = Engine::new(scene()).unwrap();
-        activate(&mut e, "player", "patient").unwrap();
-        let mut entry = e.replay().ability_inputs[0];
-        if source {
-            entry.life.source_instance.generation += 1;
-        } else {
-            entry.life.target_instance.as_mut().unwrap().generation += 1;
-        }
-        let balance = e.simulation.abilities.state.balances.clone();
-        e.simulation
-            .step_with_commands(Default::default(), &[], &[entry]);
-        assert_eq!(e.simulation.abilities.state.balances, balance);
-        assert_eq!(e.snapshot()["vitality"]["actors"]["patient"]["units"], 100);
-        assert_eq!(
-            e.simulation
-                .abilities
-                .state
-                .receipts
-                .back()
-                .unwrap()
-                .outcome,
-            Outcome::InstanceChanged
-        );
-    }
-    let mut s = scene();
-    s.ability_catalog
-        .abilities
-        .iter_mut()
-        .find(|d| d.id == "strike")
-        .unwrap()
-        .cast_ticks = 10;
-    let mut e = Engine::new(s).unwrap();
-    activate(&mut e, "player", "patient").unwrap();
-    let mut entry = e.replay().ability_inputs[0];
-    e.advance(1).unwrap();
-    let a = entry.actor as usize;
-    let cast = e.simulation.abilities.state.casts[a].unwrap();
-    entry.tick = e.simulation.tick;
-    entry.sequence += 1;
-    entry.operation = Operation::Cancel {
-        execution_id: cast.id,
-    };
-    entry.life.source_instance.instance += 1;
-    entry.life.target_instance = None;
-    entry.life.target = None;
-    e.simulation
-        .step_with_commands(Default::default(), &[], &[entry]);
-    assert_eq!(e.simulation.abilities.state.casts[a].unwrap().id, cast.id);
-    assert_eq!(
-        e.simulation
-            .abilities
-            .state
-            .receipts
-            .back()
-            .unwrap()
-            .outcome,
-        Outcome::InstanceChanged
-    );
-}

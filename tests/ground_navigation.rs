@@ -5,6 +5,8 @@ use ignis::{
     model::{Entity, RoomRecipe, Scene},
 };
 use serde_json::{Value, json};
+#[path = "support/programs.rs"]
+mod programs;
 fn box_(id: &str, p: [f32; 3], size: [f32; 3]) -> Entity {
     serde_json::from_value(json!({"id":id,"name":id,"body":"fixed","color":[0.2,0.6,0.5],"transform":{"position":p,"size":size}})).unwrap()
 }
@@ -234,21 +236,12 @@ fn invalid_air_configuration_and_old_format_are_atomic() {
 #[test]
 fn casts_preserve_in_progress_ground_segment_and_resume() {
     let mut s = scene();
-    s.ability_catalog=serde_json::from_value(json!({"resources":[],"abilities":[{"id":"hold","selection":"self_actor","range":0,"cast_ticks":40,"cooldown_ticks":0,"movement":{"mode":"lock"},"costs":[],"effects":[{"kind":"noise","radius":3}]}]})).unwrap();
-    npc_mut(&mut s).abilities =
-        Some(serde_json::from_value(json!({"resources":[],"grants":["hold"]})).unwrap());
+    programs::programs(&mut s, json!([{"id":"hold","range":1,"activation":{"kind":"cast","ticks":40},"cast_movement":{"mode":"lock"},"stages":[{"id":"s","when":{"kind":"release"},"select":{"kind":"caster"},"effects":[{"kind":"stimulus","sound":{"radius":3}}]}]}]), json!([]), &[("npc", &["hold"])]);
     let mut e = Engine::new(s).unwrap();
     e.advance(95).unwrap();
     let before = e.simulation.positions()["npc"];
     let edge = e.simulation.mobility.states["npc"].edge;
-    run(
-        &mut e,
-        Command::ActivateAbility {
-            actor: "npc".into(),
-            slot: 1,
-            target: None,
-        },
-    );
+    programs::activate(&mut e, "npc", "hold", None);
     e.advance(25).unwrap();
     let after = e.simulation.positions()["npc"];
     assert!((after[0] - before[0]).abs() < 0.001);
@@ -466,36 +459,22 @@ fn death_revive_preserve_static_admissions_and_same_individual() {
     let mut s = scene();
     npc_mut(&mut s).vitality =
         Some(serde_json::from_value(json!({"initial":100,"maximum":100,"scale":1})).unwrap());
-    s.ability_catalog=serde_json::from_value(json!({"resources":[],"abilities":[{"id":"kill","selection":"actor","range":30,"cast_ticks":0,"cooldown_ticks":0,"costs":[],"effects":[{"kind":"damage","recipient":"target","amount":100}]},{"id":"revive","selection":"actor","range":30,"cast_ticks":0,"cooldown_ticks":0,"costs":[],"effects":[{"kind":"resurrect","recipient":"target","amount":50}]}]})).unwrap();
-    s.entities
-        .iter_mut()
-        .find(|e| e.id == "player")
-        .unwrap()
-        .abilities =
-        Some(serde_json::from_value(json!({"resources":[],"grants":["kill","revive"]})).unwrap());
+    programs::life(&mut s, json!([]));
+    programs::programs(
+        &mut s,
+        json!([programs::kill(), programs::revive(50)]),
+        json!([]),
+        &[("player", &["kill", "revive"])],
+    );
     let mut e = Engine::new(s).unwrap();
     e.advance(300).unwrap();
     let instance = e.simulation.character_controllers["npc"].instance;
     let compiled = e.simulation.mobility.ground_reports["npc"].clone();
-    run(
-        &mut e,
-        Command::ActivateAbility {
-            actor: "player".into(),
-            slot: 1,
-            target: Some("npc".into()),
-        },
-    );
+    programs::activate(&mut e, "player", "kill", Some("npc"));
     e.advance(1).unwrap();
     assert!(!e.simulation.character_controllers["npc"].active);
     e.advance(10).unwrap();
-    run(
-        &mut e,
-        Command::ActivateAbility {
-            actor: "player".into(),
-            slot: 2,
-            target: Some("npc".into()),
-        },
-    );
+    programs::activate(&mut e, "player", "revive", Some("npc"));
     e.advance(3).unwrap();
     assert!(e.simulation.character_controllers["npc"].active);
     assert_eq!(e.simulation.character_controllers["npc"].instance, instance);

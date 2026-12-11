@@ -4078,6 +4078,8 @@ impl<'w> InfluenceProfiles<'w> {
             relative_speed: None,
             hooks,
             read_bar: &read,
+            target_attributes: None,
+            instigator_attributes: None,
         };
         crate::influence::pipeline::transform(&mut cx, works);
         for &(bar, before, after) in &works.layers[..works.layer_len] {

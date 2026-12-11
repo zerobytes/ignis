@@ -5,6 +5,8 @@ use ignis::{
     population::Outcome,
 };
 use serde_json::{Value, json};
+#[path = "support/programs.rs"]
+mod programs;
 fn config() -> Config {
     serde_json::from_value(json!({"id":"camp","template":"guard","points":[[0,0.8,0],[3,0.8,0],[-3,0.8,0]],"seed":42,"target_alive":2,"interval_ticks":5,"attempts_per_cycle":3,"max_births":20})).unwrap()
 }
@@ -17,16 +19,18 @@ fn scene() -> Scene {
     }
     .generate()
     .unwrap();
-    s.ability_catalog=serde_json::from_value(json!({"resources":[],"abilities":[
-      {"id":"kill","selection":"actor","range":20,"cast_ticks":0,"cooldown_ticks":0,"costs":[],"effects":[{"kind":"damage","recipient":"target","amount":100}]},
-      {"id":"revive","selection":"actor","range":20,"cast_ticks":0,"cooldown_ticks":0,"costs":[],"effects":[{"kind":"resurrect","recipient":"target","amount":40}]}]})).unwrap();
     let p = s.entities.iter_mut().find(|e| e.id == "player").unwrap();
     p.transform.position = [0., 0.8, -4.];
     p.footsteps = None;
-    p.abilities =
-        Some(serde_json::from_value(json!({"resources":[],"grants":["kill","revive"]})).unwrap());
     s.npc_templates=vec![serde_json::from_value(json!({"id":"guard","name":"Guard","body":"npc","color":[0.7,0.2,0.8],"transform":{"position":[0,0.8,0],"size":[0.6,1.6,0.6]},"npc":{"surface":"floor","speed":2,"stop_distance":1,"enabled":false},"vitality":{"initial":100,"maximum":100,"scale":1}})).unwrap()];
     s.npc_generators = vec![config()];
+    programs::life(&mut s, json!([]));
+    programs::programs(
+        &mut s,
+        json!([programs::kill(), programs::revive(40)]),
+        json!([]),
+        &[("player", &["kill", "revive"])],
+    );
     s
 }
 fn run(e: &mut Engine, c: Command) -> Value {
@@ -44,14 +48,7 @@ fn first(e: &Engine) -> String {
         .into()
 }
 fn cast(e: &mut Engine, slot: u8, target: &str) {
-    run(
-        e,
-        Command::ActivateAbility {
-            actor: "player".into(),
-            slot,
-            target: Some(target.into()),
-        },
-    );
+    programs::activate(e, "player", if slot == 1 { "kill" } else { "revive" }, Some(&*target));
     e.advance(1).unwrap();
 }
 fn replay(e: &Engine) {

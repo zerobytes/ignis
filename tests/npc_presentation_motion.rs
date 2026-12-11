@@ -1,3 +1,5 @@
+#[path = "support/programs.rs"]
+mod programs;
 use ignis::{
     engine::{Command, Engine},
     meshes,
@@ -47,13 +49,13 @@ fn root_contacts_cast_lifecycle_checkpoint_and_wire_share_one_body() {
     .unwrap();
     scene.npc_templates = vec![template];
     let mut value = serde_json::to_value(&scene).unwrap();
-    let meditate = value["ability_catalog"]["abilities"]
+    let meditate = value["programs"]["programs"]
         .as_array_mut()
         .unwrap()
         .iter_mut()
         .find(|a| a["id"] == "meditate")
         .unwrap();
-    meditate["movement"] = serde_json::json!({"mode":"lock"});
+    meditate["cast_movement"] = serde_json::json!({"mode":"lock"});
     scene = serde_json::from_value(value).unwrap();
     let root = tempfile::tempdir().unwrap();
     let mut s = Service::new(root.path(), scene).unwrap();
@@ -175,14 +177,7 @@ fn root_contacts_cast_lifecycle_checkpoint_and_wire_share_one_body() {
     );
     assert!(s.engine.simulation.presentation.motion.contains_key("a"));
     let before = s.engine.simulation.position("a").unwrap();
-    call(
-        &mut s,
-        Command::ActivateAbility {
-            actor: "a".into(),
-            slot: 1,
-            target: None,
-        },
-    );
+    programs::activate(&mut s.engine, "a", "meditate", None);
     call(&mut s, Command::Step { ticks: 1 });
     assert_eq!(
         s.engine.simulation.presentation.actors["a"].phase,
@@ -191,27 +186,13 @@ fn root_contacts_cast_lifecycle_checkpoint_and_wire_share_one_body() {
     assert!(!s.engine.simulation.presentation.motion.contains_key("a"));
     assert!((s.engine.simulation.position("a").unwrap()[0] - before[0]).abs() < 0.001);
     let old = s.engine.simulation.presentation.actors["a"];
-    call(
-        &mut s,
-        Command::ActivateAbility {
-            actor: "player".into(),
-            slot: 1,
-            target: Some("a".into()),
-        },
-    );
+    programs::activate(&mut s.engine, "player", "kill", Some("a"));
     call(&mut s, Command::Step { ticks: 1 });
     assert_eq!(
         s.engine.simulation.presentation.actors["a"].phase,
         Phase::Dead
     );
-    call(
-        &mut s,
-        Command::ActivateAbility {
-            actor: "player".into(),
-            slot: 2,
-            target: Some("a".into()),
-        },
-    );
+    programs::activate(&mut s.engine, "player", "revive", Some("a"));
     call(&mut s, Command::Step { ticks: 1 });
     assert_eq!(
         s.engine.simulation.presentation.actors["a"].life,

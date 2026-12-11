@@ -5,6 +5,8 @@ use ignis::{
     model::{Entity, RoomRecipe},
 };
 use serde_json::json;
+#[path = "support/programs.rs"]
+mod programs;
 fn scene() -> ignis::model::Scene {
     let mut s = RoomRecipe {
         width: 30.,
@@ -172,37 +174,21 @@ fn ground_air_ground_preserves_body_identity_physics_and_replay() {
         .unwrap()
         .vitality =
         Some(serde_json::from_value(json!({"initial":100,"maximum":100,"scale":1})).unwrap());
-    life.entities
-        .iter_mut()
-        .find(|e| e.id == "player")
-        .unwrap()
-        .abilities =
-        Some(serde_json::from_value(json!({"resources":[],"grants":["kill","revive"]})).unwrap());
-    life.ability_catalog=serde_json::from_value(json!({"resources":[],"abilities":[{"id":"kill","selection":"actor","range":30,"cast_ticks":0,"cooldown_ticks":0,"costs":[],"effects":[{"kind":"damage","recipient":"target","amount":100}]},{"id":"revive","selection":"actor","range":30,"cast_ticks":0,"cooldown_ticks":0,"costs":[],"effects":[{"kind":"resurrect","recipient":"target","amount":50}]}]})).unwrap();
+    programs::life(&mut life, json!([]));
+    programs::programs(
+        &mut life,
+        json!([programs::kill(), programs::revive(50)]),
+        json!([]),
+        &[("player", &["kill", "revive"])],
+    );
     let mut e = Engine::new(life).unwrap();
     e.advance(90).unwrap();
     assert!(e.simulation.character_controllers["npc"].airborne);
     let id = e.simulation.character_controllers["npc"].instance;
-    e.execute(
-        Command::ActivateAbility {
-            actor: "player".into(),
-            slot: 1,
-            target: Some("npc".into()),
-        }
-        .into(),
-    )
-    .unwrap();
+    programs::activate(&mut e, "player", "kill", Some("npc"));
     e.advance(1).unwrap();
     assert!(!e.simulation.character_controllers["npc"].active);
-    e.execute(
-        Command::ActivateAbility {
-            actor: "player".into(),
-            slot: 2,
-            target: Some("npc".into()),
-        }
-        .into(),
-    )
-    .unwrap();
+    programs::activate(&mut e, "player", "revive", Some("npc"));
     e.advance(1).unwrap();
     let c = e.simulation.character_controllers["npc"];
     assert_eq!(c.instance, id);

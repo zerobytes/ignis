@@ -37,6 +37,7 @@ criadas do lado das habilidades, como dados e consultas, prontas para a migraç�
 | 22 (item 7.2) | Sensores dos NPCs lendo sons, clarões, marcas e modificadores de percepção dos programas | [#29](https://github.com/zerobytes/ignis/pull/29) |
 | 23 (item 7.3) | Mente pontuando objetivos de programa pelos papéis da ficha; tática guardando o alcance dos programas | [#30](https://github.com/zerobytes/ignis/pull/30) |
 | 24 (item 7.4) | Reviver, linha de visão, dispel com limite, requisito de barra, lançamento fixo e pose nos programas (versão 16); interações e rotinas nas barras da influência | [#32](https://github.com/zerobytes/ignis/pull/32) |
+| 25 (item 7.5) | As 36 cenas antigas e as suítes de passagem em programas; programas de modelos de NPC; recepção `scale` (influência versão 4) | [#34](https://github.com/zerobytes/ignis/pull/34) |
 
 ## Fila
 
@@ -163,8 +164,11 @@ Marcos:
   o que só o executor antigo fazia passa a existir nos programas (reviver, linha de visão, dispel
   com limite, requisito de barra, lançamento fixo, pose de lançamento) e interações e rotinas
   passam a usar as barras da influência.
-- **7.5 — `próximo`:** migração das 36 cenas e das suítes que usam habilidades de passagem.
-- **7.6:** remover o executor antigo, seus comandos, intenções de rede, formato e docs. Como
+- **7.5 — `feito`** ([programs.md](../programs.md#cenas-antigas-convertidas--marco-25)): as 36
+  cenas e as suítes que usavam habilidades de passagem passam a usar programas; modelos de NPC
+  recebem programas; recepção `scale` da influência para os multiplicadores de dano.
+- **7.6 — `próximo`:** remover o executor antigo, seus comandos, intenções de rede (com as suítes
+  de rede e de escala que ainda falam com ele), formato e docs. Como
   ninguém usa a engine fora daqui, não há conversor permanente nem compatibilidade com cenas
   antigas.
 
