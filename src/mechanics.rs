@@ -575,6 +575,12 @@ pub struct Event {
     /// Mass of the subject body, kg (body events).
     #[serde(default, skip_serializing_if = "is_zero")]
     pub mass: f32,
+    /// Impacts: unit normal of the surface hit, pointing back at the body.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub normal: Option<[f32; 3]>,
+    /// Impacts: unit direction the body was travelling.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub incoming: Option<[f32; 3]>,
 }
 fn is_zero(v: &f32) -> bool {
     *v == 0.

@@ -219,6 +219,8 @@ impl Runtime {
             value,
             instigator: None,
             mass: 0.,
+            normal: None,
+            incoming: None,
         });
     }
     fn body_index(&self, id: &str) -> Option<usize> {
@@ -1153,6 +1155,8 @@ impl Simulation {
         let tick = self.tick;
         let dt = FIXED_DT;
         let mut events: Vec<BodyEvent> = Vec::new();
+        // Surface normal and travel direction of impact events, by event index.
+        let mut geometry: Vec<(usize, Vec3, Vec3)> = Vec::new();
         let mut explosions: Vec<(Vec3, m::Explosion)> = Vec::new();
         for i in 0..self.mechanics.bodies.len() {
             if self.mechanics.bodies[i].remove {
@@ -1262,6 +1266,11 @@ impl Simulation {
                                     end_position,
                                     v.length(),
                                 ));
+                                geometry.push((
+                                    events.len() - 1,
+                                    normal.normalize_or_zero(),
+                                    v.normalize_or_zero(),
+                                ));
                                 match outcome {
                                     Some(flight::Outcome::Continue(at, nv)) => {
                                         end_position = at;
@@ -1308,6 +1317,16 @@ impl Simulation {
                         };
                         let other = self.collider_label(other_collider, &document);
                         events.push((EventKind::Impact, i, Some(other), position, change));
+                        // Rapier's manifold normal points from collider1 to collider2.
+                        if let Some(m) = pair.manifolds.first() {
+                            let n = v3(&m.data.normal);
+                            let n = if pair.collider1 == c { -n } else { n };
+                            geometry.push((
+                                events.len() - 1,
+                                n.normalize_or_zero(),
+                                expected.normalize_or_zero(),
+                            ));
+                        }
                         if t.stick_on_impact {
                             let stuck = match self.colliders[other_collider].parent() {
                                 Some(p) if !self.bodies[p].is_fixed() => {
@@ -1431,7 +1450,7 @@ impl Simulation {
                 }
             }
         }
-        for (kind, i, other, position, value) in events {
+        for (index, (kind, i, other, position, value)) in events.into_iter().enumerate() {
             let b = &self.mechanics.bodies[i];
             let tags = document.body_templates[b.template].tags.clone();
             let id = b.id.clone();
@@ -1446,9 +1465,14 @@ impl Simulation {
                 position,
                 value,
             );
+            let shape = geometry.iter().find(|g| g.0 == index);
             if let Some(e) = self.mechanics.events.back_mut() {
                 e.instigator = instigator;
                 e.mass = mass;
+                if let Some(&(_, n, d)) = shape {
+                    e.normal = (n != Vec3::ZERO).then(|| n.to_array());
+                    e.incoming = (d != Vec3::ZERO).then(|| d.to_array());
+                }
             }
         }
         self.links_after_step(tick);

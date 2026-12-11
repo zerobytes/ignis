@@ -95,8 +95,10 @@ impl Engine {
                 slot,
                 release,
                 cursor,
+                direction,
             } => {
-                let resolved = self.resolve_use(actor, *slot, *release, cursor.as_ref())?;
+                let resolved =
+                    self.resolve_use(actor, *slot, *release, cursor.as_ref(), *direction)?;
                 let Some(op) = resolved else {
                     return Ok(json!({"ignored": "not_held"}));
                 };
@@ -168,6 +170,7 @@ impl Engine {
                 Ok(self.simulation.inspect_loadout(actor))
             }
             Op::Activate { .. }
+            | Op::Aim { .. }
             | Op::Release { .. }
             | Op::Cancel { .. }
             | Op::Equip { .. }
@@ -206,6 +209,7 @@ impl Engine {
         slot: u8,
         release: bool,
         cursor: Option<&crate::programs::Cursor>,
+        direction: Option<[f32; 3]>,
     ) -> Result<Option<Op>> {
         let caster = self
             .simulation
@@ -227,7 +231,23 @@ impl Engine {
             .selected_id()
             .filter(|t| *t != actor && self.simulation.actor_slot_by_id(t).is_some())
             .map(str::to_owned);
-        self.resolve_slot(actor, slot, release, target, point, cursor.is_some())
+        let pointer = match cursor {
+            Some(c) => {
+                let (origin, delta) =
+                    crate::picking::ray(&self.scene.camera, c.x, c.y, c.width, c.height)?;
+                Some(crate::programs::aim::Ray {
+                    origin: origin.to_array(),
+                    direction: delta.normalize_or(glam::Vec3::Z).to_array(),
+                })
+            }
+            None => None,
+        };
+        let inputs = crate::programs::aim::Inputs {
+            view: Some(crate::programs::aim::Ray::from_camera(&self.scene.camera)),
+            pointer,
+            direction,
+        };
+        self.resolve_slot(actor, slot, release, target, point, inputs)
     }
 
     /// A remote session's slot press or release (multiplayer host): aimed at
@@ -239,13 +259,15 @@ impl Engine {
         release: bool,
         target: Option<String>,
         point: Option<[f32; 3]>,
+        inputs: crate::programs::aim::Inputs,
     ) -> Result<Option<Op>> {
         if point.is_some_and(|p| p.iter().any(|v| !v.is_finite())) {
             return Err(invalid("Use: a finite point"));
         }
+        inputs.validate()?;
         let target = target.filter(|t| t != actor);
         let point = point.map(glam::Vec3::from);
-        self.resolve_slot(actor, slot, release, target, point, point.is_some())
+        self.resolve_slot(actor, slot, release, target, point, inputs)
     }
 
     fn resolve_slot(
@@ -255,8 +277,10 @@ impl Engine {
         release: bool,
         selected: Option<String>,
         point: Option<glam::Vec3>,
-        cursor: bool,
+        inputs: crate::programs::aim::Inputs,
     ) -> Result<Option<Op>> {
+        // Aimed by a cursor: a point on the ground or a pointer ray.
+        let cursor = point.is_some() || inputs.pointer.is_some();
         use crate::programs::{Activation, AimKind, AimSource, Selector};
         let caster = self
             .simulation
@@ -304,13 +328,21 @@ impl Engine {
                 .and_then(|t| self.simulation.position(t))
                 .map(glam::Vec3::from)
         });
-        let direction = toward
-            .map(|p| glam::Vec3::new(p.x - caster.x, 0., p.z - caster.z))
-            .filter(|d| d.length_squared() > 1e-6)
-            .map_or(forward, |d| d.normalize());
+        // Stages with aim sources take the game's own direction, if any;
+        // others keep the slot's: toward the point or target, else the camera.
+        let aimed = def.roots().iter().any(|&i| def.stages[i].aim.is_some());
+        let direction = inputs.direction.map(glam::Vec3::from).or_else(|| {
+            (!aimed).then(|| {
+                toward
+                    .map(|p| glam::Vec3::new(p.x - caster.x, 0., p.z - caster.z))
+                    .filter(|d| d.length_squared() > 1e-6)
+                    .map_or(forward, |d| d.normalize())
+            })
+        });
+        // Aim sources read the target too (a lock-on, an intercept).
         let target = selected
             .filter(|t| self.simulation.actor_slot_by_id(t).is_some())
-            .filter(|_| wants(|s| matches!(s, Selector::Target)));
+            .filter(|_| aimed || wants(|s| matches!(s, Selector::Target)));
         let point = wants(|s| matches!(s, Selector::Point))
             .then(|| point.unwrap_or(caster + forward * def.range.min(10.)))
             .filter(|_| target.is_none());
@@ -330,8 +362,10 @@ impl Engine {
             program,
             target,
             point: point.map(|p| p.to_array()),
-            direction: Some(direction.to_array()),
+            direction: direction.map(|d| d.to_array()),
             aim,
+            view: inputs.view,
+            pointer: inputs.pointer,
         }))
     }
 }

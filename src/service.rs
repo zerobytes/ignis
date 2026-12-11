@@ -925,6 +925,8 @@ impl Service {
                 target,
                 point,
                 cursor,
+                direction,
+                steer,
             } => {
                 let shared = self.remote_state()?;
                 let state = shared.lock().unwrap();
@@ -935,13 +937,29 @@ impl Service {
                 if owner.programs.is_none() {
                     return Err(invalid("The remote world has no programs"));
                 }
+                let camera = self
+                    .network_camera
+                    .as_ref()
+                    .or_else(|| state.content.as_ref().map(|c| &c.camera))
+                    .cloned();
+                // The client's view and pointer ray, for the program's aim sources.
+                let view = camera.as_ref().map(crate::programs::aim::Ray::from_camera);
+                let pointer = match (cursor, camera.as_ref()) {
+                    (Some(c), Some(camera)) => {
+                        let (origin, delta) =
+                            crate::picking::ray(camera, c.x, c.y, c.width, c.height)?;
+                        Some(crate::programs::aim::Ray {
+                            origin: origin.to_array(),
+                            direction: delta.normalize_or(glam::Vec3::Z).to_array(),
+                        })
+                    }
+                    _ => None,
+                };
                 let point = match (point, cursor) {
                     (Some(p), _) => Some(*p),
                     (None, Some(c)) => {
-                        let camera = self
-                            .network_camera
+                        let camera = camera
                             .as_ref()
-                            .or_else(|| state.content.as_ref().map(|c| &c.camera))
                             .ok_or_else(|| invalid("Remote camera is not ready"))?;
                         Some(crate::picking::point_on_plane(
                             camera,
@@ -965,6 +983,10 @@ impl Service {
                         release: *release,
                         target,
                         point,
+                        direction: *direction,
+                        view,
+                        pointer,
+                        steer: *steer,
                     },
                 )?;
                 drop(state);

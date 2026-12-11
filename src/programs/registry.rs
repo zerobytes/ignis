@@ -37,6 +37,18 @@ pub struct Selection {
     pub point: Vec3,
     pub direction: Vec3,
     pub targets: Vec<String>,
+    /// Surface normal of the impact that fired the stage.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub normal: Option<Vec3>,
+    /// Travel direction of the body at that impact.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub incoming: Option<Vec3>,
+    /// An actor point bodies home on (a followed `actor` aim), radians per tick.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub follow: Option<(String, f32)>,
+    /// Where carriers start (a `socket` aim) instead of the caster plus offset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<Vec3>,
 }
 
 /// One arrival of a carrier.
@@ -51,6 +63,9 @@ pub struct Delivery {
     pub body: Option<String>,
     pub speed: Option<f32>,
     pub mass: Option<f32>,
+    /// Impacts: surface normal and the body's travel direction.
+    pub normal: Option<Vec3>,
+    pub incoming: Option<Vec3>,
 }
 
 /// What carriers may ask of the world.
@@ -73,6 +88,22 @@ pub trait World {
     /// Spawn an assembly instance `id` and optionally tether one part to the
     /// caster; returns the part body IDs, the tethered one first.
     fn spawn_assembly(&mut self, spec: AssemblySpec<'_>) -> Result<Vec<String>>;
+    /// Linear velocity, m/s.
+    fn velocity(&self, _entity: &str) -> Option<Vec3> {
+        None
+    }
+    /// Horizontal unit forward: an NPC's facing, else its heading while moving.
+    fn facing(&self, _entity: &str) -> Option<Vec3> {
+        None
+    }
+    /// World position of a named socket of the entity.
+    fn socket(&self, _entity: &str, _name: &str) -> Option<Vec3> {
+        None
+    }
+    /// Where `observer` last knew `target` to be (an NPC's memory).
+    fn last_known(&self, _observer: &str, _target: &str) -> Option<Vec3> {
+        None
+    }
 }
 
 pub struct AssemblySpec<'a> {
@@ -91,6 +122,8 @@ pub struct ThrowSpec<'a> {
     pub template: &'a str,
     pub caster: &'a str,
     pub offset: Vec3,
+    /// A world point to launch from (an aim's origin) instead of the caster plus offset.
+    pub at: Option<Vec3>,
     pub direction: Vec3,
     pub speed: f32,
     pub rope: Option<(&'a str, Option<f32>)>,
@@ -293,6 +326,7 @@ pub struct Registry {
     shapes: BTreeMap<String, Arc<dyn ShapeKind>>,
     carriers: BTreeMap<String, Arc<dyn CarrierKind>>,
     effects: BTreeMap<String, Arc<dyn EffectKind>>,
+    aims: BTreeMap<String, Arc<dyn super::aim::AimKind>>,
 }
 fn params<T: serde::Serialize>(v: &T, tag: &str) -> serde_json::Value {
     let mut v = serde_json::to_value(v).unwrap_or_default();
@@ -313,6 +347,20 @@ impl Registry {
     pub fn effect_kind(&mut self, name: &str, kind: Arc<dyn EffectKind>) -> &mut Self {
         self.effects.insert(name.into(), kind);
         self
+    }
+    pub fn aim_kind(&mut self, name: &str, kind: Arc<dyn super::aim::AimKind>) -> &mut Self {
+        self.aims.insert(name.into(), kind);
+        self
+    }
+    pub fn aim(&self, a: &super::aim::Aim) -> Result<Arc<dyn super::aim::AimOp>> {
+        let p = match a {
+            super::aim::Aim::Custom { params, .. } => params.clone(),
+            other => params(other, "source"),
+        };
+        self.aims
+            .get(a.registered_name())
+            .ok_or_else(|| invalid(format!("Unregistered aim source {}", a.registered_name())))?
+            .compile(&p)
     }
     pub fn shape(&self, s: &Shape) -> Result<Arc<dyn ShapeOp>> {
         let p = match s {
@@ -349,6 +397,7 @@ impl Registry {
             "shapes": self.shapes.keys().collect::<Vec<_>>(),
             "carriers": self.carriers.keys().collect::<Vec<_>>(),
             "effects": self.effects.keys().collect::<Vec<_>>(),
+            "aims": self.aims.keys().collect::<Vec<_>>(),
         })
     }
     fn native() -> Self {
@@ -379,6 +428,7 @@ impl Registry {
             .effect_kind("give", Arc::new(GiveKind))
             .effect_kind("build", Arc::new(BuildKind))
             .effect_kind("field", Arc::new(FieldKind));
+        super::aim::native(&mut r);
         r
     }
 }
@@ -542,8 +592,9 @@ impl CarrierKind for RayKind {
 }
 impl CarrierOp for Ray {
     fn launch(&self, world: &mut dyn World, cx: &LaunchCx<'_>) -> Result<Launched> {
-        let from =
-            world.position(cx.caster).unwrap_or(cx.selection.point) + Vec3::from(self.0.offset);
+        let from = cx.selection.origin.unwrap_or_else(|| {
+            world.position(cx.caster).unwrap_or(cx.selection.point) + Vec3::from(self.0.offset)
+        });
         let dir = cx.selection.direction;
         let deliveries = match world.raycast(from, dir, self.0.range, cx.caster) {
             Some((point, hit)) => vec![Delivery {
@@ -595,7 +646,8 @@ fn one_u8() -> u8 {
     1
 }
 struct BodyKind;
-struct Body(BodyParams);
+/// The parameters, and whether the template is a point body (guidance).
+struct Body(BodyParams, bool);
 impl CarrierKind for BodyKind {
     fn compile(&self, params: &serde_json::Value, scene: &Scene) -> Result<Arc<dyn CarrierOp>> {
         let p: BodyParams = parse(params, "Body carrier")?;
@@ -653,7 +705,7 @@ impl CarrierKind for BodyKind {
                 "Body carrier: a body template of the scene's mechanics, ropes only on rigid templates with a known rope template and a single body, offset ±10m, pitch ±89°, count1..16, spread0..360°; guidance only on point templates (pierce and bounce<=16, restitution0..1, return after1..3600 ticks, turn0..3600°/s); flight stimuli every1..600 ticks",
             ));
         }
-        Ok(Arc::new(Body(p)))
+        Ok(Arc::new(Body(p, point)))
     }
 }
 impl CarrierOp for Body {
@@ -696,7 +748,21 @@ impl CarrierOp for Body {
                 let axis = glam::Quat::from_axis_angle(direction, spin) * side;
                 direction = glam::Quat::from_axis_angle(axis, off) * direction;
             }
-            let guidance = p.guidance.as_ref().map(|g| ThrowGuidance {
+            // A followed actor aim homes a point body that has no guidance.
+            let followed = cx
+                .selection
+                .follow
+                .as_ref()
+                .filter(|_| self.1 && p.guidance.is_none())
+                .map(|(entity, turn)| ThrowGuidance {
+                    homing: Some(Ok(entity.clone())),
+                    turn: *turn,
+                    pierce: 0,
+                    bounce: 0,
+                    restitution: 1.,
+                    return_after: None,
+                });
+            let guidance = followed.or_else(|| p.guidance.as_ref().map(|g| ThrowGuidance {
                 homing: g.homing.as_ref().map(|h| match h.to {
                     super::HomingTo::Target => cx
                         .selection
@@ -714,13 +780,15 @@ impl CarrierOp for Body {
                 bounce: g.bounce,
                 restitution: g.restitution,
                 return_after: g.return_after_ticks,
-            });
+            }));
             let id = format!("{}.{k}", cx.prefix);
             world.throw(ThrowSpec {
                 id: id.clone(),
                 template: &p.template,
                 caster: cx.caster,
                 offset: Vec3::from(p.offset),
+                // An aim's origin (a socket, an impact point) launches from there.
+                at: cx.selection.origin,
                 direction,
                 speed,
                 rope: p.rope.as_ref().map(|r| (r.template.as_str(), r.length)),

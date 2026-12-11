@@ -1,4 +1,4 @@
-# Programas de habilidade — Marcos 2, 5 a 24 (cena 142, programas versão 15)
+# Programas de habilidade — Marcos 2, 5 a 27 (cena 142, programas versão 17)
 
 Este é o contrato implementado da camada L4 do [design de habilidades](design/abilities-architecture.md).
 Uma habilidade, um uso de item, um perigo ou uma interação são o mesmo objeto: um **programa**,
@@ -27,6 +27,8 @@ Código:
 | `src/physics/programs_senses.rs` | Fila de estímulos, cancelamento por movimento, interrupção, ficha de decisão e slots; ponto da varredura e estímulos de voo |
 | `src/programs/automatic.rs` | Reações, marcas, listeners de dados e o sorteio determinístico (versão 5) |
 | `src/physics/programs_reactions.rs` | Passivas, reações a recibos, status e meios, cadeia e orçamento, listeners e marcas |
+| `src/programs/aim.rs` | Fontes de mira registráveis e as dez nativas (versão 17) |
+| `src/physics/programs_aim.rs` | Mira de cada estágio: congelada ou acompanhada, e o mundo só de leitura que as fontes veem |
 | `src/physics/mechanics_flight.rs` | Voo guiado de corpos pontuais: teleguiado, perfurar, quicar e voltar (versão 4) |
 | `src/engine_programs.rs` | Comando `programs` |
 
@@ -1379,6 +1381,94 @@ com o mesmo estado; as 21 demos rodam; host e cliente em dois processos com
 `program-multiplayer`: o slot 1 do cliente, mirado no orc, mostra a bola no quadro e tira vida
 dele, e o slot 2 põe `pele_de_pedra` no HUD do cliente.
 
+## Fontes de mira — Marco 27 (versão 17)
+
+Para onde um estágio aponta é uma peça própria, registrável como formas, portadores e efeitos:
+a **fonte de mira**. O estágio diz `aim {source, ...}`; a fonte devolve um ponto, uma direção e,
+às vezes, um ator para seguir. O seletor e o portador do estágio continuam os mesmos: a mira só
+troca o ponto e a direção que eles usam. Usar `aim` ou `follow` exige `version: 17`.
+
+A engine não sabe o que é "bola de fogo" nem "espinho de gelo". O jogo escolhe a fonte por dados;
+o mesmo programa funciona igual para jogador, NPC, MCP e rede, porque as entradas viajam com a
+ativação.
+
+### Entradas da ativação
+
+| Entrada | O que é | Quem preenche |
+|---|---|---|
+| `view` | Raio da câmera `{origin, direction}` | A janela e o cliente remoto, pela câmera; o MCP, se quiser |
+| `pointer` | Raio do cursor `{origin, direction}` | A janela e o cliente remoto, pelo cursor |
+| `direction` | Uma direção que o jogo decide (a seta, o analógico) | O jogo, pelo `use`, `activate`, `aim` ou pela rede |
+| `target` | O ator escolhido | Seleção, NPC, MCP |
+
+### Fontes nativas
+
+| `source` | Parâmetros | Ponto e direção |
+|---|---|---|
+| `camera` | `reticle` (padrão `false`), `range` (1000) | A frente da câmera. Com `reticle`, sai do lançador para o que está sob a retícula (paralaxe do ombro) |
+| `direction` | — | A direção que o jogo mandou, sem olhar a câmera |
+| `facing` | — | A frente do corpo do lançador (a de um NPC, ou a da velocidade) |
+| `actor` | `turn_degrees_per_second` (720) | Para o alvo; com `follow`, corpos pontuais o perseguem em voo |
+| `cursor` | `range` | Onde o raio do cursor toca o mundo; sem superfície, o plano na altura do lançador |
+| `socket` | `socket`, `forward` (`[0,0,1]`) | Sai do socket do lançador (cano, mão), para a frente dele girada pela frente do corpo |
+| `last_known` | — | Onde o lançador viu o alvo pela última vez (a memória do NPC); senão, onde ele está |
+| `intercept` | `speed` | À frente de um alvo em movimento, para um projétil a essa velocidade |
+| `normal` | — | Do ponto do impacto do estágio pai, pela normal da superfície |
+| `reflect` | — | Do ponto do impacto do estágio pai, refletindo a direção de chegada |
+| `custom` | `name`, `params` | Uma fonte que o jogo registrou com `aim_kind` |
+
+Quando a fonte não tem com que mirar (sem câmera, sem alvo, sem impacto), o estágio fica com o
+ponto e a direção da ativação. Para um NPC, `camera` cai na frente do corpo.
+
+`socket`, `normal` e `reflect` também dão uma **origem**: o portador sai dali, e não do lançador
+mais o `offset`. É assim que um tiro sai do cano e o eco de um ricochete sai da parede.
+
+### Congelada ou acompanhada
+
+- **Congelada** (padrão): a mira de um estágio raiz é resolvida na primeira vez que ele dispara e
+  guardada na execução (`frozen`), inclusive no checkpoint. Os pulsos seguintes de um canal usam
+  a mesma.
+- **Acompanhada** (`follow: true`): resolvida de novo a cada disparo. Com `actor`, um corpo
+  pontual sem `guidance` ganha perseguição ao alvo em voo. Com `camera`, um canal segue a câmera
+  que o jogo manda pela operação `aim` (ou pela intenção `steer` da rede).
+- Estágios filhos sempre resolvem no que o pai entregou: cada impacto tem sua normal.
+
+### Impactos com normal
+
+Os eventos de impacto da mecânica trazem agora `normal` (da superfície, apontando para o corpo) e
+`incoming` (a direção em que o corpo vinha), tanto no voo pontual quanto no contato rígido. A
+entrega de um impacto passa os dois para os estágios filhos.
+
+### Rede
+
+O protocolo sobe para 8. A intenção `program` leva `direction`, `view`, `pointer` e `steer`. O
+cliente preenche a vista com a própria câmera e o ponteiro com o cursor;
+`use_multiplayer_program` aceita `direction` e `steer`. Com `steer`, o host não aperta o slot:
+atualiza a mira da execução viva.
+
+### Registro
+
+Uma fonte é `AimKind::compile(params) -> AimOp`, e `AimOp::resolve(cx, world) -> Option<Aimed>`.
+O `cx` traz o lançador, sua posição, o alvo, as entradas, o ponto da ativação e a seleção herdada;
+o mundo só lê (posição, velocidade, frente, socket, memória e raycast). `names` lista as fontes em
+`aims`.
+
+### Demo
+
+[`examples/program-aim.scene.json`](../examples/program-aim.scene.json) tem um programa por fonte:
+
+- `reticula`: retícula da câmera;
+- `seta`: direção do jogo, com a câmera olhando para outro lado;
+- `trava`: orbe que segue o corredor;
+- `cursor`: explosão onde o cursor toca o chão;
+- `cano`: raio do socket;
+- `memoria`: a sentinela ataca onde viu o jogador antes de ele sumir atrás do pilar;
+- `lider`: flecha que intercepta o corredor;
+- `ricochete`: o eco sai refletido da parede, e o estilhaço sai pela normal;
+- `feixe`: canal acompanhado, guiado pela câmera com `aim`.
+
+`python3 scripts/show_demo.py aim` roda a demo (`--check` sem janela).
+
 ## MCP
 
 `programs {operation}`:
@@ -1387,14 +1477,15 @@ dele, e o slot 2 põe `pele_de_pedra` no HUD do cliente.
 |---|---|
 | `inspect` | Documento, nomes registrados, execuções vivas, recargas e eventos recentes |
 | `replace {document}`, `upsert {programs, grants}` | Edição com a cena pausada, que reinicia a simulação como as demais edições |
-| `activate {actor, program, target?, point?, direction?}` | Enfileira para o próximo tick (`{"queued": true}`) |
+| `activate {actor, program, target?, point?, direction?, view?, pointer?}` | Enfileira para o próximo tick (`{"queued": true}`); `view` e `pointer` são raios `{origin, direction}` para as fontes de mira |
+| `aim {actor, program, target?, direction?, view?, pointer?}` | Nova mira para a execução viva do programa (um feixe guiado pela câmera), no próximo tick |
 | `release {actor, program}`, `cancel {actor, program}` | Soltar uma carga ou canal, ou cancelar |
 | `adapt {definition}` | Forma de programa de uma habilidade plana |
 | `events {after}` | Eventos com sequência maior que `after` |
 | `equip {actor, slot, source?}` | Equipa ou esvazia um slot no próximo tick (evento `equipped`) |
 | `apply_status {target, status, instigator?, ticks?}`, `remove_status {target, status}` | Status pelo MCP, no próximo tick |
 | `loadout {actor}` | Concessões com origem, fonte e patches; slots; status; se está em movimento forçado |
-| `use {actor, slot, release?, cursor?}`, `stop {actor}` | Slots do jogador, gravados como as ativações e cancelamentos resolvidos |
+| `use {actor, slot, release?, cursor?, direction?}`, `stop {actor}` | Slots do jogador, gravados como as ativações e cancelamentos resolvidos |
 | `sheet {actor, program}` | Ficha de decisão, sem efeitos |
 | `stimuli {after}` | Estímulos emitidos (som e visão) |
 | `perception {actor}` | Multiplicadores de percepção dos status do ator |

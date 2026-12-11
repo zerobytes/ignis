@@ -276,6 +276,8 @@ fn try_out(ui: &mut egui::Ui, service: &Service, state: &mut State, commands: &m
                         point: Some(point.to_array()),
                         direction: Some(direction.to_array()),
                         aim: None,
+                        view: None,
+                        pointer: None,
                     },
                 );
             }

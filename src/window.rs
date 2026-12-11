@@ -138,6 +138,7 @@ impl App {
                 slot,
                 release,
                 cursor,
+                direction: None,
             }
         };
         Some(Command::Programs {
@@ -609,6 +610,8 @@ impl ApplicationHandler for App {
                                             target: None,
                                             point: None,
                                             cursor,
+                                            direction: None,
+                                            steer: false,
                                         });
                                     }
                                 }
