@@ -40,7 +40,7 @@ criadas do lado das habilidades, como dados e consultas, prontas para a migraç�
 | 23 (item 7.3) | Mente pontuando objetivos de programa pelos papéis da ficha; tática guardando o alcance dos programas | [#30](https://github.com/zerobytes/ignis/pull/30) |
 | 24 (item 7.4) | Reviver, linha de visão, dispel com limite, requisito de barra, lançamento fixo e pose nos programas (versão 16); interações e rotinas nas barras da influência | [#32](https://github.com/zerobytes/ignis/pull/32) |
 | 25 (item 7.5) | As 36 cenas antigas e as suítes de passagem em programas; programas de modelos de NPC; recepção `scale` (influência versão 4) | [#34](https://github.com/zerobytes/ignis/pull/34) |
-| 26 (item 7.6) | Executor antigo, seus 12 comandos, intenções de rede, formato e docs removidos; protocolo 7, replay 151, checkpoint 5, save portátil 2 | (PR deste marco) |
+| 26 (item 7.6) | Executor antigo, seus 12 comandos, intenções de rede, formato e docs removidos; protocolo 7, replay 151, checkpoint 5, save portátil 2 | [#35](https://github.com/zerobytes/ignis/pull/35) |
 
 ## Fila
 
