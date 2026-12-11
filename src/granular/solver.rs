@@ -859,6 +859,28 @@ impl World {
         }
     }
 
+    /// Removes one live stone without waking its neighbours: what replaces
+    /// it (ground under it) keeps holding them.
+    pub fn remove_quietly(&mut self, index: usize, cause: &str) {
+        let s = &mut self.stones[index];
+        if !s.alive {
+            return;
+        }
+        s.alive = false;
+        self.removed_total += 1;
+        let s = &self.stones[index];
+        if self.materials[s.material as usize].reports(EventKind::Removed) {
+            self.events.push(StoneEvent {
+                kind: EventKind::Removed,
+                stone: s.id,
+                material: s.material,
+                position: s.position * self.unit_m,
+                value: 0.,
+                cause: Some(cause.to_owned()),
+            });
+        }
+    }
+
     fn kill(&mut self, index: usize, cause: Option<&str>) {
         let s = &mut self.stones[index];
         if !s.alive {

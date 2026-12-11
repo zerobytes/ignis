@@ -15,6 +15,7 @@ fn frame(doc: &crate::meshes::Document) -> Result<RenderFrame> {
         suppress_diagnostic_grid: true,
         meshes: Default::default(),
         particles: Default::default(),
+        earthwork: Vec::new(),
         distant_meshes: Default::default(),
         mesh_lods: Default::default(),
         mesh_lod_settings: Default::default(),

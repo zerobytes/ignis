@@ -2,6 +2,7 @@ mod avatar_support;
 mod checkpoint;
 mod creature;
 mod gameplay;
+mod earthwork;
 pub(crate) mod granular;
 pub(crate) mod influence;
 pub(crate) mod mechanics;
@@ -58,6 +59,7 @@ pub struct Simulation {
     pub(crate) wind: wind::Runtime,
     pub(crate) mechanics: mechanics::Runtime,
     pub(crate) granular: granular::Runtime,
+    pub(crate) earthwork: earthwork::Runtime,
     /// Wall time per phase of recent ticks.
     pub(crate) tick_profile: crate::tick_profile::TickProfile,
     /// Dynamic body behind each granular external collider this tick.
@@ -139,6 +141,7 @@ impl Simulation {
             wind: Default::default(),
             mechanics: Default::default(),
             granular: Default::default(),
+            earthwork: Default::default(),
             granular_bodies: Vec::new(),
             tick_profile: Default::default(),
             influence: Default::default(),
@@ -254,6 +257,7 @@ impl Simulation {
         s.insert_aerodynamics();
         s.insert_mechanics();
         s.insert_granular();
+        s.insert_earthwork();
         s.insert_influence();
         s.insert_programs();
         for point in 0..s.interactions.points.len() {
@@ -1873,6 +1877,8 @@ impl Simulation {
             self.scene.wind.substeps
         };
         let at = self.tick_profile.record(2, at);
+        self.step_earthwork();
+        let at = self.tick_profile.record(8, at);
         self.prepare_wind_kinematics(substeps);
         self.mechanics_before_step();
         for substep in 0..substeps {

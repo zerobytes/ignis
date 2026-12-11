@@ -77,6 +77,8 @@ pub struct Service {
     capture_renderer: Option<Renderer>,
     /// Capture renderer with GPU pass timestamps, made on the first profiled capture.
     profiled_renderer: Option<Renderer>,
+    /// Frame kept between profiled captures, updated like the window's.
+    profile_frame: Option<RenderFrame>,
     volume_gpu: Option<crate::volume_terrain::gpu::Gpu>,
     planet_capture: Option<crate::planet::view::Gpu>,
     network_host: Option<crate::network::host::Host>,
@@ -320,6 +322,7 @@ impl Service {
             root,
             capture_renderer: None,
             profiled_renderer: None,
+            profile_frame: None,
             volume_gpu: None,
             planet_capture: None,
             editor: crate::editor::State::default(),
@@ -534,6 +537,26 @@ impl Service {
             && (self.remote_client() || self.network_host.is_some())
         {
             return Err(invalid("Granular stones require the offline local world"));
+        }
+        if matches!(&request.command, Command::Earthwork { .. })
+            && (self.remote_client() || self.network_host.is_some())
+        {
+            return Err(invalid("Earthwork requires the offline local world"));
+        }
+        if !self.engine.scene.earthwork.is_empty()
+            && matches!(
+                &request.command,
+                Command::SaveCheckpoint { .. }
+                    | Command::SavePortableSave { .. }
+                    | Command::StartMultiplayerHost { .. }
+                    | Command::ConnectMultiplayer { .. }
+                    | Command::SetPlanetRuntime { .. }
+                    | Command::LoadPlanetRuntime { .. }
+            )
+        {
+            return Err(invalid(
+                "Earthwork is not yet saved in checkpoints, replicated or planetary",
+            ));
         }
         if !self.engine.scene.granular.is_empty()
             && matches!(
@@ -1826,17 +1849,30 @@ impl Service {
                     }
                 }
                 self.engine.prepare_planet_viewport(*width,*height)?;
-                let mut frame=self.game_frame();
+                // Profiled captures keep one frame and update it, as the window
+                // does, so the build time is the per-frame cost.
+                let building = std::time::Instant::now();
+                let mut frame = if *profile {
+                    let mut kept = self.profile_frame.take().unwrap_or_else(|| self.game_frame());
+                    self.update_game_frame(&mut kept);
+                    kept
+                } else {
+                    self.game_frame()
+                };
+                let frame_build_ms = building.elapsed().as_secs_f64() * 1000.;
                 if let Some(c)=clip {frame.clip=Some(*c);}
                 if let Some(c) = camera {
                     frame.camera = c.clone();
                 }
                 let mut reply = if *profile {
-                    self.profiled_capture(&frame, path, *width, *height)?
+                    let reply = self.profiled_capture(&frame, path, *width, *height);
+                    self.profile_frame = Some(frame);
+                    reply?
                 } else {
                     self.capture_frame(&frame, path, *width, *height)?
                 };
                 if clip.is_some(){reply.data["clip"]=json!(clip);}
+                reply.data["frame_build_ms"] = json!(frame_build_ms);
                 reply.data["tick"] = json!(self.engine.simulation.tick);
                 reply.data["revision"] = json!(self.engine.revision);
                 reply.data["debug_view"] = json!(self.engine.debug_view);

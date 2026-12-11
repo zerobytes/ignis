@@ -11,6 +11,7 @@ pub fn empty(camera: Camera, light: Light) -> RenderFrame {
         suppress_diagnostic_grid: false,
         meshes: Default::default(),
         particles: Default::default(),
+        earthwork: Vec::new(),
         distant_meshes: Default::default(),
         mesh_lods: Default::default(),
         mesh_lod_settings: Default::default(),
