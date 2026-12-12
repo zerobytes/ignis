@@ -314,6 +314,7 @@ pub enum Move {
     Ride {
         ticks: u32,
         offset: [f32; 3],
+        steer: bool,
     },
     Release,
 }
@@ -1530,7 +1531,7 @@ impl EffectKind for DisplaceKind {
                 stop_distance,
             } => (1..=600).contains(ticks) && bounded(*stop_distance, -3., 10.),
             super::Motion::Swing { ticks } => (1..=600).contains(ticks),
-            super::Motion::Ride { ticks, offset } => {
+            super::Motion::Ride { ticks, offset, .. } => {
                 (1..=360_000).contains(ticks) && offset.iter().all(|v| bounded(*v, -5., 5.))
             }
             super::Motion::Release {} => true,
@@ -1570,9 +1571,14 @@ impl EffectOp for Displace {
                 stop: *stop_distance,
             },
             super::Motion::Swing { ticks } => Move::Swing { ticks: *ticks },
-            super::Motion::Ride { ticks, offset } => Move::Ride {
+            super::Motion::Ride {
+                ticks,
+                offset,
+                steer,
+            } => Move::Ride {
                 ticks: *ticks,
                 offset: *offset,
+                steer: *steer,
             },
             super::Motion::Release {} => Move::Release,
         };

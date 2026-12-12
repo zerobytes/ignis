@@ -8,6 +8,7 @@ automatizados (ver `CLAUDE.md`).
 
 | Item | Resumo | PR |
 |---|---|---|
+| f | `ride {steer}`: a entrada do jogador montado guia a montaria | PR_F |
 | e | `order` para invocados: seguir, ficar, atacar um alvo, livre | [#53](https://github.com/zerobytes/ignis/pull/53) |
 | d | `drop` e `pick`: itens largados viram corpos da mecânica e voltam ao inventário | [#52](https://github.com/zerobytes/ignis/pull/52) |
 | c | `breaks` na influência: corpos da mecânica quebram ou somem quando uma barra zera, com fragmentos | [#51](https://github.com/zerobytes/ignis/pull/51) |
@@ -71,11 +72,16 @@ Achado à parte: o save portátil difere do checkpoint na altura dos personagens
 após carregar (também sem invocações). Já existia antes deste item e não afeta o estado dos
 programas.
 
-### f. Montaria com o controle do jogador — `próximo`
+### f. Montaria com o controle do jogador — `feito`
 
 Montar passa a entrada do jogador para a montaria.
 
-### g. Recuo na câmera — `na fila`
+Resultado: `ride {steer: true}` (programas versão 21). Enquanto o jogador está montado, a entrada
+dele vira a velocidade da montaria, na velocidade de NPC dela e com a razão corrida/caminhada do
+jogador. A montaria vira para onde anda, e o cavaleiro vai junto. Sem `steer`, um ride continua
+sendo só carregar, para que um monstro que agarra o jogador não passe a ser guiado por ele.
+
+### g. Recuo na câmera — `próximo`
 
 O recuo de uma arma move a câmera do jogador.
 

@@ -418,6 +418,10 @@ pub enum Motion {
         ticks: u32,
         #[serde(default)]
         offset: [f32; 3],
+        /// Version 21: the rider's player input drives the mount at the
+        /// mount's NPC speed (scaled by the rider's run/walk ratio).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        steer: bool,
     },
     /// Version 11: ends the movers' program motions (dismount, let go).
     Release {},

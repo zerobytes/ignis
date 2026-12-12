@@ -320,7 +320,7 @@
   ]
  },
  "programs": {
-  "version": 11,
+  "version": 21,
   "programs": [
    {
     "id": "gancho",
@@ -458,7 +458,8 @@
         "kind": "displace",
         "motion": {
          "kind": "ride",
-         "ticks": 3600
+         "ticks": 3600,
+         "steer": true
         }
        }
       ]
