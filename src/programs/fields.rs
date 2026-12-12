@@ -36,6 +36,9 @@ pub struct FieldDef {
     /// Drawn as a flat disc of this colour.
     #[serde(default = "grey")]
     pub color: [f32; 3],
+    /// Version 19: NPC sight does not cross it (smoke, fog, a dust cloud).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub blocks_vision: bool,
 }
 fn two() -> f32 {
     2.
