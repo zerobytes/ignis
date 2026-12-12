@@ -29,7 +29,10 @@ pub(crate) struct Selector {
     plan: Vec<Option<Option<(usize, usize)>>>,
     /// Plan and input generation the current frame's instances were built from.
     built: Vec<Option<Option<(usize, usize)>>>,
-    built_generation: u64,
+    /// Per source instance: its asset is a part some package replaces.
+    owned: Vec<bool>,
+    /// Input draw count the groups were made over.
+    drawn: usize,
     prior: Vec<u8>,
     templates: Vec<crate::distant::selection::Draw>,
     pub frame: Option<Box<RenderFrame>>,
@@ -64,7 +67,8 @@ impl Selector {
             });
         let changed = catalog_changed
             || !Arc::ptr_eq(&self.source.objects, &source.objects)
-            || self.source.instances != source.instances;
+            || self.drawn != input.meshes.draws.len()
+            || !meshes::follow_unowned(&mut self.source.instances, &source.instances, &self.owned);
         if changed {
             self.lod_source = Some(input.mesh_lods.clone());
             self.packs = input.mesh_lods.botanical.clone();
@@ -100,6 +104,12 @@ impl Selector {
             }
             // Keep unrelated composite/region membership. Only plant-containing
             // objects lose membership because image tiers can hide their parts.
+            self.owned = source
+                .instances
+                .iter()
+                .map(|i| owners.contains_key(i.asset.as_str()))
+                .collect();
+            self.drawn = input.meshes.draws.len();
             let plant_ids = source
                 .instances
                 .iter()
@@ -291,7 +301,6 @@ impl Selector {
         let reuse = !changed
             && self.frame.is_some()
             && self.stats.billboards == 0
-            && self.built_generation == input.meshes.generation
             && *plan == self.built;
         // Reuse String/Vec storage on the warm path; image instances share one atlas.
         let mut out = 0;
@@ -410,12 +419,11 @@ impl Selector {
                 .collect::<Vec<_>>();
             frame.meshes.apply_proxy_normals(&normals)?;
         }
+        frame
+            .meshes
+            .set_botanical_instances(&self.doc, &self.templates, &input.meshes)?;
         if !reuse {
-            frame
-                .meshes
-                .set_botanical_instances(&self.doc, &self.templates, &input.meshes)?;
             self.built.clone_from(&self.plan);
-            self.built_generation = input.meshes.generation;
         }
         frame.resolve_automatic_depth();
         self.stats.cpu_ms = started.elapsed().as_secs_f64() * 1000.;

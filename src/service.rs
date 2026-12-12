@@ -51,6 +51,9 @@ pub struct Service {
     pub animation_library: crate::animation::State,
     pub game_ui: crate::game_ui::State,
     pub wind_panel_open: bool,
+    /// Frame kept between captures, so a capture pays what a window frame
+    /// pays: only what changed since the last one.
+    kept_capture_frame: Option<Box<RenderFrame>>,
     /// The editor's programs panel (abilities, sources, statuses, cues).
     pub programs_panel_open: bool,
     /// Set by `OpenWindow`; the host process opens the native window on its main thread.
@@ -319,6 +322,7 @@ impl Service {
             content_revision: 0,
             documents: Default::default(),
             wind_panel_open: false,
+            kept_capture_frame: None,
             programs_panel_open: false,
             window_request: None,
             window_used: false,
@@ -1894,16 +1898,26 @@ impl Service {
                     }
                 }
                 self.engine.prepare_planet_viewport(*width,*height)?;
-                let mut frame=self.game_frame();
+                let mut frame = match self.kept_capture_frame.take() {
+                    Some(mut frame) => {
+                        self.update_game_frame(&mut frame);
+                        frame
+                    }
+                    None => Box::new(self.game_frame()),
+                };
+                let kept = (frame.clip, frame.camera.clone());
                 if let Some(c)=clip {frame.clip=Some(*c);}
                 if let Some(c) = camera {
                     frame.camera = c.clone();
                 }
-                let mut reply = if *profile {
-                    self.profiled_capture(&frame, path, *width, *height)?
+                let reply = if *profile {
+                    self.profiled_capture(&frame, path, *width, *height)
                 } else {
-                    self.capture_frame(&frame, path, *width, *height)?
+                    self.capture_frame(&frame, path, *width, *height)
                 };
+                (frame.clip, frame.camera) = kept;
+                self.kept_capture_frame = Some(frame);
+                let mut reply = reply?;
                 if clip.is_some(){reply.data["clip"]=json!(clip);}
                 reply.data["tick"] = json!(self.engine.simulation.tick);
                 reply.data["revision"] = json!(self.engine.revision);

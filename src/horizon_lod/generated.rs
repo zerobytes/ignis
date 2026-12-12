@@ -133,7 +133,10 @@ pub(crate) struct Selector {
     prior: Vec<usize>,
     /// Levels the current substituted frame was built with.
     built: Vec<usize>,
-    built_generation: u64,
+    /// Per source instance: its asset is a part some pack replaces.
+    owned: Vec<bool>,
+    /// Input draw count the groups were made over.
+    drawn: usize,
     templates: Vec<crate::distant::selection::Draw>,
     pub frame: Option<Box<RenderFrame>>,
     pub stats: Stats,
@@ -164,7 +167,10 @@ impl Selector {
             || self.source.assets.iter().zip(&source.assets).any(|(a, b)| {
                 a.id != b.id || !Arc::ptr_eq(&a.geometry, &b.geometry) || a.material != b.material
             });
-        if catalog_changed || self.source.instances != source.instances {
+        let regroup = catalog_changed
+            || self.drawn != input.meshes.draws.len()
+            || !meshes::follow_unowned(&mut self.source.instances, &source.instances, &self.owned);
+        if regroup {
             if catalog_changed {
                 self.packs = packs.clone();
                 self.doc = source.clone();
@@ -226,12 +232,17 @@ impl Selector {
             return Ok(false);
         }
         // Same choices as the frame already built: only the view changes.
-        if !catalog_changed
+        if !regroup
             && levels == self.built
-            && self.built_generation == input.meshes.generation
             && let Some(frame) = self.frame.as_mut()
         {
             refresh(frame, input);
+            if frame.meshes.botanical_input_generation() != Some(input.meshes.generation) {
+                frame
+                    .meshes
+                    .set_botanical_instances(&self.doc, &self.templates, &input.meshes)?;
+                collapse_hidden(frame, &self.groups, &levels);
+            }
             self.stats.cpu_ms = started.elapsed().as_secs_f64() * 1000.;
             return Ok(true);
         }
@@ -308,25 +319,9 @@ impl Selector {
         frame
             .meshes
             .set_botanical_instances(&self.doc, &self.templates, &input.meshes)?;
-        // Hidden members drawn from the unique stream keep their vertices
-        // there; collapse them so no trailing range is drawn by position.
-        for (g, &level) in self.groups.iter().zip(&levels) {
-            if level == 0 {
-                continue;
-            }
-            for r in &g.unique {
-                if let Some(vertices) = frame.meshes.vertices.get_mut(r.clone())
-                    && let Some(first) = vertices.first().map(|v| v.position)
-                {
-                    for v in vertices {
-                        v.position = first;
-                    }
-                }
-            }
-        }
+        collapse_hidden(frame, &self.groups, &levels);
         frame.resolve_automatic_depth();
         self.built = levels;
-        self.built_generation = input.meshes.generation;
         self.stats.cpu_ms = started.elapsed().as_secs_f64() * 1000.;
         Ok(true)
     }
@@ -351,6 +346,12 @@ impl Selector {
             .enumerate()
             .map(|(n, d)| (d.instance.as_str(), n))
             .collect();
+        self.owned = source
+            .instances
+            .iter()
+            .map(|i| owners.contains_key(i.asset.as_str()))
+            .collect();
+        self.drawn = input.meshes.draws.len();
         let mut found = BTreeMap::<(usize, [u32; 8]), (Vec<usize>, Vec<bool>)>::new();
         let mut excluded = std::collections::BTreeSet::new();
         for (n, i) in source.instances.iter().enumerate() {
@@ -468,4 +469,23 @@ fn refresh(frame: &mut RenderFrame, input: &RenderFrame) {
     frame.noise_guides.clone_from(&input.noise_guides);
     frame.route_guides.clone_from(&input.route_guides);
     frame.truncated_navigation_paths = input.truncated_navigation_paths;
+}
+
+/// Hidden members drawn from the unique stream keep their vertices there;
+/// collapse them so no trailing range is drawn by position.
+fn collapse_hidden(frame: &mut RenderFrame, groups: &[Group], levels: &[usize]) {
+    for (g, &level) in groups.iter().zip(levels) {
+        if level == 0 {
+            continue;
+        }
+        for r in &g.unique {
+            if let Some(vertices) = frame.meshes.vertices.get_mut(r.clone())
+                && let Some(first) = vertices.first().map(|v| v.position)
+            {
+                for v in vertices {
+                    v.position = first;
+                }
+            }
+        }
+    }
 }
