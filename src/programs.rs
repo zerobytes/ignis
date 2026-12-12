@@ -43,7 +43,7 @@ pub use sources::{
 /// requirements and the status, dispel and displace effects. Version 3 adds
 /// stimuli, decision fields, cast movement, interruption, perception
 /// modifiers and player control slots.
-pub const VERSION: u16 = 17;
+pub const VERSION: u16 = 18;
 pub const SCENE_VERSION: u32 = 142;
 pub const MAX_PROGRAMS: usize = 64;
 pub const MAX_STAGES: usize = 16;
@@ -522,6 +522,9 @@ pub struct Filter {
     /// (bodies that block vision stop it).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub line_of_sight: bool,
+    /// Version 18: only candidates carrying this entity component.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub component: Option<String>,
 }
 impl Default for Filter {
     fn default() -> Self {
@@ -533,6 +536,7 @@ impl Default for Filter {
             status_by_caster: false,
             dead: false,
             line_of_sight: false,
+            component: None,
         }
     }
 }
@@ -934,6 +938,13 @@ pub enum Effect {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         amount: Option<Value>,
     },
+    /// Version 18: sets an entity component on each target (`value`), or
+    /// removes it (no `value`); validated by the component's kind.
+    Component {
+        component: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        value: Option<serde_json::Value>,
+    },
     Custom {
         name: String,
         #[serde(default)]
@@ -958,6 +969,7 @@ impl Effect {
             Self::Field { .. } => "field",
             Self::Give { .. } => "give",
             Self::Build { .. } => "build",
+            Self::Component { .. } => "component",
             Self::Custom { name, .. } => name,
         }
     }
@@ -1402,6 +1414,13 @@ impl Document {
                 })
         })
     }
+    /// Version-18 entity components: query filters and the `component` effect.
+    pub fn uses_components(&self) -> bool {
+        self.programs.iter().flat_map(|p| &p.stages).any(|s| {
+            matches!(&s.select, Selector::Query { filter, .. } if filter.component.is_some())
+                || s.effects.iter().any(|e| matches!(e, Effect::Component { .. }))
+        })
+    }
     /// Version-9 summons, traps and fixed bodies (walls).
     pub fn uses_summons(&self) -> bool {
         self.programs.iter().flat_map(|p| &p.stages).any(|s| {
@@ -1543,11 +1562,12 @@ impl Document {
             || (self.version < 15 && npc_programs)
             || (self.version < 16 && self.uses_v16())
             || (self.version < 17 && aim::uses(self))
+            || (self.version < 18 && self.uses_components())
             || self.programs.len() > MAX_PROGRAMS
             || self.grants.len() > MAX_GRANTS
         {
             return Err(invalid(
-                "Programs version1..4 (sources, patches, statuses and their effects need 2; stimuli, decision, cast movement, interruption, perception and controls need 3; sweeps, multiple bodies, guidance and flight stimuli need 4; passives, reactions, marks, status filters and listeners need 5; curves, random, chance, distance and hit height values and body scatter need 6; combos, defenses and bar-zeroed reactions need 7; transfers and scatter values need 8; summons, traps and fixed bodies need 9; fields need 10; pull, swing, ride, release and gravity need 11; items, inventories, structures, consumes, give and build need 12; cues need 13; form colliders need 14; NPC use_program objectives need 15; aim sources and follow need 17), programs<=64, grants<=1024",
+                "Programs version1..4 (sources, patches, statuses and their effects need 2; stimuli, decision, cast movement, interruption, perception and controls need 3; sweeps, multiple bodies, guidance and flight stimuli need 4; passives, reactions, marks, status filters and listeners need 5; curves, random, chance, distance and hit height values and body scatter need 6; combos, defenses and bar-zeroed reactions need 7; transfers and scatter values need 8; summons, traps and fixed bodies need 9; fields need 10; pull, swing, ride, release and gravity need 11; items, inventories, structures, consumes, give and build need 12; cues need 13; form colliders need 14; NPC use_program objectives need 15; aim sources and follow need 17; component filters and effects need 18), programs<=64, grants<=1024",
             ));
         }
         let mut ids = BTreeSet::new();

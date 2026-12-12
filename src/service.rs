@@ -526,7 +526,10 @@ impl Service {
         }
         if matches!(
             &request.command,
-            Command::Mechanics { .. } | Command::Influence { .. } | Command::Programs { .. }
+            Command::Mechanics { .. }
+                | Command::Influence { .. }
+                | Command::Programs { .. }
+                | Command::Components { .. }
         ) && self.remote_client()
         {
             return Err(invalid(

@@ -12,15 +12,22 @@ pub(crate) struct Layers {
     mechanics: mechanics::Runtime,
     influence: crate::influence::runtime::Runtime,
     programs: programs::Runtime,
+    /// Runtime overrides of entity components (checkpoint 6).
+    #[serde(default, skip_serializing_if = "crate::components::State::is_empty")]
+    components: crate::components::State,
 }
 impl Simulation {
     pub(crate) fn save_layers(&self) -> Option<Layers> {
-        (self.mechanics.is_active() || self.influence.is_active() || self.programs.is_active())
-            .then(|| Layers {
-                mechanics: self.mechanics.clone(),
-                influence: self.influence.clone(),
-                programs: self.programs.clone(),
-            })
+        (self.mechanics.is_active()
+            || self.influence.is_active()
+            || self.programs.is_active()
+            || !self.components.is_empty())
+        .then(|| Layers {
+            mechanics: self.mechanics.clone(),
+            influence: self.influence.clone(),
+            programs: self.programs.clone(),
+            components: self.components.clone(),
+        })
     }
     /// Takes saved layers over a simulation freshly built from the same scene.
     pub(crate) fn restore_layers(&mut self, saved: Option<Layers>) -> Result<()> {
@@ -35,6 +42,7 @@ impl Simulation {
         };
         self.mechanics.restore(saved.mechanics)?;
         self.influence.restore(saved.influence)?;
+        self.components = saved.components;
         self.restore_programs(saved.programs)
     }
 }

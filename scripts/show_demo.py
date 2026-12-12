@@ -17,6 +17,7 @@ Usage:
     python3 scripts/show_demo.py movement   # hook, swing, glide, swim and mount (program-movement)
     python3 scripts/show_demo.py items      # inventory, equipped sword, arrows, building (program-items)
     python3 scripts/show_demo.py cues       # particles, sounds and animation labels on program events (program-cues)
+    python3 scripts/show_demo.py components # registered entity components: authored, set by MCP and by programs (components)
     python3 scripts/show_demo.py aim        # aim sources: camera, arrow, lock-on, cursor, socket, memory, lead, ricochet (program-aim)
 
 Options: --binary PATH (default target/debug/ignis), --pace SECONDS (scale of the
@@ -667,6 +668,28 @@ def aim(show):
     health("alvo", "boneco")
 
 
+def components(show):
+    show.scene("examples/components.scene.json", "componentes: autorados na cena, mudados pelo MCP e por programas",
+               [0, 16, -12], [0, 0, 6])
+    comp = lambda **op: show.call("components", operation=op)
+    print("  tipos:", list(comp(op="kinds")["kinds"]), flush=True)
+    print("  na cena:", comp(op="inspect")["entities"], flush=True)
+    a = lambda **op: show.program(op="activate", actor="jogador", **op)
+    a(program="marcar", target="alvo")  # efeito component: tags:marca
+    show.wait(0.2)
+    comp(op="set", entity="estatua", component="tags:marca", value=["marcado"])  # pelo MCP
+    comp(op="set", entity="boneco", component="number:ouro", value=25)
+    print("  depois de marcar:", comp(op="inspect")["entities"], flush=True)
+    a(program="explosao_marcados")  # só quem tem tags:marca
+    show.wait(0.3)
+    v = show.call("inspect_vitality")["actors"]
+    print("  vida:", {k: v[k]["units"] for k in ("alvo", "boneco", "estatua")}, flush=True)
+    a(program="desmarcar", target="alvo")
+    comp(op="remove", entity="estatua", component="tags:marca")
+    show.wait(0.2)
+    print("  no fim:", comp(op="inspect")["entities"], flush=True)
+
+
 def ice(show):
     show.scene("examples/influence-ice-cube.scene.json", "cubos de gelo: humano, homem das neves e cavaleiro",
                [4, 3, -9], [4, 0.9, 0])
@@ -679,14 +702,14 @@ def ice(show):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("demo", choices=["links", "programs", "ice", "sources", "controls", "flight", "reactions", "values", "melee", "shooting", "summons", "fields", "movement", "items", "cues", "scale", "forms", "npc", "senses", "mind", "life", "aim"])
+    parser.add_argument("demo", choices=["links", "programs", "ice", "sources", "controls", "flight", "reactions", "values", "melee", "shooting", "summons", "fields", "movement", "items", "cues", "scale", "forms", "npc", "senses", "mind", "life", "aim", "components"])
     parser.add_argument("--binary", type=Path, default=ROOT / "target/debug/ignis")
     parser.add_argument("--pace", type=float, default=1.0)
     parser.add_argument("--check", action="store_true", help="no window; step the clock instead")
     args = parser.parse_args()
     show = Show(args.binary.resolve(), not args.check, args.pace)
     try:
-        {"links": links, "programs": programs, "ice": ice, "sources": sources, "controls": controls, "flight": flight, "reactions": reactions, "values": values, "melee": melee, "shooting": shooting, "summons": summons, "fields": fields, "movement": movement, "items": items, "cues": cues, "scale": scale, "forms": forms, "npc": npc, "senses": senses, "mind": mind, "life": life, "aim": aim}[args.demo](show)
+        {"links": links, "programs": programs, "ice": ice, "sources": sources, "controls": controls, "flight": flight, "reactions": reactions, "values": values, "melee": melee, "shooting": shooting, "summons": summons, "fields": fields, "movement": movement, "items": items, "cues": cues, "scale": scale, "forms": forms, "npc": npc, "senses": senses, "mind": mind, "life": life, "aim": aim, "components": components}[args.demo](show)
         print("fim", flush=True)
         if not args.check:
             time.sleep(3 * args.pace)

@@ -10,6 +10,7 @@ mod planet;
 mod player_view;
 mod portable;
 pub(crate) mod programs;
+mod components_runtime;
 pub(crate) mod wind;
 use crate::model::{BodyKind, FIXED_DT, Scene};
 pub(crate) use checkpoint::Saved as SavedSimulation;
@@ -66,6 +67,8 @@ pub struct Simulation {
     granular_bodies: Vec<Option<RigidBodyHandle>>,
     pub influence: crate::influence::runtime::Runtime,
     pub(crate) programs: programs::Runtime,
+    /// Runtime overrides of entity components.
+    pub components: crate::components::State,
     pub(crate) planet: Option<Box<crate::planet::runtime::World>>,
     pub(crate) physical_surfaces: Vec<crate::surfaces::Surface>,
     surface_bodies: BTreeMap<String, RigidBodyHandle>,
@@ -146,6 +149,7 @@ impl Simulation {
             tick_profile: Default::default(),
             influence: Default::default(),
             programs: Default::default(),
+            components: Default::default(),
             planet: None,
             physical_surfaces: crate::surfaces::prepare(scene),
             surface_bodies: BTreeMap::new(),
@@ -969,6 +973,9 @@ impl Simulation {
             .insert(actor, faction.or(entity.faction.as_deref()))
             .map_err(|_| Outcome::IdentityExhausted)?;
         entity.id = format!("_ignis_spawn_{}", reference.id());
+        // The slot's previous occupant takes its runtime components with it.
+        let previous = &self.scene.definitions().entities[index].id;
+        self.components.overrides.remove(previous);
         self.scene.install(index, entity, reference);
         let e = &self.scene.entities[index];
         let id = e.id.clone();
