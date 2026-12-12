@@ -154,6 +154,86 @@ impl Simulation {
         }
         out
     }
+    /// Breaks mechanics bodies whose break bar reached zero since the last
+    /// call: each is removed and may throw fragments outwards. Deterministic:
+    /// events in order, fragment directions fanned from the body's id.
+    pub(crate) fn influence_breaks(&mut self) {
+        if !self.influence.is_active()
+            || !self.influence.document.profiles.iter().any(|p| !p.breaks.is_empty())
+        {
+            return;
+        }
+        let after = self.influence.break_cursor;
+        self.influence.break_cursor = self.influence.sequence;
+        let zeroed: Vec<(String, String)> = self
+            .influence
+            .events
+            .iter()
+            .filter(|e| e.sequence > after && e.kind == crate::influence::EventKind::BarZeroed)
+            .filter_map(|e| Some((e.holder.strip_prefix("body:")?.to_string(), e.bar.clone()?)))
+            .collect();
+        if zeroed.is_empty() {
+            return;
+        }
+        let bodies = self.influence_bodies(&[]);
+        let doc = self.influence.document.clone();
+        let c = self.influence.compiled.clone().unwrap();
+        for (id, bar) in zeroed {
+            let Some((at, tags, _)) = bodies.get(&id) else {
+                continue;
+            };
+            let Some(h) = self
+                .influence
+                .holders
+                .get(&HolderRef::Body(id.clone()))
+                .map(|s| s.holder as usize)
+                .or_else(|| c.body_holder(&id, tags))
+            else {
+                continue;
+            };
+            let profile = &doc.profiles[c.holders[h].profile as usize];
+            let Some(b) = profile.breaks.iter().find(|b| b.bar == bar) else {
+                continue;
+            };
+            let _ = self.queue_mechanics(crate::mechanics::Action::Remove { id: id.clone() });
+            if let Some(f) = &b.fragments {
+                let turn = id.bytes().fold(0u32, |a, x| a.wrapping_mul(31).wrapping_add(u32::from(x)));
+                let offset = (turn % 360) as f32;
+                for k in 0..f.count {
+                    let yaw = (offset + 360. * f32::from(k) / f32::from(f.count)).to_radians();
+                    let d = Vec3::new(yaw.sin(), 0.6, yaw.cos()).normalize();
+                    let _ = self.queue_mechanics(crate::mechanics::Action::Throw {
+                        id: format!("{id}.caco{k}"),
+                        template: f.template.clone(),
+                        origin: crate::mechanics::Origin::Point {
+                            position: (*at + d * 0.2).to_array(),
+                        },
+                        direction: d.to_array(),
+                        speed: f.speed,
+                        ignore_entity: None,
+                        rope: None,
+                        companions: vec![],
+                        fixed: false,
+                    });
+                }
+            }
+            let tick = self.tick;
+            self.influence.push_event(crate::influence::Event {
+                sequence: 0,
+                tick,
+                kind: crate::influence::EventKind::Broke,
+                holder: format!("body:{id}"),
+                bar: Some(bar),
+                threshold: None,
+                direction: None,
+                natures: vec![],
+                polarity: None,
+                value: 0,
+                packet: None,
+            });
+        }
+        self.influence.break_cursor = self.influence.sequence;
+    }
     pub(crate) fn influence_bodies(
         &self,
         extra: &[(String, Vec<String>, f32)],
