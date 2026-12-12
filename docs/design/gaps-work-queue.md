@@ -8,7 +8,7 @@ automatizados (ver `CLAUDE.md`).
 
 | Item | Resumo | PR |
 |---|---|---|
-| j | Abas Formulário e JSON no painel Habilidades, com o formulário gerado do esquema | PR_J |
+| j | Abas Formulário e JSON no painel Habilidades, com o formulário gerado do esquema | [#58](https://github.com/zerobytes/ignis/pull/58) |
 | i | `ui {op: hud}`: o documento de UI de jogo desenha o HUD sobre a viewport | [#57](https://github.com/zerobytes/ignis/pull/57) |
 | h | protocolo 9: deixas replicadas (partículas, sons, rótulos) e predição do jogador local | [#56](https://github.com/zerobytes/ignis/pull/56) |
 | g | `kick` no status: o recuo chuta a câmera do jogador e volta | [#55](https://github.com/zerobytes/ignis/pull/55) |
