@@ -27,7 +27,7 @@ mesmos registros. Nada aqui é código de um jogo: o jogo de prova fica fora des
 
 | Marco | Conteúdo | PR |
 |---|---|---|
-| 3 | Sistemas registráveis em quatro fases do tick, em ordem de nome, no perfil por fase | PR_SYS |
+| 3 | Sistemas registráveis em quatro fases do tick, em ordem de nome, no perfil por fase | [#44](https://github.com/zerobytes/ignis/pull/44) |
 | 2 | Comandos registráveis: `extension {name, params}`, uma ferramenta MCP por comando, gravação no replay e o nativo `ignis.registries` | [#42](https://github.com/zerobytes/ignis/pull/42) |
 | 1 | Componentes registráveis (cena 146), comando `components`, saves e replay, filtro e efeito nos programas (versão 18) | [#41](https://github.com/zerobytes/ignis/pull/41) |
 
