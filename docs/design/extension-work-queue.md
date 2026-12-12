@@ -27,7 +27,7 @@ mesmos registros. Nada aqui é código de um jogo: o jogo de prova fica fora des
 
 | Marco | Conteúdo | PR |
 |---|---|---|
-| 5 | Jogo externo de pesca (`../ignis-pesca`) com peças próprias; leitura de eventos da mecânica para sistemas | PR_PESCA |
+| 5 | Jogo externo de pesca (`../ignis-pesca`) com peças próprias; leitura de eventos da mecânica para sistemas | [#48](https://github.com/zerobytes/ignis/pull/48) |
 | 4 | Versão de dados por extensão na cena (147), com migração ao carregar e recusa de versão mais nova ou de extensão ausente | [#47](https://github.com/zerobytes/ignis/pull/47) |
 | 3 | Sistemas registráveis em quatro fases do tick, em ordem de nome, no perfil por fase | [#44](https://github.com/zerobytes/ignis/pull/44) |
 | 2 | Comandos registráveis: `extension {name, params}`, uma ferramenta MCP por comando, gravação no replay e o nativo `ignis.registries` | [#42](https://github.com/zerobytes/ignis/pull/42) |
