@@ -112,6 +112,10 @@ impl Gpu {
             .sum();
     }
 
+    pub fn drawn(&self) -> bool {
+        !self.order.is_empty()
+    }
+
     /// Draws every chunk with the pipeline and bind group already set.
     pub fn draw<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>) {
         for key in &self.order {

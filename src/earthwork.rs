@@ -15,7 +15,11 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+pub mod water;
+
 pub const SCENE_VERSION: u32 = 145;
+/// Scenes with water on earthwork sites.
+pub const WATER_VERSION: u32 = 146;
 pub const MAX_SITES: usize = 4;
 pub const MAX_MATERIALS: usize = 32;
 pub const MAX_SITE_LAYERS: usize = 8;
@@ -53,6 +57,9 @@ pub struct Document {
     /// Moving granular stones allowed over sites before the slowest become ground.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_moving_stones: Option<u32>,
+    /// Shallow water over the sites; none keeps them dry.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub water: Option<water::Water>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
@@ -146,6 +153,9 @@ pub struct Site {
     /// while paused and by `bake`; everything else is generated.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub chunks: BTreeMap<String, String>,
+    /// Water depth of wet chunks, "cx,cz" to encoded depths.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub water: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
@@ -207,6 +217,15 @@ impl Document {
         }
         if self.sites.len() > MAX_SITES {
             return Err(invalid("Earthwork holds at most 4 sites"));
+        }
+        let watered = self.water.is_some() || self.sites.iter().any(|s| !s.water.is_empty());
+        if watered && version < WATER_VERSION {
+            return Err(invalid(format!(
+                "Earthwork water requires scene{WATER_VERSION}"
+            )));
+        }
+        if let Some(w) = &self.water {
+            w.validate(&self.sites)?;
         }
         for a in &self.absorb {
             if a.stones.is_empty()
@@ -306,6 +325,17 @@ impl Document {
                     .filter(|&(x, z)| x < cx && z < cz)
                     .ok_or_else(|| invalid(format!("Site `{}`: bad chunk key `{key}`", s.id)))?;
                 decode_chunk(s, x, z, data, self.materials.len())?;
+            }
+            if !s.water.is_empty() && self.water.is_none() {
+                return Err(invalid(format!(
+                    "Site `{}` stores water but the document has no water",
+                    s.id
+                )));
+            }
+            for (key, data) in &s.water {
+                let (x, z) = parse_key(key)
+                    .ok_or_else(|| invalid(format!("Site `{}`: bad water key `{key}`", s.id)))?;
+                water::decode(s, x, z, data)?;
             }
         }
         Ok(())
@@ -515,6 +545,21 @@ pub enum Action {
         #[serde(default = "one")]
         strength: f32,
     },
+    /// Adds water on a disc (a bucket, a tank, a burst pipe); it flows from there.
+    Pour {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        site: Option<String>,
+        centre: [f32; 3],
+        radius: f32,
+        /// Cubic metres.
+        volume: f32,
+    },
+    /// Removes the water inside the shape (a pump).
+    Drain {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        site: Option<String>,
+        shape: Shape,
+    },
 }
 
 impl Action {
@@ -525,14 +570,18 @@ impl Action {
             | Action::Fill { site, .. }
             | Action::Push { site, .. }
             | Action::Level { site, .. }
-            | Action::Fracture { site, .. } => site.as_deref(),
+            | Action::Fracture { site, .. }
+            | Action::Pour { site, .. }
+            | Action::Drain { site, .. } => site.as_deref(),
         }
     }
     fn point(&self) -> Vec3 {
         match self {
             Action::Dig { shape, .. }
             | Action::Fill { shape, .. }
-            | Action::Fracture { shape, .. } => shape.centre(),
+            | Action::Fracture { shape, .. }
+            | Action::Drain { shape, .. } => shape.centre(),
+            Action::Pour { centre, .. } => Vec3::from(*centre),
             Action::Dump { centre, .. }
             | Action::Push { centre, .. }
             | Action::Level { centre, .. } => Vec3::from(*centre),
@@ -600,6 +649,24 @@ impl Action {
                 strength,
                 ..
             } => rect(centre, half_extents, *yaw_degrees, *height) && strength_ok(*strength),
+            Action::Pour {
+                centre,
+                radius,
+                volume,
+                ..
+            } => {
+                if d.water.is_none() {
+                    return Err(invalid("Pour needs `water` in the earthwork document"));
+                }
+                finite(centre) && (0.05..=60.).contains(radius) && (0. ..=100_000.).contains(volume)
+            }
+            Action::Drain { shape, .. } => {
+                shape.validate()?;
+                if d.water.is_none() {
+                    return Err(invalid("Drain needs `water` in the earthwork document"));
+                }
+                true
+            }
         };
         if !ok {
             return Err(invalid(
@@ -767,6 +834,7 @@ pub struct Grid {
     pub changed: Vec<bool>,
     pub chunks_x: usize,
     pub chunks_z: usize,
+    pub water: water::Field,
 }
 
 impl Grid {
@@ -817,6 +885,7 @@ impl Grid {
             changed: vec![false; chunks_x * chunks_z],
             chunks_x,
             chunks_z,
+            water: water::Field::new(site, nx, nz, chunks_x * chunks_z)?,
         })
     }
     fn index(&self, i: usize, k: usize) -> usize {
@@ -852,6 +921,10 @@ impl Grid {
         let chunk = (k / CHUNK) * self.chunks_x + i / CHUNK;
         self.stale[chunk] = true;
         self.changed[chunk] = true;
+        // Water rests on the ground: its surface moves with it.
+        if self.water.wet[chunk] {
+            self.water.stale[chunk] = true;
+        }
         // A border column also shapes the neighbouring chunk's mesh.
         if i % CHUNK == 0 && i > 0 {
             self.stale[chunk - 1] = true;
@@ -919,6 +992,13 @@ pub struct Outcome {
     pub spilled: f32,
     pub columns: usize,
     pub mass_kg: f32,
+    /// Water added (positive) or removed (negative), m³.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub water: f32,
+}
+
+fn is_zero(v: &f32) -> bool {
+    *v == 0.
 }
 
 impl Outcome {
@@ -953,6 +1033,26 @@ pub fn apply(grid: &mut Grid, materials: &[Material], action: &Action) -> Result
         }
     };
     match action {
+        Action::Pour {
+            centre,
+            radius,
+            volume,
+            ..
+        } => {
+            let o = Outcome {
+                water: water::pour(grid, centre[0], centre[2], *radius, *volume),
+                ..Default::default()
+            };
+            return Ok(o);
+        }
+        Action::Drain { shape, .. } => {
+            check(grid.window(shape.centre(), shape.reach()))?;
+            let o = Outcome {
+                water: -water::drain(grid, shape),
+                ..Default::default()
+            };
+            return Ok(o);
+        }
         Action::Dig {
             shape, strength, ..
         } => {
@@ -1415,6 +1515,13 @@ pub fn baked(document: &Document, grids: &[Grid]) -> Document {
                     site.chunks
                         .insert(format!("{cx},{cz}"), encode_chunk(grid, cx, cz));
                 }
+                if grid.water.changed[cz * grid.chunks_x + cx] {
+                    let key = format!("{cx},{cz}");
+                    match water::encode(grid, cx, cz) {
+                        Some(data) => site.water.insert(key, data),
+                        None => site.water.remove(&key),
+                    };
+                }
             }
         }
     }
@@ -1422,6 +1529,17 @@ pub fn baked(document: &Document, grids: &[Grid]) -> Document {
 }
 
 // ---------------------------------------------------------------- meshing
+
+fn vertex(p: [f32; 3], n: [f32; 3], color: [f32; 3]) -> crate::render::Vertex {
+    crate::render::Vertex {
+        position: p,
+        normal: n,
+        color,
+        rest_position: p,
+        material: 0,
+        material_projection_weights: [1. / 3.; 3],
+    }
+}
 
 /// Triangles of one chunk in world space, three vertices each, coloured by
 /// the material exposed there; smooth normals from the height field.
@@ -1450,14 +1568,6 @@ pub fn chunk_vertices(
         let dx = (h(b, k) - h(a, k)) / ((b - a).max(1) as f32 * grid.cell);
         let dz = (h(i, d) - h(i, c)) / ((d - c).max(1) as f32 * grid.cell);
         Vec3::new(-dx, 1., -dz).normalize().to_array()
-    };
-    let vertex = |p: [f32; 3], n: [f32; 3], color: [f32; 3]| crate::render::Vertex {
-        position: p,
-        normal: n,
-        color,
-        rest_position: p,
-        material: 0,
-        material_projection_weights: [1. / 3.; 3],
     };
     let mut out = Vec::with_capacity((x1v - x0) * (z1v - z0) * 6);
     // The colour at a vertex is the material exposed at its height in the
