@@ -1,4 +1,4 @@
-# Programas de habilidade — Marcos 2, 5 a 27 (cena 147, programas versão 21)
+# Programas de habilidade — Marcos 2, 5 a 27 (cena 147, programas versão 22)
 
 Este é o contrato implementado da camada L4 do [design de habilidades](design/abilities-architecture.md).
 Uma habilidade, um uso de item, um perigo ou uma interação são o mesmo objeto: um **programa**,
@@ -712,7 +712,7 @@ A versão 8 acrescenta duas peças. O resto do tiro se monta com o que já exist
 | Cadência e tiro automático | `channel {pulse_ticks}`: segurar atira a cada pulso; soltar (`release`) para |
 | Pente e reserva | Duas barras próprias da influência (`pente`, `municao`); cada tiro custa 1 do pente nas fases `start` e `pulse`, e o canal para com `cost` quando o pente acaba |
 | Recarga | Efeito novo `transfer {from, to, amount?}` num programa com tempo, mais um status que bloqueia a tag dos tiros enquanto dura |
-| Recuo | Status empilhável que soma num atributo (`recuo`) a cada tiro |
+| Recuo | Status empilhável que soma num atributo (`recuo`) a cada tiro e chuta a câmera (`kick`, versão 22) |
 | Mira (ADS) | Programa `toggle` que renova um status: multiplica um atributo (`mira`) e reduz a velocidade |
 | Dispersão | Novo `scatter` (valor, em graus) no portador `body`, somado a `scatter_degrees`, lido a cada disparo |
 
@@ -724,6 +724,22 @@ A versão 8 acrescenta duas peças. O resto do tiro se monta com o que já exist
 - nunca passa da capacidade da barra que recebe;
 - nunca tira mais do que a barra de origem tem;
 - escreve direto nas barras, como um custo: só gera `bar_changed`, sem recibo.
+
+### `kick` (versão 22)
+
+`kick {pitch_degrees = 0, yaw_degrees = 0, yaw_spread = 0, recovery_ticks = 8}` num status chuta
+a visão do alvo a cada aplicação:
+
+- soma `pitch_degrees` (para cima) e `yaw_degrees` (para a direita);
+- soma também um yaw sorteado em ±`yaw_spread`. O sorteio usa o tick e o ator, então é
+  determinístico;
+- o chute volta a zero com meia-vida de `recovery_ticks`;
+- os limites são ±30° por chute, ±60° acumulados e 1..600 ticks de recuperação.
+
+A câmera do jogador (`set_player_view`) soma o chute ao pitch e ao yaw. Uma mira `camera` que lê
+essa visão no disparo seguinte sobe junto. O chute aparece em `kick` no `hud` e em `kicks` no
+`inspect`, e checkpoint, save portátil e replay guardam o chute. Num cliente de multiplayer, a
+câmera é do cliente: ele lê `kick` no HUD do dono.
 
 ### `scatter`
 
@@ -737,7 +753,7 @@ Na demo, `scatter` vale `(dispersao + recuo) × mira`.
 - rajada de 10 tiros/s;
 - o pente de 30 acabando;
 - a recarga de 1,5 s, que tira da reserva e bloqueia os tiros enquanto dura;
-- o recuo abrindo a dispersão;
+- o recuo abrindo a dispersão e subindo a câmera em primeira pessoa;
 - a mira estreitando a dispersão.
 
 Medi pelo MCP o desvio médio de cinco balas:
@@ -1021,7 +1037,8 @@ Tocam até 128 deixas ao mesmo tempo; as excedentes são contadas. O registro gu
   - programas que o ator pode usar, com origem, slot de controle, recarga que falta, recarga
     total, cargas e bloqueio;
   - status com acúmulos, tempo que falta, tags e cor;
-  - inventário.
+  - inventário;
+  - `kick`: o chute de visão do recuo, `[pitch, yaw]` em graus.
 
 Checkpoint, save portátil e replay guardam o registro das deixas. As partículas são refeitas a
 partir dele no tick seguinte ao carregamento.

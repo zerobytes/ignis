@@ -8,6 +8,7 @@ automatizados (ver `CLAUDE.md`).
 
 | Item | Resumo | PR |
 |---|---|---|
+| g | `kick` no status: o recuo chuta a câmera do jogador e volta | [#55](https://github.com/zerobytes/ignis/pull/55) |
 | f | `ride {steer}`: a entrada do jogador montado guia a montaria | [#54](https://github.com/zerobytes/ignis/pull/54) |
 | e | `order` para invocados: seguir, ficar, atacar um alvo, livre | [#53](https://github.com/zerobytes/ignis/pull/53) |
 | d | `drop` e `pick`: itens largados viram corpos da mecânica e voltam ao inventário | [#52](https://github.com/zerobytes/ignis/pull/52) |
@@ -81,11 +82,15 @@ dele vira a velocidade da montaria, na velocidade de NPC dela e com a razão cor
 jogador. A montaria vira para onde anda, e o cavaleiro vai junto. Sem `steer`, um ride continua
 sendo só carregar, para que um monstro que agarra o jogador não passe a ser guiado por ele.
 
-### g. Recuo na câmera — `próximo`
+### g. Recuo na câmera — `feito`
 
 O recuo de uma arma move a câmera do jogador.
 
-### h. Multiplayer: deixas e predição — `na fila`
+Resultado: `kick` no status (programas versão 22). Cada aplicação soma pitch e yaw, com um yaw
+sorteado de forma determinística, ao chute de visão do ator. O chute volta a zero por meia-vida. A
+câmera do jogador soma o chute, e o HUD o publica para os clientes.
+
+### h. Multiplayer: deixas e predição — `próximo`
 
 Partículas e sons das deixas chegam ao cliente. Predição simples do jogador local, se couber.
 

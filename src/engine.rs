@@ -3114,7 +3114,12 @@ impl Engine {
         let actor = self.player_view_actor()?;
         let e =
             &self.simulation.definitions().entities[self.simulation.actors.entity(actor as u16)];
-        let config = &self.player_view.as_ref()?.config;
+        // Recoil: the actor's view kick turns the camera (programs version 22).
+        let mut kicked = self.player_view.as_ref()?.config.clone();
+        let [pitch, yaw] = self.simulation.view_kick(&e.id);
+        kicked.pitch_degrees = (kicked.pitch_degrees + pitch).clamp(-85., 85.);
+        kicked.yaw_degrees += yaw;
+        let config = &kicked;
         let placement = config.placement(self.simulation.position(&e.id)?, e.transform.size[1]);
         let (fraction, overlap) = if config.mode == crate::player_view::Mode::ThirdPerson
             && !self.inspection_flight_active()
