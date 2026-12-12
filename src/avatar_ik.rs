@@ -215,7 +215,7 @@ pub(crate) fn globals(rig: &Rig, local: &[Mat4; MAX_BONES]) -> [Mat4; MAX_BONES]
     }
     out
 }
-fn set_global_rotation(rig: &Rig, local: &mut [Mat4; MAX_BONES], index: usize, rotation: Quat) {
+pub(crate) fn set_global_rotation(rig: &Rig, local: &mut [Mat4; MAX_BONES], index: usize, rotation: Quat) {
     let world = globals(rig, local);
     let parent = rig.bones[index].parent.map_or(Quat::IDENTITY, |p| {
         world[p as usize].to_scale_rotation_translation().1
