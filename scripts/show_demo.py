@@ -613,6 +613,16 @@ def items(show):
     show.wait(0.4)
     a(program="construir_muro", point=[2.6, 0, 3.2], direction=[1, 0, 0.2])  # girado 90°
     show.wait(1.5)
+    # Itens soltos: largar a madeira no chão e pegar de volta.
+    inv = lambda: show.program(op="inventory", actor="jogador")
+    show.program(op="give", actor="jogador", item="madeira", count=3)
+    show.wait(0.1)
+    show.program(op="drop", actor="jogador", item="madeira", count=3)
+    show.wait(0.8)
+    print("no chão:", show.program(op="inspect")["loose"], "inventário:", inv())
+    show.program(op="pick", actor="jogador")
+    show.wait(0.3)
+    print("depois de pegar:", show.program(op="inspect")["loose"], "inventário:", inv())
 
 
 def movement(show):

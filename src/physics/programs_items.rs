@@ -46,6 +46,122 @@ impl Simulation {
             seed: None,
         });
     }
+    /// How many of `item` the actor's inventory still takes.
+    fn room_for(&self, actor: &str, item: &str) -> u32 {
+        let per = self.item_stack(item);
+        match self.programs.inventories.get(actor) {
+            None => u32::from(sixteen()) * per,
+            Some(inv) => {
+                let top: u32 = inv
+                    .stacks
+                    .iter()
+                    .filter(|s| s.0 == item)
+                    .map(|s| per.saturating_sub(s.1))
+                    .sum();
+                let free = usize::from(inv.capacity.min(MAX_STACKS)).saturating_sub(inv.stacks.len());
+                top + free as u32 * per
+            }
+        }
+    }
+    /// Version 20: puts carried items on the ground in front of the actor as
+    /// the item's world body.
+    pub(super) fn drop_item(&mut self, actor: &str, item: &str, count: u32) {
+        let Some(template) = self
+            .programs
+            .document
+            .items
+            .iter()
+            .find(|i| i.id == item)
+            .and_then(|i| i.world.clone())
+        else {
+            return;
+        };
+        let Some(at) = self.entity_position(actor) else {
+            return;
+        };
+        if self.item_count(actor, item) < count {
+            self.item_rejected(actor, item, "drop:missing");
+            return;
+        }
+        let ahead = self
+            .npcs
+            .get(actor)
+            .map(|n| {
+                let yaw = n.facing_degrees.to_radians();
+                Vec3::new(yaw.sin(), 0., -yaw.cos())
+            })
+            .or_else(|| {
+                let v = self.bodies[*self.handles.get(actor)?].linvel();
+                let flat = Vec3::new(v.x, 0., v.z);
+                (flat.length_squared() > 0.0025).then(|| flat.normalize())
+            })
+            .unwrap_or(Vec3::Z);
+        let id = format!("solto.{}", self.programs.next_loose);
+        let throw = crate::mechanics::Action::Throw {
+            id: id.clone(),
+            template,
+            origin: crate::mechanics::Origin::Point {
+                position: (at + ahead * 0.7 + Vec3::Y * 0.2).to_array(),
+            },
+            direction: (ahead + Vec3::Y).normalize().to_array(),
+            speed: 1.5,
+            ignore_entity: Some(actor.to_string()),
+            rope: None,
+            companions: vec![],
+            fixed: false,
+        };
+        if self.queue_mechanics(throw).is_err() {
+            self.item_rejected(actor, item, "drop:world_full");
+            return;
+        }
+        self.programs.next_loose += 1;
+        self.take_items(actor, item, count, "drop");
+        self.programs.loose.insert(id, (item.to_string(), count));
+    }
+    /// Version 20: picks up a loose item within 2 m: the given body, or the
+    /// nearest (ties by body id). What does not fit stays on the ground.
+    pub(super) fn pick_item(&mut self, actor: &str, body: Option<&str>) {
+        let Some(at) = self.entity_position(actor) else {
+            return;
+        };
+        let mut positions = BTreeMap::new();
+        self.mechanics_bodies_into(&mut positions);
+        // Bodies gone by other means (lifetime, explosions) take their items with them.
+        self.programs.loose.retain(|b, _| positions.contains_key(b));
+        let near = |b: &str| {
+            positions
+                .get(b)
+                .map(|(p, _, _)| p.distance(at))
+                .filter(|d| *d <= 2.0)
+        };
+        let chosen = match body {
+            Some(b) => near(b).filter(|_| self.programs.loose.contains_key(b)).map(|_| b.to_string()),
+            None => self
+                .programs
+                .loose
+                .keys()
+                .filter_map(|b| Some((near(b)?, b)))
+                .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(b.1)))
+                .map(|(_, b)| b.clone()),
+        };
+        let Some(chosen) = chosen else {
+            self.item_rejected(actor, body.unwrap_or(""), "pick:none_in_reach");
+            return;
+        };
+        let (item, count) = self.programs.loose[&chosen].clone();
+        let take = count.min(self.room_for(actor, &item));
+        if take == 0 {
+            self.item_rejected(actor, &item, "pick:full");
+            return;
+        }
+        self.add_items(actor, &item, take, "pick");
+        if take == count {
+            self.programs.loose.remove(&chosen);
+            let _ = self.queue_mechanics(crate::mechanics::Action::Remove { id: chosen });
+        } else if let Some(l) = self.programs.loose.get_mut(&chosen) {
+            l.1 = count - take;
+        }
+    }
     /// Adds what fits (topping up stacks first) and returns it; the rest is
     /// reported as `full`.
     pub(crate) fn add_items(&mut self, actor: &str, item: &str, count: u32, why: &str) -> u32 {

@@ -8,6 +8,7 @@ automatizados (ver `CLAUDE.md`).
 
 | Item | Resumo | PR |
 |---|---|---|
+| d | `drop` e `pick`: itens largados viram corpos da mecânica e voltam ao inventário | [#52](https://github.com/zerobytes/ignis/pull/52) |
 | c | `breaks` na influência: corpos da mecânica quebram ou somem quando uma barra zera, com fragmentos | [#51](https://github.com/zerobytes/ignis/pull/51) |
 | b | Campos com `blocks_vision`: a fumaça esconde da visão dos NPCs quem está atrás dela | [#50](https://github.com/zerobytes/ignis/pull/50) |
 | a | Posições da influência sem busca quadrática: `influence_programs` de 88 para 49 ms/tick em debug | [#49](https://github.com/zerobytes/ignis/pull/49) |
@@ -49,11 +50,15 @@ quando a barra zera, o corpo é removido e pode lançar fragmentos, e o evento `
 quebra. Estruturas e muros construídos são corpos fixos e quebram do mesmo jeito. Entidades da
 cena seguem com a vitalidade. Demo: `breakable`.
 
-### d. Itens soltos no mundo — `próximo`
+### d. Itens soltos no mundo — `feito`
 
 Largar um item do inventário no chão e pegá-lo de volta.
 
-### e. Ordens para invocados — `na fila`
+Resultado: `world` no item (template de corpo) e as operações `drop` e `pick` (programas
+versão 20). O item solto é um corpo da mecânica; o runtime guarda qual item e quantos ele tem,
+em checkpoint, save portátil e replay.
+
+### e. Ordens para invocados — `próximo`
 
 O dono manda o invocado seguir, atacar um alvo ou ficar.
 

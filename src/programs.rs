@@ -43,7 +43,7 @@ pub use sources::{
 /// requirements and the status, dispel and displace effects. Version 3 adds
 /// stimuli, decision fields, cast movement, interruption, perception
 /// modifiers and player control slots.
-pub const VERSION: u16 = 19;
+pub const VERSION: u16 = 20;
 pub const SCENE_VERSION: u32 = 142;
 pub const MAX_PROGRAMS: usize = 64;
 pub const MAX_STAGES: usize = 16;
@@ -1077,6 +1077,21 @@ pub enum Operation {
         item: String,
         count: i32,
     },
+    /// Version 20: put `count` of a carried item on the ground in front of the
+    /// actor, as its `world` body; applied next tick.
+    Drop {
+        actor: String,
+        item: String,
+        #[serde(default = "one_u32")]
+        count: u32,
+    },
+    /// Version 20: pick up a loose item within 2 m (that body, or the nearest);
+    /// what does not fit stays on the ground. Applied next tick.
+    Pick {
+        actor: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        body: Option<String>,
+    },
     /// Version 12: equip a carried item with a source in a slot (none empties
     /// it); applied next tick.
     EquipItem {
@@ -1564,11 +1579,12 @@ impl Document {
             || (self.version < 17 && aim::uses(self))
             || (self.version < 18 && self.uses_components())
             || (self.version < 19 && self.fields.iter().any(|f| f.blocks_vision))
+            || (self.version < 20 && self.items.iter().any(|i| i.world.is_some()))
             || self.programs.len() > MAX_PROGRAMS
             || self.grants.len() > MAX_GRANTS
         {
             return Err(invalid(
-                "Programs version1..4 (sources, patches, statuses and their effects need 2; stimuli, decision, cast movement, interruption, perception and controls need 3; sweeps, multiple bodies, guidance and flight stimuli need 4; passives, reactions, marks, status filters and listeners need 5; curves, random, chance, distance and hit height values and body scatter need 6; combos, defenses and bar-zeroed reactions need 7; transfers and scatter values need 8; summons, traps and fixed bodies need 9; fields need 10; pull, swing, ride, release and gravity need 11; items, inventories, structures, consumes, give and build need 12; cues need 13; form colliders need 14; NPC use_program objectives need 15; aim sources and follow need 17; component filters and effects need 18; vision-blocking fields need 19), programs<=64, grants<=1024",
+                "Programs version1..4 (sources, patches, statuses and their effects need 2; stimuli, decision, cast movement, interruption, perception and controls need 3; sweeps, multiple bodies, guidance and flight stimuli need 4; passives, reactions, marks, status filters and listeners need 5; curves, random, chance, distance and hit height values and body scatter need 6; combos, defenses and bar-zeroed reactions need 7; transfers and scatter values need 8; summons, traps and fixed bodies need 9; fields need 10; pull, swing, ride, release and gravity need 11; items, inventories, structures, consumes, give and build need 12; cues need 13; form colliders need 14; NPC use_program objectives need 15; aim sources and follow need 17; component filters and effects need 18; vision-blocking fields need 19; items with a world body need 20), programs<=64, grants<=1024",
             ));
         }
         let mut ids = BTreeSet::new();

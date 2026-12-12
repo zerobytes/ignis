@@ -90,6 +90,15 @@ enum Request {
         item: String,
         count: i32,
     },
+    Drop {
+        actor: String,
+        item: String,
+        count: u32,
+    },
+    Pick {
+        actor: String,
+        body: Option<String>,
+    },
     EquipItem {
         actor: String,
         slot: String,
@@ -293,6 +302,11 @@ pub(crate) struct Runtime {
     pub(crate) inventories: BTreeMap<String, items::Inventory>,
     #[serde(default)]
     pub(crate) built: u64,
+    /// Version 20: items lying in the world, by body: item and count.
+    #[serde(default)]
+    pub(crate) loose: BTreeMap<String, (String, u32)>,
+    #[serde(default)]
+    pub(crate) next_loose: u64,
     /// Version 15: NPC activations waiting for their outcome, and when each
     /// NPC control slot may try again after a refusal.
     #[serde(default)]
@@ -427,7 +441,10 @@ impl Runtime {
                 *status >= saved.document.statuses.len()
             }
             Request::Equip { .. } => false,
-            Request::Give { item, .. } => !saved.document.items.iter().any(|i| i.id == *item),
+            Request::Give { item, .. } | Request::Drop { item, .. } => {
+                !saved.document.items.iter().any(|i| i.id == *item)
+            }
+            Request::Pick { .. } => false,
             Request::EquipItem { item, .. } => item
                 .as_ref()
                 .is_some_and(|i| !saved.document.items.iter().any(|x| x.id == *i)),
@@ -913,6 +930,30 @@ impl Simulation {
                     actor: actor.clone(),
                     item: item.clone(),
                     count: *count,
+                }
+            }
+            pg::Operation::Drop { actor, item, count } => {
+                actor_known(actor)?;
+                if !r
+                    .document
+                    .items
+                    .iter()
+                    .any(|i| i.id == *item && i.world.is_some())
+                    || !(1..=9999).contains(count)
+                {
+                    return Err(invalid("Drop: a known item with a world body, count1..9999"));
+                }
+                Request::Drop {
+                    actor: actor.clone(),
+                    item: item.clone(),
+                    count: *count,
+                }
+            }
+            pg::Operation::Pick { actor, body } => {
+                actor_known(actor)?;
+                Request::Pick {
+                    actor: actor.clone(),
+                    body: body.clone(),
                 }
             }
             pg::Operation::EquipItem { actor, slot, item } => {
@@ -1638,6 +1679,8 @@ impl Simulation {
                     self.item_rejected(&actor, &item, "take:missing");
                 }
             }
+            Request::Drop { actor, item, count } => self.drop_item(&actor, &item, count),
+            Request::Pick { actor, body } => self.pick_item(&actor, body.as_deref()),
             Request::EquipItem { actor, slot, item } => self.equip_item(&actor, slot, item),
             Request::ApplyStatus {
                 target,
@@ -2916,6 +2959,7 @@ impl Simulation {
                      "fields": r.fields.len(), "summons": r.summons.len(), "motions": r.motions.len()},
             "fields": self.inspect_fields(),
             "inventories": r.inventories.iter().map(|(a, v)| (a.clone(), json!({"stacks": v.stacks, "equipped": v.equipped}))).collect::<BTreeMap<_, _>>(),
+            "loose": r.loose.iter().map(|(b, (item, count))| json!({"body": b, "item": item, "count": count})).collect::<Vec<_>>(),
             "summons": r.summons.iter().map(|x| json!({"entity": x.entity, "owner": x.owner, "until": x.until})).collect::<Vec<_>>(),
             "passives": r.passives.iter().map(|(a, p)| json!({"actor": a, "program": r.document.programs[*p].id})).collect::<Vec<_>>(),
             "requests_total": r.requests_total,
