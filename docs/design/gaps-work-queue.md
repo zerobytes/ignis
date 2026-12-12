@@ -8,6 +8,7 @@ automatizados (ver `CLAUDE.md`).
 
 | Item | Resumo | PR |
 |---|---|---|
+| — | Painel Extensões e `ignis.extensions` | [#59](https://github.com/zerobytes/ignis/pull/59) |
 | j | Abas Formulário e JSON no painel Habilidades, com o formulário gerado do esquema | [#58](https://github.com/zerobytes/ignis/pull/58) |
 | i | `ui {op: hud}`: o documento de UI de jogo desenha o HUD sobre a viewport | [#57](https://github.com/zerobytes/ignis/pull/57) |
 | h | protocolo 9: deixas replicadas (partículas, sons, rótulos) e predição do jogador local | [#56](https://github.com/zerobytes/ignis/pull/56) |
@@ -119,7 +120,12 @@ Resultado: a aba **Formulário** do painel monta a entrada com o mesmo gerador d
 ferramentas do editor, a partir do esquema do documento de programas. A aba **JSON** continua
 disponível, e as duas editam o mesmo rascunho.
 
-### Depois: painel de extensões no editor — `próximo`
+### Depois: painel de extensões no editor — `feito`
 
 Componentes, comandos e sistemas registrados e versões das extensões no editor, com paridade no
 MCP.
+
+Resultado: `ignis.extensions` (MCP) e o painel **Extensões…** do editor mostram a mesma leitura:
+extensões com versões, a versão gravada na cena, o uso pela cena e as peças de cada uma. Os
+comandos rodam a partir de um formulário gerado do esquema deles, pelo mesmo `extension`.
+

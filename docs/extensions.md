@@ -130,3 +130,36 @@ checkpoint e save portátil dão o mesmo estado, e a cena salva guarda `{"pesca"
 - peças da influência e das criaturas.
 
 As peças nativas usam o mesmo registro que um jogo usa.
+
+`ignis.extensions` agrupa as mesmas peças pela extensão que as declara: o nome antes do primeiro
+`.`, quando ele é uma extensão registrada.
+
+- Cada extensão traz:
+  - a versão;
+  - a versão que a cena gravou (`scene_version`);
+  - se a cena a usa;
+  - as peças, sendo os comandos com descrição, esquema e se são gravados no replay, e os
+    sistemas com a fase.
+- `engine` traz as peças nativas e as que não têm extensão declarada.
+- `scene` traz as versões gravadas na cena e as extensões que ela usa sem estarem registradas
+  (`missing`).
+
+No jogo de pesca, a leitura mostra `pesca` v1, gravada na cena e usada, com:
+
+- o comando `pesca.fisgar`;
+- os componentes `pesca.arpoado`, `pesca.isca` e `pesca.linha`;
+- o portador `pesca.lance`;
+- o efeito `pesca.arpoar`;
+- o sistema `pesca.mordida`.
+
+## Painel Extensões
+
+O menu **Extensões…** do editor abre o painel com a mesma leitura de `ignis.extensions`:
+
+- cada extensão, com a versão, a versão gravada na cena e se a cena a usa;
+- as peças da extensão por tipo;
+- as peças do motor;
+- um aviso quando a cena usa uma extensão que não está registrada.
+
+**Executar…** num comando abre um formulário gerado do esquema dele. **Executar** manda
+`extension {name, params}`, o mesmo comando que o MCP usa.
