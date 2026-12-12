@@ -8,7 +8,7 @@ automatizados (ver `CLAUDE.md`).
 
 | Item | Resumo | PR |
 |---|---|---|
-| h | protocolo 9: deixas replicadas (partículas, sons, rótulos) e predição do jogador local | PR_H |
+| h | protocolo 9: deixas replicadas (partículas, sons, rótulos) e predição do jogador local | [#56](https://github.com/zerobytes/ignis/pull/56) |
 | g | `kick` no status: o recuo chuta a câmera do jogador e volta | [#55](https://github.com/zerobytes/ignis/pull/55) |
 | f | `ride {steer}`: a entrada do jogador montado guia a montaria | [#54](https://github.com/zerobytes/ignis/pull/54) |
 | e | `order` para invocados: seguir, ficar, atacar um alvo, livre | [#53](https://github.com/zerobytes/ignis/pull/53) |
