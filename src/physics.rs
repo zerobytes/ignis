@@ -1260,6 +1260,7 @@ impl Simulation {
         self.step_influence();
         self.step_programs();
         let at = self.tick_profile.record(1, at);
+        let at = self.extension_systems(crate::extensions::SystemPhase::AfterPrograms, at);
         if !self.routines.is_empty() {
             let mut changes = Vec::new();
             for (actor, &index) in self.actors.actors.iter().enumerate() {
@@ -1892,6 +1893,7 @@ impl Simulation {
             self.scene.wind.substeps
         };
         let at = self.tick_profile.record(2, at);
+        let at = self.extension_systems(crate::extensions::SystemPhase::BeforePhysics, at);
         self.step_earthwork();
         let at = self.tick_profile.record(8, at);
         self.prepare_wind_kinematics(substeps);
@@ -1955,6 +1957,7 @@ impl Simulation {
         let at = self.tick_profile.record(4, at);
         self.granular_after_step();
         let at = self.tick_profile.record(5, at);
+        let at = self.extension_systems(crate::extensions::SystemPhase::AfterPhysics, at);
         self.triggers.update(self.tick, &self.actors, |id| {
             (*self.bodies[self.handles[id]].translation()).into()
         });
@@ -2133,7 +2136,8 @@ impl Simulation {
         std::mem::swap(&mut self.contacts, &mut self.next_contacts);
         self.positions_before_step = position_snapshot;
         self.update_presentation();
-        self.tick_profile.record(7, at);
+        let at = self.tick_profile.record(7, at);
+        self.extension_systems(crate::extensions::SystemPhase::EndOfTick, at);
         self.tick_profile.close();
     }
     pub fn movement_profile(

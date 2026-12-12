@@ -56,4 +56,31 @@ impl Simulation {
             "kinds": crate::components::registry().names()}),
         )
     }
+    /// Runs the registered systems of a phase; their time goes to the
+    /// profile's `extensions` phase.
+    pub(crate) fn extension_systems(
+        &mut self,
+        phase: crate::extensions::SystemPhase,
+        at: std::time::Instant,
+    ) -> std::time::Instant {
+        let systems = crate::extensions::systems(phase);
+        if systems.is_empty() {
+            return at;
+        }
+        for s in systems {
+            s.step(self);
+        }
+        self.tick_profile.record(9, at)
+    }
+    /// Validates a mechanics action against the live world and queues it
+    /// for the next tick (what `mechanics act` does), for game systems.
+    pub fn act(&mut self, action: crate::mechanics::Action) -> Result<()> {
+        if !self.mechanics.is_active() {
+            return Err(invalid(
+                "Mechanics actions need a scene with a mechanics document",
+            ));
+        }
+        action.validate(&self.mechanics.document, self.definitions())?;
+        self.queue_mechanics(action)
+    }
 }
