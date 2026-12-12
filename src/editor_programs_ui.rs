@@ -240,6 +240,20 @@ fn try_out(ui: &mut egui::Ui, service: &Service, state: &mut State, commands: &m
             }
         });
     let actor = state.actor.clone();
+    // The loaded game UI document drawn over the viewport as this actor's HUD.
+    let mut shown = service.hud_actor.as_deref() == Some(actor.as_str());
+    if ui
+        .checkbox(&mut shown, "HUD da UI de jogo na viewport")
+        .on_hover_text("Desenha o documento de UI carregado com as ligações hud.* deste ator")
+        .changed()
+    {
+        commands.push(Command::Ui {
+            operation: Box::new(crate::game_ui::Operation::Hud {
+                actor: shown.then(|| actor.clone()),
+            }),
+            expected_ui_revision: None,
+        });
+    }
     let target = service
         .engine
         .selected_id()

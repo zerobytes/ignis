@@ -1,6 +1,23 @@
 use super::*;
 use crate::game_ui::{Document, MAX_BYTES, Operation};
 impl Service {
+    /// HUD bindings of the actor the HUD follows: the local programs `hud`,
+    /// or on a remote client the owner's HUD from the host.
+    pub(crate) fn hud_bindings(&self) -> Option<Vec<(String, crate::game_ui::Value)>> {
+        let actor = self.hud_actor.as_ref()?;
+        let hud = if self.remote_client() {
+            let shared = self.remote_state().ok()?;
+            let state = shared.lock().unwrap();
+            state.owner.as_ref()?.programs.clone()?
+        } else {
+            if !self.engine.simulation.programs.is_active() {
+                return None;
+            }
+            self.engine.simulation.actor_slot_by_id(actor)?;
+            self.engine.simulation.hud(actor)
+        };
+        Some(crate::game_ui::hud::bindings(&hud))
+    }
     pub(super) fn ui_command(
         &mut self,
         operation: &Operation,
@@ -36,6 +53,17 @@ impl Service {
             Operation::Save { path } => {
                 let bytes = serde_json::to_vec(self.game_ui.document()).map_err(io_error)?;
                 self.write(path, &bytes)?;
+            }
+            Operation::Hud { actor } => {
+                if let Some(a) = actor
+                    && !self.remote_client()
+                    && self.engine.simulation.actor_slot_by_id(a).is_none()
+                {
+                    return Err(invalid(format!("{a} is not an actor")));
+                }
+                self.hud_actor = actor.clone();
+                return Ok(json!({"actor": self.hud_actor, "bindings": self.hud_bindings()
+                    .map(|b| b.into_iter().collect::<std::collections::BTreeMap<_, _>>())}));
             }
         }
         // Read commands return the document. Mutations return a compact receipt.

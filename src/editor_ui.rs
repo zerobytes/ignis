@@ -70,6 +70,8 @@ struct UiState {
     workspace_dialog: bool,
     rename: bool,
     messages: VecDeque<String>,
+    /// Game UI runtime drawing the HUD over the viewport.
+    hud: Option<crate::game_ui::Runtime>,
 }
 impl UiState {
     fn message(&mut self, text: String) {
@@ -1279,6 +1281,25 @@ fn draw_area(
                             Rect::from_min_max(Pos2::ZERO, Pos2::new(1., 1.)),
                             Color32::WHITE,
                         );
+                        // The game UI document as the HUD (ui op hud).
+                        if let Some(bindings) = service.hud_bindings() {
+                            let runtime = state
+                                .hud
+                                .get_or_insert_with(|| crate::game_ui::Runtime::new("hud").unwrap());
+                            for (k, v) in bindings {
+                                let _ = runtime.set_value(&k, v);
+                            }
+                            let area = image.shrink(12.);
+                            let mut hud_ui = content.new_child(
+                                egui::UiBuilder::new()
+                                    .max_rect(Rect::from_min_size(
+                                        area.min,
+                                        egui::vec2(area.width().min(360.), area.height()),
+                                    ))
+                                    .id_salt("game_hud"),
+                            );
+                            runtime.show(&mut hud_ui, &service.game_ui, None);
+                        }
                         let response = content.interact(
                             image,
                             egui::Id::new("viewport_image"),
