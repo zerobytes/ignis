@@ -1313,6 +1313,14 @@ fn tube(
             || j.peer.is_some_and(|(p, _)| p == index)
             || j.root_ports.iter().any(|(p, _)| *p == index)
     });
+    // A twig thinner than the tolerance with nothing growing from it is
+    // left out; the opening it leaves in its parent is smaller still.
+    if detail.is_some_and(|d| 2. * pose.radius <= d.tolerance)
+        && !joints.iter().any(|j| j.parent == index)
+        && pose.width == 0.
+    {
+        return Ok(());
+    }
     // Rings along the axis may thin out either way: the junction rings are
     // kept below.
     let axial = detail.map(|d| d.tolerance).filter(|_| plain);
@@ -1803,6 +1811,38 @@ fn lamina(
     // tolerance becomes one two-sided sheet on its mid-surface.
     let tolerance = detail.map(|d| d.tolerance);
     let sheet = tolerance.is_some_and(|e| 2. * pose.radius <= e);
+    // A leaf within a few tolerances of a point is drawn as one flat rhombus
+    // from base to tip through its widest row.
+    if let Some(e) = tolerance.filter(|_| sheet) {
+        let point = |i: usize, j: usize| {
+            blade_point(pose, organ, u_at(i), v_at(i, j), contour.as_ref(), surface)
+        };
+        let base = point(0, nv / 2).0;
+        let tip = point(nu, nv / 2).0;
+        let (widest, width) = (1..nu)
+            .map(|i| (i, point(i, 0).0.distance(point(i, nv).0)))
+            .fold((nu / 2, -1.), |a, b| if b.1 > a.1 { b } else { a });
+        if base.distance(tip).max(width) <= 4. * e {
+            let mut corner = |i: usize, j: usize, name: &str| {
+                let (p, along) = point(i, j);
+                b.vertex(
+                    index,
+                    pose,
+                    along,
+                    p,
+                    format!("{}:leaf:rhombus:{name}", organ.id),
+                    recipe,
+                )
+            };
+            let a = corner(0, nv / 2, "base")?;
+            let l = corner(widest, 0, "left")?;
+            let t = corner(nu, nv / 2, "tip")?;
+            let r = corner(widest, nv, "right")?;
+            b.face(a, l, t, index)?;
+            b.face(a, t, r, index)?;
+            return Ok(());
+        }
+    }
     let (rows, columns): (Vec<usize>, Vec<usize>) = if let Some(e) = tolerance {
         let mid: Vec<Vec<DVec3>> = (0..=nu)
             .map(|i| {
