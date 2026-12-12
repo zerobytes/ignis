@@ -392,8 +392,16 @@ def shooting(show):
     scene = "examples/program-shooting.scene.json"
     show.scene(scene, "cadência, pente, recarga, recuo e mira", [4, 6, -6], [0, 1, 8])
     a = lambda **op: show.program(op="activate", actor="jogador", **op)
-    a(program="fuzil", direction=[0, 0, 1])  # 10 tiros/s; o recuo abre a dispersão
-    show.wait(3.2)  # o pente de 30 acaba e o canal para
+    show.call("set_player_view", view={"actor": "jogador", "yaw_degrees": 0, "pitch_degrees": 0,
+                                       "eye_height": 1.6, "fov_degrees": 70, "mode": "first_person"})
+    a(program="fuzil", direction=[0, 0, 1])  # 10 tiros/s; o recuo abre a dispersão e sobe a câmera
+    show.wait(1.0)
+    kick = show.program(op="hud", actor="jogador")["kick"]
+    pitch = show.call("inspect_player_view")["camera"]
+    print("recuo na câmera:", [round(v, 2) for v in kick], "alvo da câmera", [round(v, 2) for v in pitch["target"]])
+    show.wait(2.2)  # o pente de 30 acaba e o canal para
+    print("depois de parar:", show.program(op="hud", actor="jogador")["kick"])
+    show.call("set_player_view", view=None)
     a(program="recarregar")  # 1,5 s, sem atirar; a reserva enche o pente
     show.wait(1.7)
     a(program="mirar")  # mira: dispersão x0,25 e metade da velocidade

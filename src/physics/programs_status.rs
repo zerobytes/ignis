@@ -472,6 +472,9 @@ impl Simulation {
             let emitter = instigator.unwrap_or(target).to_string();
             self.emit_stimulus(stimulus, at, &emitter, format!("status:{}", def.id));
         }
+        if let Some(k) = &def.kick {
+            self.kick_view(target, k);
+        }
         if def.blocks.all {
             self.programs.motions.retain(|m| m.actor != target);
             for i in 0..self.programs.executions.len() {
@@ -654,6 +657,30 @@ impl Simulation {
         for (h, a) in merged {
             self.influence.linked.insert(h, a);
         }
+    }
+
+    /// Version 22: add a status's kick to the target's view offset.
+    fn kick_view(&mut self, target: &str, k: &pg::sources::Kick) {
+        let mut h = std::hash::DefaultHasher::new();
+        std::hash::Hash::hash(&(target, self.tick), &mut h);
+        let u = (std::hash::Hasher::finish(&h) % 10_001) as f32 / 5_000. - 1.;
+        let keep = 0.5f32.powf(1. / k.recovery_ticks as f32);
+        let e = self.programs.kicks.entry(target.to_string()).or_insert(([0.; 2], keep));
+        e.0[0] = (e.0[0] + k.pitch_degrees).clamp(-60., 60.);
+        e.0[1] = (e.0[1] + k.yaw_degrees + u * k.yaw_spread).clamp(-60., 60.);
+        e.1 = keep;
+    }
+    /// View kicks come back toward zero.
+    pub(super) fn step_kicks(&mut self) {
+        self.programs.kicks.retain(|_, (k, keep)| {
+            k[0] *= *keep;
+            k[1] *= *keep;
+            k[0].abs() + k[1].abs() > 0.01
+        });
+    }
+    /// Current view kick of an actor, [pitch, yaw] in degrees.
+    pub fn view_kick(&self, actor: &str) -> [f32; 2] {
+        self.programs.kicks.get(actor).map_or([0.; 2], |k| k.0)
     }
 
     /// Actors whose statuses forbid movement (stun, root) or who are being moved.

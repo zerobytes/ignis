@@ -187,6 +187,27 @@ pub struct Status {
     /// Version 7: block, parry or evasion while it lasts (its duration is the window).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub defense: Option<Defense>,
+    /// Version 22: each application kicks the target's view (recoil).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kick: Option<Kick>,
+}
+/// A view kick: degrees added to the player camera's pitch (up) and yaw
+/// (right), plus a yaw drawn in ±`yaw_spread` from the tick and actor, coming
+/// back in `recovery_ticks` (a half-life).
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Kick {
+    #[serde(default)]
+    pub pitch_degrees: f32,
+    #[serde(default)]
+    pub yaw_degrees: f32,
+    #[serde(default)]
+    pub yaw_spread: f32,
+    #[serde(default = "kick_recovery")]
+    pub recovery_ticks: u32,
+}
+fn kick_recovery() -> u32 {
+    8
 }
 fn one() -> f32 {
     1.
@@ -573,6 +594,17 @@ pub(super) fn validate(d: &super::Document, scene: &Scene) -> Result<()> {
                     s.id
                 )));
             }
+        }
+        if let Some(k) = &s.kick
+            && !([k.pitch_degrees, k.yaw_degrees].iter().all(|v| v.is_finite() && v.abs() <= 30.)
+                && k.yaw_spread.is_finite()
+                && (0. ..=30.).contains(&k.yaw_spread)
+                && (1..=600).contains(&k.recovery_ticks))
+        {
+            return Err(invalid(format!(
+                "Status {}: kick pitch and yaw ±30°, spread 0..30°, recovery 1..600 ticks",
+                s.id
+            )));
         }
         if let Some(p) = &s.pulse {
             let c = influence.as_ref().ok_or_else(|| {
