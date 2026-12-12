@@ -197,6 +197,38 @@ impl Simulation {
         self.programs.cue_particles.as_ref()
     }
 
+    /// Content version 17: how each cue looks and sounds on clients.
+    pub(crate) fn cue_looks(&self) -> Vec<crate::network::content::CueLook> {
+        let sounds = &self.definitions().avatar_audio.sounds;
+        self.programs
+            .document
+            .cues
+            .iter()
+            .map(|c| crate::network::content::CueLook {
+                particles: c.particles.clone(),
+                scale: c.scale,
+                sound: c
+                    .sound
+                    .as_ref()
+                    .and_then(|s| sounds.iter().position(|x| x.id == *s))
+                    .map(|i| i as u8),
+                animation: c.animation.clone(),
+            })
+            .collect()
+    }
+
+    /// Protocol 9: cues still playing particles or started in the last
+    /// second (sequence, cue, tick, until, position), oldest first.
+    pub(crate) fn replicated_cues(&self) -> Vec<(u64, usize, u64, u64, [f32; 3])> {
+        let tick = self.tick;
+        self.programs
+            .cue_log
+            .iter()
+            .filter(|c| tick < c.until || c.tick + 60 >= tick)
+            .map(|c| (c.sequence, c.cue, c.tick, c.until.max(c.tick), c.position))
+            .collect()
+    }
+
     pub(crate) fn inspect_cues(&self, after: u64) -> Json {
         let d = &self.programs.document;
         json!({

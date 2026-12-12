@@ -139,6 +139,12 @@ pub struct State {
     // Fault injection is native/local instrumentation; never a server command.
     pub drop_every: u32,
     pub datagrams_seen: u64,
+    /// Protocol 9: the content's particles plus the playing cues, rebuilt
+    /// when the set of playing cues changes.
+    pub cue_particles: Option<Arc<crate::particles::Document>>,
+    cue_key: Vec<u64>,
+    /// When the last owner view arrived (client prediction).
+    pub owner_at: Option<std::time::Instant>,
 }
 impl State {
     fn connected(w: &Welcome) -> Self {
@@ -168,7 +174,116 @@ impl State {
             need_baseline: 0,
             drop_every: 0,
             datagrams_seen: 0,
+            cue_particles: None,
+            cue_key: Vec::new(),
+            owner_at: None,
         }
+    }
+    /// Protocol 9 prediction: the owned actor drawn ahead of its last
+    /// snapshot along the held input, for at most 0.2 s. Returns the actor
+    /// and the offset.
+    pub fn predicted_offset(&self, input: Option<crate::physics::Input>) -> Option<(u64, [f32; 3])> {
+        let input = input?;
+        let owner = self.owner.as_ref().filter(|o| o.alive)?;
+        let speed = owner.locomotion?.profile(input.mode).speed;
+        let elapsed = self.owner_at?.elapsed().as_secs_f32().min(0.2);
+        let n = input.x.hypot(input.z).max(1.);
+        let k = speed * elapsed / n;
+        Some((owner.actor.actor, [input.x * k, 0., input.z * k]))
+    }
+    /// Rebuild the particle placements of the playing cues when they change.
+    fn refresh_cue_particles(&mut self) {
+        let (Some(content), Some(tick)) = (self.content.as_ref(), self.replica.tick()) else {
+            return;
+        };
+        let playing: Vec<&super::replica::Cue> = self
+            .replica
+            .cues()
+            .iter()
+            .filter(|c| {
+                tick < c.until
+                    && content
+                        .cues
+                        .get(c.cue as usize)
+                        .is_some_and(|l| l.particles.is_some())
+            })
+            .collect();
+        let key: Vec<u64> = playing.iter().map(|c| c.sequence).collect();
+        if key == self.cue_key {
+            return;
+        }
+        self.cue_key = key;
+        if playing.is_empty() {
+            self.cue_particles = None;
+            return;
+        }
+        let mut doc = (*content.particles).clone();
+        for c in playing {
+            let look = &content.cues[c.cue as usize];
+            let Ok(position) =
+                crate::world_space::Position::normalize(crate::world_space::Coordinates {
+                    cell: [0; 3],
+                    offset: c.position().map(f64::from),
+                })
+            else {
+                continue;
+            };
+            doc.instances.push(crate::particles::Placement {
+                id: format!("cue_{}", c.sequence),
+                source: look.particles.clone().unwrap_or_default(),
+                seed: c.sequence as u32,
+                position,
+                rotation: [0., 0., 0., 1.],
+                scale: look.scale,
+                tint: [1.; 4],
+                start_tick: c.tick,
+                enabled: true,
+            });
+        }
+        self.cue_particles = Some(Arc::new(doc));
+    }
+    /// Voices of the cue sounds started in the last second, for the client's
+    /// audio (content version 17).
+    pub fn cue_voices(&self) -> Vec<crate::npc_presentation::Voice> {
+        let Some(content) = self.content.as_ref() else {
+            return Vec::new();
+        };
+        self.replica
+            .cues()
+            .iter()
+            .filter_map(|c| {
+                let sound = content.cues.get(c.cue as usize)?.sound?;
+                Some(crate::npc_presentation::Voice {
+                    instance: crate::identity::Reference {
+                        slot: 0,
+                        generation: 0,
+                        instance: c.sequence,
+                    },
+                    life: 0,
+                    sound,
+                    started: c.tick,
+                    position: c.position(),
+                })
+            })
+            .rev()
+            .take(crate::npc_presentation::VOICES)
+            .collect()
+    }
+    fn inspect_cues(&self) -> serde_json::Value {
+        let content = self.content.as_ref();
+        serde_json::Value::Array(
+            self.replica
+                .cues()
+                .iter()
+                .map(|c| {
+                    let look = content.and_then(|x| x.cues.get(c.cue as usize));
+                    serde_json::json!({"sequence": c.sequence, "cue": c.cue, "tick": c.tick, "until": c.until,
+                        "position": c.position(), "particles": look.and_then(|l| l.particles.clone()),
+                        "sound": look.and_then(|l| l.sound).and_then(|s| content.map(|x| x.audio.sounds[s as usize].id.clone())),
+                        "animation": look.and_then(|l| l.animation.clone())})
+                })
+                .collect(),
+        )
     }
     fn result(&mut self, result: OperationResult) {
         if self.results.len() == RESULTS {
@@ -183,7 +298,7 @@ impl State {
         self.results.push_back(result);
     }
     pub fn inspect(&self, actors: bool) -> serde_json::Value {
-        serde_json::json!({"handshake_attempts":self.handshake_attempts,"state":if self.connected{"connected"}else{"disconnected"},"error":self.error,"world":self.world,"session":self.session,"connection":self.connection,"actor":self.actor,"last_operation":self.last_operation,"owner":self.owner,"replica_tick":self.replica.tick(),"actor_count":self.replica.actor_count(),"entity_count":self.replica.actors().len(),"projectile_count":self.replica.projectiles().len(),"omitted_projectiles":self.replica.omitted_projectiles(),"content":self.content.as_ref().map(|c|serde_json::json!({"version":c.version,"world":c.world,"camera":c.camera,"assets":c.meshes.assets.len(),"instances":c.meshes.instances.len()})),"actors":actors.then(||self.replica.actors()),"results":self.results,"dropped_results":self.dropped_results,"full_frames":self.full_frames,"delta_frames":self.delta_frames,"need_baseline":self.need_baseline})
+        serde_json::json!({"handshake_attempts":self.handshake_attempts,"state":if self.connected{"connected"}else{"disconnected"},"error":self.error,"world":self.world,"session":self.session,"connection":self.connection,"actor":self.actor,"last_operation":self.last_operation,"owner":self.owner,"replica_tick":self.replica.tick(),"actor_count":self.replica.actor_count(),"entity_count":self.replica.actors().len(),"projectile_count":self.replica.projectiles().len(),"omitted_projectiles":self.replica.omitted_projectiles(),"content":self.content.as_ref().map(|c|serde_json::json!({"version":c.version,"world":c.world,"camera":c.camera,"assets":c.meshes.assets.len(),"instances":c.meshes.instances.len()})),"actors":actors.then(||self.replica.actors()),"results":self.results,"dropped_results":self.dropped_results,"full_frames":self.full_frames,"delta_frames":self.delta_frames,"need_baseline":self.need_baseline,"cues":self.inspect_cues(),"cue_particles":self.cue_particles.as_ref().map(|d|d.instances.len())})
     }
 }
 pub struct Client {
@@ -253,6 +368,7 @@ fn apply(
                 } else {
                     state.delta_frames += 1;
                 }
+                state.refresh_cue_particles();
             }
             Applied::NeedBaseline => state.need_baseline += 1,
             Applied::Stale => {}
@@ -287,6 +403,7 @@ async fn run(
                         );
                         state.actor = owner.actor;
                         state.owner = Some(owner);
+                        state.owner_at = Some(std::time::Instant::now());
                     }
                 }
                 Message::Rejected { operation, reason } => {

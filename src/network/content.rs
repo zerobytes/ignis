@@ -5,7 +5,7 @@ use crate::{
     model::{Camera, Light, Result, invalid},
 };
 use serde::{Deserialize, Serialize};
-pub const VERSION: u16 = 16;
+pub const VERSION: u16 = 17;
 pub const MAX_BYTES: usize = 8 * 1024 * 1024;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -18,6 +18,21 @@ pub struct Content {
     pub particles: std::sync::Arc<crate::particles::Document>,
     pub distant_meshes: std::sync::Arc<Vec<crate::distant::Pack>>,
     pub consumed: Vec<String>,
+    /// Version 17: the sounds cues voice, and how each program cue looks.
+    #[serde(default)]
+    pub audio: crate::npc_presentation::Audio,
+    #[serde(default)]
+    pub cues: Vec<CueLook>,
+}
+/// A program cue as clients play it: particles, sound and label.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct CueLook {
+    pub particles: Option<String>,
+    pub scale: f32,
+    /// Index in `audio.sounds`.
+    pub sound: Option<u8>,
+    pub animation: Option<String>,
 }
 impl Content {
     pub fn capture(engine: &Engine, world: u64) -> Self {
@@ -38,6 +53,8 @@ impl Content {
                 .collect::<std::collections::BTreeSet<_>>()
                 .into_iter()
                 .collect(),
+            audio: engine.scene.avatar_audio.clone(),
+            cues: engine.simulation.cue_looks(),
         }
     }
     pub fn validate(&self, world: u64) -> Result<()> {
@@ -49,6 +66,19 @@ impl Content {
         self.meshes.validate()?;
         self.particles.validate()?;
         crate::distant::validate(&self.distant_meshes, &self.meshes)?;
+        if self.audio.sounds.len() > 16
+            || self.audio.sounds.iter().map(|s| s.samples.len()).sum::<usize>()
+                > crate::npc_presentation::RATE as usize * 20
+            || self.cues.len() > crate::programs::cues::MAX_CUES
+            || self.cues.iter().any(|c| {
+                !(c.scale.is_finite() && (0.05..=20.).contains(&c.scale))
+                    || c.sound.is_some_and(|s| s as usize >= self.audio.sounds.len())
+                    || c.particles.as_ref().is_some_and(|p| !self.particles.sources.iter().any(|s| s.id == *p))
+                    || c.animation.as_ref().is_some_and(|a| a.len() > 64)
+            })
+        {
+            return Err(invalid("Invalid cue looks or audio"));
+        }
         let mut ids = std::collections::BTreeSet::new();
         for id in &self.consumed {
             if !ids.insert(id) || !self.meshes.instances.iter().any(|i| i.id == *id) {

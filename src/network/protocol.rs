@@ -2,7 +2,7 @@ use crate::physics::Input;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use subtle::ConstantTimeEq;
-pub const VERSION: u16 = 8;
+pub const VERSION: u16 = 9;
 pub const OPERATIONS: usize = 16;
 pub const RESULTS: usize = 64;
 pub const INPUT_TTL_MS: u64 = 250;
@@ -137,4 +137,8 @@ pub struct OwnerView {
     /// statuses, inventory) in scenes with programs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub programs: Option<serde_json::Value>,
+    /// Protocol 9: the owned actor's walk, sneak and run speeds, so the client
+    /// can draw it ahead of the snapshots along its own held input.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub locomotion: Option<crate::model::Locomotion>,
 }

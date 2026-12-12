@@ -47,6 +47,22 @@ pub struct Projectile {
     pub millimeters: [i32; 3],
     pub half_extent: f32,
 }
+/// Protocol 9: a program cue playing or just played, by its index in the
+/// content's cue looks.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+pub struct Cue {
+    pub sequence: u64,
+    pub cue: u16,
+    pub tick: u64,
+    pub until: u64,
+    pub millimeters: [i32; 3],
+}
+impl Cue {
+    pub fn position(&self) -> [f32; 3] {
+        self.millimeters.map(|x| x as f32 / 1000.)
+    }
+}
+pub const MAX_CUES: usize = 256;
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Appearance {
     pub label: String,
@@ -77,6 +93,7 @@ pub struct Frame {
     pub actors: Vec<Actor>,
     pub projectiles: Vec<Projectile>,
     pub omitted_projectiles: u32,
+    pub cues: Vec<Cue>,
 }
 impl Frame {
     pub fn capture(engine: &Engine, world: u64, previous: Option<&Self>) -> Result<Self> {
@@ -177,6 +194,19 @@ impl Frame {
         let omitted_projectiles = (total - projectiles.len()) as u32;
         let mut avatars = engine.simulation.presentation_poses();
         avatars.sort_unstable_by_key(|p| p.actor);
+        let mut cues = Vec::new();
+        for (sequence, cue, tick, until, at) in engine.simulation.replicated_cues() {
+            if cues.len() == MAX_CUES {
+                break;
+            }
+            cues.push(Cue {
+                sequence,
+                cue: cue as u16,
+                tick,
+                until,
+                millimeters: quantize(at)?,
+            });
+        }
         Ok(Self {
             avatars,
             world,
@@ -184,6 +214,7 @@ impl Frame {
             actors,
             projectiles,
             omitted_projectiles,
+            cues,
         })
     }
     pub fn encode(&self, baseline: Option<&Self>) -> Result<Vec<u8>> {
@@ -384,6 +415,24 @@ impl Frame {
                 }
             }
         }
+        if self.cues.len() > MAX_CUES
+            || self.cues.windows(2).any(|c| c[0].sequence >= c[1].sequence)
+            || self.cues.iter().any(|c| c.sequence == 0 || c.until < c.tick)
+        {
+            return Err(invalid("Replica cue order/budget"));
+        }
+        var(&mut out, self.cues.len() as u64);
+        let mut prior = 0;
+        for c in &self.cues {
+            var(&mut out, c.sequence - prior);
+            prior = c.sequence;
+            var(&mut out, u64::from(c.cue));
+            var(&mut out, c.tick);
+            var(&mut out, c.until - c.tick);
+            for value in c.millimeters {
+                signed(&mut out, i64::from(value));
+            }
+        }
         if out.len() > MAX_FRAME_BYTES {
             return Err(invalid("Replica frame exceeds capacity"));
         }
@@ -514,6 +563,7 @@ pub struct Replica {
     actors: BTreeMap<u64, Actor>,
     projectiles: Vec<Projectile>,
     omitted_projectiles: u32,
+    cues: Vec<Cue>,
 }
 impl Replica {
     pub fn new(world: u64) -> Self {
@@ -524,7 +574,12 @@ impl Replica {
             actors: BTreeMap::new(),
             projectiles: Vec::new(),
             omitted_projectiles: 0,
+            cues: Vec::new(),
         }
+    }
+    /// Protocol 9: program cues playing or just played on the host.
+    pub fn cues(&self) -> &[Cue] {
+        &self.cues
     }
     pub fn avatars(&self) -> &[crate::npc_presentation::Pose] {
         &self.avatars
@@ -873,6 +928,40 @@ impl Replica {
             }
             avatars.push(p);
         }
+        let count = usize::try_from(r.var()?).map_err(|_| invalid("Cue count"))?;
+        if count > MAX_CUES {
+            return Err(invalid("Cue budget"));
+        }
+        let mut cues = Vec::with_capacity(count);
+        let mut sequence = 0u64;
+        for _ in 0..count {
+            let delta = r.var()?;
+            if delta == 0 {
+                return Err(invalid("Cue order"));
+            }
+            sequence = sequence
+                .checked_add(delta)
+                .ok_or_else(|| invalid("Cue sequence overflow"))?;
+            let cue = u16::try_from(r.var()?)
+                .ok()
+                .filter(|c| (*c as usize) < crate::programs::cues::MAX_CUES)
+                .ok_or_else(|| invalid("Cue index"))?;
+            let start = r.var()?;
+            let until = start
+                .checked_add(r.var()?)
+                .ok_or_else(|| invalid("Cue time overflow"))?;
+            let mut millimeters = [0; 3];
+            for q in &mut millimeters {
+                *q = i32::try_from(r.signed()?).map_err(|_| invalid("Cue coordinate domain"))?;
+            }
+            cues.push(Cue {
+                sequence,
+                cue,
+                tick: start,
+                until,
+                millimeters,
+            });
+        }
         if r.at != bytes.len()
             || resulting > MAX_OBJECTS
             || actor_count > crate::targeting::MAX_ACTORS
@@ -893,6 +982,7 @@ impl Replica {
         self.avatars = avatars;
         self.projectiles = projectiles;
         self.omitted_projectiles = omitted_projectiles;
+        self.cues = cues;
         self.tick = Some(tick);
         Ok(Applied::Current)
     }

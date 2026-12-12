@@ -1204,6 +1204,32 @@ host e cliente rodaram em dois processos:
 - o slot 2 mudou o tamanho e a cor do `jogador` no quadro e mostrou `pele_de_pedra` nos status;
 - o host ativou a bola do `parceiro` pelo MCP, e o dano apareceu no cliente.
 
+### Protocolo 9: deixas e predição
+
+- **Deixas no cliente:**
+  - o conteúdo visual (versão 17) leva o banco de sons da cena (`avatar_audio`) e, para cada
+    deixa do documento, as partículas, a escala, o som e o rótulo;
+  - cada quadro leva as deixas que ainda tocam partículas ou que começaram no último segundo:
+    sequência, deixa, tick, fim e posição, no máximo 256;
+  - o cliente põe as partículas no próprio quadro e, com `set_npc_audio_output`, toca os sons no
+    dispositivo dele;
+  - `capture_npc_audio` no cliente grava os sons das deixas recebidas, e
+    `inspect_multiplayer_client` lista as deixas com partícula, som e rótulo (`animation`, como
+    `tremer_camera`).
+- **Predição do jogador local:**
+  - a visão do dono traz as velocidades de caminhada, furtividade e corrida do ator;
+  - o cliente desenha o próprio ator à frente do último quadro, na direção da entrada que segura,
+    por até 0,2 s;
+  - `inspect_multiplayer_client` mostra o deslocamento em `prediction`;
+  - é só extrapolação: não reconcilia e não colide. O quadro seguinte do host corrige a posição.
+
+Validado com host e cliente em dois processos, na cena `program-multiplayer`:
+
+- a bola de fogo do cliente fez as três deixas chegarem com partículas, sons e rótulos;
+- a gravação de `sopro` no cliente deu pico 8994;
+- andando, o deslocamento previsto cresceu até ~0,26 m entre quadros (que pulam 0,3 m) e voltou a
+  zero ao parar.
+
 ## NPCs usando programas — Marco 21
 
 ### O objetivo `use_program`
