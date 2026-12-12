@@ -27,6 +27,7 @@ mesmos registros. Nada aqui é código de um jogo: o jogo de prova fica fora des
 
 | Marco | Conteúdo | PR |
 |---|---|---|
+| 3 | Sistemas registráveis em quatro fases do tick, em ordem de nome, no perfil por fase | PR_SYS |
 | 2 | Comandos registráveis: `extension {name, params}`, uma ferramenta MCP por comando, gravação no replay e o nativo `ignis.registries` | [#42](https://github.com/zerobytes/ignis/pull/42) |
 | 1 | Componentes registráveis (cena 146), comando `components`, saves e replay, filtro e efeito nos programas (versão 18) | [#41](https://github.com/zerobytes/ignis/pull/41) |
 
@@ -55,15 +56,16 @@ posse da bola, isca no anzol) sem editar a engine.
 - o esquema MCP junta os esquemas registrados (as ferramentas do jogo aparecem no `tools/list`);
 - gravação no replay como os outros comandos de runtime.
 
-### 3. Sistemas com ordem declarada — `próximo`
+### 3. Sistemas com ordem declarada — `feito` ([extensions.md](../extensions.md#sistemas))
 
-- trait `SystemKind { phase(), step(&mut Simulation) }` registrada por nome, com fase declarada
-  (antes da física, depois da física, depois dos programas, fim do tick);
+- trait `SystemKind { phase(), description(), step(&mut Simulation) }` registrada por nome, com
+  fase declarada: depois dos programas, antes da física, depois da física e fim do tick;
 - a ordem dentro de uma fase é a do nome, determinística;
-- entra no perfil por fase do tick;
-- os sistemas leem e escrevem pelo mesmo caminho validado dos comandos.
+- entra no perfil por fase do tick (`extensions`);
+- os sistemas leem e escrevem pelo mesmo caminho validado (componentes e `act` da mecânica), e o
+  estado deles fica em componentes.
 
-### 4. Versão de formato por extensão — `na fila`
+### 4. Versão de formato por extensão — `próximo`
 
 - cada extensão declara nome e versão;
 - a cena guarda `extensions: {nome: versão}` dos dados que usa; carregar com versão maior que a
