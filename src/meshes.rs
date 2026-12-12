@@ -19,8 +19,8 @@ pub const MAX_TRIANGLES: usize = 32768;
 pub const MAX_BONES: usize = 256;
 pub const MAX_INFLUENCES: usize = 16;
 pub mod character;
-pub const MAX_CLIPS: usize = 16;
-pub const MAX_KEYS: usize = 4096;
+pub const MAX_CLIPS: usize = 64;
+pub const MAX_KEYS: usize = 131_072;
 pub const MAX_TICK: u32 = 36000;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq)]
@@ -758,7 +758,7 @@ impl Clip {
                 || count > MAX_KEYS
             {
                 return Err(invalid(
-                    "Clip tracks require unique valid bones and1..4096 total keys",
+                    "Clip tracks require unique valid bones and1..131072 total keys",
                 ));
             }
             let mut previous = None;
@@ -791,7 +791,7 @@ impl Asset {
             r.validate(self.geometry.positions.len())?;
         }
         if self.clips.len() > MAX_CLIPS || (!self.clips.is_empty() && self.rig.is_none()) {
-            return Err(invalid("Clips require a rig; maximum16 clips"));
+            return Err(invalid("Clips require a rig; maximum 64 clips"));
         }
         let mut ids = BTreeSet::new();
         for c in &self.clips {
