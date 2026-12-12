@@ -14,6 +14,7 @@ Usage:
     python3 scripts/show_demo.py shooting   # fire rate, magazine, reload, recoil, aiming (program-shooting)
     python3 scripts/show_demo.py summons    # summons, walls and traps (program-summons)
     python3 scripts/show_demo.py fields     # fire spreading on grass, water, smoke (program-fields)
+    python3 scripts/show_demo.py smoke      # smoke between a guard and the player blocks sight
     python3 scripts/show_demo.py movement   # hook, swing, glide, swim and mount (program-movement)
     python3 scripts/show_demo.py items      # inventory, equipped sword, arrows, building (program-items)
     python3 scripts/show_demo.py cues       # particles, sounds and animation labels on program events (program-cues)
@@ -435,6 +436,19 @@ def fields(show):
     show.wait(2)
 
 
+def smoke(show):
+    scene = "examples/program-smoke.scene.json"
+    reason = lambda: (show.call("inspect")["npcs"]["guarda"].get("memory") or {}).get("source", "nada")
+    show.scene(scene, "fumaça entre o guarda e o jogador bloqueia a visão", [9, 9, -6], [0, 0.5, 5])
+    show.wait(0.7)
+    print("guarda sem fumaça:", reason())
+    show.program(op="activate", actor="jogador", program="bomba_de_fumaca", point=[0, 0, 5])
+    show.wait(0.9)  # a memória do guarda (30 ticks) acaba e a fumaça esconde o jogador
+    print("guarda com fumaça no meio:", reason())
+    show.wait(4.4)  # a fumaça dura 4 s
+    print("guarda depois da fumaça:", reason())
+
+
 def cues(show):
     scene = "examples/program-cues.scene.json"
     show.scene(scene, "deixas: faíscas, fumaça e som nos eventos", [6, 6, -5], [0, 1, 5])
@@ -702,14 +716,14 @@ def ice(show):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("demo", choices=["links", "programs", "ice", "sources", "controls", "flight", "reactions", "values", "melee", "shooting", "summons", "fields", "movement", "items", "cues", "scale", "forms", "npc", "senses", "mind", "life", "aim", "components"])
+    parser.add_argument("demo", choices=["links", "programs", "ice", "sources", "controls", "flight", "reactions", "values", "melee", "shooting", "summons", "fields", "movement", "items", "cues", "scale", "forms", "npc", "senses", "mind", "life", "aim", "components", "smoke"])
     parser.add_argument("--binary", type=Path, default=ROOT / "target/debug/ignis")
     parser.add_argument("--pace", type=float, default=1.0)
     parser.add_argument("--check", action="store_true", help="no window; step the clock instead")
     args = parser.parse_args()
     show = Show(args.binary.resolve(), not args.check, args.pace)
     try:
-        {"links": links, "programs": programs, "ice": ice, "sources": sources, "controls": controls, "flight": flight, "reactions": reactions, "values": values, "melee": melee, "shooting": shooting, "summons": summons, "fields": fields, "movement": movement, "items": items, "cues": cues, "scale": scale, "forms": forms, "npc": npc, "senses": senses, "mind": mind, "life": life, "aim": aim, "components": components}[args.demo](show)
+        {"links": links, "programs": programs, "ice": ice, "sources": sources, "controls": controls, "flight": flight, "reactions": reactions, "values": values, "melee": melee, "shooting": shooting, "summons": summons, "fields": fields, "movement": movement, "items": items, "cues": cues, "scale": scale, "forms": forms, "npc": npc, "senses": senses, "mind": mind, "life": life, "aim": aim, "components": components, "smoke": smoke}[args.demo](show)
         print("fim", flush=True)
         if not args.check:
             time.sleep(3 * args.pace)

@@ -689,6 +689,8 @@ pub(crate) struct ProgramOffer {
 }
 #[derive(Debug, Default)]
 pub(crate) struct ProgramSense {
+    /// Live fields that block sight: base centre, radius, height.
+    pub veils: Vec<(Vec3, f32, f32)>,
     /// Per NPC, one entry per objective.
     pub offers: BTreeMap<String, Vec<Option<ProgramOffer>>>,
     /// Status tags per actor slot, when some policy matches dispels.
@@ -718,6 +720,18 @@ pub(crate) struct Flash {
     /// Where the emitter stood, when the stimulus reveals it (a direction,
     /// never an identity).
     pub origin: Option<[f32; 3]>,
+}
+/// Whether the segment crosses one of the upright cylinders.
+fn veiled(veils: &[(Vec3, f32, f32)], a: Vec3, b: Vec3) -> bool {
+    veils.iter().any(|&(c, r, h)| {
+        // Closest approach in the ground plane, then the height there.
+        let (p, d) = (Vec2::new(a.x - c.x, a.z - c.z), Vec2::new(b.x - a.x, b.z - a.z));
+        let len = d.length_squared();
+        let t = if len < 1e-8 { 0. } else { (-p.dot(d) / len).clamp(0., 1.) };
+        let near = p + d * t;
+        let y = a.y + (b.y - a.y) * t;
+        near.length_squared() <= r * r && y >= c.y - 0.1 && y <= c.y + h
+    })
 }
 impl ProgramSense {
     pub(crate) fn mods(&self, slot: u16) -> crate::programs::Perception {
@@ -755,6 +769,17 @@ fn sense_actor(
     observe(
         scene, npc, target_id, positions, state, tick, policy, spatial, seen,
     )
+    .filter(|o| {
+        // Smoke and other vision-blocking fields hide what is behind them.
+        let veils = programs.map_or(&[][..], |p| &p.veils);
+        veils.is_empty()
+            || o.source != Source::Vision
+            || !veiled(
+                veils,
+                Vec3::from(positions[&npc.id]) + Vec3::Y * npc.transform.size[1] * 0.35,
+                Vec3::from(o.position),
+            )
+    })
     .or_else(|| programs?.mark(&npc.id, slot, tick))
 }
 /// A flash the NPC can see: within its radius and the NPC's sight, with no
@@ -765,9 +790,10 @@ fn glimpse(
     listener: crate::identity::Reference,
     positions: &BTreeMap<String, [f32; 3]>,
     policy: &Awareness,
-    flashes: &[Flash],
+    sense: &ProgramSense,
     spatial: Option<&crate::combat_spatial::Index>,
 ) -> Option<Observation> {
+    let (flashes, veils) = (&sense.flashes, &sense.veils);
     let Awareness::Perceptive { vision_range, .. } = policy else {
         return None;
     };
@@ -803,7 +829,7 @@ fn glimpse(
             |s| s.sight_candidates(eye, point).any(|(i, _)| blocked(i)),
         );
         let at = f.origin.unwrap_or(f.position);
-        if occluded || territory.is_some_and(|c| !c.contains(at)) {
+        if occluded || veiled(veils, eye, point) || territory.is_some_and(|c| !c.contains(at)) {
             continue;
         }
         let strength = 1. - d / f.radius.max(0.01);
@@ -1194,14 +1220,13 @@ pub(crate) fn update_with_spatial(
                 spatial,
             )
             .or_else(|| {
-                let flashes = &programs?.flashes;
                 glimpse(
                     scene,
                     npc,
                     actors.entity_reference(npc_index).unwrap(),
                     positions,
                     &policy,
-                    flashes,
+                    programs?,
                     spatial,
                 )
             })

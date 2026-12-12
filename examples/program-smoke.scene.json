@@ -1,0 +1,259 @@
+{
+ "name": "Fuma\u00e7a bloqueando a vis\u00e3o",
+ "npc_capacity": 4,
+ "camera": {
+  "position": [
+   9,
+   9,
+   -6
+  ],
+  "target": [
+   0,
+   0.5,
+   5
+  ],
+  "fov_degrees": 55
+ },
+ "light": {
+  "direction": [
+   -0.5,
+   -1.0,
+   -0.3
+  ],
+  "ambient": 0.32
+ },
+ "faction_relations": [
+  {
+   "from": "herois",
+   "to": "orcs",
+   "attitude": "hostile"
+  },
+  {
+   "from": "orcs",
+   "to": "herois",
+   "attitude": "hostile"
+  }
+ ],
+ "spatial_network": {
+  "nodes": [],
+  "links": []
+ },
+ "version": 147,
+ "entities": [
+  {
+   "id": "floor",
+   "name": "floor",
+   "transform": {
+    "position": [
+     6,
+     -0.25,
+     6
+    ],
+    "size": [
+     30,
+     0.5,
+     24
+    ]
+   },
+   "color": [
+    0.22,
+    0.2,
+    0.17
+   ],
+   "body": "fixed"
+  },
+  {
+   "id": "jogador",
+   "name": "jogador",
+   "transform": {
+    "position": [
+     0,
+     0.9,
+     0
+    ],
+    "size": [
+     0.6,
+     1.8,
+     0.6
+    ]
+   },
+   "color": [
+    0.15,
+    0.55,
+    1.0
+   ],
+   "body": "player",
+   "vitality": {
+    "initial": 100,
+    "maximum": 100,
+    "scale": 1
+   },
+   "faction": "herois",
+   "locomotion": {
+    "walk": {
+     "speed": 3.0,
+     "noise_multiplier": 0.5
+    },
+    "sneak": {
+     "speed": 1.0,
+     "noise_multiplier": 0.1
+    },
+    "run": {
+     "speed": 5.0,
+     "noise_multiplier": 1.2
+    }
+   }
+  },
+  {
+   "id": "guarda",
+   "name": "guarda",
+   "transform": {
+    "position": [
+     0,
+     0.9,
+     10
+    ],
+    "size": [
+     0.6,
+     1.8,
+     0.6
+    ]
+   },
+   "color": [
+    0.7,
+    0.4,
+    0.3
+   ],
+   "body": "npc",
+   "npc": {
+    "objectives": [
+     {
+      "priority": 1,
+      "when": "always",
+      "action": {
+       "kind": "wait"
+      }
+     }
+    ],
+    "surface": "floor",
+    "speed": 2.0,
+    "stop_distance": 1.0,
+    "enabled": true,
+    "awareness": {
+     "mode": "perceptive",
+     "vision_range": 15.0,
+     "fov_degrees": 120.0,
+     "initial_facing_degrees": 0.0,
+     "memory_ticks": 30,
+     "search_ticks": 120,
+     "search_turn_degrees_per_second": 90.0,
+     "hearing": {
+      "range": 0.5
+     }
+    },
+    "targeting": {
+     "kind": "hostile_nearest",
+     "switch_margin": 0.5
+    },
+    "recognition": {
+     "acquire_ticks": 20,
+     "decay_ticks": 10
+    }
+   },
+   "vitality": {
+    "initial": 200,
+    "maximum": 200,
+    "scale": 1
+   },
+   "faction": "orcs"
+  }
+ ],
+ "influence": {
+  "version": 3,
+  "natures": [
+   "fogo"
+  ],
+  "bars": [
+   {
+    "id": "vida",
+    "storage": {
+     "kind": "vitality"
+    }
+   }
+  ],
+  "profiles": [
+   {
+    "id": "ser",
+    "bars": [
+     "vida"
+    ],
+    "default_bar": "vida"
+   }
+  ],
+  "holders": [
+   {
+    "subject": {
+     "kind": "entity",
+     "id": "jogador"
+    },
+    "profile": "ser"
+   },
+   {
+    "subject": {
+     "kind": "entity",
+     "id": "guarda"
+    },
+    "profile": "ser"
+   }
+  ]
+ },
+ "programs": {
+  "version": 19,
+  "programs": [
+   {
+    "id": "bomba_de_fumaca",
+    "range": 30,
+    "stages": [
+     {
+      "id": "s",
+      "select": {
+       "kind": "point"
+      },
+      "effects": [
+       {
+        "kind": "field",
+        "field": "fumaca"
+       }
+      ]
+     }
+    ]
+   }
+  ],
+  "fields": [
+   {
+    "id": "fumaca",
+    "tags": [
+     "fumaca"
+    ],
+    "radius": 2.5,
+    "height": 3,
+    "ticks": 240,
+    "color": [
+     0.55,
+     0.55,
+     0.6
+    ],
+    "every_ticks": 15,
+    "blocks_vision": true
+   }
+  ],
+  "grants": [
+   {
+    "entity": "jogador",
+    "programs": [
+     "bomba_de_fumaca"
+    ]
+   }
+  ]
+ }
+}

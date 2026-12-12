@@ -1,4 +1,4 @@
-# Programas de habilidade — Marcos 2, 5 a 27 (cena 142, programas versão 18)
+# Programas de habilidade — Marcos 2, 5 a 27 (cena 147, programas versão 19)
 
 Este é o contrato implementado da camada L4 do [design de habilidades](design/abilities-architecture.md).
 Uma habilidade, um uso de item, um perigo ou uma interação são o mesmo objeto: um **programa**,
@@ -811,10 +811,14 @@ Roda com `python3 scripts/show_demo.py summons`.
 
 Um campo é um cilindro em pé no mundo, com tags: fogo, água, fumaça, óleo, grama.
 
-`fields [{id, tags, radius, height = 2, ticks = 0, status?, every_ticks = 15, color}]`:
+`fields [{id, tags, radius, height = 2, ticks = 0, status?, every_ticks = 15, color, blocks_vision = false}]`:
 
 - `ticks` é a duração; com 0, o campo dura até uma regra tirá-lo;
-- a cada `every_ticks`, `status` é aplicado (renovado) a todo ator dentro.
+- a cada `every_ticks`, `status` é aplicado (renovado) a todo ator dentro;
+- `blocks_vision` (versão 19): a visão dos NPCs não atravessa o cilindro. Um guarda deixa de ver
+  quem está atrás da fumaça e não percebe clarões além dela; quando o campo acaba, volta a ver.
+  Ouvir, marcas e o que já está na memória continuam valendo. A demo é `show_demo.py smoke`
+  (`examples/program-smoke.scene.json`).
 
 O status leva o efeito:
 
