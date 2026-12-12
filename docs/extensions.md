@@ -70,6 +70,9 @@ Regras:
 - Ele lê e escreve pela simulação:
   - `component`, `components_of` e `apply_component`;
   - `positions` e `tick`;
+  - `mechanics_events_after(seq)`: os eventos da mecânica (impactos, meios, cordas, elos) depois de
+    uma sequência. O sistema guarda a última sequência lida num componente, e assim o replay lê os
+    mesmos eventos.
   - `act(action)`: valida e enfileira uma ação da mecânica, como `mechanics act`.
 - O tempo de todos os sistemas aparece na fase `extensions` do perfil por tick
   (`inspect_performance`).
@@ -99,6 +102,21 @@ recusa.
 - Checkpoint, save portátil e replay levam a cena com essas versões e exigem as mesmas, como já
   exigem o mesmo build.
 - Nomes com ponto cujo prefixo não é uma extensão declarada continuam valendo, sem versão.
+
+## Prova: um jogo de pesca por fora
+
+O crate `../ignis-pesca` fica fora deste repositório e monta uma vara de pesca e um arpão só com
+peças registradas e dados:
+
+- versão `pesca` 1;
+- componentes `pesca.isca`, `pesca.linha` e `pesca.arpoado`;
+- portador `pesca.lance`;
+- efeito `pesca.arpoar`;
+- sistema `pesca.mordida`, que ouve os eventos da mecânica;
+- comando `pesca.fisgar`.
+
+O `scripts/prova.py` dele lança a vara, espera a mordida, fisga e dispara o arpão. Replay,
+checkpoint e save portátil dão o mesmo estado, e a cena salva guarda `{"pesca": 1}`.
 
 ## Nativo
 
