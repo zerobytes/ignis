@@ -1305,9 +1305,18 @@ fn tube(
     // A plain round section within the tolerance needs only enough sides for
     // its polygon to stay within it; shaped and surfaced wood keeps its own.
     let plain = pose.wood_surface.is_none() && !super::root_sections::shaped(pose);
-    let tolerance = detail
-        .map(|d| d.tolerance)
-        .filter(|_| plain && joints.is_empty());
+    // Tubes meeting a junction keep the ring the junction stitches to.
+    let joined = joints.iter().any(|j| {
+        j.parent == index
+            || j.child == index
+            || j.incoming(index).is_some()
+            || j.peer.is_some_and(|(p, _)| p == index)
+            || j.root_ports.iter().any(|(p, _)| *p == index)
+    });
+    // Rings along the axis may thin out either way: the junction rings are
+    // kept below.
+    let axial = detail.map(|d| d.tolerance).filter(|_| plain);
+    let tolerance = axial.filter(|_| !joined);
     let sides = match tolerance {
         Some(e) => {
             let radius = pose.radius.max(1e-9);
@@ -1401,12 +1410,23 @@ fn tube(
     }
     coordinates.sort_by(f64::total_cmp);
     coordinates.dedup();
-    if let Some(e) = tolerance {
+    if let Some(e) = axial {
+        let required: Vec<bool> = coordinates
+            .iter()
+            .map(|u| {
+                *u == start
+                    || *u == end
+                    || windows.iter().any(|(a, c)| u == a || u == c)
+            })
+            .collect();
         let axis: Vec<_> = coordinates
             .iter()
             .map(|&u| (pose.at(u).p, pose.radius_at(source, u)))
             .collect();
         let kept = within_tolerance(coordinates.len() - 1, |a, c, k| {
+            if required[k] {
+                return false;
+            }
             let t = (coordinates[k] - coordinates[a]) / (coordinates[c] - coordinates[a]);
             let (p, (ra, rb)) = axis[k];
             let lerp = |x: f64, y: f64| x + (y - x) * t;
@@ -1781,13 +1801,15 @@ fn lamina(
     // At a requested tolerance the generator keeps only the authored rows and
     // columns needed to stay within it, and a lamina thinner than the
     // tolerance becomes one two-sided sheet on its mid-surface.
-    let tolerance = detail.map(|d| d.tolerance).filter(|_| contour.is_none());
+    let tolerance = detail.map(|d| d.tolerance);
     let sheet = tolerance.is_some_and(|e| 2. * pose.radius <= e);
     let (rows, columns): (Vec<usize>, Vec<usize>) = if let Some(e) = tolerance {
         let mid: Vec<Vec<DVec3>> = (0..=nu)
             .map(|i| {
                 (0..=nv)
-                    .map(|j| blade_point(pose, organ, u_at(i), v_at(i, j), None, surface).0)
+                    .map(|j| {
+                        blade_point(pose, organ, u_at(i), v_at(i, j), contour.as_ref(), surface).0
+                    })
                     .collect()
             })
             .collect();
