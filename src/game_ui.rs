@@ -1,5 +1,6 @@
 //! Versioned game UI authoring, independent of scene, gameplay and egui memory.
 //! egui remains responsible for layout, clipping, hit testing and native focus.
+pub mod hud;
 mod runtime;
 use crate::model::{Result, invalid};
 pub use runtime::{Capture, Event, Frame, Runtime, Value};
@@ -383,6 +384,13 @@ pub enum Operation {
     Redo,
     Save { path: String },
     Load { path: String },
+    /// Draw the published document over the game view as the HUD of `actor`
+    /// (bound from the programs `hud` read; see `game_ui::hud`), or stop
+    /// with none. Returns the current bindings. Session-only.
+    Hud {
+        #[serde(default)]
+        actor: Option<String>,
+    },
 }
 #[derive(Default)]
 pub struct State {

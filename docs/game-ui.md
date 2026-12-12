@@ -239,3 +239,28 @@ A later strict targeted Clippy attempt was also blocked by
 targeted check allows that known external style lint; the strict command and
 its external failure remain recorded rather than being presented as a global
 pass. No unrelated botanical/render/material code was changed for this unit.
+
+## HUD from the programs `hud` read
+
+`{"op":"ui","operation":{"op":"hud","actor":"jogador"}}` makes the published document the HUD
+of that actor; `{"op":"hud"}` with no actor stops it. The reply carries the current bindings, so
+an MCP client reads exactly what the HUD draws. The state is session-only, like the rest of the UI
+session. Every frame, the editor draws the document over the game viewport (top left, at most
+360 points wide) with these bindings, from `ignis::game_ui::hud::bindings`:
+
+| Binding | Type | Value |
+| --- | --- | --- |
+| `hud.bar.<bar>` | number | fill 0..1, for a `progress` node |
+| `hud.bar.<bar>.text` | text | `<bar> level / capacity` |
+| `hud.slot.<n>` | text | program in control slot `n` |
+| `hud.slot.<n>.ready` | number | share of the cooldown already done, 0..1 |
+| `hud.slot.<n>.text` | text | slot, program, seconds left, charges, block reason |
+| `hud.statuses` | text | statuses with stacks and seconds left, or `—` |
+| `hud.inventory` | text | carried items, or `—` |
+
+On a remote client the bindings come from the owner's HUD sent by the host. The Abilities panel's
+test section has a checkbox that sends the same command.
+[`examples/ui-hud.ignis-ui`](../examples/ui-hud.ignis-ui) is a transparent HUD for
+`examples/program-multiplayer.scene.json`: life and mana bars, slots 1 and 2 filling as their
+cooldowns run out, statuses and inventory.
+

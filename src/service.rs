@@ -51,6 +51,8 @@ pub struct Service {
     pub(crate) documents: scene_documents::Documents,
     pub animation_library: crate::animation::State,
     pub game_ui: crate::game_ui::State,
+    /// Actor whose HUD the game UI draws over the view (session-only).
+    pub hud_actor: Option<String>,
     pub wind_panel_open: bool,
     /// The editor's programs panel (abilities, sources, statuses, cues).
     pub programs_panel_open: bool,
@@ -365,6 +367,7 @@ impl Service {
             viewport_performance: Default::default(),
             animation_library: Default::default(),
             game_ui: Default::default(),
+            hud_actor: None,
             network_host: None,
             network_client: None,
             network_frame: None,

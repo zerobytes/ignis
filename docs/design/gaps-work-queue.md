@@ -8,6 +8,7 @@ automatizados (ver `CLAUDE.md`).
 
 | Item | Resumo | PR |
 |---|---|---|
+| i | `ui {op: hud}`: o documento de UI de jogo desenha o HUD sobre a viewport | [#57](https://github.com/zerobytes/ignis/pull/57) |
 | h | protocolo 9: deixas replicadas (partículas, sons, rótulos) e predição do jogador local | [#56](https://github.com/zerobytes/ignis/pull/56) |
 | g | `kick` no status: o recuo chuta a câmera do jogador e volta | [#55](https://github.com/zerobytes/ignis/pull/55) |
 | f | `ride {steer}`: a entrada do jogador montado guia a montaria | [#54](https://github.com/zerobytes/ignis/pull/54) |
@@ -100,11 +101,16 @@ partículas, toca os sons no dispositivo e mostra os rótulos. O cliente também
 local à frente dos quadros, na direção da entrada que segura, por até 0,2 s. É só extrapolação,
 sem reconciliação.
 
-### i. HUD da UI de jogo — `próximo`
+### i. HUD da UI de jogo — `feito`
 
 A UI de jogo desenha o HUD a partir do comando `hud`: barras, recargas, cargas e status.
 
-### j. Formulários no painel Habilidades — `na fila`
+Resultado: `ui {op: hud, actor}` liga o documento de UI de jogo ao `hud` do ator, com as ligações
+`hud.bar.*`, `hud.slot.*`, `hud.statuses` e `hud.inventory`, e o editor o desenha sobre a
+viewport. No cliente remoto, as ligações vêm do HUD do dono. O exemplo é
+`examples/ui-hud.ignis-ui`.
+
+### j. Formulários no painel Habilidades — `próximo`
 
 Formulários campo a campo, gerados a partir dos esquemas, no painel Habilidades do editor.
 
