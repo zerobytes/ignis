@@ -559,6 +559,8 @@ pub struct Renderer {
     gpu_timing: Option<gpu_timing::Timing>,
     pipeline: wgpu::RenderPipeline,
     inspection_pipeline: Option<wgpu::RenderPipeline>,
+    /// Scene pipeline without material evaluation, forward and reversed depth.
+    earthwork_pipeline: [wgpu::RenderPipeline; 2],
     transparent_pipeline: wgpu::RenderPipeline,
     transparency: crate::render_transparency::Transparency,
     particles: crate::render_particles::Gpu,
@@ -964,9 +966,9 @@ impl Renderer {
             multiview: None,
             cache: None,
         });
-        let camera_pipeline = |reversed: bool| {
+        let camera_pipeline_with = |reversed: bool, uniform: bool| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some("Ignis scene pipeline"),
+                label: Some(if uniform { "earthwork ground" } else { "Ignis scene pipeline" }),
                 layout: Some(&pipeline_layout),
                 vertex: wgpu::VertexState {
                     module: &shader,
@@ -982,10 +984,12 @@ impl Renderer {
                     module: &shader,
                     entry_point: Some("fs_main"),
                     compilation_options: wgpu::PipelineCompilationOptions {
-                        constants: &[(
-                            "cull_zero_light_shadow",
-                            if shadow_work_culling { 1. } else { 0. },
-                        )],
+                        // Earthwork ground has vertex colour only: no recipe or noise.
+                        constants: &[
+                            ("cull_zero_light_shadow", if shadow_work_culling { 1. } else { 0. }),
+                            ("uniform_material", if uniform { 1. } else { 0. }),
+                            ("anatomical_material", if uniform { 0. } else { 1. }),
+                        ],
                         ..Default::default()
                     },
                     targets: &[Some(wgpu::ColorTargetState {
@@ -1014,6 +1018,8 @@ impl Renderer {
                 cache: None,
             })
         };
+        let camera_pipeline = |reversed: bool| camera_pipeline_with(reversed, false);
+        let earthwork_pipeline = [camera_pipeline_with(false, true), camera_pipeline_with(true, true)];
         let pipeline = camera_pipeline(false);
         let inspection_pipeline = Some(camera_pipeline(true));
         let transparent_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -1275,6 +1281,7 @@ impl Renderer {
             quality,
             pipeline,
             inspection_pipeline,
+            earthwork_pipeline,
             guide_pipeline,
             atmosphere_pipeline,
             atmosphere_reverse,
@@ -2529,7 +2536,11 @@ impl Renderer {
             for range in &self.visibility.box_camera {
                 pass.draw(range.clone(), 0..1);
             }
-            self.earthwork.draw(&mut pass);
+            if self.earthwork.drawn() {
+                pass.set_pipeline(&self.earthwork_pipeline[usize::from(ordinary_reverse)]);
+                self.earthwork.draw(&mut pass);
+                pass.set_pipeline(camera_pipeline);
+            }
             self.instanced.draw(
                 &mut pass,
                 crate::render_instances::Pass::Opaque,
