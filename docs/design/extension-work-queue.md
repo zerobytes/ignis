@@ -27,6 +27,7 @@ mesmos registros. Nada aqui é código de um jogo: o jogo de prova fica fora des
 
 | Marco | Conteúdo | PR |
 |---|---|---|
+| 5 | Jogo externo de pesca (`../ignis-pesca`) com peças próprias; leitura de eventos da mecânica para sistemas | PR_PESCA |
 | 4 | Versão de dados por extensão na cena (147), com migração ao carregar e recusa de versão mais nova ou de extensão ausente | [#47](https://github.com/zerobytes/ignis/pull/47) |
 | 3 | Sistemas registráveis em quatro fases do tick, em ordem de nome, no perfil por fase | [#44](https://github.com/zerobytes/ignis/pull/44) |
 | 2 | Comandos registráveis: `extension {name, params}`, uma ferramenta MCP por comando, gravação no replay e o nativo `ignis.registries` | [#42](https://github.com/zerobytes/ignis/pull/42) |
@@ -73,7 +74,7 @@ posse da bola, isca no anzol) sem editar a engine.
   não registrada ou com versão maior é recusado, e uma menor passa pelo `migrate` da extensão;
 - checkpoint, save portátil e replay levam a cena com as mesmas versões.
 
-### 5. Prova com um jogo externo — `próximo`
+### 5. Prova com um jogo externo — `feito` ([extensions.md](../extensions.md#prova-um-jogo-de-pesca-por-fora))
 
 Um crate de jogo fora deste repositório (por exemplo `../ignis-tools-demo`) que:
 
@@ -83,3 +84,8 @@ Um crate de jogo fora deste repositório (por exemplo `../ignis-tools-demo`) que
 
 Aceite: nenhuma linha desta engine muda para o jogo funcionar; build, clippy e a demo do jogo
 rodam; replay, checkpoint e save portátil devolvem o mesmo estado com as peças do jogo.
+
+Resultado: o crate `../ignis-pesca`, fora do git, registra versão, três componentes, um portador,
+um efeito, um sistema e um comando. A prova achou uma lacuna: um sistema não lia os eventos da
+mecânica. Ela foi fechada com `Simulation::mechanics_events_after`, a única linha de engine que o
+jogo pediu. Fora isso, nada mudou na engine para ele.
