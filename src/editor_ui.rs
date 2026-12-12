@@ -20,6 +20,8 @@ mod botany_ui;
 mod character_gizmo;
 #[path = "editor_character_ui.rs"]
 mod character_ui;
+#[path = "editor_extensions_ui.rs"]
+mod extensions_ui;
 #[path = "editor_gizmo_ui.rs"]
 mod gizmo_ui;
 #[path = "editor_lighting_ui.rs"]
@@ -56,6 +58,7 @@ struct UiState {
     programs: programs_ui::State,
     character_gizmo: character_gizmo::State,
     authoring: authoring_ui::State,
+    extensions: extensions_ui::State,
     project: project_ui::State,
     mesh: mesh_ui::State,
     gizmo: gizmo_ui::State,
@@ -240,6 +243,12 @@ impl Graphics {
             &self.context,
             service,
             &mut self.ui.authoring,
+            &mut commands,
+        );
+        extensions_ui::show(
+            &self.context,
+            service,
+            &mut self.ui.extensions,
             &mut commands,
         );
         for command in commands.split_off(catalog_start) {
@@ -770,6 +779,9 @@ fn draw_editor(
                 });
                 if ui.button("Ferramentas…").clicked() {
                     state.authoring.open = true;
+                }
+                if ui.button("Extensões…").clicked() {
+                    state.extensions.open = true;
                 }
                 ui.menu_button("Ajuda", |ui| {
                     ui.label("Editor de projetos e cenas");

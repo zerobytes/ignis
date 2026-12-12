@@ -172,6 +172,8 @@ impl Registry {
         let mut r = Self::default();
         r.command("ignis.registries", Arc::new(Registries))
             .expect("native command names are valid");
+        r.command("ignis.extensions", Arc::new(Extensions))
+            .expect("native command names are valid");
         r
     }
 }
@@ -222,6 +224,85 @@ impl CommandKind for Registries {
             "creature": crate::creature::registry::registry().names(),
         }))
     }
+}
+
+/// `ignis.extensions`: the registered pieces grouped by the extension that
+/// declares them, with the scene's recorded versions.
+struct Extensions;
+impl CommandKind for Extensions {
+    fn description(&self) -> &str {
+        "Registered extensions with their versions and pieces (commands with schemas, systems by phase, entity components, program, influence and creature pieces), the engine's own pieces, and the extension versions the scene records"
+    }
+    fn schema(&self) -> Value {
+        json!({"type": "object", "properties": {}, "additionalProperties": false})
+    }
+    fn execute(&self, engine: &mut Engine, params: &Value) -> Result<Value> {
+        if params.as_object().is_some_and(|o| !o.is_empty()) {
+            return Err(invalid("ignis.extensions takes no parameters"));
+        }
+        Ok(inspect(&engine.scene))
+    }
+}
+
+/// Every registered piece, grouped by its extension (the name before the
+/// first `.` when that is a declared extension) or under `engine`: what the
+/// editor's Extensions panel shows and `ignis.extensions` returns.
+pub fn inspect(scene: &crate::model::Scene) -> Value {
+    let r = registry();
+    let declared: Vec<String> = r.extensions.keys().cloned().collect();
+    let group = |name: &str| -> String {
+        name.split_once('.')
+            .map(|(e, _)| e)
+            .filter(|e| declared.iter().any(|d| d == e))
+            .unwrap_or("engine")
+            .to_string()
+    };
+    let mut groups: BTreeMap<String, serde_json::Map<String, Value>> = BTreeMap::new();
+    let mut add = |name: &str, list: &str, entry: Value| {
+        let g = groups.entry(group(name)).or_default();
+        g.entry(list.to_string())
+            .or_insert_with(|| json!([]))
+            .as_array_mut()
+            .unwrap()
+            .push(entry);
+    };
+    for (n, k) in &r.commands {
+        add(n, "commands", json!({"name": n, "description": k.description(), "schema": k.schema(), "recorded": k.recorded()}));
+    }
+    for (n, s) in &r.systems {
+        add(n, "systems", json!({"name": n, "phase": s.phase(), "description": s.description()}));
+    }
+    if let Value::Object(kinds) = crate::components::registry().inspect() {
+        for (n, v) in kinds {
+            add(&n, "components", json!({"name": n, "description": v["description"], "schema": v["schema"]}));
+        }
+    }
+    for (registry, names) in [
+        ("programs", crate::programs::registry::registry().names()),
+        ("influence", crate::influence::registry::registry().names()),
+        ("creature", crate::creature::registry::registry().names()),
+    ] {
+        for (kind, list) in names.as_object().into_iter().flatten() {
+            for n in list.as_array().into_iter().flatten().filter_map(Value::as_str) {
+                add(n, &format!("{registry}.{kind}"), json!(n));
+            }
+        }
+    }
+    let used = used(scene);
+    let extensions: Vec<Value> = r
+        .extensions
+        .iter()
+        .map(|(n, k)| {
+            json!({"name": n, "version": k.version(), "scene_version": scene.extensions.get(n),
+                   "used": used.contains(n), "pieces": groups.remove(n).unwrap_or_default()})
+        })
+        .collect();
+    json!({
+        "extensions": extensions,
+        "engine": groups.remove("engine").unwrap_or_default(),
+        "scene": {"extensions": scene.extensions,
+                  "missing": used.iter().filter(|n| !r.extensions.contains_key(*n)).collect::<Vec<_>>()},
+    })
 }
 
 // ---------------------------------------------------------------- format versions
