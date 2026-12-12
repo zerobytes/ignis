@@ -535,6 +535,30 @@ pub(crate) fn compile_placed(
         }
         p.levels.push(slots);
     }
+    // A few dozen pixels across, a bark or leaf pattern averages out: the
+    // images are taken with each pattern folded into its mean tint.
+    let mut imaged = local.clone();
+    for a in &mut imaged.assets {
+        let mut tint = [1f32; 3];
+        for pattern in [
+            a.material.pattern.take(),
+            a.material.secondary_pattern.take(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            for (k, t) in tint.iter_mut().enumerate() {
+                *t *= (pattern.low[k] + pattern.high[k]) * 0.5;
+            }
+        }
+        a.material.detail = None;
+        for i in imaged.instances.iter_mut().filter(|i| i.asset == a.id) {
+            for (c, t) in i.color.iter_mut().zip(tint) {
+                *c *= t;
+            }
+        }
+    }
+    let local = &imaged;
     let shadow = local.assets.first().map(|a| a.material.shadows);
     let supported = local.assets.iter().all(|a| {
         a.rig.is_none()
@@ -611,7 +635,7 @@ pub fn recipe_hash(r: &Recipe) -> Result<[u8; 32]> {
     }
     let mut sink = Sink(ring::digest::Context::new(&ring::digest::SHA256));
     // Bumped when the generator changes how levels are derived from a recipe.
-    sink.0.update(b"ignis-plant-levels-4");
+    sink.0.update(b"ignis-plant-levels-5");
     serde_json::to_writer(&mut sink, r).map_err(|e| invalid(e.to_string()))?;
     Ok(sink.0.finish().as_ref().try_into().unwrap())
 }
