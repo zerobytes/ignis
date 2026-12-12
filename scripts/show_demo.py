@@ -412,6 +412,10 @@ def summons(show):
     show.wait(0.6)
     a(program="invocar_lobos")  # limite 3: o mais antigo vai embora
     show.wait(0.6)
+    show.program(op="order", actor="jogador", order={"kind": "attack", "target": "orc_dois"})  # os lobos vão ao orc
+    show.wait(1.5)
+    show.program(op="order", actor="jogador", order={"kind": "follow"})  # e voltam para perto do jogador
+    show.wait(1.5)
     a(program="muro_de_gelo", direction=[0, 0, 1])  # corpo fixo por 5 s
     show.wait(0.3)
     a(actor="orc", program="flecha", direction=[0, 0, -1])  # para no muro

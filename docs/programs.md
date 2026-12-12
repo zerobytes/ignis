@@ -772,6 +772,23 @@ Eventos:
 
 As invocações são salvas no checkpoint e no save portátil, com a facção.
 
+#### Ordens do dono
+
+`order {actor, order, summon?}` passa uma ordem às invocações vivas do ator, ou só a `summon`,
+a partir do tick seguinte:
+
+- `{kind: follow}`: ficar a até 2,5 m do dono;
+- `{kind: stay}`: segurar o lugar onde a ordem as encontrou;
+- `{kind: attack, target}`: a invocação sempre sabe onde o alvo está, como uma marca. Os objetivos
+  dela (tática, `use_program`) cuidam do ataque e, quando está parada, ela vai até o alvo. Quando o
+  alvo morre ou some, a ordem volta a ser `follow`;
+- `{kind: free}`: os objetivos dela decidem, como antes da primeira ordem.
+
+As ordens de seguir e ficar se sobrepõem ao destino que os objetivos escolheram. O evento
+`ordered` traz a ordem em `stage`, o alvo em `reason` e as invocações em `targets`. A ordem aparece
+em `summons` no `inspect` e vai para o checkpoint, o save portátil e o replay. A demo `summons`
+manda os lobos seguirem e depois atacarem o orc.
+
 Para levar barras e perfil, o documento de influência (versão 3) aceita
 `holder {subject: {kind: template, id}}`. Todo ator que nasce desse template, por gerador ou por
 invocação, recebe o perfil quando aparece.

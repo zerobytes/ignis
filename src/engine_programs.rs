@@ -176,6 +176,7 @@ impl Engine {
             | Op::Equip { .. }
             | Op::Give { .. }
             | Op::Drop { .. }
+            | Op::Order { .. }
             | Op::Pick { .. }
             | Op::EquipItem { .. }
             | Op::ApplyStatus { .. }
