@@ -1,4 +1,4 @@
-# Programas de habilidade — Marcos 2, 5 a 27 (cena 147, programas versão 19)
+# Programas de habilidade — Marcos 2, 5 a 27 (cena 147, programas versão 20)
 
 Este é o contrato implementado da camada L4 do [design de habilidades](design/abilities-architecture.md).
 Uma habilidade, um uso de item, um perigo ou uma interação são o mesmo objeto: um **programa**,
@@ -944,6 +944,20 @@ Roda com `python3 scripts/show_demo.py movement`.
 - Eventos `item_gained` e `item_lost`: `stage` é o item, `value` é a quantidade e `reason` é
   `give`, `consume`, `build`, `operation` ou `full`.
 - Evento `built`: `stage` é a estrutura e `reason` é o id do corpo (`estrutura:<id>:<n>`).
+
+### Itens soltos no mundo (versão 20)
+
+- `world` no item é o template de corpo da mecânica do item caído. Sem ele, o item não pode ser
+  largado.
+- `drop {actor, item, count = 1}`: tira a quantidade do inventário e lança um corpo `solto.<n>`
+  de leve à frente do ator. O corpo guarda o item e a quantidade. Recusa: `drop:missing`.
+- `pick {actor, body?}`: pega o item solto até 2 m do ator, ou o corpo indicado; sem `body`, pega
+  o mais perto. O que não cabe no inventário fica no chão com o resto da quantidade. Recusas:
+  `pick:none_in_reach` e `pick:full`.
+- Os eventos `item_lost` e `item_gained` saem com `reason` `drop` e `pick`.
+- O `inspect` lista `loose [{body, item, count}]`.
+- Se o corpo some por outro motivo (vida útil, explosão), o item some junto.
+- A demo `items` larga três madeiras e pega de volta.
 - O `inspect` lista `inventories`.
 - Checkpoint, save portátil e replay guardam os inventários; as estruturas são corpos da mecânica
   e já são salvas.
