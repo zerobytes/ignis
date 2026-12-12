@@ -2162,6 +2162,10 @@ impl Simulation {
             .unwrap_or_default()
             .profile(mode)
     }
+    /// Protocol 9: the speeds a player actor moves at, for client prediction.
+    pub(crate) fn player_locomotion(&self, actor: usize) -> Option<crate::model::Locomotion> {
+        self.players.iter().find(|p| p.actor == actor).map(|p| p.locomotion)
+    }
     pub fn player_count(&self) -> usize {
         self.players.len()
     }

@@ -132,6 +132,10 @@ impl Controls {
         self.held = None;
         Some(neutral)
     }
+    /// The movement input the client holds now (for prediction).
+    pub fn held_input(&self) -> Option<crate::physics::Input> {
+        self.held.as_ref().map(|(_, h)| h.input)
+    }
     pub fn clear_input(&mut self) {
         self.held = None;
     }

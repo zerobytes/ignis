@@ -523,6 +523,7 @@ impl Authority {
                         .id(engine.simulation.definitions(), s.actor),
                 )
             }),
+            locomotion: engine.simulation.player_locomotion(s.actor as usize),
         })
     }
     pub fn disconnect(&mut self, engine: &mut Engine, id: u64, connection: u64, now_ms: u64) {
