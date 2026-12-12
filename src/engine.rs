@@ -1217,6 +1217,7 @@ pub struct Engine {
 
 impl Engine {
     pub fn new(mut scene: Scene) -> Result<Self> {
+        crate::extensions::migrate(&mut scene)?;
         scene.validate()?;
         scene.normalize();
         let simulation = Simulation::new(&scene);
@@ -1374,6 +1375,7 @@ impl Engine {
                 "Disable planet runtime before replacing authoring scene",
             ));
         }
+        crate::extensions::migrate(&mut scene)?;
         scene.validate()?;
         scene.normalize();
         scene.entities.sort_by(|a, b| a.id.cmp(&b.id));

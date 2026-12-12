@@ -27,6 +27,7 @@ mesmos registros. Nada aqui é código de um jogo: o jogo de prova fica fora des
 
 | Marco | Conteúdo | PR |
 |---|---|---|
+| 4 | Versão de dados por extensão na cena (147), com migração ao carregar e recusa de versão mais nova ou de extensão ausente | PR_VER |
 | 3 | Sistemas registráveis em quatro fases do tick, em ordem de nome, no perfil por fase | [#44](https://github.com/zerobytes/ignis/pull/44) |
 | 2 | Comandos registráveis: `extension {name, params}`, uma ferramenta MCP por comando, gravação no replay e o nativo `ignis.registries` | [#42](https://github.com/zerobytes/ignis/pull/42) |
 | 1 | Componentes registráveis (cena 146), comando `components`, saves e replay, filtro e efeito nos programas (versão 18) | [#41](https://github.com/zerobytes/ignis/pull/41) |
@@ -65,14 +66,14 @@ posse da bola, isca no anzol) sem editar a engine.
 - os sistemas leem e escrevem pelo mesmo caminho validado (componentes e `act` da mecânica), e o
   estado deles fica em componentes.
 
-### 4. Versão de formato por extensão — `próximo`
+### 4. Versão de formato por extensão — `feito` ([extensions.md](../extensions.md#versão-dos-dados-de-uma-extensão))
 
-- cada extensão declara nome e versão;
-- a cena guarda `extensions: {nome: versão}` dos dados que usa; carregar com versão maior que a
-  registrada é recusado, menor passa pelo `migrate` da extensão;
-- checkpoint, save portátil e replay guardam as mesmas versões.
+- cada extensão declara nome e versão (`ExtensionKind`); as peças com o prefixo `<nome>.` são dela;
+- a cena guarda `extensions: {nome: versão}` dos dados que usa (cena 147); carregar uma extensão
+  não registrada ou com versão maior é recusado, e uma menor passa pelo `migrate` da extensão;
+- checkpoint, save portátil e replay levam a cena com as mesmas versões.
 
-### 5. Prova com um jogo externo — `na fila`
+### 5. Prova com um jogo externo — `próximo`
 
 Um crate de jogo fora deste repositório (por exemplo `../ignis-tools-demo`) que:
 
