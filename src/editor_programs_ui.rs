@@ -14,6 +14,8 @@ pub(super) struct State {
     actor: String,
     /// The draft is a new entry ("Novo"), not the selected one.
     new: bool,
+    /// Edit the draft as JSON text instead of the field-by-field form.
+    json: bool,
 }
 
 fn send(commands: &mut Vec<Command>, operation: Op) {
@@ -130,16 +132,44 @@ pub(super) fn properties(
                     .unwrap_or_default();
             state.error.clear();
         }
+        ui.horizontal(|ui| {
+            ui.selectable_value(&mut state.json, false, "Formulário");
+            ui.selectable_value(&mut state.json, true, "JSON");
+        });
         egui::ScrollArea::vertical()
             .id_salt("programs_draft")
-            .max_height(320.)
+            .max_height(420.)
             .show(ui, |ui| {
-                ui.add(
-                    egui::TextEdit::multiline(&mut state.draft)
-                        .code_editor()
-                        .desired_rows(14)
-                        .desired_width(f32::INFINITY),
-                );
+                if state.json {
+                    ui.add(
+                        egui::TextEdit::multiline(&mut state.draft)
+                            .code_editor()
+                            .desired_rows(14)
+                            .desired_width(f32::INFINITY),
+                    );
+                    return;
+                }
+                // Field by field, from the same schema MCP validates against.
+                match serde_json::from_str::<serde_json::Value>(&state.draft) {
+                    Ok(mut value) => {
+                        let root = super::authoring_ui::programs_schema();
+                        let entry = &root["properties"][c.field()]["items"];
+                        ui.push_id(("programs_form", c.field()), |ui| {
+                            super::authoring_ui::form(ui, &mut value, entry, root, service, 0);
+                        });
+                        if let Ok(text) = serde_json::to_string_pretty(&value)
+                            && text != state.draft
+                        {
+                            state.draft = text;
+                        }
+                    }
+                    Err(e) => {
+                        ui.colored_label(
+                            egui::Color32::LIGHT_RED,
+                            format!("O rascunho não é JSON válido ({e}); corrija na aba JSON."),
+                        );
+                    }
+                }
             });
         let paused = !service.engine.playing;
         ui.horizontal_wrapped(|ui| {
