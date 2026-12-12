@@ -259,15 +259,19 @@ fn detail_coordinate(rest: vec3<f32>, plane: f32) -> vec2<f32> {
     if plane < 1.5 { return rest.xz; }
     return rest.yz;
 }
-fn surface_detail(q: vec2<f32>, footprint: f32, material: SurfaceMaterial) -> f32 {
+// Reads the segments from the table: a local copy of the whole material,
+// segments included, would not fit in registers.
+fn surface_detail(q: vec2<f32>, footprint: f32, index: u32) -> f32 {
+    let domain = materials.items[index].detail_domain;
+    let count = u32(materials.items[index].detail_control.z);
     var local = q;
-    if material.detail_domain.x > 0.0 {
-        local = fract(q / material.detail_domain.xy) * material.detail_domain.xy;
+    if domain.x > 0.0 {
+        local = fract(q / domain.xy) * domain.xy;
     }
     var field = 0.0;
     for (var i = 0u; i < 32u; i++) {
-        if i >= u32(material.detail_control.z) { break; }
-        let s = material.segments[i];
+        if i >= count { break; }
+        let s = materials.items[index].segments[i];
         let delta = s.end.xy - s.start.xy;
         let t = clamp(dot(local - s.start.xy, delta) / max(dot(delta, delta), 0.000000000001), 0.0, 1.0);
         let radius = mix(s.start.z, s.end.z, t);
@@ -275,7 +279,7 @@ fn surface_detail(q: vec2<f32>, footprint: f32, material: SurfaceMaterial) -> f3
         let aa = max(footprint * 0.5, 0.0000001);
         let coverage = 1.0 - smoothstep(0.25, 0.75, footprint / max(2.0 * radius, 0.0000001));
         var cross_section = 1.0 - smoothstep(radius-aa, radius+aa, distance);
-        if material.detail_domain.z > 0.5 {
+        if domain.z > 0.5 {
             cross_section = 1.0 - smoothstep(0.0, radius, distance);
         }
         field = max(field, cross_section * coverage);
@@ -960,15 +964,15 @@ fn shade_surface(in: VertexOut, front: bool) -> ShadedSurface {
         if material.detail_control.z > 0.0 {
             if material.detail_control.w <= 0.0 {
                 // Keep the planar path's arithmetic and authored coordinates intact.
-                let detail = surface_detail(detail_q, detail_footprint, material);
+                let detail = surface_detail(detail_q, detail_footprint, in.material);
                 tint *= mix(vec3<f32>(1.0), material.detail_tint.xyz, detail * material.detail_tint.w);
                 height += detail * material.detail_control.x;
             } else {
                 // Weights order is the material normal axis: X->ZY, Y->XZ, Z->XY.
                 projected = vec3<f32>(
-                    surface_detail(in.rest.zy, footprint_zy, material),
-                    surface_detail(in.rest.xz, footprint_xz, material),
-                    surface_detail(in.rest.xy, footprint_xy, material));
+                    surface_detail(in.rest.zy, footprint_zy, in.material),
+                    surface_detail(in.rest.xz, footprint_xz, in.material),
+                    surface_detail(in.rest.xy, footprint_xy, in.material));
                 projection_weights = projection_blend(in.material_projection_weights, material.detail_control.w);
                 let detail = dot(projection_weights, projected);
                 tint *= mix(vec3<f32>(1.0), material.detail_tint.xyz, detail * material.detail_tint.w);
