@@ -24,6 +24,7 @@ pub mod lifecycle;
 pub mod seasons;
 pub mod lod;
 pub mod representations;
+pub mod source_levels;
 pub mod moss_layer;
 pub mod moss_habitat;
 pub mod moss_world;
@@ -310,6 +311,9 @@ pub enum Operation {
     SetRepresentationPolicy {prefix: String, maximum_diameter_px:[f32;4]},
     InspectRepresentations { prefix: String },
     PrepareRepresentations { prefix: String },
+    /// Gives Horizon generator-made levels for plants the scene holds as
+    /// plain meshes baked from these `.ignis-botany` sources.
+    PrepareSourceLevels { sources: Vec<String> },
     PreviewRepresentation { prefix: String, level: Option<u8> },
     ClearWorldMoss { #[serde(default)] prefixes:Vec<String> },
     SetWorldMossEnvironment { #[serde(default)] prefixes:Vec<String>, environment:moss_world::Environment },

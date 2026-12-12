@@ -1455,6 +1455,42 @@ impl Service {
                 let package=if let Some(pack)=self.engine.mesh_lods.botanical.iter().find(|p|p.prefix==*prefix&&p.matches(&self.engine.scene.meshes)) {Some(self.write(&format!("{path}.ignis-plant-render"),&pack.encode()?)?)}else{None};
                 Ok(json!({"path":output,"bytes":bytes.len(),"needs_world_prepare":needs_world_prepare,"render_package":package,"world_changed":false}))
             }
+            Op::PrepareSourceLevels { sources } => {
+                if sources.is_empty() || sources.len() > 1024 {
+                    return Err(invalid("Source levels need 1..1024 sources"));
+                }
+                let mut report = vec![];
+                let mut packs = vec![];
+                for path in sources {
+                    if !path.ends_with(".ignis-botany") {
+                        return Err(invalid("Botanical source requires .ignis-botany suffix"));
+                    }
+                    let mut bytes = vec![];
+                    std::fs::File::open(self.resolve(path)?)
+                        .map_err(io_error)?
+                        .take((b::MAX_SOURCE_BYTES + 1) as u64)
+                        .read_to_end(&mut bytes)
+                        .map_err(io_error)?;
+                    if bytes.len() > b::MAX_SOURCE_BYTES {
+                        return Err(invalid("Botanical source is too large"));
+                    }
+                    let recipe: Recipe = serde_json::from_slice(&bytes).map_err(io_error)?;
+                    recipe.validate()?;
+                    match b::source_levels::pack(&recipe, &self.engine.scene.meshes) {
+                        Ok(p) => {
+                            report.push(json!({"path": path, "pack": p.inspect()}));
+                            packs.push(std::sync::Arc::new(p));
+                        }
+                        Err(e) => report.push(json!({"path": path, "fallback": "full_source", "reason": e.message})),
+                    }
+                }
+                let d = std::sync::Arc::make_mut(&mut self.engine.mesh_lods);
+                d.generated.retain(|p| !packs.iter().any(|n| n.owner == p.owner));
+                let prepared = packs.len();
+                d.generated.extend(packs);
+                self.engine.view_revision += 1;
+                Ok(json!({"prepared": prepared, "sources": report, "world_changed": false}))
+            }
             Op::Load { path, publish } => {
                 if !path.ends_with(".ignis-botany") {
                     return Err(invalid("Botanical source requires .ignis-botany suffix"));

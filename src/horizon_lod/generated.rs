@@ -126,6 +126,9 @@ pub(crate) struct Selector {
     slots: Vec<Vec<Vec<usize>>>,
     groups: Vec<Group>,
     prior: Vec<usize>,
+    /// Levels the current substituted frame was built with.
+    built: Vec<usize>,
+    built_generation: u64,
     templates: Vec<crate::distant::selection::Draw>,
     pub frame: Option<Box<RenderFrame>>,
     pub stats: Stats,
@@ -221,7 +224,18 @@ impl Selector {
             }
         }
         if self.stats.replaced == 0 {
+            self.built.clear();
             return Ok(false);
+        }
+        // Same choices as the frame already built: only the view changes.
+        if !catalog_changed
+            && levels == self.built
+            && self.built_generation == input.meshes.generation
+            && let Some(frame) = self.frame.as_mut()
+        {
+            refresh(frame, input);
+            self.stats.cpu_ms = started.elapsed().as_secs_f64() * 1000.;
+            return Ok(true);
         }
         // Drop replaced members, then place each group's level at its pose.
         let mut hidden = vec![false; source.instances.len()];
@@ -289,26 +303,7 @@ impl Selector {
                 selection_mesh: None,
             })
         });
-        frame.camera = input.camera.clone();
-        frame.light = input.light.clone();
-        frame.clip = input.clip;
-        frame.suppress_diagnostic_grid = input.suppress_diagnostic_grid;
-        frame.mesh_lods = input.mesh_lods.clone();
-        frame.mesh_lod_settings = input.mesh_lod_settings;
-        frame.distant_meshes = input.distant_meshes.clone();
-        frame.particles.samples.clone_from(&input.particles.samples);
-        frame
-            .particles
-            .materials
-            .clone_from(&input.particles.materials);
-        frame.particles.stats.clone_from(&input.particles.stats);
-        frame.boxes.clone_from(&input.boxes);
-        frame.player_primitives.clone_from(&input.player_primitives);
-        frame.vision_guides.clone_from(&input.vision_guides);
-        frame.hearing_guides.clone_from(&input.hearing_guides);
-        frame.noise_guides.clone_from(&input.noise_guides);
-        frame.route_guides.clone_from(&input.route_guides);
-        frame.truncated_navigation_paths = input.truncated_navigation_paths;
+        refresh(frame, input);
         if self.templates.is_empty() {
             self.templates = frame.meshes.prepare_botanical_catalog(&self.doc)?;
         }
@@ -332,6 +327,8 @@ impl Selector {
             }
         }
         frame.resolve_automatic_depth();
+        self.built = levels;
+        self.built_generation = input.meshes.generation;
         self.stats.cpu_ms = started.elapsed().as_secs_f64() * 1000.;
         Ok(true)
     }
@@ -415,4 +412,28 @@ impl Selector {
         }
         self.groups = groups;
     }
+}
+
+/// Copies everything but the meshes from the scene's frame.
+fn refresh(frame: &mut RenderFrame, input: &RenderFrame) {
+    frame.camera = input.camera.clone();
+    frame.light = input.light.clone();
+    frame.clip = input.clip;
+    frame.suppress_diagnostic_grid = input.suppress_diagnostic_grid;
+    frame.mesh_lods = input.mesh_lods.clone();
+    frame.mesh_lod_settings = input.mesh_lod_settings;
+    frame.distant_meshes = input.distant_meshes.clone();
+    frame.particles.samples.clone_from(&input.particles.samples);
+    frame
+        .particles
+        .materials
+        .clone_from(&input.particles.materials);
+    frame.particles.stats.clone_from(&input.particles.stats);
+    frame.boxes.clone_from(&input.boxes);
+    frame.player_primitives.clone_from(&input.player_primitives);
+    frame.vision_guides.clone_from(&input.vision_guides);
+    frame.hearing_guides.clone_from(&input.hearing_guides);
+    frame.noise_guides.clone_from(&input.noise_guides);
+    frame.route_guides.clone_from(&input.route_guides);
+    frame.truncated_navigation_paths = input.truncated_navigation_paths;
 }
