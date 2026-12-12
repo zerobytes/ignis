@@ -24,7 +24,7 @@ pub mod value;
 pub use pipeline::{Hooks, Work, Works};
 pub use value::Value;
 
-pub const VERSION: u16 = 4;
+pub const VERSION: u16 = 5;
 pub const SCENE_VERSION: u32 = 141;
 pub const MAX_NATURES: usize = 128;
 pub const MAX_BARS: usize = 64;
@@ -228,6 +228,34 @@ pub struct Profile {
     pub attributes: BTreeMap<String, f64>,
     #[serde(default)]
     pub emitters: Vec<Emitter>,
+    /// Version 5: what a mechanics body holder does when one of these bars
+    /// reaches zero (a crate splinters, a built wall falls).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub breaks: Vec<Break>,
+}
+
+/// A mechanics body that breaks when `bar` reaches zero: it is removed and,
+/// with `fragments`, throws that many bodies of a template outwards.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Break {
+    pub bar: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fragments: Option<Fragments>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Fragments {
+    /// Mechanics body template.
+    pub template: String,
+    /// 1..16, fanned evenly around the body.
+    pub count: u8,
+    /// m/s outwards and slightly up, 0..50.
+    #[serde(default = "two_f32")]
+    pub speed: f32,
+}
+fn two_f32() -> f32 {
+    2.
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
@@ -631,6 +659,8 @@ pub enum EventKind {
     ThresholdCrossed,
     Reflected,
     Discarded,
+    /// Version 5: a mechanics body broke (its break bar reached zero).
+    Broke,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
@@ -747,6 +777,14 @@ impl Document {
             ));
         }
         let compiled = Compiled::new(self)?;
+        for f in self.profiles.iter().flat_map(|p| &p.breaks).filter_map(|b| b.fragments.as_ref()) {
+            if !scene.mechanics.body_templates.iter().any(|t| t.id == f.template) {
+                return Err(invalid(format!(
+                    "Influence break: unknown mechanics body template {}",
+                    f.template
+                )));
+            }
+        }
         for h in &self.holders {
             let profile = &compiled.profiles[compiled.profile_index[&h.profile] as usize];
             let entity = match &h.subject {
@@ -954,13 +992,14 @@ impl Compiled {
             || (d.version < 2 && armor)
             || (d.version < 4 && scale)
             || (d.version < 3 && templates)
+            || (d.version < 5 && d.profiles.iter().any(|p| !p.breaks.is_empty()))
             || d.natures.len() > MAX_NATURES
             || d.bars.len() > MAX_BARS
             || d.profiles.len() > MAX_PROFILES
             || d.holders.len() > MAX_HOLDERS
         {
             return Err(invalid(
-                "Influence version1..4 (armor needs 2, template holders 3, scale 4), natures<=128, bars<=64, profiles<=64, holders<=1024",
+                "Influence version1..5 (armor needs 2, template holders 3, scale 4, breaks 5), natures<=128, bars<=64, profiles<=64, holders<=1024",
             ));
         }
         // Natures: unique, dotted, parents registered first.
@@ -1055,6 +1094,21 @@ impl Compiled {
             let set: BTreeSet<u16> = bars.iter().copied().collect();
             if set.len() != bars.len() {
                 return Err(invalid(format!("Profile {}: duplicate bar", p.id)));
+            }
+            if p.breaks.len() > MAX_PROFILE_BARS
+                || p.breaks.iter().any(|b| {
+                    !p.bars.contains(&b.bar)
+                        || b.fragments.as_ref().is_some_and(|f| {
+                            !(1..=16).contains(&f.count)
+                                || !(0.0..=50.0).contains(&f.speed)
+                                || f.template.is_empty()
+                        })
+                })
+            {
+                return Err(invalid(format!(
+                    "Profile {}: breaks name its own bars; fragments 1..16 of a template at 0..50 m/s",
+                    p.id
+                )));
             }
             let vitality = bars
                 .iter()

@@ -15,6 +15,7 @@ Usage:
     python3 scripts/show_demo.py summons    # summons, walls and traps (program-summons)
     python3 scripts/show_demo.py fields     # fire spreading on grass, water, smoke (program-fields)
     python3 scripts/show_demo.py smoke      # smoke between a guard and the player blocks sight
+    python3 scripts/show_demo.py breakable  # a crate splinters and a wall falls when their bars reach zero
     python3 scripts/show_demo.py movement   # hook, swing, glide, swim and mount (program-movement)
     python3 scripts/show_demo.py items      # inventory, equipped sword, arrows, building (program-items)
     python3 scripts/show_demo.py cues       # particles, sounds and animation labels on program events (program-cues)
@@ -436,6 +437,21 @@ def fields(show):
     show.wait(2)
 
 
+def breakable(show):
+    scene = "examples/influence-breakable.scene.json"
+    bodies = lambda: sorted(b["id"] for b in show.call("mechanics", operation={"op": "inspect"}).get("bodies", []) if not b["id"].startswith("pg"))
+    show.scene(scene, "corpos destrutíveis: o caixote racha em lascas, o muro cai", [8, 7, -4], [1.5, 0.5, 5])
+    a = lambda d: show.program(op="activate", actor="jogador", program="pedrada", direction=d)
+    for _ in range(2):
+        a([0, 0, 1])  # pedras no caixote: a durabilidade zera no segundo golpe
+        show.wait(0.7)
+    print("depois do caixote:", bodies())
+    for _ in range(4):
+        a([3, 0, 6])  # o muro fixo cai no quarto golpe, sem lascas
+        show.wait(0.7)
+    print("depois do muro:", bodies())
+
+
 def smoke(show):
     scene = "examples/program-smoke.scene.json"
     reason = lambda: (show.call("inspect")["npcs"]["guarda"].get("memory") or {}).get("source", "nada")
@@ -716,14 +732,14 @@ def ice(show):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("demo", choices=["links", "programs", "ice", "sources", "controls", "flight", "reactions", "values", "melee", "shooting", "summons", "fields", "movement", "items", "cues", "scale", "forms", "npc", "senses", "mind", "life", "aim", "components", "smoke"])
+    parser.add_argument("demo", choices=["links", "programs", "ice", "sources", "controls", "flight", "reactions", "values", "melee", "shooting", "summons", "fields", "movement", "items", "cues", "scale", "forms", "npc", "senses", "mind", "life", "aim", "components", "smoke", "breakable"])
     parser.add_argument("--binary", type=Path, default=ROOT / "target/debug/ignis")
     parser.add_argument("--pace", type=float, default=1.0)
     parser.add_argument("--check", action="store_true", help="no window; step the clock instead")
     args = parser.parse_args()
     show = Show(args.binary.resolve(), not args.check, args.pace)
     try:
-        {"links": links, "programs": programs, "ice": ice, "sources": sources, "controls": controls, "flight": flight, "reactions": reactions, "values": values, "melee": melee, "shooting": shooting, "summons": summons, "fields": fields, "movement": movement, "items": items, "cues": cues, "scale": scale, "forms": forms, "npc": npc, "senses": senses, "mind": mind, "life": life, "aim": aim, "components": components, "smoke": smoke}[args.demo](show)
+        {"links": links, "programs": programs, "ice": ice, "sources": sources, "controls": controls, "flight": flight, "reactions": reactions, "values": values, "melee": melee, "shooting": shooting, "summons": summons, "fields": fields, "movement": movement, "items": items, "cues": cues, "scale": scale, "forms": forms, "npc": npc, "senses": senses, "mind": mind, "life": life, "aim": aim, "components": components, "smoke": smoke, "breakable": breakable}[args.demo](show)
         print("fim", flush=True)
         if not args.check:
             time.sleep(3 * args.pace)

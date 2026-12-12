@@ -76,6 +76,14 @@ reação a `bar_zeroed`, fica para depois de o executor de habilidades virar pro
 - `attributes`: números intrínsecos (`frio`, `dureza`), lidos por Values; um holder pode
   sobrescrevê-los.
 - `emitters`: ver abaixo.
+- `breaks [{bar, fragments?: {template, count, speed = 2}}]` (versão 5 do documento): vale para
+  corpos da mecânica que são holders (`body` ou `body_tag`). Quando a barra zera, o corpo é
+  removido e, com `fragments`, lança `count` (1..16) corpos do template para fora, em leque, com
+  um pouco de subida. É assim que um caixote racha em lascas e um muro construído cai. O fato
+  sai como o evento `broke`. A quebra roda logo depois dos programas, no mesmo tick do golpe, e é
+  determinística: o leque gira por um hash do id do corpo.
+  - Demo: `show_demo.py breakable` (`examples/influence-breakable.scene.json`).
+  - Entidades da cena não quebram assim; para elas, a vitalidade segue o próprio contrato.
 
 ## Componentes, pacotes e etapas
 
@@ -133,10 +141,10 @@ barra alterada com antes e depois. Os 256 últimos recibos ficam no runtime.
 
 ### Eventos
 
-`component_applied`, `bar_zeroed`, `threshold_crossed`, `reflected` e `discarded`, numa fila
-ordenada de 1024 com número de sequência. A engine só publica os fatos; o que "barra zerou"
-significa (morte, quebra, derretimento) é decisão do jogo, exceto pela vitalidade, que segue
-o próprio contrato.
+`component_applied`, `bar_zeroed`, `threshold_crossed`, `reflected`, `discarded` e `broke`
+(versão 5), numa fila ordenada de 1024 com número de sequência. A engine só publica os fatos; o
+que "barra zerou" significa (morte, quebra, derretimento) é decisão do jogo. As exceções são a
+vitalidade, que segue o próprio contrato, e os corpos com `breaks`.
 
 ## Emissores
 

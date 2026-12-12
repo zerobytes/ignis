@@ -87,6 +87,9 @@ pub struct Runtime {
     pub dropped_packets: u64,
     /// Last mechanics event consumed.
     pub mechanics_cursor: u64,
+    /// Last influence event checked for body breaks.
+    #[serde(default)]
+    pub break_cursor: u64,
     /// Explicit packets and fired emitters since the simulation started; replays refuse them.
     pub explicit_total: u64,
     /// Any bar changed since the simulation started (checkpoints refuse it).
@@ -224,7 +227,7 @@ impl Runtime {
             },
         }
     }
-    fn push_event(&mut self, e: Event) {
+    pub(crate) fn push_event(&mut self, e: Event) {
         if self.events.len() == EVENTS {
             self.events.pop_front();
             self.dropped_events += 1;

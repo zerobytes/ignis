@@ -8,6 +8,7 @@ automatizados (ver `CLAUDE.md`).
 
 | Item | Resumo | PR |
 |---|---|---|
+| c | `breaks` na influência: corpos da mecânica quebram ou somem quando uma barra zera, com fragmentos | [#51](https://github.com/zerobytes/ignis/pull/51) |
 | b | Campos com `blocks_vision`: a fumaça esconde da visão dos NPCs quem está atrás dela | [#50](https://github.com/zerobytes/ignis/pull/50) |
 | a | Posições da influência sem busca quadrática: `influence_programs` de 88 para 49 ms/tick em debug | [#49](https://github.com/zerobytes/ignis/pull/49) |
 
@@ -38,12 +39,17 @@ o `ProgramSense` dos sensores. A visão de um ator e os clarões só valem se o 
 ponto não cruzar nenhum desses cilindros. A fumaça de `program-fields` passou a bloquear, e a demo
 nova é `smoke`.
 
-### c. Estruturas e corpos destrutíveis — `próximo`
+### c. Estruturas e corpos destrutíveis — `feito`
 
 Estruturas, muros e corpos da mecânica recebem barras da influência. Ao zerar, quebram ou somem
 por regra de dados.
 
-### d. Itens soltos no mundo — `na fila`
+Resultado: `breaks` no perfil da influência (versão 5). Os corpos já podiam ser holders. Agora,
+quando a barra zera, o corpo é removido e pode lançar fragmentos, e o evento `broke` registra a
+quebra. Estruturas e muros construídos são corpos fixos e quebram do mesmo jeito. Entidades da
+cena seguem com a vitalidade. Demo: `breakable`.
+
+### d. Itens soltos no mundo — `próximo`
 
 Largar um item do inventário no chão e pegá-lo de volta.
 
