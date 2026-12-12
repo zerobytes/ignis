@@ -8,7 +8,7 @@ automatizados (ver `CLAUDE.md`).
 
 | Item | Resumo | PR |
 |---|---|---|
-| g | `kick` no status: o recuo chuta a câmera do jogador e volta | PR_G |
+| g | `kick` no status: o recuo chuta a câmera do jogador e volta | [#55](https://github.com/zerobytes/ignis/pull/55) |
 | f | `ride {steer}`: a entrada do jogador montado guia a montaria | [#54](https://github.com/zerobytes/ignis/pull/54) |
 | e | `order` para invocados: seguir, ficar, atacar um alvo, livre | [#53](https://github.com/zerobytes/ignis/pull/53) |
 | d | `drop` e `pick`: itens largados viram corpos da mecânica e voltam ao inventário | [#52](https://github.com/zerobytes/ignis/pull/52) |
