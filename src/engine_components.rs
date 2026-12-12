@@ -1,4 +1,5 @@
-//! `components {operation}`: registered kinds, inspection and runtime changes.
+//! `components {operation}`: registered kinds, inspection and runtime changes;
+//! `extension {name, params}`: registered commands.
 use super::*;
 use crate::components::Operation as Op;
 impl Engine {
@@ -15,6 +16,25 @@ impl Engine {
                 self.change_component(operation, entity, component, None)
             }
         }
+    }
+    pub(crate) fn extension_command(&mut self, name: &str, params: &Value) -> Result<Value> {
+        // The registry lock is not held while the command runs.
+        let kind = crate::extensions::registry().get(name)?;
+        if !kind.recorded() {
+            // Engine commands it issues record themselves.
+            return kind.execute(self, params);
+        }
+        self.runtime_input_open()?;
+        // Recorded as itself: what it issues is not recorded again.
+        let outer = std::mem::replace(&mut self.replaying_runtime, true);
+        let result = kind.execute(self, params);
+        self.replaying_runtime = outer;
+        let out = result?;
+        self.record_runtime(RuntimeCommand::Extension {
+            name: name.to_string(),
+            params: params.clone(),
+        });
+        Ok(out)
     }
     fn change_component(
         &mut self,

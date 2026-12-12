@@ -27,6 +27,7 @@ mesmos registros. Nada aqui é código de um jogo: o jogo de prova fica fora des
 
 | Marco | Conteúdo | PR |
 |---|---|---|
+| 2 | Comandos registráveis: `extension {name, params}`, uma ferramenta MCP por comando, gravação no replay e o nativo `ignis.registries` | PR_EXT |
 | 1 | Componentes registráveis (cena 146), comando `components`, saves e replay, filtro e efeito nos programas (versão 18) | [#41](https://github.com/zerobytes/ignis/pull/41) |
 
 ## Fila
@@ -46,14 +47,15 @@ posse da bola, isca no anzol) sem editar a engine.
 - leitura pelos programas: filtro de consulta por componente presente, e o efeito `component`
   para pôr ou tirar.
 
-### 2. Comandos e ferramentas MCP registráveis — `próximo`
+### 2. Comandos e ferramentas MCP registráveis — `feito` ([extensions.md](../extensions.md))
 
-- trait `CommandKind { schema(), execute(&mut Engine, params) }` registrada por nome;
-- comando `extension {name, params}` no dispatcher: valida pelo esquema e chama a peça;
+- trait `CommandKind { description(), schema(), execute(&mut Engine, params), recorded() }`
+  registrada por nome; a própria peça valida os parâmetros (`parse` com `deny_unknown_fields`);
+- comando `extension {name, params}` no dispatcher;
 - o esquema MCP junta os esquemas registrados (as ferramentas do jogo aparecem no `tools/list`);
 - gravação no replay como os outros comandos de runtime.
 
-### 3. Sistemas com ordem declarada — `na fila`
+### 3. Sistemas com ordem declarada — `próximo`
 
 - trait `SystemKind { phase(), step(&mut Simulation) }` registrada por nome, com fase declarada
   (antes da física, depois da física, depois dos programas, fim do tick);
