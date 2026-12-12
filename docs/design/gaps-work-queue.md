@@ -8,7 +8,7 @@ automatizados (ver `CLAUDE.md`).
 
 | Item | Resumo | PR |
 |---|---|---|
-| a | Posições da influência sem busca quadrática: `influence_programs` de 88 para 49 ms/tick em debug | PR_A |
+| a | Posições da influência sem busca quadrática: `influence_programs` de 88 para 49 ms/tick em debug | [#49](https://github.com/zerobytes/ignis/pull/49) |
 
 ## Itens
 
