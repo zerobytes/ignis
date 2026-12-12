@@ -8,7 +8,7 @@ automatizados (ver `CLAUDE.md`).
 
 | Item | Resumo | PR |
 |---|---|---|
-| b | Campos com `blocks_vision`: a fumaça esconde da visão dos NPCs quem está atrás dela | PR_B |
+| b | Campos com `blocks_vision`: a fumaça esconde da visão dos NPCs quem está atrás dela | [#50](https://github.com/zerobytes/ignis/pull/50) |
 | a | Posições da influência sem busca quadrática: `influence_programs` de 88 para 49 ms/tick em debug | [#49](https://github.com/zerobytes/ignis/pull/49) |
 
 ## Itens
