@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 const N: usize = PHASES.len();
 
 /// Phases of `Simulation::step`.
-pub const PHASES: [&str; 9] = [
+pub const PHASES: [&str; 10] = [
     "setup",
     "influence_programs",
     "actors",
@@ -17,6 +17,7 @@ pub const PHASES: [&str; 9] = [
     "granular_solver",
     "after_step",
     "earthwork",
+    "extensions",
 ];
 
 #[derive(Clone, Debug, Default)]
