@@ -27,6 +27,9 @@ pub(crate) struct Selector {
     groups: Vec<Grouped>,
     slots: Vec<Vec<usize>>,
     plan: Vec<Option<Option<(usize, usize)>>>,
+    /// Plan and input generation the current frame's instances were built from.
+    built: Vec<Option<Option<(usize, usize)>>>,
+    built_generation: u64,
     prior: Vec<u8>,
     templates: Vec<crate::distant::selection::Draw>,
     pub frame: Option<Box<RenderFrame>>,
@@ -283,9 +286,19 @@ impl Selector {
         if self.stats.instances == 0 {
             return Ok(false);
         }
+        // Same choices as the frame already holds: only the view changes.
+        // Billboards turn with the camera, so they always rebuild.
+        let reuse = !changed
+            && self.frame.is_some()
+            && self.stats.billboards == 0
+            && self.built_generation == input.meshes.generation
+            && *plan == self.built;
         // Reuse String/Vec storage on the warm path; image instances share one atlas.
         let mut out = 0;
         for (i, instance) in source.instances.iter().enumerate() {
+            if reuse {
+                break;
+            }
             if matches!(plan[i], Some(None)) {
                 continue;
             }
@@ -324,7 +337,9 @@ impl Selector {
             }
             out += 1;
         }
-        self.doc.instances.truncate(out);
+        if !reuse {
+            self.doc.instances.truncate(out);
+        }
         // Membership no longer references hidden source parts in the derived catalog.
 
         let frame = self.frame.get_or_insert_with(|| {
@@ -395,9 +410,13 @@ impl Selector {
                 .collect::<Vec<_>>();
             frame.meshes.apply_proxy_normals(&normals)?;
         }
-        frame
-            .meshes
-            .set_botanical_instances(&self.doc, &self.templates, &input.meshes)?;
+        if !reuse {
+            frame
+                .meshes
+                .set_botanical_instances(&self.doc, &self.templates, &input.meshes)?;
+            self.built.clone_from(&self.plan);
+            self.built_generation = input.meshes.generation;
+        }
         frame.resolve_automatic_depth();
         self.stats.cpu_ms = started.elapsed().as_secs_f64() * 1000.;
         Ok(true)
