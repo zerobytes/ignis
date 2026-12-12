@@ -1081,13 +1081,21 @@ As coleções são `programs`, `grants`, `sources`, `patches`, `statuses`, `load
 `open {open}` mostra ou esconde o painel **Habilidades** do editor, que também abre pela aba da
 barra de cima.
 
-- **Edição:** abas por coleção com a contagem, a lista de entradas e o JSON da entrada escolhida.
+- **Edição:** abas por coleção com a contagem, a lista de entradas e a entrada escolhida.
+  - **Formulário** (padrão) edita a entrada campo a campo, com o formulário gerado do esquema do
+    documento de programas, o mesmo que o MCP valida:
+    - variantes (efeitos, seletores, ativação) viram listas de escolha;
+    - campos opcionais entram com **+**;
+    - listas ganham itens com **+ Adicionar item**.
+  - **JSON** mostra o mesmo rascunho como texto. As duas abas editam o mesmo rascunho, e um JSON
+    inválido manda o formulário pedir a correção.
   - **Aplicar** valida localmente contra a cena e manda `put`.
   - **Novo** começa de um modelo mínimo da coleção.
   - **Remover** manda `remove`.
 - **Testar:** escolhe um ator e lê o mesmo `hud` do MCP: barras, programas com recarga e cargas,
   status e inventário. **Ativar** manda `activate`, mirando no ator selecionado na cena (ou à
-  frente) e no ponto dele. Também mostra os últimos eventos do ator.
+  frente) e no ponto dele. Também mostra os últimos eventos do ator. A caixa **HUD da UI de
+  jogo na viewport** manda `ui {op: hud}` para esse ator.
 
 ## Escala e perfil — Marco 18
 

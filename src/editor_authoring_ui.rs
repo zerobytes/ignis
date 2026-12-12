@@ -10,6 +10,12 @@ fn entity_schema() -> &'static Value {
     static S: OnceLock<Value> = OnceLock::new();
     S.get_or_init(|| serde_json::to_value(schemars::schema_for!(Entity)).unwrap())
 }
+/// Schema of the programs document; its collections' `items` are the entry
+/// schemas the Abilities panel builds forms from.
+pub(super) fn programs_schema() -> &'static Value {
+    static S: OnceLock<Value> = OnceLock::new();
+    S.get_or_init(|| serde_json::to_value(schemars::schema_for!(crate::programs::Document)).unwrap())
+}
 fn component_schema() -> &'static Value {
     static S: OnceLock<Value> = OnceLock::new();
     S.get_or_init(|| {
@@ -349,7 +355,7 @@ fn seed(s: &Value, root: &Value, depth: u8) -> Value {
         _ => Value::Null,
     }
 }
-fn form(
+pub(super) fn form(
     ui: &mut egui::Ui,
     value: &mut Value,
     schema: &Value,
