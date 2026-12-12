@@ -307,6 +307,10 @@ pub(crate) struct Runtime {
     pub(crate) inventories: BTreeMap<String, items::Inventory>,
     #[serde(default)]
     pub(crate) built: u64,
+    /// Version 21: mount → velocity the rider asked for this tick (not saved:
+    /// rebuilt from the input every tick).
+    #[serde(skip)]
+    pub(crate) steered: Vec<(String, Vec3)>,
     /// Version 20: items lying in the world, by body: item and count.
     #[serde(default)]
     pub(crate) loose: BTreeMap<String, (String, u32)>,

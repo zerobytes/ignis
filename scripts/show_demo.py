@@ -647,6 +647,11 @@ def movement(show):
     show.wait(0.3)
     a(actor="cavalo", program="galope", direction=[1, 0, 0])  # o cavaleiro vai junto
     show.wait(1.2)
+    show.call("set_input", input={"x": 0, "z": 1})  # a entrada do jogador guia o cavalo
+    show.wait(1.5)
+    show.call("set_input", input={"x": 0, "z": 0})
+    rp = show.call("inspect")["runtime_positions"]
+    print("cavalo", [round(v, 1) for v in rp["cavalo"]], "jogador", [round(v, 1) for v in rp["jogador"]])
     a(program="desmontar")
     show.wait(0.5)
     for _ in range(5):  # até o lago: o campo de água funda deixa nadando

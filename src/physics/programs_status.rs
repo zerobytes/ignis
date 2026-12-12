@@ -62,6 +62,9 @@ pub(crate) enum PathKind {
     Ride {
         mount: String,
         offset: Vec3,
+        /// Version 21: the rider's input drives the mount.
+        #[serde(default)]
+        steer: bool,
     },
 }
 impl Path {
@@ -680,8 +683,37 @@ impl Simulation {
         out
     }
 
+    /// Mounts the given player drives this tick, with their horizontal speed:
+    /// steered rides take the rider's input. Called from the player drive.
+    pub(crate) fn steered_mount(&self, rider: &str) -> Option<(String, f32)> {
+        let m = self.programs.motions.iter().find(|m| m.actor == rider && self.tick < m.until)?;
+        let Some(Path {
+            kind: PathKind::Ride { mount, steer: true, .. },
+            ..
+        }) = &m.path
+        else {
+            return None;
+        };
+        let speed = self
+            .scene
+            .entities
+            .iter()
+            .find(|e| e.id == *mount)?
+            .npc
+            .as_ref()
+            .map_or(3., |n| n.speed);
+        Some((mount.clone(), speed))
+    }
+
     /// Forced motions and slows, right before characters move.
     pub(crate) fn apply_program_motion(&mut self) {
+        let steered = std::mem::take(&mut self.programs.steered);
+        for (mount, v) in steered {
+            self.drive(&mount, v);
+            if let Some(n) = self.npcs.get_mut(&mount) {
+                n.face_velocity([v.x, v.z]);
+            }
+        }
         if !self.programs.is_active()
             || (self.programs.motions.is_empty() && self.programs.statuses.is_empty())
         {
@@ -696,7 +728,7 @@ impl Simulation {
                 continue;
             };
             let goal = match &path.kind {
-                PathKind::Ride { mount, offset } => {
+                PathKind::Ride { mount, offset, .. } => {
                     let alive = self
                         .actor_slot_by_id(mount)
                         .is_none_or(|a| !self.vitality.dead(a as usize));
@@ -1075,13 +1107,18 @@ impl Simulation {
                             };
                             (kind, *ticks, "swing")
                         }
-                        Move::Ride { ticks, offset } => {
+                        Move::Ride {
+                            ticks,
+                            offset,
+                            steer,
+                        } => {
                             let Some(mount) = targets.iter().find(|t| **t != actor) else {
                                 continue;
                             };
                             let kind = PathKind::Ride {
                                 mount: mount.clone(),
                                 offset: Vec3::from(*offset),
+                                steer: *steer,
                             };
                             (kind, *ticks, "ride")
                         }
