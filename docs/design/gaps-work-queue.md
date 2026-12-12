@@ -8,7 +8,7 @@ automatizados (ver `CLAUDE.md`).
 
 | Item | Resumo | PR |
 |---|---|---|
-| — | Painel Extensões e `ignis.extensions` | PR_X |
+| — | Painel Extensões e `ignis.extensions` | [#59](https://github.com/zerobytes/ignis/pull/59) |
 | j | Abas Formulário e JSON no painel Habilidades, com o formulário gerado do esquema | [#58](https://github.com/zerobytes/ignis/pull/58) |
 | i | `ui {op: hud}`: o documento de UI de jogo desenha o HUD sobre a viewport | [#57](https://github.com/zerobytes/ignis/pull/57) |
 | h | protocolo 9: deixas replicadas (partículas, sons, rótulos) e predição do jogador local | [#56](https://github.com/zerobytes/ignis/pull/56) |
