@@ -1,8 +1,9 @@
-# Comandos e sistemas registráveis
+# Comandos, sistemas e versões das extensões
 
 Um jogo acrescenta operações próprias ao dispatcher compartilhado, e cada uma aparece no MCP como
 uma ferramenta própria (item 2 da [fila da extensão](design/extension-work-queue.md)). Também
-acrescenta sistemas que rodam a cada tick numa fase declarada da simulação (item 3).
+acrescenta sistemas que rodam a cada tick numa fase declarada da simulação (item 3) e declara
+a versão dos próprios dados, que a cena guarda (item 4).
 
 Código: `src/extensions.rs` (registro e o comando nativo) e `src/engine_components.rs`
 (execução e gravação no replay).
@@ -74,12 +75,38 @@ Regras:
   (`inspect_performance`).
 - Sem sistema registrado, o tick não toca no registro.
 
+## Versão dos dados de uma extensão
+
+```rust
+ignis::extensions::register(|r| {
+    r.extension("pesca", std::sync::Arc::new(Pesca))?;
+    Ok(())
+})?;
+```
+
+`ExtensionKind` tem `version()` (1 ou mais) e `migrate(from, &mut Scene)`. Por padrão, `migrate`
+recusa.
+
+- Uma peça pertence a uma extensão quando o nome começa com `<extensão>.`: `pesca.isca` pertence a
+  `pesca`. Isso vale para componentes e para formas, portadores, efeitos e fontes de mira
+  `custom` dos programas.
+- Ao entrar no motor (`normalize`), a cena registra em `extensions` (cena 147) a versão atual de
+  cada extensão declarada cujos dados ela usa: `{"pesca": 2}`.
+- Ao carregar uma cena, antes de validar:
+  - extensão não registrada: a cena é recusada;
+  - versão mais nova que a do build: a cena é recusada;
+  - versão mais antiga: passa pelo `migrate` da extensão e fica com a versão atual.
+- Checkpoint, save portátil e replay levam a cena com essas versões e exigem as mesmas, como já
+  exigem o mesmo build.
+- Nomes com ponto cujo prefixo não é uma extensão declarada continuam valendo, sem versão.
+
 ## Nativo
 
 `ignis.registries` lista tudo o que está registrado, da engine e do jogo:
 
 - comandos;
 - sistemas, com a fase de cada um;
+- extensões, com a versão de cada uma;
 - componentes;
 - formas, portadores, efeitos e fontes de mira dos programas;
 - peças da influência e das criaturas.

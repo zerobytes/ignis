@@ -75,6 +75,7 @@ pub trait SystemKind: Send + Sync {
 pub struct Registry {
     commands: BTreeMap<String, Arc<dyn CommandKind>>,
     systems: BTreeMap<String, Arc<dyn SystemKind>>,
+    extensions: BTreeMap<String, Arc<dyn ExtensionKind>>,
 }
 /// MCP tool names: letters, digits, `_`, `-` and `.`, 1..64 characters.
 fn tool_name(name: &str) -> bool {
@@ -103,6 +104,24 @@ impl Registry {
     }
     pub fn names(&self) -> Vec<&str> {
         self.commands.keys().map(String::as_str).collect()
+    }
+    /// Declares an extension: its name (the prefix of its pieces, `pesca` for
+    /// `pesca.isca`) and its data version, recorded in scenes that use it.
+    pub fn extension(&mut self, name: &str, kind: Arc<dyn ExtensionKind>) -> Result<&mut Self> {
+        if !tool_name(name) || name.contains('.') || kind.version() == 0 {
+            return Err(invalid(format!(
+                "Extension {name:?}: a name without dots and a version of 1 or more"
+            )));
+        }
+        self.extensions.insert(name.to_string(), kind);
+        Ok(self)
+    }
+    pub fn extension_kind(&self, name: &str) -> Result<Arc<dyn ExtensionKind>> {
+        self.extensions.get(name).cloned().ok_or_else(|| {
+            invalid(format!(
+                "Scene needs extension {name}, which is not registered"
+            ))
+        })
     }
     /// Registers a per-tick system.
     pub fn system(&mut self, name: &str, kind: Arc<dyn SystemKind>) -> Result<&mut Self> {
@@ -196,10 +215,122 @@ impl CommandKind for Registries {
         Ok(json!({
             "commands": registry().names(),
             "systems": registry().inspect_systems(),
+            "extensions": registry().extensions.iter().map(|(n, k)| (n.clone(), json!(k.version()))).collect::<serde_json::Map<_, _>>(),
             "components": crate::components::registry().names(),
             "programs": crate::programs::registry::registry().names(),
             "influence": crate::influence::registry::registry().names(),
             "creature": crate::creature::registry::registry().names(),
         }))
+    }
+}
+
+// ---------------------------------------------------------------- format versions
+
+/// An extension's data format: its version, and how to bring older scenes up.
+///
+/// A piece belongs to an extension when its name starts with `<extension>.`
+/// (`pesca.isca` belongs to `pesca`): entity components and custom program
+/// shapes, carriers, effects and aim sources.
+pub trait ExtensionKind: Send + Sync {
+    /// Current data version, 1 or more.
+    fn version(&self) -> u32;
+    /// Rewrites a scene written by version `from` (older) into the current
+    /// version. The default refuses: such a scene cannot be read.
+    fn migrate(&self, from: u32, _scene: &mut crate::model::Scene) -> Result<()> {
+        Err(invalid(format!(
+            "No migration from version {from} to {}",
+            self.version()
+        )))
+    }
+}
+
+/// The extension a piece name belongs to, if any (`pesca` for `pesca.isca`).
+pub fn owner(name: &str) -> Option<&str> {
+    let kind = crate::components::kind_of(name);
+    kind.split_once('.').map(|(e, _)| e)
+}
+
+/// Extension names a scene's data uses: component kinds and custom program pieces.
+pub fn used(scene: &crate::model::Scene) -> std::collections::BTreeSet<String> {
+    let mut out = std::collections::BTreeSet::new();
+    for e in scene.entities.iter().chain(&scene.npc_templates) {
+        for name in e.components.keys() {
+            if let Some(o) = owner(name) {
+                out.insert(o.to_string());
+            }
+        }
+    }
+    for s in scene.programs.programs.iter().flat_map(|p| &p.stages) {
+        let mut names = vec![s.carrier.registered_name()];
+        names.extend(s.effects.iter().map(|e| e.registered_name()));
+        if let crate::programs::Selector::Query { shape, .. } = &s.select {
+            names.push(shape.registered_name());
+        }
+        if let Some(a) = &s.aim {
+            names.push(a.registered_name());
+        }
+        for n in names {
+            if let Some(o) = n.split_once('.').map(|(e, _)| e) {
+                out.insert(o.to_string());
+            }
+        }
+    }
+    out
+}
+
+/// Scene version that adds `Scene.extensions`.
+pub const SCENE_VERSION: u32 = 147;
+
+/// Brings a scene's extension data up to the registered versions, before it
+/// is validated. A scene from a newer version, or one that needs an
+/// extension that is not registered, is refused.
+pub fn migrate(scene: &mut crate::model::Scene) -> Result<()> {
+    let wanted: Vec<(String, u32)> = scene
+        .extensions
+        .iter()
+        .map(|(n, v)| (n.clone(), *v))
+        .collect();
+    for (name, from) in wanted {
+        let kind = registry().extension_kind(&name)?;
+        let to = kind.version();
+        if from > to {
+            return Err(invalid(format!(
+                "Scene data of extension {name} is version {from}; this build has {to}"
+            )));
+        }
+        if from < to {
+            kind.migrate(from, scene)
+                .map_err(|e| invalid(format!("Extension {name} {from} -> {to}: {}", e.message)))?;
+            scene.extensions.insert(name, to);
+        }
+    }
+    Ok(())
+}
+/// Every recorded extension is registered at exactly that version.
+pub fn validate_scene(scene: &crate::model::Scene) -> Result<()> {
+    if scene.extensions.is_empty() {
+        return Ok(());
+    }
+    if scene.version < SCENE_VERSION {
+        return Err(invalid("Extension versions require scene147"));
+    }
+    let r = registry();
+    for (name, v) in &scene.extensions {
+        let now = r.extension_kind(name)?.version();
+        if *v != now {
+            return Err(invalid(format!(
+                "Scene data of extension {name} is version {v}; this build has {now} (load the scene file to migrate)"
+            )));
+        }
+    }
+    Ok(())
+}
+/// Records the versions of the registered extensions whose data the scene uses.
+pub fn stamp(scene: &mut crate::model::Scene) {
+    let r = registry();
+    for name in used(scene) {
+        if let Ok(kind) = r.extension_kind(&name) {
+            scene.extensions.insert(name, kind.version());
+        }
     }
 }

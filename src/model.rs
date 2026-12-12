@@ -3,7 +3,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
-pub const SCENE_VERSION: u32 = 146;
+pub const SCENE_VERSION: u32 = 147;
 pub const DIRECT_COLOR_SCENE_VERSION: u32 = 120;
 pub const FIXED_DT: f32 = 1.0 / 60.0;
 pub const MAX_ENTITIES: usize = 4096;
@@ -483,6 +483,10 @@ pub struct Scene {
     /// Ground made of material columns that tools dig, dump and push. Empty by default.
     #[serde(default, skip_serializing_if = "crate::earthwork::document_empty")]
     pub earthwork: std::sync::Arc<crate::earthwork::Document>,
+    /// Scene 147: data version of each registered extension the scene uses
+    /// (`crate::extensions`); older ones are migrated on load.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub extensions: std::collections::BTreeMap<String, u32>,
     /// Natures, bars, reception profiles, layers and emitters. Empty by default.
     #[serde(default, skip_serializing_if = "crate::influence::document_empty")]
     pub influence: std::sync::Arc<crate::influence::Document>,
@@ -583,6 +587,7 @@ impl Scene {
             );
         }
         self.version = SCENE_VERSION;
+        crate::extensions::stamp(self);
         if let Some(mut generation) = self.navigation_generation.take() {
             generation.rebuild(self);
             self.navigation_generation = Some(generation);
@@ -628,6 +633,7 @@ impl Scene {
         self.influence.validate(self)?;
         self.programs.validate(self)?;
         crate::components::validate_scene(self)?;
+        crate::extensions::validate_scene(self)?;
         if self.version < 105
             && self.meshes.assets.iter().any(|a| {
                 a.rig.as_ref().is_some_and(|r| {
@@ -1693,6 +1699,7 @@ impl RoomRecipe {
             navigation_generation: None,
             massifs: Vec::new(),
             earthwork: Default::default(),
+            extensions: Default::default(),
             version: SCENE_VERSION,
             name: "Procedural laboratory".into(),
             camera: Camera {
