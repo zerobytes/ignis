@@ -2257,6 +2257,8 @@ pub fn compile_with(recipe: &Recipe, detail: Option<Detail>) -> Result<Compiled>
                     f0: 0.03,
                     metallic: 0.,
                 }),
+                // Leaf blades are thin: sun behind them shows through.
+                transmission: if i == 0 { 0. } else { LEAF_TRANSMISSION },
                 ..Default::default()
             },
             rig: None,
@@ -2330,6 +2332,8 @@ pub fn compile_with(recipe: &Recipe, detail: Option<Detail>) -> Result<Compiled>
     })
 }
 
+/// Share of the light on a leaf's far side that passes through the blade.
+const LEAF_TRANSMISSION: f32 = 0.35;
 /// Fraction of open-sky light at the centre of a plant's foliage.
 const CROWN_CORE_LIGHT: f32 = 0.4;
 /// The ellipsoid holding a plant's leaf blades, from their posed axes.
