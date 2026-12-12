@@ -27,7 +27,7 @@ mesmos registros. Nada aqui é código de um jogo: o jogo de prova fica fora des
 
 | Marco | Conteúdo | PR |
 |---|---|---|
-| 1 | Componentes registráveis (cena 146), comando `components`, saves e replay, filtro e efeito nos programas (versão 18) | PR_COMPONENTS |
+| 1 | Componentes registráveis (cena 146), comando `components`, saves e replay, filtro e efeito nos programas (versão 18) | [#41](https://github.com/zerobytes/ignis/pull/41) |
 
 ## Fila
 
