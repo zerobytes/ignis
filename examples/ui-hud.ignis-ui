@@ -1,0 +1,137 @@
+{
+ "version": 1,
+ "id": "hud",
+ "theme": {
+  "background": [
+   0,
+   0,
+   0,
+   0
+  ],
+  "surface": [
+   10,
+   16,
+   24,
+   170
+  ],
+  "text": [
+   236,
+   240,
+   246,
+   255
+  ],
+  "normal": [
+   38,
+   57,
+   76,
+   220
+  ],
+  "hover": [
+   51,
+   79,
+   102,
+   230
+  ],
+  "pressed": [
+   24,
+   106,
+   112,
+   255
+  ],
+  "disabled": [
+   36,
+   40,
+   46,
+   200
+  ],
+  "focus": [
+   112,
+   226,
+   209,
+   255
+  ],
+  "accent": [
+   220,
+   90,
+   70,
+   255
+  ],
+  "font_size": 15,
+  "spacing": 6,
+  "rounding": 6
+ },
+ "translations": {},
+ "root": {
+  "id": "hud",
+  "kind": "column",
+  "layout": {
+   "padding": 8
+  },
+  "children": [
+   {
+    "id": "vida",
+    "kind": "progress",
+    "text": {
+     "source": "binding",
+     "value": "hud.bar.vida.text"
+    },
+    "binding": "hud.bar.vida",
+    "layout": {
+     "max_width": 320
+    }
+   },
+   {
+    "id": "mana",
+    "kind": "progress",
+    "text": {
+     "source": "binding",
+     "value": "hud.bar.mana.text"
+    },
+    "binding": "hud.bar.mana",
+    "layout": {
+     "max_width": 320
+    }
+   },
+   {
+    "id": "slot1",
+    "kind": "progress",
+    "text": {
+     "source": "binding",
+     "value": "hud.slot.1.text"
+    },
+    "binding": "hud.slot.1.ready",
+    "layout": {
+     "max_width": 320
+    }
+   },
+   {
+    "id": "slot2",
+    "kind": "progress",
+    "text": {
+     "source": "binding",
+     "value": "hud.slot.2.text"
+    },
+    "binding": "hud.slot.2.ready",
+    "layout": {
+     "max_width": 320
+    }
+   },
+   {
+    "id": "status",
+    "kind": "label",
+    "text": {
+     "source": "binding",
+     "value": "hud.statuses"
+    }
+   },
+   {
+    "id": "inventario",
+    "kind": "label",
+    "text": {
+     "source": "binding",
+     "value": "hud.inventory"
+    }
+   }
+  ]
+ }
+}

@@ -1039,6 +1039,10 @@ Tocam até 128 deixas ao mesmo tempo; as excedentes são contadas. O registro gu
   - status com acúmulos, tempo que falta, tags e cor;
   - inventário;
   - `kick`: o chute de visão do recuo, `[pitch, yaw]` em graus.
+- `ui {op: hud, actor}` faz o documento de UI de jogo carregado virar o HUD desse ator sobre a
+  viewport, com as ligações `hud.bar.*`, `hud.slot.*`, `hud.statuses` e `hud.inventory`
+  ([contrato](game-ui.md#hud-from-the-programs-hud-read)). O exemplo é
+  `examples/ui-hud.ignis-ui`.
 
 Checkpoint, save portátil e replay guardam o registro das deixas. As partículas são refeitas a
 partir dele no tick seguinte ao carregamento.
