@@ -418,6 +418,31 @@ impl Visibility {
             .position(|&bound| extent <= bound)
             .unwrap_or(5)
     }
+    /// World bounds of draw `n`, if known and finite.
+    fn world_bounds(&self, frame: &RenderFrame, n: usize) -> Option<Bounds> {
+        let (b, draw) = (self.bounds.get(n)?, frame.meshes.draws.get(n)?);
+        if self.bounds.len() != frame.meshes.draws.len() {
+            return None;
+        }
+        if draw.shared {
+            b.world(render_world(frame, draw))
+        } else {
+            (b.lo.is_finite() && b.hi.is_finite()).then_some(*b)
+        }
+    }
+    /// Whether two draws' world bounds are apart, so that no view can see
+    /// them at the same depth: their order cannot change any pixel.
+    pub fn world_disjoint(&self, frame: &RenderFrame, a: usize, b: usize) -> bool {
+        match (self.world_bounds(frame, a), self.world_bounds(frame, b)) {
+            (Some(a), Some(b)) => (a.hi.cmplt(b.lo) | b.hi.cmplt(a.lo)).any(),
+            _ => false,
+        }
+    }
+    /// Local bounds of a shared draw, as given to its instance transform.
+    pub fn local_bounds(&self, n: usize) -> Option<([f32; 3], [f32; 3])> {
+        let b = self.bounds.get(n)?;
+        (b.lo.is_finite() && b.hi.is_finite()).then(|| (b.lo.to_array(), b.hi.to_array()))
+    }
     /// Reordering is safe only when neither view has shared raster coverage.
     pub fn independent(&self, a: usize, b: usize) -> bool {
         let common = self.masks[a] & self.masks[b];
@@ -574,88 +599,131 @@ impl Visibility {
             + self.object_sizes.capacity() * std::mem::size_of::<usize>()
             + self.object_membership.capacity() * 4
             + self.object_relations.capacity() * 2;
-        self.masks.clear();
-        self.camera_rects.clear();
-        self.shadow_rects.clear();
-        for (n, (draw, b)) in frame.meshes.draws.iter().zip(&self.bounds).enumerate() {
-            let world = if draw.shared {
-                render_world(frame, draw)
-            } else {
-                Mat4::IDENTITY
-            };
-            let relation = self
-                .object_membership
-                .get(n)
-                .and_then(|&g| self.object_relations.get(g as usize));
-            let camera = if let Some(r) = relation
-                && r[0] != Relation::Partial
-            {
-                self.stats.object_camera_tests_saved += 1;
-                r[0] == Relation::Inside
-            } else {
-                !enabled || b.visible(vp, world)
-            };
-            let casts = frame
-                .meshes
-                .materials
-                .get(draw.material as usize)
-                .is_none_or(|material| material.shadows.cast);
-            let light = casts
-                && shadow.is_some_and(|view| {
-                    if let Some(r) = relation
-                        && r[1] != Relation::Partial
-                    {
-                        self.stats.object_shadow_tests_saved += 1;
-                        r[1] == Relation::Inside
-                    } else {
-                        !enabled || b.visible(view, world)
-                    }
-                });
-            let mask = (u8::from(camera) * CAMERA) | (u8::from(light) * SHADOW);
-            self.masks.push(mask);
-            let world = if draw.shared {
-                render_world(frame, draw)
-            } else {
-                Mat4::IDENTITY
-            };
-            self.camera_rects.push(if enabled && mask & CAMERA != 0 {
-                Rect::project(
-                    *b,
-                    vp,
-                    world,
-                    glam::Vec2::new(4. / width as f32, 4. / height as f32),
-                    self.depth_parameters[2],
-                )
-            } else {
-                Rect {
-                    lo: glam::Vec2::ZERO,
-                    hi: glam::Vec2::ZERO,
-                    nearest: 1.,
+        // Each draw's masks and rectangles depend only on its own bounds:
+        // classify them in parallel chunks, then add up the counters.
+        let count = frame.meshes.draws.len();
+        let empty = Rect {
+            lo: glam::Vec2::ZERO,
+            hi: glam::Vec2::ZERO,
+            nearest: 1.,
+        };
+        let mut masks = std::mem::take(&mut self.masks);
+        let mut camera_rects = std::mem::take(&mut self.camera_rects);
+        let mut shadow_rects = std::mem::take(&mut self.shadow_rects);
+        masks.clear();
+        masks.resize(count, 0);
+        camera_rects.clear();
+        camera_rects.resize(count, empty);
+        shadow_rects.clear();
+        shadow_rects.resize(count, empty);
+        let shadow_padding = frame
+            .light
+            .shadow
+            .as_ref()
+            .map_or(glam::Vec2::ZERO, |s| glam::Vec2::splat(4. / s.resolution as f32));
+        let camera_padding = glam::Vec2::new(4. / width as f32, 4. / height as f32);
+        let metric = self.depth_parameters[2];
+        let this = &*self;
+        let classify_range = |start: usize,
+                              masks: &mut [u8],
+                              camera_rects: &mut [Rect],
+                              shadow_rects: &mut [Rect]|
+         -> [usize; 6] {
+            // camera, shadow, rejected, rejected triangles, camera saved, shadow saved
+            let mut counts = [0usize; 6];
+            for k in 0..masks.len() {
+                let n = start + k;
+                let draw = &frame.meshes.draws[n];
+                let b = &this.bounds[n];
+                let world = if draw.shared {
+                    render_world(frame, draw)
+                } else {
+                    Mat4::IDENTITY
+                };
+                let relation = this
+                    .object_membership
+                    .get(n)
+                    .and_then(|&g| this.object_relations.get(g as usize));
+                let camera = if let Some(r) = relation
+                    && r[0] != Relation::Partial
+                {
+                    counts[4] += 1;
+                    r[0] == Relation::Inside
+                } else {
+                    !enabled || b.visible(vp, world)
+                };
+                let casts = frame
+                    .meshes
+                    .materials
+                    .get(draw.material as usize)
+                    .is_none_or(|material| material.shadows.cast);
+                let light = casts
+                    && shadow.is_some_and(|view| {
+                        if let Some(r) = relation
+                            && r[1] != Relation::Partial
+                        {
+                            counts[5] += 1;
+                            r[1] == Relation::Inside
+                        } else {
+                            !enabled || b.visible(view, world)
+                        }
+                    });
+                let mask = (u8::from(camera) * CAMERA) | (u8::from(light) * SHADOW);
+                masks[k] = mask;
+                if enabled && mask & CAMERA != 0 {
+                    camera_rects[k] = Rect::project(*b, vp, world, camera_padding, metric);
                 }
-            });
-            self.shadow_rects.push(if enabled && mask & SHADOW != 0 {
-                Rect::project(
-                    *b,
-                    shadow.unwrap(),
-                    world,
-                    glam::Vec2::splat(4. / frame.light.shadow.as_ref().unwrap().resolution as f32),
-                    self.depth_parameters[2],
-                )
-            } else {
-                Rect {
-                    lo: glam::Vec2::ZERO,
-                    hi: glam::Vec2::ZERO,
-                    nearest: 1.,
+                if enabled && mask & SHADOW != 0 {
+                    shadow_rects[k] =
+                        Rect::project(*b, shadow.unwrap(), world, shadow_padding, metric);
                 }
-            });
-
-            self.stats.camera_mesh_instances += usize::from(mask & CAMERA != 0);
-            self.stats.shadow_mesh_instances += usize::from(mask & SHADOW != 0);
-            if mask == 0 {
-                self.stats.rejected_mesh_instances += 1;
-                self.stats.rejected_source_triangles += draw.range.len() / 3;
+                counts[0] += usize::from(mask & CAMERA != 0);
+                counts[1] += usize::from(mask & SHADOW != 0);
+                if mask == 0 {
+                    counts[2] += 1;
+                    counts[3] += draw.range.len() / 3;
+                }
             }
-        }
+            counts
+        };
+        let threads = std::thread::available_parallelism()
+            .map_or(1, |n| n.get())
+            .min(8)
+            .min(count.div_ceil(8192))
+            .max(1);
+        let chunk = count.div_ceil(threads).max(1);
+        let totals = if threads == 1 {
+            classify_range(0, &mut masks, &mut camera_rects, &mut shadow_rects)
+        } else {
+            std::thread::scope(|scope| {
+                let workers: Vec<_> = masks
+                    .chunks_mut(chunk)
+                    .zip(camera_rects.chunks_mut(chunk))
+                    .zip(shadow_rects.chunks_mut(chunk))
+                    .enumerate()
+                    .map(|(i, ((m, c), s))| {
+                        let classify_range = &classify_range;
+                        scope.spawn(move || classify_range(i * chunk, m, c, s))
+                    })
+                    .collect();
+                workers.into_iter().fold([0usize; 6], |mut total, w| {
+                    let part = w.join().expect("visibility worker");
+                    for (t, p) in total.iter_mut().zip(part) {
+                        *t += p;
+                    }
+                    total
+                })
+            })
+        };
+        self.masks = masks;
+        self.camera_rects = camera_rects;
+        self.shadow_rects = shadow_rects;
+        self.stats.camera_mesh_instances += totals[0];
+        self.stats.shadow_mesh_instances += totals[1];
+        self.stats.rejected_mesh_instances += totals[2];
+        self.stats.rejected_source_triangles += totals[3];
+        self.stats.object_camera_tests_saved += totals[4];
+        self.stats.object_shadow_tests_saved += totals[5];
         self.tail = self.tail_bounds.map_or(0, |b| classify(b, Mat4::IDENTITY));
         self.boxes.clear();
         self.box_camera.clear();

@@ -158,6 +158,7 @@ pub(crate) struct Stats {
     pub allocated_instance_bytes: u64,
     pub draw_calls: usize,
     pub reordered_instances: usize,
+    pub gpu_cull: crate::render_cull::Stats,
     pub geometry_uploads: u64,
     pub instance_uploads: u64,
 }
@@ -222,7 +223,26 @@ pub(crate) struct Gpu {
     reconstruct_indexing: bool,
     prepare_anatomy: bool,
     adaptive_occluders: bool,
+    /// Retained instances culled on the GPU, while the drawn set does not
+    /// depend on the camera.
+    pub cull: crate::render_cull::Cull,
+    stable_key: Option<StableKey>,
+    stable_plan: Vec<PlanEntry>,
     pub stats: Stats,
+}
+/// Representation a distant plan chose for a draw: level, colour, geometric level.
+type PlanEntry = (Option<usize>, Option<[f32; 3]>, Option<usize>);
+/// What the retained instance list was built from.
+#[derive(PartialEq)]
+struct StableKey {
+    generation: u64,
+    geometry_generation: u64,
+    lods: usize,
+    packs: usize,
+    selected: bool,
+    tail: Range<u32>,
+    shadow: bool,
+    draws: usize,
 }
 impl Gpu {
     pub fn has_microgeometry(&self) -> bool {
@@ -598,6 +618,9 @@ impl Gpu {
             reconstruct_indexing: false,
             prepare_anatomy: !std::env::var("IGNIS_PREPARED_ANATOMY").is_ok_and(|v| v == "0"),
             adaptive_occluders: true,
+            cull: crate::render_cull::Cull::new(device),
+            stable_key: None,
+            stable_plan: vec![],
             stats: Stats::default(),
         }
     }
@@ -733,6 +756,69 @@ impl Gpu {
             self.lods = Some(frame.mesh_lods.clone());
             self.generation = Some(frame.meshes.geometry_generation);
         }
+        // With no camera-dependent policy in play, every draw is listed and the
+        // GPU culls each frame; the list is rebuilt only when its sources change.
+        let stable = self.cull.enabled
+            && visibility.stats.enabled
+            && !self.reverse_z
+            && self.microgeometry.is_none()
+            && !self.regions.enabled
+            && frame.meshes.horizon_distance.is_none()
+            && frame.planet_air.is_none()
+            && !frame.meshes.canonical_planet
+            && frame.meshes.draws.len() <= self.per_page;
+        let shadow_view = crate::render::shadow_view_projection(&frame.light);
+        let stable_key = stable.then(|| StableKey {
+            generation: frame.meshes.generation,
+            geometry_generation: frame.meshes.geometry_generation,
+            lods: std::sync::Arc::as_ptr(&frame.mesh_lods) as usize,
+            packs: std::sync::Arc::as_ptr(&frame.distant_meshes) as *const u8 as usize,
+            selected: selected.active,
+            tail: selected.tail.clone(),
+            shadow: shadow_view.is_some(),
+            draws: frame.meshes.draws.len(),
+        });
+        let plan_same = self.stable_plan.len() == selected.plan.len()
+            && self
+                .stable_plan
+                .iter()
+                .zip(&selected.plan)
+                .all(|(a, c)| a.0 == c.level && a.1 == c.color && a.2 == c.geometric);
+        if stable && self.cull.active() && stable_key == self.stable_key && plan_same {
+            let vp = crate::picking::view_projection_clip(&frame.camera, width, height, frame.clip);
+            self.cull.update(queue, vp, shadow_view);
+            return Ok(());
+        }
+        let full_mask = |n: usize| {
+            let casts = frame
+                .meshes
+                .materials
+                .get(frame.meshes.draws[n].material as usize)
+                .is_none_or(|m| m.shadows.cast);
+            crate::render_visibility::CAMERA
+                | if shadow_view.is_some() && casts {
+                    crate::render_visibility::SHADOW
+                } else {
+                    0
+                }
+        };
+        let mask_of = |n: usize| {
+            if stable {
+                full_mask(n)
+            } else {
+                visibility.masks[n]
+            }
+        };
+        let tail_mask = if stable {
+            crate::render_visibility::CAMERA
+                | if shadow_view.is_some() {
+                    crate::render_visibility::SHADOW
+                } else {
+                    0
+                }
+        } else {
+            visibility.tail
+        };
         let geometry_uploads = self.stats.geometry_uploads;
         let instance_uploads = self.stats.instance_uploads;
         self.stats = Stats {
@@ -765,19 +851,19 @@ impl Gpu {
                     }
                 }),
                 c.is_some_and(|c| c.color.is_some()),
-                visibility.masks[n],
+                mask_of(n),
             )
         };
         let coordinates_compatible =
             self.reconstruct_coordinates && frame.meshes.reconstructed_coordinates_compatible();
         for (n, draw) in frame.meshes.draws.iter().enumerate() {
-            if draw.shared && visibility.masks[n] == 0 {
+            if draw.shared && mask_of(n) == 0 {
                 continue;
             }
             // Only commute disjoint shared draws, across at most32 neighbours.
             // Legacy draws are barriers; stable order retains all depth ties.
             let mut at = self.order.len();
-            if visibility.stats.enabled && draw.shared && visibility.masks[n] != 0 {
+            if visibility.stats.enabled && draw.shared && mask_of(n) != 0 {
                 for p in (self.order.len().saturating_sub(32)..self.order.len()).rev() {
                     let previous = self.order[p];
                     if !frame.meshes.draws[previous].shared {
@@ -787,7 +873,11 @@ impl Gpu {
                         at = p + 1;
                         break;
                     }
-                    if !visibility.independent(n, previous) {
+                    if !(if stable {
+                        visibility.world_disjoint(frame, n, previous)
+                    } else {
+                        visibility.independent(n, previous)
+                    }) {
                         break;
                     }
                 }
@@ -800,7 +890,7 @@ impl Gpu {
             let transparent = frame.meshes.source.assets[draw.asset]
                 .material
                 .transparent();
-            let mask = visibility.masks[n]
+            let mask = mask_of(n)
                 & if transparent {
                     crate::render_visibility::CAMERA
                 } else {
@@ -1315,7 +1405,9 @@ impl Gpu {
             } else {
                 self.stats.detailed_triangles += geometry.triangles;
             }
-            used.insert(key);
+            if batches.last().is_none_or(|l: &Batch| l.key != key) {
+                used.insert(key);
+            }
             let start = instances.len();
             self.source_ids.push(n);
             instances.push(Instance {
@@ -1366,7 +1458,7 @@ impl Gpu {
                 };
                 let material = vertices[at as usize].material as usize;
                 let transparent = frame.meshes.materials[material].transparent();
-                let mask = visibility.tail
+                let mask = tail_mask
                     & if transparent {
                         crate::render_visibility::CAMERA
                     } else {
@@ -1375,7 +1467,7 @@ impl Gpu {
                 legacy(&mut self.commands, false, at..at + 3, mask, transparent);
             }
         } else {
-            legacy(&mut self.commands, false, tail, visibility.tail, false);
+            legacy(&mut self.commands, false, tail, tail_mask, false);
         }
         if instances != self.instances
             || batches != self.shadow_batches
@@ -1440,6 +1532,49 @@ impl Gpu {
         }
         self.scratch = std::mem::replace(&mut self.instances, instances);
         self.batches = batches;
+        self.cull.deactivate();
+        self.stable_key = None;
+        if stable && self.instance_pages.len() == 1 {
+            let jobs: Vec<_> = self
+                .batches
+                .iter()
+                .map(|b| {
+                    let pages = &self.geometry[&b.key].pages;
+                    let template = (pages.len() == 1)
+                        .then(|| visibility.local_bounds(self.source_ids[b.instances.start]))
+                        .flatten()
+                        .map(|(lo, hi)| crate::render_cull::Job {
+                            start: 0,
+                            count: 0,
+                            vertices: pages[0].count,
+                            indexed: u32::from(pages[0].indices.is_some()),
+                            lo: [lo[0], lo[1], lo[2], 0.],
+                            hi: [hi[0], hi[1], hi[2], 0.],
+                        });
+                    (b.instances.clone(), template)
+                })
+                .collect();
+            if self.cull.build(
+                device,
+                queue,
+                &self.instance_pages[0],
+                self.instances.len(),
+                jobs.into_iter(),
+            ) {
+                let vp =
+                    crate::picking::view_projection_clip(&frame.camera, width, height, frame.clip);
+                self.cull.update(queue, vp, shadow_view);
+                self.stable_key = stable_key;
+                self.stable_plan.clear();
+                self.stable_plan.extend(
+                    selected
+                        .plan
+                        .iter()
+                        .map(|c| (c.level, c.color, c.geometric)),
+                );
+            }
+        }
+        self.stats.gpu_cull = self.cull.stats.clone();
         if let Some(micro) = &mut self.microgeometry {
             micro.finish(device, queue)?;
             self.stats.microgeometry = micro.stats.clone();
@@ -1472,6 +1607,9 @@ impl Gpu {
         self.legacy_occluders.clear();
         self.occlusion_bounds.clear();
         self.occlusion_jobs.clear();
+        if self.cull.active() {
+            return;
+        }
         // Spend at most1/64 of candidate instance geometry on depth seeds when
         // the fixed budget is too small. A large seed must cost <=1/256 of that
         // work. Both paths draw CURRENT opaque geometry exactly; only the
@@ -2015,6 +2153,26 @@ impl Gpu {
                 }
             });
             let pages = &self.geometry[&batch.key].pages;
+            if let Command::Shared(index) = command
+                && let jobs = self.cull.jobs(*index)
+                && !jobs.is_empty()
+            {
+                let page = &pages[0];
+                pass.set_vertex_buffer(0, page.vertices.slice(..));
+                if let Some(indices) = &page.indices {
+                    pass.set_index_buffer(indices.buffer.slice(..), indices.format);
+                }
+                for job in jobs {
+                    let (instances, args, offset) = self.cull.job(job, shadow);
+                    pass.set_vertex_buffer(1, instances);
+                    if page.indices.is_some() {
+                        pass.draw_indexed_indirect(args, offset);
+                    } else {
+                        pass.draw_indirect(args, offset);
+                    }
+                }
+                continue;
+            }
             if !shadow && !transparent && self.regions.stats.active {
                 let Command::Shared(index) = command else {
                     unreachable!()

@@ -2392,6 +2392,7 @@ impl Renderer {
                 }
             }
         }
+        self.instanced.cull.encode(&mut encoder);
         self.instanced.encode_occlusion(
             &mut encoder,
             &self.bind_group,

@@ -178,6 +178,7 @@ mod screen_occlusion;
 pub mod viewport_performance;
 
 mod render_occlusion;
+mod render_cull;
 pub mod surfaces;
 
 pub mod character_editor;
