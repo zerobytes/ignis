@@ -1,4 +1,4 @@
-# Programas de habilidade — Marcos 2, 5 a 27 (cena 147, programas versão 20)
+# Programas de habilidade — Marcos 2, 5 a 27 (cena 147, programas versão 21)
 
 Este é o contrato implementado da camada L4 do [design de habilidades](design/abilities-architecture.md).
 Uma habilidade, um uso de item, um perigo ou uma interação são o mesmo objeto: um **programa**,
@@ -897,7 +897,7 @@ ali e o ator cai.
 |---|---|
 | `pull {ticks, stop_distance = 1}` | Gancho: linha reta até ficar em pé no ponto de entrega, `stop_distance` antes dele. Com valor negativo, passa do ponto e sobe na beirada |
 | `swing {ticks}` | Balanço: pêndulo sob o ponto de entrega (a âncora). Vai de onde o ator está, pelo fundo, até a mesma altura do outro lado, na direção da mira. Recusado (`swing_refused`) se a âncora não estiver acima |
-| `ride {ticks, offset = [0,0,0]}` | Montaria: o ator vai sentado em cima do primeiro alvo, mais `offset`. Acaba com `release`, quando o tempo passa ou quando a montaria morre ou sai |
+| `ride {ticks, offset = [0,0,0], steer = false}` | Montaria: o ator vai sentado em cima do primeiro alvo, mais `offset`. Acaba com `release`, quando o tempo passa ou quando a montaria morre ou sai. Com `steer` (versão 21), a entrada do jogador montado guia a montaria na velocidade de NPC dela (`npc.speed`, ou 3 m/s), escalada pela razão corrida/caminhada do jogador; sem entrada, a montaria para |
 | `release {}` | Encerra os movimentos de programa de quem se move: desmontar, soltar a corda, parar um avanço |
 
 O status ganha `gravity_multiplier` (0..2, o menor vale), que escala a gravidade e a queda máxima

@@ -1431,6 +1431,7 @@ impl Simulation {
                 }
             }
         }
+        let mut steered = Vec::new();
         for player in &self.players {
             if self.vitality.dead(player.actor) {
                 continue;
@@ -1456,6 +1457,13 @@ impl Simulation {
                 .sqrt()
                 .max(1.);
             let id = &self.scene.entities[self.actors.actors[player.actor] as usize].id;
+            // A steered ride: the input drives the mount; the rider is carried.
+            if let Some((mount, speed)) = self.steered_mount(id) {
+                let walk = player.locomotion.profile(Default::default()).speed.max(0.01);
+                let s = speed * profile.speed / walk;
+                steered.push((mount, glam::Vec3::new(drive.x / n * s, 0., drive.z / n * s)));
+                continue;
+            }
             if let Some(state) = self.character_controllers.get_mut(id) {
                 state.requested_velocity = [
                     movement.x / n * profile.speed,
@@ -1472,6 +1480,7 @@ impl Simulation {
                 true,
             );
         }
+        self.programs.steered = steered;
         for (a, &index) in self.actors.actors.iter().enumerate() {
             if !positions.contains_key(&self.scene.entities[index as usize].id) {
                 continue;
