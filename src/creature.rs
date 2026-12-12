@@ -72,6 +72,22 @@ pub struct Contact {
     /// Normalized cycle interval; start > end wraps through zero. [0, 1] is
     /// a full-cycle support (standing).
     pub stance: [f32; 2],
+    /// What touches the ground: the whole sole, or only the ball and toes
+    /// (heel raised, toes bent flat).
+    #[serde(default, skip_serializing_if = "Support::is_sole")]
+    pub support: Support,
+}
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Support {
+    #[default]
+    Sole,
+    Ball,
+}
+impl Support {
+    pub fn is_sole(&self) -> bool {
+        *self == Self::Sole
+    }
 }
 
 /// An in-place cycle used at a natural speed. Gaits are sorted by speed and
@@ -89,6 +105,10 @@ pub struct Gait {
     pub stride: f32,
     #[serde(default)]
     pub contacts: Vec<Contact>,
+    /// Only used while the actor moves in this mode (walk, sneak, run).
+    /// Gaits of the current mode replace the gaits without one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<crate::model::MovementMode>,
 }
 
 /// How the body turns toward its travel direction.
@@ -206,6 +226,9 @@ pub struct CompiledGait {
     pub stride: f32,
     /// (part index, stance interval).
     pub contacts: Vec<(usize, [f32; 2])>,
+    /// Ball support per contact.
+    pub ball: Vec<bool>,
+    pub mode: Option<crate::model::MovementMode>,
     /// Model-space effector position per contact, sampled over the cycle.
     pub tracks: Vec<Vec<Vec3>>,
 }
@@ -348,15 +371,21 @@ impl Document {
                 || !names.insert(&g.name)
                 || !bounded(g.speed, 0., 100.)
                 || (g.speed > 0. && !bounded(g.stride, 0.01, 100.))
-                || (i > 0 && g.speed <= self.gaits[i - 1].speed)
+                || (i == 0 && g.speed != 0.)
+                || self.gaits[..i]
+                    .iter()
+                    .rev()
+                    .find(|o| o.mode == g.mode)
+                    .is_some_and(|o| g.speed <= o.speed)
                 || g.contacts.len() > registry::MAX_SUPPORTS
             {
                 return Err(invalid(format!(
-                    "Gait {}: unique label, speeds ascending 0..100 m/s, moving gaits need stride 0.01..100 m",
+                    "Gait {}: unique label, first gait standing (speed 0), speeds ascending within a mode 0..100 m/s, moving gaits need stride 0.01..100 m",
                     g.name
                 )));
             }
             let mut contacts = Vec::with_capacity(g.contacts.len());
+            let mut ball = Vec::with_capacity(g.contacts.len());
             for c in &g.contacts {
                 let part = *ids
                     .get(&c.part)
@@ -372,7 +401,16 @@ impl Document {
                         g.name, c.part
                     )));
                 }
+                if c.support == Support::Ball
+                    && parts[part].limb.as_ref().is_none_or(|l| l.ball.is_none())
+                {
+                    return Err(invalid(format!(
+                        "Gait {}: ball support on {} needs toes bound on that limb",
+                        g.name, c.part
+                    )));
+                }
                 contacts.push((part, c.stance));
+                ball.push(c.support == Support::Ball);
             }
             gaits.push(CompiledGait {
                 name: g.name.clone(),
@@ -380,6 +418,8 @@ impl Document {
                 speed: g.speed,
                 stride: g.stride,
                 contacts,
+                ball,
+                mode: g.mode,
                 tracks: vec![],
             });
         }

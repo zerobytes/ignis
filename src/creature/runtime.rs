@@ -41,6 +41,8 @@ pub struct Input {
     /// World point to look at.
     pub look: Option<Vec3>,
     pub signals: BTreeMap<String, f32>,
+    /// Movement mode the actor is driven in; selects mode-specific gaits.
+    pub mode: crate::model::MovementMode,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -51,6 +53,10 @@ struct Foot {
     land: f32,
     /// Standing re-placement step: where it left and progress 0..1.
     shuffle: Option<(Vec3, f32)>,
+    /// The anchor is the ball of the foot (heel may be raised).
+    on_ball: bool,
+    /// Heel lift eased toward its goal, 0..1 of the limb's ball angle.
+    lift_heel: f32,
 }
 
 #[derive(Default)]
@@ -65,6 +71,8 @@ pub struct State {
     idle: f32,
     pelvis: f32,
     feet: Vec<Foot>,
+    /// Gait weights eased over time (mode switches blend instead of pop).
+    weights: Vec<f32>,
     behaviors: Vec<Vec<Box<dyn Any + Send>>>,
 }
 impl State {
@@ -144,6 +152,9 @@ fn stance(interval: [f32; 2], phase: f32) -> f32 {
     let t = (progress.min(span - progress) / EDGE).clamp(0., 1.);
     t * t * (3. - 2. * t)
 }
+/// IK goal of a limb: part, world effector position and normal, and the
+/// toe bend (model-space axis, angle) when standing on the ball.
+type Target = (usize, Vec3, Vec3, Option<(Vec3, f32)>);
 fn smooth(t: f32) -> f32 {
     let t = t.clamp(0., 1.);
     t * t * (3. - 2. * t)
@@ -235,25 +246,60 @@ pub fn animate(c: &Compiled, s: &mut State, input: &Input, ground: &mut impl Gro
 
     // -------------------------------------------------------------- gaits
     let n = c.gaits.len();
-    let mut weights = vec![0f32; n];
     let speed = s.speed;
-    let speeds: Vec<f32> = c.gaits.iter().map(|g| g.speed * k).collect();
-    if !input.grounded || speed <= speeds[0] {
-        weights[0] = 1.;
-    } else if speed >= speeds[n - 1] {
-        weights[n - 1] = 1.;
-    } else {
-        let i = speeds.windows(2).position(|w| speed < w[1]).unwrap();
-        // A standing gait hands over early: a slow walk is still a walk.
-        let span = if c.gaits[i].speed == 0. {
-            speeds[i + 1] * 0.4
-        } else {
-            speeds[i + 1] - speeds[i]
+    // Gaits of the current mode replace the modeless ones, separately for
+    // standing and moving gaits.
+    let eligible: Vec<usize> = {
+        let pick = |standing: bool| {
+            let group = |m: Option<crate::model::MovementMode>| {
+                (0..n)
+                    .filter(|&g| (c.gaits[g].speed == 0.) == standing && c.gaits[g].mode == m)
+                    .collect::<Vec<_>>()
+            };
+            let own = group(Some(input.mode));
+            if own.is_empty() { group(None) } else { own }
         };
-        let f = ((speed - speeds[i]) / span).min(1.);
-        weights[i] = 1. - f;
-        weights[i + 1] = f;
+        let mut e = pick(true);
+        if e.is_empty() {
+            e.push(0);
+        }
+        e.truncate(1);
+        e.extend(pick(false));
+        e
+    };
+    let mut goal = vec![0f32; n];
+    {
+        let m = eligible.len();
+        let speeds: Vec<f32> = eligible.iter().map(|&g| c.gaits[g].speed * k).collect();
+        if !input.grounded || speed <= speeds[0] || m == 1 {
+            goal[eligible[0]] = 1.;
+        } else if speed >= speeds[m - 1] {
+            goal[eligible[m - 1]] = 1.;
+        } else {
+            let i = speeds.windows(2).position(|w| speed < w[1]).unwrap();
+            // A standing gait hands over early: a slow walk is still a walk.
+            let span = if i == 0 {
+                speeds[1] * 0.4
+            } else {
+                speeds[i + 1] - speeds[i]
+            };
+            let f = ((speed - speeds[i]) / span).min(1.);
+            goal[eligible[i]] = 1. - f;
+            goal[eligible[i + 1]] = f;
+        }
     }
+    if s.weights.len() != n {
+        s.weights = goal.clone();
+    }
+    let ease = 1. - (-dt * 10.).exp();
+    for (w, g) in s.weights.iter_mut().zip(&goal) {
+        *w += (g - *w) * ease;
+        if *w < 0.002 {
+            *w = 0.;
+        }
+    }
+    let total: f32 = s.weights.iter().sum();
+    let weights: Vec<f32> = s.weights.iter().map(|w| w / total.max(1e-6)).collect();
     // Shared phase advances by ground distance over the blended stride, so
     // supports do not slide; cadence is capped above the fastest gait.
     let moving: f32 = (0..n)
@@ -317,7 +363,8 @@ pub fn animate(c: &Compiled, s: &mut State, input: &Input, ground: &mut impl Gro
     }
 
     // -------------------------------------------------------------- frame
-    let pace = speed / speeds[n - 1].max(0.001);
+    let fastest = c.gaits.iter().map(|g| g.speed).fold(0., f32::max) * k;
+    let pace = speed / fastest.max(0.001);
     let lean = (-s.turn / turning.rate_degrees.to_radians()).clamp(-1., 1.)
         * pace.min(1.)
         * turning.lean_degrees.to_radians();
@@ -390,7 +437,7 @@ pub fn animate(c: &Compiled, s: &mut State, input: &Input, ground: &mut impl Gro
     // -------------------------------------------------------------- supports
     let mut events = Vec::new();
     let mut limited = 0u32;
-    let mut targets: Vec<(usize, Vec3, Vec3)> = Vec::new();
+    let mut targets: Vec<Target> = Vec::new();
     let mut lower = 0f32;
     let globals = crate::avatar_ik::globals(rig, &locals);
     let standing: f32 = (0..n)
@@ -429,6 +476,17 @@ pub fn animate(c: &Compiled, s: &mut State, input: &Input, ground: &mut impl Gro
                     None => 0.,
                 };
         }
+        // Gaits asking this limb to stand on its ball (toes).
+        let wants_ball: f32 = c
+            .gaits
+            .iter()
+            .enumerate()
+            .filter(|(g, _)| weights[*g] > 0.)
+            .filter_map(|(g, gait)| {
+                let ci = gait.contacts.iter().position(|(p, _)| *p == pi)?;
+                gait.ball[ci].then_some(weights[g])
+            })
+            .sum();
         let tip = limb.chain.bones[2] as usize;
         let tip_m = globals[tip].transform_point3(Vec3::ZERO);
         let tip_w = world.transform_point3(tip_m);
@@ -462,8 +520,10 @@ pub fn animate(c: &Compiled, s: &mut State, input: &Input, ground: &mut impl Gro
                 let to = goal.map_or(tip_w, |g| g.0);
                 let arc = 0.07 * k * (std::f32::consts::PI * t).sin();
                 let target = from.lerp(to, smooth(t)) + Vec3::Y * arc;
-                targets.push((pi, target, animated_normal));
+                targets.push((pi, target, animated_normal, None));
                 foot.shuffle = (t < 1.).then_some((from, t));
+                foot.on_ball = false;
+                foot.lift_heel = 0.;
                 if t >= 1. {
                     foot.anchor = goal.map(|g| (g.1, g.2));
                     if let Some((_, p, _)) = goal {
@@ -482,54 +542,102 @@ pub fn animate(c: &Compiled, s: &mut State, input: &Input, ground: &mut impl Gro
             foot.shuffle = None;
         }
         if weight >= 0.5 {
-            // Planted: hold a world support, revalidated every frame.
+            // Planted: hold a world support, revalidated every frame. A limb
+            // with toes may stand on its ball: when the gait asks for it, or
+            // when the whole sole does not fit (a short ledge).
+            let ball_w = limb
+                .ball
+                .map(|b| world.transform_point3(globals[tip].transform_point3(b)));
+            let reference = |on_ball: bool| {
+                if on_ball {
+                    ball_w.unwrap_or(tip_w)
+                } else {
+                    tip_w
+                }
+            };
             let held = foot.anchor.and_then(|(p, _)| {
                 let (q, n) = probe(&mut query, p)?;
-                (q.distance(p) < 0.04 * k
-                    && Vec3::new(tip_w.x - p.x, 0., tip_w.z - p.z).length() < reach)
+                let r = reference(foot.on_ball);
+                (foot.on_ball == (wants_ball >= 0.5 && ball_w.is_some())
+                    && q.distance(p) < 0.04 * k
+                    && Vec3::new(r.x - p.x, 0., r.z - p.z).length() < reach)
                     .then_some((p, n))
             });
-            let support = held.or_else(|| {
-                // Foothold search: the whole sole must rest on one surface.
-                // Nudge the touchdown along the travel line (off a step
-                // edge, away from a riser) before giving up.
-                let outline: Vec<Vec3> = if limb.sole.is_empty() {
-                    let along = forward_w * (limb.footprint[1] * 0.5 * k);
-                    let across = right_w * (limb.footprint[0] * 0.5 * k);
-                    vec![along, -along, across, -across]
-                } else {
-                    limb.sole
-                        .iter()
-                        .map(|q| {
-                            let w =
-                                world.transform_point3(globals[tip].transform_point3(*q)) - tip_w;
-                            Vec3::new(w.x, 0., w.z)
-                        })
-                        .collect()
-                };
-                let mut fallback = None;
-                for shift in [0., -0.04, 0.04, -0.08, 0.08, -0.12, 0.12, -0.16] {
-                    let at = tip_w + forward_w * (shift * k);
-                    let Some((p, n)) = probe(&mut query, at) else {
-                        continue;
+            let found = match held {
+                Some(h) => Some((h, foot.on_ball)),
+                None => {
+                    // Outline of the supporting sole as it will be placed:
+                    // flat on the ground (toes flat when on the ball),
+                    // relative to the anchor point.
+                    let tip_rot = globals[tip].to_scale_rotation_translation().1;
+                    let na = Vec3::from(limb.chain.normal_axis);
+                    let up_m = inverse.transform_vector3(Vec3::Y).normalize_or_zero();
+                    let level = Quat::from_rotation_arc((tip_rot * na).normalize(), up_m) * tip_rot;
+                    let to_tip = globals[tip].inverse();
+                    let outline = |toe_only: bool| -> Vec<Vec3> {
+                        if limb.sole.is_empty() {
+                            let along = forward_w * (limb.footprint[1] * 0.5 * k);
+                            let across = right_w * (limb.footprint[0] * 0.5 * k);
+                            return vec![along, -along, across, -across];
+                        }
+                        let origin = if toe_only {
+                            limb.ball.unwrap_or(Vec3::ZERO)
+                        } else {
+                            Vec3::ZERO
+                        };
+                        limb.sole
+                            .iter()
+                            .filter(|q| !toe_only || q.toe)
+                            .map(|q| {
+                                let e = to_tip.transform_point3(
+                                    globals[q.bone as usize].transform_point3(q.local),
+                                );
+                                let w = world.transform_vector3(level * (e - origin));
+                                Vec3::new(w.x, 0., w.z)
+                            })
+                            .collect()
                     };
-                    if (p.y + sole - tip_w.y).abs() > step {
-                        continue;
+                    let modes: &[bool] = match (ball_w.is_some(), wants_ball >= 0.5) {
+                        (false, _) => &[false],
+                        (true, true) => &[true, false],
+                        (true, false) => &[false, true],
+                    };
+                    let mut fallback = None;
+                    let mut found = None;
+                    'search: for &on_ball in modes {
+                        let origin = reference(on_ball);
+                        let shape = outline(on_ball);
+                        // Foothold search: the supporting sole must rest on
+                        // one surface. Nudge the touchdown along the travel
+                        // line (off an edge, away from a riser) first.
+                        for shift in [
+                            0., -0.03, 0.03, -0.06, 0.06, -0.09, 0.09, -0.12, 0.12, -0.16,
+                        ] {
+                            let at = origin + forward_w * (shift * k);
+                            let Some((p, n)) = probe(&mut query, at) else {
+                                continue;
+                            };
+                            if (p.y + sole - tip_w.y).abs() > step {
+                                continue;
+                            }
+                            fallback.get_or_insert(((p, n), on_ball));
+                            let flat = shape.iter().all(|o| {
+                                probe(&mut query, p + *o).is_some_and(|(q, m)| {
+                                    m.dot(n) > 0.9 && n.dot(q - p).abs() < 0.015 * k
+                                })
+                            });
+                            if flat {
+                                found = Some(((p, n), on_ball));
+                                break 'search;
+                            }
+                        }
                     }
-                    fallback.get_or_insert((p, n));
-                    let flat = outline.iter().all(|o| {
-                        probe(&mut query, p + *o)
-                            .is_some_and(|(q, m)| m.dot(n) > 0.9 && n.dot(q - p).abs() < 0.015 * k)
-                    });
-                    if flat {
-                        return Some((p, n));
-                    }
+                    // No clean foothold: stand on the best one; contact
+                    // resolution below keeps the sole out of the geometry.
+                    found.or(fallback)
                 }
-                // No clean foothold: stand on the best one; contact
-                // resolution below keeps the sole out of the geometry.
-                fallback
-            });
-            if let Some((p, _)) = support
+            };
+            if let Some(((p, _), _)) = found
                 && foot.anchor.is_none()
             {
                 events.push(Event {
@@ -538,11 +646,69 @@ pub fn animate(c: &Compiled, s: &mut State, input: &Input, ground: &mut impl Gro
                     speed,
                 });
             }
-            foot.anchor = support;
-            if let Some((p, n)) = support {
+            foot.anchor = found.map(|f| f.0);
+            if let Some(((p, n), on_ball)) = found {
+                if on_ball != foot.on_ball {
+                    foot.lift_heel = 0.;
+                }
+                foot.on_ball = on_ball;
                 foot.lift = p.y - input.base.y;
                 let edge = smooth((weight - 0.5) * 2.);
-                let target = p + n * sole;
+                let (target, normal, bend) = match (on_ball, limb.ball) {
+                    (true, Some(b)) => {
+                        // Heel raised about the ball line; toes bent back
+                        // flat on the ground.
+                        foot.lift_heel += (1. - foot.lift_heel) * (1. - (-dt * 8.).exp());
+                        let mut theta = limb.ball_degrees.to_radians() * foot.lift_heel;
+                        let na = Vec3::from(limb.chain.normal_axis);
+                        let rot = globals[tip].to_scale_rotation_translation().1;
+                        let n_m = inverse.transform_vector3(n).normalize_or_zero();
+                        let flat_rot = Quat::from_rotation_arc((rot * na).normalize(), n_m) * rot;
+                        let bv = flat_rot * b;
+                        let ahead = (bv - n_m * n_m.dot(bv)).normalize_or_zero();
+                        let axis = n_m.cross(ahead).normalize_or_zero();
+                        let p_m = inverse.transform_point3(p);
+                        // Lift the heel further while it would cut into what
+                        // is behind the ball (the previous slat, a step).
+                        let to_tip = globals[tip].inverse();
+                        let heel: Vec<Vec3> = limb
+                            .sole
+                            .iter()
+                            .filter(|q| !q.toe)
+                            .map(|q| {
+                                to_tip.transform_point3(
+                                    globals[q.bone as usize].transform_point3(q.local),
+                                )
+                            })
+                            .collect();
+                        while theta < 75f32.to_radians() {
+                            let raised = Quat::from_axis_angle(axis, theta) * flat_rot;
+                            let clear = heel.iter().all(|e| {
+                                let w = world.transform_point3(p_m + raised * (*e - b));
+                                probe(&mut query, w).is_none_or(|(q, _)| q.y < w.y - 0.003 * k)
+                            });
+                            if clear {
+                                break;
+                            }
+                            theta += 5f32.to_radians();
+                        }
+                        let raised = Quat::from_axis_angle(axis, theta) * flat_rot;
+                        let ankle = p_m - raised * b;
+                        (
+                            world.transform_point3(ankle),
+                            world.transform_vector3(raised * na).normalize_or_zero(),
+                            (axis != Vec3::ZERO).then_some((axis, theta)),
+                        )
+                    }
+                    _ => {
+                        foot.lift_heel = 0.;
+                        (
+                            p + n * sole,
+                            animated_normal.lerp(n, edge).normalize_or_zero(),
+                            None,
+                        )
+                    }
+                };
                 // Lower the pelvis only as much as this leg needs to reach.
                 let [a, b, _] = limb.chain.bones.map(|i| {
                     world.transform_point3(globals[i as usize].transform_point3(Vec3::ZERO))
@@ -554,8 +720,7 @@ pub fn animate(c: &Compiled, s: &mut State, input: &Input, ground: &mut impl Gro
                 let drop = (a.y - target.y) - (length * length - reach_h * reach_h).sqrt();
                 // A committed foot must reach its ground: lower fully.
                 lower = lower.min(-drop.clamp(0., step) * edge.max(0.85));
-                let normal = animated_normal.lerp(n, edge).normalize_or_zero();
-                targets.push((pi, target, normal));
+                targets.push((pi, target, normal, bend));
             }
         } else {
             foot.anchor = None;
@@ -594,7 +759,7 @@ pub fn animate(c: &Compiled, s: &mut State, input: &Input, ground: &mut impl Gro
                 }
             }
             if target.distance(tip_w) > 0.0005 {
-                targets.push((pi, target, animated_normal));
+                targets.push((pi, target, animated_normal, None));
             }
         }
     }
@@ -610,7 +775,7 @@ pub fn animate(c: &Compiled, s: &mut State, input: &Input, ground: &mut impl Gro
     }
 
     // -------------------------------------------------------------- IK
-    for (pi, target, normal) in targets {
+    for (pi, target, normal, bend) in targets {
         let limb = c.parts[pi].limb.as_ref().unwrap();
         let g = crate::avatar_ik::globals(rig, &locals);
         let tip = g[limb.chain.bones[2] as usize].transform_point3(Vec3::ZERO);
@@ -623,6 +788,15 @@ pub fn animate(c: &Compiled, s: &mut State, input: &Input, ground: &mut impl Gro
         let n = inverse.transform_vector3(normal).normalize_or_zero();
         if n == Vec3::ZERO || !crate::avatar_ik::solve(rig, &mut locals, &limb.chain, goal, n) {
             limited += 1;
+        }
+        // Standing on the ball: the toes bend back by the heel lift.
+        if let Some((axis, theta)) = bend {
+            let g = crate::avatar_ik::globals(rig, &locals);
+            let back = Quat::from_axis_angle(axis, -theta);
+            for &t in &limb.toes {
+                let q = g[t as usize].to_scale_rotation_translation().1;
+                crate::avatar_ik::set_global_rotation(rig, &mut locals, t as usize, back * q);
+            }
         }
     }
 
@@ -643,18 +817,23 @@ pub fn animate(c: &Compiled, s: &mut State, input: &Input, ground: &mut impl Gro
             let g = crate::avatar_ik::globals(rig, &locals);
             let mut deepest = 0f32;
             gap = f32::INFINITY;
+            let on_ball = s.feet[slot].on_ball;
+            let mut low = f32::INFINITY;
             for q in &limb.sole {
-                let w = world.transform_point3(g[tip].transform_point3(*q));
+                let w = world.transform_point3(g[q.bone as usize].transform_point3(q.local));
                 let from = Vec3::new(w.x, input.base.y.max(w.y) + step + 0.3 * k, w.z);
                 if let Some((hit, _)) = ground.probe(from, from.y - w.y + step + 0.3 * k) {
                     gap = gap.min(w.y - hit.y);
+                    if !on_ball || q.toe {
+                        low = low.min(w.y - hit.y);
+                    }
                     deepest = deepest.max(hit.y - w.y);
                 }
             }
             // A planted sole also settles onto its ground when it hovers.
             let planted = s.feet[slot].anchor.is_some();
-            let settle = if planted && gap.is_finite() && gap > 0.003 * k {
-                -gap.min(0.04 * k)
+            let settle = if planted && low.is_finite() && low > 0.003 * k {
+                -low.min(0.04 * k)
             } else {
                 0.
             };
@@ -675,6 +854,7 @@ pub fn animate(c: &Compiled, s: &mut State, input: &Input, ground: &mut impl Gro
             contacts.push(serde_json::json!({
                 "part": c.parts[pi].id,
                 "planted": s.feet[slot].anchor.is_some(),
+                "on_ball": s.feet[slot].on_ball,
                 "gap": gap,
             }));
         }

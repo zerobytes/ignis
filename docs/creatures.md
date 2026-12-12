@@ -35,7 +35,18 @@ criatura não usa `avatar`: a criatura substitui a caixa e a apresentação anti
 - `limb` tem três ossos (raiz, meio, ponta) e `role` `support`, `free` ou `wing`.
   O lado de dobra (`pole`), a altura da sola e o eixo normal saem da pose de
   repouso; `footprint`, `clearance`, `reach` e `step` são ajustáveis.
-- Marchas (`gaits`) em velocidade crescente; a primeira com `speed: 0` é a
+- `toes` (opcional) lista os ossos que dobram juntos na bola do pé (o primeiro
+  segmento de cada dedo, ou um osso só). Com eles o membro pode se apoiar na
+  ponta: o calcanhar sobe `ball_degrees` (padrão 40) em torno da linha da bola
+  e os dedos dobram de volta, rentes ao chão. A sola é dividida em calcanhar e
+  ponta, cada ponto no espaço do osso que o carrega.
+- Um contato de marcha pode pedir `"support": "ball"` (andar ou ficar na ponta
+  dos pés). Sem pedido, o pé usa a ponta sozinho quando a sola inteira não cabe
+  num piso (beirada curta, ripa estreita); o calcanhar sobe o quanto precisar
+  para não bater no que está atrás.
+- `mode` (`walk`, `sneak`, `run`) restringe uma marcha ao modo em que o ator se
+  move; as marchas do modo atual substituem as sem modo, e a troca é suave.
+- Marchas (`gaits`) em velocidade crescente dentro de cada modo; a primeira com `speed: 0` é a
   postura parada. `stride` é a distância de um ciclo; `contacts` diz em que
   fração do ciclo cada membro de apoio está no chão.
 - A validação recusa ossos que não descendem do pai, ossos repetidos entre
