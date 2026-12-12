@@ -18,6 +18,7 @@ mod scene_documents;
 pub use scene_documents::SceneDocument;
 mod listeners;
 mod wind;
+mod creature;
 pub use listeners::Listener;
 use std::{
     io::{BufReader, BufWriter, Read, Write},
@@ -708,6 +709,7 @@ impl Service {
             Command::Particles { operation } => self.particles_command(operation)?,
             Command::Material { operation } => self.material_command(operation)?,
             Command::Wind { operation } => self.wind_command(operation)?,
+            Command::Creature { operation } => self.creature_command(operation)?,
             Command::OpenWindow { editor } => {
                 if self.window_used {
                     return Err(invalid(

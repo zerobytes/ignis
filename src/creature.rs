@@ -8,6 +8,8 @@
 //! The pipeline is presentation only: it reads physical state and the ground,
 //! never moves a body and never feeds simulation.
 pub mod behaviors;
+pub mod gltf;
+pub mod proportions;
 pub mod registry;
 pub mod runtime;
 
@@ -562,6 +564,24 @@ pub enum Operation {
     },
     Remove {
         id: String,
+    },
+    /// Import a skinned glTF (.glb/.gltf) as a mesh asset with its rig,
+    /// weights and animations (resampled at the tick, keys reduced to
+    /// `tolerance_degrees`, default 0.5). Replaces an asset of the same id.
+    ImportGltf {
+        path: String,
+        asset: String,
+        #[serde(default)]
+        tolerance_degrees: Option<f32>,
+    },
+    /// Derive a new body from a creature by scaling the length and girth of
+    /// its parts (races by proportion). Writes the new asset(s) and a copy of
+    /// the creature document bound to them.
+    Derive {
+        creature: String,
+        id: String,
+        asset: String,
+        proportions: proportions::Proportions,
     },
     /// Last presentation state of an actor: gaits, phase, planted supports.
     Report {

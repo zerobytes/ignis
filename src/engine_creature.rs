@@ -28,6 +28,16 @@ fn signature(document: &Arc<Document>, assets: &[crate::meshes::Asset]) -> Signa
 }
 
 impl Engine {
+    /// Adds or replaces an imported character asset (an undoable scene edit).
+    pub(crate) fn put_creature_asset(&mut self, asset: crate::meshes::Asset) -> Result<()> {
+        if self.playing || self.planet_active() {
+            return Err(invalid("Pause the ordinary scene before importing assets"));
+        }
+        self.apply_edits(std::iter::once(SceneEdit::Mesh {
+            edit: crate::meshes::Edit::PutAsset { asset },
+        }))?;
+        Ok(())
+    }
     pub(crate) fn creature_command(&mut self, operation: &Op) -> Result<Value> {
         match operation {
             Op::Inspect => {
@@ -93,6 +103,59 @@ impl Engine {
                 }))?;
                 Ok(json!({"removed": id, "revision": self.revision}))
             }
+            Op::Derive {
+                creature,
+                id,
+                asset,
+                proportions,
+            } => {
+                if self.playing || self.planet_active() {
+                    return Err(invalid(
+                        "Pause the ordinary scene before authoring creatures",
+                    ));
+                }
+                let source = self
+                    .scene
+                    .creatures
+                    .iter()
+                    .find(|c| c.id == *creature)
+                    .ok_or_else(|| invalid(format!("Unknown creature {creature}")))?;
+                let compiled = source.compile(&self.scene.meshes.assets)?;
+                let derived = crate::creature::proportions::derive(
+                    &compiled,
+                    &self.scene.meshes.assets,
+                    id,
+                    asset,
+                    proportions,
+                )?;
+                derived.document.compile(
+                    &derived
+                        .assets
+                        .iter()
+                        .chain(&self.scene.meshes.assets)
+                        .cloned()
+                        .collect::<Vec<_>>(),
+                )?;
+                let ids: Vec<String> = derived.assets.iter().map(|a| a.id.clone()).collect();
+                let height = derived.document.reference_height;
+                let mut edits: Vec<SceneEdit> = derived
+                    .assets
+                    .into_iter()
+                    .map(|asset| SceneEdit::Mesh {
+                        edit: crate::meshes::Edit::PutAsset { asset },
+                    })
+                    .collect();
+                edits.push(SceneEdit::PutCreature {
+                    document: Arc::new(derived.document),
+                });
+                self.apply_edits(edits.into_iter())?;
+                Ok(
+                    json!({"creature": id, "assets": ids, "reference_height": height, "revision": self.revision}),
+                )
+            }
+            Op::ImportGltf { .. } => Err(invalid(
+                "glTF import reads project files: use the editor service",
+            )),
             Op::Report { entity } => {
                 // Drawing a frame advances the presentation to this tick.
                 let _ = self.render_frame();

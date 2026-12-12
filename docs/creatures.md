@@ -62,6 +62,8 @@ criatura não usa `avatar`: a criatura substitui a caixa e a apresentação anti
 | `rig_summary` | hierarquia, posições de repouso e lados do rig de um asset |
 | `validate` | compila um documento sem mudar a cena |
 | `put` / `remove` | edição de cena com desfazer |
+| `import_gltf` | importa um `.glb`/`.gltf` com pele: malha, rig, pesos e animações (reamostradas no tick, chaves reduzidas por `tolerance_degrees`) |
+| `derive` | raça por proporção: nova criatura escalando `length` e `girth` de cada parte, mais `scale` geral |
 | `report` | estado atual de um ator: marchas, fase, pés plantados, folga de cada sola ao chão (`contacts`), eventos de passo |
 
 Fluxo pensado para IA: `rig_summary` → `template` → preencher os ossos →
@@ -90,10 +92,37 @@ Fluxo pensado para IA: `rig_summary` → `template` → preencher os ossos →
 Comportamentos e tipos de parte são registros nomeados
 (`creature::registry::register`), como os programas.
 
+## Importar personagens (glTF)
+
+`import_gltf {path, asset}` lê a primeira pele do arquivo. A pose de ligação
+vira a pose de repouso; escala na hierarquia (armaduras em 0,01, comuns em
+exportações) é retirada porque os ossos são rígidos, sem mudar o resultado da
+pele. Animações são amostradas a 60 Hz e só ficam as chaves que a
+interpolação linear não reproduz dentro da tolerância. O chão do modelo vai
+para y = 0. Depois: `rig_summary` no asset, `template`, ligar os ossos,
+`validate`, `put`. O glTF olha para +Z; ajuste `orientation` do documento se
+o rig não olhar para −Z.
+
+## Raças por proporção
+
+`derive {creature, id, asset, proportions}` gera um corpo novo a partir de uma
+criatura: cada parte semântica recebe `length` (ao longo dos ossos) e `girth`
+(espessura), e `scale` aplica um fator geral. A malha é deformada osso a osso
+pelos pesos, a pose de repouso e as translações dos clipes são esticadas no
+espaço do pai, e os anexos (olhos) acompanham o osso. O resultado é um asset
+comum com rig rígido e uma cópia do documento ligada a ele, com
+`reference_height` recalculada. A caixa física do ator define a altura em que
+a criatura é desenhada: use a `reference_height` derivada como altura do ator.
+
+Exemplos usados na demo, a partir do humano: elfo (`scale` 1,06; pernas 1,1 de
+comprimento e 0,85 de espessura), anão (`scale` 0,78; pernas 0,72 e 1,35;
+tronco 1,4 de espessura; pescoço 0,6), orc (`scale` 1,1; braços 1,12 e 1,4;
+tronco 1,35; pescoço 0,7 e 1,5). `girth` engorda carne e osso juntos; formas
+finas (músculo, orelha pontuda, presas) pedem morfos ou partes próprias.
+
 ## Limites desta etapa
 
-- Clipes ainda são os procedurais do jogo; importar clipes (glTF/BVH) é a
-  próxima etapa, junto com o quadrúpede.
+- Importação só de glTF (sem BVH/FBX); o quadrúpede é a próxima etapa.
 - A apresentação antiga (`avatar`, IK de `avatar_support`) segue para quem não
   usa criatura; será removida quando os jogos migrarem.
 - Escalada, transpor muro e equilíbrio ficam para a etapa de ações de
