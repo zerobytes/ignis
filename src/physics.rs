@@ -1259,6 +1259,7 @@ impl Simulation {
         let at = self.tick_profile.record(0, at);
         self.step_influence();
         self.step_programs();
+        self.influence_breaks();
         let at = self.tick_profile.record(1, at);
         let at = self.extension_systems(crate::extensions::SystemPhase::AfterPrograms, at);
         if !self.routines.is_empty() {
