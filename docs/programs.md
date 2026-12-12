@@ -1,4 +1,4 @@
-# Programas de habilidade — Marcos 2, 5 a 27 (cena 142, programas versão 17)
+# Programas de habilidade — Marcos 2, 5 a 27 (cena 142, programas versão 18)
 
 Este é o contrato implementado da camada L4 do [design de habilidades](design/abilities-architecture.md).
 Uma habilidade, um uso de item, um perigo ou uma interação são o mesmo objeto: um **programa**,
@@ -1468,6 +1468,12 @@ o mundo só lê (posição, velocidade, frente, socket, memória e raycast). `na
 - `feixe`: canal acompanhado, guiado pela câmera com `aim`.
 
 `python3 scripts/show_demo.py aim` roda a demo (`--check` sem janela).
+
+## Componentes de entidade (versão 18)
+
+O filtro de consulta `component` seleciona só quem tem o componente, e o efeito
+`component {component, value?}` põe ou tira um componente em cada alvo. Contrato em
+[components.md](components.md).
 
 ## MCP
 

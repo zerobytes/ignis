@@ -174,6 +174,10 @@ pub enum Command {
     Mechanics {
         operation: Box<crate::mechanics::Operation>,
     },
+    /// Registered entity components: kinds, inspection, runtime set and remove.
+    Components {
+        operation: Box<crate::components::Operation>,
+    },
     /// Granular stones: many convex bodies with contact, stacking and removal.
     Granular {
         operation: Box<crate::granular::document::Operation>,
@@ -1140,6 +1144,8 @@ mod creature;
 
 #[path = "engine_mechanics.rs"]
 mod mechanics;
+#[path = "engine_components.rs"]
+mod components;
 #[path = "engine_granular.rs"]
 mod granular;
 #[path = "engine_earthwork.rs"]
@@ -3167,6 +3173,9 @@ impl Engine {
         if let Command::Mechanics { operation } = &request.command {
             return self.mechanics_command(operation);
         }
+        if let Command::Components { operation } = &request.command {
+            return self.components_command(operation);
+        }
         if let Command::Granular { operation } = &request.command {
             return self.granular_command(operation);
         }
@@ -4579,6 +4588,9 @@ impl Engine {
             Command::Wind { .. } => unreachable!("wind command handled before dispatch"),
             Command::Creature { .. } => unreachable!("creature command handled before dispatch"),
             Command::Mechanics { .. } => unreachable!("mechanics command handled before dispatch"),
+            Command::Components { .. } => {
+                unreachable!("components command handled before dispatch")
+            }
             Command::Granular { .. } => unreachable!("granular command handled before dispatch"),
             Command::Earthwork { .. } => unreachable!("earthwork command handled before dispatch"),
             Command::Rocks { .. } => unreachable!("rocks command handled before dispatch"),
