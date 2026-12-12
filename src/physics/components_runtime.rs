@@ -83,4 +83,15 @@ impl Simulation {
         action.validate(&self.mechanics.document, self.definitions())?;
         self.queue_mechanics(action)
     }
+    /// Mechanics events (impacts, media, ropes, links) with a sequence after
+    /// `after`, oldest first: what a game system listens to. Keep the last
+    /// sequence read in a component so replays read the same events.
+    pub fn mechanics_events_after(&self, after: u64) -> Vec<crate::mechanics::Event> {
+        self.mechanics
+            .events
+            .iter()
+            .filter(|e| e.sequence > after)
+            .cloned()
+            .collect()
+    }
 }
