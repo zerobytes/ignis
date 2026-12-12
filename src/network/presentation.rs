@@ -28,7 +28,17 @@ pub fn empty(camera: Camera, light: Light) -> RenderFrame {
         selection_mesh: None,
     }
 }
-pub fn update(state: &State, frame: &mut RenderFrame, camera: Option<&Camera>) -> Result<()> {
+pub fn update(
+    state: &State,
+    frame: &mut RenderFrame,
+    camera: Option<&Camera>,
+    held: Option<crate::physics::Input>,
+) -> Result<()> {
+    let predicted = state.predicted_offset(held);
+    let place = |id: u64, p: [f32; 3]| match predicted {
+        Some((owner, d)) if owner == id => [p[0] + d[0], p[1], p[2] + d[2]],
+        _ => p,
+    };
     let content = state
         .content
         .as_ref()
@@ -39,7 +49,9 @@ pub fn update(state: &State, frame: &mut RenderFrame, camera: Option<&Camera>) -
         .ok_or_else(|| invalid("Remote baseline is not ready"))?;
     frame.camera = camera.unwrap_or(&content.camera).clone();
     frame.light = content.light.clone();
-    frame.particles.update(&content.particles, tick);
+    frame
+        .particles
+        .update(state.cue_particles.as_ref().unwrap_or(&content.particles), tick);
     frame.distant_meshes = content.distant_meshes.clone();
     frame.meshes.update_filtered(
         &content.meshes,
@@ -53,7 +65,7 @@ pub fn update(state: &State, frame: &mut RenderFrame, camera: Option<&Camera>) -
                 .replica
                 .actors()
                 .get(&id)
-                .map(|a| (a.position(), a.appearance.color))
+                .map(|a| (place(a.id, a.position()), a.appearance.color))
         })?;
     frame.boxes.clear();
     frame.player_primitives.clear();
@@ -83,7 +95,7 @@ pub fn update(state: &State, frame: &mut RenderFrame, camera: Option<&Camera>) -
                 }
                 RenderBox {
                     geometry: a.appearance.geometry,
-                    position: a.position(),
+                    position: place(a.id, a.position()),
                     size: a.appearance.size,
                     color: if a.health.is_some_and(|h| h.units == 0) {
                         [0.22, 0.22, 0.24]

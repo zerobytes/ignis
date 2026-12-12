@@ -90,6 +90,8 @@ pub struct Service {
     network_controls: crate::network::controls::Controls,
     audio_output: Option<crate::audio_device::Output>,
     audio_scope: String,
+    /// Last replica tick whose cue sounds went to the device.
+    remote_audio_tick: u64,
 }
 pub(crate) fn io_error(e: impl std::fmt::Display) -> Error {
     Error {
@@ -188,7 +190,12 @@ impl Service {
         frame.meshes.dynamic_material_assets.clear();
         if let Ok(shared) = self.remote_state() {
             let state = shared.lock().unwrap();
-            if crate::network::presentation::update(&state, frame, self.network_camera.as_ref())
+            if crate::network::presentation::update(
+                &state,
+                frame,
+                self.network_camera.as_ref(),
+                self.network_controls.held_input(),
+            )
                 .is_ok()
             {
                 self.decorate_remote(&state, frame);
@@ -238,6 +245,25 @@ impl Service {
         }
         if let Ok(shared) = self.remote_state() {
             self.network_controls.sync(&shared.lock().unwrap());
+            // Protocol 9: the host's cue sounds play on the client's device.
+            if let Some(output) = &self.audio_output {
+                let state = shared.lock().unwrap();
+                if let (Some(content), Some(tick)) = (state.content.as_ref(), state.replica.tick())
+                    && tick > self.remote_audio_tick
+                {
+                    let ticks = (tick - self.remote_audio_tick).min(30) as u32;
+                    let samples = crate::npc_presentation::pcm(
+                        &content.audio,
+                        &state.cue_voices(),
+                        tick - u64::from(ticks),
+                        ticks * 400,
+                        output.listener,
+                        output.radius,
+                    )?;
+                    output.submit(samples);
+                    self.remote_audio_tick = tick;
+                }
+            }
         }
         Ok(())
     }
@@ -347,6 +373,7 @@ impl Service {
             network_controls: Default::default(),
             audio_output: None,
             audio_scope: String::new(),
+            remote_audio_tick: 0,
         })
     }
     pub fn select_mesh(&mut self, instance: Option<String>) -> Result<Value> {
@@ -842,7 +869,6 @@ impl Service {
             }
             Command::SetNpcAudioOutput { enabled, listener, radius } => {
                 if *enabled {
-                    if self.remote_client() { return Err(invalid("Remote content does not carry the local PCM bank")); }
                     let output = crate::audio_device::Output::start(*listener, *radius)?;
                     self.audio_output = Some(output);
                     self.audio_scope = self.engine.runtime_scope().to_owned();
@@ -1036,6 +1062,7 @@ impl Service {
                     &state,
                     &mut frame,
                     self.network_camera.as_ref(),
+                    self.network_controls.held_input(),
                 ) {
                     self.network_frame = Some(frame);
                     return Err(error);
@@ -1129,10 +1156,19 @@ impl Service {
                 self.network_camera = None;
                 json!({"state":"stopped"})
             }
-            Command::InspectMultiplayerClient { actors } => self
-                .network_client
-                .as_ref()
-                .map_or(json!({"state":"offline"}), |c| c.inspect(*actors)),
+            Command::InspectMultiplayerClient { actors } => {
+                let mut value = self
+                    .network_client
+                    .as_ref()
+                    .map_or(json!({"state":"offline"}), |c| c.inspect(*actors));
+                if let Ok(shared) = self.remote_state() {
+                    let state = shared.lock().unwrap();
+                    value["prediction"] = json!(state
+                        .predicted_offset(self.network_controls.held_input())
+                        .map(|(actor, offset)| json!({"actor": actor, "offset": offset})));
+                }
+                value
+            }
             Command::SendMultiplayerMovement { movement } => {
                 Engine::validate_input(movement.input)?;
                 self.network_client
@@ -1800,18 +1836,33 @@ impl Service {
                 listener,
                 radius,
             } => {
-                if self.network_client.is_some() {
-                    return Err(invalid("Remote presentation does not carry PCM audio"));
-                }
                 self.resolve(path)?;
-                let pcm = crate::npc_presentation::pcm(
-                    &self.engine.scene.avatar_audio,
-                    &self.engine.simulation.presentation.voices,
-                    self.engine.simulation.tick,
-                    *frames,
-                    *listener,
-                    *radius,
-                )?;
+                // Protocol 9: a client hears the host's cue sounds.
+                let pcm = if self.network_client.is_some() {
+                    let shared = self.remote_state()?;
+                    let state = shared.lock().unwrap();
+                    let content = state
+                        .content
+                        .as_ref()
+                        .ok_or_else(|| invalid("Remote content is not ready"))?;
+                    crate::npc_presentation::pcm(
+                        &content.audio,
+                        &state.cue_voices(),
+                        state.replica.tick().unwrap_or(0),
+                        *frames,
+                        *listener,
+                        *radius,
+                    )?
+                } else {
+                    crate::npc_presentation::pcm(
+                        &self.engine.scene.avatar_audio,
+                        &self.engine.simulation.presentation.voices,
+                        self.engine.simulation.tick,
+                        *frames,
+                        *listener,
+                        *radius,
+                    )?
+                };
                 let bytes = crate::npc_presentation::wav(&pcm);
                 let dest = self.write(path, &bytes)?;
                 json!({"path":dest,"frames":frames,"rate":crate::npc_presentation::RATE,"bytes":bytes.len(),"peak":pcm.iter().map(|x|x.unsigned_abs()).max().unwrap_or(0)})
