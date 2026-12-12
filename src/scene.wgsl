@@ -225,6 +225,10 @@ fn cellular_noise(p: vec3<f32>, seed: u32) -> f32 {
 }
 fn pattern_field(p: vec3<f32>, footprint: f32, control: vec4<f32>, response: vec4<f32>) -> f32 {
     let seed = u32(control.w);
+    // Every octave is wider than the footprint fades out: the field is its mean.
+    if footprint * (1.0 + control.y) >= 0.75 && control.z >= 1.0 {
+        return clamp(0.0 * response.z + 0.5, 0.0, 1.0);
+    }
     var coordinate = p;
     if control.y > 0.0 {
         let low = p * 0.08;
@@ -270,8 +274,10 @@ fn surface_detail(q: vec2<f32>, footprint: f32, index: u32) -> f32 {
     }
     var field = 0.0;
     for (var i = 0u; i < 32u; i++) {
-        if i >= count { break; }
+        if i >= count || field >= 1.0 { break; }
         let s = materials.items[index].segments[i];
+        // Zero coverage along the whole segment leaves the maximum unchanged.
+        if 1.5 * max(s.start.z, s.end.z) <= footprint { continue; }
         let delta = s.end.xy - s.start.xy;
         let t = clamp(dot(local - s.start.xy, delta) / max(dot(delta, delta), 0.000000000001), 0.0, 1.0);
         let radius = mix(s.start.z, s.end.z, t);
@@ -621,6 +627,12 @@ fn recipe_tile_sample(info:vec4<u32>,uv:vec2<f32>,footprint:f32)->SurfaceSample 
         let at=info.y+6u+words+6u*layer;let f=procedural_data.items[at];let settings=procedural_data.items[at+1u];let mask=procedural_data.items[at+2u];
         let seed=(u32(metadata.x)|(u32(metadata.z)<<16u))+(u32(f.w)|(u32(settings.z)<<16u));var q=uv0;
         let packed_warp=u32(settings.w);let warp_n=vec2<i32>(i32(packed_warp>>8u),i32(packed_warp&255u));
+        // The first octave is the widest: once it fades out the layer is its mean.
+        let widest=footprint*f32(max(i32(f.y),i32(f.z)))*(1.0+settings.y*2.0*f32(max(warp_n.x,warp_n.y)));
+        if widest>=0.75 && settings.x>=1.0 {
+            var t=smoothstep(mask.x,mask.y,0.5);if mask.w>0.5 {t=1.0-t;}
+            sample=sample_mix(sample,sample_load(at+3u),t*mask.z);continue;
+        }
         if settings.y>0.0 {q+=settings.y*(vec2<f32>(periodic_noise(uv0,warp_n,seed+11u),periodic_noise(uv0,warp_n,seed+23u))-0.5);}
         var value=0.0;var total=0.0;var weight=0.5;var n=vec2<i32>(f.yz);
         for(var octave=0u;octave<4u;octave++) {
@@ -843,7 +855,12 @@ fn recipe_delta(rest:vec3<f32>,delta:vec3<f32>,domain:vec4<f32>)->vec2<f32> {
     return recipe_uv(delta,domain);
 }
 fn triplanar_sample(info:vec4<u32>,p:vec3<f32>,w:vec3<f32>,footprint:f32)->SurfaceSample {
-    let tile=procedural_data.items[info.y].xy;let a=recipe_sample(info,p.yz/tile,footprint);let b=recipe_sample(info,p.xz/tile,footprint);let c=recipe_sample(info,p.xy/tile,footprint);
+    let tile=procedural_data.items[info.y].xy;let none=SurfaceSample(vec4<f32>(0.0),vec4<f32>(0.0),vec4<f32>(0.0));
+    // A projection with no weight contributes nothing.
+    var a=none;var b=none;var c=none;
+    if w.x!=0.0 {a=recipe_sample(info,p.yz/tile,footprint);}
+    if w.y!=0.0 {b=recipe_sample(info,p.xz/tile,footprint);}
+    if w.z!=0.0 {c=recipe_sample(info,p.xy/tile,footprint);}
     return SurfaceSample(a.color*w.x+b.color*w.y+c.color*w.z,a.response*w.x+b.response*w.y+c.response*w.z,a.emission*w.x+b.emission*w.y+c.emission*w.z);
 }
 struct ReliefSample { sample:SurfaceSample, shadow:f32, uv:vec2<f32>, };
