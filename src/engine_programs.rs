@@ -175,6 +175,8 @@ impl Engine {
             | Op::Cancel { .. }
             | Op::Equip { .. }
             | Op::Give { .. }
+            | Op::Drop { .. }
+            | Op::Pick { .. }
             | Op::EquipItem { .. }
             | Op::ApplyStatus { .. }
             | Op::RemoveStatus { .. } => {

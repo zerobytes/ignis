@@ -28,6 +28,10 @@ pub struct ItemDef {
     /// Active while the item is equipped in a slot (a sword, a rifle).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
+    /// Version 20: mechanics body template of the item lying in the world;
+    /// without it the item cannot be dropped.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub world: Option<String>,
 }
 fn one() -> u32 {
     1
@@ -123,10 +127,13 @@ pub(super) fn validate(d: &Document, scene: &Scene) -> Result<()> {
             && i.tags.len() <= 8
             && i.tags.iter().all(|t| label(t))
             && (1..=MAX_STACK).contains(&i.stack)
-            && i.source.as_ref().is_none_or(|s| d.source(s).is_some());
+            && i.source.as_ref().is_none_or(|s| d.source(s).is_some())
+            && i.world.as_ref().is_none_or(|t| {
+                scene.mechanics.body_templates.iter().any(|b| b.id == *t)
+            });
         if !ok {
             return Err(invalid(format!(
-                "Item {}: unique label, tags<=8, stack1..9999, a known source",
+                "Item {}: unique label, tags<=8, stack1..9999, a known source and world body template",
                 i.id
             )));
         }
