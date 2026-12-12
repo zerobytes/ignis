@@ -8,6 +8,7 @@ automatizados (ver `CLAUDE.md`).
 
 | Item | Resumo | PR |
 |---|---|---|
+| j | Abas Formulário e JSON no painel Habilidades, com o formulário gerado do esquema | [#58](https://github.com/zerobytes/ignis/pull/58) |
 | i | `ui {op: hud}`: o documento de UI de jogo desenha o HUD sobre a viewport | [#57](https://github.com/zerobytes/ignis/pull/57) |
 | h | protocolo 9: deixas replicadas (partículas, sons, rótulos) e predição do jogador local | [#56](https://github.com/zerobytes/ignis/pull/56) |
 | g | `kick` no status: o recuo chuta a câmera do jogador e volta | [#55](https://github.com/zerobytes/ignis/pull/55) |
@@ -110,11 +111,15 @@ Resultado: `ui {op: hud, actor}` liga o documento de UI de jogo ao `hud` do ator
 viewport. No cliente remoto, as ligações vêm do HUD do dono. O exemplo é
 `examples/ui-hud.ignis-ui`.
 
-### j. Formulários no painel Habilidades — `próximo`
+### j. Formulários no painel Habilidades — `feito`
 
 Formulários campo a campo, gerados a partir dos esquemas, no painel Habilidades do editor.
 
-### Depois: painel de extensões no editor — `na fila`
+Resultado: a aba **Formulário** do painel monta a entrada com o mesmo gerador de formulários das
+ferramentas do editor, a partir do esquema do documento de programas. A aba **JSON** continua
+disponível, e as duas editam o mesmo rascunho.
+
+### Depois: painel de extensões no editor — `próximo`
 
 Componentes, comandos e sistemas registrados e versões das extensões no editor, com paridade no
 MCP.
