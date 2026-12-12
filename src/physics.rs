@@ -1344,6 +1344,7 @@ impl Simulation {
         );
         if let Some(sense) = &program_sense {
             self.npc_programs(sense);
+            self.summon_orders();
         }
         // Consume every lifecycle transition, including death followed by revival in this tick.
         let changed = self.vitality.state.died_this_tick | self.vitality.state.revived_this_tick;

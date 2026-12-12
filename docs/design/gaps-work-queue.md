@@ -8,6 +8,7 @@ automatizados (ver `CLAUDE.md`).
 
 | Item | Resumo | PR |
 |---|---|---|
+| e | `order` para invocados: seguir, ficar, atacar um alvo, livre | [#53](https://github.com/zerobytes/ignis/pull/53) |
 | d | `drop` e `pick`: itens largados viram corpos da mecânica e voltam ao inventário | [#52](https://github.com/zerobytes/ignis/pull/52) |
 | c | `breaks` na influência: corpos da mecânica quebram ou somem quando uma barra zera, com fragmentos | [#51](https://github.com/zerobytes/ignis/pull/51) |
 | b | Campos com `blocks_vision`: a fumaça esconde da visão dos NPCs quem está atrás dela | [#50](https://github.com/zerobytes/ignis/pull/50) |
@@ -58,11 +59,19 @@ Resultado: `world` no item (template de corpo) e as operações `drop` e `pick` 
 versão 20). O item solto é um corpo da mecânica; o runtime guarda qual item e quantos ele tem,
 em checkpoint, save portátil e replay.
 
-### e. Ordens para invocados — `próximo`
+### e. Ordens para invocados — `feito`
 
 O dono manda o invocado seguir, atacar um alvo ou ficar.
 
-### f. Montaria com o controle do jogador — `na fila`
+Resultado: a operação `order` com `follow`, `stay`, `attack {target}` e `free`. Seguir e ficar
+põem o destino de navegação por cima do que os objetivos escolheram. Atacar dá ao invocado uma
+marca do alvo, e os objetivos de combate dele fazem o resto.
+
+Achado à parte: o save portátil difere do checkpoint na altura dos personagens em ~1e-6 m logo
+após carregar (também sem invocações). Já existia antes deste item e não afeta o estado dos
+programas.
+
+### f. Montaria com o controle do jogador — `próximo`
 
 Montar passa a entrada do jogador para a montaria.
 

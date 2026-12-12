@@ -95,6 +95,11 @@ enum Request {
         item: String,
         count: u32,
     },
+    Order {
+        actor: String,
+        order: pg::SummonOrder,
+        summon: Option<String>,
+    },
     Pick {
         actor: String,
         body: Option<String>,
@@ -444,7 +449,7 @@ impl Runtime {
             Request::Give { item, .. } | Request::Drop { item, .. } => {
                 !saved.document.items.iter().any(|i| i.id == *item)
             }
-            Request::Pick { .. } => false,
+            Request::Pick { .. } | Request::Order { .. } => false,
             Request::EquipItem { item, .. } => item
                 .as_ref()
                 .is_some_and(|i| !saved.document.items.iter().any(|x| x.id == *i)),
@@ -947,6 +952,21 @@ impl Simulation {
                     actor: actor.clone(),
                     item: item.clone(),
                     count: *count,
+                }
+            }
+            pg::Operation::Order {
+                actor,
+                order,
+                summon,
+            } => {
+                actor_known(actor)?;
+                if let pg::SummonOrder::Attack { target } = order {
+                    actor_known(target)?;
+                }
+                Request::Order {
+                    actor: actor.clone(),
+                    order: order.clone(),
+                    summon: summon.clone(),
                 }
             }
             pg::Operation::Pick { actor, body } => {
@@ -1681,6 +1701,11 @@ impl Simulation {
             }
             Request::Drop { actor, item, count } => self.drop_item(&actor, &item, count),
             Request::Pick { actor, body } => self.pick_item(&actor, body.as_deref()),
+            Request::Order {
+                actor,
+                order,
+                summon,
+            } => self.order_summons(&actor, order, summon.as_deref()),
             Request::EquipItem { actor, slot, item } => self.equip_item(&actor, slot, item),
             Request::ApplyStatus {
                 target,
@@ -2960,7 +2985,7 @@ impl Simulation {
             "fields": self.inspect_fields(),
             "inventories": r.inventories.iter().map(|(a, v)| (a.clone(), json!({"stacks": v.stacks, "equipped": v.equipped}))).collect::<BTreeMap<_, _>>(),
             "loose": r.loose.iter().map(|(b, (item, count))| json!({"body": b, "item": item, "count": count})).collect::<Vec<_>>(),
-            "summons": r.summons.iter().map(|x| json!({"entity": x.entity, "owner": x.owner, "until": x.until})).collect::<Vec<_>>(),
+            "summons": r.summons.iter().map(|x| json!({"entity": x.entity, "owner": x.owner, "until": x.until, "order": x.order})).collect::<Vec<_>>(),
             "passives": r.passives.iter().map(|(a, p)| json!({"actor": a, "program": r.document.programs[*p].id})).collect::<Vec<_>>(),
             "requests_total": r.requests_total,
             "equipped": r.equipped,

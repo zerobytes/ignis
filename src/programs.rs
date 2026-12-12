@@ -268,6 +268,22 @@ pub enum Activation {
     /// does nothing; a cancel or an interrupt stops it.
     Cast { ticks: u32 },
 }
+/// What an owner tells its summons.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum SummonOrder {
+    /// Their own objectives decide.
+    #[default]
+    Free,
+    /// Keep within 2.5 m of the owner.
+    Follow,
+    /// Hold the spot where the order found them.
+    Stay,
+    /// Always know where `target` is (as a mark) and close in on it when idle;
+    /// back to following once it dies or leaves.
+    Attack { target: String },
+}
+
 fn one_u32() -> u32 {
     1
 }
@@ -1077,6 +1093,14 @@ pub enum Operation {
         item: String,
         count: i32,
     },
+    /// Order the actor's live summons (or one of them): follow it, stay where
+    /// they are, attack a target, or act freely; applied next tick.
+    Order {
+        actor: String,
+        order: SummonOrder,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        summon: Option<String>,
+    },
     /// Version 20: put `count` of a carried item on the ground in front of the
     /// actor, as its `world` body; applied next tick.
     Drop {
@@ -1293,6 +1317,8 @@ pub enum EventKind {
     /// (`reason`: expired, died, owner_gone or limit).
     Summoned,
     Dismissed,
+    /// An owner ordered its summons (follow, stay, attack, free).
+    Ordered,
     /// Version 7: a defensive status changed a delivery (`reason`: evaded,
     /// parried or blocked; `targets`: the attacker).
     Defended,

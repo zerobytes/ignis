@@ -67,6 +67,7 @@ impl Simulation {
         let objectives = self.program_objectives();
         let mut sense = ProgramSense::default();
         self.sense_stimuli(&mut sense);
+        self.summon_marks(&mut sense);
         sense.veils = self
             .programs
             .fields

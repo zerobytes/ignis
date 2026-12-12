@@ -11,6 +11,11 @@ pub(crate) struct Summoned {
     /// Document program that summoned it.
     pub program: usize,
     pub until: u64,
+    /// What the owner told it; `stay` keeps the spot it held.
+    #[serde(default)]
+    pub order: pg::SummonOrder,
+    #[serde(default)]
+    pub hold: [f32; 3],
 }
 
 impl Simulation {
@@ -75,6 +80,8 @@ impl Simulation {
                 owner: e.actor.clone(),
                 program: e.base,
                 until: self.tick + u64::from(ticks),
+                order: Default::default(),
+                hold: [0.; 3],
             });
             made.push(id);
         }
@@ -104,6 +111,114 @@ impl Simulation {
             }
         }
         n
+    }
+
+    /// The owner's order to its summons (one of them, or all).
+    pub(super) fn order_summons(&mut self, owner: &str, order: pg::SummonOrder, summon: Option<&str>) {
+        let mut ordered = Vec::new();
+        for i in 0..self.programs.summons.len() {
+            let s = &self.programs.summons[i];
+            if s.owner != owner || summon.is_some_and(|x| x != s.entity) {
+                continue;
+            }
+            let id = s.entity.clone();
+            let hold = self.entity_position(&id).map_or([0.; 3], |p| p.to_array());
+            let s = &mut self.programs.summons[i];
+            s.order = order.clone();
+            s.hold = hold;
+            ordered.push(id);
+        }
+        let (tick, label) = (self.tick, serde_json::to_value(&order).ok().and_then(|v| v["kind"].as_str().map(String::from)));
+        self.push_program_event(pg::Event {
+            sequence: 0,
+            tick,
+            kind: EventKind::Ordered,
+            execution: 0,
+            program: String::new(),
+            actor: owner.to_string(),
+            stage: label,
+            reason: match &order {
+                pg::SummonOrder::Attack { target } => Some(target.clone()),
+                _ => None,
+            },
+            value: ordered.len() as f64,
+            targets: ordered,
+            point: None,
+            packets: vec![],
+            source: None,
+            status: None,
+            aim: None,
+            seed: None,
+        });
+    }
+
+    /// Marks for summons told to attack: they always know where the target is.
+    pub(crate) fn summon_marks(&self, sense: &mut crate::perception::ProgramSense) {
+        for s in &self.programs.summons {
+            if let pg::SummonOrder::Attack { target } = &s.order
+                && let (Some(slot), Some(at)) = (self.actor_slot_by_id(target), self.entity_position(target))
+            {
+                sense.marks.entry(s.entity.clone()).or_default().push((slot, at.to_array()));
+            }
+        }
+    }
+
+    /// Navigation goals of ordered summons, over what their own objectives chose.
+    pub(crate) fn summon_orders(&mut self) {
+        if self.programs.summons.iter().all(|s| s.order == pg::SummonOrder::Free) {
+            return;
+        }
+        for i in 0..self.programs.summons.len() {
+            let s = self.programs.summons[i].clone();
+            let Some(me) = self.entity_position(&s.entity) else {
+                continue;
+            };
+            let toward = |sim: &Self, id: &str, stop: f32| -> Option<Option<crate::navigation::NavGoal>> {
+                let at = sim.entity_position(id)?;
+                let index = sim.scene.entities.iter().position(|e| e.id == id)?;
+                let half = sim.scene.entities[index].transform.size[1] * 0.5;
+                Some((at.distance(me) > stop).then_some(crate::navigation::NavGoal {
+                    position: at.to_array(),
+                    excluded_entity: Some(index as u16),
+                    target_half_height: half,
+                    stop_distance: stop,
+                    remaining_travel: None,
+                    replan_on_target_change: true,
+                }))
+            };
+            let goal = match &s.order {
+                pg::SummonOrder::Free => continue,
+                pg::SummonOrder::Follow => toward(self, &s.owner, 2.5),
+                pg::SummonOrder::Stay => {
+                    let at = Vec3::from(s.hold);
+                    Some((at.distance(me) > 0.6).then_some(crate::navigation::NavGoal {
+                        position: s.hold,
+                        excluded_entity: None,
+                        target_half_height: 0.,
+                        stop_distance: 0.5,
+                        remaining_travel: None,
+                        replan_on_target_change: false,
+                    }))
+                }
+                pg::SummonOrder::Attack { target } => {
+                    let alive = self
+                        .actor_slot_by_id(target)
+                        .is_some_and(|a| !self.vitality.dead(a as usize));
+                    if !alive {
+                        self.programs.summons[i].order = pg::SummonOrder::Follow;
+                        toward(self, &s.owner, 2.5)
+                    } else if self.goals.get(&s.entity).is_some_and(|g| g.is_some()) {
+                        // Its own objectives already move it (closing in, keeping range).
+                        continue;
+                    } else {
+                        toward(self, target, 1.5)
+                    }
+                }
+            };
+            if let Some(goal) = goal {
+                self.goals.insert(s.entity.clone(), goal);
+            }
+        }
     }
 
     /// Remove summons whose time ran out, that died or whose caster is gone.
