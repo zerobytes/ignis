@@ -137,6 +137,8 @@ pub(crate) struct Selector {
     owned: Vec<bool>,
     /// Input draw count the groups were made over.
     drawn: usize,
+    /// Input generation whose instances `source` holds.
+    seen_generation: Option<u64>,
     templates: Vec<crate::distant::selection::Draw>,
     pub frame: Option<Box<RenderFrame>>,
     pub stats: Stats,
@@ -169,7 +171,13 @@ impl Selector {
             });
         let regroup = catalog_changed
             || self.drawn != input.meshes.draws.len()
-            || !meshes::follow_unowned(&mut self.source.instances, &source.instances, &self.owned);
+            || (self.seen_generation != Some(input.meshes.generation)
+                && !meshes::follow_unowned(
+                    &mut self.source.instances,
+                    &source.instances,
+                    &self.owned,
+                ));
+        self.seen_generation = Some(input.meshes.generation);
         if regroup {
             if catalog_changed {
                 self.packs = packs.clone();

@@ -33,6 +33,8 @@ pub(crate) struct Selector {
     owned: Vec<bool>,
     /// Input draw count the groups were made over.
     drawn: usize,
+    /// Input generation whose instances `source` holds.
+    seen_generation: Option<u64>,
     prior: Vec<u8>,
     templates: Vec<crate::distant::selection::Draw>,
     pub frame: Option<Box<RenderFrame>>,
@@ -68,7 +70,13 @@ impl Selector {
         let changed = catalog_changed
             || !Arc::ptr_eq(&self.source.objects, &source.objects)
             || self.drawn != input.meshes.draws.len()
-            || !meshes::follow_unowned(&mut self.source.instances, &source.instances, &self.owned);
+            || (self.seen_generation != Some(input.meshes.generation)
+                && !meshes::follow_unowned(
+                    &mut self.source.instances,
+                    &source.instances,
+                    &self.owned,
+                ));
+        self.seen_generation = Some(input.meshes.generation);
         if changed {
             self.lod_source = Some(input.mesh_lods.clone());
             self.packs = input.mesh_lods.botanical.clone();
@@ -419,9 +427,11 @@ impl Selector {
                 .collect::<Vec<_>>();
             frame.meshes.apply_proxy_normals(&normals)?;
         }
-        frame
-            .meshes
-            .set_botanical_instances(&self.doc, &self.templates, &input.meshes)?;
+        if !reuse || frame.meshes.botanical_input_generation() != Some(input.meshes.generation) {
+            frame
+                .meshes
+                .set_botanical_instances(&self.doc, &self.templates, &input.meshes)?;
+        }
         if !reuse {
             self.built.clone_from(&self.plan);
         }
