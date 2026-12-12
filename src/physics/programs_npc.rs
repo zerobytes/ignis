@@ -67,6 +67,15 @@ impl Simulation {
         let objectives = self.program_objectives();
         let mut sense = ProgramSense::default();
         self.sense_stimuli(&mut sense);
+        sense.veils = self
+            .programs
+            .fields
+            .iter()
+            .filter_map(|f| {
+                let d = &self.programs.document.fields[f.def];
+                d.blocks_vision.then_some((f.center, d.radius, d.height))
+            })
+            .collect();
         let mut dispels = false;
         for (index, list) in objectives {
             let e = &self.scene.entities[index];

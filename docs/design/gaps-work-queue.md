@@ -8,6 +8,7 @@ automatizados (ver `CLAUDE.md`).
 
 | Item | Resumo | PR |
 |---|---|---|
+| b | Campos com `blocks_vision`: a fumaça esconde da visão dos NPCs quem está atrás dela | PR_B |
 | a | Posições da influência sem busca quadrática: `influence_programs` de 88 para 49 ms/tick em debug | [#49](https://github.com/zerobytes/ignis/pull/49) |
 
 ## Itens
@@ -27,12 +28,17 @@ Em debug, `influence_programs` caiu de 88 para 49 ms por tick e o tick inteiro d
 295 ms. O resto do tick é de atores: controlador de personagem do rapier e percepção dos NPCs,
 custos que já existiam antes.
 
-### b. Fumaça bloqueando a visão dos sensores — `próximo`
+### b. Fumaça bloqueando a visão dos sensores — `feito`
 
 Campos (`Field`) com bloqueio de visão: os sensores de NPC não enxergam através de uma nuvem de
 fumaça enquanto ela existe.
 
-### c. Estruturas e corpos destrutíveis — `na fila`
+Resultado: `blocks_vision` no campo (programas versão 19). Os campos vivos com essa marca vão para
+o `ProgramSense` dos sensores. A visão de um ator e os clarões só valem se o segmento do olho ao
+ponto não cruzar nenhum desses cilindros. A fumaça de `program-fields` passou a bloquear, e a demo
+nova é `smoke`.
+
+### c. Estruturas e corpos destrutíveis — `próximo`
 
 Estruturas, muros e corpos da mecânica recebem barras da influência. Ao zerar, quebram ou somem
 por regra de dados.

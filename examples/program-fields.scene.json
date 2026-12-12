@@ -311,7 +311,7 @@
   ]
  },
  "programs": {
-  "version": 10,
+  "version": 19,
   "programs": [
    {
     "id": "bola_de_fogo",
@@ -481,7 +481,8 @@
      0.6
     ],
     "every_ticks": 15,
-    "status": "na_fumaca"
+    "status": "na_fumaca",
+    "blocks_vision": true
    },
    {
     "id": "vapor",
@@ -498,7 +499,8 @@
      0.9
     ],
     "every_ticks": 15,
-    "status": "na_fumaca"
+    "status": "na_fumaca",
+    "blocks_vision": true
    },
    {
     "id": "poca",
