@@ -1,5 +1,6 @@
 //! Runtime commands recorded for replays: mechanics actions, program
-//! requests, explicit influence packets and component changes. Each entry is stamped with the
+//! requests, explicit influence packets, component changes and registered
+//! commands that declare themselves recorded. Each entry is stamped with the
 //! tick it was admitted at (before that tick's step) and replayed through the
 //! same command path, so admission rules and results are identical.
 use super::*;
@@ -21,6 +22,11 @@ pub enum RuntimeCommand {
     },
     Components {
         operation: crate::components::Operation,
+    },
+    /// A registered command that declares itself recorded.
+    Extension {
+        name: String,
+        params: serde_json::Value,
     },
 }
 
@@ -78,6 +84,7 @@ impl Engine {
             RuntimeCommand::Programs { operation } => self.programs_command(operation),
             RuntimeCommand::Influence { operation } => self.influence_command(operation),
             RuntimeCommand::Components { operation } => self.components_command(operation),
+            RuntimeCommand::Extension { name, params } => self.extension_command(name, params),
         };
         self.replaying_runtime = false;
         result.map(|_| ())

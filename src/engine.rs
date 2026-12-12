@@ -174,6 +174,13 @@ pub enum Command {
     Mechanics {
         operation: Box<crate::mechanics::Operation>,
     },
+    /// A registered command (`ignis.registries`, or one a game added); each is
+    /// also an MCP tool of its own.
+    Extension {
+        name: String,
+        #[serde(default)]
+        params: serde_json::Value,
+    },
     /// Registered entity components: kinds, inspection, runtime set and remove.
     Components {
         operation: Box<crate::components::Operation>,
@@ -3176,6 +3183,9 @@ impl Engine {
         if let Command::Components { operation } = &request.command {
             return self.components_command(operation);
         }
+        if let Command::Extension { name, params } = &request.command {
+            return self.extension_command(name, params);
+        }
         if let Command::Granular { operation } = &request.command {
             return self.granular_command(operation);
         }
@@ -4591,6 +4601,7 @@ impl Engine {
             Command::Components { .. } => {
                 unreachable!("components command handled before dispatch")
             }
+            Command::Extension { .. } => unreachable!("extension command handled before dispatch"),
             Command::Granular { .. } => unreachable!("granular command handled before dispatch"),
             Command::Earthwork { .. } => unreachable!("earthwork command handled before dispatch"),
             Command::Rocks { .. } => unreachable!("rocks command handled before dispatch"),

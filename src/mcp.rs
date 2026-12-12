@@ -78,15 +78,25 @@ impl Session {
                 ));
             }
             "tools/list" => {
-                json!({"tools":[{"name":"engine_command","description":"Inspect, edit, generate, save, play, pause, step, capture and replay the same 3D world used by the native window. All commands use the shared typed engine API. Scene edits reset the runtime; UI edits preserve it and use expected_ui_revision. Scene saves use the authoring scene. Invoke inspect to obtain revision, then provide expected_revision for guarded edits.","inputSchema":schemars::schema_for!(Request),"annotations":{"readOnlyHint":false,"destructiveHint":true,"idempotentHint":false,"openWorldHint":true}}]})
+                let mut tools = vec![json!({"name":"engine_command","description":"Inspect, edit, generate, save, play, pause, step, capture and replay the same 3D world used by the native window. All commands use the shared typed engine API. Scene edits reset the runtime; UI edits preserve it and use expected_ui_revision. Scene saves use the authoring scene. Invoke inspect to obtain revision, then provide expected_revision for guarded edits.","inputSchema":schemars::schema_for!(Request),"annotations":{"readOnlyHint":false,"destructiveHint":true,"idempotentHint":false,"openWorldHint":true}})];
+                // Registered commands, each as a tool of its own.
+                tools.extend(crate::extensions::registry().tools());
+                json!({"tools": tools})
             }
             "tools/call" => {
-                if params.get("name").and_then(Value::as_str) != Some("engine_command") {
+                let tool = params.get("name").and_then(Value::as_str).unwrap_or("");
+                let arguments = params.get("arguments").cloned().unwrap_or(Value::Null);
+                let request = if tool == "engine_command" {
+                    serde_json::from_value::<Request>(arguments)
+                } else if crate::extensions::registry().get(tool).is_ok() {
+                    // A registered command: its arguments are its parameters.
+                    Ok(Request::from(crate::engine::Command::Extension {
+                        name: tool.to_string(),
+                        params: if arguments.is_null() { json!({}) } else { arguments },
+                    }))
+                } else {
                     return Some(error(id, -32602, "Unknown tool"));
-                }
-                let request = serde_json::from_value::<Request>(
-                    params.get("arguments").cloned().unwrap_or(Value::Null),
-                );
+                };
                 match request {
                     Err(e) => {
                         json!({"isError":true,"content":[{"type":"text","text":json!({"code":"invalid_argument","message":e.to_string()}).to_string()}]})

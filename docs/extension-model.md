@@ -16,7 +16,7 @@ existing pieces with parameters, but nothing outside `src/` can add a new piece.
 | Extension point | Today | Consequence |
 | --- | --- | --- |
 | Entity components | Fixed `struct Entity` for engine fields. **Registry in place (2026-12-11):** `Entity.components` holds game components by registered kind (`src/components.rs`), validated, saved and replayed. [Contract](components.md) | A game attaches its own component (fuel, ball possession, lap state) without engine edits. |
-| Commands | One `enum Command` with 272 variants and one `execute` dispatcher (`src/engine.rs:133`, `src/engine.rs:3279`) | Every system's commands live in one file; a plugin cannot add commands or MCP tools. |
+| Commands | One `enum Command` and one `execute` dispatcher for the engine. **Registry in place (2026-12-12):** games register commands by name (`src/extensions.rs`), run through `extension {name, params}` and listed as MCP tools of their own. [Contract](extensions.md) | A game adds its own commands and MCP tools without engine edits. |
 | Systems | `Simulation::step_with_inspection` calls each system in a hand-written order (`src/physics.rs:1182`) | A game cannot insert its own system or reorder one. |
 | Formats | One global `SCENE_VERSION` (139, `src/model.rs:6`) gating every feature | Plugin data would need its own versioning instead of bumping the engine's. |
 | Influence (damage, healing, any bar) | **Registry in place (2026-12-08):** stages, reception operations, contact factors and emitter kinds are traits registered by name (`src/influence/registry.rs`); built-ins use the same calls. [Contract](influence.md) | The first registry of option (a). Program `influence` effects resolve through it. |
