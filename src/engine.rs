@@ -1421,7 +1421,13 @@ impl Engine {
                 }
                 SceneEdit::SetEarthwork { document } => {
                     if !document.is_empty() {
-                        scene.version = scene.version.max(crate::earthwork::SCENE_VERSION);
+                        let watered = document.water.is_some()
+                            || document.sites.iter().any(|s| !s.water.is_empty());
+                        scene.version = scene.version.max(if watered {
+                            crate::earthwork::WATER_VERSION
+                        } else {
+                            crate::earthwork::SCENE_VERSION
+                        });
                     }
                     scene.earthwork = document;
                 }

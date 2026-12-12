@@ -42,6 +42,17 @@ pub(crate) struct Runtime {
     resting_since: std::collections::HashMap<u64, u64>,
     pub absorbed: usize,
     pub absorbed_total: u64,
+    /// Water surface per site and chunk, rebuilt when the water moved.
+    water_meshes: Vec<Vec<WaterMesh>>,
+    pub water_rebuilt: usize,
+    pub water_mesh_ms: f32,
+}
+
+#[derive(Default, Clone)]
+struct WaterMesh {
+    revision: u64,
+    centre: glam::Vec3,
+    vertices: Arc<Vec<crate::render::Vertex>>,
 }
 
 impl Runtime {
@@ -76,11 +87,16 @@ impl Simulation {
                     .iter()
                     .map(|g| vec![None; g.chunks_x * g.chunks_z])
                     .collect();
+                self.earthwork.water_meshes = grids
+                    .iter()
+                    .map(|g| vec![WaterMesh::default(); g.chunks_x * g.chunks_z])
+                    .collect();
                 self.earthwork.grids = grids;
                 self.earthwork.body = Some(self.bodies.insert(RigidBodyBuilder::fixed()));
                 // Everything starts stale: build it all now so the first frame
                 // and the first contact see the ground.
                 self.rebuild_earthwork(usize::MAX);
+                self.rebuild_water(usize::MAX);
             }
             Err(error) => self.earthwork.halted = Some(error.to_string()),
         }
@@ -114,6 +130,7 @@ impl Simulation {
             visited += e::settle(grid, &self.earthwork.slopes, limit.saturating_sub(visited));
         }
         self.rebuild_earthwork(usize::MAX);
+        self.rebuild_water(usize::MAX);
         visited
     }
 
@@ -131,6 +148,59 @@ impl Simulation {
         }
         self.earthwork.settled = settled;
         self.rebuild_earthwork(self.earthwork.document.chunk_budget as usize);
+        if let Some(water) = self.earthwork.document.water.clone() {
+            let dt = super::FIXED_DT;
+            for s in &water.sources {
+                let p = glam::Vec3::new(s.centre[0], 0., s.centre[1]);
+                let site = match &s.site {
+                    Some(id) => self.earthwork.document.site(id),
+                    None => self.earthwork.grids.iter().position(|g| g.contains(p)),
+                };
+                if let Some(site) = site {
+                    let grid = &mut self.earthwork.grids[site];
+                    e::water::pour(grid, s.centre[0], s.centre[1], s.radius, s.rate * dt);
+                }
+            }
+            for grid in &mut self.earthwork.grids {
+                e::water::step(grid, &water, dt);
+            }
+            self.rebuild_water(water.mesh_budget as usize);
+        }
+    }
+
+    /// Rebuilds up to `limit` stale water meshes.
+    fn rebuild_water(&mut self, limit: usize) {
+        let Some(params) = self.earthwork.document.water.clone() else {
+            return;
+        };
+        let started = std::time::Instant::now();
+        let mut rebuilt = 0;
+        for s in 0..self.earthwork.grids.len() {
+            let grid = &mut self.earthwork.grids[s];
+            for c in 0..grid.chunks_x * grid.chunks_z {
+                if rebuilt >= limit {
+                    break;
+                }
+                if !grid.water.stale[c] {
+                    continue;
+                }
+                let (cx, cz) = (c % grid.chunks_x, c / grid.chunks_x);
+                let vertices = e::water::chunk_vertices(grid, cx, cz, &params);
+                e::water::mark_meshed(grid, cx, cz);
+                let centre = vertices
+                    .iter()
+                    .fold(glam::Vec3::ZERO, |a, v| a + glam::Vec3::from(v.position))
+                    / vertices.len().max(1) as f32;
+                self.earthwork.water_meshes[s][c] = WaterMesh {
+                    revision: NEXT_REVISION.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+                    centre,
+                    vertices: Arc::new(vertices),
+                };
+                rebuilt += 1;
+            }
+        }
+        self.earthwork.water_rebuilt = rebuilt;
+        self.earthwork.water_mesh_ms = started.elapsed().as_secs_f32() * 1000.;
     }
 
     /// Granular stones over a site become its ground: resting ones after
@@ -339,6 +409,17 @@ impl Simulation {
                         1 << level,
                     ))
                 });
+                if let Some(w) = self.earthwork.water_meshes.get(s).and_then(|m| m.get(c))
+                    && !w.vertices.is_empty()
+                {
+                    out.push(crate::render_earthwork::Chunk {
+                        key: (1 << 63) | ((s as u64) << 32) | c as u64,
+                        revision: w.revision,
+                        level: 0,
+                        centre: w.centre,
+                        vertices: w.vertices.clone(),
+                    });
+                }
                 out.push(crate::render_earthwork::Chunk {
                     key: ((s as u64) << 32) | c as u64,
                     // A new level is new data for the renderer too.
@@ -364,7 +445,18 @@ impl Simulation {
                 "stale_chunks": g.stale.iter().filter(|c| **c).count(),
                 "settling_columns": g.active(),
                 "volumes_m3": e::volumes(g, &r.document.materials),
+                "water": r.document.water.is_some().then(|| json!({
+                    "volume_m3": (e::water::volume(g) * 1000.).round() / 1000.,
+                    "wet_chunks": g.water.wet.iter().filter(|w| **w).count(),
+                    "stored_chunks": s.water.len(),
+                    "last_substeps": g.water.substeps,
+                    "last_cells": g.water.cells,
+                    "last_solve_ms": g.water.solve_ms,
+                    "last_step_ms": g.water.step_ms,
+                })),
             })).collect::<Vec<_>>(),
+            "water_meshes_rebuilt": r.water_rebuilt,
+            "water_mesh_ms": r.water_mesh_ms,
             "last_tick": {"settled_columns": r.settled, "rebuilt_chunks": r.rebuilt, "absorbed_stones": r.absorbed},
             "absorbed_stones_total": r.absorbed_total,
             "rebuilt_chunks_total": r.rebuilt_total,
@@ -395,7 +487,16 @@ impl Simulation {
             )));
         }
         Ok(json!(points.iter().map(|&[x, z]| match pick(x, z) {
-            Some(s) => json!({"site": r.document.sites[s].id, "ground": e::sample(&r.grids[s], &r.document.materials, x, z)}),
+            Some(s) => {
+                let g = &r.grids[s];
+                let mut out = json!({"site": r.document.sites[s].id, "ground": e::sample(g, &r.document.materials, x, z)});
+                if r.document.water.is_some() && g.contains(glam::Vec3::new(x, 0., z)) {
+                    let i = (((x - g.origin.x) / g.cell) as usize).min(g.nx - 1);
+                    let k = (((z - g.origin.z) / g.cell) as usize).min(g.nz - 1);
+                    out["water_depth"] = json!(g.water.depth[k * g.nx + i]);
+                }
+                out
+            }
             None => Value::Null,
         }).collect::<Vec<_>>()))
     }
