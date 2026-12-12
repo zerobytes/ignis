@@ -129,19 +129,27 @@ impl Simulation {
             Subject::Entity { id } => Some(id),
             _ => None,
         });
-        for id in declared.chain(spawned) {
+        let wanted: std::collections::BTreeSet<&String> = declared.chain(spawned).collect();
+        let at = |handle: &rapier3d::prelude::RigidBodyHandle| {
+            let t = self.bodies[*handle].translation();
+            Vec3::new(t.x, t.y, t.z)
+        };
+        // One pass over the entities (a per-holder search was quadratic, and
+        // every delivered packet rebuilds this map).
+        for e in &self.scene.entities {
+            if wanted.contains(&e.id) {
+                let p = self
+                    .handles
+                    .get(&e.id)
+                    .map_or_else(|| Vec3::from(e.transform.position), at);
+                out.insert(e.id.clone(), p);
+            }
+        }
+        for id in wanted {
+            if !out.contains_key(id)
+                && let Some(handle) = self.handles.get(id)
             {
-                let p = match self.handles.get(id) {
-                    Some(handle) => {
-                        let t = self.bodies[*handle].translation();
-                        Vec3::new(t.x, t.y, t.z)
-                    }
-                    None => match self.scene.entities.iter().find(|e| e.id == *id) {
-                        Some(e) => Vec3::from(e.transform.position),
-                        None => continue,
-                    },
-                };
-                out.insert(id.clone(), p);
+                out.insert(id.clone(), at(handle));
             }
         }
         out

@@ -1,0 +1,71 @@
+# Fila das lacunas (caminho C)
+
+Lacunas que sobraram das frentes de habilidades, influência e extensão. Cada item fecha com
+build, clippy, demo pelo MCP e PR com merge direto, um por vez, nesta ordem. Sem testes
+automatizados (ver `CLAUDE.md`).
+
+## Feito
+
+| Item | Resumo | PR |
+|---|---|---|
+| a | Posições da influência sem busca quadrática: `influence_programs` de 88 para 49 ms/tick em debug | [#49](https://github.com/zerobytes/ignis/pull/49) |
+
+## Itens
+
+### a. Lentidão de `npc-population-scale` em debug — `feito`
+
+A cena ficou ~33% mais lenta em debug ao longo das frentes de habilidades e influência. Perfilar
+pelo perfil por fase do tick, achar a causa e corrigir se possível.
+
+Resultado: o `sample` do macOS mostrou que quase todo o custo de `influence_programs` estava em
+`influence_positions`, refeito a cada pacote entregue. Dentro dele, `Compiled::entity_holder`
+fazia uma busca linear para cada portador, e uma busca linear nas entidades rodava para cada
+portador sem corpo: quadrático no número de portadores. Agora `entity_holder` usa um índice por
+id, e as posições saem de uma só passada pelas entidades.
+
+Em debug, `influence_programs` caiu de 88 para 49 ms por tick e o tick inteiro de 330 para
+295 ms. O resto do tick é de atores: controlador de personagem do rapier e percepção dos NPCs,
+custos que já existiam antes.
+
+### b. Fumaça bloqueando a visão dos sensores — `próximo`
+
+Campos (`Field`) com bloqueio de visão: os sensores de NPC não enxergam através de uma nuvem de
+fumaça enquanto ela existe.
+
+### c. Estruturas e corpos destrutíveis — `na fila`
+
+Estruturas, muros e corpos da mecânica recebem barras da influência. Ao zerar, quebram ou somem
+por regra de dados.
+
+### d. Itens soltos no mundo — `na fila`
+
+Largar um item do inventário no chão e pegá-lo de volta.
+
+### e. Ordens para invocados — `na fila`
+
+O dono manda o invocado seguir, atacar um alvo ou ficar.
+
+### f. Montaria com o controle do jogador — `na fila`
+
+Montar passa a entrada do jogador para a montaria.
+
+### g. Recuo na câmera — `na fila`
+
+O recuo de uma arma move a câmera do jogador.
+
+### h. Multiplayer: deixas e predição — `na fila`
+
+Partículas e sons das deixas chegam ao cliente. Predição simples do jogador local, se couber.
+
+### i. HUD da UI de jogo — `na fila`
+
+A UI de jogo desenha o HUD a partir do comando `hud`: barras, recargas, cargas e status.
+
+### j. Formulários no painel Habilidades — `na fila`
+
+Formulários campo a campo, gerados a partir dos esquemas, no painel Habilidades do editor.
+
+### Depois: painel de extensões no editor — `na fila`
+
+Componentes, comandos e sistemas registrados e versões das extensões no editor, com paridade no
+MCP.

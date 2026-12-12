@@ -924,6 +924,8 @@ pub struct Compiled {
     pub profile_index: BTreeMap<String, u16>,
     pub stages: Vec<(String, Arc<dyn registry::Stage>)>,
     pub holders: Vec<CompiledHolder>,
+    /// Entity id to its declared holder (lookups ran a linear search per call).
+    entity_holders: std::collections::HashMap<String, usize>,
 }
 
 /// The compiled form of an empty document: engine stages, no natures or profiles.
@@ -1278,6 +1280,12 @@ impl Compiled {
             });
         }
         drop(reg);
+        let mut entity_holders = std::collections::HashMap::new();
+        for (i, h) in holders.iter().enumerate() {
+            if let Subject::Entity { id } = &h.subject {
+                entity_holders.entry(id.clone()).or_insert(i);
+            }
+        }
         Ok(Self {
             natures,
             bars: d.bars.clone(),
@@ -1286,12 +1294,11 @@ impl Compiled {
             profile_index,
             stages,
             holders,
+            entity_holders,
         })
     }
     pub fn entity_holder(&self, id: &str) -> Option<usize> {
-        self.holders
-            .iter()
-            .position(|h| matches!(&h.subject, Subject::Entity { id: x } if x == id))
+        self.entity_holders.get(id).copied()
     }
     pub fn template_holder(&self, id: &str) -> Option<usize> {
         self.holders
