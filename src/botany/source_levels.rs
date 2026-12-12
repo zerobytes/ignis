@@ -21,6 +21,8 @@ const RELATIVE_TOLERANCE: [f32; 5] = [1. / 2400., 1. / 600., 1. / 160., 1. / 60.
 /// Distance per metre of tolerance where it spans about one pixel of a
 /// 1000-pixel-high, 60-degree view.
 const PIXEL_DISTANCE: f32 = 1000. / (2. * 0.577_350_3);
+/// Projected size, in pixels, where a plant becomes crossed panels.
+const FAR_PIXELS: f32 = 12.;
 /// A level is kept only when it removes at least this share of triangles.
 const MINIMUM_GAIN: f32 = 0.2;
 
@@ -102,7 +104,7 @@ pub fn pack(recipe: &Recipe, scene: &meshes::Document) -> Result<Pack> {
             })
             .filter(|(a, _)| !a.geometry.triangles.is_empty())
             .collect();
-        if levels.len() == crate::horizon_lod::generated::MAX_LEVELS {
+        if levels.len() + 1 == crate::horizon_lod::generated::MAX_LEVELS {
             break;
         }
         let count = triangles(&assets);
@@ -114,6 +116,34 @@ pub fn pack(recipe: &Recipe, scene: &meshes::Document) -> Result<Pack> {
             distance_m: span * fraction * PIXEL_DISTANCE,
             assets,
         });
+    }
+    // Last, a few pixels across: each part becomes two crossed panels sized
+    // to its silhouette coverage.
+    let far = span * PIXEL_DISTANCE / FAR_PIXELS;
+    if levels.last().is_none_or(|l| l.distance_m < far) {
+        let assets: Vec<_> = source
+            .iter()
+            .filter(|(a, _)| a.material.procedural.is_none())
+            .filter_map(|(a, colour)| {
+                Some((
+                    Asset {
+                        id: format!("{}~panels", a.id),
+                        geometry: Arc::new(panels(&a.geometry)?),
+                        shading: meshes::Shading::Flat,
+                        material: a.material.clone(),
+                        rig: None,
+                        clips: vec![],
+                    },
+                    *colour,
+                ))
+            })
+            .collect();
+        if !assets.is_empty() && triangles(&assets) < previous {
+            levels.push(Level {
+                distance_m: far,
+                assets,
+            });
+        }
     }
     if levels.is_empty() {
         return Err(invalid("Coarser levels would not draw fewer triangles"));
@@ -235,4 +265,55 @@ pub fn decode(bytes: &[u8], scene: &meshes::Document) -> Vec<Arc<Pack>> {
             Some(Arc::new(pack))
         })
         .collect()
+}
+
+/// Two crossed vertical panels through the part's bounds, each face drawn
+/// both ways, shrunk so their area matches the part's projected coverage.
+fn panels(g: &meshes::Geometry) -> Option<meshes::Geometry> {
+    let (lo, hi) = g
+        .positions
+        .iter()
+        .fold((Vec3::MAX, Vec3::MIN), |(lo, hi), p| {
+            (lo.min(Vec3::from(*p)), hi.max(Vec3::from(*p)))
+        });
+    let size = hi - lo;
+    if !size.is_finite() || size.y <= 1e-4 || size.x.max(size.z) <= 1e-4 {
+        return None;
+    }
+    let p = |i: u32| Vec3::from(g.positions[i as usize]);
+    let (mut front, mut side) = (0f32, 0f32);
+    for t in &g.triangles {
+        let n = (p(t[1]) - p(t[0])).cross(p(t[2]) - p(t[0])) * 0.5;
+        front += n.z.abs();
+        side += n.x.abs();
+    }
+    // Leaves overlap, so coverage never exceeds the full panel.
+    let cover = |area: f32, width: f32| (area / (width * size.y).max(1e-6)).clamp(0.05, 1.).sqrt();
+    let centre = (lo + hi) * 0.5;
+    let mut positions = vec![];
+    let mut triangles = vec![];
+    for (axis, k) in [
+        (Vec3::X * size.x, cover(front, size.x)),
+        (Vec3::Z * size.z, cover(side, size.z)),
+    ] {
+        let half = axis * 0.5 * k;
+        let bottom = lo.y + size.y * (1. - k) * 0.5;
+        let top = hi.y - size.y * (1. - k) * 0.5;
+        let base = positions.len() as u32;
+        for (h, y) in [(-half, bottom), (half, bottom), (half, top), (-half, top)] {
+            positions.push([centre.x + h.x, y, centre.z + h.z]);
+        }
+        triangles.extend([
+            [base, base + 1, base + 2],
+            [base, base + 2, base + 3],
+            [base, base + 2, base + 1],
+            [base, base + 3, base + 2],
+        ]);
+    }
+    Some(meshes::Geometry {
+        positions,
+        triangles,
+        material_coordinates: None,
+        material_edge: None,
+    })
 }
