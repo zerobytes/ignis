@@ -1,7 +1,8 @@
 # Extension model — options for decision
 
 Status: **direction confirmed (2026-12-08): option (a), with the three-layer
-model of the [vision](vision.md).** Open questions remain at the end. This
+model of the [vision](vision.md).** Open questions remain at the end. Work in
+progress: [extension work queue](design/extension-work-queue.md). This
 document prepares the decision required by
 [vision principle 3](vision.md): developers must be able to create and modify
 effects, components and systems through Rust plugins, data, or both, without
@@ -14,13 +15,13 @@ existing pieces with parameters, but nothing outside `src/` can add a new piece.
 
 | Extension point | Today | Consequence |
 | --- | --- | --- |
-| Entity components | Fixed `struct Entity` with hard-coded `Option<…>` fields (`src/model.rs:44`) | A game cannot attach its own component (fuel, ball possession, lap state). |
+| Entity components | Fixed `struct Entity` for engine fields. **Registry in place (2026-12-11):** `Entity.components` holds game components by registered kind (`src/components.rs`), validated, saved and replayed. [Contract](components.md) | A game attaches its own component (fuel, ball possession, lap state) without engine edits. |
 | Commands | One `enum Command` with 272 variants and one `execute` dispatcher (`src/engine.rs:133`, `src/engine.rs:3279`) | Every system's commands live in one file; a plugin cannot add commands or MCP tools. |
 | Systems | `Simulation::step_with_inspection` calls each system in a hand-written order (`src/physics.rs:1182`) | A game cannot insert its own system or reorder one. |
 | Formats | One global `SCENE_VERSION` (139, `src/model.rs:6`) gating every feature | Plugin data would need its own versioning instead of bumping the engine's. |
 | Influence (damage, healing, any bar) | **Registry in place (2026-12-08):** stages, reception operations, contact factors and emitter kinds are traits registered by name (`src/influence/registry.rs`); built-ins use the same calls. [Contract](influence.md) | The first registry of option (a). Program `influence` effects resolve through it. |
 | Ability programs | **Registry in place (2026-12-08):** query shapes, carriers and program effects are traits registered by name (`src/programs/registry.rs`), with `custom {name, params}` in the document. [Contract](programs.md) | The only ability system since 2026-12-11; the closed flat-ability executor and its fixed `Effect` and `Delivery` enums were removed. The `assembly` carrier launches mechanics assemblies. Program state is saved in checkpoints, portable saves and replays; a registered carrier whose volume pulses persists rebuilds its shape through `CarrierOp::pulse_shape`, so a plugin carrier must implement it to be saved. Sources, parameter sets, talent patches (JSON Pointer operations), statuses and forms are data in the programs document (version 2); new effects `status`, `dispel` and `displace` are registered like the others. |
-| Showing results | A window can only be requested at process start (`--window`/`--editor`, `src/main.rs:223`); a headless `--mcp` session cannot open one | Principle 6 (the AI shows the human what it built) needs a command for this. |
+| Showing results | `open_window {editor?}` opens the native window on a headless `--mcp` session (one per process) | Principle 6 (the AI shows the human what it built) is covered. |
 
 ## Requirements any option must keep
 

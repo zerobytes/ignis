@@ -2123,6 +2123,10 @@ impl Simulation {
                         self.carries_status(id, s, filter.status_by_caster.then_some(caster))
                     })
                     && (!filter.line_of_sight || self.line_clear(center, *p, &[caster, id]))
+                    && filter
+                        .component
+                        .as_ref()
+                        .is_none_or(|c| self.component(id, c).is_some())
                     && filter.relation.is_none_or(|r| {
                         caster_slot
                             .zip(self.actor_slot_by_id(id))
@@ -2554,6 +2558,20 @@ impl Simulation {
                 Action::Give { item, count } => {
                     for target in &delivery.targets {
                         applied += f64::from(self.add_items(target, &item, count, "give"));
+                    }
+                }
+                Action::Component { component, value } => {
+                    for target in &delivery.targets {
+                        match self.apply_component(target, &component, value.clone()) {
+                            Ok(()) => applied += 1.,
+                            Err(err) => {
+                                let ev = e.clone_shallow();
+                                self.program_event(EventKind::Rejected, &ev, |x| {
+                                    x.stage = Some(stage_id.clone());
+                                    x.reason = Some(format!("component:{}", err.message));
+                                });
+                            }
+                        }
                     }
                 }
                 Action::Build { structure } => {

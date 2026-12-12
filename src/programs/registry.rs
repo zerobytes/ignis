@@ -279,6 +279,11 @@ pub enum Action {
         ticks: u32,
         limit: u8,
     },
+    /// Sets (`Some`) or removes (`None`) an entity component on each target.
+    Component {
+        component: String,
+        value: Option<serde_json::Value>,
+    },
     /// Units between two bars of each target; None moves all that fits.
     Transfer {
         from: String,
@@ -426,6 +431,7 @@ impl Registry {
             .effect_kind("revive", Arc::new(ReviveKind))
             .effect_kind("summon", Arc::new(SummonKind))
             .effect_kind("give", Arc::new(GiveKind))
+            .effect_kind("component", Arc::new(ComponentKind))
             .effect_kind("build", Arc::new(BuildKind))
             .effect_kind("field", Arc::new(FieldKind));
         super::aim::native(&mut r);
@@ -1243,6 +1249,32 @@ impl EffectOp for Give {
         out.push(Action::Give {
             item: self.0.item.clone(),
             count: self.0.count,
+        });
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ComponentParams {
+    component: String,
+    #[serde(default)]
+    value: Option<serde_json::Value>,
+}
+struct ComponentKind;
+struct ComponentEffect(ComponentParams);
+impl EffectKind for ComponentKind {
+    fn compile(&self, params: &serde_json::Value, _: &Scene) -> Result<Arc<dyn EffectOp>> {
+        let p: ComponentParams = parse(params, "Component effect")?;
+        // The value is checked again on each target, by its kind.
+        crate::components::registry().get(crate::components::kind_of(&p.component))?;
+        Ok(Arc::new(ComponentEffect(p)))
+    }
+}
+impl EffectOp for ComponentEffect {
+    fn actions(&self, _: &EmitContext<'_>, out: &mut Vec<Action>) {
+        out.push(Action::Component {
+            component: self.0.component.clone(),
+            value: self.0.value.clone(),
         });
     }
 }

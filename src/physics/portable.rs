@@ -42,6 +42,9 @@ pub(crate) struct Saved {
     influence: Option<crate::influence::runtime::Runtime>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     programs: Option<programs::Runtime>,
+    /// Runtime overrides of entity components (portable save 3).
+    #[serde(default, skip_serializing_if = "crate::components::State::is_empty")]
+    components: crate::components::State,
 }
 #[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -158,6 +161,7 @@ impl Simulation {
             mechanics: self.portable_mechanics(),
             influence: self.influence.is_active().then(|| self.influence.clone()),
             programs: self.programs.is_active().then(|| self.programs.clone()),
+            components: self.components.clone(),
         })
     }
 }
@@ -270,6 +274,7 @@ impl Saved {
             (None, false) => {}
             _ => return Err(invalid("Portable save programs do not match the scene")),
         }
+        out.components = self.components;
         // Queries (including IK at prefix zero) must work before the first tick.
         // Publish bounds only; no simulation step, contacts or gameplay events.
         let params = IntegrationParameters {

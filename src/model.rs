@@ -3,7 +3,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
-pub const SCENE_VERSION: u32 = 145;
+pub const SCENE_VERSION: u32 = 146;
 pub const DIRECT_COLOR_SCENE_VERSION: u32 = 120;
 pub const FIXED_DT: f32 = 1.0 / 60.0;
 pub const MAX_ENTITIES: usize = 4096;
@@ -79,6 +79,10 @@ pub struct Entity {
     /// None means visible. Visibility does not change physics, sight or hearing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub visible: Option<bool>,
+    /// Scene 146: registered components by name (`kind` or `kind:instance`),
+    /// each value validated by its kind. See `crate::components`.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub components: std::collections::BTreeMap<String, serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
@@ -623,6 +627,7 @@ impl Scene {
         self.earthwork.validate(self.version)?;
         self.influence.validate(self)?;
         self.programs.validate(self)?;
+        crate::components::validate_scene(self)?;
         if self.version < 105
             && self.meshes.assets.iter().any(|a| {
                 a.rig.as_ref().is_some_and(|r| {
@@ -1597,6 +1602,7 @@ impl RoomRecipe {
                 character_controller: None,
                 trigger: None,
                 visible: None,
+                components: Default::default(),
             })
         };
         let (w, d) = (self.width, self.depth);
