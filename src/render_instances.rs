@@ -856,7 +856,27 @@ impl Gpu {
         };
         let coordinates_compatible =
             self.reconstruct_coordinates && frame.meshes.reconstructed_coordinates_compatible();
+        if stable {
+            // The retained list is drawn from every view: group each run of
+            // shared draws by key so that it becomes few, large batches.
+            // Legacy draws stay barriers; only coplanar coincident surfaces
+            // of different assets could resolve a depth tie differently.
+            let mut run_start = 0;
+            for (n, draw) in frame.meshes.draws.iter().enumerate() {
+                if !draw.shared {
+                    self.order[run_start..].sort_by_key(|&m| key_for(m));
+                    self.order.push(n);
+                    run_start = self.order.len();
+                } else {
+                    self.order.push(n);
+                }
+            }
+            self.order[run_start..].sort_by_key(|&m| key_for(m));
+        }
         for (n, draw) in frame.meshes.draws.iter().enumerate() {
+            if stable {
+                break;
+            }
             if draw.shared && mask_of(n) == 0 {
                 continue;
             }
