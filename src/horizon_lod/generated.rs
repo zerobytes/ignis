@@ -125,6 +125,11 @@ pub(crate) struct Selector {
     /// Catalog slot of each level asset, per pack and level.
     slots: Vec<Vec<Vec<usize>>>,
     groups: Vec<Group>,
+    /// Per group: world centre and inverse instance scale, so the per-frame
+    /// level choice reads one compact array.
+    centers: Vec<[f32; 4]>,
+    /// Per pack: switching distances and triangles per level.
+    ladders: Vec<(Vec<f32>, Vec<usize>, f32)>,
     prior: Vec<usize>,
     /// Levels the current substituted frame was built with.
     built: Vec<usize>,
@@ -195,34 +200,27 @@ impl Selector {
         }
         let eye = Vec3::from(input.camera.position);
         let mut levels = vec![0usize; self.groups.len()];
-        for (gi, g) in self.groups.iter().enumerate() {
-            let p = &self.packs[g.pack];
-            let root = &source.instances[g.members[0]];
-            let center = Quat::from_array(root.rotation) * (Vec3::from(p.center) * root.scale)
-                + Vec3::from(root.position);
-            let d = center.distance(eye) / root.scale.abs().max(1e-6);
+        for (gi, (g, c)) in self.groups.iter().zip(&self.centers).enumerate() {
+            let (distances, triangles, hysteresis) = &self.ladders[g.pack];
+            let d = Vec3::new(c[0], c[1], c[2]).distance(eye) * c[3];
             let old = self.prior[gi];
-            let mut level = p.levels.iter().filter(|l| d >= l.distance_m).count();
+            let mut level = distances.iter().filter(|l| d >= **l).count();
             // Stay at the previous level until the camera is clearly past it.
-            let rising = level > old && d < p.levels[level - 1].distance_m * (1. + p.hysteresis);
-            let falling = level < old && d > p.levels[old - 1].distance_m * (1. - p.hysteresis);
+            let rising = level > old && d < distances[level - 1] * (1. + hysteresis);
+            let falling = level < old && d > distances[old - 1] * (1. - hysteresis);
             if rising || falling {
                 level = old;
             }
             self.prior[gi] = level;
             levels[gi] = level;
-            self.stats.objects += 1;
             if level > 0 {
                 self.stats.replaced += 1;
                 self.stats.per_level[level - 1] += 1;
-                self.stats.source_triangles += p.source_triangles;
-                self.stats.selected_triangles += p.levels[level - 1]
-                    .assets
-                    .iter()
-                    .map(|(a, _)| a.geometry.triangles.len())
-                    .sum::<usize>();
+                self.stats.source_triangles += triangles[0];
+                self.stats.selected_triangles += triangles[level];
             }
         }
+        self.stats.objects = self.groups.len();
         if self.stats.replaced == 0 {
             self.built.clear();
             return Ok(false);
@@ -411,6 +409,40 @@ impl Selector {
             self.prior = vec![0; groups.len()];
         }
         self.groups = groups;
+        self.ladders = self
+            .packs
+            .iter()
+            .map(|p| {
+                let mut triangles = vec![p.source_triangles];
+                triangles.extend(p.levels.iter().map(|l| {
+                    l.assets
+                        .iter()
+                        .map(|(a, _)| a.geometry.triangles.len())
+                        .sum::<usize>()
+                }));
+                (
+                    p.levels.iter().map(|l| l.distance_m).collect(),
+                    triangles,
+                    p.hysteresis,
+                )
+            })
+            .collect();
+        self.centers = self
+            .groups
+            .iter()
+            .map(|g| {
+                let p = &self.packs[g.pack];
+                let root = &source.instances[g.members[0]];
+                let center = Quat::from_array(root.rotation) * (Vec3::from(p.center) * root.scale)
+                    + Vec3::from(root.position);
+                [
+                    center.x,
+                    center.y,
+                    center.z,
+                    1. / root.scale.abs().max(1e-6),
+                ]
+            })
+            .collect();
     }
 }
 
