@@ -2304,6 +2304,12 @@ pub fn compile_with(recipe: &Recipe, detail: Option<Detail>) -> Result<Compiled>
         };
     }
     document.assets[1].material.season_color = recipe.settings.phenology.as_ref().and_then(|b|b.color());
+    // Wood and leaves inside the crown see less sky than its open surface.
+    // The crown is measured on the poses, so every level shares it.
+    if let Some(shade) = crown_shade(&poses) {
+        document.assets[0].material.foliage_shade = Some(shade);
+        document.assets[1].material.foliage_shade = Some(shade);
+    }
     super::reproduction::append(recipe, &poses, &mut document)?;
     if let Some(layer) = &mut moss_layer {
         layer.asset = document.assets.len();
@@ -2324,6 +2330,31 @@ pub fn compile_with(recipe: &Recipe, detail: Option<Detail>) -> Result<Compiled>
     })
 }
 
+/// Fraction of open-sky light at the centre of a plant's foliage.
+const CROWN_CORE_LIGHT: f32 = 0.4;
+/// The ellipsoid holding a plant's leaf blades, from their posed axes.
+fn crown_shade(poses: &[Pose]) -> Option<crate::materials::FoliageShade> {
+    let mut lo = DVec3::splat(f64::INFINITY);
+    let mut hi = -lo;
+    for pose in poses.iter().filter(|p| p.width > 0.) {
+        for f in &pose.samples {
+            lo = lo.min(f.p);
+            hi = hi.max(f.p);
+        }
+    }
+    let half = (hi - lo) * 0.5;
+    // A plant whose leaves lie in a sheet has no volume to shade.
+    if !(half.min_element() > 1e-3 && half.is_finite()) {
+        return None;
+    }
+    let center = (lo + hi) * 0.5;
+    Some(crate::materials::FoliageShade {
+        center: center.as_vec3().to_array(),
+        // Leaves reach a little past their axes: the open shell is the hull.
+        radii: (half * 1.1).as_vec3().to_array(),
+        core: CROWN_CORE_LIGHT,
+    })
+}
 /// Derive only a static coating from already placed source-local surfaces.
 /// No trunk/branch/leaf regeneration or synthetic skeletal bindings are used.
 pub fn compile_static_moss(recipe:&Recipe, wood:&meshes::Geometry, foliage:Option<&meshes::Geometry>, scale:f32) -> Result<meshes::Asset> {

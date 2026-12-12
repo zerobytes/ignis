@@ -58,6 +58,43 @@ pub struct Material {
     pub detail: Option<Arc<Detail>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reflectance: Option<Reflectance>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub foliage_shade: Option<FoliageShade>,
+}
+
+/// Sky light within a volume of foliage, such as a tree crown or a tuft. In
+/// the asset's local frame, points deep inside the ellipsoid and low in it
+/// receive less light than its open, upper surface; generators that know
+/// the volume set it, and every representation of the asset shares it.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct FoliageShade {
+    pub center: [f32; 3],
+    pub radii: [f32; 3],
+    /// Fraction of the open-sky light that reaches the volume's core.
+    pub core: f32,
+}
+impl FoliageShade {
+    pub fn validate(&self) -> Result<()> {
+        if !self.center.iter().all(|v| v.is_finite())
+            || !self.radii.iter().all(|v| v.is_finite() && *v > 0.)
+            || !(0. ..=1.).contains(&self.core)
+        {
+            return Err(invalid(
+                "Foliage shade needs a finite centre, positive radii and a core within 0..1",
+            ));
+        }
+        Ok(())
+    }
+    /// Light factor at local point `p`; scene.wgsl `foliage_light` matches it.
+    pub fn light(&self, p: [f32; 3]) -> f32 {
+        let q = glam::Vec3::from(p) - glam::Vec3::from(self.center);
+        let q = q / glam::Vec3::from(self.radii).max(glam::Vec3::splat(1e-6));
+        let depth = q.length().clamp(0., 1.);
+        let height = (q.y * 0.5 + 0.5).clamp(0., 1.);
+        let open = (0.7 * depth * depth + 0.3 * height).clamp(0., 1.);
+        self.core + (1. - self.core) * open
+    }
 }
 
 impl PartialEq for Material {
@@ -73,6 +110,7 @@ impl PartialEq for Material {
             && self.secondary_pattern == other.secondary_pattern
             && self.transmission == other.transmission
             && self.reflectance == other.reflectance
+            && self.foliage_shade == other.foliage_shade
             && match (&self.detail, &other.detail) {
                 (None, None) => true,
                 (Some(a), Some(b)) => Arc::ptr_eq(a, b) || a == b,
@@ -357,6 +395,9 @@ impl Material {
                 ));
             }
         }
+        if let Some(shade) = &self.foliage_shade {
+            shade.validate()?;
+        }
         if let Some(detail) = &self.detail {
             detail.validate()?;
         }
@@ -460,6 +501,8 @@ pub(crate) struct GpuMaterial {
     attenuation: [f32; 4],
     coverage: GpuPattern,
     pub(crate) procedural: [u32; 4],
+    /// Foliage shade: centre and core, radii and whether it applies.
+    shade: [[f32; 4]; 2],
 }
 impl From<&Material> for GpuMaterial {
     fn from(material: &Material) -> Self {
@@ -483,6 +526,12 @@ impl From<&Material> for GpuMaterial {
             attenuation: [1.; 4],
             coverage: GpuPattern::default(),
             procedural: [0; 4],
+            shade: material.foliage_shade.map_or([[0.; 4]; 2], |f| {
+                [
+                    [f.center[0], f.center[1], f.center[2], f.core],
+                    [f.radii[0], f.radii[1], f.radii[2], 1.],
+                ]
+            }),
         };
         if let Some(p) = &material.pattern {
             let p = GpuPattern::from(p);

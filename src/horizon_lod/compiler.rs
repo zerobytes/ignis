@@ -297,8 +297,12 @@ impl Raster {
                     continue;
                 }
                 let mut s = sample(a, rest[0] * u + rest[1] * v + rest[2] * w, fp);
+                let shade = a
+                    .material
+                    .foliage_shade
+                    .map_or(1., |f| f.light((p[0] * u + p[1] * v + p[2] * w).to_array()));
                 for (c, t) in s.color_roughness[..3].iter_mut().zip(self.tint) {
-                    *c *= t;
+                    *c *= t * shade;
                 }
                 s.response[2] *= a.material.surface.as_ref().map_or(1., |s| s.opacity);
                 if s.response[2] < a.material.surface.as_ref().map_or(0.5, |s| s.cutoff) {

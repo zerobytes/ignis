@@ -46,7 +46,21 @@ struct SurfaceMaterial {
     attenuation: vec4<f32>,
     coverage: SurfacePattern,
     procedural: vec4<u32>,
+    shade_center: vec4<f32>,
+    shade_radii: vec4<f32>,
 };
+// Sky light within a material's foliage volume at asset-local `p`; matches
+// materials::FoliageShade::light.
+fn foliage_light(p: vec3<f32>, index: u32) -> f32 {
+    let radii = materials.items[index].shade_radii;
+    if radii.w < 0.5 { return 1.0; }
+    let center = materials.items[index].shade_center;
+    let q = (p - center.xyz) / max(radii.xyz, vec3<f32>(1e-6));
+    let depth = clamp(length(q), 0.0, 1.0);
+    let height = clamp(q.y * 0.5 + 0.5, 0.0, 1.0);
+    let open = clamp(0.7 * depth * depth + 0.3 * height, 0.0, 1.0);
+    return center.w + (1.0 - center.w) * open;
+}
 struct MaterialTable { items: array<SurfaceMaterial>, };
 @group(0) @binding(3) var<storage, read> materials: MaterialTable;
 @group(0) @binding(4) var environment_specular: texture_cube<f32>;
@@ -1320,7 +1334,7 @@ fn shared_world(i: StaticInstance, p: vec3<f32>) -> vec3<f32> {
     out.world = shared_world(i,position);
     out.clip = globals.view_projection * vec4<f32>(out.world,1.0);
     out.normal = normalize(mat3x3<f32>(i.x.xyz,i.y.xyz,i.z.xyz) * normal);
-    out.color = color*i.tint.xyz; out.rest = rest; out.material = i.material; out.material_projection_weights = weights;
+    out.color = color*i.tint.xyz*foliage_light(position,i.material); out.rest = rest; out.material = i.material; out.material_projection_weights = weights;
     return out;
 }
 fn shared_shadow(position: vec3<f32>, rest: vec3<f32>, material: u32, i: StaticInstance) -> ShadowOut {
@@ -1346,13 +1360,13 @@ fn shared_shadow(position: vec3<f32>, rest: vec3<f32>, material: u32, i: StaticI
     out.world = shared_world(i,position);
     out.clip = globals.view_projection * vec4<f32>(out.world,1.0);
     out.normal = normalize(mat3x3<f32>(i.x.xyz,i.y.xyz,i.z.xyz) * normal);
-    out.color = i.tint; out.rest = rest; out.material = i.material; out.material_projection_weights = weights;
+    out.color = i.tint*foliage_light(position,i.material); out.rest = rest; out.material = i.material; out.material_projection_weights = weights;
     return out;
 }
 @vertex fn vs_shared_distant(@location(0) position: vec3<f32>, i: StaticInstance) -> DistantOut {
     var out: DistantOut;
     out.world = shared_world(i,position); out.clip = globals.view_projection*vec4<f32>(out.world,1.0);
-    out.color = i.tint.xyz; return out;
+    out.color = i.tint.xyz*foliage_light(position,i.material); return out;
 }
 
 @vertex fn vs_shared_anatomy(@location(0) position:vec3<f32>,@location(1) normal:vec3<f32>,
@@ -1362,7 +1376,7 @@ fn shared_shadow(position: vec3<f32>, rest: vec3<f32>, material: u32, i: StaticI
     var out:VertexOut;
     out.world=shared_world(i,position);out.clip=globals.view_projection*vec4<f32>(out.world,1.);
     out.normal=normalize(mat3x3<f32>(i.x.xyz,i.y.xyz,i.z.xyz)*normal);
-    out.color=i.tint;out.material=i.material;out.rest=rest;out.material_projection_weights=weights;
+    out.color=i.tint*foliage_light(position,i.material);out.material=i.material;out.rest=rest;out.material_projection_weights=weights;
     out.chart0=chart0;out.chart1=chart1;out.chart2=chart2;out.chart_weights=blend;out.chart_last=last;out.chart_evolution=evolution;
     return out;
 }
@@ -1428,7 +1442,7 @@ fn coverage_depth(position:vec3<f32>,rest:vec3<f32>,i:StaticInstance)->CoverageD
     out.world=shared_world(i,position);
     out.clip=globals.view_projection * vec4<f32>(out.world,1.0);
     out.normal=normalize(mat3x3<f32>(i.x.xyz,i.y.xyz,i.z.xyz)*normal);
-    out.color=i.tint; out.material=i.material;
+    out.color=i.tint*foliage_light(position,i.material); out.material=i.material;
     out.rest=vec3<f32>(0.0); out.material_projection_weights=vec3<f32>(0.0);
     return out;
 }
@@ -1439,7 +1453,7 @@ fn coverage_depth(position:vec3<f32>,rest:vec3<f32>,i:StaticInstance)->CoverageD
     out.world=shared_world(i,position);
     out.clip=globals.view_projection * vec4<f32>(out.world,1.0);
     out.normal=normalize(mat3x3<f32>(i.x.xyz,i.y.xyz,i.z.xyz)*normal);
-    out.color=i.tint; out.material=i.material;
+    out.color=i.tint*foliage_light(position,i.material); out.material=i.material;
     out.rest=position; out.material_projection_weights=abs(normal);
     return out;
 }
