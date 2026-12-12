@@ -311,6 +311,10 @@ pub(crate) struct Runtime {
     /// rebuilt from the input every tick).
     #[serde(skip)]
     pub(crate) steered: Vec<(String, Vec3)>,
+    /// Version 22: view kick per actor, [pitch, yaw] in degrees, and the
+    /// share kept each tick.
+    #[serde(default)]
+    pub(crate) kicks: BTreeMap<String, ([f32; 2], f32)>,
     /// Version 20: items lying in the world, by body: item and count.
     #[serde(default)]
     pub(crate) loose: BTreeMap<String, (String, u32)>,
@@ -1118,6 +1122,7 @@ impl Simulation {
         let tick = self.tick;
         let mut at = std::time::Instant::now();
         self.step_statuses();
+        self.step_kicks();
         self.step_forms();
         at = self.programs.profile.record(0, at);
         self.step_summons();
@@ -2988,6 +2993,7 @@ impl Simulation {
                      "fields": r.fields.len(), "summons": r.summons.len(), "motions": r.motions.len()},
             "fields": self.inspect_fields(),
             "inventories": r.inventories.iter().map(|(a, v)| (a.clone(), json!({"stacks": v.stacks, "equipped": v.equipped}))).collect::<BTreeMap<_, _>>(),
+            "kicks": r.kicks.iter().map(|(a, (k, _))| (a.clone(), k.to_vec())).collect::<BTreeMap<_, _>>(),
             "loose": r.loose.iter().map(|(b, (item, count))| json!({"body": b, "item": item, "count": count})).collect::<Vec<_>>(),
             "summons": r.summons.iter().map(|x| json!({"entity": x.entity, "owner": x.owner, "until": x.until, "order": x.order})).collect::<Vec<_>>(),
             "passives": r.passives.iter().map(|(a, p)| json!({"actor": a, "program": r.document.programs[*p].id})).collect::<Vec<_>>(),

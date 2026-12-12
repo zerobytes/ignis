@@ -271,6 +271,7 @@ impl Simulation {
             })
             .collect();
         json!({"actor": actor, "tick": tick, "bars": bars, "programs": programs,
-               "statuses": statuses, "inventory": self.inspect_inventory(actor)})
+               "statuses": statuses, "inventory": self.inspect_inventory(actor),
+               "kick": self.view_kick(actor)})
     }
 }
