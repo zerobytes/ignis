@@ -65,6 +65,9 @@ pub struct Simulation {
     pub(crate) tick_profile: crate::tick_profile::TickProfile,
     /// Dynamic body behind each granular external collider this tick.
     granular_bodies: Vec<Option<RigidBodyHandle>>,
+    /// Movement mode each player was last driven in, by actor slot. Visual
+    /// only (creature gaits); not part of checkpoints.
+    pub(crate) drive_modes: Vec<crate::model::MovementMode>,
     pub influence: crate::influence::runtime::Runtime,
     pub(crate) programs: programs::Runtime,
     /// Runtime overrides of entity components.
@@ -146,6 +149,7 @@ impl Simulation {
             granular: Default::default(),
             earthwork: Default::default(),
             granular_bodies: Vec::new(),
+            drive_modes: Vec::new(),
             tick_profile: Default::default(),
             influence: Default::default(),
             programs: Default::default(),
@@ -1436,6 +1440,10 @@ impl Simulation {
                 player_input(input, controls, player.actor, self.players.len())
             };
             let profile = player.locomotion.profile(drive.mode);
+            if self.drive_modes.len() <= player.actor {
+                self.drive_modes.resize(player.actor + 1, Default::default());
+            }
+            self.drive_modes[player.actor] = drive.mode;
             let movement = if locks.contains(player.actor) {
                 Input::default()
             } else {

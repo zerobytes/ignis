@@ -175,6 +175,12 @@ impl Engine {
                 heading,
                 look: None,
                 signals: BTreeMap::new(),
+                mode: self
+                    .simulation
+                    .drive_modes
+                    .get(self.simulation.actors.slot(index) as usize)
+                    .copied()
+                    .unwrap_or_default(),
             };
             let entry = p
                 .actors

@@ -39,7 +39,12 @@ pub struct Limb {
     /// Outline of the sole in the effector bone's space (asset units): the
     /// lowest skinned vertices of the effector and its children at rest.
     /// Contact resolution keeps every one of them above the ground.
-    pub sole: Vec<Vec3>,
+    pub sole: Vec<SolePoint>,
+    /// Bones bent together at the ball of the foot.
+    pub toes: Vec<u8>,
+    /// Ball line on the sole, effector space; present when toes are bound.
+    pub ball: Option<Vec3>,
+    pub ball_degrees: f32,
 }
 
 /// A registered part kind checks the binding and may compile limb data.
@@ -268,21 +273,38 @@ struct LimbParams {
     clearance: Option<f32>,
     reach: Option<f32>,
     step: Option<f32>,
+    /// Bones that bend together at the ball of the foot (first segment of
+    /// each digit, or one toe bone). Enables standing and walking on the toes.
+    toes: Option<Vec<String>>,
+    /// Heel lift when standing on the ball, degrees.
+    ball_degrees: Option<f32>,
 }
 struct LimbKind;
 
-/// Lowest rest vertices owned by the effector (or its children), reduced to
-/// the extremes in eight ground directions, in the effector's bone space.
-fn sole_outline(rig: &RigView<'_>, asset: &Asset, effector: u8) -> Vec<Vec3> {
+/// One point of a sole outline, in the space of the bone that owns it.
+#[derive(Debug, Clone, Copy)]
+pub struct SolePoint {
+    pub bone: u8,
+    pub local: Vec3,
+    /// Under a toe (stays down when the heel lifts).
+    pub toe: bool,
+}
+
+/// Lowest rest vertices owned by the effector and its children, split into
+/// heel and toe sets and reduced to their extremes in eight ground
+/// directions. Each point lives in the space of the bone that owns it, so it
+/// follows bent toes.
+fn sole_outline(rig: &RigView<'_>, asset: &Asset, effector: u8, toes: &[u8]) -> Vec<SolePoint> {
     let Some(r) = asset.rig.as_ref() else {
         return vec![];
     };
-    let owned: Vec<Vec3> = asset
+    let under_toe = |j: u8| toes.iter().any(|t| j == *t || rig.descends(j, *t));
+    let owned: Vec<(u8, Vec3)> = asset
         .geometry
         .positions
         .iter()
         .zip(&r.weights)
-        .filter(|(_, w)| {
+        .filter_map(|(p, w)| {
             let (j, _) = w
                 .joints
                 .iter()
@@ -291,32 +313,43 @@ fn sole_outline(rig: &RigView<'_>, asset: &Asset, effector: u8) -> Vec<Vec3> {
                     (0u8, -1f32),
                     |m, (j, w)| if *w > m.1 { (*j, *w) } else { m },
                 );
-            j == effector || rig.descends(j, effector)
+            (j == effector || rig.descends(j, effector)).then(|| (j, Vec3::from(*p)))
         })
-        .map(|(p, _)| Vec3::from(*p))
         .collect();
-    let Some(low) = owned.iter().map(|p| p.y).reduce(f32::min) else {
+    let Some(low) = owned.iter().map(|p| p.1.y).reduce(f32::min) else {
         return vec![];
     };
-    let span = owned.iter().map(|p| p.y).fold(low, f32::max) - low;
+    let span = owned.iter().map(|p| p.1.y).fold(low, f32::max) - low;
     let band = (span * 0.15).max(0.005);
-    let bottom: Vec<Vec3> = owned.into_iter().filter(|p| p.y <= low + band).collect();
-    let inverse = rig.rest[effector as usize].inverse();
-    let mut out: Vec<Vec3> = Vec::new();
-    for k in 0..8 {
-        let a = k as f32 * std::f32::consts::FRAC_PI_4;
-        let d = Vec3::new(a.cos(), 0., a.sin());
-        if let Some(p) = bottom.iter().max_by(|x, y| x.dot(d).total_cmp(&y.dot(d))) {
-            let p = Vec3::new(p.x, low, p.z);
-            if out.iter().all(|q| q.distance(p) > 0.005) {
-                out.push(p);
+    let mut out: Vec<SolePoint> = Vec::new();
+    for toe in [false, true] {
+        let bottom: Vec<&(u8, Vec3)> = owned
+            .iter()
+            .filter(|(j, p)| p.y <= low + band && under_toe(*j) == toe)
+            .collect();
+        let mut picked: Vec<(u8, Vec3)> = Vec::new();
+        for k in 0..8 {
+            let a = k as f32 * std::f32::consts::FRAC_PI_4;
+            let d = Vec3::new(a.cos(), 0., a.sin());
+            if let Some((j, p)) = bottom
+                .iter()
+                .max_by(|x, y| x.1.dot(d).total_cmp(&y.1.dot(d)))
+            {
+                let p = Vec3::new(p.x, low, p.z);
+                if picked.iter().all(|q| q.1.distance(p) > 0.005) {
+                    picked.push((*j, p));
+                }
             }
         }
+        out.extend(picked.into_iter().map(|(j, p)| SolePoint {
+            bone: j,
+            local: rig.rest[j as usize].inverse().transform_point3(p),
+            toe,
+        }));
     }
-    out.into_iter()
-        .map(|p| inverse.transform_point3(p))
-        .collect()
+    out
 }
+
 impl PartKind for LimbKind {
     fn compile(
         &self,
@@ -385,9 +418,41 @@ impl PartKind for LimbKind {
             max_slope_degrees: 50.,
         };
         chain.validate_ancestry(rig.rig)?;
-        let sole = sole_outline(rig, asset, c);
+        let toes = p
+            .toes
+            .iter()
+            .flatten()
+            .map(|name| {
+                let t = rig.index(name)?;
+                if !rig.descends(t, c) {
+                    return Err(invalid(format!(
+                        "Limb {}: toe {name} must descend from the effector",
+                        part.id
+                    )));
+                }
+                Ok(t)
+            })
+            .collect::<Result<Vec<u8>>>()?;
+        if toes.len() > 8 {
+            return Err(invalid(format!("Limb {}: at most 8 toe bones", part.id)));
+        }
+        let ball_degrees = p.ball_degrees.unwrap_or(40.);
+        if !bounded(ball_degrees, 0., 80.) {
+            return Err(invalid(format!("Limb {}: ball_degrees 0..80", part.id)));
+        }
+        let sole = sole_outline(rig, asset, c, &toes);
+        // Ball line: the toe joints, dropped to the sole, in effector space.
+        let ball = (!toes.is_empty()).then(|| {
+            let mean = toes.iter().map(|t| rig.position(*t)).sum::<Vec3>() / toes.len() as f32;
+            rig.rest[c as usize]
+                .inverse()
+                .transform_point3(Vec3::new(mean.x, floor, mean.z))
+        });
         Ok(Some(Limb {
             sole,
+            toes,
+            ball,
+            ball_degrees,
             chain,
             support: matches!(p.role, Role::Support),
             footprint,
