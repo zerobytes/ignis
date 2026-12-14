@@ -155,6 +155,8 @@ pub struct State {
     early_ground: Vec<crate::earthwork::mirror::Feed>,
     /// Inputs sent and the display correction of the owned actor.
     pub prediction: super::prediction::Prediction,
+    /// Recent positions of every actor; others are drawn slightly in the past.
+    pub interpolation: super::interpolation::Interpolation,
 }
 impl State {
     fn connected(w: &Welcome) -> Self {
@@ -192,6 +194,7 @@ impl State {
             ground: None,
             early_ground: Vec::new(),
             prediction: Default::default(),
+            interpolation: Default::default(),
         }
     }
     /// Rebuild the particle placements of the playing cues when they change.
@@ -378,6 +381,10 @@ fn apply(
                     state.delta_frames += 1;
                 }
                 state.refresh_cue_particles();
+                let state = &mut *state;
+                state
+                    .interpolation
+                    .record(&state.replica, std::time::Instant::now());
             }
             Applied::NeedBaseline => state.need_baseline += 1,
             Applied::Stale => {}
