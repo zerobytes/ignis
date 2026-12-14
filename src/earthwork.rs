@@ -26,6 +26,8 @@ pub const WATER_VERSION: u32 = 146;
 pub const SURFACE_VERSION: u32 = 149;
 /// Scene version that adds erosion by water.
 pub const EROSION_VERSION: u32 = 151;
+/// Scene version that adds friction per material.
+pub const FRICTION_VERSION: u32 = 152;
 pub const MAX_SITES: usize = 4;
 pub const MAX_MATERIALS: usize = 32;
 pub const MAX_SITE_LAYERS: usize = 8;
@@ -199,6 +201,11 @@ pub struct Material {
     pub swell: f32,
     #[serde(default = "roughness")]
     pub roughness: f32,
+    /// Friction of bodies on this material where it is exposed (scene 152):
+    /// a contact uses the lower of this and the body's own friction (a tyre
+    /// slips on ice, a sled slides on clay). None keeps the ground's 0.8.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub friction: Option<f32>,
     /// Procedural surface detail drawn on the exposed material (scene 149).
     #[serde(default, skip_serializing_if = "Surface::is_plain")]
     pub surface: Surface,
@@ -334,6 +341,11 @@ impl Document {
                 "Earthwork water requires scene{WATER_VERSION}"
             )));
         }
+        if version < FRICTION_VERSION && self.materials.iter().any(|m| m.friction.is_some()) {
+            return Err(invalid(format!(
+                "Earthwork material friction requires scene{FRICTION_VERSION}"
+            )));
+        }
         if version < SURFACE_VERSION && self.materials.iter().any(|m| !m.surface.is_plain()) {
             return Err(invalid(format!(
                 "Earthwork material surfaces require scene{SURFACE_VERSION}"
@@ -409,9 +421,10 @@ impl Document {
                 || !(0. ..=1.).contains(&m.surface.grain)
                 || !(0.02..=10.).contains(&m.surface.size_m)
                 || !(0. ..=1.).contains(&m.surface.stones)
+                || m.friction.is_some_and(|f| !(0. ..=4.).contains(&f))
             {
                 return Err(invalid(format!(
-                    "Material `{}`: color and hardness 0..1, density 100..25000, repose 0..90, swell 1..2",
+                    "Material `{}`: color and hardness 0..1, density 100..25000, repose 0..90, swell 1..2, friction 0..4",
                     m.id
                 )));
             }
@@ -1180,6 +1193,15 @@ impl Grid {
     }
     pub fn active(&self) -> usize {
         self.active.len()
+    }
+    /// Material exposed at (x, z): the top layer of the column there.
+    pub fn top_material(&self, x: f32, z: f32) -> Option<u8> {
+        if !self.contains(Vec3::new(x, 0., z)) {
+            return None;
+        }
+        let i = (((x - self.origin.x) / self.cell) as usize).min(self.nx - 1);
+        let k = (((z - self.origin.z) / self.cell) as usize).min(self.nz - 1);
+        self.columns[self.index(i, k)].layers().last().map(|l| l.material)
     }
     /// Surface height (world Y) at (x, z), bilinear between column centres.
     pub fn height_at(&self, x: f32, z: f32) -> Option<f32> {

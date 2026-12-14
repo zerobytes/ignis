@@ -422,6 +422,9 @@ impl Simulation {
             crate::mechanics::Shape::Box { .. } => {
                 rapier3d::prelude::SharedShape::cuboid(shrink(h[0]), shrink(h[1]), shrink(h[2]))
             }
+            crate::mechanics::Shape::Cylinder { .. } => {
+                rapier3d::prelude::SharedShape::cylinder(shrink(h[1]), shrink(h[0]))
+            }
         };
         let query = self.broad.as_query_pipeline(
             self.narrow.query_dispatcher(),

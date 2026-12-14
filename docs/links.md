@@ -68,6 +68,7 @@ chumbo).
 | `hinge_axis` | — | Eixo de dobradiça no referencial do corpo inicial. Só a rotação em torno dele fica livre, dentro de `twist` |
 | `slide_axis` | — | Eixo de trilho. Translação ao longo dele dentro de `distance` |
 | `spring {stiffness, damping, target}` | — | Mola ao longo do Link (N/m, alvo em metros) ou em torno da dobradiça (N·m/rad, alvo em graus) |
+| `motor {max_force, stiffness, damping}` | `stiffness 4000`, `damping 200` | Cena 152. Junta motorizada de uma dobradiça ou de um trilho (não junto com `spring`), comandada pela ação `drive`. Os ganhos agem na aceleração (escalados pela massa efetiva da junta): os padrões seguram um braço carregado com menos de 1° de erro. `max_force` (N no trilho, N·m na dobradiça) é o máximo que o motor aplica: carga maior faz o motor ceder |
 | `reel {min, max, force}` | — | O Link pode mudar de comprimento pela ação `reel`. O recolher para enquanto a força passa de `force` |
 | `break_force` | — | Rompe acima dessa força (N): `link_broke` |
 | `tension_event` | — | Emite `link_tension` cada vez que a força passa disso |
@@ -121,6 +122,8 @@ seguinte:
 | `drop {holder}` | Solta tudo o que o holder segura |
 | `reel {rope, speed}` | Agora vale também para Links: cadeias pela corda, juntas pelo limite ou alvo da distância |
 | `impulse {body, impulse, at?, angular}` | `at` aplica o impulso num ponto do corpo, o que também o gira. `angular` aplica impulso angular. Agora vale também para entidades dinâmicas da cena |
+| `drive {link, position?, velocity?}` | Cena 152, Links com `motor`. Só `position`: vai até ela e segura (graus na dobradiça, metros no trilho, contados da pose em que a junta foi criada). `position` e `velocity`: a posição segurada anda até lá nessa taxa, como um cilindro hidráulico. Só `velocity`: gira ou desliza nessa velocidade (roda, guincho). Sem nenhum dos dois, a junta fica livre |
+| `belt {body, speed}` | Cena 152, corpos cujo template tem `belt`: velocidade da superfície em m/s ao longo do eixo da esteira |
 
 Na ação `grab`:
 
@@ -214,13 +217,40 @@ de contato do Rapier, recalculados antes de cada passo. As partículas das cadei
 mesmas exclusões dos corpos que prendem, e o controlador de personagem também. `mechanics
 inspect` mostra `excluded_contact_pairs`.
 
+## Veículos e braços
+
+Peças da cena 152 para máquinas montadas por dados, sem um tipo "veículo":
+
+- **Cilindro** (`shape {kind: "cylinder", radius, half_height}`), em torno do eixo Y do corpo:
+  uma roda é um cilindro girado 90° numa Assembly, preso ao chassi por um Link com
+  `hinge_axis` e `motor`, e anda com `drive {velocity}`.
+- **Esteira** (`belt {axis}` no template de corpo): a superfície do corpo corre ao longo do eixo
+  (no referencial do corpo) na velocidade da ação `belt`, e arrasta o que toca. A face de baixo
+  de uma esteira corre para trás quando a máquina anda para frente: `speed` positivo no eixo +X
+  leva a máquina para −X. Velocidades diferentes nas duas esteiras fazem a curva.
+- **Braço**: dobradiças com `motor`, comandadas por `drive {position, velocity}`.
+- **Atrito por material**: no terreno escavável, cada material pode ter `friction`; o contato
+  usa o menor entre o do material e o do corpo (veja [earthwork](earthwork.md)).
+- Os corpos rígidos da mecânica são desenhados como malhas (caixa, cilindro, esfera) que giram
+  com o corpo.
+
+Medido pelo MCP (release, macOS):
+
+| Teste | Resultado |
+|---|---|
+| Carro de 4 rodas (800 kg, rodas de 0,4 m, `drive` a −360°/s, alvo 2,5 m/s) em chão de atrito 0,9 | 1,9 m/s em 1 s, 2,5 m/s em 2 s |
+| O mesmo em chão de atrito 0,1 e 0,02 | 0,95 e 0,19 m/s em 1 s (aceleração = atrito × g: as rodas patinam) |
+| Máquina de esteiras, `belt` 2 m/s nas duas | 1,9 m/s para trás do eixo; 2 e 0,5 m/s fazem curva |
+| Braço de 2 juntas (lança de 300 kg e 3 m, braço de 150 kg e 2 m), `max_force` 50 kN·m | Segue 30/−45°, 45/−90° e −10/20° com erro ≤ 1°; `position 40, velocity 20` sobe a 20°/s; com 6 kN·m o motor cede; sem `drive` a junta cai livre |
+| Checkpoint com o carro e com a máquina de esteiras andando | Idêntico; save portátil: 1,6 cm (carro) e 30 cm (esteiras, caixas que deslizam no chão) depois de 2 s |
+
 ## Persistência
 
 Mecânica, influência e programas entram nos três formatos de salvamento:
 
 | Formato | O que guarda | Garantia |
 |---|---|---|
-| Checkpoint nativo (`save_checkpoint`, formato 4) | Corpos, cordas, Links, instâncias, objetos segurados e propagação; barras, agendas e recibos pendentes da influência; execuções, estágios vivos, recargas e cargas dos programas | Bit a bit: continuar do checkpoint é igual a nunca ter parado |
+| Checkpoint nativo (`save_checkpoint`, formato 4; 8 guarda motores e esteiras) | Corpos, cordas, Links, instâncias, objetos segurados e propagação; barras, agendas e recibos pendentes da influência; execuções, estágios vivos, recargas e cargas dos programas | Bit a bit: continuar do checkpoint é igual a nunca ter parado |
 | Save portátil (`save_portable_save`) | Os mesmos estados, sem tipos do Rapier: pose e velocidade de cada corpo, referenciais e impulsos das juntas | Recibos, barras e eventos de programa iguais. Contatos são reconstruídos, então posições de sistemas caóticos (correntes, boia na água) se afastam com o tempo: 0,1 mm depois de 1 tick, dezenas de centímetros depois de centenas |
 | Replay (versão 150) | Ações de mecânica, pedidos de programa e pacotes/disparos explícitos de influência, cada um no tick em que foi admitido | `run_replay` reexecuta pelos mesmos comandos e compara um resumo do estado das três camadas (`runtime_matched`) além do que já comparava |
 
