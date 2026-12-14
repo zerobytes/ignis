@@ -1822,9 +1822,24 @@ fn lamina(
         let (widest, width) = (1..nu)
             .map(|i| (i, point(i, 0).0.distance(point(i, nv).0)))
             .fold((nu / 2, -1.), |a, b| if b.1 > a.1 { b } else { a });
-        if base.distance(tip).max(width) <= 4. * e {
+        let size = base.distance(tip).max(width);
+        if size <= RHOMBUS_LEAF * e {
+            // Far from the eye a crown reads by coverage, not by leaf count:
+            // keep a deterministic share of the small leaves and enlarge each
+            // kept one so the crown's leaf area is preserved.
+            let keep = (LEAF_KEEP * (size / e).powi(2)).clamp(1. / 16., 1.);
+            let draw = organ.id.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, c| {
+                (h ^ u64::from(c)).wrapping_mul(0x0100_0000_01b3)
+            });
+            let draw = ((draw >> 11) as f64) / ((1u64 << 53) as f64);
+            if draw >= keep {
+                return Ok(());
+            }
+            let grow = keep.sqrt().recip();
+            let middle = point(widest, nv / 2).0;
             let mut corner = |i: usize, j: usize, name: &str| {
                 let (p, along) = point(i, j);
+                let p = middle + (p - middle) * grow;
                 b.vertex(
                     index,
                     pose,
@@ -2001,6 +2016,14 @@ fn bundle_skin(
     Ok(())
 }
 
+/// Share of leaves kept when a leaf is as large as the tolerance; smaller
+/// leaves keep fewer, in proportion to their area.
+const LEAF_KEEP: f64 = 2.;
+/// Junctions of branches thinner than this many tolerances are not stitched
+/// in a coarse level.
+const LOOSE_JOINT: f64 = 2.;
+/// A leaf no longer than this many tolerances is drawn as one rhombus.
+const RHOMBUS_LEAF: f64 = 6.;
 /// A geometric tolerance for a coarser representation baked by the same
 /// generator from the same curves: every surface stays within `tolerance`
 /// metres of the authored one, sampled from the authored grid.
@@ -2081,11 +2104,19 @@ pub fn compile_with(recipe: &Recipe, detail: Option<Detail>) -> Result<Compiled>
     }
     let skin = super::wood_bundle::Skin::new(&poses, recipe)?;
     let surface = super::surface::build(recipe, &poses, skin.as_ref())?;
-    let joints = if skin.is_some() && !recipe.settings.cable_network.as_ref().is_some_and(|cfg|cfg.analytic_crown) {
+    let mut joints = if skin.is_some() && !recipe.settings.cable_network.as_ref().is_some_and(|cfg|cfg.analytic_crown) {
         vec![]
     } else {
         junctions(&poses, recipe, skin.as_ref())?
     };
+    // At a coarse tolerance a thin branch's junction is smaller than the error
+    // allowed: draw it as a plain tube entering its parent, so both tubes can
+    // coarsen instead of keeping every ring the junction stitched to.
+    if let Some(d) = detail {
+        joints.retain(|j| {
+            j.basal || !j.root_ports.is_empty() || poses[j.child].radius > LOOSE_JOINT * d.tolerance
+        });
+    }
     let mut builders = [Builder::new(), Builder::new()];
     for (i, p) in poses.iter().enumerate() {
         if p.width == 0. {
