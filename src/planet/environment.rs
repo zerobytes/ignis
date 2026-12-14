@@ -264,6 +264,7 @@ impl State {
             .transpose()?;
         let mut landmarks = Vec::new();
         let mut packages=vec![];
+        let mut stale=vec![];
         for (index, prop) in config.props.iter().enumerate() {
             // Ground the authored local zero on the same triangles as the KCC,
             // not on the analytically sampled, potentially finer heightfield.
@@ -290,8 +291,9 @@ impl State {
                 return Err(invalid("Unsupported landmark scene version"));
             }
             let mut meshes = resource.meshes;
-            // Only offline preparation regrows levels; runtime keeps no recipe.
-            let recipe = (!require_cache && resource.botany.len() == 1)
+            // The recipe regrows levels: always offline, and at runtime only for
+            // a plant whose package is missing or no longer matches it.
+            let recipe = (resource.botany.len() == 1)
                 .then(|| resource.botany.into_iter().next())
                 .flatten();
             meshes.validate()?;
@@ -327,12 +329,18 @@ impl State {
                 .transpose()?;
             if require_cache && let Some(package)=&prop.render_package {
                 let mut bytes=vec![];
-                file(&root,&package.path,(crate::botany::representations::MAX_BYTES+32) as u64)?.take((crate::botany::representations::MAX_BYTES+33) as u64).read_to_end(&mut bytes).map_err(|e|invalid(e.to_string()))?;
-                // A package from an older format or source keeps the plant at
-                // source detail until the environment is prepared again.
-                match crate::botany::representations::Pack::decode(&bytes,&meshes) {
+                let cached = file(&root,&package.path,(crate::botany::representations::MAX_BYTES+32) as u64)
+                    .and_then(|f| {
+                        f.take((crate::botany::representations::MAX_BYTES+33) as u64)
+                            .read_to_end(&mut bytes)
+                            .map_err(|e| invalid(e.to_string()))?;
+                        crate::botany::representations::Pack::decode(&bytes,&meshes)
+                    });
+                match cached {
                     Ok(pack)=>packages.push(Arc::new(pack)),
-                    Err(e)=>eprintln!("Plant package {} not used: {}",package.path,e.message),
+                    // A plant carries its own images: a missing, older or
+                    // mismatched package is regrown from it below.
+                    Err(e)=>stale.push((index,e.message)),
                 }
             }
             let normals = meshes
@@ -359,6 +367,13 @@ impl State {
                 normals,
                 grounding,
             });
+        }
+        if !stale.is_empty() {
+            packages.extend(regrow_packages(&root,&config,&landmarks,&stale,runtime)?);
+        }
+        if require_cache {
+            // Runtime keeps no recipe once its package exists.
+            for l in &mut landmarks {l.recipe=None;}
         }
         let blocked = config
             .props
@@ -508,19 +523,77 @@ impl State {
 /// runtime. It does not rebake the source tree or alter its growth/collision.
 pub(crate) fn prepare_plant_packages(root:&Path,path:&str,runtime:&runtime::Config)->Result<Vec<(String,crate::botany::representations::Pack)>> {
     let state=State::load_for_bake(root,path,runtime)?;let mut result=vec![];
-    for (index,(landmark,prop)) in state.landmarks.iter().zip(&state.config.props).enumerate(){
+    for (index,prop) in state.config.props.iter().enumerate(){
         if let Some(spec)=&prop.render_package {
-            let foliage=spec.foliage_assets.iter().map(|id|format!("prop{index}_{id}")).collect::<Vec<_>>();
-            for id in &foliage {landmark.meshes.asset(id)?;}
-            let prefix=format!("planet_prop{index}");
-            let pack=match &landmark.recipe {
-                Some(recipe)=>generated_landmark(recipe,landmark,prop,runtime,&format!("prop{index}_"),&prefix)?,
-                None=>crate::botany::representations::compile_landmark(&prefix,&landmark.meshes,&foliage)?,
-            };
-            result.push((spec.path.clone(),pack));
+            result.push((spec.path.clone(),landmark_package(&state.config,&state.landmarks,index,runtime)?));
         }
     }
     Ok(result)
+}
+
+/// Compile, in parallel, the packages that were missing or stale at load and
+/// store them where the environment names them, so the next load reads them.
+fn regrow_packages(
+    root: &Path,
+    config: &Config,
+    landmarks: &[Landmark],
+    stale: &[(usize, String)],
+    runtime: &runtime::Config,
+) -> Result<Vec<Arc<crate::botany::representations::Pack>>> {
+    let started = std::time::Instant::now();
+    let built = std::thread::scope(|scope| {
+        let jobs = stale
+            .iter()
+            .map(|(index, _)| {
+                scope.spawn(move || -> Result<(usize, crate::botany::representations::Pack)> {
+                    Ok((*index, landmark_package(config, landmarks, *index, runtime)?))
+                })
+            })
+            .collect::<Vec<_>>();
+        jobs.into_iter()
+            .map(|j| j.join().unwrap_or_else(|_| Err(invalid("Plant package build panicked"))))
+            .collect::<Result<Vec<_>>>()
+    })?;
+    let mut packs = vec![];
+    for (index, pack) in built {
+        let path = &config.props[index].render_package.as_ref().unwrap().path;
+        let relative = Path::new(path);
+        if !relative.components().all(|c| matches!(c, Component::Normal(_))) {
+            return Err(invalid("Environment resources require relative project paths"));
+        }
+        let destination = root.join(relative);
+        if let Some(parent) = destination.parent() {
+            fs::create_dir_all(parent).map_err(|e| invalid(e.to_string()))?;
+        }
+        fs::write(&destination, pack.encode()?).map_err(|e| invalid(e.to_string()))?;
+        packs.push(Arc::new(pack));
+    }
+    eprintln!(
+        "Plant packages regrown: {} in {:.1} s ({})",
+        stale.len(),
+        started.elapsed().as_secs_f64(),
+        stale.iter().map(|(i, why)| format!("prop{i}: {why}")).collect::<Vec<_>>().join("; ")
+    );
+    Ok(packs)
+}
+
+fn landmark_package(
+    config: &Config,
+    landmarks: &[Landmark],
+    index: usize,
+    runtime: &runtime::Config,
+) -> Result<crate::botany::representations::Pack> {
+    let (landmark, prop) = (&landmarks[index], &config.props[index]);
+    let spec = prop.render_package.as_ref().ok_or_else(|| invalid("Prop has no render package"))?;
+    let foliage = spec.foliage_assets.iter().map(|id| format!("prop{index}_{id}")).collect::<Vec<_>>();
+    for id in &foliage {
+        landmark.meshes.asset(id)?;
+    }
+    let prefix = format!("planet_prop{index}");
+    match &landmark.recipe {
+        Some(recipe) => generated_landmark(recipe, landmark, prop, runtime, &format!("prop{index}_"), &prefix),
+        None => crate::botany::representations::compile_landmark(&prefix, &landmark.meshes, &foliage),
+    }
 }
 
 /// A landmark grown from a botanical recipe gets the generator's own levels,
