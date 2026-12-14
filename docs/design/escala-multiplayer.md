@@ -1,6 +1,6 @@
 # Escala do multiplayer: 600 jogadores num host
 
-Análise, sem implementação. O alvo é um host autoritativo com cerca de 600 jogadores conectados,
+Análise e andamento (veja [Andamento](#andamento)). O alvo é um host autoritativo com cerca de 600 jogadores conectados,
 todos lutando contra um chefe mundial que invoca mini chefes, além de centenas de NPCs. Este
 documento descreve como o multiplayer funciona hoje (protocolo 9), onde ele quebra nessa escala e
 uma fila de trabalho com estimativas.
@@ -79,6 +79,70 @@ Estimativas em dias de trabalho, na ordem sugerida. Cada item é um PR com medi�
 | 10 | **Partição do host (se preciso)** | Se um host só não aguentar, a simulação do chefe e da arena continua num host, e regiões vizinhas vão para outros, com entrega de jogadores entre hosts. Só vale a pena depois da medição do item 9. | aberto |
 
 Total até a prova de carga: cerca de 23 a 32 dias.
+
+## Andamento
+
+### Itens 1 e 2: relevância por cliente e orçamento de banda (14 de dezembro de 2026)
+
+Em `network/relevance.rs`. O host continua capturando um quadro do mundo a 10 Hz. Cada conexão
+monta a própria visão dele:
+
+- **Conjunto de interesse:**
+  - o próprio ator do cliente;
+  - os atores, projéteis e deixas num raio dele (`radius_meters`, 60 m por padrão);
+  - as entidades da lista `always`, como o chefe mundial, a qualquer distância.
+
+  Um ator que entra no raio chega como `NEW`, e um que sai é removido.
+- **Orçamento:** `bytes_per_second` (48 KB/s por padrão) vira um teto por quadro. Os atores que
+  mudaram acumulam prioridade a cada quadro:
+  - peso `importância / (1 + distância / 10 m)`;
+  - quem está em `always` pesa 4;
+  - o próprio ator sempre entra.
+
+  Os mais prioritários entram no quadro. Os outros ficam, na visão do cliente, com o estado que ele
+  já tem, até entrarem. A remoção sempre entra. O quadro completo (primeira visão, ou base perdida)
+  vai inteiro pelo canal confiável, uma vez por segundo, como antes.
+- **Delta:** contra a última visão que o cliente confirmou, guardada por conexão (12 quadros).
+  Datagrama perdido só faz esses atores irem de novo.
+- **Formato:** a visão é um `replica::Frame` válido, então o protocolo (10) não mudou.
+- **Como ligar:**
+  - `start_multiplayer_host` com `relevance: {radius_meters, bytes_per_second, always}`; sem o
+    campo, todo cliente recebe o mundo inteiro, como antes;
+  - `ignis --server` liga com os padrões;
+  - `inspect_multiplayer_host` mostra a configuração, os bytes por conexão e as atualizações
+    adiadas.
+- **Medidor sem rede:** `ignis.replication_estimate` (MCP, `extension`) avança a cena quadro a
+  quadro. Para cada jogador da cena, ele codifica o que um cliente receberia com o mundo inteiro e
+  com a relevância.
+
+Medidas em release, M-series de 14 núcleos:
+
+| Cena | Medida | Mundo inteiro | Com relevância |
+| --- | --- | --- | --- |
+| `npc-stress-1300` (1 jogador, 1300 NPCs espalhados) | medidor, 60 quadros | 26,2 KB/s, quadro completo de 69 KB | 1,4 KB/s, 54 atores na visão |
+| `npc-stress-1300` | cliente QUIC real | 26,1 KB/s, 1301 atores | 1,7 KB/s, 53 atores |
+| `world-boss-raid` (600 jogadores juntos, `always: ["chefe"]`) | medidor, 600 clientes | 25,2 KB/s por cliente, 15,1 MB/s no host | 24,8 KB/s por cliente, 14,9 MB/s no host; 1206 atores na visão, 13 atualizações adiadas por quadro |
+| `world-boss-raid` | 2 clientes QUIC reais | 25,6 KB/s por link | 25,2 KB/s por link |
+| `world-boss-raid`, orçamento de 16 KB/s | 2 clientes QUIC reais | — | 13,4 KB/s por link; o orçamento segura, e os atores longe esperam a vez |
+
+O que as medidas mostram:
+
+- Com todos no mesmo raio, a relevância quase não corta. Quem segura a banda é o orçamento.
+- A conta da seção anterior (120 KB/s) era pessimista: a maioria dos atores não muda os três eixos
+  a cada quadro, e o mundo inteiro da raid fica em cerca de 25 KB/s.
+- Com o raio, o upload do host já fica abaixo da meta de 40 MB/s.
+- **Custo de CPU:** codificar 600 visões leva 125 ms por quadro numa thread só, acima dos 100 ms
+  de um quadro a 10 Hz. No transporte, isso roda em 2 workers do tokio. O item 3 leva esse trabalho
+  para o pool da simulação.
+
+Ainda falta no conjunto de interesse:
+
+- o próprio grupo, os alvos e quem atacou o cliente;
+- o raio por chunk do nível de detalhe;
+- o peso por velocidade.
+
+Medir sem rede pelo MCP tem uma ressalva: em modo contínuo (host ligado), a resposta de `step`
+traz o `snapshot` inteiro em JSON, e isso custa mais que o tick.
 
 ## Metas para a prova
 

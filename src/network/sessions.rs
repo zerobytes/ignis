@@ -105,6 +105,10 @@ impl Authority {
             Ok(())
         }
     }
+    /// The replica ID of a connected session's actor.
+    pub fn instance(&self, id: u64, connection: u64) -> Option<u64> {
+        self.session(id, connection).ok().map(|s| s.reference.instance)
+    }
     fn session(&self, id: u64, connection: u64) -> NetResult<&Session> {
         let session = self.sessions.get(&id).ok_or(Rejection::UnknownSession)?;
         if !session.connected || session.connection != connection {
