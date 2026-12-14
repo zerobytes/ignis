@@ -153,6 +153,8 @@ pub struct State {
     /// before the content.
     pub ground: Option<crate::earthwork::mirror::Mirror>,
     early_ground: Vec<crate::earthwork::mirror::Feed>,
+    /// Inputs sent and the display correction of the owned actor.
+    pub prediction: super::prediction::Prediction,
 }
 impl State {
     fn connected(w: &Welcome) -> Self {
@@ -189,19 +191,8 @@ impl State {
             owner_hud: None,
             ground: None,
             early_ground: Vec::new(),
+            prediction: Default::default(),
         }
-    }
-    /// Protocol 9 prediction: the owned actor drawn ahead of its last
-    /// snapshot along the held input, for at most 0.2 s. Returns the actor
-    /// and the offset.
-    pub fn predicted_offset(&self, input: Option<crate::physics::Input>) -> Option<(u64, [f32; 3])> {
-        let input = input?;
-        let owner = self.owner.as_ref().filter(|o| o.alive)?;
-        let speed = owner.locomotion?.profile(input.mode).speed;
-        let elapsed = self.owner_at?.elapsed().as_secs_f32().min(0.2);
-        let n = input.x.hypot(input.z).max(1.);
-        let k = speed * elapsed / n;
-        Some((owner.actor.actor, [input.x * k, 0., input.z * k]))
     }
     /// Rebuild the particle placements of the playing cues when they change.
     fn refresh_cue_particles(&mut self) {
@@ -331,7 +322,13 @@ impl Client {
             .map_err(|_| anyhow::anyhow!("Client operation mailbox full/closed"))
     }
     pub fn movement(&self, movement: Movement) -> Result<()> {
-        ensure!(self.state.lock().unwrap().connected, "Client disconnected");
+        {
+            let mut state = self.state.lock().unwrap();
+            ensure!(state.connected, "Client disconnected");
+            state
+                .prediction
+                .sent(movement.input, std::time::Instant::now());
+        }
         self.input.send_replace(Some(movement));
         Ok(())
     }
@@ -409,6 +406,8 @@ async fn run(
                         state.result(result);
                     }
                     if let Some(mut owner) = owner {
+                        let now = std::time::Instant::now();
+                        let shown = state.shown(now);
                         ensure!(
                             owner.actor.actor == state.actor.actor,
                             "Private owner mismatch/budget"
@@ -430,7 +429,8 @@ async fn run(
                         }
                         state.actor = owner.actor;
                         state.owner = Some(owner);
-                        state.owner_at = Some(std::time::Instant::now());
+                        state.owner_at = Some(now);
+                        state.reconcile(shown, now);
                     }
                 }
                 Message::Rejected { operation, reason } => {
@@ -450,7 +450,7 @@ async fn run(
             tokio::select! {
             operation=operations.recv()=>{let Some(operation)=operation else{return Ok(())};wire::write_json(&mut send,&Control::Operation{operation}).await?;}
             change=input.changed()=>{change?;let movement=*input.borrow_and_update();if let Some(movement)=movement{connection.send_datagram(wire::movement(&movement)?)?;}}
-            _=ping.tick()=>{wire::write_json(&mut send,&Control::Ping).await?;let(world,tick)={let s=state.lock().unwrap();(s.world,s.replica.tick())};connection.send_datagram(wire::ack(world,tick))?;}
+            _=ping.tick()=>{wire::write_json(&mut send,&Control::Ping).await?;let(world,tick)={let mut s=state.lock().unwrap();s.prediction.rtt=connection.rtt().as_secs_f32().min(1.);(s.world,s.replica.tick())};connection.send_datagram(wire::ack(world,tick))?;}
             }
         }
     };
