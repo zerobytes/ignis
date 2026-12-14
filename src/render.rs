@@ -983,7 +983,7 @@ impl Renderer {
                 },
                 fragment: Some(wgpu::FragmentState {
                     module: &shader,
-                    entry_point: Some("fs_main"),
+                    entry_point: Some(if uniform { "fs_earthwork" } else { "fs_main" }),
                     compilation_options: wgpu::PipelineCompilationOptions {
                         // Earthwork ground has vertex colour only: no recipe or noise.
                         constants: &[
