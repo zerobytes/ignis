@@ -25,6 +25,7 @@ terrain). Shallow water flows over the sites (roadmap step 4).
 | `absorb_budget` | Stones absorbed per tick at most (default 256) |
 | `max_moving_stones` | Moving stones over sites allowed before the slowest near the ground become ground |
 | `water` | Shallow water over the sites (scene version 146); absent keeps them dry. See [Water](#water) |
+| `tools[]` | Shapes carried by bodies that work the ground as they move. See [Tools](#tools) |
 
 Limits: 4 sites, 32 materials, 8 layers per column, 512×512 cells per site,
 64 actions per call, 250,000 columns per action.
@@ -53,6 +54,7 @@ Actions, each with an optional `site` (default: the site under the shape):
 | `fracture` | `shape`, `strength` | Turns material inside into its `broken` material times `swell` (blasting) |
 | `pour` | `centre`, `radius`, `volume` m³ | Adds water evenly over the disc (needs `water`) |
 | `drain` | `shape` | Removes the water inside the shape (a pump; needs `water`) |
+| `unload` | `tool`, `centre` (default under the tool's body), `radius` | Dumps what a tool carries |
 
 Shapes: `sphere` (centre, radius), `box` (centre, half_extents, yaw_degrees),
 `cylinder` (centre, radius, half_height).
@@ -100,12 +102,47 @@ stays where water passed and does not flow, so a puddle stops spreading.
 | `max_substeps` | Substeps per tick at most (1..32, default 8); the step shortens with depth so a wave crosses under half a column per substep |
 | `mesh_budget` | Water meshes rebuilt per tick (default 16) |
 | `sources[]` | `site`, `centre` [x, z], `radius`, `rate` m³/s (negative drains): springs, pipes, rain on a disc |
+| `opacity`, `clarity_m` | Coverage of a thin sheet, and the depth over which water turns opaque (defaults 0.3 and 2.5 m) |
+| `medium` | How the water acts on what is in it: `id`, `tags` (default `["water"]`), `density` (1000), `drag_coefficient`, `angular_damping`, `character_float` (fraction of a character's height under water when floating, 0.8), `character_slow` (walking speed lost fully submerged, 0.5) |
 
 Only chunks with water and their neighbours are stepped; a water mesh is
-rebuilt when the depth in its chunk moved more than 4 mm. Water is drawn as an
-opaque surface coloured by depth. `inspect` reports volume, wet chunks, cells
+rebuilt when the depth in its chunk moved more than 4 mm. Water is drawn in the
+transparency pass, coloured and covering more with depth, so the ground and
+whatever is in the water show through shallow water.
+
+The water is a medium like a mechanics medium box, for everything that reads
+media:
+
+- mechanics rigid bodies float, sink, drift with the current and report
+  `entered_medium` / `left_medium` with the water's ID and tags (in once the
+  lower half is wet); ropes and point bodies get buoyancy and drag;
+- granular stones get buoyancy and drag in the column they are in;
+- characters with a controller rise toward floating at `character_float`,
+  fall slower, walk slower and drift with the current;
+- program reactions on `entered_medium` / `left_medium` and field rules match
+  the water's tags (a `water` rule puts out `fire` fields over the water). `inspect` reports volume, wet chunks, cells
 stepped and milliseconds per site; `sample` adds `water_depth`. Edits made
 while paused store the water in the scene with the ground.
+
+## Tools
+
+A tool is a shape carried by a body, a scene entity (a player, an NPC, a
+vehicle) or a mechanics body by ID. Each tick its body moved at least
+`min_speed`, the shape is placed at the body's pose and works the ground:
+
+| Field | Meaning |
+| --- | --- |
+| `id`, `body` | Tool ID; the entity or mechanics body carrying it |
+| `shape` | Working shape in the body's frame: centre relative to the body; a box turns with the body's heading plus its own yaw |
+| `mode` | `dig` (into the tool's load, a bucket or shovel), `push` (a blade cutting above the shape's bottom and pushing ahead along the body's heading), `level` (cut above, fill below) |
+| `strength` | Hardness still cut, 0..1 |
+| `capacity_m3` | Digging stops when the load reaches it; `unload` empties it |
+| `min_speed` | m/s the body must move for the tool to work |
+
+A game builds an excavator, a bulldozer, a shovel or a plough from these:
+bodies and links for the machine, a tool on the bucket or blade, and
+`unload` where the bucket tips. `inspect` lists each tool with its body, whether
+the body exists and the load per material.
 
 ## Measured
 
@@ -120,6 +157,8 @@ Release build, Apple M-series, `inspect_performance` and profiled `capture`
 | Earthwork ground at 1920×1080 with its own pipeline (no material evaluation) | scene pass 1.2 ms GPU, same image (8.5 ms with the generic scene pipeline) |
 | 128×128 site: lake behind a clay dam, a breach, a spring | earthwork phase 0.1–0.2 ms per tick, volume conserved to the litre |
 | 512×512 site flooded end to end (192,000 m³ over 260,000 wet columns, a 40 m³/s spring), machine under load | earthwork phase 2.0–2.5 ms per tick: passes 0.6 ms on up to 8 threads, step overhead 0.6 ms, 16 water meshes 0.5–0.9 ms; scene pass 1.1 ms GPU |
+| A crate (150 kg, 0.8 m), a rock (300 kg, 0.3 m radius) and a character dropped in a 2.3 m pond | the crate floats with its centre at the surface, the rock sinks to the bottom, the character floats with 0.57 m of its centre under water (80% submerged) |
+| A character walking with a dig tool (box 1.0×0.6×1.2 m under its feet), capacity 3 m³ | fills 3.09 m³ in under a second and stops; `unload` returns it, volume conserved |
 | 1000 granular stones falling on a site | granular 17.6 ms peak tick; with `absorb` the tick falls to 7 ms by 8 s; with `max_moving_stones: 300` the peak is 5 ms and 0.24 ms by 8 s |
 
 ## Limits and next
@@ -130,6 +169,8 @@ Release build, Apple M-series, `inspect_performance` and profiled `capture`
   refused while a scene has an earthwork document, and remote clients cannot
   edit it.
 - No editor panel yet: MCP and the dispatcher only.
-- Ground and water are flat vertex colour; per-material textures, transparent
-  water and buoyancy (bodies and characters in water) are next.
-- Water does not erode or carry material.
+- Ground and water are flat vertex colour; per-material textures are next.
+- Water does not erode or carry material, and has no waves or foam.
+- Scene dynamic entities (not mechanics bodies) do not float yet.
+- A tool works by shape, not by contact force: it does not slow its body or
+  push back on it.

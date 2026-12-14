@@ -172,6 +172,13 @@ impl Simulation {
         let tick = self.tick;
         let fields = self.programs.fields.clone();
         let media = self.mechanics.document.media.clone();
+        let water_tags: Vec<String> = self
+            .earthwork
+            .document
+            .water
+            .as_ref()
+            .map(|w| w.medium.tags.clone())
+            .unwrap_or_default();
         let tagged = |f: &FieldLive, t: &str| doc.fields[f.def].tags.iter().any(|x| x == t);
         let mut seen = BTreeMap::new();
         let mut outcomes = Vec::new();
@@ -196,6 +203,12 @@ impl Simulation {
                     if inside && m.tags.contains(&r.b) {
                         touching.push((format!("{ri}:{}:m{mi}", a.id), None, a.center));
                     }
+                }
+                // Earthwork water under or around the field's centre.
+                if water_tags.contains(&r.b)
+                    && self.earthwork.water_medium(a.center, da.height).is_some()
+                {
+                    touching.push((format!("{ri}:{}:water", a.id), None, a.center));
                 }
                 for (key, b, bc) in touching {
                     let since = *self.programs.field_contacts.get(&key).unwrap_or(&tick);

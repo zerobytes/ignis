@@ -1157,6 +1157,18 @@ fn transparent_surface(in: VertexOut, front: bool, multiplier:f32, tint:vec3<f32
 }
 
 @fragment fn fs_transparent(in:VertexOut,@builtin(front_facing) front:bool)->TransparentOut {return transparent_surface(in,front,1.,vec3<f32>(1.));}
+// Earthwork water: coverage per vertex (projection weight x), lit like the ground.
+@fragment fn fs_water(in:VertexOut,@builtin(front_facing) front:bool)->TransparentOut {
+    let shaded = shade_surface(in, front);
+    if outside_horizon(in.world) { discard; }
+    let coverage = clamp(in.material_projection_weights.x, 0.0, 1.0);
+    var out: TransparentOut;
+    out.additive = vec4<f32>(0.0);
+    let weight = clamp(1.0/(1.0+0.01*length(in.world-globals.view_position.xyz)), 0.01, 1.0);
+    out.accumulation = vec4<f32>(min(shaded.color*coverage, vec3<f32>(64.0))*weight, coverage*weight);
+    out.transmission = vec4<f32>(vec3<f32>(1.0-coverage), 1.0-coverage);
+    return out;
+}
 
 // Diagnostic guides keep stable colors independent of gameplay lighting.
 @fragment fn fs_guide(in: VertexOut) -> @location(0) vec4<f32> {

@@ -60,6 +60,56 @@ pub struct Document {
     /// Shallow water over the sites; none keeps them dry.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub water: Option<water::Water>,
+    /// Shapes carried by bodies that work the ground as the bodies move:
+    /// buckets, blades, shovels, ploughs.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tools: Vec<Tool>,
+}
+
+pub const MAX_TOOLS: usize = 32;
+
+/// A tool rides a body (a scene entity or a mechanics body) and works the
+/// ground each tick its shape reaches it while the body moves.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Tool {
+    pub id: String,
+    /// Scene entity ID, or mechanics body ID.
+    pub body: String,
+    /// The working shape in the body's frame (centre relative to the body;
+    /// a box's yaw adds to the body's yaw).
+    pub shape: Shape,
+    #[serde(default)]
+    pub mode: ToolMode,
+    /// Hardness the tool still cuts, 0..1.
+    #[serde(default = "strength")]
+    pub strength: f32,
+    /// Digging stops when the load reaches this, m³ (unload with `unload`).
+    #[serde(default = "capacity")]
+    pub capacity_m3: f32,
+    /// The tool works only while its body moves at least this fast, m/s.
+    #[serde(default = "min_speed")]
+    pub min_speed: f32,
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ToolMode {
+    /// Removes what the shape reaches into the tool's load.
+    #[default]
+    Dig,
+    /// A blade: the shape's footprint cuts above its bottom and pushes the
+    /// material ahead along the body's heading (local +Z).
+    Push,
+    /// Cuts above the shape's bottom and fills below it.
+    Level,
+}
+
+fn capacity() -> f32 {
+    2.
+}
+fn min_speed() -> f32 {
+    0.05
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
@@ -226,6 +276,27 @@ impl Document {
         }
         if let Some(w) = &self.water {
             w.validate(&self.sites)?;
+        }
+        if self.tools.len() > MAX_TOOLS {
+            return Err(invalid("Earthwork holds at most 32 tools"));
+        }
+        for (i, t) in self.tools.iter().enumerate() {
+            if !valid_id(&t.id) || self.tools[..i].iter().any(|o| o.id == t.id) {
+                return Err(invalid(format!(
+                    "Tool ID `{}` is invalid or repeated",
+                    t.id
+                )));
+            }
+            t.shape.validate()?;
+            if t.body.is_empty()
+                || !(0. ..=1.).contains(&t.strength)
+                || !(0. ..=1000.).contains(&t.capacity_m3)
+                || !(0. ..=50.).contains(&t.min_speed)
+            {
+                return Err(invalid(
+                    "Tool: a body, strength 0..1, capacity 0..1000 m³, min speed 0..50 m/s",
+                ));
+            }
         }
         for a in &self.absorb {
             if a.stones.is_empty()
@@ -418,7 +489,7 @@ impl Shape {
             ))
         }
     }
-    fn centre(&self) -> Vec3 {
+    pub fn centre(&self) -> Vec3 {
         match self {
             Shape::Sphere { centre, .. }
             | Shape::Box { centre, .. }
@@ -459,6 +530,64 @@ impl Shape {
                 let d2 = (x - centre[0]).powi(2) + (z - centre[2]).powi(2);
                 (d2 <= radius * radius).then(|| (centre[1] - half_height, centre[1] + half_height))
             }
+        }
+    }
+}
+
+impl Shape {
+    /// The shape carried by a body at `position` turned by `rotation`: its
+    /// centre follows the body and a box turns with the body's heading.
+    pub fn placed(&self, position: Vec3, rotation: glam::Quat) -> (Shape, f32) {
+        let forward = rotation * Vec3::Z;
+        let yaw = forward.x.atan2(forward.z).to_degrees();
+        let at = |c: &[f32; 3]| (position + rotation * Vec3::from(*c)).to_array();
+        let shape = match self {
+            Shape::Sphere { centre, radius } => Shape::Sphere {
+                centre: at(centre),
+                radius: *radius,
+            },
+            Shape::Box {
+                centre,
+                half_extents,
+                yaw_degrees,
+            } => Shape::Box {
+                centre: at(centre),
+                half_extents: *half_extents,
+                yaw_degrees: yaw + yaw_degrees,
+            },
+            Shape::Cylinder {
+                centre,
+                radius,
+                half_height,
+            } => Shape::Cylinder {
+                centre: at(centre),
+                radius: *radius,
+                half_height: *half_height,
+            },
+        };
+        (shape, yaw)
+    }
+    /// Lowest world Y of the shape.
+    pub fn bottom(&self) -> f32 {
+        match self {
+            Shape::Sphere { centre, radius } => centre[1] - radius,
+            Shape::Box {
+                centre,
+                half_extents,
+                ..
+            } => centre[1] - half_extents[1],
+            Shape::Cylinder {
+                centre,
+                half_height,
+                ..
+            } => centre[1] - half_height,
+        }
+    }
+    /// Half width (X) and half length (Z) of the footprint.
+    pub fn footprint(&self) -> [f32; 2] {
+        match self {
+            Shape::Sphere { radius, .. } | Shape::Cylinder { radius, .. } => [*radius; 2],
+            Shape::Box { half_extents, .. } => [half_extents[0], half_extents[2]],
         }
     }
 }
@@ -560,6 +689,18 @@ pub enum Action {
         site: Option<String>,
         shape: Shape,
     },
+    /// Empties a tool's load as a dump at `centre` (default: under the tool).
+    Unload {
+        tool: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        centre: Option<[f32; 3]>,
+        #[serde(default = "unload_radius")]
+        radius: f32,
+    },
+}
+
+fn unload_radius() -> f32 {
+    1.
 }
 
 impl Action {
@@ -573,6 +714,7 @@ impl Action {
             | Action::Fracture { site, .. }
             | Action::Pour { site, .. }
             | Action::Drain { site, .. } => site.as_deref(),
+            Action::Unload { .. } => None,
         }
     }
     fn point(&self) -> Vec3 {
@@ -582,6 +724,7 @@ impl Action {
             | Action::Fracture { shape, .. }
             | Action::Drain { shape, .. } => shape.centre(),
             Action::Pour { centre, .. } => Vec3::from(*centre),
+            Action::Unload { centre, .. } => Vec3::from(centre.unwrap_or_default()),
             Action::Dump { centre, .. }
             | Action::Push { centre, .. }
             | Action::Level { centre, .. } => Vec3::from(*centre),
@@ -666,6 +809,16 @@ impl Action {
                     return Err(invalid("Drain needs `water` in the earthwork document"));
                 }
                 true
+            }
+            Action::Unload {
+                tool,
+                centre,
+                radius,
+            } => {
+                if !d.tools.iter().any(|t| &t.id == tool) {
+                    return Err(invalid(format!("Unknown earthwork tool `{tool}`")));
+                }
+                centre.as_ref().is_none_or(|c| finite(c)) && (0.05..=60.).contains(radius)
             }
         };
         if !ok {
@@ -1044,6 +1197,9 @@ pub fn apply(grid: &mut Grid, materials: &[Material], action: &Action) -> Result
                 ..Default::default()
             };
             return Ok(o);
+        }
+        Action::Unload { .. } => {
+            return Err(invalid("Unload is resolved by the runtime into a dump"));
         }
         Action::Drain { shape, .. } => {
             check(grid.window(shape.centre(), shape.reach()))?;
