@@ -68,6 +68,9 @@ struct Globals {
     planet_axis2: [f32; 4],
     // xyz: linear color * direct intensity; w: exact legacy-white path for glass.
     direct_light: [f32; 4],
+    // Far meadow past the planet grass blades: [dry rgb, dry share],
+    // [patch metres, seed bits, 0, 0], then the two gust wave vectors.
+    grass_far: [[f32; 4]; 4],
 }
 
 #[cfg(test)]
@@ -2106,6 +2109,13 @@ impl Renderer {
                     || grass.map_or([0.; 4], |g| g.transform.z_axis.to_array()),
                     |p| [p.axes[2][0], p.axes[2][1], p.axes[2][2], 0.],
                 ),
+                grass_far: grass.map_or([[0.; 4]; 4], |g| {
+                    let waves = crate::surface_field::gust_wave_params(g);
+                    let (dry, patch) = g.config.clumps.map_or(([0.; 4], 1.), |c| {
+                        ([c.dry_color[0], c.dry_color[1], c.dry_color[2], c.dry_share], c.patch_meters)
+                    });
+                    [dry, [patch, f32::from_bits(g.config.seed), 0., 0.], waves[0], waves[1]]
+                }),
                 direct_light: [
                     scene.light.direct_color[0] * scene.light.direct_intensity,
                     scene.light.direct_color[1] * scene.light.direct_intensity,

@@ -620,6 +620,29 @@ struct Params {
     /// [1/wavelength, strength, flutter, sheen].
     waves: [[f32; 4]; 2],
 }
+/// Gust waves of planet grass: [direction x, direction z, front offset m,
+/// time s] and [1/wavelength, strength, flutter, sheen]; zero without wind.
+/// The blades and the far meadow read the same values.
+pub(crate) fn gust_wave_params(frame: &crate::planet::grass::Frame) -> [[f32; 4]; 2] {
+    let (Some(g), Some(wind)) = (frame.config.gust_waves, &frame.wind) else {
+        return [[0.; 4]; 2];
+    };
+    let mean = wind.rotation.inverse() * wind.field.mean();
+    let flat = glam::DVec2::new(mean.x, mean.z);
+    let speed = flat.length();
+    if speed <= 1e-3 {
+        return [[0.; 4]; 2];
+    }
+    let dir = flat / speed;
+    // Fronts repeat every 64 wavelengths in the shader's noise, so the
+    // travelled distance wraps there and stays precise in f32.
+    let period = f64::from(g.wavelength_meters) * 64.;
+    let travelled = (wind.time * speed * f64::from(g.speed_gain)).rem_euclid(period);
+    [
+        [dir.x as f32, dir.y as f32, travelled as f32, wind.time.rem_euclid(628.318_530_7) as f32],
+        [1. / g.wavelength_meters, g.strength, g.flutter, g.sheen],
+    ]
+}
 /// Planet grass shadow reach, metres; kept beside the uniform, not in it.
 #[derive(Clone, Copy)]
 struct ShadowReach(f32);
@@ -1438,23 +1461,7 @@ impl Gpu {
             .config
             .blade_light
             .map_or([0.; 4], |l| [l.translucency, l.sheen, 0., 0.]);
-        self.params.waves = [[0.; 4]; 2];
-        if let (Some(g), Some(wind)) = (frame.config.gust_waves, &frame.wind) {
-            let mean = wind.rotation.inverse() * wind.field.mean();
-            let flat = glam::DVec2::new(mean.x, mean.z);
-            let speed = flat.length();
-            if speed > 1e-3 {
-                let dir = flat / speed;
-                // Fronts repeat every 64 wavelengths in the shader's noise, so
-                // the travelled distance wraps there and stays precise in f32.
-                let period = f64::from(g.wavelength_meters) * 64.;
-                let travelled = (wind.time * speed * f64::from(g.speed_gain)).rem_euclid(period);
-                self.params.waves = [
-                    [dir.x as f32, dir.y as f32, travelled as f32, wind.time.rem_euclid(628.318_530_7) as f32],
-                    [1. / g.wavelength_meters, g.strength, g.flutter, g.sheen],
-                ];
-            }
-        }
+        self.params.waves = gust_wave_params(frame);
         Ok(())
     }
     pub fn prepare(
