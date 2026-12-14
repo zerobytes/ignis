@@ -74,6 +74,12 @@ dois pigmentos; a luz segue o eixo do fio (Kajiya-Kay) com dois brilhos: um
 branco, deslocado para a raiz pela inclinação da cutícula, e um mais largo
 tingido pelo pigmento; contra a luz, um brilho quente atravessa os fios.
 
+Condição do fio, de 0 a 1: `oiliness` (oleosidade: um pouco mais escuro,
+brilho mais forte e mais fino; padrão 0,2), `dryness` (secura: brilho fraco e
+largo, pontas mais claras; padrão 0,2), `dirt` (sujeira: cor acinzentada e
+quase sem brilho) e `wetness` (molhado: bem mais escuro e lustroso). Por
+enquanto só mudam o material; molhado ainda não junta os fios em mechas.
+
 O cabelo é desenhado na passagem transparente. Cada mecha tem um fio a cada
 80 µm de largura; a cobertura de cada fio é filtrada pelo tamanho do pixel,
 então de longe a mecha vira sua cobertura média em vez de serrilhar, e a raiz
