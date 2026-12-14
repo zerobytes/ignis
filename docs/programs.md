@@ -1026,7 +1026,7 @@ o motivo, se forem dados. `at` diz onde ela toca:
 | `sound` | Toca um som de `avatar_audio` como voz do ator, na posição da deixa. Sai no áudio do dispositivo e no `capture_npc_audio` |
 | `animation` | Um rótulo para o cliente: um clipe, um tremor de câmera, um piscar no HUD |
 
-Tocam até 128 deixas ao mesmo tempo; as excedentes são contadas. O registro guarda as últimas 256.
+O registro guarda as últimas 2048 deixas, e uma deixa que sai dele ainda tocando é contada como perdida. O host desenha as partículas de até 128 deixas ao mesmo tempo, as mais novas. Cada cliente remoto recebe as deixas perto dele, até 256 por quadro (veja [escala do multiplayer](design/escala-multiplayer.md#item-5-deixas-e-projéteis-por-interesse-14-de-dezembro-de-2026)).
 
 ### Operações
 

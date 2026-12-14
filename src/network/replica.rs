@@ -62,7 +62,11 @@ impl Cue {
         self.millimeters.map(|x| x as f32 / 1000.)
     }
 }
+/// Cues in one encoded frame (per client view); a world frame keeps up to the
+/// simulation's cue log and sends its newest `MAX_CUES` when not filtered.
 pub const MAX_CUES: usize = 256;
+/// Ticks a played cue stays in frames after it ends (the simulation's rule).
+pub const CUE_WINDOW: u64 = 60;
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Appearance {
     pub label: String,
@@ -199,9 +203,6 @@ impl Frame {
         avatars.sort_unstable_by_key(|p| p.actor);
         let mut cues = Vec::new();
         for (sequence, cue, tick, until, at) in engine.simulation.replicated_cues() {
-            if cues.len() == MAX_CUES {
-                break;
-            }
             cues.push(Cue {
                 sequence,
                 cue: cue as u16,
@@ -425,19 +426,26 @@ impl Frame {
                 }
             }
         }
-        if self.cues.len() > MAX_CUES
-            || self.cues.windows(2).any(|c| c[0].sequence >= c[1].sequence)
-            || self.cues.iter().any(|c| c.sequence == 0 || c.until < c.tick)
+        // Unfiltered world frames send their newest cues. A delta (protocol
+        // 11) sends only cues newer than the baseline's; the client keeps the
+        // baseline's that are still in the window.
+        let cues = &self.cues[self.cues.len().saturating_sub(MAX_CUES)..];
+        if cues.windows(2).any(|c| c[0].sequence >= c[1].sequence)
+            || cues
+                .iter()
+                .any(|c| c.sequence == 0 || c.until < c.tick || c.tick > self.tick)
         {
             return Err(invalid("Replica cue order/budget"));
         }
-        var(&mut out, self.cues.len() as u64);
+        let known = baseline.and_then(|b| b.cues.last()).map_or(0, |c| c.sequence);
+        let cues = &cues[cues.partition_point(|c| c.sequence <= known)..];
+        var(&mut out, cues.len() as u64);
         let mut prior = 0;
-        for c in &self.cues {
+        for c in cues {
             var(&mut out, c.sequence - prior);
             prior = c.sequence;
             var(&mut out, u64::from(c.cue));
-            var(&mut out, c.tick);
+            var(&mut out, self.tick - c.tick);
             var(&mut out, c.until - c.tick);
             for value in c.millimeters {
                 signed(&mut out, centimeters(value));
@@ -967,7 +975,9 @@ impl Replica {
                 .ok()
                 .filter(|c| (*c as usize) < crate::programs::cues::MAX_CUES)
                 .ok_or_else(|| invalid("Cue index"))?;
-            let start = r.var()?;
+            let start = tick
+                .checked_sub(r.var()?)
+                .ok_or_else(|| invalid("Cue time domain"))?;
             let until = start
                 .checked_add(r.var()?)
                 .ok_or_else(|| invalid("Cue time overflow"))?;
@@ -1007,7 +1017,17 @@ impl Replica {
         self.avatars = avatars;
         self.projectiles = projectiles;
         self.omitted_projectiles = omitted_projectiles;
-        self.cues = cues;
+        if full {
+            self.cues = cues;
+        } else {
+            // Cues the client holds stay while the host would still send them.
+            self.cues
+                .retain(|c| tick < c.until || c.tick + CUE_WINDOW >= tick);
+            let known = self.cues.last().map_or(0, |c| c.sequence);
+            self.cues.extend(cues.into_iter().filter(|c| c.sequence > known));
+            let excess = self.cues.len().saturating_sub(MAX_CUES);
+            self.cues.drain(..excess);
+        }
         self.tick = Some(tick);
         Ok(Applied::Current)
     }

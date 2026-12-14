@@ -3,8 +3,9 @@
 use super::*;
 use crate::programs::cues::{CueAt, MAX_LIVE};
 
-/// Cue records kept for clients.
-const LOG: usize = 256;
+/// Cue records kept for clients: enough for hundreds of players casting at
+/// once. Each client is sent the ones near it (network relevance).
+pub(crate) const LOG: usize = 2048;
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) struct CuePlayed {
@@ -100,18 +101,6 @@ impl Simulation {
                 .unwrap_or(0);
             until = start + u64::from(src.duration_ticks) + life;
         }
-        if until > tick
-            && self
-                .programs
-                .cue_log
-                .iter()
-                .filter(|x| tick < x.until)
-                .count()
-                >= MAX_LIVE
-        {
-            self.programs.dropped_cues += 1;
-            return;
-        }
         if let Some(sound) = c.sound.as_ref().and_then(|s| {
             self.definitions()
                 .avatar_audio
@@ -149,7 +138,15 @@ impl Simulation {
         }
         self.programs.cue_log.push_back(played);
         while self.programs.cue_log.len() > LOG {
-            self.programs.cue_log.pop_front();
+            // A cue pushed out while still playing is lost to clients.
+            if self
+                .programs
+                .cue_log
+                .pop_front()
+                .is_some_and(|c| tick < c.until)
+            {
+                self.programs.dropped_cues += 1;
+            }
         }
     }
 
@@ -159,7 +156,16 @@ impl Simulation {
         let tick = self.tick;
         let d = self.programs.document.clone();
         let mut doc = (*self.scene.particles).clone();
-        for c in self.programs.cue_log.iter().filter(|c| tick < c.until) {
+        // The host draws at most MAX_LIVE cue particles, the newest.
+        let playing: Vec<_> = self
+            .programs
+            .cue_log
+            .iter()
+            .rev()
+            .filter(|c| tick < c.until)
+            .take(MAX_LIVE)
+            .collect();
+        for c in playing.into_iter().rev() {
             let def = &d.cues[c.cue];
             let Some(source) = &def.particles else {
                 continue;
@@ -224,7 +230,7 @@ impl Simulation {
         self.programs
             .cue_log
             .iter()
-            .filter(|c| tick < c.until || c.tick + 60 >= tick)
+            .filter(|c| tick < c.until || c.tick + crate::network::replica::CUE_WINDOW >= tick)
             .map(|c| (c.sequence, c.cue, c.tick, c.until.max(c.tick), c.position))
             .collect()
     }

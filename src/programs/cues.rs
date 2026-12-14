@@ -9,7 +9,8 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 pub const MAX_CUES: usize = 64;
-/// Cues playing at once; more are dropped and counted.
+/// Cue particles the host draws at once (the newest); the replicated cue log
+/// keeps more for clients.
 pub const MAX_LIVE: usize = 128;
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
