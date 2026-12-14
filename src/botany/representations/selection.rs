@@ -276,6 +276,9 @@ impl Selector {
                     if rank >= 4 && (!complete || !image_fits(p, px)) {
                         rank = 3;
                     }
+                    if rank == 3 && px > p.limits_px[1] * IMAGE_MAGNIFICATION {
+                        rank = 2;
+                    }
                     Some(costs[g.pack][rank])
                 })
                 .sum()
@@ -372,6 +375,10 @@ impl Selector {
             // decides, not the budget-scaled one.
             if rank >= 4 && (!complete || p.impostor.is_none() || (!outside && p.preview.is_none() && !image_fits(p, px / bias))) {
                 rank = 3;
+            }
+            // Cards are as coarse as images: a magnified one shows its blobs.
+            if rank == 3 && !outside && p.preview.is_none() && px / bias > p.limits_px[1] * IMAGE_MAGNIFICATION {
+                rank = 2;
             }
             if rank == 0 {
                 self.prior[gi] = 0;
