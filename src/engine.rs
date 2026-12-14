@@ -1497,7 +1497,11 @@ impl Engine {
                         let surfaced = document.materials.iter().any(|m| !m.surface.is_plain());
                         let eroding = document.water.as_ref().is_some_and(|w| w.erosion.is_some());
                         let gripping = document.materials.iter().any(|m| m.friction.is_some());
-                        scene.version = scene.version.max(if gripping {
+                        let forced = document.tools.iter().any(|t| t.contact)
+                            || document.materials.iter().any(|m| m.resistance_kpa.is_some());
+                        scene.version = scene.version.max(if forced {
+                            crate::earthwork::FORCE_VERSION
+                        } else if gripping {
                             crate::earthwork::FRICTION_VERSION
                         } else if eroding {
                             crate::earthwork::EROSION_VERSION

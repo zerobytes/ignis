@@ -28,6 +28,9 @@ pub const SURFACE_VERSION: u32 = 149;
 pub const EROSION_VERSION: u32 = 151;
 /// Scene version that adds friction per material.
 pub const FRICTION_VERSION: u32 = 152;
+/// Scene version that adds tools driven by contact force and material
+/// cutting resistance.
+pub const FORCE_VERSION: u32 = 153;
 pub const MAX_SITES: usize = 4;
 pub const MAX_MATERIALS: usize = 32;
 pub const MAX_SITE_LAYERS: usize = 8;
@@ -101,6 +104,19 @@ pub struct Tool {
     /// Which way the tool faces.
     #[serde(default)]
     pub heading: ToolHeading,
+    /// Scene 153: the tool works by force, not by reach. It cuts only while
+    /// its body presses the ground (contact force over the shape's
+    /// footprint) at least as hard as the material's `resistance_kpa`, and
+    /// the work of cutting slows the body, so a weak machine stalls in hard
+    /// ground. Its body must collide with the ground; the shape should
+    /// reach a little past the body's colliders (the cutting edge).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub contact: bool,
+}
+
+/// Cutting resistance of a material, Pa.
+pub fn resistance_pa(m: &Material) -> f32 {
+    m.resistance_kpa.unwrap_or(100.) * 1000.
 }
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
@@ -206,6 +222,12 @@ pub struct Material {
     /// slips on ice, a sled slides on clay). None keeps the ground's 0.8.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub friction: Option<f32>,
+    /// Cutting resistance, kPa (scene 153): the pressure a contact tool must
+    /// press with to cut this material, and the work each cubic metre cut
+    /// costs (kJ/m³), which slows the tool's body. None: 100 (loose soil;
+    /// clay ~300, soft rock several thousand).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resistance_kpa: Option<f32>,
     /// Procedural surface detail drawn on the exposed material (scene 149).
     #[serde(default, skip_serializing_if = "Surface::is_plain")]
     pub surface: Surface,
@@ -341,6 +363,14 @@ impl Document {
                 "Earthwork water requires scene{WATER_VERSION}"
             )));
         }
+        if version < FORCE_VERSION
+            && (self.materials.iter().any(|m| m.resistance_kpa.is_some())
+                || self.tools.iter().any(|t| t.contact))
+        {
+            return Err(invalid(format!(
+                "Earthwork contact tools and cutting resistance require scene{FORCE_VERSION}"
+            )));
+        }
         if version < FRICTION_VERSION && self.materials.iter().any(|m| m.friction.is_some()) {
             return Err(invalid(format!(
                 "Earthwork material friction requires scene{FRICTION_VERSION}"
@@ -422,9 +452,10 @@ impl Document {
                 || !(0.02..=10.).contains(&m.surface.size_m)
                 || !(0. ..=1.).contains(&m.surface.stones)
                 || m.friction.is_some_and(|f| !(0. ..=4.).contains(&f))
+                || m.resistance_kpa.is_some_and(|r| !(1. ..=1e6).contains(&r))
             {
                 return Err(invalid(format!(
-                    "Material `{}`: color and hardness 0..1, density 100..25000, repose 0..90, swell 1..2, friction 0..4",
+                    "Material `{}`: color and hardness 0..1, density 100..25000, repose 0..90, swell 1..2, friction 0..4, resistance 1..1e6 kPa",
                     m.id
                 )));
             }
