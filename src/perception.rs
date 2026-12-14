@@ -1096,18 +1096,36 @@ pub(crate) fn update_with_spatial(
     crate::communication::collect_into(scene, positions, tick, actors, states, reports);
     let empty_navigation = NavState::default();
     goals.retain(|id, _| states.contains_key(id));
-    for (id, state) in states {
+    for id in states.keys() {
         if !goals.contains_key(id) {
             goals.insert(id.clone(), None);
         }
-        let slot = goals.get_mut(id).unwrap();
+    }
+    // Entity slots by id, instead of a scan per NPC.
+    let index_of: BTreeMap<&str, usize> = scene
+        .entities
+        .iter()
+        .enumerate()
+        .map(|(i, e)| (e.id.as_str(), i))
+        .collect();
+    // Each NPC reads the shared world and writes only its own state and goal,
+    // so the pass runs in parallel and gives the same result on any thread count.
+    let mut work: Vec<(&String, &mut NpcState, &mut Option<NavGoal>)> = states
+        .iter_mut()
+        .zip(goals.iter_mut())
+        .map(|((id, state), (goal_id, slot))| {
+            debug_assert_eq!(id, goal_id);
+            (id, state, slot)
+        })
+        .collect();
+    let reports = &*reports;
+    crate::parallel::for_each_mut(&mut work, |(id, state, slot)| {
+        let id: &String = id;
+        let state: &mut NpcState = state;
+        let slot: &mut Option<NavGoal> = slot;
         *slot = None;
-        let (npc_index, npc) = scene
-            .entities
-            .iter()
-            .enumerate()
-            .find(|(_, e)| e.id == *id)
-            .unwrap();
+        let npc_index = index_of[id.as_str()];
+        let npc = &scene.entities[npc_index];
         let config = npc.npc.as_ref().unwrap();
         let mut policy = config.awareness.clone().unwrap_or_default();
         // The NPC's own statuses scale its sight and hearing.
@@ -1132,7 +1150,7 @@ pub(crate) fn update_with_spatial(
         state.observed_this_tick = false;
         state.heard_this_tick = false;
         if state.phase == Phase::Dead {
-            continue;
+            return;
         }
         if !config.enabled {
             state.support = Default::default();
@@ -1160,7 +1178,7 @@ pub(crate) fn update_with_spatial(
             state.skipped_search_points = 0;
             state.investigation_distance = 0.;
             state.distance_accounted_tick = None;
-            continue;
+            return;
         }
         state.territory.begin(config.territory, positions[id], tick);
         if state.territory.blocked() {
@@ -1171,7 +1189,7 @@ pub(crate) fn update_with_spatial(
                 positions[id],
                 npc.transform.size[1] * 0.5,
             );
-            continue;
+            return;
         }
         if config.recognition.is_some() {
             state
@@ -1202,7 +1220,7 @@ pub(crate) fn update_with_spatial(
                 positions[id],
                 npc.transform.size[1] * 0.5,
             );
-            continue;
+            return;
         }
         let direct = if let Some(visual) = visual {
             state.sound_attention.reason = crate::sound_attention::Reason::VisualPriority;
@@ -1460,7 +1478,7 @@ pub(crate) fn update_with_spatial(
                 .territory
                 .return_goal(c, positions[id], npc.transform.size[1] * 0.5);
         }
-    }
+    });
 }
 
 /// One bounded support sensor pass per NPC, shared by every support objective.

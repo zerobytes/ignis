@@ -748,6 +748,20 @@ fn draw_editor(
                             ui.close();
                         }
                     }
+                    ui.separator();
+                    // The same ignis.threads command MCP clients use.
+                    let (setting, threads) = crate::parallel::threads();
+                    ui.label(format!("Threads da simulação: {threads}"));
+                    ui.horizontal(|ui| {
+                        for (label, value) in [("Automático", 0u64), ("1", 1), ("2", 2), ("4", 4), ("8", 8)] {
+                            if ui.selectable_label(setting as u64 == value, label).clicked() {
+                                commands.push(Command::Extension {
+                                    name: "ignis.threads".into(),
+                                    params: serde_json::json!({"threads": value}),
+                                });
+                            }
+                        }
+                    });
                 });
                 ui.menu_button("Janela", |ui| {
                     if ui.button("Duplicar área de trabalho…").clicked() {

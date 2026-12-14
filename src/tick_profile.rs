@@ -69,6 +69,7 @@ impl TickProfile {
                 "phase": p, "last_ms": ms(self.last[i]), "mean_ms": mean(self.total[i]), "peak_ms": ms(self.peak[i]),
             })).collect::<Vec<_>>(),
             "method": "Wall time per phase of the 60 Hz simulation tick on the simulation thread",
+            "threads": crate::parallel::inspect(),
         })
     }
 }
