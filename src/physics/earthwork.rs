@@ -75,6 +75,11 @@ struct SavedTool {
     load: Vec<f32>,
     last: Option<[f32; 3]>,
     attached: bool,
+    /// Push contact tools: volume and mass piled ahead last tick.
+    #[serde(default)]
+    carried: (f32, f32),
+    #[serde(default)]
+    resisting_n: f32,
 }
 
 #[derive(Default, Clone)]
@@ -82,6 +87,14 @@ struct ToolState {
     load: Vec<f32>,
     last: Option<glam::Vec3>,
     attached: bool,
+    /// Contact tools: the pressure the body pressed the ground with last
+    /// tick, kPa, and the cutting force that held it back (averaged over
+    /// about 10 ticks), N.
+    pressure_kpa: f32,
+    resisting_n: f32,
+    /// Push tools: the volume (m³) and mass (kg) piled ahead last tick,
+    /// which the blade cuts again as it advances.
+    carried: (f32, f32),
 }
 
 impl Runtime {
@@ -328,6 +341,8 @@ impl Simulation {
                     load: t.load.clone(),
                     last: t.last.map(|v| v.to_array()),
                     attached: t.attached,
+                    carried: t.carried,
+                    resisting_n: t.resisting_n,
                 })
                 .collect(),
             resting: {
@@ -392,6 +407,8 @@ impl Simulation {
             t.load = s.load;
             t.last = s.last.map(glam::Vec3::from);
             t.attached = s.attached;
+            t.carried = s.carried;
+            t.resisting_n = s.resisting_n;
         }
         self.earthwork.resting_since = saved.resting.into_iter().collect();
         self.rebuild_earthwork(usize::MAX);
@@ -456,6 +473,8 @@ impl Simulation {
             t.load = s.load;
             t.last = s.last.map(glam::Vec3::from);
             t.attached = s.attached;
+            t.carried = s.carried;
+            t.resisting_n = s.resisting_n;
         }
         self.earthwork.resting_since = saved.resting.into_iter().collect();
         // Drawn meshes are not saved: start every chunk's again. Stale chunks
@@ -546,14 +565,46 @@ impl Simulation {
         ))
     }
 
+    /// Contact force (N) the ground pushed a body with in the last step.
+    fn ground_force(&self, handle: RigidBodyHandle) -> f32 {
+        let (Some(ground), Some(body)) = (self.earthwork.body, self.bodies.get(handle)) else {
+            return 0.;
+        };
+        let mut impulse = 0.;
+        for &c in body.colliders() {
+            for pair in self.narrow.contact_pairs_with(c) {
+                let other = if pair.collider1 == c { pair.collider2 } else { pair.collider1 };
+                if self.colliders.get(other).and_then(|o| o.parent()) != Some(ground) {
+                    continue;
+                }
+                for m in &pair.manifolds {
+                    impulse += m.points.iter().map(|p| p.data.impulse).sum::<f32>();
+                }
+            }
+        }
+        impulse / super::FIXED_DT
+    }
+
     /// Tools on moving bodies dig, push or level where their shapes reach.
     fn work_tools(&mut self) {
         self.earthwork.tools_worked = 0;
         let document = self.earthwork.document.clone();
         for (t, def) in document.tools.iter().enumerate() {
             let pose = self.tool_pose(&def.body);
+            let handle = self
+                .handles
+                .get(&def.body)
+                .copied()
+                .or_else(|| self.mechanics_body_handle(&def.body));
+            let force = match (def.contact, handle) {
+                (true, Some(h)) => self.ground_force(h),
+                _ => 0.,
+            };
             let state = &mut self.earthwork.tools[t];
             state.attached = pose.is_some();
+            state.pressure_kpa = 0.;
+            // Cutting comes in bursts as the ground gives: a short average.
+            state.resisting_n *= 0.9;
             let Some((position, rotation)) = pose else {
                 state.last = None;
                 continue;
@@ -613,10 +664,65 @@ impl Simulation {
                     strength: def.strength,
                 },
             };
+            // A contact tool cuts only what it presses hard enough.
+            let resistance = if def.contact {
+                let [hx, hz] = shape.footprint();
+                let area = match shape {
+                    e::Shape::Box { .. } => 4. * hx * hz,
+                    _ => std::f32::consts::PI * hx * hz,
+                }
+                .max(1e-4);
+                let pressure = force / area;
+                self.earthwork.tools[t].pressure_kpa = pressure / 1000.;
+                let c = shape.centre();
+                let top = self.earthwork.grids[site]
+                    .top_material(c.x, c.z)
+                    .map_or(100e3, |m| e::resistance_pa(&document.materials[m as usize]));
+                if pressure < top {
+                    continue;
+                }
+                Some(top)
+            } else {
+                None
+            };
             let grid = &mut self.earthwork.grids[site];
             let Ok(outcome) = e::apply(grid, &document.materials, &action) else {
                 continue;
             };
+            // The work of cutting (resistance × volume) comes out of the
+            // body's motion: a force against it, never more than stops it.
+            if resistance.is_some()
+                && let Some(body) = handle.and_then(|h| self.bodies.get_mut(h))
+            {
+                let cut: f32 = outcome.removed.values().sum();
+                let mut work: f32 = outcome
+                    .removed
+                    .iter()
+                    .filter_map(|(id, v)| {
+                        let m = document.material(id)?;
+                        Some(e::resistance_pa(&document.materials[m]) * v)
+                    })
+                    .sum();
+                let velocity = body.linvel();
+                let speed = velocity.norm();
+                if def.mode == e::ToolMode::Push {
+                    // The pile a blade pushes was paid for when first cut:
+                    // moving it again costs only its sliding friction.
+                    let state = &mut self.earthwork.tools[t];
+                    let (volume, mass) = state.carried;
+                    let again = volume.min(cut);
+                    if cut > 0. {
+                        work *= (cut - again) / cut;
+                    }
+                    work += mass * (again / volume.max(1e-6)) * 9.81 * 0.6 * speed * super::FIXED_DT;
+                    state.carried = (outcome.added.values().sum(), outcome.mass_kg);
+                }
+                if work > 0. && speed > 1e-4 {
+                    let impulse = (work / speed).min(body.mass() * speed);
+                    body.apply_impulse(-velocity * (impulse / speed), true);
+                    self.earthwork.tools[t].resisting_n += 0.1 * impulse / super::FIXED_DT;
+                }
+            }
             if def.mode == e::ToolMode::Dig {
                 for (id, v) in &outcome.removed {
                     if let Some(m) = document.material(id) {
@@ -870,6 +976,8 @@ impl Simulation {
                 "id": t.id,
                 "body": t.body,
                 "attached": s.attached,
+                "pressure_kpa": t.contact.then_some(s.pressure_kpa),
+                "resisting_n": t.contact.then_some(s.resisting_n),
                 "load_m3": r.document.materials.iter().zip(&s.load)
                     .filter(|(_, v)| **v > 0.)
                     .map(|(m, v)| (m.id.clone(), json!(v)))
