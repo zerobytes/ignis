@@ -1500,8 +1500,25 @@ fn next_frame_generation() -> u64 {
 }
 /// Geometry, the skin it was computed for, and its per-vertex fields.
 type SkinFields = (Arc<Geometry>, crate::materials::skin::Skin, Arc<Vec<[f32; 3]>>);
+/// Presentation-only rope motion of one hair attachment of one actor: strand
+/// centre points and their previous positions (Verlet).
+/// Strands of a groom asset: (first vertex, points along the strand).
+type HairStrands = Vec<(u32, u32)>;
+#[derive(Default)]
+pub struct HairMotions {
+    strands: std::collections::HashMap<(u64, usize), HairMotion>,
+    clock: u64,
+}
+struct HairMotion {
+    points: Vec<Vec3>,
+    previous: Vec<Vec3>,
+    seen: u64,
+}
 #[derive(Default)]
 pub struct Frame {
+    pub(crate) hair_motion: HairMotions,
+    hair_layout: Vec<(Arc<Geometry>, Arc<HairStrands>)>,
+    hair_actor: Option<u64>,
     botanical_input_generation: Option<u64>,
     /// Session overlays can replace geometry each mechanical step even without
     /// a rig. Never compile static material charts for those active assets.
@@ -2372,6 +2389,10 @@ impl Frame {
         };
         let (mut positions, mut normals) = (Vec::new(), Vec::new());
         self.push_skinned(a, asset as u32, &sk, world, color, &mut positions, &mut normals);
+        self.hair_motion.clock += 1;
+        self.hair_actor = Some(actor);
+        let clock = self.hair_motion.clock;
+        self.hair_motion.strands.retain(|_, m| clock - m.seen < 4096);
         for &(index, bone) in attachments {
             let part = document
                 .assets
@@ -2391,6 +2412,7 @@ impl Frame {
             static_part.rig = None;
             self.push_skinned(&static_part, index as u32, &rigid, world * globals[bone as usize], color, &mut positions, &mut normals);
         }
+        self.hair_actor = None;
         self.drawn_avatars.push(actor);
         Ok(())
     }
@@ -2406,6 +2428,11 @@ impl Frame {
         normals: &mut Vec<Vec3>,
     ) {
         evaluate(asset, sk, world, positions);
+        if asset.material.hair.is_some()
+            && let Some(actor) = self.hair_actor
+        {
+            self.swing_hair(asset, asset_index as usize, actor, positions);
+        }
         let smooth = asset.shading == Shading::Smooth;
         normals.resize(asset.geometry.positions.len(), Vec3::ZERO);
         if smooth {
@@ -2450,6 +2477,102 @@ impl Frame {
                     material_projection_weights: weights[index],
                 });
             }
+        }
+    }
+}
+impl Frame {
+    /// Strands of a groom asset: (first vertex, centre points). A strand is a
+    /// run of vertex pairs whose strand parameter starts at 0 and rises.
+    fn hair_strands(&mut self, asset: &Asset) -> Arc<HairStrands> {
+        self.hair_layout.retain(|(g, _)| Arc::strong_count(g) > 1);
+        if let Some((_, l)) = self.hair_layout.iter().find(|(g, _)| Arc::ptr_eq(g, &asset.geometry)) {
+            return l.clone();
+        }
+        let mut out = Vec::new();
+        if let Some(c) = &asset.geometry.material_coordinates {
+            let mut i = 0;
+            while i + 1 < c.len() {
+                if c[i][0] == 0. && c[i + 1][0] == 0. {
+                    let mut n = 1;
+                    while i + 2 * n + 1 < c.len() && c[i + 2 * n][0] > c[i + 2 * n - 2][0] {
+                        n += 1;
+                    }
+                    out.push((i as u32, n as u32));
+                    i += 2 * n;
+                } else {
+                    i += 1;
+                }
+            }
+        }
+        let layout = Arc::new(out);
+        self.hair_layout.push((asset.geometry.clone(), layout.clone()));
+        layout
+    }
+    /// Rope motion for hair: each strand centre follows its skinned (draped)
+    /// shape loosely, more at the root than at the tip, keeps its segment
+    /// lengths, and carries momentum, so hair lags and swings when the body
+    /// moves. Presentation only; simulation state is untouched.
+    fn swing_hair(&mut self, asset: &Asset, key: usize, actor: u64, positions: &mut [[f32; 3]]) {
+        let layout = self.hair_strands(asset);
+        let points: usize = layout.iter().map(|s| s.1 as usize).sum();
+        let clock = self.hair_motion.clock;
+        let motion = self.hair_motion.strands.entry((actor, key)).or_insert_with(|| HairMotion {
+            points: Vec::new(),
+            previous: Vec::new(),
+            seen: clock,
+        });
+        let fresh = motion.points.len() != points;
+        motion.seen = clock;
+        if fresh {
+            motion.points.clear();
+        }
+        let gravity = Vec3::new(0., -9.81 / 3600., 0.);
+        let mut at = 0;
+        for &(first, count) in layout.iter() {
+            let centres: Vec<Vec3> = (0..count)
+                .map(|s| {
+                    let v = (first + 2 * s) as usize;
+                    (Vec3::from(positions[v]) + Vec3::from(positions[v + 1])) * 0.5
+                })
+                .collect();
+            let centre = |s: u32| centres[s as usize];
+            if fresh || centre(0).distance(motion.points[at]) > 0.5 {
+                for s in 0..count {
+                    if fresh {
+                        motion.points.push(centre(s));
+                        motion.previous.push(centre(s));
+                    } else {
+                        motion.points[at + s as usize] = centre(s);
+                        motion.previous[at + s as usize] = centre(s);
+                    }
+                }
+                at += count as usize;
+                continue;
+            }
+            motion.points[at] = centre(0);
+            motion.previous[at] = centre(0);
+            for s in 1..count {
+                let i = at + s as usize;
+                let t = s as f32 / (count - 1).max(1) as f32;
+                let target = centre(s);
+                let x = motion.points[i];
+                let velocity = (x - motion.previous[i]) * 0.82;
+                motion.previous[i] = x;
+                let mut x = x + velocity + gravity;
+                // Root segments stay close to the groomed shape; tips swing.
+                x = x.lerp(target, 0.6 - 0.45 * t);
+                let base = motion.points[i - 1];
+                let length = centre(s).distance(centre(s - 1));
+                x = base + (x - base).normalize_or(target - base) * length;
+                motion.points[i] = x;
+                let shift = (x - target).to_array();
+                for v in [(first + 2 * s) as usize, (first + 2 * s + 1) as usize] {
+                    for k in 0..3 {
+                        positions[v][k] += shift[k];
+                    }
+                }
+            }
+            at += count as usize;
         }
     }
 }

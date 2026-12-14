@@ -11,6 +11,8 @@ pub struct Presentation {
     compiled: BTreeMap<String, (Signature, Arc<Compiled>)>,
     actors: BTreeMap<String, (String, runtime::State)>,
     reports: BTreeMap<String, Value>,
+    /// Hair rope motion carried between render frames.
+    hair: crate::meshes::HairMotions,
 }
 #[derive(PartialEq)]
 struct Signature(usize, Vec<usize>);
@@ -202,6 +204,7 @@ impl Engine {
         let clock = self.simulation.tick as f64 * f64::from(FIXED_DT);
         let mut drawn = Vec::new();
         let mut seen = std::collections::BTreeSet::new();
+        std::mem::swap(&mut p.hair, &mut frame.meshes.hair_motion);
         for (index, e) in scene.entities.iter().enumerate() {
             let Some(creature) = &e.creature else {
                 continue;
@@ -306,6 +309,7 @@ impl Engine {
             }
             seen.insert(e.id.clone());
         }
+        std::mem::swap(&mut p.hair, &mut frame.meshes.hair_motion);
         p.actors.retain(|id, _| seen.contains(id));
         p.reports.retain(|id, _| seen.contains(id));
         drawn
