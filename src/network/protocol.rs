@@ -3,8 +3,9 @@ use serde::{Deserialize, Serialize};
 use std::fmt;
 use subtle::ConstantTimeEq;
 /// Version 10 adds the earthwork feed stream. Version 11 sends positions in
-/// centimetres and full frames compressed (stream kind 3).
-pub const VERSION: u16 = 11;
+/// centimetres and full frames compressed (stream kind 3). Version 12 sends
+/// host messages as CBOR and the owner's HUD and locomotion only on change.
+pub const VERSION: u16 = 12;
 pub const OPERATIONS: usize = 16;
 pub const RESULTS: usize = 64;
 pub const INPUT_TTL_MS: u64 = 250;
@@ -136,11 +137,52 @@ pub struct OwnerView {
     #[serde(default = "alive_default")]
     pub alive: bool,
     /// The program HUD of the owned actor (bars, slots, cooldowns, charges,
-    /// statuses, inventory) in scenes with programs.
+    /// statuses, inventory) in scenes with programs. Protocol 12: only when it
+    /// changed since the last one sent on this connection (and so for
+    /// `locomotion`); absent, the client keeps the one it holds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub programs: Option<serde_json::Value>,
     /// Protocol 9: the owned actor's walk, sneak and run speeds, so the client
     /// can draw it ahead of the snapshots along its own held input.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub locomotion: Option<crate::model::Locomotion>,
+}
+
+/// Protocol 12: the owner's HUD travels with its time fields as absolute
+/// ticks, so it only changes when something really happens. `tick` keys equal
+/// to the view's tick become 0, and `cooldown_left` and `left` become the tick
+/// they end at.
+pub fn hud_to_wire(value: &mut serde_json::Value, tick: u64) {
+    hud_walk(value, &|key, v| match key {
+        "tick" if v == tick => 0,
+        "cooldown_left" | "left" if v > 0 => v.saturating_add(tick),
+        _ => v,
+    });
+}
+/// Undoes `hud_to_wire` for the client's current owner tick.
+pub fn hud_from_wire(value: &mut serde_json::Value, tick: u64) {
+    hud_walk(value, &|key, v| match key {
+        "tick" if v == 0 => tick,
+        "cooldown_left" | "left" if v > 0 => v.saturating_sub(tick),
+        _ => v,
+    });
+}
+fn hud_walk(value: &mut serde_json::Value, f: &dyn Fn(&str, u64) -> u64) {
+    match value {
+        serde_json::Value::Object(map) => {
+            for (key, v) in map.iter_mut() {
+                if let Some(n) = v.as_u64() {
+                    *v = f(key, n).into();
+                } else {
+                    hud_walk(v, f);
+                }
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for v in items {
+                hud_walk(v, f);
+            }
+        }
+        _ => {}
+    }
 }
