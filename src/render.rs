@@ -562,6 +562,7 @@ pub struct Renderer {
     /// Scene pipeline without material evaluation, forward and reversed depth.
     earthwork_pipeline: [wgpu::RenderPipeline; 2],
     transparent_pipeline: wgpu::RenderPipeline,
+    earthwork_water_pipeline: wgpu::RenderPipeline,
     transparency: crate::render_transparency::Transparency,
     particles: crate::render_particles::Gpu,
     earthwork: crate::render_earthwork::Gpu,
@@ -1062,6 +1063,47 @@ impl Renderer {
             multiview: None,
             cache: None,
         });
+        let earthwork_water_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("earthwork water"),
+            layout: Some(&pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_main"),
+                compilation_options: Default::default(),
+                buffers: &[wgpu::VertexBufferLayout {
+                    array_stride: std::mem::size_of::<Vertex>() as u64,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &attrs,
+                }],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs_water"),
+                compilation_options: wgpu::PipelineCompilationOptions {
+                    constants: &[
+                        ("cull_zero_light_shadow", if shadow_work_culling { 1. } else { 0. }),
+                        ("uniform_material", 1.),
+                        ("anatomical_material", 0.),
+                    ],
+                    ..Default::default()
+                },
+                targets: &crate::render_transparency::targets(),
+            }),
+            primitive: wgpu::PrimitiveState {
+                cull_mode: None,
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth32Float,
+                depth_write_enabled: false,
+                depth_compare: wgpu::CompareFunction::Less,
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: Default::default(),
+            multiview: None,
+            cache: None,
+        });
         let distant_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("compiled distant fill, no material evaluation"),
             layout: Some(&pipeline_layout),
@@ -1253,6 +1295,7 @@ impl Renderer {
             material_cache: None,
             material_source: Vec::new(),
             transparent_pipeline,
+            earthwork_water_pipeline,
             transparency: Default::default(),
             particles,
             earthwork: Default::default(),
@@ -2329,7 +2372,8 @@ impl Renderer {
         self.particles
             .prepare(&self.device, &self.queue, &scene.particles, particle_base);
         let transparent_draw_units = self.instanced.transparent_draw_units()
-            + usize::from(!scene.particles.samples.is_empty());
+            + usize::from(!scene.particles.samples.is_empty())
+            + usize::from(self.earthwork.has_water());
         self.transparency.prepare(
             &self.device,
             self.scene_format,
@@ -2630,6 +2674,10 @@ impl Renderer {
                 &self.distant_index_buffer,
             );
             self.particles.draw(&mut pass);
+            if self.earthwork.has_water() {
+                pass.set_pipeline(&self.earthwork_water_pipeline);
+                self.earthwork.draw_water(&mut pass);
+            }
         }
         self.transparency.composite(&mut encoder, view);
         if (soft || screen_obscurance || transparent_draw_units > 0) && guide_count > 0 {

@@ -22,6 +22,12 @@ pub struct Water {
     pub shallow_color: [f32; 3],
     #[serde(default = "deep")]
     pub deep_color: [f32; 3],
+    /// Coverage of a thin sheet, 0..1; deeper water covers more.
+    #[serde(default = "opacity")]
+    pub opacity: f32,
+    /// Depth over which the water turns opaque, metres.
+    #[serde(default = "clarity")]
+    pub clarity_m: f32,
     /// Fraction of flux kept from one step to the next (inertia), 0.5..1.
     #[serde(default = "damping")]
     pub damping: f32,
@@ -39,6 +45,43 @@ pub struct Water {
     pub mesh_budget: u32,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sources: Vec<Source>,
+    /// How the water acts on what is in it, like a mechanics medium.
+    #[serde(default)]
+    pub medium: Medium,
+}
+
+/// The water as a medium: bodies, stones, ropes, characters, program
+/// reactions and fields see it as they see a mechanics medium.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields, default)]
+pub struct Medium {
+    /// Reported where media are named (reactions, events).
+    pub id: String,
+    /// Free labels; reactions and field rules match them ("water" puts out "fire").
+    pub tags: Vec<String>,
+    /// kg/m³.
+    pub density: f32,
+    pub drag_coefficient: f32,
+    /// Angular velocity damping per second while submerged.
+    pub angular_damping: f32,
+    /// Fraction of a character's height under water when it floats at rest.
+    pub character_float: f32,
+    /// Walking speed lost when fully submerged, 0..1.
+    pub character_slow: f32,
+}
+
+impl Default for Medium {
+    fn default() -> Self {
+        Self {
+            id: "earthwork_water".into(),
+            tags: vec!["water".into()],
+            density: 1000.,
+            drag_coefficient: 1.,
+            angular_damping: 0.5,
+            character_float: 0.8,
+            character_slow: 0.5,
+        }
+    }
 }
 
 /// Water entering a site continuously: a spring, a pipe, rain on a disc.
@@ -60,6 +103,12 @@ fn shallow() -> [f32; 3] {
 fn deep() -> [f32; 3] {
     [0.005, 0.03, 0.06]
 }
+fn opacity() -> f32 {
+    0.3
+}
+fn clarity() -> f32 {
+    2.5
+}
 fn damping() -> f32 {
     0.995
 }
@@ -76,12 +125,27 @@ impl Water {
         if !colour(&self.shallow_color)
             || !colour(&self.deep_color)
             || !(0.5..=1.).contains(&self.damping)
+            || !(0. ..=1.).contains(&self.opacity)
+            || !(0.05..=100.).contains(&self.clarity_m)
             || !(0. ..=1000.).contains(&self.evaporation_mm_h)
             || !(1..=32).contains(&self.max_substeps)
             || !(1..=1024).contains(&self.mesh_budget)
         {
             return Err(invalid(
                 "Water: colours 0..1, damping 0.5..1, evaporation 0..1000 mm/h, 1..32 substeps, mesh budget 1..1024",
+            ));
+        }
+        let m = &self.medium;
+        if !super::valid_id(&m.id)
+            || m.tags.len() > 16
+            || !(1. ..=20_000.).contains(&m.density)
+            || !(0. ..=100.).contains(&m.drag_coefficient)
+            || !(0. ..=100.).contains(&m.angular_damping)
+            || !(0. ..=1.).contains(&m.character_float)
+            || !(0. ..=1.).contains(&m.character_slow)
+        {
+            return Err(invalid(
+                "Water medium: valid id, up to 16 tags, density 1..20000, drag and damping 0..100, character fractions 0..1",
             ));
         }
         if self.sources.len() > MAX_SOURCES {
@@ -488,13 +552,43 @@ pub fn chunk_vertices(
             let dv = glam::Vec3::from(p[3]) - glam::Vec3::from(p[0]) + glam::Vec3::from(p[2])
                 - glam::Vec3::from(p[1]);
             let normal = dv.cross(du).normalize_or(glam::Vec3::Y);
-            let colour = shallow.lerp(deep, 1. - (-d / 1.5).exp());
+            let colour = shallow.lerp(deep, 1. - (-d / params.clarity_m).exp());
+            let coverage =
+                params.opacity + (1. - params.opacity) * (1. - (-d / params.clarity_m).exp());
             for t in [0, 2, 1, 0, 3, 2] {
-                out.push(super::vertex(p[t], normal.to_array(), colour.to_array()));
+                let mut v = super::vertex(p[t], normal.to_array(), colour.to_array());
+                v.material_projection_weights = [coverage, 0., 0.];
+                out.push(v);
             }
         }
     }
     out
+}
+
+/// Water at a point: surface and ground height (world Y) and the flow
+/// velocity of the column, when the column is wet.
+pub fn at(grid: &Grid, p: glam::Vec3) -> Option<(f32, f32, glam::Vec3)> {
+    if !grid.contains(p) {
+        return None;
+    }
+    let i = (((p.x - grid.origin.x) / grid.cell) as usize).min(grid.nx - 1);
+    let k = (((p.z - grid.origin.z) / grid.cell) as usize).min(grid.nz - 1);
+    let (nx, c) = (grid.nx, k * grid.nx + i);
+    let w = &grid.water;
+    let d = w.depth[c];
+    if d <= WET {
+        return None;
+    }
+    let ground = grid.origin.y + grid.columns[c].height;
+    // Mean of the flux through opposite faces, over the column's cross-section.
+    let f = &w.flux;
+    let east = f[c][0] - if i + 1 < nx { f[c + 1][1] } else { 0. };
+    let west = if i > 0 { f[c - 1][0] } else { 0. } - f[c][1];
+    let south = f[c][2] - if k + 1 < grid.nz { f[c + nx][3] } else { 0. };
+    let north = if k > 0 { f[c - nx][2] } else { 0. } - f[c][3];
+    let section = d * grid.cell;
+    let flow = glam::Vec3::new((east + west) * 0.5, 0., (south + north) * 0.5) / section;
+    Some((ground + d, ground, flow))
 }
 
 /// Total water over a grid, m³.

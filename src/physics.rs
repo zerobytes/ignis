@@ -1144,11 +1144,25 @@ impl Simulation {
             }
             state.vertical_velocity = (state.vertical_velocity - gravity * factor * FIXED_DT)
                 .max(-config.max_fall_speed * factor);
-            let desired = vector![
-                state.requested_velocity[0],
-                state.vertical_velocity,
-                state.requested_velocity[1]
-            ] * FIXED_DT;
+            // Earthwork water: lift toward floating, drag, slower steps, current.
+            let mut walk = [state.requested_velocity[0], state.requested_velocity[1]];
+            let centre = body.translation();
+            let centre = glam::Vec3::new(centre.x, centre.y, centre.z);
+            let half = collider.compute_aabb().half_extents().y.max(0.05);
+            if let Some((top, _, flow, m)) = self.earthwork.water_at(centre) {
+                let fraction = ((top - (centre.y - half)) / (2. * half)).clamp(0., 1.);
+                if fraction > 0. {
+                    let lift = gravity * factor * fraction / m.character_float.max(0.05);
+                    let drag = (-m.drag_coefficient * 3. * fraction * FIXED_DT).exp();
+                    state.vertical_velocity = (state.vertical_velocity + lift * FIXED_DT) * drag;
+                    let slow = 1. - m.character_slow * fraction;
+                    walk = [
+                        walk[0] * slow + flow.x * fraction,
+                        walk[1] * slow + flow.z * fraction,
+                    ];
+                }
+            }
+            let desired = vector![walk[0], state.vertical_velocity, walk[1]] * FIXED_DT;
             self.character_collisions.clear();
             let own = body.colliders().first().copied();
             let held = &self.mechanics.contact_filter;

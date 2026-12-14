@@ -307,7 +307,14 @@ impl Simulation {
         };
         // Media entered and left by holders of medium reactions.
         let media = self.mechanics.document.media.clone();
-        if !media.is_empty() {
+        // Earthwork water counts as one more medium, after the boxes.
+        let water_tags = self
+            .earthwork
+            .document
+            .water
+            .as_ref()
+            .map(|w| w.medium.tags.clone());
+        if !media.is_empty() || water_tags.is_some() {
             let mut inside_now: BTreeMap<String, Vec<usize>> = BTreeMap::new();
             for actor in self.actors_with_programs() {
                 let wants = reactions_of(self, &actor).into_iter().any(|p| {
@@ -322,12 +329,15 @@ impl Simulation {
                 let Some(at) = self.entity_position(&actor).filter(|_| wants) else {
                     continue;
                 };
-                let now: Vec<usize> = media
+                let mut now: Vec<usize> = media
                     .iter()
                     .enumerate()
                     .filter(|(_, m)| crate::physics::mechanics::inside(m, at))
                     .map(|(i, _)| i)
                     .collect();
+                if water_tags.is_some() && self.earthwork.water_medium(at, 0.).is_some() {
+                    now.push(media.len());
+                }
                 let before = self
                     .programs
                     .media_inside
@@ -337,7 +347,10 @@ impl Simulation {
                 for (list, entered) in [(&now, true), (&before, false)] {
                     let other = if entered { &before } else { &now };
                     for &m in list.iter().filter(|m| !other.contains(m)) {
-                        let tags = media[m].tags.clone();
+                        let tags = match media.get(m) {
+                            Some(medium) => medium.tags.clone(),
+                            None => water_tags.clone().unwrap_or_default(),
+                        };
                         triggers.push(Trigger {
                             holder: actor.clone(),
                             other: None,
