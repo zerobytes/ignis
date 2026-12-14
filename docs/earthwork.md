@@ -138,6 +138,11 @@ vehicle) or a mechanics body by ID. Each tick its body moved at least
 | `strength` | Hardness still cut, 0..1 |
 | `capacity_m3` | Digging stops when the load reaches it; `unload` empties it |
 | `min_speed` | m/s the body must move for the tool to work |
+| `heading` | `body` (turns with the body: machines, vehicles) or `motion` (faces the way the body moves: characters, whose bodies do not turn) |
+
+A `push` or `level` tool on a body that stands on the ground it cuts needs its
+shape's bottom at or above the body's feet: lower, the body drops into its own
+cut every tick and digs itself down.
 
 A game builds an excavator, a bulldozer, a shovel or a plough from these:
 bodies and links for the machine, a tool on the bucket or blade, and
@@ -158,6 +163,7 @@ Release build, Apple M-series, `inspect_performance` and profiled `capture`
 | 128×128 site: lake behind a clay dam, a breach, a spring | earthwork phase 0.1–0.2 ms per tick, volume conserved to the litre |
 | 512×512 site flooded end to end (192,000 m³ over 260,000 wet columns, a 40 m³/s spring), machine under load | earthwork phase 2.0–2.5 ms per tick: passes 0.6 ms on up to 8 threads, step overhead 0.6 ms, 16 water meshes 0.5–0.9 ms; scene pass 1.1 ms GPU |
 | A crate (150 kg, 0.8 m), a rock (300 kg, 0.3 m radius) and a character dropped in a 2.3 m pond | the crate floats with its centre at the surface, the rock sinks to the bottom, the character floats with 0.57 m of its centre under water (80% submerged) |
+| A character walking with a blade (`push`, `heading: motion`, bottom at its feet) in six directions | walks 3.7–4.0 m/s every way, as without the tool; with the blade facing a fixed direction it stalled in all but one |
 | A character walking with a dig tool (box 1.0×0.6×1.2 m under its feet), capacity 3 m³ | fills 3.09 m³ in under a second and stops; `unload` returns it, volume conserved |
 | 1000 granular stones falling on a site | granular 17.6 ms peak tick; with `absorb` the tick falls to 7 ms by 8 s; with `max_moving_stones: 300` the peak is 5 ms and 0.24 ms by 8 s |
 

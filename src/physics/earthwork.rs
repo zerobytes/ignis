@@ -305,13 +305,20 @@ impl Simulation {
                 state.last = None;
                 continue;
             };
-            let speed = state
-                .last
-                .map_or(0., |l| (position - l).length() / super::FIXED_DT);
+            let moved = state.last.map_or(glam::Vec3::ZERO, |l| position - l);
             state.last = Some(position);
-            if speed < def.min_speed {
+            if moved.length() / super::FIXED_DT < def.min_speed {
                 continue;
             }
+            // Characters do not turn their bodies: such a tool faces the way
+            // its body moves across the ground.
+            let rotation = match def.heading {
+                e::ToolHeading::Body => rotation,
+                e::ToolHeading::Motion if moved.x.hypot(moved.z) > 1e-5 => {
+                    glam::Quat::from_rotation_y(moved.x.atan2(moved.z))
+                }
+                e::ToolHeading::Motion => continue,
+            };
             let (shape, yaw) = def.shape.placed(position, rotation);
             let Some(site) = self
                 .earthwork
