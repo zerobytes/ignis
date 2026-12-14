@@ -337,6 +337,62 @@ observa com amostras a cada 10 ms durante 4 s.
 
 Falta medir com perda de pacotes, porque a injeção de perda do cliente não está exposta no MCP.
 
+### Item 9: prova de carga (14 de dezembro de 2026)
+
+`ignis loadtest --address IP:port --certificate FILE --clients N --seconds S --warmup W` roda N
+clientes sem janela num processo só. `FILE` é o `certificate_der` do `inspect_multiplayer_host`.
+
+- **O que cada cliente faz:**
+  - entra;
+  - decodifica todo quadro no seu replica e confirma;
+  - anda numa direção que gira devagar, mandando um movimento a cada 50 ms.
+- **Aperto de mão:** o host aceita 32 apertos de mão ao mesmo tempo e recusa o resto. O teste
+  escalona as conexões e tenta de novo com espera.
+- **Relatório (JSON):**
+  - banda por cliente;
+  - quadros por segundo;
+  - atores na visão;
+  - bases perdidas;
+  - latência de entrada: do envio de um movimento até o `OwnerView` confirmar aquele movimento
+    (`input_ack`).
+- **Tempo por fase no host:** o `inspect_multiplayer_host` mostra, por tick, a admissão (sessões e
+  entradas), a simulação e o quadro (captura, vistas do dono e entrega ao codificador), além do
+  pior tick.
+
+Rodada no M-series de 14 núcleos:
+
+- host e clientes na mesma máquina, por loopback;
+- cena `world-boss-raid`, `relevance: {"always": ["chefe"]}`;
+- 600 clientes, um em cada jogador da cena, todos andando;
+- 10 s de aquecimento e 20 s medidos.
+
+| Meta | Medido | |
+| --- | --- | --- |
+| Banda por cliente ≤ 64 KB/s em combate | 11,2 KB/s em média, 15,8 KB/s no pior (UDP com o QUIC) | ✓ |
+| Upload do host ≤ 40 MB/s | 6,3 MB/s de quadros e mensagens do dono; 6,7 MB/s em UDP nos clientes | ✓ |
+| Tick do host ≤ 16,7 ms com simulação e rede | 15,6 ms: admissão 0,37, simulação 14,1, quadro 1,14; 58,2 ticks/s; pior tick 41,6 ms | ✓, no limite |
+| Latência ≤ 2 quadros + RTT | p50 51 ms, p95 101 ms, p99 103 ms, máx. 150 ms (RTT ≈ 1 ms) | ✓ |
+
+Também medido:
+
+- **Conexões:** 600 de 600, nenhuma falha.
+- **Quadros:** 9,4 por segundo em média e 8,8 no pior cliente. O host fez 58,2 ticks/s, e então
+  9,7 quadros/s.
+- **Atores na visão:** 467 em média, porque os jogadores se espalham para fora do raio de 60 m.
+- **Bases perdidas:** nenhuma.
+- **Codificador:** 11,2 ms por quadro em média nas 7 threads, sem quadros descartados.
+- **CPU do host:** 4,7 núcleos.
+
+O que a prova mostra:
+
+- A partição do host (item 10) não é necessária para esse alvo.
+- O gargalo agora é a simulação: 14,1 ms com 600 jogadores andando, contra 7,1 ms com eles
+  parados. O tick do host fica no limite de 16,7 ms.
+- O próximo ganho está no tick com muitos jogadores em movimento: o controlador de personagem e a
+  percepção dos NPCs sobre 600 alvos que se mexem.
+- Ressalva: com clientes e host na mesma máquina, os 600 clientes disputam CPU com o host. O
+  número do host tende a melhorar com os clientes em outra máquina.
+
 Medir sem rede pelo MCP tem uma ressalva: em modo contínuo (host ligado), a resposta de `step`
 traz o `snapshot` inteiro em JSON, e isso custa mais que o tick.
 
