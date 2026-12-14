@@ -277,6 +277,25 @@ impl Simulation {
                 flow: Vec3::from(m.flow),
             })
             .collect();
+        // Earthwork water: the column each awake stone is in.
+        world.stone_media.clear();
+        if self.earthwork.document.water.is_some() {
+            let unit = world.unit_m;
+            world.stone_media.extend(world.stones.iter().map(|s| {
+                if !s.alive || s.sleeping() {
+                    return None;
+                }
+                self.earthwork.water_medium(s.position * unit, 0.).map(|m| {
+                    crate::granular::solver::Medium {
+                        min: Vec3::from(m.min),
+                        max: Vec3::from(m.max),
+                        density: m.density,
+                        drag_coefficient: m.drag_coefficient,
+                        flow: Vec3::from(m.flow),
+                    }
+                })
+            }));
+        }
         world.externals.clear();
         world.reactions.clear();
         self.granular_bodies.clear();

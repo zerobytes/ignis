@@ -266,6 +266,8 @@ pub struct World {
     /// the support so it only stops the body, never launches it.
     pub reactions: Vec<(Vec3, Vec3, Vec3, f32)>,
     pub media: Vec<Medium>,
+    /// Per stone index: a fluid column it is in (earthwork water), this tick.
+    pub stone_media: Vec<Option<Medium>>,
     pub collide_scene: bool,
     sleep_ticks: u32,
     anchor_on_rest: bool,
@@ -511,6 +513,7 @@ impl World {
             externals: Vec::new(),
             reactions: Vec::new(),
             media: Vec::new(),
+            stone_media: Vec::new(),
             collide_scene: s.collide_scene,
             anchor_on_rest: s.anchor_on_rest,
             separation_speed: s.separation_speed,
@@ -1237,13 +1240,17 @@ impl World {
         let wake_speed = 4. * self.rest_speed / self.unit_m;
         let separation = self.separation_speed / self.unit_m;
         for _ in 0..self.substeps {
-            for s in self.stones.iter_mut().filter(|s| s.alive && !s.sleeping) {
+            for (i, s) in self.stones.iter_mut().enumerate() {
+                if !s.alive || s.sleeping {
+                    continue;
+                }
                 s.previous_position = s.position;
                 s.previous_rotation = s.rotation;
                 s.velocity.y -= gravity * dt;
                 // Buoyancy and drag in fluid volumes, at the stone's center.
                 let center = s.position * self.unit_m;
-                for m in &self.media {
+                let own = self.stone_media.get(i).and_then(Option::as_ref);
+                for m in self.media.iter().chain(own) {
                     if center.cmpge(m.min).all() && center.cmple(m.max).all() {
                         let density = self.materials[s.material as usize].density;
                         let ratio = m.density / density;

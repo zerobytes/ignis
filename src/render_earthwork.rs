@@ -6,6 +6,9 @@ use glam::Vec3;
 use std::collections::HashMap;
 use std::sync::Arc;
 
+/// Key bit of water surface chunks.
+pub const WATER: u64 = 1 << 63;
+
 /// One chunk as the simulation built it for this view.
 #[derive(Clone)]
 pub struct Chunk {
@@ -39,6 +42,8 @@ pub(crate) struct Stats {
 pub(crate) struct Gpu {
     entries: HashMap<u64, Entry>,
     order: Vec<u64>,
+    /// Water surfaces (keys with the top bit), drawn with transparency.
+    water: Vec<u64>,
     pub stats: Stats,
 }
 
@@ -103,7 +108,14 @@ impl Gpu {
             .map(|c| (c.centre.distance_squared(eye), c.key))
             .collect();
         by_distance.sort_by(|a, b| a.0.total_cmp(&b.0));
-        self.order.extend(by_distance.into_iter().map(|(_, k)| k));
+        self.water.clear();
+        for (_, k) in by_distance {
+            if k & WATER != 0 {
+                self.water.push(k);
+            } else {
+                self.order.push(k);
+            }
+        }
         self.stats.chunks = chunks.len();
         self.stats.resident_bytes = self
             .entries
@@ -115,11 +127,26 @@ impl Gpu {
     pub fn drawn(&self) -> bool {
         !self.order.is_empty()
     }
+    pub fn has_water(&self) -> bool {
+        !self.water.is_empty()
+    }
+    /// Draws the water surfaces with the transparent pipeline already set.
+    pub fn draw_water<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>) {
+        Self::draw_keys(&self.entries, &self.water, pass);
+    }
 
     /// Draws every chunk with the pipeline and bind group already set.
     pub fn draw<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>) {
-        for key in &self.order {
-            if let Some(e) = self.entries.get(key)
+        Self::draw_keys(&self.entries, &self.order, pass);
+    }
+
+    fn draw_keys<'a>(
+        entries: &'a HashMap<u64, Entry>,
+        keys: &[u64],
+        pass: &mut wgpu::RenderPass<'a>,
+    ) {
+        for key in keys {
+            if let Some(e) = entries.get(key)
                 && e.count > 0
             {
                 pass.set_vertex_buffer(0, e.buffer.slice(..));

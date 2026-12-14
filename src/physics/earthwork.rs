@@ -44,8 +44,19 @@ pub(crate) struct Runtime {
     pub absorbed_total: u64,
     /// Water surface per site and chunk, rebuilt when the water moved.
     water_meshes: Vec<Vec<WaterMesh>>,
+    /// Per document tool: carried load per material (m³ over the cell area
+    /// already applied) and the body position last tick.
+    tools: Vec<ToolState>,
+    pub tools_worked: usize,
     pub water_rebuilt: usize,
     pub water_mesh_ms: f32,
+}
+
+#[derive(Default, Clone)]
+struct ToolState {
+    load: Vec<f32>,
+    last: Option<glam::Vec3>,
+    attached: bool,
 }
 
 #[derive(Default, Clone)]
@@ -59,6 +70,52 @@ impl Runtime {
     pub fn is_active(&self) -> bool {
         !self.grids.is_empty()
     }
+
+    /// Water over any site at (x, z): surface and ground (world Y), flow, and
+    /// the water's medium settings.
+    pub(crate) fn water_at(
+        &self,
+        p: glam::Vec3,
+    ) -> Option<(f32, f32, glam::Vec3, &e::water::Medium)> {
+        let water = self.document.water.as_ref()?;
+        if self.halted.is_some() {
+            return None;
+        }
+        self.grids
+            .iter()
+            .find_map(|g| e::water::at(g, p))
+            .map(|(top, ground, flow)| (top, ground, flow, &water.medium))
+    }
+
+    /// The water as a mechanics medium (one column's box) when `p` is in the
+    /// water column or within `margin` above its surface.
+    pub(crate) fn water_medium(
+        &self,
+        p: glam::Vec3,
+        margin: f32,
+    ) -> Option<crate::mechanics::Medium> {
+        let (top, ground, flow, m) = self.water_at(p)?;
+        if p.y > top + margin || p.y < ground - margin {
+            return None;
+        }
+        let grid = self.grids.iter().find(|g| g.contains(p))?;
+        let i = ((p.x - grid.origin.x) / grid.cell).floor();
+        let k = ((p.z - grid.origin.z) / grid.cell).floor();
+        let x0 = grid.origin.x + i * grid.cell;
+        let z0 = grid.origin.z + k * grid.cell;
+        Some(crate::mechanics::Medium {
+            id: m.id.clone(),
+            tags: m.tags.clone(),
+            min: [x0, ground, z0],
+            max: [x0 + grid.cell, top, z0 + grid.cell],
+            density: m.density,
+            drag_coefficient: m.drag_coefficient,
+            angular_damping: m.angular_damping,
+            flow: flow.to_array(),
+            visible: false,
+            color: [0.; 3],
+        })
+    }
 }
 
 impl Simulation {
@@ -67,6 +124,13 @@ impl Simulation {
         self.earthwork = Runtime {
             document: document.clone(),
             slopes: e::slopes(&document.materials),
+            tools: vec![
+                ToolState {
+                    load: vec![0.; document.materials.len()],
+                    ..Default::default()
+                };
+                document.tools.len()
+            ],
             ..Default::default()
         };
         if document.sites.is_empty() {
@@ -108,16 +172,61 @@ impl Simulation {
         actions: &[e::Action],
     ) -> crate::model::Result<Vec<Value>> {
         let document = self.earthwork.document.clone();
-        // Validate everything before changing anything.
-        let mut targets = Vec::with_capacity(actions.len());
+        // Validate everything before changing anything. A tool's unload
+        // becomes a dump of what it carries.
+        let mut resolved = Vec::with_capacity(actions.len());
         for a in actions {
             a.validate(&document)?;
-            targets.push(e::site_for(&document, &self.earthwork.grids, a)?);
+            let (action, tool) = match a {
+                e::Action::Unload {
+                    tool,
+                    centre,
+                    radius,
+                } => {
+                    let t = document.tools.iter().position(|t| &t.id == tool).unwrap();
+                    let centre = match centre {
+                        Some(c) => glam::Vec3::from(*c),
+                        None => self
+                            .tool_pose(&document.tools[t].body)
+                            .map(|(p, _)| p)
+                            .ok_or_else(|| {
+                                crate::model::invalid(format!(
+                                    "Tool `{tool}` has no body in the scene; give a centre"
+                                ))
+                            })?,
+                    };
+                    let mut load: Vec<e::Load> = self.earthwork.tools[t]
+                        .load
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, v)| **v > 0.)
+                        .map(|(m, v)| e::Load {
+                            material: document.materials[m].id.clone(),
+                            volume: *v,
+                        })
+                        .collect();
+                    load.sort_by(|a, b| b.volume.total_cmp(&a.volume));
+                    load.truncate(8);
+                    let dump = e::Action::Dump {
+                        site: None,
+                        centre: centre.to_array(),
+                        radius: *radius,
+                        load,
+                    };
+                    (dump, Some(t))
+                }
+                other => (other.clone(), None),
+            };
+            let site = e::site_for(&document, &self.earthwork.grids, &action)?;
+            resolved.push((action, tool, site));
         }
         let mut out = Vec::with_capacity(actions.len());
-        for (a, &site) in actions.iter().zip(&targets) {
-            let outcome = e::apply(&mut self.earthwork.grids[site], &document.materials, a)?;
-            out.push(json!({"site": document.sites[site].id, "outcome": outcome}));
+        for (a, tool, site) in &resolved {
+            if let Some(t) = tool {
+                self.earthwork.tools[*t].load.fill(0.);
+            }
+            let outcome = e::apply(&mut self.earthwork.grids[*site], &document.materials, a)?;
+            out.push(json!({"site": document.sites[*site].id, "outcome": outcome}));
         }
         Ok(out)
     }
@@ -139,6 +248,7 @@ impl Simulation {
             return;
         }
         self.absorb_stones();
+        self.work_tools();
         let mut budget = self.earthwork.document.settle_budget as usize;
         let mut settled = 0;
         for grid in &mut self.earthwork.grids {
@@ -165,6 +275,98 @@ impl Simulation {
                 e::water::step(grid, &water, dt);
             }
             self.rebuild_water(water.mesh_budget as usize);
+        }
+    }
+
+    /// Pose of a scene entity or mechanics body by ID.
+    fn tool_pose(&self, body: &str) -> Option<(glam::Vec3, glam::Quat)> {
+        let handle = self
+            .handles
+            .get(body)
+            .copied()
+            .or_else(|| self.mechanics_body_handle(body))?;
+        let b = self.bodies.get(handle)?;
+        let (t, q) = (b.translation(), b.rotation());
+        Some((
+            glam::Vec3::new(t.x, t.y, t.z),
+            glam::Quat::from_xyzw(q.i, q.j, q.k, q.w),
+        ))
+    }
+
+    /// Tools on moving bodies dig, push or level where their shapes reach.
+    fn work_tools(&mut self) {
+        self.earthwork.tools_worked = 0;
+        let document = self.earthwork.document.clone();
+        for (t, def) in document.tools.iter().enumerate() {
+            let pose = self.tool_pose(&def.body);
+            let state = &mut self.earthwork.tools[t];
+            state.attached = pose.is_some();
+            let Some((position, rotation)) = pose else {
+                state.last = None;
+                continue;
+            };
+            let speed = state
+                .last
+                .map_or(0., |l| (position - l).length() / super::FIXED_DT);
+            state.last = Some(position);
+            if speed < def.min_speed {
+                continue;
+            }
+            let (shape, yaw) = def.shape.placed(position, rotation);
+            let Some(site) = self
+                .earthwork
+                .grids
+                .iter()
+                .position(|g| g.contains(shape.centre()))
+            else {
+                continue;
+            };
+            let heading = match &shape {
+                e::Shape::Box { yaw_degrees, .. } => *yaw_degrees,
+                _ => yaw,
+            };
+            let action = match def.mode {
+                e::ToolMode::Dig => {
+                    if state.load.iter().sum::<f32>() >= def.capacity_m3 {
+                        continue;
+                    }
+                    e::Action::Dig {
+                        site: None,
+                        shape: shape.clone(),
+                        strength: def.strength,
+                    }
+                }
+                e::ToolMode::Push => e::Action::Push {
+                    site: None,
+                    centre: shape.centre().to_array(),
+                    half_extents: shape.footprint(),
+                    yaw_degrees: heading,
+                    height: shape.bottom(),
+                    strength: def.strength,
+                },
+                e::ToolMode::Level => e::Action::Level {
+                    site: None,
+                    centre: shape.centre().to_array(),
+                    half_extents: shape.footprint(),
+                    yaw_degrees: heading,
+                    height: shape.bottom(),
+                    strength: def.strength,
+                },
+            };
+            let grid = &mut self.earthwork.grids[site];
+            let Ok(outcome) = e::apply(grid, &document.materials, &action) else {
+                continue;
+            };
+            if def.mode == e::ToolMode::Dig {
+                for (id, v) in &outcome.removed {
+                    if let Some(m) = document.material(id) {
+                        self.earthwork.tools[t].load[m] += v;
+                    }
+                }
+            }
+            if outcome.columns > 0 {
+                self.earthwork.tools_worked += 1;
+            }
         }
     }
 
@@ -413,7 +615,7 @@ impl Simulation {
                     && !w.vertices.is_empty()
                 {
                     out.push(crate::render_earthwork::Chunk {
-                        key: (1 << 63) | ((s as u64) << 32) | c as u64,
+                        key: crate::render_earthwork::WATER | ((s as u64) << 32) | c as u64,
                         revision: w.revision,
                         level: 0,
                         centre: w.centre,
@@ -456,6 +658,16 @@ impl Simulation {
                 })),
             })).collect::<Vec<_>>(),
             "water_meshes_rebuilt": r.water_rebuilt,
+            "tools": r.document.tools.iter().zip(&r.tools).map(|(t, s)| json!({
+                "id": t.id,
+                "body": t.body,
+                "attached": s.attached,
+                "load_m3": r.document.materials.iter().zip(&s.load)
+                    .filter(|(_, v)| **v > 0.)
+                    .map(|(m, v)| (m.id.clone(), json!(v)))
+                    .collect::<serde_json::Map<_, _>>(),
+            })).collect::<Vec<_>>(),
+            "tools_working": r.tools_worked,
             "water_mesh_ms": r.water_mesh_ms,
             "last_tick": {"settled_columns": r.settled, "rebuilt_chunks": r.rebuilt, "absorbed_stones": r.absorbed},
             "absorbed_stones_total": r.absorbed_total,

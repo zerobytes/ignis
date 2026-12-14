@@ -47,6 +47,9 @@ pub(crate) struct Body {
     ignore: Option<RigidBodyHandle>,
     age: u32,
     media: u32,
+    /// Inside earthwork water (reported as one more medium).
+    #[serde(default)]
+    water: bool,
     fuse_fired: bool,
     resting: bool,
     stuck: Option<Stuck>,
@@ -379,6 +382,7 @@ impl Simulation {
             ignore,
             age: 0,
             media: 0,
+            water: false,
             fuse_fired: false,
             resting: false,
             stuck: None,
@@ -789,7 +793,13 @@ impl Simulation {
             let p = v3(body.translation());
             let v = v3(body.linvel());
             let half = t.shape.half_extents();
-            let medium = document.media.iter().find(|m| inside(m, p));
+            // A box medium first, else earthwork water reaching the body.
+            let water = if document.media.iter().any(|m| inside(m, p)) {
+                None
+            } else {
+                self.earthwork.water_medium(p, half[1])
+            };
+            let medium = document.media.iter().find(|m| inside(m, p)).or(water.as_ref());
             let mut force = Vec3::ZERO;
             match medium {
                 Some(medium) => {
@@ -940,12 +950,18 @@ impl Simulation {
                 }
             }
             let damping = (1. - t.damping * h).max(0.);
+            let earthwork = &self.earthwork;
             let medium_density = |p: Vec3| {
                 document
                     .media
                     .iter()
                     .find(|m| inside(m, p))
                     .map(|m| (m.density, m.drag_coefficient, Vec3::from(m.flow)))
+                    .or_else(|| {
+                        earthwork
+                            .water_medium(p, 0.)
+                            .map(|m| (m.density, m.drag_coefficient, Vec3::from(m.flow)))
+                    })
             };
             // Buoyancy uses the material volume, independent of the drawn radius.
             let particle_volume = particle_mass / t.material_density;
@@ -1187,7 +1203,12 @@ impl Simulation {
                         }
                         let skip = self.flight_ignored(&id);
                         let b = &self.mechanics.bodies[i];
-                        let medium = document.media.iter().find(|m| inside(m, b.position));
+                        let water = self.earthwork.water_medium(b.position, 0.);
+                        let medium = document
+                            .media
+                            .iter()
+                            .find(|m| inside(m, b.position))
+                            .or(water.as_ref());
                         let (density, drag, flow) = medium.map_or(
                             (document.air_density, t.drag_coefficient, Vec3::ZERO),
                             |m| {
@@ -1402,8 +1423,30 @@ impl Simulation {
                     ));
                 }
             }
+            // Earthwork water, reported as one more medium.
+            let was = self.mechanics.bodies[i].water;
+            // In once its lower half is wet; a floating body bobs inside.
+            let reach = t.shape.half_extents()[1];
+            let margin = reach + if was { MEDIUM_HYSTERESIS_M } else { 0. };
+            let now = self.earthwork.water_medium(position, margin).is_some();
+            if now != was
+                && let Some(w) = self.earthwork.document.water.as_ref()
+            {
+                events.push((
+                    if now {
+                        EventKind::EnteredMedium
+                    } else {
+                        EventKind::LeftMedium
+                    },
+                    i,
+                    Some((w.medium.id.clone(), w.medium.tags.clone())),
+                    position,
+                    velocity.length(),
+                ));
+            }
             let b = &mut self.mechanics.bodies[i];
             b.media = mask;
+            b.water = now;
             // Rest, fuse, lifetime.
             if velocity.length() < t.rest_speed && !b.resting && b.age > 1 && !b.remove {
                 b.resting = true;
@@ -1668,6 +1711,15 @@ impl Simulation {
                 }
             }
         }
+    }
+
+    /// Rigid body handle of a mechanics body by ID.
+    pub(crate) fn mechanics_body_handle(&self, id: &str) -> Option<RigidBodyHandle> {
+        self.mechanics
+            .bodies
+            .iter()
+            .find(|b| b.id == id && !b.remove)
+            .and_then(|b| b.handle)
     }
 
     pub fn inspect_mechanics(&self) -> serde_json::Value {
