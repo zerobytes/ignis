@@ -20,6 +20,8 @@ pub mod water;
 pub const SCENE_VERSION: u32 = 145;
 /// Scenes with water on earthwork sites.
 pub const WATER_VERSION: u32 = 146;
+/// Scene version that adds material surface detail.
+pub const SURFACE_VERSION: u32 = 149;
 pub const MAX_SITES: usize = 4;
 pub const MAX_MATERIALS: usize = 32;
 pub const MAX_SITE_LAYERS: usize = 8;
@@ -193,9 +195,49 @@ pub struct Material {
     pub swell: f32,
     #[serde(default = "roughness")]
     pub roughness: f32,
+    /// Procedural surface detail drawn on the exposed material (scene 149).
+    #[serde(default, skip_serializing_if = "Surface::is_plain")]
+    pub surface: Surface,
 }
 fn roughness() -> f32 {
     0.92
+}
+
+/// Detail drawn over a material's colour where it is exposed, computed per
+/// pixel from world position: no textures.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Surface {
+    /// Strength of the mottling and bumps, 0..1 (0 draws flat colour).
+    #[serde(default)]
+    pub grain: f32,
+    /// Size of the grain features, metres (0.02..10).
+    #[serde(default = "grain_size")]
+    pub size_m: f32,
+    /// Share of the surface covered by stones and clods, 0..1.
+    #[serde(default)]
+    pub stones: f32,
+}
+fn grain_size() -> f32 {
+    0.5
+}
+impl Default for Surface {
+    fn default() -> Self {
+        Self {
+            grain: 0.,
+            size_m: grain_size(),
+            stones: 0.,
+        }
+    }
+}
+impl Surface {
+    pub fn is_plain(&self) -> bool {
+        *self == Self::default()
+    }
+    /// Packed for the vertex: grain, size, stones.
+    pub fn packed(&self) -> [f32; 3] {
+        [self.grain, self.size_m, self.stones]
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
@@ -288,6 +330,11 @@ impl Document {
                 "Earthwork water requires scene{WATER_VERSION}"
             )));
         }
+        if version < SURFACE_VERSION && self.materials.iter().any(|m| !m.surface.is_plain()) {
+            return Err(invalid(format!(
+                "Earthwork material surfaces require scene{SURFACE_VERSION}"
+            )));
+        }
         if let Some(w) = &self.water {
             w.validate(&self.sites)?;
         }
@@ -350,6 +397,9 @@ impl Document {
                 || !(0. ..=1.).contains(&m.hardness)
                 || !(1. ..=2.).contains(&m.swell)
                 || !(0. ..=1.).contains(&m.roughness)
+                || !(0. ..=1.).contains(&m.surface.grain)
+                || !(0.02..=10.).contains(&m.surface.size_m)
+                || !(0. ..=1.).contains(&m.surface.stones)
             {
                 return Err(invalid(format!(
                     "Material `{}`: color and hardness 0..1, density 100..25000, repose 0..90, swell 1..2",
@@ -1711,6 +1761,13 @@ fn vertex(p: [f32; 3], n: [f32; 3], color: [f32; 3]) -> crate::render::Vertex {
     }
 }
 
+/// A ground vertex: the exposed material's colour and surface detail.
+fn ground(p: [f32; 3], n: [f32; 3], m: &Material) -> crate::render::Vertex {
+    let mut v = vertex(p, n, m.color);
+    v.material_projection_weights = m.surface.packed();
+    v
+}
+
 /// Triangles of one chunk in world space, three vertices each, coloured by
 /// the material exposed there; smooth normals from the height field.
 pub fn chunk_vertices(
@@ -1759,7 +1816,7 @@ pub fn chunk_vertices(
         let m = column
             .material_at(y.min(column.height - 1e-4))
             .map_or(0, |m| m as usize);
-        materials[m].color
+        &materials[m]
     };
     // Coarser levels skip columns; the last row and column always close the chunk.
     let (xl, zl) = (x1v - 1, z1v - 1);
@@ -1775,7 +1832,7 @@ pub fn chunk_vertices(
             let corners = [(i, k), (i2, k), (i2, k2), (i, k2)];
             for t in [0, 2, 1, 0, 3, 2] {
                 let (i, k) = corners[t];
-                out.push(vertex(point(i, k), normal(i, k), exposed(i, k)));
+                out.push(ground(point(i, k), normal(i, k), exposed(i, k)));
             }
         }
     }

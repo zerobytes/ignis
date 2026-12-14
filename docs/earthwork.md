@@ -17,7 +17,7 @@ terrain). Shallow water flows over the sites (roadmap step 4).
 
 | Field | Meaning |
 | --- | --- |
-| `materials[]` | `id`, `color` (linear), `density` kg/m³, `repose_degrees` (≥ 89.9: never slides), `hardness` 0..1 (a dig with lower `strength` stops at it), `broken` (material a fracture turns it into), `swell` (volume factor when broken), `roughness` |
+| `materials[]` | `id`, `color` (linear), `density` kg/m³, `repose_degrees` (≥ 89.9: never slides), `hardness` 0..1 (a dig with lower `strength` stops at it), `broken` (material a fracture turns it into), `swell` (volume factor when broken), `roughness`, `surface` (scene 149: `grain` 0..1, `size_m` 0.02..10, `stones` 0..1; see [Surface detail](#surface-detail)) |
 | `sites[]` | `id`, `origin` (corner and floor height), `cell_size` 0.1..4 m, `cells` [x, z] 2..512, `layers[]` bottom first (`material`, `thickness`, optional `noise` amplitude, wavelength, seed, octaves), `walls` (draw strata on the site edges), `chunks` (edited chunks, written by the engine), `water` (water depth of wet chunks, written by the engine) |
 | `settle_budget` | Columns relaxed per tick over all sites (1000..2,000,000, default 40,000) |
 | `chunk_budget` | Chunks remeshed and recollided per tick (default 24) |
@@ -124,6 +124,17 @@ media:
 stepped and milliseconds per site; `sample` adds `water_depth`. Edits made
 while paused store the water in the scene with the ground.
 
+## Surface detail
+
+A material's `surface` draws detail where the material is exposed, computed
+per pixel from world position with no textures: `grain` mottles the colour
+and bumps the shading at features of `size_m`, and `stones` covers that share
+of the surface with stones or clods a little smaller than `size_m`. Detail
+fades where its features shrink under a pixel. Without `surface` (or with
+zeroes) the material draws as flat colour at no extra cost. On cut slopes the
+detail follows the stratum each vertex exposes, so the layers read as
+different soils.
+
 ## Tools
 
 A tool is a shape carried by a body, a scene entity (a player, an NPC, a
@@ -162,6 +173,7 @@ Release build, Apple M-series, `inspect_performance` and profiled `capture`
 | Earthwork ground at 1920×1080 with its own pipeline (no material evaluation) | scene pass 1.2 ms GPU, same image (8.5 ms with the generic scene pipeline) |
 | 128×128 site: lake behind a clay dam, a breach, a spring | earthwork phase 0.1–0.2 ms per tick, volume conserved to the litre |
 | 512×512 site flooded end to end (192,000 m³ over 260,000 wet columns, a 40 m³/s spring), machine under load | earthwork phase 2.0–2.5 ms per tick: passes 0.6 ms on up to 8 threads, step overhead 0.6 ms, 16 water meshes 0.5–0.9 ms; scene pass 1.1 ms GPU |
+| Ground at 1920×1080 filling the view, five materials with `surface` (grain, stones) | scene pass 2.4–3.2 ms GPU (machine under load); 1.15 ms without `surface` |
 | A crate (150 kg, 0.8 m), a rock (300 kg, 0.3 m radius) and a character dropped in a 2.3 m pond | the crate floats with its centre at the surface, the rock sinks to the bottom, the character floats with 0.57 m of its centre under water (80% submerged) |
 | A character walking with a blade (`push`, `heading: motion`, bottom at its feet) in six directions | walks 3.7–4.0 m/s every way, as without the tool; with the blade facing a fixed direction it stalled in all but one |
 | A character walking with a dig tool (box 1.0×0.6×1.2 m under its feet), capacity 3 m³ | fills 3.09 m³ in under a second and stops; `unload` returns it, volume conserved |
@@ -175,7 +187,7 @@ Release build, Apple M-series, `inspect_performance` and profiled `capture`
   refused while a scene has an earthwork document, and remote clients cannot
   edit it.
 - No editor panel yet: MCP and the dispatcher only.
-- Ground and water are flat vertex colour; per-material textures are next.
+- Surface detail is procedural (no image textures); water is flat colour.
 - Water does not erode or carry material, and has no waves or foam.
 - Scene dynamic entities (not mechanics bodies) do not float yet.
 - A tool works by shape, not by contact force: it does not slow its body or
