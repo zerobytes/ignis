@@ -80,6 +80,40 @@ GPU, 1920×1080 offscreen:
   together.
 - A per-system frame budget (roadmap step 5) can use these phase timings.
 
+## NPC tick on worker threads (14 December 2026)
+
+`npc-population-scale` (release, Apple M4 Pro, 14 cores, mean of 120 ticks
+after 5, through MCP):
+
+| | Tick | `influence_programs` | `actors` | Perception | Character movement |
+| --- | --- | --- | --- | --- | --- |
+| Before | 19.7 ms | 9.1 ms | 10.3 ms | 7.9 ms | 1.3 ms |
+| After, 1 thread | 11.5 ms | 0.9 ms | 10.3 ms | 7.7 ms | 1.5 ms |
+| After, 14 threads | 4.8 ms | 0.9 ms | 3.6 ms | 1.8 ms | 0.7 ms |
+
+- **Perception and NPC decisions** run per NPC on worker threads. Each NPC
+  reads the tick's shared snapshot and writes only its own state and
+  navigation goal. Entity lookups by id became a map instead of a scan per
+  NPC.
+- **Character movement** splits into a parallel query (every character's
+  sweep against the same pre-physics positions, as before) and an ordered
+  write of the results, collision impulses and next positions.
+- **Ability damage** was the hidden cost: every influence packet rebuilt the
+  position of every holder, about 180 µs for each of the 50 hits per tick.
+  A packet only reads its target's position, so it now looks up that one.
+
+The tick gives the same state on any thread count. Results are applied in
+id order, and nothing a worker computes depends on another worker. Replays
+recorded with 14 threads match when run with 1 and the other way round
+(40 scenes with NPCs). Replays recorded by the previous build match the new
+one (43 scenes).
+
+`ignis.threads` reads or sets the count: `0` is one per core and `1` turns
+parallelism off. The editor's **Simulação** menu sets it, and
+`IGNIS_SIM_THREADS` sets the starting count. `inspect_performance` reports
+the count under `tick.threads`. It is a speed setting only, so replays and
+saves do not record it.
+
 ## Dirt Town (reference study)
 
 Dirt Town (Skyturns, early access since 4 December 2026, Windows and Apple

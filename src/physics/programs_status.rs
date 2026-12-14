@@ -620,9 +620,8 @@ impl Simulation {
             relative_speed: None,
             depth: 0,
         };
-        let positions = self.influence_positions();
         let bodies = self.influence_bodies(&[]);
-        let _ = self.resolve_influence(packet, &positions, &bodies, false);
+        let _ = self.resolve_influence(packet, &bodies, false);
     }
 
     /// Merge status attribute modifiers into influence for this tick.
