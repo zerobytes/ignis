@@ -1059,6 +1059,14 @@ pub enum Command {
         #[serde(default)]
         profile: bool,
     },
+    /// Measure the open (or given) scene on this machine: GPU time per pass
+    /// at several resolutions, CPU time of frame building, render encoding
+    /// and each simulation phase, and the host hardware. Writes a versioned
+    /// JSON report (docs/performance-prediction.md).
+    Benchmark {
+        #[serde(default)]
+        settings: Box<crate::performance::benchmark::Settings>,
+    },
     Exit,
 }
 

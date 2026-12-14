@@ -1,6 +1,9 @@
 //! Opt-in pass-boundary measurements for headless diagnostics.
 use anyhow::Result;
 
+/// Timestamp queries: two per timed pass.
+const QUERIES: u32 = 256;
+
 pub(crate) struct Timing {
     pub capture_draw_cpu_ms: Option<f64>,
     queries: wgpu::QuerySet,
@@ -15,17 +18,17 @@ impl Timing {
             queries: device.create_query_set(&wgpu::QuerySetDescriptor {
                 label: Some("diagnostic render timestamps"),
                 ty: wgpu::QueryType::Timestamp,
-                count: 128,
+                count: QUERIES,
             }),
             resolve: device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("render timestamp resolve"),
-                size: 1024,
+                size: QUERIES as u64 * 8,
                 usage: wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC,
                 mapped_at_creation: false,
             }),
             readback: device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("render timestamp readback"),
-                size: 1024,
+                size: QUERIES as u64 * 8,
                 usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             }),
@@ -37,7 +40,7 @@ impl Timing {
     }
     pub fn pass(&mut self, label: &'static str) -> wgpu::RenderPassTimestampWrites<'_> {
         let index = (self.labels.len() * 2) as u32;
-        assert!(index < 128);
+        assert!(index < QUERIES, "more timed passes than timestamp queries");
         self.labels.push(label);
         wgpu::RenderPassTimestampWrites {
             query_set: &self.queries,
@@ -61,8 +64,25 @@ impl Timing {
         }
     }
     pub fn read(&self, device: &wgpu::Device, queue: &wgpu::Queue) -> Result<serde_json::Value> {
+        let measured = self.read_passes(device, queue)?;
+        let sum: f64 = measured.iter().map(|(_, ms)| ms).sum();
+        let passes: Vec<_> = measured
+            .iter()
+            .map(|(label, ms)| serde_json::json!({"pass":label,"ms":ms}))
+            .collect();
+        Ok(
+            serde_json::json!({"passes":passes,"sum_ms":sum,"timestamp_period_ns":queue.get_timestamp_period(),
+            "capture_draw_cpu_ms":self.capture_draw_cpu_ms}),
+        )
+    }
+    /// Milliseconds of each timed pass of the last draw, in encoding order.
+    pub fn read_passes(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+    ) -> Result<Vec<(&'static str, f64)>> {
         if self.labels.is_empty() {
-            return Ok(serde_json::json!({"passes":[],"sum_ms":0.}));
+            return Ok(Vec::new());
         }
         // Fence pass completion before resolving Metal stage-boundary counters.
         // Resolving in the same submission can observe a preceding sample.
@@ -90,22 +110,25 @@ impl Timing {
             .map(|b| u64::from_le_bytes(b.try_into().unwrap()))
             .collect();
         let period = queue.get_timestamp_period() as f64;
-        let mut sum = 0.;
-        let passes: Vec<_> = self
+        // Passes of one submission run in order, but a GPU may start the
+        // next pass (or sample its start) before the previous one ends: on
+        // Apple GPUs every start sample can land near the frame's start. Each
+        // pass is charged only from the later of its start and the previous
+        // pass's end, so the times add up to the frame's GPU time.
+        let mut previous_end = 0u64;
+        let passes = self
             .labels
             .iter()
             .enumerate()
             .map(|(i, label)| {
-                let ms = values[2 * i + 1].saturating_sub(values[2 * i]) as f64 * period / 1e6;
-                sum += ms;
-                serde_json::json!({"pass":label,"ms":ms})
+                let (begin, end) = (values[2 * i], values[2 * i + 1]);
+                let start = if i == 0 { begin } else { begin.max(previous_end) };
+                previous_end = previous_end.max(end);
+                (*label, end.saturating_sub(start) as f64 * period / 1e6)
             })
             .collect();
         drop(mapped);
         self.readback.unmap();
-        Ok(
-            serde_json::json!({"passes":passes,"sum_ms":sum,"timestamp_period_ns":period,
-            "capture_draw_cpu_ms":self.capture_draw_cpu_ms}),
-        )
+        Ok(passes)
     }
 }

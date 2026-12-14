@@ -17,6 +17,9 @@ fn main() -> anyhow::Result<()> {
         return ignis::granular::run();
     }
     let mut root = default_root()?;
+    if std::env::args().nth(1).as_deref() == Some("benchmark") {
+        return ignis::performance::cli::benchmark(std::env::args().skip(2), root);
+    }
     let mut scene = None;
     let mut mesh_lods = None;
     let mut mcp = false;
@@ -96,7 +99,7 @@ fn main() -> anyhow::Result<()> {
             }
             "--help" | "-h" => {
                 println!(
-                    "ignis [--root DIRECTORY] [--scene RELATIVE_JSON] [--window | --editor] [--mcp]\nignis [--root DIRECTORY] [--scene RELATIVE_JSON] --command '{{\"command\":{{\"op\":\"inspect\"}}}}'\n\n--server IP:port: authoritative headless QUIC host; default roster comes from --scene.\n--mcp: newline-delimited MCP stdio. Combine with --window to see the same world.\n--editor: native editor with menus, workspaces and dockable areas.\n--mesh-lods PATH: load and enable a compiled .ignis-lod package before the first frame.\n--continuous: unbounded offline runtime without recording input history.\n--planet-runtime CONFIG: offline single-player transported surface runtime (requires --continuous).\n--planet-view-distance METRES: surface-to-globe session camera (requires planet runtime).\n--first-person PLAYER: session camera at the player eyes; click to look, Esc releases mouse.\n--third-person PLAYER: orbital player camera with physical obstruction handling.\nNative planet: wheel continuous zoom; G globe/surface; mouse look.\nNative: F toggles player view; Tab first/third; wheel zooms third; C execution mode at paused tick0.\nDefault: native playable window, paused. WASD/arrows move; P play/pause; R reset; Esc close.\nAll game controls use the same command API exposed by MCP.\nFile paths are confined to --root. Closing stdin does not close an open window."
+                    "ignis [--root DIRECTORY] [--scene RELATIVE_JSON] [--window | --editor] [--mcp]\nignis [--root DIRECTORY] [--scene RELATIVE_JSON] --command '{{\"command\":{{\"op\":\"inspect\"}}}}'\n\n--server IP:port: authoritative headless QUIC host; default roster comes from --scene.\n--mcp: newline-delimited MCP stdio. Combine with --window to see the same world.\n--editor: native editor with menus, workspaces and dockable areas.\n--mesh-lods PATH: load and enable a compiled .ignis-lod package before the first frame.\n--continuous: unbounded offline runtime without recording input history.\n--planet-runtime CONFIG: offline single-player transported surface runtime (requires --continuous).\n--planet-view-distance METRES: surface-to-globe session camera (requires planet runtime).\n--first-person PLAYER: session camera at the player eyes; click to look, Esc releases mouse.\n--third-person PLAYER: orbital player camera with physical obstruction handling.\nNative planet: wheel continuous zoom; G globe/surface; mouse look.\nNative: F toggles player view; Tab first/third; wheel zooms third; C execution mode at paused tick0.\nDefault: native playable window, paused. WASD/arrows move; P play/pause; R reset; Esc close.\nAll game controls use the same command API exposed by MCP.\n\nignis benchmark --help: measure a scene on this machine (versioned report under artifacts/benchmarks/).\nFile paths are confined to --root. Closing stdin does not close an open window."
                 );
                 return Ok(());
             }
@@ -224,7 +227,7 @@ fn main() -> anyhow::Result<()> {
         service.lock().unwrap().window_used = true;
         if mcp {
             let shared = service.clone();
-            std::thread::spawn(move || {
+            mcp_thread(move || {
                 if let Err(e) =
                     ignis::mcp::serve(std::io::stdin().lock(), std::io::stdout().lock(), shared)
                 {
@@ -295,7 +298,7 @@ fn main() -> anyhow::Result<()> {
             let transport = {
                 let shared = service.clone();
                 let done = done.clone();
-                std::thread::spawn(move || {
+                mcp_thread(move || {
                     let result = ignis::mcp::serve(
                         std::io::stdin().lock(),
                         std::io::stdout().lock(),
@@ -333,6 +336,19 @@ fn main() -> anyhow::Result<()> {
         result?;
     }
     Ok(())
+}
+
+/// The MCP transport runs commands (benchmarks, captures, scene loads) on
+/// its own thread; give it the main thread's room instead of the 2 MiB
+/// default, which unoptimized builds overflow.
+fn mcp_thread<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+) -> std::thread::JoinHandle<T> {
+    std::thread::Builder::new()
+        .name("mcp".into())
+        .stack_size(64 << 20)
+        .spawn(work)
+        .expect("MCP thread")
 }
 
 fn default_root() -> std::io::Result<PathBuf> {
