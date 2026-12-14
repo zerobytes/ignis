@@ -22,6 +22,8 @@ pub const SCENE_VERSION: u32 = 140;
 pub const LINKS_SCENE_VERSION: u32 = 142;
 /// Cylinders, belts and link motors (vehicles and arms) require this scene version.
 pub const TRACTION_SCENE_VERSION: u32 = 152;
+/// Scene version that makes construction pieces loose unless `bonded`.
+pub const BONDED_SCENE_VERSION: u32 = 156;
 /// Scene version that adds construction pieces held up by structural support.
 pub const STRUCTURE_SCENE_VERSION: u32 = 154;
 pub const MAX_MEDIA: usize = 32;
@@ -310,6 +312,11 @@ pub struct BodyTemplate {
 /// piece crossed, more sideways (a beam, a slab) than upward (a column, a
 /// wall); load is the piece's mass plus what rests on it, passed down to the
 /// pieces that support it.
+///
+/// A loose piece (the default, scene 156) only rests on what is under it, and
+/// stands while its middle is over what holds it up: a beam on two columns
+/// falls when one goes. A `bonded` piece is tied to every piece it touches
+/// (reinforced concrete, welded steel) and can reach out sideways from them.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Piece {
@@ -330,6 +337,10 @@ pub struct Piece {
     /// It may stand on the ground (terrain, earthwork, fixed scene bodies).
     #[serde(default)]
     pub foundation: bool,
+    /// Tied to the pieces it touches: it takes support from beside it and
+    /// can hang out over nothing (scene 156). Loose otherwise.
+    #[serde(default)]
+    pub bonded: bool,
 }
 fn piece_horizontal() -> f32 {
     0.25
@@ -730,6 +741,7 @@ impl Document {
             || self.uses_links() && scene.version < LINKS_SCENE_VERSION
             || self.uses_traction() && scene.version < TRACTION_SCENE_VERSION
             || self.uses_structure() && scene.version < STRUCTURE_SCENE_VERSION
+            || self.uses_bonded() && scene.version < BONDED_SCENE_VERSION
             || !bounded(self.air_density, 0., 20.)
             || !(1..=64).contains(&self.rope_substeps)
             || self.media.len() > MAX_MEDIA
