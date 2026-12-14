@@ -292,11 +292,22 @@ impl Service {
         }
         for _ in 0..ticks {
             if let Some(host) = self.network_host.as_mut() {
-                if let Err(error) = host
-                    .before_tick(&mut self.engine)
-                    .and_then(|_| self.engine.advance(1))
-                    .and_then(|_| host.after_tick(&mut self.engine))
-                {
+                let mut phases = [std::time::Duration::ZERO; 3];
+                let mut timed = |phase: usize, at: std::time::Instant| {
+                    phases[phase] = at.elapsed();
+                    std::time::Instant::now()
+                };
+                let at = std::time::Instant::now();
+                let result = host.before_tick(&mut self.engine).and_then(|_| {
+                    let at = timed(0, at);
+                    self.engine.advance(1)?;
+                    let at = timed(1, at);
+                    host.after_tick(&mut self.engine)?;
+                    timed(2, at);
+                    Ok(())
+                });
+                host.record_tick(phases);
+                if let Err(error) = result {
                     host.close(&mut self.engine);
                     return Err(error);
                 }

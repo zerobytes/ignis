@@ -24,6 +24,11 @@ pub struct Host {
     owner_sent: BTreeMap<u64, (u64, Option<serde_json::Value>, Option<crate::model::Locomotion>)>,
     closed: bool,
     operations: Vec<Operation>,
+    /// Per tick: admission, simulation and snapshot time (sums and worst).
+    phases: [std::time::Duration; 3],
+    worst_tick: std::time::Duration,
+    ticks: u64,
+    started: std::time::Instant,
 }
 impl Host {
     pub fn launch(
@@ -49,6 +54,10 @@ impl Host {
             owner_sent: BTreeMap::new(),
             closed: false,
             operations: Vec::with_capacity(OPERATIONS),
+            phases: Default::default(),
+            worst_tick: Default::default(),
+            ticks: 0,
+            started: std::time::Instant::now(),
         })
     }
     pub fn poll(&mut self, engine: &mut Engine) -> Result<()> {
@@ -230,6 +239,27 @@ impl Host {
         }
         Ok(())
     }
+    /// Times one host tick by phase: admission (sessions and inputs), the
+    /// simulation, and the snapshot (capture, owner views, encoder hand-off).
+    pub fn record_tick(&mut self, phases: [std::time::Duration; 3]) {
+        for (sum, p) in self.phases.iter_mut().zip(phases) {
+            *sum += p;
+        }
+        self.worst_tick = self.worst_tick.max(phases.iter().sum());
+        self.ticks += 1;
+    }
+    fn tick_report(&self) -> serde_json::Value {
+        let n = self.ticks.max(1) as f64;
+        let ms = |d: std::time::Duration| (d.as_secs_f64() * 1000. / n * 1000.).round() / 1000.;
+        serde_json::json!({
+            "ticks": self.ticks,
+            "ticks_per_second": (self.ticks as f64 / self.started.elapsed().as_secs_f64() * 10.).round() / 10.,
+            "admission_ms": ms(self.phases[0]),
+            "simulation_ms": ms(self.phases[1]),
+            "snapshot_ms": ms(self.phases[2]),
+            "worst_tick_ms": (self.worst_tick.as_secs_f64() * 1e6).round() / 1000.,
+        })
+    }
     pub fn close(&mut self, engine: &mut Engine) {
         if self.closed {
             return;
@@ -244,6 +274,6 @@ impl Host {
     }
     pub fn inspect(&self) -> serde_json::Value {
         let c = &self.backend.counters;
-        serde_json::json!({"transport":*self.backend.info.lock().unwrap(),"closed":self.closed,"domain":self.authority.inspect(),"accepted":c.accepted.load(Ordering::Relaxed),"closed_connections":c.closed.load(Ordering::Relaxed),"snapshot_payload_bytes":c.sent_bytes.load(Ordering::Relaxed),"earthwork_feed_bytes":c.ground_bytes.load(Ordering::Relaxed),"input_payload_bytes":c.received_bytes.load(Ordering::Relaxed),"owner_update_bytes":c.owner_bytes.load(Ordering::Relaxed),"full_frames":c.full_frames.load(Ordering::Relaxed),"delta_frames":c.delta_frames.load(Ordering::Relaxed),"reordered_acks":c.reordered_acks.load(Ordering::Relaxed),"encoded_packets":self.backend.hub.lock().unwrap().encoded,"relevance":self.backend.hub.lock().unwrap().relevance.as_deref(),"deferred_actor_updates":self.backend.encoder.as_ref().map(|e|e.stats.deferred.load(Ordering::Relaxed)),"encoder":self.backend.encoder.as_ref().map(|e|{let s=&e.stats;let f=s.frames.load(Ordering::Relaxed);serde_json::json!({"threads":e.threads,"frames":f,"skipped_frames":s.skipped.load(Ordering::Relaxed),"mean_ms":s.micros.load(Ordering::Relaxed) as f64/f.max(1) as f64/1000.,"last_ms":s.last_micros.load(Ordering::Relaxed) as f64/1000.})}),"links":self.links.iter().map(|(&id,(_,l))|serde_json::json!({"session":id,"snapshot_bytes":l.sent.load(Ordering::Relaxed)})).collect::<Vec<_>>(),"snapshot_hz":10,"control_per_second":128,"datagrams_per_second":128})
+        serde_json::json!({"transport":*self.backend.info.lock().unwrap(),"closed":self.closed,"domain":self.authority.inspect(),"accepted":c.accepted.load(Ordering::Relaxed),"closed_connections":c.closed.load(Ordering::Relaxed),"snapshot_payload_bytes":c.sent_bytes.load(Ordering::Relaxed),"earthwork_feed_bytes":c.ground_bytes.load(Ordering::Relaxed),"input_payload_bytes":c.received_bytes.load(Ordering::Relaxed),"owner_update_bytes":c.owner_bytes.load(Ordering::Relaxed),"full_frames":c.full_frames.load(Ordering::Relaxed),"delta_frames":c.delta_frames.load(Ordering::Relaxed),"reordered_acks":c.reordered_acks.load(Ordering::Relaxed),"encoded_packets":self.backend.hub.lock().unwrap().encoded,"relevance":self.backend.hub.lock().unwrap().relevance.as_deref(),"deferred_actor_updates":self.backend.encoder.as_ref().map(|e|e.stats.deferred.load(Ordering::Relaxed)),"encoder":self.backend.encoder.as_ref().map(|e|{let s=&e.stats;let f=s.frames.load(Ordering::Relaxed);serde_json::json!({"threads":e.threads,"frames":f,"skipped_frames":s.skipped.load(Ordering::Relaxed),"mean_ms":s.micros.load(Ordering::Relaxed) as f64/f.max(1) as f64/1000.,"last_ms":s.last_micros.load(Ordering::Relaxed) as f64/1000.})}),"links":self.links.iter().map(|(&id,(_,l))|serde_json::json!({"session":id,"snapshot_bytes":l.sent.load(Ordering::Relaxed)})).collect::<Vec<_>>(),"tick":self.tick_report(),"connected":self.links.len(),"snapshot_hz":10,"control_per_second":128,"datagrams_per_second":128})
     }
 }
