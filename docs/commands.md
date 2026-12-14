@@ -195,7 +195,7 @@ Resultados de ferramentas têm `isError`, `content` e, para operações executad
 
 Todos os caminhos são relativos à raiz definida ao iniciar. Caminhos absolutos, `..` e escapes por symlinks são rejeitados. O processo tem as permissões locais de quem o executa; use uma pasta exclusiva para o projeto. Não há listener de rede nem escrita fora da raiz pelo contrato de ferramentas. A conferência de caminhos não é um sandbox contra outro processo local que troque symlinks simultaneamente.
 
-Protocolo testado: `2025-11-25`. O handshake aceita também versões anteriores indicadas no servidor, mas a interoperabilidade validada é a versão testada. Requests têm limite de 2 MiB e documentos de 8 MiB. stdout é reservado ao protocolo; stderr recebe diagnósticos.
+Protocolo testado: `2025-11-25`. O handshake aceita também versões anteriores indicadas no servidor, mas a interoperabilidade validada é a versão testada. Requests têm limite de 2 MiB e documentos de 64 MiB. stdout é reservado ao protocolo; stderr recebe diagnósticos.
 
 ## Perseguição por MCP
 

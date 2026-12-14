@@ -25,7 +25,7 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-const MAX_DOCUMENT_BYTES: usize = 8 * 1024 * 1024;
+const MAX_DOCUMENT_BYTES: usize = 64 * 1024 * 1024;
 
 // Match the read boundary. Large mesh/pose documents use compact JSON when needed.
 pub(crate) fn document_bytes(value: &impl serde::Serialize) -> Result<Vec<u8>> {
@@ -36,7 +36,7 @@ pub(crate) fn document_bytes(value: &impl serde::Serialize) -> Result<Vec<u8>> {
     }
     if bytes.len() > MAX_DOCUMENT_BYTES {
         return Err(invalid(
-            "Serialized document exceeds8 MiB; reduce content or recorded duration",
+            "Serialized document exceeds 64 MiB; reduce content or recorded duration",
         ));
     }
     Ok(bytes)
@@ -465,7 +465,7 @@ impl Service {
             .read_to_end(&mut bytes)
             .map_err(io_error)?;
         if bytes.len() > MAX_DOCUMENT_BYTES {
-            return Err(invalid("File exceeds 8 MiB"));
+            return Err(invalid("File exceeds 64 MiB"));
         }
         serde_json::from_slice(&bytes).map_err(|e| invalid(format!("Invalid document: {e}")))
     }

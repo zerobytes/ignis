@@ -204,7 +204,8 @@ impl Simulation {
             }
         }
         if !replaced {
-            for g in d.grants.iter().filter(|g| g.entity == self.grant_entity(actor)) {
+            let own = self.programs.by_entity.grants.get(self.grant_entity(actor));
+            for g in own.into_iter().flatten().map(|&i| &d.grants[i]) {
                 for p in &g.programs {
                     if let Some(i) = d.programs.iter().position(|x| x.id == *p) {
                         out.push(Granted {

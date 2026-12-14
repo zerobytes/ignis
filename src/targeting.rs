@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
-pub const MAX_ACTORS: usize = 1024;
+pub const MAX_ACTORS: usize = 4096;
 /// Largest absolute amount any bar, vitality or influence value holds.
 pub const LIMIT: i64 = 1_000_000_000_000;
 /// What a program's root stage selects: the caster, an actor or a place.
@@ -231,6 +231,9 @@ impl Catalog {
     pub fn faction(&self, actor: u16) -> Option<u8> {
         self.factions[actor as usize]
     }
+    pub fn faction_attitude(&self, from: u8, to: u8) -> Attitude {
+        self.faction_attitudes[from as usize][to as usize]
+    }
     pub fn attitude_from(&self, faction: Option<u8>, target: u16) -> Attitude {
         match (faction, self.faction(target)) {
             (Some(from), Some(to)) => self.faction_attitudes[from as usize][to as usize],
@@ -248,6 +251,10 @@ impl Catalog {
     pub fn reference(&self, actor: u16) -> crate::identity::Reference {
         self.entity_reference(self.entity(actor))
             .expect("actor instance")
+    }
+    /// The entity a live reference names.
+    pub fn resolve(&self, reference: crate::identity::Reference) -> Option<usize> {
+        self.instances.resolve(reference).map(usize::from)
     }
     pub fn entity_reference(&self, entity: usize) -> Option<crate::identity::Reference> {
         self.references.get(entity).copied().flatten()

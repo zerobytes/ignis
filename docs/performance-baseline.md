@@ -114,6 +114,45 @@ parallelism off. The editor's **Simulação** menu sets it, and
 the count under `tick.threads`. It is a speed setting only, so replays and
 saves do not record it.
 
+## 1300 NPCs (14 December 2026)
+
+The scene is `examples/npc-stress-1300.scene.json`:
+
+- 25 camps, each with 26 hostile and 26 allied NPCs, 1300 in all;
+- every NPC hits with a 0.5 s cooldown;
+- simulation level of detail by distance to the player.
+
+It needed the raised limits: 2048 NPCs, 4096 actors and holders, and 64 MiB documents. See
+[entity scale](npc-population-scale.md#escala-de-entidades-14-de-dezembro-de-2026).
+
+Mean tick in release, on 14 cores shared with other builds:
+
+| | 1 thread | 14 threads |
+| --- | --- | --- |
+| Before, no LOD | — | 67 ms |
+| Before, LOD | — | 23.7 ms |
+| Now, no LOD | 14.9 ms | 8.4 ms |
+| Now, LOD | 10.5 ms | 8.2 ms |
+
+What changed:
+
+- **Program offers** took 10.2 ms. Every grant lookup scanned one grant per NPC; an index by
+  entity brings it to 1 ms.
+- **Perception** was quadratic in actors. A 16 m grid built each tick gives each NPC only the
+  actors its sight can reach, and sight lines read positions by entity index instead of by id.
+- **Program execution** took 30 ms with 1300 attackers. Finished executions now leave in one
+  pass, refusals are read once per tick, and influence finds actors by reference.
+
+Replays recorded with a limits-only build on 1 thread match the optimized build on 14 threads in
+all 87 NPC, program and combat example scenes, and in the 1300 scene with and without LOD.
+
+About 6 ms of the 14-thread tick is still sequential, which is why LOD gains little there:
+
+- navigation;
+- program offers;
+- NPC programs;
+- mobility and the remaining per-actor passes.
+
 ## Dirt Town (reference study)
 
 Dirt Town (Skyturns, early access since 4 December 2026, Windows and Apple

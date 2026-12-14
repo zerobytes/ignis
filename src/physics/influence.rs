@@ -18,7 +18,7 @@ use glam::Vec3;
 use serde_json::{Value, json};
 
 struct SimStore<'a> {
-    scene: &'a Scene,
+    scene: &'a crate::runtime_world::RuntimeWorld,
     actors: &'a crate::targeting::Catalog,
     vitality: &'a mut crate::vitality::Runtime,
     entity_positions: &'a BTreeMap<String, Vec3>,
@@ -26,10 +26,9 @@ struct SimStore<'a> {
 }
 impl SimStore<'_> {
     fn actor(&self, entity: &str) -> Option<usize> {
-        self.actors
-            .actors
-            .iter()
-            .position(|&i| self.scene.entities[i as usize].id == entity)
+        self.scene
+            .reference(entity)
+            .and_then(|r| self.actors.actor_slot(r))
     }
 }
 impl Store for SimStore<'_> {
