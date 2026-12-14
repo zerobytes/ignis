@@ -590,7 +590,7 @@ pub enum Operation {
     Groom {
         body: String,
         asset: String,
-        groom: groom::Groom,
+        groom: Box<groom::Groom>,
     },
     /// Last presentation state of an actor: gaits, phase, planted supports.
     Report {
