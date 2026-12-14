@@ -1104,7 +1104,8 @@ fn shade_surface(in: VertexOut, front: bool) -> ShadedSurface {
         if !cap && hz<k0.z {hair=vec3<f32>(0.75,0.74,0.71);}
         let along=clamp(1.0-2.0*abs(zf-0.5),0.0,1.0);
         let fake=mix(0.82,mix(0.55,1.0,along)*mix(0.85,1.15,hz),1.0-smoothstep(0.35,0.9,hair_fw));
-        base=hair*k1.xyz*select(mix(0.55,1.0,smoothstep(0.0,0.35,t))*(1.0+0.15*t)*fake,0.45,cap);
+        let lock=mix(0.72,1.25,fract(r*7.73+0.31));
+        base=hair*k1.xyz*select(mix(0.55,1.0,smoothstep(0.0,0.35,t))*(1.0+0.15*t)*fake*lock,0.45,cap);
         let g1=cross(py,geometric_normal);let g2=cross(geometric_normal,px);
         hair_tangent=normalize(g1*hair_tx+g2*hair_ty+geometric_normal*1e-6);
         let tl=dot(hair_tangent,light);
@@ -1142,8 +1143,15 @@ fn shade_surface(in: VertexOut, front: bool) -> ShadedSurface {
         let rough=materials.items[in.material].segments[0].end.w;
         let e1=mix(160.0,12.0,rough);
         let a=dot(normalize(hair_tangent+normal*0.08),h);let b=dot(normalize(hair_tangent-normal*0.12),h);
-        let s1=pow(sqrt(max(1.0-a*a,0.0)),e1)*0.18;let s2=pow(sqrt(max(1.0-b*b,0.0)),e1*0.4)*0.35;
-        color+=(1.0-globals.light.w)*visible*(vec3<f32>(s1)+s2*base)*step(0.0,dot(normal,light)+0.3);
+        // R: white, shifted toward the root by the cuticle tilt. TRT: tinted
+        // by the pigment (twice through the strand), broader, toward the tip.
+        let s1=pow(sqrt(max(1.0-a*a,0.0)),e1)*0.45;let s2=pow(sqrt(max(1.0-b*b,0.0)),e1*0.35)*0.9;
+        let tinted=sqrt(max(base,vec3<f32>(0.0)));
+        var spec=(vec3<f32>(s1)+s2*tinted*tinted*2.0)*step(0.0,dot(normal,light)+0.3);
+        // TT: light through the strands from behind, a warm rim.
+        let back=pow(clamp(dot(-view,light),0.0,1.0),6.0)*0.6;
+        spec+=back*tinted;
+        color+=(1.0-globals.light.w)*visible*spec;
     }
     if material.high.w > 0.0 {
         // F0=1 obtains NoL, GGX factor and Schlick weight from the common kernel.
@@ -1226,6 +1234,22 @@ fn surface_opacity(rest: vec3<f32>, material: SurfaceMaterial) -> f32 {
         opacity *= mix(material.coverage.low.x, material.coverage.high.x, field);
     }
     return clamp(opacity, 0.0, 1.0);
+}
+// Hair strand coverage. A groom ribbon carries, across its width, one fake
+// hair per unit of rest.z; each hair covers `HAIR_FILL` of its cell. The
+// stripe is box-filtered over the pixel footprint, so a distant ribbon turns
+// into its average coverage instead of aliasing, and the tip thins out.
+const HAIR_FILL: f32 = 0.55;
+fn hair_stripe(x: f32) -> f32 { return floor(x) * HAIR_FILL + min(fract(x), HAIR_FILL); }
+fn hair_coverage(rest: vec3<f32>, footprint: f32) -> f32 {
+    if rest.x < 0.0 { return 1.0; }
+    let z = rest.z + rest.y * 17.0;
+    let w = max(footprint, 0.0001);
+    let stripe = (hair_stripe(z + 0.5 * w) - hair_stripe(z - 0.5 * w)) / w;
+    let tip = 1.0 - smoothstep(0.75, 1.0, rest.x);
+    // Hair leaves the skin thin: no square ribbon ends at the hairline.
+    let root = smoothstep(0.0, 0.05, rest.x);
+    return clamp(stripe * tip * root * 0.92, 0.0, 1.0);
 }
 @fragment fn fs_main(in: VertexOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
     let shaded = shade_surface(in, front);
@@ -1323,6 +1347,13 @@ fn earthwork_stones(p: vec2<f32>, layer: i32, share: f32) -> vec3<f32> {
 @fragment fn fs_shadow(in: ShadowOut) {
     let material = materials.items[in.material];
     if (u32(material.attenuation.w) & 2u) != 0u { discard; }
+    let hair_fw = fwidth(in.rest.z);
+    if (u32(material.attenuation.w) & 16u) != 0u {
+        // Hashed coverage: the shadow of a lock is as dense as its strands.
+        let h = fract(sin(dot(vec3<f32>(floor(in.rest.z + in.rest.y * 17.0), in.rest.y * 91.0, floor(in.rest.x * 40.0)), vec3<f32>(12.9898, 78.233, 37.719))) * 43758.5453);
+        if h > hair_coverage(in.rest, hair_fw) { discard; }
+        return;
+    }
     let opacity = surface_opacity(in.rest, material);
     if material.surface.x >= 2.0 || (material.surface.x == 1.0 && opacity < material.surface.z) { discard; }
 }
@@ -1334,7 +1365,9 @@ struct TransparentOut {
 fn transparent_surface(in: VertexOut, front: bool, multiplier:f32, tint:vec3<f32>) -> TransparentOut {
     let shaded = shade_surface(in, front);
     let material = materials.items[in.material];
-    let coverage = surface_opacity(in.rest, material)*multiplier;
+    let hair_fw = fwidth(in.rest.z);
+    var coverage = surface_opacity(in.rest, material)*multiplier;
+    if (u32(material.attenuation.w) & 16u) != 0u { coverage = hair_coverage(in.rest, hair_fw) * multiplier; }
     if outside_horizon(in.world) { discard; }
     var out: TransparentOut;
     out.accumulation = vec4<f32>(0.0);
