@@ -875,6 +875,63 @@ fn recipe_relief(info:vec4<u32>,uv:vec2<f32>,footprint:f32,du:vec3<f32>,dv:vec3<
     return ReliefSample(recipe_sample(info,q,footprint),shadow,q);
 }
 
+// Procedural skin (materials::skin). Parameters live in segment slots 0..1.
+// Feature points are jittered inside the middle half of each cell, so the
+// eight cells around the sample always contain the nearest one.
+fn skin_cell(p: vec3<f32>, seed: u32) -> vec2<f32> {
+    let base = vec3<i32>(floor(p - 0.5));
+    var best = 100.0; var id = 0.0;
+    for (var i = 0; i < 8; i++) {
+        let cell = base + vec3<i32>(i & 1, (i >> 1) & 1, (i >> 2) & 1);
+        let jitter = vec3<f32>(hash_cell(cell, seed), hash_cell(cell, seed+7u), hash_cell(cell, seed+13u));
+        let d = length(p - vec3<f32>(cell) - 0.25 - 0.5 * jitter);
+        if d < best { best = d; id = hash_cell(cell, seed+29u); }
+    }
+    return vec2<f32>(best, id);
+}
+fn warp_small(p: vec3<f32>, seed: u32) -> vec3<f32> {
+    return (vec3<f32>(value_noise(p * 600.0, seed + 40u), value_noise(p * 600.0, seed + 41u), value_noise(p * 600.0, seed + 42u)) - 0.5) * 0.5;
+}
+fn skin_fade(footprint: f32, frequency: f32) -> f32 { return 1.0 - smoothstep(0.25, 0.75, footprint * frequency); }
+struct SkinSample { albedo: vec3<f32>, height: f32, roughness: f32, cavity: f32, };
+fn skin_sample(p: vec3<f32>, footprint: f32, material: SurfaceMaterial, region: vec3<f32>) -> SkinSample {
+    let k0 = material.segments[0].start; let k1 = material.segments[0].end;
+    let k2 = material.segments[1].start; let k3 = material.segments[1].end;
+    let seed = u32(k3.y) * 7919u + 17u;
+    let mottling = k3.x;
+    // Pigment and blood vary in soft blotches at centimetre scales.
+    let m = (value_noise(p * 14.0, seed) - 0.5) * 0.65 + (value_noise(p * 41.0, seed + 1u) - 0.5) * 0.35;
+    var mel = max(k0.x * (1.0 + mottling * 0.45 * m) + region.y, 0.0);
+    var pheo = k0.y;
+    let blood = max(k0.z * (1.0 + mottling * 0.9 * (value_noise(p * 8.0, seed + 2u) - 0.5)) + region.x, 0.0);
+    // Freckles: small irregular spots of varied strength, clustered by a low field.
+    let cluster = smoothstep(0.3, 0.8, value_noise(p * 5.0, seed + 5u) * 0.7 + value_noise(p * 17.0, seed + 6u) * 0.3);
+    let fc = skin_cell(p * 300.0 + warp_small(p, seed), seed + 3u);
+    let edge = 0.12 + 0.12 * fract(fc.y * 53.0);
+    let spot = (1.0 - smoothstep(edge * 0.3, edge, fc.x)) * step(1.0 - k2.z * cluster, fc.y)
+        * (0.3 + 0.7 * fract(fc.y * 37.0)) * skin_fade(footprint, 300.0);
+    mel += spot * 0.22 * k2.z; pheo += spot * 0.7 * k2.z;
+    // Veins: broad, soft bluish bands that only read through thin, fair skin.
+    let warp = vec3<f32>(value_noise(p * 2.0, seed + 7u), value_noise(p * 2.0, seed + 8u), value_noise(p * 2.0, seed + 9u)) * 1.6;
+    let ridge = 1.0 - abs(2.0 * value_noise(p * 4.0 + warp, seed + 10u) - 1.0);
+    let vein = smoothstep(0.8, 0.97, ridge) * k2.w * (1.0 - k0.x) * (1.0 - k0.x);
+    let sigma = mel * vec3<f32>(0.95, 1.4, 1.85) + pheo * vec3<f32>(0.04, 0.2, 0.42) + blood * vec3<f32>(0.02, 0.36, 0.3);
+    var albedo = vec3<f32>(0.9, 0.82, 0.77) * exp(-sigma);
+    albedo = mix(albedo, albedo * vec3<f32>(0.82, 0.9, 1.04), vein * 0.45);
+    albedo *= k1.xyz;
+    // Relief in metres: pores, orange-peel bumps and the fine cross-hatched
+    // creases of the surface; all fade out before they alias.
+    let pore_fade = skin_fade(footprint, 1100.0);
+    let pore = (1.0 - smoothstep(0.0, 0.22, skin_cell(p * 1100.0, seed + 11u).x)) * pore_fade * k2.x;
+    let bump = (value_noise(p * 420.0, seed + 12u) - 0.5) * skin_fade(footprint, 420.0);
+    let hatch = pow(1.0 - abs(2.0 * value_noise(p * vec3<f32>(700.0, 1400.0, 700.0), seed + 13u) - 1.0), 8.0)
+        * skin_fade(footprint, 1400.0) * k2.y;
+    let height = -pore * 0.00006 + bump * 0.00003 * (0.5 + k2.x) - hatch * 0.00004;
+    let cavity = (1.0 - 0.18 * pore - 0.1 * hatch) * clamp(region.z, 0.0, 1.0);
+    let oil = k1.w * (0.6 + 0.8 * value_noise(p * 12.0, seed + 14u));
+    let roughness = clamp(mix(0.58, 0.32, oil) + 0.15 * pore + 0.06 * k2.x * (1.0 - pore_fade), 0.22, 0.9);
+    return SkinSample(albedo, height, roughness, cavity);
+}
 struct ShadedSurface { color: vec3<f32>, normal: vec3<f32>, base: vec3<f32>, };
 fn shade_surface(in: VertexOut, front: bool) -> ShadedSurface {
     var material = materials.items[in.material];
@@ -926,6 +983,14 @@ fn shade_surface(in: VertexOut, front: bool) -> ShadedSurface {
         material.low.w=result.sample.color.w;material.high.w=result.sample.response.x;material.response.w=0.04;
         material.response.x=result.sample.emission.w;material.emissive=vec4<f32>(result.sample.emission.xyz,0.0);
     }
+    let skin_on=(u32(material.attenuation.w)&8u)!=0u;
+    var skin=SkinSample(vec3<f32>(0.0),0.0,0.5,1.0);
+    if !uniform_material && skin_on {
+        let fp=max(length(rest_dx),length(rest_dy));
+        skin=skin_sample(in.rest,fp,material,in.color);
+        material.low.w=skin.roughness;material.response.w=0.028;material.high.w=0.0;
+    }
+    let skin_hx=dpdx(skin.height);let skin_hy=dpdy(skin.height);
     var recipe_hx=dpdx(recipe_height);var recipe_hy=dpdy(recipe_height);
     if pixel_normals {recipe_hx=pixel_gradient.x;recipe_hy=pixel_gradient.y;}
     var tint = vec3<f32>(1.0);
@@ -986,6 +1051,7 @@ fn shade_surface(in: VertexOut, front: bool) -> ShadedSurface {
         }
     }
     hx+=recipe_hx;hy+=recipe_hy;
+    if skin_on {hx+=skin_hx;hy+=skin_hy;}
     tint*=recipe_color;
     var normal = normalize(in.normal);
     if (material.response.x > 0.0 || material.surface.x >= 1.0 || material.surface.w > 0.5) && !front { normal = -normal; }
@@ -1004,8 +1070,29 @@ fn shade_surface(in: VertexOut, front: bool) -> ShadedSurface {
         // Test the bumped/flipped normal and retain thin-sheet backlighting.
         let needed = dot(normal, light)>0.0 || (material.response.x>0.0 && dot(-normal,light)>0.0);
         visible = selected_visibility(in.world, needed)*recipe_shadow;
+    } else if (u32(material.attenuation.w)&8u)!=0u {
+        // Skin lights past the terminator; sample the map off the surface so
+        // the wrapped band does not pick up self-shadow acne.
+        // A wider kernel across the surface gives skin its soft shadow edge.
+        let o=in.world+geometric_normal*0.012;
+        let t=normalize(cross(geometric_normal,select(vec3<f32>(0.0,1.0,0.0),vec3<f32>(1.0,0.0,0.0),abs(geometric_normal.y)>0.9)));
+        let b=cross(geometric_normal,t);
+        let r=0.006;
+        visible = (visibility(o)*2.0+visibility(o+t*r)+visibility(o-t*r)+visibility(o+b*r)+visibility(o-b*r)
+            +visibility(o+(t+b)*r*1.6)+visibility(o-(t+b)*r*1.6)+visibility(o+(t-b)*r*1.6)+visibility(o-(t-b)*r*1.6))/10.0;
     } else { visible = visibility(in.world)*recipe_shadow; }
     var base = in.color * tint;
+    // Skin: red light scatters furthest, so it sees a softer normal and wraps
+    // past the terminator; the albedo comes from pigment, not the instance.
+    var diffuse_rgb=vec3<f32>(diffuse);
+    if skin_on {
+        base=skin.albedo*skin.cavity;
+        let s=materials.items[in.material].segments[0].start.w;
+        let soft=normalize(mix(normal,geometric_normal,0.65));
+        let wrap=s*vec3<f32>(0.6,0.25,0.14);
+        let nl=vec3<f32>(dot(soft,light),dot(normalize(mix(normal,geometric_normal,0.3)),light),dot(normal,light));
+        diffuse_rgb=clamp((nl+wrap)/((1.0+wrap)*(1.0+wrap)),vec3<f32>(0.0),vec3<f32>(1.0));
+    }
     if material.glass.w < 0.0 {
         base = material.glass.xyz * clamp(0.55 + dot(base, vec3<f32>(0.2126, 0.7152, 0.0722)) * 3.0, 0.55, 1.4);
     }
@@ -1023,7 +1110,7 @@ fn shade_surface(in: VertexOut, front: bool) -> ShadedSurface {
         base=mix(base,globals.planet_space.xyz,slope*region*height);
     }
     let ambient_visibility=world_ambient_visibility(in.world,normalize(in.normal));
-    var color = base * (globals.light.w * ambient_visibility + (1.0 - globals.light.w) * diffuse * visible);
+    var color = base * (globals.light.w * ambient_visibility + (1.0 - globals.light.w) * diffuse_rgb * visible);
     if material.high.w > 0.0 {
         // F0=1 obtains NoL, GGX factor and Schlick weight from the common kernel.
         let terms = dielectric(normal, light, in.world, material.low.w, 1.0);
