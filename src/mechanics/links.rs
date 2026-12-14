@@ -506,6 +506,9 @@ impl super::Document {
     pub fn uses_structure(&self) -> bool {
         self.body_templates.iter().any(|t| t.piece.is_some())
     }
+    pub fn uses_bonded(&self) -> bool {
+        self.body_templates.iter().any(|t| t.piece.is_some_and(|p| p.bonded))
+    }
     pub fn uses_traction(&self) -> bool {
         self.body_templates.iter().any(|t| {
             t.belt.is_some() || matches!(t.shape, super::Shape::Cylinder { .. })
