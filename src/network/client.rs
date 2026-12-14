@@ -464,6 +464,8 @@ async fn run(
                     );
                     state.early_ground.push(feed);
                 }
+            } else if kind == 3 {
+                apply(&state, &connection, &wire::decompress(&data)?, true)?;
             } else {
                 apply(&state, &connection, &data, true)?;
             }

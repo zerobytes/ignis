@@ -362,7 +362,10 @@ impl crate::extensions::CommandKind for Estimate {
             let frame = Arc::new(Frame::capture(engine, 1, previous.as_deref())?);
             capture += at.elapsed();
             let at = std::time::Instant::now();
-            let size = frame.encode(previous.as_deref())?.len();
+            let size = super::wire::Packet::new(&frame, previous.as_deref())
+                .map_err(|e| invalid(e.to_string()))?
+                .data
+                .len();
             if f == 0 {
                 whole_full = size;
             } else {

@@ -104,7 +104,7 @@ monta a própria visão dele:
   vai inteiro pelo canal confiável, uma vez por segundo, como antes.
 - **Delta:** contra a última visão que o cliente confirmou, guardada por conexão (12 quadros).
   Datagrama perdido só faz esses atores irem de novo.
-- **Formato:** a visão é um `replica::Frame` válido, então o protocolo (10) não mudou.
+- **Formato:** a visão é um `replica::Frame` válido, então o protocolo (10 na época) não mudou.
 - **Como ligar:**
   - `start_multiplayer_host` com `relevance: {radius_meters, bytes_per_second, always}`; sem o
     campo, todo cliente recebe o mundo inteiro, como antes;
@@ -168,6 +168,38 @@ Com a relevância ligada, as visões não são mais montadas nas tarefas de sock
 Com 11,7 ms de 100 ms por quadro, o compartilhamento de pacotes por chunk e base, que a fila
 previa, não é necessário agora. Ele fica para depois da prova de carga (item 9), se ela mostrar que
 falta.
+
+### Item 4: quantização e compressão (14 de dezembro de 2026)
+
+Protocolo 11.
+
+- **Posições em centímetros:**
+  - atores, projéteis e deixas vão no fio em centímetros, em varint de delta como antes;
+  - a captura arredonda as posições ao centímetro, então um ator que só treme abaixo de 1 cm não
+    muda mais no quadro.
+- **Quadro completo comprimido:** deflate no nível mais rápido (`flate2`, que a engine já usa),
+  num stream do tipo 3. O cliente descomprime com teto de 1 MiB. Os deltas continuam crus, porque
+  varints pequenos quase não comprimem.
+
+| Medida (release) | Protocolo 10 | Protocolo 11 |
+| --- | --- | --- |
+| Raid, 600 clientes, medidor | 24,8 KB/s por cliente, 14,9 MB/s no host | 5,9 KB/s por cliente, 3,5 MB/s no host |
+| Raid, quadro completo | 59,5 KB | 10,6 KB |
+| Raid, 2 clientes QUIC reais | 25,0 KB/s por link | 6,6 KB/s por link |
+| 1300 NPCs, mundo inteiro, medidor | 26,2 KB/s, quadro completo de 69 KB | 13,7 KB/s, quadro completo de 9,5 KB |
+| 1300 NPCs, com relevância | 1,4 KB/s | 0,7 KB/s |
+
+O que as medidas mostram:
+
+- Na raid, boa parte do corte vem dos 600 jogadores parados, que tremiam abaixo de 1 cm a cada
+  quadro.
+- Com os NPCs andando (cena de 1300), o corte é de cerca de metade.
+- Com isso, o orçamento de 48 KB/s não adia mais nada na raid.
+- **Ainda não feito:**
+  - orientação em 8 bits: o quadro ainda não leva orientação dos atores; as poses de avatar vão em
+    `f32`;
+  - posições relativas ao chunk em 16 bits: com deltas em varint, a posição absoluta só vai no
+    nascimento.
 
 Medir sem rede pelo MCP tem uma ressalva: em modo contínuo (host ligado), a resposta de `step`
 traz o `snapshot` inteiro em JSON, e isso custa mais que o tick.
