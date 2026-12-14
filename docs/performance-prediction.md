@@ -84,3 +84,114 @@ O relatório é um JSON versionado (`"format": "ignis-benchmark"`,
   mínimos quadrados sobre as resoluções;
 - `simulation`: mediana e p95 do tick e de cada fase;
 - `host`, `renderer`, `scene`, `settings`, `environment` e `notes`.
+
+## Previsão em outras máquinas
+
+O comando `predict_performance` lê um relatório de benchmark e prevê o quadro
+em máquinas da base de hardware:
+
+```json
+{"op": "predict_performance",
+ "report": "artifacts/benchmarks/house-e02-apple-m4-pro-20c-2026-12-14.json",
+ "targets": ["ps5", "xbox-series-x", "pc-rtx-4090"],
+ "resolution": [2560, 1440], "target_fps": 60}
+```
+
+```bash
+./target/release/ignis predict --report artifacts/benchmarks/<relatório>.json \
+  --targets ps5,xbox-series-x,xbox-series-s,steam-deck,pc-rtx-4090 --resolution 1920x1080
+```
+
+Sem `targets`, todas as máquinas da base são previstas. A máquina que mediu é
+reconhecida pelo nome da GPU e pelo número de núcleos (ou indicada em `host`).
+O editor tem a janela **Desempenho…** na barra de menus: ela mede a cena aberta
+e mostra a tabela de previsão, usando os mesmos comandos.
+
+Para cada máquina a resposta traz: tempo de GPU por passe com o componente
+gargalo e a decomposição, total de GPU e de CPU com faixa de incerteza, FPS
+estimado e sua faixa, se o quadro é limitado por GPU ou CPU, o passe mais caro
+e a folga contra 16,6 ms e 33,3 ms. `output` salva a previsão em JSON
+(`"format": "ignis-performance-prediction"`, `"version": 1`).
+
+### Base de hardware
+
+`assets/perf/hardware.json` (`"format": "ignis-hardware"`, `"version": 1`) tem
+perfis de GPU (TFLOPS FP32, banda de memória, taxa de preenchimento, taxa de
+textura, taxa de triângulos, unidades, clock, se é TBDR), perfis de CPU
+(núcleos, clock, desempenho single-thread na escala do Geekbench 6) e
+máquinas que combinam uma GPU e uma CPU: PS5, Xbox Series X e S, Steam Deck,
+PCs com RTX 4090, 4080, 4070, 4060 Ti, 3070 e 3060 e RX 7900 XTX e 6700 XT, e
+Macs M1 a M4 (base, Pro e Max). Cada entrada cita as fontes; `estimated` lista
+os campos derivados ou assumidos em vez de publicados (taxa de triângulos,
+eficiência de ALU, as taxas dos Macs calculadas por núcleo × clock, o
+single-thread das CPUs de console escalado de uma CPU de desktop parecida).
+Um projeto pode ter a própria cópia em `assets/perf/hardware.json`; sem ela,
+vale a cópia embutida na engine.
+
+### Método
+
+A previsão é feita por passe, não por TFLOPS total.
+
+1. **Tempo do host na resolução-alvo.** Para cada passe, o ajuste do benchmark
+   dá `fixo + inclinação × megapixels`. O passe de cena é trocado pelas suas
+   partes.
+2. **Decomposição em gargalos.** A parte que cresce com os pixels é dividida em
+   preenchimento (pixels ÷ taxa de preenchimento), textura (texels ÷ taxa de
+   textura) e, nos passes de tela cheia, leitura de memória (bytes amostrados ÷
+   banda); o que sobra é ALU de sombreamento. A parte fixa é dividida em
+   geometria (triângulos ÷ taxa de triângulos) e o resto é ALU (vértices e
+   compute). Cada componente é o tempo mínimo que o pico do host exige,
+   limitado ao tempo medido.
+3. **Escala por componente.** Cada componente é multiplicado pela razão
+   host/alvo do recurso dele: ALU por TFLOPS × eficiência de ALU, preenchimento,
+   textura, geometria e banda pelas respectivas taxas.
+4. **TBDR contra modo imediato.** Nos Macs os anexos de cor e profundidade
+   vivem na memória de tile e não custam banda. Numa GPU imediata (consoles,
+   PC) o alvo soma o tráfego de render target: cor escrita e profundidade lida
+   e escrita por fragmento, com sobreposição de 1,5, sobre 70% da banda de pico.
+5. **CPU.** Encode do render, montagem do quadro e as fases da simulação (a 60
+   ticks por segundo, então 2 ticks por quadro numa meta de 30 FPS) escalam
+   pela razão de desempenho single-thread, com 30% de cada etapa repartido
+   entre os núcleos que o jogo pode usar (7 nos consoles). As CPUs Zen 2 dos
+   consoles, a 3,5–3,8 GHz, rendem pouco mais da metade de um núcleo M4 por
+   thread.
+6. **Faixa.** ±30% sem calibração, ±15% com. FPS = 1000 ÷ max(GPU, CPU).
+
+Os componentes são somados, como se não se sobrepusessem; isso tende a
+superestimar o tempo nas GPUs que escondem a latência de memória atrás de ALU.
+
+### Calibração
+
+Quando houver um relatório real medido em outra máquina (mesma cena e mesmas
+opções), `calibrate_performance` compara a previsão para aquela máquina, na
+maior resolução medida, com o tempo medido e guarda fatores de correção de GPU
+e de CPU (este só quando os dois relatórios vêm de builds otimizados) em
+`calibrations` da base de hardware do projeto:
+
+```json
+{"op": "calibrate_performance", "calibration": {
+  "report": "artifacts/benchmarks/<cena>-apple-m4-pro-20c-<data>.json",
+  "measured": "artifacts/benchmarks/<cena>-nvidia-geforce-rtx-4090-<data>.json"}}
+```
+
+```bash
+./target/release/ignis calibrate --report <relatório do Mac> --measured <relatório da outra máquina>
+```
+
+`inspect_hardware` devolve a base inteira, com as calibrações.
+
+### Limitações
+
+- Taxas de pico não são desempenho real: caches, compressão de cor e
+  profundidade, ocupação, drivers e compiladores de shader mudam o resultado.
+  A eficiência de ALU de Ampere, Ada e RDNA 3 (que dobram FP32 só em parte das
+  instruções) é uma suposição.
+- A taxa de triângulos e as taxas dos Macs são estimativas.
+- Contadores vêm da seleção feita pela CPU; descartes na GPU (oclusão,
+  culling) não aparecem neles.
+- Recursos que dependem de variáveis `IGNIS_*` só entram se estiverem ligados
+  no benchmark (o relatório as registra).
+- Memória de vídeo, streaming, áudio, rede e o custo do sistema operacional do
+  console não entram.
+- Os consoles e as GPUs de PC usam APIs (GNM/AGC, D3D12, Vulkan) diferentes do
+  Metal do host; a previsão assume o mesmo trabalho em todas.

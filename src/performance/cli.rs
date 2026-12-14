@@ -1,7 +1,7 @@
 //! `ignis benchmark ...`: the Benchmark command from a terminal.
 use crate::engine::Command;
 use crate::service::Service;
-use anyhow::{Context, Result, anyhow, ensure};
+use anyhow::{Context, Result, anyhow};
 use serde_json::Value;
 use std::path::PathBuf;
 
@@ -117,17 +117,126 @@ fn print_benchmark(data: &Value) {
     }
 }
 
-/// Checks a report file is a benchmark report this build understands.
-pub fn ensure_report(report: &Value) -> Result<()> {
-    ensure!(
-        report["format"] == super::benchmark::FORMAT,
-        "Not an Ignis benchmark report"
-    );
-    ensure!(
-        report["version"] == super::benchmark::VERSION,
-        "Benchmark report version {} is not {}",
-        report["version"],
-        super::benchmark::VERSION
-    );
+const PREDICT_HELP: &str = "ignis predict --report RELATIVE_JSON [--root DIRECTORY]
+    [--targets ps5,xbox-series-x,pc-rtx-4090] [--resolution 1920x1080]
+    [--fps 60] [--host MACHINE] [--output RELATIVE_JSON]
+
+ignis calibrate --report RELATIVE_JSON --measured RELATIVE_JSON
+    [--target MACHINE] [--host MACHINE] [--root DIRECTORY]
+
+predict: GPU per pass, CPU per stage and FPS on known machines from a
+benchmark report. calibrate: stores correction factors for the machine
+that measured --measured in assets/perf/hardware.json.";
+
+fn size(text: &str) -> Result<[u32; 2]> {
+    let (w, h) = text
+        .split_once('x')
+        .ok_or_else(|| anyhow!("Resolution {text} must be WIDTHxHEIGHT"))?;
+    Ok([w.trim().parse()?, h.trim().parse()?])
+}
+
+/// Runs `ignis predict` or `ignis calibrate` with the arguments after it.
+pub fn predict(
+    calibrate: bool,
+    mut args: impl Iterator<Item = String>,
+    root: PathBuf,
+) -> Result<()> {
+    let mut root = root;
+    let (mut report, mut measured, mut target, mut host, mut output) =
+        (None, None, None, None, None);
+    let mut targets = Vec::new();
+    let mut resolution = None;
+    let mut fps = None;
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--root" => root = PathBuf::from(value(&mut args, "--root")?),
+            "--report" => report = Some(value(&mut args, "--report")?),
+            "--measured" => measured = Some(value(&mut args, "--measured")?),
+            "--target" => target = Some(value(&mut args, "--target")?),
+            "--host" => host = Some(value(&mut args, "--host")?),
+            "--output" => output = Some(value(&mut args, "--output")?),
+            "--targets" => {
+                targets = value(&mut args, "--targets")?
+                    .split(',')
+                    .map(|t| t.trim().to_string())
+                    .filter(|t| !t.is_empty())
+                    .collect()
+            }
+            "--resolution" => resolution = Some(size(&value(&mut args, "--resolution")?)?),
+            "--fps" => fps = Some(value(&mut args, "--fps")?.parse::<f32>()?),
+            "--help" | "-h" => {
+                println!("{PREDICT_HELP}");
+                return Ok(());
+            }
+            _ => anyhow::bail!("Unknown argument: {arg}\n\n{PREDICT_HELP}"),
+        }
+    }
+    let report = report.ok_or_else(|| anyhow!("--report is required\n\n{PREDICT_HELP}"))?;
+    let mut service = Service::new(&root, crate::model::RoomRecipe::default().generate()?)?;
+    let command = if calibrate {
+        Command::CalibratePerformance {
+            calibration: Box::new(super::predict::Calibration {
+                report,
+                measured: measured.ok_or_else(|| anyhow!("--measured is required"))?,
+                target,
+                host,
+            }),
+        }
+    } else {
+        Command::PredictPerformance {
+            report,
+            targets,
+            resolution,
+            target_fps: fps,
+            host,
+            output,
+        }
+    };
+    let reply = service
+        .execute(command.into())
+        .map_err(|e| anyhow!("{}: {}", e.code, e.message))?;
+    if calibrate {
+        println!("{}", serde_json::to_string_pretty(&reply.data)?);
+    } else {
+        print_prediction(&reply.data);
+    }
     Ok(())
+}
+
+/// The prediction as a table.
+pub fn print_prediction(data: &Value) {
+    println!(
+        "Cena {} medida em {} · {}x{} · meta {} FPS",
+        data["scene"].as_str().unwrap_or("?"),
+        data["host"]["name"].as_str().unwrap_or("?"),
+        data["resolution"][0],
+        data["resolution"][1],
+        data["target_fps"]
+    );
+    if let Some(path) = data["path"].as_str() {
+        println!("Salvo em {path}");
+    }
+    println!(
+        "\n{:<42} {:>8} {:>8} {:>14} {:>4} {:<24} {:>9} {:>9}",
+        "Máquina", "GPU ms", "CPU ms", "FPS (faixa)", "lim", "gargalo", "folga60", "folga30"
+    );
+    let n = |v: &Value| v.as_f64().unwrap_or(0.);
+    for p in data["predictions"].as_array().into_iter().flatten() {
+        println!(
+            "{:<42} {:>8.2} {:>8.2} {:>5.0} ({:>3.0}-{:<3.0}) {:>4} {:<24} {:>+9.2} {:>+9.2}",
+            p["name"].as_str().unwrap_or("?"),
+            n(&p["gpu_ms"]),
+            n(&p["cpu_ms"]),
+            n(&p["fps"]),
+            n(&p["fps_range"][0]),
+            n(&p["fps_range"][1]),
+            p["bound"].as_str().unwrap_or("?"),
+            p["bottleneck"].as_str().unwrap_or("-"),
+            n(&p["headroom_16_6_ms"]),
+            n(&p["headroom_33_3_ms"]),
+        );
+    }
+    for note in data["notes"].as_array().into_iter().flatten() {
+        println!("\n{}", note.as_str().unwrap_or_default());
+    }
 }
