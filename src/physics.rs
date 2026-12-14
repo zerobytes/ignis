@@ -1183,6 +1183,16 @@ impl Simulation {
                 w.actor_pose.altitude_meters,
             )
         });
+        // Bodies of characters, for those that move through other characters.
+        let characters: std::collections::HashSet<RigidBodyHandle> = if work.iter().any(|id| {
+            scene.entities[controllers[*id].entity_index as usize]
+                .character_controller
+                .is_some_and(|c| c.pass_through_characters)
+        }) {
+            controllers.keys().filter_map(|id| handles.get(id).copied()).collect()
+        } else {
+            Default::default()
+        };
         let moves = crate::parallel::map(&work, |id| {
             let state = &controllers[*id];
             let body_handle = handles[*id];
@@ -1220,8 +1230,11 @@ impl Simulation {
             let desired = vector![walk[0], vertical_velocity, walk[1]] * FIXED_DT;
             let mut collisions = Vec::new();
             let own = body.colliders().first().copied();
+            let pass = config.pass_through_characters;
             let enabled = |h: ColliderHandle, c: &Collider| {
-                c.is_enabled() && own.is_none_or(|o| !held.excludes(o, h))
+                c.is_enabled()
+                    && own.is_none_or(|o| !held.excludes(o, h))
+                    && !(pass && c.parent().is_some_and(|p| characters.contains(&p)))
             };
             let filter = QueryFilter::default()
                 .exclude_rigid_body(body_handle)

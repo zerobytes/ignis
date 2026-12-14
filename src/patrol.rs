@@ -261,8 +261,9 @@ pub fn update(
     navigation: &BTreeMap<String, NavState>,
     goals: &mut BTreeMap<String, Option<NavGoal>>,
 ) {
+    let index = crate::navigation::entity_index(scene);
     for (id, state) in states {
-        let npc = scene.entities.iter().find(|e| e.id == *id).unwrap();
+        let npc = &scene.entities[index[id.as_str()]];
         let config = npc.npc.as_ref().unwrap();
         if !config.enabled || perception[id].phase == crate::perception::Phase::Dead {
             state.interrupt(Phase::Disabled);

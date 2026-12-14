@@ -1183,13 +1183,20 @@ impl Nearby {
         if span > self.cells.len() as i64 {
             return None;
         }
-        let mut out = Vec::new();
-        for x in x0..=x1 {
-            for z in z0..=z1 {
-                if let Some(slots) = self.cells.get(&(x, z)) {
-                    out.extend_from_slice(slots);
-                }
-            }
+        let cells: Vec<&Vec<u16>> = (x0..=x1)
+            .flat_map(|x| (z0..=z1).map(move |z| (x, z)))
+            .filter_map(|c| self.cells.get(&c))
+            .collect();
+        // When sight reaches most actors (a crowd around a boss), the full
+        // scan in catalog order is cheaper than gathering and sorting them;
+        // the range test in `sense_actor` skips the rest the same way.
+        let total: usize = cells.iter().map(|c| c.len()).sum();
+        if total * 2 > self.rank.len() {
+            return None;
+        }
+        let mut out = Vec::with_capacity(total);
+        for slots in cells {
+            out.extend_from_slice(slots);
         }
         if let Some(marks) = programs.and_then(|p| p.marks.get(observer)) {
             out.extend(marks.iter().map(|m| m.0));
