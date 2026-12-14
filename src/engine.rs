@@ -1592,6 +1592,9 @@ impl Engine {
                     scene.plants.apply(edit, &mut scene.meshes)?;
                 }
                 SceneEdit::Upsert { entity } => {
+                    if entity.density.is_some() {
+                        scene.version = scene.version.max(crate::model::DENSITY_VERSION);
+                    }
                     if let Some(old) = scene.entities.iter_mut().find(|e| e.id == entity.id) {
                         *old = *entity;
                     } else {

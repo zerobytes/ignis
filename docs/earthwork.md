@@ -116,6 +116,9 @@ media:
 - mechanics rigid bodies float, sink, drift with the current and report
   `entered_medium` / `left_medium` with the water's ID and tags (in once the
   lower half is wet); ropes and point bodies get buoyancy and drag;
+- scene dynamic entities float, sink and drift the same way; their entity
+  `density` (kg/m³, scene 150) sets their mass, and one without it keeps
+  the unit density of older scenes and rides on the surface;
 - granular stones get buoyancy and drag in the column they are in;
 - characters with a controller rise toward floating at `character_float`,
   fall slower, walk slower and drift with the current;
@@ -175,6 +178,7 @@ Release build, Apple M-series, `inspect_performance` and profiled `capture`
 | 512×512 site flooded end to end (192,000 m³ over 260,000 wet columns, a 40 m³/s spring), machine under load | earthwork phase 2.0–2.5 ms per tick: passes 0.6 ms on up to 8 threads, step overhead 0.6 ms, 16 water meshes 0.5–0.9 ms; scene pass 1.1 ms GPU |
 | Ground at 1920×1080 filling the view, five materials with `surface` (grain, stones) | scene pass 2.4–3.2 ms GPU (machine under load); 1.15 ms without `surface` |
 | A crate (150 kg, 0.8 m), a rock (300 kg, 0.3 m radius) and a character dropped in a 2.3 m pond | the crate floats with its centre at the surface, the rock sinks to the bottom, the character floats with 0.57 m of its centre under water (80% submerged) |
+| Scene dynamic boxes (0.8 m) with density 600, 900 and 2600 kg/m³ and none, in a 2.3 m pond | wood settles with its centre 0.02–0.04 m under the surface (0.08 expected), ice 0.36 (0.32), stone on the bottom, the box without density on the surface |
 | A character walking with a blade (`push`, `heading: motion`, bottom at its feet) in six directions | walks 3.7–4.0 m/s every way, as without the tool; with the blade facing a fixed direction it stalled in all but one |
 | A character walking with a dig tool (box 1.0×0.6×1.2 m under its feet), capacity 3 m³ | fills 3.09 m³ in under a second and stops; `unload` returns it, volume conserved |
 | 1000 granular stones falling on a site | granular 17.6 ms peak tick; with `absorb` the tick falls to 7 ms by 8 s; with `max_moving_stones: 300` the peak is 5 ms and 0.24 ms by 8 s |
@@ -189,6 +193,5 @@ Release build, Apple M-series, `inspect_performance` and profiled `capture`
 - No editor panel yet: MCP and the dispatcher only.
 - Surface detail is procedural (no image textures); water is flat colour.
 - Water does not erode or carry material, and has no waves or foam.
-- Scene dynamic entities (not mechanics bodies) do not float yet.
 - A tool works by shape, not by contact force: it does not slow its body or
   push back on it.

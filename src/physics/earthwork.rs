@@ -278,6 +278,67 @@ impl Simulation {
         }
     }
 
+    /// Scene dynamic bodies float, sink and drift in earthwork water, as
+    /// mechanics bodies do: buoyancy for the submerged fraction of their
+    /// height, quadratic drag against the current and angular damping.
+    pub(crate) fn float_in_earthwork_water(&mut self) {
+        if self.earthwork.document.water.is_none() {
+            return;
+        }
+        let dt = super::FIXED_DT;
+        let handles: Vec<RigidBodyHandle> = self.handles.values().copied().collect();
+        for handle in handles {
+            let Some(body) = self.bodies.get(handle) else {
+                continue;
+            };
+            if !body.is_dynamic() {
+                continue;
+            }
+            let Some(&collider) = body.colliders().first() else {
+                continue;
+            };
+            let Some(c) = self.colliders.get(collider) else {
+                continue;
+            };
+            let half = c.compute_aabb().half_extents().y.max(0.01);
+            let volume = c.shape().mass_properties(1.).mass();
+            let t = body.translation();
+            let p = glam::Vec3::new(t.x, t.y, t.z);
+            let Some(m) = self.earthwork.water_medium(p, half) else {
+                continue;
+            };
+            let fraction = ((m.max[1] - (p.y - half)) / (2. * half)).clamp(0., 1.);
+            if fraction <= 0. {
+                continue;
+            }
+            let v = body.linvel();
+            let v = glam::Vec3::new(v.x, v.y, v.z);
+            let flow = glam::Vec3::from(m.flow);
+            let relative = v - flow;
+            let area = volume.powf(2. / 3.);
+            let force = glam::Vec3::Y * 9.81 * m.density * volume * fraction
+                - 0.5
+                    * m.drag_coefficient
+                    * m.density
+                    * area
+                    * fraction
+                    * relative.length()
+                    * relative;
+            // Bounded like mechanics: one tick never changes the velocity by
+            // more than the relative speed plus a few g.
+            let limit = body.mass() * (relative.length() + 9.81 * dt * 3.);
+            let mut impulse = force * dt;
+            if impulse.length() > limit {
+                impulse = impulse.normalize() * limit;
+            }
+            let damping = (1. - m.angular_damping * dt * fraction).max(0.);
+            let body = &mut self.bodies[handle];
+            let w = *body.angvel() * damping;
+            body.set_angvel(w, true);
+            body.apply_impulse(vector![impulse.x, impulse.y, impulse.z], true);
+        }
+    }
+
     /// Pose of a scene entity or mechanics body by ID.
     fn tool_pose(&self, body: &str) -> Option<(glam::Vec3, glam::Quat)> {
         let handle = self
