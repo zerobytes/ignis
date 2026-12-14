@@ -26,6 +26,13 @@ Na entrega original82, NPC com `mobility` era recusado. [EAF-126](ground-navigat
 
 `push_dynamic_bodies` aplica impulsos calculados pelo controlador com massa de referência igual ao volume da caixa a densidade1. Não habilita knockback recebido: cinemáticos não respondem a impulso externo como dinâmicos. Colisão do tick é consultada no snapshot corrente; dois personagens não recebem arbitragem conjunta/CCD relativo, reserva ou garantia de não sobreposição. Plataformas móveis, multidões e integração de navegação inclinada são próximos contratos distintos.
 
+`pass_through_characters` (padrão `false`, cena 155): o personagem atravessa os outros personagens
+com controlador (jogadores e NPCs) em vez de ser bloqueado por eles, como os jogadores num raid
+lotado. É por personagem: quem não tem a opção continua sendo bloqueado por este. Só é gravado
+quando ligado. Numa multidão densa, o contato entre personagens é a maior parte do custo do
+controlador: na cena `world-boss-raid` com 600 jogadores andando, o tick cai de 11,8–13,2 ms para
+6,6–9,2 ms com a opção ligada em todos.
+
 Alternativa de trocar todos os atores por cinemáticos quebraria gravidade/impulsos/motores aéreos existentes; opt-in preserva esses contratos. Integração Rapier evita recriar solver, ao custo de casts de autostep e alocações internas de manifolds. Sem promessa de escala ou FPS.
 
 ## Exemplo de autoria

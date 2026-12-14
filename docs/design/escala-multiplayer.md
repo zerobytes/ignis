@@ -393,6 +393,61 @@ O que a prova mostra:
 - Ressalva: com clientes e host na mesma máquina, os 600 clientes disputam CPU com o host. O
   número do host tende a melhorar com os clientes em outra máquina.
 
+### Depois da prova: o tick de simulação com 600 jogadores andando (14 de dezembro de 2026)
+
+Perfil por amostragem (`sample` do macOS num binário com símbolos), com 600 clientes do
+`ignis loadtest` andando na raid. A fase `actors` do tick era quase tudo:
+
+| Parte | Tempo no fio da simulação |
+| --- | --- |
+| Controlador de personagem (em paralelo) | ~3,5 ms |
+| Percepção dos NPCs (em paralelo) | ~2,7 ms |
+| Navegação | ~1 ms |
+| Buscas por id em texto (`BTreeMap<String, _>`) nos laços por ator | ~1 ms |
+
+Na percepção, quase metade da CPU ia em juntar e ordenar os candidatos de cada NPC.
+
+O que mudou:
+
+- **Percepção:** quando o alcance da visão cobre mais da metade dos atores (uma multidão em volta
+  do chefe), o NPC varre o catálogo na ordem dele, em vez de juntar as células da grade e ordenar.
+  O teste de alcance em `sense_actor` descarta os de longe do mesmo jeito, e o resultado é igual.
+  A CPU da percepção caiu de 13,2 para 9,6 mil amostras.
+- **Navegação e patrulha:** cada NPC achava a própria entidade com uma busca linear por id,
+  quadrática na multidão. Agora usam um índice por id montado uma vez por tick. A navegação caiu
+  de ~1 ms para ~0,27 ms.
+- **Controlador:** em multidão, o contato entre personagens domina. Cada personagem calcula, a cada
+  passo, contato com o chão e com os vizinhos. Há uma opção nova por personagem,
+  `character_controller.pass_through_characters` (cena 155): o personagem atravessa outros
+  personagens, como é comum em MMOs. O padrão continua bloqueando. A cena `world-boss-raid` liga a
+  opção em todos os personagens.
+
+Medido com 600 clientes andando, 15 s, cada caso rodado duas vezes. A máquina tinha outras
+compilações rodando, então os números variam:
+
+| Raid | Tick de simulação |
+| --- | --- |
+| Antes (prova de carga) | 14,1 ms |
+| Agora, personagens se bloqueando | 11,8 e 13,2 ms |
+| Agora, personagens se atravessando (a cena) | 6,6, 8,2 e 9,2 ms |
+
+Determinismo:
+
+- replay gravado com 14 threads e rodado com 1: igual na raid, na raid com bloqueio, em
+  `npc-stress-1300`, `npc-passages` e `npc-population-scale`;
+- checkpoint retomado: igual;
+- cena salva e recarregada: igual.
+
+Os demos `boss`, `stress`, `npc`, `movement` e `lod` passam no `--check`.
+
+Ainda falta:
+
+- **Bloqueio em multidão:** para manter o bloqueio entre personagens com 600 jogadores, o próximo
+  passo é o próprio controlador: a gravidade faz cada personagem no chão colidir com o chão e
+  repetir a detecção de apoio a cada passo.
+- **Buscas por texto:** sobra cerca de 1 ms delas nos laços por ator. A troca é indexar os estados
+  por posição do ator em vez de por id.
+
 Medir sem rede pelo MCP tem uma ressalva: em modo contínuo (host ligado), a resposta de `step`
 traz o `snapshot` inteiro em JSON, e isso custa mais que o tick.
 

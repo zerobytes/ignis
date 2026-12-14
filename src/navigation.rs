@@ -369,6 +369,16 @@ impl World {
     }
 }
 
+/// Entity index by id, for systems that visit many entities by id in one
+/// tick (a linear search per entity is quadratic in crowds).
+pub(crate) fn entity_index(scene: &Scene) -> std::collections::HashMap<&str, usize> {
+    scene
+        .entities
+        .iter()
+        .enumerate()
+        .map(|(i, e)| (e.id.as_str(), i))
+        .collect()
+}
 pub fn update(
     scene: &Scene,
     positions: &BTreeMap<String, [f32; 3]>,
@@ -380,8 +390,9 @@ pub fn update(
 ) {
     velocities.retain(|id, _| states.contains_key(id));
     // All agents plan from the same snapshot; sorted state keys remove file-order dependence.
+    let index = entity_index(scene);
     for (id, state) in states {
-        let npc = scene.entities.iter().find(|e| e.id == *id).unwrap();
+        let npc = &scene.entities[index[id.as_str()]];
         let config = npc.npc.as_ref().unwrap();
         let p = positions[id];
         state.decision_tick = tick;
