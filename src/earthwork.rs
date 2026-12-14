@@ -1732,6 +1732,112 @@ fn decode_chunk(
     Ok(out)
 }
 
+// ---------------------------------------------------------------- checkpoints
+
+/// A grid's run-time state beyond its document, for native checkpoints:
+/// changed chunks with their exact heights, chunks awaiting a rebuild, the
+/// settling queue in order and the water.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct GridState {
+    /// "cx,cz" → encoded columns and their heights (f32, base64).
+    chunks: BTreeMap<String, (String, String)>,
+    stale: Vec<u32>,
+    settling: Vec<u32>,
+    water: water::FieldState,
+}
+
+pub(crate) fn pack(values: impl Iterator<Item = f32>) -> String {
+    let bytes: Vec<u8> = values.flat_map(f32::to_le_bytes).collect();
+    base64::engine::general_purpose::STANDARD.encode(bytes)
+}
+
+pub(crate) fn unpack(data: &str, n: usize) -> Result<Vec<f32>> {
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(data)
+        .map_err(|_| invalid("Earthwork checkpoint data is corrupt"))?;
+    if bytes.len() != n * 4 {
+        return Err(invalid("Earthwork checkpoint data has the wrong size"));
+    }
+    let v: Vec<f32> = bytes
+        .chunks_exact(4)
+        .map(|b| f32::from_le_bytes(b.try_into().unwrap()))
+        .collect();
+    if v.iter().any(|x| !x.is_finite()) {
+        return Err(invalid("Earthwork checkpoint data is not finite"));
+    }
+    Ok(v)
+}
+
+impl Grid {
+    pub fn state(&self) -> GridState {
+        let mut chunks = BTreeMap::new();
+        for cz in 0..self.chunks_z {
+            for cx in 0..self.chunks_x {
+                if self.changed[cz * self.chunks_x + cx] {
+                    let (x0, x1, z0, z1) = chunk_range([self.nx as u32, self.nz as u32], cx, cz);
+                    let heights = pack((z0..z1).flat_map(|k| {
+                        (x0..x1).map(move |i| self.columns[k * self.nx + i].height)
+                    }));
+                    chunks.insert(format!("{cx},{cz}"), (encode_chunk(self, cx, cz), heights));
+                }
+            }
+        }
+        let flags = |v: &[bool]| {
+            v.iter()
+                .enumerate()
+                .filter(|(_, s)| **s)
+                .map(|(i, _)| i as u32)
+                .collect()
+        };
+        GridState {
+            chunks,
+            stale: flags(&self.stale),
+            settling: self.active.clone(),
+            water: water::state(self),
+        }
+    }
+
+    /// Takes the state over a grid freshly built from the same site.
+    pub fn restore(&mut self, site: &Site, materials: usize, state: GridState) -> Result<()> {
+        let chunks = self.chunks_x * self.chunks_z;
+        let columns = self.nx * self.nz;
+        if state.stale.iter().any(|c| *c as usize >= chunks)
+            || state.settling.iter().any(|c| *c as usize >= columns)
+        {
+            return Err(invalid("Earthwork checkpoint indices are out of range"));
+        }
+        for (key, (data, heights)) in &state.chunks {
+            let (cx, cz) = parse_key(key)
+                .filter(|(x, z)| *x < self.chunks_x && *z < self.chunks_z)
+                .ok_or_else(|| invalid(format!("Earthwork checkpoint: bad chunk `{key}`")))?;
+            let (x0, x1, z0, z1) = chunk_range(site.cells, cx, cz);
+            let decoded = decode_chunk(site, cx, cz, data, materials)?;
+            let heights = unpack(heights, decoded.len())?;
+            let mut it = decoded.into_iter().zip(heights);
+            for k in z0..z1 {
+                for i in x0..x1 {
+                    let (mut c, h) = it.next().unwrap();
+                    c.height = h;
+                    self.columns[k * self.nx + i] = c;
+                }
+            }
+            self.changed[cz * self.chunks_x + cx] = true;
+        }
+        self.stale.fill(false);
+        for c in &state.stale {
+            self.stale[*c as usize] = true;
+        }
+        for c in std::mem::take(&mut self.active) {
+            self.queued[c as usize] = false;
+        }
+        for c in state.settling {
+            self.wake(c as usize);
+        }
+        water::restore(self, state.water)
+    }
+}
+
 /// The document with every changed chunk of `grids` stored.
 pub fn baked(document: &Document, grids: &[Grid]) -> Document {
     let mut out = document.clone();

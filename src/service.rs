@@ -580,16 +580,14 @@ impl Service {
         if !self.engine.scene.earthwork.is_empty()
             && matches!(
                 &request.command,
-                Command::SaveCheckpoint { .. }
-                    | Command::SavePortableSave { .. }
-                    | Command::StartMultiplayerHost { .. }
+                Command::StartMultiplayerHost { .. }
                     | Command::ConnectMultiplayer { .. }
                     | Command::SetPlanetRuntime { .. }
                     | Command::LoadPlanetRuntime { .. }
             )
         {
             return Err(invalid(
-                "Earthwork is not yet saved in checkpoints, replicated or planetary",
+                "Earthwork is not yet replicated or planetary",
             ));
         }
         if !self.engine.scene.granular.is_empty()
