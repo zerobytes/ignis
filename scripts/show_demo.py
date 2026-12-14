@@ -628,6 +628,22 @@ def stress(show):
     print("tick médio (ms)", perf["tick_ms"]["mean"], "threads", json.dumps(perf["threads"]))
 
 
+def boss(show):
+    scene = "examples/world-boss-raid.scene.json"
+    show.scene(scene, "chefe mundial: 600 jogadores, 400 heróis, 200 lacaios e capitães invocados", [0, 70, 80], [0, 0, 0])
+    for _ in range(12):  # duas invocações: a do início e a de 10 s
+        show.wait(1.0)
+    programs = show.program(op="inspect")
+    summons = programs.get("summons") or []
+    chefe = programs["cooldowns"].get("chefe", {}).get("programs", {})
+    print("capitães vivos", len(summons), "recargas do chefe", json.dumps(chefe))
+    assert len(summons) == 8 and "golpe_chefe" in chefe
+    show.call("capture", path="artifacts/world-boss-raid.png", width=1280, height=720,
+              camera={"position": [0, 45, 55], "target": [0, 0, 0], "fov_degrees": 55})
+    perf = show.call("inspect_performance")["tick"]
+    print("tick médio (ms)", perf["tick_ms"]["mean"], "threads", json.dumps(perf["threads"]))
+
+
 def items(show):
     scene = "examples/program-items.scene.json"
     show.scene(scene, "inventário, espada equipada, flechas e construção", [8, 10, -8], [0, 0.5, 4])
@@ -782,14 +798,14 @@ def ice(show):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("demo", choices=["links", "programs", "ice", "sources", "controls", "flight", "reactions", "values", "melee", "shooting", "summons", "fields", "movement", "items", "cues", "scale", "forms", "npc", "senses", "mind", "life", "aim", "components", "smoke", "breakable", "lod", "stress"])
+    parser.add_argument("demo", choices=["links", "programs", "ice", "sources", "controls", "flight", "reactions", "values", "melee", "shooting", "summons", "fields", "movement", "items", "cues", "scale", "forms", "npc", "senses", "mind", "life", "aim", "components", "smoke", "breakable", "lod", "stress", "boss"])
     parser.add_argument("--binary", type=Path, default=ROOT / "target/debug/ignis")
     parser.add_argument("--pace", type=float, default=1.0)
     parser.add_argument("--check", action="store_true", help="no window; step the clock instead")
     args = parser.parse_args()
     show = Show(args.binary.resolve(), not args.check, args.pace)
     try:
-        {"links": links, "programs": programs, "ice": ice, "sources": sources, "controls": controls, "flight": flight, "reactions": reactions, "values": values, "melee": melee, "shooting": shooting, "summons": summons, "fields": fields, "movement": movement, "items": items, "cues": cues, "scale": scale, "forms": forms, "npc": npc, "senses": senses, "mind": mind, "life": life, "aim": aim, "components": components, "smoke": smoke, "breakable": breakable, "lod": lod, "stress": stress}[args.demo](show)
+        {"links": links, "programs": programs, "ice": ice, "sources": sources, "controls": controls, "flight": flight, "reactions": reactions, "values": values, "melee": melee, "shooting": shooting, "summons": summons, "fields": fields, "movement": movement, "items": items, "cues": cues, "scale": scale, "forms": forms, "npc": npc, "senses": senses, "mind": mind, "life": life, "aim": aim, "components": components, "smoke": smoke, "breakable": breakable, "lod": lod, "stress": stress, "boss": boss}[args.demo](show)
         print("fim", flush=True)
         if not args.check:
             time.sleep(3 * args.pace)

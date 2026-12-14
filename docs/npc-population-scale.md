@@ -136,3 +136,22 @@ Determinismo:
 - Bateram as 87 cenas de exemplo de NPCs, programas e combate.
 - Bateu também a cena de 1300 com e sem LOD, nos dois sentidos.
 
+### Chefe mundial
+
+[`examples/world-boss-raid.scene.json`](../examples/world-boss-raid.scene.json) prova a escala
+num combate denso, numa arena de 64 × 64 m:
+
+- um chefe de 4 × 6 m que golpeia o hostil mais próximo;
+- a cada 10 s, o chefe invoca quatro capitães, até oito, por um programa de invocação;
+- 600 jogadores, 400 heróis aliados e 200 lacaios, somando 1209 atores;
+- todos dentro da visão de todos.
+
+Linhas de visão agora percorrem uma árvore só com os bloqueadores de visão, em vez da árvore de
+combate inteira. A resposta não muda, porque a pergunta é se algum bloqueador corta a linha. O
+tick médio em release:
+
+- com 1 thread, caiu de 29,4 ms para 17,9 ms;
+- com 14 threads, caiu de 8,0 ms para 7,1 ms.
+
+`scripts/show_demo.py boss` confere as invocações e grava `artifacts/world-boss-raid.png`.
+
