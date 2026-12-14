@@ -1,0 +1,204 @@
+//! The earthwork window: the scene's earthwork document edited as a form
+//! built from its schema, actions composed the same way, and the runtime
+//! state. Every change goes through the `earthwork` command MCP clients send
+//! (`replace`, `act`, `bake`).
+use super::*;
+use serde_json::{Value, json};
+
+#[derive(Default)]
+pub(super) struct State {
+    pub open: bool,
+    /// Draft document, seeded from the scene when the window opens.
+    draft: Option<Value>,
+    /// Draft action list for `act`.
+    actions: Option<Value>,
+}
+
+fn example() -> Value {
+    json!({
+        "materials": [
+            {"id": "topsoil", "color": [0.1, 0.065, 0.035], "density": 1400, "repose_degrees": 38, "hardness": 0.1,
+             "surface": {"grain": 0.6, "size_m": 0.35, "stones": 0.08}},
+            {"id": "clay", "color": [0.36, 0.17, 0.08], "density": 1800, "repose_degrees": 50, "hardness": 0.3,
+             "surface": {"grain": 0.45, "size_m": 0.8, "stones": 0.02}},
+            {"id": "rock", "color": [0.14, 0.135, 0.13], "density": 2650, "repose_degrees": 90, "hardness": 0.9,
+             "surface": {"grain": 0.5, "size_m": 1.5}}
+        ],
+        "sites": [{"id": "site", "origin": [-16.0, 0.0, -16.0], "cell_size": 0.5, "cells": [64, 64], "layers": [
+            {"material": "rock", "thickness": 3.0},
+            {"material": "clay", "thickness": 1.5},
+            {"material": "topsoil", "thickness": 0.6}
+        ]}]
+    })
+}
+
+fn example_action() -> Value {
+    json!([{"action": "dig", "shape": {"kind": "sphere", "centre": [0.0, 5.0, 0.0], "radius": 2.0}, "strength": 0.5}])
+}
+
+fn earthwork(operation: crate::earthwork::Operation) -> Command {
+    Command::Earthwork {
+        operation: Box::new(operation),
+    }
+}
+
+pub(super) fn show(
+    ctx: &egui::Context,
+    service: &Service,
+    state: &mut State,
+    commands: &mut Vec<Command>,
+) {
+    if !state.open {
+        state.draft = None;
+        state.actions = None;
+        return;
+    }
+    let scene = &service.engine.scene;
+    let draft = state.draft.get_or_insert_with(|| {
+        if scene.earthwork.is_empty() {
+            Value::Null
+        } else {
+            serde_json::to_value(&*scene.earthwork).unwrap_or(Value::Null)
+        }
+    });
+    let actions = state.actions.get_or_insert_with(example_action);
+    let paused = !service.engine.playing;
+    let mut open = true;
+    egui::Window::new("Terreno escavável")
+        .open(&mut open)
+        .default_size([520., 640.])
+        .show(ctx, |ui| {
+            ui.label("Colunas de material que ferramentas cavam, despejam, empurram e nivelam; água rasa, erosão e ferramentas presas a corpos.");
+            let view = service.engine.simulation.inspect_earthwork();
+            for site in view["sites"].as_array().into_iter().flatten() {
+                let water = &site["water"];
+                let mut line = format!(
+                    "{}: {} colunas assentando, {} pedaços alterados",
+                    site["id"].as_str().unwrap_or("?"),
+                    site["settling_columns"],
+                    site["changed_chunks"],
+                );
+                if !water.is_null() {
+                    line += &format!(", água {:.1} m³", water["volume_m3"].as_f64().unwrap_or(0.));
+                    if let Some(e) = water.get("erosion").filter(|e| !e.is_null()) {
+                        line += &format!(
+                            ", erosão {:.2} m³ desgastados / {:.2} depositados",
+                            e["eroded_m3"].as_f64().unwrap_or(0.),
+                            e["deposited_m3"].as_f64().unwrap_or(0.)
+                        );
+                    }
+                }
+                ui.small(line);
+                if let Some(volumes) = site["volumes_m3"].as_object() {
+                    let parts: Vec<String> = volumes
+                        .iter()
+                        .map(|(m, v)| format!("{m} {:.0}", v.as_f64().unwrap_or(0.)))
+                        .collect();
+                    ui.small(format!("Volumes (m³): {}", parts.join(", ")));
+                }
+            }
+            for tool in view["tools"].as_array().into_iter().flatten() {
+                let load: f64 = tool["load_m3"]
+                    .as_object()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|(_, v)| v.as_f64())
+                    .sum();
+                ui.small(format!(
+                    "Ferramenta {} em {}: {}, carga {load:.2} m³",
+                    tool["id"].as_str().unwrap_or("?"),
+                    tool["body"].as_str().unwrap_or("?"),
+                    if tool["attached"].as_bool() == Some(true) {
+                        "presa"
+                    } else {
+                        "sem corpo"
+                    },
+                ));
+            }
+            ui.separator();
+            ui.heading("Documento");
+            if draft.is_null() {
+                ui.label("A cena não tem terreno escavável.");
+                if ui.button("Adicionar um terreno de exemplo").clicked() {
+                    *draft = example();
+                }
+            } else {
+                let schema =
+                    serde_json::to_value(schemars::schema_for!(crate::earthwork::Document))
+                        .unwrap_or_default();
+                egui::ScrollArea::vertical()
+                    .id_salt("earthwork_document")
+                    .max_height(260.)
+                    .show(ui, |ui| {
+                        ui.push_id("earthwork_form", |ui| {
+                            super::authoring_ui::form(ui, draft, &schema, &schema, service, 0);
+                        });
+                    });
+                let parsed = serde_json::from_value::<crate::earthwork::Document>(draft.clone());
+                if let Err(e) = &parsed {
+                    ui.colored_label(egui::Color32::LIGHT_RED, e.to_string());
+                }
+                ui.horizontal(|ui| {
+                    if ui
+                        .add_enabled(parsed.is_ok() && paused, egui::Button::new("Aplicar (regenera)"))
+                        .on_disabled_hover_text("Pause a cena e corrija o documento")
+                        .clicked()
+                        && let Ok(document) = parsed
+                    {
+                        commands.push(earthwork(crate::earthwork::Operation::Replace {
+                            document: std::sync::Arc::new(document),
+                        }));
+                    }
+                    if ui
+                        .add_enabled(paused && !scene.earthwork.is_empty(), egui::Button::new("Gravar na cena"))
+                        .on_hover_text("Guarda no documento o chão e a água como estão agora")
+                        .clicked()
+                    {
+                        commands.push(earthwork(crate::earthwork::Operation::Bake));
+                    }
+                    if ui
+                        .add_enabled(paused && !scene.earthwork.is_empty(), egui::Button::new("Remover"))
+                        .clicked()
+                    {
+                        commands.push(earthwork(crate::earthwork::Operation::Replace {
+                            document: Default::default(),
+                        }));
+                        *draft = Value::Null;
+                    }
+                });
+            }
+            if scene.earthwork.is_empty() {
+                return;
+            }
+            ui.separator();
+            ui.heading("Ações");
+            ui.small("Pausado, a ação assenta e fica na cena (desfazer funciona); rodando, muda só o chão em execução.");
+            let schema = serde_json::to_value(schemars::schema_for!(Vec<crate::earthwork::Action>))
+                .unwrap_or_default();
+            egui::ScrollArea::vertical()
+                .id_salt("earthwork_actions")
+                .max_height(200.)
+                .show(ui, |ui| {
+                    ui.push_id("earthwork_actions_form", |ui| {
+                        super::authoring_ui::form(ui, actions, &schema, &schema, service, 0);
+                    });
+                });
+            let parsed = serde_json::from_value::<Vec<crate::earthwork::Action>>(actions.clone());
+            if let Err(e) = &parsed {
+                ui.colored_label(egui::Color32::LIGHT_RED, e.to_string());
+            }
+            if ui
+                .add_enabled(
+                    parsed.as_ref().is_ok_and(|a| !a.is_empty()),
+                    egui::Button::new("Aplicar ações"),
+                )
+                .clicked()
+                && let Ok(list) = parsed
+            {
+                commands.push(earthwork(crate::earthwork::Operation::Act { actions: list }));
+            }
+        });
+    if !open {
+        state.open = false;
+    }
+}
