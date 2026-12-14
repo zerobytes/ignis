@@ -93,7 +93,7 @@ quase sem brilho) e `wetness` (molhado: bem mais escuro e lustroso). Por
 enquanto só mudam o material; molhado ainda não junta os fios em mechas.
 
 O cabelo é desenhado na passagem transparente. Cada mecha tem um fio a cada
-80 µm de largura; a cobertura de cada fio é filtrada pelo tamanho do pixel,
+80 µm de largura, cobrindo 75% dela; a cobertura de cada fio é filtrada pelo tamanho do pixel,
 então de longe a mecha vira sua cobertura média em vez de serrilhar, e a raiz
 e a ponta afinam até sumir. O cabelo projeta sombra (com cobertura sorteada
 por fio) sobre ele mesmo e sobre a pele.
