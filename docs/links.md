@@ -18,6 +18,7 @@ Código:
 | `src/physics/mechanics.rs` | Integração com a corda XPBD, os corpos e as ações da mecânica |
 | `src/physics/mechanics_collision.rs` | Grupos de colisão e filtro de pares (quem segura, partes de uma Assembly) |
 | `src/physics/mechanics_portable.rs` | Mecânica no save portátil: poses, juntas e reconstrução |
+| `src/physics/mechanics_structure.rs` | Peças de construção: vizinhança, chão, apoio, carga e queda |
 | `src/programs/registry.rs` | Portador `assembly` dos programas |
 
 ## Documento
@@ -243,6 +244,54 @@ Medido pelo MCP (release, macOS):
 | Máquina de esteiras, `belt` 2 m/s nas duas | 1,9 m/s para trás do eixo; 2 e 0,5 m/s fazem curva |
 | Braço de 2 juntas (lança de 300 kg e 3 m, braço de 150 kg e 2 m), `max_force` 50 kN·m | Segue 30/−45°, 45/−90° e −10/20° com erro ≤ 1°; `position 40, velocity 20` sobe a 20°/s; com 6 kN·m o motor cede; sem `drive` a junta cai livre |
 | Checkpoint com o carro e com a máquina de esteiras andando | Idêntico; save portátil: 1,6 cm (carro) e 30 cm (esteiras, caixas que deslizam no chão) depois de 2 s |
+
+## Peças de construção (cena 154)
+
+Uma parede, um pilar, uma viga, uma laje ou uma escada é um corpo da mecânica cujo template tem
+`piece`. Não há tipos de peça: a forma e os números do template fazem cada uma.
+
+| Campo de `piece` | Padrão | Significado |
+|---|---|---|
+| `foundation` | `false` | Pode apoiar-se no chão: terreno escavável, terreno e corpos fixos da cena |
+| `vertical_loss` | `0.05` | Apoio perdido ao chegar a esta peça vindo de uma peça abaixo dela, em (0, 1] |
+| `horizontal_loss` | `0.25` | Apoio perdido ao chegar vindo de uma peça ao lado, em (0, 1] |
+| `min_support` | `0.1` | Abaixo deste apoio a peça cai |
+| `capacity_kg` | — | A maior massa que a peça carrega: a sua, a que está sobre ela e a que as peças que ela segura passam para baixo. Acima disso ela quebra |
+
+Como funciona:
+
+- Peças ficam **fixas** enquanto têm apoio. Duas peças se tocam a até 2 cm uma da outra. Uma
+  fundação que toca o chão tem apoio 1. O apoio de cada outra peça é o melhor caminho até o chão:
+  cada peça atravessada desconta a perda da peça que recebe, a vertical quando o caminho sobe e a
+  horizontal quando vai de lado.
+- A **carga** de cada peça é a sua massa mais o que se apoia nela. Essa carga desce dividida
+  igualmente entre as peças vizinhas com mais apoio, até o chão. O que se apoia sobre uma peça é
+  medido pelos contatos, calibrados para que o corpo parado pese o que pesa; uma pilha passa o
+  peso de cima para baixo.
+- Sem apoio suficiente, a peça **cai**: vira um corpo dinâmico e cai inteira. Acima da
+  capacidade, ela **quebra**: é removida. Os dois casos emitem o evento `collapsed`, com o apoio
+  ou a carga em `value`. Um jogo pode deixar destroços a partir desse evento.
+- O apoio é recalculado quando uma peça aparece ou some, quando o terreno escavável muda e a cada
+  30 ticks. A carga é conferida a cada 6 ticks.
+- Peças fazem parte do mundo: qualquer corpo da mecânica colide com elas, a não ser que o
+  template delas declare grupos de colisão.
+- `inspect` da mecânica traz `structure`: peças em pé, total de colapsos e, por peça, se toca o
+  chão, o apoio, a carga e quantas vizinhas ela toca.
+
+Medido pelo MCP (release), com pilares de 2 m sobre terreno escavável e vigas de 3 m:
+
+| Teste | Resultado |
+|---|---|
+| Ponte de uma viga sobre dois pilares e quatro vigas em balanço | Pilares com apoio 1; vigas com 0,75, 0,75, 0,5 e 0,25; uma quinta viga (0) cai no primeiro tick |
+| Pilares sobre uma laje fixa da cena; a laje é removida | As seis peças caem |
+| Escavar sob um pilar | O pilar deixa de tocar o chão e fica pendurado na viga (apoio 0,5) |
+| Caixa de 500 kg sobre a viga de 200 kg | Carga da viga: 700 kg; os pilares recebem a parte deles |
+| Caixa de 900 kg sobre uma viga com capacidade de 1000 kg | A viga quebra; as vigas em balanço do outro lado continuam presas ao outro pilar |
+| Checkpoint com a viga quebrando e as peças caindo | A continuação é idêntica |
+
+Limites: a carga é dividida igualmente entre as vizinhas com mais apoio, sem estática de verdade
+(momento, flexão). Peças não se encaixam sozinhas: elas precisam ser colocadas encostadas, sem
+se sobrepor, porque uma peça que cai sobreposta à vizinha é empurrada para fora.
 
 ## Persistência
 

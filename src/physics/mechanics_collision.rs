@@ -133,6 +133,10 @@ impl Simulation {
         let doc = &self.mechanics.document;
         match &doc.body_templates[template].collision {
             Some(c) => interaction(&doc.collision_groups(), c, true),
+            // Construction pieces are part of the world: every body touches them.
+            None if doc.body_templates[template].piece.is_some() => {
+                InteractionGroups::new(Group::GROUP_1, Group::ALL)
+            }
             None => InteractionGroups::new(Group::GROUP_32, !Group::GROUP_32),
         }
     }
