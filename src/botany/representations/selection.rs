@@ -28,7 +28,7 @@ pub(crate) struct FarPlant {
     pub pack: [u32; 4],
 }
 /// Triangles all plant representations may select in one view.
-const PLANT_TRIANGLE_BUDGET: usize = 8_000_000;
+const PLANT_TRIANGLE_BUDGET: usize = 2_500_000;
 #[derive(Clone)]
 struct Grouped {
     pack: usize,
