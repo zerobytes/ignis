@@ -20,6 +20,14 @@ pub struct Hair {
     pub roughness: f32,
     /// Linear RGB multiplier for dyed or fantasy hair.
     pub tint: [f32; 3],
+    /// Sebum on the cuticle: darker, sharper and stronger shine.
+    pub oiliness: f32,
+    /// Damaged, dry cuticle: dull, broad shine, paler tips.
+    pub dryness: f32,
+    /// Dust and grime: greyer colour, little shine.
+    pub dirt: f32,
+    /// Water: much darker, glossy.
+    pub wetness: f32,
 }
 impl Default for Hair {
     fn default() -> Self {
@@ -30,12 +38,25 @@ impl Default for Hair {
             variation: 0.3,
             roughness: 0.35,
             tint: [1.; 3],
+            oiliness: 0.2,
+            dryness: 0.2,
+            dirt: 0.,
+            wetness: 0.,
         }
     }
 }
 impl Hair {
     pub fn validate(&self) -> Result<()> {
-        if [self.melanin, self.pheomelanin, self.grey, self.variation]
+        if [
+            self.melanin,
+            self.pheomelanin,
+            self.grey,
+            self.variation,
+            self.oiliness,
+            self.dryness,
+            self.dirt,
+            self.wetness,
+        ]
             .iter()
             .any(|v| !v.is_finite() || !(0. ..=1.).contains(v))
             || !self.roughness.is_finite()
@@ -46,15 +67,18 @@ impl Hair {
                 .any(|v| !v.is_finite() || !(0. ..=2.).contains(v))
         {
             return Err(invalid(
-                "Hair requires pigments, grey and variation 0..1, roughness 0.1..1, tint 0..2",
+                "Hair requires pigments, grey, variation and conditions 0..1, roughness 0.1..1, tint 0..2",
             ));
         }
         Ok(())
     }
-    pub(crate) fn gpu(&self) -> [[f32; 4]; 2] {
+    pub(crate) fn gpu(&self) -> [[[f32; 4]; 2]; 2] {
         [
-            [self.melanin, self.pheomelanin, self.grey, self.variation],
-            [self.tint[0], self.tint[1], self.tint[2], self.roughness],
+            [
+                [self.melanin, self.pheomelanin, self.grey, self.variation],
+                [self.tint[0], self.tint[1], self.tint[2], self.roughness],
+            ],
+            [[self.oiliness, self.dryness, self.dirt, self.wetness], [0.; 4]],
         ]
     }
 }

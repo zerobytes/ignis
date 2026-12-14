@@ -1105,6 +1105,12 @@ fn shade_surface(in: VertexOut, front: bool) -> ShadedSurface {
         let along=clamp(1.0-2.0*abs(zf-0.5),0.0,1.0);
         let fake=mix(0.82,mix(0.55,1.0,along)*mix(0.85,1.15,hz),1.0-smoothstep(0.35,0.9,hair_fw));
         let lock=mix(0.72,1.25,fract(r*7.73+0.31));
+        // Conditions: oil darkens a little, dryness pales the tips, dirt
+        // greys, water darkens strongly (light travels further in the fibre).
+        let k2=materials.items[in.material].segments[1].start;
+        hair=hair*(1.0-0.12*k2.x)*mix(vec3<f32>(1.0),vec3<f32>(1.25,1.2,1.1),k2.y*t*t);
+        hair=mix(hair,vec3<f32>(0.2,0.18,0.15)*(0.6+0.6*fract(r*3.3)),k2.z*0.6);
+        hair=hair*mix(1.0,0.45,k2.w)*mix(vec3<f32>(1.0),hair/max(max(hair.r,hair.g),0.001),0.3*k2.w);
         base=hair*k1.xyz*select(mix(0.55,1.0,smoothstep(0.0,0.35,t))*(1.0+0.15*t)*fake*lock,0.45,cap);
         let g1=cross(py,geometric_normal);let g2=cross(geometric_normal,px);
         hair_tangent=normalize(g1*hair_tx+g2*hair_ty+geometric_normal*1e-6);
@@ -1140,14 +1146,16 @@ fn shade_surface(in: VertexOut, front: bool) -> ShadedSurface {
     var color = base * (globals.light.w * ambient_visibility + (1.0 - globals.light.w) * diffuse_rgb * visible);
     if hair_on {
         let view=normalize(globals.view_position.xyz-in.world);let h=normalize(light+view);
-        let rough=materials.items[in.material].segments[0].end.w;
+        let k2=materials.items[in.material].segments[1].start;
+        let rough=clamp(materials.items[in.material].segments[0].end.w*(1.0-0.4*k2.x-0.5*k2.w)+0.35*k2.y+0.2*k2.z,0.08,1.0);
         let e1=mix(160.0,12.0,rough);
+        let shine=(1.0+1.2*k2.x+2.0*k2.w)*(1.0-0.6*k2.y)*(1.0-0.7*k2.z);
         let a=dot(normalize(hair_tangent+normal*0.08),h);let b=dot(normalize(hair_tangent-normal*0.12),h);
         // R: white, shifted toward the root by the cuticle tilt. TRT: tinted
         // by the pigment (twice through the strand), broader, toward the tip.
         let s1=pow(sqrt(max(1.0-a*a,0.0)),e1)*0.45;let s2=pow(sqrt(max(1.0-b*b,0.0)),e1*0.35)*0.9;
         let tinted=sqrt(max(base,vec3<f32>(0.0)));
-        var spec=(vec3<f32>(s1)+s2*tinted*tinted*2.0)*step(0.0,dot(normal,light)+0.3);
+        var spec=(vec3<f32>(s1)+s2*tinted*tinted*2.0)*shine*step(0.0,dot(normal,light)+0.3);
         // TT: light through the strands from behind, a warm rim.
         let back=pow(clamp(dot(-view,light),0.0,1.0),6.0)*0.6;
         spec+=back*tinted;
