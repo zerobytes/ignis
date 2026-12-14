@@ -616,11 +616,12 @@ pub(crate) fn compile_placed(
                 .is_none_or(|p| !p.recipe.unique_instances)
     });
     if supported {
-        // Imaged from the geometric level: at a frame's few dozen pixels it
-        // is indistinguishable from the source and orders of magnitude cheaper.
+        // Imaged from the finest crowd level: at a frame's pixels it is
+        // indistinguishable from the source and far cheaper to rasterize,
+        // while coarse levels would thin fine foliage such as needles.
         let mut level = local.clone();
         for (part, a) in level.assets.iter_mut().enumerate() {
-            a.geometry = p.assets[p.levels[0][part]].geometry.clone();
+            a.geometry = p.assets[p.levels[image_level(&p)][part]].geometry.clone();
         }
         p.impostor = Some(crate::horizon_lod::compiler::plant_octahedral(
             &level,
@@ -635,6 +636,11 @@ pub(crate) fn compile_placed(
     }
     p.bind(doc)?;
     Ok(p)
+}
+
+/// Level the image atlas is rendered from: near when the package has it.
+fn image_level(p: &Pack) -> usize {
+    if p.levels.len() > 2 { 2 } else { 0 }
 }
 
 /// The plant's canonical world moss coating, when one is prepared in `doc`:
@@ -676,7 +682,7 @@ pub fn recipe_hash(r: &Recipe) -> Result<[u8; 32]> {
     }
     let mut sink = Sink(ring::digest::Context::new(&ring::digest::SHA256));
     // Bumped when the generator changes how levels are derived from a recipe.
-    sink.0.update(b"ignis-plant-levels-10");
+    sink.0.update(b"ignis-plant-levels-12");
     serde_json::to_writer(&mut sink, r).map_err(|e| invalid(e.to_string()))?;
     Ok(sink.0.finish().as_ref().try_into().unwrap())
 }
@@ -816,7 +822,7 @@ pub(crate) fn compile_landmark(
     if supported {
         let mut level = doc.clone();
         for (part, a) in level.assets.iter_mut().enumerate() {
-            a.geometry = p.assets[p.levels[0][part]].geometry.clone();
+            a.geometry = p.assets[p.levels[image_level(&p)][part]].geometry.clone();
         }
         p.impostor = Some(crate::horizon_lod::compiler::plant_octahedral(
             &level,

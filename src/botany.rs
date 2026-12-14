@@ -134,6 +134,23 @@ pub enum Outline {
         base_power: f64,
         tip_power: f64,
     },
+    /// A conifer shoot: the organ's path is the green shoot and it carries
+    /// fascicles of needles. The blade's width is one needle's length and its
+    /// thickness the needle's diameter.
+    Needles {
+        /// Needles bound in one fascicle (1 for spruce/fir-like single needles).
+        per_fascicle: u8,
+        /// Distance between fascicles along the shoot, in metres.
+        spacing_m: f64,
+        /// Shoot fraction where needles start; older wood below is bare.
+        start: f64,
+        /// Angle between a needle and the shoot, in radians.
+        angle_radians: f64,
+        /// Spread of the needles of one fascicle around its axis, in radians.
+        spread_radians: f64,
+        /// Downward sag of a needle's tip as a share of its length.
+        droop: f64,
+    },
     Palmate {
         tips: u8,
         spread: f64,
@@ -729,6 +746,22 @@ impl Outline {
                 base_power,
                 tip_power,
             } => finite(&[*base_power, *tip_power]) && *base_power > 0. && *tip_power > 0.,
+            Self::Needles {
+                per_fascicle,
+                spacing_m,
+                start,
+                angle_radians,
+                spread_radians,
+                droop,
+            } => {
+                (1..=8).contains(per_fascicle)
+                    && finite(&[*spacing_m, *start, *angle_radians, *spread_radians, *droop])
+                    && (0.0005..=0.2).contains(spacing_m)
+                    && (0. ..0.95).contains(start)
+                    && (0.05..=1.5).contains(angle_radians)
+                    && (0. ..=1.).contains(spread_radians)
+                    && (-0.5..=0.5).contains(droop)
+            }
             Self::Palmate {
                 tips,
                 spread,

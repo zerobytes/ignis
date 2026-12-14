@@ -651,6 +651,8 @@ fn blade_point(
             (v * 0.5 * u.powf(*a) * (1. - u).powf(*c) / maximum, u)
         }
         Outline::Palmate { .. } => contour.unwrap().point(u, v),
+        // A needle shoot's outline is its silhouette band, for bounds only.
+        Outline::Needles { .. } => (v * 0.5, u),
     };
     let along = y.clamp(0., 1.);
     let f = pose.at(along);
@@ -1772,6 +1774,9 @@ fn lamina(
     let Shape::Blade { outline, .. } = &organ.shape else {
         unreachable!()
     };
+    if matches!(outline, Outline::Needles { .. }) {
+        return needles(b, pose, index, recipe, detail);
+    }
     let (nu, nv) = if matches!(outline, Outline::Palmate { .. }) {
         (4, 48)
     } else {
@@ -1973,6 +1978,115 @@ fn lamina(
     }
     Ok(())
 }
+/// Kept needles per area-equivalent one: needles of a shoot overlap and
+/// a lone strip reads thinner than its area, so a coarse shoot keeps more.
+const NEEDLE_COVER: f64 = 3.;
+/// Fascicles of `pose`'s shoot, as (shoot fraction, needle index, direction).
+fn needle_directions(pose: &Pose, outline: &Outline) -> Vec<(f64, u32, DVec3)> {
+    let Outline::Needles {
+        per_fascicle,
+        spacing_m,
+        start,
+        angle_radians,
+        spread_radians,
+        ..
+    } = *outline
+    else {
+        return vec![];
+    };
+    let span = pose.length * (1. - start);
+    let count = ((span / spacing_m).floor() as usize).clamp(1, 4096);
+    let mut out = Vec::with_capacity(count * per_fascicle as usize);
+    for k in 0..count {
+        let u = start + (1. - start) * (k as f64 + 0.5) / count as f64;
+        let f = pose.at(u);
+        // Golden-angle phyllotaxis of fascicles around the shoot.
+        let around = k as f64 * 2.399_963_229_728_653;
+        // Needles near the tip stand closer to the shoot, as in a new candle.
+        let lean = angle_radians * (1. - 0.45 * ((u - start) / (1. - start)).powi(3));
+        for j in 0..per_fascicle {
+            let a = around
+                + if per_fascicle > 1 {
+                    spread_radians * (f64::from(j) / f64::from(per_fascicle - 1) - 0.5) * 2.
+                } else {
+                    0.
+                };
+            let side = f.n * a.cos() + f.b() * a.sin();
+            out.push((u, u32::from(j) + k as u32 * u32::from(per_fascicle), (f.t * lean.cos() + side * lean.sin()).normalize()));
+        }
+    }
+    out
+}
+
+/// Needles of a conifer shoot, each a thin two-sided tapered strip. Once
+/// thinner than the tolerance a strip is widened to it, and once short against
+/// it a deterministic share is kept, widened so the shoot's covered area is
+/// preserved.
+fn needles(
+    b: &mut Builder,
+    pose: &Pose,
+    index: usize,
+    recipe: &Recipe,
+    detail: Option<Detail>,
+) -> Result<()> {
+    let organ = &recipe.source.organs[pose.source];
+    let Shape::Blade { outline, .. } = &organ.shape else {
+        unreachable!()
+    };
+    let Outline::Needles { droop, .. } = *outline else {
+        unreachable!()
+    };
+    let length = pose.width;
+    let radius = pose.radius.max(1e-5);
+    let tolerance = detail.map(|d| d.tolerance);
+    let flat = tolerance.is_some_and(|e| 2. * radius <= e);
+    // A strip as wide as the tolerance stands for the needles it replaces:
+    // keep the share whose widened strips cover the same area.
+    let keep = tolerance
+        .filter(|_| flat)
+        .map_or(1., |e| (NEEDLE_COVER * 2. * radius / e).clamp(1. / 32., 1.));
+    let widen = match tolerance.filter(|_| flat) {
+        Some(e) => (e / (2. * radius)).min(NEEDLE_COVER / keep),
+        None => 1.,
+    };
+    for (u, j, dir) in needle_directions(pose, outline) {
+        if keep < 1. {
+            let draw = organ.id.bytes().chain(j.to_le_bytes()).fold(0xcbf2_9ce4_8422_2325u64, |h, c| {
+                (h ^ u64::from(c)).wrapping_mul(0x0100_0000_01b3)
+            });
+            if ((draw >> 11) as f64) / ((1u64 << 53) as f64) >= keep {
+                continue;
+            }
+        }
+        let base = pose.at(u).p;
+        // Sag toward the ground, strongest at the tip.
+        let sag = DVec3::NEG_Y * (droop * length);
+        let point = |s: f64| base + dir * (length * s) + sag * (s * s);
+        let tangent = |s: f64| (dir * length + sag * (2. * s)).normalize();
+        // A needle is a two-sided tapered strip. Strips turn by fascicle
+        // around their own axis so a shoot reads full from every side.
+        let t = tangent(0.5);
+        let (s0, s1) = (bake_side(t), t.cross(bake_side(t)));
+        let turn = f64::from(j) * 2.399_963_229_728_653;
+        let side = s0 * turn.cos() + s1 * turn.sin();
+        let key = |ring: usize, k: usize| format!("{}:needle:{j}:{ring}:{k}", organ.id);
+        let w = radius * widen;
+        let tip = b.vertex(index, pose, u, point(1.), key(9, 0), recipe)?;
+        let mut v = [0u32; 4];
+        for (n, (s, sign)) in [(0., -1.), (0., 1.), (0.55, 1.), (0.55, -1.)].into_iter().enumerate() {
+            let taper = 1. - 0.4 * s;
+            v[n] = b.vertex(index, pose, u, point(s) + side * (sign * w * taper), key(n, 1), recipe)?;
+        }
+        b.face(v[0], v[1], v[2], index)?;
+        b.face(v[0], v[2], v[3], index)?;
+        b.face(v[3], v[2], tip, index)?;
+    }
+    Ok(())
+}
+fn bake_side(t: DVec3) -> DVec3 {
+    let reference = if t.y.abs() < 0.9 { DVec3::Y } else { DVec3::X };
+    t.cross(reference).normalize()
+}
 /// Greedy subset of the samples `0..=last`: from each kept sample, reach the
 /// farthest one such that every skipped sample `k` passes `fits(a, c, k)`.
 fn within_tolerance(last: usize, fits: impl Fn(usize, usize, usize) -> bool) -> Vec<usize> {
@@ -2090,6 +2204,12 @@ pub fn compile_with(recipe: &Recipe, detail: Option<Detail>) -> Result<Compiled>
                     }
                 ) {
                     386
+                } else if let Shape::Blade {
+                    outline: outline @ Outline::Needles { .. },
+                    ..
+                } = &recipe.source.organs[p.source].shape
+                {
+                    needle_directions(p, outline).len() * 5
                 } else {
                     (recipe.settings.blade_samples as usize - 1)
                         * (recipe.settings.blade_columns as usize + 1)
