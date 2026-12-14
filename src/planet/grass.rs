@@ -119,6 +119,14 @@ pub struct Config {
     /// Light through and off thin blades. Shading only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub blade_light: Option<BladeLight>,
+    /// Distances over which blade geometry thins out, [start, end] metres.
+    /// The resident window grows to cover the end, within the root budget.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub geometry_fade_meters: Option<[f32; 2]>,
+    /// Blades cast sun shadows only this close to the eye (default 30 m);
+    /// farther, a blade's shadow is below a pixel and costs a full pass.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shadow_meters: Option<f32>,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -172,6 +180,15 @@ impl Config {
             !(0. ..=2.).contains(&l.translucency) || !(0. ..=1.).contains(&l.sheen)
         }) {
             return Err(invalid("Blade light requires translucency 0..2 and sheen 0..1"));
+        }
+        if self
+            .geometry_fade_meters
+            .is_some_and(|[a, b]| !(a >= 1. && a < b && b <= 1000.))
+        {
+            return Err(invalid("Grass geometry fade requires 1 <= start < end <= 1000 m"));
+        }
+        if self.shadow_meters.is_some_and(|m| !(0. ..=1000.).contains(&m)) {
+            return Err(invalid("Grass shadow distance requires 0..1000 m"));
         }
         if self.clumps.is_some_and(|c| !c.valid()) {
             return Err(invalid(
@@ -237,8 +254,15 @@ impl Config {
     pub fn spacing(self) -> f32 {
         (LEAVES as f32 / self.blades_per_square_meter).sqrt()
     }
+    pub fn shadow_reach(self) -> f32 {
+        self.shadow_meters.unwrap_or(30.)
+    }
+    pub fn fade(self) -> [f32; 2] {
+        self.geometry_fade_meters.unwrap_or([FADE_START, FADE_END])
+    }
     pub fn half_cells(self) -> u32 {
-        ((128. / (self.spacing() * surface_field::SIDE as f32)).ceil() as u32)
+        let reach = (self.fade()[1] + 8.).max(128.);
+        ((reach / (self.spacing() * surface_field::SIDE as f32)).ceil() as u32)
             .saturating_mul(surface_field::SIDE)
     }
     pub fn stalk_fraction(self) -> f32 {

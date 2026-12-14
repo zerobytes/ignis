@@ -24,6 +24,8 @@ pub const STAGES: [&str; 6] = [
 ];
 /// Largest organ list, in occurrences (u32 each).
 const ORGAN_LIST_BUDGET: u64 = 8 * 1024 * 1024;
+/// Workgroups per dispatch row for per-block stages (`b = x + y * BLOCK_ROW`).
+const BLOCK_ROW: u32 = 32768;
 #[derive(Clone, Default, serde::Serialize)]
 pub struct Stats {
     pub active: bool,
@@ -86,7 +88,7 @@ impl Compact {
         let roots = u64::from(capacity).checked_mul(256)?;
         let output_bytes = roots.checked_mul(4)?;
         if capacity == 0
-            || capacity > limits.max_compute_workgroups_per_dimension
+            || capacity.div_ceil(BLOCK_ROW) > limits.max_compute_workgroups_per_dimension
             || output_bytes > u64::from(limits.max_storage_buffer_binding_size)
             || output_bytes > limits.max_buffer_size
             || limits.max_storage_buffers_per_shader_stage < 8
@@ -477,7 +479,13 @@ impl Compact {
             1 => 6,
             2 => self.params.organ[3].div_ceil(64).max(1),
             3 => 1,
-            _ => self.params.blocks,
+            _ => {
+                // One workgroup per block, in rows: a wide view holds more
+                // blocks than one dispatch dimension allows.
+                let blocks = self.params.blocks.max(1);
+                pass.dispatch_workgroups(blocks.min(BLOCK_ROW), blocks.div_ceil(BLOCK_ROW), 1);
+                return;
+            }
         };
         pass.dispatch_workgroups(groups, 1, 1);
     }

@@ -59,8 +59,7 @@ var<workgroup> organ_scan:array<u32,256>;
 var<workgroup> organ_level:u32;
 fn add_wide(a:vec2<u32>,b:vec2<u32>)->vec2<u32> {let low=a.x+b.x;return vec2<u32>(low,a.y+b.y+select(0u,1u,low<a.x));}
 @compute @workgroup_size(256) fn select_roots(@builtin(workgroup_id) group:vec3<u32>,@builtin(local_invocation_index) lane:u32) {
-    let b=group.x;
-    if b>=compact.blocks {return;}
+    let b=group.x+group.y*32768u;if b>=compact.blocks {return;}
     let block=field_commands[b];let organs=compact.organs[block.w];
     let cache=organs.w!=0xffffffffu;
     let occurrence=b*256u+lane;
@@ -114,7 +113,7 @@ fn add_wide(a:vec2<u32>,b:vec2<u32>)->vec2<u32> {let low=a.x+b.x;return vec2<u32
     draw_args[level]=DrawArgs(r.w,count,r.z,i32(compact.organs[level].z),0u,r.y*256u,heavy.x,heavy.y);
 }
 @compute @workgroup_size(256) fn scatter_roots(@builtin(workgroup_id) group:vec3<u32>,@builtin(local_invocation_index) lane:u32) {
-    let b=group.x;if b>=compact.blocks {return;}
+    let b=group.x+group.y*32768u;if b>=compact.blocks {return;}
     let record=block_counts[b];if lane>=record.x {return;}
     let local=(scratch_roots[b*64u+lane/4u]>>((lane%4u)*8u))&255u;
     let level=field_commands[b].w;
@@ -162,7 +161,7 @@ fn slot_level(slot:u32)->u32 {
     }
 }
 @compute @workgroup_size(256) fn scatter_organs(@builtin(workgroup_id) group:vec3<u32>,@builtin(local_invocation_index) lane:u32) {
-    let b=group.x;if b>=compact.blocks || compact.organ.w==0u {return;}
+    let b=group.x+group.y*32768u;if b>=compact.blocks || compact.organ.w==0u {return;}
     if lane==0u {organ_level=field_commands[b].w;}
     let level=workgroupUniformLoad(&organ_level);let organs=compact.organs[level];
     let fits=output_roots[compact.organ.x+compact.organ.w+1u]!=0u;

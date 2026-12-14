@@ -12,6 +12,9 @@ pub(crate) struct Stats {
     pub selected_triangles: usize,
     /// Uniform scale on projected sizes that kept the frame within budget.
     pub detail_bias: f32,
+    /// Plants left at full source detail, and why.
+    pub source_groups: usize,
+    pub unready_groups: usize,
     pub cpu_ms: f64,
 }
 /// Triangles all plant representations may select in one view.
@@ -283,6 +286,7 @@ impl Selector {
                     .iter()
                     .all(|n| input.meshes.botanical_static_draw(*n))
             {
+                self.stats.unready_groups += 1;
                 continue;
             }
             // Whole-object images cannot represent missing parts, independent tints or
@@ -296,11 +300,10 @@ impl Selector {
             let radius = p.radius * root.scale.abs();
             let delta = center - eye;
             let z = delta.dot(forward);
-            // Behind the camera: off screen unless the eye is within the plant.
-            let behind = z <= radius + 0.05;
-            if behind && delta.length() <= radius * 1.5 {
-                continue;
-            }
+            // The eye within the plant's crown: the finest crowd-safe level, never
+            // the full source, whose millions of triangles also fill the shadow map.
+            let inside = delta.length() <= radius * 1.5;
+            let behind = z <= radius + 0.05 && !inside;
             // Outside a generous view cone (wide aspect up to 2.4:1) the plant is
             // not on screen: the frustum culls it, and only shadows may show it.
             let lateral = delta.cross(forward).length();
@@ -324,10 +327,15 @@ impl Selector {
             };
             let old = self.prior[gi];
             // Ten-percent hysteresis around the boundary the plant would cross.
-            if (rank > old && old < 5 && px > th[old as usize] * 0.9)
-                || (rank < old && old > 0 && px < th[(old - 1) as usize] * 1.1)
+            // Off screen there is no boundary: the projected size is meaningless
+            // (huge behind the eye) and would pin the source level for shadows.
+            if !outside && ((rank > old && old < 5 && px > th[old as usize] * 0.9)
+                || (rank < old && old > 0 && px < th[(old - 1) as usize] * 1.1))
             {
                 rank = old;
+            }
+            if inside {
+                rank = if near { 1 } else { 2 };
             }
             if let Some(preview) = p.preview {
                 rank = [0, 2, 3, 4, 5][preview.min(4) as usize];
@@ -340,6 +348,7 @@ impl Selector {
             }
             if rank == 0 {
                 self.prior[gi] = 0;
+                self.stats.source_groups += 1;
                 continue;
             }
             let view = if rank >= 4 {

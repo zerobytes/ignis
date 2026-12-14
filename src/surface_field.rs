@@ -617,6 +617,9 @@ struct Params {
     clumps: [[f32; 4]; 3],
     blade_light: [f32; 4],
 }
+/// Planet grass shadow reach, metres; kept beside the uniform, not in it.
+#[derive(Clone, Copy)]
+struct ShadowReach(f32);
 #[derive(Default, serde::Serialize)]
 pub struct Stats {
     pub population: usize,
@@ -646,6 +649,7 @@ pub(crate) struct Gpu {
     reverse_pipeline: wgpu::RenderPipeline,
     reverse_depth: bool,
     compaction: Option<crate::surface_compact::Compact>,
+    shadow_reach: ShadowReach,
     /// Compacted per-occurrence draws, then per-organ draws; normal and reverse depth.
     compact_pipelines: Option<[wgpu::RenderPipeline; 4]>,
     bind: wgpu::BindGroup,
@@ -1321,6 +1325,7 @@ impl Gpu {
             reverse_pipeline,
             reverse_depth: false,
             compaction,
+            shadow_reach: ShadowReach(f32::INFINITY),
             compact_pipelines,
             bind,
             shadow_bind,
@@ -1413,8 +1418,8 @@ impl Gpu {
                 frame.config.stalk_height_meters[1],
             ],
             [
-                crate::planet::grass::FADE_START,
-                crate::planet::grass::FADE_END,
+                frame.config.fade()[0],
+                frame.config.fade()[1],
                 frame.config.stalk_fraction(),
                 0.,
             ],
@@ -1424,6 +1429,7 @@ impl Gpu {
             .blade_root_color
             .map_or([0.; 4], |rgb| [rgb[0], rgb[1], rgb[2], 1.]);
         self.params.clumps = frame.config.clumps.map_or([[0.; 4]; 3], |c| c.packed());
+        self.shadow_reach = ShadowReach(frame.config.shadow_reach());
         self.params.blade_light = frame
             .config
             .blade_light
@@ -1526,6 +1532,7 @@ impl Gpu {
                 }
             }
             if let Some(shadow_vp) = shadow_vp
+                && (self.params.domain[1] == 0 || d <= self.shadow_reach.0)
                 && visible(*lo, *hi, shadow_vp)
             {
                 let mut command = command;
