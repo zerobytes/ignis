@@ -257,9 +257,18 @@ Uma parede, um pilar, uma viga, uma laje ou uma escada é um corpo da mecânica 
 | `horizontal_loss` | `0.25` | Apoio perdido ao chegar vindo de uma peça ao lado, em (0, 1] |
 | `min_support` | `0.1` | Abaixo deste apoio a peça cai |
 | `capacity_kg` | — | A maior massa que a peça carrega: a sua, a que está sobre ela e a que as peças que ela segura passam para baixo. Acima disso ela quebra |
+| `bonded` | `false` | Cena 156. Peça **ligada** às que toca (concreto armado, aço soldado): recebe apoio também das peças ao lado e pode ficar em balanço. Sem isso a peça é **solta** |
 
 Como funciona:
 
+- Uma peça **solta** (o padrão desde a cena 156) só se apoia no que está embaixo dela: nas peças
+  cujo topo encosta na sua base. Ela fica de pé enquanto o seu meio estiver dentro do contorno
+  das áreas onde descansa sobre peças em pé. Uma viga solta sobre dois pilares cai quando um
+  pilar cai, e gira sobre o pilar que ficou. Uma viga solta com o meio sobre um pilar só fica
+  equilibrada. Uma peça solta também só passa a sua carga para o que está embaixo.
+- Uma peça **ligada** (`bonded`) recebe apoio de qualquer vizinha, como uma estrutura monolítica:
+  é o que deixa uma viga em balanço. Nas cenas 154 e 155 todas as peças se comportavam assim; ao
+  abrir uma delas, marque `bonded` nas peças que devem continuar em balanço.
 - Peças ficam **fixas** enquanto têm apoio. Duas peças se tocam a até 2 cm uma da outra. Uma
   fundação que toca o chão tem apoio 1. O apoio de cada outra peça é o melhor caminho até o chão:
   cada peça atravessada desconta a perda da peça que recebe, a vertical quando o caminho sobe e a
@@ -282,7 +291,11 @@ Medido pelo MCP (release), com pilares de 2 m sobre terreno escavável e vigas d
 
 | Teste | Resultado |
 |---|---|
-| Ponte de uma viga sobre dois pilares e quatro vigas em balanço | Pilares com apoio 1; vigas com 0,75, 0,75, 0,5 e 0,25; uma quinta viga (0) cai no primeiro tick |
+| Viga solta sobre dois pilares soltos; um pilar é removido | A viga cai no mesmo passo, gira sobre o outro pilar e para inclinada |
+| Viga solta em balanço, com o meio 1,4 m fora do pilar | Cai no primeiro passo; a mesma viga `bonded`, sobre um pilar `bonded`, fica |
+| Viga solta com o meio sobre um pilar | Fica de pé |
+| Escavadeira cava sob a sapata de um portão solto | A sapata tomba, o pilar cai e a viga cai junto (`collapsed` dos três) |
+| Ponte (`bonded`) de uma viga sobre dois pilares e quatro vigas em balanço | Pilares com apoio 1; vigas com 0,75, 0,75, 0,5 e 0,25; uma quinta viga (0) cai no primeiro tick |
 | Pilares sobre uma laje fixa da cena; a laje é removida | As seis peças caem |
 | Escavar sob um pilar | O pilar deixa de tocar o chão e fica pendurado na viga (apoio 0,5) |
 | Caixa de 500 kg sobre a viga de 200 kg | Carga da viga: 700 kg; os pilares recebem a parte deles |
@@ -290,7 +303,9 @@ Medido pelo MCP (release), com pilares de 2 m sobre terreno escavável e vigas d
 | Checkpoint com a viga quebrando e as peças caindo | A continuação é idêntica |
 
 Limites: a carga é dividida igualmente entre as vizinhas com mais apoio, sem estática de verdade
-(momento, flexão). Peças não se encaixam sozinhas: elas precisam ser colocadas encostadas, sem
+(momento, flexão). O equilíbrio de uma peça solta usa as caixas alinhadas aos eixos (peças
+giradas contam pelo contorno da caixa). Uma peça ligada pendurada numa peça solta que cai só é
+reavaliada no passo seguinte. Peças não se encaixam sozinhas: elas precisam ser colocadas encostadas, sem
 se sobrepor, porque uma peça que cai sobreposta à vizinha é empurrada para fora.
 
 ## Persistência

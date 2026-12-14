@@ -1,7 +1,9 @@
 //! Structural support of construction pieces: which pieces touch, which stand
 //! on the ground, how much support reaches each one and the load it carries.
 //! Pieces stay fixed bodies; one that loses its support or carries more than
-//! its capacity turns dynamic and falls.
+//! its capacity turns dynamic and falls. A loose piece only takes support
+//! from the pieces it rests on, and only while its middle is over them;
+//! a bonded one takes it from every piece it touches.
 use super::*;
 
 /// Pieces closer than this touch, metres.
@@ -18,6 +20,12 @@ pub(crate) struct Structure {
     pieces: Vec<String>,
     /// Per piece, in the same order: neighbours it touches (piece indices).
     neighbours: Vec<Vec<u32>>,
+    /// Per piece: the neighbours it rests on (their top at its bottom).
+    #[serde(default)]
+    below: Vec<Vec<u32>>,
+    /// Per piece: loose (rests) rather than bonded.
+    #[serde(default)]
+    loose: Vec<bool>,
     /// Touches the ground (foundations only).
     grounded: Vec<bool>,
     /// Support 0..1 that reaches it.
@@ -90,7 +98,8 @@ impl Simulation {
             let p = doc.body_templates[self.mechanics.bodies[i].template]
                 .piece
                 .unwrap();
-            if s.support[k] < p.min_support {
+            // No support at all always falls, whatever `min_support` says.
+            if s.support[k] < p.min_support || s.support[k] <= 0. {
                 fall.push((i, s.support[k], false));
             }
         }
@@ -109,7 +118,13 @@ impl Simulation {
             if s.grounded[k] {
                 continue;
             }
-            let below: Vec<u32> = s.neighbours[k]
+            // A loose piece only weighs on what it rests on.
+            let from = if s.loose.get(k).copied().unwrap_or(false) {
+                &s.below[k]
+            } else {
+                &s.neighbours[k]
+            };
+            let below: Vec<u32> = from
                 .iter()
                 .copied()
                 .filter(|&n| s.support[n as usize] > s.support[k])
@@ -248,6 +263,33 @@ impl Simulation {
         for list in &mut neighbours {
             list.sort_unstable();
         }
+        // What each piece rests on: a neighbour whose top meets its bottom
+        // over some area.
+        let below: Vec<Vec<u32>> = (0..n)
+            .map(|o| {
+                neighbours[o]
+                    .iter()
+                    .copied()
+                    .filter(|&k| {
+                        let (a, b) = (&aabbs[o], &aabbs[k as usize]);
+                        (b.maxs.y - a.mins.y).abs() <= 2. * TOUCH
+                            && b.mins.x < a.maxs.x
+                            && a.mins.x < b.maxs.x
+                            && b.mins.z < a.maxs.z
+                            && a.mins.z < b.maxs.z
+                    })
+                    .collect()
+            })
+            .collect();
+        let loose: Vec<bool> = pieces
+            .iter()
+            .map(|&i| {
+                !doc.body_templates[self.mechanics.bodies[i].template]
+                    .piece
+                    .unwrap()
+                    .bonded
+            })
+            .collect();
         // Foundations on the ground: touching any fixed collider that is not
         // a piece (terrain, earthwork, scene bodies).
         let piece_bodies: std::collections::HashSet<RigidBodyHandle> = pieces
@@ -338,6 +380,10 @@ impl Simulation {
                 if done[o] {
                     continue;
                 }
+                // A loose piece is held only by what is under it.
+                if loose[o] && !below[o].contains(&(k as u32)) {
+                    continue;
+                }
                 let p = doc.body_templates[self.mechanics.bodies[pieces[o]].template]
                     .piece
                     .unwrap();
@@ -351,7 +397,37 @@ impl Simulation {
                 support[o] = support[o].max(support[k] - loss);
             }
         }
+        // A loose piece stands while its middle is over the pieces holding it
+        // up: within the outline of where it rests on them. Lower pieces
+        // first, so one that tips takes its share from those above it.
+        let mut by_height: Vec<usize> = (0..n).collect();
+        by_height.sort_by(|&a, &b| aabbs[a].mins.y.total_cmp(&aabbs[b].mins.y).then(a.cmp(&b)));
+        for o in by_height {
+            if !loose[o] || grounded[o] || support[o] <= 0. {
+                continue;
+            }
+            let mut points = Vec::new();
+            for &k in &below[o] {
+                let k = k as usize;
+                let min = doc.body_templates[self.mechanics.bodies[pieces[k]].template]
+                    .piece
+                    .unwrap()
+                    .min_support;
+                if support[k] <= 0. || support[k] < min {
+                    continue;
+                }
+                let (a, b) = (&aabbs[o], &aabbs[k]);
+                let (x0, x1) = (a.mins.x.max(b.mins.x), a.maxs.x.min(b.maxs.x));
+                let (z0, z1) = (a.mins.z.max(b.mins.z), a.maxs.z.min(b.maxs.z));
+                points.extend([(x0, z0), (x1, z0), (x0, z1), (x1, z1)]);
+            }
+            if !inside_outline(&mut points, (centres[o].x, centres[o].z)) {
+                support[o] = 0.;
+            }
+        }
         let s = &mut self.mechanics.structure;
+        s.below = below;
+        s.loose = loose;
         s.pieces = pieces
             .iter()
             .map(|&i| self.mechanics.bodies[i].id.clone())
@@ -379,7 +455,59 @@ impl Simulation {
                 "support": s.support[k],
                 "load_kg": s.load.get(k),
                 "touching": s.neighbours[k].len(),
+                "loose": s.loose.get(k),
+                "rests_on": s.below.get(k).map(|b| b.iter().map(|&o| &s.pieces[o as usize]).collect::<Vec<_>>()),
             })).collect::<Vec<_>>(),
         }))
+    }
+}
+
+/// Whether `p` lies within the convex outline of `points` (on its edge
+/// counts), allowing a centimetre.
+fn inside_outline(points: &mut [(f32, f32)], p: (f32, f32)) -> bool {
+    const SLACK: f32 = 0.01;
+    if points.is_empty() {
+        return false;
+    }
+    points.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
+    let cross = |o: (f32, f32), a: (f32, f32), b: (f32, f32)| {
+        (a.0 - o.0) * (b.1 - o.1) - (a.1 - o.1) * (b.0 - o.0)
+    };
+    // Monotone chain hull, counter-clockwise.
+    let mut hull: Vec<(f32, f32)> = Vec::with_capacity(points.len() + 1);
+    for pass in 0..2 {
+        let start = hull.len();
+        let iter: Box<dyn Iterator<Item = &(f32, f32)>> = if pass == 0 {
+            Box::new(points.iter())
+        } else {
+            Box::new(points.iter().rev())
+        };
+        for &q in iter {
+            while hull.len() >= start + 2
+                && cross(hull[hull.len() - 2], hull[hull.len() - 1], q) <= 0.
+            {
+                hull.pop();
+            }
+            hull.push(q);
+        }
+        hull.pop();
+    }
+    match hull.len() {
+        0 => false,
+        1 => (hull[0].0 - p.0).hypot(hull[0].1 - p.1) <= SLACK,
+        2 => {
+            let (a, b) = (hull[0], hull[1]);
+            let len = (b.0 - a.0).hypot(b.1 - a.1);
+            let t = ((p.0 - a.0) * (b.0 - a.0) + (p.1 - a.1) * (b.1 - a.1)) / (len * len);
+            let c = (
+                a.0 + t.clamp(0., 1.) * (b.0 - a.0),
+                a.1 + t.clamp(0., 1.) * (b.1 - a.1),
+            );
+            (c.0 - p.0).hypot(c.1 - p.1) <= SLACK
+        }
+        m => (0..m).all(|i| {
+            let (a, b) = (hull[i], hull[(i + 1) % m]);
+            cross(a, b, p) >= -SLACK * (b.0 - a.0).hypot(b.1 - a.1)
+        }),
     }
 }
