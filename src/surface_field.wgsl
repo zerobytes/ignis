@@ -1,5 +1,5 @@
 struct FieldVertex { p: vec4<f32>, n: vec4<f32> };
-struct FieldParams {metric:vec4<f32>,grid:vec4<u32>,color:vec4<f32>,levels:array<vec4<u32>,6>,profile:array<vec4<f32>,2>,transform:mat4x4<f32>,domain:vec4<u32>,shape:array<vec4<f32>,2>,gradient:vec4<f32>,wind:vec4<u32>,exclusion:vec4<u32>,clumps:array<vec4<f32>,3>,blade_light:vec4<f32>};
+struct FieldParams {metric:vec4<f32>,grid:vec4<u32>,color:vec4<f32>,levels:array<vec4<u32>,6>,profile:array<vec4<f32>,2>,transform:mat4x4<f32>,domain:vec4<u32>,shape:array<vec4<f32>,2>,gradient:vec4<f32>,wind:vec4<u32>,exclusion:vec4<u32>,clumps:array<vec4<f32>,3>,blade_light:vec4<f32>,waves:array<vec4<f32>,2>};
 struct BladeVertex {root:vec4<f32>,center:vec4<f32>};
 @group(1) @binding(0) var<storage,read> field_heights:array<f32>;
 @group(1) @binding(1) var<storage,read> field_vertices:array<FieldVertex>;
@@ -35,6 +35,25 @@ fn tuft_at(xz:vec2<f32>)->vec3<f32>{
     return vec3<f32>(centre,bitcast<f32>(id));
 }
 // Smooth value noise in [0,1] for dry and green patches.
+// Rolling gust fronts: value noise across and along the wind, periodic over
+// 64 wavelengths along it so the CPU can wrap the travelled distance.
+fn wave_hash(c:vec2<i32>)->f32{
+    let x=bitcast<u32>(((c.x%64)+64)%64);
+    return f32(field_hash(x*0x27d4eb2fu^bitcast<u32>(c.y)*0x165667b1u^field.domain.x^0x9e3779b9u)&65535u)/65535.0;
+}
+fn wave_noise(q:vec2<f32>)->f32{
+    let c=vec2<i32>(floor(q));let t=fract(q);let u=t*t*(3.0-2.0*t);
+    return mix(mix(wave_hash(c),wave_hash(c+vec2<i32>(1,0)),u.x),mix(wave_hash(c+vec2<i32>(0,1)),wave_hash(c+vec2<i32>(1,1)),u.x),u.y);
+}
+fn gust_wave(xz:vec2<f32>)->f32{
+    let d=field.waves[0].xy;
+    let along=(dot(xz,d)-field.waves[0].z)*field.waves[1].x;
+    let across=(d.x*xz.y-d.y*xz.x)*field.waves[1].x;
+    // Fronts are long across the wind and narrow along it; a finer octave
+    // (also periodic over 64 wavelengths) breaks them into gust cells.
+    let n=0.65*wave_noise(vec2<f32>(along,across*0.5))+0.35*wave_noise(vec2<f32>(along*2.0+17.0,across*1.3));
+    return smoothstep(0.38,0.78,n);
+}
 fn patch_noise(xz:vec2<f32>)->f32{
     var sum=0.0;var amp=0.5;var q=xz/field.clumps[1].z;
     for(var o=0;o<3;o+=1){
@@ -90,7 +109,7 @@ fn field_surface(block:vec4<u32>,vertex:u32,shadow:bool)->VertexOut{
     var normal=normalize(vec3<f32>(c*v.n.x-s*v.n.z,v.n.y,s*v.n.x+c*v.n.z));
     var color=field.color.xyz*(0.82+f32(h&255u)/255.0*0.30);
     var hidden=root.y < -900000.0;
-    var excluded=false;
+    var excluded=false;var wave_crest=0.0;
     if field.grid.w>0u {
         let aux=blade_vertices[level.x+vertex%level.y];
         var root_id=source;
@@ -160,7 +179,16 @@ fn field_surface(block:vec4<u32>,vertex:u32,shadow:bool)->VertexOut{
             position+=vec3<f32>(out_dir.x*k,-0.35*k*k/max(h,0.05),out_dir.y*k);
         }
         if field.wind.z>0u && !hidden && !excluded {
-            let bend=field_bend(xz);let h=max(position.y-base.y,0.0);
+            var bend=field_bend(xz);let h=max(position.y-base.y,0.0);
+            if field.waves[1].y>0.0 || field.waves[1].z>0.0 {
+                let crest=gust_wave(xz);
+                bend+=field.waves[0].xy*(field.waves[1].y*crest);
+                // Single blades flutter across the wind, harder in a gust.
+                let phase=f32(h2&1023u)/1023.0*6.2831853;
+                let flutter=field.waves[1].z*(0.4+crest)*sin(field.waves[0].w*(7.0+f32((h2>>10u)&7u))+phase)*h;
+                bend+=vec2<f32>(-field.waves[0].y,field.waves[0].x)*flutter;
+                wave_crest=crest;
+            }
             let compliance=clamp(h/0.9,0.0,1.0);
             position+=vec3<f32>(bend.x*h*compliance,-0.5*dot(bend,bend)*h*compliance*compliance,bend.y*h*compliance);
             normal.y-=dot(normal.xz,bend)*compliance*select(1.0,2.0,h<0.9);
@@ -190,6 +218,10 @@ fn field_surface(block:vec4<u32>,vertex:u32,shadow:bool)->VertexOut{
             let tone=0.88+f32(field_hash(tuft_id^0x3b9u)&255u)/255.0*0.24;
             color=mix(color*tone,field.clumps[2].xyz*mix(0.75,1.05,along),dry*mix(0.45,1.0,along));
         }
+        // A bent crest turns the blades' lit, paler side toward the sky.
+        let lift=clamp((position.y-base.y)/max(field.shape[0].y,0.05),0.0,1.0);
+        color*=1.0+field.waves[1].w*wave_crest*(0.4+0.6*lift);
+        color=mix(color,vec3<f32>(dot(color,vec3<f32>(0.3,0.5,0.2))),field.waves[1].w*wave_crest*0.25);
     }
     if excluded {position.y=-1000000.0;hidden=true;}
     if field.domain.y>0u {

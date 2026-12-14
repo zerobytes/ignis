@@ -163,6 +163,10 @@ pub struct CompiledField {
     modes: Vec<Mode>,
 }
 impl CompiledField {
+    /// The steady mean wind, before gusts, turbulence and events.
+    pub fn mean(&self) -> DVec3 {
+        DVec3::from_array(self.source.mean)
+    }
     pub fn new(source: &Field) -> Result<Self> {
         source.validate()?;
         let mut out = Self {

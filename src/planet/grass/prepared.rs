@@ -127,6 +127,7 @@ fn key(config: Config, source: [u8; 32]) -> Result<[u8; 32]> {
         blade_light: None,
         geometry_fade_meters: None,
         shadow_meters: None,
+        gust_waves: None,
         ..config
     };
     let mut digest = ring::digest::Context::new(&ring::digest::SHA256);

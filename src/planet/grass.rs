@@ -127,6 +127,33 @@ pub struct Config {
     /// farther, a blade's shadow is below a pixel and costs a full pass.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shadow_meters: Option<f32>,
+    /// Gust waves rolling across the field with the mean wind, and a flutter
+    /// of single blades. Needs the environment's wind; shading only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gust_waves: Option<GustWaves>,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GustWaves {
+    /// Spacing between wave fronts along the wind.
+    pub wavelength_meters: f32,
+    /// Extra lean at a wave crest, as tip offset per metre of blade height.
+    pub strength: f32,
+    /// Speed of the fronts as a multiple of the mean wind speed.
+    pub speed_gain: f32,
+    /// Tip flutter of single blades, metres per metre of height squared.
+    pub flutter: f32,
+    /// Brightening at a crest, where bent blades show their lit side (0..1).
+    pub sheen: f32,
+}
+impl GustWaves {
+    fn valid(&self) -> bool {
+        (1. ..=500.).contains(&self.wavelength_meters)
+            && (0. ..=2.).contains(&self.strength)
+            && (0. ..=4.).contains(&self.speed_gain)
+            && (0. ..=0.5).contains(&self.flutter)
+            && (0. ..=1.).contains(&self.sheen)
+    }
 }
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -189,6 +216,11 @@ impl Config {
         }
         if self.shadow_meters.is_some_and(|m| !(0. ..=1000.).contains(&m)) {
             return Err(invalid("Grass shadow distance requires 0..1000 m"));
+        }
+        if self.gust_waves.is_some_and(|g| !g.valid()) {
+            return Err(invalid(
+                "Grass gust waves require wavelength 1..500 m, strength 0..2, speed gain 0..4, flutter 0..0.5 and sheen 0..1",
+            ));
         }
         if self.clumps.is_some_and(|c| !c.valid()) {
             return Err(invalid(
