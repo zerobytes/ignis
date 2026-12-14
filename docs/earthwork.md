@@ -188,6 +188,16 @@ bodies and links for the machine, a tool on the bucket or blade, and
 `unload` where the bucket tips. `inspect` lists each tool with its body, whether
 the body exists and the load per material.
 
+## Editor
+
+The editor's **Terreno escavável…** window (top bar) shows each site's
+settling columns, changed chunks, water volume, erosion totals, material
+volumes and tools, edits the document as a form built from its schema and
+composes actions the same way. *Aplicar* sends `replace`, *Gravar na cena*
+`bake`, *Remover* an empty `replace` and *Aplicar ações* `act`, the same
+`earthwork` operations MCP clients send; document changes need the scene
+paused.
+
 ## Saves
 
 Native checkpoints (version 7) store each site's changed chunks with their
@@ -232,7 +242,6 @@ Release build, Apple M-series, `inspect_performance` and profiled `capture`
   `act` on the running ground is not recorded: exporting a replay after one is
   refused (reset first). The replay check compares bodies and actors, not the
   ground itself.
-- No editor panel yet: MCP and the dispatcher only.
 - Surface detail is procedural (no image textures); water is flat colour.
 - Water has no waves or foam; erosion carries one material per column.
 - A tool works by shape, not by contact force: it does not slow its body or
