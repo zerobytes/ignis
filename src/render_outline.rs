@@ -213,6 +213,7 @@ impl Outline {
         width: u32,
         height: u32,
         vp: Mat4,
+        mut timing: Option<&mut crate::render::gpu_timing::Timing>,
     ) {
         if self.positions.is_empty() {
             return;
@@ -271,7 +272,7 @@ impl Outline {
                     stencil_ops: None,
                 }),
                 occlusion_query_set: None,
-                timestamp_writes: None,
+                timestamp_writes: timing.as_deref_mut().map(|t| t.pass("outline_mask")),
             });
             p.set_pipeline(&self.mask_pipeline);
             p.set_bind_group(0, &self.camera_group, &[]);
@@ -291,7 +292,7 @@ impl Outline {
             })],
             depth_stencil_attachment: None,
             occlusion_query_set: None,
-            timestamp_writes: None,
+            timestamp_writes: timing.map(|t| t.pass("outline_edge")),
         });
         p.set_pipeline(&self.edge_pipeline);
         p.set_bind_group(0, group, &[]);

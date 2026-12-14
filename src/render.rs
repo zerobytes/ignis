@@ -536,6 +536,37 @@ impl GeometryCache {
     }
 }
 
+const SCENE_BOXES: u16 = 1;
+const SCENE_EARTHWORK: u16 = 2;
+const SCENE_INSTANCES: u16 = 4;
+const SCENE_SURFACES: u16 = 8;
+const SCENE_COLLECTIVE: u16 = 16;
+const SCENE_ATMOSPHERE: u16 = 32;
+const SCENE_IMPOSTORS: u16 = 64;
+const SCENE_GUIDES: u16 = 128;
+const SCENE_ALL: u16 = u16::MAX;
+/// Timestamp label of one part of the split scene pass.
+fn scene_part_label(part: u16) -> &'static str {
+    match part {
+        SCENE_BOXES => "scene_boxes",
+        SCENE_EARTHWORK => "scene_earthwork",
+        SCENE_INSTANCES => "scene_instances",
+        SCENE_SURFACES => "scene_surface_fields",
+        SCENE_COLLECTIVE => "scene_collective_lod",
+        SCENE_ATMOSPHERE => "scene_atmosphere",
+        SCENE_IMPOSTORS => "scene_impostors",
+        _ => "scene_guides",
+    }
+}
+/// GPU and CPU times of one benchmark frame.
+pub struct BenchmarkDraw {
+    /// CPU time of preparation and encoding up to submission.
+    pub cpu_ms: f64,
+    /// From the start of preparation to GPU completion.
+    pub wall_ms: f64,
+    /// GPU milliseconds of each timed pass.
+    pub passes: Vec<(&'static str, f64)>,
+}
 #[derive(PartialEq)]
 struct ShadowCache {
     projection: [u32; 16],
@@ -557,6 +588,10 @@ pub struct Renderer {
     scene_format: wgpu::TextureFormat,
     quality: Option<crate::render_quality::Quality>,
     gpu_timing: Option<gpu_timing::Timing>,
+    /// Benchmark only: one scene pass per part, for per-part timestamps.
+    scene_breakdown: bool,
+    /// Offscreen target kept between benchmark frames.
+    benchmark_target: Option<(u32, u32, wgpu::TextureView)>,
     pipeline: wgpu::RenderPipeline,
     inspection_pipeline: Option<wgpu::RenderPipeline>,
     /// Scene pipeline without material evaluation, forward and reversed depth.
@@ -1281,6 +1316,8 @@ impl Renderer {
         let gpu_timing = timed.then(|| gpu_timing::Timing::new(&device));
         let mut renderer = Self {
             gpu_timing,
+            scene_breakdown: false,
+            benchmark_target: None,
             environment,
             material_buffer,
             procedural_buffer,
@@ -2532,80 +2569,128 @@ impl Renderer {
             }
         }
 
+        let scene_depth_store = if soft
+            || screen_obscurance
+            || transparent_draw_units > 0
+            || scene.selection.is_some()
+            || scene.selection_mesh.is_some()
         {
+            wgpu::StoreOp::Store
+        } else {
+            wgpu::StoreOp::Discard
+        };
+        let scene_guides =
+            guide_count > 0 && !soft && !screen_obscurance && transparent_draw_units == 0;
+        // One scene pass; the benchmark breakdown splits it into one pass per
+        // non-empty part so each part gets its own timestamps.
+        let segments: Vec<(u16, &'static str)> = if self.scene_breakdown {
+            [
+                (SCENE_BOXES, !self.visibility.box_camera.is_empty()),
+                (SCENE_EARTHWORK, self.earthwork.drawn()),
+                (SCENE_INSTANCES, true),
+                (
+                    SCENE_SURFACES,
+                    self.surface_field.is_some() || self.planet_grass.is_some(),
+                ),
+                (SCENE_COLLECTIVE, self.collective.is_some() && !reverse),
+                (SCENE_ATMOSPHERE, atmosphere.is_some()),
+                (SCENE_IMPOSTORS, self.object_impostor.is_some()),
+                (SCENE_GUIDES, scene_guides),
+            ]
+            .into_iter()
+            .filter(|(_, present)| *present)
+            .map(|(part, _)| (part, scene_part_label(part)))
+            .collect()
+        } else {
+            vec![(SCENE_ALL, "scene")]
+        };
+        let camera_pipeline = if ordinary_reverse {
+            self.inspection_pipeline.as_ref().unwrap()
+        } else {
+            &self.pipeline
+        };
+        let segment_count = segments.len();
+        for (index, (parts, label)) in segments.into_iter().enumerate() {
+            let first = index == 0;
+            let last = index + 1 == segment_count;
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("scene"),
+                label: Some(label),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view: &scene_view,
                     resolve_target: None,
                     depth_slice: None,
                     ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color {
-                            r: 0.018,
-                            g: 0.027,
-                            b: 0.045,
-                            a: 1.,
-                        }),
+                        load: if first {
+                            wgpu::LoadOp::Clear(wgpu::Color {
+                                r: 0.018,
+                                g: 0.027,
+                                b: 0.045,
+                                a: 1.,
+                            })
+                        } else {
+                            wgpu::LoadOp::Load
+                        },
                         store: wgpu::StoreOp::Store,
                     },
                 })],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                     view: &self.depth.as_ref().unwrap().2,
                     depth_ops: Some(wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(if reverse { 0. } else { 1. }),
-                        store: if soft
-                            || screen_obscurance
-                            || transparent_draw_units > 0
-                            || scene.selection.is_some()
-                            || scene.selection_mesh.is_some()
-                        {
-                            wgpu::StoreOp::Store
+                        load: if first {
+                            wgpu::LoadOp::Clear(if reverse { 0. } else { 1. })
                         } else {
-                            wgpu::StoreOp::Discard
+                            wgpu::LoadOp::Load
+                        },
+                        store: if last {
+                            scene_depth_store
+                        } else {
+                            wgpu::StoreOp::Store
                         },
                     }),
                     stencil_ops: None,
                 }),
                 occlusion_query_set: None,
-                timestamp_writes: self.gpu_timing.as_mut().map(|t| t.pass("scene")),
+                timestamp_writes: self.gpu_timing.as_mut().map(|t| t.pass(label)),
             });
-            let camera_pipeline = if ordinary_reverse {
-                self.inspection_pipeline.as_ref().unwrap()
-            } else {
-                &self.pipeline
-            };
             pass.set_pipeline(camera_pipeline);
             pass.set_bind_group(0, &self.bind_group, &[]);
             pass.set_vertex_buffer(0, self.vertex_buffer.slice(..));
-            for range in &self.visibility.box_camera {
-                pass.draw(range.clone(), 0..1);
+            if parts & SCENE_BOXES != 0 {
+                for range in &self.visibility.box_camera {
+                    pass.draw(range.clone(), 0..1);
+                }
             }
-            if self.earthwork.drawn() {
+            if parts & SCENE_EARTHWORK != 0 && self.earthwork.drawn() {
                 pass.set_pipeline(&self.earthwork_pipeline[usize::from(ordinary_reverse)]);
                 self.earthwork.draw(&mut pass);
                 pass.set_pipeline(camera_pipeline);
             }
-            self.instanced.draw(
-                &mut pass,
-                crate::render_instances::Pass::Opaque,
-                camera_pipeline,
-                &self.distant_pipeline,
-                &self.mesh_buffer,
-                &self.distant_buffer,
-                &self.distant_index_buffer,
-            );
-            if let Some(field) = &self.surface_field {
-                field.draw(&mut pass, &self.bind_group, false);
+            if parts & SCENE_INSTANCES != 0 {
+                self.instanced.draw(
+                    &mut pass,
+                    crate::render_instances::Pass::Opaque,
+                    camera_pipeline,
+                    &self.distant_pipeline,
+                    &self.mesh_buffer,
+                    &self.distant_buffer,
+                    &self.distant_index_buffer,
+                );
             }
-            if let Some((_, _, field)) = &self.planet_grass {
-                field.draw(&mut pass, &self.bind_group, false);
+            if parts & SCENE_SURFACES != 0 {
+                if let Some(field) = &self.surface_field {
+                    field.draw(&mut pass, &self.bind_group, false);
+                }
+                if let Some((_, _, field)) = &self.planet_grass {
+                    field.draw(&mut pass, &self.bind_group, false);
+                }
             }
-            if let Some(gpu) = &self.collective
+            if parts & SCENE_COLLECTIVE != 0
+                && let Some(gpu) = &self.collective
                 && !reverse
             {
                 gpu.draw(&mut pass, &self.bind_group);
             }
-            if atmosphere.is_some() {
+            if parts & SCENE_ATMOSPHERE != 0 && atmosphere.is_some() {
                 pass.set_pipeline(if reverse {
                     &self.atmosphere_reverse
                 } else {
@@ -2613,10 +2698,12 @@ impl Renderer {
                 });
                 pass.draw(0..3, 0..1);
             }
-            if let Some(objects) = &self.object_impostor {
+            if parts & SCENE_IMPOSTORS != 0
+                && let Some(objects) = &self.object_impostor
+            {
                 objects.draw(&mut pass, &self.bind_group);
             }
-            if guide_count > 0 && !soft && !screen_obscurance && transparent_draw_units == 0 {
+            if parts & SCENE_GUIDES != 0 && scene_guides {
                 pass.set_pipeline(&self.guide_pipeline);
                 pass.set_vertex_buffer(0, self.guide_buffer.slice(..));
                 pass.draw(0..guide_count as u32, 0..1);
@@ -2635,7 +2722,8 @@ impl Renderer {
                     .map(|t| t.pass("occlusion_composite")),
             );
         }
-        self.atmosphere_edges.draw(&mut encoder, &composed_view);
+        self.atmosphere_edges
+            .draw(&mut encoder, &composed_view, self.gpu_timing.as_mut());
         if let Some(layers) = self.transparency.layers() {
             let attachments: [_; 3] = std::array::from_fn(|i| {
                 Some(wgpu::RenderPassColorAttachment {
@@ -2679,7 +2767,8 @@ impl Renderer {
                 self.earthwork.draw_water(&mut pass);
             }
         }
-        self.transparency.composite(&mut encoder, view);
+        self.transparency
+            .composite(&mut encoder, view, self.gpu_timing.as_mut());
         if (soft || screen_obscurance || transparent_draw_units > 0) && guide_count > 0 {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("sharp diagnostic overlays"),
@@ -2718,9 +2807,10 @@ impl Renderer {
             width,
             height,
             vp,
+            self.gpu_timing.as_mut(),
         );
         if let Some(quality) = &self.quality {
-            quality.draw(&mut encoder, output_view);
+            quality.draw(&mut encoder, output_view, self.gpu_timing.as_mut());
         }
         self.queue.submit([encoder.finish()]);
         if let Some(cache) = next_shadow_cache {
@@ -2792,6 +2882,142 @@ impl Renderer {
                 objects.draw_shadow(&mut pass, &self.shadow_bind_group);
             }
         }
+    }
+    /// One benchmark frame: drawn into a kept offscreen target without
+    /// readback, fenced, then its pass timestamps read. Needs a profiled
+    /// renderer; `breakdown` splits the scene pass into its parts.
+    pub fn benchmark_draw(
+        &mut self,
+        scene: &RenderFrame,
+        width: u32,
+        height: u32,
+        breakdown: bool,
+    ) -> Result<BenchmarkDraw> {
+        anyhow::ensure!(
+            self.gpu_timing.is_some(),
+            "Benchmark needs an adapter with timestamp queries"
+        );
+        anyhow::ensure!(
+            (64..=4096).contains(&width) && (64..=4096).contains(&height),
+            "Benchmark dimensions must be in [64,4096]"
+        );
+        if self
+            .benchmark_target
+            .as_ref()
+            .is_none_or(|(w, h, _)| *w != width || *h != height)
+        {
+            let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("benchmark target"),
+                size: wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: self.format,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                view_formats: &[],
+            });
+            self.benchmark_target =
+                Some((width, height, texture.create_view(&Default::default())));
+        }
+        let view = self.benchmark_target.as_ref().unwrap().2.clone();
+        self.scene_breakdown = breakdown;
+        let started = std::time::Instant::now();
+        let drawn = self.draw(scene, &view, width, height);
+        let cpu_ms = started.elapsed().as_secs_f64() * 1000.;
+        self.scene_breakdown = false;
+        drawn?;
+        self.device.poll(wgpu::PollType::Wait {
+            submission_index: None,
+            timeout: Some(std::time::Duration::from_secs(30)),
+        })?;
+        let wall_ms = started.elapsed().as_secs_f64() * 1000.;
+        let passes = self
+            .gpu_timing
+            .as_ref()
+            .unwrap()
+            .read_passes(&self.device, &self.queue)?;
+        Ok(BenchmarkDraw {
+            cpu_ms,
+            wall_ms,
+            passes,
+        })
+    }
+    /// Work counters of the passes of the last draw at `width`x`height`,
+    /// keyed by timestamp label. Triangle and instance counts are the CPU
+    /// selection; GPU culling may draw fewer.
+    pub fn pass_counters(&self, scene: &RenderFrame, width: u32, height: u32) -> serde_json::Value {
+        use serde_json::json;
+        let pixels = u64::from(width) * u64::from(height);
+        let color = u64::from(self.scene_format.target_pixel_byte_cost().unwrap_or(4));
+        let output = u64::from(self.format.target_pixel_byte_cost().unwrap_or(4));
+        let stats = &self.instanced.stats;
+        let mesh_triangles = (stats.detailed_triangles + stats.cheap_triangles + stats.minimal_triangles) as u64
+            + (self.mesh_vertices.len() / 3) as u64
+            + (self.distant.indices.len() / 3) as u64;
+        let box_triangles = self.visibility.stats.camera_boxes as u64 * 12;
+        let earthwork_triangles = self.earthwork.stats.drawn_vertices as u64 / 3;
+        let surface_triangles = self
+            .surface_field
+            .iter()
+            .chain(self.planet_grass.iter().map(|(_, _, f)| f))
+            .map(|f| f.stats.triangles as u64)
+            .sum::<u64>();
+        let collective_triangles = self
+            .collective
+            .as_ref()
+            .map_or(0, |c| c.stats.quad_triangles as u64);
+        let raster = |triangles: u64, instances: u64, draws: u64| {
+            json!({"kind":"raster","pixels":pixels,"color_bytes_per_pixel":color,"depth_bytes_per_pixel":4,
+                "triangles":triangles,"instances":instances,"draws":draws})
+        };
+        let fullscreen = |pixels: u64, write: u64, read: u64| {
+            json!({"kind":"fullscreen","pixels":pixels,"color_bytes_per_pixel":write,"sampled_bytes_per_pixel":read,"triangles":1,"draws":1})
+        };
+        let shadow_pixels = u64::from(self.shadow_map.0) * u64::from(self.shadow_map.0);
+        let shadow = json!({"kind":"depth_only","pixels":shadow_pixels,"color_bytes_per_pixel":0,"depth_bytes_per_pixel":4,
+            "triangles":mesh_triangles + self.visibility.stats.shadow_boxes as u64 * 12 + earthwork_triangles,
+            "instances":self.visibility.stats.shadow_mesh_instances,"draws":stats.draw_calls});
+        let compute = |items: u64| json!({"kind":"compute","work_items":items});
+        let all = mesh_triangles + box_triangles + earthwork_triangles + surface_triangles + collective_triangles;
+        json!({
+            "scene": raster(all, stats.instances as u64, stats.draw_calls as u64 + self.visibility.box_camera.len() as u64),
+            "scene_boxes": raster(box_triangles, self.visibility.stats.camera_boxes as u64, self.visibility.box_camera.len() as u64),
+            "scene_earthwork": raster(earthwork_triangles, 0, self.earthwork.stats.drawn_by_level.iter().sum::<usize>() as u64),
+            "scene_instances": raster(mesh_triangles, stats.instances as u64, stats.draw_calls as u64),
+            "scene_surface_fields": raster(surface_triangles, 0, 1),
+            "scene_collective_lod": raster(collective_triangles, self.collective.as_ref().map_or(0, |c| c.stats.selected_objects as u64), 1),
+            "scene_atmosphere": fullscreen(pixels, color, 4),
+            "scene_impostors": raster(0, 0, 1),
+            "scene_guides": raster(self.guides.vertices.len() as u64 / 3, 0, 1),
+            "shadow": shadow, "shadow_static": shadow, "shadow_dynamic": shadow,
+            "transparency": json!({"kind":"raster","pixels":pixels,"color_bytes_per_pixel":24,"depth_bytes_per_pixel":4,
+                "triangles":0,"draws":self.instanced.transparent_draw_units(),"particles":scene.particles.samples.len()}),
+            "transparency_composite": fullscreen(pixels, output, 24 + color),
+            "guides": raster(self.guides.vertices.len() as u64 / 3, 0, 1),
+            "occlusion_mask": fullscreen(pixels.div_ceil(4), 1, 4 + color),
+            "occlusion_composite": fullscreen(pixels, color, color + 1),
+            "edge_finish_horizontal": fullscreen(pixels, color, color + 4),
+            "edge_finish_vertical": fullscreen(pixels, color, color + 4),
+            "outline_mask": raster(0, 0, 1),
+            "outline_edge": fullscreen(pixels, output, 1),
+            "hdr_resolve": fullscreen(pixels, output, 8),
+            "occlusion_depth": json!({"kind":"depth_only","pixels":pixels.div_ceil(16),"depth_bytes_per_pixel":4,"triangles":stats.occluder_work_budget_triangles}),
+            "occlusion_reduce": compute(pixels.div_ceil(16)),
+            "occlusion_coarse": compute(pixels.div_ceil(256)),
+            "occlusion_hiz": compute(pixels.div_ceil(256)),
+            "occlusion_instances": compute(stats.instances as u64),
+            "hierarchy_dispatch": compute(1),
+            "hierarchy_traverse": compute(stats.instances as u64),
+            "hierarchy_prefix": compute(1),
+            "hierarchy_emit": compute(stats.instances as u64),
+            "surface_select": compute(surface_triangles / 2),
+            "surface_prefix": compute(surface_triangles / 2),
+            "surface_scatter": compute(surface_triangles / 2),
+        })
     }
     /// Blocks for diagnostic results only when explicitly called.
     /// The sum covers named render passes, excluding auxiliary compute,

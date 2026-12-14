@@ -162,7 +162,12 @@ impl Transparency {
     pub fn layers(&self) -> Option<&[wgpu::TextureView; 3]> {
         self.targets.as_ref().map(|t| &t.layers)
     }
-    pub fn composite(&self, encoder: &mut wgpu::CommandEncoder, output: &wgpu::TextureView) {
+    pub fn composite(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        output: &wgpu::TextureView,
+        timing: Option<&mut crate::render::gpu_timing::Timing>,
+    ) {
         let (Some(gpu), Some(t)) = (&self.gpu, &self.targets) else {
             return;
         };
@@ -178,7 +183,7 @@ impl Transparency {
                 },
             })],
             depth_stencil_attachment: None,
-            timestamp_writes: None,
+            timestamp_writes: timing.map(|t| t.pass("transparency_composite")),
             occlusion_query_set: None,
         });
         pass.set_pipeline(&gpu.pipeline);

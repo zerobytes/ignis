@@ -55,6 +55,10 @@ impl TickProfile {
         self.total_tick += sum;
         self.peak_tick = self.peak_tick.max(sum);
     }
+    /// Nanoseconds of each phase in the last tick, in `PHASES` order.
+    pub fn last_ns(&self) -> [u64; N] {
+        self.last
+    }
     pub fn reset(&mut self) {
         *self = Self::default();
     }
