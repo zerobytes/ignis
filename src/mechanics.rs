@@ -22,6 +22,8 @@ pub const SCENE_VERSION: u32 = 140;
 pub const LINKS_SCENE_VERSION: u32 = 142;
 /// Cylinders, belts and link motors (vehicles and arms) require this scene version.
 pub const TRACTION_SCENE_VERSION: u32 = 152;
+/// Scene version that adds construction pieces held up by structural support.
+pub const STRUCTURE_SCENE_VERSION: u32 = 154;
 pub const MAX_MEDIA: usize = 32;
 pub const MAX_TEMPLATES: usize = 64;
 pub const MAX_BODIES: usize = 256;
@@ -295,8 +297,49 @@ pub struct BodyTemplate {
     /// the `belt` action.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub belt: Option<Belt>,
+    /// A construction piece (scene 154): see [`Piece`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub piece: Option<Piece>,
 }
 
+/// A construction piece: a wall, column, beam, slab or stair. It stays fixed
+/// while a chain of touching pieces ties it to the ground, falls (turns
+/// dynamic) when it loses that support and breaks when it carries more than
+/// it can. Every body touches pieces unless their template names groups. Support
+/// is 1 on a foundation that touches the ground and drops by a loss for each
+/// piece crossed, more sideways (a beam, a slab) than upward (a column, a
+/// wall); load is the piece's mass plus what rests on it, passed down to the
+/// pieces that support it.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Piece {
+    /// Support lost reaching this piece from one beside it, (0, 1].
+    #[serde(default = "piece_horizontal")]
+    pub horizontal_loss: f32,
+    /// Support lost reaching this piece from one under it, (0, 1].
+    #[serde(default = "piece_vertical")]
+    pub vertical_loss: f32,
+    /// The piece falls below this support, 0..1.
+    #[serde(default = "piece_min")]
+    pub min_support: f32,
+    /// Most mass the piece carries (its own, what rests on it and what the
+    /// pieces it holds up pass down), kg; above it the piece breaks and is
+    /// removed. None: unlimited.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capacity_kg: Option<f32>,
+    /// It may stand on the ground (terrain, earthwork, fixed scene bodies).
+    #[serde(default)]
+    pub foundation: bool,
+}
+fn piece_horizontal() -> f32 {
+    0.25
+}
+fn piece_vertical() -> f32 {
+    0.05
+}
+fn piece_min() -> f32 {
+    0.1
+}
 /// A running surface: the direction, in the body's frame, its contacts are
 /// driven along at the belt's speed (a track's ground side runs backwards
 /// as the vehicle moves forwards).
@@ -598,6 +641,10 @@ pub enum EventKind {
     Detached,
     LinkTension,
     LinkBroke,
+    /// A construction piece lost its support and fell (`value` is the
+    /// support), or carried more than its capacity and broke (`value` is the
+    /// load, kg; the piece is removed).
+    Collapsed,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
@@ -682,6 +729,7 @@ impl Document {
             || self.version < 2 && self.uses_links()
             || self.uses_links() && scene.version < LINKS_SCENE_VERSION
             || self.uses_traction() && scene.version < TRACTION_SCENE_VERSION
+            || self.uses_structure() && scene.version < STRUCTURE_SCENE_VERSION
             || !bounded(self.air_density, 0., 20.)
             || !(1..=64).contains(&self.rope_substeps)
             || self.media.len() > MAX_MEDIA
@@ -739,9 +787,16 @@ impl Document {
                         || !b.axis.iter().all(|v| v.is_finite())
                         || glam::Vec3::from(b.axis).length() < 0.1
                 })
+                || t.piece.is_some_and(|p| {
+                    t.representation == Representation::Point
+                        || !(p.horizontal_loss > 0. && p.horizontal_loss <= 1.)
+                        || !(p.vertical_loss > 0. && p.vertical_loss <= 1.)
+                        || !bounded(p.min_support, 0., 1.)
+                        || p.capacity_kg.is_some_and(|c| !bounded(c, 0.001, 1e9))
+                })
             {
                 return Err(invalid(format!(
-                    "Body template {}: unique ID, shape 0.001..50m, mass>0, restitution0..1, gravity ±10, drag0..10; point bodies cannot stick or run a belt; a belt axis is not zero",
+                    "Body template {}: unique ID, shape 0.001..50m, mass>0, restitution0..1, gravity ±10, drag0..10; point bodies cannot stick, run a belt or be a piece; a belt axis is not zero; a piece's losses are in (0, 1], min support 0..1, capacity 0.001..1e9 kg",
                     t.id
                 )));
             }

@@ -503,6 +503,9 @@ impl super::Document {
             || self.body_templates.iter().any(|t| t.collision.is_some())
     }
     /// Cylinders, belts or link motors (scene 152).
+    pub fn uses_structure(&self) -> bool {
+        self.body_templates.iter().any(|t| t.piece.is_some())
+    }
     pub fn uses_traction(&self) -> bool {
         self.body_templates.iter().any(|t| {
             t.belt.is_some() || matches!(t.shape, super::Shape::Cylinder { .. })

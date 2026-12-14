@@ -18,6 +18,8 @@ mod flight;
 mod links;
 #[path = "mechanics_portable.rs"]
 mod portable;
+#[path = "mechanics_structure.rs"]
+mod structure;
 pub(crate) use collision::ContactFilter;
 pub(crate) use flight::{Flight, Homing};
 pub(crate) use links::{Carried, Instance, Link};
@@ -53,6 +55,9 @@ pub(crate) struct Body {
     /// Belt surface speed, m/s along the template's belt axis.
     #[serde(default)]
     pub(super) belt: f32,
+    /// A construction piece that lost its support and fell (now dynamic).
+    #[serde(default)]
+    pub(super) fallen: bool,
     fuse_fired: bool,
     resting: bool,
     stuck: Option<Stuck>,
@@ -125,6 +130,9 @@ pub(crate) struct Runtime {
     /// Guided flight of point bodies thrown by programs, by body ID.
     #[serde(default)]
     pub flights: std::collections::BTreeMap<String, Flight>,
+    /// Support and load of construction pieces.
+    #[serde(default)]
+    pub structure: structure::Structure,
 }
 
 /// Binding of a rope particle to something outside the rope.
@@ -369,6 +377,8 @@ impl Simulation {
         ignore: Option<RigidBodyHandle>,
         fixed: bool,
     ) {
+        // Construction pieces stand fixed until they lose their support.
+        let fixed = fixed || self.mechanics.document.body_templates[template].piece.is_some();
         let (handle, collider) = if self.mechanics.document.body_templates[template].representation
             == Representation::Rigid
         {
@@ -389,6 +399,7 @@ impl Simulation {
             media: 0,
             water: false,
             belt: 0.,
+            fallen: false,
             fuse_fired: false,
             resting: false,
             stuck: None,
@@ -1573,6 +1584,7 @@ impl Simulation {
         }
         self.links_after_step(tick);
         self.remove_mechanics(tick);
+        self.structure_after_step(tick);
     }
 
     fn collider_label(
@@ -1879,7 +1891,8 @@ impl Simulation {
             "pending_actions":self.mechanics.pending.len(),"last_event":self.mechanics.sequence,
             "retained_events":self.mechanics.events.len(),"dropped_events":self.mechanics.dropped,
             "links":self.inspect_links(),"instances":self.mechanics.instances.iter().map(|i|json!({"id":i.id,"assembly":document.assemblies[i.assembly].id,"bodies":i.bodies})).collect::<Vec<_>>(),
-            "excluded_contact_pairs":self.mechanics.contact_filter.len(),"carried":self.mechanics.carried.iter().map(|c|json!({"entity":c.entity,"instigator":c.instigator})).collect::<Vec<_>>()})
+            "excluded_contact_pairs":self.mechanics.contact_filter.len(),"carried":self.mechanics.carried.iter().map(|c|json!({"entity":c.entity,"instigator":c.instigator})).collect::<Vec<_>>(),
+            "structure":self.inspect_structure()})
     }
 }
 
