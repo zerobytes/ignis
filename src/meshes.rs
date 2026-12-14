@@ -1512,6 +1512,9 @@ pub struct HairMotions {
 struct HairMotion {
     points: Vec<Vec3>,
     previous: Vec<Vec3>,
+    /// Skeleton segment nearest each point when the motion started: the
+    /// strand may swing away from it but not toward it (into the body).
+    bone: Vec<u16>,
     seen: u64,
 }
 #[derive(Default)]
@@ -2431,7 +2434,23 @@ impl Frame {
         if asset.material.hair.is_some()
             && let Some(actor) = self.hair_actor
         {
-            self.swing_hair(asset, asset_index as usize, actor, positions);
+            // Bone segments in world space, for keeping strands out of the body.
+            let segments: Vec<(Vec3, Vec3)> = asset
+                .rig
+                .as_ref()
+                .map(|rig| {
+                    rig.bones
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(i, b)| {
+                            let parent = b.parent? as usize;
+                            let at = |j: usize| sk.posed.get(j).map(|m| world.transform_point3(m.w_axis.truncate()));
+                            Some((at(parent)?, at(i)?))
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            self.swing_hair(asset, asset_index as usize, actor, positions, &segments);
         }
         let smooth = asset.shading == Shading::Smooth;
         normals.resize(asset.geometry.positions.len(), Vec3::ZERO);
@@ -2512,19 +2531,34 @@ impl Frame {
     /// shape loosely, more at the root than at the tip, keeps its segment
     /// lengths, and carries momentum, so hair lags and swings when the body
     /// moves. Presentation only; simulation state is untouched.
-    fn swing_hair(&mut self, asset: &Asset, key: usize, actor: u64, positions: &mut [[f32; 3]]) {
+    fn swing_hair(
+        &mut self,
+        asset: &Asset,
+        key: usize,
+        actor: u64,
+        positions: &mut [[f32; 3]],
+        segments: &[(Vec3, Vec3)],
+    ) {
+        let closest = |k: usize, p: Vec3| -> Vec3 {
+            let (a, b) = segments[k];
+            let ab = b - a;
+            a + ab * ((p - a).dot(ab) / ab.length_squared().max(1e-12)).clamp(0., 1.)
+        };
         let layout = self.hair_strands(asset);
         let points: usize = layout.iter().map(|s| s.1 as usize).sum();
         let clock = self.hair_motion.clock;
         let motion = self.hair_motion.strands.entry((actor, key)).or_insert_with(|| HairMotion {
             points: Vec::new(),
             previous: Vec::new(),
+            bone: Vec::new(),
             seen: clock,
         });
         let fresh = motion.points.len() != points;
         motion.seen = clock;
         if fresh {
             motion.points.clear();
+            motion.previous.clear();
+            motion.bone.clear();
         }
         let gravity = Vec3::new(0., -9.81 / 3600., 0.);
         let mut at = 0;
@@ -2541,6 +2575,14 @@ impl Frame {
                     if fresh {
                         motion.points.push(centre(s));
                         motion.previous.push(centre(s));
+                        let nearest = (0..segments.len())
+                            .min_by(|a, b| {
+                                closest(*a, centre(s))
+                                    .distance_squared(centre(s))
+                                    .total_cmp(&closest(*b, centre(s)).distance_squared(centre(s)))
+                            })
+                            .unwrap_or(0);
+                        motion.bone.push(nearest as u16);
                     } else {
                         motion.points[at + s as usize] = centre(s);
                         motion.previous[at + s as usize] = centre(s);
@@ -2564,6 +2606,17 @@ impl Frame {
                 let base = motion.points[i - 1];
                 let length = centre(s).distance(centre(s - 1));
                 x = base + (x - base).normalize_or(target - base) * length;
+                // Never closer to the body than the groomed shape: drop the
+                // part of the swing that points into the nearest bone.
+                if let Some(&k) = motion.bone.get(i)
+                    && (k as usize) < segments.len()
+                {
+                    let out = (target - closest(k as usize, target)).normalize_or_zero();
+                    let inward = (x - target).dot(out);
+                    if inward < 0. {
+                        x -= out * inward;
+                    }
+                }
                 motion.points[i] = x;
                 let shift = (x - target).to_array();
                 for v in [(first + 2 * s) as usize, (first + 2 * s + 1) as usize] {

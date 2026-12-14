@@ -84,7 +84,8 @@ por fio) sobre ele mesmo e sobre a pele.
 
 - A transparência é ordenada só aproximadamente: atrás de muitas camadas de
   cabelo, o que está mais atrás (uma orelha) ainda aparece um pouco.
-- No balanço não há colisão com o corpo nem entre fios; um movimento brusco
-  pode atravessar o ombro.
+- No balanço, cada ponto do fio guarda o osso mais próximo de quando a
+  personagem apareceu e não chega mais perto dele que o penteado: o cabelo
+  abre para fora mas não entra no corpo. Não há colisão entre fios.
 - Barba curta (por fazer) ainda não fica boa como fio; deve virar uma sombra
   na pele.
