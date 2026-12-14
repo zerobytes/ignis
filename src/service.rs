@@ -796,7 +796,7 @@ impl Service {
                 self.validate_capture(path, *width, *height)?;
                 let prepared = view.prepare(document, *width, *height)?;
                 if self.capture_renderer.is_none() {
-                    let instance = wgpu::Instance::new(&Default::default());
+                    let instance = crate::render::instance();
                     self.capture_renderer = Some(pollster::block_on(Renderer::new(&instance,None)).map_err(|e| Error{code:"graphics_unavailable",message:e.to_string()})?);
                 }
                 let renderer = self.capture_renderer.as_ref().unwrap();
@@ -1102,9 +1102,6 @@ impl Service {
             } => {
                 if let Some(r) = relevance {
                     r.validate()?;
-                }
-                if !self.engine.scene.wind.is_empty() {
-                    return Err(invalid("Wind/free aerodynamic bodies are not yet replicated"));
                 }
                 if self.network_client.is_some() {
                     return Err(invalid("Disconnect the remote client before hosting"));
@@ -2053,7 +2050,7 @@ impl Service {
         height: u32,
     ) -> Result<Reply> {
         if self.profiled_renderer.is_none() {
-            let instance = wgpu::Instance::new(&Default::default());
+            let instance = crate::render::instance();
             self.profiled_renderer = Some(
                 pollster::block_on(Renderer::new_profiled(&instance, None)).map_err(|e| Error {
                     code: "graphics_unavailable",
@@ -2095,7 +2092,7 @@ impl Service {
         height: u32,
     ) -> Result<Reply> {
         if self.capture_renderer.is_none() {
-            let instance = wgpu::Instance::new(&Default::default());
+            let instance = crate::render::instance();
             self.capture_renderer = Some(
                 pollster::block_on(async {
                     if std::env::var("IGNIS_HORIZON_PROFILE").is_ok_and(|v| v == "1") {

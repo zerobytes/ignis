@@ -22,9 +22,9 @@ The current support half-width is 56m, fade starts at 3m, minimum fade end is 12
 
 ## Wind model and limits
 
-Medium wind uses the existing native `wind::CompiledField`: mean `[4.2, 0, 1.8]` m/s (about 4.57m/s), a 7.5s gust and eight advected divergence-free turbulence modes (RMS 0.7m/s, wavelengths 10–45m), anchored at the fixed clearing. Time comes from simulation ticks. Play advances it; Pause freezes it. The same deterministic field is available in both editor and game.
+The field is the scene's world wind (`Mundo.scene.json` `wind`; see [wind](wind.md#one-world-wind)): mean `[4.2, 0, 1.8]` m/s (about 4.57m/s), a 7.5s gust and eight advected divergence-free turbulence modes (RMS 0.7m/s, wavelengths 10–45m). Environment version 3 keeps only where it is anchored (`wind.origin`, the fixed clearing) and `wind.grass_response`. Time comes from simulation ticks. Play advances it; Pause freezes it. The same deterministic field is available in both editor and game.
 
-The grass renderer samples that field on a grid at spatial block corners, bilinearly interpolates a bounded bend response and deforms the native meshes. Grid samples occupy the tail of existing camera/shadow command buffers: no new storage binding or per-vertex trigonometric field evaluation is needed. Roots stay fixed. Coincident stem/spadix/spathe vertices use the same position-based deformation, preserving their attachment. Bounds include the wind displacement envelope. Cached samples are refreshed when field, time or resident grid origin changes.
+The grass reads the renderer's shared world wind grid (64x4x64 cells, 6 m apart, around the camera) at each blade root, applies a bounded bend response and deforms the native meshes. Roots stay fixed. Coincident stem/spadix/spathe vertices use the same position-based deformation, preserving their attachment. Bounds include the wind displacement envelope.
 
 This is an authored visual bending response to the native velocity field, not a calibrated beam/tissue dynamics solver. It does not push the player or activate full-tree XPBD/leaf dynamics. The complete ancestral tree remains static. No FPS improvement or artistic acceptance is inferred from compilation/resource preparation; its full geometry is intentionally retained for the user's review.
 

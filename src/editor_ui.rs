@@ -111,7 +111,7 @@ impl Graphics {
         ]
     }
     pub fn offscreen() -> anyhow::Result<Self> {
-        let instance = wgpu::Instance::new(&Default::default());
+        let instance = crate::render::instance();
         Ok(Self::new(pollster::block_on(Renderer::new(
             &instance, None,
         ))?))

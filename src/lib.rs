@@ -45,6 +45,7 @@ pub mod recognition;
 pub mod render;
 pub mod render_pipelines;
 mod render_transparency;
+mod render_wind;
 pub mod scenario;
 pub mod service;
 pub mod sound_attention;

@@ -1529,6 +1529,8 @@ pub struct Frame {
     /// Explicit finite planetary presentation; zero/absent retains legacy coverage.
     pub(crate) horizon_distance: Option<f32>,
     pub(crate) planet_grass: Option<crate::planet::grass::Frame>,
+    /// The world wind this frame samples into the shared GPU grid.
+    pub(crate) wind: Option<crate::wind::grid::Source>,
     wind_residency: Vec<String>,
     wind_draws: Vec<usize>,
     // Aerodynamic draw indices are checked against their instance IDs.
