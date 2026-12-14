@@ -30,7 +30,7 @@ pub const MAX_NATURES: usize = 128;
 pub const MAX_BARS: usize = 64;
 pub const MAX_PROFILES: usize = 64;
 pub const MAX_PROFILE_BARS: usize = 16;
-pub const MAX_HOLDERS: usize = 1024;
+pub const MAX_HOLDERS: usize = 4096;
 pub const MAX_RULES: usize = 64;
 pub const MAX_EMITTERS: usize = 16;
 pub const MAX_COMPONENTS: usize = 16;
@@ -41,7 +41,7 @@ pub const MAX_STAGES: usize = 16;
 /// Reflection chains stop at this depth (packet budget).
 pub const MAX_DEPTH: u8 = 4;
 /// Packets resolved per tick; extra emissions are dropped and counted.
-pub const MAX_PACKETS_PER_TICK: usize = 256;
+pub const MAX_PACKETS_PER_TICK: usize = 2048;
 pub const RECEIPTS: usize = 256;
 pub const EVENTS: usize = 1024;
 pub const LIMIT: i64 = crate::targeting::LIMIT;
@@ -999,7 +999,7 @@ impl Compiled {
             || d.holders.len() > MAX_HOLDERS
         {
             return Err(invalid(
-                "Influence version1..5 (armor needs 2, template holders 3, scale 4, breaks 5), natures<=128, bars<=64, profiles<=64, holders<=1024",
+                "Influence version1..5 (armor needs 2, template holders 3, scale 4, breaks 5), natures<=128, bars<=64, profiles<=64, holders<=4096",
             ));
         }
         // Natures: unique, dotted, parents registered first.

@@ -34,7 +34,7 @@ Sem navmesh universal ou planejamento pesado para128unidades simultâneas promet
 ## Implementação e revisão depois do código
 
 Scene96/replay106/protocolo3; Scene.npc_capacity/SetNpcCapacity e operação de lote.
-Default8 preserva cenas antigas; opt-in1..128 com total<=1024/reserva real e4096entidades.
+Default8 preserva cenas antigas; opt-in 1..2048 (era 1..128) com total de jogadores e NPCs <= 4096 (era 1024) e 4096 entidades. Ver [escala de entidades](#escala-de-entidades-14-de-dezembro-de-2026).
 Gerador target_alive pode alcançar capacidade; attempts_per_cycle continua1..8,
 32pontos/8geradores, não criar rajada128nascimentos numa fase. Membros Vec dimensionados
 uma vez, movidos para estado local e devolvidos sem clonar lista por tick; read limitado128.
@@ -74,3 +74,65 @@ resultados. Medidas locais não isolam toda atividade externa e não garantem60H
 FPS/render/WAN/combate arbitrário. Sem renderer/rede/avatares nessa carga, sem
 inteligência artificialmente desligada nem sensores substituídos por resultados prontos.
 Persistência e demonstração final do programa149 permanecem.
+
+## Escala de entidades (14 de dezembro de 2026)
+
+Os tetos subiram para que uma cena tenha mais de mil NPCs:
+
+| Limite | Antes | Agora |
+| --- | --- | --- |
+| NPCs por cena (`npc_capacity`) | 128 | 2048 |
+| Jogadores e NPCs juntos (`MAX_ACTORS`) | 1024 | 4096 |
+| Portadores de influência | 1024 | 4096 |
+| Pacotes de influência por tick | 256 | 2048 |
+| Concessões, execuções e disparos de programas por tick | 1024 | 4096 |
+| Execuções vivas de um programa (`budget.max_live`) | 256 | 2048 |
+| Pedidos de programa por tick | 64 | 1024 |
+| Documento JSON (cena, replay) | 8 MiB | 64 MiB |
+
+O conjunto de atores (`ActorSet`) é um mapa de bits do tamanho de `MAX_ACTORS`. Ele é gravado
+como lista de palavras, e uma lista menor, de saves com o teto antigo, é completada com zeros.
+
+Com mil NPCs, apareceram custos que cresciam com N² ou com N vezes o número de concessões.
+Todos foram trocados por índices, sem mudar o resultado:
+
+- **Ofertas de programa por NPC.** Cada consulta de concessões e controles varria todas as
+  concessões do documento, e havia uma por NPC. Agora existe um índice por entidade, montado com
+  o documento.
+- **Percepção.**
+  - Cada NPC testava todos os atores. Uma grade de 16 m, montada uma vez por tick, entrega só os
+    que a visão alcança, mais os marcados para ele.
+  - Os candidatos passam pelo mesmo teste de sensor, na mesma ordem do catálogo, e a contagem de
+    hostis elegíveis continua a da varredura completa.
+  - Posições e oclusão são lidas pelo índice espacial, por índice de entidade, em vez do mapa por
+    id.
+- **Programas.**
+  - Execuções terminadas saem numa só passada, em vez de uma remoção por vez.
+  - As recusas do tick são lidas uma vez, e não uma varredura de eventos por pedido.
+  - O ator de um pacote de influência é achado pela referência, não por busca linear.
+
+A prova é [`examples/npc-stress-1300.scene.json`](../examples/npc-stress-1300.scene.json):
+
+- 25 acampamentos, cada um com 26 inimigos e 26 aliados, somando 1300 NPCs;
+- todos atacando com recarga de 0,5 s, bem acima de um combate real;
+- nível de detalhe por distância ao jogador.
+
+Tick médio em release, numa máquina com 14 núcleos dividida com outras compilações:
+
+| | 1 thread | 14 threads |
+| --- | --- | --- |
+| Antes, sem LOD | — | 67 ms |
+| Antes, com LOD | — | 23,7 ms |
+| Agora, sem LOD | 14,9 ms | 8,4 ms |
+| Agora, com LOD | 10,5 ms | 8,2 ms |
+
+"Antes" já inclui os tetos subidos, porque a cena não carregava com o teto de 128. Os números de
+"antes" vêm da primeira medição, com o golpe sem recarga.
+
+Determinismo:
+
+- Para conferir, compilei um build de referência só com os tetos subidos. Replays gravados nele
+  com 1 thread rodaram no build otimizado com 14 threads.
+- Bateram as 87 cenas de exemplo de NPCs, programas e combate.
+- Bateu também a cena de 1300 com e sem LOD, nos dois sentidos.
+

@@ -2,7 +2,7 @@
 use crate::model::{BodyKind, Entity, Result, Scene, invalid};
 use std::collections::BTreeSet;
 pub const MAX_TEMPLATES: usize = 16;
-pub const MAX_NPCS: usize = 128;
+pub const MAX_NPCS: usize = 2048;
 pub fn default_capacity() -> u16 {
     8
 }

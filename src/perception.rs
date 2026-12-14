@@ -392,6 +392,7 @@ pub(crate) fn segment_intersects_entity(a: Vec3, b: Vec3, e: &Entity, center: Ve
 fn observe(
     scene: &Scene,
     npc: &Entity,
+    (npc_index, target_index): (usize, usize),
     target_id: &str,
     positions: &BTreeMap<String, [f32; 3]>,
     orientation: &NpcState,
@@ -400,7 +401,12 @@ fn observe(
     spatial: Option<&crate::combat_spatial::Index>,
     seen: f32,
 ) -> Option<Observation> {
-    let position = crate::runtime_world::position(positions, target_id)?;
+    // The spatial index holds this tick's positions by entity index, so reading
+    // it gives the same values as the id-keyed map without a string search.
+    let position = match spatial {
+        Some(s) => s.position(target_index)?.to_array(),
+        None => crate::runtime_world::position(positions, target_id)?,
+    };
     let source = match policy {
         Awareness::Omniscient => Source::Omniscient,
         Awareness::Perceptive {
@@ -409,7 +415,10 @@ fn observe(
             ..
         } => {
             // Eye at 85% of NPC body height; sample the target centre.
-            let eye = Vec3::from(positions[&npc.id]) + Vec3::Y * npc.transform.size[1] * 0.35;
+            let own = spatial
+                .and_then(|s| s.position(npc_index))
+                .unwrap_or_else(|| Vec3::from(positions[&npc.id]));
+            let eye = own + Vec3::Y * npc.transform.size[1] * 0.35;
             let target = Vec3::from(position);
             let offset = target - eye;
             if offset.length() > *vision_range * seen {
@@ -450,7 +459,17 @@ fn observe(
             };
             let occluded = spatial.map_or_else(
                 || (0..scene.entities.len()).any(blocked),
-                |s| s.sight_candidates(eye, target).any(|(i, _)| blocked(i)),
+                |s| {
+                    s.sight_candidates(eye, target).any(|(index, _)| {
+                        let e = &scene.entities[index];
+                        index != npc_index
+                            && index != target_index
+                            && e.blocks_vision.unwrap_or(e.body.is_some())
+                            && s.position(index).is_some_and(|at| {
+                                segment_intersects_entity(eye, target, e, at)
+                            })
+                    })
+                },
             );
             if occluded {
                 return None;
@@ -756,6 +775,7 @@ impl ProgramSense {
 fn sense_actor(
     scene: &Scene,
     npc: &Entity,
+    (npc_index, target_index): (usize, usize),
     target_id: &str,
     slot: u16,
     positions: &BTreeMap<String, [f32; 3]>,
@@ -766,8 +786,25 @@ fn sense_actor(
     programs: Option<&ProgramSense>,
 ) -> Option<Observation> {
     let seen = programs.map_or(1., |p| p.mods(slot).seen_range);
+    // The same range test `observe` makes, read by entity index: a target out
+    // of sight (or absent) skips the string-keyed lookups and occlusion.
+    if let (Some(s), Awareness::Perceptive { vision_range, .. }) = (spatial, policy)
+        && let Some(own) = s.position(npc_index)
+    {
+        let beyond = s.position(target_index).is_none_or(|target| {
+            let eye = own + Vec3::Y * npc.transform.size[1] * 0.35;
+            (target - eye).length() > *vision_range * seen
+        });
+        if beyond {
+            return programs?.mark(&npc.id, slot, tick);
+        }
+    }
     observe(
-        scene, npc, target_id, positions, state, tick, policy, spatial, seen,
+        scene,
+        npc,
+        (npc_index, target_index),
+        target_id,
+        positions, state, tick, policy, spatial, seen,
     )
     .filter(|o| {
         // Smoke and other vision-blocking fields hide what is behind them.
@@ -1067,6 +1104,126 @@ pub fn update_with_context(
         None,
     );
 }
+/// Actor slots by ground cell, built once a tick, so an NPC looks only at the
+/// actors its sight can reach instead of every actor in the world. It only
+/// narrows the candidates: each one still takes the exact sensor test, in the
+/// same order as a full scan, so what an NPC perceives does not change.
+pub(crate) struct Nearby {
+    cells: std::collections::HashMap<(i32, i32), Vec<u16>>,
+    /// Position of each slot in the catalog's logical order.
+    rank: Vec<u32>,
+    /// Live slots per faction, to count hostile candidates without a scan.
+    factions: [u16; crate::targeting::MAX_FACTIONS],
+    /// The largest `seen_range` any actor carries this tick.
+    seen: f32,
+}
+const NEARBY_CELL: f32 = 16.;
+impl Nearby {
+    fn new(
+        actors: &crate::targeting::Catalog,
+        spatial: &crate::combat_spatial::Index,
+        programs: Option<&ProgramSense>,
+    ) -> Self {
+        let mut rank = vec![0; actors.actors.len()];
+        for (i, &slot) in actors.order().iter().enumerate() {
+            if let Some(r) = rank.get_mut(slot as usize) {
+                *r = i as u32;
+            }
+        }
+        let mut cells: std::collections::HashMap<(i32, i32), Vec<u16>> = Default::default();
+        let mut factions = [0; crate::targeting::MAX_FACTIONS];
+        for slot in 0..actors.actors.len() as u16 {
+            if let Some(f) = actors.faction(slot) {
+                factions[f as usize] += 1;
+            }
+            if let Some(p) = spatial.position(actors.entity(slot)) {
+                cells.entry(Self::cell(p)).or_default().push(slot);
+            }
+        }
+        let seen = programs.map_or(1., |p| {
+            p.perception
+                .values()
+                .map(|m| m.seen_range)
+                .fold(1f32, f32::max)
+        });
+        Self {
+            cells,
+            rank,
+            factions,
+            seen,
+        }
+    }
+    fn cell(p: Vec3) -> (i32, i32) {
+        (
+            (p.x / NEARBY_CELL).floor() as i32,
+            (p.z / NEARBY_CELL).floor() as i32,
+        )
+    }
+    /// Slots `sense_actor` may see from `eye` with `policy`, plus the slots
+    /// marked for `observer`, in catalog order (`by_rank`) or slot order; None
+    /// when sight is unbounded or wider than a scan is worth.
+    fn candidates(
+        &self,
+        eye: Vec3,
+        policy: &Awareness,
+        observer: &str,
+        programs: Option<&ProgramSense>,
+        by_rank: bool,
+    ) -> Option<Vec<u16>> {
+        let Awareness::Perceptive { vision_range, .. } = policy else {
+            return None;
+        };
+        let reach = vision_range * self.seen + 0.01;
+        if !reach.is_finite() {
+            return None;
+        }
+        let (x0, z0) = Self::cell(eye - Vec3::splat(reach));
+        let (x1, z1) = Self::cell(eye + Vec3::splat(reach));
+        let span = (i64::from(x1) - i64::from(x0) + 1) * (i64::from(z1) - i64::from(z0) + 1);
+        if span > self.cells.len() as i64 {
+            return None;
+        }
+        let mut out = Vec::new();
+        for x in x0..=x1 {
+            for z in z0..=z1 {
+                if let Some(slots) = self.cells.get(&(x, z)) {
+                    out.extend_from_slice(slots);
+                }
+            }
+        }
+        if let Some(marks) = programs.and_then(|p| p.marks.get(observer)) {
+            out.extend(marks.iter().map(|m| m.0));
+        }
+        if by_rank {
+            out.sort_unstable_by_key(|&s| self.rank.get(s as usize).copied().unwrap_or(u32::MAX));
+        } else {
+            out.sort_unstable();
+        }
+        out.dedup();
+        Some(out)
+    }
+    /// Slots hostile to `own`, as a full scan would count them.
+    fn hostiles(&self, actors: &crate::targeting::Catalog, own: u16) -> u16 {
+        let Some(from) = actors.faction(own) else {
+            return 0;
+        };
+        let mut n = 0;
+        for (to, &count) in self.factions.iter().enumerate() {
+            if count > 0 && faction_hostile(actors, from, to as u8)
+            {
+                n += count;
+            }
+        }
+        if faction_hostile(actors, from, from) {
+            n -= 1;
+        }
+        n
+    }
+}
+fn faction_hostile(actors: &crate::targeting::Catalog, from: u8, to: u8) -> bool {
+    actors.faction_attitude(from, to) == crate::targeting::Attitude::Hostile
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn update_with_spatial(
     scene: &Scene,
@@ -1121,6 +1278,8 @@ pub(crate) fn update_with_spatial(
         })
         .collect();
     let reports = &*reports;
+    let nearby = spatial.map(|s| Nearby::new(actors, s, programs));
+    let nearby = nearby.as_ref();
     crate::parallel::for_each_mut(&mut work, |(id, state, slot)| {
         let id: &String = id;
         let state: &mut NpcState = state;
@@ -1207,13 +1366,13 @@ pub(crate) fn update_with_spatial(
         }
         observe_support(
             scene, npc_index, positions, tick, &policy, state, actors, dead, lives, spatial,
-            programs,
+            programs, nearby,
         );
         let active_memory = state.unexpired_memory(&policy, tick);
         state.sound_attention.begin(active_memory);
         let visual = select_observation(
             scene, npc_index, positions, tick, &policy, state, actors, dead, lives, spatial,
-            programs,
+            programs, nearby,
         );
         // A confirmed corpse can invalidate memory; hidden deaths cannot.
         let active_memory = state.unexpired_memory(&policy, tick);
@@ -1502,6 +1661,7 @@ fn observe_support(
     lives: &[u64],
     spatial: Option<&crate::combat_spatial::Index>,
     programs: Option<&ProgramSense>,
+    nearby: Option<&Nearby>,
 ) {
     let npc = &scene.entities[npc_index];
     let config = npc.npc.as_ref().unwrap();
@@ -1524,7 +1684,16 @@ fn observe_support(
     }
     state.support.knowledge.begin();
     let own = actors.slot(npc_index);
-    for (a, &index) in actors.actors.iter().enumerate() {
+    let near = nearby.zip(spatial).and_then(|(n, s)| {
+        let eye = s.position(npc_index)? + Vec3::Y * npc.transform.size[1] * 0.35;
+        n.candidates(eye, policy, &npc.id, programs, false)
+    });
+    let slots: Box<dyn Iterator<Item = usize>> = match near {
+        Some(list) => Box::new(list.into_iter().map(usize::from)),
+        None => Box::new(0..actors.actors.len()),
+    };
+    for a in slots {
+        let index = actors.actors[a];
         if a == own as usize || actors.attitude(own, a as u16) != crate::targeting::Attitude::Allied
         {
             continue;
@@ -1532,6 +1701,7 @@ fn observe_support(
         let Some(mut o) = sense_actor(
             scene,
             npc,
+            (npc_index, index as usize),
             &scene.entities[index as usize].id,
             a as u16,
             positions,
@@ -1579,6 +1749,7 @@ fn select_observation(
     lives: &[u64],
     spatial: Option<&crate::combat_spatial::Index>,
     programs: Option<&ProgramSense>,
+    nearby: Option<&Nearby>,
 ) -> Option<Observation> {
     use crate::targeting::{Attitude, Reason, Selection};
     let npc = &scene.entities[npc_index];
@@ -1586,10 +1757,12 @@ fn select_observation(
     state.targeting = Selection::default();
     if let Some(target) = &config.target {
         let prior_memory = state.unexpired_memory(policy, tick);
-        let target_slot = actors.slot(scene.entities.iter().position(|e| e.id == *target).unwrap());
+        let target_index = scene.entities.iter().position(|e| e.id == *target).unwrap();
+        let target_slot = actors.slot(target_index);
         let observation = sense_actor(
             scene,
             npc,
+            (npc_index, target_index),
             target,
             target_slot,
             positions,
@@ -1661,16 +1834,32 @@ fn select_observation(
     let mut incumbent: Option<(Observation, f32)> = None;
     let own = actors.slot(npc_index);
     let own_position = Vec3::from(positions[&npc.id]);
-    for slot in actors.order().iter().copied().take(actors.actors.len()) {
+    // Only the actors sight can reach; the hostile count stays the full one.
+    let near = nearby.zip(spatial).and_then(|(n, s)| {
+        let eye = s.position(npc_index)? + Vec3::Y * npc.transform.size[1] * 0.35;
+        Some((n, n.candidates(eye, policy, &npc.id, programs, true)?))
+    });
+    if let Some((n, _)) = &near {
+        state.targeting.eligible_candidates = n.hostiles(actors, own);
+    }
+    let all = actors.order().iter().copied().take(actors.actors.len());
+    let slots: Box<dyn Iterator<Item = u16>> = match &near {
+        Some((_, list)) => Box::new(list.iter().copied()),
+        None => Box::new(all),
+    };
+    for slot in slots {
         let index = actors.entity(slot);
         if own == slot || actors.attitude(own, slot) != Attitude::Hostile {
             continue;
         }
-        state.targeting.eligible_candidates += 1;
+        if near.is_none() {
+            state.targeting.eligible_candidates += 1;
+        }
         let candidate = &scene.entities[index];
         let Some(mut observation) = sense_actor(
             scene,
             npc,
+            (npc_index, index),
             &candidate.id,
             slot,
             positions,
