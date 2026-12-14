@@ -62,8 +62,11 @@ fn visibility_at(at:vec2<i32>)->f32 {
     let pixels=clamp(projected_pixels,2.,p.tuning.z);
     var sum=0.;var weight=0.;
     if p.size_focal_strength.w>0. {
-    for(var i=0u;i<24u;i+=1u) {
-        // Fixed low-discrepancy disk: stable while static, no temporal noise or blur.
+    // Half of the fixed disk per pixel, alternating in a 2x2 checker: the
+    // composite's 2x2 bilateral gather sees all 24 directions.
+    let phase=u32((at.x/2+at.y/2)&1);
+    for(var k=0u;k<12u;k+=1u) {
+        let i=k*2u+phase;
         let offset=vec2<i32>(round(DISK[i]*pixels));
         if all(offset==vec2<i32>(0)) {continue;}
         let q=point(at+offset);
@@ -76,13 +79,13 @@ fn visibility_at(at:vec2<i32>)->f32 {
         sum+=hemisphere*falloff;weight+=1.;
     }
     }
-    let obscurance=clamp(sum/max(weight,8.)*2.5,0.,0.95);
+    let obscurance=clamp(sum/max(weight,4.)*2.5,0.,0.95);
     let visibility=max(p.tuning.y,pow(1.-obscurance,p.size_focal_strength.w));
     var contact=1.;
     if p.tuning.w>0. && projected_pixels>=4. && dot(normal,p.light.xyz)>0. {
         let start=center.xyz+normal*0.03;
-        for(var i=1u;i<=12u;i+=1u) {
-            let distance=radius*2.*f32(i)/12.;
+        for(var i=1u;i<=6u;i+=1u) {
+            let distance=radius*2.*f32(i)/6.;
             let test=start+p.light.xyz*distance;
             let clip=p.vp*vec4<f32>(test,1.);
             if clip.w<=0. {break;}

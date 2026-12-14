@@ -1888,8 +1888,12 @@ impl Service {
                 clip,
                 camera,
                 profile,
+                measure_frames,
             } => {
                 self.validate_capture(path, *width, *height)?;
+                if measure_frames.is_some_and(|n| n > 240) {
+                    return Err(invalid("Frame measurement takes 0..=240 frames"));
+                }
                 if let Some(c)=clip {c.validate()?;if self.engine.planet_active(){return Err(invalid("Explicit capture clipping is for local scenes; preserve the planetary projection"));}}
                 if let Some(c) = camera {
                     c.validate()?;
@@ -1910,11 +1914,27 @@ impl Service {
                 if let Some(c) = camera {
                     frame.camera = c.clone();
                 }
-                let reply = if *profile {
+                let mut reply = if *profile {
                     self.profiled_capture(&frame, path, *width, *height)
                 } else {
                     self.capture_frame(&frame, path, *width, *height)
                 };
+                if let (Ok(r), Some(n)) = (&mut reply, measure_frames.filter(|n| *n > 0))
+                    && let Some(renderer) = self.capture_renderer.as_mut()
+                {
+                    let mut times = renderer
+                        .measure_frames(&frame, *width, *height, n)
+                        .map_err(|e| Error {
+                            code: "capture_failed",
+                            message: e.to_string(),
+                        })?;
+                    let mean = times.iter().sum::<f64>() / times.len() as f64;
+                    times.sort_by(f64::total_cmp);
+                    let at = |q: f64| times[((times.len() - 1) as f64 * q).round() as usize];
+                    r.data["frame_timing"] = json!({"frames":n,"mean_ms":mean,"median_ms":at(0.5),
+                        "p95_ms":at(0.95),"fps_from_median":1000./at(0.5),
+                        "method":"Same view redrawn offscreen and waited to GPU completion each frame; simulation does not advance, caches stay warm"});
+                }
                 (frame.clip, frame.camera) = kept;
                 self.kept_capture_frame = Some(frame);
                 let mut reply = reply?;

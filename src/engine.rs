@@ -1079,6 +1079,10 @@ pub enum Command {
         /// drawn twice and the second, warmed-up draw is reported.
         #[serde(default)]
         profile: bool,
+        /// After the capture, draw this many more frames of the same view
+        /// (0..=240), each waited to GPU completion, and report frame times.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        measure_frames: Option<u32>,
     },
     Exit,
 }

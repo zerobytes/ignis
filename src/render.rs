@@ -2829,6 +2829,43 @@ impl Renderer {
         }
         Ok(png)
     }
+    /// Wall time of `frames` consecutive offscreen frames of `scene`, each
+    /// waited to GPU completion: the figure FPS comes from, unlike per-pass
+    /// timestamps, which overlap on tile GPUs. Caches stay warm between frames.
+    pub fn measure_frames(
+        &mut self,
+        scene: &RenderFrame,
+        width: u32,
+        height: u32,
+        frames: u32,
+    ) -> Result<Vec<f64>> {
+        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("frame timing target"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: self.format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&Default::default());
+        let mut times = Vec::with_capacity(frames as usize);
+        for _ in 0..frames {
+            let started = std::time::Instant::now();
+            self.draw(scene, &view, width, height)?;
+            self.device.poll(wgpu::PollType::Wait {
+                submission_index: None,
+                timeout: Some(std::time::Duration::from_secs(20)),
+            })?;
+            times.push(started.elapsed().as_secs_f64() * 1000.);
+        }
+        Ok(times)
+    }
     pub fn read_texture_png(
         &self,
         texture: &wgpu::Texture,
