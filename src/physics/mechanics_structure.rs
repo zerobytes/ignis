@@ -276,28 +276,31 @@ impl Simulation {
                 if !t.piece.is_some_and(|p| p.foundation) {
                     return false;
                 }
-                // Earthwork ground: its surface reaches the piece's bottom
-                // under the middle or a corner of the piece.
+                // Earthwork ground bears the piece where its surface reaches
+                // the piece's bottom: under its middle, or under three of its
+                // corners (dug out under the middle and two corners, it tips).
                 let aabb = &aabbs[k];
-                let on_earthwork = [
-                    (aabb.mins.x, aabb.mins.z),
-                    (aabb.maxs.x, aabb.mins.z),
-                    (aabb.mins.x, aabb.maxs.z),
-                    (aabb.maxs.x, aabb.maxs.z),
-                    (
-                        0.5 * (aabb.mins.x + aabb.maxs.x),
-                        0.5 * (aabb.mins.z + aabb.maxs.z),
-                    ),
-                ]
-                .iter()
-                .any(|&(x, z)| {
+                let bears = |x: f32, z: f32| {
                     self.earthwork
                         .grids
                         .iter()
                         .filter_map(|g| g.height_at(x, z))
                         .any(|h| h >= aabb.mins.y - TOUCH)
-                });
-                if on_earthwork {
+                };
+                let middle = bears(
+                    0.5 * (aabb.mins.x + aabb.maxs.x),
+                    0.5 * (aabb.mins.z + aabb.maxs.z),
+                );
+                let corners = [
+                    (aabb.mins.x, aabb.mins.z),
+                    (aabb.maxs.x, aabb.mins.z),
+                    (aabb.mins.x, aabb.maxs.z),
+                    (aabb.maxs.x, aabb.maxs.z),
+                ]
+                .iter()
+                .filter(|&&(x, z)| bears(x, z))
+                .count();
+                if middle || corners >= 3 {
                     return true;
                 }
                 let c = &self.colliders[c];

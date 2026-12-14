@@ -46,7 +46,10 @@ impl Engine {
                 let started = std::time::Instant::now();
                 let outcomes = self.simulation.act_earthwork(actions)?;
                 let mut out = json!({"outcomes": outcomes});
-                if self.playing {
+                // Authoring happens on the scene before it runs; once it has
+                // run (even paused, stepping by hand) the ground is runtime
+                // state, and storing it would rebuild the world from the scene.
+                if self.playing || self.simulation.tick > 0 {
                     // Runtime ground: settles over the next ticks.
                     out["stored"] = json!(false);
                 } else {
