@@ -1,0 +1,1386 @@
+{
+ "format": "ignis-hardware",
+ "version": 1,
+ "description": "GPU, CPU and machine profiles for performance prediction. Figures are public peak specifications; 'estimated' names the fields that are derived or assumed rather than published. Calibrations are written by calibrate_performance.",
+ "model": {
+  "uncalibrated_uncertainty": 0.3,
+  "calibrated_uncertainty": 0.15,
+  "immediate_overdraw": 1.5,
+  "memory_efficiency": 0.7,
+  "cpu_parallel_fraction": 0.3
+ },
+ "gpus": [
+  {
+   "id": "rtx-4090",
+   "name": "NVIDIA GeForce RTX 4090",
+   "vendor": "nvidia",
+   "architecture": "ada",
+   "tile_based": false,
+   "clock_mhz": 2520.0,
+   "units": {
+    "shaders": 16384,
+    "tmus": 512,
+    "rops": 176,
+    "raster_units": 11.0
+   },
+   "fp32_tflops": 82.58,
+   "alu_efficiency": 0.7,
+   "bandwidth_gbs": 1008.0,
+   "fill_gpix": 443.5,
+   "texture_gtex": 1290.0,
+   "triangles_gtri": 27.72,
+   "sources": [
+    "https://www.techpowerup.com/gpu-specs/?q=GeForce%20RTX%204090"
+   ],
+   "estimated": [
+    "triangles_gtri",
+    "alu_efficiency"
+   ],
+   "match": {
+    "names": [
+     "RTX 4090"
+    ]
+   }
+  },
+  {
+   "id": "rtx-4080",
+   "name": "NVIDIA GeForce RTX 4080",
+   "vendor": "nvidia",
+   "architecture": "ada",
+   "tile_based": false,
+   "clock_mhz": 2505.0,
+   "units": {
+    "shaders": 9728,
+    "tmus": 304,
+    "rops": 112,
+    "raster_units": 7.0
+   },
+   "fp32_tflops": 48.74,
+   "alu_efficiency": 0.7,
+   "bandwidth_gbs": 716.8,
+   "fill_gpix": 280.6,
+   "texture_gtex": 761.5,
+   "triangles_gtri": 17.54,
+   "sources": [
+    "https://www.techpowerup.com/gpu-specs/?q=GeForce%20RTX%204080"
+   ],
+   "estimated": [
+    "triangles_gtri",
+    "alu_efficiency"
+   ],
+   "match": {
+    "names": [
+     "RTX 4080"
+    ]
+   }
+  },
+  {
+   "id": "rtx-4070",
+   "name": "NVIDIA GeForce RTX 4070",
+   "vendor": "nvidia",
+   "architecture": "ada",
+   "tile_based": false,
+   "clock_mhz": 2475.0,
+   "units": {
+    "shaders": 5888,
+    "tmus": 184,
+    "rops": 64,
+    "raster_units": 4.0
+   },
+   "fp32_tflops": 29.15,
+   "alu_efficiency": 0.7,
+   "bandwidth_gbs": 504.2,
+   "fill_gpix": 158.4,
+   "texture_gtex": 455.4,
+   "triangles_gtri": 9.9,
+   "sources": [
+    "https://www.techpowerup.com/gpu-specs/?q=GeForce%20RTX%204070"
+   ],
+   "estimated": [
+    "triangles_gtri",
+    "alu_efficiency"
+   ],
+   "match": {
+    "names": [
+     "RTX 4070"
+    ]
+   }
+  },
+  {
+   "id": "rtx-4060-ti",
+   "name": "NVIDIA GeForce RTX 4060 Ti",
+   "vendor": "nvidia",
+   "architecture": "ada",
+   "tile_based": false,
+   "clock_mhz": 2535.0,
+   "units": {
+    "shaders": 4352,
+    "tmus": 136,
+    "rops": 48,
+    "raster_units": 3.0
+   },
+   "fp32_tflops": 22.06,
+   "alu_efficiency": 0.7,
+   "bandwidth_gbs": 288.0,
+   "fill_gpix": 121.7,
+   "texture_gtex": 344.8,
+   "triangles_gtri": 7.61,
+   "sources": [
+    "https://www.techpowerup.com/gpu-specs/?q=GeForce%20RTX%204060%20Ti"
+   ],
+   "estimated": [
+    "triangles_gtri",
+    "alu_efficiency"
+   ],
+   "match": {
+    "names": [
+     "RTX 4060 Ti"
+    ]
+   }
+  },
+  {
+   "id": "rtx-3070",
+   "name": "NVIDIA GeForce RTX 3070",
+   "vendor": "nvidia",
+   "architecture": "ampere",
+   "tile_based": false,
+   "clock_mhz": 1725.0,
+   "units": {
+    "shaders": 5888,
+    "tmus": 184,
+    "rops": 96,
+    "raster_units": 6.0
+   },
+   "fp32_tflops": 20.31,
+   "alu_efficiency": 0.7,
+   "bandwidth_gbs": 448.0,
+   "fill_gpix": 165.6,
+   "texture_gtex": 317.4,
+   "triangles_gtri": 10.35,
+   "sources": [
+    "https://www.techpowerup.com/gpu-specs/?q=GeForce%20RTX%203070"
+   ],
+   "estimated": [
+    "triangles_gtri",
+    "alu_efficiency"
+   ],
+   "match": {
+    "names": [
+     "RTX 3070"
+    ]
+   }
+  },
+  {
+   "id": "rtx-3060",
+   "name": "NVIDIA GeForce RTX 3060",
+   "vendor": "nvidia",
+   "architecture": "ampere",
+   "tile_based": false,
+   "clock_mhz": 1777.0,
+   "units": {
+    "shaders": 3584,
+    "tmus": 112,
+    "rops": 48,
+    "raster_units": 3.0
+   },
+   "fp32_tflops": 12.74,
+   "alu_efficiency": 0.7,
+   "bandwidth_gbs": 360.0,
+   "fill_gpix": 85.3,
+   "texture_gtex": 199.0,
+   "triangles_gtri": 5.33,
+   "sources": [
+    "https://www.techpowerup.com/gpu-specs/?q=GeForce%20RTX%203060"
+   ],
+   "estimated": [
+    "triangles_gtri",
+    "alu_efficiency"
+   ],
+   "match": {
+    "names": [
+     "RTX 3060"
+    ]
+   }
+  },
+  {
+   "id": "rx-7900-xtx",
+   "name": "AMD Radeon RX 7900 XTX",
+   "vendor": "amd",
+   "architecture": "rdna3",
+   "tile_based": false,
+   "clock_mhz": 2500.0,
+   "units": {
+    "shaders": 6144,
+    "tmus": 384,
+    "rops": 192,
+    "raster_units": 12.0
+   },
+   "fp32_tflops": 61.39,
+   "alu_efficiency": 0.55,
+   "bandwidth_gbs": 960.0,
+   "fill_gpix": 479.6,
+   "texture_gtex": 959.2,
+   "triangles_gtri": 30.0,
+   "sources": [
+    "https://www.techpowerup.com/gpu-specs/?q=Radeon%20RX%207900%20XTX"
+   ],
+   "estimated": [
+    "triangles_gtri",
+    "alu_efficiency"
+   ],
+   "match": {
+    "names": [
+     "RX 7900 XTX"
+    ]
+   }
+  },
+  {
+   "id": "rx-6700-xt",
+   "name": "AMD Radeon RX 6700 XT",
+   "vendor": "amd",
+   "architecture": "rdna2",
+   "tile_based": false,
+   "clock_mhz": 2581.0,
+   "units": {
+    "shaders": 2560,
+    "tmus": 160,
+    "rops": 64,
+    "raster_units": 4.0
+   },
+   "fp32_tflops": 13.21,
+   "alu_efficiency": 1.0,
+   "bandwidth_gbs": 384.0,
+   "fill_gpix": 165.2,
+   "texture_gtex": 413.0,
+   "triangles_gtri": 10.32,
+   "sources": [
+    "https://www.techpowerup.com/gpu-specs/?q=Radeon%20RX%206700%20XT"
+   ],
+   "estimated": [
+    "triangles_gtri",
+    "alu_efficiency"
+   ],
+   "match": {
+    "names": [
+     "RX 6700 XT"
+    ]
+   }
+  },
+  {
+   "id": "ps5-gpu",
+   "name": "PlayStation 5 GPU (Oberon)",
+   "vendor": "amd",
+   "architecture": "rdna2",
+   "tile_based": false,
+   "clock_mhz": 2233.0,
+   "units": {
+    "shaders": 2304,
+    "tmus": 144,
+    "rops": 64,
+    "raster_units": 4.0
+   },
+   "fp32_tflops": 10.29,
+   "alu_efficiency": 1.0,
+   "bandwidth_gbs": 448.0,
+   "fill_gpix": 142.9,
+   "texture_gtex": 321.6,
+   "triangles_gtri": 8.93,
+   "sources": [
+    "https://www.techpowerup.com/gpu-specs/?q=Playstation%205%20GPU",
+    "https://en.wikipedia.org/wiki/PlayStation_5"
+   ],
+   "estimated": [
+    "triangles_gtri",
+    "alu_efficiency"
+   ],
+   "match": {
+    "names": [
+     "PlayStation 5 GPU (Oberon)"
+    ]
+   }
+  },
+  {
+   "id": "xbox-series-x-gpu",
+   "name": "Xbox Series X GPU (Scarlett)",
+   "vendor": "amd",
+   "architecture": "rdna2",
+   "tile_based": false,
+   "clock_mhz": 1825.0,
+   "units": {
+    "shaders": 3328,
+    "tmus": 208,
+    "rops": 64,
+    "raster_units": 4.0
+   },
+   "fp32_tflops": 12.15,
+   "alu_efficiency": 1.0,
+   "bandwidth_gbs": 560.0,
+   "fill_gpix": 116.8,
+   "texture_gtex": 379.6,
+   "triangles_gtri": 7.3,
+   "sources": [
+    "https://www.techpowerup.com/gpu-specs/?q=Xbox%20Series%20X%20GPU",
+    "https://en.wikipedia.org/wiki/Xbox_Series_X_and_Series_S"
+   ],
+   "estimated": [
+    "triangles_gtri",
+    "alu_efficiency",
+    "bandwidth_gbs: 560 GB/s on the 10 GB GPU-optimal memory; the other 6 GB run at 336 GB/s"
+   ],
+   "match": {
+    "names": [
+     "Xbox Series X GPU (Scarlett)"
+    ]
+   }
+  },
+  {
+   "id": "xbox-series-s-gpu",
+   "name": "Xbox Series S GPU (Lockhart)",
+   "vendor": "amd",
+   "architecture": "rdna2",
+   "tile_based": false,
+   "clock_mhz": 1565.0,
+   "units": {
+    "shaders": 1280,
+    "tmus": 80,
+    "rops": 32,
+    "raster_units": 4.0
+   },
+   "fp32_tflops": 4.006,
+   "alu_efficiency": 1.0,
+   "bandwidth_gbs": 224.0,
+   "fill_gpix": 50.1,
+   "texture_gtex": 125.2,
+   "triangles_gtri": 6.26,
+   "sources": [
+    "https://www.techpowerup.com/gpu-specs/?q=Xbox%20Series%20S%20GPU",
+    "https://en.wikipedia.org/wiki/Xbox_Series_X_and_Series_S"
+   ],
+   "estimated": [
+    "triangles_gtri",
+    "alu_efficiency"
+   ],
+   "match": {
+    "names": [
+     "Xbox Series S GPU (Lockhart)"
+    ]
+   }
+  },
+  {
+   "id": "steam-deck-gpu",
+   "name": "Steam Deck GPU (Van Gogh)",
+   "vendor": "amd",
+   "architecture": "rdna2",
+   "tile_based": false,
+   "clock_mhz": 1600.0,
+   "units": {
+    "shaders": 512,
+    "tmus": 32,
+    "rops": 8,
+    "raster_units": 2.0
+   },
+   "fp32_tflops": 1.638,
+   "alu_efficiency": 1.0,
+   "bandwidth_gbs": 88.0,
+   "fill_gpix": 12.8,
+   "texture_gtex": 51.2,
+   "triangles_gtri": 3.2,
+   "sources": [
+    "https://www.techpowerup.com/gpu-specs/?q=Steam%20Deck%20GPU",
+    "https://www.steamdeck.com/en/tech"
+   ],
+   "estimated": [
+    "triangles_gtri",
+    "alu_efficiency",
+    "clock_mhz: 1.6 GHz is the peak; the 15 W limit often keeps it lower"
+   ],
+   "match": {
+    "names": [
+     "Steam Deck GPU (Van Gogh)"
+    ]
+   }
+  },
+  {
+   "id": "apple-m1-8c",
+   "name": "Apple M1 8-core GPU",
+   "vendor": "apple",
+   "architecture": "apple-gpu",
+   "tile_based": true,
+   "clock_mhz": 1278.0,
+   "units": {
+    "shaders": 1024,
+    "tmus": 64,
+    "rops": 32,
+    "raster_units": 1.0
+   },
+   "fp32_tflops": 2.62,
+   "alu_efficiency": 1.0,
+   "bandwidth_gbs": 68.25,
+   "fill_gpix": 40.9,
+   "texture_gtex": 81.8,
+   "triangles_gtri": 1.28,
+   "sources": [
+    "https://www.apple.com/newsroom/2020/11/apple-unleashes-m1/",
+    "https://nanoreview.net/en/gpu/apple-m4-pro-gpu-20-core",
+    "https://en.wikipedia.org/wiki/Apple_silicon"
+   ],
+   "estimated": [
+    "triangles_gtri",
+    "alu_efficiency",
+    "fp32_tflops, fill_gpix and texture_gtex derived from cores x per-core units x clock",
+    "clock_mhz"
+   ],
+   "match": {
+    "names": [
+     "Apple M1"
+    ],
+    "gpu_cores": 8
+   }
+  },
+  {
+   "id": "apple-m1-pro-16c",
+   "name": "Apple M1 Pro 16-core GPU",
+   "vendor": "apple",
+   "architecture": "apple-gpu",
+   "tile_based": true,
+   "clock_mhz": 1296.0,
+   "units": {
+    "shaders": 2048,
+    "tmus": 128,
+    "rops": 64,
+    "raster_units": 2.0
+   },
+   "fp32_tflops": 5.31,
+   "alu_efficiency": 1.0,
+   "bandwidth_gbs": 200.0,
+   "fill_gpix": 82.9,
+   "texture_gtex": 165.9,
+   "triangles_gtri": 2.59,
+   "sources": [
+    "https://www.apple.com/newsroom/2021/10/introducing-m1-pro-and-m1-max-the-most-powerful-chips-apple-has-ever-built/",
+    "https://nanoreview.net/en/gpu/apple-m4-pro-gpu-20-core",
+    "https://en.wikipedia.org/wiki/Apple_silicon"
+   ],
+   "estimated": [
+    "triangles_gtri",
+    "alu_efficiency",
+    "fp32_tflops, fill_gpix and texture_gtex derived from cores x per-core units x clock",
+    "clock_mhz"
+   ],
+   "match": {
+    "names": [
+     "Apple M1 Pro"
+    ],
+    "gpu_cores": 16
+   }
+  },
+  {
+   "id": "apple-m1-max-32c",
+   "name": "Apple M1 Max 32-core GPU",
+   "vendor": "apple",
+   "architecture": "apple-gpu",
+   "tile_based": true,
+   "clock_mhz": 1296.0,
+   "units": {
+    "shaders": 4096,
+    "tmus": 256,
+    "rops": 128,
+    "raster_units": 4.0
+   },
+   "fp32_tflops": 10.62,
+   "alu_efficiency": 1.0,
+   "bandwidth_gbs": 400.0,
+   "fill_gpix": 165.9,
+   "texture_gtex": 331.8,
+   "triangles_gtri": 5.18,
+   "sources": [
+    "https://www.apple.com/newsroom/2021/10/introducing-m1-pro-and-m1-max-the-most-powerful-chips-apple-has-ever-built/",
+    "https://nanoreview.net/en/gpu/apple-m4-pro-gpu-20-core",
+    "https://en.wikipedia.org/wiki/Apple_silicon"
+   ],
+   "estimated": [
+    "triangles_gtri",
+    "alu_efficiency",
+    "fp32_tflops, fill_gpix and texture_gtex derived from cores x per-core units x clock",
+    "clock_mhz"
+   ],
+   "match": {
+    "names": [
+     "Apple M1 Max"
+    ],
+    "gpu_cores": 32
+   }
+  },
+  {
+   "id": "apple-m2-10c",
+   "name": "Apple M2 10-core GPU",
+   "vendor": "apple",
+   "architecture": "apple-gpu",
+   "tile_based": true,
+   "clock_mhz": 1398.0,
+   "units": {
+    "shaders": 1280,
+    "tmus": 80,
+    "rops": 40,
+    "raster_units": 1.25
+   },
+   "fp32_tflops": 3.58,
+   "alu_efficiency": 1.0,
+   "bandwidth_gbs": 100.0,
+   "fill_gpix": 55.9,
+   "texture_gtex": 111.8,
+   "triangles_gtri": 1.75,
+   "sources": [
+    "https://www.apple.com/newsroom/2022/06/apple-unveils-m2-with-breakthrough-performance-and-capabilities/",
+    "https://nanoreview.net/en/gpu/apple-m4-pro-gpu-20-core",
+    "https://en.wikipedia.org/wiki/Apple_silicon"
+   ],
+   "estimated": [
+    "triangles_gtri",
+    "alu_efficiency",
+    "fp32_tflops, fill_gpix and texture_gtex derived from cores x per-core units x clock",
+    "clock_mhz"
+   ],
+   "match": {
+    "names": [
+     "Apple M2"
+    ],
+    "gpu_cores": 10
+   }
+  },
+  {
+   "id": "apple-m2-pro-19c",
+   "name": "Apple M2 Pro 19-core GPU",
+   "vendor": "apple",
+   "architecture": "apple-gpu",
+   "tile_based": true,
+   "clock_mhz": 1398.0,
+   "units": {
+    "shaders": 2432,
+    "tmus": 152,
+    "rops": 76,
+    "raster_units": 2.375
+   },
+   "fp32_tflops": 6.8,
+   "alu_efficiency": 1.0,
+   "bandwidth_gbs": 200.0,
+   "fill_gpix": 106.2,
+   "texture_gtex": 212.5,
+   "triangles_gtri": 3.32,
+   "sources": [
+    "https://www.apple.com/newsroom/2023/01/apple-unveils-m2-pro-and-m2-max-next-generation-chips-for-next-level-workflows/",
+    "https://nanoreview.net/en/gpu/apple-m4-pro-gpu-20-core",
+    "https://en.wikipedia.org/wiki/Apple_silicon"
+   ],
+   "estimated": [
+    "triangles_gtri",
+    "alu_efficiency",
+    "fp32_tflops, fill_gpix and texture_gtex derived from cores x per-core units x clock",
+    "clock_mhz"
+   ],
+   "match": {
+    "names": [
+     "Apple M2 Pro"
+    ],
+    "gpu_cores": 19
+   }
+  },
+  {
+   "id": "apple-m2-max-38c",
+   "name": "Apple M2 Max 38-core GPU",
+   "vendor": "apple",
+   "architecture": "apple-gpu",
+   "tile_based": true,
+   "clock_mhz": 1398.0,
+   "units": {
+    "shaders": 4864,
+    "tmus": 304,
+    "rops": 152,
+    "raster_units": 4.75
+   },
+   "fp32_tflops": 13.6,
+   "alu_efficiency": 1.0,
+   "bandwidth_gbs": 400.0,
+   "fill_gpix": 212.5,
+   "texture_gtex": 425.0,
+   "triangles_gtri": 6.64,
+   "sources": [
+    "https://www.apple.com/newsroom/2023/01/apple-unveils-m2-pro-and-m2-max-next-generation-chips-for-next-level-workflows/",
+    "https://nanoreview.net/en/gpu/apple-m4-pro-gpu-20-core",
+    "https://en.wikipedia.org/wiki/Apple_silicon"
+   ],
+   "estimated": [
+    "triangles_gtri",
+    "alu_efficiency",
+    "fp32_tflops, fill_gpix and texture_gtex derived from cores x per-core units x clock",
+    "clock_mhz"
+   ],
+   "match": {
+    "names": [
+     "Apple M2 Max"
+    ],
+    "gpu_cores": 38
+   }
+  },
+  {
+   "id": "apple-m3-10c",
+   "name": "Apple M3 10-core GPU",
+   "vendor": "apple",
+   "architecture": "apple-gpu",
+   "tile_based": true,
+   "clock_mhz": 1380.0,
+   "units": {
+    "shaders": 1280,
+    "tmus": 80,
+    "rops": 40,
+    "raster_units": 1.25
+   },
+   "fp32_tflops": 3.53,
+   "alu_efficiency": 1.0,
+   "bandwidth_gbs": 100.0,
+   "fill_gpix": 55.2,
+   "texture_gtex": 110.4,
+   "triangles_gtri": 1.73,
+   "sources": [
+    "https://www.apple.com/newsroom/2023/10/apple-unveils-m3-m3-pro-and-m3-max-the-most-advanced-chips-for-a-personal-computer/",
+    "https://nanoreview.net/en/gpu/apple-m4-pro-gpu-20-core",
+    "https://en.wikipedia.org/wiki/Apple_silicon"
+   ],
+   "estimated": [
+    "triangles_gtri",
+    "alu_efficiency",
+    "fp32_tflops, fill_gpix and texture_gtex derived from cores x per-core units x clock",
+    "clock_mhz"
+   ],
+   "match": {
+    "names": [
+     "Apple M3"
+    ],
+    "gpu_cores": 10
+   }
+  },
+  {
+   "id": "apple-m3-pro-18c",
+   "name": "Apple M3 Pro 18-core GPU",
+   "vendor": "apple",
+   "architecture": "apple-gpu",
+   "tile_based": true,
+   "clock_mhz": 1380.0,
+   "units": {
+    "shaders": 2304,
+    "tmus": 144,
+    "rops": 72,
+    "raster_units": 2.25
+   },
+   "fp32_tflops": 6.36,
+   "alu_efficiency": 1.0,
+   "bandwidth_gbs": 150.0,
+   "fill_gpix": 99.4,
+   "texture_gtex": 198.7,
+   "triangles_gtri": 3.1,
+   "sources": [
+    "https://www.apple.com/newsroom/2023/10/apple-unveils-m3-m3-pro-and-m3-max-the-most-advanced-chips-for-a-personal-computer/",
+    "https://nanoreview.net/en/gpu/apple-m4-pro-gpu-20-core",
+    "https://en.wikipedia.org/wiki/Apple_silicon"
+   ],
+   "estimated": [
+    "triangles_gtri",
+    "alu_efficiency",
+    "fp32_tflops, fill_gpix and texture_gtex derived from cores x per-core units x clock",
+    "clock_mhz"
+   ],
+   "match": {
+    "names": [
+     "Apple M3 Pro"
+    ],
+    "gpu_cores": 18
+   }
+  },
+  {
+   "id": "apple-m3-max-40c",
+   "name": "Apple M3 Max 40-core GPU",
+   "vendor": "apple",
+   "architecture": "apple-gpu",
+   "tile_based": true,
+   "clock_mhz": 1380.0,
+   "units": {
+    "shaders": 5120,
+    "tmus": 320,
+    "rops": 160,
+    "raster_units": 5.0
+   },
+   "fp32_tflops": 14.13,
+   "alu_efficiency": 1.0,
+   "bandwidth_gbs": 400.0,
+   "fill_gpix": 220.8,
+   "texture_gtex": 441.6,
+   "triangles_gtri": 6.9,
+   "sources": [
+    "https://www.apple.com/newsroom/2023/10/apple-unveils-m3-m3-pro-and-m3-max-the-most-advanced-chips-for-a-personal-computer/",
+    "https://nanoreview.net/en/gpu/apple-m4-pro-gpu-20-core",
+    "https://en.wikipedia.org/wiki/Apple_silicon"
+   ],
+   "estimated": [
+    "triangles_gtri",
+    "alu_efficiency",
+    "fp32_tflops, fill_gpix and texture_gtex derived from cores x per-core units x clock",
+    "clock_mhz"
+   ],
+   "match": {
+    "names": [
+     "Apple M3 Max"
+    ],
+    "gpu_cores": 40
+   }
+  },
+  {
+   "id": "apple-m4-10c",
+   "name": "Apple M4 10-core GPU",
+   "vendor": "apple",
+   "architecture": "apple-gpu",
+   "tile_based": true,
+   "clock_mhz": 1578.0,
+   "units": {
+    "shaders": 1280,
+    "tmus": 80,
+    "rops": 40,
+    "raster_units": 1.25
+   },
+   "fp32_tflops": 4.04,
+   "alu_efficiency": 1.0,
+   "bandwidth_gbs": 120.0,
+   "fill_gpix": 63.1,
+   "texture_gtex": 126.2,
+   "triangles_gtri": 1.97,
+   "sources": [
+    "https://www.apple.com/newsroom/2024/05/apple-introduces-m4-chip/",
+    "https://nanoreview.net/en/gpu/apple-m4-pro-gpu-20-core",
+    "https://en.wikipedia.org/wiki/Apple_silicon"
+   ],
+   "estimated": [
+    "triangles_gtri",
+    "alu_efficiency",
+    "fp32_tflops, fill_gpix and texture_gtex derived from cores x per-core units x clock",
+    "clock_mhz"
+   ],
+   "match": {
+    "names": [
+     "Apple M4"
+    ],
+    "gpu_cores": 10
+   }
+  },
+  {
+   "id": "apple-m4-pro-20c",
+   "name": "Apple M4 Pro 20-core GPU",
+   "vendor": "apple",
+   "architecture": "apple-gpu",
+   "tile_based": true,
+   "clock_mhz": 1578.0,
+   "units": {
+    "shaders": 2560,
+    "tmus": 160,
+    "rops": 80,
+    "raster_units": 2.5
+   },
+   "fp32_tflops": 8.08,
+   "alu_efficiency": 1.0,
+   "bandwidth_gbs": 273.0,
+   "fill_gpix": 126.2,
+   "texture_gtex": 252.5,
+   "triangles_gtri": 3.94,
+   "sources": [
+    "https://www.apple.com/newsroom/2024/10/apple-introduces-m4-pro-and-m4-max/",
+    "https://nanoreview.net/en/gpu/apple-m4-pro-gpu-20-core",
+    "https://en.wikipedia.org/wiki/Apple_silicon"
+   ],
+   "estimated": [
+    "triangles_gtri",
+    "alu_efficiency",
+    "fp32_tflops, fill_gpix and texture_gtex derived from cores x per-core units x clock",
+    "clock_mhz"
+   ],
+   "match": {
+    "names": [
+     "Apple M4 Pro"
+    ],
+    "gpu_cores": 20
+   }
+  },
+  {
+   "id": "apple-m4-max-40c",
+   "name": "Apple M4 Max 40-core GPU",
+   "vendor": "apple",
+   "architecture": "apple-gpu",
+   "tile_based": true,
+   "clock_mhz": 1578.0,
+   "units": {
+    "shaders": 5120,
+    "tmus": 320,
+    "rops": 160,
+    "raster_units": 5.0
+   },
+   "fp32_tflops": 16.16,
+   "alu_efficiency": 1.0,
+   "bandwidth_gbs": 546.0,
+   "fill_gpix": 252.5,
+   "texture_gtex": 505.0,
+   "triangles_gtri": 7.89,
+   "sources": [
+    "https://www.apple.com/newsroom/2024/10/apple-introduces-m4-pro-and-m4-max/",
+    "https://nanoreview.net/en/gpu/apple-m4-pro-gpu-20-core",
+    "https://en.wikipedia.org/wiki/Apple_silicon"
+   ],
+   "estimated": [
+    "triangles_gtri",
+    "alu_efficiency",
+    "fp32_tflops, fill_gpix and texture_gtex derived from cores x per-core units x clock",
+    "clock_mhz"
+   ],
+   "match": {
+    "names": [
+     "Apple M4 Max"
+    ],
+    "gpu_cores": 40
+   }
+  }
+ ],
+ "cpus": [
+  {
+   "id": "ps5-cpu",
+   "name": "PlayStation 5 CPU (Zen 2, 8 cores)",
+   "cores": 8,
+   "threads": 16,
+   "clock_ghz": 3.5,
+   "single_thread": 1400.0,
+   "sources": [
+    "https://en.wikipedia.org/wiki/PlayStation_5",
+    "https://browser.geekbench.com/processor-benchmarks"
+   ],
+   "estimated": [
+    "single_thread",
+    "single_thread: Ryzen 7 4700G scaled to 3.5 GHz; one core is reserved for the system"
+   ],
+   "match": {
+    "names": []
+   }
+  },
+  {
+   "id": "xbox-series-x-cpu",
+   "name": "Xbox Series X CPU (Zen 2, 8 cores)",
+   "cores": 8,
+   "threads": 16,
+   "clock_ghz": 3.8,
+   "single_thread": 1450.0,
+   "sources": [
+    "https://en.wikipedia.org/wiki/Xbox_Series_X_and_Series_S",
+    "https://browser.geekbench.com/processor-benchmarks"
+   ],
+   "estimated": [
+    "single_thread",
+    "single_thread: Ryzen 7 4700G scaled to 3.66 GHz with SMT"
+   ],
+   "match": {
+    "names": []
+   }
+  },
+  {
+   "id": "xbox-series-s-cpu",
+   "name": "Xbox Series S CPU (Zen 2, 8 cores)",
+   "cores": 8,
+   "threads": 16,
+   "clock_ghz": 3.6,
+   "single_thread": 1350.0,
+   "sources": [
+    "https://en.wikipedia.org/wiki/Xbox_Series_X_and_Series_S",
+    "https://browser.geekbench.com/processor-benchmarks"
+   ],
+   "estimated": [
+    "single_thread",
+    "single_thread: Ryzen 7 4700G scaled to 3.4 GHz with SMT"
+   ],
+   "match": {
+    "names": []
+   }
+  },
+  {
+   "id": "steam-deck-cpu",
+   "name": "Steam Deck CPU (Zen 2, 4 cores)",
+   "cores": 4,
+   "threads": 8,
+   "clock_ghz": 3.5,
+   "single_thread": 1300.0,
+   "sources": [
+    "https://www.steamdeck.com/en/tech",
+    "https://browser.geekbench.com/processor-benchmarks"
+   ],
+   "estimated": [
+    "single_thread",
+    "single_thread: power-limited Zen 2 at up to 3.5 GHz"
+   ],
+   "match": {
+    "names": []
+   }
+  },
+  {
+   "id": "ryzen-7-7800x3d",
+   "name": "AMD Ryzen 7 7800X3D",
+   "cores": 8,
+   "threads": 16,
+   "clock_ghz": 5.0,
+   "single_thread": 2700.0,
+   "sources": [
+    "https://browser.geekbench.com/processor-benchmarks"
+   ],
+   "estimated": [
+    "single_thread"
+   ],
+   "match": {
+    "names": []
+   }
+  },
+  {
+   "id": "ryzen-5-5600",
+   "name": "AMD Ryzen 5 5600",
+   "cores": 6,
+   "threads": 12,
+   "clock_ghz": 4.4,
+   "single_thread": 2000.0,
+   "sources": [
+    "https://browser.geekbench.com/processor-benchmarks"
+   ],
+   "estimated": [
+    "single_thread"
+   ],
+   "match": {
+    "names": []
+   }
+  },
+  {
+   "id": "apple-m1",
+   "name": "Apple M1",
+   "cores": 8,
+   "threads": 8,
+   "clock_ghz": 3.2,
+   "single_thread": 2350.0,
+   "performance_cores": 4,
+   "sources": [
+    "https://en.wikipedia.org/wiki/Apple_silicon",
+    "https://browser.geekbench.com/processor-benchmarks"
+   ],
+   "estimated": [
+    "single_thread"
+   ],
+   "match": {
+    "names": [
+     "Apple M1"
+    ]
+   }
+  },
+  {
+   "id": "apple-m1-pro",
+   "name": "Apple M1 Pro",
+   "cores": 10,
+   "threads": 10,
+   "clock_ghz": 3.2,
+   "single_thread": 2400.0,
+   "performance_cores": 8,
+   "sources": [
+    "https://en.wikipedia.org/wiki/Apple_silicon",
+    "https://browser.geekbench.com/processor-benchmarks"
+   ],
+   "estimated": [
+    "single_thread"
+   ],
+   "match": {
+    "names": [
+     "Apple M1 Pro"
+    ]
+   }
+  },
+  {
+   "id": "apple-m1-max",
+   "name": "Apple M1 Max",
+   "cores": 10,
+   "threads": 10,
+   "clock_ghz": 3.2,
+   "single_thread": 2400.0,
+   "performance_cores": 8,
+   "sources": [
+    "https://en.wikipedia.org/wiki/Apple_silicon",
+    "https://browser.geekbench.com/processor-benchmarks"
+   ],
+   "estimated": [
+    "single_thread"
+   ],
+   "match": {
+    "names": [
+     "Apple M1 Max"
+    ]
+   }
+  },
+  {
+   "id": "apple-m2",
+   "name": "Apple M2",
+   "cores": 8,
+   "threads": 8,
+   "clock_ghz": 3.5,
+   "single_thread": 2650.0,
+   "performance_cores": 4,
+   "sources": [
+    "https://en.wikipedia.org/wiki/Apple_silicon",
+    "https://browser.geekbench.com/processor-benchmarks"
+   ],
+   "estimated": [
+    "single_thread"
+   ],
+   "match": {
+    "names": [
+     "Apple M2"
+    ]
+   }
+  },
+  {
+   "id": "apple-m2-pro",
+   "name": "Apple M2 Pro",
+   "cores": 12,
+   "threads": 12,
+   "clock_ghz": 3.5,
+   "single_thread": 2750.0,
+   "performance_cores": 8,
+   "sources": [
+    "https://en.wikipedia.org/wiki/Apple_silicon",
+    "https://browser.geekbench.com/processor-benchmarks"
+   ],
+   "estimated": [
+    "single_thread"
+   ],
+   "match": {
+    "names": [
+     "Apple M2 Pro"
+    ]
+   }
+  },
+  {
+   "id": "apple-m2-max",
+   "name": "Apple M2 Max",
+   "cores": 12,
+   "threads": 12,
+   "clock_ghz": 3.7,
+   "single_thread": 2800.0,
+   "performance_cores": 8,
+   "sources": [
+    "https://en.wikipedia.org/wiki/Apple_silicon",
+    "https://browser.geekbench.com/processor-benchmarks"
+   ],
+   "estimated": [
+    "single_thread"
+   ],
+   "match": {
+    "names": [
+     "Apple M2 Max"
+    ]
+   }
+  },
+  {
+   "id": "apple-m3",
+   "name": "Apple M3",
+   "cores": 8,
+   "threads": 8,
+   "clock_ghz": 4.05,
+   "single_thread": 3050.0,
+   "performance_cores": 4,
+   "sources": [
+    "https://en.wikipedia.org/wiki/Apple_silicon",
+    "https://browser.geekbench.com/processor-benchmarks"
+   ],
+   "estimated": [
+    "single_thread"
+   ],
+   "match": {
+    "names": [
+     "Apple M3"
+    ]
+   }
+  },
+  {
+   "id": "apple-m3-pro",
+   "name": "Apple M3 Pro",
+   "cores": 12,
+   "threads": 12,
+   "clock_ghz": 4.05,
+   "single_thread": 3100.0,
+   "performance_cores": 6,
+   "sources": [
+    "https://en.wikipedia.org/wiki/Apple_silicon",
+    "https://browser.geekbench.com/processor-benchmarks"
+   ],
+   "estimated": [
+    "single_thread"
+   ],
+   "match": {
+    "names": [
+     "Apple M3 Pro"
+    ]
+   }
+  },
+  {
+   "id": "apple-m3-max",
+   "name": "Apple M3 Max",
+   "cores": 16,
+   "threads": 16,
+   "clock_ghz": 4.05,
+   "single_thread": 3150.0,
+   "performance_cores": 12,
+   "sources": [
+    "https://en.wikipedia.org/wiki/Apple_silicon",
+    "https://browser.geekbench.com/processor-benchmarks"
+   ],
+   "estimated": [
+    "single_thread"
+   ],
+   "match": {
+    "names": [
+     "Apple M3 Max"
+    ]
+   }
+  },
+  {
+   "id": "apple-m4",
+   "name": "Apple M4",
+   "cores": 10,
+   "threads": 10,
+   "clock_ghz": 4.4,
+   "single_thread": 3700.0,
+   "performance_cores": 4,
+   "sources": [
+    "https://en.wikipedia.org/wiki/Apple_silicon",
+    "https://browser.geekbench.com/processor-benchmarks"
+   ],
+   "estimated": [
+    "single_thread"
+   ],
+   "match": {
+    "names": [
+     "Apple M4"
+    ]
+   }
+  },
+  {
+   "id": "apple-m4-pro",
+   "name": "Apple M4 Pro",
+   "cores": 14,
+   "threads": 14,
+   "clock_ghz": 4.5,
+   "single_thread": 3900.0,
+   "performance_cores": 10,
+   "sources": [
+    "https://en.wikipedia.org/wiki/Apple_silicon",
+    "https://browser.geekbench.com/processor-benchmarks"
+   ],
+   "estimated": [
+    "single_thread"
+   ],
+   "match": {
+    "names": [
+     "Apple M4 Pro"
+    ]
+   }
+  },
+  {
+   "id": "apple-m4-max",
+   "name": "Apple M4 Max",
+   "cores": 16,
+   "threads": 16,
+   "clock_ghz": 4.5,
+   "single_thread": 3950.0,
+   "performance_cores": 12,
+   "sources": [
+    "https://en.wikipedia.org/wiki/Apple_silicon",
+    "https://browser.geekbench.com/processor-benchmarks"
+   ],
+   "estimated": [
+    "single_thread"
+   ],
+   "match": {
+    "names": [
+     "Apple M4 Max"
+    ]
+   }
+  }
+ ],
+ "machines": [
+  {
+   "id": "ps5",
+   "name": "PlayStation 5",
+   "kind": "console",
+   "gpu": "ps5-gpu",
+   "cpu": "ps5-cpu",
+   "available_cores": 7
+  },
+  {
+   "id": "xbox-series-x",
+   "name": "Xbox Series X",
+   "kind": "console",
+   "gpu": "xbox-series-x-gpu",
+   "cpu": "xbox-series-x-cpu",
+   "available_cores": 7
+  },
+  {
+   "id": "xbox-series-s",
+   "name": "Xbox Series S",
+   "kind": "console",
+   "gpu": "xbox-series-s-gpu",
+   "cpu": "xbox-series-s-cpu",
+   "available_cores": 7
+  },
+  {
+   "id": "steam-deck",
+   "name": "Steam Deck",
+   "kind": "handheld",
+   "gpu": "steam-deck-gpu",
+   "cpu": "steam-deck-cpu"
+  },
+  {
+   "id": "pc-rtx-4090",
+   "name": "PC RTX 4090 + Ryzen 7 7800X3D",
+   "kind": "pc",
+   "gpu": "rtx-4090",
+   "cpu": "ryzen-7-7800x3d"
+  },
+  {
+   "id": "pc-rtx-4080",
+   "name": "PC RTX 4080 + Ryzen 7 7800X3D",
+   "kind": "pc",
+   "gpu": "rtx-4080",
+   "cpu": "ryzen-7-7800x3d"
+  },
+  {
+   "id": "pc-rtx-4070",
+   "name": "PC RTX 4070 + Ryzen 7 7800X3D",
+   "kind": "pc",
+   "gpu": "rtx-4070",
+   "cpu": "ryzen-7-7800x3d"
+  },
+  {
+   "id": "pc-rtx-4060-ti",
+   "name": "PC RTX 4060 Ti + Ryzen 5 5600",
+   "kind": "pc",
+   "gpu": "rtx-4060-ti",
+   "cpu": "ryzen-5-5600"
+  },
+  {
+   "id": "pc-rtx-3070",
+   "name": "PC RTX 3070 + Ryzen 5 5600",
+   "kind": "pc",
+   "gpu": "rtx-3070",
+   "cpu": "ryzen-5-5600"
+  },
+  {
+   "id": "pc-rtx-3060",
+   "name": "PC RTX 3060 + Ryzen 5 5600",
+   "kind": "pc",
+   "gpu": "rtx-3060",
+   "cpu": "ryzen-5-5600"
+  },
+  {
+   "id": "pc-rx-7900-xtx",
+   "name": "PC RX 7900 XTX + Ryzen 7 7800X3D",
+   "kind": "pc",
+   "gpu": "rx-7900-xtx",
+   "cpu": "ryzen-7-7800x3d"
+  },
+  {
+   "id": "pc-rx-6700-xt",
+   "name": "PC RX 6700 XT + Ryzen 5 5600",
+   "kind": "pc",
+   "gpu": "rx-6700-xt",
+   "cpu": "ryzen-5-5600"
+  },
+  {
+   "id": "mac-m1-8c",
+   "name": "Mac M1 (8-core GPU)",
+   "kind": "mac",
+   "gpu": "apple-m1-8c",
+   "cpu": "apple-m1"
+  },
+  {
+   "id": "mac-m1-pro-16c",
+   "name": "Mac M1 Pro (16-core GPU)",
+   "kind": "mac",
+   "gpu": "apple-m1-pro-16c",
+   "cpu": "apple-m1-pro"
+  },
+  {
+   "id": "mac-m1-max-32c",
+   "name": "Mac M1 Max (32-core GPU)",
+   "kind": "mac",
+   "gpu": "apple-m1-max-32c",
+   "cpu": "apple-m1-max"
+  },
+  {
+   "id": "mac-m2-10c",
+   "name": "Mac M2 (10-core GPU)",
+   "kind": "mac",
+   "gpu": "apple-m2-10c",
+   "cpu": "apple-m2"
+  },
+  {
+   "id": "mac-m2-pro-19c",
+   "name": "Mac M2 Pro (19-core GPU)",
+   "kind": "mac",
+   "gpu": "apple-m2-pro-19c",
+   "cpu": "apple-m2-pro"
+  },
+  {
+   "id": "mac-m2-max-38c",
+   "name": "Mac M2 Max (38-core GPU)",
+   "kind": "mac",
+   "gpu": "apple-m2-max-38c",
+   "cpu": "apple-m2-max"
+  },
+  {
+   "id": "mac-m3-10c",
+   "name": "Mac M3 (10-core GPU)",
+   "kind": "mac",
+   "gpu": "apple-m3-10c",
+   "cpu": "apple-m3"
+  },
+  {
+   "id": "mac-m3-pro-18c",
+   "name": "Mac M3 Pro (18-core GPU)",
+   "kind": "mac",
+   "gpu": "apple-m3-pro-18c",
+   "cpu": "apple-m3-pro"
+  },
+  {
+   "id": "mac-m3-max-40c",
+   "name": "Mac M3 Max (40-core GPU)",
+   "kind": "mac",
+   "gpu": "apple-m3-max-40c",
+   "cpu": "apple-m3-max"
+  },
+  {
+   "id": "mac-m4-10c",
+   "name": "Mac M4 (10-core GPU)",
+   "kind": "mac",
+   "gpu": "apple-m4-10c",
+   "cpu": "apple-m4"
+  },
+  {
+   "id": "mac-m4-pro-20c",
+   "name": "Mac M4 Pro (20-core GPU)",
+   "kind": "mac",
+   "gpu": "apple-m4-pro-20c",
+   "cpu": "apple-m4-pro"
+  },
+  {
+   "id": "mac-m4-max-40c",
+   "name": "Mac M4 Max (40-core GPU)",
+   "kind": "mac",
+   "gpu": "apple-m4-max-40c",
+   "cpu": "apple-m4-max"
+  }
+ ],
+ "calibrations": {}
+}

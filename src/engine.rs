@@ -1067,6 +1067,35 @@ pub enum Command {
         #[serde(default)]
         settings: Box<crate::performance::benchmark::Settings>,
     },
+    /// Predict how a benchmark report's scene runs on known machines (PS5,
+    /// Xbox, PC GPUs, Steam Deck, Macs): GPU time per pass with its
+    /// bottleneck, CPU stages, FPS with an uncertainty range and headroom.
+    PredictPerformance {
+        /// Project-relative benchmark report.
+        report: String,
+        /// Machine ids from the hardware database; empty predicts all.
+        #[serde(default)]
+        targets: Vec<String>,
+        /// Target render size; defaults to 1920x1080.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        resolution: Option<[u32; 2]>,
+        /// Defaults to 60.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        target_fps: Option<f32>,
+        /// Machine id of the measuring host; omitted, matched from the report.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        host: Option<String>,
+        /// Project-relative path to save the prediction.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        output: Option<String>,
+    },
+    /// Store correction factors for a machine from a report measured on it,
+    /// in the project's hardware database (assets/perf/hardware.json).
+    CalibratePerformance {
+        calibration: Box<crate::performance::predict::Calibration>,
+    },
+    /// The hardware database: machines, GPU and CPU profiles, calibrations.
+    InspectHardware,
     Exit,
 }
 

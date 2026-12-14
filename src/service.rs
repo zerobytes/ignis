@@ -81,6 +81,8 @@ pub struct Service {
     capture_renderer: Option<Renderer>,
     /// Capture renderer with GPU pass timestamps, made on the first profiled capture.
     profiled_renderer: Option<Renderer>,
+    /// Last benchmark report path and prediction, shown by the editor panel.
+    pub(crate) performance: crate::performance::Recent,
     /// Frame kept between profiled captures, updated like the window's.
     profile_frame: Option<RenderFrame>,
     volume_gpu: Option<crate::volume_terrain::gpu::Gpu>,
@@ -352,6 +354,7 @@ impl Service {
             root,
             capture_renderer: None,
             profiled_renderer: None,
+            performance: Default::default(),
             profile_frame: None,
             volume_gpu: None,
             planet_capture: None,
@@ -1920,6 +1923,19 @@ impl Service {
                 return Ok(reply);
             }
             Command::Benchmark { settings } => return Ok(Reply { data: self.benchmark(settings)?, png: None }),
+            Command::PredictPerformance { report, targets, resolution, target_fps, host, output } => {
+                let request = crate::performance::predict::Request {
+                    report: report.clone(),
+                    targets: targets.clone(),
+                    resolution: resolution.unwrap_or([1920, 1080]),
+                    target_fps: target_fps.unwrap_or(60.),
+                    host: host.clone(),
+                    output: output.clone(),
+                };
+                return Ok(Reply { data: self.predict_performance(&request)?, png: None });
+            }
+            Command::CalibratePerformance { calibration } => return Ok(Reply { data: self.calibrate_performance(calibration)?, png: None }),
+            Command::InspectHardware => return Ok(Reply { data: serde_json::to_value(self.hardware_database()?).map_err(|e| invalid(e.to_string()))?, png: None }),
             Command::Capture {
                 path,
                 width,
