@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
 pub const MAX_STRANDS: u32 = 60_000;
-pub const MAX_SEGMENTS: u8 = 16;
+pub const MAX_SEGMENTS: u8 = 64;
 
 /// A half-space: points with `(p - anchor) · normal >= 0` are inside.
 /// `anchor` is the rest position of `bone` plus `offset`; offset and normal
@@ -110,11 +110,32 @@ pub struct Groom {
     /// How tightly a lock gathers toward its tip (0..1).
     #[serde(default = "half")]
     pub clump: f32,
-    /// Waviness amplitude (metres) and wavelength (metres).
+    /// Curl radius (metres): 0 straight, 0.005 tight coils, 0.04 loose waves.
     #[serde(default)]
     pub curl: f32,
+    /// Strand length per full turn (metres).
     #[serde(default = "wavelength")]
     pub curl_wavelength: f32,
+    /// 0 a flat S-wave in one plane, 1 a round spiral coil.
+    #[serde(default = "one")]
+    pub curl_spiral: f32,
+    /// Where along the strand the curl begins (0 root .. 0.9 near the tip).
+    #[serde(default)]
+    pub curl_start: f32,
+    /// 1 identical regular curls, 0 every turn differs in size and phase.
+    #[serde(default = "three_quarters")]
+    pub curl_regularity: f32,
+    /// Weight loosens the curl: 0 keeps it, 1 opens it toward the root,
+    /// where the strand carries the most hair below it.
+    #[serde(default)]
+    pub curl_loosen: f32,
+    /// Fraction of strands that stray from their lock, wavier and wilder
+    /// toward the tip.
+    #[serde(default)]
+    pub frizz: f32,
+    /// Points drawn per simulated segment on a smooth curve through them.
+    #[serde(default = "smoothing")]
+    pub smoothing: u8,
     /// Ribbon width at the root (metres); tapers to `taper` of it at the tip.
     pub width: f32,
     #[serde(default = "taper")]
@@ -132,6 +153,15 @@ pub struct Groom {
 fn max_default() -> u32 {
     20_000
 }
+fn one() -> f32 {
+    1.
+}
+fn three_quarters() -> f32 {
+    0.75
+}
+fn smoothing() -> u8 {
+    3
+}
 fn stiffness() -> f32 {
     0.3
 }
@@ -142,7 +172,7 @@ fn taper() -> f32 {
     0.2
 }
 fn segments() -> u8 {
-    5
+    16
 }
 fn unit(v: f32) -> bool {
     v.is_finite() && (0. ..=1.).contains(&v)
@@ -190,6 +220,13 @@ impl Groom {
             && (0. ..=100.).contains(&self.clumps)
             && self.curl.is_finite()
             && (0. ..=0.2).contains(&self.curl)
+            && unit(self.curl_spiral)
+            && self.curl_start.is_finite()
+            && (0. ..=0.9).contains(&self.curl_start)
+            && unit(self.curl_regularity)
+            && unit(self.curl_loosen)
+            && unit(self.frizz)
+            && (1..=8).contains(&self.smoothing)
             && self.curl_wavelength.is_finite()
             && (0.002..=1.).contains(&self.curl_wavelength)
             && self.width.is_finite()
@@ -216,6 +253,16 @@ impl Rng {
         z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
         ((z ^ (z >> 31)) >> 40) as f32 / (1u64 << 24) as f32
     }
+}
+
+struct Root {
+    at: Vec3,
+    normal: Vec3,
+    dir: Vec3,
+    weight: Weight,
+    length: f32,
+    phase: f32,
+    strand: f32,
 }
 
 /// Grows the groom on `body` and returns a hair asset rigged like it.
@@ -451,15 +498,7 @@ pub fn grow(body: &Asset, id: &str, groom: &Groom) -> Result<(Asset, serde_json:
         }
         None => None,
     };
-    struct Root {
-        at: Vec3,
-        normal: Vec3,
-        dir: Vec3,
-        weight: Weight,
-        length: f32,
-        phase: f32,
-        strand: f32,
-    }
+
     let mut roots = Vec::with_capacity(count as usize);
     let mut attempts = 0u32;
     while (roots.len() as u32) < count && attempts < count * 4 {
@@ -547,9 +586,21 @@ pub fn grow(body: &Asset, id: &str, groom: &Groom) -> Result<(Asset, serde_json:
                 let ahead = if i == 1 {
                     r.dir
                 } else {
-                    (line[i - 1] - line[i - 2]).normalize_or(r.dir)
+                    let along = (line[i - 1] - line[i - 2]).normalize_or(r.dir);
+                    if (i - 1) as f32 * step < 0.07 {
+                        // Combed direction carried over the skin.
+                        let (_, skin) = collide(line[i - 1], step);
+                        skin.map_or(along, |n| {
+                            (along - n * along.dot(n).max(0.)).normalize_or(along)
+                        })
+                    } else {
+                        along
+                    }
                 };
-                let held = if i == 1 { 0.85 } else { groom.stiffness * 0.6 };
+                // The first centimetres keep their combed direction (root
+                // stiffness), so hair stays where it was combed before it falls.
+                let arc = (i - 1) as f32 * step;
+                let held = (0.9 * (1. - arc / 0.07)).max(groom.stiffness * 0.6);
                 x = x.lerp(base + ahead * step, held);
                 x = base + (x - base).normalize_or(ahead) * step;
                 if groom.clearance > 0. {
@@ -595,13 +646,16 @@ pub fn grow(body: &Asset, id: &str, groom: &Groom) -> Result<(Asset, serde_json:
                 })
                 .collect()
         };
+        let line = curve(&line, groom.smoothing as usize);
+        let line = curled(groom, r, &line, &mut rng);
         let base = positions.len() as u32;
         let side0 = r
             .dir
             .cross(r.normal)
             .normalize_or(r.normal.any_orthonormal_vector());
+        let last = (line.len() - 1) as f32;
         for (s, p) in line.iter().enumerate() {
-            let t = s as f32 / segments as f32;
+            let t = s as f32 / last;
             let dir = if s + 1 < line.len() {
                 line[s + 1] - *p
             } else {
@@ -609,12 +663,9 @@ pub fn grow(body: &Asset, id: &str, groom: &Groom) -> Result<(Asset, serde_json:
             }
             .normalize_or(r.dir);
             let side = dir.cross(r.normal).normalize_or(side0);
-            let wave = dir.cross(side).normalize_or(r.normal);
-            let turn = t * r.length / groom.curl_wavelength * std::f32::consts::TAU + r.phase;
-            let curl = (wave * turn.sin() + side * turn.cos()) * groom.curl * t.sqrt();
             let half = groom.width * 0.5 * (1. - (1. - groom.taper) * t);
             for sign in [-1f32, 1.] {
-                positions.push((*p + curl + side * half * sign).to_array());
+                positions.push((*p + side * half * sign).to_array());
                 coords.push([
                     t,
                     r.strand,
@@ -681,4 +732,94 @@ pub fn grow(body: &Asset, id: &str, groom: &Groom) -> Result<(Asset, serde_json:
         "triangles": asset.geometry.triangles.len(),
     });
     Ok((asset, report))
+}
+
+/// Centripetal-free uniform Catmull-Rom through the simulated points, `per`
+/// drawn points per segment: the strand bends smoothly, never at a corner.
+fn curve(points: &[Vec3], per: usize) -> Vec<Vec3> {
+    if per <= 1 || points.len() < 3 {
+        return points.to_vec();
+    }
+    let n = points.len();
+    let at = |i: isize| -> Vec3 {
+        if i < 0 {
+            points[0] * 2. - points[1]
+        } else if i as usize >= n {
+            points[n - 1] * 2. - points[n - 2]
+        } else {
+            points[i as usize]
+        }
+    };
+    let mut out = Vec::with_capacity((n - 1) * per + 1);
+    for i in 0..n - 1 {
+        let (p0, p1, p2, p3) = (
+            at(i as isize - 1),
+            at(i as isize),
+            at(i as isize + 1),
+            at(i as isize + 2),
+        );
+        for k in 0..per {
+            let t = k as f32 / per as f32;
+            let (t2, t3) = (t * t, t * t * t);
+            out.push(
+                0.5 * (p1 * 2.
+                    + (p2 - p0) * t
+                    + (p0 * 2. - p1 * 5. + p2 * 4. - p3) * t2
+                    + (p1 * 3. - p0 - p2 * 3. + p3) * t3),
+            );
+        }
+    }
+    out.push(points[n - 1]);
+    out
+}
+
+/// Adds the strand's curl (a coil or a flat wave around its centre line, in
+/// a frame carried along the curve so it never flips) and frizz.
+fn curled(groom: &Groom, r: &Root, line: &[Vec3], rng: &mut Rng) -> Vec<Vec3> {
+    let frizzy = rng.next() < groom.frizz;
+    if groom.curl <= 0. && !frizzy {
+        return line.to_vec();
+    }
+    let n = line.len();
+    let mut side = r
+        .dir
+        .cross(r.normal)
+        .normalize_or(r.normal.any_orthonormal_vector());
+    let mut travelled = 0f32;
+    let mut phase = r.phase;
+    let mut radius = groom.curl * (1. + (rng.next() - 0.5) * (1. - groom.curl_regularity));
+    let jitter = 1. - groom.curl_regularity;
+    let mut out = Vec::with_capacity(n);
+    for i in 0..n {
+        let t = i as f32 / (n - 1).max(1) as f32;
+        let dir = if i + 1 < n {
+            line[i + 1] - line[i]
+        } else {
+            line[i] - line[i - 1]
+        }
+        .normalize_or(r.dir);
+        side = (side - dir * side.dot(dir)).normalize_or(dir.any_orthonormal_vector());
+        let up = dir.cross(side);
+        if i > 0 {
+            let step = line[i].distance(line[i - 1]);
+            travelled += step;
+            phase += step / groom.curl_wavelength
+                * std::f32::consts::TAU
+                * (1. + (rng.next() - 0.5) * jitter * 0.6);
+            radius += (groom.curl * (1. + (rng.next() - 0.5) * jitter) - radius) * 0.1;
+        }
+        let start = ((t - groom.curl_start) / 0.15).clamp(0., 1.);
+        let envelope =
+            start * start * (3. - 2. * start) * (1. - groom.curl_loosen * (1. - t)).max(0.);
+        let mut offset =
+            (side * phase.cos() + up * phase.sin() * groom.curl_spiral) * radius * envelope;
+        if frizzy {
+            let k = t * t * groom.length * 0.08;
+            offset += (side * (travelled * 97. + r.phase).sin()
+                + up * (travelled * 71. + r.strand * 9.).cos())
+                * k;
+        }
+        out.push(line[i] + offset);
+    }
+    out
 }
