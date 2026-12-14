@@ -153,6 +153,23 @@ impl Engine {
                     json!({"creature": id, "assets": ids, "reference_height": height, "revision": self.revision}),
                 )
             }
+            Op::Groom { body, asset, groom } => {
+                if self.playing || self.planet_active() {
+                    return Err(invalid("Pause the ordinary scene before authoring creatures"));
+                }
+                let source = self
+                    .scene
+                    .meshes
+                    .assets
+                    .iter()
+                    .find(|a| a.id == *body)
+                    .ok_or_else(|| invalid(format!("Unknown body asset {body}")))?;
+                let (hair, report) = crate::creature::groom::grow(source, asset, groom)?;
+                self.apply_edits(std::iter::once(SceneEdit::Mesh {
+                    edit: crate::meshes::Edit::PutAsset { asset: hair },
+                }))?;
+                Ok(report)
+            }
             Op::ImportGltf { .. } => Err(invalid(
                 "glTF import reads project files: use the editor service",
             )),

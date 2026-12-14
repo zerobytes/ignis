@@ -1,0 +1,57 @@
+# Pelos: cabelo, sobrancelha, cílios e barba
+
+`creature groom` faz crescer fios numa região de um corpo com rig e grava um
+asset de cabelo com o mesmo esqueleto. Cada fio herda os pesos da pele onde
+nasce, então acompanha sobrancelha, pálpebra, lábio e couro cabeludo quando o
+corpo anima. O asset é ligado à criatura em `attachments`, como os olhos.
+
+```json
+{"kind": "groom", "body": "woman__body", "asset": "woman__scalp", "groom": {
+  "zones": [{"bones": ["head"], "min_weight": 0.5, "feather": 0.012,
+             "planes": [{"bone": "eye_L", "offset": [0, 0.042, 0], "normal": [0, 1, 0.9]}]}],
+  "cap": true, "part": {"bone": "head", "offset": [0, 0.03, -0.15]},
+  "density": 22, "length": 0.38, "length_variation": 0.25, "lift": 0.1,
+  "comb": [0, -0.4, 0.3], "gravity": 9, "width": 0.002, "segments": 10,
+  "clearance": 0.006, "hair": {"melanin": 0.6, "pheomelanin": 0.25}
+}}
+```
+
+## Onde nasce
+
+Uma `zone` escolhe a pele pela influência dos ossos listados (`min_weight`) e
+a recorta com `planes` (meio-espaços ancorados num osso, então acompanham as
+proporções de cada corpo) e `spheres`. Uma esfera com `nearest` mede o raio a
+partir da pele mais próxima do centro: com o osso do olho, pega a borda da
+pálpebra em olhos de qualquer tamanho. `feather` suaviza as bordas da zona:
+a densidade cai até zero, e a linha do cabelo e a sobrancelha não ficam
+recortadas. Com `rim`, os fios nascem só na borda da zona (linha dos cílios),
+e `density` passa a ser fios por centímetro.
+
+## Forma
+
+- `comb` penteia na pele; `part` penteia também para longe de um ponto (na
+  frente do rosto: o cabelo vai para trás e para os lados e não cai na cara).
+- `lift` é o quanto a raiz sai da pele; `gravity` curva o fio para baixo.
+- `clearance` mantém o fio fora da pele; perto dela o fio contorna a cabeça
+  antes de cair.
+- `curl` e `curl_wavelength` fazem ondas e cachos.
+- `width` é a largura da mecha; o shader desenha um fio falso a cada 80 µm
+  dentro dela. `taper` afina a ponta.
+- `cap` põe uma casca fina da cor da raiz sob os fios, para o couro cabeludo
+  não aparecer entre eles; a casca fica só onde a zona é plena, sem borda dura.
+
+## Material
+
+`Material.hair`: `melanin` (platinado a preto), `pheomelanin` (cinza a ruivo),
+`grey` (fração de fios brancos), `variation` (diferença entre fios),
+`roughness` e `tint` (tintura ou cor de fantasia). A cor vem da absorção dos
+dois pigmentos; a luz segue o eixo do fio (Kajiya-Kay) com dois brilhos: um
+branco e um colorido, deslocado para a raiz.
+
+## Limites
+
+- Sem transparência: as pontas são cortadas, e de longe um fio fino serrilha.
+- Fios soltos às vezes escapam da cabeça; não há simulação nem colisão entre
+  fios.
+- Barba curta (por fazer) ainda não fica boa como fio; deve virar uma sombra
+  na pele.

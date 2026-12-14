@@ -122,7 +122,7 @@ finas (músculo, orelha pontuda, presas) pedem morfos ou partes próprias.
 
 ## Pele
 
-Ver [pele procedural](character-skin.md).
+Ver [pele procedural](character-skin.md) e [pelos](character-hair.md).
 
 ## Limites desta etapa
 

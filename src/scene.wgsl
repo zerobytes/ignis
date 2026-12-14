@@ -991,6 +991,10 @@ fn shade_surface(in: VertexOut, front: bool) -> ShadedSurface {
         material.low.w=skin.roughness;material.response.w=0.028;material.high.w=0.0;
     }
     let skin_hx=dpdx(skin.height);let skin_hy=dpdy(skin.height);
+    // Hair strands (creature groom): rest = (along strand, strand random, side).
+    let hair_on=(u32(material.attenuation.w)&16u)!=0u;
+    let hair_tx=dpdx(in.rest.x);let hair_ty=dpdy(in.rest.x);let hair_fw=fwidth(in.rest.z);
+    if hair_on {material.response.w=0.0;material.high.w=0.0;}
     var recipe_hx=dpdx(recipe_height);var recipe_hy=dpdy(recipe_height);
     if pixel_normals {recipe_hx=pixel_gradient.x;recipe_hy=pixel_gradient.y;}
     var tint = vec3<f32>(1.0);
@@ -1085,6 +1089,28 @@ fn shade_surface(in: VertexOut, front: bool) -> ShadedSurface {
     // Skin: red light scatters furthest, so it sees a softer normal and wraps
     // past the terminator; the albedo comes from pigment, not the instance.
     var diffuse_rgb=vec3<f32>(diffuse);
+    var hair_tangent=vec3<f32>(0.0,1.0,0.0);
+    if hair_on {
+        let k0=materials.items[in.material].segments[0].start;let k1=materials.items[in.material].segments[0].end;
+        let r=in.rest.y;let t=clamp(in.rest.x,0.0,1.0);let cap=in.rest.x<0.0;
+        let mel=clamp(k0.x*(1.0+k0.w*1.2*(fract(r*13.7)-0.5)),0.0,1.0);
+        let pheo=clamp(k0.y*(1.0+k0.w*(fract(r*29.3)-0.5)),0.0,1.0);
+        // Eumelanin darkens almost neutrally, pheomelanin warms; fitted so
+        // 0.5/0.3 reads as mid brown and 1.0 as near black.
+        var hair=vec3<f32>(0.8,0.78,0.75)*exp(-(mel*mel*vec3<f32>(5.0,5.6,6.4)+mel*vec3<f32>(0.6,0.9,1.3)+pheo*vec3<f32>(0.1,0.55,1.4)));
+        // Fake hairs across the ribbon (one per 80 µm), fading out once a
+        // pixel covers several of them.
+        let z=in.rest.z+r*17.0;let zf=fract(z);let hz=fract(floor(z)*0.6180339+r*3.1);
+        if !cap && hz<k0.z {hair=vec3<f32>(0.75,0.74,0.71);}
+        let along=clamp(1.0-2.0*abs(zf-0.5),0.0,1.0);
+        let fake=mix(0.82,mix(0.55,1.0,along)*mix(0.85,1.15,hz),1.0-smoothstep(0.35,0.9,hair_fw));
+        base=hair*k1.xyz*select(mix(0.55,1.0,smoothstep(0.0,0.35,t))*(1.0+0.15*t)*fake,0.45,cap);
+        let g1=cross(py,geometric_normal);let g2=cross(geometric_normal,px);
+        hair_tangent=normalize(g1*hair_tx+g2*hair_ty+geometric_normal*1e-6);
+        let tl=dot(hair_tangent,light);
+        // Kajiya-Kay: strands light by the angle to their axis, wrapped.
+        diffuse_rgb=vec3<f32>(mix(0.3,1.0,sqrt(max(1.0-tl*tl,0.0)))*clamp(dot(normal,light)*0.5+0.6,0.0,1.0));
+    }
     if skin_on {
         base=skin.albedo*skin.cavity;
         let s=materials.items[in.material].segments[0].start.w;
@@ -1111,6 +1137,14 @@ fn shade_surface(in: VertexOut, front: bool) -> ShadedSurface {
     }
     let ambient_visibility=world_ambient_visibility(in.world,normalize(in.normal));
     var color = base * (globals.light.w * ambient_visibility + (1.0 - globals.light.w) * diffuse_rgb * visible);
+    if hair_on {
+        let view=normalize(globals.view_position.xyz-in.world);let h=normalize(light+view);
+        let rough=materials.items[in.material].segments[0].end.w;
+        let e1=mix(160.0,12.0,rough);
+        let a=dot(normalize(hair_tangent+normal*0.08),h);let b=dot(normalize(hair_tangent-normal*0.12),h);
+        let s1=pow(sqrt(max(1.0-a*a,0.0)),e1)*0.18;let s2=pow(sqrt(max(1.0-b*b,0.0)),e1*0.4)*0.35;
+        color+=(1.0-globals.light.w)*visible*(vec3<f32>(s1)+s2*base)*step(0.0,dot(normal,light)+0.3);
+    }
     if material.high.w > 0.0 {
         // F0=1 obtains NoL, GGX factor and Schlick weight from the common kernel.
         let terms = dielectric(normal, light, in.world, material.low.w, 1.0);
