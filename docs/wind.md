@@ -30,10 +30,11 @@ Each world has exactly one wind: the scene's `wind` document (`Scene::wind`,
   rigid poses would need a replicated pose stream the replica does not carry.
 - **Rendering**: the world wind GPU grid below.
 - **Particles**: an emitter that lists the `wind` module (below).
+- **Hair**: a groom with `wind_response` > 0 (below).
 
 The wind is data that every world has; nothing moves with it unless it opts
 in. Grass opts in through `environment.wind.grass_response`, a particle
-emitter through its `wind` module, a mesh through a free aerodynamic body or
+emitter through its `wind` module, a groom through `wind_response`, a mesh through a free aerodynamic body or
 the botanical opt-in. An emitter without the module, or a mesh without a body,
 ignores the same wind.
 
@@ -52,6 +53,23 @@ so effects far from the camera feel the same wind. `particles inspect` counts
 `wind_samples` per frame. `scripts/demo_wind_smoke.py` builds
 `examples/wind-smoke.scene.json`: two smoke plumes in one breeze, only one
 with the module.
+
+### Hair
+
+`Groom.wind_response` (per second, `0..=120`, default 0; scene 154) opts a
+groom's swinging strands into the world wind. Each drawn frame the field is
+sampled on a 3 x 3 x 3 lattice over the hair's box at `tick * FIXED_DT` and
+interpolated per simulated point; the point's velocity is dragged toward the
+air relative to its own motion, implicitly, `v' = (v + c w dt) / (1 + c)` with
+`c = response dt`, so no response can blow up. The existing pull toward the
+groomed shape and the rule that keeps strands out of the body still apply.
+The swing is presentation only, as before: simulation, checkpoints and
+replays are unchanged, the wind input is a function of the tick, and the
+swing state steps once per drawn frame. `creature report` lists each hair
+attachment's mean tip and `hair_wind_samples`. The editor Vento panel has a
+Cabelo section that regrows a groom with a new response through
+`creature groom`. `scripts/demo_wind_hair.py` publishes the female base,
+binds a standing creature, grows long hair and checks the tips under a gale.
 
 ### Authoring tools
 

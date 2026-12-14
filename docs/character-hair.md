@@ -65,6 +65,14 @@ balança de volta. O estado fica guardado por personagem entre quadros e não
 entra na simulação (checkpoint e replay não mudam). O passo é por quadro
 desenhado, não por tempo.
 
+Vento (opcional): com `wind_response` > 0 no penteado (por segundo, até 120;
+cena 154), cada ponto simulado é arrastado para a velocidade do ar do mundo
+onde está, relativa ao próprio movimento, com arrasto implícito. Cerca de 30
+deixa uma ventania levantar cabelo longo uns 20 cm na ponta; 0 ignora o
+vento. A atração para a forma penteada e a regra de não entrar no corpo
+continuam valendo. O ar é amostrado numa grade 3x3x3 sobre o cabelo, no
+tempo `tick × FIXED_DT`. Ver [vento](wind.md#hair).
+
 ## Nascer da pele
 
 - `volume` (m): cada fio assenta numa altura própria acima da pele, até

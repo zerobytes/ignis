@@ -77,12 +77,53 @@ impl Source {
             });
     }
     /// Field evaluations a frame costs, each `sample_work` terms long.
+    /// The air over a small box (one character's hair): 3x3x3 samples of
+    /// the field at this source's time, interpolated trilinearly. The
+    /// field's shortest turbulence wavelength is metres, so a box this size
+    /// keeps its detail for a few dozen field evaluations.
+    pub fn lattice(&self, min: Vec3, max: Vec3) -> Lattice {
+        let snapshot = self.field.at_time(self.time);
+        let inverse = self.rotation.inverse();
+        let size = (max - min).max(Vec3::splat(1e-3));
+        let mut samples = [Vec3::ZERO; 27];
+        for (i, out) in samples.iter_mut().enumerate() {
+            let cell = Vec3::new((i % 3) as f32, (i / 3 % 3) as f32, (i / 9) as f32) * 0.5;
+            let p = (min + size * cell).as_dvec3();
+            *out = (inverse * snapshot.sample(self.origin + self.rotation * p)).as_vec3();
+        }
+        Lattice { min, size, samples }
+    }
     pub fn work(&self) -> usize {
         SAMPLES * self.field.sample_work()
     }
 }
 
 /// The grid's fixed shape, for inspection.
+/// Air velocity over a box, from `Source::lattice`.
+pub struct Lattice {
+    min: Vec3,
+    size: Vec3,
+    samples: [Vec3; 27],
+}
+impl Lattice {
+    /// Air velocity (m/s, render frame) at `p`, clamped to the box.
+    pub fn at(&self, p: Vec3) -> Vec3 {
+        let f = (((p - self.min) / self.size).clamp(Vec3::ZERO, Vec3::ONE)) * 2.;
+        let i = f.floor().min(Vec3::ONE);
+        let t = f - i;
+        let (x, y, z) = (i.x as usize, i.y as usize, i.z as usize);
+        let s = |dx: usize, dy: usize, dz: usize| self.samples[(z + dz) * 9 + (y + dy) * 3 + x + dx];
+        let lerp = |a: Vec3, b: Vec3, t: f32| a + (b - a) * t;
+        let plane = |dz| {
+            lerp(
+                lerp(s(0, 0, dz), s(1, 0, dz), t.x),
+                lerp(s(0, 1, dz), s(1, 1, dz), t.x),
+                t.y,
+            )
+        };
+        lerp(plane(0), plane(1), t.z)
+    }
+}
 pub fn describe(sample_work: usize) -> serde_json::Value {
     serde_json::json!({
         "cells": [SIDE, LAYERS, SIDE],

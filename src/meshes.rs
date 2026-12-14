@@ -1508,6 +1508,9 @@ type HairStrands = Vec<(u32, u32)>;
 pub struct HairMotions {
     strands: std::collections::HashMap<(u64, usize), HairMotion>,
     clock: u64,
+    /// Field evaluations made for hair wind since the start (27 per
+    /// opted-in hair asset per drawn frame).
+    pub wind_samples: u64,
 }
 struct HairMotion {
     points: Vec<Vec3>,
@@ -1515,11 +1518,33 @@ struct HairMotion {
     /// Skeleton segment nearest each point when the motion started: the
     /// strand may swing away from it but not toward it (into the body).
     bone: Vec<u16>,
+    /// Index of each strand's tip in `points`.
+    tips: Vec<u32>,
     seen: u64,
+}
+impl HairMotions {
+    /// Mean tip position (render frame) and strand count of each hair
+    /// attachment of `actor`, for inspection.
+    pub fn tips(&self, actor: u64) -> Vec<(usize, [f32; 3], usize)> {
+        let mut out: Vec<_> = self
+            .strands
+            .iter()
+            .filter(|((a, _), m)| *a == actor && !m.tips.is_empty())
+            .map(|((_, asset), m)| {
+                let sum: Vec3 = m.tips.iter().map(|&i| m.points[i as usize]).sum();
+                (*asset, (sum / m.tips.len() as f32).to_array(), m.tips.len())
+            })
+            .collect();
+        out.sort_by_key(|t| t.0);
+        out
+    }
 }
 #[derive(Default)]
 pub struct Frame {
     pub(crate) hair_motion: HairMotions,
+    /// Groom assets that opted into the world wind, with their response per
+    /// second (`Groom::wind_response`); filled from the scene's recipes.
+    pub(crate) hair_wind: Vec<(String, f32)>,
     hair_layout: Vec<(Arc<Geometry>, Arc<HairStrands>)>,
     hair_actor: Option<u64>,
     botanical_input_generation: Option<u64>,
@@ -2452,7 +2477,14 @@ impl Frame {
                         .collect()
                 })
                 .unwrap_or_default();
-            self.swing_hair(asset, asset_index as usize, actor, positions, &segments);
+            let wind = self
+                .hair_wind
+                .iter()
+                .find(|(id, _)| *id == asset.id)
+                .map(|(_, r)| *r)
+                .filter(|r| *r > 0.)
+                .zip(self.wind.clone());
+            self.swing_hair(asset, asset_index as usize, actor, positions, &segments, wind);
         }
         let smooth = asset.shading == Shading::Smooth;
         normals.resize(asset.geometry.positions.len(), Vec3::ZERO);
@@ -2540,6 +2572,7 @@ impl Frame {
         actor: u64,
         positions: &mut [[f32; 3]],
         segments: &[(Vec3, Vec3)],
+        wind: Option<(f32, crate::wind::grid::Source)>,
     ) {
         let closest = |k: usize, p: Vec3| -> Vec3 {
             let (a, b) = segments[k];
@@ -2553,6 +2586,7 @@ impl Frame {
             points: Vec::new(),
             previous: Vec::new(),
             bone: Vec::new(),
+            tips: Vec::new(),
             seen: clock,
         });
         let fresh = motion.points.len() != points;
@@ -2561,8 +2595,20 @@ impl Frame {
             motion.points.clear();
             motion.previous.clear();
             motion.bone.clear();
+            motion.tips.clear();
         }
         let gravity = Vec3::new(0., -9.81 / 3600., 0.);
+        // Opt-in wind: air over the hair's box, and the implicit drag factor
+        // of one step (the swing steps once per drawn frame, taken as 1/60 s).
+        let air = wind.and_then(|(response, source)| {
+            let (mut min, mut max) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
+            for p in positions.iter().take(asset.geometry.positions.len()) {
+                min = min.min(Vec3::from(*p));
+                max = max.max(Vec3::from(*p));
+            }
+            (min.x <= max.x).then(|| (response / 60., source.lattice(min, max)))
+        });
+        self.hair_motion.wind_samples += air.as_ref().map_or(0, |_| 27);
         let mut at = 0;
         for &(first, count) in layout.iter() {
             let centres: Vec<Vec3> = (0..count)
@@ -2585,6 +2631,9 @@ impl Frame {
                             })
                             .unwrap_or(0);
                         motion.bone.push(nearest as u16);
+                        if s + 1 == count {
+                            motion.tips.push((at + s as usize) as u32);
+                        }
                     } else {
                         motion.points[at + s as usize] = centre(s);
                         motion.previous[at + s as usize] = centre(s);
@@ -2600,7 +2649,12 @@ impl Frame {
                 let t = s as f32 / (count - 1).max(1) as f32;
                 let target = centre(s);
                 let x = motion.points[i];
-                let velocity = (x - motion.previous[i]) * 0.82;
+                let mut velocity = (x - motion.previous[i]) * 0.82;
+                if let Some((c, lattice)) = &air {
+                    // Drag toward the air relative to the point's own motion,
+                    // implicit so any response stays stable.
+                    velocity = (velocity + lattice.at(x) * (c / 60.)) / (1. + c);
+                }
                 motion.previous[i] = x;
                 let mut x = x + velocity + gravity;
                 // Root segments stay close to the groomed shape; tips swing.
