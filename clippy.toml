@@ -1,0 +1,9 @@
+# Pipelines, shaders and layouts come from the central registry, which
+# precompiles them while loading and reports any compiled during gameplay.
+disallowed-methods = [
+    { path = "wgpu::Device::create_render_pipeline", reason = "use crate::render_pipelines::render, so the pipeline is precompiled while loading" },
+    { path = "wgpu::Device::create_compute_pipeline", reason = "use crate::render_pipelines::compute, so the pipeline is precompiled while loading" },
+    { path = "wgpu::Device::create_shader_module", reason = "use crate::render_pipelines::shader, so the module is compiled once while loading" },
+    { path = "wgpu::Device::create_bind_group_layout", reason = "use crate::render_pipelines::bind_group_layout, so pipeline keys stay stable" },
+    { path = "wgpu::Device::create_pipeline_layout", reason = "use crate::render_pipelines::pipeline_layout, so pipeline keys stay stable" },
+]

@@ -55,6 +55,91 @@ fn srgb(v: f32) -> u8 {
         .round() as u8
 }
 
+const TARGET_FORMATS: [wgpu::TextureFormat; 4] = [
+    wgpu::TextureFormat::Rgba8UnormSrgb,
+    wgpu::TextureFormat::Rgba32Float,
+    wgpu::TextureFormat::R32Float,
+    wgpu::TextureFormat::R32Uint,
+];
+/// The bake layout and pipeline: independent of the objects baked.
+pub(crate) fn pipeline(
+    device: &wgpu::Device,
+    scene_layout: &wgpu::BindGroupLayout,
+) -> (wgpu::BindGroupLayout, wgpu::RenderPipeline) {
+    let targets = TARGET_FORMATS.map(|format| {
+        Some(wgpu::ColorTargetState {
+            format,
+            blend: None,
+            write_mask: wgpu::ColorWrites::ALL,
+        })
+    });
+    let bake_layout = crate::render_pipelines::bind_group_layout(device, &wgpu::BindGroupLayoutDescriptor {
+            label: None,
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            }],
+        });
+    let layout = crate::render_pipelines::pipeline_layout(device, &wgpu::PipelineLayoutDescriptor {
+            label: None,
+            bind_group_layouts: &[scene_layout, &bake_layout],
+            push_constant_ranges: &[],
+        });
+    let shader = crate::render_pipelines::shader(device, wgpu::ShaderModuleDescriptor {
+            label: Some("canonical material surface bake"),
+            source: wgpu::ShaderSource::Wgsl(
+                format!(
+                    "{}\n{}",
+                    crate::render::shader_source(),
+                    include_str!("bake.wgsl")
+                )
+                .into(),
+            ),
+        });
+    let attrs = wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3,3=>Float32x3,4=>Uint32,5=>Float32x3];
+    let pipeline = crate::render_pipelines::render(device, &wgpu::RenderPipelineDescriptor {
+            label: Some("canonical object MRT bake"),
+            layout: Some(&layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_main"),
+                compilation_options: Default::default(),
+                buffers: &[wgpu::VertexBufferLayout {
+                    array_stride: 64,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &attrs,
+                }],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs_object_bake"),
+                compilation_options: Default::default(),
+                targets: &targets,
+            }),
+            primitive: wgpu::PrimitiveState {
+                cull_mode: None,
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth32Float,
+                depth_write_enabled: true,
+                depth_compare: wgpu::CompareFunction::LessEqual,
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: Default::default(),
+            multiview: None,
+            cache: None,
+        });
+    (bake_layout, pipeline)
+}
+
 /// Compile explicit co-transforming static objects. Unsupported objects are refused
 /// here; runtime source fallback never changes the authored object count.
 pub fn compile(
@@ -64,6 +149,9 @@ pub fn compile(
     resolution: u32,
 ) -> Result<Pack> {
     ensure!(!objects.is_empty(), "No object models supplied");
+    // A build-time tool pass: compiling its pipeline is part of the request.
+    let pipelines = renderer.pipelines.clone();
+    let _loading = pipelines.loading();
     doc.validate().map_err(|e| anyhow::anyhow!(e.message))?;
     let mut metadata = Metadata {
         resolution,
@@ -167,12 +255,7 @@ pub fn compile(
         size <= renderer.device.limits().max_texture_dimension_2d,
         "Build raster exceeds device resolution"
     );
-    let formats = [
-        wgpu::TextureFormat::Rgba8UnormSrgb,
-        wgpu::TextureFormat::Rgba32Float,
-        wgpu::TextureFormat::R32Float,
-        wgpu::TextureFormat::R32Uint,
-    ];
+    let formats = TARGET_FORMATS;
     let textures: Vec<_> = formats
         .iter()
         .map(|format| {
@@ -189,16 +272,6 @@ pub fn compile(
                 format: *format,
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
                 view_formats: &[],
-            })
-        })
-        .collect();
-    let targets: Vec<_> = formats
-        .iter()
-        .map(|format| {
-            Some(wgpu::ColorTargetState {
-                format: *format,
-                blend: None,
-                write_mask: wgpu::ColorWrites::ALL,
             })
         })
         .collect();
@@ -223,22 +296,7 @@ pub fn compile(
             view_formats: &[],
         })
         .create_view(&Default::default());
-    let scene_layout = renderer.pipeline.get_bind_group_layout(0);
-    let bake_layout = renderer
-        .device
-        .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: None,
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            }],
-        });
+    let (bake_layout, pipeline) = pipeline(&renderer.device, &renderer.shadow_layout);
     let settings = renderer.device.create_buffer(&wgpu::BufferDescriptor {
         label: None,
         size: 16,
@@ -254,63 +312,6 @@ pub fn compile(
                 binding: 0,
                 resource: settings.as_entire_binding(),
             }],
-        });
-    let layout = renderer
-        .device
-        .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: None,
-            bind_group_layouts: &[&scene_layout, &bake_layout],
-            push_constant_ranges: &[],
-        });
-    let shader = renderer
-        .device
-        .create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("canonical material surface bake"),
-            source: wgpu::ShaderSource::Wgsl(
-                format!(
-                    "{}\n{}",
-                    crate::render::shader_source(),
-                    include_str!("bake.wgsl")
-                )
-                .into(),
-            ),
-        });
-    let attrs = wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3,3=>Float32x3,4=>Uint32,5=>Float32x3];
-    let pipeline = renderer
-        .device
-        .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("canonical object MRT bake"),
-            layout: Some(&layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs_main"),
-                compilation_options: Default::default(),
-                buffers: &[wgpu::VertexBufferLayout {
-                    array_stride: 64,
-                    step_mode: wgpu::VertexStepMode::Vertex,
-                    attributes: &attrs,
-                }],
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fs_object_bake"),
-                compilation_options: Default::default(),
-                targets: &targets,
-            }),
-            primitive: wgpu::PrimitiveState {
-                cull_mode: None,
-                ..Default::default()
-            },
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: wgpu::TextureFormat::Depth32Float,
-                depth_write_enabled: true,
-                depth_compare: wgpu::CompareFunction::LessEqual,
-                stencil: Default::default(),
-                bias: Default::default(),
-            }),
-            multisample: Default::default(),
-            multiview: None,
-            cache: None,
         });
     let dummy = renderer
         .device

@@ -263,7 +263,7 @@ fn main() -> Result<()> {
         estimate_bytes,
         wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
     );
-    let shader = r.device.create_shader_module(wgpu::ShaderModuleDescriptor {
+    let shader = ignis::render_pipelines::shader(&r.device, wgpu::ShaderModuleDescriptor {
         label: Some("laboratory estimators"),
         source: wgpu::ShaderSource::Wgsl(include_str!("lighting_gallery/estimators.wgsl").into()),
     });
@@ -329,22 +329,17 @@ fn main() -> Result<()> {
             count: None,
         },
     ];
-    let layout = r
-        .device
-        .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+    let layout = ignis::render_pipelines::bind_group_layout(&r.device, &wgpu::BindGroupLayoutDescriptor {
             label: None,
             entries: &entries,
         });
-    let pl = r
-        .device
-        .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+    let pl = ignis::render_pipelines::pipeline_layout(&r.device, &wgpu::PipelineLayoutDescriptor {
             label: None,
             bind_group_layouts: &[&layout],
             push_constant_ranges: &[],
         });
     let pipeline = |entry| {
-        r.device
-            .create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+        ignis::render_pipelines::compute(&r.device, &wgpu::ComputePipelineDescriptor {
                 label: Some(entry),
                 layout: Some(&pl),
                 module: &shader,

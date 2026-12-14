@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, sync::Arc};
 
 mod bake;
-mod gpu;
+pub(crate) mod gpu;
 pub use bake::compile;
 pub(crate) use gpu::State;
 const MAGIC: &[u8; 8] = b"IGOIM1\0\0";

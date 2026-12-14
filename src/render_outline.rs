@@ -17,11 +17,11 @@ pub(crate) struct Outline {
 }
 impl Outline {
     pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        let shader = crate::render_pipelines::shader(device, wgpu::ShaderModuleDescriptor {
             label: Some("visible silhouette"),
             source: wgpu::ShaderSource::Wgsl(include_str!("outline_mask.wgsl").into()),
         });
-        let camera_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        let camera_layout = crate::render_pipelines::bind_group_layout(device, &wgpu::BindGroupLayoutDescriptor {
             label: Some("outline camera"),
             entries: &[wgpu::BindGroupLayoutEntry {
                 binding: 0,
@@ -48,7 +48,7 @@ impl Outline {
                 resource: uniform.as_entire_binding(),
             }],
         });
-        let mask_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        let mask_layout = crate::render_pipelines::bind_group_layout(device, &wgpu::BindGroupLayoutDescriptor {
             label: Some("outline mask"),
             entries: &[wgpu::BindGroupLayoutEntry {
                 binding: 0,
@@ -62,17 +62,17 @@ impl Outline {
             }],
         });
         let camera_pipeline_layout =
-            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            crate::render_pipelines::pipeline_layout(device, &wgpu::PipelineLayoutDescriptor {
                 label: Some("outline mask"),
                 bind_group_layouts: &[&camera_layout],
                 push_constant_ranges: &[],
             });
-        let edge_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        let edge_layout = crate::render_pipelines::pipeline_layout(device, &wgpu::PipelineLayoutDescriptor {
             label: Some("outline edge"),
             bind_group_layouts: &[&mask_layout],
             push_constant_ranges: &[],
         });
-        let mask_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let mask_pipeline = crate::render_pipelines::render(device, &wgpu::RenderPipelineDescriptor {
             label: Some("selected coverage"),
             layout: Some(&camera_pipeline_layout),
             vertex: wgpu::VertexState {
@@ -107,11 +107,11 @@ impl Outline {
             multiview: None,
             cache: None,
         });
-        let edge_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        let edge_shader = crate::render_pipelines::shader(device, wgpu::ShaderModuleDescriptor {
             label: Some("silhouette edge"),
             source: wgpu::ShaderSource::Wgsl(include_str!("outline.wgsl").into()),
         });
-        let edge_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let edge_pipeline = crate::render_pipelines::render(device, &wgpu::RenderPipelineDescriptor {
             label: Some("selected silhouette edge"),
             layout: Some(&edge_layout),
             vertex: wgpu::VertexState {

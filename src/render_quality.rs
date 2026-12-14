@@ -10,11 +10,11 @@ impl Quality {
         std::env::var("IGNIS_RENDER_QUALITY").is_ok_and(|v| v == "1")
     }
     pub fn new(device: &wgpu::Device, output: wgpu::TextureFormat) -> Self {
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        let shader = crate::render_pipelines::shader(device, wgpu::ShaderModuleDescriptor {
             label: Some("HDR display and spatial antialiasing"),
             source: wgpu::ShaderSource::Wgsl(include_str!("render_quality.wgsl").into()),
         });
-        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        let layout = crate::render_pipelines::bind_group_layout(device, &wgpu::BindGroupLayoutDescriptor {
             label: Some("HDR display inputs"),
             entries: &[
                 wgpu::BindGroupLayoutEntry {
@@ -39,12 +39,12 @@ impl Quality {
                 },
             ],
         });
-        let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        let pl = crate::render_pipelines::pipeline_layout(device, &wgpu::PipelineLayoutDescriptor {
             label: Some("HDR display"),
             bind_group_layouts: &[&layout],
             push_constant_ranges: &[],
         });
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let pipeline = crate::render_pipelines::render(device, &wgpu::RenderPipelineDescriptor {
             label: Some("HDR filmic and spatial AA"),
             layout: Some(&pl),
             vertex: wgpu::VertexState {

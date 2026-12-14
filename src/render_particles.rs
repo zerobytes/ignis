@@ -30,7 +30,7 @@ impl Gpu {
             step_mode: wgpu::VertexStepMode::Instance,
             attributes: &attributes,
         }];
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let pipeline = crate::render_pipelines::render(device, &wgpu::RenderPipelineDescriptor {
             label: Some("instanced particle sprites"),
             layout: Some(layout),
             vertex: wgpu::VertexState {
@@ -68,6 +68,21 @@ impl Gpu {
             key: None,
             uploads: 0,
         }
+    }
+    /// Sizes the instance stream for a declared particle budget up front.
+    pub fn reserve(&mut self, device: &wgpu::Device, particles: u32) {
+        let wanted = (particles as usize).next_power_of_two();
+        if particles == 0 || wanted <= self.capacity {
+            return;
+        }
+        self.capacity = wanted;
+        self.buffer = Some(device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("particle instance stream"),
+            size: self.capacity as u64 * 80,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        }));
+        self.staging.reserve(wanted);
     }
     pub fn prepare(
         &mut self,

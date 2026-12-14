@@ -74,6 +74,137 @@ pub(crate) struct State {
     pub stats: Stats,
     pub maximum_pixels: f32,
 }
+/// Atlas layout, composite and shadow pipelines: independent of the packet.
+pub(crate) fn pipelines(
+    device: &wgpu::Device,
+    scene_layout: &wgpu::BindGroupLayout,
+    depth_layout: &wgpu::BindGroupLayout,
+    format: wgpu::TextureFormat,
+) -> (wgpu::BindGroupLayout, wgpu::RenderPipeline, wgpu::RenderPipeline) {
+        let entries: Vec<_> = (0..7)
+            .map(|binding| wgpu::BindGroupLayoutEntry {
+                binding,
+                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                ty: match binding {
+                    0 | 1 => wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2Array,
+                        multisampled: false,
+                    },
+                    2 => wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Uint,
+                        view_dimension: wgpu::TextureViewDimension::D2Array,
+                        multisampled: false,
+                    },
+                    3 => wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    4 | 5 => wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    _ => wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                },
+                count: None,
+            })
+            .collect();
+        let layout = crate::render_pipelines::bind_group_layout(device, &wgpu::BindGroupLayoutDescriptor {
+                label: Some("object atlas scene data"),
+                entries: &entries,
+            });
+        let shader = crate::render_pipelines::shader(device, wgpu::ShaderModuleDescriptor {
+            label: Some("depth reprojected object atlas"),
+            source: wgpu::ShaderSource::Wgsl(
+                format!(
+                    "{}\n{}",
+                    crate::render::shader_source(),
+                    include_str!("impostor.wgsl")
+                )
+                .into(),
+            ),
+        });
+        let pipeline_layout = crate::render_pipelines::pipeline_layout(device, &wgpu::PipelineLayoutDescriptor {
+                label: None,
+                bind_group_layouts: &[scene_layout, &layout],
+                push_constant_ranges: &[],
+            });
+        let pipeline = crate::render_pipelines::render(device, &wgpu::RenderPipelineDescriptor {
+                label: Some("object atlas coverage composite"),
+                layout: Some(&pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some("vs_object_atlas"),
+                    compilation_options: Default::default(),
+                    buffers: &[],
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some("fs_object_atlas"),
+                    compilation_options: wgpu::PipelineCompilationOptions {
+                        constants: &[("uniform_material", 1.)],
+                        ..Default::default()
+                    },
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format,
+                        blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                primitive: wgpu::PrimitiveState {
+                    cull_mode: None,
+                    ..Default::default()
+                },
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: wgpu::TextureFormat::Depth32Float,
+                    depth_write_enabled: false,
+                    depth_compare: wgpu::CompareFunction::LessEqual,
+                    stencil: Default::default(),
+                    bias: Default::default(),
+                }),
+                multisample: Default::default(),
+                multiview: None,
+                cache: None,
+            });
+        let shadow_layout = crate::render_pipelines::pipeline_layout(device, &wgpu::PipelineLayoutDescriptor {
+                label: Some("object atlas shadow layout"),
+                bind_group_layouts: &[depth_layout, &layout],
+                push_constant_ranges: &[],
+            });
+        let shadow_pipeline = crate::render_pipelines::render(device, &wgpu::RenderPipelineDescriptor {
+                label: Some("object atlas shadow"),
+                layout: Some(&shadow_layout),
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some("vs_object_shadow"),
+                    compilation_options: Default::default(),
+                    buffers: &[],
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some("fs_object_shadow"),
+                    compilation_options: Default::default(),
+                    targets: &[],
+                }),
+                primitive: wgpu::PrimitiveState {
+                    cull_mode: None,
+                    ..Default::default()
+                },
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: wgpu::TextureFormat::Depth32Float,
+                    depth_write_enabled: true,
+                    depth_compare: wgpu::CompareFunction::LessEqual,
+                    stencil: Default::default(),
+                    bias: Default::default(),
+                }),
+                multisample: Default::default(),
+                multiview: None,
+                cache: None,
+            });
+    (layout, pipeline, shadow_pipeline)
+}
 impl State {
     pub fn new(r: &Renderer, pack: Arc<Pack>, maximum_pixels: f32) -> Result<Self> {
         pack.validate()?;
@@ -166,146 +297,14 @@ impl State {
             mipmap_filter: wgpu::FilterMode::Linear,
             ..Default::default()
         });
-        let entries: Vec<_> = (0..7)
-            .map(|binding| wgpu::BindGroupLayoutEntry {
-                binding,
-                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-                ty: match binding {
-                    0 | 1 => wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                        view_dimension: wgpu::TextureViewDimension::D2Array,
-                        multisampled: false,
-                    },
-                    2 => wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Uint,
-                        view_dimension: wgpu::TextureViewDimension::D2Array,
-                        multisampled: false,
-                    },
-                    3 => wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                    4 | 5 => wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Storage { read_only: true },
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    _ => wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                },
-                count: None,
-            })
-            .collect();
-        let layout = r
-            .device
-            .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                label: Some("object atlas scene data"),
-                entries: &entries,
-            });
+        let (layout, pipeline, shadow_pipeline) =
+            pipelines(&r.device, &r.shadow_layout, &r.depth_layout, r.format);
         let jobs = buffer(&r.device, 128, wgpu::BufferUsages::STORAGE);
         let palette = buffer(&r.device, 16, wgpu::BufferUsages::STORAGE);
         let params = buffer(&r.device, 48, wgpu::BufferUsages::UNIFORM);
         let bind = bind(
             &r.device, &layout, &views[0], &views[1], &views[2], &sampler, &jobs, &palette, &params,
         );
-        let shader = r.device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("depth reprojected object atlas"),
-            source: wgpu::ShaderSource::Wgsl(
-                format!(
-                    "{}\n{}",
-                    crate::render::shader_source(),
-                    include_str!("impostor.wgsl")
-                )
-                .into(),
-            ),
-        });
-        let scene_layout = r.pipeline.get_bind_group_layout(0);
-        let pipeline_layout = r
-            .device
-            .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                label: None,
-                bind_group_layouts: &[&scene_layout, &layout],
-                push_constant_ranges: &[],
-            });
-        let pipeline = r
-            .device
-            .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some("object atlas coverage composite"),
-                layout: Some(&pipeline_layout),
-                vertex: wgpu::VertexState {
-                    module: &shader,
-                    entry_point: Some("vs_object_atlas"),
-                    compilation_options: Default::default(),
-                    buffers: &[],
-                },
-                fragment: Some(wgpu::FragmentState {
-                    module: &shader,
-                    entry_point: Some("fs_object_atlas"),
-                    compilation_options: wgpu::PipelineCompilationOptions {
-                        constants: &[("uniform_material", 1.)],
-                        ..Default::default()
-                    },
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format: r.format,
-                        blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                }),
-                primitive: wgpu::PrimitiveState {
-                    cull_mode: None,
-                    ..Default::default()
-                },
-                depth_stencil: Some(wgpu::DepthStencilState {
-                    format: wgpu::TextureFormat::Depth32Float,
-                    depth_write_enabled: false,
-                    depth_compare: wgpu::CompareFunction::LessEqual,
-                    stencil: Default::default(),
-                    bias: Default::default(),
-                }),
-                multisample: Default::default(),
-                multiview: None,
-                cache: None,
-            });
-        let shadow_scene_layout = r.shadow_pipeline.get_bind_group_layout(0);
-        let shadow_layout = r
-            .device
-            .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                label: Some("object atlas shadow layout"),
-                bind_group_layouts: &[&shadow_scene_layout, &layout],
-                push_constant_ranges: &[],
-            });
-        let shadow_pipeline = r
-            .device
-            .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some("object atlas shadow"),
-                layout: Some(&shadow_layout),
-                vertex: wgpu::VertexState {
-                    module: &shader,
-                    entry_point: Some("vs_object_shadow"),
-                    compilation_options: Default::default(),
-                    buffers: &[],
-                },
-                fragment: Some(wgpu::FragmentState {
-                    module: &shader,
-                    entry_point: Some("fs_object_shadow"),
-                    compilation_options: Default::default(),
-                    targets: &[],
-                }),
-                primitive: wgpu::PrimitiveState {
-                    cull_mode: None,
-                    ..Default::default()
-                },
-                depth_stencil: Some(wgpu::DepthStencilState {
-                    format: wgpu::TextureFormat::Depth32Float,
-                    depth_write_enabled: true,
-                    depth_compare: wgpu::CompareFunction::LessEqual,
-                    stencil: Default::default(),
-                    bias: Default::default(),
-                }),
-                multisample: Default::default(),
-                multiview: None,
-                cache: None,
-            });
         let mut views = views.into_iter();
         let base = views.next().unwrap();
         let normal = views.next().unwrap();
