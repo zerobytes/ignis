@@ -111,9 +111,73 @@ pub struct Config {
     pub color: [f32; 3],
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub blade_root_color: Option<[f32; 3]>,
+    /// Tufts: neighboring blades share height, facing and lean, and patches
+    /// dry out, so a field reads as grown rather than as a uniform carpet.
+    /// Shading only; prepared templates do not depend on it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clumps: Option<Clumps>,
+    /// Light through and off thin blades. Shading only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blade_light: Option<BladeLight>,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BladeLight {
+    /// Sunlight carried through a blade seen against the sun (0..2).
+    pub translucency: f32,
+    /// Glossy sheen of the waxy blade surface (0..1).
+    pub sheen: f32,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Clumps {
+    /// Mean spacing between tuft centres.
+    pub size_meters: f32,
+    /// Height multiplier range drawn per tuft.
+    pub height_gain: [f32; 2],
+    /// Horizontal tip lean as a fraction of blade height, away from the tuft centre.
+    pub lean: f32,
+    /// Share of each blade's offset drawn toward its tuft centre (0..1).
+    pub pull: f32,
+    /// Colour of dry grass; tips dry first.
+    pub dry_color: [f32; 3],
+    /// Share of the field that is dry, in patches.
+    pub dry_share: f32,
+    /// Size of dry and green patches.
+    pub patch_meters: f32,
+}
+impl Clumps {
+    fn valid(&self) -> bool {
+        (0.1..=20.).contains(&self.size_meters)
+            && self.height_gain.iter().all(|v| (0.1..=4.).contains(v))
+            && self.height_gain[0] <= self.height_gain[1]
+            && (0. ..=1.5).contains(&self.lean)
+            && (0. ..=1.).contains(&self.pull)
+            && self.dry_color.iter().all(|v| (0. ..=1.).contains(v))
+            && (0. ..=1.).contains(&self.dry_share)
+            && (1. ..=10000.).contains(&self.patch_meters)
+    }
+    /// Shader parameters: [size, gain min, gain max, lean], [pull, dry share, patch, 1], [dry rgb, 0].
+    pub(crate) fn packed(&self) -> [[f32; 4]; 3] {
+        [
+            [self.size_meters, self.height_gain[0], self.height_gain[1], self.lean],
+            [self.pull, self.dry_share, self.patch_meters, 1.],
+            [self.dry_color[0], self.dry_color[1], self.dry_color[2], 0.],
+        ]
+    }
 }
 impl Config {
     pub fn validate(self) -> Result<()> {
+        if self.blade_light.is_some_and(|l| {
+            !(0. ..=2.).contains(&l.translucency) || !(0. ..=1.).contains(&l.sheen)
+        }) {
+            return Err(invalid("Blade light requires translucency 0..2 and sheen 0..1"));
+        }
+        if self.clumps.is_some_and(|c| !c.valid()) {
+            return Err(invalid(
+                "Grass clumps require size 0.1..20 m, ordered height gain 0.1..4, lean 0..1.5, pull and dry share 0..1, RGB 0..1 and patch 1..10000 m",
+            ));
+        }
         if self.rendering.sampled_support && !self.rendering.retriangulate {
             return Err(invalid("Sampled grass support requires retriangulation"));
         }

@@ -121,6 +121,12 @@ pub fn load_project(root: &Path, config: &str, manifest: &str) -> Result<Option<
 }
 
 fn key(config: Config, source: [u8; 32]) -> Result<[u8; 32]> {
+    // Tufts only shade the field; templates stay valid across their edits.
+    let config = Config {
+        clumps: None,
+        blade_light: None,
+        ..config
+    };
     let mut digest = ring::digest::Context::new(&ring::digest::SHA256);
     digest.update(env!("IGNIS_BUILD_ID").as_bytes());
     digest.update(&source);

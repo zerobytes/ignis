@@ -1,5 +1,5 @@
 struct FieldVertex { p: vec4<f32>, n: vec4<f32> };
-struct FieldParams {metric:vec4<f32>,grid:vec4<u32>,color:vec4<f32>,levels:array<vec4<u32>,6>,profile:array<vec4<f32>,2>,transform:mat4x4<f32>,domain:vec4<u32>,shape:array<vec4<f32>,2>,gradient:vec4<f32>,wind:vec4<u32>,exclusion:vec4<u32>};
+struct FieldParams {metric:vec4<f32>,grid:vec4<u32>,color:vec4<f32>,levels:array<vec4<u32>,6>,profile:array<vec4<f32>,2>,transform:mat4x4<f32>,domain:vec4<u32>,shape:array<vec4<f32>,2>,gradient:vec4<f32>,wind:vec4<u32>,exclusion:vec4<u32>,clumps:array<vec4<f32>,3>,blade_light:vec4<f32>};
 struct BladeVertex {root:vec4<f32>,center:vec4<f32>};
 @group(1) @binding(0) var<storage,read> field_heights:array<f32>;
 @group(1) @binding(1) var<storage,read> field_vertices:array<FieldVertex>;
@@ -20,6 +20,33 @@ fn terrain_height(xz:vec2<f32>)->f32{
     let a=terrain_at(b);let c=terrain_at(b+vec2<u32>(1u,0u));let d=terrain_at(b+vec2<u32>(0u,1u));let e=terrain_at(b+vec2<u32>(1u));
     if t.x+t.y<=1.0 {return a+(c-a)*t.x+(d-a)*t.y;}
     return e+(d-e)*(1.0-t.x)+(c-e)*(1.0-t.y);
+}
+// Nearest tuft centre (Voronoi feature point) around a field position, and its id.
+fn tuft_at(xz:vec2<f32>)->vec3<f32>{
+    let size=field.clumps[0].x;let q=xz/size;let cell=vec2<i32>(floor(q));
+    var best=1e9;var centre=xz;var id=0u;
+    for(var j=-1;j<=1;j+=1){for(var i=-1;i<=1;i+=1){
+        let c=cell+vec2<i32>(i,j);
+        let k=field_hash(bitcast<u32>(c.x)*0x8da6b343u^bitcast<u32>(c.y)*0xd8163841u^field.domain.x);
+        let f=(vec2<f32>(c)+vec2<f32>(f32(k&65535u),f32(k>>16u))/65536.0)*size;
+        let d=dot(f-xz,f-xz);
+        if d<best {best=d;centre=f;id=k;}
+    }}
+    return vec3<f32>(centre,bitcast<f32>(id));
+}
+// Smooth value noise in [0,1] for dry and green patches.
+fn patch_noise(xz:vec2<f32>)->f32{
+    var sum=0.0;var amp=0.5;var q=xz/field.clumps[1].z;
+    for(var o=0;o<3;o+=1){
+        let c=vec2<i32>(floor(q));let t=fract(q);let u=t*t*(3.0-2.0*t);
+        let a=f32(field_hash(bitcast<u32>(c.x)*0x27d4eb2fu^bitcast<u32>(c.y)*0x165667b1u^field.domain.x)&65535u)/65535.0;
+        let b=f32(field_hash(bitcast<u32>(c.x+1)*0x27d4eb2fu^bitcast<u32>(c.y)*0x165667b1u^field.domain.x)&65535u)/65535.0;
+        let cc=f32(field_hash(bitcast<u32>(c.x)*0x27d4eb2fu^bitcast<u32>(c.y+1)*0x165667b1u^field.domain.x)&65535u)/65535.0;
+        let d=f32(field_hash(bitcast<u32>(c.x+1)*0x27d4eb2fu^bitcast<u32>(c.y+1)*0x165667b1u^field.domain.x)&65535u)/65535.0;
+        sum+=amp*mix(mix(a,b,u.x),mix(cc,d,u.x),u.y);
+        q=q*2.03+vec2<f32>(17.1,9.3);amp*=0.5;
+    }
+    return sum/0.875;
 }
 fn threshold(i:u32)->f32{
     if i<4u {return field.profile[0][i];}return field.profile[1].x;
@@ -74,7 +101,13 @@ fn field_surface(block:vec4<u32>,vertex:u32,shadow:bool)->VertexOut{
         let seed=field_hash(root_id^(u32(aux.root.w)*0x9e3779b9u));
         let h2=field_hash(seed^0x85ebca6bu);
         let uv=vec2<f32>(f32(seed&65535u),f32(seed>>16u))/65536.0;
-        let xz=field.metric.xy+(vec2<f32>(vec2<u32>(block.y*side+lx,block.z*side+lz))+uv*f32(level.z))*field.metric.z;
+        var xz=field.metric.xy+(vec2<f32>(vec2<u32>(block.y*side+lx,block.z*side+lz))+uv*f32(level.z))*field.metric.z;
+        let tufted=field.domain.y>0u && field.clumps[1].w>0.0;
+        var tuft=vec3<f32>(xz,0.0);var tuft_id=0u;
+        if tufted {
+            tuft=tuft_at(xz);tuft_id=bitcast<u32>(tuft.z);
+            xz=mix(xz,tuft.xy,field.clumps[1].x);
+        }
         let base=vec3<f32>(xz.x,terrain_height(xz)-0.002,xz.y);
         if (field.grid.w&2u)!=0u {
             let cell=vec2<u32>(clamp(floor((xz-field.metric.xy)/field.metric.z),vec2<f32>(0.0),vec2<f32>(field.grid.xy*side-vec2<u32>(1u))));
@@ -104,6 +137,7 @@ fn field_surface(block:vec4<u32>,vertex:u32,shadow:bool)->VertexOut{
             let stalk=u32(aux.root.w)==field.domain.z;
             let limits=select(field.shape[0].xy,field.shape[0].zw,stalk);
             p.y*=mix(limits.x,limits.y,t)/aux.center.w;
+            if tufted {p.y*=mix(field.clumps[0].y,field.clumps[0].z,f32(field_hash(tuft_id^0x51ed27u)&65535u)/65536.0);}
             if stalk && f32(field_hash(h2^0xc8013ea4u)&65535u)/65536.0>=field.shape[1].z {excluded=true;}
             let fade=smoothstep(field.shape[1].x,field.shape[1].y,distance(world_base,globals.view_position.xyz));
             if f32(field_hash(h2^0xad90777du)&65535u)/65536.0<fade {hidden=true;}
@@ -111,9 +145,20 @@ fn field_surface(block:vec4<u32>,vertex:u32,shadow:bool)->VertexOut{
             // entry needs no discard and keeps hidden-surface removal.
             if outside_horizon(world_base) {hidden=true;}
         }
-        let angle2=f32(h2>>16u)/65536.0*6.2831853;let c2=cos(angle2);let s2=sin(angle2);
+        var angle2=f32(h2>>16u)/65536.0*6.2831853;
+        // Blades of one tuft face roughly the same way.
+        if tufted {angle2=f32(tuft_id>>16u)/65536.0*6.2831853+(angle2-3.14159265)*0.3;}
+        let c2=cos(angle2);let s2=sin(angle2);
         position=base+vec3<f32>(c2*p.x-s2*p.z,p.y,s2*p.x+c2*p.z);
         normal=normalize(vec3<f32>(c2*v.n.x-s2*v.n.z,v.n.y,s2*v.n.x+c2*v.n.z));
+        if tufted && !hidden && !excluded {
+            // Tips fan out from the tuft centre.
+            var out_dir=xz-tuft.xy;let r=length(out_dir);
+            let spin=f32(field_hash(tuft_id^0x2c1b3c6du)&65535u)/65536.0*6.2831853;
+            out_dir=select(vec2<f32>(cos(spin),sin(spin)),out_dir/max(r,1e-4),r>1e-3);
+            let h=max(position.y-base.y,0.0);let k=field.clumps[0].w*h*h/max(field.shape[0].y,0.05);
+            position+=vec3<f32>(out_dir.x*k,-0.35*k*k/max(h,0.05),out_dir.y*k);
+        }
         if field.wind.z>0u && !hidden && !excluded {
             let bend=field_bend(xz);let h=max(position.y-base.y,0.0);
             let compliance=clamp(h/0.9,0.0,1.0);
@@ -136,6 +181,14 @@ fn field_surface(block:vec4<u32>,vertex:u32,shadow:bool)->VertexOut{
                     color*=mix(0.70,1.08,sqrt(height));
                 }
             }
+        }
+        if tufted {
+            // Dry patches: tips turn first, then whole blades where it is driest.
+            let n=patch_noise(xz)+(f32(field_hash(tuft_id^0x7a3d1u)&65535u)/65536.0-0.5)*0.25;
+            let dry=smoothstep(1.0-field.clumps[1].y-0.12,1.0-field.clumps[1].y+0.12,n);
+            let along=clamp((position.y-base.y)/max(field.shape[0].y,0.05),0.0,1.0);
+            let tone=0.88+f32(field_hash(tuft_id^0x3b9u)&255u)/255.0*0.24;
+            color=mix(color*tone,field.clumps[2].xyz*mix(0.75,1.05,along),dry*mix(0.45,1.0,along));
         }
     }
     if excluded {position.y=-1000000.0;hidden=true;}
@@ -167,7 +220,17 @@ fn field_surface(block:vec4<u32>,vertex:u32,shadow:bool)->VertexOut{
 // on whichever side faces the camera.
 @fragment fn fs_field_sheet(in:VertexOut,@builtin(front_facing)front:bool)->@location(0)vec4<f32>{
     var v=in;if !front {v.normal=-v.normal;}
-    return vec4<f32>(shade_surface(v,true).color,1.0);
+    var color=shade_surface(v,true).color;
+    if field.blade_light.x>0.0 || field.blade_light.y>0.0 {
+        // Thin blades: sun seen through them, and a waxy sheen off them.
+        let l=-normalize(globals.light.xyz);let e=normalize(globals.view_position.xyz-in.world);
+        let lit=visibility(in.world)*(1.0-globals.light.w);
+        let through=pow(clamp(dot(-e,l),0.0,1.0),3.0)*(0.4+0.6*clamp(dot(-normalize(v.normal),l)*0.5+0.5,0.0,1.0));
+        let h=normalize(l+e);
+        let sheen=pow(max(dot(normalize(v.normal),h),0.0),28.0)*max(dot(normalize(v.normal),l),0.0);
+        color+=globals.direct_light.xyz*lit*(in.color*vec3<f32>(1.1,1.2,0.75)*through*field.blade_light.x+vec3<f32>(sheen*field.blade_light.y));
+    }
+    return vec4<f32>(color,1.0);
 }
 
 // The index list is stored once per template. Instance identity selects a

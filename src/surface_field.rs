@@ -614,6 +614,8 @@ struct Params {
     gradient: [f32; 4],
     wind: [u32; 4],
     exclusion: [u32; 4],
+    clumps: [[f32; 4]; 3],
+    blade_light: [f32; 4],
 }
 #[derive(Default, serde::Serialize)]
 pub struct Stats {
@@ -865,6 +867,8 @@ impl Gpu {
             shape: [[0.; 4]; 2],
             gradient: [0.; 4],
             exclusion: [0; 4],
+            clumps: [[0.; 4]; 3],
+            blade_light: [0.; 4],
             wind: [
                 pack.tiles[0]
                     * pack.tiles[1]
@@ -1419,6 +1423,11 @@ impl Gpu {
             .config
             .blade_root_color
             .map_or([0.; 4], |rgb| [rgb[0], rgb[1], rgb[2], 1.]);
+        self.params.clumps = frame.config.clumps.map_or([[0.; 4]; 3], |c| c.packed());
+        self.params.blade_light = frame
+            .config
+            .blade_light
+            .map_or([0.; 4], |l| [l.translucency, l.sheen, 0., 0.]);
         Ok(())
     }
     pub fn prepare(
