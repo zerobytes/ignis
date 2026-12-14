@@ -1,0 +1,512 @@
+{
+  "format": "ignis-performance-prediction",
+  "host": {
+    "machine": "mac-m4-pro-20c",
+    "measured_on": "apple-m4-pro-20c",
+    "name": "Mac M4 Pro (20-core GPU)"
+  },
+  "notes": [
+    "Model per pass: the measured fixed and per-megapixel cost is split into ALU, fill, texture, geometry and memory by peak rates, each scaled by the host/target ratio; immediate-mode targets add render-target traffic that tile-based hosts keep on chip.",
+    "CPU stages scale by single-thread speed and a parallel share over the usable cores; simulation runs at 60 Hz."
+  ],
+  "predictions": [
+    {
+      "bottleneck": "scene_boxes",
+      "bottleneck_pass": "scene_boxes",
+      "bound": "gpu",
+      "calibrated": false,
+      "cpu": "AMD Ryzen 7 7800X3D",
+      "cpu_ms": 0.4458,
+      "cpu_range_ms": [
+        0.3121,
+        0.5796
+      ],
+      "cpu_stages": [
+        {
+          "host_ms": 0.2718,
+          "ms": 0.3966,
+          "stage": "render_encode"
+        },
+        {
+          "host_ms": 0.0328,
+          "ms": 0.0479,
+          "stage": "frame_build"
+        },
+        {
+          "host_ms": 0.0005,
+          "ms": 0.0007,
+          "stage": "simulation.actors"
+        },
+        {
+          "host_ms": 0.0004,
+          "ms": 0.0006,
+          "stage": "simulation.rigid_bodies"
+        }
+      ],
+      "fps": 149.6,
+      "fps_range": [
+        115.0,
+        213.7
+      ],
+      "frame_ms": 6.6862,
+      "gpu": "NVIDIA GeForce RTX 4090",
+      "gpu_ms": 6.6862,
+      "gpu_range_ms": [
+        4.6803,
+        8.692
+      ],
+      "headroom_16_6_ms": 9.9805,
+      "headroom_33_3_ms": 26.6472,
+      "kind": "pc",
+      "machine": "pc-rtx-4090",
+      "may_meet_target": true,
+      "meets_target": true,
+      "name": "PC RTX 4090 + Ryzen 7 7800X3D",
+      "passes": [
+        {
+          "bottleneck": "alu",
+          "components": {
+            "alu": 3.1267,
+            "fill": 0.0083,
+            "geometry": 0.0,
+            "memory": 0.0,
+            "render_targets": 0.1254,
+            "texture": 0.0057
+          },
+          "host_ms": 22.4277,
+          "ms": 3.2661,
+          "pass": "scene_boxes"
+        },
+        {
+          "bottleneck": "alu",
+          "components": {
+            "alu": 3.0752,
+            "fill": 0.0083,
+            "geometry": 0.0009,
+            "memory": 0.0,
+            "render_targets": 0.1254,
+            "texture": 0.0057
+          },
+          "host_ms": 22.0654,
+          "ms": 3.2155,
+          "pass": "scene_instances"
+        },
+        {
+          "bottleneck": "alu",
+          "components": {
+            "alu": 0.132,
+            "fill": 0.0003,
+            "geometry": 0.0009,
+            "memory": 0.0,
+            "render_targets": 0.0713,
+            "texture": 0.0
+          },
+          "host_ms": 0.9514,
+          "ms": 0.2045,
+          "pass": "shadow_dynamic"
+        }
+      ],
+      "uncertainty": 0.3
+    },
+    {
+      "bottleneck": "scene_boxes",
+      "bottleneck_pass": "scene_boxes",
+      "bound": "gpu",
+      "calibrated": false,
+      "cpu": "AMD Ryzen 5 5600",
+      "cpu_ms": 0.612,
+      "cpu_range_ms": [
+        0.4284,
+        0.7957
+      ],
+      "cpu_stages": [
+        {
+          "host_ms": 0.2718,
+          "ms": 0.5445,
+          "stage": "render_encode"
+        },
+        {
+          "host_ms": 0.0328,
+          "ms": 0.0657,
+          "stage": "frame_build"
+        },
+        {
+          "host_ms": 0.0005,
+          "ms": 0.001,
+          "stage": "simulation.actors"
+        },
+        {
+          "host_ms": 0.0004,
+          "ms": 0.0008,
+          "stage": "simulation.rigid_bodies"
+        }
+      ],
+      "fps": 37.6,
+      "fps_range": [
+        28.9,
+        53.8
+      ],
+      "frame_ms": 26.5749,
+      "gpu": "NVIDIA GeForce RTX 3070",
+      "gpu_ms": 26.5749,
+      "gpu_range_ms": [
+        18.6024,
+        34.5473
+      ],
+      "headroom_16_6_ms": -9.9082,
+      "headroom_33_3_ms": 6.7585,
+      "kind": "pc",
+      "machine": "pc-rtx-3070",
+      "may_meet_target": false,
+      "meets_target": false,
+      "name": "PC RTX 3070 + Ryzen 5 5600",
+      "passes": [
+        {
+          "bottleneck": "alu",
+          "components": {
+            "alu": 12.7132,
+            "fill": 0.0223,
+            "geometry": 0.0,
+            "memory": 0.0,
+            "render_targets": 0.2821,
+            "texture": 0.0232
+          },
+          "host_ms": 22.4277,
+          "ms": 13.0408,
+          "pass": "scene_boxes"
+        },
+        {
+          "bottleneck": "alu",
+          "components": {
+            "alu": 12.5038,
+            "fill": 0.0223,
+            "geometry": 0.0024,
+            "memory": 0.0,
+            "render_targets": 0.2821,
+            "texture": 0.0232
+          },
+          "host_ms": 22.0654,
+          "ms": 12.8338,
+          "pass": "scene_instances"
+        },
+        {
+          "bottleneck": "alu",
+          "components": {
+            "alu": 0.5365,
+            "fill": 0.0008,
+            "geometry": 0.0024,
+            "memory": 0.0,
+            "render_targets": 0.1605,
+            "texture": 0.0
+          },
+          "host_ms": 0.9514,
+          "ms": 0.7003,
+          "pass": "shadow_dynamic"
+        }
+      ],
+      "uncertainty": 0.3
+    },
+    {
+      "bottleneck": "scene_boxes",
+      "bottleneck_pass": "scene_boxes",
+      "bound": "gpu",
+      "calibrated": false,
+      "cpu": "AMD Ryzen 5 5600",
+      "cpu_ms": 0.612,
+      "cpu_range_ms": [
+        0.4284,
+        0.7957
+      ],
+      "cpu_stages": [
+        {
+          "host_ms": 0.2718,
+          "ms": 0.5445,
+          "stage": "render_encode"
+        },
+        {
+          "host_ms": 0.0328,
+          "ms": 0.0657,
+          "stage": "frame_build"
+        },
+        {
+          "host_ms": 0.0005,
+          "ms": 0.001,
+          "stage": "simulation.actors"
+        },
+        {
+          "host_ms": 0.0004,
+          "ms": 0.0008,
+          "stage": "simulation.rigid_bodies"
+        }
+      ],
+      "fps": 40.1,
+      "fps_range": [
+        30.8,
+        57.3
+      ],
+      "frame_ms": 24.9489,
+      "gpu": "NVIDIA GeForce RTX 4060 Ti",
+      "gpu_ms": 24.9489,
+      "gpu_range_ms": [
+        17.4642,
+        32.4335
+      ],
+      "headroom_16_6_ms": -8.2822,
+      "headroom_33_3_ms": 8.3845,
+      "kind": "pc",
+      "machine": "pc-rtx-4060-ti",
+      "may_meet_target": false,
+      "meets_target": false,
+      "name": "PC RTX 4060 Ti + Ryzen 5 5600",
+      "passes": [
+        {
+          "bottleneck": "alu",
+          "components": {
+            "alu": 11.7047,
+            "fill": 0.0303,
+            "geometry": 0.0,
+            "memory": 0.0,
+            "render_targets": 0.4389,
+            "texture": 0.0214
+          },
+          "host_ms": 22.4277,
+          "ms": 12.1952,
+          "pass": "scene_boxes"
+        },
+        {
+          "bottleneck": "alu",
+          "components": {
+            "alu": 11.5119,
+            "fill": 0.0303,
+            "geometry": 0.0032,
+            "memory": 0.0,
+            "render_targets": 0.4389,
+            "texture": 0.0214
+          },
+          "host_ms": 22.0654,
+          "ms": 12.0056,
+          "pass": "scene_instances"
+        },
+        {
+          "bottleneck": "alu",
+          "components": {
+            "alu": 0.494,
+            "fill": 0.0011,
+            "geometry": 0.0032,
+            "memory": 0.0,
+            "render_targets": 0.2497,
+            "texture": 0.0
+          },
+          "host_ms": 0.9514,
+          "ms": 0.748,
+          "pass": "shadow_dynamic"
+        }
+      ],
+      "uncertainty": 0.3
+    },
+    {
+      "bottleneck": "scene_boxes",
+      "bottleneck_pass": "scene_boxes",
+      "bound": "gpu",
+      "calibrated": false,
+      "cpu": "PlayStation 5 CPU (Zen 2, 8 cores)",
+      "cpu_ms": 0.866,
+      "cpu_range_ms": [
+        0.6062,
+        1.1258
+      ],
+      "cpu_stages": [
+        {
+          "host_ms": 0.2718,
+          "ms": 0.7705,
+          "stage": "render_encode"
+        },
+        {
+          "host_ms": 0.0328,
+          "ms": 0.093,
+          "stage": "frame_build"
+        },
+        {
+          "host_ms": 0.0005,
+          "ms": 0.0014,
+          "stage": "simulation.actors"
+        },
+        {
+          "host_ms": 0.0004,
+          "ms": 0.0011,
+          "stage": "simulation.rigid_bodies"
+        }
+      ],
+      "fps": 27.5,
+      "fps_range": [
+        21.1,
+        39.2
+      ],
+      "frame_ms": 36.4106,
+      "gpu": "PlayStation 5 GPU (Oberon)",
+      "gpu_ms": 36.4106,
+      "gpu_range_ms": [
+        25.4874,
+        47.3338
+      ],
+      "headroom_16_6_ms": -19.7439,
+      "headroom_33_3_ms": -3.0773,
+      "kind": "console",
+      "machine": "ps5",
+      "may_meet_target": false,
+      "meets_target": false,
+      "name": "PlayStation 5",
+      "passes": [
+        {
+          "bottleneck": "alu",
+          "components": {
+            "alu": 17.565,
+            "fill": 0.0258,
+            "geometry": 0.0,
+            "memory": 0.0,
+            "render_targets": 0.2821,
+            "texture": 0.0229
+          },
+          "host_ms": 22.4277,
+          "ms": 17.8958,
+          "pass": "scene_boxes"
+        },
+        {
+          "bottleneck": "alu",
+          "components": {
+            "alu": 17.2756,
+            "fill": 0.0258,
+            "geometry": 0.0028,
+            "memory": 0.0,
+            "render_targets": 0.2821,
+            "texture": 0.0229
+          },
+          "host_ms": 22.0654,
+          "ms": 17.6092,
+          "pass": "scene_instances"
+        },
+        {
+          "bottleneck": "alu",
+          "components": {
+            "alu": 0.7413,
+            "fill": 0.001,
+            "geometry": 0.0028,
+            "memory": 0.0,
+            "render_targets": 0.1605,
+            "texture": 0.0
+          },
+          "host_ms": 0.9514,
+          "ms": 0.9055,
+          "pass": "shadow_dynamic"
+        }
+      ],
+      "uncertainty": 0.3
+    },
+    {
+      "bottleneck": "scene_boxes",
+      "bottleneck_pass": "scene_boxes",
+      "bound": "gpu",
+      "calibrated": false,
+      "cpu": "Xbox Series X CPU (Zen 2, 8 cores)",
+      "cpu_ms": 0.8362,
+      "cpu_range_ms": [
+        0.5853,
+        1.087
+      ],
+      "cpu_stages": [
+        {
+          "host_ms": 0.2718,
+          "ms": 0.7439,
+          "stage": "render_encode"
+        },
+        {
+          "host_ms": 0.0328,
+          "ms": 0.0898,
+          "stage": "frame_build"
+        },
+        {
+          "host_ms": 0.0005,
+          "ms": 0.0014,
+          "stage": "simulation.actors"
+        },
+        {
+          "host_ms": 0.0004,
+          "ms": 0.0011,
+          "stage": "simulation.rigid_bodies"
+        }
+      ],
+      "fps": 32.4,
+      "fps_range": [
+        25.0,
+        46.3
+      ],
+      "frame_ms": 30.8245,
+      "gpu": "Xbox Series X GPU (Scarlett)",
+      "gpu_ms": 30.8245,
+      "gpu_range_ms": [
+        21.5772,
+        40.0719
+      ],
+      "headroom_16_6_ms": -14.1578,
+      "headroom_33_3_ms": 2.5088,
+      "kind": "console",
+      "machine": "xbox-series-x",
+      "may_meet_target": false,
+      "meets_target": false,
+      "name": "Xbox Series X",
+      "passes": [
+        {
+          "bottleneck": "alu",
+          "components": {
+            "alu": 14.876,
+            "fill": 0.0316,
+            "geometry": 0.0,
+            "memory": 0.0,
+            "render_targets": 0.2257,
+            "texture": 0.0194
+          },
+          "host_ms": 22.4277,
+          "ms": 15.1527,
+          "pass": "scene_boxes"
+        },
+        {
+          "bottleneck": "alu",
+          "components": {
+            "alu": 14.631,
+            "fill": 0.0316,
+            "geometry": 0.0034,
+            "memory": 0.0,
+            "render_targets": 0.2257,
+            "texture": 0.0194
+          },
+          "host_ms": 22.0654,
+          "ms": 14.911,
+          "pass": "scene_instances"
+        },
+        {
+          "bottleneck": "alu",
+          "components": {
+            "alu": 0.6278,
+            "fill": 0.0012,
+            "geometry": 0.0034,
+            "memory": 0.0,
+            "render_targets": 0.1284,
+            "texture": 0.0
+          },
+          "host_ms": 0.9514,
+          "ms": 0.7608,
+          "pass": "shadow_dynamic"
+        }
+      ],
+      "uncertainty": 0.3
+    }
+  ],
+  "report": "assets/perf/baselines/house-e02-apple-m4-pro-20c-2026-12-14.json",
+  "resolution": [
+    2560,
+    1440
+  ],
+  "scene": "house-e02",
+  "target_fps": 60.0,
+  "version": 1
+}

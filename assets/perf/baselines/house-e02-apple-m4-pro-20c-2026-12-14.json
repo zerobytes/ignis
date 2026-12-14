@@ -1,0 +1,4994 @@
+{
+  "build": {
+    "id": "aarch64-apple-darwin|release|rustc 1.97.1 (8bab26f4f 2026-07-14)|e93f72b5481bdd66",
+    "optimized": true
+  },
+  "created_unix_s": 1797278575,
+  "date": "2026-12-14",
+  "environment": {},
+  "format": "ignis-benchmark",
+  "host": {
+    "arch": "aarch64",
+    "cpu": "Apple M4 Pro",
+    "cpu_efficiency_cores": 4,
+    "cpu_logical_cores": 14,
+    "cpu_performance_cores": 10,
+    "gpu": "Apple M4 Pro",
+    "gpu_adapter": "Apple M4 Pro",
+    "gpu_backend": "Metal",
+    "gpu_cores": 20,
+    "gpu_device_type": "IntegratedGpu",
+    "gpu_driver": "",
+    "gpu_driver_info": "",
+    "id": "apple-m4-pro-20c",
+    "memory_bytes": 51539607552,
+    "os": "macos",
+    "os_version": "26.7.3"
+  },
+  "measurements": [
+    {
+      "camera": {
+        "fov_degrees": 29.0,
+        "position": [
+          13.399999618530273,
+          15.0,
+          20.600000381469727
+        ],
+        "target": [
+          0.0,
+          3.25,
+          0.0
+        ]
+      },
+      "counters": {
+        "edge_finish_horizontal": {
+          "color_bytes_per_pixel": 8,
+          "draws": 1,
+          "kind": "fullscreen",
+          "pixels": 518400,
+          "sampled_bytes_per_pixel": 12,
+          "triangles": 1
+        },
+        "edge_finish_vertical": {
+          "color_bytes_per_pixel": 8,
+          "draws": 1,
+          "kind": "fullscreen",
+          "pixels": 518400,
+          "sampled_bytes_per_pixel": 12,
+          "triangles": 1
+        },
+        "guides": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 1,
+          "instances": 0,
+          "kind": "raster",
+          "pixels": 518400,
+          "triangles": 0
+        },
+        "hdr_resolve": {
+          "color_bytes_per_pixel": 8,
+          "draws": 1,
+          "kind": "fullscreen",
+          "pixels": 518400,
+          "sampled_bytes_per_pixel": 8,
+          "triangles": 1
+        },
+        "hierarchy_dispatch": {
+          "kind": "compute",
+          "work_items": 1
+        },
+        "hierarchy_emit": {
+          "kind": "compute",
+          "work_items": 15
+        },
+        "hierarchy_prefix": {
+          "kind": "compute",
+          "work_items": 1
+        },
+        "hierarchy_traverse": {
+          "kind": "compute",
+          "work_items": 15
+        },
+        "occlusion_coarse": {
+          "kind": "compute",
+          "work_items": 2025
+        },
+        "occlusion_composite": {
+          "color_bytes_per_pixel": 8,
+          "draws": 1,
+          "kind": "fullscreen",
+          "pixels": 518400,
+          "sampled_bytes_per_pixel": 9,
+          "triangles": 1
+        },
+        "occlusion_depth": {
+          "depth_bytes_per_pixel": 4,
+          "kind": "depth_only",
+          "pixels": 32400,
+          "triangles": 262144
+        },
+        "occlusion_hiz": {
+          "kind": "compute",
+          "work_items": 2025
+        },
+        "occlusion_instances": {
+          "kind": "compute",
+          "work_items": 15
+        },
+        "occlusion_mask": {
+          "color_bytes_per_pixel": 1,
+          "draws": 1,
+          "kind": "fullscreen",
+          "pixels": 129600,
+          "sampled_bytes_per_pixel": 12,
+          "triangles": 1
+        },
+        "occlusion_reduce": {
+          "kind": "compute",
+          "work_items": 32400
+        },
+        "outline_edge": {
+          "color_bytes_per_pixel": 8,
+          "draws": 1,
+          "kind": "fullscreen",
+          "pixels": 518400,
+          "sampled_bytes_per_pixel": 1,
+          "triangles": 1
+        },
+        "outline_mask": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 1,
+          "instances": 0,
+          "kind": "raster",
+          "pixels": 518400,
+          "triangles": 0
+        },
+        "scene": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 7,
+          "instances": 15,
+          "kind": "raster",
+          "pixels": 518400,
+          "triangles": 24620
+        },
+        "scene_atmosphere": {
+          "color_bytes_per_pixel": 8,
+          "draws": 1,
+          "kind": "fullscreen",
+          "pixels": 518400,
+          "sampled_bytes_per_pixel": 4,
+          "triangles": 1
+        },
+        "scene_boxes": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 1,
+          "instances": 2,
+          "kind": "raster",
+          "pixels": 518400,
+          "triangles": 24
+        },
+        "scene_collective_lod": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 1,
+          "instances": 0,
+          "kind": "raster",
+          "pixels": 518400,
+          "triangles": 0
+        },
+        "scene_earthwork": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 0,
+          "instances": 0,
+          "kind": "raster",
+          "pixels": 518400,
+          "triangles": 0
+        },
+        "scene_guides": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 1,
+          "instances": 0,
+          "kind": "raster",
+          "pixels": 518400,
+          "triangles": 0
+        },
+        "scene_impostors": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 1,
+          "instances": 0,
+          "kind": "raster",
+          "pixels": 518400,
+          "triangles": 0
+        },
+        "scene_instances": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 6,
+          "instances": 15,
+          "kind": "raster",
+          "pixels": 518400,
+          "triangles": 24596
+        },
+        "scene_surface_fields": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 1,
+          "instances": 0,
+          "kind": "raster",
+          "pixels": 518400,
+          "triangles": 0
+        },
+        "shadow": {
+          "color_bytes_per_pixel": 0,
+          "depth_bytes_per_pixel": 4,
+          "draws": 6,
+          "instances": 25,
+          "kind": "depth_only",
+          "pixels": 4194304,
+          "triangles": 24620
+        },
+        "shadow_dynamic": {
+          "color_bytes_per_pixel": 0,
+          "depth_bytes_per_pixel": 4,
+          "draws": 6,
+          "instances": 25,
+          "kind": "depth_only",
+          "pixels": 4194304,
+          "triangles": 24620
+        },
+        "shadow_static": {
+          "color_bytes_per_pixel": 0,
+          "depth_bytes_per_pixel": 4,
+          "draws": 6,
+          "instances": 25,
+          "kind": "depth_only",
+          "pixels": 4194304,
+          "triangles": 24620
+        },
+        "surface_prefix": {
+          "kind": "compute",
+          "work_items": 0
+        },
+        "surface_scatter": {
+          "kind": "compute",
+          "work_items": 0
+        },
+        "surface_select": {
+          "kind": "compute",
+          "work_items": 0
+        },
+        "transparency": {
+          "color_bytes_per_pixel": 24,
+          "depth_bytes_per_pixel": 4,
+          "draws": 0,
+          "kind": "raster",
+          "particles": 0,
+          "pixels": 518400,
+          "triangles": 0
+        },
+        "transparency_composite": {
+          "color_bytes_per_pixel": 8,
+          "draws": 1,
+          "kind": "fullscreen",
+          "pixels": 518400,
+          "sampled_bytes_per_pixel": 32,
+          "triangles": 1
+        }
+      },
+      "cpu": {
+        "frame_build": {
+          "max": 0.0493,
+          "mean": 0.0332,
+          "median": 0.0318,
+          "min": 0.0298,
+          "p95": 0.042
+        },
+        "render_encode": {
+          "max": 0.2955,
+          "mean": 0.2455,
+          "median": 0.2446,
+          "min": 0.2063,
+          "p95": 0.278
+        }
+      },
+      "frames": 24,
+      "gpu": {
+        "passes": [
+          {
+            "max_ms": 1.2437,
+            "median_ms": 0.9458,
+            "min_ms": 0.8457,
+            "p95_ms": 0.9995,
+            "pass": "shadow_dynamic"
+          },
+          {
+            "max_ms": 12.4962,
+            "median_ms": 11.8144,
+            "min_ms": 11.4088,
+            "p95_ms": 12.4138,
+            "pass": "scene"
+          }
+        ],
+        "sum": {
+          "max": 13.4714,
+          "mean": 12.7929,
+          "median": 12.7512,
+          "min": 12.3483,
+          "p95": 13.4518
+        },
+        "wall": {
+          "max": 14.1866,
+          "mean": 13.9969,
+          "median": 14.1038,
+          "min": 12.8157,
+          "p95": 14.1644
+        }
+      },
+      "height": 540,
+      "megapixels": 0.5184,
+      "pose": 0,
+      "scene_parts": [
+        {
+          "ms": 3.4596,
+          "pass": "scene_boxes",
+          "share": 0.2928,
+          "split_median_ms": 3.7561
+        },
+        {
+          "ms": 8.3548,
+          "pass": "scene_instances",
+          "share": 0.7072,
+          "split_median_ms": 9.0707
+        }
+      ],
+      "split_scene_total_ms": 12.8268,
+      "width": 960
+    },
+    {
+      "camera": {
+        "fov_degrees": 29.0,
+        "position": [
+          13.399999618530273,
+          15.0,
+          20.600000381469727
+        ],
+        "target": [
+          0.0,
+          3.25,
+          0.0
+        ]
+      },
+      "counters": {
+        "edge_finish_horizontal": {
+          "color_bytes_per_pixel": 8,
+          "draws": 1,
+          "kind": "fullscreen",
+          "pixels": 2073600,
+          "sampled_bytes_per_pixel": 12,
+          "triangles": 1
+        },
+        "edge_finish_vertical": {
+          "color_bytes_per_pixel": 8,
+          "draws": 1,
+          "kind": "fullscreen",
+          "pixels": 2073600,
+          "sampled_bytes_per_pixel": 12,
+          "triangles": 1
+        },
+        "guides": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 1,
+          "instances": 0,
+          "kind": "raster",
+          "pixels": 2073600,
+          "triangles": 0
+        },
+        "hdr_resolve": {
+          "color_bytes_per_pixel": 8,
+          "draws": 1,
+          "kind": "fullscreen",
+          "pixels": 2073600,
+          "sampled_bytes_per_pixel": 8,
+          "triangles": 1
+        },
+        "hierarchy_dispatch": {
+          "kind": "compute",
+          "work_items": 1
+        },
+        "hierarchy_emit": {
+          "kind": "compute",
+          "work_items": 15
+        },
+        "hierarchy_prefix": {
+          "kind": "compute",
+          "work_items": 1
+        },
+        "hierarchy_traverse": {
+          "kind": "compute",
+          "work_items": 15
+        },
+        "occlusion_coarse": {
+          "kind": "compute",
+          "work_items": 8100
+        },
+        "occlusion_composite": {
+          "color_bytes_per_pixel": 8,
+          "draws": 1,
+          "kind": "fullscreen",
+          "pixels": 2073600,
+          "sampled_bytes_per_pixel": 9,
+          "triangles": 1
+        },
+        "occlusion_depth": {
+          "depth_bytes_per_pixel": 4,
+          "kind": "depth_only",
+          "pixels": 129600,
+          "triangles": 262144
+        },
+        "occlusion_hiz": {
+          "kind": "compute",
+          "work_items": 8100
+        },
+        "occlusion_instances": {
+          "kind": "compute",
+          "work_items": 15
+        },
+        "occlusion_mask": {
+          "color_bytes_per_pixel": 1,
+          "draws": 1,
+          "kind": "fullscreen",
+          "pixels": 518400,
+          "sampled_bytes_per_pixel": 12,
+          "triangles": 1
+        },
+        "occlusion_reduce": {
+          "kind": "compute",
+          "work_items": 129600
+        },
+        "outline_edge": {
+          "color_bytes_per_pixel": 8,
+          "draws": 1,
+          "kind": "fullscreen",
+          "pixels": 2073600,
+          "sampled_bytes_per_pixel": 1,
+          "triangles": 1
+        },
+        "outline_mask": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 1,
+          "instances": 0,
+          "kind": "raster",
+          "pixels": 2073600,
+          "triangles": 0
+        },
+        "scene": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 7,
+          "instances": 15,
+          "kind": "raster",
+          "pixels": 2073600,
+          "triangles": 24620
+        },
+        "scene_atmosphere": {
+          "color_bytes_per_pixel": 8,
+          "draws": 1,
+          "kind": "fullscreen",
+          "pixels": 2073600,
+          "sampled_bytes_per_pixel": 4,
+          "triangles": 1
+        },
+        "scene_boxes": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 1,
+          "instances": 2,
+          "kind": "raster",
+          "pixels": 2073600,
+          "triangles": 24
+        },
+        "scene_collective_lod": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 1,
+          "instances": 0,
+          "kind": "raster",
+          "pixels": 2073600,
+          "triangles": 0
+        },
+        "scene_earthwork": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 0,
+          "instances": 0,
+          "kind": "raster",
+          "pixels": 2073600,
+          "triangles": 0
+        },
+        "scene_guides": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 1,
+          "instances": 0,
+          "kind": "raster",
+          "pixels": 2073600,
+          "triangles": 0
+        },
+        "scene_impostors": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 1,
+          "instances": 0,
+          "kind": "raster",
+          "pixels": 2073600,
+          "triangles": 0
+        },
+        "scene_instances": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 6,
+          "instances": 15,
+          "kind": "raster",
+          "pixels": 2073600,
+          "triangles": 24596
+        },
+        "scene_surface_fields": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 1,
+          "instances": 0,
+          "kind": "raster",
+          "pixels": 2073600,
+          "triangles": 0
+        },
+        "shadow": {
+          "color_bytes_per_pixel": 0,
+          "depth_bytes_per_pixel": 4,
+          "draws": 6,
+          "instances": 25,
+          "kind": "depth_only",
+          "pixels": 4194304,
+          "triangles": 24620
+        },
+        "shadow_dynamic": {
+          "color_bytes_per_pixel": 0,
+          "depth_bytes_per_pixel": 4,
+          "draws": 6,
+          "instances": 25,
+          "kind": "depth_only",
+          "pixels": 4194304,
+          "triangles": 24620
+        },
+        "shadow_static": {
+          "color_bytes_per_pixel": 0,
+          "depth_bytes_per_pixel": 4,
+          "draws": 6,
+          "instances": 25,
+          "kind": "depth_only",
+          "pixels": 4194304,
+          "triangles": 24620
+        },
+        "surface_prefix": {
+          "kind": "compute",
+          "work_items": 0
+        },
+        "surface_scatter": {
+          "kind": "compute",
+          "work_items": 0
+        },
+        "surface_select": {
+          "kind": "compute",
+          "work_items": 0
+        },
+        "transparency": {
+          "color_bytes_per_pixel": 24,
+          "depth_bytes_per_pixel": 4,
+          "draws": 0,
+          "kind": "raster",
+          "particles": 0,
+          "pixels": 2073600,
+          "triangles": 0
+        },
+        "transparency_composite": {
+          "color_bytes_per_pixel": 8,
+          "draws": 1,
+          "kind": "fullscreen",
+          "pixels": 2073600,
+          "sampled_bytes_per_pixel": 32,
+          "triangles": 1
+        }
+      },
+      "cpu": {
+        "frame_build": {
+          "max": 0.0525,
+          "mean": 0.0343,
+          "median": 0.0326,
+          "min": 0.0295,
+          "p95": 0.05
+        },
+        "render_encode": {
+          "max": 0.3243,
+          "mean": 0.2671,
+          "median": 0.2755,
+          "min": 0.1953,
+          "p95": 0.3054
+        }
+      },
+      "frames": 24,
+      "gpu": {
+        "passes": [
+          {
+            "max_ms": 1.0018,
+            "median_ms": 0.9462,
+            "min_ms": 0.9126,
+            "p95_ms": 0.9984,
+            "pass": "shadow_dynamic"
+          },
+          {
+            "max_ms": 34.8236,
+            "median_ms": 33.4045,
+            "min_ms": 32.6997,
+            "p95_ms": 34.569,
+            "pass": "scene"
+          }
+        ],
+        "sum": {
+          "max": 35.8253,
+          "mean": 34.4717,
+          "median": 34.3692,
+          "min": 33.663,
+          "p95": 35.532
+        },
+        "wall": {
+          "max": 36.7933,
+          "mean": 35.6543,
+          "median": 35.539,
+          "min": 34.3907,
+          "p95": 36.6808
+        }
+      },
+      "height": 1080,
+      "megapixels": 2.0736,
+      "pose": 0,
+      "scene_parts": [
+        {
+          "ms": 12.7475,
+          "pass": "scene_boxes",
+          "share": 0.3816,
+          "split_median_ms": 14.8268
+        },
+        {
+          "ms": 20.657,
+          "pass": "scene_instances",
+          "share": 0.6184,
+          "split_median_ms": 24.0266
+        }
+      ],
+      "split_scene_total_ms": 38.8534,
+      "width": 1920
+    },
+    {
+      "camera": {
+        "fov_degrees": 29.0,
+        "position": [
+          13.399999618530273,
+          15.0,
+          20.600000381469727
+        ],
+        "target": [
+          0.0,
+          3.25,
+          0.0
+        ]
+      },
+      "counters": {
+        "edge_finish_horizontal": {
+          "color_bytes_per_pixel": 8,
+          "draws": 1,
+          "kind": "fullscreen",
+          "pixels": 3686400,
+          "sampled_bytes_per_pixel": 12,
+          "triangles": 1
+        },
+        "edge_finish_vertical": {
+          "color_bytes_per_pixel": 8,
+          "draws": 1,
+          "kind": "fullscreen",
+          "pixels": 3686400,
+          "sampled_bytes_per_pixel": 12,
+          "triangles": 1
+        },
+        "guides": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 1,
+          "instances": 0,
+          "kind": "raster",
+          "pixels": 3686400,
+          "triangles": 0
+        },
+        "hdr_resolve": {
+          "color_bytes_per_pixel": 8,
+          "draws": 1,
+          "kind": "fullscreen",
+          "pixels": 3686400,
+          "sampled_bytes_per_pixel": 8,
+          "triangles": 1
+        },
+        "hierarchy_dispatch": {
+          "kind": "compute",
+          "work_items": 1
+        },
+        "hierarchy_emit": {
+          "kind": "compute",
+          "work_items": 15
+        },
+        "hierarchy_prefix": {
+          "kind": "compute",
+          "work_items": 1
+        },
+        "hierarchy_traverse": {
+          "kind": "compute",
+          "work_items": 15
+        },
+        "occlusion_coarse": {
+          "kind": "compute",
+          "work_items": 14400
+        },
+        "occlusion_composite": {
+          "color_bytes_per_pixel": 8,
+          "draws": 1,
+          "kind": "fullscreen",
+          "pixels": 3686400,
+          "sampled_bytes_per_pixel": 9,
+          "triangles": 1
+        },
+        "occlusion_depth": {
+          "depth_bytes_per_pixel": 4,
+          "kind": "depth_only",
+          "pixels": 230400,
+          "triangles": 262144
+        },
+        "occlusion_hiz": {
+          "kind": "compute",
+          "work_items": 14400
+        },
+        "occlusion_instances": {
+          "kind": "compute",
+          "work_items": 15
+        },
+        "occlusion_mask": {
+          "color_bytes_per_pixel": 1,
+          "draws": 1,
+          "kind": "fullscreen",
+          "pixels": 921600,
+          "sampled_bytes_per_pixel": 12,
+          "triangles": 1
+        },
+        "occlusion_reduce": {
+          "kind": "compute",
+          "work_items": 230400
+        },
+        "outline_edge": {
+          "color_bytes_per_pixel": 8,
+          "draws": 1,
+          "kind": "fullscreen",
+          "pixels": 3686400,
+          "sampled_bytes_per_pixel": 1,
+          "triangles": 1
+        },
+        "outline_mask": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 1,
+          "instances": 0,
+          "kind": "raster",
+          "pixels": 3686400,
+          "triangles": 0
+        },
+        "scene": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 7,
+          "instances": 15,
+          "kind": "raster",
+          "pixels": 3686400,
+          "triangles": 24620
+        },
+        "scene_atmosphere": {
+          "color_bytes_per_pixel": 8,
+          "draws": 1,
+          "kind": "fullscreen",
+          "pixels": 3686400,
+          "sampled_bytes_per_pixel": 4,
+          "triangles": 1
+        },
+        "scene_boxes": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 1,
+          "instances": 2,
+          "kind": "raster",
+          "pixels": 3686400,
+          "triangles": 24
+        },
+        "scene_collective_lod": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 1,
+          "instances": 0,
+          "kind": "raster",
+          "pixels": 3686400,
+          "triangles": 0
+        },
+        "scene_earthwork": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 0,
+          "instances": 0,
+          "kind": "raster",
+          "pixels": 3686400,
+          "triangles": 0
+        },
+        "scene_guides": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 1,
+          "instances": 0,
+          "kind": "raster",
+          "pixels": 3686400,
+          "triangles": 0
+        },
+        "scene_impostors": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 1,
+          "instances": 0,
+          "kind": "raster",
+          "pixels": 3686400,
+          "triangles": 0
+        },
+        "scene_instances": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 6,
+          "instances": 15,
+          "kind": "raster",
+          "pixels": 3686400,
+          "triangles": 24596
+        },
+        "scene_surface_fields": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 1,
+          "instances": 0,
+          "kind": "raster",
+          "pixels": 3686400,
+          "triangles": 0
+        },
+        "shadow": {
+          "color_bytes_per_pixel": 0,
+          "depth_bytes_per_pixel": 4,
+          "draws": 6,
+          "instances": 25,
+          "kind": "depth_only",
+          "pixels": 4194304,
+          "triangles": 24620
+        },
+        "shadow_dynamic": {
+          "color_bytes_per_pixel": 0,
+          "depth_bytes_per_pixel": 4,
+          "draws": 6,
+          "instances": 25,
+          "kind": "depth_only",
+          "pixels": 4194304,
+          "triangles": 24620
+        },
+        "shadow_static": {
+          "color_bytes_per_pixel": 0,
+          "depth_bytes_per_pixel": 4,
+          "draws": 6,
+          "instances": 25,
+          "kind": "depth_only",
+          "pixels": 4194304,
+          "triangles": 24620
+        },
+        "surface_prefix": {
+          "kind": "compute",
+          "work_items": 0
+        },
+        "surface_scatter": {
+          "kind": "compute",
+          "work_items": 0
+        },
+        "surface_select": {
+          "kind": "compute",
+          "work_items": 0
+        },
+        "transparency": {
+          "color_bytes_per_pixel": 24,
+          "depth_bytes_per_pixel": 4,
+          "draws": 0,
+          "kind": "raster",
+          "particles": 0,
+          "pixels": 3686400,
+          "triangles": 0
+        },
+        "transparency_composite": {
+          "color_bytes_per_pixel": 8,
+          "draws": 1,
+          "kind": "fullscreen",
+          "pixels": 3686400,
+          "sampled_bytes_per_pixel": 32,
+          "triangles": 1
+        }
+      },
+      "cpu": {
+        "frame_build": {
+          "max": 0.0553,
+          "mean": 0.0343,
+          "median": 0.0332,
+          "min": 0.0286,
+          "p95": 0.0428
+        },
+        "render_encode": {
+          "max": 0.314,
+          "mean": 0.2593,
+          "median": 0.2615,
+          "min": 0.2066,
+          "p95": 0.2936
+        }
+      },
+      "frames": 24,
+      "gpu": {
+        "passes": [
+          {
+            "max_ms": 1.1066,
+            "median_ms": 0.9386,
+            "min_ms": 0.9023,
+            "p95_ms": 0.9993,
+            "pass": "shadow_dynamic"
+          },
+          {
+            "max_ms": 54.5514,
+            "median_ms": 53.2565,
+            "min_ms": 52.3684,
+            "p95_ms": 54.3623,
+            "pass": "scene"
+          }
+        ],
+        "sum": {
+          "max": 55.5021,
+          "mean": 54.3037,
+          "median": 54.2203,
+          "min": 53.3081,
+          "p95": 55.3616
+        },
+        "wall": {
+          "max": 57.0573,
+          "mean": 55.6727,
+          "median": 55.7137,
+          "min": 54.4184,
+          "p95": 57.055
+        }
+      },
+      "height": 1440,
+      "megapixels": 3.6864,
+      "pose": 0,
+      "scene_parts": [
+        {
+          "ms": 21.7833,
+          "pass": "scene_boxes",
+          "share": 0.409,
+          "split_median_ms": 26.0398
+        },
+        {
+          "ms": 31.4732,
+          "pass": "scene_instances",
+          "share": 0.591,
+          "split_median_ms": 37.6231
+        }
+      ],
+      "split_scene_total_ms": 63.6629,
+      "width": 2560
+    },
+    {
+      "camera": {
+        "fov_degrees": 29.0,
+        "position": [
+          20.600000381469727,
+          14.999999046325684,
+          -13.399998664855957
+        ],
+        "target": [
+          0.0,
+          3.25,
+          0.0
+        ]
+      },
+      "counters": {
+        "edge_finish_horizontal": {
+          "color_bytes_per_pixel": 8,
+          "draws": 1,
+          "kind": "fullscreen",
+          "pixels": 518400,
+          "sampled_bytes_per_pixel": 12,
+          "triangles": 1
+        },
+        "edge_finish_vertical": {
+          "color_bytes_per_pixel": 8,
+          "draws": 1,
+          "kind": "fullscreen",
+          "pixels": 518400,
+          "sampled_bytes_per_pixel": 12,
+          "triangles": 1
+        },
+        "guides": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 1,
+          "instances": 0,
+          "kind": "raster",
+          "pixels": 518400,
+          "triangles": 0
+        },
+        "hdr_resolve": {
+          "color_bytes_per_pixel": 8,
+          "draws": 1,
+          "kind": "fullscreen",
+          "pixels": 518400,
+          "sampled_bytes_per_pixel": 8,
+          "triangles": 1
+        },
+        "hierarchy_dispatch": {
+          "kind": "compute",
+          "work_items": 1
+        },
+        "hierarchy_emit": {
+          "kind": "compute",
+          "work_items": 15
+        },
+        "hierarchy_prefix": {
+          "kind": "compute",
+          "work_items": 1
+        },
+        "hierarchy_traverse": {
+          "kind": "compute",
+          "work_items": 15
+        },
+        "occlusion_coarse": {
+          "kind": "compute",
+          "work_items": 2025
+        },
+        "occlusion_composite": {
+          "color_bytes_per_pixel": 8,
+          "draws": 1,
+          "kind": "fullscreen",
+          "pixels": 518400,
+          "sampled_bytes_per_pixel": 9,
+          "triangles": 1
+        },
+        "occlusion_depth": {
+          "depth_bytes_per_pixel": 4,
+          "kind": "depth_only",
+          "pixels": 32400,
+          "triangles": 262144
+        },
+        "occlusion_hiz": {
+          "kind": "compute",
+          "work_items": 2025
+        },
+        "occlusion_instances": {
+          "kind": "compute",
+          "work_items": 15
+        },
+        "occlusion_mask": {
+          "color_bytes_per_pixel": 1,
+          "draws": 1,
+          "kind": "fullscreen",
+          "pixels": 129600,
+          "sampled_bytes_per_pixel": 12,
+          "triangles": 1
+        },
+        "occlusion_reduce": {
+          "kind": "compute",
+          "work_items": 32400
+        },
+        "outline_edge": {
+          "color_bytes_per_pixel": 8,
+          "draws": 1,
+          "kind": "fullscreen",
+          "pixels": 518400,
+          "sampled_bytes_per_pixel": 1,
+          "triangles": 1
+        },
+        "outline_mask": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 1,
+          "instances": 0,
+          "kind": "raster",
+          "pixels": 518400,
+          "triangles": 0
+        },
+        "scene": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 7,
+          "instances": 15,
+          "kind": "raster",
+          "pixels": 518400,
+          "triangles": 24620
+        },
+        "scene_atmosphere": {
+          "color_bytes_per_pixel": 8,
+          "draws": 1,
+          "kind": "fullscreen",
+          "pixels": 518400,
+          "sampled_bytes_per_pixel": 4,
+          "triangles": 1
+        },
+        "scene_boxes": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 1,
+          "instances": 2,
+          "kind": "raster",
+          "pixels": 518400,
+          "triangles": 24
+        },
+        "scene_collective_lod": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 1,
+          "instances": 0,
+          "kind": "raster",
+          "pixels": 518400,
+          "triangles": 0
+        },
+        "scene_earthwork": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 0,
+          "instances": 0,
+          "kind": "raster",
+          "pixels": 518400,
+          "triangles": 0
+        },
+        "scene_guides": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 1,
+          "instances": 0,
+          "kind": "raster",
+          "pixels": 518400,
+          "triangles": 0
+        },
+        "scene_impostors": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 1,
+          "instances": 0,
+          "kind": "raster",
+          "pixels": 518400,
+          "triangles": 0
+        },
+        "scene_instances": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 6,
+          "instances": 15,
+          "kind": "raster",
+          "pixels": 518400,
+          "triangles": 24596
+        },
+        "scene_surface_fields": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 1,
+          "instances": 0,
+          "kind": "raster",
+          "pixels": 518400,
+          "triangles": 0
+        },
+        "shadow": {
+          "color_bytes_per_pixel": 0,
+          "depth_bytes_per_pixel": 4,
+          "draws": 6,
+          "instances": 25,
+          "kind": "depth_only",
+          "pixels": 4194304,
+          "triangles": 24620
+        },
+        "shadow_dynamic": {
+          "color_bytes_per_pixel": 0,
+          "depth_bytes_per_pixel": 4,
+          "draws": 6,
+          "instances": 25,
+          "kind": "depth_only",
+          "pixels": 4194304,
+          "triangles": 24620
+        },
+        "shadow_static": {
+          "color_bytes_per_pixel": 0,
+          "depth_bytes_per_pixel": 4,
+          "draws": 6,
+          "instances": 25,
+          "kind": "depth_only",
+          "pixels": 4194304,
+          "triangles": 24620
+        },
+        "surface_prefix": {
+          "kind": "compute",
+          "work_items": 0
+        },
+        "surface_scatter": {
+          "kind": "compute",
+          "work_items": 0
+        },
+        "surface_select": {
+          "kind": "compute",
+          "work_items": 0
+        },
+        "transparency": {
+          "color_bytes_per_pixel": 24,
+          "depth_bytes_per_pixel": 4,
+          "draws": 0,
+          "kind": "raster",
+          "particles": 0,
+          "pixels": 518400,
+          "triangles": 0
+        },
+        "transparency_composite": {
+          "color_bytes_per_pixel": 8,
+          "draws": 1,
+          "kind": "fullscreen",
+          "pixels": 518400,
+          "sampled_bytes_per_pixel": 32,
+          "triangles": 1
+        }
+      },
+      "cpu": {
+        "frame_build": {
+          "max": 0.0675,
+          "mean": 0.0328,
+          "median": 0.0317,
+          "min": 0.0283,
+          "p95": 0.0337
+        },
+        "render_encode": {
+          "max": 0.33,
+          "mean": 0.2417,
+          "median": 0.237,
+          "min": 0.203,
+          "p95": 0.28
+        }
+      },
+      "frames": 24,
+      "gpu": {
+        "passes": [
+          {
+            "max_ms": 1.4568,
+            "median_ms": 0.9621,
+            "min_ms": 0.8971,
+            "p95_ms": 1.3955,
+            "pass": "shadow_dynamic"
+          },
+          {
+            "max_ms": 11.6867,
+            "median_ms": 11.0856,
+            "min_ms": 10.4631,
+            "p95_ms": 11.6573,
+            "pass": "scene"
+          }
+        ],
+        "sum": {
+          "max": 12.6594,
+          "mean": 12.1373,
+          "median": 12.064,
+          "min": 11.3603,
+          "p95": 12.6355
+        },
+        "wall": {
+          "max": 14.1792,
+          "mean": 13.2933,
+          "median": 12.9156,
+          "min": 12.6467,
+          "p95": 14.1528
+        }
+      },
+      "height": 540,
+      "megapixels": 0.5184,
+      "pose": 1,
+      "scene_parts": [
+        {
+          "ms": 3.5325,
+          "pass": "scene_boxes",
+          "share": 0.3187,
+          "split_median_ms": 3.6833
+        },
+        {
+          "ms": 7.5531,
+          "pass": "scene_instances",
+          "share": 0.6813,
+          "split_median_ms": 7.8754
+        }
+      ],
+      "split_scene_total_ms": 11.5587,
+      "width": 960
+    },
+    {
+      "camera": {
+        "fov_degrees": 29.0,
+        "position": [
+          20.600000381469727,
+          14.999999046325684,
+          -13.399998664855957
+        ],
+        "target": [
+          0.0,
+          3.25,
+          0.0
+        ]
+      },
+      "counters": {
+        "edge_finish_horizontal": {
+          "color_bytes_per_pixel": 8,
+          "draws": 1,
+          "kind": "fullscreen",
+          "pixels": 2073600,
+          "sampled_bytes_per_pixel": 12,
+          "triangles": 1
+        },
+        "edge_finish_vertical": {
+          "color_bytes_per_pixel": 8,
+          "draws": 1,
+          "kind": "fullscreen",
+          "pixels": 2073600,
+          "sampled_bytes_per_pixel": 12,
+          "triangles": 1
+        },
+        "guides": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 1,
+          "instances": 0,
+          "kind": "raster",
+          "pixels": 2073600,
+          "triangles": 0
+        },
+        "hdr_resolve": {
+          "color_bytes_per_pixel": 8,
+          "draws": 1,
+          "kind": "fullscreen",
+          "pixels": 2073600,
+          "sampled_bytes_per_pixel": 8,
+          "triangles": 1
+        },
+        "hierarchy_dispatch": {
+          "kind": "compute",
+          "work_items": 1
+        },
+        "hierarchy_emit": {
+          "kind": "compute",
+          "work_items": 15
+        },
+        "hierarchy_prefix": {
+          "kind": "compute",
+          "work_items": 1
+        },
+        "hierarchy_traverse": {
+          "kind": "compute",
+          "work_items": 15
+        },
+        "occlusion_coarse": {
+          "kind": "compute",
+          "work_items": 8100
+        },
+        "occlusion_composite": {
+          "color_bytes_per_pixel": 8,
+          "draws": 1,
+          "kind": "fullscreen",
+          "pixels": 2073600,
+          "sampled_bytes_per_pixel": 9,
+          "triangles": 1
+        },
+        "occlusion_depth": {
+          "depth_bytes_per_pixel": 4,
+          "kind": "depth_only",
+          "pixels": 129600,
+          "triangles": 262144
+        },
+        "occlusion_hiz": {
+          "kind": "compute",
+          "work_items": 8100
+        },
+        "occlusion_instances": {
+          "kind": "compute",
+          "work_items": 15
+        },
+        "occlusion_mask": {
+          "color_bytes_per_pixel": 1,
+          "draws": 1,
+          "kind": "fullscreen",
+          "pixels": 518400,
+          "sampled_bytes_per_pixel": 12,
+          "triangles": 1
+        },
+        "occlusion_reduce": {
+          "kind": "compute",
+          "work_items": 129600
+        },
+        "outline_edge": {
+          "color_bytes_per_pixel": 8,
+          "draws": 1,
+          "kind": "fullscreen",
+          "pixels": 2073600,
+          "sampled_bytes_per_pixel": 1,
+          "triangles": 1
+        },
+        "outline_mask": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 1,
+          "instances": 0,
+          "kind": "raster",
+          "pixels": 2073600,
+          "triangles": 0
+        },
+        "scene": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 7,
+          "instances": 15,
+          "kind": "raster",
+          "pixels": 2073600,
+          "triangles": 24620
+        },
+        "scene_atmosphere": {
+          "color_bytes_per_pixel": 8,
+          "draws": 1,
+          "kind": "fullscreen",
+          "pixels": 2073600,
+          "sampled_bytes_per_pixel": 4,
+          "triangles": 1
+        },
+        "scene_boxes": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 1,
+          "instances": 2,
+          "kind": "raster",
+          "pixels": 2073600,
+          "triangles": 24
+        },
+        "scene_collective_lod": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 1,
+          "instances": 0,
+          "kind": "raster",
+          "pixels": 2073600,
+          "triangles": 0
+        },
+        "scene_earthwork": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 0,
+          "instances": 0,
+          "kind": "raster",
+          "pixels": 2073600,
+          "triangles": 0
+        },
+        "scene_guides": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 1,
+          "instances": 0,
+          "kind": "raster",
+          "pixels": 2073600,
+          "triangles": 0
+        },
+        "scene_impostors": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 1,
+          "instances": 0,
+          "kind": "raster",
+          "pixels": 2073600,
+          "triangles": 0
+        },
+        "scene_instances": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 6,
+          "instances": 15,
+          "kind": "raster",
+          "pixels": 2073600,
+          "triangles": 24596
+        },
+        "scene_surface_fields": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 1,
+          "instances": 0,
+          "kind": "raster",
+          "pixels": 2073600,
+          "triangles": 0
+        },
+        "shadow": {
+          "color_bytes_per_pixel": 0,
+          "depth_bytes_per_pixel": 4,
+          "draws": 6,
+          "instances": 25,
+          "kind": "depth_only",
+          "pixels": 4194304,
+          "triangles": 24620
+        },
+        "shadow_dynamic": {
+          "color_bytes_per_pixel": 0,
+          "depth_bytes_per_pixel": 4,
+          "draws": 6,
+          "instances": 25,
+          "kind": "depth_only",
+          "pixels": 4194304,
+          "triangles": 24620
+        },
+        "shadow_static": {
+          "color_bytes_per_pixel": 0,
+          "depth_bytes_per_pixel": 4,
+          "draws": 6,
+          "instances": 25,
+          "kind": "depth_only",
+          "pixels": 4194304,
+          "triangles": 24620
+        },
+        "surface_prefix": {
+          "kind": "compute",
+          "work_items": 0
+        },
+        "surface_scatter": {
+          "kind": "compute",
+          "work_items": 0
+        },
+        "surface_select": {
+          "kind": "compute",
+          "work_items": 0
+        },
+        "transparency": {
+          "color_bytes_per_pixel": 24,
+          "depth_bytes_per_pixel": 4,
+          "draws": 0,
+          "kind": "raster",
+          "particles": 0,
+          "pixels": 2073600,
+          "triangles": 0
+        },
+        "transparency_composite": {
+          "color_bytes_per_pixel": 8,
+          "draws": 1,
+          "kind": "fullscreen",
+          "pixels": 2073600,
+          "sampled_bytes_per_pixel": 32,
+          "triangles": 1
+        }
+      },
+      "cpu": {
+        "frame_build": {
+          "max": 0.0605,
+          "mean": 0.0376,
+          "median": 0.0327,
+          "min": 0.0289,
+          "p95": 0.0561
+        },
+        "render_encode": {
+          "max": 0.5072,
+          "mean": 0.2846,
+          "median": 0.2571,
+          "min": 0.198,
+          "p95": 0.4835
+        }
+      },
+      "frames": 24,
+      "gpu": {
+        "passes": [
+          {
+            "max_ms": 1.4698,
+            "median_ms": 0.9748,
+            "min_ms": 0.9089,
+            "p95_ms": 1.426,
+            "pass": "shadow_dynamic"
+          },
+          {
+            "max_ms": 33.0428,
+            "median_ms": 30.6208,
+            "min_ms": 29.2142,
+            "p95_ms": 32.1909,
+            "pass": "scene"
+          }
+        ],
+        "sum": {
+          "max": 34.0084,
+          "mean": 31.7848,
+          "median": 31.6761,
+          "min": 30.633,
+          "p95": 33.1232
+        },
+        "wall": {
+          "max": 35.4743,
+          "mean": 33.1389,
+          "median": 32.9954,
+          "min": 31.6217,
+          "p95": 35.4106
+        }
+      },
+      "height": 1080,
+      "megapixels": 2.0736,
+      "pose": 1,
+      "scene_parts": [
+        {
+          "ms": 12.7056,
+          "pass": "scene_boxes",
+          "share": 0.4149,
+          "split_median_ms": 14.8871
+        },
+        {
+          "ms": 17.9152,
+          "pass": "scene_instances",
+          "share": 0.5851,
+          "split_median_ms": 20.9913
+        }
+      ],
+      "split_scene_total_ms": 35.8784,
+      "width": 1920
+    },
+    {
+      "camera": {
+        "fov_degrees": 29.0,
+        "position": [
+          20.600000381469727,
+          14.999999046325684,
+          -13.399998664855957
+        ],
+        "target": [
+          0.0,
+          3.25,
+          0.0
+        ]
+      },
+      "counters": {
+        "edge_finish_horizontal": {
+          "color_bytes_per_pixel": 8,
+          "draws": 1,
+          "kind": "fullscreen",
+          "pixels": 3686400,
+          "sampled_bytes_per_pixel": 12,
+          "triangles": 1
+        },
+        "edge_finish_vertical": {
+          "color_bytes_per_pixel": 8,
+          "draws": 1,
+          "kind": "fullscreen",
+          "pixels": 3686400,
+          "sampled_bytes_per_pixel": 12,
+          "triangles": 1
+        },
+        "guides": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 1,
+          "instances": 0,
+          "kind": "raster",
+          "pixels": 3686400,
+          "triangles": 0
+        },
+        "hdr_resolve": {
+          "color_bytes_per_pixel": 8,
+          "draws": 1,
+          "kind": "fullscreen",
+          "pixels": 3686400,
+          "sampled_bytes_per_pixel": 8,
+          "triangles": 1
+        },
+        "hierarchy_dispatch": {
+          "kind": "compute",
+          "work_items": 1
+        },
+        "hierarchy_emit": {
+          "kind": "compute",
+          "work_items": 15
+        },
+        "hierarchy_prefix": {
+          "kind": "compute",
+          "work_items": 1
+        },
+        "hierarchy_traverse": {
+          "kind": "compute",
+          "work_items": 15
+        },
+        "occlusion_coarse": {
+          "kind": "compute",
+          "work_items": 14400
+        },
+        "occlusion_composite": {
+          "color_bytes_per_pixel": 8,
+          "draws": 1,
+          "kind": "fullscreen",
+          "pixels": 3686400,
+          "sampled_bytes_per_pixel": 9,
+          "triangles": 1
+        },
+        "occlusion_depth": {
+          "depth_bytes_per_pixel": 4,
+          "kind": "depth_only",
+          "pixels": 230400,
+          "triangles": 262144
+        },
+        "occlusion_hiz": {
+          "kind": "compute",
+          "work_items": 14400
+        },
+        "occlusion_instances": {
+          "kind": "compute",
+          "work_items": 15
+        },
+        "occlusion_mask": {
+          "color_bytes_per_pixel": 1,
+          "draws": 1,
+          "kind": "fullscreen",
+          "pixels": 921600,
+          "sampled_bytes_per_pixel": 12,
+          "triangles": 1
+        },
+        "occlusion_reduce": {
+          "kind": "compute",
+          "work_items": 230400
+        },
+        "outline_edge": {
+          "color_bytes_per_pixel": 8,
+          "draws": 1,
+          "kind": "fullscreen",
+          "pixels": 3686400,
+          "sampled_bytes_per_pixel": 1,
+          "triangles": 1
+        },
+        "outline_mask": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 1,
+          "instances": 0,
+          "kind": "raster",
+          "pixels": 3686400,
+          "triangles": 0
+        },
+        "scene": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 7,
+          "instances": 15,
+          "kind": "raster",
+          "pixels": 3686400,
+          "triangles": 24620
+        },
+        "scene_atmosphere": {
+          "color_bytes_per_pixel": 8,
+          "draws": 1,
+          "kind": "fullscreen",
+          "pixels": 3686400,
+          "sampled_bytes_per_pixel": 4,
+          "triangles": 1
+        },
+        "scene_boxes": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 1,
+          "instances": 2,
+          "kind": "raster",
+          "pixels": 3686400,
+          "triangles": 24
+        },
+        "scene_collective_lod": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 1,
+          "instances": 0,
+          "kind": "raster",
+          "pixels": 3686400,
+          "triangles": 0
+        },
+        "scene_earthwork": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 0,
+          "instances": 0,
+          "kind": "raster",
+          "pixels": 3686400,
+          "triangles": 0
+        },
+        "scene_guides": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 1,
+          "instances": 0,
+          "kind": "raster",
+          "pixels": 3686400,
+          "triangles": 0
+        },
+        "scene_impostors": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 1,
+          "instances": 0,
+          "kind": "raster",
+          "pixels": 3686400,
+          "triangles": 0
+        },
+        "scene_instances": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 6,
+          "instances": 15,
+          "kind": "raster",
+          "pixels": 3686400,
+          "triangles": 24596
+        },
+        "scene_surface_fields": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 1,
+          "instances": 0,
+          "kind": "raster",
+          "pixels": 3686400,
+          "triangles": 0
+        },
+        "shadow": {
+          "color_bytes_per_pixel": 0,
+          "depth_bytes_per_pixel": 4,
+          "draws": 6,
+          "instances": 25,
+          "kind": "depth_only",
+          "pixels": 4194304,
+          "triangles": 24620
+        },
+        "shadow_dynamic": {
+          "color_bytes_per_pixel": 0,
+          "depth_bytes_per_pixel": 4,
+          "draws": 6,
+          "instances": 25,
+          "kind": "depth_only",
+          "pixels": 4194304,
+          "triangles": 24620
+        },
+        "shadow_static": {
+          "color_bytes_per_pixel": 0,
+          "depth_bytes_per_pixel": 4,
+          "draws": 6,
+          "instances": 25,
+          "kind": "depth_only",
+          "pixels": 4194304,
+          "triangles": 24620
+        },
+        "surface_prefix": {
+          "kind": "compute",
+          "work_items": 0
+        },
+        "surface_scatter": {
+          "kind": "compute",
+          "work_items": 0
+        },
+        "surface_select": {
+          "kind": "compute",
+          "work_items": 0
+        },
+        "transparency": {
+          "color_bytes_per_pixel": 24,
+          "depth_bytes_per_pixel": 4,
+          "draws": 0,
+          "kind": "raster",
+          "particles": 0,
+          "pixels": 3686400,
+          "triangles": 0
+        },
+        "transparency_composite": {
+          "color_bytes_per_pixel": 8,
+          "draws": 1,
+          "kind": "fullscreen",
+          "pixels": 3686400,
+          "sampled_bytes_per_pixel": 32,
+          "triangles": 1
+        }
+      },
+      "cpu": {
+        "frame_build": {
+          "max": 0.0474,
+          "mean": 0.033,
+          "median": 0.0322,
+          "min": 0.0301,
+          "p95": 0.0355
+        },
+        "render_encode": {
+          "max": 0.3142,
+          "mean": 0.2579,
+          "median": 0.2597,
+          "min": 0.2179,
+          "p95": 0.2833
+        }
+      },
+      "frames": 24,
+      "gpu": {
+        "passes": [
+          {
+            "max_ms": 0.9931,
+            "median_ms": 0.9462,
+            "min_ms": 0.9,
+            "p95_ms": 0.9876,
+            "pass": "shadow_dynamic"
+          },
+          {
+            "max_ms": 48.8508,
+            "median_ms": 47.3444,
+            "min_ms": 46.8019,
+            "p95_ms": 48.523,
+            "pass": "scene"
+          }
+        ],
+        "sum": {
+          "max": 49.7775,
+          "mean": 48.4654,
+          "median": 48.2721,
+          "min": 47.7382,
+          "p95": 49.4738
+        },
+        "wall": {
+          "max": 50.7405,
+          "mean": 49.6232,
+          "median": 49.4397,
+          "min": 48.8588,
+          "p95": 50.7357
+        }
+      },
+      "height": 1440,
+      "megapixels": 3.6864,
+      "pose": 1,
+      "scene_parts": [
+        {
+          "ms": 22.0146,
+          "pass": "scene_boxes",
+          "share": 0.465,
+          "split_median_ms": 26.1184
+        },
+        {
+          "ms": 25.3298,
+          "pass": "scene_instances",
+          "share": 0.535,
+          "split_median_ms": 30.0517
+        }
+      ],
+      "split_scene_total_ms": 56.1701,
+      "width": 2560
+    },
+    {
+      "camera": {
+        "fov_degrees": 29.0,
+        "position": [
+          -13.400001525878906,
+          15.0,
+          -20.599998474121094
+        ],
+        "target": [
+          0.0,
+          3.25,
+          0.0
+        ]
+      },
+      "counters": {
+        "edge_finish_horizontal": {
+          "color_bytes_per_pixel": 8,
+          "draws": 1,
+          "kind": "fullscreen",
+          "pixels": 518400,
+          "sampled_bytes_per_pixel": 12,
+          "triangles": 1
+        },
+        "edge_finish_vertical": {
+          "color_bytes_per_pixel": 8,
+          "draws": 1,
+          "kind": "fullscreen",
+          "pixels": 518400,
+          "sampled_bytes_per_pixel": 12,
+          "triangles": 1
+        },
+        "guides": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 1,
+          "instances": 0,
+          "kind": "raster",
+          "pixels": 518400,
+          "triangles": 0
+        },
+        "hdr_resolve": {
+          "color_bytes_per_pixel": 8,
+          "draws": 1,
+          "kind": "fullscreen",
+          "pixels": 518400,
+          "sampled_bytes_per_pixel": 8,
+          "triangles": 1
+        },
+        "hierarchy_dispatch": {
+          "kind": "compute",
+          "work_items": 1
+        },
+        "hierarchy_emit": {
+          "kind": "compute",
+          "work_items": 15
+        },
+        "hierarchy_prefix": {
+          "kind": "compute",
+          "work_items": 1
+        },
+        "hierarchy_traverse": {
+          "kind": "compute",
+          "work_items": 15
+        },
+        "occlusion_coarse": {
+          "kind": "compute",
+          "work_items": 2025
+        },
+        "occlusion_composite": {
+          "color_bytes_per_pixel": 8,
+          "draws": 1,
+          "kind": "fullscreen",
+          "pixels": 518400,
+          "sampled_bytes_per_pixel": 9,
+          "triangles": 1
+        },
+        "occlusion_depth": {
+          "depth_bytes_per_pixel": 4,
+          "kind": "depth_only",
+          "pixels": 32400,
+          "triangles": 262144
+        },
+        "occlusion_hiz": {
+          "kind": "compute",
+          "work_items": 2025
+        },
+        "occlusion_instances": {
+          "kind": "compute",
+          "work_items": 15
+        },
+        "occlusion_mask": {
+          "color_bytes_per_pixel": 1,
+          "draws": 1,
+          "kind": "fullscreen",
+          "pixels": 129600,
+          "sampled_bytes_per_pixel": 12,
+          "triangles": 1
+        },
+        "occlusion_reduce": {
+          "kind": "compute",
+          "work_items": 32400
+        },
+        "outline_edge": {
+          "color_bytes_per_pixel": 8,
+          "draws": 1,
+          "kind": "fullscreen",
+          "pixels": 518400,
+          "sampled_bytes_per_pixel": 1,
+          "triangles": 1
+        },
+        "outline_mask": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 1,
+          "instances": 0,
+          "kind": "raster",
+          "pixels": 518400,
+          "triangles": 0
+        },
+        "scene": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 7,
+          "instances": 15,
+          "kind": "raster",
+          "pixels": 518400,
+          "triangles": 24620
+        },
+        "scene_atmosphere": {
+          "color_bytes_per_pixel": 8,
+          "draws": 1,
+          "kind": "fullscreen",
+          "pixels": 518400,
+          "sampled_bytes_per_pixel": 4,
+          "triangles": 1
+        },
+        "scene_boxes": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 1,
+          "instances": 2,
+          "kind": "raster",
+          "pixels": 518400,
+          "triangles": 24
+        },
+        "scene_collective_lod": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 1,
+          "instances": 0,
+          "kind": "raster",
+          "pixels": 518400,
+          "triangles": 0
+        },
+        "scene_earthwork": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 0,
+          "instances": 0,
+          "kind": "raster",
+          "pixels": 518400,
+          "triangles": 0
+        },
+        "scene_guides": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 1,
+          "instances": 0,
+          "kind": "raster",
+          "pixels": 518400,
+          "triangles": 0
+        },
+        "scene_impostors": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 1,
+          "instances": 0,
+          "kind": "raster",
+          "pixels": 518400,
+          "triangles": 0
+        },
+        "scene_instances": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 6,
+          "instances": 15,
+          "kind": "raster",
+          "pixels": 518400,
+          "triangles": 24596
+        },
+        "scene_surface_fields": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 1,
+          "instances": 0,
+          "kind": "raster",
+          "pixels": 518400,
+          "triangles": 0
+        },
+        "shadow": {
+          "color_bytes_per_pixel": 0,
+          "depth_bytes_per_pixel": 4,
+          "draws": 6,
+          "instances": 25,
+          "kind": "depth_only",
+          "pixels": 4194304,
+          "triangles": 24620
+        },
+        "shadow_dynamic": {
+          "color_bytes_per_pixel": 0,
+          "depth_bytes_per_pixel": 4,
+          "draws": 6,
+          "instances": 25,
+          "kind": "depth_only",
+          "pixels": 4194304,
+          "triangles": 24620
+        },
+        "shadow_static": {
+          "color_bytes_per_pixel": 0,
+          "depth_bytes_per_pixel": 4,
+          "draws": 6,
+          "instances": 25,
+          "kind": "depth_only",
+          "pixels": 4194304,
+          "triangles": 24620
+        },
+        "surface_prefix": {
+          "kind": "compute",
+          "work_items": 0
+        },
+        "surface_scatter": {
+          "kind": "compute",
+          "work_items": 0
+        },
+        "surface_select": {
+          "kind": "compute",
+          "work_items": 0
+        },
+        "transparency": {
+          "color_bytes_per_pixel": 24,
+          "depth_bytes_per_pixel": 4,
+          "draws": 0,
+          "kind": "raster",
+          "particles": 0,
+          "pixels": 518400,
+          "triangles": 0
+        },
+        "transparency_composite": {
+          "color_bytes_per_pixel": 8,
+          "draws": 1,
+          "kind": "fullscreen",
+          "pixels": 518400,
+          "sampled_bytes_per_pixel": 32,
+          "triangles": 1
+        }
+      },
+      "cpu": {
+        "frame_build": {
+          "max": 0.0653,
+          "mean": 0.0322,
+          "median": 0.0307,
+          "min": 0.0256,
+          "p95": 0.038
+        },
+        "render_encode": {
+          "max": 0.3001,
+          "mean": 0.229,
+          "median": 0.2318,
+          "min": 0.1495,
+          "p95": 0.2745
+        }
+      },
+      "frames": 24,
+      "gpu": {
+        "passes": [
+          {
+            "max_ms": 0.9789,
+            "median_ms": 0.9385,
+            "min_ms": 0.8978,
+            "p95_ms": 0.9758,
+            "pass": "shadow_dynamic"
+          },
+          {
+            "max_ms": 3.493,
+            "median_ms": 3.2967,
+            "min_ms": 3.1547,
+            "p95_ms": 3.3893,
+            "pass": "scene"
+          }
+        ],
+        "sum": {
+          "max": 4.4,
+          "mean": 4.2341,
+          "median": 4.2348,
+          "min": 4.0828,
+          "p95": 4.3449
+        },
+        "wall": {
+          "max": 5.3986,
+          "mean": 5.2985,
+          "median": 5.3051,
+          "min": 5.0252,
+          "p95": 5.3687
+        }
+      },
+      "height": 540,
+      "megapixels": 0.5184,
+      "pose": 2,
+      "scene_parts": [
+        {
+          "ms": 3.2753,
+          "pass": "scene_boxes",
+          "share": 0.9935,
+          "split_median_ms": 3.451
+        },
+        {
+          "ms": 0.0214,
+          "pass": "scene_instances",
+          "share": 0.0065,
+          "split_median_ms": 0.0225
+        }
+      ],
+      "split_scene_total_ms": 3.4735,
+      "width": 960
+    },
+    {
+      "camera": {
+        "fov_degrees": 29.0,
+        "position": [
+          -13.400001525878906,
+          15.0,
+          -20.599998474121094
+        ],
+        "target": [
+          0.0,
+          3.25,
+          0.0
+        ]
+      },
+      "counters": {
+        "edge_finish_horizontal": {
+          "color_bytes_per_pixel": 8,
+          "draws": 1,
+          "kind": "fullscreen",
+          "pixels": 2073600,
+          "sampled_bytes_per_pixel": 12,
+          "triangles": 1
+        },
+        "edge_finish_vertical": {
+          "color_bytes_per_pixel": 8,
+          "draws": 1,
+          "kind": "fullscreen",
+          "pixels": 2073600,
+          "sampled_bytes_per_pixel": 12,
+          "triangles": 1
+        },
+        "guides": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 1,
+          "instances": 0,
+          "kind": "raster",
+          "pixels": 2073600,
+          "triangles": 0
+        },
+        "hdr_resolve": {
+          "color_bytes_per_pixel": 8,
+          "draws": 1,
+          "kind": "fullscreen",
+          "pixels": 2073600,
+          "sampled_bytes_per_pixel": 8,
+          "triangles": 1
+        },
+        "hierarchy_dispatch": {
+          "kind": "compute",
+          "work_items": 1
+        },
+        "hierarchy_emit": {
+          "kind": "compute",
+          "work_items": 15
+        },
+        "hierarchy_prefix": {
+          "kind": "compute",
+          "work_items": 1
+        },
+        "hierarchy_traverse": {
+          "kind": "compute",
+          "work_items": 15
+        },
+        "occlusion_coarse": {
+          "kind": "compute",
+          "work_items": 8100
+        },
+        "occlusion_composite": {
+          "color_bytes_per_pixel": 8,
+          "draws": 1,
+          "kind": "fullscreen",
+          "pixels": 2073600,
+          "sampled_bytes_per_pixel": 9,
+          "triangles": 1
+        },
+        "occlusion_depth": {
+          "depth_bytes_per_pixel": 4,
+          "kind": "depth_only",
+          "pixels": 129600,
+          "triangles": 262144
+        },
+        "occlusion_hiz": {
+          "kind": "compute",
+          "work_items": 8100
+        },
+        "occlusion_instances": {
+          "kind": "compute",
+          "work_items": 15
+        },
+        "occlusion_mask": {
+          "color_bytes_per_pixel": 1,
+          "draws": 1,
+          "kind": "fullscreen",
+          "pixels": 518400,
+          "sampled_bytes_per_pixel": 12,
+          "triangles": 1
+        },
+        "occlusion_reduce": {
+          "kind": "compute",
+          "work_items": 129600
+        },
+        "outline_edge": {
+          "color_bytes_per_pixel": 8,
+          "draws": 1,
+          "kind": "fullscreen",
+          "pixels": 2073600,
+          "sampled_bytes_per_pixel": 1,
+          "triangles": 1
+        },
+        "outline_mask": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 1,
+          "instances": 0,
+          "kind": "raster",
+          "pixels": 2073600,
+          "triangles": 0
+        },
+        "scene": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 7,
+          "instances": 15,
+          "kind": "raster",
+          "pixels": 2073600,
+          "triangles": 24620
+        },
+        "scene_atmosphere": {
+          "color_bytes_per_pixel": 8,
+          "draws": 1,
+          "kind": "fullscreen",
+          "pixels": 2073600,
+          "sampled_bytes_per_pixel": 4,
+          "triangles": 1
+        },
+        "scene_boxes": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 1,
+          "instances": 2,
+          "kind": "raster",
+          "pixels": 2073600,
+          "triangles": 24
+        },
+        "scene_collective_lod": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 1,
+          "instances": 0,
+          "kind": "raster",
+          "pixels": 2073600,
+          "triangles": 0
+        },
+        "scene_earthwork": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 0,
+          "instances": 0,
+          "kind": "raster",
+          "pixels": 2073600,
+          "triangles": 0
+        },
+        "scene_guides": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 1,
+          "instances": 0,
+          "kind": "raster",
+          "pixels": 2073600,
+          "triangles": 0
+        },
+        "scene_impostors": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 1,
+          "instances": 0,
+          "kind": "raster",
+          "pixels": 2073600,
+          "triangles": 0
+        },
+        "scene_instances": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 6,
+          "instances": 15,
+          "kind": "raster",
+          "pixels": 2073600,
+          "triangles": 24596
+        },
+        "scene_surface_fields": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 1,
+          "instances": 0,
+          "kind": "raster",
+          "pixels": 2073600,
+          "triangles": 0
+        },
+        "shadow": {
+          "color_bytes_per_pixel": 0,
+          "depth_bytes_per_pixel": 4,
+          "draws": 6,
+          "instances": 25,
+          "kind": "depth_only",
+          "pixels": 4194304,
+          "triangles": 24620
+        },
+        "shadow_dynamic": {
+          "color_bytes_per_pixel": 0,
+          "depth_bytes_per_pixel": 4,
+          "draws": 6,
+          "instances": 25,
+          "kind": "depth_only",
+          "pixels": 4194304,
+          "triangles": 24620
+        },
+        "shadow_static": {
+          "color_bytes_per_pixel": 0,
+          "depth_bytes_per_pixel": 4,
+          "draws": 6,
+          "instances": 25,
+          "kind": "depth_only",
+          "pixels": 4194304,
+          "triangles": 24620
+        },
+        "surface_prefix": {
+          "kind": "compute",
+          "work_items": 0
+        },
+        "surface_scatter": {
+          "kind": "compute",
+          "work_items": 0
+        },
+        "surface_select": {
+          "kind": "compute",
+          "work_items": 0
+        },
+        "transparency": {
+          "color_bytes_per_pixel": 24,
+          "depth_bytes_per_pixel": 4,
+          "draws": 0,
+          "kind": "raster",
+          "particles": 0,
+          "pixels": 2073600,
+          "triangles": 0
+        },
+        "transparency_composite": {
+          "color_bytes_per_pixel": 8,
+          "draws": 1,
+          "kind": "fullscreen",
+          "pixels": 2073600,
+          "sampled_bytes_per_pixel": 32,
+          "triangles": 1
+        }
+      },
+      "cpu": {
+        "frame_build": {
+          "max": 0.0691,
+          "mean": 0.0351,
+          "median": 0.0327,
+          "min": 0.0287,
+          "p95": 0.0547
+        },
+        "render_encode": {
+          "max": 0.299,
+          "mean": 0.2438,
+          "median": 0.2419,
+          "min": 0.1985,
+          "p95": 0.2929
+        }
+      },
+      "frames": 24,
+      "gpu": {
+        "passes": [
+          {
+            "max_ms": 1.7365,
+            "median_ms": 0.9572,
+            "min_ms": 0.916,
+            "p95_ms": 1.3778,
+            "pass": "shadow_dynamic"
+          },
+          {
+            "max_ms": 13.8589,
+            "median_ms": 13.217,
+            "min_ms": 12.8697,
+            "p95_ms": 13.742,
+            "pass": "scene"
+          }
+        ],
+        "sum": {
+          "max": 15.5954,
+          "mean": 14.3259,
+          "median": 14.2673,
+          "min": 13.8076,
+          "p95": 14.6819
+        },
+        "wall": {
+          "max": 16.6383,
+          "mean": 15.4271,
+          "median": 15.3866,
+          "min": 15.2047,
+          "p95": 15.5168
+        }
+      },
+      "height": 1080,
+      "megapixels": 2.0736,
+      "pose": 2,
+      "scene_parts": [
+        {
+          "ms": 13.1784,
+          "pass": "scene_boxes",
+          "share": 0.9971,
+          "split_median_ms": 14.0708
+        },
+        {
+          "ms": 0.0386,
+          "pass": "scene_instances",
+          "share": 0.0029,
+          "split_median_ms": 0.0412
+        }
+      ],
+      "split_scene_total_ms": 14.112,
+      "width": 1920
+    },
+    {
+      "camera": {
+        "fov_degrees": 29.0,
+        "position": [
+          -13.400001525878906,
+          15.0,
+          -20.599998474121094
+        ],
+        "target": [
+          0.0,
+          3.25,
+          0.0
+        ]
+      },
+      "counters": {
+        "edge_finish_horizontal": {
+          "color_bytes_per_pixel": 8,
+          "draws": 1,
+          "kind": "fullscreen",
+          "pixels": 3686400,
+          "sampled_bytes_per_pixel": 12,
+          "triangles": 1
+        },
+        "edge_finish_vertical": {
+          "color_bytes_per_pixel": 8,
+          "draws": 1,
+          "kind": "fullscreen",
+          "pixels": 3686400,
+          "sampled_bytes_per_pixel": 12,
+          "triangles": 1
+        },
+        "guides": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 1,
+          "instances": 0,
+          "kind": "raster",
+          "pixels": 3686400,
+          "triangles": 0
+        },
+        "hdr_resolve": {
+          "color_bytes_per_pixel": 8,
+          "draws": 1,
+          "kind": "fullscreen",
+          "pixels": 3686400,
+          "sampled_bytes_per_pixel": 8,
+          "triangles": 1
+        },
+        "hierarchy_dispatch": {
+          "kind": "compute",
+          "work_items": 1
+        },
+        "hierarchy_emit": {
+          "kind": "compute",
+          "work_items": 15
+        },
+        "hierarchy_prefix": {
+          "kind": "compute",
+          "work_items": 1
+        },
+        "hierarchy_traverse": {
+          "kind": "compute",
+          "work_items": 15
+        },
+        "occlusion_coarse": {
+          "kind": "compute",
+          "work_items": 14400
+        },
+        "occlusion_composite": {
+          "color_bytes_per_pixel": 8,
+          "draws": 1,
+          "kind": "fullscreen",
+          "pixels": 3686400,
+          "sampled_bytes_per_pixel": 9,
+          "triangles": 1
+        },
+        "occlusion_depth": {
+          "depth_bytes_per_pixel": 4,
+          "kind": "depth_only",
+          "pixels": 230400,
+          "triangles": 262144
+        },
+        "occlusion_hiz": {
+          "kind": "compute",
+          "work_items": 14400
+        },
+        "occlusion_instances": {
+          "kind": "compute",
+          "work_items": 15
+        },
+        "occlusion_mask": {
+          "color_bytes_per_pixel": 1,
+          "draws": 1,
+          "kind": "fullscreen",
+          "pixels": 921600,
+          "sampled_bytes_per_pixel": 12,
+          "triangles": 1
+        },
+        "occlusion_reduce": {
+          "kind": "compute",
+          "work_items": 230400
+        },
+        "outline_edge": {
+          "color_bytes_per_pixel": 8,
+          "draws": 1,
+          "kind": "fullscreen",
+          "pixels": 3686400,
+          "sampled_bytes_per_pixel": 1,
+          "triangles": 1
+        },
+        "outline_mask": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 1,
+          "instances": 0,
+          "kind": "raster",
+          "pixels": 3686400,
+          "triangles": 0
+        },
+        "scene": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 7,
+          "instances": 15,
+          "kind": "raster",
+          "pixels": 3686400,
+          "triangles": 24620
+        },
+        "scene_atmosphere": {
+          "color_bytes_per_pixel": 8,
+          "draws": 1,
+          "kind": "fullscreen",
+          "pixels": 3686400,
+          "sampled_bytes_per_pixel": 4,
+          "triangles": 1
+        },
+        "scene_boxes": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 1,
+          "instances": 2,
+          "kind": "raster",
+          "pixels": 3686400,
+          "triangles": 24
+        },
+        "scene_collective_lod": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 1,
+          "instances": 0,
+          "kind": "raster",
+          "pixels": 3686400,
+          "triangles": 0
+        },
+        "scene_earthwork": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 0,
+          "instances": 0,
+          "kind": "raster",
+          "pixels": 3686400,
+          "triangles": 0
+        },
+        "scene_guides": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 1,
+          "instances": 0,
+          "kind": "raster",
+          "pixels": 3686400,
+          "triangles": 0
+        },
+        "scene_impostors": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 1,
+          "instances": 0,
+          "kind": "raster",
+          "pixels": 3686400,
+          "triangles": 0
+        },
+        "scene_instances": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 6,
+          "instances": 15,
+          "kind": "raster",
+          "pixels": 3686400,
+          "triangles": 24596
+        },
+        "scene_surface_fields": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 1,
+          "instances": 0,
+          "kind": "raster",
+          "pixels": 3686400,
+          "triangles": 0
+        },
+        "shadow": {
+          "color_bytes_per_pixel": 0,
+          "depth_bytes_per_pixel": 4,
+          "draws": 6,
+          "instances": 25,
+          "kind": "depth_only",
+          "pixels": 4194304,
+          "triangles": 24620
+        },
+        "shadow_dynamic": {
+          "color_bytes_per_pixel": 0,
+          "depth_bytes_per_pixel": 4,
+          "draws": 6,
+          "instances": 25,
+          "kind": "depth_only",
+          "pixels": 4194304,
+          "triangles": 24620
+        },
+        "shadow_static": {
+          "color_bytes_per_pixel": 0,
+          "depth_bytes_per_pixel": 4,
+          "draws": 6,
+          "instances": 25,
+          "kind": "depth_only",
+          "pixels": 4194304,
+          "triangles": 24620
+        },
+        "surface_prefix": {
+          "kind": "compute",
+          "work_items": 0
+        },
+        "surface_scatter": {
+          "kind": "compute",
+          "work_items": 0
+        },
+        "surface_select": {
+          "kind": "compute",
+          "work_items": 0
+        },
+        "transparency": {
+          "color_bytes_per_pixel": 24,
+          "depth_bytes_per_pixel": 4,
+          "draws": 0,
+          "kind": "raster",
+          "particles": 0,
+          "pixels": 3686400,
+          "triangles": 0
+        },
+        "transparency_composite": {
+          "color_bytes_per_pixel": 8,
+          "draws": 1,
+          "kind": "fullscreen",
+          "pixels": 3686400,
+          "sampled_bytes_per_pixel": 32,
+          "triangles": 1
+        }
+      },
+      "cpu": {
+        "frame_build": {
+          "max": 0.0522,
+          "mean": 0.0327,
+          "median": 0.0319,
+          "min": 0.0283,
+          "p95": 0.0353
+        },
+        "render_encode": {
+          "max": 0.2896,
+          "mean": 0.2508,
+          "median": 0.2538,
+          "min": 0.1975,
+          "p95": 0.2736
+        }
+      },
+      "frames": 24,
+      "gpu": {
+        "passes": [
+          {
+            "max_ms": 1.4665,
+            "median_ms": 0.9553,
+            "min_ms": 0.907,
+            "p95_ms": 1.4121,
+            "pass": "shadow_dynamic"
+          },
+          {
+            "max_ms": 24.7762,
+            "median_ms": 23.9455,
+            "min_ms": 23.2783,
+            "p95_ms": 24.5888,
+            "pass": "scene"
+          }
+        ],
+        "sum": {
+          "max": 25.7897,
+          "mean": 24.9774,
+          "median": 24.9682,
+          "min": 24.3552,
+          "p95": 25.5638
+        },
+        "wall": {
+          "max": 26.7973,
+          "mean": 26.147,
+          "median": 26.5375,
+          "min": 25.3531,
+          "p95": 26.777
+        }
+      },
+      "height": 1440,
+      "megapixels": 3.6864,
+      "pose": 2,
+      "scene_parts": [
+        {
+          "ms": 23.8867,
+          "pass": "scene_boxes",
+          "share": 0.9975,
+          "split_median_ms": 25.0966
+        },
+        {
+          "ms": 0.0588,
+          "pass": "scene_instances",
+          "share": 0.0025,
+          "split_median_ms": 0.0618
+        }
+      ],
+      "split_scene_total_ms": 25.1584,
+      "width": 2560
+    },
+    {
+      "camera": {
+        "fov_degrees": 29.0,
+        "position": [
+          -20.600000381469727,
+          14.999999046325684,
+          13.399998664855957
+        ],
+        "target": [
+          0.0,
+          3.25,
+          0.0
+        ]
+      },
+      "counters": {
+        "edge_finish_horizontal": {
+          "color_bytes_per_pixel": 8,
+          "draws": 1,
+          "kind": "fullscreen",
+          "pixels": 518400,
+          "sampled_bytes_per_pixel": 12,
+          "triangles": 1
+        },
+        "edge_finish_vertical": {
+          "color_bytes_per_pixel": 8,
+          "draws": 1,
+          "kind": "fullscreen",
+          "pixels": 518400,
+          "sampled_bytes_per_pixel": 12,
+          "triangles": 1
+        },
+        "guides": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 1,
+          "instances": 0,
+          "kind": "raster",
+          "pixels": 518400,
+          "triangles": 0
+        },
+        "hdr_resolve": {
+          "color_bytes_per_pixel": 8,
+          "draws": 1,
+          "kind": "fullscreen",
+          "pixels": 518400,
+          "sampled_bytes_per_pixel": 8,
+          "triangles": 1
+        },
+        "hierarchy_dispatch": {
+          "kind": "compute",
+          "work_items": 1
+        },
+        "hierarchy_emit": {
+          "kind": "compute",
+          "work_items": 15
+        },
+        "hierarchy_prefix": {
+          "kind": "compute",
+          "work_items": 1
+        },
+        "hierarchy_traverse": {
+          "kind": "compute",
+          "work_items": 15
+        },
+        "occlusion_coarse": {
+          "kind": "compute",
+          "work_items": 2025
+        },
+        "occlusion_composite": {
+          "color_bytes_per_pixel": 8,
+          "draws": 1,
+          "kind": "fullscreen",
+          "pixels": 518400,
+          "sampled_bytes_per_pixel": 9,
+          "triangles": 1
+        },
+        "occlusion_depth": {
+          "depth_bytes_per_pixel": 4,
+          "kind": "depth_only",
+          "pixels": 32400,
+          "triangles": 262144
+        },
+        "occlusion_hiz": {
+          "kind": "compute",
+          "work_items": 2025
+        },
+        "occlusion_instances": {
+          "kind": "compute",
+          "work_items": 15
+        },
+        "occlusion_mask": {
+          "color_bytes_per_pixel": 1,
+          "draws": 1,
+          "kind": "fullscreen",
+          "pixels": 129600,
+          "sampled_bytes_per_pixel": 12,
+          "triangles": 1
+        },
+        "occlusion_reduce": {
+          "kind": "compute",
+          "work_items": 32400
+        },
+        "outline_edge": {
+          "color_bytes_per_pixel": 8,
+          "draws": 1,
+          "kind": "fullscreen",
+          "pixels": 518400,
+          "sampled_bytes_per_pixel": 1,
+          "triangles": 1
+        },
+        "outline_mask": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 1,
+          "instances": 0,
+          "kind": "raster",
+          "pixels": 518400,
+          "triangles": 0
+        },
+        "scene": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 7,
+          "instances": 15,
+          "kind": "raster",
+          "pixels": 518400,
+          "triangles": 24620
+        },
+        "scene_atmosphere": {
+          "color_bytes_per_pixel": 8,
+          "draws": 1,
+          "kind": "fullscreen",
+          "pixels": 518400,
+          "sampled_bytes_per_pixel": 4,
+          "triangles": 1
+        },
+        "scene_boxes": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 1,
+          "instances": 2,
+          "kind": "raster",
+          "pixels": 518400,
+          "triangles": 24
+        },
+        "scene_collective_lod": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 1,
+          "instances": 0,
+          "kind": "raster",
+          "pixels": 518400,
+          "triangles": 0
+        },
+        "scene_earthwork": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 0,
+          "instances": 0,
+          "kind": "raster",
+          "pixels": 518400,
+          "triangles": 0
+        },
+        "scene_guides": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 1,
+          "instances": 0,
+          "kind": "raster",
+          "pixels": 518400,
+          "triangles": 0
+        },
+        "scene_impostors": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 1,
+          "instances": 0,
+          "kind": "raster",
+          "pixels": 518400,
+          "triangles": 0
+        },
+        "scene_instances": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 6,
+          "instances": 15,
+          "kind": "raster",
+          "pixels": 518400,
+          "triangles": 24596
+        },
+        "scene_surface_fields": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 1,
+          "instances": 0,
+          "kind": "raster",
+          "pixels": 518400,
+          "triangles": 0
+        },
+        "shadow": {
+          "color_bytes_per_pixel": 0,
+          "depth_bytes_per_pixel": 4,
+          "draws": 6,
+          "instances": 25,
+          "kind": "depth_only",
+          "pixels": 4194304,
+          "triangles": 24620
+        },
+        "shadow_dynamic": {
+          "color_bytes_per_pixel": 0,
+          "depth_bytes_per_pixel": 4,
+          "draws": 6,
+          "instances": 25,
+          "kind": "depth_only",
+          "pixels": 4194304,
+          "triangles": 24620
+        },
+        "shadow_static": {
+          "color_bytes_per_pixel": 0,
+          "depth_bytes_per_pixel": 4,
+          "draws": 6,
+          "instances": 25,
+          "kind": "depth_only",
+          "pixels": 4194304,
+          "triangles": 24620
+        },
+        "surface_prefix": {
+          "kind": "compute",
+          "work_items": 0
+        },
+        "surface_scatter": {
+          "kind": "compute",
+          "work_items": 0
+        },
+        "surface_select": {
+          "kind": "compute",
+          "work_items": 0
+        },
+        "transparency": {
+          "color_bytes_per_pixel": 24,
+          "depth_bytes_per_pixel": 4,
+          "draws": 0,
+          "kind": "raster",
+          "particles": 0,
+          "pixels": 518400,
+          "triangles": 0
+        },
+        "transparency_composite": {
+          "color_bytes_per_pixel": 8,
+          "draws": 1,
+          "kind": "fullscreen",
+          "pixels": 518400,
+          "sampled_bytes_per_pixel": 32,
+          "triangles": 1
+        }
+      },
+      "cpu": {
+        "frame_build": {
+          "max": 0.0546,
+          "mean": 0.0343,
+          "median": 0.0322,
+          "min": 0.0299,
+          "p95": 0.0417
+        },
+        "render_encode": {
+          "max": 0.3228,
+          "mean": 0.2714,
+          "median": 0.269,
+          "min": 0.2178,
+          "p95": 0.322
+        }
+      },
+      "frames": 24,
+      "gpu": {
+        "passes": [
+          {
+            "max_ms": 1.5044,
+            "median_ms": 0.9479,
+            "min_ms": 0.8817,
+            "p95_ms": 1.0222,
+            "pass": "shadow_dynamic"
+          },
+          {
+            "max_ms": 11.3308,
+            "median_ms": 10.4425,
+            "min_ms": 10.074,
+            "p95_ms": 11.0258,
+            "pass": "scene"
+          }
+        ],
+        "sum": {
+          "max": 12.2558,
+          "mean": 11.4608,
+          "median": 11.3917,
+          "min": 11.0384,
+          "p95": 12.1224
+        },
+        "wall": {
+          "max": 12.982,
+          "mean": 12.6274,
+          "median": 12.8215,
+          "min": 11.5792,
+          "p95": 12.9714
+        }
+      },
+      "height": 540,
+      "megapixels": 0.5184,
+      "pose": 3,
+      "scene_parts": [
+        {
+          "ms": 3.3634,
+          "pass": "scene_boxes",
+          "share": 0.3221,
+          "split_median_ms": 3.6674
+        },
+        {
+          "ms": 7.0791,
+          "pass": "scene_instances",
+          "share": 0.6779,
+          "split_median_ms": 7.7191
+        }
+      ],
+      "split_scene_total_ms": 11.3865,
+      "width": 960
+    },
+    {
+      "camera": {
+        "fov_degrees": 29.0,
+        "position": [
+          -20.600000381469727,
+          14.999999046325684,
+          13.399998664855957
+        ],
+        "target": [
+          0.0,
+          3.25,
+          0.0
+        ]
+      },
+      "counters": {
+        "edge_finish_horizontal": {
+          "color_bytes_per_pixel": 8,
+          "draws": 1,
+          "kind": "fullscreen",
+          "pixels": 2073600,
+          "sampled_bytes_per_pixel": 12,
+          "triangles": 1
+        },
+        "edge_finish_vertical": {
+          "color_bytes_per_pixel": 8,
+          "draws": 1,
+          "kind": "fullscreen",
+          "pixels": 2073600,
+          "sampled_bytes_per_pixel": 12,
+          "triangles": 1
+        },
+        "guides": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 1,
+          "instances": 0,
+          "kind": "raster",
+          "pixels": 2073600,
+          "triangles": 0
+        },
+        "hdr_resolve": {
+          "color_bytes_per_pixel": 8,
+          "draws": 1,
+          "kind": "fullscreen",
+          "pixels": 2073600,
+          "sampled_bytes_per_pixel": 8,
+          "triangles": 1
+        },
+        "hierarchy_dispatch": {
+          "kind": "compute",
+          "work_items": 1
+        },
+        "hierarchy_emit": {
+          "kind": "compute",
+          "work_items": 15
+        },
+        "hierarchy_prefix": {
+          "kind": "compute",
+          "work_items": 1
+        },
+        "hierarchy_traverse": {
+          "kind": "compute",
+          "work_items": 15
+        },
+        "occlusion_coarse": {
+          "kind": "compute",
+          "work_items": 8100
+        },
+        "occlusion_composite": {
+          "color_bytes_per_pixel": 8,
+          "draws": 1,
+          "kind": "fullscreen",
+          "pixels": 2073600,
+          "sampled_bytes_per_pixel": 9,
+          "triangles": 1
+        },
+        "occlusion_depth": {
+          "depth_bytes_per_pixel": 4,
+          "kind": "depth_only",
+          "pixels": 129600,
+          "triangles": 262144
+        },
+        "occlusion_hiz": {
+          "kind": "compute",
+          "work_items": 8100
+        },
+        "occlusion_instances": {
+          "kind": "compute",
+          "work_items": 15
+        },
+        "occlusion_mask": {
+          "color_bytes_per_pixel": 1,
+          "draws": 1,
+          "kind": "fullscreen",
+          "pixels": 518400,
+          "sampled_bytes_per_pixel": 12,
+          "triangles": 1
+        },
+        "occlusion_reduce": {
+          "kind": "compute",
+          "work_items": 129600
+        },
+        "outline_edge": {
+          "color_bytes_per_pixel": 8,
+          "draws": 1,
+          "kind": "fullscreen",
+          "pixels": 2073600,
+          "sampled_bytes_per_pixel": 1,
+          "triangles": 1
+        },
+        "outline_mask": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 1,
+          "instances": 0,
+          "kind": "raster",
+          "pixels": 2073600,
+          "triangles": 0
+        },
+        "scene": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 7,
+          "instances": 15,
+          "kind": "raster",
+          "pixels": 2073600,
+          "triangles": 24620
+        },
+        "scene_atmosphere": {
+          "color_bytes_per_pixel": 8,
+          "draws": 1,
+          "kind": "fullscreen",
+          "pixels": 2073600,
+          "sampled_bytes_per_pixel": 4,
+          "triangles": 1
+        },
+        "scene_boxes": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 1,
+          "instances": 2,
+          "kind": "raster",
+          "pixels": 2073600,
+          "triangles": 24
+        },
+        "scene_collective_lod": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 1,
+          "instances": 0,
+          "kind": "raster",
+          "pixels": 2073600,
+          "triangles": 0
+        },
+        "scene_earthwork": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 0,
+          "instances": 0,
+          "kind": "raster",
+          "pixels": 2073600,
+          "triangles": 0
+        },
+        "scene_guides": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 1,
+          "instances": 0,
+          "kind": "raster",
+          "pixels": 2073600,
+          "triangles": 0
+        },
+        "scene_impostors": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 1,
+          "instances": 0,
+          "kind": "raster",
+          "pixels": 2073600,
+          "triangles": 0
+        },
+        "scene_instances": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 6,
+          "instances": 15,
+          "kind": "raster",
+          "pixels": 2073600,
+          "triangles": 24596
+        },
+        "scene_surface_fields": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 1,
+          "instances": 0,
+          "kind": "raster",
+          "pixels": 2073600,
+          "triangles": 0
+        },
+        "shadow": {
+          "color_bytes_per_pixel": 0,
+          "depth_bytes_per_pixel": 4,
+          "draws": 6,
+          "instances": 25,
+          "kind": "depth_only",
+          "pixels": 4194304,
+          "triangles": 24620
+        },
+        "shadow_dynamic": {
+          "color_bytes_per_pixel": 0,
+          "depth_bytes_per_pixel": 4,
+          "draws": 6,
+          "instances": 25,
+          "kind": "depth_only",
+          "pixels": 4194304,
+          "triangles": 24620
+        },
+        "shadow_static": {
+          "color_bytes_per_pixel": 0,
+          "depth_bytes_per_pixel": 4,
+          "draws": 6,
+          "instances": 25,
+          "kind": "depth_only",
+          "pixels": 4194304,
+          "triangles": 24620
+        },
+        "surface_prefix": {
+          "kind": "compute",
+          "work_items": 0
+        },
+        "surface_scatter": {
+          "kind": "compute",
+          "work_items": 0
+        },
+        "surface_select": {
+          "kind": "compute",
+          "work_items": 0
+        },
+        "transparency": {
+          "color_bytes_per_pixel": 24,
+          "depth_bytes_per_pixel": 4,
+          "draws": 0,
+          "kind": "raster",
+          "particles": 0,
+          "pixels": 2073600,
+          "triangles": 0
+        },
+        "transparency_composite": {
+          "color_bytes_per_pixel": 8,
+          "draws": 1,
+          "kind": "fullscreen",
+          "pixels": 2073600,
+          "sampled_bytes_per_pixel": 32,
+          "triangles": 1
+        }
+      },
+      "cpu": {
+        "frame_build": {
+          "max": 0.0539,
+          "mean": 0.0358,
+          "median": 0.0327,
+          "min": 0.0295,
+          "p95": 0.0498
+        },
+        "render_encode": {
+          "max": 0.3535,
+          "mean": 0.2707,
+          "median": 0.264,
+          "min": 0.2063,
+          "p95": 0.3412
+        }
+      },
+      "frames": 24,
+      "gpu": {
+        "passes": [
+          {
+            "max_ms": 1.0089,
+            "median_ms": 0.9407,
+            "min_ms": 0.9075,
+            "p95_ms": 0.9899,
+            "pass": "shadow_dynamic"
+          },
+          {
+            "max_ms": 32.809,
+            "median_ms": 31.8528,
+            "min_ms": 31.4802,
+            "p95_ms": 32.5608,
+            "pass": "scene"
+          }
+        ],
+        "sum": {
+          "max": 33.7989,
+          "mean": 32.8725,
+          "median": 32.7789,
+          "min": 32.4051,
+          "p95": 33.4922
+        },
+        "wall": {
+          "max": 35.534,
+          "mean": 34.1385,
+          "median": 34.1867,
+          "min": 33.0439,
+          "p95": 35.267
+        }
+      },
+      "height": 1080,
+      "megapixels": 2.0736,
+      "pose": 3,
+      "scene_parts": [
+        {
+          "ms": 12.4568,
+          "pass": "scene_boxes",
+          "share": 0.3911,
+          "split_median_ms": 14.4999
+        },
+        {
+          "ms": 19.396,
+          "pass": "scene_instances",
+          "share": 0.6089,
+          "split_median_ms": 22.5772
+        }
+      ],
+      "split_scene_total_ms": 37.0771,
+      "width": 1920
+    },
+    {
+      "camera": {
+        "fov_degrees": 29.0,
+        "position": [
+          -20.600000381469727,
+          14.999999046325684,
+          13.399998664855957
+        ],
+        "target": [
+          0.0,
+          3.25,
+          0.0
+        ]
+      },
+      "counters": {
+        "edge_finish_horizontal": {
+          "color_bytes_per_pixel": 8,
+          "draws": 1,
+          "kind": "fullscreen",
+          "pixels": 3686400,
+          "sampled_bytes_per_pixel": 12,
+          "triangles": 1
+        },
+        "edge_finish_vertical": {
+          "color_bytes_per_pixel": 8,
+          "draws": 1,
+          "kind": "fullscreen",
+          "pixels": 3686400,
+          "sampled_bytes_per_pixel": 12,
+          "triangles": 1
+        },
+        "guides": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 1,
+          "instances": 0,
+          "kind": "raster",
+          "pixels": 3686400,
+          "triangles": 0
+        },
+        "hdr_resolve": {
+          "color_bytes_per_pixel": 8,
+          "draws": 1,
+          "kind": "fullscreen",
+          "pixels": 3686400,
+          "sampled_bytes_per_pixel": 8,
+          "triangles": 1
+        },
+        "hierarchy_dispatch": {
+          "kind": "compute",
+          "work_items": 1
+        },
+        "hierarchy_emit": {
+          "kind": "compute",
+          "work_items": 15
+        },
+        "hierarchy_prefix": {
+          "kind": "compute",
+          "work_items": 1
+        },
+        "hierarchy_traverse": {
+          "kind": "compute",
+          "work_items": 15
+        },
+        "occlusion_coarse": {
+          "kind": "compute",
+          "work_items": 14400
+        },
+        "occlusion_composite": {
+          "color_bytes_per_pixel": 8,
+          "draws": 1,
+          "kind": "fullscreen",
+          "pixels": 3686400,
+          "sampled_bytes_per_pixel": 9,
+          "triangles": 1
+        },
+        "occlusion_depth": {
+          "depth_bytes_per_pixel": 4,
+          "kind": "depth_only",
+          "pixels": 230400,
+          "triangles": 262144
+        },
+        "occlusion_hiz": {
+          "kind": "compute",
+          "work_items": 14400
+        },
+        "occlusion_instances": {
+          "kind": "compute",
+          "work_items": 15
+        },
+        "occlusion_mask": {
+          "color_bytes_per_pixel": 1,
+          "draws": 1,
+          "kind": "fullscreen",
+          "pixels": 921600,
+          "sampled_bytes_per_pixel": 12,
+          "triangles": 1
+        },
+        "occlusion_reduce": {
+          "kind": "compute",
+          "work_items": 230400
+        },
+        "outline_edge": {
+          "color_bytes_per_pixel": 8,
+          "draws": 1,
+          "kind": "fullscreen",
+          "pixels": 3686400,
+          "sampled_bytes_per_pixel": 1,
+          "triangles": 1
+        },
+        "outline_mask": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 1,
+          "instances": 0,
+          "kind": "raster",
+          "pixels": 3686400,
+          "triangles": 0
+        },
+        "scene": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 7,
+          "instances": 15,
+          "kind": "raster",
+          "pixels": 3686400,
+          "triangles": 24620
+        },
+        "scene_atmosphere": {
+          "color_bytes_per_pixel": 8,
+          "draws": 1,
+          "kind": "fullscreen",
+          "pixels": 3686400,
+          "sampled_bytes_per_pixel": 4,
+          "triangles": 1
+        },
+        "scene_boxes": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 1,
+          "instances": 2,
+          "kind": "raster",
+          "pixels": 3686400,
+          "triangles": 24
+        },
+        "scene_collective_lod": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 1,
+          "instances": 0,
+          "kind": "raster",
+          "pixels": 3686400,
+          "triangles": 0
+        },
+        "scene_earthwork": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 0,
+          "instances": 0,
+          "kind": "raster",
+          "pixels": 3686400,
+          "triangles": 0
+        },
+        "scene_guides": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 1,
+          "instances": 0,
+          "kind": "raster",
+          "pixels": 3686400,
+          "triangles": 0
+        },
+        "scene_impostors": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 1,
+          "instances": 0,
+          "kind": "raster",
+          "pixels": 3686400,
+          "triangles": 0
+        },
+        "scene_instances": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 6,
+          "instances": 15,
+          "kind": "raster",
+          "pixels": 3686400,
+          "triangles": 24596
+        },
+        "scene_surface_fields": {
+          "color_bytes_per_pixel": 8,
+          "depth_bytes_per_pixel": 4,
+          "draws": 1,
+          "instances": 0,
+          "kind": "raster",
+          "pixels": 3686400,
+          "triangles": 0
+        },
+        "shadow": {
+          "color_bytes_per_pixel": 0,
+          "depth_bytes_per_pixel": 4,
+          "draws": 6,
+          "instances": 25,
+          "kind": "depth_only",
+          "pixels": 4194304,
+          "triangles": 24620
+        },
+        "shadow_dynamic": {
+          "color_bytes_per_pixel": 0,
+          "depth_bytes_per_pixel": 4,
+          "draws": 6,
+          "instances": 25,
+          "kind": "depth_only",
+          "pixels": 4194304,
+          "triangles": 24620
+        },
+        "shadow_static": {
+          "color_bytes_per_pixel": 0,
+          "depth_bytes_per_pixel": 4,
+          "draws": 6,
+          "instances": 25,
+          "kind": "depth_only",
+          "pixels": 4194304,
+          "triangles": 24620
+        },
+        "surface_prefix": {
+          "kind": "compute",
+          "work_items": 0
+        },
+        "surface_scatter": {
+          "kind": "compute",
+          "work_items": 0
+        },
+        "surface_select": {
+          "kind": "compute",
+          "work_items": 0
+        },
+        "transparency": {
+          "color_bytes_per_pixel": 24,
+          "depth_bytes_per_pixel": 4,
+          "draws": 0,
+          "kind": "raster",
+          "particles": 0,
+          "pixels": 3686400,
+          "triangles": 0
+        },
+        "transparency_composite": {
+          "color_bytes_per_pixel": 8,
+          "draws": 1,
+          "kind": "fullscreen",
+          "pixels": 3686400,
+          "sampled_bytes_per_pixel": 32,
+          "triangles": 1
+        }
+      },
+      "cpu": {
+        "frame_build": {
+          "max": 0.1296,
+          "mean": 0.0403,
+          "median": 0.0339,
+          "min": 0.0315,
+          "p95": 0.0526
+        },
+        "render_encode": {
+          "max": 0.4,
+          "mean": 0.3105,
+          "median": 0.312,
+          "min": 0.263,
+          "p95": 0.3557
+        }
+      },
+      "frames": 24,
+      "gpu": {
+        "passes": [
+          {
+            "max_ms": 1.0452,
+            "median_ms": 0.9588,
+            "min_ms": 0.922,
+            "p95_ms": 0.9813,
+            "pass": "shadow_dynamic"
+          },
+          {
+            "max_ms": 53.4651,
+            "median_ms": 52.2267,
+            "min_ms": 51.2051,
+            "p95_ms": 53.0179,
+            "pass": "scene"
+          }
+        ],
+        "sum": {
+          "max": 54.4251,
+          "mean": 53.1531,
+          "median": 53.1733,
+          "min": 52.155,
+          "p95": 53.9908
+        },
+        "wall": {
+          "max": 55.5804,
+          "mean": 54.3378,
+          "median": 54.4896,
+          "min": 53.0841,
+          "p95": 55.5585
+        }
+      },
+      "height": 1440,
+      "megapixels": 3.6864,
+      "pose": 3,
+      "scene_parts": [
+        {
+          "ms": 21.9834,
+          "pass": "scene_boxes",
+          "share": 0.4209,
+          "split_median_ms": 26.1735
+        },
+        {
+          "ms": 30.2433,
+          "pass": "scene_instances",
+          "share": 0.5791,
+          "split_median_ms": 36.0079
+        }
+      ],
+      "split_scene_total_ms": 62.1814,
+      "width": 2560
+    }
+  ],
+  "notes": [
+    "GPU times are pass timestamps of offscreen frames; presentation and readback are excluded.",
+    "The scene pass is measured whole; scene_parts split it by a second run with one pass per part and keep the whole time."
+  ],
+  "renderer": {
+    "backend": "Metal",
+    "name": "Apple M4 Pro",
+    "tile_based": true
+  },
+  "scene": {
+    "entities": 3,
+    "instancing": {
+      "adaptive_occluder_budget": false,
+      "allocated_geometry_bytes": 1885800,
+      "allocated_index_bytes": 408,
+      "allocated_instance_bytes": 1200,
+      "camera_footprint": [
+        {
+          "drawn_triangles": 0,
+          "instances": 0,
+          "source_triangles": 0
+        },
+        {
+          "drawn_triangles": 0,
+          "instances": 0,
+          "source_triangles": 0
+        },
+        {
+          "drawn_triangles": 0,
+          "instances": 0,
+          "source_triangles": 0
+        },
+        {
+          "drawn_triangles": 0,
+          "instances": 0,
+          "source_triangles": 0
+        },
+        {
+          "drawn_triangles": 0,
+          "instances": 0,
+          "source_triangles": 0
+        },
+        {
+          "drawn_triangles": 16748,
+          "instances": 15,
+          "source_triangles": 16748
+        }
+      ],
+      "cheap_triangles": 0,
+      "detailed_triangles": 16748,
+      "draw_calls": 6,
+      "geometry_uploads": 6,
+      "instance_bytes": 1200,
+      "instance_uploads": 1,
+      "instances": 15,
+      "microgeometry": {
+        "active": false,
+        "blocks": 0,
+        "camera_draws": 0,
+        "camera_rejected_blocks": 0,
+        "camera_triangles": 0,
+        "geometry_bytes": 0,
+        "levels": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "models": 0,
+        "object_bytes": 0,
+        "objects": 0,
+        "occurrence_bytes": 0,
+        "prepare_wall_ms": 0.0,
+        "reference_bytes": 0,
+        "shadow_draws": 0,
+        "shadow_triangles": 0,
+        "source_triangles": 0,
+        "uploads": 0
+      },
+      "minimal_instances": 6,
+      "minimal_triangles": 4602,
+      "occluder_work_budget_triangles": 262144,
+      "prepared_anatomy_triangles": 0,
+      "regional_compiled_bytes": 0,
+      "reordered_instances": 0,
+      "selected_geometry_bytes": 1885800,
+      "selected_index_bytes": 408,
+      "selected_indices": 1020,
+      "selected_vertices": 50004
+    },
+    "label": "house-e02",
+    "path": "examples/house-e02.scene.json",
+    "revision": 1,
+    "tick": 0,
+    "visibility": {
+      "boxes": 2,
+      "camera_boxes": 2,
+      "camera_mesh_instances": 25,
+      "enabled": true,
+      "mesh_instances": 25,
+      "object_cache_bytes": 0,
+      "object_camera_active": false,
+      "object_camera_tests_saved": 0,
+      "object_groups": 0,
+      "object_shadow_active": false,
+      "object_shadow_tests_saved": 0,
+      "rejected_boxes": 0,
+      "rejected_mesh_instances": 0,
+      "rejected_source_triangles": 0,
+      "shadow_boxes": 2,
+      "shadow_mesh_instances": 25
+    }
+  },
+  "settings": {
+    "frames": 24,
+    "pose_count": 4,
+    "resolutions": [
+      [
+        960,
+        540
+      ],
+      [
+        1920,
+        1080
+      ],
+      [
+        2560,
+        1440
+      ]
+    ],
+    "scene": "examples/house-e02.scene.json",
+    "simulation_ticks": 120,
+    "warmup_frames": 8
+  },
+  "simulation": {
+    "actors": 1,
+    "phases": [
+      {
+        "mean_ms": 0.0,
+        "median_ms": 0.0,
+        "p95_ms": 0.0,
+        "phase": "setup"
+      },
+      {
+        "mean_ms": 0.0,
+        "median_ms": 0.0,
+        "p95_ms": 0.0,
+        "phase": "influence_programs"
+      },
+      {
+        "mean_ms": 0.0005,
+        "median_ms": 0.0005,
+        "p95_ms": 0.0005,
+        "phase": "actors"
+      },
+      {
+        "mean_ms": 0.0004,
+        "median_ms": 0.0004,
+        "p95_ms": 0.0005,
+        "phase": "rigid_bodies"
+      },
+      {
+        "mean_ms": 0.0,
+        "median_ms": 0.0,
+        "p95_ms": 0.0,
+        "phase": "mechanics"
+      },
+      {
+        "mean_ms": 0.0,
+        "median_ms": 0.0,
+        "p95_ms": 0.0,
+        "phase": "granular_scene"
+      },
+      {
+        "mean_ms": 0.0,
+        "median_ms": 0.0,
+        "p95_ms": 0.0,
+        "phase": "granular_solver"
+      },
+      {
+        "mean_ms": 0.0,
+        "median_ms": 0.0,
+        "p95_ms": 0.0001,
+        "phase": "after_step"
+      },
+      {
+        "mean_ms": 0.0,
+        "median_ms": 0.0,
+        "p95_ms": 0.0,
+        "phase": "earthwork"
+      },
+      {
+        "mean_ms": 0.0,
+        "median_ms": 0.0,
+        "p95_ms": 0.0,
+        "phase": "extensions"
+      }
+    ],
+    "threads": {
+      "cores": 14,
+      "setting": 0,
+      "threads": 14
+    },
+    "tick": {
+      "max": 0.0018,
+      "mean": 0.0011,
+      "median": 0.0011,
+      "min": 0.001,
+      "p95": 0.0012
+    },
+    "tick_rate_hz": 60,
+    "ticks": 120,
+    "warmup_ticks": 30
+  },
+  "summary": {
+    "fits": [
+      {
+        "fixed_ms": 0.9503,
+        "ms_per_megapixel": 0.0003,
+        "pass": "shadow_dynamic"
+      },
+      {
+        "fixed_ms": 3.7396,
+        "ms_per_megapixel": 11.055,
+        "pass": "scene"
+      },
+      {
+        "fixed_ms": 0.3082,
+        "ms_per_megapixel": 6.0003,
+        "pass": "scene_boxes"
+      },
+      {
+        "fixed_ms": 3.4314,
+        "ms_per_megapixel": 5.0548,
+        "pass": "scene_instances"
+      }
+    ],
+    "poses": 4,
+    "resolutions": [
+      {
+        "counters": {
+          "edge_finish_horizontal": {
+            "color_bytes_per_pixel": 8.0,
+            "draws": 1.0,
+            "kind": "fullscreen",
+            "pixels": 518400.0,
+            "sampled_bytes_per_pixel": 12.0,
+            "triangles": 1.0
+          },
+          "edge_finish_vertical": {
+            "color_bytes_per_pixel": 8.0,
+            "draws": 1.0,
+            "kind": "fullscreen",
+            "pixels": 518400.0,
+            "sampled_bytes_per_pixel": 12.0,
+            "triangles": 1.0
+          },
+          "guides": {
+            "color_bytes_per_pixel": 8.0,
+            "depth_bytes_per_pixel": 4.0,
+            "draws": 1.0,
+            "instances": 0.0,
+            "kind": "raster",
+            "pixels": 518400.0,
+            "triangles": 0.0
+          },
+          "hdr_resolve": {
+            "color_bytes_per_pixel": 8.0,
+            "draws": 1.0,
+            "kind": "fullscreen",
+            "pixels": 518400.0,
+            "sampled_bytes_per_pixel": 8.0,
+            "triangles": 1.0
+          },
+          "hierarchy_dispatch": {
+            "kind": "compute",
+            "work_items": 1.0
+          },
+          "hierarchy_emit": {
+            "kind": "compute",
+            "work_items": 15.0
+          },
+          "hierarchy_prefix": {
+            "kind": "compute",
+            "work_items": 1.0
+          },
+          "hierarchy_traverse": {
+            "kind": "compute",
+            "work_items": 15.0
+          },
+          "occlusion_coarse": {
+            "kind": "compute",
+            "work_items": 2025.0
+          },
+          "occlusion_composite": {
+            "color_bytes_per_pixel": 8.0,
+            "draws": 1.0,
+            "kind": "fullscreen",
+            "pixels": 518400.0,
+            "sampled_bytes_per_pixel": 9.0,
+            "triangles": 1.0
+          },
+          "occlusion_depth": {
+            "depth_bytes_per_pixel": 4.0,
+            "kind": "depth_only",
+            "pixels": 32400.0,
+            "triangles": 262144.0
+          },
+          "occlusion_hiz": {
+            "kind": "compute",
+            "work_items": 2025.0
+          },
+          "occlusion_instances": {
+            "kind": "compute",
+            "work_items": 15.0
+          },
+          "occlusion_mask": {
+            "color_bytes_per_pixel": 1.0,
+            "draws": 1.0,
+            "kind": "fullscreen",
+            "pixels": 129600.0,
+            "sampled_bytes_per_pixel": 12.0,
+            "triangles": 1.0
+          },
+          "occlusion_reduce": {
+            "kind": "compute",
+            "work_items": 32400.0
+          },
+          "outline_edge": {
+            "color_bytes_per_pixel": 8.0,
+            "draws": 1.0,
+            "kind": "fullscreen",
+            "pixels": 518400.0,
+            "sampled_bytes_per_pixel": 1.0,
+            "triangles": 1.0
+          },
+          "outline_mask": {
+            "color_bytes_per_pixel": 8.0,
+            "depth_bytes_per_pixel": 4.0,
+            "draws": 1.0,
+            "instances": 0.0,
+            "kind": "raster",
+            "pixels": 518400.0,
+            "triangles": 0.0
+          },
+          "scene": {
+            "color_bytes_per_pixel": 8.0,
+            "depth_bytes_per_pixel": 4.0,
+            "draws": 7.0,
+            "instances": 15.0,
+            "kind": "raster",
+            "pixels": 518400.0,
+            "triangles": 24620.0
+          },
+          "scene_atmosphere": {
+            "color_bytes_per_pixel": 8.0,
+            "draws": 1.0,
+            "kind": "fullscreen",
+            "pixels": 518400.0,
+            "sampled_bytes_per_pixel": 4.0,
+            "triangles": 1.0
+          },
+          "scene_boxes": {
+            "color_bytes_per_pixel": 8.0,
+            "depth_bytes_per_pixel": 4.0,
+            "draws": 1.0,
+            "instances": 2.0,
+            "kind": "raster",
+            "pixels": 518400.0,
+            "triangles": 24.0
+          },
+          "scene_collective_lod": {
+            "color_bytes_per_pixel": 8.0,
+            "depth_bytes_per_pixel": 4.0,
+            "draws": 1.0,
+            "instances": 0.0,
+            "kind": "raster",
+            "pixels": 518400.0,
+            "triangles": 0.0
+          },
+          "scene_earthwork": {
+            "color_bytes_per_pixel": 8.0,
+            "depth_bytes_per_pixel": 4.0,
+            "draws": 0.0,
+            "instances": 0.0,
+            "kind": "raster",
+            "pixels": 518400.0,
+            "triangles": 0.0
+          },
+          "scene_guides": {
+            "color_bytes_per_pixel": 8.0,
+            "depth_bytes_per_pixel": 4.0,
+            "draws": 1.0,
+            "instances": 0.0,
+            "kind": "raster",
+            "pixels": 518400.0,
+            "triangles": 0.0
+          },
+          "scene_impostors": {
+            "color_bytes_per_pixel": 8.0,
+            "depth_bytes_per_pixel": 4.0,
+            "draws": 1.0,
+            "instances": 0.0,
+            "kind": "raster",
+            "pixels": 518400.0,
+            "triangles": 0.0
+          },
+          "scene_instances": {
+            "color_bytes_per_pixel": 8.0,
+            "depth_bytes_per_pixel": 4.0,
+            "draws": 6.0,
+            "instances": 15.0,
+            "kind": "raster",
+            "pixels": 518400.0,
+            "triangles": 24596.0
+          },
+          "scene_surface_fields": {
+            "color_bytes_per_pixel": 8.0,
+            "depth_bytes_per_pixel": 4.0,
+            "draws": 1.0,
+            "instances": 0.0,
+            "kind": "raster",
+            "pixels": 518400.0,
+            "triangles": 0.0
+          },
+          "shadow": {
+            "color_bytes_per_pixel": 0.0,
+            "depth_bytes_per_pixel": 4.0,
+            "draws": 6.0,
+            "instances": 25.0,
+            "kind": "depth_only",
+            "pixels": 4194304.0,
+            "triangles": 24620.0
+          },
+          "shadow_dynamic": {
+            "color_bytes_per_pixel": 0.0,
+            "depth_bytes_per_pixel": 4.0,
+            "draws": 6.0,
+            "instances": 25.0,
+            "kind": "depth_only",
+            "pixels": 4194304.0,
+            "triangles": 24620.0
+          },
+          "shadow_static": {
+            "color_bytes_per_pixel": 0.0,
+            "depth_bytes_per_pixel": 4.0,
+            "draws": 6.0,
+            "instances": 25.0,
+            "kind": "depth_only",
+            "pixels": 4194304.0,
+            "triangles": 24620.0
+          },
+          "surface_prefix": {
+            "kind": "compute",
+            "work_items": 0.0
+          },
+          "surface_scatter": {
+            "kind": "compute",
+            "work_items": 0.0
+          },
+          "surface_select": {
+            "kind": "compute",
+            "work_items": 0.0
+          },
+          "transparency": {
+            "color_bytes_per_pixel": 24.0,
+            "depth_bytes_per_pixel": 4.0,
+            "draws": 0.0,
+            "kind": "raster",
+            "particles": 0.0,
+            "pixels": 518400.0,
+            "triangles": 0.0
+          },
+          "transparency_composite": {
+            "color_bytes_per_pixel": 8.0,
+            "draws": 1.0,
+            "kind": "fullscreen",
+            "pixels": 518400.0,
+            "sampled_bytes_per_pixel": 32.0,
+            "triangles": 1.0
+          }
+        },
+        "cpu_frame_build_ms": 0.0316,
+        "cpu_render_encode_ms": 0.2456,
+        "gpu_sum_ms": 10.1104,
+        "gpu_sum_worst_p95_ms": 13.4518,
+        "height": 540,
+        "megapixels": 0.5184,
+        "passes": [
+          {
+            "median_ms": 0.9486,
+            "pass": "shadow_dynamic",
+            "worst_p95_ms": 1.3955
+          },
+          {
+            "median_ms": 9.1598,
+            "pass": "scene",
+            "worst_p95_ms": 12.4138
+          }
+        ],
+        "scene_parts": [
+          {
+            "median_ms": 3.4077,
+            "pass": "scene_boxes"
+          },
+          {
+            "median_ms": 5.7521,
+            "pass": "scene_instances"
+          }
+        ],
+        "wall_ms": 11.2865,
+        "width": 960
+      },
+      {
+        "counters": {
+          "edge_finish_horizontal": {
+            "color_bytes_per_pixel": 8.0,
+            "draws": 1.0,
+            "kind": "fullscreen",
+            "pixels": 2073600.0,
+            "sampled_bytes_per_pixel": 12.0,
+            "triangles": 1.0
+          },
+          "edge_finish_vertical": {
+            "color_bytes_per_pixel": 8.0,
+            "draws": 1.0,
+            "kind": "fullscreen",
+            "pixels": 2073600.0,
+            "sampled_bytes_per_pixel": 12.0,
+            "triangles": 1.0
+          },
+          "guides": {
+            "color_bytes_per_pixel": 8.0,
+            "depth_bytes_per_pixel": 4.0,
+            "draws": 1.0,
+            "instances": 0.0,
+            "kind": "raster",
+            "pixels": 2073600.0,
+            "triangles": 0.0
+          },
+          "hdr_resolve": {
+            "color_bytes_per_pixel": 8.0,
+            "draws": 1.0,
+            "kind": "fullscreen",
+            "pixels": 2073600.0,
+            "sampled_bytes_per_pixel": 8.0,
+            "triangles": 1.0
+          },
+          "hierarchy_dispatch": {
+            "kind": "compute",
+            "work_items": 1.0
+          },
+          "hierarchy_emit": {
+            "kind": "compute",
+            "work_items": 15.0
+          },
+          "hierarchy_prefix": {
+            "kind": "compute",
+            "work_items": 1.0
+          },
+          "hierarchy_traverse": {
+            "kind": "compute",
+            "work_items": 15.0
+          },
+          "occlusion_coarse": {
+            "kind": "compute",
+            "work_items": 8100.0
+          },
+          "occlusion_composite": {
+            "color_bytes_per_pixel": 8.0,
+            "draws": 1.0,
+            "kind": "fullscreen",
+            "pixels": 2073600.0,
+            "sampled_bytes_per_pixel": 9.0,
+            "triangles": 1.0
+          },
+          "occlusion_depth": {
+            "depth_bytes_per_pixel": 4.0,
+            "kind": "depth_only",
+            "pixels": 129600.0,
+            "triangles": 262144.0
+          },
+          "occlusion_hiz": {
+            "kind": "compute",
+            "work_items": 8100.0
+          },
+          "occlusion_instances": {
+            "kind": "compute",
+            "work_items": 15.0
+          },
+          "occlusion_mask": {
+            "color_bytes_per_pixel": 1.0,
+            "draws": 1.0,
+            "kind": "fullscreen",
+            "pixels": 518400.0,
+            "sampled_bytes_per_pixel": 12.0,
+            "triangles": 1.0
+          },
+          "occlusion_reduce": {
+            "kind": "compute",
+            "work_items": 129600.0
+          },
+          "outline_edge": {
+            "color_bytes_per_pixel": 8.0,
+            "draws": 1.0,
+            "kind": "fullscreen",
+            "pixels": 2073600.0,
+            "sampled_bytes_per_pixel": 1.0,
+            "triangles": 1.0
+          },
+          "outline_mask": {
+            "color_bytes_per_pixel": 8.0,
+            "depth_bytes_per_pixel": 4.0,
+            "draws": 1.0,
+            "instances": 0.0,
+            "kind": "raster",
+            "pixels": 2073600.0,
+            "triangles": 0.0
+          },
+          "scene": {
+            "color_bytes_per_pixel": 8.0,
+            "depth_bytes_per_pixel": 4.0,
+            "draws": 7.0,
+            "instances": 15.0,
+            "kind": "raster",
+            "pixels": 2073600.0,
+            "triangles": 24620.0
+          },
+          "scene_atmosphere": {
+            "color_bytes_per_pixel": 8.0,
+            "draws": 1.0,
+            "kind": "fullscreen",
+            "pixels": 2073600.0,
+            "sampled_bytes_per_pixel": 4.0,
+            "triangles": 1.0
+          },
+          "scene_boxes": {
+            "color_bytes_per_pixel": 8.0,
+            "depth_bytes_per_pixel": 4.0,
+            "draws": 1.0,
+            "instances": 2.0,
+            "kind": "raster",
+            "pixels": 2073600.0,
+            "triangles": 24.0
+          },
+          "scene_collective_lod": {
+            "color_bytes_per_pixel": 8.0,
+            "depth_bytes_per_pixel": 4.0,
+            "draws": 1.0,
+            "instances": 0.0,
+            "kind": "raster",
+            "pixels": 2073600.0,
+            "triangles": 0.0
+          },
+          "scene_earthwork": {
+            "color_bytes_per_pixel": 8.0,
+            "depth_bytes_per_pixel": 4.0,
+            "draws": 0.0,
+            "instances": 0.0,
+            "kind": "raster",
+            "pixels": 2073600.0,
+            "triangles": 0.0
+          },
+          "scene_guides": {
+            "color_bytes_per_pixel": 8.0,
+            "depth_bytes_per_pixel": 4.0,
+            "draws": 1.0,
+            "instances": 0.0,
+            "kind": "raster",
+            "pixels": 2073600.0,
+            "triangles": 0.0
+          },
+          "scene_impostors": {
+            "color_bytes_per_pixel": 8.0,
+            "depth_bytes_per_pixel": 4.0,
+            "draws": 1.0,
+            "instances": 0.0,
+            "kind": "raster",
+            "pixels": 2073600.0,
+            "triangles": 0.0
+          },
+          "scene_instances": {
+            "color_bytes_per_pixel": 8.0,
+            "depth_bytes_per_pixel": 4.0,
+            "draws": 6.0,
+            "instances": 15.0,
+            "kind": "raster",
+            "pixels": 2073600.0,
+            "triangles": 24596.0
+          },
+          "scene_surface_fields": {
+            "color_bytes_per_pixel": 8.0,
+            "depth_bytes_per_pixel": 4.0,
+            "draws": 1.0,
+            "instances": 0.0,
+            "kind": "raster",
+            "pixels": 2073600.0,
+            "triangles": 0.0
+          },
+          "shadow": {
+            "color_bytes_per_pixel": 0.0,
+            "depth_bytes_per_pixel": 4.0,
+            "draws": 6.0,
+            "instances": 25.0,
+            "kind": "depth_only",
+            "pixels": 4194304.0,
+            "triangles": 24620.0
+          },
+          "shadow_dynamic": {
+            "color_bytes_per_pixel": 0.0,
+            "depth_bytes_per_pixel": 4.0,
+            "draws": 6.0,
+            "instances": 25.0,
+            "kind": "depth_only",
+            "pixels": 4194304.0,
+            "triangles": 24620.0
+          },
+          "shadow_static": {
+            "color_bytes_per_pixel": 0.0,
+            "depth_bytes_per_pixel": 4.0,
+            "draws": 6.0,
+            "instances": 25.0,
+            "kind": "depth_only",
+            "pixels": 4194304.0,
+            "triangles": 24620.0
+          },
+          "surface_prefix": {
+            "kind": "compute",
+            "work_items": 0.0
+          },
+          "surface_scatter": {
+            "kind": "compute",
+            "work_items": 0.0
+          },
+          "surface_select": {
+            "kind": "compute",
+            "work_items": 0.0
+          },
+          "transparency": {
+            "color_bytes_per_pixel": 24.0,
+            "depth_bytes_per_pixel": 4.0,
+            "draws": 0.0,
+            "kind": "raster",
+            "particles": 0.0,
+            "pixels": 2073600.0,
+            "triangles": 0.0
+          },
+          "transparency_composite": {
+            "color_bytes_per_pixel": 8.0,
+            "draws": 1.0,
+            "kind": "fullscreen",
+            "pixels": 2073600.0,
+            "sampled_bytes_per_pixel": 32.0,
+            "triangles": 1.0
+          }
+        },
+        "cpu_frame_build_ms": 0.0327,
+        "cpu_render_encode_ms": 0.2596,
+        "gpu_sum_ms": 28.2729,
+        "gpu_sum_worst_p95_ms": 35.532,
+        "height": 1080,
+        "megapixels": 2.0736,
+        "passes": [
+          {
+            "median_ms": 0.9547,
+            "pass": "shadow_dynamic",
+            "worst_p95_ms": 1.426
+          },
+          {
+            "median_ms": 27.2738,
+            "pass": "scene",
+            "worst_p95_ms": 34.569
+          }
+        ],
+        "scene_parts": [
+          {
+            "median_ms": 12.7721,
+            "pass": "scene_boxes"
+          },
+          {
+            "median_ms": 14.5017,
+            "pass": "scene_instances"
+          }
+        ],
+        "wall_ms": 29.5269,
+        "width": 1920
+      },
+      {
+        "counters": {
+          "edge_finish_horizontal": {
+            "color_bytes_per_pixel": 8.0,
+            "draws": 1.0,
+            "kind": "fullscreen",
+            "pixels": 3686400.0,
+            "sampled_bytes_per_pixel": 12.0,
+            "triangles": 1.0
+          },
+          "edge_finish_vertical": {
+            "color_bytes_per_pixel": 8.0,
+            "draws": 1.0,
+            "kind": "fullscreen",
+            "pixels": 3686400.0,
+            "sampled_bytes_per_pixel": 12.0,
+            "triangles": 1.0
+          },
+          "guides": {
+            "color_bytes_per_pixel": 8.0,
+            "depth_bytes_per_pixel": 4.0,
+            "draws": 1.0,
+            "instances": 0.0,
+            "kind": "raster",
+            "pixels": 3686400.0,
+            "triangles": 0.0
+          },
+          "hdr_resolve": {
+            "color_bytes_per_pixel": 8.0,
+            "draws": 1.0,
+            "kind": "fullscreen",
+            "pixels": 3686400.0,
+            "sampled_bytes_per_pixel": 8.0,
+            "triangles": 1.0
+          },
+          "hierarchy_dispatch": {
+            "kind": "compute",
+            "work_items": 1.0
+          },
+          "hierarchy_emit": {
+            "kind": "compute",
+            "work_items": 15.0
+          },
+          "hierarchy_prefix": {
+            "kind": "compute",
+            "work_items": 1.0
+          },
+          "hierarchy_traverse": {
+            "kind": "compute",
+            "work_items": 15.0
+          },
+          "occlusion_coarse": {
+            "kind": "compute",
+            "work_items": 14400.0
+          },
+          "occlusion_composite": {
+            "color_bytes_per_pixel": 8.0,
+            "draws": 1.0,
+            "kind": "fullscreen",
+            "pixels": 3686400.0,
+            "sampled_bytes_per_pixel": 9.0,
+            "triangles": 1.0
+          },
+          "occlusion_depth": {
+            "depth_bytes_per_pixel": 4.0,
+            "kind": "depth_only",
+            "pixels": 230400.0,
+            "triangles": 262144.0
+          },
+          "occlusion_hiz": {
+            "kind": "compute",
+            "work_items": 14400.0
+          },
+          "occlusion_instances": {
+            "kind": "compute",
+            "work_items": 15.0
+          },
+          "occlusion_mask": {
+            "color_bytes_per_pixel": 1.0,
+            "draws": 1.0,
+            "kind": "fullscreen",
+            "pixels": 921600.0,
+            "sampled_bytes_per_pixel": 12.0,
+            "triangles": 1.0
+          },
+          "occlusion_reduce": {
+            "kind": "compute",
+            "work_items": 230400.0
+          },
+          "outline_edge": {
+            "color_bytes_per_pixel": 8.0,
+            "draws": 1.0,
+            "kind": "fullscreen",
+            "pixels": 3686400.0,
+            "sampled_bytes_per_pixel": 1.0,
+            "triangles": 1.0
+          },
+          "outline_mask": {
+            "color_bytes_per_pixel": 8.0,
+            "depth_bytes_per_pixel": 4.0,
+            "draws": 1.0,
+            "instances": 0.0,
+            "kind": "raster",
+            "pixels": 3686400.0,
+            "triangles": 0.0
+          },
+          "scene": {
+            "color_bytes_per_pixel": 8.0,
+            "depth_bytes_per_pixel": 4.0,
+            "draws": 7.0,
+            "instances": 15.0,
+            "kind": "raster",
+            "pixels": 3686400.0,
+            "triangles": 24620.0
+          },
+          "scene_atmosphere": {
+            "color_bytes_per_pixel": 8.0,
+            "draws": 1.0,
+            "kind": "fullscreen",
+            "pixels": 3686400.0,
+            "sampled_bytes_per_pixel": 4.0,
+            "triangles": 1.0
+          },
+          "scene_boxes": {
+            "color_bytes_per_pixel": 8.0,
+            "depth_bytes_per_pixel": 4.0,
+            "draws": 1.0,
+            "instances": 2.0,
+            "kind": "raster",
+            "pixels": 3686400.0,
+            "triangles": 24.0
+          },
+          "scene_collective_lod": {
+            "color_bytes_per_pixel": 8.0,
+            "depth_bytes_per_pixel": 4.0,
+            "draws": 1.0,
+            "instances": 0.0,
+            "kind": "raster",
+            "pixels": 3686400.0,
+            "triangles": 0.0
+          },
+          "scene_earthwork": {
+            "color_bytes_per_pixel": 8.0,
+            "depth_bytes_per_pixel": 4.0,
+            "draws": 0.0,
+            "instances": 0.0,
+            "kind": "raster",
+            "pixels": 3686400.0,
+            "triangles": 0.0
+          },
+          "scene_guides": {
+            "color_bytes_per_pixel": 8.0,
+            "depth_bytes_per_pixel": 4.0,
+            "draws": 1.0,
+            "instances": 0.0,
+            "kind": "raster",
+            "pixels": 3686400.0,
+            "triangles": 0.0
+          },
+          "scene_impostors": {
+            "color_bytes_per_pixel": 8.0,
+            "depth_bytes_per_pixel": 4.0,
+            "draws": 1.0,
+            "instances": 0.0,
+            "kind": "raster",
+            "pixels": 3686400.0,
+            "triangles": 0.0
+          },
+          "scene_instances": {
+            "color_bytes_per_pixel": 8.0,
+            "depth_bytes_per_pixel": 4.0,
+            "draws": 6.0,
+            "instances": 15.0,
+            "kind": "raster",
+            "pixels": 3686400.0,
+            "triangles": 24596.0
+          },
+          "scene_surface_fields": {
+            "color_bytes_per_pixel": 8.0,
+            "depth_bytes_per_pixel": 4.0,
+            "draws": 1.0,
+            "instances": 0.0,
+            "kind": "raster",
+            "pixels": 3686400.0,
+            "triangles": 0.0
+          },
+          "shadow": {
+            "color_bytes_per_pixel": 0.0,
+            "depth_bytes_per_pixel": 4.0,
+            "draws": 6.0,
+            "instances": 25.0,
+            "kind": "depth_only",
+            "pixels": 4194304.0,
+            "triangles": 24620.0
+          },
+          "shadow_dynamic": {
+            "color_bytes_per_pixel": 0.0,
+            "depth_bytes_per_pixel": 4.0,
+            "draws": 6.0,
+            "instances": 25.0,
+            "kind": "depth_only",
+            "pixels": 4194304.0,
+            "triangles": 24620.0
+          },
+          "shadow_static": {
+            "color_bytes_per_pixel": 0.0,
+            "depth_bytes_per_pixel": 4.0,
+            "draws": 6.0,
+            "instances": 25.0,
+            "kind": "depth_only",
+            "pixels": 4194304.0,
+            "triangles": 24620.0
+          },
+          "surface_prefix": {
+            "kind": "compute",
+            "work_items": 0.0
+          },
+          "surface_scatter": {
+            "kind": "compute",
+            "work_items": 0.0
+          },
+          "surface_select": {
+            "kind": "compute",
+            "work_items": 0.0
+          },
+          "transparency": {
+            "color_bytes_per_pixel": 24.0,
+            "depth_bytes_per_pixel": 4.0,
+            "draws": 0.0,
+            "kind": "raster",
+            "particles": 0.0,
+            "pixels": 3686400.0,
+            "triangles": 0.0
+          },
+          "transparency_composite": {
+            "color_bytes_per_pixel": 8.0,
+            "draws": 1.0,
+            "kind": "fullscreen",
+            "pixels": 3686400.0,
+            "sampled_bytes_per_pixel": 32.0,
+            "triangles": 1.0
+          }
+        },
+        "cpu_frame_build_ms": 0.0328,
+        "cpu_render_encode_ms": 0.2718,
+        "gpu_sum_ms": 45.1585,
+        "gpu_sum_worst_p95_ms": 55.3616,
+        "height": 1440,
+        "megapixels": 3.6864,
+        "passes": [
+          {
+            "median_ms": 0.9497,
+            "pass": "shadow_dynamic",
+            "worst_p95_ms": 1.4121
+          },
+          {
+            "median_ms": 44.1933,
+            "pass": "scene",
+            "worst_p95_ms": 54.3623
+          }
+        ],
+        "scene_parts": [
+          {
+            "median_ms": 22.417,
+            "pass": "scene_boxes"
+          },
+          {
+            "median_ms": 21.7763,
+            "pass": "scene_instances"
+          }
+        ],
+        "wall_ms": 46.5451,
+        "width": 2560
+      }
+    ]
+  },
+  "version": 1
+}
