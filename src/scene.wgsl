@@ -1235,6 +1235,86 @@ fn surface_opacity(rest: vec3<f32>, material: SurfaceMaterial) -> f32 {
     if material.surface.x == 1.0 && opacity < material.surface.z { discard; }
     return vec4<f32>(shaded.color, 1.0);
 }
+// Stones and clods of earthwork ground, as discs on the plane the surface
+// mostly faces: the nearest jittered lattice point, kept by its hash with
+// probability `share`. Centres stay within 0.2 of their cell's middle and
+// radii under 0.3, so only the 2x2 cells nearest the point can reach it.
+// Returns (coverage, bump height, shade) in 0..1.
+fn earthwork_stones(p: vec2<f32>, layer: i32, share: f32) -> vec3<f32> {
+    let base = vec2<i32>(floor(p - 0.5));
+    var best = 100.0;
+    var shade = 0.0;
+    for (var y = 0; y <= 1; y++) {
+        for (var x = 0; x <= 1; x++) {
+            let cell = base + vec2<i32>(x, y);
+            let q = bitcast<vec2<u32>>(cell);
+            var h = (q.x * 2654435761u) ^ (q.y * 2246822519u) ^ (u32(layer) * 3266489917u) ^ 83u;
+            h = (h ^ (h >> 15u)) * 2246822519u;
+            h = (h ^ (h >> 13u)) * 3266489917u;
+            h = h ^ (h >> 16u);
+            // Low byte decides the stone; the rest jitter, size and shade it.
+            if f32(h & 255u) / 256.0 >= share { continue; }
+            let b = vec3<f32>(f32((h >> 8u) & 255u), f32((h >> 16u) & 255u), f32(h >> 24u)) / 255.0;
+            let radius = 0.18 + 0.12 * b.z;
+            let centre = vec2<f32>(cell) + 0.5 + (b.xy - 0.5) * 0.4;
+            let d = length(p - centre) / radius;
+            if d < best { best = d; shade = fract(b.z * 7.31 + b.x); }
+        }
+    }
+    let inside = 1.0 - smoothstep(0.85, 1.0, best);
+    return vec3<f32>(inside, sqrt(max(1.0 - best * best, 0.0)), shade);
+}
+// Earthwork ground: per-pixel detail of the exposed material (projection
+// weights carry grain, feature size in metres and stone share) over its
+// vertex colour, faded where the features shrink under a pixel.
+@fragment fn fs_earthwork(vertex_in: VertexOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+    if outside_horizon(vertex_in.world) { discard; }
+    var in = vertex_in;
+    let grain = clamp(in.material_projection_weights.x, 0.0, 1.0);
+    let size = max(in.material_projection_weights.y, 0.02);
+    let stones = clamp(in.material_projection_weights.z, 0.0, 1.0);
+    let px = dpdx(in.world);
+    let py = dpdy(in.world);
+    let footprint = max(length(px), length(py)) / size;
+    let p = in.world / size;
+    var tint = 1.0;
+    var height = 0.0;
+    if grain > 0.001 {
+        let coarse = 1.0 - smoothstep(0.3, 1.0, footprint);
+        let fine = 1.0 - smoothstep(0.3, 1.0, footprint * 4.0);
+        let n0 = value_noise(p, 11u);
+        let wide = value_noise(p * 0.15 + vec3<f32>(1.7), 41u);
+        var n1 = 0.5;
+        if fine > 0.0 { n1 = value_noise(p * 4.0 + vec3<f32>(7.1, 3.3, 5.7), 23u); }
+        tint = 1.0 + grain * ((n0 - 0.5) * 0.7 * coarse + (n1 - 0.5) * 0.45 * fine + (wide - 0.5) * 0.5);
+        height = grain * (n0 * 0.6 * coarse + n1 * 0.25 * fine) * size * 0.12;
+    }
+    let stone_fade = 1.0 - smoothstep(0.5, 1.5, footprint * 1.6);
+    if stones > 0.001 && stone_fade > 0.0 {
+        let a = abs(in.normal);
+        var plane = p.xz;
+        var layer = 0;
+        if a.x > a.y && a.x > a.z { plane = p.zy; layer = 1; }
+        else if a.z > a.y { plane = p.xy; layer = 2; }
+        let st = earthwork_stones(plane * 1.6, layer, stones);
+        let stone = st.x * stone_fade;
+        tint = mix(tint, 0.7 + 0.6 * st.z, stone);
+        height += stone * st.y * size * 0.18;
+    }
+    in.color = in.color * max(tint, 0.0);
+    // Bump from the surface gradient of the height (screen derivatives).
+    let n = normalize(in.normal);
+    let r1 = cross(py, n);
+    let r2 = cross(n, px);
+    let det = dot(px, r1);
+    let hx = dpdx(height);
+    let hy = dpdy(height);
+    if abs(det) > 1e-12 {
+        let gradient = (hx * r1 + hy * r2) / det;
+        in.normal = normalize(n + gradient);
+    }
+    return vec4<f32>(shade_surface(in, front).color, 1.0);
+}
 // Selected only for validated opaque materials with no horizon discard. Keeping
 // discard out of the reachable shader permits ordinary hardware early depth.
 @fragment fn fs_opaque(in:VertexOut,@builtin(front_facing) front:bool)->@location(0) vec4<f32> {
