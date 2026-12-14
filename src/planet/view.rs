@@ -156,16 +156,12 @@ pub struct Gpu {
     uniform: wgpu::Buffer,
     bind: wgpu::BindGroup,
 }
-impl Gpu {
-    pub fn new(renderer: &crate::render::Renderer) -> Self {
-        let device = &renderer.device;
-        let uniform = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("planet reference camera"),
-            size: std::mem::size_of::<Uniform>() as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+/// The reference sphere layout and pipeline for an output format.
+pub(crate) fn pipeline(
+    device: &wgpu::Device,
+    format: wgpu::TextureFormat,
+) -> (wgpu::BindGroupLayout, wgpu::RenderPipeline) {
+        let layout = crate::render_pipelines::bind_group_layout(device, &wgpu::BindGroupLayoutDescriptor {
             label: Some("planet reference camera"),
             entries: &[wgpu::BindGroupLayoutEntry {
                 binding: 0,
@@ -178,24 +174,16 @@ impl Gpu {
                 count: None,
             }],
         });
-        let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("planet reference camera"),
-            layout: &layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: uniform.as_entire_binding(),
-            }],
-        });
-        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        let pipeline_layout = crate::render_pipelines::pipeline_layout(device, &wgpu::PipelineLayoutDescriptor {
             label: Some("planet reference camera"),
             bind_group_layouts: &[&layout],
             push_constant_ranges: &[],
         });
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        let shader = crate::render_pipelines::shader(device, wgpu::ShaderModuleDescriptor {
             label: Some("planet reference sphere"),
             source: wgpu::ShaderSource::Wgsl(include_str!("reference.wgsl").into()),
         });
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let pipeline = crate::render_pipelines::render(device, &wgpu::RenderPipelineDescriptor {
             label: Some("planet reference sphere"),
             layout: Some(&pipeline_layout),
             vertex: wgpu::VertexState {
@@ -209,7 +197,7 @@ impl Gpu {
                 entry_point: Some("fs_main"),
                 compilation_options: Default::default(),
                 targets: &[Some(wgpu::ColorTargetState {
-                    format: renderer.format,
+                    format,
                     blend: None,
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
@@ -219,6 +207,28 @@ impl Gpu {
             multisample: Default::default(),
             multiview: None,
             cache: None,
+        });
+        (layout, pipeline)
+}
+impl Gpu {
+    pub fn new(renderer: &crate::render::Renderer) -> Self {
+        let device = &renderer.device;
+        // A capture tool: compiling its pipeline is part of the request.
+        let _loading = renderer.pipelines.loading();
+        let uniform = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("planet reference camera"),
+            size: std::mem::size_of::<Uniform>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let (layout, pipeline) = pipeline(device, renderer.format);
+        let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("planet reference camera"),
+            layout: &layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: uniform.as_entire_binding(),
+            }],
         });
         Self {
             pipeline,

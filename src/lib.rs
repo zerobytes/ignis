@@ -43,6 +43,7 @@ pub mod picking;
 pub mod player_view;
 pub mod recognition;
 pub mod render;
+pub mod render_pipelines;
 mod render_transparency;
 pub mod scenario;
 pub mod service;

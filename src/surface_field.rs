@@ -776,6 +776,240 @@ fn field_bounds(pack: &Pack) -> Vec<Option<(Vec3, Vec3)>> {
         })
         .collect()
 }
+/// What selects the field's shader and pipelines; independent of the data.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Variant {
+    pub continuous: bool,
+    pub shared: bool,
+    pub compaction: bool,
+}
+impl Variant {
+    /// Every combination `Gpu::new` can build: shared instances need a
+    /// continuous field, compaction needs shared instances.
+    pub const ALL: [Variant; 4] = [
+        Variant { continuous: false, shared: false, compaction: false },
+        Variant { continuous: true, shared: false, compaction: false },
+        Variant { continuous: true, shared: true, compaction: false },
+        Variant { continuous: true, shared: true, compaction: true },
+    ];
+}
+pub(crate) struct FieldPipelines {
+    layout: wgpu::BindGroupLayout,
+    pipeline: wgpu::RenderPipeline,
+    reverse_pipeline: wgpu::RenderPipeline,
+    shadow: wgpu::RenderPipeline,
+    compact_pipelines: Option<[wgpu::RenderPipeline; 2]>,
+}
+pub(crate) fn pipelines(
+    device: &wgpu::Device,
+    scene: &wgpu::BindGroupLayout,
+    depth: &wgpu::BindGroupLayout,
+    format: wgpu::TextureFormat,
+    variant: Variant,
+) -> FieldPipelines {
+        let mut field_entries = vec![
+            wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Storage { read_only: true },
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 1,
+                visibility: wgpu::ShaderStages::VERTEX,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Storage { read_only: true },
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 2,
+                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 3,
+                visibility: wgpu::ShaderStages::VERTEX,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Storage { read_only: true },
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 4,
+                visibility: wgpu::ShaderStages::VERTEX,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Storage { read_only: true },
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 5,
+                visibility: wgpu::ShaderStages::VERTEX,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Storage { read_only: true },
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            },
+        ];
+        if variant.compaction {
+            for (binding, ty) in [
+                (6, wgpu::BufferBindingType::Storage { read_only: true }),
+                (7, wgpu::BufferBindingType::Uniform),
+            ] {
+                field_entries.push(wgpu::BindGroupLayoutEntry {
+                    binding,
+                    visibility: wgpu::ShaderStages::VERTEX,
+                    ty: wgpu::BindingType::Buffer {
+                        ty,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                });
+            }
+        }
+        let layout = crate::render_pipelines::bind_group_layout(device, &wgpu::BindGroupLayoutDescriptor {
+            label: Some("IGFLD1 data"),
+            entries: &field_entries,
+        });
+        // Visual feasibility probe only: shading is still evaluated in every lane.
+        // Do not report this as VRS or a reduction in shader invocation count.
+        let quad_probe = variant.continuous
+            && device.features().contains(wgpu::Features::SUBGROUP)
+            && std::env::var("IGNIS_HORIZON_QUAD_PROBE").is_ok_and(|v| v == "1");
+        let mut field_source = if quad_probe {
+            include_str!("surface_field.wgsl").replace(
+                "    let color=shade_surface(v,true).color;",
+                "    let original=shade_surface(v,true).color;\n    let d=distance(in.world,globals.view_position.xyz);\n    let far=min(min(quadBroadcast(d,0u),quadBroadcast(d,1u)),min(quadBroadcast(d,2u),quadBroadcast(d,3u)));\n    let shared_color=quadBroadcast(original,0u);\n    let color=mix(original,shared_color,smoothstep(20.0,40.0,far));"
+            )
+        } else if variant.continuous {
+            include_str!("surface_field.wgsl").to_owned()
+        } else {
+            include_str!("surface_field_legacy.wgsl").to_owned()
+        };
+        if variant.compaction {
+            field_source.push_str(include_str!("surface_compact_vertex.wgsl"));
+        }
+        let shader = crate::render_pipelines::shader(device, wgpu::ShaderModuleDescriptor {
+            label: Some("IGFLD1 native surfaces"),
+            source: wgpu::ShaderSource::Wgsl(
+                format!("{}\n{}", crate::render::shader_source(), field_source).into(),
+            ),
+        });
+        let pl = crate::render_pipelines::pipeline_layout(device, &wgpu::PipelineLayoutDescriptor {
+            label: Some("IGFLD1 native layout"),
+            bind_group_layouts: &[scene, &layout],
+            push_constant_ranges: &[],
+        });
+        let shadow_pl = crate::render_pipelines::pipeline_layout(device, &wgpu::PipelineLayoutDescriptor {
+            label: Some("IGFLD1 depth layout"),
+            bind_group_layouts: &[depth, &layout],
+            push_constant_ranges: &[],
+        });
+        let attrs = wgpu::vertex_attr_array![0=>Uint32x4];
+        let field_buffers = [wgpu::VertexBufferLayout {
+            array_stride: 16,
+            step_mode: wgpu::VertexStepMode::Instance,
+            attributes: &attrs,
+        }];
+        let targets = [Some(wgpu::ColorTargetState {
+            format,
+            blend: None,
+            write_mask: wgpu::ColorWrites::ALL,
+        })];
+        let make = |shadow: bool, reverse: bool, compacted: bool| {
+            crate::render_pipelines::render(device, &wgpu::RenderPipelineDescriptor {
+                label: Some("IGFLD1 mesh field"),
+                layout: Some(if shadow { &shadow_pl } else { &pl }),
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some(if compacted {
+                        "vs_field_compacted"
+                    } else {
+                        match (variant.shared, shadow) {
+                            (true, true) => "vs_field_shared_shadow",
+                            (true, false) => "vs_field_shared",
+                            (false, true) => "vs_field_shadow",
+                            (false, false) => "vs_field",
+                        }
+                    }),
+                    compilation_options: wgpu::PipelineCompilationOptions {
+                        constants: &[("uniform_material", 1.)],
+                        ..Default::default()
+                    },
+                    buffers: if variant.shared {
+                        &[]
+                    } else {
+                        &field_buffers
+                    },
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some(if shadow {
+                        "fs_shadow"
+                    } else if variant.continuous {
+                        "fs_field"
+                    } else {
+                        "fs_main"
+                    }),
+                    compilation_options: wgpu::PipelineCompilationOptions {
+                        constants: &[("uniform_material", 1.)],
+                        ..Default::default()
+                    },
+                    targets: if shadow { &[] } else { &targets },
+                }),
+                primitive: wgpu::PrimitiveState {
+                    cull_mode: None,
+                    ..Default::default()
+                },
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: wgpu::TextureFormat::Depth32Float,
+                    depth_write_enabled: true,
+                    depth_compare: if reverse {
+                        wgpu::CompareFunction::Greater
+                    } else {
+                        wgpu::CompareFunction::Less
+                    },
+                    stencil: Default::default(),
+                    bias: Default::default(),
+                }),
+                multisample: Default::default(),
+                multiview: None,
+                cache: None,
+            })
+        };
+        let pipeline = make(false, false, false);
+        let reverse_pipeline = make(false, true, false);
+        let shadow = make(true, false, false);
+        let compact_pipelines = variant
+            .compaction
+            .then(|| [make(false, false, true), make(false, true, true)]);
+        FieldPipelines {
+            layout,
+            pipeline,
+            reverse_pipeline,
+            shadow,
+            compact_pipelines,
+        }
+}
 impl Gpu {
     pub fn new(
         device: &wgpu::Device,
@@ -979,89 +1213,18 @@ impl Gpu {
         } else {
             None
         };
-        let mut field_entries = vec![
-            wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::VERTEX,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Storage { read_only: true },
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            },
-            wgpu::BindGroupLayoutEntry {
-                binding: 1,
-                visibility: wgpu::ShaderStages::VERTEX,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Storage { read_only: true },
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            },
-            wgpu::BindGroupLayoutEntry {
-                binding: 2,
-                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            },
-            wgpu::BindGroupLayoutEntry {
-                binding: 3,
-                visibility: wgpu::ShaderStages::VERTEX,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Storage { read_only: true },
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            },
-            wgpu::BindGroupLayoutEntry {
-                binding: 4,
-                visibility: wgpu::ShaderStages::VERTEX,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Storage { read_only: true },
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            },
-            wgpu::BindGroupLayoutEntry {
-                binding: 5,
-                visibility: wgpu::ShaderStages::VERTEX,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Storage { read_only: true },
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            },
-        ];
-        if compaction.is_some() {
-            for (binding, ty) in [
-                (6, wgpu::BufferBindingType::Storage { read_only: true }),
-                (7, wgpu::BufferBindingType::Uniform),
-            ] {
-                field_entries.push(wgpu::BindGroupLayoutEntry {
-                    binding,
-                    visibility: wgpu::ShaderStages::VERTEX,
-                    ty: wgpu::BindingType::Buffer {
-                        ty,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                });
-            }
-        }
-        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("IGFLD1 data"),
-            entries: &field_entries,
-        });
+        let variant = Variant {
+            continuous: pack.continuous.is_some(),
+            shared: shared_instances,
+            compaction: compaction.is_some(),
+        };
+        let FieldPipelines {
+            layout,
+            pipeline,
+            reverse_pipeline,
+            shadow,
+            compact_pipelines,
+        } = pipelines(device, scene, depth, format, variant);
         let make_bind = |commands: &wgpu::Buffer| {
             let mut entries = vec![
                 wgpu::BindGroupEntry {
@@ -1107,118 +1270,6 @@ impl Gpu {
         };
         let bind = make_bind(&blocks);
         let shadow_bind = make_bind(&shadow_blocks);
-        // Visual feasibility probe only: shading is still evaluated in every lane.
-        // Do not report this as VRS or a reduction in shader invocation count.
-        let quad_probe = pack.continuous.is_some()
-            && device.features().contains(wgpu::Features::SUBGROUP)
-            && std::env::var("IGNIS_HORIZON_QUAD_PROBE").is_ok_and(|v| v == "1");
-        let mut field_source = if quad_probe {
-            include_str!("surface_field.wgsl").replace(
-                "    let color=shade_surface(v,true).color;",
-                "    let original=shade_surface(v,true).color;\n    let d=distance(in.world,globals.view_position.xyz);\n    let far=min(min(quadBroadcast(d,0u),quadBroadcast(d,1u)),min(quadBroadcast(d,2u),quadBroadcast(d,3u)));\n    let shared_color=quadBroadcast(original,0u);\n    let color=mix(original,shared_color,smoothstep(20.0,40.0,far));"
-            )
-        } else if pack.continuous.is_some() {
-            include_str!("surface_field.wgsl").to_owned()
-        } else {
-            include_str!("surface_field_legacy.wgsl").to_owned()
-        };
-        if compaction.is_some() {
-            field_source.push_str(include_str!("surface_compact_vertex.wgsl"));
-        }
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("IGFLD1 native surfaces"),
-            source: wgpu::ShaderSource::Wgsl(
-                format!("{}\n{}", crate::render::shader_source(), field_source).into(),
-            ),
-        });
-        let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("IGFLD1 native layout"),
-            bind_group_layouts: &[scene, &layout],
-            push_constant_ranges: &[],
-        });
-        let shadow_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("IGFLD1 depth layout"),
-            bind_group_layouts: &[depth, &layout],
-            push_constant_ranges: &[],
-        });
-        let attrs = wgpu::vertex_attr_array![0=>Uint32x4];
-        let field_buffers = [wgpu::VertexBufferLayout {
-            array_stride: 16,
-            step_mode: wgpu::VertexStepMode::Instance,
-            attributes: &attrs,
-        }];
-        let targets = [Some(wgpu::ColorTargetState {
-            format,
-            blend: None,
-            write_mask: wgpu::ColorWrites::ALL,
-        })];
-        let make = |shadow: bool, reverse: bool, compacted: bool| {
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some("IGFLD1 mesh field"),
-                layout: Some(if shadow { &shadow_pl } else { &pl }),
-                vertex: wgpu::VertexState {
-                    module: &shader,
-                    entry_point: Some(if compacted {
-                        "vs_field_compacted"
-                    } else {
-                        match (shared_instances, shadow) {
-                            (true, true) => "vs_field_shared_shadow",
-                            (true, false) => "vs_field_shared",
-                            (false, true) => "vs_field_shadow",
-                            (false, false) => "vs_field",
-                        }
-                    }),
-                    compilation_options: wgpu::PipelineCompilationOptions {
-                        constants: &[("uniform_material", 1.)],
-                        ..Default::default()
-                    },
-                    buffers: if shared_instances {
-                        &[]
-                    } else {
-                        &field_buffers
-                    },
-                },
-                fragment: Some(wgpu::FragmentState {
-                    module: &shader,
-                    entry_point: Some(if shadow {
-                        "fs_shadow"
-                    } else if pack.continuous.is_some() {
-                        "fs_field"
-                    } else {
-                        "fs_main"
-                    }),
-                    compilation_options: wgpu::PipelineCompilationOptions {
-                        constants: &[("uniform_material", 1.)],
-                        ..Default::default()
-                    },
-                    targets: if shadow { &[] } else { &targets },
-                }),
-                primitive: wgpu::PrimitiveState {
-                    cull_mode: None,
-                    ..Default::default()
-                },
-                depth_stencil: Some(wgpu::DepthStencilState {
-                    format: wgpu::TextureFormat::Depth32Float,
-                    depth_write_enabled: true,
-                    depth_compare: if reverse {
-                        wgpu::CompareFunction::Greater
-                    } else {
-                        wgpu::CompareFunction::Less
-                    },
-                    stencil: Default::default(),
-                    bias: Default::default(),
-                }),
-                multisample: Default::default(),
-                multiview: None,
-                cache: None,
-            })
-        };
-        let pipeline = make(false, false, false);
-        let reverse_pipeline = make(false, true, false);
-        let shadow = make(true, false, false);
-        let compact_pipelines = compaction
-            .as_ref()
-            .map(|_| [make(false, false, true), make(false, true, true)]);
         let bounds = field_bounds(&pack);
         let population = pack
             .continuous

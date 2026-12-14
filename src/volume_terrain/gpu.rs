@@ -7,11 +7,14 @@ pub struct Gpu {
 }
 impl Gpu {
     pub fn new(device: &wgpu::Device) -> Self {
-        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        // An authoring tool pass: compiling it is part of the request.
+        let registry = crate::render_pipelines::of(device);
+        let _loading = registry.loading();
+        let module = crate::render_pipelines::shader(device, wgpu::ShaderModuleDescriptor {
             label: Some("volumetric density"),
             source: wgpu::ShaderSource::Wgsl(include_str!("density.wgsl").into()),
         });
-        let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+        let pipeline = crate::render_pipelines::compute(device, &wgpu::ComputePipelineDescriptor {
             label: Some("volumetric density"),
             layout: None,
             module: &module,

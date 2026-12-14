@@ -10,7 +10,7 @@ use std::{collections::BTreeSet, sync::Arc};
 mod evaluate;
 pub mod fire;
 pub const FIRE_SCENE_VERSION: u32 = 118;
-pub use evaluate::{Frame, Sample, Stats, trajectory};
+pub use evaluate::{Declared, Frame, Sample, Stats, trajectory};
 pub fn document_empty(d: &Arc<Document>) -> bool {
     d.is_empty()
 }

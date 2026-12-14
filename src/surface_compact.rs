@@ -34,6 +34,73 @@ pub(crate) struct Compact {
     vertex_counts: [u32; 6],
     pub stats: Stats,
 }
+fn layouts(device: &wgpu::Device) -> (wgpu::BindGroupLayout, wgpu::BindGroupLayout) {
+        let mut entries = Vec::new();
+        for b in [0, 2, 4, 5, 6, 7, 8, 9, 10, 11] {
+            let uniform = b == 2 || b == 11;
+            entries.push(wgpu::BindGroupLayoutEntry {
+                binding: b,
+                visibility: wgpu::ShaderStages::COMPUTE,
+                ty: wgpu::BindingType::Buffer {
+                    ty: if uniform {
+                        wgpu::BufferBindingType::Uniform
+                    } else {
+                        wgpu::BufferBindingType::Storage {
+                            read_only: ![6, 7, 8, 9].contains(&b),
+                        }
+                    },
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            });
+        }
+        let layout = crate::render_pipelines::bind_group_layout(device, &wgpu::BindGroupLayoutDescriptor {
+            label: Some("surface compact compute data"),
+            entries: &entries,
+        });
+        let empty_layout = crate::render_pipelines::bind_group_layout(device, &wgpu::BindGroupLayoutDescriptor {
+            label: Some("surface compact empty scene"),
+            entries: &[],
+        });
+    (layout, empty_layout)
+}
+/// The selection layouts and compute pipelines; run inside an error scope.
+#[allow(clippy::type_complexity)]
+fn pipelines(
+    device: &wgpu::Device,
+) -> Option<((wgpu::BindGroupLayout, wgpu::BindGroupLayout), [wgpu::ComputePipeline; 3])> {
+    let (layout, empty_layout) = layouts(device);
+        let header = include_str!("surface_field.wgsl")
+            .split("fn field_surface(")
+            .next()?;
+        let shader = crate::render_pipelines::shader(device, wgpu::ShaderModuleDescriptor {
+            label: Some("early stable surface selection"),
+            source: wgpu::ShaderSource::Wgsl(
+                format!("{}\n{}", header, include_str!("surface_compact.wgsl")).into(),
+            ),
+        });
+        let pipeline_layout = crate::render_pipelines::pipeline_layout(device, &wgpu::PipelineLayoutDescriptor {
+            label: Some("surface compact compute layout"),
+            bind_group_layouts: &[&empty_layout, &layout],
+            push_constant_ranges: &[],
+        });
+        let pipelines = ["select_roots", "prefix_blocks", "scatter_roots"].map(|entry| {
+            crate::render_pipelines::compute(device, &wgpu::ComputePipelineDescriptor {
+                label: Some(entry),
+                layout: Some(&pipeline_layout),
+                module: &shader,
+                entry_point: Some(entry),
+                compilation_options: Default::default(),
+                cache: None,
+            })
+        });
+    Some(((layout, empty_layout), pipelines))
+}
+/// Precompiles the selection passes; failures are left to the first real use.
+pub(crate) fn warm(device: &wgpu::Device) {
+    let _ = crate::render_pipelines::of(device).checked(|| pipelines(device));
+}
 impl Compact {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
@@ -177,34 +244,7 @@ impl Compact {
             contents: bytemuck::cast_slice(&organs),
             usage: wgpu::BufferUsages::STORAGE,
         });
-        let mut entries = Vec::new();
-        for b in [0, 2, 4, 5, 6, 7, 8, 9, 10, 11] {
-            let uniform = b == 2 || b == 11;
-            entries.push(wgpu::BindGroupLayoutEntry {
-                binding: b,
-                visibility: wgpu::ShaderStages::COMPUTE,
-                ty: wgpu::BindingType::Buffer {
-                    ty: if uniform {
-                        wgpu::BufferBindingType::Uniform
-                    } else {
-                        wgpu::BufferBindingType::Storage {
-                            read_only: ![6, 7, 8, 9].contains(&b),
-                        }
-                    },
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            });
-        }
-        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("surface compact compute data"),
-            entries: &entries,
-        });
-        let empty_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("surface compact empty scene"),
-            entries: &[],
-        });
+        let (layout, empty_layout) = layouts(device);
         let empty = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("surface compact empty scene"),
             layout: &empty_layout,
@@ -230,35 +270,14 @@ impl Compact {
                 resource: b.as_entire_binding(),
             }),
         });
-        let header = include_str!("surface_field.wgsl")
-            .split("fn field_surface(")
-            .next()?;
-        device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("early stable surface selection"),
-            source: wgpu::ShaderSource::Wgsl(
-                format!("{}\n{}", header, include_str!("surface_compact.wgsl")).into(),
-            ),
-        });
-        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("surface compact compute layout"),
-            bind_group_layouts: &[&empty_layout, &layout],
-            push_constant_ranges: &[],
-        });
-        let pipelines = ["select_roots", "prefix_blocks", "scatter_roots"].map(|entry| {
-            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-                label: Some(entry),
-                layout: Some(&pipeline_layout),
-                module: &shader,
-                entry_point: Some(entry),
-                compilation_options: Default::default(),
-                cache: None,
-            })
-        });
-        if let Some(error) = pollster::block_on(device.pop_error_scope()) {
-            eprintln!("Horizon surface selection unavailable: {error}");
-            return None;
-        }
+        let pipelines = match crate::render_pipelines::of(device).checked(|| pipelines(device)) {
+            Ok(Some(pipelines)) => pipelines.1,
+            Ok(None) => return None,
+            Err(error) => {
+                eprintln!("Horizon surface selection unavailable: {error}");
+                return None;
+            }
+        };
         let mut params = Control {
             eye: [0.; 3],
             blocks: 0,
