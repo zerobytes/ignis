@@ -7,7 +7,8 @@ pub(crate) struct Quality {
 }
 impl Quality {
     pub fn requested() -> bool {
-        std::env::var("IGNIS_RENDER_QUALITY").is_ok_and(|v| v == "1")
+        // On by default; "IGNIS_RENDER_QUALITY=0" turns it off.
+        !std::env::var("IGNIS_RENDER_QUALITY").is_ok_and(|v| v == "0")
     }
     pub fn new(device: &wgpu::Device, output: wgpu::TextureFormat) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {

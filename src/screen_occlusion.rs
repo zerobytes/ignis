@@ -25,7 +25,8 @@ struct Targets {
 }
 impl Occlusion {
     pub fn requested() -> bool {
-        std::env::var("IGNIS_SCREEN_OCCLUSION").is_ok_and(|v| v == "1")
+        // On by default; "IGNIS_SCREEN_OCCLUSION=0" turns it off.
+        !std::env::var("IGNIS_SCREEN_OCCLUSION").is_ok_and(|v| v == "0")
     }
     #[allow(clippy::too_many_arguments)]
     pub fn prepare(

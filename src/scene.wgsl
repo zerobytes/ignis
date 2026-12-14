@@ -185,6 +185,41 @@ fn visibility(world: vec3<f32>) -> f32 {
     }
     return sum / weights;
 }
+// Sky light without an environment map. Outdoors (atmosphere, no IBL) the
+// flat ambient becomes sky from above and darker, warmer bounce from below,
+// and dims under cover: points straight above the surface that the sun's
+// shadow map sees as occluded mean a canopy or roof overhead. The average
+// over a sphere stays near the authored ambient.
+fn ambient_up()->vec3<f32>{
+    return select(vec3<f32>(0.0,1.0,0.0),normalize(globals.planet_axis1.xyz),dot(globals.planet_axis1.xyz,globals.planet_axis1.xyz)>0.25);
+}
+fn sky_openness(world:vec3<f32>,up:vec3<f32>)->f32{
+    if globals.shadow_settings.x<0.5 {return 1.0;}
+    let side=normalize(cross(up,select(vec3<f32>(1.0,0.0,0.0),vec3<f32>(0.0,0.0,1.0),abs(up.x)>0.9)));
+    let other=cross(up,side);
+    var lit=0.0;
+    let heights=array<f32,6>(1.5,3.0,5.0,7.5,10.0,14.0);
+    let angles=array<f32,6>(0.0,2.1,4.2,1.05,3.15,5.25);
+    for(var i=0;i<6;i+=1){
+        let q=world+up*heights[i]+(side*cos(angles[i])+other*sin(angles[i]))*heights[i]*0.35;
+        let c=globals.shadow_projection*vec4<f32>(q,1.0);let ndc=c.xyz/c.w;
+        let uv=vec2<f32>(ndc.x*0.5+0.5,0.5-ndc.y*0.5);
+        if any(uv<vec2<f32>(0.0)) || any(uv>vec2<f32>(1.0)) || ndc.z<0.0 || ndc.z>1.0 {lit+=1.0;continue;}
+        lit+=textureSampleCompareLevel(shadow_map,shadow_sampler,uv,ndc.z-globals.shadow_settings.y*4.0);
+    }
+    return lit/6.0;
+}
+fn outdoor_ambient(world:vec3<f32>,normal:vec3<f32>)->vec3<f32>{
+    if globals.atmosphere.w<=0.0 || globals.environment.x>0.0 {return vec3<f32>(1.0);}
+    let up=ambient_up();
+    let sky=globals.atmosphere.xyz/max(dot(globals.atmosphere.xyz,vec3<f32>(0.2126,0.7152,0.0722)),0.05);
+    let ground=vec3<f32>(1.12,1.0,0.78);
+    let facing=dot(normal,up)*0.5+0.5;
+    let open=sky_openness(world,up);
+    // Under cover the sky term fades more than the bounce.
+    let light=mix(ground*0.5,sky*1.2,facing);
+    return light*mix(vec3<f32>(0.42,0.46,0.44),vec3<f32>(1.0),open);
+}
 fn selected_visibility(world: vec3<f32>, needed: bool) -> f32 {
     if globals.shadow_settings.x < 0.5 { return 1.0; }
     let p = globals.shadow_projection * vec4<f32>(world, 1.0);
@@ -1097,7 +1132,7 @@ fn shade_surface(in: VertexOut, front: bool) -> ShadedSurface {
         }
         base=mix(base,meadow,slope*region*height);
     }
-    let ambient_visibility=world_ambient_visibility(in.world,normalize(in.normal));
+    let ambient_visibility=world_ambient_visibility(in.world,normalize(in.normal))*outdoor_ambient(in.world,normal);
     var color = base * (globals.light.w * ambient_visibility + (1.0 - globals.light.w) * diffuse * visible);
     if material.high.w > 0.0 {
         // F0=1 obtains NoL, GGX factor and Schlick weight from the common kernel.
