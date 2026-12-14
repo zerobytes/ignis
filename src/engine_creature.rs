@@ -181,7 +181,11 @@ impl Engine {
                     Some(r) => *r = recipe,
                     None => scene.grooms.push(recipe),
                 }
-                scene.version = scene.version.max(crate::creature::groom::SCENE_VERSION);
+                scene.version = scene.version.max(if groom.wind_response > 0. {
+                    crate::creature::groom::WIND_SCENE_VERSION
+                } else {
+                    crate::creature::groom::SCENE_VERSION
+                });
                 self.replace(scene)?;
                 report["recipe_stored"] = serde_json::json!(true);
                 Ok(report)
@@ -319,7 +323,14 @@ impl Engine {
                 .is_ok()
             {
                 drawn.push(index);
-                p.reports.insert(e.id.clone(), json!({"tick": self.simulation.tick, "state": out.report, "events": out.events}));
+                let hair: Vec<_> = frame
+                    .meshes
+                    .hair_motion
+                    .tips(actor)
+                    .into_iter()
+                    .map(|(a, tip, strands)| json!({"asset": meshes.assets[a].id, "strands": strands, "mean_tip": tip}))
+                    .collect();
+                p.reports.insert(e.id.clone(), json!({"tick": self.simulation.tick, "state": out.report, "events": out.events, "hair": hair, "hair_wind_samples": frame.meshes.hair_motion.wind_samples}));
             }
             seen.insert(e.id.clone());
         }
