@@ -5,6 +5,7 @@ pub mod controls;
 pub mod host;
 pub mod presentation;
 pub mod protocol;
+pub mod relevance;
 pub mod replica;
 pub mod sessions;
 pub mod transport;

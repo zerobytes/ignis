@@ -181,6 +181,11 @@ impl Registry {
             Arc::new(crate::simulation_lod::Inspect),
         )
         .expect("native command names are valid");
+        r.command(
+            "ignis.replication_estimate",
+            Arc::new(crate::network::relevance::Estimate),
+        )
+        .expect("native command names are valid");
         r
     }
 }

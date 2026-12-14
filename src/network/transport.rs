@@ -49,6 +49,8 @@ pub struct Counters {
     pub full_frames: AtomicU64,
     pub delta_frames: AtomicU64,
     pub reordered_acks: AtomicU64,
+    /// Actor updates that waited for a client's byte budget.
+    pub deferred: AtomicU64,
 }
 #[derive(Default)]
 pub struct Inbox {
@@ -66,6 +68,10 @@ pub struct Link {
     pub closed: AtomicBool,
     pub notify: Notify,
     ack: Mutex<Option<u64>>,
+    /// Replica ID of the session's actor (0: none); centre of its relevance.
+    pub focus: AtomicU64,
+    /// Snapshot bytes sent on this link.
+    pub sent: AtomicU64,
 }
 impl Default for Link {
     fn default() -> Self {
@@ -86,6 +92,8 @@ impl Link {
             closed: AtomicBool::new(false),
             notify: Notify::new(),
             ack: Mutex::new(None),
+            focus: AtomicU64::new(0),
+            sent: AtomicU64::new(0),
         }
     }
     /// Replica ticks never regress within a connection. Delayed UDP ACKs cannot
@@ -123,12 +131,15 @@ impl Backend {
         address: SocketAddr,
         capacity: usize,
         content: Arc<super::content::Content>,
+        relevance: Option<super::relevance::Relevance>,
     ) -> Result<Self> {
         let (incoming_tx, incoming) = mpsc::channel(64);
         let (frames, rx) = watch::channel(None);
         let info = Arc::new(Mutex::new(Info::default()));
         let counters = Arc::new(Counters::default());
-        let hub = Arc::new(Mutex::new(wire::Hub::default()));
+        let mut hub = wire::Hub::default();
+        hub.relevance = relevance.map(Arc::new);
+        let hub = Arc::new(Mutex::new(hub));
         let stop = Arc::new(AtomicBool::new(false));
         let clock = Instant::now();
         let (ti, tc, th, ts) = (info.clone(), counters.clone(), hub.clone(), stop.clone());
@@ -488,17 +499,41 @@ async fn frame_loop(
     hub: Arc<Mutex<wire::Hub>>,
 ) -> Result<()> {
     let mut last_full = None::<Instant>;
+    let relevance = hub.lock().unwrap().relevance.clone();
+    let mut interest = super::relevance::Interest::default();
     loop {
         let frame = frames.borrow_and_update().clone();
         if let Some(frame) = frame {
             let ack = *link.ack.lock().unwrap();
-            let packet = hub.lock().unwrap().packet(frame, ack)?;
+            let packet = match &relevance {
+                Some(config) => {
+                    let baseline = interest
+                        .baseline(ack)
+                        .filter(|b| b.world == frame.world && b.tick < frame.tick);
+                    let full_due = last_full.is_none_or(|at| at.elapsed() >= Duration::from_secs(1));
+                    if ack == Some(frame.tick) || baseline.is_none() && !full_due {
+                        None
+                    } else {
+                        let always = super::relevance::always_ids(config, &frame);
+                        let focus = Some(link.focus.load(Ordering::Relaxed)).filter(|&f| f != 0);
+                        let view =
+                            interest.view(config, &frame, focus, &always, baseline.as_deref());
+                        counters
+                            .deferred
+                            .fetch_add(interest.deferred as u64, Ordering::Relaxed);
+                        Some(Arc::new(wire::Packet::new(&view, baseline.as_deref())?))
+                    }
+                }
+                None => hub.lock().unwrap().packet(frame, ack)?,
+            };
             if let Some(packet) = packet {
                 if packet.full {
                     if last_full.is_none_or(|at| at.elapsed() >= Duration::from_secs(1)) {
                         wire::write_blob(&connection, 1, &packet.data).await?;
                         counters
                             .sent_bytes
+                            .fetch_add(packet.data.len() as u64, Ordering::Relaxed);
+                        link.sent
                             .fetch_add(packet.data.len() as u64, Ordering::Relaxed);
                         counters.full_frames.fetch_add(1, Ordering::Relaxed);
                         last_full = Some(Instant::now());
@@ -509,6 +544,7 @@ async fn frame_loop(
                         counters
                             .sent_bytes
                             .fetch_add(fragment.len() as u64, Ordering::Relaxed);
+                        link.sent.fetch_add(fragment.len() as u64, Ordering::Relaxed);
                     }
                     counters.delta_frames.fetch_add(1, Ordering::Relaxed);
                 }

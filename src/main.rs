@@ -210,6 +210,7 @@ fn main() -> anyhow::Result<()> {
             Command::StartMultiplayerHost {
                 address: address.clone(),
                 capacity: ignis::targeting::MAX_PLAYERS,
+                relevance: Some(Default::default()),
             }
             .into(),
         )?;

@@ -1087,7 +1087,14 @@ impl Service {
                 reply.data["presentation"] = json!("remote");
                 return Ok(reply);
             }
-            Command::StartMultiplayerHost { address, capacity } => {
+            Command::StartMultiplayerHost {
+                address,
+                capacity,
+                relevance,
+            } => {
+                if let Some(r) = relevance {
+                    r.validate()?;
+                }
                 if !self.engine.scene.wind.is_empty() {
                     return Err(invalid("Wind/free aerodynamic bodies are not yet replicated"));
                 }
@@ -1104,6 +1111,7 @@ impl Service {
                     &mut self.engine,
                     address,
                     *capacity,
+                    relevance.clone(),
                 )?);
                 self.engine.playing = true;
                 self.network_host.as_ref().unwrap().inspect()
