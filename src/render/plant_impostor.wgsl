@@ -144,7 +144,9 @@ struct PlantShadowOut {
     let p=far_plants[instance];let kind=plant_kinds[p.pack.x];
     let center=plant_center(p,kind);let radius=kind.center_radius.w*abs(p.position_scale.w);
     let v=-normalize(globals.light.xyz);let right=plant_basis_right(v);let up=cross(v,right);let q=PLANT_CORNERS[vertex];
-    let world=center+(right*q.x+up*q.y)*radius;
+    // A quarter radius away from the sun: the crown's sunlit half never
+    // compares against its own flat caster.
+    let world=center-v*radius*0.25+(right*q.x+up*q.y)*radius;
     var out:PlantShadowOut;out.clip=globals.shadow_projection*vec4<f32>(world,1.0);out.world=world;out.instance=instance;
     let chosen=plant_frames(plant_unrotate(p.rotation,v),kind.grid.x);out.frames=chosen.frames;out.weights=chosen.weights;
     return out;
