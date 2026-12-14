@@ -49,20 +49,23 @@ pub fn update(
         .ok_or_else(|| invalid("Remote baseline is not ready"))?;
     frame.camera = camera.unwrap_or(&content.camera).clone();
     frame.light = content.light.clone();
-    frame
-        .particles
-        .update(state.cue_particles.as_ref().unwrap_or(&content.particles), tick);
-    frame.distant_meshes = content.distant_meshes.clone();
-    match &state.ground {
-        Some(ground) => ground.draw(glam::Vec3::from(frame.camera.position), &mut frame.earthwork),
-        None => frame.earthwork.clear(),
-    }
-    frame.meshes.wind = state.wind.clone().map(|field| {
+    let wind = state.wind.clone().map(|field| {
         crate::wind::grid::Source::local(
             field,
             tick as f64 * f64::from(crate::model::FIXED_DT),
         )
     });
+    frame.particles.update(
+        state.cue_particles.as_ref().unwrap_or(&content.particles),
+        tick,
+        wind.as_ref(),
+    );
+    frame.distant_meshes = content.distant_meshes.clone();
+    match &state.ground {
+        Some(ground) => ground.draw(glam::Vec3::from(frame.camera.position), &mut frame.earthwork),
+        None => frame.earthwork.clear(),
+    }
+    frame.meshes.wind = wind;
     frame.meshes.update_filtered(
         &content.meshes,
         tick,

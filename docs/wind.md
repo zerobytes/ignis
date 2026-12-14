@@ -29,6 +29,44 @@ Each world has exactly one wind: the scene's `wind` document (`Scene::wind`,
   the wire. Free aerodynamic bodies are still refused by the authority: their
   rigid poses would need a replicated pose stream the replica does not carry.
 - **Rendering**: the world wind GPU grid below.
+- **Particles**: an emitter that lists the `wind` module (below).
+
+The wind is data that every world has; nothing moves with it unless it opts
+in. Grass opts in through `environment.wind.grass_response`, a particle
+emitter through its `wind` module, a mesh through a free aerodynamic body or
+the botanical opt-in. An emitter without the module, or a mesh without a body,
+ignores the same wind.
+
+### Particles
+
+A source of version 2 may add `{"kind":"wind","response":r,"steps":n}` to an
+emitter (`response` per second in `[0,64]`, `steps` in `1..=16`, default 4).
+On top of its authored motion the particle picks up a velocity `u` that starts
+at zero and relaxes toward the air at the particle, `du/dt = r (w - u)`. Its
+life is cut into `n` spans; each holds the air sampled once at the span's
+midpoint (predicted position, the field at the particle's birth time plus its
+age) and is integrated exactly. The result stays a pure function of the tick:
+seeking, preview and captures are exact, and clients evaluate the same field.
+Particles sample the field directly (CPU, analytic backend), not the GPU grid,
+so effects far from the camera feel the same wind. `particles inspect` counts
+`wind_samples` per frame. `scripts/demo_wind_smoke.py` builds
+`examples/wind-smoke.scene.json`: two smoke plumes in one breeze, only one
+with the module.
+
+### Authoring tools
+
+- `wind preset {preset, heading_degrees}` writes a named field (`calm`,
+  `breeze`, `gale`, `storm`, `whirlwind`) with its mean toward the heading
+  (degrees from +X toward +Z); `wind set_field {field}` replaces only the
+  field. Both keep the free bodies, need a paused world and validate first.
+- The editor Vento panel shows the presets, per-component controls (mean,
+  gusts, turbulence, currents, vortices) that send `set_field`, the JSON
+  document as an advanced mode, and save/load of `.ignis-wind` sources.
+- `set_debug_view {wind: true}` (also in the panel and the View menu) draws
+  arrows of the world wind on a 17 x 17 lattice around the camera's target,
+  one metre above it, spaced by the view distance; length and colour (blue to
+  red) scale with the fastest arrow. `scripts/verify_wind_tools.py` checks the
+  tools over MCP.
 
 `Wind replace` works in the planet runtime too (paused); the reset re-enables
 the planet with the new world wind. Botanical LODs stay on while free bodies

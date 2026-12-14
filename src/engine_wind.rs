@@ -1,6 +1,60 @@
 use super::*;
 use crate::wind::Operation as Op;
 impl Engine {
+    /// Wind arrows over the ground around the camera's target (debug view).
+    pub(crate) fn wind_guides(&self, frame: &mut crate::render::RenderFrame) {
+        if !self.debug_view.wind {
+            return;
+        }
+        let Some(source) = self.wind_source() else {
+            return;
+        };
+        const SIDE: i32 = 17;
+        let camera = &frame.camera;
+        let target = glam::DVec3::from(camera.target.map(f64::from));
+        let distance = target.distance(glam::DVec3::from(camera.position.map(f64::from)));
+        let spacing = (distance / 12.).clamp(0.5, 40.);
+        let snapshot = source.field.at_time(source.time);
+        let inverse = source.rotation.inverse();
+        let center = (target / spacing).floor() * spacing;
+        let mut samples = Vec::with_capacity((SIDE * SIDE) as usize);
+        for z in -SIDE / 2..=SIDE / 2 {
+            for x in -SIDE / 2..=SIDE / 2 {
+                let p = glam::DVec3::new(
+                    center.x + f64::from(x) * spacing,
+                    target.y + 1.,
+                    center.z + f64::from(z) * spacing,
+                );
+                let v = inverse * snapshot.sample(source.origin + source.rotation * p);
+                samples.push((p, v));
+            }
+        }
+        let fastest = samples
+            .iter()
+            .map(|(_, v)| v.length())
+            .fold(0.5, f64::max);
+        for (p, v) in samples {
+            let speed = v.length();
+            if speed < 1e-3 {
+                continue;
+            }
+            // Longest arrow spans 0.8 cells; color runs blue to red with speed.
+            let tip = p + v * (0.8 * spacing / fastest);
+            let t = (speed / fastest) as f32;
+            let color = [0.2 + 0.8 * t, 0.5 - 0.2 * t, 1. - 0.8 * t];
+            let side = glam::DVec3::Y.cross(v).normalize_or_zero() * (0.12 * spacing);
+            let back = tip - v / speed * (0.25 * spacing);
+            let point = |q: glam::DVec3| q.as_vec3().to_array();
+            for (start, end) in [(p, tip), (back + side, tip), (back - side, tip)] {
+                frame.route_guides.push(crate::render::LineGuide {
+                    start: point(start),
+                    end: point(end),
+                    color,
+                    dashed: false,
+                });
+            }
+        }
+    }
     /// The world wind as render frames see it: the simulation's field and
     /// clock, placed in the render frame. A planet places the field through
     /// its environment's wind frame; without one, its grass stays still.
@@ -61,6 +115,29 @@ impl Engine {
                     .map(|p| field.sample(glam::DVec3::from_array(*p)).to_array())
                     .collect();
                 Ok(json!({"positions":positions,"time_seconds":time_seconds,"velocity_mps":values}))
+            }
+            Op::SetField { .. } | Op::Preset { .. } if !self.playing => {
+                let field = match operation {
+                    Op::Preset {
+                        preset,
+                        heading_degrees,
+                    } => {
+                        if !heading_degrees.is_finite() {
+                            return Err(invalid("Wind preset heading must be finite"));
+                        }
+                        preset.field(*heading_degrees)
+                    }
+                    Op::SetField { field } => field.clone(),
+                    _ => unreachable!(),
+                };
+                let mut document = (*self.scene.wind).clone();
+                document.field = field;
+                self.wind_command(&Op::Replace {
+                    document: std::sync::Arc::new(document),
+                })
+            }
+            Op::SetField { .. } | Op::Preset { .. } => {
+                Err(invalid("Pause before authoring wind"))
             }
             Op::Replace { document } => {
                 if self.playing {

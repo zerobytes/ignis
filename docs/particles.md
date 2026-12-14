@@ -9,7 +9,8 @@ This is the first stage of [the VFX requirements](particle-vfx-requirements.md).
 
 Sources define rate/burst emission, seeded shape/cone sampling, lifetime, color,
 size, rotation, material and a typed module stack. Initial modules cover constant
-acceleration, linear drag, kinematic waves and color/size curves over lifetime.
+acceleration, linear drag, kinematic waves, color/size curves over lifetime and
+(source version 2) opt-in carriage by the world wind ([wind](wind.md#particles)).
 Acceleration and drag coefficients add across modules; waves apply kinematic
 displacement after the base trajectory, and life curves multiply birth values.
 The CPU evaluates trajectories analytically at a fixed60Hz timeline. This is a

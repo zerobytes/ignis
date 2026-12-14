@@ -25,6 +25,8 @@ pub struct Stats {
     pub projection_drops: u64,
     pub work_limited: bool,
     pub rebuilds: u64,
+    /// World wind field samples taken by `Wind` modules this tick.
+    pub wind_samples: u64,
 }
 /// The effects a scene's abilities may play: every particle source named by
 /// a program cue. The renderer prepares them while loading the scene.
@@ -43,6 +45,8 @@ pub struct Frame {
     declared: Option<Arc<Declared>>,
     document: Option<Arc<Document>>,
     tick: Option<u64>,
+    /// The world wind field the samples were evaluated in.
+    wind: Option<usize>,
     pub samples: Vec<Sample>,
     pub materials: Vec<Material>,
     pub stats: Stats,
@@ -99,6 +103,31 @@ pub fn trajectory(
         (v * decay + a * first).to_array(),
     )
 }
+/// Air carriage of a particle: a velocity `u` that starts at zero and
+/// relaxes toward the air at `response` per second, added to the authored
+/// motion `base(t)`. Each of `steps` spans holds the air sampled at its
+/// midpoint (predicted position, seconds since birth) and is integrated
+/// exactly, so the result is a pure function of the particle's age and the
+/// field. Returns the carried displacement and velocity.
+fn carried(
+    response: f64,
+    time: f64,
+    steps: u32,
+    base: impl Fn(f64) -> DVec3,
+    mut air: impl FnMut(DVec3, f64) -> DVec3,
+) -> (DVec3, DVec3) {
+    let h = time / f64::from(steps);
+    let decay = (-response * h).exp();
+    let first = -(-response * h).exp_m1() / response;
+    let (mut x, mut u) = (DVec3::ZERO, DVec3::ZERO);
+    for i in 0..steps {
+        let at = (f64::from(i) + 0.5) * h;
+        let w = air(base(at) + x + u * (0.5 * h), at);
+        x += w * h + (u - w) * first;
+        u = w + (u - w) * decay;
+    }
+    (x, u)
+}
 fn curve_time<'a>(
     time: f32,
     keys: impl Iterator<Item = (f32, &'a [f32])>,
@@ -124,6 +153,8 @@ struct Coefficients {
     offset: DVec3,
     acceleration: DVec3,
     drag: f64,
+    wind: f64,
+    wind_steps: u32,
     rotation: DQuat,
     seed: u64,
     axis: DVec3,
@@ -136,8 +167,14 @@ impl Coefficients {
         let mut offset = DVec3::ZERO;
         let mut acceleration = DVec3::ZERO;
         let mut drag = 0.;
+        let mut wind = 0.;
+        let mut wind_steps = 1;
         for m in &e.modules {
             match m {
+                Module::Wind { response, steps } => {
+                    wind += f64::from(*response);
+                    wind_steps = wind_steps.max(u32::from(*steps));
+                }
                 Module::Offset { value } => offset += DVec3::from(value.map(f64::from)),
                 Module::Acceleration { value } => acceleration += DVec3::from(value.map(f64::from)),
                 Module::Drag { coefficient } => drag += f64::from(*coefficient),
@@ -165,6 +202,8 @@ impl Coefficients {
             offset,
             acceleration,
             drag,
+            wind,
+            wind_steps,
             rotation,
             seed,
             axis,
@@ -219,14 +258,25 @@ impl Frame {
     pub fn clear(&mut self) {
         self.document = None;
         self.tick = None;
+        self.wind = None;
         self.samples.clear();
         self.materials.clear();
         self.compiled.clear();
         self.births.clear();
         self.stats = Stats::default();
     }
-    pub fn update(&mut self, document: &Arc<Document>, tick: u64) {
+    /// Evaluates the document at `tick`. `wind` is the world wind for
+    /// emitters with a `Wind` module; its clock is taken from `tick`, so a
+    /// preview tick sees the wind of that tick.
+    pub fn update(
+        &mut self,
+        document: &Arc<Document>,
+        tick: u64,
+        wind: Option<&crate::wind::grid::Source>,
+    ) {
+        let wind_key = wind.map(|w| Arc::as_ptr(&w.field) as usize);
         if self.tick == Some(tick)
+            && self.wind == wind_key
             && self
                 .document
                 .as_ref()
@@ -234,6 +284,8 @@ impl Frame {
         {
             return;
         }
+        self.wind = wind_key;
+        let now = tick as f64 / 60.;
         let changed = self
             .document
             .as_ref()
@@ -410,15 +462,42 @@ impl Frame {
                     let initial = (c.axis * cosine
                         + (c.side * angle.cos() + c.other * angle.sin()) * sine)
                         * range(e.speed, random(key, 8));
-                    let (pos, vel) = trajectory(
-                        (spawn + c.offset).to_array(),
-                        initial.to_array(),
-                        c.acceleration.to_array(),
-                        c.drag,
-                        t,
-                    );
-                    let mut pos = DVec3::from(pos);
-                    let mut vel = DVec3::from(vel);
+                    let air = wind.filter(|_| c.wind > 0.).and_then(|w| {
+                        let anchor = p.position.project(origin(), 1_000_000., 0.001).ok()?;
+                        Some((w, DVec3::from(anchor.map(f64::from))))
+                    });
+                    let authored = |time: f64| {
+                        let (pos, vel) = trajectory(
+                            (spawn + c.offset).to_array(),
+                            initial.to_array(),
+                            c.acceleration.to_array(),
+                            c.drag,
+                            time,
+                        );
+                        (DVec3::from(pos), DVec3::from(vel))
+                    };
+                    let (mut pos, mut vel) = authored(t);
+                    if let Some((w, anchor)) = air {
+                        let scale = f64::from(p.scale);
+                        let born = now - t;
+                        let mut samples = 0;
+                        let (x, u) = carried(
+                            c.wind,
+                            t,
+                            c.wind_steps,
+                            |at| authored(at).0,
+                            |local, at| {
+                                samples += 1;
+                                let world = anchor + c.rotation * local * scale;
+                                let flow = w.rotation.inverse()
+                                    * w.field.sample(w.origin + w.rotation * world, born + at);
+                                c.rotation.inverse() * flow / scale
+                            },
+                        );
+                        self.stats.wind_samples += samples;
+                        pos += x;
+                        vel += u;
+                    }
                     let mut rgba = std::array::from_fn(|c| {
                         e.color_min[c]
                             + (e.color_max[c] - e.color_min[c]) * random(key, 20 + c as u64) as f32
@@ -496,6 +575,18 @@ impl Frame {
         self.tick = Some(tick);
     }
     pub fn inspect(&self) -> serde_json::Value {
-        json!({"stats":self.stats,"backend":"cpu_analytic_60hz","material_slots":self.materials.len(),"sample":self.samples.iter().take(16).map(|p|json!({"position":p.position,"velocity":p.velocity,"color":p.color,"size":p.size,"age":p.age})).collect::<Vec<_>>()})
+        // Mean position per emitter slot: where each plume is, for checks.
+        let mut slots = vec![(DVec3::ZERO, 0u32); self.materials.len()];
+        for p in &self.samples {
+            if let Some(slot) = slots.get_mut(p.material as usize) {
+                slot.0 += DVec3::from(p.position.map(f64::from));
+                slot.1 += 1;
+            }
+        }
+        let centroids: Vec<_> = slots
+            .iter()
+            .map(|(sum, n)| (*n > 0).then(|| (*sum / f64::from(*n)).to_array()))
+            .collect();
+        json!({"stats":self.stats,"backend":"cpu_analytic_60hz","material_slots":self.materials.len(),"slot_centroids":centroids,"sample":self.samples.iter().take(16).map(|p|json!({"position":p.position,"velocity":p.velocity,"color":p.color,"size":p.size,"age":p.age})).collect::<Vec<_>>()})
     }
 }
