@@ -174,6 +174,8 @@ impl Registry {
             .expect("native command names are valid");
         r.command("ignis.extensions", Arc::new(Extensions))
             .expect("native command names are valid");
+        r.command("ignis.threads", Arc::new(Threads))
+            .expect("native command names are valid");
         r
     }
 }
@@ -223,6 +225,34 @@ impl CommandKind for Registries {
             "influence": crate::influence::registry::registry().names(),
             "creature": crate::creature::registry::registry().names(),
         }))
+    }
+}
+
+/// `ignis.threads`: reads or sets how many threads the simulation tick
+/// splits its per-NPC work across. A speed setting only: the tick gives the
+/// same state on any count, so it is not recorded in replays or saves.
+struct Threads;
+impl CommandKind for Threads {
+    fn description(&self) -> &str {
+        "Read or set the simulation worker threads (0: one per core, 1: no parallelism); the tick result is identical on any count"
+    }
+    fn schema(&self) -> Value {
+        json!({"type": "object", "properties": {"threads": {"type": "integer", "minimum": 0, "maximum": 256,
+            "description": "0 for one per core; omit to only read"}}, "additionalProperties": false})
+    }
+    fn execute(&self, _: &mut Engine, params: &Value) -> Result<Value> {
+        let o = params.as_object().cloned().unwrap_or_default();
+        if o.keys().any(|k| k != "threads") {
+            return Err(invalid("ignis.threads takes only threads"));
+        }
+        if let Some(t) = o.get("threads") {
+            let t = t
+                .as_u64()
+                .filter(|t| *t <= 256)
+                .ok_or_else(|| invalid("threads: an integer 0..=256"))?;
+            crate::parallel::set_threads(t as usize);
+        }
+        Ok(crate::parallel::inspect())
     }
 }
 

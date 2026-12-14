@@ -1986,9 +1986,8 @@ impl Simulation {
                     relative_speed: None,
                     depth: 0,
                 };
-                let positions = self.influence_positions();
                 let bodies = self.influence_bodies(&[]);
-                let _ = self.resolve_influence(packet, &positions, &bodies, false);
+                let _ = self.resolve_influence(packet, &bodies, false);
             }
         }
         if f.kind == pg::DefenseKind::Parry
@@ -2486,10 +2485,9 @@ impl Simulation {
                             relative_speed: delivery.speed,
                             depth: 0,
                         };
-                        let positions = self.influence_positions();
                         let bodies = self.influence_bodies(&[]);
                         if let Ok(receipts) =
-                            self.resolve_influence(packet, &positions, &bodies, false)
+                            self.resolve_influence(packet, &bodies, false)
                         {
                             for r in receipts.iter().take(1) {
                                 applied +=

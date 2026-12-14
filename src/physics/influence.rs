@@ -115,6 +115,27 @@ impl Simulation {
             self.influence.adopt(HolderRef::Entity(id.to_string()), h);
         }
     }
+    /// One entry of `influence_positions`: the position of an entity holder.
+    pub(crate) fn influence_position(&self, id: &str) -> Option<Vec3> {
+        let c = self.influence.compiled.as_ref()?;
+        let holder = c.entity_holder(id).is_some()
+            || self
+                .influence
+                .holders
+                .contains_key(&HolderRef::Entity(id.to_string()));
+        if !holder {
+            return None;
+        }
+        if let Some(handle) = self.handles.get(id) {
+            let t = self.bodies[*handle].translation();
+            return Some(Vec3::new(t.x, t.y, t.z));
+        }
+        self.scene
+            .entities
+            .iter()
+            .find(|e| e.id == id)
+            .map(|e| Vec3::from(e.transform.position))
+    }
     pub(crate) fn influence_positions(&self) -> BTreeMap<String, Vec3> {
         let mut out = BTreeMap::new();
         let Some(c) = self.influence.compiled.as_ref() else {
@@ -251,18 +272,25 @@ impl Simulation {
     pub(crate) fn resolve_influence(
         &mut self,
         packet: Packet,
-        positions: &BTreeMap<String, Vec3>,
         bodies: &BTreeMap<String, (Vec3, Vec<String>, f32)>,
         dry_run: bool,
     ) -> crate::model::Result<Vec<inf::Receipt>> {
         let mut queue = vec![packet];
         let mut receipts = Vec::new();
         while let Some(p) = queue.pop() {
+            // A packet reads the position of its own target only: look that one
+            // up instead of building every holder's position per packet.
+            let mut positions = BTreeMap::new();
+            if let HolderRef::Entity(id) = &p.target
+                && let Some(at) = self.influence_position(id)
+            {
+                positions.insert(id.clone(), at);
+            }
             let mut store = SimStore {
                 scene: &self.scene,
                 actors: &self.actors,
                 vitality: &mut self.vitality,
-                entity_positions: positions,
+                entity_positions: &positions,
                 bodies,
             };
             let (receipt, reflected) =
@@ -492,7 +520,7 @@ impl Simulation {
             // Emitted packets were validated with the document; a failure here is a
             // budget or a vanished target and is only counted.
             if self
-                .resolve_influence(packet, &positions, &bodies, false)
+                .resolve_influence(packet, &bodies, false)
                 .is_err()
             {
                 self.influence.dropped_packets += 1;
@@ -585,11 +613,10 @@ impl Simulation {
             relative_speed: spec.relative_speed,
             depth: 0,
         };
-        let positions = self.influence_positions();
         if !dry_run {
             self.influence.explicit_total += 1;
         }
-        let receipts = self.resolve_influence(packet, &positions, &bodies, dry_run)?;
+        let receipts = self.resolve_influence(packet, &bodies, dry_run)?;
         Ok(json!({"receipts":receipts,"bars":self.inspect_influence_bars(Some(&spec.target))}))
     }
 
@@ -638,11 +665,10 @@ impl Simulation {
         let Some(packet) = self.emit(&firing, &bodies) else {
             return Ok(json!({"receipts":[],"note":"emitter produced no positive component"}));
         };
-        let positions = self.influence_positions();
         if !dry_run {
             self.influence.explicit_total += 1;
         }
-        let receipts = self.resolve_influence(packet, &positions, &bodies, dry_run)?;
+        let receipts = self.resolve_influence(packet, &bodies, dry_run)?;
         Ok(json!({"receipts":receipts,"bars":self.inspect_influence_bars(Some(target))}))
     }
 

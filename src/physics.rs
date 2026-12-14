@@ -94,7 +94,6 @@ pub struct Simulation {
     pub mobility: crate::mobility::Runtime,
     pub character_controllers: BTreeMap<String, crate::character_controller::State>,
     ground_motors: BTreeMap<String, rapier3d::control::KinematicCharacterController>,
-    character_collisions: Vec<rapier3d::control::CharacterCollision>,
     pub npcs: BTreeMap<String, crate::perception::NpcState>,
     pub actors: crate::targeting::Catalog,
     pub population: crate::population::State,
@@ -177,7 +176,6 @@ impl Simulation {
             mobility: crate::mobility::Runtime::new(scene),
             character_controllers: BTreeMap::new(),
             ground_motors: BTreeMap::new(),
-            character_collisions: Vec::new(),
             triggers,
             patrol_routes,
             patrols,
@@ -351,9 +349,6 @@ impl Simulation {
             self.colliders[collider].compute_aabb(),
         );
         if let Some(config) = e.character_controller {
-            if self.character_collisions.capacity() < 20 {
-                self.character_collisions.reserve_exact(20);
-            }
             let instance = self
                 .actors
                 .entity_reference(index)
@@ -1121,40 +1116,68 @@ impl Simulation {
                 .set_aabb(&params, handle, collider.compute_aabb());
         }
         let gravity_factors = self.program_gravity();
-        // All movement queries see the same pre-physics positions, including other characters.
-        for (id, state) in &mut self.character_controllers {
-            if !state.active || state.airborne {
-                continue;
-            }
-            let body_handle = self.handles[id];
-            let body = &self.bodies[body_handle];
-            let collider = &self.colliders[body.colliders()[0]];
-            let config = self.scene.entities[state.entity_index as usize]
+        // All movement queries see the same pre-physics positions, including other
+        // characters, so every character's query runs in parallel; the results are
+        // then written in id order, the same on any thread count.
+        let work: Vec<&String> = self
+            .character_controllers
+            .iter()
+            .filter(|(id, state)| {
+                state.active
+                    && !state.airborne
+                    && !gravity_factors.get(*id).is_some_and(|f| f.is_nan())
+            })
+            .map(|(id, _)| id)
+            .collect();
+        // Only the fields the queries read: the simulation as a whole is not Sync.
+        let (controllers, handles, bodies, colliders, scene, motors) = (
+            &self.character_controllers,
+            &self.handles,
+            &self.bodies,
+            &self.colliders,
+            &self.scene,
+            &self.ground_motors,
+        );
+        let (held, broad, dispatcher, earthwork) = (
+            &self.mechanics.contact_filter,
+            &self.broad,
+            self.narrow.query_dispatcher(),
+            &self.earthwork,
+        );
+        let planet = self.planet.as_ref().map(|w| {
+            (
+                w.config.document.radius(),
+                w.config.document.surface_gravity_mps2,
+                w.actor_pose.altitude_meters,
+            )
+        });
+        let moves = crate::parallel::map(&work, |id| {
+            let state = &controllers[*id];
+            let body_handle = handles[*id];
+            let body = &bodies[body_handle];
+            let collider = &colliders[body.colliders()[0]];
+            let config = scene.entities[state.entity_index as usize]
                 .character_controller
                 .unwrap();
-            let controller = &self.ground_motors[id];
-            let gravity = self.planet.as_ref().map_or(config.gravity, |w| {
-                let r = w.config.document.radius();
-                (w.config.document.surface_gravity_mps2
-                    * (r / (r + w.actor_pose.altitude_meters)).powi(2)) as f32
+            let controller = &motors[*id];
+            let gravity = planet.map_or(config.gravity, |(r, g, altitude)| {
+                (g * (r / (r + altitude)).powi(2)) as f32
             });
-            let factor = gravity_factors.get(id).copied().unwrap_or(1.);
-            if factor.is_nan() {
-                continue;
-            }
-            state.vertical_velocity = (state.vertical_velocity - gravity * factor * FIXED_DT)
+            let factor = gravity_factors.get(*id).copied().unwrap_or(1.);
+            let vertical_velocity = (state.vertical_velocity - gravity * factor * FIXED_DT)
                 .max(-config.max_fall_speed * factor);
             // Earthwork water: lift toward floating, drag, slower steps, current.
+            let mut vertical_velocity = vertical_velocity;
             let mut walk = [state.requested_velocity[0], state.requested_velocity[1]];
             let centre = body.translation();
             let centre = glam::Vec3::new(centre.x, centre.y, centre.z);
             let half = collider.compute_aabb().half_extents().y.max(0.05);
-            if let Some((top, _, flow, m)) = self.earthwork.water_at(centre) {
+            if let Some((top, _, flow, m)) = earthwork.water_at(centre) {
                 let fraction = ((top - (centre.y - half)) / (2. * half)).clamp(0., 1.);
                 if fraction > 0. {
                     let lift = gravity * factor * fraction / m.character_float.max(0.05);
                     let drag = (-m.drag_coefficient * 3. * fraction * FIXED_DT).exp();
-                    state.vertical_velocity = (state.vertical_velocity + lift * FIXED_DT) * drag;
+                    vertical_velocity = (vertical_velocity + lift * FIXED_DT) * drag;
                     let slow = 1. - m.character_slow * fraction;
                     walk = [
                         walk[0] * slow + flow.x * fraction,
@@ -1162,10 +1185,9 @@ impl Simulation {
                     ];
                 }
             }
-            let desired = vector![walk[0], state.vertical_velocity, walk[1]] * FIXED_DT;
-            self.character_collisions.clear();
+            let desired = vector![walk[0], vertical_velocity, walk[1]] * FIXED_DT;
+            let mut collisions = Vec::new();
             let own = body.colliders().first().copied();
-            let held = &self.mechanics.contact_filter;
             let enabled = |h: ColliderHandle, c: &Collider| {
                 c.is_enabled() && own.is_none_or(|o| !held.excludes(o, h))
             };
@@ -1176,24 +1198,31 @@ impl Simulation {
                 .predicate(&enabled);
             let movement = controller.move_shape(
                 FIXED_DT,
-                &self.broad.as_query_pipeline(
-                    &crate::character_cast::StableContacts(
-                        self.narrow.query_dispatcher(),
-                        self.planet.is_some(),
-                    ),
-                    &self.bodies,
-                    &self.colliders,
+                &broad.as_query_pipeline(
+                    &crate::character_cast::StableContacts(dispatcher, planet.is_some()),
+                    bodies,
+                    colliders,
                     filter,
                 ),
                 collider.shape(),
                 body.position(),
                 desired,
                 |collision| {
-                    if self.character_collisions.len() < 20 {
-                        self.character_collisions.push(collision);
+                    if collisions.len() < 20 {
+                        collisions.push(collision);
                     }
                 },
             );
+            (vertical_velocity, desired, movement, collisions)
+        });
+        let work: Vec<String> = work.into_iter().cloned().collect();
+        for (id, (vertical_velocity, desired, movement, collisions)) in work.iter().zip(moves) {
+            let state = self.character_controllers.get_mut(id).unwrap();
+            let body_handle = self.handles[id];
+            let config = self.scene.entities[state.entity_index as usize]
+                .character_controller
+                .unwrap();
+            state.vertical_velocity = vertical_velocity;
             state.grounded = movement.grounded;
             state.sliding = movement.is_sliding_down_slope;
             if state.grounded {
@@ -1201,13 +1230,26 @@ impl Simulation {
             }
             state.desired_translation = desired.into();
             state.corrected_translation = movement.translation.into();
-            state.collisions = self.character_collisions.len() as u8;
+            state.collisions = collisions.len() as u8;
+            let body = &self.bodies[body_handle];
             let next = *body.translation() + movement.translation;
             if config.push_dynamic_bodies {
+                let own = body.colliders().first().copied();
+                let collider = &self.colliders[body.colliders()[0]];
+                let groups = collider.collision_groups();
                 let shape = collider.shared_shape().clone();
+                let held = &self.mechanics.contact_filter;
+                let enabled = |h: ColliderHandle, c: &Collider| {
+                    c.is_enabled() && own.is_none_or(|o| !held.excludes(o, h))
+                };
+                let filter = QueryFilter::default()
+                    .exclude_rigid_body(body_handle)
+                    .exclude_sensors()
+                    .groups(groups)
+                    .predicate(&enabled);
                 // Unit-density reference mass, independent of kinematic inverse mass (zero).
                 let mass = shape.mass_properties(1.).mass();
-                controller.solve_character_collision_impulses(
+                self.ground_motors[id].solve_character_collision_impulses(
                     FIXED_DT,
                     &mut self.broad.as_query_pipeline_mut(
                         &crate::character_cast::StableContacts(
@@ -1220,7 +1262,7 @@ impl Simulation {
                     ),
                     shape.as_ref(),
                     mass,
-                    &self.character_collisions,
+                    &collisions,
                 );
             }
             self.bodies[body_handle].set_next_kinematic_translation(next);
