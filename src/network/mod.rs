@@ -4,6 +4,7 @@ pub mod content;
 pub mod controls;
 pub mod host;
 pub mod presentation;
+pub mod interpolation;
 pub mod prediction;
 pub mod protocol;
 pub mod relevance;
