@@ -3,6 +3,9 @@ use crate::model::{BodyKind, Entity, Result, invalid};
 use rapier3d::control::{CharacterAutostep, CharacterLength, KinematicCharacterController};
 use serde::{Deserialize, Serialize};
 
+/// Scene that may carry `pass_through_characters`.
+pub const PASS_THROUGH_SCENE_VERSION: u32 = 155;
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, schemars::JsonSchema, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
@@ -14,6 +17,11 @@ pub struct Config {
     pub gravity: f32,
     pub max_fall_speed: f32,
     pub push_dynamic_bodies: bool,
+    /// Moves through other characters (players and NPCs with a controller)
+    /// instead of being blocked by them, as players do in a crowded raid.
+    /// Others without it are still blocked by this one.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub pass_through_characters: bool,
 }
 impl Default for Config {
     fn default() -> Self {
@@ -26,6 +34,7 @@ impl Default for Config {
             gravity: 9.81,
             max_fall_speed: 50.,
             push_dynamic_bodies: false,
+            pass_through_characters: false,
         }
     }
 }
@@ -78,6 +87,11 @@ impl Config {
             return Err(invalid(
                 "Invalid character controller slope/step/snap/offset/gravity/fall limits",
             ));
+        }
+        if self.pass_through_characters && version < PASS_THROUGH_SCENE_VERSION {
+            return Err(invalid(format!(
+                "Character controller pass_through_characters requires scene{PASS_THROUGH_SCENE_VERSION}"
+            )));
         }
         Ok(())
     }
