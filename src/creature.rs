@@ -9,6 +9,7 @@
 //! never moves a body and never feeds simulation.
 pub mod behaviors;
 pub mod gltf;
+pub mod groom;
 pub mod proportions;
 pub mod registry;
 pub mod runtime;
@@ -582,6 +583,14 @@ pub enum Operation {
         id: String,
         asset: String,
         proportions: proportions::Proportions,
+    },
+    /// Grow hair strands (scalp, brows, lashes, beard) on a rigged body
+    /// asset. Writes a hair asset rigged like the body; attach it to the
+    /// creature (`attachments`) with any bone.
+    Groom {
+        body: String,
+        asset: String,
+        groom: groom::Groom,
     },
     /// Last presentation state of an actor: gaits, phase, planted supports.
     Report {
