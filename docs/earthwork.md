@@ -17,7 +17,7 @@ terrain). Shallow water flows over the sites (roadmap step 4).
 
 | Field | Meaning |
 | --- | --- |
-| `materials[]` | `id`, `color` (linear), `density` kg/m³, `repose_degrees` (≥ 89.9: never slides), `hardness` 0..1 (a dig with lower `strength` stops at it), `broken` (material a fracture turns it into), `swell` (volume factor when broken), `roughness`, `friction` (scene 152: bodies on the exposed material use the lower of this and their own friction; none keeps 0.8), `surface` (scene 149: `grain` 0..1, `size_m` 0.02..10, `stones` 0..1; see [Surface detail](#surface-detail)) |
+| `materials[]` | `id`, `color` (linear), `density` kg/m³, `repose_degrees` (≥ 89.9: never slides), `hardness` 0..1 (a dig with lower `strength` stops at it), `broken` (material a fracture turns it into), `swell` (volume factor when broken), `roughness`, `resistance_kpa` (scene 153: what a contact tool must press with to cut it, and its work per volume; none is 100; see [Contact tools](#contact-tools)), `friction` (scene 152: bodies on the exposed material use the lower of this and their own friction; none keeps 0.8), `surface` (scene 149: `grain` 0..1, `size_m` 0.02..10, `stones` 0..1; see [Surface detail](#surface-detail)) |
 | `sites[]` | `id`, `origin` (corner and floor height), `cell_size` 0.1..4 m, `cells` [x, z] 2..512, `layers[]` bottom first (`material`, `thickness`, optional `noise` amplitude, wavelength, seed, octaves), `walls` (draw strata on the site edges), `chunks` (edited chunks, written by the engine), `water` (water depth of wet chunks, written by the engine) |
 | `settle_budget` | Columns relaxed per tick over all sites (1000..2,000,000, default 40,000) |
 | `chunk_budget` | Chunks remeshed and recollided per tick (default 24) |
@@ -178,6 +178,29 @@ vehicle) or a mechanics body by ID. Each tick its body moved at least
 | `capacity_m3` | Digging stops when the load reaches it; `unload` empties it |
 | `min_speed` | m/s the body must move for the tool to work |
 | `heading` | `body` (turns with the body: machines, vehicles) or `motion` (faces the way the body moves: characters, whose bodies do not turn) |
+| `contact` | Scene 153: the tool works by force instead of by reach (below) |
+
+### Contact tools
+
+With `contact: true` a tool cuts only what its body presses hard enough, and
+cutting costs the body work:
+
+- Each tick the contact force between the body and the ground, over the
+  shape's footprint, gives a pressure. The tool works only when it reaches the
+  `resistance_kpa` of the material exposed under the shape (100 kPa when the
+  material sets none: loose soil; clay ~300; soft rock thousands).
+- The work of cutting, resistance × volume cut (1 kPa = 1 kJ/m³), comes out of
+  the body's motion as a force against it, never more than stops it. A pile a
+  blade pushes ahead costs only its sliding friction once it was cut.
+- So a machine with too little force or traction stalls in hard ground, and a
+  weak press does not cut at all; the static rule (pressure ≥ resistance) and
+  the work rule agree: a steady push cuts when force > resistance × area.
+- The body must collide with the ground (it presses on it), and the shape
+  must reach past the body's colliders by at least a cell on every side: the
+  ground under a narrower cut is interpolated from the uncut cells around it,
+  so the body stays on it.
+- `inspect` gives each contact tool's last `pressure_kpa` and `resisting_n`
+  (the cutting force, averaged over about 10 ticks).
 
 A `push` or `level` tool on a body that stands on the ground it cuts needs its
 shape's bottom at or above the body's feet: lower, the body drops into its own
@@ -246,6 +269,8 @@ Release build, Apple M-series, `inspect_performance` and profiled `capture`
 | Scene dynamic boxes (0.8 m) with density 600, 900 and 2600 kg/m³ and none, in a 2.3 m pond | wood settles with its centre 0.02–0.04 m under the surface (0.08 expected), ice 0.36 (0.32), stone on the bottom, the box without density on the surface |
 | A character walking with a blade (`push`, `heading: motion`, bottom at its feet) in six directions | walks 3.7–4.0 m/s every way, as without the tool; with the blade facing a fixed direction it stalled in all but one |
 | A character walking with a dig tool (box 1.0×0.6×1.2 m under its feet), capacity 3 m³ | fills 3.09 m³ in under a second and stops; `unload` returns it, volume conserved |
+| Contact `dig` tool (0.8×0.6 m edge) pressed down by a slider motor at 0.3 m/s into soil of 100 kPa | 80 kN cuts at 0.25 m/s (1.75 m³ in 6 s); 30 kN (63 kPa) does not cut; with 1000 kPa soil 80 kN does not cut |
+| 800 kg four-wheeled machine with a welded 2.6 m blade (contact `push`, cut level at the blade's edge), wheels driven at 2.5 m/s | soil of 20 kPa: the blade rides on it, 1.6 m/s; 5 kPa: cuts and slows from 0.6 to 0.2 m/s as the pile grows; 1 kPa: 0.4–0.8 m/s |
 | 1000 granular stones falling on a site | granular 17.6 ms peak tick; with `absorb` the tick falls to 7 ms by 8 s; with `max_moving_stones: 300` the peak is 5 ms and 0.24 ms by 8 s |
 
 ## Limits and next
@@ -260,5 +285,12 @@ Release build, Apple M-series, `inspect_performance` and profiled `capture`
   ground itself.
 - Surface detail is procedural (no image textures); water is flat colour.
 - Water has no waves or foam; erosion carries one material per column.
-- A tool works by shape, not by contact force: it does not slow its body or
-  push back on it.
+- A native checkpoint taken while a tool cuts under a body that stands on
+  the ground continues identically for two ticks, then drifts (a 5 kPa
+  dozer: 1.5 cm after 25 ticks): the ground colliders rebuilt after the
+  cut are not yet reproduced bit for bit. With no cut in progress it is
+  identical. This was so before contact tools.
+- A tool without `contact` works by shape alone: it does not slow its body.
+  A contact tool's work counts what it cuts (a leveller's cut that fills its
+  own low ground costs nothing), and its pressure is taken over the whole
+  footprint.
