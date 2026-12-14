@@ -201,6 +201,39 @@ O que as medidas mostram:
   - posições relativas ao chunk em 16 bits: com deltas em varint, a posição absoluta só vai no
     nascimento.
 
+### Item 5: deixas e projéteis por interesse (14 de dezembro de 2026)
+
+- **Log da simulação:**
+  - o registro de deixas passou de 256 para 2048;
+  - o limite de 128 deixas tocando ao mesmo tempo agora só vale para as partículas que o host
+    desenha (as mais novas) e não descarta mais deixas;
+  - uma deixa conta como perdida se sai do registro ainda tocando.
+- **Quadro do mundo:** guarda todas as deixas do registro, e projéteis até 4096. O teto de 256
+  deixas passou a valer por visão de cliente. O quadro sem relevância manda as 256 mais novas.
+- **Visão do cliente:**
+  - só as deixas e os projéteis no raio entram;
+  - acima do teto ou do orçamento, ficam os mais perto do cliente: as deixas dele e da luta em que
+    ele está;
+  - não há um id de participante na deixa replicada, então a prioridade é pela distância.
+- **Delta de deixas (protocolo 11):**
+  - antes, cada quadro repetia todas as deixas da janela, que é de 60 ticks depois do fim;
+  - agora o delta só leva as deixas mais novas que a base, e o cliente mantém as da base enquanto
+    estão na janela;
+  - o tick da deixa vai relativo ao tick do quadro.
+- **Raid com deixas:** `world-boss-raid` ganhou deixas de golpe nos programas `hit` e
+  `golpe_chefe`, então o medidor mede uma luta com efeitos.
+
+| Raid com deixas, 600 clientes, medidor | Antes do delta de deixas | Depois |
+| --- | --- | --- |
+| Deixas no quadro do mundo | até 293 (o antigo teto global cortava em 256) | até 293 |
+| Deixas por visão | 168 | 168 |
+| Banda por cliente, com relevância | 23,8 KB/s | 6,9 KB/s |
+| Banda por cliente, mundo inteiro | 32,4 KB/s | 8,6 KB/s |
+| Upload do host | 14,3 MB/s | 4,1 MB/s |
+
+Com 2 clientes QUIC reais, o resultado foi 7,5 KB/s por link, com as deixas chegando e ficando na
+janela.
+
 Medir sem rede pelo MCP tem uma ressalva: em modo contínuo (host ligado), a resposta de `step`
 traz o `snapshot` inteiro em JSON, e isso custa mais que o tick.
 

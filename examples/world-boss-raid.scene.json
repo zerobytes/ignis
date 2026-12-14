@@ -15846,6 +15846,28 @@
      "hit"
     ]
    }
+  ],
+  "cues": [
+   {
+    "id": "golpe",
+    "on": {
+     "event": "delivered",
+     "program": "hit",
+     "stage": "alvo"
+    },
+    "at": "actor",
+    "animation": "golpe"
+   },
+   {
+    "id": "golpe_chefe",
+    "on": {
+     "event": "delivered",
+     "program": "golpe_chefe",
+     "stage": "alvo"
+    },
+    "at": "actor",
+    "animation": "tremer_camera"
+   }
   ]
  },
  "entities": [

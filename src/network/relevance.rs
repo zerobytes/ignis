@@ -10,7 +10,7 @@
 //! state the client already has. Its priority keeps growing until it is sent. Deltas are taken
 //! against the last view the client confirmed, so a lost datagram only means those actors are
 //! sent again.
-use super::replica::{Actor, Frame};
+use super::replica::{Actor, Frame, MAX_CUES};
 use crate::model::{Result, invalid};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -266,13 +266,28 @@ impl Interest {
             projectiles.sort_unstable_by_key(|p| p.execution);
         }
         budget = budget.saturating_sub(projectiles.len() * 16);
-        let cues: Vec<_> = frame
+        // Cues near the client, the nearest first when over the per-client
+        // cap or budget (its own and its fight's cues are the nearest).
+        let mut cues: Vec<_> = frame
             .cues
             .iter()
             .filter(|c| near(c.millimeters))
-            .take(budget / 24)
             .copied()
             .collect();
+        let keep = (budget / 24).min(MAX_CUES);
+        if cues.len() > keep {
+            if let Some(c) = center {
+                cues.sort_by(|a, b| {
+                    distance(a.millimeters, c)
+                        .total_cmp(&distance(b.millimeters, c))
+                        .then(b.sequence.cmp(&a.sequence))
+                });
+            } else {
+                cues.reverse();
+            }
+            cues.truncate(keep);
+            cues.sort_unstable_by_key(|c| c.sequence);
+        }
         let view = Arc::new(Frame {
             avatars,
             world: frame.world,
@@ -319,6 +334,9 @@ fn estimate_frames() -> u32 {
     30
 }
 
+/// Bytes, (actors, cues, projectiles) shown and deferred updates of one view.
+type Sample = (usize, (usize, usize, usize), usize);
+
 /// `ignis.replication_estimate`: steps the world snapshot by snapshot and
 /// encodes, for every player in the scene, what a connected client would be
 /// sent: the whole world (no relevance) and its own view (with relevance).
@@ -354,6 +372,8 @@ impl crate::extensions::CommandKind for Estimate {
         let (mut whole, mut whole_full) = (0usize, 0usize);
         let (mut views, mut view_max, mut view_full) = (0usize, 0usize, 0usize);
         let (mut shown, mut deferred, mut samples) = (0usize, 0usize, 0usize);
+        let (mut view_cues, mut view_projectiles) = (0usize, 0usize);
+        let (mut world_cues, mut world_projectiles) = (0usize, 0usize);
         let mut capture = std::time::Duration::ZERO;
         let mut encode = std::time::Duration::ZERO;
         for f in 0..p.frames {
@@ -371,12 +391,14 @@ impl crate::extensions::CommandKind for Estimate {
             } else {
                 whole += size;
             }
+            world_cues = world_cues.max(frame.cues.len());
+            world_projectiles = world_projectiles.max(frame.projectiles.len());
             let always = always_ids(&config, &frame);
             for a in frame.actors.iter().filter(|a| a.appearance.player) {
                 clients.entry(a.id).or_default();
             }
             let mut list: Vec<_> = clients.iter_mut().collect();
-            let sizes: Vec<Result<(usize, usize, usize)>> = pool.install(|| {
+            let sizes: Vec<Result<Sample>> = pool.install(|| {
                 use rayon::prelude::*;
                 list.par_iter_mut()
                     .map(|(id, (interest, last))| {
@@ -386,7 +408,7 @@ impl crate::extensions::CommandKind for Estimate {
                             .map_err(|e| invalid(e.to_string()))?
                             .data
                             .len();
-                        let shown = view.actors.len();
+                        let shown = (view.actors.len(), view.cues.len(), view.projectiles.len());
                         *last = Some(view);
                         Ok((bytes, shown, interest.deferred))
                     })
@@ -399,7 +421,9 @@ impl crate::extensions::CommandKind for Estimate {
                 } else {
                     views += bytes;
                     view_max = view_max.max(bytes);
-                    shown += seen;
+                    shown += seen.0;
+                    view_cues += seen.1;
+                    view_projectiles += seen.2;
                     deferred += waiting;
                     samples += 1;
                 }
@@ -418,6 +442,8 @@ impl crate::extensions::CommandKind for Estimate {
             "relevance": config,
             "whole_world": {
                 "full_frame_bytes": whole_full,
+                "cues_max": world_cues,
+                "projectiles_max": world_projectiles,
                 "bytes_per_second_per_client": whole_rate.round(),
                 "host_bytes_per_second": (whole_rate * n as f64).round(),
             },
@@ -427,6 +453,8 @@ impl crate::extensions::CommandKind for Estimate {
                 "largest_frame_bytes": view_max,
                 "host_bytes_per_second": (per_client * n as f64).round(),
                 "actors_in_view_mean": (shown as f64 / samples.max(1) as f64).round(),
+                "cues_in_view_mean": (view_cues as f64 / samples.max(1) as f64 * 10.).round() / 10.,
+                "projectiles_in_view_mean": (view_projectiles as f64 / samples.max(1) as f64 * 10.).round() / 10.,
                 "deferred_updates_mean": (deferred as f64 / samples.max(1) as f64 * 10.).round() / 10.,
             },
             "host_ms_per_snapshot": {
