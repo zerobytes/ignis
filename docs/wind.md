@@ -5,6 +5,65 @@ velocity field, in meters/second, evaluated at a position and simulation time.
 Free meshes carry their own momentum and orientation; no prescribed flight
 paths, random per-frame pushes or sinusoidal replacement of rigid motion.
 
+## One world wind
+
+Each world has exactly one wind: the scene's `wind` document (`Scene::wind`,
+`Wind1`). Its field and the clock `tick * FIXED_DT` serve every consumer:
+
+- **Simulation**: free aerodynamic bodies and the botanical XPBD opt-in sample
+  `Simulation::wind.field` (an `Arc<CompiledField>` compiled at reset).
+- **Planet**: the planet environment no longer carries a field. Since
+  environment version 3, `environment.wind` holds only `origin` (the tangent
+  frame whose local coordinates the world field uses on that planet) and
+  `grass_response`. A version 1 or 2 file with `wind.field` is refused with a
+  migration message; `scripts/migrate_planet_wind.py ENV SCENE` moves the
+  field into the scene and bumps both versions. Groundcover masks are keyed on
+  the environment, so run `PreparePlanetGroundcover` again after migrating.
+  The groundcover bend envelope no longer depends on the field: it uses the
+  response's saturation (`wind::grid::GRASS_BEND_LIMIT`, 0.45 m per metre of
+  blade height), so later wind edits never stale a prepared mask. A planet
+  without `environment.wind` has no frame for the field: its grass stays
+  still and `inspect` says so.
+- **Network**: the field replicates inside the visual content (content
+  version 19); clients evaluate it on the replicated tick, so no samples go on
+  the wire. Free aerodynamic bodies are still refused by the authority: their
+  rigid poses would need a replicated pose stream the replica does not carry.
+- **Rendering**: the world wind GPU grid below.
+
+`Wind replace` works in the planet runtime too (paused); the reset re-enables
+the planet with the new world wind. Botanical LODs stay on while free bodies
+fly: aerodynamic overlays find their draws by instance id, and free bodies
+cannot be botanical parts.
+
+### GPU wind grid
+
+Every frame the renderer samples the world wind on a fixed grid around the
+camera (`src/wind/grid.rs`) and uploads it as a shared resource
+(`src/render_wind.rs`, `src/render_wind.wgsl`):
+
+- 64 x 4 x 64 cells, 6 m apart horizontally (378 m across, past the farthest
+  grass) and 8 m vertically, layers centred on the camera height; the corner
+  snaps to whole cells so a moving camera keeps sampling the same points.
+- Velocities in the render frame (simulation local coordinates; the current
+  anchor on a planet), `vec4<f32>` each: 256 KiB plus a 48 B uniform.
+- Rows are sampled in parallel on the CPU, deterministically; a frame with the
+  same field, time, placement and corner reuses the upload. A calm world
+  (default field) uploads an inactive grid and samples nothing.
+
+Consumers add `render_wind::layout` as bind group 2 (`render_wind::GROUP`),
+prepend `render_wind::SOURCE` to their shader and call `wind_at(position)`
+(trilinear, clamped to the grid edge, zero without wind). The layout is fixed
+and every consumer declares its pipelines in its own warmup, so no pipeline is
+compiled in play. Planet grass is the first consumer: `field_bend` reads the
+grid at the blade root, rotates it into the grass frame and applies the
+saturated response `s r / (1 + s^2 r / 0.45)` per horizontal unit vector.
+
+`wind inspect` reports `clock_seconds` and `gpu_grid` (shape, spacing,
+extent, sample count, GPU bytes, field terms per frame and whether the grid is
+active and where it is placed). Renderer diagnostics (`capture` with
+`profile`) report `world_wind`: corner, refreshes, reuses, field terms and the
+last sampling time in milliseconds.
+
 ## Model and alternatives (before implementation)
 
 A global Navier–Stokes discretization would require a spatial resolution,
@@ -77,7 +136,7 @@ this backend; numerically unrepresentable extruded collision hulls are rejected.
   Contact cost still scales with active bodies; no forest-scale physics claim.
 - Persist authoring in a versioned scene component, reset it through ordinary
   edits/undo, replay from initial primaries, and preserve live body primaries in
-  native/portable saves. Refuse planetary/network adapters until integrated.
+  native/portable saves. The network authority still refuses free bodies.
 - All controls leave through the shared typed dispatcher/MCP, including the
   editor. Automated numerical/integration evidence and human acceptance differ.
 
@@ -121,9 +180,9 @@ enabled. Three barycentric points integrate degree-two functions exactly, but
 nonlinear airflow loads are still quadrature approximations.
 
 `Scene116`, `replay126`, `Wind1`; native checkpoint3 and portable PSV1 retain
-their outer envelopes with the new scene contract. Local mesh/physics
-coordinates remain those of the ordinary scene; this is not a planet-centered
-wind implementation. The diagnostic `sample` command admits finite positions
+their outer envelopes with the new scene contract. Field coordinates are the
+ordinary scene's local coordinates, or the planet environment's wind frame
+in the planet runtime (see "One world wind"). The diagnostic `sample` command admits finite positions
 within +/-1,000,000 meters and a finite simulation time. A conservative global
 speed envelope must fit 300 m/s; invalid fields are rejected, never clipped.
 This numerical domain does not establish a compressible/transonic model.

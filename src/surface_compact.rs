@@ -77,7 +77,13 @@ fn pipelines(
         let shader = crate::render_pipelines::shader(device, wgpu::ShaderModuleDescriptor {
             label: Some("early stable surface selection"),
             source: wgpu::ShaderSource::Wgsl(
-                format!("{}\n{}", header, include_str!("surface_compact.wgsl")).into(),
+                format!(
+                    "{}\n{}\n{}",
+                    crate::render_wind::SOURCE,
+                    header,
+                    include_str!("surface_compact.wgsl")
+                )
+                .into(),
             ),
         });
         let pipeline_layout = crate::render_pipelines::pipeline_layout(device, &wgpu::PipelineLayoutDescriptor {

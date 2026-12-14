@@ -609,6 +609,8 @@ pub struct Renderer {
     particles: crate::render_particles::Gpu,
     earthwork: crate::render_earthwork::Gpu,
     surface_field: Option<crate::surface_field::Gpu>,
+    /// The world wind grid every wind-bent pipeline reads (group 2).
+    wind: crate::render_wind::Gpu,
     planet_grass: Option<(
         [u8; 32],
         crate::planet::grass::Config,
@@ -672,6 +674,16 @@ pub struct Renderer {
     mesh_capacity: usize,
     mesh_vertices: Vec<Vertex>,
     depth: Option<(u32, u32, wgpu::TextureView, bool)>,
+}
+
+/// The process's one wgpu instance. Devices of separate instances share
+/// ids, and wgpu compares devices by id, so per-device registries
+/// (`render_pipelines::of`) need every renderer on the same instance.
+pub fn instance() -> wgpu::Instance {
+    static INSTANCE: std::sync::OnceLock<wgpu::Instance> = std::sync::OnceLock::new();
+    INSTANCE
+        .get_or_init(|| wgpu::Instance::new(&Default::default()))
+        .clone()
 }
 
 impl Renderer {
@@ -1101,6 +1113,7 @@ impl Renderer {
             particles,
             earthwork: Default::default(),
             surface_field: None,
+            wind: crate::render_wind::Gpu::new(&device),
             planet_grass: None,
             mesh_proxy: None,
             generic_lod: Some(Default::default()),
@@ -1395,7 +1408,7 @@ impl Renderer {
     }
     pub fn info(&self) -> serde_json::Value {
         let info = self.adapter.get_info();
-        serde_json::json!({"camera_depth":self.camera_depth,"name":info.name,"backend":format!("{:?}",info.backend),"device_type":format!("{:?}",info.device_type),"environment_preparation":self.environment.stats(),"distant_selection":self.distant.stats,"mesh_lods":self.distant.lods.stats,"plant_representations":self.plant_representations.as_ref().map(|p|&p.stats),"generated_lods":self.generated_lods.as_ref().map(|g|&g.stats),"generic_lod":self.generic_lod.as_ref().map(|g|&g.stats),"instancing":self.instanced.stats,"collective_lod":self.collective.as_ref().map(|g|&g.stats),"object_impostor":self.object_impostor_info(),"planet_grass":self.planet_grass.as_ref().map(|(_,_,g)|&g.stats),"visibility":self.visibility.stats,"occlusion":self.instanced.occlusion.stats,"regional_visibility":self.instanced.regions.stats,"device_limits":{"max_buffer_bytes":self.device.limits().max_buffer_size,"max_material_binding_bytes":self.device.limits().max_storage_buffer_binding_size},"selection_outline":self.outline.info(),"atmospheric_edges":self.atmosphere_edges.info(),"screen_occlusion":self.screen_occlusion.info(),"world_ambient":self.world_ambient.stats,"transparency":self.transparency.info(),"particles":self.particles.inspect(),"pipelines":self.pipelines.report(),"effects":self.effects.info(),"earthwork":self.earthwork.stats,"shadow_cache":{"enabled":self.shadow_cache_enabled,"eligible":self.shadow_cache_eligible,"renders":self.shadow_renders,"hits":self.shadow_cache_hits,"dynamic_passes":self.shadow_dynamic_passes,"extra_depth_bytes":self.shadow_static.as_ref().map_or(0,|(size,_)|u64::from(*size)*u64::from(*size)*4)},"procedural_materials":{"storage_bytes":self.procedural_buffer.size(),"texture_bytes":self.fixed_materials.bytes,"texture_uploads":self.fixed_materials.uploads,"uploads":self.procedural_uploads,"materials":self.material_source.iter().filter(|m|m.procedural.is_some()).count()}})
+        serde_json::json!({"camera_depth":self.camera_depth,"name":info.name,"backend":format!("{:?}",info.backend),"device_type":format!("{:?}",info.device_type),"environment_preparation":self.environment.stats(),"distant_selection":self.distant.stats,"mesh_lods":self.distant.lods.stats,"plant_representations":self.plant_representations.as_ref().map(|p|&p.stats),"generated_lods":self.generated_lods.as_ref().map(|g|&g.stats),"generic_lod":self.generic_lod.as_ref().map(|g|&g.stats),"instancing":self.instanced.stats,"collective_lod":self.collective.as_ref().map(|g|&g.stats),"object_impostor":self.object_impostor_info(),"planet_grass":self.planet_grass.as_ref().map(|(_,_,g)|&g.stats),"world_wind":&self.wind.stats,"visibility":self.visibility.stats,"occlusion":self.instanced.occlusion.stats,"regional_visibility":self.instanced.regions.stats,"device_limits":{"max_buffer_bytes":self.device.limits().max_buffer_size,"max_material_binding_bytes":self.device.limits().max_storage_buffer_binding_size},"selection_outline":self.outline.info(),"atmospheric_edges":self.atmosphere_edges.info(),"screen_occlusion":self.screen_occlusion.info(),"world_ambient":self.world_ambient.stats,"transparency":self.transparency.info(),"particles":self.particles.inspect(),"pipelines":self.pipelines.report(),"effects":self.effects.info(),"earthwork":self.earthwork.stats,"shadow_cache":{"enabled":self.shadow_cache_enabled,"eligible":self.shadow_cache_eligible,"renders":self.shadow_renders,"hits":self.shadow_cache_hits,"dynamic_passes":self.shadow_dynamic_passes,"extra_depth_bytes":self.shadow_static.as_ref().map_or(0,|(size,_)|u64::from(*size)*u64::from(*size)*4)},"procedural_materials":{"storage_bytes":self.procedural_buffer.size(),"texture_bytes":self.fixed_materials.bytes,"texture_uploads":self.fixed_materials.uploads,"uploads":self.procedural_uploads,"materials":self.material_source.iter().filter(|m|m.procedural.is_some()).count()}})
     }
     pub fn draw(
         &mut self,
@@ -2220,6 +2233,11 @@ impl Renderer {
             );
             field.prepare(&self.queue, &scene.camera, width, height, &scene.light);
         }
+        self.wind.update(
+            &self.queue,
+            scene.meshes.wind.as_ref(),
+            glam::Vec3::from(scene.camera.position),
+        );
         if let Some(grass) = &scene.meshes.planet_grass {
             anyhow::ensure!(
                 !reverse || ordinary_reverse,
@@ -2462,10 +2480,10 @@ impl Renderer {
             }
             if parts & SCENE_SURFACES != 0 {
                 if let Some(field) = &self.surface_field {
-                    field.draw(&mut pass, &self.bind_group, false);
+                    field.draw(&mut pass, &self.bind_group, &self.wind.bind_group, false);
                 }
                 if let Some((_, _, field)) = &self.planet_grass {
-                    field.draw(&mut pass, &self.bind_group, false);
+                    field.draw(&mut pass, &self.bind_group, &self.wind.bind_group, false);
                 }
             }
             if parts & SCENE_COLLECTIVE != 0
@@ -2657,10 +2675,10 @@ impl Renderer {
         );
         if matches!(phase, ShadowPhase::Complete) {
             if let Some(field) = &self.surface_field {
-                field.draw(&mut pass, &self.shadow_bind_group, true);
+                field.draw(&mut pass, &self.shadow_bind_group, &self.wind.bind_group, true);
             }
             if let Some((_, _, field)) = &self.planet_grass {
-                field.draw(&mut pass, &self.shadow_bind_group, true);
+                field.draw(&mut pass, &self.shadow_bind_group, &self.wind.bind_group, true);
             }
             if let Some(objects) = &self.object_impostor {
                 objects.draw_shadow(&mut pass, &self.shadow_bind_group);

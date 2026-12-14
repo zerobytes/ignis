@@ -131,6 +131,8 @@ pub struct State {
     pub owner: Option<OwnerView>,
     pub replica: Replica,
     pub content: Option<Arc<super::content::Content>>,
+    /// The content's world wind, compiled once (content version 19).
+    pub wind: Option<Arc<crate::wind::CompiledField>>,
     pub results: VecDeque<OperationResult>,
     pub dropped_results: u64,
     pub full_frames: u64,
@@ -166,6 +168,7 @@ impl State {
             owner: None,
             replica: Replica::new(w.world),
             content: None,
+            wind: None,
             results: w
                 .results
                 .iter()
@@ -307,7 +310,7 @@ impl State {
         self.results.push_back(result);
     }
     pub fn inspect(&self, actors: bool) -> serde_json::Value {
-        serde_json::json!({"handshake_attempts":self.handshake_attempts,"state":if self.connected{"connected"}else{"disconnected"},"error":self.error,"world":self.world,"session":self.session,"connection":self.connection,"actor":self.actor,"last_operation":self.last_operation,"owner":self.owner,"replica_tick":self.replica.tick(),"actor_count":self.replica.actor_count(),"entity_count":self.replica.actors().len(),"projectile_count":self.replica.projectiles().len(),"omitted_projectiles":self.replica.omitted_projectiles(),"content":self.content.as_ref().map(|c|serde_json::json!({"version":c.version,"world":c.world,"camera":c.camera,"assets":c.meshes.assets.len(),"instances":c.meshes.instances.len()})),"actors":actors.then(||self.replica.actors()),"results":self.results,"dropped_results":self.dropped_results,"full_frames":self.full_frames,"delta_frames":self.delta_frames,"need_baseline":self.need_baseline,"cues":self.inspect_cues(),"cue_particles":self.cue_particles.as_ref().map(|d|d.instances.len()),"earthwork":self.ground.as_ref().map(|g|g.summary())})
+        serde_json::json!({"handshake_attempts":self.handshake_attempts,"state":if self.connected{"connected"}else{"disconnected"},"error":self.error,"world":self.world,"session":self.session,"connection":self.connection,"actor":self.actor,"last_operation":self.last_operation,"owner":self.owner,"replica_tick":self.replica.tick(),"actor_count":self.replica.actor_count(),"entity_count":self.replica.actors().len(),"projectile_count":self.replica.projectiles().len(),"omitted_projectiles":self.replica.omitted_projectiles(),"content":self.content.as_ref().map(|c|serde_json::json!({"version":c.version,"world":c.world,"camera":c.camera,"assets":c.meshes.assets.len(),"instances":c.meshes.instances.len(),"wind":!c.wind.is_calm()})),"actors":actors.then(||self.replica.actors()),"results":self.results,"dropped_results":self.dropped_results,"full_frames":self.full_frames,"delta_frames":self.delta_frames,"need_baseline":self.need_baseline,"cues":self.inspect_cues(),"cue_particles":self.cue_particles.as_ref().map(|d|d.instances.len()),"earthwork":self.ground.as_ref().map(|g|g.summary())})
     }
 }
 pub struct Client {
@@ -467,6 +470,9 @@ async fn run(
                         mirror.apply(feed.chunks)?;
                     }
                     state.ground = Some(mirror);
+                }
+                if !content.wind.is_calm() {
+                    state.wind = Some(Arc::new(crate::wind::CompiledField::new(&content.wind)?));
                 }
                 state.content = Some(Arc::new(content));
             } else if kind == 2 {

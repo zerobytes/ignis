@@ -265,7 +265,7 @@ impl ApplicationHandler for App {
                     .with_fullsize_content_view(true)
             };
             let window = Arc::new(event_loop.create_window(attributes)?);
-            let instance = wgpu::Instance::new(&Default::default());
+            let instance = crate::render::instance();
             let surface = instance.create_surface(window.clone())?;
             let renderer = pollster::block_on(Renderer::new(&instance, Some(&surface)))?;
             let size = window.inner_size();

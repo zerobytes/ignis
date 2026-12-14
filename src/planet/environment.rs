@@ -1,5 +1,6 @@
-//! Project-owned radial landmarks and a native wind field. Static landmarks
-//! are visual resources, deliberately outside the terrain-heightfield collider.
+//! Project-owned radial landmarks and the planet's frame for the world wind.
+//! Static landmarks are visual resources, deliberately outside the
+//! terrain-heightfield collider.
 use super::{Pose, residency::Anchor, runtime};
 use crate::{
     meshes,
@@ -66,11 +67,15 @@ struct Grounding {
     fade_end_meters: f64,
     modified_vertices: usize,
 }
+/// Version 3: the field itself is the scene's world wind (`Scene::wind`);
+/// the environment only places it on the planet and sets the grass response.
+pub const VERSION: u16 = 3;
+/// Where the world wind's field frame sits on this planet.
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Wind {
+    /// The tangent frame whose local coordinates the world field uses.
     pub origin: Pose,
-    pub field: crate::wind::Field,
     /// Authored visual compliance of groundcover; not a tissue simulation.
     pub grass_response: f64,
 }
@@ -85,13 +90,14 @@ pub(crate) struct State {
     pub(super) landmarks: Vec<Landmark>,
     pub(super) groundcover: Option<Arc<super::groundcover::Baked>>,
     pub packages:Vec<Arc<crate::botany::representations::Pack>>,
-    wind: Option<(Anchor, Arc<crate::wind::CompiledField>)>,
+    wind: Option<Anchor>,
 }
-#[derive(Clone)]
+/// The world wind's field frame seen from one anchor.
+#[derive(Clone, Copy)]
 pub(crate) struct WindFrame {
-    pub field: Arc<crate::wind::CompiledField>,
-    pub time: f64,
+    /// Field coordinates of the anchor's origin.
     pub origin: DVec3,
+    /// Anchor directions to field directions.
     pub rotation: DQuat,
     pub response: f64,
 }
@@ -221,11 +227,20 @@ impl State {
         require_cache: bool,
     ) -> Result<Arc<Self>> {
         let root = root.canonicalize().map_err(|e| invalid(e.to_string()))?;
-        let config: Config = serde_json::from_reader(BufReader::new(file(&root, path, 65536)?))
-            .map_err(|e| invalid(e.to_string()))?;
-        if config.version != 1 || config.props.len() > 16 {
+        let raw: serde_json::Value =
+            serde_json::from_reader(BufReader::new(file(&root, path, 65536)?))
+                .map_err(|e| invalid(e.to_string()))?;
+        if raw.pointer("/wind/field").is_some() {
             return Err(invalid(
-                "Environment requires version1 and at most16 landmark resources",
+                "Environment wind fields moved to the scene's world wind: put the field in the scene's wind document (Wind replace), drop wind.field here and set version 3",
+            ));
+        }
+        let config: Config = serde_json::from_value(raw).map_err(|e| invalid(e.to_string()))?;
+        if !(config.version == 1 && config.wind.is_none() || config.version == VERSION)
+            || config.props.len() > 16
+        {
+            return Err(invalid(
+                "Environment requires version 3 (version 1 without wind) and at most16 landmark resources",
             ));
         }
         let wind = config
@@ -235,10 +250,7 @@ impl State {
                 if !w.grass_response.is_finite() || !(0. ..=1.).contains(&w.grass_response) {
                     return Err(invalid("Grass wind response requires0..1"));
                 }
-                Ok((
-                    Anchor::new(&runtime.document, w.origin)?,
-                    Arc::new(crate::wind::CompiledField::new(&w.field)?),
-                ))
+                Anchor::new(&runtime.document, w.origin)
             })
             .transpose()?;
         let mut landmarks = Vec::new();
@@ -352,14 +364,12 @@ impl State {
             packages,
         }))
     }
+    /// Largest grass bend the renderer can apply. The world wind may change
+    /// after preparation, so this is the response's saturation, not a bound
+    /// of today's field.
     pub(super) fn bend_bound(&self) -> f32 {
-        match (&self.wind, &self.config.wind) {
-            (Some((_, field)), Some(w)) if w.grass_response > 0. => {
-                field.authoring_speed_bound().map_or(0.45, |speed| {
-                    (speed * speed * w.grass_response
-                        / (1. + speed * speed * w.grass_response / 0.45)) as f32
-                })
-            }
+        match &self.config.wind {
+            Some(w) if w.grass_response > 0. => crate::wind::grid::GRASS_BEND_LIMIT,
             _ => 0.,
         }
     }
@@ -415,11 +425,9 @@ impl State {
                 }));
         }
     }
-    pub fn wind_frame(&self, anchor: Anchor, time: f64) -> Option<WindFrame> {
-        let (origin, field) = self.wind.as_ref()?;
+    pub fn wind_frame(&self, anchor: Anchor) -> Option<WindFrame> {
+        let origin = self.wind.as_ref()?;
         Some(WindFrame {
-            field: field.clone(),
-            time,
             origin: anchor.origin_in(*origin),
             rotation: anchor.rotation_to(*origin),
             response: self.config.wind.as_ref()?.grass_response,

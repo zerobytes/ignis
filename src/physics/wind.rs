@@ -20,7 +20,8 @@ pub(crate) struct AeroBody {
 }
 #[derive(Default)]
 pub(crate) struct Runtime {
-    pub field: w::CompiledField,
+    /// The world wind; render frames share it with the GPU grid.
+    pub field: std::sync::Arc<w::CompiledField>,
     pub bodies: Vec<AeroBody>,
     pub samples_per_substep: usize,
     kinematics: Vec<(RigidBodyHandle, Isometry<f32>, Isometry<f32>)>,
@@ -63,7 +64,9 @@ impl Simulation {
     pub(crate) fn insert_aerodynamics(&mut self) {
         let document = &self.scene.wind;
         self.wind = Runtime {
-            field: w::CompiledField::new(&document.field).expect("validated wind"),
+            field: std::sync::Arc::new(
+                w::CompiledField::new(&document.field).expect("validated wind"),
+            ),
             ..Default::default()
         };
         for config in &document.bodies {
