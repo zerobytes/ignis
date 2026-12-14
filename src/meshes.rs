@@ -1498,6 +1498,8 @@ fn next_frame_generation() -> u64 {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
+/// Geometry, the skin it was computed for, and its per-vertex fields.
+type SkinFields = (Arc<Geometry>, crate::materials::skin::Skin, Arc<Vec<[f32; 3]>>);
 #[derive(Default)]
 pub struct Frame {
     botanical_input_generation: Option<u64>,
@@ -1530,6 +1532,8 @@ pub struct Frame {
     material_instances: std::collections::BTreeMap<String, u32>,
     hierarchy: Hierarchy,
     projection_cache: crate::mesh_projection::Cache,
+    /// Per-vertex skin fields (regions, creases) by geometry, rig and skin.
+    skin_cache: Vec<SkinFields>,
     consumed: Vec<String>,
     legacy_unique_static: bool,
 }
@@ -2376,6 +2380,12 @@ impl Frame {
             if bone as usize >= count {
                 return Err(invalid("Creature attachment bone is absent"));
             }
+            // A part rigged to the same skeleton (published eyes, clothes)
+            // deforms with the body; a rigid part follows its bone.
+            if part.rig.as_ref().is_some_and(|r| r.bones.len() == count) {
+                self.push_skinned(part, index as u32, &sk, world, color, &mut positions, &mut normals);
+                continue;
+            }
             let rigid = Skeleton { clip_tick: None, posed: vec![], skin: vec![] };
             let mut static_part = part.clone();
             static_part.rig = None;
@@ -2405,6 +2415,21 @@ impl Frame {
                 &mut normals[..asset.geometry.positions.len()],
             );
         }
+        let skin_fields = asset.material.skin.as_ref().map(|skin| {
+            self.skin_cache
+                .retain(|(g, _, _)| Arc::strong_count(g) > 1);
+            if let Some((_, _, f)) = self
+                .skin_cache
+                .iter()
+                .find(|(g, s, _)| Arc::ptr_eq(g, &asset.geometry) && s == skin)
+            {
+                return f.clone();
+            }
+            let fields = Arc::new(crate::materials::skin::vertex_fields(asset, skin));
+            self.skin_cache
+                .push((asset.geometry.clone(), skin.clone(), fields.clone()));
+            fields
+        });
         let weights = self.projection_cache.get(&asset.geometry);
         for tri in &asset.geometry.triangles {
             let corners = tri.map(|i| Vec3::from(positions[i as usize]));
@@ -2415,7 +2440,7 @@ impl Frame {
                     position: point.to_array(),
                     normal: crate::mesh_normals::corner(smooth, normals[index], face)
                         .to_array(),
-                    color,
+                    color: skin_fields.as_ref().map_or(color, |f| f[index]),
                     rest_position: asset
                         .geometry
                         .material_coordinates
