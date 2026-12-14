@@ -51,6 +51,10 @@ pub const MAX_SCENE_EDITS: usize = 512;
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum SceneEdit {
+    /// Simulation level of detail (scene 148); `null` removes it.
+    SetSimulationLod {
+        document: Option<crate::simulation_lod::Document>,
+    },
     PutCreature {
         document: std::sync::Arc<crate::creature::Document>,
     },
@@ -1415,6 +1419,12 @@ impl Engine {
         let mut changed_meshes = std::collections::BTreeSet::new();
         for (index, edit) in edits.enumerate() {
             match edit {
+                SceneEdit::SetSimulationLod { document } => {
+                    if document.is_some() {
+                        scene.version = scene.version.max(crate::simulation_lod::SCENE_VERSION);
+                    }
+                    scene.simulation_lod = document;
+                }
                 SceneEdit::PutCreature { document } => {
                     scene.version = scene.version.max(crate::creature::SCENE_VERSION);
                     match scene.creatures.iter_mut().find(|c| c.id == document.id) {

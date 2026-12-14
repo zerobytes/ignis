@@ -83,6 +83,8 @@ pub struct Simulation {
     scene: crate::runtime_world::RuntimeWorld,
     positions_before_step: BTreeMap<String, [f32; 3]>,
     combat_spatial: crate::combat_spatial::Index,
+    /// Simulation level of detail of this tick (recomputed each tick, not saved).
+    pub(crate) lod: crate::simulation_lod::State,
     circulation_velocities: Vec<glam::Vec3>,
     circulation_enabled: bool,
     avatar_motion_enabled: bool,
@@ -182,6 +184,7 @@ impl Simulation {
             scene: world,
             positions_before_step: BTreeMap::new(),
             combat_spatial: Default::default(),
+            lod: Default::default(),
             circulation_velocities: Vec::new(),
             circulation_enabled: scene
                 .entities
@@ -1094,6 +1097,33 @@ impl Simulation {
         self.passages.release_actor(id);
         self.passages.agents.remove(id);
     }
+    /// Level of detail of this tick: observers are the players and the
+    /// document's listed entities, at their positions before the step.
+    fn update_lod(&mut self, positions: &BTreeMap<String, [f32; 3]>) {
+        let Some(doc) = self.scene.simulation_lod.as_ref() else {
+            if self.lod.active || !self.lod.tiers.is_empty() {
+                self.lod = Default::default();
+            }
+            return;
+        };
+        let mut observers = Vec::new();
+        if doc.players {
+            for p in &self.players {
+                let t = self.bodies[p.body].translation();
+                observers.push([t.x, t.y, t.z]);
+            }
+        }
+        for id in &doc.observers {
+            if let Some(p) = positions.get(id) {
+                observers.push(*p);
+            }
+        }
+        let npcs = self
+            .npcs
+            .keys()
+            .filter_map(|id| positions.get(id).map(|p| (id, *p)));
+        self.lod = crate::simulation_lod::compute(Some(doc), self.tick, observers, npcs);
+    }
     fn move_ground_characters(&mut self) {
         if !self
             .character_controllers
@@ -1126,6 +1156,7 @@ impl Simulation {
                 state.active
                     && !state.airborne
                     && !gravity_factors.get(*id).is_some_and(|f| f.is_nan())
+                    && self.lod.moves(id)
             })
             .map(|(id, _)| id)
             .collect();
@@ -1347,6 +1378,7 @@ impl Simulation {
             }
         }
         self.combat_spatial.rebuild(&self.scene, &position_snapshot);
+        self.update_lod(&position_snapshot);
         if self.circulation_enabled {
             self.circulation_velocities.clear();
             self.circulation_velocities
@@ -1397,6 +1429,7 @@ impl Simulation {
             Some(&self.combat_spatial),
             &mut self.report_scratch,
             program_sense.as_ref(),
+            Some(&self.lod),
         );
         if let Some(sense) = &program_sense {
             self.npc_programs(sense);
@@ -1755,6 +1788,14 @@ impl Simulation {
             &mut self.velocities,
             &mut self.navigation,
         );
+        // NPCs that do not move this tick (level of detail) stand still.
+        if self.lod.active {
+            for (id, velocity) in self.velocities.iter_mut() {
+                if !self.lod.moves(id) {
+                    *velocity = [0., 0.];
+                }
+            }
+        }
         for (id, velocity) in &self.velocities {
             if self.npcs[id].phase == crate::perception::Phase::Dead {
                 continue;
@@ -1779,7 +1820,7 @@ impl Simulation {
                 continue;
             }
             let body = &mut self.bodies[self.handles[&e.id]];
-            if self.npcs[&e.id].locomotion_locked {
+            if self.npcs[&e.id].locomotion_locked || !self.lod.moves(&e.id) {
                 // Only walking/stationary hover can reach this branch; committed air travel was rejected.
                 let hover = e
                     .npc
