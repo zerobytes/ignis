@@ -959,8 +959,9 @@ pub enum Operation {
     Inspect,
     /// Paused scene: replaces the document and regenerates every site.
     Replace { document: Arc<Document> },
-    /// Applies tools in order. Paused, the result is stored in the scene
-    /// (undoable); playing, it is runtime state until `bake`.
+    /// Applies tools in order. Before the scene runs (paused at tick 0), the
+    /// result is stored in the scene (undoable); once it has run, playing or
+    /// paused, it is runtime state until `bake`.
     Act { actions: Vec<Action> },
     /// Ground height and layers at points (x, z).
     Sample {

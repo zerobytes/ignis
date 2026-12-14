@@ -252,7 +252,7 @@ Uma parede, um pilar, uma viga, uma laje ou uma escada é um corpo da mecânica 
 
 | Campo de `piece` | Padrão | Significado |
 |---|---|---|
-| `foundation` | `false` | Pode apoiar-se no chão: terreno escavável, terreno e corpos fixos da cena |
+| `foundation` | `false` | Pode apoiar-se no chão: terreno escavável, terreno e corpos fixos da cena. No terreno escavável, o chão sustenta a peça se alcança a base dela sob o meio ou sob três dos quatro cantos; escavada por baixo do meio e de dois cantos, ela tomba |
 | `vertical_loss` | `0.05` | Apoio perdido ao chegar a esta peça vindo de uma peça abaixo dela, em (0, 1] |
 | `horizontal_loss` | `0.25` | Apoio perdido ao chegar vindo de uma peça ao lado, em (0, 1] |
 | `min_support` | `0.1` | Abaixo deste apoio a peça cai |

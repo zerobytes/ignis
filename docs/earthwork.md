@@ -60,9 +60,11 @@ Shapes: `sphere` (centre, radius), `box` (centre, half_extents, yaw_degrees),
 `cylinder` (centre, radius, half_height).
 
 The reply reports removed, added and spilled volume, columns touched and mass
-moved. Paused, an action settles fully and is stored in the scene (undo works);
-playing, it changes the runtime ground only, and settling runs within the
-tick's budget until `bake`.
+moved. Before the scene runs (paused at tick 0), an action settles fully and is
+stored in the scene (undo works). Once the scene has run, playing or paused and
+stepped by hand, it changes the runtime ground only, and settling runs within
+the tick's budget until `bake`; storing it would rebuild the running world
+(bodies, machines) from the scene.
 
 ## Runtime
 
@@ -195,6 +197,8 @@ cutting costs the body work:
 - So a machine with too little force or traction stalls in hard ground, and a
   weak press does not cut at all; the static rule (pressure ≥ resistance) and
   the work rule agree: a steady push cuts when force > resistance × area.
+- Give a contact tool `min_speed: 0`: a bucket pressed into the ground is
+  held still by it until it cuts, so a speed gate would never let it start.
 - The body must collide with the ground (it presses on it), and the shape
   must reach past the body's colliders by at least a cell on every side: the
   ground under a narrower cut is interpolated from the uncut cells around it,
