@@ -71,11 +71,19 @@ desenhado, não por tempo.
 `grey` (fração de fios brancos), `variation` (diferença entre fios),
 `roughness` e `tint` (tintura ou cor de fantasia). A cor vem da absorção dos
 dois pigmentos; a luz segue o eixo do fio (Kajiya-Kay) com dois brilhos: um
-branco e um colorido, deslocado para a raiz.
+branco, deslocado para a raiz pela inclinação da cutícula, e um mais largo
+tingido pelo pigmento; contra a luz, um brilho quente atravessa os fios.
+
+O cabelo é desenhado na passagem transparente. Cada mecha tem um fio a cada
+80 µm de largura; a cobertura de cada fio é filtrada pelo tamanho do pixel,
+então de longe a mecha vira sua cobertura média em vez de serrilhar, e a raiz
+e a ponta afinam até sumir. O cabelo projeta sombra (com cobertura sorteada
+por fio) sobre ele mesmo e sobre a pele.
 
 ## Limites
 
-- Sem transparência: as pontas são cortadas, e de longe um fio fino serrilha.
+- A transparência é ordenada só aproximadamente: atrás de muitas camadas de
+  cabelo, o que está mais atrás (uma orelha) ainda aparece um pouco.
 - No balanço não há colisão com o corpo nem entre fios; um movimento brusco
   pode atravessar o ombro.
 - Barba curta (por fazer) ainda não fica boa como fio; deve virar uma sombra

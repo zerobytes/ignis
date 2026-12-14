@@ -1362,8 +1362,10 @@ impl Gpu {
                 };
                 let material = vertices[at as usize].material as usize;
                 let transparent = frame.meshes.materials[material].transparent();
+                // Hair is blended but still casts (hashed) shadows.
+                let casts = frame.meshes.materials[material].hair.is_some();
                 let mask = visibility.tail
-                    & if transparent {
+                    & if transparent && !casts {
                         crate::render_visibility::CAMERA
                     } else {
                         u8::MAX

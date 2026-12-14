@@ -283,7 +283,7 @@ impl Material {
         procedural && detail
     }
     pub fn transparent(&self) -> bool {
-        self.surface.as_ref().is_some_and(Surface::transparent)
+        self.hair.is_some() || self.surface.as_ref().is_some_and(Surface::transparent)
     }
     pub(crate) fn opaque_occluder(&self) -> bool {
         self.transmission == 0.
@@ -609,6 +609,8 @@ impl From<&Material> for GpuMaterial {
         }
         if let Some(hair) = &material.hair {
             out.segments[0] = hair.gpu();
+            // Blended: strand coverage comes from the hair stripes.
+            out.surface = [2., 1., 0.5, 0.];
         }
         out.attenuation[3] = (1
             | (u8::from(!material.shadows.cast) << 1)
