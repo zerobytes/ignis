@@ -39,7 +39,18 @@ e `density` passa a ser fios por centímetro.
   fio segue o guia mais próximo e se aproxima dele em direção à ponta.
 - `clearance` mantém o fio fora da pele; perto dela o fio contorna a cabeça
   antes de cair.
-- `curl` e `curl_wavelength` fazem ondas e cachos.
+- Curvatura: `curl` é o raio (0 liso, 5 mm cacho fechado, 4 cm onda larga) e
+  `curl_wavelength` o comprimento de fio por volta. `curl_spiral` vai de onda
+  plana (0) a espiral (1); `curl_start` deixa a raiz lisa e cacheia daí para a
+  ponta; `curl_regularity` faz cachos iguais (1) ou irregulares (0);
+  `curl_loosen` abre o cacho perto da raiz, onde ele carrega mais peso. A
+  curvatura é aplicada num referencial levado ao longo do fio, então não vira.
+- `frizz` é a fração de fios que escapam da mecha, mais soltos na ponta.
+- `segments` (até 64) são os pontos simulados; `smoothing` (1 a 8) desenha
+  uma curva suave (Catmull-Rom) com esse número de pontos por segmento. O fio
+  não tem cantos vivos.
+- Os primeiros 7 cm do fio seguem a direção penteada sobre a pele antes de
+  cair; o cabelo fica onde foi penteado e não desaba sobre o rosto.
 - `width` é a largura da mecha; o shader desenha um fio falso a cada 80 µm
   dentro dela. `taper` afina a ponta.
 - `cap` põe uma casca fina da cor da raiz sob os fios, para o couro cabeludo
