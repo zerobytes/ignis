@@ -184,6 +184,19 @@ impl Host {
                 self.previous.as_deref(),
             )?);
             self.backend.frames.send_replace(Some(frame.clone()));
+            if let Some(encoder) = &self.backend.encoder {
+                let jobs = self
+                    .links
+                    .values()
+                    .filter(|(_, l)| !l.closed.load(Ordering::Relaxed))
+                    .map(|(_, l)| super::relevance::Job {
+                        slot: l.slot.clone(),
+                        ack: Backend::ack(l),
+                        focus: Some(l.focus.load(Ordering::Relaxed)).filter(|&f| f != 0),
+                    })
+                    .collect();
+                encoder.submit(frame.clone(), jobs);
+            }
             self.previous = Some(frame);
         }
         Ok(())
@@ -202,6 +215,6 @@ impl Host {
     }
     pub fn inspect(&self) -> serde_json::Value {
         let c = &self.backend.counters;
-        serde_json::json!({"transport":*self.backend.info.lock().unwrap(),"closed":self.closed,"domain":self.authority.inspect(),"accepted":c.accepted.load(Ordering::Relaxed),"closed_connections":c.closed.load(Ordering::Relaxed),"snapshot_payload_bytes":c.sent_bytes.load(Ordering::Relaxed),"earthwork_feed_bytes":c.ground_bytes.load(Ordering::Relaxed),"input_payload_bytes":c.received_bytes.load(Ordering::Relaxed),"full_frames":c.full_frames.load(Ordering::Relaxed),"delta_frames":c.delta_frames.load(Ordering::Relaxed),"reordered_acks":c.reordered_acks.load(Ordering::Relaxed),"encoded_packets":self.backend.hub.lock().unwrap().encoded,"relevance":self.backend.hub.lock().unwrap().relevance.as_deref(),"deferred_actor_updates":c.deferred.load(Ordering::Relaxed),"links":self.links.iter().map(|(&id,(_,l))|serde_json::json!({"session":id,"snapshot_bytes":l.sent.load(Ordering::Relaxed)})).collect::<Vec<_>>(),"snapshot_hz":10,"control_per_second":128,"datagrams_per_second":128})
+        serde_json::json!({"transport":*self.backend.info.lock().unwrap(),"closed":self.closed,"domain":self.authority.inspect(),"accepted":c.accepted.load(Ordering::Relaxed),"closed_connections":c.closed.load(Ordering::Relaxed),"snapshot_payload_bytes":c.sent_bytes.load(Ordering::Relaxed),"earthwork_feed_bytes":c.ground_bytes.load(Ordering::Relaxed),"input_payload_bytes":c.received_bytes.load(Ordering::Relaxed),"full_frames":c.full_frames.load(Ordering::Relaxed),"delta_frames":c.delta_frames.load(Ordering::Relaxed),"reordered_acks":c.reordered_acks.load(Ordering::Relaxed),"encoded_packets":self.backend.hub.lock().unwrap().encoded,"relevance":self.backend.hub.lock().unwrap().relevance.as_deref(),"deferred_actor_updates":self.backend.encoder.as_ref().map(|e|e.stats.deferred.load(Ordering::Relaxed)),"encoder":self.backend.encoder.as_ref().map(|e|{let s=&e.stats;let f=s.frames.load(Ordering::Relaxed);serde_json::json!({"threads":e.threads,"frames":f,"skipped_frames":s.skipped.load(Ordering::Relaxed),"mean_ms":s.micros.load(Ordering::Relaxed) as f64/f.max(1) as f64/1000.,"last_ms":s.last_micros.load(Ordering::Relaxed) as f64/1000.})}),"links":self.links.iter().map(|(&id,(_,l))|serde_json::json!({"session":id,"snapshot_bytes":l.sent.load(Ordering::Relaxed)})).collect::<Vec<_>>(),"snapshot_hz":10,"control_per_second":128,"datagrams_per_second":128})
     }
 }
