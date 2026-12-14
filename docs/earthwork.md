@@ -103,6 +103,7 @@ stays where water passed and does not flow, so a puddle stops spreading.
 | `mesh_budget` | Water meshes rebuilt per tick (default 16) |
 | `sources[]` | `site`, `centre` [x, z], `radius`, `rate` m³/s (negative drains): springs, pipes, rain on a disc |
 | `opacity`, `clarity_m` | Coverage of a thin sheet, and the depth over which water turns opaque (defaults 0.3 and 2.5 m) |
+| `erosion` | Scene 151: flowing water wears the ground, carries it and drops it. See [Erosion](#erosion) |
 | `medium` | How the water acts on what is in it: `id`, `tags` (default `["water"]`), `density` (1000), `drag_coefficient`, `angular_damping`, `character_float` (fraction of a character's height under water when floating, 0.8), `character_slow` (walking speed lost fully submerged, 0.5) |
 
 Only chunks with water and their neighbours are stepped; a water mesh is
@@ -126,6 +127,30 @@ media:
   the water's tags (a `water` rule puts out `fire` fields over the water). `inspect` reports volume, wet chunks, cells
 stepped and milliseconds per site; `sample` adds `water_depth`. Edits made
 while paused store the water in the scene with the ground.
+
+## Erosion
+
+With `water.erosion`, flowing water carries material. Each column's flow
+can carry up to `capacity` × speed × depth (depth capped at 1 m). Under that
+load the water wears the ground's top away at `pickup_rate` of the missing
+load per second (at most `max_rate_m_s`), stopping at materials harder than
+`strength`; over it, it drops `settle_rate` of the excess per second. The
+carried material moves with the water between columns, and water that dries
+out drops all of it. A column that moved 5 mm is remeshed, re-collided and
+woken for settling, so undercut banks slump.
+
+| Field | Default |
+| --- | --- |
+| `capacity` | 0.02 m per metre of depth per m/s |
+| `pickup_rate`, `settle_rate` | 0.5 per second |
+| `strength` | 0.35 (soils, clay and gravel wear; rock does not) |
+| `max_rate_m_s` | 0.05 |
+
+`inspect` reports per site the volume worn away, dropped and in suspension,
+and the last tick's erosion time. Material in suspension is runtime state:
+`bake` drops it where it is before storing the ground. Each column carries one
+material at a time (the larger share wins where flows meet). Water that leaves
+through open edges takes its load with it.
 
 ## Surface detail
 
@@ -176,6 +201,7 @@ Release build, Apple M-series, `inspect_performance` and profiled `capture`
 | Earthwork ground at 1920×1080 with its own pipeline (no material evaluation) | scene pass 1.2 ms GPU, same image (8.5 ms with the generic scene pipeline) |
 | 128×128 site: lake behind a clay dam, a breach, a spring | earthwork phase 0.1–0.2 ms per tick, volume conserved to the litre |
 | 512×512 site flooded end to end (192,000 m³ over 260,000 wet columns, a 40 m³/s spring), machine under load | earthwork phase 2.0–2.5 ms per tick: passes 0.6 ms on up to 8 threads, step overhead 0.6 ms, 16 water meshes 0.5–0.9 ms; scene pass 1.1 ms GPU |
+| A 2 m³/s spring running 24 m down a 1 m trench to a dug plain, with erosion, 60 s | channel floor lowered 0.1–0.3 m, deepest at the drop into the plain; a 0.5 m fan at the mouth; 16.1 m³ worn, 4.0 m³ dropped, 0.9 m³ in suspension, the rest carried out through open edges (ground change matches to 0.01 m³); erosion 0.05–0.09 ms per tick, earthwork phase 0.2–0.37 ms |
 | Ground at 1920×1080 filling the view, five materials with `surface` (grain, stones) | scene pass 2.4–3.2 ms GPU (machine under load); 1.15 ms without `surface` |
 | A crate (150 kg, 0.8 m), a rock (300 kg, 0.3 m radius) and a character dropped in a 2.3 m pond | the crate floats with its centre at the surface, the rock sinks to the bottom, the character floats with 0.57 m of its centre under water (80% submerged) |
 | Scene dynamic boxes (0.8 m) with density 600, 900 and 2600 kg/m³ and none, in a 2.3 m pond | wood settles with its centre 0.02–0.04 m under the surface (0.08 expected), ice 0.36 (0.32), stone on the bottom, the box without density on the surface |
@@ -192,6 +218,6 @@ Release build, Apple M-series, `inspect_performance` and profiled `capture`
   edit it.
 - No editor panel yet: MCP and the dispatcher only.
 - Surface detail is procedural (no image textures); water is flat colour.
-- Water does not erode or carry material, and has no waves or foam.
+- Water has no waves or foam; erosion carries one material per column.
 - A tool works by shape, not by contact force: it does not slow its body or
   push back on it.
