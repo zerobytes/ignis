@@ -31,7 +31,12 @@ e `density` passa a ser fios por centímetro.
 
 - `comb` penteia na pele; `part` penteia também para longe de um ponto (na
   frente do rosto: o cabelo vai para trás e para os lados e não cai na cara).
-- `lift` é o quanto a raiz sai da pele; `gravity` curva o fio para baixo.
+- `lift` é o quanto a raiz sai da pele.
+- `gravity` dá peso ao fio: ele cai como uma corda pendurada, contorna a
+  cabeça e se apoia nos ombros. Com 0 o fio mantém a forma crescida
+  (sobrancelha, cílios). `stiffness` é a resistência a dobrar.
+- `clumps` (fios-guia por cm²) e `clump` (0..1) juntam os fios em mechas: cada
+  fio segue o guia mais próximo e se aproxima dele em direção à ponta.
 - `clearance` mantém o fio fora da pele; perto dela o fio contorna a cabeça
   antes de cair.
 - `curl` e `curl_wavelength` fazem ondas e cachos.
@@ -39,6 +44,15 @@ e `density` passa a ser fios por centímetro.
   dentro dela. `taper` afina a ponta.
 - `cap` põe uma casca fina da cor da raiz sob os fios, para o couro cabeludo
   não aparecer entre eles; a casca fica só onde a zona é plena, sem borda dura.
+
+## Movimento
+
+Na apresentação, cada fio de um anexo de cabelo segue sua forma penteada só
+em parte: a raiz fica presa, a ponta tem inércia e mantém o comprimento dos
+segmentos. Quando a personagem anda, vira ou para, o cabelo fica para trás e
+balança de volta. O estado fica guardado por personagem entre quadros e não
+entra na simulação (checkpoint e replay não mudam). O passo é por quadro
+desenhado, não por tempo.
 
 ## Material
 
@@ -51,7 +65,7 @@ branco e um colorido, deslocado para a raiz.
 ## Limites
 
 - Sem transparência: as pontas são cortadas, e de longe um fio fino serrilha.
-- Fios soltos às vezes escapam da cabeça; não há simulação nem colisão entre
-  fios.
+- No balanço não há colisão com o corpo nem entre fios; um movimento brusco
+  pode atravessar o ombro.
 - Barba curta (por fazer) ainda não fica boa como fio; deve virar uma sombra
   na pele.
