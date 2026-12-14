@@ -122,6 +122,13 @@ fn row_cost(current: &Actor, before: Option<&Actor>) -> usize {
         }
     }
 }
+/// Equal actors, comparing shared appearances by pointer first.
+fn same(a: &Actor, b: &Actor) -> bool {
+    a.millimeters == b.millimeters
+        && a.life == b.life
+        && a.health == b.health
+        && (Arc::ptr_eq(&a.appearance, &b.appearance) || a.appearance == b.appearance)
+}
 fn find(list: &[Actor], id: u64) -> Option<&Actor> {
     list.binary_search_by_key(&id, |a| a.id)
         .ok()
@@ -154,29 +161,51 @@ impl Interest {
             .and_then(|id| find(&frame.actors, id))
             .map(|a| a.millimeters);
         let radius = config.radius_meters;
-        let near = |at: [i32; 3]| center.is_none_or(|c| distance(at, c) <= radius);
+        // Squared millimetres: no square root per actor.
+        let reach = (f64::from(radius) * 1000.).powi(2);
+        let near = |at: [i32; 3]| {
+            center.is_none_or(|c| {
+                (0..3)
+                    .map(|i| (f64::from(at[i]) - f64::from(c[i])).powi(2))
+                    .sum::<f64>()
+                    <= reach
+            })
+        };
         let old = baseline.map_or(&[][..], |b| b.actors.as_slice());
-        // Relevant now: in the radius, always relevant, or the client's own.
-        let relevant: Vec<&Actor> = frame
-            .actors
-            .iter()
-            .filter(|a| Some(a.id) == focus || always.contains(&a.id) || near(a.millimeters))
-            .collect();
         // A full view (no baseline) goes once over the reliable stream: whole.
         let mut budget = if baseline.is_some() {
             config.frame_bytes().saturating_sub(64)
         } else {
             usize::MAX
         };
+        // Relevant now (in the radius, always relevant, or the client's own),
+        // each paired with what the client holds; both lists are sorted by ID.
+        let mut relevant: Vec<(&Actor, Option<&Actor>)> = Vec::with_capacity(old.len() + 16);
+        let mut removed = 0;
+        let mut o = 0;
+        for a in &frame.actors {
+            while o < old.len() && old[o].id < a.id {
+                removed += 1;
+                o += 1;
+            }
+            let before = (o < old.len() && old[o].id == a.id).then(|| &old[o]);
+            if Some(a.id) == focus || always.contains(&a.id) || near(a.millimeters) {
+                relevant.push((a, before));
+            } else if before.is_some() {
+                removed += 1;
+            }
+            if before.is_some() {
+                o += 1;
+            }
+        }
+        removed += old.len() - o;
         // Removals are cheap and always sent.
-        let kept: BTreeSet<u64> = relevant.iter().map(|a| a.id).collect();
-        budget = budget.saturating_sub(old.iter().filter(|a| !kept.contains(&a.id)).count() * 4);
+        budget = budget.saturating_sub(removed * 4);
         // Changed actors compete for the rest by built-up priority.
-        let mut changed: Vec<(f32, u64, usize)> = Vec::new();
-        for a in &relevant {
-            let before = find(old, a.id);
-            if before.is_some_and(|b| b == *a) {
-                self.priority.remove(&a.id);
+        let mut changed: Vec<(f32, usize, usize)> = Vec::new();
+        let mut priority = BTreeMap::new();
+        for (index, &(a, before)) in relevant.iter().enumerate() {
+            if before.is_some_and(|b| same(a, b)) {
                 continue;
             }
             let weight = if Some(a.id) == focus {
@@ -186,37 +215,37 @@ impl Interest {
                 let importance = if always.contains(&a.id) { 4. } else { 1. };
                 importance / (1. + d / 10.)
             };
-            let p = self.priority.entry(a.id).or_insert(0.);
-            *p += weight;
-            changed.push((*p, a.id, row_cost(a, before)));
+            let p = self.priority.get(&a.id).copied().unwrap_or(0.) + weight;
+            changed.push((p, index, row_cost(a, before)));
         }
-        self.priority.retain(|id, _| kept.contains(id));
         changed.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
-        let mut sent = BTreeSet::new();
+        let mut sent = vec![false; relevant.len()];
         self.deferred = 0;
-        for (p, id, cost) in changed {
+        for (p, index, cost) in changed {
             if cost <= budget || p == f32::INFINITY {
                 budget = budget.saturating_sub(cost);
-                sent.insert(id);
-                self.priority.remove(&id);
+                sent[index] = true;
             } else {
                 self.deferred += 1;
+                priority.insert(relevant[index].0.id, p);
             }
         }
+        // Only actors still waiting keep their built-up priority.
+        self.priority = priority;
         // Sent actors carry this frame's state; waiting ones keep what the
         // client has, and a waiting newcomer stays out until it is sent.
         let mut actors = Vec::with_capacity(relevant.len());
-        for a in relevant {
-            if sent.contains(&a.id) {
+        for (index, (a, before)) in relevant.into_iter().enumerate() {
+            if sent[index] || before.is_some_and(|b| same(a, b)) {
                 actors.push(a.clone());
-            } else if let Some(b) = find(old, a.id) {
+            } else if let Some(b) = before {
                 actors.push(b.clone());
             }
         }
-        let shown: BTreeSet<(u64, u64)> = actors.iter().map(|a| (a.id, a.life)).collect();
         let mut avatars = Vec::new();
         for p in &frame.avatars {
-            if shown.contains(&(p.actor, p.life)) && budget >= POSE_COST {
+            let shown = find(&actors, p.actor).is_some_and(|a| a.life == p.life);
+            if shown && budget >= POSE_COST {
                 budget -= POSE_COST;
                 avatars.push(*p);
             }
@@ -313,6 +342,13 @@ impl crate::extensions::CommandKind for Estimate {
         if !(2..=600).contains(&p.frames) {
             return Err(invalid("frames: 2..=600"));
         }
+        let threads = std::thread::available_parallelism()
+            .map_or(2, |n| n.get() / 2)
+            .clamp(1, 8);
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .build()
+            .map_err(|e| invalid(e.to_string()))?;
         let mut previous: Option<Arc<Frame>> = None;
         let mut clients: BTreeMap<u64, (Interest, Option<Arc<Frame>>)> = BTreeMap::new();
         let (mut whole, mut whole_full) = (0usize, 0usize);
@@ -336,19 +372,34 @@ impl crate::extensions::CommandKind for Estimate {
             for a in frame.actors.iter().filter(|a| a.appearance.player) {
                 clients.entry(a.id).or_default();
             }
-            for (&id, (interest, last)) in &mut clients {
-                let view = interest.view(&config, &frame, Some(id), &always, last.as_deref());
-                let bytes = view.encode(last.as_deref())?.len();
+            let mut list: Vec<_> = clients.iter_mut().collect();
+            let sizes: Vec<Result<(usize, usize, usize)>> = pool.install(|| {
+                use rayon::prelude::*;
+                list.par_iter_mut()
+                    .map(|(id, (interest, last))| {
+                        let view =
+                            interest.view(&config, &frame, Some(**id), &always, last.as_deref());
+                        let bytes = super::wire::Packet::new(&view, last.as_deref())
+                            .map_err(|e| invalid(e.to_string()))?
+                            .data
+                            .len();
+                        let shown = view.actors.len();
+                        *last = Some(view);
+                        Ok((bytes, shown, interest.deferred))
+                    })
+                    .collect()
+            });
+            for size in sizes {
+                let (bytes, seen, waiting) = size?;
                 if f == 0 {
                     view_full = view_full.max(bytes);
                 } else {
                     views += bytes;
                     view_max = view_max.max(bytes);
-                    shown += view.actors.len();
-                    deferred += interest.deferred;
+                    shown += seen;
+                    deferred += waiting;
                     samples += 1;
                 }
-                *last = Some(view);
             }
             encode += at.elapsed();
             previous = Some(frame);
@@ -377,8 +428,139 @@ impl crate::extensions::CommandKind for Estimate {
             },
             "host_ms_per_snapshot": {
                 "capture": (capture.as_secs_f64() * 1000. / f64::from(p.frames) * 100.).round() / 100.,
+                "encoder_threads": threads,
                 "encode_all_clients": (encode.as_secs_f64() * 1000. / f64::from(p.frames) * 100.).round() / 100.,
             },
         }))
     }
+}
+
+/// What the encoder leaves for one connection.
+pub struct Slot {
+    pub interest: std::sync::Mutex<Interest>,
+    pub ready: std::sync::Mutex<Option<Arc<super::wire::Packet>>>,
+    pub notify: tokio::sync::Notify,
+    /// When this connection last got a full view.
+    pub last_full: std::sync::Mutex<Option<std::time::Instant>>,
+}
+impl Default for Slot {
+    fn default() -> Self {
+        Self {
+            interest: Default::default(),
+            ready: Default::default(),
+            notify: tokio::sync::Notify::new(),
+            last_full: Default::default(),
+        }
+    }
+}
+/// One connection to encode: its slot, confirmed tick and actor.
+pub struct Job {
+    pub slot: Arc<Slot>,
+    pub ack: Option<u64>,
+    pub focus: Option<u64>,
+}
+#[derive(Default)]
+pub struct Stats {
+    pub deferred: std::sync::atomic::AtomicU64,
+    pub frames: std::sync::atomic::AtomicU64,
+    pub skipped: std::sync::atomic::AtomicU64,
+    pub micros: std::sync::atomic::AtomicU64,
+    pub last_micros: std::sync::atomic::AtomicU64,
+}
+
+/// Builds every connection's packet for a frame on its own thread pool, off
+/// the simulation thread and the socket tasks.
+pub struct Encoder {
+    queue: std::sync::mpsc::SyncSender<(Arc<Frame>, Vec<Job>)>,
+    pub stats: Arc<Stats>,
+    pub threads: usize,
+}
+impl Encoder {
+    pub fn launch(config: Arc<Relevance>) -> std::io::Result<Self> {
+        let threads = std::thread::available_parallelism()
+            .map_or(2, |n| n.get() / 2)
+            .clamp(1, 8);
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .thread_name(|i| format!("ignis-net-encode-{i}"))
+            .build()
+            .map_err(std::io::Error::other)?;
+        let (queue, rx) = std::sync::mpsc::sync_channel::<(Arc<Frame>, Vec<Job>)>(2);
+        let stats = Arc::new(Stats::default());
+        let s = stats.clone();
+        std::thread::Builder::new()
+            .name("ignis-net-encoder".into())
+            .spawn(move || {
+                use rayon::prelude::*;
+                use std::sync::atomic::Ordering::Relaxed;
+                while let Ok(mut next) = rx.recv() {
+                    // Behind: only the newest frame matters.
+                    while let Ok(newer) = rx.try_recv() {
+                        s.skipped.fetch_add(1, Relaxed);
+                        next = newer;
+                    }
+                    let (frame, jobs) = next;
+                    let at = std::time::Instant::now();
+                    let always = always_ids(&config, &frame);
+                    pool.install(|| {
+                        jobs.par_iter().for_each(|job| {
+                            if let Some(packet) = encode(&config, &frame, &always, job, &s) {
+                                *job.slot.ready.lock().unwrap() = Some(packet);
+                                job.slot.notify.notify_one();
+                            }
+                        })
+                    });
+                    let micros = at.elapsed().as_micros() as u64;
+                    s.micros.fetch_add(micros, Relaxed);
+                    s.last_micros.store(micros, Relaxed);
+                    s.frames.fetch_add(1, Relaxed);
+                }
+            })?;
+        Ok(Self {
+            queue,
+            stats,
+            threads,
+        })
+    }
+    /// Queues a frame; when the encoder is two frames behind it is dropped.
+    pub fn submit(&self, frame: Arc<Frame>, jobs: Vec<Job>) {
+        if self.queue.try_send((frame, jobs)).is_err() {
+            self.stats
+                .skipped
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+}
+fn encode(
+    config: &Relevance,
+    frame: &Frame,
+    always: &BTreeSet<u64>,
+    job: &Job,
+    stats: &Stats,
+) -> Option<Arc<super::wire::Packet>> {
+    let mut interest = job.slot.interest.lock().unwrap();
+    if job.ack == Some(frame.tick) {
+        return None;
+    }
+    let baseline = interest
+        .baseline(job.ack)
+        .filter(|b| b.world == frame.world && b.tick < frame.tick);
+    if baseline.is_none()
+        && job
+            .slot
+            .last_full
+            .lock()
+            .unwrap()
+            .is_some_and(|at| at.elapsed() < std::time::Duration::from_secs(1))
+    {
+        return None;
+    }
+    let view = interest.view(config, frame, job.focus, always, baseline.as_deref());
+    stats.deferred.fetch_add(
+        interest.deferred as u64,
+        std::sync::atomic::Ordering::Relaxed,
+    );
+    super::wire::Packet::new(&view, baseline.as_deref())
+        .ok()
+        .map(Arc::new)
 }

@@ -49,8 +49,6 @@ pub struct Counters {
     pub full_frames: AtomicU64,
     pub delta_frames: AtomicU64,
     pub reordered_acks: AtomicU64,
-    /// Actor updates that waited for a client's byte budget.
-    pub deferred: AtomicU64,
 }
 #[derive(Default)]
 pub struct Inbox {
@@ -72,6 +70,8 @@ pub struct Link {
     pub focus: AtomicU64,
     /// Snapshot bytes sent on this link.
     pub sent: AtomicU64,
+    /// Packets the relevance encoder builds for this link.
+    pub slot: Arc<super::relevance::Slot>,
 }
 impl Default for Link {
     fn default() -> Self {
@@ -94,6 +94,7 @@ impl Link {
             ack: Mutex::new(None),
             focus: AtomicU64::new(0),
             sent: AtomicU64::new(0),
+            slot: Default::default(),
         }
     }
     /// Replica ticks never regress within a connection. Delayed UDP ACKs cannot
@@ -125,6 +126,8 @@ pub struct Backend {
     pub hub: Arc<Mutex<wire::Hub>>,
     stop: Arc<AtomicBool>,
     pub clock: Instant,
+    /// Per-client relevance encoder; without it the shared `Hub` encodes.
+    pub encoder: Option<super::relevance::Encoder>,
 }
 impl Backend {
     pub fn launch(
@@ -137,8 +140,13 @@ impl Backend {
         let (frames, rx) = watch::channel(None);
         let info = Arc::new(Mutex::new(Info::default()));
         let counters = Arc::new(Counters::default());
+        let relevance = relevance.map(Arc::new);
+        let encoder = relevance
+            .clone()
+            .map(super::relevance::Encoder::launch)
+            .transpose()?;
         let mut hub = wire::Hub::default();
-        hub.relevance = relevance.map(Arc::new);
+        hub.relevance = relevance;
         let hub = Arc::new(Mutex::new(hub));
         let stop = Arc::new(AtomicBool::new(false));
         let clock = Instant::now();
@@ -183,7 +191,12 @@ impl Backend {
             hub,
             stop,
             clock,
+            encoder,
         })
+    }
+    /// The link's confirmed snapshot tick.
+    pub fn ack(link: &Link) -> Option<u64> {
+        *link.ack.lock().unwrap()
     }
     pub fn stop(&self) {
         self.stop.store(true, Ordering::Relaxed);
@@ -499,33 +512,23 @@ async fn frame_loop(
     hub: Arc<Mutex<wire::Hub>>,
 ) -> Result<()> {
     let mut last_full = None::<Instant>;
-    let relevance = hub.lock().unwrap().relevance.clone();
-    let mut interest = super::relevance::Interest::default();
+    // With relevance the encoder thread builds this link's packets.
+    let relevance = hub.lock().unwrap().relevance.is_some();
     loop {
-        let frame = frames.borrow_and_update().clone();
-        if let Some(frame) = frame {
+        let frame = if relevance {
+            None
+        } else {
+            frames.borrow_and_update().clone()
+        };
+        let packet = if relevance {
+            link.slot.ready.lock().unwrap().take()
+        } else if let Some(frame) = frame {
             let ack = *link.ack.lock().unwrap();
-            let packet = match &relevance {
-                Some(config) => {
-                    let baseline = interest
-                        .baseline(ack)
-                        .filter(|b| b.world == frame.world && b.tick < frame.tick);
-                    let full_due = last_full.is_none_or(|at| at.elapsed() >= Duration::from_secs(1));
-                    if ack == Some(frame.tick) || baseline.is_none() && !full_due {
-                        None
-                    } else {
-                        let always = super::relevance::always_ids(config, &frame);
-                        let focus = Some(link.focus.load(Ordering::Relaxed)).filter(|&f| f != 0);
-                        let view =
-                            interest.view(config, &frame, focus, &always, baseline.as_deref());
-                        counters
-                            .deferred
-                            .fetch_add(interest.deferred as u64, Ordering::Relaxed);
-                        Some(Arc::new(wire::Packet::new(&view, baseline.as_deref())?))
-                    }
-                }
-                None => hub.lock().unwrap().packet(frame, ack)?,
-            };
+            hub.lock().unwrap().packet(frame, ack)?
+        } else {
+            None
+        };
+        {
             if let Some(packet) = packet {
                 if packet.full {
                     if last_full.is_none_or(|at| at.elapsed() >= Duration::from_secs(1)) {
@@ -537,6 +540,7 @@ async fn frame_loop(
                             .fetch_add(packet.data.len() as u64, Ordering::Relaxed);
                         counters.full_frames.fetch_add(1, Ordering::Relaxed);
                         last_full = Some(Instant::now());
+                        *link.slot.last_full.lock().unwrap() = last_full;
                     }
                 } else {
                     for fragment in &packet.fragments {
@@ -550,6 +554,10 @@ async fn frame_loop(
                 }
             }
         }
-        frames.changed().await?;
+        if relevance {
+            link.slot.notify.notified().await;
+        } else {
+            frames.changed().await?;
+        }
     }
 }
