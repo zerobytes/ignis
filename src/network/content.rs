@@ -5,7 +5,8 @@ use crate::{
     model::{Camera, Light, Result, invalid},
 };
 use serde::{Deserialize, Serialize};
-pub const VERSION: u16 = 17;
+/// Version 18 adds the earthwork document.
+pub const VERSION: u16 = 18;
 pub const MAX_BYTES: usize = 8 * 1024 * 1024;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -23,6 +24,10 @@ pub struct Content {
     pub audio: crate::npc_presentation::Audio,
     #[serde(default)]
     pub cues: Vec<CueLook>,
+    /// The earthwork document the host's ground started from; changes
+    /// follow as earthwork feed messages.
+    #[serde(default, skip_serializing_if = "crate::earthwork::document_empty")]
+    pub earthwork: std::sync::Arc<crate::earthwork::Document>,
 }
 /// A program cue as clients play it: particles, sound and label.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -55,6 +60,7 @@ impl Content {
                 .collect(),
             audio: engine.scene.avatar_audio.clone(),
             cues: engine.simulation.cue_looks(),
+            earthwork: engine.simulation.earthwork.document.clone(),
         }
     }
     pub fn validate(&self, world: u64) -> Result<()> {
@@ -65,6 +71,9 @@ impl Content {
         self.light.validate()?;
         self.meshes.validate()?;
         self.particles.validate()?;
+        if !self.earthwork.is_empty() {
+            self.earthwork.validate(crate::model::SCENE_VERSION)?;
+        }
         crate::distant::validate(&self.distant_meshes, &self.meshes)?;
         if self.audio.sounds.len() > 16
             || self.audio.sounds.iter().map(|s| s.samples.len()).sum::<usize>()

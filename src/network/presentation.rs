@@ -53,6 +53,10 @@ pub fn update(
         .particles
         .update(state.cue_particles.as_ref().unwrap_or(&content.particles), tick);
     frame.distant_meshes = content.distant_meshes.clone();
+    match &state.ground {
+        Some(ground) => ground.draw(glam::Vec3::from(frame.camera.position), &mut frame.earthwork),
+        None => frame.earthwork.clear(),
+    }
     frame.meshes.update_filtered(
         &content.meshes,
         tick,

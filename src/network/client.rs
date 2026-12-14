@@ -145,6 +145,10 @@ pub struct State {
     cue_key: Vec<u64>,
     /// When the last owner view arrived (client prediction).
     pub owner_at: Option<std::time::Instant>,
+    /// The host's earthwork as drawn here, and feed messages that arrived
+    /// before the content.
+    pub ground: Option<crate::earthwork::mirror::Mirror>,
+    early_ground: Vec<crate::earthwork::mirror::Feed>,
 }
 impl State {
     fn connected(w: &Welcome) -> Self {
@@ -177,6 +181,8 @@ impl State {
             cue_particles: None,
             cue_key: Vec::new(),
             owner_at: None,
+            ground: None,
+            early_ground: Vec::new(),
         }
     }
     /// Protocol 9 prediction: the owned actor drawn ahead of its last
@@ -298,7 +304,7 @@ impl State {
         self.results.push_back(result);
     }
     pub fn inspect(&self, actors: bool) -> serde_json::Value {
-        serde_json::json!({"handshake_attempts":self.handshake_attempts,"state":if self.connected{"connected"}else{"disconnected"},"error":self.error,"world":self.world,"session":self.session,"connection":self.connection,"actor":self.actor,"last_operation":self.last_operation,"owner":self.owner,"replica_tick":self.replica.tick(),"actor_count":self.replica.actor_count(),"entity_count":self.replica.actors().len(),"projectile_count":self.replica.projectiles().len(),"omitted_projectiles":self.replica.omitted_projectiles(),"content":self.content.as_ref().map(|c|serde_json::json!({"version":c.version,"world":c.world,"camera":c.camera,"assets":c.meshes.assets.len(),"instances":c.meshes.instances.len()})),"actors":actors.then(||self.replica.actors()),"results":self.results,"dropped_results":self.dropped_results,"full_frames":self.full_frames,"delta_frames":self.delta_frames,"need_baseline":self.need_baseline,"cues":self.inspect_cues(),"cue_particles":self.cue_particles.as_ref().map(|d|d.instances.len())})
+        serde_json::json!({"handshake_attempts":self.handshake_attempts,"state":if self.connected{"connected"}else{"disconnected"},"error":self.error,"world":self.world,"session":self.session,"connection":self.connection,"actor":self.actor,"last_operation":self.last_operation,"owner":self.owner,"replica_tick":self.replica.tick(),"actor_count":self.replica.actor_count(),"entity_count":self.replica.actors().len(),"projectile_count":self.replica.projectiles().len(),"omitted_projectiles":self.replica.omitted_projectiles(),"content":self.content.as_ref().map(|c|serde_json::json!({"version":c.version,"world":c.world,"camera":c.camera,"assets":c.meshes.assets.len(),"instances":c.meshes.instances.len()})),"actors":actors.then(||self.replica.actors()),"results":self.results,"dropped_results":self.dropped_results,"full_frames":self.full_frames,"delta_frames":self.delta_frames,"need_baseline":self.need_baseline,"cues":self.inspect_cues(),"cue_particles":self.cue_particles.as_ref().map(|d|d.instances.len()),"earthwork":self.ground.as_ref().map(|g|g.summary())})
     }
 }
 pub struct Client {
@@ -436,7 +442,28 @@ async fn run(
                 let content = super::content::Content::decode(world, &data)?;
                 let mut state = state.lock().unwrap();
                 ensure!(state.content.is_none(), "Unexpected content replacement");
+                if !content.earthwork.is_empty() {
+                    let mut mirror =
+                        crate::earthwork::mirror::Mirror::new(content.earthwork.clone())?;
+                    for feed in std::mem::take(&mut state.early_ground) {
+                        mirror.apply(feed.chunks)?;
+                    }
+                    state.ground = Some(mirror);
+                }
                 state.content = Some(Arc::new(content));
+            } else if kind == 2 {
+                let world = state.lock().unwrap().world;
+                let feed = crate::earthwork::mirror::Feed::decode(world, &data)?;
+                let mut state = state.lock().unwrap();
+                if let Some(mirror) = state.ground.as_mut() {
+                    mirror.apply(feed.chunks)?;
+                } else {
+                    ensure!(
+                        state.content.is_none() && state.early_ground.len() < 64,
+                        "Earthwork feed without earthwork content"
+                    );
+                    state.early_ground.push(feed);
+                }
             } else {
                 apply(&state, &connection, &data, true)?;
             }

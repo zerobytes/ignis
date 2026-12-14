@@ -2,7 +2,8 @@ use crate::physics::Input;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use subtle::ConstantTimeEq;
-pub const VERSION: u16 = 9;
+/// Version 10 adds the earthwork feed stream.
+pub const VERSION: u16 = 10;
 pub const OPERATIONS: usize = 16;
 pub const RESULTS: usize = 64;
 pub const INPUT_TTL_MS: u64 = 250;
