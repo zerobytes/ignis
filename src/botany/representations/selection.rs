@@ -10,8 +10,12 @@ pub(crate) struct Stats {
     pub billboards: usize,
     pub source_triangles: usize,
     pub selected_triangles: usize,
+    /// Uniform scale on projected sizes that kept the frame within budget.
+    pub detail_bias: f32,
     pub cpu_ms: f64,
 }
+/// Triangles all plant representations may select in one view.
+const PLANT_TRIANGLE_BUDGET: usize = 24_000_000;
 #[derive(Clone)]
 struct Grouped {
     pack: usize,
@@ -186,6 +190,87 @@ impl Selector {
         let eye = Vec3::from(input.camera.position);
         let forward = (Vec3::from(input.camera.target) - eye).normalize();
         let focal = height as f32 / (2. * (input.camera.fov_degrees.to_radians() * 0.5).tan());
+        let cone = (input.camera.fov_degrees.to_radians() * 0.5).tan() * 2.6;
+        // Triangles each rank costs, per package: source, near, geometric,
+        // cards, impostor, billboard.
+        let costs: Vec<[usize; 6]> = self
+            .packs
+            .iter()
+            .map(|p| {
+                let level = |l: &[usize]| l.iter().map(|i| p.assets[*i].geometry.triangles.len()).sum::<usize>();
+                let image = p.views.first().map_or(0, |v| p.assets[v.image].geometry.triangles.len());
+                let board = p.views.first().map_or(0, |v| p.assets[v.billboard].geometry.triangles.len());
+                [
+                    p.source_triangles,
+                    p.levels.get(2).map_or(p.source_triangles, |l| level(l)),
+                    level(&p.levels[0]),
+                    level(&p.levels[1]),
+                    image,
+                    board,
+                ]
+            })
+            .collect();
+        // A crowd of plants on screen would overrun any frame if every one got
+        // the detail its size alone earns. Scale projected sizes down uniformly
+        // until the selection fits the triangle budget.
+        let measured: Vec<Option<(f32, bool)>> = self
+            .groups
+            .iter()
+            .map(|g| {
+                let p = &self.packs[g.pack];
+                let root = &source.instances[g.members[0].0];
+                let center = Quat::from_array(root.rotation) * (Vec3::from(p.center) * root.scale)
+                    + Vec3::from(root.position);
+                let radius = p.radius * root.scale.abs();
+                let delta = center - eye;
+                let z = delta.dot(forward);
+                let lateral = delta.cross(forward).length();
+                let complete = g.members.len() == p.source.len()
+                    && g.members
+                        .iter()
+                        .all(|(i, part)| source.instances[*i].color == p.source[*part].tint);
+                (z > radius + 0.05 && lateral <= z * cone + radius * (1. + cone * cone).sqrt()).then(|| {
+                    (2. * radius * focal / (z - radius) * (1. + lateral.min(z * cone) / z), complete)
+                })
+            })
+            .collect();
+        let cost = |bias: f32| -> usize {
+            self.groups
+                .iter()
+                .zip(&measured)
+                .filter_map(|(g, m)| {
+                    let (px, complete) = (*m)?;
+                    let p = &self.packs[g.pack];
+                    let th = [p.limits_px[0] * NEAR_FACTOR, p.limits_px[0], p.limits_px[1], p.limits_px[2], p.limits_px[3]];
+                    let mut rank = th.iter().take_while(|t| px * bias <= **t).count();
+                    if rank == 1 && p.levels.len() <= 2 {
+                        rank = 0;
+                    }
+                    if rank >= 4 && (!complete || p.views.is_empty()) {
+                        rank = 3;
+                    }
+                    Some(costs[g.pack][rank])
+                })
+                .sum()
+        };
+        let budget = std::env::var("IGNIS_PLANT_TRIANGLES")
+            .ok()
+            .and_then(|v| v.parse::<usize>().ok())
+            .unwrap_or(PLANT_TRIANGLE_BUDGET);
+        let mut bias = 1f32;
+        if cost(1.) > budget {
+            let (mut lo, mut hi) = (1e-3f32, 1f32);
+            for _ in 0..14 {
+                let mid = (lo * hi).sqrt();
+                if cost(mid) > budget {
+                    hi = mid;
+                } else {
+                    lo = mid;
+                }
+            }
+            bias = lo;
+        }
+        self.stats.detail_bias = bias;
         self.plan.clear();
         self.plan.resize(source.instances.len(), None);
         let plan = &mut self.plan;
@@ -211,10 +296,16 @@ impl Selector {
             let radius = p.radius * root.scale.abs();
             let delta = center - eye;
             let z = delta.dot(forward);
-            if z <= radius + 0.05 {
+            // Behind the camera: off screen unless the eye is within the plant.
+            let behind = z <= radius + 0.05;
+            if behind && delta.length() <= radius * 1.5 {
                 continue;
             }
-            let px = 2. * radius * focal / (z - radius) * (1. + delta.cross(forward).length() / z);
+            // Outside a generous view cone (wide aspect up to 2.4:1) the plant is
+            // not on screen: the frustum culls it, and only shadows may show it.
+            let lateral = delta.cross(forward).length();
+            let outside = behind || lateral > z * cone + radius * (1. + cone * cone).sqrt();
+            let px = bias * 2. * radius * focal / (z - radius).max(1e-3) * (1. + lateral.min(z * cone) / z);
             // Ranks from finest to coarsest: source, near, geometric, cards,
             // depth impostor, billboard. Each threshold is its rank's largest
             // projected diameter.
@@ -226,7 +317,11 @@ impl Selector {
                 p.limits_px[2],
                 p.limits_px[3],
             ];
-            let mut rank = th.iter().take_while(|t| px <= **t).count() as u8;
+            let mut rank = if outside {
+                4
+            } else {
+                th.iter().take_while(|t| px <= **t).count() as u8
+            };
             let old = self.prior[gi];
             // Ten-percent hysteresis around the boundary the plant would cross.
             if (rank > old && old < 5 && px > th[old as usize] * 0.9)

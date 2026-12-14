@@ -22,12 +22,18 @@ pub struct Config {
     pub wind: Option<Wind>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prepared_groundcover: Option<String>,
+    /// Version 2: ecological populations grown from template props.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub populations: Vec<super::population::Population>,
 }
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Prop {
     #[serde(default,skip_serializing_if="Option::is_none")]
     pub render_package:Option<PlantPackage>,
+    /// A template is not placed itself; populations grow copies of it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub template: bool,
     pub scene: String,
     pub pose: Pose,
     pub clear_radius_meters: f64,
@@ -87,6 +93,7 @@ pub(crate) struct State {
     pub(super) landmarks: Vec<Landmark>,
     pub(super) groundcover: Option<Arc<super::groundcover::Baked>>,
     pub packages:Vec<Arc<crate::botany::representations::Pack>>,
+    populations: Vec<(super::residency::Anchor, super::population::Grown)>,
     wind: Option<(Anchor, Arc<crate::wind::CompiledField>)>,
 }
 #[derive(Clone)]
@@ -225,10 +232,21 @@ impl State {
         let root = root.canonicalize().map_err(|e| invalid(e.to_string()))?;
         let config: Config = serde_json::from_reader(BufReader::new(file(&root, path, 65536)?))
             .map_err(|e| invalid(e.to_string()))?;
-        if config.version != 1 || config.props.len() > 16 {
+        if !(1..=2).contains(&config.version)
+            || config.props.len() > 16
+            || (config.version == 1 && !config.populations.is_empty())
+            || config.populations.len() > super::population::MAX_POPULATIONS
+        {
             return Err(invalid(
-                "Environment requires version1 and at most16 landmark resources",
+                "Environment requires version 1 (or 2 with at most 8 populations) and at most 16 landmark resources",
             ));
+        }
+        let templates: Vec<bool> = config.props.iter().map(|p| p.template).collect();
+        for population in &config.populations {
+            population.validate(&templates)?;
+        }
+        if config.props.iter().any(|p| p.template && (p.ground_fit.is_some() || !p.groundcover_blockers.is_empty())) {
+            return Err(invalid("Template props cannot be ground-fitted or block groundcover"));
         }
         let wind = config
             .wind
@@ -353,12 +371,23 @@ impl State {
         } else {
             None
         };
+        // Offline package preparation does not need the grown plants.
+        let populations = if require_cache {
+            config
+                .populations
+                .iter()
+                .map(|p| super::population::grow(p, runtime))
+                .collect::<Result<Vec<_>>>()?
+        } else {
+            vec![]
+        };
         Ok(Arc::new(Self {
             config,
             landmarks,
             wind,
             groundcover,
             packages,
+            populations,
         }))
     }
     pub(super) fn bend_bound(&self) -> f32 {
@@ -371,6 +400,18 @@ impl State {
             }
             _ => 0.,
         }
+    }
+    pub fn populations(&self) -> serde_json::Value {
+        serde_json::json!(
+            self.populations
+                .iter()
+                .map(|(_, g)| serde_json::json!({
+                    "plants": g.plants.len(),
+                    "candidate_sites": g.candidates,
+                    "per_species": g.per_species,
+                }))
+                .collect::<Vec<_>>()
+        )
     }
     pub fn grounding(&self) -> serde_json::Value {
         serde_json::json!(
@@ -407,7 +448,10 @@ impl State {
         }
     }
     pub fn append_instances(&self, current: Anchor, distance: f64, meshes: &mut meshes::Document) {
-        for p in &self.landmarks {
+        for (p, c) in self.landmarks.iter().zip(&self.config.props) {
+            if c.template {
+                continue;
+            }
             let origin = p.anchor.origin_in(current);
             // Resources remain resident; only finite-horizon instances are emitted.
             if origin.length() > distance + 512. {
@@ -422,6 +466,16 @@ impl State {
                     i.rotation = (q * glam::Quat::from_array(source.rotation)).to_array();
                     i
                 }));
+        }
+        for (index, (population, (_, grown))) in
+            self.config.populations.iter().zip(&self.populations).enumerate()
+        {
+            let templates: Vec<&meshes::Document> = population
+                .species
+                .iter()
+                .map(|s| &self.landmarks[s.prop].meshes)
+                .collect();
+            super::population::append(index, population, grown, current, distance, &templates, meshes);
         }
     }
     pub fn wind_frame(&self, anchor: Anchor, time: f64) -> Option<WindFrame> {
