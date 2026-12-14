@@ -1187,6 +1187,17 @@ impl Service {
                         .predicted_offset()
                         .map(|(actor, offset)| json!({"actor": actor, "offset": offset})));
                     value["reconciliation"] = state.prediction.inspect();
+                    let now = std::time::Instant::now();
+                    value["interpolation"] = state.interpolation.inspect(now);
+                    if *actors {
+                        let t = state.interpolation.render_tick(now);
+                        value["drawn"] = json!(state
+                            .replica
+                            .actors()
+                            .values()
+                            .map(|a| (a.id.to_string(), state.interpolation.position(a.id, t, a.position())))
+                            .collect::<std::collections::BTreeMap<_, _>>());
+                    }
                 }
                 value
             }

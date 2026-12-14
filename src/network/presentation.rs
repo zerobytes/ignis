@@ -34,9 +34,10 @@ pub fn update(
     camera: Option<&Camera>,
 ) -> Result<()> {
     let predicted = state.predicted_offset();
+    let drawn = state.interpolation.render_tick(std::time::Instant::now());
     let place = |id: u64, p: [f32; 3]| match predicted {
         Some((owner, d)) if owner == id => [p[0] + d[0], p[1] + d[1], p[2] + d[2]],
-        _ => p,
+        _ => state.interpolation.position(id, drawn, p),
     };
     let content = state
         .content

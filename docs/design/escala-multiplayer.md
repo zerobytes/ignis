@@ -306,6 +306,37 @@ Ainda falta:
   trocas;
 - latência simulada para medir com RTT de WAN.
 
+### Item 8: interpolação dos outros atores (14 de dezembro de 2026)
+
+Em `network/interpolation.rs`, só no cliente. O protocolo não muda.
+
+- **Histórico:** a cada quadro aplicado, o cliente guarda as últimas 4 posições de cada ator, com
+  o tick do host e a vida.
+- **Relógio do host:**
+  - o cliente estima o relógio do host pela chegada dos quadros;
+  - um quadro adiantado puxa a estimativa rápido, e um atrasado puxa devagar, para o jitter não
+    fazer o desenho recuar;
+  - o tick desenhado nunca volta.
+- **Desenho:**
+  - os outros atores são desenhados 7 ticks (cerca de 117 ms) no passado, entre os dois quadros em
+    volta desse instante;
+  - um quadro perdido só alarga o trecho interpolado;
+  - quando a vida muda, ou o ator anda mais de 8 m entre dois quadros (teleporte), ele não desliza
+    pelo caminho;
+  - o ator do dono continua desenhado pela predição.
+- **Inspeção:** `inspect_multiplayer_client` mostra `interpolation` (atraso, tick desenhado e
+  atores acompanhados) e, com `actors`, a posição desenhada de cada ator (`drawn`).
+
+Teste com host em tempo real: dois clientes QUIC locais; um anda em círculo a 3 m/s, e o outro o
+observa com amostras a cada 10 ms durante 4 s.
+
+| Ator observado | Variação da velocidade desenhada (desvio/média) | Amostras parado | Maior passo entre amostras |
+| --- | --- | --- | --- |
+| Último quadro (antes) | 3,03 | 90 % | 0,30 m |
+| Interpolado | 0,01 | 0 % | 0,03 m |
+
+Falta medir com perda de pacotes, porque a injeção de perda do cliente não está exposta no MCP.
+
 Medir sem rede pelo MCP tem uma ressalva: em modo contínuo (host ligado), a resposta de `step`
 traz o `snapshot` inteiro em JSON, e isso custa mais que o tick.
 
