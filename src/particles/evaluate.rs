@@ -26,8 +26,21 @@ pub struct Stats {
     pub work_limited: bool,
     pub rebuilds: u64,
 }
+/// The effects a scene's abilities may play: every particle source named by
+/// a program cue. The renderer prepares them while loading the scene.
+#[derive(Debug, Default)]
+pub struct Declared {
+    pub(crate) key: (usize, usize),
+    pub sources: Vec<String>,
+    /// Emitter materials of the declared sources, for resident images.
+    pub materials: Vec<Material>,
+    /// Particle budget of the scene: the instance pool is sized for it.
+    pub max_particles: u32,
+}
 #[derive(Default)]
 pub struct Frame {
+    /// Kept across [`Frame::clear`]: it belongs to the scene, not the tick.
+    declared: Option<Arc<Declared>>,
     document: Option<Arc<Document>>,
     tick: Option<u64>,
     pub samples: Vec<Sample>,
@@ -162,6 +175,44 @@ impl Coefficients {
     }
 }
 impl Frame {
+    /// Declares the effects of the scene's programs; cheap when unchanged.
+    pub fn declare(&mut self, programs: &Arc<crate::programs::Document>, scene: &Arc<Document>) {
+        let key = (
+            Arc::as_ptr(programs) as usize,
+            Arc::as_ptr(scene) as usize,
+        );
+        if self.declared.as_ref().is_some_and(|d| d.key == key) {
+            return;
+        }
+        let mut sources: Vec<String> = programs
+            .cues
+            .iter()
+            .filter_map(|c| c.particles.clone())
+            .collect();
+        sources.sort();
+        sources.dedup();
+        let materials = sources
+            .iter()
+            .filter_map(|id| scene.sources.iter().find(|s| s.id == *id))
+            .flat_map(|s| s.emitters.iter().map(|e| e.material.clone()))
+            .collect();
+        let max_particles = if sources.is_empty() {
+            0
+        } else {
+            scene.max_particles
+        };
+        self.samples
+            .reserve(max_particles as usize - self.samples.len().min(max_particles as usize));
+        self.declared = Some(Arc::new(Declared {
+            key,
+            sources,
+            materials,
+            max_particles,
+        }));
+    }
+    pub fn declared(&self) -> Option<&Arc<Declared>> {
+        self.declared.as_ref()
+    }
     pub(crate) fn cache_key(&self) -> Option<(&Arc<Document>, u64)> {
         Some((self.document.as_ref()?, self.tick?))
     }

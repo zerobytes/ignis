@@ -2001,6 +2001,9 @@ impl Engine {
         meshes: &crate::meshes::Document,
     ) {
         frame.player_primitives.clear();
+        frame
+            .particles
+            .declare(&self.scene.programs, &self.scene.particles);
         if self.planet_active() {
             frame.particles.clear();
         } else {

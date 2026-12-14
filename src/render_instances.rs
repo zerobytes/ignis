@@ -264,7 +264,7 @@ impl Gpu {
                 write_mask: wgpu::ColorWrites::ALL,
             })];
             let transparent_targets = crate::render_transparency::targets();
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            crate::render_pipelines::render(device, &wgpu::RenderPipelineDescriptor {
                 label: Some(if shadow {
                     "shared static shadow"
                 } else if cheap {
@@ -425,7 +425,7 @@ impl Gpu {
                 } else {
                     vec![attrs[0], attrs[3]]
                 };
-                device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                crate::render_pipelines::render(device, &wgpu::RenderPipelineDescriptor {
                     label: Some("coverage-exact depth seed"),
                     layout: Some(layout),
                     vertex: wgpu::VertexState {
@@ -477,7 +477,7 @@ impl Gpu {
             (24, true),
         ]
         .map(|(stride, shared)| {
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            crate::render_pipelines::render(device, &wgpu::RenderPipelineDescriptor {
                 label: Some("current reverse-Z occluder"),
                 layout: Some(layout),
                 vertex: wgpu::VertexState {

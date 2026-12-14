@@ -88,11 +88,11 @@ fn buffer(device: &wgpu::Device, size: usize, usage: wgpu::BufferUsages) -> wgpu
 impl Gpu {
     pub fn new(device: &wgpu::Device) -> Self {
         // Explicit unfilterable R32 layout; auto layouts require float32 filtering.
-        let reduce_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        let reduce_shader = crate::render_pipelines::shader(device, wgpu::ShaderModuleDescriptor {
             label: Some("conservative depth tiles"),
             source: wgpu::ShaderSource::Wgsl(include_str!("occlusion_tiles.wgsl").into()),
         });
-        let reduce = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+        let reduce = crate::render_pipelines::compute(device, &wgpu::ComputePipelineDescriptor {
             label: Some("conservative depth tiles"),
             layout: None,
             module: &reduce_shader,
@@ -100,7 +100,7 @@ impl Gpu {
             compilation_options: Default::default(),
             cache: None,
         });
-        let reduce_fine = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+        let reduce_fine = crate::render_pipelines::compute(device, &wgpu::ComputePipelineDescriptor {
             label: Some("fine conservative tiles"),
             layout: None,
             module: &reduce_shader,
@@ -122,7 +122,7 @@ impl Gpu {
             count: None,
         };
         let coarse_bind_layout =
-            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            crate::render_pipelines::bind_group_layout(device, &wgpu::BindGroupLayoutDescriptor {
                 label: Some("coarse tile reduction"),
                 entries: &[
                     sampled(0),
@@ -138,22 +138,22 @@ impl Gpu {
                     },
                 ],
             });
-        let coarse_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        let coarse_layout = crate::render_pipelines::pipeline_layout(device, &wgpu::PipelineLayoutDescriptor {
             label: Some("coarse reduction"),
             bind_group_layouts: &[&coarse_bind_layout],
             push_constant_ranges: &[],
         });
-        let coarse_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        let coarse_shader = crate::render_pipelines::shader(device, wgpu::ShaderModuleDescriptor {
             label: Some("coarse reduction"),
             source: wgpu::ShaderSource::Wgsl(include_str!("occlusion_coarse.wgsl").into()),
         });
-        let hierarchy_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        let hierarchy_shader = crate::render_pipelines::shader(device, wgpu::ShaderModuleDescriptor {
             label: Some("conservative depth hierarchy"),
             source: wgpu::ShaderSource::Wgsl(include_str!("occlusion_hierarchy.wgsl").into()),
         });
         let hierarchy_pipelines = (0..device.limits().max_texture_dimension_2d.ilog2())
             .map(|level| {
-                device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                crate::render_pipelines::compute(device, &wgpu::ComputePipelineDescriptor {
                     label: Some("conservative depth hierarchy"),
                     layout: Some(&coarse_layout),
                     module: &hierarchy_shader,
@@ -166,7 +166,7 @@ impl Gpu {
                 })
             })
             .collect();
-        let coarse = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+        let coarse = crate::render_pipelines::compute(device, &wgpu::ComputePipelineDescriptor {
             label: Some("coarse reduction"),
             layout: Some(&coarse_layout),
             module: &coarse_shader,
@@ -184,7 +184,7 @@ impl Gpu {
             },
             count: None,
         };
-        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        let layout = crate::render_pipelines::bind_group_layout(device, &wgpu::BindGroupLayoutDescriptor {
             label: Some("occlusion compact"),
             entries: &[
                 wgpu::BindGroupLayoutEntry {
@@ -205,16 +205,16 @@ impl Gpu {
                 sampled(6),
             ],
         });
-        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        let pipeline_layout = crate::render_pipelines::pipeline_layout(device, &wgpu::PipelineLayoutDescriptor {
             label: Some("occlusion compact"),
             bind_group_layouts: &[&layout],
             push_constant_ranges: &[],
         });
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        let shader = crate::render_pipelines::shader(device, wgpu::ShaderModuleDescriptor {
             label: Some("stable compact"),
             source: wgpu::ShaderSource::Wgsl(include_str!("occlusion_compact.wgsl").into()),
         });
-        let compact = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+        let compact = crate::render_pipelines::compute(device, &wgpu::ComputePipelineDescriptor {
             label: Some("stable compact"),
             layout: Some(&pipeline_layout),
             module: &shader,
@@ -222,7 +222,7 @@ impl Gpu {
             compilation_options: Default::default(),
             cache: None,
         });
-        let compact_fine = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+        let compact_fine = crate::render_pipelines::compute(device, &wgpu::ComputePipelineDescriptor {
             label: Some("fine stable compact"),
             layout: Some(&pipeline_layout),
             module: &shader,

@@ -214,16 +214,16 @@ impl Gpu {
             storage(10, false),
             storage(11, true),
         ];
-        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        let layout = crate::render_pipelines::bind_group_layout(device, &wgpu::BindGroupLayoutDescriptor {
             label: Some("regional visibility"),
             entries: &entries,
         });
-        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        let pipeline_layout = crate::render_pipelines::pipeline_layout(device, &wgpu::PipelineLayoutDescriptor {
             label: Some("regional visibility"),
             bind_group_layouts: &[&layout],
             push_constant_ranges: &[],
         });
-        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        let module = crate::render_pipelines::shader(device, wgpu::ShaderModuleDescriptor {
             label: Some("regional visibility"),
             source: wgpu::ShaderSource::Wgsl(include_str!("region_visibility.wgsl").into()),
         });
@@ -234,7 +234,7 @@ impl Gpu {
             "scatter_visible",
         ]
         .map(|entry| {
-            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            crate::render_pipelines::compute(device, &wgpu::ComputePipelineDescriptor {
                 label: Some(entry),
                 layout: Some(&pipeline_layout),
                 module: &module,

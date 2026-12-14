@@ -4,9 +4,12 @@ use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3};
 
 pub(crate) mod anatomy;
+mod core_pipelines;
 pub(crate) mod fixed_materials;
 pub(crate) mod gpu_timing;
 pub mod object_impostor;
+mod warmup;
+use warmup::Warm;
 
 pub(crate) fn shader_source() -> String {
     let source = fixed_materials::shader();
@@ -583,6 +586,10 @@ enum ShadowPhase {
 pub struct Renderer {
     pub device: wgpu::Device,
     pub queue: wgpu::Queue,
+    /// Every shader, layout and pipeline of this device; see `render_pipelines`.
+    pub pipelines: std::sync::Arc<crate::render_pipelines::Registry>,
+    /// Scene declaration of the effects its abilities may play, prepared while loading.
+    effects: warmup::Effects,
     pub adapter: wgpu::Adapter,
     pub format: wgpu::TextureFormat,
     scene_format: wgpu::TextureFormat,
@@ -718,7 +725,7 @@ impl Renderer {
                     wgpu::Features::SUBGROUP
                 } else {
                     wgpu::Features::empty()
-                },
+                } | crate::render_pipelines::features(&adapter),
                 required_limits: wgpu::Limits {
                     max_buffer_size: adapter.limits().max_buffer_size,
                     max_texture_array_layers: adapter.limits().max_texture_array_layers,
@@ -730,6 +737,8 @@ impl Renderer {
                 ..Default::default()
             })
             .await?;
+        let loading_started = std::time::Instant::now();
+        let pipelines = crate::render_pipelines::Registry::install(&device, &adapter);
         let format = surface
             .map(|s| {
                 let caps = s.get_capabilities(&adapter);
@@ -748,7 +757,7 @@ impl Renderer {
         } else {
             output_format
         };
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        let shader = crate::render_pipelines::shader(&device, wgpu::ShaderModuleDescriptor {
             label: Some("Ignis lit boxes"),
             source: wgpu::ShaderSource::Wgsl(
                 format!(
@@ -765,7 +774,7 @@ impl Renderer {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        let layout = crate::render_pipelines::bind_group_layout(&device, &wgpu::BindGroupLayoutDescriptor {
             label: None,
             entries: &[
                 wgpu::BindGroupLayoutEntry {
@@ -897,7 +906,7 @@ impl Renderer {
             &world_ambient,
         );
         // Separate depth-only bindings avoid sampling the map while rendering into it.
-        let depth_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        let depth_layout = crate::render_pipelines::bind_group_layout(&device, &wgpu::BindGroupLayoutDescriptor {
             label: Some("shadow uniforms and surface coverage"),
             entries: &[
                 wgpu::BindGroupLayoutEntry {
@@ -945,238 +954,93 @@ impl Renderer {
             &fixed_materials,
         );
         let depth_pipeline_layout =
-            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            crate::render_pipelines::pipeline_layout(&device, &wgpu::PipelineLayoutDescriptor {
                 label: Some("shadow depth layout"),
                 bind_group_layouts: &[&depth_layout],
                 push_constant_ranges: &[],
             });
-        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        let pipeline_layout = crate::render_pipelines::pipeline_layout(&device, &wgpu::PipelineLayoutDescriptor {
             label: None,
             bind_group_layouts: &[&layout],
             push_constant_ranges: &[],
         });
-        let instanced = crate::render_instances::Gpu::new(
-            &device,
-            &shader,
-            &pipeline_layout,
-            &depth_pipeline_layout,
+        let core = core_pipelines::Core {
+            device: &device,
+            shader: &shader,
+            scene: &pipeline_layout,
+            depth: &depth_pipeline_layout,
             format,
             shadow_work_culling,
-        );
-        let attrs = wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3,3=>Float32x3,4=>Uint32,5=>Float32x3];
-        let shadow_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("directional shadow depth"),
-            layout: Some(&depth_pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs_shadow"),
-                compilation_options: Default::default(),
-                buffers: &[wgpu::VertexBufferLayout {
-                    array_stride: std::mem::size_of::<Vertex>() as u64,
-                    step_mode: wgpu::VertexStepMode::Vertex,
-                    attributes: &attrs,
-                }],
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fs_shadow"),
-                compilation_options: Default::default(),
-                targets: &[],
-            }),
-            primitive: wgpu::PrimitiveState {
-                cull_mode: None,
-                ..Default::default()
-            },
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: wgpu::TextureFormat::Depth32Float,
-                depth_write_enabled: true,
-                depth_compare: wgpu::CompareFunction::Less,
-                stencil: Default::default(),
-                bias: wgpu::DepthBiasState {
-                    constant: 1,
-                    slope_scale: 1.,
-                    clamp: 0.,
-                },
-            }),
-            multisample: Default::default(),
-            multiview: None,
-            cache: None,
-        });
-        let camera_pipeline_with = |reversed: bool, uniform: bool| {
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some(if uniform { "earthwork ground" } else { "Ignis scene pipeline" }),
-                layout: Some(&pipeline_layout),
-                vertex: wgpu::VertexState {
-                    module: &shader,
-                    entry_point: Some("vs_main"),
-                    compilation_options: Default::default(),
-                    buffers: &[wgpu::VertexBufferLayout {
-                        array_stride: std::mem::size_of::<Vertex>() as u64,
-                        step_mode: wgpu::VertexStepMode::Vertex,
-                        attributes: &attrs,
-                    }],
-                },
-                fragment: Some(wgpu::FragmentState {
-                    module: &shader,
-                    entry_point: Some(if uniform { "fs_earthwork" } else { "fs_main" }),
-                    compilation_options: wgpu::PipelineCompilationOptions {
-                        // Earthwork ground has vertex colour only: no recipe or noise.
-                        constants: &[
-                            ("cull_zero_light_shadow", if shadow_work_culling { 1. } else { 0. }),
-                            ("uniform_material", if uniform { 1. } else { 0. }),
-                            ("anatomical_material", if uniform { 0. } else { 1. }),
-                        ],
-                        ..Default::default()
-                    },
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format,
-                        blend: None,
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                }),
-                primitive: wgpu::PrimitiveState {
-                    cull_mode: None,
-                    ..Default::default()
-                },
-                depth_stencil: Some(wgpu::DepthStencilState {
-                    format: wgpu::TextureFormat::Depth32Float,
-                    depth_write_enabled: true,
-                    depth_compare: if reversed {
-                        wgpu::CompareFunction::Greater
-                    } else {
-                        wgpu::CompareFunction::Less
-                    },
-                    stencil: Default::default(),
-                    bias: Default::default(),
-                }),
-                multisample: Default::default(),
-                multiview: None,
-                cache: None,
-            })
         };
-        let camera_pipeline = |reversed: bool| camera_pipeline_with(reversed, false);
-        let earthwork_pipeline = [camera_pipeline_with(false, true), camera_pipeline_with(true, true)];
+        let warm = Warm {
+            device: &device,
+            output_format,
+            scene_format: format,
+            scene_layout: &layout,
+            depth_layout: &depth_layout,
+        };
+        // Compile every declared pipeline on all cores before the first frame:
+        // the scene's own kinds next to the systems built now.
+        let instanced = || {
+            crate::render_instances::Gpu::new(
+                &device,
+                &shader,
+                &pipeline_layout,
+                &depth_pipeline_layout,
+                format,
+                shadow_work_culling,
+            )
+        };
+        let particles = || crate::render_particles::Gpu::new(&device, &pipeline_layout, &shader);
+        let outline = || crate::render_outline::Outline::new(&device, format);
+        // IGNIS_PIPELINE_PRECACHE=0 restores sequential, on-demand compilation
+        // (to measure what the precache saves).
+        let precache = !std::env::var("IGNIS_PIPELINE_PRECACHE").is_ok_and(|v| v == "0");
+        let (instanced, particles, outline) = if precache {
+            std::thread::scope(|s| {
+                let instanced = s.spawn(instanced);
+                let particles = s.spawn(particles);
+                let outline = s.spawn(outline);
+                let jobs: Vec<Box<dyn FnOnce() + Send + '_>> = core_pipelines::Kind::ALL
+                    .into_iter()
+                    .map(|kind| {
+                        let core = &core;
+                        Box::new(move || drop(core.pipeline(kind))) as Box<dyn FnOnce() + Send>
+                    })
+                    .collect();
+                pipelines.precompile(jobs);
+                (
+                    instanced.join().expect("instanced pipelines"),
+                    particles.join().expect("particle pipelines"),
+                    outline.join().expect("outline pipelines"),
+                )
+            })
+        } else {
+            (instanced(), particles(), outline())
+        };
+        // Systems built later (effects, fields, impostors, post passes) run
+        // their warmups after, alone: they are error-scoped, and wgpu scopes
+        // belong to the device.
+        if precache {
+            warm.precompile(&pipelines);
+        }
+        use core_pipelines::Kind;
+        let shadow_pipeline = core.pipeline(Kind::Shadow);
+        let camera_pipeline = |reversed| core.pipeline(Kind::Scene { reversed, uniform: false });
+        let earthwork_pipeline = [false, true].map(|reversed| {
+            core.pipeline(Kind::Scene {
+                reversed,
+                uniform: true,
+            })
+        });
         let pipeline = camera_pipeline(false);
         let inspection_pipeline = Some(camera_pipeline(true));
-        let transparent_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("native transparent surfaces"),
-            layout: Some(&pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs_main"),
-                compilation_options: Default::default(),
-                buffers: &[wgpu::VertexBufferLayout {
-                    array_stride: std::mem::size_of::<Vertex>() as u64,
-                    step_mode: wgpu::VertexStepMode::Vertex,
-                    attributes: &attrs,
-                }],
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fs_transparent"),
-                compilation_options: wgpu::PipelineCompilationOptions {
-                    constants: &[(
-                        "cull_zero_light_shadow",
-                        if shadow_work_culling { 1. } else { 0. },
-                    )],
-                    ..Default::default()
-                },
-                targets: &crate::render_transparency::targets(),
-            }),
-            primitive: wgpu::PrimitiveState {
-                cull_mode: None,
-                ..Default::default()
-            },
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: wgpu::TextureFormat::Depth32Float,
-                depth_write_enabled: false,
-                depth_compare: wgpu::CompareFunction::Less,
-                stencil: Default::default(),
-                bias: Default::default(),
-            }),
-            multisample: Default::default(),
-            multiview: None,
-            cache: None,
-        });
-        let earthwork_water_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("earthwork water"),
-            layout: Some(&pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs_main"),
-                compilation_options: Default::default(),
-                buffers: &[wgpu::VertexBufferLayout {
-                    array_stride: std::mem::size_of::<Vertex>() as u64,
-                    step_mode: wgpu::VertexStepMode::Vertex,
-                    attributes: &attrs,
-                }],
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fs_water"),
-                compilation_options: wgpu::PipelineCompilationOptions {
-                    constants: &[
-                        ("cull_zero_light_shadow", if shadow_work_culling { 1. } else { 0. }),
-                        ("uniform_material", 1.),
-                        ("anatomical_material", 0.),
-                    ],
-                    ..Default::default()
-                },
-                targets: &crate::render_transparency::targets(),
-            }),
-            primitive: wgpu::PrimitiveState {
-                cull_mode: None,
-                ..Default::default()
-            },
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: wgpu::TextureFormat::Depth32Float,
-                depth_write_enabled: false,
-                depth_compare: wgpu::CompareFunction::Less,
-                stencil: Default::default(),
-                bias: Default::default(),
-            }),
-            multisample: Default::default(),
-            multiview: None,
-            cache: None,
-        });
-        let distant_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("compiled distant fill, no material evaluation"),
-            layout: Some(&pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs_distant"),
-                compilation_options: Default::default(),
-                buffers: &[wgpu::VertexBufferLayout {
-                    array_stride: 24,
-                    step_mode: wgpu::VertexStepMode::Vertex,
-                    attributes: &wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3],
-                }],
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fs_distant"),
-                compilation_options: Default::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format,
-                    blend: None,
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-            }),
-            primitive: wgpu::PrimitiveState {
-                cull_mode: None,
-                ..Default::default()
-            },
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: wgpu::TextureFormat::Depth32Float,
-                depth_write_enabled: true,
-                depth_compare: wgpu::CompareFunction::Less,
-                stencil: Default::default(),
-                bias: Default::default(),
-            }),
-            multisample: Default::default(),
-            multiview: None,
-            cache: None,
-        });
+        let transparent_pipeline = core.pipeline(Kind::Transparent);
+        let earthwork_water_pipeline = core.pipeline(Kind::Water);
+        let distant_pipeline = core.pipeline(Kind::Distant);
+        let atmosphere_pipeline = core.pipeline(Kind::Atmosphere { reversed: false });
+        let atmosphere_reverse = core.pipeline(Kind::Atmosphere { reversed: true });
+        let guide_pipeline = core.pipeline(Kind::Guide);
         let distant_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("selected distant vertices"),
             size: 24,
@@ -1188,107 +1052,6 @@ impl Renderer {
             size: 4,
             usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
-        });
-        let atmosphere_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("atmosphere background"),
-            layout: Some(&pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs_atmosphere"),
-                compilation_options: Default::default(),
-                buffers: &[],
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fs_atmosphere"),
-                compilation_options: Default::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format,
-                    blend: None,
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-            }),
-            primitive: Default::default(),
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: wgpu::TextureFormat::Depth32Float,
-                depth_write_enabled: false,
-                depth_compare: wgpu::CompareFunction::LessEqual,
-                stencil: Default::default(),
-                bias: Default::default(),
-            }),
-            multisample: Default::default(),
-            multiview: None,
-            cache: None,
-        });
-        let atmosphere_reverse = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("atmosphere background"),
-            layout: Some(&pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs_atmosphere_reverse"),
-                compilation_options: Default::default(),
-                buffers: &[],
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fs_atmosphere"),
-                compilation_options: Default::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format,
-                    blend: None,
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-            }),
-            primitive: Default::default(),
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: wgpu::TextureFormat::Depth32Float,
-                depth_write_enabled: false,
-                depth_compare: wgpu::CompareFunction::GreaterEqual,
-                stencil: Default::default(),
-                bias: Default::default(),
-            }),
-            multisample: Default::default(),
-            multiview: None,
-            cache: None,
-        });
-        // Opaque diagnostic lines drawn on top: nominal limits, not an occlusion mask.
-        let guide_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("NPC vision guides"),
-            layout: Some(&pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs_main"),
-                compilation_options: Default::default(),
-                buffers: &[wgpu::VertexBufferLayout {
-                    array_stride: std::mem::size_of::<Vertex>() as u64,
-                    step_mode: wgpu::VertexStepMode::Vertex,
-                    attributes: &attrs,
-                }],
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fs_guide"),
-                compilation_options: Default::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format,
-                    blend: None,
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-            }),
-            primitive: wgpu::PrimitiveState {
-                cull_mode: None,
-                ..Default::default()
-            },
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: wgpu::TextureFormat::Depth32Float,
-                depth_write_enabled: false,
-                depth_compare: wgpu::CompareFunction::Always,
-                stencil: Default::default(),
-                bias: Default::default(),
-            }),
-            multisample: Default::default(),
-            multiview: None,
-            cache: None,
         });
         let guide_capacity = 6;
         let guide_buffer = device.create_buffer(&wgpu::BufferDescriptor {
@@ -1311,10 +1074,11 @@ impl Renderer {
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let particles = crate::render_particles::Gpu::new(&device, &pipeline_layout, &shader);
-        let outline = crate::render_outline::Outline::new(&device, format);
         let gpu_timing = timed.then(|| gpu_timing::Timing::new(&device));
+        pipelines.finish_startup(loading_started);
         let mut renderer = Self {
+            pipelines,
+            effects: Default::default(),
             gpu_timing,
             scene_breakdown: false,
             benchmark_target: None,
@@ -1631,7 +1395,7 @@ impl Renderer {
     }
     pub fn info(&self) -> serde_json::Value {
         let info = self.adapter.get_info();
-        serde_json::json!({"camera_depth":self.camera_depth,"name":info.name,"backend":format!("{:?}",info.backend),"device_type":format!("{:?}",info.device_type),"environment_preparation":self.environment.stats(),"distant_selection":self.distant.stats,"mesh_lods":self.distant.lods.stats,"plant_representations":self.plant_representations.as_ref().map(|p|&p.stats),"generated_lods":self.generated_lods.as_ref().map(|g|&g.stats),"generic_lod":self.generic_lod.as_ref().map(|g|&g.stats),"instancing":self.instanced.stats,"collective_lod":self.collective.as_ref().map(|g|&g.stats),"object_impostor":self.object_impostor_info(),"planet_grass":self.planet_grass.as_ref().map(|(_,_,g)|&g.stats),"visibility":self.visibility.stats,"occlusion":self.instanced.occlusion.stats,"regional_visibility":self.instanced.regions.stats,"device_limits":{"max_buffer_bytes":self.device.limits().max_buffer_size,"max_material_binding_bytes":self.device.limits().max_storage_buffer_binding_size},"selection_outline":self.outline.info(),"atmospheric_edges":self.atmosphere_edges.info(),"screen_occlusion":self.screen_occlusion.info(),"world_ambient":self.world_ambient.stats,"transparency":self.transparency.info(),"particles":self.particles.inspect(),"earthwork":self.earthwork.stats,"shadow_cache":{"enabled":self.shadow_cache_enabled,"eligible":self.shadow_cache_eligible,"renders":self.shadow_renders,"hits":self.shadow_cache_hits,"dynamic_passes":self.shadow_dynamic_passes,"extra_depth_bytes":self.shadow_static.as_ref().map_or(0,|(size,_)|u64::from(*size)*u64::from(*size)*4)},"procedural_materials":{"storage_bytes":self.procedural_buffer.size(),"texture_bytes":self.fixed_materials.bytes,"texture_uploads":self.fixed_materials.uploads,"uploads":self.procedural_uploads,"materials":self.material_source.iter().filter(|m|m.procedural.is_some()).count()}})
+        serde_json::json!({"camera_depth":self.camera_depth,"name":info.name,"backend":format!("{:?}",info.backend),"device_type":format!("{:?}",info.device_type),"environment_preparation":self.environment.stats(),"distant_selection":self.distant.stats,"mesh_lods":self.distant.lods.stats,"plant_representations":self.plant_representations.as_ref().map(|p|&p.stats),"generated_lods":self.generated_lods.as_ref().map(|g|&g.stats),"generic_lod":self.generic_lod.as_ref().map(|g|&g.stats),"instancing":self.instanced.stats,"collective_lod":self.collective.as_ref().map(|g|&g.stats),"object_impostor":self.object_impostor_info(),"planet_grass":self.planet_grass.as_ref().map(|(_,_,g)|&g.stats),"visibility":self.visibility.stats,"occlusion":self.instanced.occlusion.stats,"regional_visibility":self.instanced.regions.stats,"device_limits":{"max_buffer_bytes":self.device.limits().max_buffer_size,"max_material_binding_bytes":self.device.limits().max_storage_buffer_binding_size},"selection_outline":self.outline.info(),"atmospheric_edges":self.atmosphere_edges.info(),"screen_occlusion":self.screen_occlusion.info(),"world_ambient":self.world_ambient.stats,"transparency":self.transparency.info(),"particles":self.particles.inspect(),"pipelines":self.pipelines.report(),"effects":self.effects.info(),"earthwork":self.earthwork.stats,"shadow_cache":{"enabled":self.shadow_cache_enabled,"eligible":self.shadow_cache_eligible,"renders":self.shadow_renders,"hits":self.shadow_cache_hits,"dynamic_passes":self.shadow_dynamic_passes,"extra_depth_bytes":self.shadow_static.as_ref().map_or(0,|(size,_)|u64::from(*size)*u64::from(*size)*4)},"procedural_materials":{"storage_bytes":self.procedural_buffer.size(),"texture_bytes":self.fixed_materials.bytes,"texture_uploads":self.fixed_materials.uploads,"uploads":self.procedural_uploads,"materials":self.material_source.iter().filter(|m|m.procedural.is_some()).count()}})
     }
     pub fn draw(
         &mut self,
@@ -1941,6 +1705,17 @@ impl Renderer {
         } else {
             selected_materials.as_slice()
         };
+        // A new scene (or new abilities) declares the effects it may play:
+        // size the particle pool and keep their images resident now, so the
+        // first cast uploads nothing.
+        let effects_changed = self.effects.changed(scene.particles.declared());
+        let effects_started = std::time::Instant::now();
+        if effects_changed {
+            if let Some(d) = scene.particles.declared() {
+                self.particles.reserve(&self.device, d.max_particles);
+            }
+            self.material_cache = None;
+        }
         let particle_base = selected_materials.len() as u32;
         let all_materials = selected_materials
             .iter()
@@ -1958,9 +1733,11 @@ impl Renderer {
             let limit = u64::from(self.device.limits().max_storage_buffer_binding_size);
             let table_bytes = selected_materials.len().max(1) as u64
                 * std::mem::size_of::<crate::materials::GpuMaterial>() as u64;
-            let images_changed =
-                self.fixed_materials
-                    .prepare(&self.device, &self.queue, selected_materials);
+            let images_changed = self.fixed_materials.prepare(
+                &self.device,
+                &self.queue,
+                &self.effects.resident(selected_materials),
+            );
             let sample_bytes = crate::materials::recipe::storage_bytes(
                 selected_materials,
                 &self.fixed_materials.slots,
@@ -2036,6 +1813,12 @@ impl Renderer {
                 self.material_cache = Some(material_table);
             }
             self.material_source.clone_from(selected_materials);
+        }
+        if effects_changed {
+            self.effects.set(
+                scene.particles.declared().cloned(),
+                effects_started.elapsed().as_secs_f64() * 1000.,
+            );
         }
         let atmosphere = scene
             .light
@@ -2417,6 +2200,7 @@ impl Renderer {
             width,
             height,
             transparent_draw_units,
+            self.effects.reserve_transparency(),
         );
         let composed_view = self.transparency.background().unwrap_or(view).clone();
         let obscurance_output = self

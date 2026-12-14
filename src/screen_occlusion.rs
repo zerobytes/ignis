@@ -23,6 +23,94 @@ struct Targets {
     mask: wgpu::TextureView,
     bytes: u64,
 }
+impl Gpu {
+    fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
+        let shader = crate::render_pipelines::shader(device, wgpu::ShaderModuleDescriptor {
+            label: Some("screen contact obscurance"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("screen_occlusion.wgsl").into()),
+        });
+        let texture = |binding, sample_type| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Texture {
+                sample_type,
+                view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled: false,
+            },
+            count: None,
+        };
+        let layout = crate::render_pipelines::bind_group_layout(device, &wgpu::BindGroupLayoutDescriptor {
+            label: Some("screen obscurance inputs"),
+            entries: &[
+                texture(0, wgpu::TextureSampleType::Float { filterable: false }),
+                texture(1, wgpu::TextureSampleType::Depth),
+                texture(3, wgpu::TextureSampleType::Float { filterable: false }),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+            ],
+        });
+        let pipeline_layout = crate::render_pipelines::pipeline_layout(device, &wgpu::PipelineLayoutDescriptor {
+            label: Some("screen obscurance layout"),
+            bind_group_layouts: &[&layout],
+            push_constant_ranges: &[],
+        });
+        let make_pipeline = |entry, format| {
+            crate::render_pipelines::render(device, &wgpu::RenderPipelineDescriptor {
+                label: Some("screen contact obscurance"),
+                layout: Some(&pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some("vs_main"),
+                    compilation_options: Default::default(),
+                    buffers: &[],
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some(entry),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format,
+                        blend: None,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                primitive: Default::default(),
+                depth_stencil: None,
+                multisample: Default::default(),
+                multiview: None,
+                cache: None,
+            })
+        };
+        let mask_pipeline = make_pipeline("fs_main", wgpu::TextureFormat::R8Unorm);
+        let pipeline = make_pipeline("fs_composite", format);
+        let uniform = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("screen obscurance metric"),
+            size: 192,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        Gpu {
+            pipeline,
+            mask_pipeline,
+            layout,
+            uniform,
+        }
+    }
+}
+/// Precompiles the obscurance passes when they are requested.
+pub(crate) fn warm(device: &wgpu::Device, format: wgpu::TextureFormat) {
+    if Occlusion::requested() {
+        drop(Gpu::new(device, format));
+    }
+}
 impl Occlusion {
     pub fn requested() -> bool {
         std::env::var("IGNIS_SCREEN_OCCLUSION").is_ok_and(|v| v == "1")
@@ -47,86 +135,7 @@ impl Occlusion {
             self.settings = None;
             return;
         }
-        let gpu = self.gpu.get_or_insert_with(|| {
-            let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-                label: Some("screen contact obscurance"),
-                source: wgpu::ShaderSource::Wgsl(include_str!("screen_occlusion.wgsl").into()),
-            });
-            let texture = |binding, sample_type| wgpu::BindGroupLayoutEntry {
-                binding,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Texture {
-                    sample_type,
-                    view_dimension: wgpu::TextureViewDimension::D2,
-                    multisampled: false,
-                },
-                count: None,
-            };
-            let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                label: Some("screen obscurance inputs"),
-                entries: &[
-                    texture(0, wgpu::TextureSampleType::Float { filterable: false }),
-                    texture(1, wgpu::TextureSampleType::Depth),
-                    texture(3, wgpu::TextureSampleType::Float { filterable: false }),
-                    wgpu::BindGroupLayoutEntry {
-                        binding: 2,
-                        visibility: wgpu::ShaderStages::FRAGMENT,
-                        ty: wgpu::BindingType::Buffer {
-                            ty: wgpu::BufferBindingType::Uniform,
-                            has_dynamic_offset: false,
-                            min_binding_size: None,
-                        },
-                        count: None,
-                    },
-                ],
-            });
-            let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                label: Some("screen obscurance layout"),
-                bind_group_layouts: &[&layout],
-                push_constant_ranges: &[],
-            });
-            let make_pipeline = |entry, format| {
-                device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                    label: Some("screen contact obscurance"),
-                    layout: Some(&pipeline_layout),
-                    vertex: wgpu::VertexState {
-                        module: &shader,
-                        entry_point: Some("vs_main"),
-                        compilation_options: Default::default(),
-                        buffers: &[],
-                    },
-                    fragment: Some(wgpu::FragmentState {
-                        module: &shader,
-                        entry_point: Some(entry),
-                        compilation_options: Default::default(),
-                        targets: &[Some(wgpu::ColorTargetState {
-                            format,
-                            blend: None,
-                            write_mask: wgpu::ColorWrites::ALL,
-                        })],
-                    }),
-                    primitive: Default::default(),
-                    depth_stencil: None,
-                    multisample: Default::default(),
-                    multiview: None,
-                    cache: None,
-                })
-            };
-            let mask_pipeline = make_pipeline("fs_main", wgpu::TextureFormat::R8Unorm);
-            let pipeline = make_pipeline("fs_composite", format);
-            let uniform = device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("screen obscurance metric"),
-                size: 192,
-                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            });
-            Gpu {
-                pipeline,
-                mask_pipeline,
-                layout,
-                uniform,
-            }
-        });
+        let gpu = self.gpu.get_or_insert_with(|| Gpu::new(device, format));
         if self
             .targets
             .as_ref()

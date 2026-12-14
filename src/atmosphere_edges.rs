@@ -23,7 +23,7 @@ struct Targets {
 }
 impl Gpu {
     fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        let shader = crate::render_pipelines::shader(device, wgpu::ShaderModuleDescriptor {
             label: Some("atmospheric edge finish"),
             source: wgpu::ShaderSource::Wgsl(include_str!("atmosphere_edges.wgsl").into()),
         });
@@ -33,7 +33,7 @@ impl Gpu {
             ty,
             count: None,
         };
-        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        let layout = crate::render_pipelines::bind_group_layout(device, &wgpu::BindGroupLayoutDescriptor {
             label: Some("edge finish inputs"),
             entries: &[
                 entry(
@@ -62,13 +62,13 @@ impl Gpu {
                 ),
             ],
         });
-        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        let pipeline_layout = crate::render_pipelines::pipeline_layout(device, &wgpu::PipelineLayoutDescriptor {
             label: Some("edge finish"),
             bind_group_layouts: &[&layout],
             push_constant_ranges: &[],
         });
         let pipeline = |entry_point| {
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            crate::render_pipelines::render(device, &wgpu::RenderPipelineDescriptor {
                 label: Some(entry_point),
                 layout: Some(&pipeline_layout),
                 vertex: wgpu::VertexState {
@@ -109,6 +109,10 @@ impl Gpu {
             uniform,
         }
     }
+}
+/// Precompiles the edge finish, built when a scene first enables it.
+pub(crate) fn warm(device: &wgpu::Device, format: wgpu::TextureFormat) {
+    drop(Gpu::new(device, format));
 }
 impl Edges {
     #[allow(clippy::too_many_arguments)]

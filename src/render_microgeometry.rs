@@ -204,7 +204,7 @@ impl Gpu {
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let binding_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        let binding_layout = crate::render_pipelines::bind_group_layout(device, &wgpu::BindGroupLayoutDescriptor {
             label: Some("micro model transforms"),
             entries: &[0, 1].map(|binding| wgpu::BindGroupLayoutEntry {
                 binding,
@@ -217,7 +217,7 @@ impl Gpu {
                 count: None,
             }),
         });
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        let shader = crate::render_pipelines::shader(device, wgpu::ShaderModuleDescriptor {
             label: Some("microgeometry full material shader"),
             source: wgpu::ShaderSource::Wgsl(
                 format!(
@@ -239,12 +239,12 @@ impl Gpu {
             } else {
                 full.get_bind_group_layout(0)
             };
-            let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            let layout = crate::render_pipelines::pipeline_layout(device, &wgpu::PipelineLayoutDescriptor {
                 label: Some("micro full scene pipeline"),
                 bind_group_layouts: &[&scene_layout, &binding_layout],
                 push_constant_ranges: &[],
             });
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            crate::render_pipelines::render(device, &wgpu::RenderPipelineDescriptor {
                 label: Some(if shadow_pass {
                     "micro full detail shadow"
                 } else {

@@ -122,23 +122,13 @@ fn bindings(
         ],
     })
 }
-impl Gpu {
-    pub fn new(
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        scene_layout: &wgpu::BindGroupLayout,
-        format: wgpu::TextureFormat,
-        pack: Arc<Pack>,
-    ) -> Result<Self> {
-        pack.validate_layout()?;
-        ensure!(
-            pack.nodes.len() as u64 * 32
-                <= u64::from(device.limits().max_storage_buffer_binding_size)
-                && pack.triangles.len() as u64 * 80
-                    <= u64::from(device.limits().max_storage_buffer_binding_size),
-            "ICB1 exceeds device binding; use source"
-        );
-        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+/// The ICB1 layout and pipeline: depends only on the scene layout and format.
+pub(crate) fn pipeline(
+    device: &wgpu::Device,
+    scene_layout: &wgpu::BindGroupLayout,
+    format: wgpu::TextureFormat,
+) -> (wgpu::BindGroupLayout, wgpu::RenderPipeline) {
+        let layout = crate::render_pipelines::bind_group_layout(device, &wgpu::BindGroupLayoutDescriptor {
             label: Some("ICB1 layout"),
             entries: &[
                 wgpu::BindGroupLayoutEntry {
@@ -213,7 +203,7 @@ impl Gpu {
                 },
             ],
         });
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        let shader = crate::render_pipelines::shader(device, wgpu::ShaderModuleDescriptor {
             label: Some("ICB1 + native atmosphere"),
             source: wgpu::ShaderSource::Wgsl(
                 format!(
@@ -225,12 +215,12 @@ impl Gpu {
                 .into(),
             ),
         });
-        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        let pipeline_layout = crate::render_pipelines::pipeline_layout(device, &wgpu::PipelineLayoutDescriptor {
             label: Some("ICB1 pipeline"),
             bind_group_layouts: &[scene_layout, &layout],
             push_constant_ranges: &[],
         });
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let pipeline = crate::render_pipelines::render(device, &wgpu::RenderPipelineDescriptor {
             label: Some("ICB1 quad"),
             layout: Some(&pipeline_layout),
             vertex: wgpu::VertexState {
@@ -264,6 +254,25 @@ impl Gpu {
             multiview: None,
             cache: None,
         });
+    (layout, pipeline)
+}
+impl Gpu {
+    pub fn new(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        scene_layout: &wgpu::BindGroupLayout,
+        format: wgpu::TextureFormat,
+        pack: Arc<Pack>,
+    ) -> Result<Self> {
+        pack.validate_layout()?;
+        ensure!(
+            pack.nodes.len() as u64 * 32
+                <= u64::from(device.limits().max_storage_buffer_binding_size)
+                && pack.triangles.len() as u64 * 80
+                    <= u64::from(device.limits().max_storage_buffer_binding_size),
+            "ICB1 exceeds device binding; use source"
+        );
+        let (layout, pipeline) = pipeline(device, scene_layout, format);
         let triangles = buffer(
             device,
             "ICB1 exact source corners",
