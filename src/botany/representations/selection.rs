@@ -12,6 +12,9 @@ pub(crate) struct Stats {
     pub selected_triangles: usize,
     /// Uniform scale on projected sizes that kept the frame within budget.
     pub detail_bias: f32,
+    /// Largest true on-screen diameter of a plant drawn as an image this frame;
+    /// above the image's frame size it is magnified.
+    pub image_max_px: f32,
     /// Plants left at full source detail, and why.
     pub source_groups: usize,
     pub unready_groups: usize,
@@ -26,6 +29,12 @@ pub(crate) struct FarPlant {
     pub rotation: [f32; 4],
     /// Package index among the selector's packages.
     pub pack: [u32; 4],
+}
+/// An image may cover at most this many times its frame's pixels on screen;
+/// larger, its views smear, and the plant keeps geometry whatever the budget.
+const IMAGE_MAGNIFICATION: f32 = 2.;
+fn image_fits(p: &Pack, px: f32) -> bool {
+    p.impostor.as_ref().is_some_and(|i| px <= f32::from(i.frame_px) * IMAGE_MAGNIFICATION)
 }
 /// Triangles all plant representations may select in one view.
 const PLANT_TRIANGLE_BUDGET: usize = 2_500_000;
@@ -264,7 +273,7 @@ impl Selector {
                     if rank == 1 && p.levels.len() <= 2 {
                         rank = 0;
                     }
-                    if rank >= 4 && (!complete || p.impostor.is_none()) {
+                    if rank >= 4 && (!complete || !image_fits(p, px)) {
                         rank = 3;
                     }
                     Some(costs[g.pack][rank])
@@ -359,7 +368,9 @@ impl Selector {
             if rank == 1 && !near {
                 rank = 0;
             }
-            if rank >= 4 && (!complete || p.impostor.is_none()) {
+            // Off screen only shadows see the image; on screen its true size
+            // decides, not the budget-scaled one.
+            if rank >= 4 && (!complete || p.impostor.is_none() || (!outside && p.preview.is_none() && !image_fits(p, px / bias))) {
                 rank = 3;
             }
             if rank == 0 {
@@ -389,6 +400,9 @@ impl Selector {
                 continue;
             }
             if rank >= 4 {
+                if !outside {
+                    self.stats.image_max_px = self.stats.image_max_px.max(px / bias);
+                }
                 self.far.push(FarPlant {
                     position_scale: [root.position[0], root.position[1], root.position[2], root.scale],
                     rotation: root.rotation,

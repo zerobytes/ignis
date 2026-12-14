@@ -573,9 +573,9 @@ pub(crate) fn plant_cards(
 /// Frames per side of the hemi-octahedral plant image.
 pub(crate) const IMPOSTOR_GRID: usize = 8;
 /// Pixels per frame side at the finest mip.
-pub(crate) const IMPOSTOR_FRAME: usize = 64;
+pub(crate) const IMPOSTOR_FRAME: usize = 128;
 /// Mips kept per frame; the coarsest frame is still 8 pixels across.
-pub(crate) const IMPOSTOR_MIPS: usize = 4;
+pub(crate) const IMPOSTOR_MIPS: usize = 5;
 
 /// Direction toward the viewer of hemi-octahedral frame `(i, j)` of an `n`×`n`
 /// grid, in the plant's frame (Y up). The grid's border is the horizon.
