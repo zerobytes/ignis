@@ -224,11 +224,34 @@ struct Run {
 
 type AttributePair = (Option<BTreeMap<String, f64>>, Option<BTreeMap<String, f64>>);
 
+/// Grants (in document order) and the first control of each entity, so a
+/// loadout reads its own entries instead of scanning every grant.
+#[derive(Default, Debug)]
+pub(crate) struct EntityIndex {
+    pub grants: BTreeMap<String, Vec<usize>>,
+    pub controls: BTreeMap<String, usize>,
+}
+impl EntityIndex {
+    fn new(d: &pg::Document) -> Self {
+        let mut index = Self::default();
+        for (i, g) in d.grants.iter().enumerate() {
+            index.grants.entry(g.entity.clone()).or_default().push(i);
+        }
+        for (i, c) in d.controls.iter().enumerate() {
+            index.controls.entry(c.entity.clone()).or_insert(i);
+        }
+        index
+    }
+}
+
 #[derive(Default, Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Runtime {
     /// Document and compiled programs are rebuilt from the scene on restore.
     #[serde(skip)]
     pub document: Arc<pg::Document>,
+    /// The document's grants and controls by entity; rebuilt with the document.
+    #[serde(skip)]
+    pub(crate) by_entity: Arc<EntityIndex>,
     #[serde(skip)]
     compiled: Vec<CompiledProgram>,
     /// Document programs, then patched variants; rebuilt on restore.
@@ -420,6 +443,7 @@ impl Runtime {
     pub(crate) fn restore(&mut self, mut saved: Runtime) -> crate::model::Result<()> {
         let bad = || crate::model::invalid("Saved programs do not match the scene");
         saved.document = self.document.clone();
+        saved.by_entity = self.by_entity.clone();
         saved.compiled = std::mem::take(&mut self.compiled);
         saved.effective = std::mem::take(&mut self.effective);
         let stages = |p: usize| saved.effective.get(p).map(|p| p.stages.len());
@@ -684,6 +708,7 @@ impl Simulation {
     pub(crate) fn insert_programs(&mut self) {
         let document = self.scene.programs.clone();
         let mut r = Runtime {
+            by_entity: Arc::new(EntityIndex::new(&document)),
             document: document.clone(),
             mechanics_cursor: self.mechanics.sequence,
             ..Default::default()
@@ -796,7 +821,7 @@ impl Simulation {
             return Err(invalid("Programs require a programs document"));
         }
         if r.pending.len() >= pg::MAX_PENDING {
-            return Err(invalid("At most64 program requests per tick"));
+            return Err(invalid("At most 1024 program requests per tick"));
         }
         let program_index = |actor: &str, program: &str| -> crate::model::Result<usize> {
             let p = r
@@ -1102,7 +1127,8 @@ impl Simulation {
         };
         let from = self.entity_position(caster).unwrap_or(point);
         let height = target
-            .and_then(|id| self.scene.entities.iter().find(|e| e.id == id))
+            .and_then(|id| self.entity_index(id))
+            .map(|i| &self.scene.entities[i])
             .map_or(1.8, |e| e.transform.size[1].max(0.01));
         let hit = ((point.y - (t.y - height * 0.5)) / height).clamp(0., 1.);
         [
@@ -1157,24 +1183,22 @@ impl Simulation {
         self.cast_movement();
         self.program_runs();
         // Drop finished runs and executions.
-        let mut finished = Vec::new();
-        let runs = &self.programs.runs;
-        for e in &self.programs.executions {
-            let live = runs.iter().any(|r| r.execution == e.id);
-            let waiting = e.listeners.iter().any(|l| l.until.is_some());
-            if e.mode == Mode::Done && !live && !waiting {
-                finished.push(e.id);
+        // One pass keeps the survivors in order; the events only record, so
+        // emitting them after the pass is the same as removing one by one.
+        let live: BTreeSet<u64> = self.programs.runs.iter().map(|r| r.execution).collect();
+        let finished = |e: &Execution| {
+            e.mode == Mode::Done
+                && !live.contains(&e.id)
+                && !e.listeners.iter().any(|l| l.until.is_some())
+        };
+        if self.programs.executions.iter().any(finished) {
+            let (done, keep): (Vec<_>, Vec<_>) = std::mem::take(&mut self.programs.executions)
+                .into_iter()
+                .partition(finished);
+            self.programs.executions = keep;
+            for e in done {
+                self.program_event(EventKind::Finished, &e, |_| {});
             }
-        }
-        for id in finished {
-            let i = self
-                .programs
-                .executions
-                .iter()
-                .position(|e| e.id == id)
-                .unwrap();
-            let e = self.programs.executions.remove(i);
-            self.program_event(EventKind::Finished, &e, |_| {});
         }
         at = self.programs.profile.record(6, at);
         self.step_cues();
@@ -1416,7 +1440,7 @@ impl Simulation {
                     .programs
                     .executions
                     .iter()
-                    .position(|e| e.actor == actor && e.base == program && e.mode != Mode::Done)
+                    .position(|e| e.base == program && e.mode != Mode::Done && e.actor == actor)
                 {
                     match self.programs.executions[i].mode {
                         Mode::Toggle { .. } => {
@@ -2034,11 +2058,10 @@ impl Simulation {
     /// Whose grants and controls an actor uses: its own, else (spawned) its
     /// template's.
     pub(crate) fn grant_entity<'a>(&'a self, actor: &'a str) -> &'a str {
-        let d = &self.programs.document;
+        let index = &self.programs.by_entity;
         match self.programs.spawned.get(actor) {
             Some(t)
-                if !d.grants.iter().any(|g| g.entity == actor)
-                    && !d.controls.iter().any(|c| c.entity == actor) =>
+                if !index.grants.contains_key(actor) && !index.controls.contains_key(actor) =>
             {
                 t
             }

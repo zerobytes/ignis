@@ -2291,6 +2291,14 @@ impl Simulation {
                 .map(|h| (*self.bodies[*h].translation()).into())
         })
     }
+    /// The scene index of an entity, by id, without scanning the scene.
+    pub(crate) fn entity_index(&self, id: &str) -> Option<usize> {
+        self.scene
+            .reference(id)
+            .and_then(|r| self.actors.resolve(r))
+            .filter(|&i| self.scene.entities.get(i).is_some_and(|e| e.id == id))
+            .or_else(|| self.scene.entities.iter().position(|e| e.id == id))
+    }
     pub(crate) fn actor_slot_by_id(&self, id: &str) -> Option<u16> {
         self.scene
             .reference(id)

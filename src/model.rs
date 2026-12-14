@@ -602,7 +602,7 @@ impl Scene {
             || self.version < 96 && self.npc_capacity != 8
         {
             return Err(invalid(
-                "NPC capacity1..128 requires scene96; legacy default8",
+                "NPC capacity 1..2048 requires scene 96; legacy default 8",
             ));
         }
         self.validate_inner(true)?;
@@ -1308,7 +1308,7 @@ impl Scene {
         }
         if population_limit && players + npcs > crate::targeting::MAX_ACTORS {
             return Err(invalid(
-                "Actor storage supports at most1024 players and NPCs combined",
+                "Actor storage supports at most 4096 players and NPCs combined",
             ));
         }
         if population_limit

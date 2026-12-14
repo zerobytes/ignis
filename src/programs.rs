@@ -50,18 +50,18 @@ pub const MAX_STAGES: usize = 16;
 pub const MAX_EFFECTS: usize = 8;
 pub const MAX_NEXT: usize = 8;
 pub const MAX_COSTS: usize = 8;
-pub const MAX_GRANTS: usize = 1024;
+pub const MAX_GRANTS: usize = 4096;
 /// Live executions in the world (passives included).
-pub const MAX_EXECUTIONS: usize = 1024;
+pub const MAX_EXECUTIONS: usize = 4096;
 /// Live stage runs in the world.
-pub const MAX_RUNS: usize = 2048;
+pub const MAX_RUNS: usize = 8192;
 /// Live runs one program may keep (`budget.max_live`).
-pub const MAX_LIVE_PER_PROGRAM: usize = 256;
+pub const MAX_LIVE_PER_PROGRAM: usize = 2048;
 /// Stage firings per tick in the world; extra firings are dropped and counted.
-pub const MAX_FIRINGS_PER_TICK: usize = 1024;
+pub const MAX_FIRINGS_PER_TICK: usize = 4096;
 pub const MAX_TARGETS: usize = 32;
 pub const EVENTS: usize = 1024;
-pub const MAX_PENDING: usize = 64;
+pub const MAX_PENDING: usize = 1024;
 pub const MAX_RANGE: f32 = 2000.;
 
 fn version() -> u16 {

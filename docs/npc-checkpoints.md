@@ -75,7 +75,7 @@ Novos escopos invalidam tokens externos de controle e diálogo. A conversa inter
 
 Replay 107 incorpora o checkpoint binário em base64 e grava somente entradas posteriores. Contatos e sentinelas numéricas do Rapier não são convertidos em objetos JSON. Não há baselines aninhadas. Ticks de simulação, deadlines e eventos continuam absolutos; seleção de prefixo usa 0..quantidade de novas entradas. Prefixo 0 é o instante restaurado. IDs de admissões/ruídos continuam dos seus watermarks e conservam o domínio do ID, inclusive após serial manual 2^30.
 
-O limite existente de **8 MiB do documento de replay** continua aplicável. Um checkpoint de até 128 MiB não implica que um replay com essa baseline caberá nesse limite; a exportação pode recusar antes de escrever. Checkpoint e replay têm propósitos e orçamentos diferentes. Reset/edição retorna ao documento autoral e descarta a baseline.
+O limite de **64 MiB do documento de replay** (8 MiB até o marco de escala de entidades) continua aplicável. Um checkpoint de até 128 MiB não implica que um replay com essa baseline caberá nesse limite; a exportação pode recusar antes de escrever. Checkpoint e replay têm propósitos e orçamentos diferentes. Reset/edição retorna ao documento autoral e descarta a baseline.
 
 ## Revisão estática após implementação
 

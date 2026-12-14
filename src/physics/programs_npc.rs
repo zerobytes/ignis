@@ -114,11 +114,8 @@ impl Simulation {
                 continue;
             };
             let Some(group) = self
-                .scene
-                .entities
-                .iter()
-                .find(|x| x.id == e.actor)
-                .and_then(|x| x.npc.as_ref())
+                .entity_index(&e.actor)
+                .and_then(|i| self.scene.entities[i].npc.as_ref())
                 .and_then(|n| n.cooperation)
                 .filter(|c| c.reserve_support)
                 .map(|c| c.group)
@@ -285,7 +282,7 @@ impl Simulation {
             .programs
             .executions
             .iter()
-            .find(|e| e.actor == actor && e.base == base && e.mode != Mode::Done);
+            .find(|e| e.base == base && e.mode != Mode::Done && e.actor == actor);
         let casting = live
             .filter(|e| matches!(e.mode, Mode::Charging { .. } | Mode::Channel { .. }))
             .map(|e| e.target.as_deref().and_then(|t| self.actor_slot_by_id(t)));
@@ -370,11 +367,8 @@ impl Simulation {
             .collect();
         let range = params.range.unwrap_or(def.range);
         let policy_range = self
-            .scene
-            .entities
-            .iter()
-            .find(|e| e.id == actor)
-            .and_then(|e| e.npc.as_ref()?.objectives.as_ref())
+            .entity_index(actor)
+            .and_then(|i| self.scene.entities[i].npc.as_ref()?.objectives.as_ref())
             .and_then(|os| {
                 os.iter().find_map(|o| match o.action {
                     crate::objectives::Action::UseProgram {
@@ -592,16 +586,18 @@ impl Simulation {
     pub(super) fn npc_retries(&mut self, from: u64) {
         let requests = std::mem::take(&mut self.programs.npc_requests);
         let tick = self.tick;
+        // This tick's refusals, once, instead of a scan of the events per request.
+        let rejected: BTreeSet<(String, String)> = self
+            .programs
+            .events
+            .iter()
+            .rev()
+            .take_while(|e| e.sequence > from)
+            .filter(|e| e.kind == EventKind::Rejected)
+            .map(|e| (e.actor.clone(), e.program.clone()))
+            .collect();
         for r in requests {
-            let refused = self
-                .programs
-                .events
-                .iter()
-                .rev()
-                .take_while(|e| e.sequence > from)
-                .any(|e| {
-                    e.kind == EventKind::Rejected && e.actor == r.actor && e.program == r.program
-                });
+            let refused = rejected.contains(&(r.actor.clone(), r.program.clone()));
             let retry = self.programs.npc_retry.entry(r.actor.clone()).or_default();
             if refused {
                 retry.insert(r.objective, tick + u64::from(r.retry_ticks));
