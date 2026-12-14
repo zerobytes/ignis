@@ -153,6 +153,36 @@ About 6 ms of the 14-thread tick is still sequential, which is why LOD gains lit
 - NPC programs;
 - mobility and the remaining per-actor passes.
 
+## World boss raid (14 December 2026)
+
+The scene is `examples/world-boss-raid.scene.json`, on one 64 × 64 m arena:
+
+- a 4 × 6 m world boss that hits the nearest hostile every second;
+- every 10 s, the boss calls four captains, eight at most, through a summon program;
+- 600 players in the outer rings, 400 allied heroes around the boss and 200 minions between
+  them, 1209 actors in all;
+- everyone is inside everyone's sight.
+
+The players are idle characters: the scene measures the simulation, not the network.
+[Multiplayer scale](design/escala-multiplayer.md) covers the network side.
+
+In a crowd this dense, almost every NPC sees almost every hostile. Each sight line walked the
+combat tree of all 1209 actors, looking for vision blockers that are almost never actors. Sight
+lines now walk a second tree that holds only the blockers. The answer is the same, because it
+only asks whether any blocker cuts the line.
+
+Mean tick in release:
+
+| Threads | Before | After |
+| --- | --- | --- |
+| 1 | 29.4 ms | 17.9 ms |
+| 4 | 12.3 ms | — |
+| 14 | 8.0 ms | 7.1 ms |
+
+The 1300 NPC scene keeps its numbers. Replays recorded on main with 1 thread match this build on
+14 threads in this scene, in the 1300 scene with and without LOD, and in the 87 NPC, program and
+combat example scenes.
+
 ## Dirt Town (reference study)
 
 Dirt Town (Skyturns, early access since 4 December 2026, Windows and Apple

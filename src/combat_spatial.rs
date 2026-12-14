@@ -64,12 +64,18 @@ struct Node {
 pub struct Index {
     leaves: Vec<Leaf>,
     nodes: Vec<Node>,
+    /// Only the vision blockers: sight lines in a crowd of actors that do not
+    /// block vision walk this small tree instead of one with every actor.
+    sight_leaves: Vec<Leaf>,
+    sight_nodes: Vec<Node>,
     positions: Vec<Option<Vec3>>,
 }
 impl Index {
     pub fn rebuild(&mut self, scene: &Scene, positions: &BTreeMap<String, [f32; 3]>) {
         self.leaves.clear();
         self.nodes.clear();
+        self.sight_leaves.clear();
+        self.sight_nodes.clear();
         self.positions.clear();
         self.positions.resize(scene.entities.len(), None);
         for (entity, e) in scene.entities.iter().enumerate() {
@@ -84,21 +90,30 @@ impl Index {
                 });
             }
         }
+        self.sight_leaves
+            .extend(self.leaves.iter().filter(|l| l.sensory & 1 != 0));
         if !self.leaves.is_empty() {
-            self.build(0, self.leaves.len());
+            let n = self.leaves.len();
+            build(&mut self.leaves, &mut self.nodes, 0, n);
+        }
+        if !self.sight_leaves.is_empty() {
+            let n = self.sight_leaves.len();
+            build(&mut self.sight_leaves, &mut self.sight_nodes, 0, n);
         }
     }
-    fn build(&mut self, start: usize, end: usize) -> u32 {
+}
+fn build(leaves: &mut [Leaf], nodes: &mut Vec<Node>, start: usize, end: usize) -> u32 {
+    {
         let mut bounds = Bounds::empty();
         let mut centers = Bounds::empty();
         let mut sensory = 0;
-        for leaf in &self.leaves[start..end] {
+        for leaf in &leaves[start..end] {
             sensory |= leaf.sensory;
             bounds.include(leaf.center - leaf.half, leaf.center + leaf.half);
             centers.include(leaf.center, leaf.center);
         }
-        let node = self.nodes.len() as u32;
-        self.nodes.push(Node {
+        let node = nodes.len() as u32;
+        nodes.push(Node {
             sensory,
             bounds,
             left: start as u32,
@@ -114,23 +129,31 @@ impl Index {
                 2
             };
             let middle = (start + end) / 2;
-            self.leaves[start..end].select_nth_unstable_by(middle - start, |a, b| {
+            leaves[start..end].select_nth_unstable_by(middle - start, |a, b| {
                 a.center[axis]
                     .total_cmp(&b.center[axis])
                     .then(a.entity.cmp(&b.entity))
             });
-            let left = self.build(start, middle);
-            let right = self.build(middle, end);
-            self.nodes[node as usize].left = left;
-            self.nodes[node as usize].right = right;
+            let left = build(leaves, nodes, start, middle);
+            let right = build(leaves, nodes, middle, end);
+            nodes[node as usize].left = left;
+            nodes[node as usize].right = right;
         }
         node
     }
+}
+impl Index {
     pub(crate) fn candidates(&self, from: Vec3, to: Vec3) -> Candidates<'_> {
         self.query(from, to - from, Vec3::ZERO, 1e-7)
     }
+    /// Vision blockers whose bounds the segment touches (in no set order).
     pub(crate) fn sight_candidates(&self, from: Vec3, to: Vec3) -> Candidates<'_> {
-        let mut q = self.candidates(from, to);
+        let mut q = Candidates {
+            nodes: &self.sight_nodes,
+            leaves: &self.sight_leaves,
+            ..self.candidates(from, to)
+        };
+        q.len = usize::from(!q.nodes.is_empty());
         q.sensory = 1;
         q
     }
@@ -165,7 +188,8 @@ impl Index {
         stack[0] = 0;
         Candidates {
             sensory: 0,
-            index: self,
+            nodes: &self.nodes,
+            leaves: &self.leaves,
             from,
             delta,
             padding,
@@ -177,7 +201,8 @@ impl Index {
 }
 pub(crate) struct Candidates<'a> {
     sensory: u8,
-    index: &'a Index,
+    nodes: &'a [Node],
+    leaves: &'a [Leaf],
     from: Vec3,
     delta: Vec3,
     padding: Vec3,
@@ -190,7 +215,7 @@ impl Iterator for Candidates<'_> {
     fn next(&mut self) -> Option<Self::Item> {
         while self.len != 0 {
             self.len -= 1;
-            let node = &self.index.nodes[self.stack[self.len] as usize];
+            let node = &self.nodes[self.stack[self.len] as usize];
             if self.sensory != 0 && node.sensory & self.sensory == 0 {
                 continue;
             }
@@ -201,7 +226,7 @@ impl Iterator for Candidates<'_> {
                 continue;
             }
             if node.right == NONE {
-                let leaf = self.index.leaves[node.left as usize];
+                let leaf = self.leaves[node.left as usize];
                 return Some((leaf.entity as usize, leaf.center));
             }
             self.stack[self.len] = node.left;
