@@ -801,6 +801,7 @@ impl ApplicationHandler for App {
                                     npc_hearing: None,
                                     noise_events: None,
                                     npc_routes: None,
+                                    wind: None,
                                 });
                             }
                             KeyCode::KeyH => {
@@ -811,6 +812,7 @@ impl ApplicationHandler for App {
                                     npc_hearing: Some(!enabled),
                                     noise_events: Some(!enabled),
                                     npc_routes: None,
+                                    wind: None,
                                 });
                             }
                             KeyCode::KeyJ => {
@@ -821,6 +823,7 @@ impl ApplicationHandler for App {
                                     npc_hearing: None,
                                     noise_events: None,
                                     npc_routes: Some(!enabled),
+                                    wind: None,
                                 });
                             }
                             KeyCode::KeyN => {
