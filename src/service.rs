@@ -1922,17 +1922,21 @@ impl Service {
                 if let (Ok(r), Some(n)) = (&mut reply, measure_frames.filter(|n| *n > 0))
                     && let Some(renderer) = self.capture_renderer.as_mut()
                 {
-                    let mut times = renderer
+                    let measured = renderer
                         .measure_frames(&frame, *width, *height, n)
                         .map_err(|e| Error {
                             code: "capture_failed",
                             message: e.to_string(),
                         })?;
+                    let mut times: Vec<f64> = measured.iter().map(|t| t.0).collect();
+                    let mut cpu: Vec<f64> = measured.iter().map(|t| t.1).collect();
                     let mean = times.iter().sum::<f64>() / times.len() as f64;
                     times.sort_by(f64::total_cmp);
-                    let at = |q: f64| times[((times.len() - 1) as f64 * q).round() as usize];
-                    r.data["frame_timing"] = json!({"frames":n,"mean_ms":mean,"median_ms":at(0.5),
-                        "p95_ms":at(0.95),"fps_from_median":1000./at(0.5),
+                    cpu.sort_by(f64::total_cmp);
+                    let at = |v: &[f64], q: f64| v[((v.len() - 1) as f64 * q).round() as usize];
+                    r.data["frame_timing"] = json!({"frames":n,"mean_ms":mean,"median_ms":at(&times,0.5),
+                        "p95_ms":at(&times,0.95),"fps_from_median":1000./at(&times,0.5),
+                        "cpu_encode_median_ms":at(&cpu,0.5),
                         "method":"Same view redrawn offscreen and waited to GPU completion each frame; simulation does not advance, caches stay warm"});
                 }
                 (frame.clip, frame.camera) = kept;

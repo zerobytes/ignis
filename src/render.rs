@@ -2838,7 +2838,7 @@ impl Renderer {
         width: u32,
         height: u32,
         frames: u32,
-    ) -> Result<Vec<f64>> {
+    ) -> Result<Vec<(f64, f64)>> {
         let texture = self.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("frame timing target"),
             size: wgpu::Extent3d {
@@ -2858,11 +2858,12 @@ impl Renderer {
         for _ in 0..frames {
             let started = std::time::Instant::now();
             self.draw(scene, &view, width, height)?;
+            let cpu = started.elapsed().as_secs_f64() * 1000.;
             self.device.poll(wgpu::PollType::Wait {
                 submission_index: None,
                 timeout: Some(std::time::Duration::from_secs(20)),
             })?;
-            times.push(started.elapsed().as_secs_f64() * 1000.);
+            times.push((started.elapsed().as_secs_f64() * 1000., cpu));
         }
         Ok(times)
     }

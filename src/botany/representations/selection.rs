@@ -18,7 +18,7 @@ pub(crate) struct Stats {
     pub cpu_ms: f64,
 }
 /// Triangles all plant representations may select in one view.
-const PLANT_TRIANGLE_BUDGET: usize = 24_000_000;
+const PLANT_TRIANGLE_BUDGET: usize = 8_000_000;
 #[derive(Clone)]
 struct Grouped {
     pack: usize,
