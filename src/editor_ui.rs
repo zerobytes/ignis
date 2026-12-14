@@ -26,6 +26,8 @@ mod extensions_ui;
 mod gizmo_ui;
 #[path = "editor_lod_ui.rs"]
 mod lod_ui;
+#[path = "editor_earthwork_ui.rs"]
+mod earthwork_ui;
 #[path = "editor_lighting_ui.rs"]
 mod lighting_ui;
 #[path = "editor_mesh_ui.rs"]
@@ -62,6 +64,7 @@ struct UiState {
     authoring: authoring_ui::State,
     extensions: extensions_ui::State,
     lod: lod_ui::State,
+    earthwork: earthwork_ui::State,
     project: project_ui::State,
     mesh: mesh_ui::State,
     gizmo: gizmo_ui::State,
@@ -255,6 +258,7 @@ impl Graphics {
             &mut commands,
         );
         lod_ui::show(&self.context, service, &mut self.ui.lod, &mut commands);
+        earthwork_ui::show(&self.context, service, &mut self.ui.earthwork, &mut commands);
         for command in commands.split_off(catalog_start) {
             if matches!(
                 command,
@@ -804,6 +808,9 @@ fn draw_editor(
                 }
                 if ui.button("Extensões…").clicked() {
                     state.extensions.open = true;
+                }
+                if ui.button("Terreno escavável…").clicked() {
+                    state.earthwork.open = true;
                 }
                 ui.menu_button("Ajuda", |ui| {
                     ui.label("Editor de projetos e cenas");
