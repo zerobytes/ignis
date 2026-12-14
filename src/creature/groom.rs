@@ -95,9 +95,21 @@ pub struct Groom {
     /// combed away from it, so hair parts there and clears the face.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub part: Option<Anchor>,
-    /// Bend toward −Y per metre of strand.
+    /// Weight of the strand. 0 keeps the grown shape (brows, lashes); above
+    /// it each strand is draped like a hanging rope: it falls, wraps over the
+    /// head and shoulders and rests on them.
     #[serde(default)]
     pub gravity: f32,
+    /// Bend resistance of a draped strand: 0 limp, 1 springy.
+    #[serde(default = "stiffness")]
+    pub stiffness: f32,
+    /// Guide strands per square centimetre; others follow the nearest guide,
+    /// so hair gathers in locks. 0 lets every strand fall on its own.
+    #[serde(default)]
+    pub clumps: f32,
+    /// How tightly a lock gathers toward its tip (0..1).
+    #[serde(default = "half")]
+    pub clump: f32,
     /// Waviness amplitude (metres) and wavelength (metres).
     #[serde(default)]
     pub curl: f32,
@@ -119,6 +131,9 @@ pub struct Groom {
 }
 fn max_default() -> u32 {
     20_000
+}
+fn stiffness() -> f32 {
+    0.3
 }
 fn wavelength() -> f32 {
     0.03
@@ -169,6 +184,10 @@ impl Groom {
                 .is_none_or(|a| a.offset.iter().all(|v| v.is_finite()))
             && self.gravity.is_finite()
             && (0. ..=50.).contains(&self.gravity)
+            && unit(self.stiffness)
+            && unit(self.clump)
+            && self.clumps.is_finite()
+            && (0. ..=100.).contains(&self.clumps)
             && self.curl.is_finite()
             && (0. ..=0.2).contains(&self.curl)
             && self.curl_wavelength.is_finite()
@@ -432,9 +451,18 @@ pub fn grow(body: &Asset, id: &str, groom: &Groom) -> Result<(Asset, serde_json:
         }
         None => None,
     };
-    let mut grown = 0u32;
+    struct Root {
+        at: Vec3,
+        normal: Vec3,
+        dir: Vec3,
+        weight: Weight,
+        length: f32,
+        phase: f32,
+        strand: f32,
+    }
+    let mut roots = Vec::with_capacity(count as usize);
     let mut attempts = 0u32;
-    while grown < count && attempts < count * 4 {
+    while (roots.len() as u32) < count && attempts < count * 4 {
         attempts += 1;
         let pick = rng.next() * measure;
         let k = cumulative
@@ -459,8 +487,7 @@ pub fn grow(body: &Asset, id: &str, groom: &Groom) -> Result<(Asset, serde_json:
         if rng.next() > chance {
             continue;
         }
-        grown += 1;
-        let root: Vec3 = corners
+        let at: Vec3 = corners
             .iter()
             .zip(&bary)
             .map(|(&i, b)| Vec3::from(rest[i as usize]) * *b)
@@ -471,67 +498,135 @@ pub fn grow(body: &Asset, id: &str, groom: &Groom) -> Result<(Asset, serde_json:
             .map(|(&i, b)| normals[i as usize] * *b)
             .sum::<Vec3>()
             .normalize_or(Vec3::Y);
-        let weight = blend_weights(corners, &bary);
-        let comb = part.map_or(comb, |at| (root - at).normalize_or_zero() + comb);
+        let comb = part.map_or(comb, |p| (at - p).normalize_or_zero() + comb);
         let tangent =
             (comb - normal * comb.dot(normal)).normalize_or(normal.any_orthonormal_vector());
-        let mut dir = (normal * groom.lift + tangent * (1. - groom.lift)).normalize_or(normal);
-        let side0 = dir
-            .cross(normal)
-            .normalize_or(tangent.cross(normal).normalize_or(Vec3::X));
-        let length = groom.length * (1. - groom.length_variation * rng.next());
-        let step = length / segments as f32;
-        let phase = rng.next() * std::f32::consts::TAU;
-        let strand = rng.next();
-        let base = positions.len() as u32;
-        let mut p = root;
-        let mut prev = root;
-        for s in 0..=segments {
-            let t = s as f32 / segments as f32;
-            if s > 0 {
-                dir = (dir + Vec3::NEG_Y * groom.gravity * step).normalize_or(dir);
-                p += dir * step;
-                if groom.clearance > 0. {
-                    let (q, skin) = collide(p, step);
-                    p = q;
-                    dir = (p - prev).normalize_or(dir);
-                    // Near the skin, drop the outward part of the direction so
-                    // the strand wraps around the head before it falls.
-                    if let Some(n) = skin {
-                        dir = (dir - n * dir.dot(n).max(0.)).normalize_or(dir);
-                    }
+        roots.push(Root {
+            at,
+            normal,
+            dir: (normal * groom.lift + tangent * (1. - groom.lift)).normalize_or(normal),
+            weight: blend_weights(corners, &bary),
+            length: groom.length * (1. - groom.length_variation * rng.next()),
+            phase: rng.next() * std::f32::consts::TAU,
+            strand: rng.next(),
+        });
+    }
+    let grown = roots.len() as u32;
+    // Centre line of a strand: grown along its combed direction, wrapping
+    // over the skin, then (with weight) draped as a rope by follow-the-leader
+    // relaxation: pull down, keep segment lengths and some bend, push out of
+    // the skin.
+    let shape = |r: &Root| -> Vec<Vec3> {
+        let step = r.length / segments as f32;
+        let mut line = vec![r.at];
+        let mut dir = r.dir;
+        let mut p = r.at;
+        for _ in 0..segments {
+            let prev = p;
+            p += dir * step;
+            if groom.clearance > 0. {
+                let (q, skin) = collide(p, step);
+                p = q;
+                dir = (p - prev).normalize_or(dir);
+                if let Some(n) = skin {
+                    dir = (dir - n * dir.dot(n).max(0.)).normalize_or(dir);
                 }
             }
-            let side = dir.cross(normal).normalize_or(side0);
-            let wave = dir.cross(side).normalize_or(normal);
-            let curl = if groom.curl > 0. {
-                wave * (groom.curl
-                    * t
-                    * (t * length / groom.curl_wavelength * std::f32::consts::TAU + phase).sin())
-                    + side
-                        * (groom.curl
-                            * t
-                            * (t * length / groom.curl_wavelength * std::f32::consts::TAU + phase)
-                                .cos())
+            line.push(p);
+        }
+        if groom.gravity <= 0. {
+            return line;
+        }
+        let pull = step * (groom.gravity / 10.).min(2.) * 0.35;
+        for _ in 0..48 {
+            for i in 1..line.len() {
+                let mut x = line[i] + Vec3::NEG_Y * pull;
+                let base = line[i - 1];
+                // The first segment keeps the root direction: hair leaves the
+                // scalp at its lift angle, it does not hang from the root.
+                let ahead = if i == 1 {
+                    r.dir
+                } else {
+                    (line[i - 1] - line[i - 2]).normalize_or(r.dir)
+                };
+                let held = if i == 1 { 0.85 } else { groom.stiffness * 0.6 };
+                x = x.lerp(base + ahead * step, held);
+                x = base + (x - base).normalize_or(ahead) * step;
+                if groom.clearance > 0. {
+                    x = collide(x, 0.).0;
+                }
+                line[i] = x;
+            }
+        }
+        line
+    };
+    // Locks: guide strands are shaped; the rest follow their nearest guide,
+    // drawn toward it as they go.
+    let guide_count = if groom.clumps > 0. {
+        ((measure * per_unit * groom.clumps) as usize).clamp(1, roots.len())
+    } else {
+        roots.len()
+    };
+    let guides: Vec<Vec<Vec3>> = roots[..guide_count].iter().map(shape).collect();
+    for (index, r) in roots.iter().enumerate() {
+        let line = if index < guide_count {
+            guides[index].clone()
+        } else {
+            let g = (0..guide_count)
+                .min_by(|a, b| {
+                    roots[*a]
+                        .at
+                        .distance_squared(r.at)
+                        .total_cmp(&roots[*b].at.distance_squared(r.at))
+                })
+                .unwrap_or(0);
+            let guide = &guides[g];
+            let scale = r.length / roots[g].length.max(1e-5);
+            (0..=segments)
+                .map(|s| {
+                    let t = s as f32 / segments as f32;
+                    let own = r.at + (guide[s] - guide[0]) * scale;
+                    let x = own.lerp(guide[s], groom.clump * t.powf(0.7));
+                    if s > 0 && groom.clearance > 0. {
+                        collide(x, 0.).0
+                    } else {
+                        x
+                    }
+                })
+                .collect()
+        };
+        let base = positions.len() as u32;
+        let side0 = r
+            .dir
+            .cross(r.normal)
+            .normalize_or(r.normal.any_orthonormal_vector());
+        for (s, p) in line.iter().enumerate() {
+            let t = s as f32 / segments as f32;
+            let dir = if s + 1 < line.len() {
+                line[s + 1] - *p
             } else {
-                Vec3::ZERO
-            };
+                *p - line[s - 1]
+            }
+            .normalize_or(r.dir);
+            let side = dir.cross(r.normal).normalize_or(side0);
+            let wave = dir.cross(side).normalize_or(r.normal);
+            let turn = t * r.length / groom.curl_wavelength * std::f32::consts::TAU + r.phase;
+            let curl = (wave * turn.sin() + side * turn.cos()) * groom.curl * t.sqrt();
             let half = groom.width * 0.5 * (1. - (1. - groom.taper) * t);
             for sign in [-1f32, 1.] {
-                positions.push((p + curl + side * half * sign).to_array());
+                positions.push((*p + curl + side * half * sign).to_array());
                 coords.push([
                     t,
-                    strand,
+                    r.strand,
                     (sign + 1.) * 0.5 * across * (1. - (1. - groom.taper) * t),
                 ]);
-                weights.push(weight.clone());
+                weights.push(r.weight.clone());
             }
             if s > 0 {
                 let a = base + 2 * (s as u32 - 1);
                 triangles.push([a, a + 1, a + 2]);
                 triangles.push([a + 1, a + 3, a + 2]);
             }
-            prev = p;
         }
     }
     // Root-coloured shell under the strands.
