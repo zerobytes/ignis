@@ -1,4 +1,5 @@
 mod volume_terrain;
+mod benchmark;
 use crate::{
     engine::{Command, Engine, Replay, Request},
     model::{Error, Result, Scene, invalid},
@@ -1918,6 +1919,7 @@ impl Service {
                 reply.data["replay"] = replay_metadata(&replay, &engine, replay_path);
                 return Ok(reply);
             }
+            Command::Benchmark { settings } => return Ok(Reply { data: self.benchmark(settings)?, png: None }),
             Command::Capture {
                 path,
                 width,

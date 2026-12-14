@@ -219,13 +219,18 @@ impl Edges {
     pub fn source(&self) -> Option<&wgpu::TextureView> {
         self.targets.as_ref().map(|t| &t.source)
     }
-    pub fn draw(&self, encoder: &mut wgpu::CommandEncoder, output: &wgpu::TextureView) {
+    pub fn draw(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        output: &wgpu::TextureView,
+        mut timing: Option<&mut crate::render::gpu_timing::Timing>,
+    ) {
         let (Some(gpu), Some(t)) = (&self.gpu, &self.targets) else {
             return;
         };
-        for (pipeline, group, target) in [
-            (&gpu.horizontal, &t.groups[0], &t.horizontal),
-            (&gpu.vertical, &t.groups[1], output),
+        for (pipeline, group, target, label) in [
+            (&gpu.horizontal, &t.groups[0], &t.horizontal, "edge_finish_horizontal"),
+            (&gpu.vertical, &t.groups[1], output, "edge_finish_vertical"),
         ] {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("atmospheric edge finish"),
@@ -240,7 +245,7 @@ impl Edges {
                 })],
                 depth_stencil_attachment: None,
                 occlusion_query_set: None,
-                timestamp_writes: None,
+                timestamp_writes: timing.as_deref_mut().map(|t| t.pass(label)),
             });
             pass.set_pipeline(pipeline);
             pass.set_bind_group(0, group, &[]);

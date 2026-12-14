@@ -141,7 +141,12 @@ impl Quality {
         }
         self.target.as_ref().unwrap().2.clone()
     }
-    pub fn draw(&self, encoder: &mut wgpu::CommandEncoder, output: &wgpu::TextureView) {
+    pub fn draw(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        output: &wgpu::TextureView,
+        timing: Option<&mut crate::render::gpu_timing::Timing>,
+    ) {
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("HDR display resolve"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -154,7 +159,7 @@ impl Quality {
                 },
             })],
             depth_stencil_attachment: None,
-            timestamp_writes: None,
+            timestamp_writes: timing.map(|t| t.pass("hdr_resolve")),
             occlusion_query_set: None,
         });
         pass.set_pipeline(&self.pipeline);
