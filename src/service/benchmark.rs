@@ -310,3 +310,66 @@ fn summarize(measurements: &[Value], resolutions: &[[u32; 2]], poses: usize) -> 
         .collect();
     json!({"poses": poses, "resolutions": out, "fits": fits})
 }
+
+impl Service {
+    /// The project's hardware database, or the engine's copy when the
+    /// project has none.
+    pub(crate) fn hardware_database(&self) -> Result<crate::performance::hardware::Database> {
+        let path = self.resolve(crate::performance::hardware::PATH)?;
+        let text = match std::fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                crate::performance::hardware::EMBEDDED.to_string()
+            }
+            Err(e) => return Err(invalid(format!("Hardware database: {e}"))),
+        };
+        crate::performance::hardware::Database::parse(&text)
+    }
+    fn benchmark_report(&self, path: &str) -> Result<Value> {
+        let text = std::fs::read_to_string(self.resolve(path)?)
+            .map_err(|e| invalid(format!("Benchmark report {path}: {e}")))?;
+        let report: Value = serde_json::from_str(&text)
+            .map_err(|e| invalid(format!("Benchmark report {path}: {e}")))?;
+        if report["format"] != bench::FORMAT || report["version"] != bench::VERSION {
+            return Err(invalid(format!(
+                "{path} is not a {} version {} report",
+                bench::FORMAT,
+                bench::VERSION
+            )));
+        }
+        Ok(report)
+    }
+    pub(crate) fn predict_performance(
+        &mut self,
+        request: &crate::performance::predict::Request,
+    ) -> Result<Value> {
+        let db = self.hardware_database()?;
+        let report = self.benchmark_report(&request.report)?;
+        let mut prediction = crate::performance::predict::predict(&db, &report, request)?;
+        if let Some(output) = &request.output {
+            let bytes =
+                serde_json::to_vec_pretty(&prediction).map_err(|e| invalid(e.to_string()))?;
+            prediction["path"] = json!(self.write(output, &bytes)?);
+        }
+        self.performance.prediction = Some(prediction.clone());
+        Ok(prediction)
+    }
+    pub(crate) fn calibrate_performance(
+        &self,
+        request: &crate::performance::predict::Calibration,
+    ) -> Result<Value> {
+        let mut db = self.hardware_database()?;
+        let report = self.benchmark_report(&request.report)?;
+        let measured = self.benchmark_report(&request.measured)?;
+        let (machine, calibration) =
+            crate::performance::predict::calibrate(&db, &report, &measured, request)?;
+        let reply = json!({"machine": machine, "calibration": calibration,
+            "database": crate::performance::hardware::PATH});
+        db.calibrations.insert(machine, calibration);
+        db.validate()?;
+        let mut bytes = serde_json::to_vec_pretty(&db).map_err(|e| invalid(e.to_string()))?;
+        bytes.push(b'\n');
+        self.write(crate::performance::hardware::PATH, &bytes)?;
+        Ok(reply)
+    }
+}
