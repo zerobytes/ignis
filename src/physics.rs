@@ -341,6 +341,7 @@ impl Simulation {
                     0.7
                 })
                 .restitution(0.)
+                .density(e.density.unwrap_or(1.))
                 .build(),
             handle,
             &mut self.bodies,
@@ -2003,6 +2004,7 @@ impl Simulation {
         let at = self.tick_profile.record(2, at);
         let at = self.extension_systems(crate::extensions::SystemPhase::BeforePhysics, at);
         self.step_earthwork();
+        self.float_in_earthwork_water();
         let at = self.tick_profile.record(8, at);
         self.prepare_wind_kinematics(substeps);
         self.mechanics_before_step();

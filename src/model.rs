@@ -3,7 +3,9 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
-pub const SCENE_VERSION: u32 = 149;
+pub const SCENE_VERSION: u32 = 150;
+/// Scene version that adds entity density.
+pub const DENSITY_VERSION: u32 = 150;
 pub const DIRECT_COLOR_SCENE_VERSION: u32 = 120;
 pub const FIXED_DT: f32 = 1.0 / 60.0;
 pub const MAX_ENTITIES: usize = 4096;
@@ -56,6 +58,11 @@ pub struct Entity {
     pub color: [f32; 3],
     /// None produces a visual-only box. Box meshes are the first supported primitive.
     pub body: Option<BodyKind>,
+    /// Scene 150: kg/m³ of a dynamic body, which sets its mass and whether it
+    /// floats in water (1000 kg/m³). Absent keeps the unit density of older
+    /// scenes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub density: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub npc: Option<NpcConfig>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -606,6 +613,9 @@ impl Scene {
             ));
         }
         self.validate_inner(true)?;
+        if self.version < DENSITY_VERSION && self.entities.iter().any(|e| e.density.is_some()) {
+            return Err(invalid(format!("Entity density requires scene{DENSITY_VERSION}")));
+        }
         if self.version < 94 && !self.interactions.is_empty() {
             return Err(invalid("Interactions require scene94"));
         }
@@ -1249,6 +1259,14 @@ impl Scene {
         let mut ids = BTreeSet::new();
         let mut players = 0;
         for e in &self.entities {
+            if let Some(d) = e.density
+                && (!(1. ..=20_000.).contains(&d) || e.body != Some(BodyKind::Dynamic))
+            {
+                return Err(invalid(format!(
+                    "Entity {}: density is 1..20000 kg/m³ on dynamic bodies only",
+                    e.id
+                )));
+            }
             if e.id.is_empty()
                 || e.id.len() > 80
                 || !e
@@ -1598,6 +1616,7 @@ impl RoomRecipe {
             entities.push(Entity {
                 avatar: None,
                 creature: None,
+                density: None,
                 geometry: Default::default(),
                 id: id.into(),
                 name: id.replace('_', " "),
