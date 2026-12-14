@@ -204,12 +204,13 @@ impl World {
         }
         // This first adapter only omits opaque terrain once it is indistinguishable
         // from the ACTUAL background, not merely once its material can be simplified.
+        // Directional shadows only darken terrain, which stays inside the
+        // certificate's [0, upper] radiance range, so they are admitted.
         let air=light.atmosphere.ok_or_else(||invalid("Planet residency needs an atmosphere/background coverage certificate; clear-air fallback is not integrated"))?;
         if air.density <= 0.
             || air.color_error <= 0.
             || air.edge_softness.is_some_and(|e| e.active())
             || air.layers.is_some()
-            || light.shadow.is_some()
             || light.environment.is_some_and(|e| e.intensity > 0.)
             || config.material.transmission > 0.
             || config
@@ -218,7 +219,7 @@ impl World {
                 .is_some_and(|r| r.f0 > 0. || r.metallic > 0.)
         {
             return Err(invalid(
-                "First planet residency adapter requires matching atmosphere/background (no layers), opaque diffuse terrain, no shadow or IBL; unsupported visibility is never silently clipped",
+                "First planet residency adapter requires matching atmosphere/background (no layers), opaque diffuse terrain, no IBL; unsupported visibility is never silently clipped",
             ));
         }
         // Same diffuse kernel as the shader (no dielectric/metal/transmission/IBL).
