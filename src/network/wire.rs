@@ -112,7 +112,7 @@ pub struct Packet {
     pub fragments: Vec<bytes::Bytes>,
 }
 impl Packet {
-    fn new(frame: &Frame, base: Option<&Frame>) -> Result<Self> {
+    pub(crate) fn new(frame: &Frame, base: Option<&Frame>) -> Result<Self> {
         let data: bytes::Bytes = frame.encode(base)?.into();
         let count = data.len().div_ceil(CHUNK);
         ensure!(
@@ -148,6 +148,8 @@ impl Packet {
 }
 #[derive(Default)]
 pub struct Hub {
+    /// Per-client relevance; without it every client shares the world packets.
+    pub relevance: Option<Arc<super::relevance::Relevance>>,
     frames: VecDeque<Arc<Frame>>,
     packets: BTreeMap<(u64, Option<u64>), Arc<Packet>>,
     pub encoded: u64,

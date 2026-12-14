@@ -24,7 +24,12 @@ pub struct Host {
     operations: Vec<Operation>,
 }
 impl Host {
-    pub fn launch(engine: &mut Engine, address: SocketAddr, capacity: usize) -> Result<Self> {
+    pub fn launch(
+        engine: &mut Engine,
+        address: SocketAddr,
+        capacity: usize,
+        relevance: Option<super::relevance::Relevance>,
+    ) -> Result<Self> {
         if !engine.scene.wind.is_empty() {
             return Err(invalid(
                 "Aerodynamic bodies and wind are not yet replicated",
@@ -32,7 +37,7 @@ impl Host {
         }
         let mut authority = Authority::new(engine, capacity)?;
         let content = Arc::new(super::content::Content::capture(engine, authority.world()));
-        let backend = match Backend::launch(address, capacity, content) {
+        let backend = match Backend::launch(address, capacity, content, relevance) {
             Ok(b) => b,
             Err(e) => {
                 authority.close(engine);
@@ -164,6 +169,10 @@ impl Host {
             out.results.extend(results);
             if snapshot {
                 out.owner = self.authority.owner_view(engine, id, *generation).ok();
+                link.focus.store(
+                    self.authority.instance(id, *generation).unwrap_or(0),
+                    Ordering::Relaxed,
+                );
             }
             drop(out);
             link.notify.notify_one();
@@ -193,6 +202,6 @@ impl Host {
     }
     pub fn inspect(&self) -> serde_json::Value {
         let c = &self.backend.counters;
-        serde_json::json!({"transport":*self.backend.info.lock().unwrap(),"closed":self.closed,"domain":self.authority.inspect(),"accepted":c.accepted.load(Ordering::Relaxed),"closed_connections":c.closed.load(Ordering::Relaxed),"snapshot_payload_bytes":c.sent_bytes.load(Ordering::Relaxed),"earthwork_feed_bytes":c.ground_bytes.load(Ordering::Relaxed),"input_payload_bytes":c.received_bytes.load(Ordering::Relaxed),"full_frames":c.full_frames.load(Ordering::Relaxed),"delta_frames":c.delta_frames.load(Ordering::Relaxed),"reordered_acks":c.reordered_acks.load(Ordering::Relaxed),"encoded_packets":self.backend.hub.lock().unwrap().encoded,"snapshot_hz":10,"control_per_second":128,"datagrams_per_second":128})
+        serde_json::json!({"transport":*self.backend.info.lock().unwrap(),"closed":self.closed,"domain":self.authority.inspect(),"accepted":c.accepted.load(Ordering::Relaxed),"closed_connections":c.closed.load(Ordering::Relaxed),"snapshot_payload_bytes":c.sent_bytes.load(Ordering::Relaxed),"earthwork_feed_bytes":c.ground_bytes.load(Ordering::Relaxed),"input_payload_bytes":c.received_bytes.load(Ordering::Relaxed),"full_frames":c.full_frames.load(Ordering::Relaxed),"delta_frames":c.delta_frames.load(Ordering::Relaxed),"reordered_acks":c.reordered_acks.load(Ordering::Relaxed),"encoded_packets":self.backend.hub.lock().unwrap().encoded,"relevance":self.backend.hub.lock().unwrap().relevance.as_deref(),"deferred_actor_updates":c.deferred.load(Ordering::Relaxed),"links":self.links.iter().map(|(&id,(_,l))|serde_json::json!({"session":id,"snapshot_bytes":l.sent.load(Ordering::Relaxed)})).collect::<Vec<_>>(),"snapshot_hz":10,"control_per_second":128,"datagrams_per_second":128})
     }
 }

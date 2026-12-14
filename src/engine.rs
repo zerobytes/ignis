@@ -487,6 +487,10 @@ pub enum Command {
         address: String,
         #[serde(default = "default_session_capacity")]
         capacity: usize,
+        /// Each client gets the actors near its own and the always-relevant
+        /// ones, within a byte budget; omitted, every client gets the whole world.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        relevance: Option<crate::network::relevance::Relevance>,
     },
     StopMultiplayerHost,
     InspectMultiplayerHost,
