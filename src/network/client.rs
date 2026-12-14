@@ -73,9 +73,9 @@ impl Connector {
         wire::write_json(&mut send, &hello)
             .await
             .context("Session hello failed")?;
-        let message: Message = tokio::time::timeout(
+        let message = tokio::time::timeout(
             wire::DEADLINE,
-            wire::read_json(&mut recv, wire::CONTROL_BYTES),
+            wire::read_message(&mut recv, wire::CONTROL_BYTES),
         )
         .await
         .context("Session welcome timeout")?
@@ -145,6 +145,8 @@ pub struct State {
     cue_key: Vec<u64>,
     /// When the last owner view arrived (client prediction).
     pub owner_at: Option<std::time::Instant>,
+    /// The owner's HUD as it last arrived (times as absolute ticks).
+    owner_hud: Option<serde_json::Value>,
     /// The host's earthwork as drawn here, and feed messages that arrived
     /// before the content.
     pub ground: Option<crate::earthwork::mirror::Mirror>,
@@ -181,6 +183,7 @@ impl State {
             cue_particles: None,
             cue_key: Vec::new(),
             owner_at: None,
+            owner_hud: None,
             ground: None,
             early_ground: Vec::new(),
         }
@@ -394,7 +397,7 @@ async fn run(
 ) -> Result<()> {
     let reader = async {
         loop {
-            let message: Message = wire::read_json(&mut recv, wire::CONTROL_BYTES).await?;
+            let message = wire::read_message(&mut recv, wire::CONTROL_BYTES).await?;
             match message {
                 Message::Update { results, owner } => {
                     ensure!(results.len() <= RESULTS, "Result budget exceeded");
@@ -402,11 +405,26 @@ async fn run(
                     for result in results {
                         state.result(result);
                     }
-                    if let Some(owner) = owner {
+                    if let Some(mut owner) = owner {
                         ensure!(
                             owner.actor.actor == state.actor.actor,
                             "Private owner mismatch/budget"
                         );
+                        // Protocol 12: the HUD and locomotion come only when
+                        // they change; absent, the held ones stay. The HUD's
+                        // times arrive as absolute ticks.
+                        if let Some(hud) = owner.programs.take() {
+                            state.owner_hud = Some(hud);
+                        }
+                        owner.programs = state.owner_hud.clone().map(|mut hud| {
+                            hud_from_wire(&mut hud, owner.tick);
+                            hud
+                        });
+                        if let Some(held) = state.owner.take()
+                            && owner.locomotion.is_none()
+                        {
+                            owner.locomotion = held.locomotion;
+                        }
                         state.actor = owner.actor;
                         state.owner = Some(owner);
                         state.owner_at = Some(std::time::Instant::now());
