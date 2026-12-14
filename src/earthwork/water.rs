@@ -686,6 +686,11 @@ fn erode(
                     deposited += f64::from(drop);
                     drop
                 };
+                if change > 0. {
+                    // The chunk now differs from the document (bake and
+                    // checkpoints store it), before it is worth a remesh.
+                    grid.changed[(k / CHUNK) * grid.chunks_x + i / CHUNK] = true;
+                }
                 let w = &mut grid.water;
                 w.worn[c] += change;
                 // Remesh, re-collide and settle once a column moved 5 mm.
@@ -699,6 +704,144 @@ fn erode(
     let w = &mut grid.water;
     w.eroded_m3 += eroded * f64::from(area);
     w.deposited_m3 += deposited * f64::from(area);
+}
+
+/// Water of one grid for native checkpoints: every chunk holding water,
+/// flux or sediment, exactly, and the chunk flags.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct FieldState {
+    /// "cx,cz" → depth, flux (4 per column), sediment, sediment material
+    /// and wear, each base64.
+    chunks: std::collections::BTreeMap<String, [String; 5]>,
+    wet: Vec<u32>,
+    changed: Vec<u32>,
+    eroded_m3: f64,
+    deposited_m3: f64,
+}
+
+pub fn state(grid: &Grid) -> FieldState {
+    let w = &grid.water;
+    let mut chunks = std::collections::BTreeMap::new();
+    for cz in 0..grid.chunks_z {
+        for cx in 0..grid.chunks_x {
+            let (x0, x1, z0, z1) = chunk_range([grid.nx as u32, grid.nz as u32], cx, cz);
+            let cells: Vec<usize> = (z0..z1)
+                .flat_map(|k| (x0..x1).map(move |i| k * grid.nx + i))
+                .collect();
+            let used = cells.iter().any(|&c| {
+                w.depth[c] != 0.
+                    || w.flux[c].iter().any(|f| *f != 0.)
+                    || w.sediment.get(c).is_some_and(|s| *s != 0.)
+                    || w.worn.get(c).is_some_and(|s| *s != 0.)
+            });
+            if !used {
+                continue;
+            }
+            let at = |v: &Vec<f32>, c: usize| v.get(c).copied().unwrap_or(0.);
+            chunks.insert(
+                format!("{cx},{cz}"),
+                [
+                    super::pack(cells.iter().map(|&c| w.depth[c])),
+                    super::pack(cells.iter().flat_map(|&c| w.flux[c])),
+                    super::pack(cells.iter().map(|&c| at(&w.sediment, c))),
+                    super::pack(
+                        cells
+                            .iter()
+                            .map(|&c| f32::from(w.sediment_material.get(c).copied().unwrap_or(0))),
+                    ),
+                    super::pack(cells.iter().map(|&c| at(&w.worn, c))),
+                ],
+            );
+        }
+    }
+    let flags = |v: &[bool]| {
+        v.iter()
+            .enumerate()
+            .filter(|(_, s)| **s)
+            .map(|(i, _)| i as u32)
+            .collect()
+    };
+    FieldState {
+        chunks,
+        wet: flags(&w.wet),
+        changed: flags(&w.changed),
+        eroded_m3: w.eroded_m3,
+        deposited_m3: w.deposited_m3,
+    }
+}
+
+pub fn restore(grid: &mut Grid, state: FieldState) -> Result<()> {
+    let chunks = grid.chunks_x * grid.chunks_z;
+    if state
+        .wet
+        .iter()
+        .chain(&state.changed)
+        .any(|c| *c as usize >= chunks)
+    {
+        return Err(invalid(
+            "Earthwork water checkpoint indices are out of range",
+        ));
+    }
+    let (nx, nz, chunks_x, chunks_z) = (grid.nx, grid.nz, grid.chunks_x, grid.chunks_z);
+    let n = nx * nz;
+    let w = &mut grid.water;
+    w.depth = vec![0.; n];
+    w.flux = vec![[0.; 4]; n];
+    w.sediment = vec![0.; n];
+    w.sediment_material = vec![0; n];
+    w.worn = vec![0.; n];
+    for (key, data) in &state.chunks {
+        let (cx, cz) = super::parse_key(key)
+            .filter(|(x, z)| *x < chunks_x && *z < chunks_z)
+            .ok_or_else(|| invalid(format!("Earthwork water checkpoint: bad chunk `{key}`")))?;
+        let (x0, x1, z0, z1) = chunk_range([nx as u32, nz as u32], cx, cz);
+        let cells: Vec<usize> = (z0..z1)
+            .flat_map(|k| (x0..x1).map(move |i| k * nx + i))
+            .collect();
+        let m = cells.len();
+        let depth = super::unpack(&data[0], m)?;
+        let flux = super::unpack(&data[1], m * 4)?;
+        let sediment = super::unpack(&data[2], m)?;
+        let material = super::unpack(&data[3], m)?;
+        let worn = super::unpack(&data[4], m)?;
+        if depth.iter().chain(&sediment).any(|v| *v < 0.)
+            || material.iter().any(|v| !(0. ..32.).contains(v))
+        {
+            return Err(invalid(
+                "Earthwork water checkpoint values are out of range",
+            ));
+        }
+        for (j, &c) in cells.iter().enumerate() {
+            w.depth[c] = depth[j];
+            w.flux[c] = [
+                flux[4 * j],
+                flux[4 * j + 1],
+                flux[4 * j + 2],
+                flux[4 * j + 3],
+            ];
+            w.sediment[c] = sediment[j];
+            w.sediment_material[c] = material[j] as u8;
+            w.worn[c] = worn[j];
+        }
+    }
+    w.wet.fill(false);
+    w.changed.fill(false);
+    for c in state.wet {
+        w.wet[c as usize] = true;
+    }
+    for c in state.changed {
+        w.changed[c as usize] = true;
+    }
+    // Meshes are drawn state: rebuild every wet chunk's.
+    w.meshed = vec![0.; n];
+    w.stale.fill(false);
+    for (c, wet) in w.wet.iter().enumerate() {
+        w.stale[c] = *wet;
+    }
+    w.eroded_m3 = state.eroded_m3;
+    w.deposited_m3 = state.deposited_m3;
+    Ok(())
 }
 
 /// Drops all carried material where it is.

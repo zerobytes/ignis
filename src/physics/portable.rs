@@ -45,6 +45,10 @@ pub(crate) struct Saved {
     /// Runtime overrides of entity components (portable save 3).
     #[serde(default, skip_serializing_if = "crate::components::State::is_empty")]
     components: crate::components::State,
+    /// Earthwork ground, water and tools; colliders are rebuilt (portable
+    /// save 4).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    earthwork: Option<super::earthwork::Portable>,
 }
 #[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -162,6 +166,7 @@ impl Simulation {
             influence: self.influence.is_active().then(|| self.influence.clone()),
             programs: self.programs.is_active().then(|| self.programs.clone()),
             components: self.components.clone(),
+            earthwork: self.portable_earthwork(),
         })
     }
 }
@@ -275,6 +280,8 @@ impl Saved {
             _ => return Err(invalid("Portable save programs do not match the scene")),
         }
         out.components = self.components;
+        out.restore_portable_earthwork(self.earthwork)
+            .map_err(|e| invalid(format!("Portable save earthwork: {e}")))?;
         // Queries (including IK at prefix zero) must work before the first tick.
         // Publish bounds only; no simulation step, contacts or gameplay events.
         let params = IntegrationParameters {
