@@ -608,7 +608,9 @@ impl From<&Material> for GpuMaterial {
             out.segments[1] = [g[2], g[3]];
         }
         if let Some(hair) = &material.hair {
-            out.segments[0] = hair.gpu();
+            let g = hair.gpu();
+            out.segments[0] = g[0];
+            out.segments[1] = g[1];
             // Blended: strand coverage comes from the hair stripes.
             out.surface = [2., 1., 0.5, 0.];
         }
