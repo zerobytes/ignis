@@ -1097,7 +1097,7 @@ fn shade_surface(in: VertexOut, front: bool) -> ShadedSurface {
         let pheo=clamp(k0.y*(1.0+k0.w*(fract(r*29.3)-0.5)),0.0,1.0);
         // Eumelanin darkens almost neutrally, pheomelanin warms; fitted so
         // 0.5/0.3 reads as mid brown and 1.0 as near black.
-        var hair=vec3<f32>(0.8,0.78,0.75)*exp(-(mel*mel*vec3<f32>(5.0,5.6,6.4)+mel*vec3<f32>(0.6,0.9,1.3)+pheo*vec3<f32>(0.1,0.55,1.4)));
+        var hair=vec3<f32>(0.86,0.8,0.66)*exp(-(mel*mel*vec3<f32>(5.0,5.6,6.4)+mel*vec3<f32>(0.6,0.9,1.3)+pheo*vec3<f32>(0.1,0.55,1.4)));
         // Fake hairs across the ribbon (one per 80 µm), fading out once a
         // pixel covers several of them.
         let z=in.rest.z+r*17.0;let zf=fract(z);let hz=fract(floor(z)*0.6180339+r*3.1);
@@ -1249,7 +1249,7 @@ fn surface_opacity(rest: vec3<f32>, material: SurfaceMaterial) -> f32 {
 // hair per unit of rest.z; each hair covers `HAIR_FILL` of its cell. The
 // stripe is box-filtered over the pixel footprint, so a distant ribbon turns
 // into its average coverage instead of aliasing, and the tip thins out.
-const HAIR_FILL: f32 = 0.55;
+const HAIR_FILL: f32 = 0.75;
 fn hair_stripe(x: f32) -> f32 { return floor(x) * HAIR_FILL + min(fract(x), HAIR_FILL); }
 fn hair_coverage(rest: vec3<f32>, footprint: f32) -> f32 {
     if rest.x < 0.0 { return rest.z; }
@@ -1259,7 +1259,7 @@ fn hair_coverage(rest: vec3<f32>, footprint: f32) -> f32 {
     let tip = 1.0 - smoothstep(0.75, 1.0, rest.x);
     // Hair leaves the skin thin: no square ribbon ends at the hairline.
     let root = smoothstep(0.0, 0.05, rest.x);
-    return clamp(stripe * tip * root * 0.92, 0.0, 1.0);
+    return clamp(stripe * tip * root * 0.97, 0.0, 1.0);
 }
 @fragment fn fs_main(in: VertexOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
     let shaded = shade_surface(in, front);
