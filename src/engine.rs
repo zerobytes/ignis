@@ -1339,6 +1339,11 @@ impl Engine {
                 "Granular actions are not yet recorded in replays; reset before exporting",
             ));
         }
+        if self.simulation.earthwork.actions_total > 0 {
+            return Err(invalid(
+                "Earthwork actions on the running ground are not yet recorded in replays; reset before exporting",
+            ));
+        }
         Ok(self.replay())
     }
     pub fn guard(&self, revision: Option<u64>) -> Result<()> {

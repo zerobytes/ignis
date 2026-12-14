@@ -4,6 +4,7 @@ use super::Simulation;
 use crate::earthwork::{self as e, Document, Grid};
 use rapier3d::na::DMatrix;
 use rapier3d::prelude::*;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -50,6 +51,45 @@ pub(crate) struct Runtime {
     pub tools_worked: usize,
     pub water_rebuilt: usize,
     pub water_mesh_ms: f32,
+    /// Actions applied to the running ground (after tick 0), which replays
+    /// do not record.
+    pub actions_total: u64,
+}
+
+/// Earthwork runtime in a native checkpoint: grids beyond the document,
+/// the ground body and chunk colliders by handle, tools and resting stones.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Saved {
+    grids: Vec<e::GridState>,
+    body: Option<RigidBodyHandle>,
+    colliders: Vec<Vec<Option<ColliderHandle>>>,
+    tools: Vec<SavedTool>,
+    resting: Vec<(u64, u64)>,
+}
+
+/// Earthwork in a portable save: no backend handles; colliders are rebuilt.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Portable {
+    grids: Vec<e::GridState>,
+    tools: Vec<SavedTool>,
+    resting: Vec<(u64, u64)>,
+}
+
+impl Saved {
+    /// The fixed body carrying the ground's chunk colliders.
+    pub(crate) fn body(&self) -> Option<RigidBodyHandle> {
+        self.body
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SavedTool {
+    load: Vec<f32>,
+    last: Option<[f32; 3]>,
+    attached: bool,
 }
 
 #[derive(Default, Clone)]
@@ -220,6 +260,9 @@ impl Simulation {
             let site = e::site_for(&document, &self.earthwork.grids, &action)?;
             resolved.push((action, tool, site));
         }
+        if self.tick > 0 {
+            self.earthwork.actions_total += resolved.len() as u64;
+        }
         let mut out = Vec::with_capacity(actions.len());
         for (a, tool, site) in &resolved {
             if let Some(t) = tool {
@@ -278,6 +321,192 @@ impl Simulation {
             }
             self.rebuild_water(water.mesh_budget as usize);
         }
+    }
+
+    /// Starts a new drawn mesh for chunk `c` of site `s` (built lazily).
+    fn new_chunk_mesh(&mut self, s: usize, c: usize) {
+        let grid = &self.earthwork.grids[s];
+        let (cx, cz) = (c % grid.chunks_x, c / grid.chunks_x);
+        let (x0, x1, z0, z1, heights) = e::chunk_heights(grid, cx, cz);
+        let (low, high) = heights
+            .iter()
+            .fold((f32::MAX, f32::MIN), |(a, b), &h| (a.min(h), b.max(h)));
+        let lo = grid.origin
+            + glam::Vec3::new(
+                (x0 as f32 + 0.5) * grid.cell,
+                low,
+                (z0 as f32 + 0.5) * grid.cell,
+            );
+        let hi = grid.origin
+            + glam::Vec3::new(
+                (x1 as f32 - 0.5) * grid.cell,
+                high,
+                (z1 as f32 - 0.5) * grid.cell,
+            );
+        // Unique across simulations: a reset must not reuse the revision a
+        // renderer already holds for this chunk.
+        self.earthwork.revision = NEXT_REVISION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.earthwork.meshes[s][c] = ChunkMesh {
+            revision: self.earthwork.revision,
+            levels: Default::default(),
+            centre: (lo + hi) * 0.5,
+            radius: (hi - lo).length() * 0.5,
+        };
+    }
+
+    pub(crate) fn save_earthwork(&self) -> Option<Saved> {
+        let r = &self.earthwork;
+        (!r.grids.is_empty()).then(|| Saved {
+            grids: r.grids.iter().map(Grid::state).collect(),
+            body: r.body,
+            colliders: r.colliders.clone(),
+            tools: r
+                .tools
+                .iter()
+                .map(|t| SavedTool {
+                    load: t.load.clone(),
+                    last: t.last.map(|v| v.to_array()),
+                    attached: t.attached,
+                })
+                .collect(),
+            resting: {
+                let mut v: Vec<(u64, u64)> =
+                    r.resting_since.iter().map(|(a, b)| (*a, *b)).collect();
+                v.sort_unstable();
+                v
+            },
+        })
+    }
+
+    pub(crate) fn portable_earthwork(&self) -> Option<Portable> {
+        self.save_earthwork().map(|s| Portable {
+            grids: s.grids,
+            tools: s.tools,
+            resting: s.resting,
+        })
+    }
+
+    /// Rebuilds earthwork from a portable save over a simulation whose bodies
+    /// and colliders were reset: a new ground body and every chunk collider.
+    pub(crate) fn restore_portable_earthwork(
+        &mut self,
+        saved: Option<Portable>,
+    ) -> crate::model::Result<()> {
+        let invalid = crate::model::invalid;
+        let active = !self.earthwork.grids.is_empty();
+        let Some(saved) = saved else {
+            return if active {
+                Err(invalid("Save has no earthwork state"))
+            } else {
+                Ok(())
+            };
+        };
+        let r = &self.earthwork;
+        if !active
+            || saved.grids.len() != r.grids.len()
+            || saved.tools.len() != r.tools.len()
+            || saved
+                .tools
+                .iter()
+                .any(|t| t.load.len() != r.document.materials.len())
+        {
+            return Err(invalid("Earthwork in the save does not match the scene"));
+        }
+        let document = self.earthwork.document.clone();
+        for ((grid, site), state) in self
+            .earthwork
+            .grids
+            .iter_mut()
+            .zip(&document.sites)
+            .zip(saved.grids)
+        {
+            grid.restore(site, document.materials.len(), state)?;
+            grid.stale.fill(true);
+        }
+        for row in &mut self.earthwork.colliders {
+            row.fill(None);
+        }
+        self.earthwork.body = Some(self.bodies.insert(RigidBodyBuilder::fixed()));
+        for (t, s) in self.earthwork.tools.iter_mut().zip(saved.tools) {
+            t.load = s.load;
+            t.last = s.last.map(glam::Vec3::from);
+            t.attached = s.attached;
+        }
+        self.earthwork.resting_since = saved.resting.into_iter().collect();
+        self.rebuild_earthwork(usize::MAX);
+        self.rebuild_water(usize::MAX);
+        Ok(())
+    }
+
+    /// Takes saved earthwork over a simulation freshly built from the same
+    /// scene, after its bodies and colliders were restored.
+    pub(crate) fn restore_earthwork(&mut self, saved: Option<Saved>) -> crate::model::Result<()> {
+        let invalid = crate::model::invalid;
+        let active = !self.earthwork.grids.is_empty();
+        let Some(saved) = saved else {
+            return if active {
+                Err(invalid("Save has no earthwork state"))
+            } else {
+                Ok(())
+            };
+        };
+        let r = &self.earthwork;
+        if !active
+            || saved.grids.len() != r.grids.len()
+            || saved.tools.len() != r.tools.len()
+            || saved.colliders.len() != r.colliders.len()
+            || saved
+                .colliders
+                .iter()
+                .zip(&r.colliders)
+                .any(|(a, b)| a.len() != b.len())
+            || saved
+                .tools
+                .iter()
+                .any(|t| t.load.len() != r.document.materials.len())
+        {
+            return Err(invalid("Earthwork checkpoint does not match the scene"));
+        }
+        if saved.body.is_none_or(|b| self.bodies.get(b).is_none())
+            || saved
+                .colliders
+                .iter()
+                .flatten()
+                .flatten()
+                .any(|c| self.colliders.get(*c).is_none())
+        {
+            return Err(invalid(
+                "Earthwork checkpoint names missing bodies or colliders",
+            ));
+        }
+        let document = self.earthwork.document.clone();
+        for ((grid, site), state) in self
+            .earthwork
+            .grids
+            .iter_mut()
+            .zip(&document.sites)
+            .zip(saved.grids)
+        {
+            grid.restore(site, document.materials.len(), state)?;
+        }
+        self.earthwork.body = saved.body;
+        self.earthwork.colliders = saved.colliders;
+        for (t, s) in self.earthwork.tools.iter_mut().zip(saved.tools) {
+            t.load = s.load;
+            t.last = s.last.map(glam::Vec3::from);
+            t.attached = s.attached;
+        }
+        self.earthwork.resting_since = saved.resting.into_iter().collect();
+        // Drawn meshes are not saved: start every chunk's again. Stale chunks
+        // rebuild their colliders on the next tick, as they would have.
+        for s in 0..self.earthwork.grids.len() {
+            let g = &self.earthwork.grids[s];
+            for c in 0..g.chunks_x * g.chunks_z {
+                self.new_chunk_mesh(s, c);
+            }
+        }
+        self.rebuild_water(usize::MAX);
+        Ok(())
     }
 
     /// Scene dynamic bodies float, sink and drift in earthwork water, as
@@ -580,35 +809,11 @@ impl Simulation {
                 if !self.earthwork.grids[s].stale[c] {
                     continue;
                 }
-                let grid = &self.earthwork.grids[s];
                 let (cx, cz) = (c % cx_n, c / cx_n);
                 let _ = walls;
+                self.new_chunk_mesh(s, c);
+                let grid = &self.earthwork.grids[s];
                 let (x0, x1, z0, z1, heights) = e::chunk_heights(grid, cx, cz);
-                let (low, high) = heights
-                    .iter()
-                    .fold((f32::MAX, f32::MIN), |(a, b), &h| (a.min(h), b.max(h)));
-                let lo = grid.origin
-                    + glam::Vec3::new(
-                        (x0 as f32 + 0.5) * grid.cell,
-                        low,
-                        (z0 as f32 + 0.5) * grid.cell,
-                    );
-                let hi = grid.origin
-                    + glam::Vec3::new(
-                        (x1 as f32 - 0.5) * grid.cell,
-                        high,
-                        (z1 as f32 - 0.5) * grid.cell,
-                    );
-                // Unique across simulations: a reset must not reuse the
-                // revision a renderer already holds for this chunk.
-                self.earthwork.revision =
-                    NEXT_REVISION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                self.earthwork.meshes[s][c] = ChunkMesh {
-                    revision: self.earthwork.revision,
-                    levels: Default::default(),
-                    centre: (lo + hi) * 0.5,
-                    radius: (hi - lo).length() * 0.5,
-                };
                 let (cols, rows) = (x1 - x0, z1 - z0);
                 let collider = (cols >= 2 && rows >= 2).then(|| {
                     let matrix = DMatrix::from_vec(rows, cols, heights);

@@ -188,6 +188,18 @@ bodies and links for the machine, a tool on the bucket or blade, and
 `unload` where the bucket tips. `inspect` lists each tool with its body, whether
 the body exists and the load per material.
 
+## Saves
+
+Native checkpoints (version 7) store each site's changed chunks with their
+exact column heights, chunks awaiting a rebuild, the settling queue in order,
+the water (depth, flux, sediment and wear in every chunk that holds any, wet
+and changed chunks, erosion totals), the ground body and chunk colliders by
+handle, tool loads and resting stones. A run saved, continued and loaded
+continues identically. Portable saves (version 4) store the same without
+backend handles and rebuild the chunk colliders on load; ground and water
+continue identically, bodies within float rounding (their contact caches are
+rebuilt). Drawn meshes are rebuilt on load in both.
+
 ## Measured
 
 Release build, Apple M-series, `inspect_performance` and profiled `capture`
@@ -203,6 +215,7 @@ Release build, Apple M-series, `inspect_performance` and profiled `capture`
 | 512×512 site flooded end to end (192,000 m³ over 260,000 wet columns, a 40 m³/s spring), machine under load | earthwork phase 2.0–2.5 ms per tick: passes 0.6 ms on up to 8 threads, step overhead 0.6 ms, 16 water meshes 0.5–0.9 ms; scene pass 1.1 ms GPU |
 | A 2 m³/s spring running 24 m down a 1 m trench to a dug plain, with erosion, 60 s | channel floor lowered 0.1–0.3 m, deepest at the drop into the plain; a 0.5 m fan at the mouth; 16.1 m³ worn, 4.0 m³ dropped, 0.9 m³ in suspension, the rest carried out through open edges (ground change matches to 0.01 m³); erosion 0.05–0.09 ms per tick, earthwork phase 0.2–0.37 ms |
 | Ground at 1920×1080 filling the view, five materials with `surface` (grain, stones) | scene pass 2.4–3.2 ms GPU (machine under load); 1.15 ms without `surface` |
+| Checkpoint round trip: channel with erosion, a floating log; save, 5 s, load, 5 s | ground, water, erosion totals, material volumes and the log identical to the run without the round trip; portable save: identical but the log 5×10⁻⁷ m off |
 | A crate (150 kg, 0.8 m), a rock (300 kg, 0.3 m radius) and a character dropped in a 2.3 m pond | the crate floats with its centre at the surface, the rock sinks to the bottom, the character floats with 0.57 m of its centre under water (80% submerged) |
 | Scene dynamic boxes (0.8 m) with density 600, 900 and 2600 kg/m³ and none, in a 2.3 m pond | wood settles with its centre 0.02–0.04 m under the surface (0.08 expected), ice 0.36 (0.32), stone on the bottom, the box without density on the surface |
 | A character walking with a blade (`push`, `heading: motion`, bottom at its feet) in six directions | walks 3.7–4.0 m/s every way, as without the tool; with the blade facing a fixed direction it stalled in all but one |
@@ -213,9 +226,12 @@ Release build, Apple M-series, `inspect_performance` and profiled `capture`
 
 - Height field only: no overhangs or tunnels (massifs and volumetric terrain
   keep those). Massif cuts and terrain do not yet write into sites.
-- Not in checkpoints, portable saves, replays or multiplayer: those commands are
-  refused while a scene has an earthwork document, and remote clients cannot
-  edit it.
+- Not in multiplayer or the planet runtime: those commands are refused while a
+  scene has an earthwork document, and remote clients cannot edit it.
+- Replays re-run water, erosion, settling and tools from recorded inputs, but
+  `act` on the running ground is not recorded: exporting a replay after one is
+  refused (reset first). The replay check compares bodies and actors, not the
+  ground itself.
 - No editor panel yet: MCP and the dispatcher only.
 - Surface detail is procedural (no image textures); water is flat colour.
 - Water has no waves or foam; erosion carries one material per column.

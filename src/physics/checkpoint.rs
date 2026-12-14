@@ -93,6 +93,9 @@ pub(crate) struct Saved {
     tick: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     layers: Option<Layers>,
+    /// Checkpoint 7: earthwork ground, water and tools.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    earthwork: Option<super::earthwork::Saved>,
 }
 impl Simulation {
     pub(crate) fn checkpoint(&self) -> Saved {
@@ -138,6 +141,7 @@ impl Simulation {
             dropped_events: self.dropped_events,
             tick: self.tick,
             layers: self.save_layers(),
+            earthwork: self.save_earthwork(),
         }
     }
     pub(crate) fn from_checkpoint(author: &Scene, data: Saved) -> Result<Self> {
@@ -196,6 +200,7 @@ impl Simulation {
         out.dropped_events = data.dropped_events;
         out.tick = data.tick;
         out.restore_layers(data.layers)?;
+        out.restore_earthwork(data.earthwork)?;
         out.ground_motors.clear();
         for (i, e) in out.scene.entities.iter().enumerate() {
             if out.actors.entity_reference(i).is_some()
@@ -299,10 +304,19 @@ impl Saved {
             .as_ref()
             .map(|l| l.mechanics.rapier_bodies().into_iter().collect())
             .unwrap_or_default();
+        // The earthwork ground body and its chunk colliders.
+        let ground = self.earthwork.as_ref().and_then(|e| e.body());
+        if ground.is_some_and(|b| self.bodies.get(b).is_none_or(|b| !b.is_fixed())) {
+            return Err(invalid());
+        }
         if self.surface_bodies.len() != surfaces.len()
             || mechanics.iter().any(|h| self.bodies.get(*h).is_none())
             || self.bodies.len()
-                != self.handles.len() + surfaces.len() + self.wind_handles.len() + mechanics.len()
+                != self.handles.len()
+                    + surfaces.len()
+                    + self.wind_handles.len()
+                    + mechanics.len()
+                    + usize::from(ground.is_some())
         {
             return Err(invalid());
         }
@@ -339,7 +353,8 @@ impl Saved {
                 || (self.names.get(&h).is_none_or(|i| *i >= contacts)
                     && !surface_colliders.contains(&h)
                     && !aero_colliders.contains(&h)
-                    && !c.parent().is_some_and(|b| mechanics.contains(&b)))
+                    && !c.parent().is_some_and(|b| mechanics.contains(&b))
+                    && c.parent() != ground.filter(|_| c.shape().as_heightfield().is_some()))
             {
                 return Err(invalid());
             }
