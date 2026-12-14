@@ -166,10 +166,24 @@ impl Engine {
                     .iter()
                     .find(|a| a.id == *body)
                     .ok_or_else(|| invalid(format!("Unknown body asset {body}")))?;
-                let (hair, report) = crate::creature::groom::grow(source, asset, groom)?;
-                self.apply_edits(std::iter::once(SceneEdit::Mesh {
+                let (hair, mut report) = crate::creature::groom::grow(source, asset, groom)?;
+                let mut scene = self.staged_edits(std::iter::once(SceneEdit::Mesh {
                     edit: crate::meshes::Edit::PutAsset { asset: hair },
                 }))?;
+                // Files keep the recipe, not the strands.
+                let recipe = crate::creature::groom::Recipe {
+                    asset: asset.clone(),
+                    body: body.clone(),
+                    groom: groom.clone(),
+                    material: None,
+                };
+                match scene.grooms.iter_mut().find(|r| r.asset == *asset) {
+                    Some(r) => *r = recipe,
+                    None => scene.grooms.push(recipe),
+                }
+                scene.version = scene.version.max(crate::creature::groom::SCENE_VERSION);
+                self.replace(scene)?;
+                report["recipe_stored"] = serde_json::json!(true);
                 Ok(report)
             }
             Op::ImportGltf { .. } => Err(invalid(

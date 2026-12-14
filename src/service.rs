@@ -491,6 +491,9 @@ impl Service {
         // Massif meshes are rebuilt from their stored recipes.
         crate::massif::validate_scene(&scene)?;
         crate::massif::materialize(&mut scene)?;
+        // So are groom strands.
+        crate::creature::groom::validate_scene(&scene)?;
+        crate::creature::groom::materialize(&mut scene)?;
         Ok(scene)
     }
     fn write_scene_document(&self, path: &str, scene: &Scene, new_file: bool) -> Result<PathBuf> {
@@ -504,7 +507,9 @@ impl Service {
         {
             let mut writer = BufWriter::new(temp.as_file_mut());
             let stripped = crate::massif::without_outputs(scene);
-            serde_json::to_writer(&mut writer, stripped.as_ref().unwrap_or(scene))
+            let base = stripped.as_ref().unwrap_or(scene);
+            let groomed = crate::creature::groom::without_outputs(base);
+            serde_json::to_writer(&mut writer, groomed.as_ref().unwrap_or(base))
                 .map_err(io_error)?;
             writer.flush().map_err(io_error)?;
         }
