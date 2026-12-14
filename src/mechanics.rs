@@ -11,8 +11,8 @@ use std::{collections::BTreeSet, sync::Arc};
 
 pub mod links;
 pub use links::{
-    Angular, Assembly, Distance, Flow, GrabSpec, Grip, LinkTemplate, Part, PlacedAssembly,
-    PlacedLink, Propagation, Reel, Socket, Spring,
+    Angular, Assembly, Distance, Flow, GrabSpec, Grip, LinkTemplate, Motor, Part,
+    PlacedAssembly, PlacedLink, Propagation, Reel, Socket, Spring,
 };
 
 /// Version 2 adds sockets, links and assemblies; version-1 documents still load.
@@ -20,6 +20,8 @@ pub const VERSION: u16 = 2;
 pub const SCENE_VERSION: u32 = 140;
 /// Sockets, links and assemblies require this scene version.
 pub const LINKS_SCENE_VERSION: u32 = 142;
+/// Cylinders, belts and link motors (vehicles and arms) require this scene version.
+pub const TRACTION_SCENE_VERSION: u32 = 152;
 pub const MAX_MEDIA: usize = 32;
 pub const MAX_TEMPLATES: usize = 64;
 pub const MAX_BODIES: usize = 256;
@@ -173,12 +175,18 @@ pub struct Medium {
 pub enum Shape {
     Sphere { radius: f32 },
     Box { half_extents: [f32; 3] },
+    /// About the body's Y axis (a wheel turns about it; scene 152).
+    Cylinder { radius: f32, half_height: f32 },
 }
 impl Shape {
     pub fn volume(self) -> f32 {
         match self {
             Self::Sphere { radius } => 4. / 3. * std::f32::consts::PI * radius.powi(3),
             Self::Box { half_extents: h } => 8. * h[0] * h[1] * h[2],
+            Self::Cylinder {
+                radius,
+                half_height,
+            } => std::f32::consts::PI * radius * radius * 2. * half_height,
         }
     }
     /// Cross-section used for quadratic drag.
@@ -186,18 +194,30 @@ impl Shape {
         match self {
             Self::Sphere { radius } => std::f32::consts::PI * radius * radius,
             Self::Box { half_extents: h } => 4. * h[0].max(h[2]) * h[1].max(h[0].min(h[2])),
+            Self::Cylinder {
+                radius,
+                half_height,
+            } => 4. * radius * half_height.max(radius),
         }
     }
     pub fn half_extents(self) -> [f32; 3] {
         match self {
             Self::Sphere { radius } => [radius; 3],
             Self::Box { half_extents } => half_extents,
+            Self::Cylinder {
+                radius,
+                half_height,
+            } => [radius, half_height, radius],
         }
     }
     fn validate(self) -> bool {
         match self {
             Self::Sphere { radius } => bounded(radius, 0.001, 50.),
             Self::Box { half_extents } => half_extents.iter().all(|v| bounded(*v, 0.001, 50.)),
+            Self::Cylinder {
+                radius,
+                half_height,
+            } => bounded(radius, 0.001, 50.) && bounded(half_height, 0.001, 50.),
         }
     }
 }
@@ -270,6 +290,20 @@ pub struct BodyTemplate {
     /// Collision groups; None keeps the default (touches the world, not other bodies).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub collision: Option<links::Collision>,
+    /// The body's surface runs along an axis, as a track or a conveyor does:
+    /// what it touches is driven along it (scene 152). The speed is set by
+    /// the `belt` action.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub belt: Option<Belt>,
+}
+
+/// A running surface: the direction, in the body's frame, its contacts are
+/// driven along at the belt's speed (a track's ground side runs backwards
+/// as the vehicle moves forwards).
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Belt {
+    pub axis: [f32; 3],
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
@@ -473,6 +507,20 @@ pub enum Action {
     Grab(GrabSpec),
     /// The holder lets go of everything it holds.
     Drop { holder: String },
+    /// Drive a link's motor (scene 152). `position` alone goes to and holds
+    /// it (degrees about a hinge, metres along a slider); with `velocity`
+    /// the held position moves there at that rate (an arm's cylinder);
+    /// `velocity` alone turns or slides at that speed (a wheel, a winch).
+    /// Neither leaves the joint free.
+    Drive {
+        link: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        position: Option<f32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        velocity: Option<f32>,
+    },
+    /// Set a belt body's surface speed, m/s along its belt axis (scene 152).
+    Belt { body: String, speed: f32 },
 }
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -633,6 +681,7 @@ impl Document {
         if !(1..=VERSION).contains(&self.version)
             || self.version < 2 && self.uses_links()
             || self.uses_links() && scene.version < LINKS_SCENE_VERSION
+            || self.uses_traction() && scene.version < TRACTION_SCENE_VERSION
             || !bounded(self.air_density, 0., 20.)
             || !(1..=64).contains(&self.rope_substeps)
             || self.media.len() > MAX_MEDIA
@@ -685,9 +734,14 @@ impl Document {
                 })
                 || !t.color.iter().all(|v| bounded(*v, 0., 1.))
                 || t.representation == Representation::Point && t.stick_on_impact
+                || t.belt.is_some_and(|b| {
+                    t.representation == Representation::Point
+                        || !b.axis.iter().all(|v| v.is_finite())
+                        || glam::Vec3::from(b.axis).length() < 0.1
+                })
             {
                 return Err(invalid(format!(
-                    "Body template {}: unique ID, shape 0.001..50m, mass>0, restitution0..1, gravity ±10, drag0..10; point bodies cannot stick",
+                    "Body template {}: unique ID, shape 0.001..50m, mass>0, restitution0..1, gravity ±10, drag0..10; point bodies cannot stick or run a belt; a belt axis is not zero",
                     t.id
                 )));
             }
@@ -857,6 +911,16 @@ impl Action {
                     })
             }
             Self::Reel { rope, speed } => label(rope) && bounded(*speed, -100., 100.),
+            Self::Drive {
+                link,
+                position,
+                velocity,
+            } => {
+                label(link)
+                    && position.is_none_or(|p| bounded(p, -10000., 10000.))
+                    && velocity.is_none_or(|v| bounded(v, -100000., 100000.))
+            }
+            Self::Belt { body, speed } => label(body) && bounded(*speed, -100., 100.),
             Self::Release { rope, .. } => label(rope),
             Self::Remove { id } => label(id),
             Self::Impulse {

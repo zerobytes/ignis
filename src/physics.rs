@@ -2030,7 +2030,11 @@ impl Simulation {
                 &mut self.impulse,
                 &mut self.multibody,
                 &mut self.ccd,
-                &self.mechanics.contact_filter,
+                &mechanics::collision::Hooks {
+                    filter: &self.mechanics.contact_filter,
+                    belts: &self.mechanics.belts,
+                    ground: self.earthwork.ground_friction(),
+                },
                 &(),
             );
         }

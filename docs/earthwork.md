@@ -17,7 +17,7 @@ terrain). Shallow water flows over the sites (roadmap step 4).
 
 | Field | Meaning |
 | --- | --- |
-| `materials[]` | `id`, `color` (linear), `density` kg/m³, `repose_degrees` (≥ 89.9: never slides), `hardness` 0..1 (a dig with lower `strength` stops at it), `broken` (material a fracture turns it into), `swell` (volume factor when broken), `roughness`, `surface` (scene 149: `grain` 0..1, `size_m` 0.02..10, `stones` 0..1; see [Surface detail](#surface-detail)) |
+| `materials[]` | `id`, `color` (linear), `density` kg/m³, `repose_degrees` (≥ 89.9: never slides), `hardness` 0..1 (a dig with lower `strength` stops at it), `broken` (material a fracture turns it into), `swell` (volume factor when broken), `roughness`, `friction` (scene 152: bodies on the exposed material use the lower of this and their own friction; none keeps 0.8), `surface` (scene 149: `grain` 0..1, `size_m` 0.02..10, `stones` 0..1; see [Surface detail](#surface-detail)) |
 | `sites[]` | `id`, `origin` (corner and floor height), `cell_size` 0.1..4 m, `cells` [x, z] 2..512, `layers[]` bottom first (`material`, `thickness`, optional `noise` amplitude, wavelength, seed, octaves), `walls` (draw strata on the site edges), `chunks` (edited chunks, written by the engine), `water` (water depth of wet chunks, written by the engine) |
 | `settle_budget` | Columns relaxed per tick over all sites (1000..2,000,000, default 40,000) |
 | `chunk_budget` | Chunks remeshed and recollided per tick (default 24) |

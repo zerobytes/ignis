@@ -23,6 +23,14 @@ pub(crate) struct Link {
     pub(super) pins: Vec<RigidBodyHandle>,
     pub length: f32,
     pub reel: f32,
+    /// Motor drive: target position (degrees or metres) and velocity (per
+    /// second); none leaves the joint free.
+    #[serde(default)]
+    pub drive: Option<(Option<f32>, Option<f32>)>,
+    /// Position the motor is holding now: moves towards the drive's position
+    /// at its velocity, when both are given.
+    #[serde(default)]
+    pub commanded: Option<f32>,
     /// Force on the link at the last tick, N.
     pub force: f32,
     above: bool,
@@ -440,6 +448,8 @@ impl Simulation {
             pins,
             length,
             reel: 0.,
+            drive: None,
+            commanded: None,
             force: 0.,
             above: false,
             holder,
@@ -858,9 +868,72 @@ impl Simulation {
         );
     }
 
-    /// Reel joint links (chains reel through their rope).
+    /// Where a driven joint is now: degrees about a hinge, metres along a
+    /// slider, measured from the pose it was made in.
+    pub(super) fn joint_position(&self, h: ImpulseJointHandle, hinge: bool) -> Option<f32> {
+        let j = self.impulse.get(h)?;
+        let (b1, b2) = (self.bodies.get(j.body1)?, self.bodies.get(j.body2)?);
+        let f1 = b1.position() * j.data.local_frame1;
+        let f2 = b2.position() * j.data.local_frame2;
+        let rel = f1.inv_mul(&f2);
+        Some(if hinge {
+            let q = rel.rotation.quaternion();
+            (2. * q.i.atan2(q.w)).to_degrees()
+        } else {
+            rel.translation.x
+        })
+    }
+
+    /// Drive motors and reel joint links (chains reel through their rope).
     pub(super) fn links_before_step(&mut self, dt: f32) {
         let doc = self.mechanics.document.clone();
+        for k in 0..self.mechanics.links.len() {
+            let l = &self.mechanics.links[k];
+            let (Some(h), false) = (l.joint, l.remove) else {
+                continue;
+            };
+            let t = &doc.link_templates[l.template];
+            let Some(m) = t.motor else {
+                continue;
+            };
+            let hinge = t.hinge_axis.is_some();
+            // A position reached at a velocity: the held position moves
+            // towards it at that rate, from where the joint is.
+            let commanded = match l.drive {
+                Some((Some(p), Some(v))) => {
+                    let from = l
+                        .commanded
+                        .or_else(|| self.joint_position(h, hinge))
+                        .unwrap_or(p);
+                    let step = v.abs() * dt;
+                    Some(from + (p - from).clamp(-step, step))
+                }
+                Some((Some(p), None)) => Some(p),
+                _ => None,
+            };
+            let l = &mut self.mechanics.links[k];
+            l.commanded = commanded;
+            let drive = l.drive;
+            if let Some(j) = self.impulse.get_mut(h, drive.is_some()) {
+                // Hinges turn about the frame's X axis, sliders move along it.
+                let (axis, unit) = if hinge {
+                    (JointAxis::AngX, std::f32::consts::PI / 180.)
+                } else {
+                    (JointAxis::LinX, 1.)
+                };
+                j.data.set_motor_model(axis, MotorModel::AccelerationBased);
+                // An idle motor applies nothing: the joint turns freely.
+                j.data
+                    .set_motor_max_force(axis, if drive.is_some() { m.max_force } else { 0. });
+                match (drive, commanded) {
+                    (_, Some(p)) => j.data.set_motor(axis, p * unit, 0., m.stiffness, m.damping),
+                    (Some((None, Some(v))), None) => {
+                        j.data.set_motor(axis, 0., v * unit, 0., m.damping)
+                    }
+                    _ => j.data.set_motor(axis, 0., 0., 0., 0.),
+                };
+            }
+        }
         for l in &mut self.mechanics.links {
             let (Some(h), false) = (l.joint, l.remove) else {
                 continue;

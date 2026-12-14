@@ -85,6 +85,15 @@ struct ToolState {
 }
 
 impl Runtime {
+    /// What the contact hook needs for friction by material: the ground
+    /// body, the grids and the materials, when any material sets friction.
+    pub(crate) fn ground_friction(&self) -> Option<(RigidBodyHandle, &[Grid], &[e::Material])> {
+        if !self.document.materials.iter().any(|m| m.friction.is_some()) {
+            return None;
+        }
+        Some((self.body?, self.grids.as_slice(), self.document.materials.as_slice()))
+    }
+
     pub fn is_active(&self) -> bool {
         !self.grids.is_empty()
     }
@@ -768,10 +777,14 @@ impl Simulation {
                         grid.origin.y,
                         grid.origin.z + (z0 as f32 + 0.5) * grid.cell + depth * 0.5
                     ];
-                    ColliderBuilder::heightfield(matrix, vector![width, 1., depth])
+                    let mut b = ColliderBuilder::heightfield(matrix, vector![width, 1., depth])
                         .translation(centre)
-                        .friction(0.8)
-                        .build()
+                        .friction(0.8);
+                    if self.earthwork.document.materials.iter().any(|m| m.friction.is_some()) {
+                        // Friction from the material under each contact.
+                        b = b.active_hooks(ActiveHooks::MODIFY_SOLVER_CONTACTS);
+                    }
+                    b.build()
                 });
                 if let Some(old) = self.earthwork.colliders[s][c].take() {
                     self.colliders

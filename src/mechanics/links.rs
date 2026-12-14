@@ -126,6 +126,29 @@ pub struct Spring {
     pub target: f32,
 }
 
+fn motor_stiffness() -> f32 {
+    4000.
+}
+fn motor_damping() -> f32 {
+    200.
+}
+
+/// A joint motor of a hinge (about its axis) or a slider (along it). Its
+/// gains act on acceleration (scaled by the joint's effective mass), so the
+/// same values suit most machines: `stiffness` (1/s²) pulls towards a
+/// position, `damping` (1/s) towards a velocity; the defaults hold a loaded
+/// arm within about a degree. `max_force` (N along a slider, N·m about a
+/// hinge) is the most it applies: a heavy load stalls it.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Motor {
+    pub max_force: f32,
+    #[serde(default = "motor_stiffness")]
+    pub stiffness: f32,
+    #[serde(default = "motor_damping")]
+    pub damping: f32,
+}
+
 /// The link can change length at runtime (`reel` action).
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -198,6 +221,10 @@ pub struct LinkTemplate {
     pub slide_axis: Option<[f32; 3]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spring: Option<Spring>,
+    /// A driven hinge or slider (scene 152): the `drive` action sets where it
+    /// goes or how fast; `max_force` is what it can push with.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub motor: Option<Motor>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reel: Option<Reel>,
     /// The link breaks when its force exceeds this, N.
@@ -404,6 +431,13 @@ impl LinkTemplate {
                     && bounded(s.damping, 0., 1e9)
                     && bounded(s.target, -10000., 10000.)
             })
+            && self.motor.is_none_or(|m| {
+                bounded(m.max_force, 0.001, 1e10)
+                    && bounded(m.stiffness, 0., 1e6)
+                    && bounded(m.damping, 0., 1e6)
+                    && (self.hinge_axis.is_some() || self.slide_axis.is_some())
+                    && self.spring.is_none()
+            })
             && self.reel.is_none_or(|r| {
                 bounded(r.min, 0.01, 10000.)
                     && bounded(r.max, r.min, 10000.)
@@ -439,7 +473,7 @@ impl LinkTemplate {
             Ok(())
         } else {
             Err(invalid(format!(
-                "Link template {}: segments0 or 2..256, 0<=min<=max<=10000m, compliance0..1, angle limits within ±180°, nonzero axes, hinge or slider (not both), reel0.01..10000m, propagation<=8 rules of labels with |factor|<=100; flexible links take no hinge, slider, spring or torsion (bend limits their bending)",
+                "Link template {}: segments0 or 2..256, 0<=min<=max<=10000m, compliance0..1, angle limits within ±180°, nonzero axes, hinge or slider (not both), a motor only on a hinge or slider without a spring, reel0.01..10000m, propagation<=8 rules of labels with |factor|<=100; flexible links take no hinge, slider, spring or torsion (bend limits their bending)",
                 self.id
             )))
         }
@@ -467,6 +501,12 @@ impl super::Document {
             || !self.instances.is_empty()
             || !self.entity_collision.is_empty()
             || self.body_templates.iter().any(|t| t.collision.is_some())
+    }
+    /// Cylinders, belts or link motors (scene 152).
+    pub fn uses_traction(&self) -> bool {
+        self.body_templates.iter().any(|t| {
+            t.belt.is_some() || matches!(t.shape, super::Shape::Cylinder { .. })
+        }) || self.link_templates.iter().any(|t| t.motor.is_some())
     }
     /// Named groups in bit order: declared names sorted, reserved ones apart.
     pub fn collision_groups(&self) -> Vec<String> {
