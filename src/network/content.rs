@@ -5,8 +5,9 @@ use crate::{
     model::{Camera, Light, Result, invalid},
 };
 use serde::{Deserialize, Serialize};
-/// Version 18 adds the earthwork document; 19 the world wind field.
-pub const VERSION: u16 = 19;
+/// Version 18 adds the earthwork document; 19 the world wind field; 20 the
+/// collision meshes, which clients predict their own movement on.
+pub const VERSION: u16 = 20;
 pub const MAX_BYTES: usize = 8 * 1024 * 1024;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -32,6 +33,9 @@ pub struct Content {
     /// evaluate it on the replicated clock instead of receiving samples.
     #[serde(default, skip_serializing_if = "crate::wind::Field::is_calm")]
     pub wind: crate::wind::Field,
+    /// Version 20: the mesh instances that are physical surfaces.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub collision_meshes: Vec<String>,
 }
 /// A program cue as clients play it: particles, sound and label.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -66,6 +70,7 @@ impl Content {
             cues: engine.simulation.cue_looks(),
             earthwork: engine.simulation.earthwork.document.clone(),
             wind: engine.scene.wind.field.clone(),
+            collision_meshes: engine.scene.collision_meshes.clone(),
         }
     }
     pub fn validate(&self, world: u64) -> Result<()> {
@@ -93,6 +98,17 @@ impl Content {
             })
         {
             return Err(invalid("Invalid cue looks or audio"));
+        }
+        let mut surfaces = std::collections::BTreeSet::new();
+        for id in &self.collision_meshes {
+            let static_instance = self.meshes.instances.iter().find(|i| i.id == *id).is_some_and(|i| {
+                i.attachment.is_none()
+                    && i.playback.is_none()
+                    && self.meshes.assets.iter().any(|a| a.id == i.asset && a.rig.is_none())
+            });
+            if !surfaces.insert(id) || !static_instance {
+                return Err(invalid("Invalid collision mesh in visual content"));
+            }
         }
         let mut ids = std::collections::BTreeSet::new();
         for id in &self.consumed {

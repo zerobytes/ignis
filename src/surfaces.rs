@@ -120,32 +120,33 @@ impl Surface {
 /// Build once per world; instances with the same asset and scale share one BVH.
 /// Caller validated the Scene before publishing it.
 pub fn prepare(scene: &Scene) -> Vec<Surface> {
-    if scene.collision_meshes.is_empty() {
-        return Vec::new();
+    prepare_meshes(&scene.meshes, &scene.collision_meshes).expect("validated collision meshes")
+}
+
+/// The surfaces of `ids` in a mesh document: the host's scene, or the visual
+/// content a remote client received, which predicts its own movement on them.
+pub fn prepare_meshes(meshes: &crate::meshes::Document, ids: &[String]) -> Result<Vec<Surface>> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
     }
-    let assets: BTreeMap<_, _> = scene
-        .meshes
-        .assets
-        .iter()
-        .map(|a| (a.id.as_str(), a))
-        .collect();
-    let instances: BTreeMap<_, _> = scene
-        .meshes
-        .instances
-        .iter()
-        .map(|i| (i.id.as_str(), i))
-        .collect();
-    let mut cache = BTreeMap::new();
-    let mut ids: Vec<_> = scene.collision_meshes.iter().collect();
+    let assets: BTreeMap<_, _> = meshes.assets.iter().map(|a| (a.id.as_str(), a)).collect();
+    let instances: BTreeMap<_, _> = meshes.instances.iter().map(|i| (i.id.as_str(), i)).collect();
+    let mut cache: BTreeMap<(&str, u32), SharedShape> = BTreeMap::new();
+    let mut ids: Vec<_> = ids.iter().collect();
     ids.sort();
     ids.into_iter()
         .map(|id| {
-            let i = instances[id.as_str()];
-            let shape = cache
-                .entry((i.asset.as_str(), i.scale.to_bits()))
-                .or_insert_with(|| {
-                    let g = &assets[i.asset.as_str()].geometry;
-                    SharedShape::trimesh_with_flags(
+            let i = *instances
+                .get(id.as_str())
+                .ok_or_else(|| invalid("Collision mesh instance missing"))?;
+            let shape = match cache.entry((i.asset.as_str(), i.scale.to_bits())) {
+                std::collections::btree_map::Entry::Occupied(e) => e.get().clone(),
+                std::collections::btree_map::Entry::Vacant(e) => {
+                    let g = &assets
+                        .get(i.asset.as_str())
+                        .ok_or_else(|| invalid("Collision mesh asset missing"))?
+                        .geometry;
+                    let shape = SharedShape::trimesh_with_flags(
                         g.positions
                             .iter()
                             .map(|p| point![p[0] * i.scale, p[1] * i.scale, p[2] * i.scale])
@@ -153,11 +154,12 @@ pub fn prepare(scene: &Scene) -> Vec<Surface> {
                         g.triangles.clone(),
                         TriMeshFlags::FIX_INTERNAL_EDGES,
                     )
-                    .expect("validated nonempty triangles")
-                })
-                .clone();
+                    .map_err(|e| invalid(format!("Collision mesh triangles: {e}")))?;
+                    e.insert(shape).clone()
+                }
+            };
             let q = glam::Quat::from_array(i.rotation).normalize();
-            Surface {
+            Ok(Surface {
                 id: id.clone(),
                 asset: i.asset.clone(),
                 shape,
@@ -165,7 +167,7 @@ pub fn prepare(scene: &Scene) -> Vec<Surface> {
                     Translation::from(vector![i.position[0], i.position[1], i.position[2]]),
                     UnitQuaternion::new_unchecked(Quaternion::new(q.w, q.x, q.y, q.z)),
                 ),
-            }
+            })
         })
         .collect()
 }

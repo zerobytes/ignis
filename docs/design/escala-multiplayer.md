@@ -448,6 +448,41 @@ Ainda falta:
 - **Buscas por texto:** sobra cerca de 1 ms delas nos laços por ator. A troca é indexar os estados
   por posição do ator em vez de por id.
 
+### Predição sobre o relevo e malhas (14 de dezembro de 2026)
+
+Até aqui a predição do dono só deslizava em caixas fixas e mantinha a altura da última vista. Agora:
+
+- **Conteúdo visual 20:** leva `collision_meshes`, as instâncias de malha que são superfícies
+  físicas. O cliente monta as mesmas superfícies que o host (`surfaces::prepare_meshes`, com a
+  mesma BVH de triângulos) ao receber o conteúdo.
+- **Chão:** a cada passo, a predição procura o chão mais alto sob o ator até a altura de degrau,
+  entre:
+  - o topo das caixas fixas replicadas;
+  - um raio para baixo nas malhas;
+  - a altura do espelho do earthwork.
+- **Movimento:**
+  - sobe rampas até cerca de 45°;
+  - desce encostas grudando até 0,3 m abaixo;
+  - bate em paredes de malha, quando o corpo acima do degrau toca os triângulos;
+  - mantém a folga de repouso do controlador.
+- **Queda:** fora do chão, cai com gravidade a partir da velocidade vertical vista entre as duas
+  últimas vistas do dono.
+
+Teste com host em tempo real e cliente QUIC local, na cena `terrain-walk` (terreno de malha de até
+3 m de altura):
+
+| Percurso | Antes (altura fixa) | Agora |
+| --- | --- | --- |
+| Correndo pelo terreno, ida e volta (7 s) | 87 correções; erro médio 14,3 cm; máximo 44 cm | 88 correções; erro médio 5,8–6,1 cm; máximo 30–45 cm |
+| Correndo para fora da borda e caindo 26 m | 55 correções; erro médio 58 cm; máximo 2,5 m; 6 saltos | erro médio 3,8 cm; máximo 28 cm; nenhum salto |
+| Parede de caixa (teste do item 7) | erro médio 10 cm; máximo 71 cm; x desenhado 3,454 | igual |
+
+Ainda falta:
+
+- a aceleração do controlador;
+- o limite de rampa e o degrau exatos de cada personagem (a predição usa 45° e 0,3 m);
+- a colisão com outros personagens.
+
 Medir sem rede pelo MCP tem uma ressalva: em modo contínuo (host ligado), a resposta de `step`
 traz o `snapshot` inteiro em JSON, e isso custa mais que o tick.
 

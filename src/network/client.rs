@@ -157,6 +157,8 @@ pub struct State {
     pub prediction: super::prediction::Prediction,
     /// Recent positions of every actor; others are drawn slightly in the past.
     pub interpolation: super::interpolation::Interpolation,
+    /// Static mesh surfaces from the content, for prediction.
+    pub surfaces: Vec<crate::surfaces::Surface>,
 }
 impl State {
     fn connected(w: &Welcome) -> Self {
@@ -195,6 +197,7 @@ impl State {
             early_ground: Vec::new(),
             prediction: Default::default(),
             interpolation: Default::default(),
+            surfaces: Vec::new(),
         }
     }
     /// Rebuild the particle placements of the playing cues when they change.
@@ -481,6 +484,8 @@ async fn run(
                 if !content.wind.is_calm() {
                     state.wind = Some(Arc::new(crate::wind::CompiledField::new(&content.wind)?));
                 }
+                state.surfaces =
+                    crate::surfaces::prepare_meshes(&content.meshes, &content.collision_meshes)?;
                 state.content = Some(Arc::new(content));
             } else if kind == 2 {
                 let world = state.lock().unwrap().world;
