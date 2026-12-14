@@ -20,6 +20,8 @@ pub struct Host {
     backend: Backend,
     links: BTreeMap<u64, (u64, Arc<Link>)>,
     previous: Option<Arc<Frame>>,
+    /// Per session: the connection and the HUD and locomotion last sent on it.
+    owner_sent: BTreeMap<u64, (u64, Option<serde_json::Value>, Option<crate::model::Locomotion>)>,
     closed: bool,
     operations: Vec<Operation>,
 }
@@ -49,6 +51,7 @@ impl Host {
             backend,
             links: BTreeMap::new(),
             previous: None,
+            owner_sent: BTreeMap::new(),
             closed: false,
             operations: Vec::with_capacity(OPERATIONS),
         })
@@ -131,6 +134,7 @@ impl Host {
         }
         self.links
             .retain(|_, (_, link)| !link.closed.load(Ordering::Relaxed));
+        self.owner_sent.retain(|id, _| self.links.contains_key(id));
         Ok(())
     }
     pub fn before_tick(&mut self, engine: &mut Engine) -> Result<()> {
@@ -168,7 +172,37 @@ impl Host {
             }
             out.results.extend(results);
             if snapshot {
-                out.owner = self.authority.owner_view(engine, id, *generation).ok();
+                let view = self.authority.owner_view(engine, id, *generation).ok();
+                out.owner = view.map(|mut view| {
+                    if let Some(hud) = view.programs.as_mut() {
+                        super::protocol::hud_to_wire(hud, view.tick);
+                    }
+                    let sent = self.owner_sent.entry(id).or_default();
+                    if sent.0 != *generation {
+                        *sent = (*generation, None, None);
+                    }
+                    if view.programs.is_some() && view.programs == sent.1 {
+                        view.programs = None;
+                    } else if view.programs.is_some() {
+                        sent.1.clone_from(&view.programs);
+                    }
+                    if view.locomotion.is_some() && view.locomotion == sent.2 {
+                        view.locomotion = None;
+                    } else if view.locomotion.is_some() {
+                        sent.2 = view.locomotion;
+                    }
+                    // A change the writer has not sent yet stays in the
+                    // replacing view.
+                    if let Some(unsent) = out.owner.take() {
+                        if view.programs.is_none() {
+                            view.programs = unsent.programs;
+                        }
+                        if view.locomotion.is_none() {
+                            view.locomotion = unsent.locomotion;
+                        }
+                    }
+                    view
+                });
                 link.focus.store(
                     self.authority.instance(id, *generation).unwrap_or(0),
                     Ordering::Relaxed,
@@ -215,6 +249,6 @@ impl Host {
     }
     pub fn inspect(&self) -> serde_json::Value {
         let c = &self.backend.counters;
-        serde_json::json!({"transport":*self.backend.info.lock().unwrap(),"closed":self.closed,"domain":self.authority.inspect(),"accepted":c.accepted.load(Ordering::Relaxed),"closed_connections":c.closed.load(Ordering::Relaxed),"snapshot_payload_bytes":c.sent_bytes.load(Ordering::Relaxed),"earthwork_feed_bytes":c.ground_bytes.load(Ordering::Relaxed),"input_payload_bytes":c.received_bytes.load(Ordering::Relaxed),"full_frames":c.full_frames.load(Ordering::Relaxed),"delta_frames":c.delta_frames.load(Ordering::Relaxed),"reordered_acks":c.reordered_acks.load(Ordering::Relaxed),"encoded_packets":self.backend.hub.lock().unwrap().encoded,"relevance":self.backend.hub.lock().unwrap().relevance.as_deref(),"deferred_actor_updates":self.backend.encoder.as_ref().map(|e|e.stats.deferred.load(Ordering::Relaxed)),"encoder":self.backend.encoder.as_ref().map(|e|{let s=&e.stats;let f=s.frames.load(Ordering::Relaxed);serde_json::json!({"threads":e.threads,"frames":f,"skipped_frames":s.skipped.load(Ordering::Relaxed),"mean_ms":s.micros.load(Ordering::Relaxed) as f64/f.max(1) as f64/1000.,"last_ms":s.last_micros.load(Ordering::Relaxed) as f64/1000.})}),"links":self.links.iter().map(|(&id,(_,l))|serde_json::json!({"session":id,"snapshot_bytes":l.sent.load(Ordering::Relaxed)})).collect::<Vec<_>>(),"snapshot_hz":10,"control_per_second":128,"datagrams_per_second":128})
+        serde_json::json!({"transport":*self.backend.info.lock().unwrap(),"closed":self.closed,"domain":self.authority.inspect(),"accepted":c.accepted.load(Ordering::Relaxed),"closed_connections":c.closed.load(Ordering::Relaxed),"snapshot_payload_bytes":c.sent_bytes.load(Ordering::Relaxed),"earthwork_feed_bytes":c.ground_bytes.load(Ordering::Relaxed),"input_payload_bytes":c.received_bytes.load(Ordering::Relaxed),"owner_update_bytes":c.owner_bytes.load(Ordering::Relaxed),"full_frames":c.full_frames.load(Ordering::Relaxed),"delta_frames":c.delta_frames.load(Ordering::Relaxed),"reordered_acks":c.reordered_acks.load(Ordering::Relaxed),"encoded_packets":self.backend.hub.lock().unwrap().encoded,"relevance":self.backend.hub.lock().unwrap().relevance.as_deref(),"deferred_actor_updates":self.backend.encoder.as_ref().map(|e|e.stats.deferred.load(Ordering::Relaxed)),"encoder":self.backend.encoder.as_ref().map(|e|{let s=&e.stats;let f=s.frames.load(Ordering::Relaxed);serde_json::json!({"threads":e.threads,"frames":f,"skipped_frames":s.skipped.load(Ordering::Relaxed),"mean_ms":s.micros.load(Ordering::Relaxed) as f64/f.max(1) as f64/1000.,"last_ms":s.last_micros.load(Ordering::Relaxed) as f64/1000.})}),"links":self.links.iter().map(|(&id,(_,l))|serde_json::json!({"session":id,"snapshot_bytes":l.sent.load(Ordering::Relaxed)})).collect::<Vec<_>>(),"snapshot_hz":10,"control_per_second":128,"datagrams_per_second":128})
     }
 }

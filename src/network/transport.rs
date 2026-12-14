@@ -49,6 +49,8 @@ pub struct Counters {
     pub full_frames: AtomicU64,
     pub delta_frames: AtomicU64,
     pub reordered_acks: AtomicU64,
+    /// Bytes of owner updates (results and the owner's view).
+    pub owner_bytes: AtomicU64,
 }
 #[derive(Default)]
 pub struct Inbox {
@@ -332,7 +334,7 @@ async fn session(
         .map_err(|r| anyhow::anyhow!("Session rejected: {r:?}"))?;
     let _guard = CloseLink(link.clone());
     let world = welcome.world;
-    wire::write_json(&mut send, &Message::Welcome { welcome }).await?;
+    wire::write_message(&mut send, &Message::Welcome { welcome }).await?;
     let reader = async {
         let mut rate = wire::Rate::new(128);
         loop {
@@ -397,7 +399,11 @@ async fn session(
                 (out.results.drain(..).collect::<Vec<_>>(), out.owner.take())
             };
             if !results.is_empty() || owner.is_some() {
-                wire::write_json(&mut send, &Message::Update { results, owner }).await?;
+                let bytes = wire::write_message(&mut send, &Message::Update { results, owner })
+                    .await?;
+                counters
+                    .owner_bytes
+                    .fetch_add(bytes as u64, Ordering::Relaxed);
             }
         }
     };

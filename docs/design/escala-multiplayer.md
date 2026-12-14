@@ -234,6 +234,35 @@ O que as medidas mostram:
 Com 2 clientes QUIC reais, o resultado foi 7,5 KB/s por link, com as deixas chegando e ficando na
 janela.
 
+### Item 6: `OwnerView` binário e por mudança (14 de dezembro de 2026)
+
+Protocolo 12.
+
+- **CBOR:** as mensagens do host (`Welcome` e `Update`) vão em CBOR (`ciborium`, que a engine já
+  usa), com os mesmos formatos serde. A entrada do cliente continua em JSON, e o `Hello` também,
+  então um cliente de versão errada ainda é recusado com uma mensagem clara.
+- **HUD por mudança:**
+  - o HUD de programas e a locomoção do dono só vão quando mudam desde o último envio na conexão;
+  - uma conexão nova recebe tudo de novo;
+  - se a tarefa de escrita ainda não mandou uma mudança e chega uma vista nova, a mudança passa
+    para a vista nova.
+- **Tempos absolutos no fio:**
+  - o HUD tinha campos que mudavam a cada quadro: o `tick`, o `cooldown_left` dos programas e o
+    `left` dos estados;
+  - no fio, o `tick` igual ao do quadro vira 0, e os tempos restantes viram o tick em que terminam
+    (`protocol::hud_to_wire`);
+  - o cliente guarda o HUD como chegou e o refaz para o tick de cada vista (`hud_from_wire`);
+  - assim o HUD só muda quando algo acontece, como um golpe, um gasto ou um estado novo.
+- **Contrato dos jogos:** o cliente vê o mesmo HUD de antes, porque os tempos restantes contam para
+  baixo a cada vista. Com um cliente real, uma recarga de 60 ticks contou 59, 53, …, 5, 0.
+
+| Bytes do dono por cliente | Protocolo 11 (JSON, a cada quadro) | Protocolo 12 |
+| --- | --- | --- |
+| Raid (HUD de `hit`, barras de energia e vida) | 6,9 KB/s | 1,0 KB/s |
+| `program-multiplayer` (dois programas, inventário) | 8,0 KB/s | 1,0 KB/s |
+
+Com isso, a raid fica em cerca de 8,5 KB/s por cliente, somando quadros e dono.
+
 Medir sem rede pelo MCP tem uma ressalva: em modo contínuo (host ligado), a resposta de `step`
 traz o `snapshot` inteiro em JSON, e isso custa mais que o tick.
 

@@ -72,6 +72,35 @@ pub async fn write_json(send: &mut SendStream, value: &impl Serialize) -> Result
     .await??;
     Ok(())
 }
+/// Host messages (protocol 12) are CBOR: about two thirds the size of JSON,
+/// with the same serde shapes.
+pub async fn read_message(recv: &mut RecvStream, limit: usize) -> Result<Message> {
+    let mut head = [0; 4];
+    recv.read_exact(&mut head).await?;
+    let length = u32::from_le_bytes(head) as usize;
+    ensure!(
+        length > 0 && length <= limit,
+        "Control frame exceeds budget"
+    );
+    let mut data = vec![0; length];
+    recv.read_exact(&mut data).await?;
+    Ok(ciborium::de::from_reader(data.as_slice())?)
+}
+pub fn message_bytes(value: &Message) -> Result<Vec<u8>> {
+    let mut data = Vec::new();
+    ciborium::ser::into_writer(value, &mut data)?;
+    Ok(data)
+}
+pub async fn write_message(send: &mut SendStream, value: &Message) -> Result<usize> {
+    let data = message_bytes(value)?;
+    ensure!(data.len() <= CONTROL_BYTES, "Control frame exceeds budget");
+    tokio::time::timeout(DEADLINE, async {
+        send.write_all(&(data.len() as u32).to_le_bytes()).await?;
+        send.write_all(&data).await
+    })
+    .await??;
+    Ok(data.len() + 4)
+}
 pub fn movement(value: &Movement) -> Result<bytes::Bytes> {
     let mut data = vec![1];
     serde_json::to_writer(&mut data, value)?;
