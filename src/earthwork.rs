@@ -22,6 +22,8 @@ pub const SCENE_VERSION: u32 = 145;
 pub const WATER_VERSION: u32 = 146;
 /// Scene version that adds material surface detail.
 pub const SURFACE_VERSION: u32 = 149;
+/// Scene version that adds erosion by water.
+pub const EROSION_VERSION: u32 = 151;
 pub const MAX_SITES: usize = 4;
 pub const MAX_MATERIALS: usize = 32;
 pub const MAX_SITE_LAYERS: usize = 8;
@@ -336,6 +338,11 @@ impl Document {
             )));
         }
         if let Some(w) = &self.water {
+            if w.erosion.is_some() && version < EROSION_VERSION {
+                return Err(invalid(format!(
+                    "Earthwork erosion requires scene{EROSION_VERSION}"
+                )));
+            }
             w.validate(&self.sites)?;
         }
         if self.tools.len() > MAX_TOOLS {

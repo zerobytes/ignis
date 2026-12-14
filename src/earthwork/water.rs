@@ -48,6 +48,40 @@ pub struct Water {
     /// How the water acts on what is in it, like a mechanics medium.
     #[serde(default)]
     pub medium: Medium,
+    /// Flowing water wears the ground away, carries it and drops it where it
+    /// slows (scene 151). Absent, the ground under water stays as it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub erosion: Option<Erosion>,
+}
+
+/// Erosion by flowing water. A flow carries up to `capacity` × speed ×
+/// depth (depth capped at 1 m) of material; below that it picks up from the
+/// ground, above it drops the excess.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields, default)]
+pub struct Erosion {
+    /// Material carried per metre of depth per m/s of speed, metres.
+    pub capacity: f32,
+    /// Share of the missing load picked up per second.
+    pub pickup_rate: f32,
+    /// Share of the excess load dropped per second.
+    pub settle_rate: f32,
+    /// Hardest material the water wears away, 0..1.
+    pub strength: f32,
+    /// Ground worn per column per second at most, metres.
+    pub max_rate_m_s: f32,
+}
+
+impl Default for Erosion {
+    fn default() -> Self {
+        Self {
+            capacity: 0.02,
+            pickup_rate: 0.5,
+            settle_rate: 0.5,
+            strength: 0.35,
+            max_rate_m_s: 0.05,
+        }
+    }
 }
 
 /// The water as a medium: bodies, stones, ropes, characters, program
@@ -148,6 +182,17 @@ impl Water {
                 "Water medium: valid id, up to 16 tags, density 1..20000, drag and damping 0..100, character fractions 0..1",
             ));
         }
+        if let Some(e) = &self.erosion
+            && !((0. ..=1.).contains(&e.capacity)
+                && (0. ..=100.).contains(&e.pickup_rate)
+                && (0. ..=100.).contains(&e.settle_rate)
+                && (0. ..=1.).contains(&e.strength)
+                && (0. ..=1.).contains(&e.max_rate_m_s))
+        {
+            return Err(invalid(
+                "Erosion: capacity 0..1, rates 0..100 per second, strength 0..1, max rate 0..1 m/s",
+            ));
+        }
         if self.sources.len() > MAX_SOURCES {
             return Err(invalid("Water holds at most 16 sources"));
         }
@@ -190,6 +235,20 @@ pub struct Field {
     /// Last step: milliseconds in the flux and depth passes, and in all of it.
     pub solve_ms: f32,
     pub step_ms: f32,
+    /// Material carried by the water per column (metres over the column)
+    /// and which material it is; ground worn since the column was last
+    /// marked for remeshing.
+    pub sediment: Vec<f32>,
+    sediment_material: Vec<u8>,
+    worn: Vec<f32>,
+    /// Scratch for carrying sediment between columns.
+    carry: Vec<f32>,
+    carry_share: Vec<f32>,
+    carry_material: Vec<u8>,
+    /// Since the site started: volume worn away and dropped, m³.
+    pub eroded_m3: f64,
+    pub deposited_m3: f64,
+    pub erosion_ms: f32,
 }
 
 impl Field {
@@ -201,6 +260,12 @@ impl Field {
             wet: vec![false; chunks],
             stale: vec![false; chunks],
             changed: vec![false; chunks],
+            sediment: vec![0.; nx * nz],
+            sediment_material: vec![0; nx * nz],
+            worn: vec![0.; nx * nz],
+            carry: vec![0.; nx * nz],
+            carry_share: vec![0.; nx * nz],
+            carry_material: vec![0; nx * nz],
             ..Default::default()
         };
         for (key, data) in &site.water {
@@ -300,7 +365,7 @@ pub fn drain(grid: &mut Grid, shape: &Shape) -> f32 {
 }
 
 /// Advances the water of one site by `dt` seconds.
-pub fn step(grid: &mut Grid, params: &Water, dt: f32) {
+pub fn step(grid: &mut Grid, params: &Water, materials: &[super::Material], dt: f32) {
     const G: f32 = 9.81;
     let (nx, nz, cell) = (grid.nx, grid.nz, grid.cell);
     let (cxn, czn) = (grid.chunks_x, grid.chunks_z);
@@ -463,6 +528,11 @@ pub fn step(grid: &mut Grid, params: &Water, dt: f32) {
     }
     grid.water.substeps = substeps;
     grid.water.solve_ms = solving.elapsed().as_secs_f32() * 1000.;
+    if let Some(e) = &params.erosion {
+        let eroding = std::time::Instant::now();
+        erode(grid, e, materials, &ranges, dt);
+        grid.water.erosion_ms = eroding.elapsed().as_secs_f32() * 1000.;
+    }
     // Wetness, and meshes and storage where the water moved.
     for (c, &(x0, x1, z0, z1)) in (0..cxn * czn).filter(|&c| active[c]).zip(&ranges) {
         let mut wet = false;
@@ -487,6 +557,173 @@ pub fn step(grid: &mut Grid, params: &Water, dt: f32) {
         }
     }
     grid.water.step_ms = started.elapsed().as_secs_f32() * 1000.;
+}
+
+/// Mean water velocity in column `c` from the flux through its faces.
+fn velocity(grid: &Grid, c: usize) -> glam::Vec2 {
+    let (nx, i, k) = (grid.nx, c % grid.nx, c / grid.nx);
+    let f = &grid.water.flux;
+    let east = f[c][0] - if i + 1 < nx { f[c + 1][1] } else { 0. };
+    let west = if i > 0 { f[c - 1][0] } else { 0. } - f[c][1];
+    let south = f[c][2] - if k + 1 < grid.nz { f[c + nx][3] } else { 0. };
+    let north = if k > 0 { f[c - nx][2] } else { 0. } - f[c][3];
+    let section = grid.water.depth[c].max(WET) * grid.cell;
+    glam::Vec2::new(east + west, south + north) * 0.5 / section
+}
+
+/// Carries sediment with the water, then trades it with the ground: a flow
+/// under its capacity wears the top away, one over it drops the excess, and
+/// water drying out drops all it carries.
+fn erode(
+    grid: &mut Grid,
+    e: &Erosion,
+    materials: &[super::Material],
+    ranges: &[(usize, usize, usize, usize)],
+    dt: f32,
+) {
+    let (nx, nz) = (grid.nx, grid.nz);
+    let area = grid.cell * grid.cell;
+    let mut touched = Vec::new();
+    // Carry: what leaves a column goes where its water goes (upwind).
+    for &(x0, x1, z0, z1) in ranges {
+        for k in z0..z1 {
+            for i in x0..x1 {
+                let c = k * nx + i;
+                let w = &grid.water;
+                let s = w.sediment[c];
+                let d = w.depth[c];
+                if s <= 0. || d <= WET {
+                    continue;
+                }
+                let f = w.flux[c];
+                let total = f[0] + f[1] + f[2] + f[3];
+                if total <= 0. {
+                    continue;
+                }
+                let leaving = s * (total * dt / (d * area)).min(1.);
+                let material = w.sediment_material[c];
+                let around = [
+                    (i + 1 < nx).then(|| c + 1),
+                    (i > 0).then(|| c - 1),
+                    (k + 1 < nz).then(|| c + nx),
+                    (k > 0).then(|| c - nx),
+                ];
+                let w = &mut grid.water;
+                w.sediment[c] -= leaving;
+                for (face, n) in around.into_iter().enumerate() {
+                    // Through an open edge it leaves the site with the water.
+                    let Some(n) = n else { continue };
+                    let share = leaving * f[face] / total;
+                    if share <= 0. {
+                        continue;
+                    }
+                    if w.carry[n] == 0. {
+                        touched.push(n);
+                    }
+                    w.carry[n] += share;
+                    if share > w.carry_share[n] {
+                        w.carry_share[n] = share;
+                        w.carry_material[n] = material;
+                    }
+                }
+            }
+        }
+    }
+    let w = &mut grid.water;
+    for &n in &touched {
+        if w.carry[n] > w.sediment[n] {
+            w.sediment_material[n] = w.carry_material[n];
+        }
+        w.sediment[n] += w.carry[n];
+        w.carry[n] = 0.;
+        w.carry_share[n] = 0.;
+    }
+    // Trade with the ground.
+    let mut out = [0f32; super::MAX_MATERIALS];
+    let (mut eroded, mut deposited) = (0f64, 0f64);
+    for &(x0, x1, z0, z1) in ranges {
+        for k in z0..z1 {
+            for i in x0..x1 {
+                let c = k * nx + i;
+                let d = grid.water.depth[c];
+                let s = grid.water.sediment[c];
+                if d <= WET && s <= 0. {
+                    continue;
+                }
+                let capacity = if d > WET {
+                    e.capacity * velocity(grid, c).length() * d.min(1.)
+                } else {
+                    0.
+                };
+                let change = if s < capacity {
+                    let want = (e.pickup_rate * (capacity - s) * dt).min(e.max_rate_m_s * dt);
+                    let column = &mut grid.columns[c];
+                    out.fill(0.);
+                    let got = column.cut(column.height - want, e.strength, materials, &mut out);
+                    if got > 0. {
+                        let w = &mut grid.water;
+                        let (m, most) = out
+                            .iter()
+                            .enumerate()
+                            .max_by(|a, b| a.1.total_cmp(b.1))
+                            .unwrap();
+                        if *most > w.sediment[c] {
+                            w.sediment_material[c] = m as u8;
+                        }
+                        w.sediment[c] += got;
+                        eroded += f64::from(got);
+                    }
+                    got
+                } else {
+                    let drop = if d <= WET {
+                        s
+                    } else {
+                        (e.settle_rate * (s - capacity) * dt).min(s)
+                    };
+                    let m = grid.water.sediment_material[c];
+                    grid.columns[c].add(m, drop);
+                    grid.water.sediment[c] -= drop;
+                    deposited += f64::from(drop);
+                    drop
+                };
+                let w = &mut grid.water;
+                w.worn[c] += change;
+                // Remesh, re-collide and settle once a column moved 5 mm.
+                if w.worn[c] > 5e-3 {
+                    w.worn[c] = 0.;
+                    grid.touch(c);
+                }
+            }
+        }
+    }
+    let w = &mut grid.water;
+    w.eroded_m3 += eroded * f64::from(area);
+    w.deposited_m3 += deposited * f64::from(area);
+}
+
+/// Drops all carried material where it is.
+pub fn drop_sediment(grid: &mut Grid) {
+    for c in 0..grid.columns.len() {
+        let s = grid.water.sediment[c];
+        if s > 0. {
+            let m = grid.water.sediment_material[c];
+            grid.columns[c].add(m, s);
+            grid.water.sediment[c] = 0.;
+            grid.water.worn[c] = 0.;
+            grid.touch(c);
+        }
+    }
+}
+
+/// Volume carried by the water, m³.
+pub fn suspended(grid: &Grid) -> f64 {
+    let area = f64::from(grid.cell * grid.cell);
+    grid.water
+        .sediment
+        .iter()
+        .map(|s| f64::from(*s))
+        .sum::<f64>()
+        * area
 }
 
 /// Snapshot the depths a chunk's mesh is built from.
