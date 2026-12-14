@@ -572,23 +572,30 @@ impl Service {
         {
             return Err(invalid("Granular stones require the offline local world"));
         }
-        if matches!(&request.command, Command::Earthwork { .. })
-            && (self.remote_client() || self.network_host.is_some())
+        // A host acts on its running ground (while playing) and clients see
+        // it change; a new, stored or baked document would leave the clients'
+        // content behind.
+        if let Command::Earthwork { operation } = &request.command
+            && (self.remote_client()
+                || (self.network_host.is_some()
+                    && match **operation {
+                        crate::earthwork::Operation::Replace { .. }
+                        | crate::earthwork::Operation::Bake => true,
+                        crate::earthwork::Operation::Act { .. } => !self.engine.playing,
+                        _ => false,
+                    }))
         {
-            return Err(invalid("Earthwork requires the offline local world"));
+            return Err(invalid(
+                "Earthwork documents change only in the offline local world; a host can inspect, and act while playing",
+            ));
         }
         if !self.engine.scene.earthwork.is_empty()
             && matches!(
                 &request.command,
-                Command::StartMultiplayerHost { .. }
-                    | Command::ConnectMultiplayer { .. }
-                    | Command::SetPlanetRuntime { .. }
-                    | Command::LoadPlanetRuntime { .. }
+                Command::SetPlanetRuntime { .. } | Command::LoadPlanetRuntime { .. }
             )
         {
-            return Err(invalid(
-                "Earthwork is not yet replicated or planetary",
-            ));
+            return Err(invalid("Earthwork is not yet planetary"));
         }
         if !self.engine.scene.granular.is_empty()
             && matches!(

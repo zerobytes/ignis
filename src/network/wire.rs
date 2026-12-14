@@ -309,6 +309,7 @@ pub async fn write_blob(connection: &quinn::Connection, kind: u8, bytes: &[u8]) 
     let maximum = match kind {
         0 => super::content::MAX_BYTES,
         1 => MAX_FRAME_BYTES,
+        2 => crate::earthwork::mirror::MAX_FEED_BYTES + 64 * 1024,
         _ => bail!("Unknown public stream kind"),
     };
     ensure!(bytes.len() <= maximum, "Public stream budget");
@@ -337,6 +338,7 @@ pub async fn read_blob(stream: &mut quinn::RecvStream) -> Result<(u8, Vec<u8>)> 
         let maximum = match head[0] {
             0 => super::content::MAX_BYTES,
             1 => MAX_FRAME_BYTES,
+            2 => crate::earthwork::mirror::MAX_FEED_BYTES + 64 * 1024,
             _ => bail!("Unknown public stream kind"),
         };
         let length = u32::from_le_bytes(head[1..].try_into()?) as usize;

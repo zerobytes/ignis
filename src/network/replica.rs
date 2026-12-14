@@ -94,6 +94,9 @@ pub struct Frame {
     pub projectiles: Vec<Projectile>,
     pub omitted_projectiles: u32,
     pub cues: Vec<Cue>,
+    /// Earthwork chunks that differ from the content's document; sent on
+    /// their own reliable stream, not in the snapshot bytes.
+    pub ground: Arc<crate::earthwork::mirror::Shared>,
 }
 impl Frame {
     pub fn capture(engine: &Engine, world: u64, previous: Option<&Self>) -> Result<Self> {
@@ -215,6 +218,11 @@ impl Frame {
             projectiles,
             omitted_projectiles,
             cues,
+            ground: Arc::new(
+                engine
+                    .simulation
+                    .earthwork_feed(previous.map(|f| &*f.ground)),
+            ),
         })
     }
     pub fn encode(&self, baseline: Option<&Self>) -> Result<Vec<u8>> {
