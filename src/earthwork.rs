@@ -90,6 +90,20 @@ pub struct Tool {
     /// The tool works only while its body moves at least this fast, m/s.
     #[serde(default = "min_speed")]
     pub min_speed: f32,
+    /// Which way the tool faces.
+    #[serde(default)]
+    pub heading: ToolHeading,
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ToolHeading {
+    /// Turns with the body (machines, vehicles).
+    #[default]
+    Body,
+    /// Faces the direction the body moves over the ground (characters,
+    /// whose bodies do not turn).
+    Motion,
 }
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
