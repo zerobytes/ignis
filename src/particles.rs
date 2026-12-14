@@ -238,6 +238,20 @@ pub enum Module {
     SizeOverLife {
         keys: Vec<SizeKey>,
     },
+    /// Opt-in carriage by the world wind (source version 2): on top of its
+    /// authored motion, the particle picks up the air velocity at `response`
+    /// per second (0 ignores the wind; large values ride it). Integrated
+    /// exactly over `steps` piecewise-constant spans of its life, sampling the
+    /// field where the particle is, so the result stays a pure function of
+    /// the tick.
+    Wind {
+        response: f32,
+        #[serde(default = "wind_steps")]
+        steps: u8,
+    },
+}
+fn wind_steps() -> u8 {
+    4
 }
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -343,7 +357,11 @@ impl Source {
                     || self
                         .emitters
                         .iter()
-                        .any(|e| e.modules.iter().any(|m| matches!(m, Module::Offset { .. })))))
+                        .any(|e| {
+                            e.modules.iter().any(|m| {
+                                matches!(m, Module::Offset { .. } | Module::Wind { .. })
+                            })
+                        })))
             || !(1..=36000).contains(&self.duration_ticks)
             || self.emitters.is_empty()
             || self.emitters.len() > 32
@@ -407,6 +425,9 @@ impl Source {
                     Module::Offset { value } => finite_range(value, -10000., 10000.),
                     Module::Acceleration { value } => finite_range(value, -10000., 10000.),
                     Module::Drag { coefficient } => finite_range(&[*coefficient], 0., 64.),
+                    Module::Wind { response, steps } => {
+                        finite_range(&[*response], 0., 64.) && (1..=16).contains(steps)
+                    }
                     Module::Wave {
                         amplitude,
                         frequency_hz,

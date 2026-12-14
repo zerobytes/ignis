@@ -7,6 +7,8 @@ use std::{collections::BTreeSet, sync::Arc};
 mod aero;
 mod field;
 pub mod grid;
+mod presets;
+pub use presets::Preset;
 pub use aero::{Mass, Panel, SurfacePoint, compile_surfaces, implicit_drag};
 pub use field::{CompiledField, Field, FieldSnapshot, Gust, Jet, Turbulence, Vortex};
 
@@ -105,6 +107,17 @@ pub enum Operation {
     },
     Replace {
         document: Arc<Document>,
+    },
+    /// Replace only the field, keeping bodies, density and substeps.
+    SetField {
+        field: Field,
+    },
+    /// Write a preset field (see `Preset`), its mean toward
+    /// `heading_degrees` (from +X toward +Z); keeps bodies.
+    Preset {
+        preset: Preset,
+        #[serde(default)]
+        heading_degrees: f64,
     },
     Sample {
         positions: Vec<[f64; 3]>,

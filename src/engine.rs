@@ -958,6 +958,8 @@ pub enum Command {
         npc_hearing: Option<bool>,
         noise_events: Option<bool>,
         npc_routes: Option<bool>,
+        #[serde(default)]
+        wind: Option<bool>,
     },
     EmitNoise {
         origin: NoiseOrigin,
@@ -1182,6 +1184,8 @@ pub struct DebugView {
     pub npc_hearing: bool,
     pub noise_events: bool,
     pub npc_routes: bool,
+    /// World wind arrows around the camera's target.
+    pub wind: bool,
 }
 
 struct Selected {
@@ -2029,6 +2033,7 @@ impl Engine {
             frame.particles.update(
                 self.drawn_particles(),
                 self.particle_preview.unwrap_or(self.simulation.tick),
+                self.wind_source().as_ref(),
             );
         }
         frame.clip = self.inspection_clip();
@@ -2359,6 +2364,7 @@ impl Engine {
             }
         }
         crate::debug_routes::fill(self, frame);
+        self.wind_guides(frame);
         frame.noise_guides.clear();
         if self.debug_view.noise_events {
             let mut manual = self
@@ -4468,8 +4474,10 @@ impl Engine {
                 npc_hearing,
                 noise_events,
                 npc_routes,
+                wind,
             } => {
                 let next = DebugView {
+                    wind: wind.unwrap_or(self.debug_view.wind),
                     npc_vision: npc_vision.unwrap_or(self.debug_view.npc_vision),
                     npc_hearing: npc_hearing.unwrap_or(self.debug_view.npc_hearing),
                     noise_events: noise_events.unwrap_or(self.debug_view.noise_events),

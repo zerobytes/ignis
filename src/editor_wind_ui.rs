@@ -1,16 +1,240 @@
+//! Vento panel. Every change leaves through `Command::Wind` (presets and
+//! `set_field` keep the bodies), so MCP clients can do all of it too.
 use super::*;
-use crate::wind::{Document, Operation as Op};
-#[derive(Default)]
+use crate::wind::{Document, Field, Gust, Jet, Operation as Op, Preset, Turbulence, Vortex};
+
 pub(super) struct State {
     revision: Option<u64>,
     draft: String,
     error: String,
     path: String,
+    heading_degrees: f64,
+}
+impl Default for State {
+    fn default() -> Self {
+        Self {
+            revision: None,
+            draft: String::new(),
+            error: String::new(),
+            path: "assets/wind/environment.ignis-wind".into(),
+            heading_degrees: 0.,
+        }
+    }
 }
 fn send(commands: &mut Vec<Command>, operation: Op) {
     commands.push(Command::Wind {
         operation: Box::new(operation),
     });
+}
+fn preset_label(p: Preset) -> &'static str {
+    match p {
+        Preset::Calm => "Calmo",
+        Preset::Breeze => "Brisa",
+        Preset::Gale => "Ventania",
+        Preset::Storm => "Tempestade",
+        Preset::Whirlwind => "Redemoinho",
+    }
+}
+fn number(
+    ui: &mut egui::Ui,
+    label: &str,
+    v: &mut f64,
+    speed: f64,
+    range: std::ops::RangeInclusive<f64>,
+) -> bool {
+    ui.horizontal(|ui| {
+        ui.label(label);
+        ui.add(egui::DragValue::new(v).speed(speed).range(range))
+            .changed()
+    })
+    .inner
+}
+fn vector(ui: &mut egui::Ui, label: &str, v: &mut [f64; 3], speed: f64, limit: f64) -> bool {
+    ui.horizontal(|ui| {
+        ui.label(label);
+        let mut changed = false;
+        for x in v.iter_mut() {
+            changed |= ui
+                .add(egui::DragValue::new(x).speed(speed).range(-limit..=limit))
+                .changed();
+        }
+        changed
+    })
+    .inner
+}
+/// Heading on the ground plane, degrees from +X toward +Z.
+fn heading(v: [f64; 3]) -> f64 {
+    v[2].atan2(v[0]).to_degrees()
+}
+fn ground(degrees: f64) -> ([f64; 3], [f64; 3]) {
+    let (s, c) = degrees.to_radians().sin_cos();
+    ([c, 0., s], [-s, 0., c])
+}
+fn field_controls(ui: &mut egui::Ui, f: &mut Field) -> bool {
+    let mut changed = false;
+    ui.collapsing("Corrente média (m/s)", |ui| {
+        changed |= vector(ui, "XYZ", &mut f.mean, 0.1, 200.);
+    });
+    ui.collapsing(format!("Rajadas ({})", f.gusts.len()), |ui| {
+        let mut remove = None;
+        for (i, g) in f.gusts.iter_mut().enumerate() {
+            ui.push_id(("gust", i), |ui| {
+                changed |= vector(ui, "Amplitude", &mut g.amplitude, 0.1, 200.);
+                changed |= number(ui, "Período (s)", &mut g.period_seconds, 0.1, 0.1..=1e5);
+                changed |= number(
+                    ui,
+                    "Fase (rad)",
+                    &mut g.phase_radians,
+                    0.05,
+                    -std::f64::consts::TAU..=std::f64::consts::TAU,
+                );
+                if ui.small_button("Remover rajada").clicked() {
+                    remove = Some(i);
+                }
+                ui.separator();
+            });
+        }
+        if let Some(i) = remove {
+            f.gusts.remove(i);
+            changed = true;
+        }
+        if f.gusts.len() < 16 && ui.button("Adicionar rajada").clicked() {
+            f.gusts.push(Gust {
+                amplitude: [1., 0., 0.],
+                period_seconds: 6.,
+                phase_radians: 0.,
+            });
+            changed = true;
+        }
+    });
+    ui.collapsing("Turbulência", |ui| {
+        let mut on = f.turbulence.is_some();
+        if ui.checkbox(&mut on, "Ativa").changed() {
+            f.turbulence = on.then_some(Turbulence {
+                seed: 1,
+                modes: 8,
+                rms_speed: 0.5,
+                min_wavelength: 4.,
+                max_wavelength: 30.,
+                advection: f.mean,
+            });
+            changed = true;
+        }
+        let mean = f.mean;
+        if let Some(t) = &mut f.turbulence {
+            ui.horizontal(|ui| {
+                ui.label("Semente");
+                changed |= ui.add(egui::DragValue::new(&mut t.seed)).changed();
+                ui.label("Modos");
+                changed |= ui
+                    .add(egui::DragValue::new(&mut t.modes).range(1..=64))
+                    .changed();
+            });
+            changed |= number(ui, "RMS (m/s)", &mut t.rms_speed, 0.05, 0.0..=100.);
+            changed |= number(ui, "Onda mín. (m)", &mut t.min_wavelength, 0.1, 0.05..=1e6);
+            let low = t.min_wavelength;
+            changed |= number(ui, "Onda máx. (m)", &mut t.max_wavelength, 0.5, low..=1e6);
+            changed |= vector(ui, "Advecção", &mut t.advection, 0.1, 200.);
+            if ui.small_button("Advecção = corrente média").clicked() {
+                t.advection = mean;
+                changed = true;
+            }
+        }
+    });
+    ui.collapsing(format!("Correntes ({})", f.jets.len()), |ui| {
+        let mut remove = None;
+        for (i, j) in f.jets.iter_mut().enumerate() {
+            ui.push_id(("jet", i), |ui| {
+                changed |= vector(ui, "Origem", &mut j.origin, 0.1, 1e6);
+                let mut degrees = heading(j.direction);
+                if number(ui, "Direção (°)", &mut degrees, 1., -180.0..=180.) {
+                    (j.direction, j.transverse) = ground(degrees);
+                    changed = true;
+                }
+                changed |= number(ui, "Velocidade (m/s)", &mut j.speed, 0.1, -200.0..=200.);
+                changed |= number(ui, "Largura (m)", &mut j.width, 0.1, 0.05..=1e6);
+                if ui.small_button("Remover corrente").clicked() {
+                    remove = Some(i);
+                }
+                ui.separator();
+            });
+        }
+        if let Some(i) = remove {
+            f.jets.remove(i);
+            changed = true;
+        }
+        if f.jets.len() < 16 && ui.button("Adicionar corrente").clicked() {
+            let (direction, transverse) = ground(0.);
+            f.jets.push(Jet {
+                origin: [0.; 3],
+                direction,
+                transverse,
+                speed: 4.,
+                width: 3.,
+            });
+            changed = true;
+        }
+    });
+    ui.collapsing(format!("Vórtices ({})", f.vortices.len()), |ui| {
+        let mut remove = None;
+        for (i, v) in f.vortices.iter_mut().enumerate() {
+            ui.push_id(("vortex", i), |ui| {
+                changed |= vector(ui, "Centro", &mut v.center, 0.1, 1e6);
+                changed |= vector(ui, "Deslocamento (m/s)", &mut v.velocity, 0.1, 200.);
+                changed |= number(ui, "Raio (m)", &mut v.radius, 0.1, 0.05..=1e6);
+                changed |= number(ui, "Meia altura (m)", &mut v.half_height, 0.1, 0.05..=1e6);
+                changed |= number(
+                    ui,
+                    "Giro máx. (m/s)",
+                    &mut v.peak_swirl_speed,
+                    0.1,
+                    -200.0..=200.,
+                );
+                changed |= number(
+                    ui,
+                    "Ascensão (m/s)",
+                    &mut v.updraft_speed,
+                    0.1,
+                    -200.0..=200.,
+                );
+                changed |= number(ui, "Início (s)", &mut v.start_seconds, 0.1, 0.0..=1e9);
+                let mut persistent = v.duration_seconds.is_none();
+                if ui.checkbox(&mut persistent, "Persistente").changed() {
+                    v.duration_seconds = (!persistent).then_some(10.);
+                    changed = true;
+                }
+                if let Some(d) = &mut v.duration_seconds {
+                    changed |= number(ui, "Duração (s)", d, 0.1, 0.1..=1e9);
+                } else {
+                    changed |= number(ui, "Entrada (s)", &mut v.fade_seconds, 0.05, 0.01..=1e6);
+                }
+                if ui.small_button("Remover vórtice").clicked() {
+                    remove = Some(i);
+                }
+                ui.separator();
+            });
+        }
+        if let Some(i) = remove {
+            f.vortices.remove(i);
+            changed = true;
+        }
+        if f.vortices.len() < 32 && ui.button("Adicionar vórtice").clicked() {
+            f.vortices.push(Vortex {
+                center: [0.; 3],
+                axis: [0., 1., 0.],
+                velocity: [0.; 3],
+                radius: 5.,
+                half_height: 8.,
+                peak_swirl_speed: 6.,
+                updraft_speed: 1.,
+                start_seconds: 0.,
+                duration_seconds: None,
+                fade_seconds: 1.,
+            });
+            changed = true;
+        }
+    });
+    changed
 }
 pub(super) fn properties(
     ui: &mut egui::Ui,
@@ -18,48 +242,107 @@ pub(super) fn properties(
     state: &mut State,
     commands: &mut Vec<Command>,
 ) {
-    egui::ScrollArea::vertical().show(ui,|ui| {
+    egui::ScrollArea::vertical().show(ui, |ui| {
         ui.heading("Vento");
-        ui.label("Correntes, rajadas, turbulência e vórtices · metros e segundos");
-        if state.revision!=Some(service.engine.revision) {
-            state.revision=Some(service.engine.revision);
-            state.draft=serde_json::to_string_pretty(&service.engine.scene.wind).unwrap_or_default();
+        ui.label("O vento do mundo: um dado que cada objeto decide usar · metros e segundos");
+        let paused = !service.engine.playing;
+        if state.revision != Some(service.engine.revision) {
+            state.revision = Some(service.engine.revision);
+            state.draft =
+                serde_json::to_string_pretty(&service.engine.scene.wind).unwrap_or_default();
             state.error.clear();
         }
-        let mut d=(*service.engine.scene.wind).clone();
-        let mut changed=false;
-        ui.collapsing("Corrente média (m/s)",|ui| {
-            for (i,name) in ["X","Y","Z"].iter().enumerate() {
-                ui.horizontal(|ui| { ui.label(*name); changed|=ui.add(egui::DragValue::new(&mut d.field.mean[i]).speed(0.1).range(-200. ..=200.)).changed(); });
-            }
-        });
-        if changed && !service.engine.playing {send(commands,Op::Replace {document:std::sync::Arc::new(d)});}
-        ui.label(format!("{} corpos · {} avaliações ponderadas/tick",service.engine.scene.wind.bodies.len(),service.engine.scene.wind.work()));
         ui.horizontal_wrapped(|ui| {
-            if ui.button("Reiniciar").clicked() {commands.push(Command::Reset);}
-            if ui.button(if service.engine.playing {"Pausar"} else {"Executar"}).clicked() {
-                commands.push(if service.engine.playing {Command::Pause} else {Command::Play});
-            }
-        });
-        ui.separator();
-        ui.label("Documento de vento e superfícies aerodinâmicas");
-        ui.add(egui::TextEdit::multiline(&mut state.draft).code_editor().desired_rows(22).desired_width(f32::INFINITY));
-        ui.horizontal_wrapped(|ui| {
-            if ui.add_enabled(!service.engine.playing,egui::Button::new("Aplicar")).clicked() {
-                match serde_json::from_str::<Document>(&state.draft).map_err(|e|e.to_string()).and_then(|d|d.validate().map(|()|d).map_err(|e|e.message)) {
-                    Ok(document)=>send(commands,Op::Replace{document:std::sync::Arc::new(document)}),
-                    Err(e)=>state.error=e,
+            for preset in Preset::ALL {
+                if ui
+                    .add_enabled(paused, egui::Button::new(preset_label(preset)))
+                    .clicked()
+                {
+                    send(
+                        commands,
+                        Op::Preset {
+                            preset,
+                            heading_degrees: state.heading_degrees,
+                        },
+                    );
                 }
             }
-            if ui.button("Descartar rascunho").clicked() {state.revision=None;}
         });
-        if state.path.is_empty() {state.path="assets/wind/environment.ignis-wind".into();}
+        number(ui, "Direção do preset (°)", &mut state.heading_degrees, 1., -180.0..=180.);
+        let mut field = service.engine.scene.wind.field.clone();
+        if field_controls(ui, &mut field) && paused {
+            match field.validate() {
+                Ok(()) => {
+                    state.error.clear();
+                    send(commands, Op::SetField { field });
+                }
+                Err(e) => state.error = e.message,
+            }
+        }
+        let mut arrows = service.engine.debug_view.wind;
+        if ui.checkbox(&mut arrows, "Setas de vento no viewport").changed() {
+            commands.push(Command::SetDebugView {
+                npc_vision: None,
+                npc_hearing: None,
+                noise_events: None,
+                npc_routes: None,
+                wind: Some(arrows),
+            });
+        }
+        let wind = &service.engine.scene.wind;
+        ui.label(format!(
+            "{} termos por amostra · {} corpos · {} avaliações ponderadas/tick",
+            wind.field.sample_work(),
+            wind.bodies.len(),
+            wind.work()
+        ));
+        ui.horizontal_wrapped(|ui| {
+            if ui.button("Reiniciar").clicked() {
+                commands.push(Command::Reset);
+            }
+            if ui.button(if paused { "Executar" } else { "Pausar" }).clicked() {
+                commands.push(if paused { Command::Play } else { Command::Pause });
+            }
+        });
+        ui.collapsing("Avançado: documento JSON (campo e superfícies aerodinâmicas)", |ui| {
+            ui.add(
+                egui::TextEdit::multiline(&mut state.draft)
+                    .code_editor()
+                    .desired_rows(22)
+                    .desired_width(f32::INFINITY),
+            );
+            ui.horizontal_wrapped(|ui| {
+                if ui.add_enabled(paused, egui::Button::new("Aplicar")).clicked() {
+                    match serde_json::from_str::<Document>(&state.draft)
+                        .map_err(|e| e.to_string())
+                        .and_then(|d| d.validate().map(|()| d).map_err(|e| e.message))
+                    {
+                        Ok(document) => send(
+                            commands,
+                            Op::Replace {
+                                document: std::sync::Arc::new(document),
+                            },
+                        ),
+                        Err(e) => state.error = e,
+                    }
+                }
+                if ui.button("Descartar rascunho").clicked() {
+                    state.revision = None;
+                }
+            });
+        });
         ui.text_edit_singleline(&mut state.path);
         ui.horizontal(|ui| {
-            if ui.button("Salvar fonte").clicked() {send(commands,Op::Save{path:state.path.clone()});}
-            if ui.button("Carregar fonte").clicked() {send(commands,Op::Load{path:state.path.clone()});}
+            if ui.button("Salvar fonte").clicked() {
+                send(commands, Op::Save { path: state.path.clone() });
+            }
+            if ui.button("Carregar fonte").clicked() {
+                send(commands, Op::Load { path: state.path.clone() });
+            }
         });
-        if !state.error.is_empty() {ui.colored_label(egui::Color32::LIGHT_RED,&state.error);}
+        if !state.error.is_empty() {
+            ui.colored_label(egui::Color32::LIGHT_RED, &state.error);
+        }
         ui.small("Superfícies rígidas com força e torque. Colisão por envoltória convexa; sem simulação de esteiras do ar.");
     });
 }

@@ -10,6 +10,7 @@ impl Engine {
                     frame.update(
                         self.drawn_particles(),
                         self.particle_preview.unwrap_or(self.simulation.tick),
+                        self.wind_source().as_ref(),
                     );
                 }
                 Ok(

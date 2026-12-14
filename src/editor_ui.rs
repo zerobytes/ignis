@@ -713,6 +713,17 @@ fn draw_editor(
                                 npc_hearing: None,
                                 noise_events: None,
                                 npc_routes: None,
+                                wind: None,
+                            },
+                        ),
+                        (
+                            "Setas de vento",
+                            Command::SetDebugView {
+                                npc_vision: None,
+                                npc_hearing: None,
+                                noise_events: None,
+                                npc_routes: None,
+                                wind: Some(!d.wind),
                             },
                         ),
                         (
@@ -722,6 +733,7 @@ fn draw_editor(
                                 npc_hearing: None,
                                 noise_events: None,
                                 npc_routes: Some(!d.npc_routes),
+                                wind: None,
                             },
                         ),
                     ] {
