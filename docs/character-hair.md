@@ -65,6 +65,18 @@ balança de volta. O estado fica guardado por personagem entre quadros e não
 entra na simulação (checkpoint e replay não mudam). O passo é por quadro
 desenhado, não por tempo.
 
+## Nascer da pele
+
+- `volume` (m): cada fio assenta numa altura própria acima da pele, até
+  esse valor; o cabelo empilha em vez de virar uma casca colada (touca).
+- `edge_length` (fração): na borda suavizada da zona (`feather`) os fios
+  ficam mais curtos e ralos, como a penugem da linha do cabelo.
+- `cap_opacity`: a base cor de raiz some suavemente na borda da zona e não
+  recebe brilho de fio; valores baixos só tingem a pele (sobrancelha).
+- `sweep` {from, to, comb_end}: o penteado gira ao longo de uma linha. Numa
+  sobrancelha, os fios sobem na cabeça (ponta de dentro) e viram para fora e
+  para baixo na cauda.
+
 ## Material
 
 `Material.hair`: `melanin` (platinado a preto), `pheomelanin` (cinza a ruivo),

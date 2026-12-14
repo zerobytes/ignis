@@ -1155,10 +1155,12 @@ fn shade_surface(in: VertexOut, front: bool) -> ShadedSurface {
         // by the pigment (twice through the strand), broader, toward the tip.
         let s1=pow(sqrt(max(1.0-a*a,0.0)),e1)*0.45;let s2=pow(sqrt(max(1.0-b*b,0.0)),e1*0.35)*0.9;
         let tinted=sqrt(max(base,vec3<f32>(0.0)));
-        var spec=(vec3<f32>(s1)+s2*tinted*tinted*2.0)*shine*step(0.0,dot(normal,light)+0.3);
+        // The root shell under the strands has no strand axis: no sheen.
+        let strand_lit=select(1.0,0.0,in.rest.x<0.0);
+        var spec=(vec3<f32>(s1)+s2*tinted*tinted*2.0)*shine*strand_lit*step(0.0,dot(normal,light)+0.3);
         // TT: light through the strands from behind, a warm rim.
         let back=pow(clamp(dot(-view,light),0.0,1.0),6.0)*0.6;
-        spec+=back*tinted;
+        spec+=back*tinted*strand_lit;
         color+=(1.0-globals.light.w)*visible*spec;
     }
     if material.high.w > 0.0 {
@@ -1250,7 +1252,7 @@ fn surface_opacity(rest: vec3<f32>, material: SurfaceMaterial) -> f32 {
 const HAIR_FILL: f32 = 0.55;
 fn hair_stripe(x: f32) -> f32 { return floor(x) * HAIR_FILL + min(fract(x), HAIR_FILL); }
 fn hair_coverage(rest: vec3<f32>, footprint: f32) -> f32 {
-    if rest.x < 0.0 { return 1.0; }
+    if rest.x < 0.0 { return rest.z; }
     let z = rest.z + rest.y * 17.0;
     let w = max(footprint, 0.0001);
     let stripe = (hair_stripe(z + 0.5 * w) - hair_stripe(z - 0.5 * w)) / w;

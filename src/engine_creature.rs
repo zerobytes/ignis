@@ -174,7 +174,7 @@ impl Engine {
                 let recipe = crate::creature::groom::Recipe {
                     asset: asset.clone(),
                     body: body.clone(),
-                    groom: groom.clone(),
+                    groom: (**groom).clone(),
                     material: None,
                 };
                 match scene.grooms.iter_mut().find(|r| r.asset == *asset) {

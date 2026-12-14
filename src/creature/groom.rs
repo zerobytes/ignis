@@ -80,6 +80,10 @@ pub struct Groom {
     /// scalp never shows through between them.
     #[serde(default)]
     pub cap: bool,
+    /// Opacity of that shell under dense hair (0..1); it fades out toward
+    /// the zone's feathered edge. Low values tint the skin (brows).
+    #[serde(default = "one")]
+    pub cap_opacity: f32,
     /// Strands per square centimetre of emitting skin.
     pub density: f32,
     #[serde(default = "max_default")]
@@ -97,6 +101,19 @@ pub struct Groom {
     /// combed away from it, so hair parts there and clears the face.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub part: Option<Anchor>,
+    /// Combing that turns along a line (a brow: up at the inner end, out
+    /// and down toward the tail): the direction blends from `comb` at
+    /// `from` to `comb_end` at `to`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sweep: Option<Sweep>,
+    /// Thickness of the hair mass (metres): each strand settles at its own
+    /// height above the skin, so hair stacks instead of lying in one shell.
+    #[serde(default)]
+    pub volume: f32,
+    /// Strand length at the zone's feathered edge, as a fraction of
+    /// `length`: short fine hairs at a hairline (1 leaves it unchanged).
+    #[serde(default = "one")]
+    pub edge_length: f32,
     /// Weight of the strand. 0 keeps the grown shape (brows, lashes); above
     /// it each strand is draped like a hanging rope: it falls, wraps over the
     /// head and shoulders and rests on them.
@@ -236,7 +253,15 @@ impl Groom {
             && unit(self.taper)
             && (1..=MAX_SEGMENTS).contains(&self.segments)
             && self.clearance.is_finite()
-            && (0. ..=0.05).contains(&self.clearance);
+            && (0. ..=0.05).contains(&self.clearance)
+            && unit(self.cap_opacity)
+            && self.volume.is_finite()
+            && (0. ..=0.05).contains(&self.volume)
+            && self.edge_length.is_finite()
+            && (0.05..=1.).contains(&self.edge_length)
+            && self.sweep.as_ref().is_none_or(|w| {
+                w.from.offset.iter().chain(&w.to.offset).chain(&w.comb_end).all(|v| v.is_finite())
+            });
         if !ok {
             return Err(invalid(
                 "Groom needs 1..16 zones (1..32 bones, 0..8 planes), density 0.01..1000/cm², 1..60000 strands, length 0.5 mm..2 m, width 0.02..20 mm, 1..16 segments and bounded shape terms",
@@ -257,8 +282,19 @@ impl Rng {
     }
 }
 
+/// See [`Groom::sweep`].
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Sweep {
+    pub from: Anchor,
+    pub to: Anchor,
+    pub comb_end: [f32; 3],
+}
+
 struct Root {
     at: Vec3,
+    /// Height above the skin this strand settles at.
+    layer: f32,
     normal: Vec3,
     dir: Vec3,
     weight: Weight,
@@ -424,7 +460,7 @@ pub fn grow(body: &Asset, id: &str, groom: &Groom) -> Result<(Asset, serde_json:
     }
     // Returns the pushed-out point and, while the strand is still within a
     // segment of the skin, the skin normal there (to keep it hugging).
-    let collide = |p: Vec3, reach: f32| -> (Vec3, Option<Vec3>) {
+    let collide = |p: Vec3, reach: f32, gap: f32| -> (Vec3, Option<Vec3>) {
         let c = key(p);
         let mut best = (f32::INFINITY, 0u32);
         for x in -1..=1 {
@@ -445,10 +481,10 @@ pub fn grow(body: &Asset, id: &str, groom: &Groom) -> Result<(Asset, serde_json:
             let v = Vec3::from(rest[best.1 as usize]);
             let n = normals[best.1 as usize];
             let d = (p - v).dot(n);
-            if d < groom.clearance {
-                return (p + n * (groom.clearance - d), Some(n));
+            if d < gap {
+                return (p + n * (gap - d), Some(n));
             }
-            if d < groom.clearance + reach {
+            if d < gap + reach {
                 return (p, Some(n));
             }
         }
@@ -494,6 +530,14 @@ pub fn grow(body: &Asset, id: &str, groom: &Groom) -> Result<(Asset, serde_json:
     // Fake hairs across each ribbon: the shader draws one per 80 µm of width.
     let across = groom.width / 0.00008;
     let comb = Vec3::from(groom.comb);
+    let sweep = match &groom.sweep {
+        Some(w) => {
+            let a = globals[bone(&w.from.bone)?].transform_point3(Vec3::ZERO) + Vec3::from(w.from.offset);
+            let b = globals[bone(&w.to.bone)?].transform_point3(Vec3::ZERO) + Vec3::from(w.to.offset);
+            Some((a, b, Vec3::from(w.comb_end)))
+        }
+        None => None,
+    };
     let part = match &groom.part {
         Some(a) => {
             Some(globals[bone(&a.bone)?].transform_point3(Vec3::ZERO) + Vec3::from(a.offset))
@@ -539,15 +583,23 @@ pub fn grow(body: &Asset, id: &str, groom: &Groom) -> Result<(Asset, serde_json:
             .map(|(&i, b)| normals[i as usize] * *b)
             .sum::<Vec3>()
             .normalize_or(Vec3::Y);
+        let comb = sweep.map_or(comb, |(a, b, end)| {
+            let ab = b - a;
+            let t = ((at - a).dot(ab) / ab.length_squared().max(1e-12)).clamp(0., 1.);
+            comb.lerp(end, t)
+        });
         let comb = part.map_or(comb, |p| (at - p).normalize_or_zero() + comb);
+        // Feathered edge: shorter, finer hairs.
+        let edge = groom.edge_length + (1. - groom.edge_length) * chance.clamp(0., 1.);
         let tangent =
             (comb - normal * comb.dot(normal)).normalize_or(normal.any_orthonormal_vector());
         roots.push(Root {
             at,
             normal,
             dir: (normal * groom.lift + tangent * (1. - groom.lift)).normalize_or(normal),
+            layer: groom.clearance + groom.volume * rng.next() * chance.clamp(0., 1.),
             weight: blend_weights(corners, &bary),
-            length: groom.length * (1. - groom.length_variation * rng.next()),
+            length: groom.length * edge * (1. - groom.length_variation * rng.next()),
             phase: rng.next() * std::f32::consts::TAU,
             strand: rng.next(),
         });
@@ -565,8 +617,8 @@ pub fn grow(body: &Asset, id: &str, groom: &Groom) -> Result<(Asset, serde_json:
         for _ in 0..segments {
             let prev = p;
             p += dir * step;
-            if groom.clearance > 0. {
-                let (q, skin) = collide(p, step);
+            if r.layer > 0. {
+                let (q, skin) = collide(p, step, r.layer);
                 p = q;
                 dir = (p - prev).normalize_or(dir);
                 if let Some(n) = skin {
@@ -591,7 +643,7 @@ pub fn grow(body: &Asset, id: &str, groom: &Groom) -> Result<(Asset, serde_json:
                     let along = (line[i - 1] - line[i - 2]).normalize_or(r.dir);
                     if (i - 1) as f32 * step < 0.07 {
                         // Combed direction carried over the skin.
-                        let (_, skin) = collide(line[i - 1], step);
+                        let (_, skin) = collide(line[i - 1], step, r.layer);
                         skin.map_or(along, |n| {
                             (along - n * along.dot(n).max(0.)).normalize_or(along)
                         })
@@ -605,8 +657,8 @@ pub fn grow(body: &Asset, id: &str, groom: &Groom) -> Result<(Asset, serde_json:
                 let held = (0.9 * (1. - arc / 0.07)).max(groom.stiffness * 0.6);
                 x = x.lerp(base + ahead * step, held);
                 x = base + (x - base).normalize_or(ahead) * step;
-                if groom.clearance > 0. {
-                    x = collide(x, 0.).0;
+                if r.layer > 0. {
+                    x = collide(x, 0., r.layer).0;
                 }
                 line[i] = x;
             }
@@ -640,8 +692,8 @@ pub fn grow(body: &Asset, id: &str, groom: &Groom) -> Result<(Asset, serde_json:
                     let t = s as f32 / segments as f32;
                     let own = r.at + (guide[s] - guide[0]) * scale;
                     let x = own.lerp(guide[s], groom.clump * t.powf(0.7));
-                    if s > 0 && groom.clearance > 0. {
-                        collide(x, 0.).0
+                    if s > 0 && r.layer > 0. {
+                        collide(x, 0., r.layer).0
                     } else {
                         x
                     }
@@ -690,7 +742,7 @@ pub fn grow(body: &Asset, id: &str, groom: &Groom) -> Result<(Asset, serde_json:
         // shell never shows a hard edge in front of the strands.
         for (corners, _) in emitters
             .iter()
-            .filter(|e| e.0.iter().all(|&v| keep[v as usize] >= 0.999))
+            .filter(|e| e.0.iter().any(|&v| keep[v as usize] > 0.))
         {
             let mut tri = [0u32; 3];
             for (c, &v) in corners.iter().enumerate() {
@@ -698,7 +750,9 @@ pub fn grow(body: &Asset, id: &str, groom: &Groom) -> Result<(Asset, serde_json:
                     let at = positions.len() as u32;
                     let pos = Vec3::from(rest[v as usize]) + normals[v as usize] * lift;
                     positions.push(pos.to_array());
-                    coords.push([-1., 0.5, 0.]);
+                    // Opacity in z: full under dense hair, none at the edge.
+                    let k = keep[v as usize].clamp(0., 1.);
+                    coords.push([-1., 0.5, k * k * (3. - 2. * k) * groom.cap_opacity]);
                     weights.push(rig.weights[v as usize].clone());
                     at
                 });
