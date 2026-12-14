@@ -120,6 +120,10 @@ tronco 1,4 de espessura; pescoço 0,6), orc (`scale` 1,1; braços 1,12 e 1,4;
 tronco 1,35; pescoço 0,7 e 1,5). `girth` engorda carne e osso juntos; formas
 finas (músculo, orelha pontuda, presas) pedem morfos ou partes próprias.
 
+## Pele
+
+Ver [pele procedural](character-skin.md).
+
 ## Limites desta etapa
 
 - Importação só de glTF (sem BVH/FBX); o quadrúpede é a próxima etapa.

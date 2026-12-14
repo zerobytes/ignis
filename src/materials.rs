@@ -11,6 +11,7 @@ pub mod marble;
 pub mod preview;
 pub mod recipe;
 pub mod rock;
+pub mod skin;
 pub mod stochastic;
 mod surface;
 pub use surface::{BlendMode, Coverage, Glass, Surface};
@@ -58,6 +59,9 @@ pub struct Material {
     pub detail: Option<Arc<Detail>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reflectance: Option<Reflectance>,
+    /// Procedural skin shading; owns colour, relief and reflectance.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skin: Option<skin::Skin>,
 }
 
 impl PartialEq for Material {
@@ -73,6 +77,7 @@ impl PartialEq for Material {
             && self.secondary_pattern == other.secondary_pattern
             && self.transmission == other.transmission
             && self.reflectance == other.reflectance
+            && self.skin == other.skin
             && match (&self.detail, &other.detail) {
                 (None, None) => true,
                 (Some(a), Some(b)) => Arc::ptr_eq(a, b) || a == b,
@@ -292,6 +297,21 @@ impl Material {
         self.procedural.is_some() || self.surface.as_ref().is_some_and(|s| s.coverage.is_some())
     }
     pub fn validate(&self) -> Result<()> {
+        if let Some(skin) = &self.skin {
+            skin.validate()?;
+            if self.procedural.is_some()
+                || self.pattern.is_some()
+                || self.secondary_pattern.is_some()
+                || self.detail.is_some()
+                || self.reflectance.is_some()
+                || self.transmission != 0.
+                || self.surface.as_ref().is_some_and(|s| s.glass.is_some())
+            {
+                return Err(invalid(
+                    "Skin owns colour, relief and reflectance; remove recipe, patterns, detail, reflectance, transmission and glass",
+                ));
+            }
+        }
         if self.season_color.is_some_and(|c|c.iter().any(|v|!v.is_finite()||!(0. ..=1.).contains(v))) || (self.season_color.is_some() && self.surface.as_ref().is_some_and(|s|s.glass.is_some())) {return Err(invalid("Invalid seasonal material color"));}
         if let Some(p) = &self.procedural {
             p.validate()?;
@@ -568,9 +588,16 @@ impl From<&Material> for GpuMaterial {
         }
         if let Some(c) = material.season_color {out.glass = [c[0],c[1],c[2],-1.];}
         // Keep legacy padding value1 and use higher opt-out bits; no layout growth.
+        // Skin excludes detail, so it borrows the first segment slots.
+        if let Some(skin) = &material.skin {
+            let g = skin.gpu();
+            out.segments[0] = [g[0], g[1]];
+            out.segments[1] = [g[2], g[3]];
+        }
         out.attenuation[3] = (1
             | (u8::from(!material.shadows.cast) << 1)
-            | (u8::from(!material.shadows.receive) << 2)) as f32;
+            | (u8::from(!material.shadows.receive) << 2)
+            | (u8::from(material.skin.is_some()) << 3)) as f32;
         out
     }
 }
