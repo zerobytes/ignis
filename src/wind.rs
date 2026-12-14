@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, sync::Arc};
 mod aero;
 mod field;
+pub mod grid;
 pub use aero::{Mass, Panel, SurfacePoint, compile_surfaces, implicit_drag};
 pub use field::{CompiledField, Field, FieldSnapshot, Gust, Jet, Turbulence, Vortex};
 

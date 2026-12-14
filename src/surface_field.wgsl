@@ -24,16 +24,14 @@ fn terrain_height(xz:vec2<f32>)->f32{
 fn threshold(i:u32)->f32{
     if i<4u {return field.profile[0][i];}return field.profile[1].x;
 }
-// Grid samples come from the native solenoidal field, evaluated once per
-// spatial node. A continuous deformation keeps shared floral collars attached.
-fn field_bend(xz:vec2<f32>)->vec2<f32>{
-    let q=clamp((xz-field.metric.xy)/(field.metric.z*f32(field.grid.z)),vec2<f32>(0.0),vec2<f32>(field.grid.xy)-vec2<f32>(0.0001));
-    let p=vec2<u32>(floor(q));let t=fract(q);let k=field.wind.x+p.y*field.wind.y+p.x;
-    let a=bitcast<vec4<f32>>(field_commands[k]).xy;
-    let b=bitcast<vec4<f32>>(field_commands[k+1u]).xy;
-    let c=bitcast<vec4<f32>>(field_commands[k+field.wind.y]).xy;
-    let d=bitcast<vec4<f32>>(field_commands[k+field.wind.y+1u]).xy;
-    return mix(mix(a,b,t.x),mix(c,d,t.x),t.y);
+// The bend follows the shared world wind grid (render_wind.wgsl) at the
+// blade's root. A continuous deformation keeps shared floral collars attached.
+// Response r = field.wind.w; the bend saturates at GRASS_BEND_LIMIT (0.45).
+fn field_bend(world:vec3<f32>)->vec2<f32>{
+    let rotation=mat3x3<f32>(field.transform[0].xyz,field.transform[1].xyz,field.transform[2].xyz);
+    let v=transpose(rotation)*wind_at(world);
+    let horizontal=v.xz;let r=bitcast<f32>(field.wind.w);let s2=dot(horizontal,horizontal);
+    return horizontal*(sqrt(s2)*r/(1.0+s2*r/0.45));
 }
 // These bits were compiled in authoring. No mesh/plant collision runs in Play.
 fn excluded_organ(cell:vec2<i32>,organ:u32)->bool {
@@ -112,7 +110,7 @@ fn field_surface(block:vec4<u32>,vertex:u32,shadow:bool)->VertexOut{
         position=base+vec3<f32>(c2*p.x-s2*p.z,p.y,s2*p.x+c2*p.z);
         normal=normalize(vec3<f32>(c2*v.n.x-s2*v.n.z,v.n.y,s2*v.n.x+c2*v.n.z));
         if field.wind.z>0u && !hidden && !excluded {
-            let bend=field_bend(xz);let h=max(position.y-base.y,0.0);
+            let bend=field_bend(world_base);let h=max(position.y-base.y,0.0);
             let compliance=clamp(h/0.9,0.0,1.0);
             position+=vec3<f32>(bend.x*h*compliance,-0.5*dot(bend,bend)*h*compliance*compliance,bend.y*h*compliance);
             normal.y-=dot(normal.xz,bend)*compliance*select(1.0,2.0,h<0.9);

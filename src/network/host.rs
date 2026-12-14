@@ -32,11 +32,6 @@ impl Host {
         capacity: usize,
         relevance: Option<super::relevance::Relevance>,
     ) -> Result<Self> {
-        if !engine.scene.wind.is_empty() {
-            return Err(invalid(
-                "Aerodynamic bodies and wind are not yet replicated",
-            ));
-        }
         let mut authority = Authority::new(engine, capacity)?;
         let content = Arc::new(super::content::Content::capture(engine, authority.world()));
         let backend = match Backend::launch(address, capacity, content, relevance) {

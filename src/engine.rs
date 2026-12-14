@@ -1419,12 +1419,18 @@ impl Engine {
         }
         Ok(())
     }
-    pub fn replace(&mut self, mut scene: Scene) -> Result<()> {
+    pub fn replace(&mut self, scene: Scene) -> Result<()> {
         if self.planet_active() {
             return Err(invalid(
                 "Disable planet runtime before replacing authoring scene",
             ));
         }
+        self.commit_scene(scene)
+    }
+    /// Commits a validated scene and resets; a planet runtime is re-enabled
+    /// by the reset. Only edits the planet adapter supports may come here
+    /// while it is active (the world wind).
+    pub(crate) fn commit_scene(&mut self, mut scene: Scene) -> Result<()> {
         crate::extensions::migrate(&mut scene)?;
         scene.validate()?;
         scene.normalize();
@@ -2025,6 +2031,7 @@ impl Engine {
         frame.planet_air = None;
         frame.meshes.horizon_distance = None;
         frame.meshes.planet_grass = None;
+        frame.meshes.wind = None;
         frame.suppress_diagnostic_grid = self.planet_active();
         if let Some(view) = self.planet_view.as_ref().filter(|v| v.render_ready()) {
             frame.light = self.scene.light.clone();
@@ -2037,6 +2044,7 @@ impl Engine {
             view.apply(frame);
             return;
         }
+        frame.meshes.wind = self.wind_source();
         let meshes = self
             .simulation
             .planet
@@ -2046,10 +2054,7 @@ impl Engine {
         let lod_camera = resolved_view
             .as_ref()
             .map_or(&self.scene.camera, |v| &v.camera);
-        let lod_document = if self.planet_active()
-            || self.mesh_selection.is_some()
-            || !self.simulation.wind.bodies.is_empty()
-        {
+        let lod_document = if self.planet_active() || self.mesh_selection.is_some() {
             None
         } else {
             self.botany_lods
@@ -2119,8 +2124,8 @@ impl Engine {
                 .grass
                 .as_ref()
                 .map(|g| g.frame(world.anchor, world.terrain_material_count(),
-                    world.environment.as_ref().and_then(|e| e.wind_frame(g.anchor,
-                        self.simulation.tick as f64*f64::from(FIXED_DT)))));
+                    world.environment.as_ref().and_then(|e| e.wind_frame(world.anchor))
+                        .map(|w| w.response as f32)));
             if let Some(horizon) = world.horizon {
                 horizon.apply(&mut frame.light);
                 frame.meshes.horizon_distance = Some(horizon.distance_meters);
@@ -3369,11 +3374,6 @@ impl Engine {
                 return Ok(self.inspect_planet_view());
             }
             Command::SetPlanetRuntime { config } => {
-                if config.is_some() && !self.scene.wind.is_empty() {
-                    return Err(invalid(
-                        "Wind is not yet integrated with the planetary adapter",
-                    ));
-                }
                 if self.planet_view.is_some() {
                     return Err(invalid(
                         "Disable planet view before replacing its source runtime",

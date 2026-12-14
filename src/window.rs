@@ -374,7 +374,7 @@ impl ApplicationHandler for App {
                         .with_inner_size(winit::dpi::LogicalSize::new(1100., 760.)),
                 )?,
             );
-            let instance = wgpu::Instance::new(&Default::default());
+            let instance = crate::render::instance();
             let surface = instance.create_surface(window.clone())?;
             let renderer = pollster::block_on(Renderer::new(&instance, Some(&surface)))?;
             let size = window.inner_size();

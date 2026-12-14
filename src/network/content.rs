@@ -5,8 +5,8 @@ use crate::{
     model::{Camera, Light, Result, invalid},
 };
 use serde::{Deserialize, Serialize};
-/// Version 18 adds the earthwork document.
-pub const VERSION: u16 = 18;
+/// Version 18 adds the earthwork document; 19 the world wind field.
+pub const VERSION: u16 = 19;
 pub const MAX_BYTES: usize = 8 * 1024 * 1024;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -28,6 +28,10 @@ pub struct Content {
     /// follow as earthwork feed messages.
     #[serde(default, skip_serializing_if = "crate::earthwork::document_empty")]
     pub earthwork: std::sync::Arc<crate::earthwork::Document>,
+    /// Version 19: the world wind. Small and deterministic, so clients
+    /// evaluate it on the replicated clock instead of receiving samples.
+    #[serde(default, skip_serializing_if = "crate::wind::Field::is_calm")]
+    pub wind: crate::wind::Field,
 }
 /// A program cue as clients play it: particles, sound and label.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -61,6 +65,7 @@ impl Content {
             audio: engine.scene.avatar_audio.clone(),
             cues: engine.simulation.cue_looks(),
             earthwork: engine.simulation.earthwork.document.clone(),
+            wind: engine.scene.wind.field.clone(),
         }
     }
     pub fn validate(&self, world: u64) -> Result<()> {
@@ -69,6 +74,7 @@ impl Content {
         }
         self.camera.validate()?;
         self.light.validate()?;
+        self.wind.validate()?;
         self.meshes.validate()?;
         self.particles.validate()?;
         if !self.earthwork.is_empty() {

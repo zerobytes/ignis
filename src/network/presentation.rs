@@ -57,6 +57,12 @@ pub fn update(
         Some(ground) => ground.draw(glam::Vec3::from(frame.camera.position), &mut frame.earthwork),
         None => frame.earthwork.clear(),
     }
+    frame.meshes.wind = state.wind.clone().map(|field| {
+        crate::wind::grid::Source::local(
+            field,
+            tick as f64 * f64::from(crate::model::FIXED_DT),
+        )
+    });
     frame.meshes.update_filtered(
         &content.meshes,
         tick,
