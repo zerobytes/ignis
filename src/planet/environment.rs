@@ -436,6 +436,13 @@ impl State {
                 }
             })
             .fold(1., f32::min)
+            * self
+                .config
+                .populations
+                .iter()
+                .zip(&self.populations)
+                .map(|(p, (anchor, _))| super::population::grass_light(p, *anchor, unit) as f32)
+                .product::<f32>()
     }
     pub fn append_assets(
         &self,

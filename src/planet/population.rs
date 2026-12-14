@@ -36,6 +36,9 @@ pub struct Population {
     #[serde(default)]
     pub burial_meters: f64,
     pub cover: Cover,
+    /// Fraction of grass removed where the canopy is densest; 0 keeps it all.
+    #[serde(default)]
+    pub grass_shade: f64,
     #[serde(default = "default_relief_radius")]
     pub relief_radius_meters: f64,
     pub species: Vec<Species>,
@@ -135,6 +138,7 @@ impl Population {
             self.spacing_meters,
             self.view_distance_meters,
             self.burial_meters,
+            self.grass_shade,
             self.relief_radius_meters,
             self.cover.period_meters,
             self.cover.warp,
@@ -145,6 +149,7 @@ impl Population {
             || !(0.5..=1000.).contains(&self.spacing_meters)
             || !(1. ..=50_000.).contains(&self.view_distance_meters)
             || !(0. ..=5.).contains(&self.burial_meters)
+            || !(0. ..=1.).contains(&self.grass_shade)
             || !(4. ..=5000.).contains(&self.relief_radius_meters)
             || !(10. ..=200_000.).contains(&self.cover.period_meters)
             || !(1..=8).contains(&self.cover.octaves)
@@ -243,6 +248,35 @@ fn fbm(p: DVec2, octaves: u8, seed: u32, salt: u64) -> f64 {
     smooth((sum / total - 0.5) * 1.8 + 0.5)
 }
 
+/// The population's cover field at tangent-plane coordinates.
+pub(super) fn cover_at(p: &Population, x: f64, z: f64) -> f64 {
+    let q = DVec2::new(x, z) / p.cover.period_meters;
+    let warp = DVec2::new(
+        fbm(q * 0.7 + DVec2::splat(31.), 2, p.seed, 11),
+        fbm(q * 0.7 + DVec2::splat(57.), 2, p.seed, 13),
+    ) - DVec2::splat(0.5);
+    fbm(q + warp * (2. * p.cover.warp), p.cover.octaves, p.seed, 5)
+}
+/// Share of grass that survives under this population's canopy at `unit`.
+pub(super) fn grass_light(p: &Population, anchor: Anchor, unit: DVec3) -> f64 {
+    if p.grass_shade == 0. {
+        return 1.;
+    }
+    let local = anchor.project(unit, 0.);
+    if local.x * local.x + local.z * local.z > p.radius_meters * p.radius_meters {
+        return 1.;
+    }
+    let cover = cover_at(p, local.x, local.z);
+    let full: f64 = p.species.iter().map(|s| s.occupancy).sum::<f64>().min(1.);
+    let here: f64 = p
+        .species
+        .iter()
+        .map(|s| s.occupancy * band(s.niche.cover, cover))
+        .sum::<f64>()
+        .min(1.);
+    1. - p.grass_shade * (here / full.max(1e-9))
+}
+
 struct Site<'a> {
     sampler: &'a Sampler,
     anchor: Anchor,
@@ -292,13 +326,7 @@ pub(super) fn grow(population: &Population, runtime: &runtime::Config) -> Result
                             if roll >= max_occupancy {
                                 continue;
                             }
-                            let q = DVec2::new(x, z) / p.cover.period_meters;
-                            let warp = DVec2::new(
-                                fbm(q * 0.7 + DVec2::splat(31.), 2, p.seed, 11),
-                                fbm(q * 0.7 + DVec2::splat(57.), 2, p.seed, 13),
-                            ) - DVec2::splat(0.5);
-                            let cover =
-                                fbm(q + warp * (2. * p.cover.warp), p.cover.octaves, p.seed, 5);
+                            let cover = cover_at(p, x, z);
                             // Cheap rejection by cover before any terrain sampling.
                             let mut bound = 0.;
                             for (s, out) in p.species.iter().zip(&mut suit) {
