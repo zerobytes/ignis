@@ -1064,6 +1064,7 @@ pub fn update_with_context(
         None,
         &mut reports,
         None,
+        None,
     );
 }
 #[allow(clippy::too_many_arguments)]
@@ -1078,6 +1079,7 @@ pub(crate) fn update_with_spatial(
     spatial: Option<&crate::combat_spatial::Index>,
     reports: &mut crate::communication::Reports,
     programs: Option<&ProgramSense>,
+    lod: Option<&crate::simulation_lod::State>,
 ) {
     let Sensors {
         lives,
@@ -1123,6 +1125,11 @@ pub(crate) fn update_with_spatial(
         let id: &String = id;
         let state: &mut NpcState = state;
         let slot: &mut Option<NavGoal> = slot;
+        // Far NPCs think on some ticks only (level of detail): in between they
+        // keep their state and their last goal.
+        if lod.is_some_and(|l| !l.thinks(id)) {
+            return;
+        }
         *slot = None;
         let npc_index = index_of[id.as_str()];
         let npc = &scene.entities[npc_index];

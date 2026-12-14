@@ -17,6 +17,7 @@ pub mod earthwork;
 pub mod engine;
 pub mod extensions;
 pub mod parallel;
+pub mod simulation_lod;
 pub mod footsteps;
 pub mod game_ui;
 pub mod influence;

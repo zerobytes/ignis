@@ -460,7 +460,11 @@ impl Simulation {
             let Some(state) = self.npcs.get(&e.id) else {
                 continue;
             };
-            if !n.enabled || self.vitality.dead(a) || state.territory.blocked() {
+            if !n.enabled
+                || self.vitality.dead(a)
+                || state.territory.blocked()
+                || !self.lod.thinks(&e.id)
+            {
                 continue;
             }
             for (i, o) in n.objectives.iter().flatten().enumerate() {

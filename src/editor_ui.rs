@@ -24,6 +24,8 @@ mod character_ui;
 mod extensions_ui;
 #[path = "editor_gizmo_ui.rs"]
 mod gizmo_ui;
+#[path = "editor_lod_ui.rs"]
+mod lod_ui;
 #[path = "editor_lighting_ui.rs"]
 mod lighting_ui;
 #[path = "editor_mesh_ui.rs"]
@@ -59,6 +61,7 @@ struct UiState {
     character_gizmo: character_gizmo::State,
     authoring: authoring_ui::State,
     extensions: extensions_ui::State,
+    lod: lod_ui::State,
     project: project_ui::State,
     mesh: mesh_ui::State,
     gizmo: gizmo_ui::State,
@@ -251,6 +254,7 @@ impl Graphics {
             &mut self.ui.extensions,
             &mut commands,
         );
+        lod_ui::show(&self.context, service, &mut self.ui.lod, &mut commands);
         for command in commands.split_off(catalog_start) {
             if matches!(
                 command,
@@ -749,6 +753,10 @@ fn draw_editor(
                         }
                     }
                     ui.separator();
+                    if ui.button("Nível de detalhe…").clicked() {
+                        state.lod.open = true;
+                        ui.close();
+                    }
                     // The same ignis.threads command MCP clients use.
                     let (setting, threads) = crate::parallel::threads();
                     ui.label(format!("Threads da simulação: {threads}"));

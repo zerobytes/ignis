@@ -605,6 +605,18 @@ def scale(show):
     print("perfil por tick (µs)", json.dumps(i["profile"]["tick_us"]))
 
 
+def lod(show):
+    scene = "examples/npc-simulation-lod.scene.json"
+    show.scene(scene, "nível de detalhe: 25 acampamentos, só os perto do jogador pensam todo tick", [0, 140, 160], [0, 0, 0])
+    show.wait(1.0)
+    state = show.call("extension", name="ignis.simulation_lod", params={})
+    print("faixas", json.dumps(state["bands"]), "dormindo", state["asleep"], "pensando", state["thinking"], "de", state["npcs_total"],
+          "chunks", json.dumps(state["chunks"]))
+    assert state["active"] and state["asleep"] > 0 and state["thinking"] < state["npcs_total"]
+    perf = show.call("inspect_performance")["tick"]
+    print("tick médio (ms)", perf["tick_ms"]["mean"], "threads", json.dumps(perf["threads"]))
+
+
 def items(show):
     scene = "examples/program-items.scene.json"
     show.scene(scene, "inventário, espada equipada, flechas e construção", [8, 10, -8], [0, 0.5, 4])
@@ -759,14 +771,14 @@ def ice(show):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("demo", choices=["links", "programs", "ice", "sources", "controls", "flight", "reactions", "values", "melee", "shooting", "summons", "fields", "movement", "items", "cues", "scale", "forms", "npc", "senses", "mind", "life", "aim", "components", "smoke", "breakable"])
+    parser.add_argument("demo", choices=["links", "programs", "ice", "sources", "controls", "flight", "reactions", "values", "melee", "shooting", "summons", "fields", "movement", "items", "cues", "scale", "forms", "npc", "senses", "mind", "life", "aim", "components", "smoke", "breakable", "lod"])
     parser.add_argument("--binary", type=Path, default=ROOT / "target/debug/ignis")
     parser.add_argument("--pace", type=float, default=1.0)
     parser.add_argument("--check", action="store_true", help="no window; step the clock instead")
     args = parser.parse_args()
     show = Show(args.binary.resolve(), not args.check, args.pace)
     try:
-        {"links": links, "programs": programs, "ice": ice, "sources": sources, "controls": controls, "flight": flight, "reactions": reactions, "values": values, "melee": melee, "shooting": shooting, "summons": summons, "fields": fields, "movement": movement, "items": items, "cues": cues, "scale": scale, "forms": forms, "npc": npc, "senses": senses, "mind": mind, "life": life, "aim": aim, "components": components, "smoke": smoke, "breakable": breakable}[args.demo](show)
+        {"links": links, "programs": programs, "ice": ice, "sources": sources, "controls": controls, "flight": flight, "reactions": reactions, "values": values, "melee": melee, "shooting": shooting, "summons": summons, "fields": fields, "movement": movement, "items": items, "cues": cues, "scale": scale, "forms": forms, "npc": npc, "senses": senses, "mind": mind, "life": life, "aim": aim, "components": components, "smoke": smoke, "breakable": breakable, "lod": lod}[args.demo](show)
         print("fim", flush=True)
         if not args.check:
             time.sleep(3 * args.pace)

@@ -176,6 +176,11 @@ impl Registry {
             .expect("native command names are valid");
         r.command("ignis.threads", Arc::new(Threads))
             .expect("native command names are valid");
+        r.command(
+            "ignis.simulation_lod",
+            Arc::new(crate::simulation_lod::Inspect),
+        )
+        .expect("native command names are valid");
         r
     }
 }

@@ -3,7 +3,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
-pub const SCENE_VERSION: u32 = 147;
+pub const SCENE_VERSION: u32 = 148;
 pub const DIRECT_COLOR_SCENE_VERSION: u32 = 120;
 pub const FIXED_DT: f32 = 1.0 / 60.0;
 pub const MAX_ENTITIES: usize = 4096;
@@ -536,6 +536,9 @@ pub struct Scene {
     pub npc_generators: Vec<crate::generators::Config>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub faction_relations: Vec<crate::targeting::Relation>,
+    /// Scene 148: simulation level of detail by distance to observers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub simulation_lod: Option<crate::simulation_lod::Document>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub passages: Vec<crate::passages::Config>,
     #[serde(default)]
@@ -634,6 +637,9 @@ impl Scene {
         self.programs.validate(self)?;
         crate::components::validate_scene(self)?;
         crate::extensions::validate_scene(self)?;
+        if let Some(lod) = &self.simulation_lod {
+            lod.validate(self)?;
+        }
         if self.version < 105
             && self.meshes.assets.iter().any(|a| {
                 a.rig.as_ref().is_some_and(|r| {
@@ -1694,6 +1700,7 @@ impl RoomRecipe {
             npc_templates: Vec::new(),
             npc_generators: Vec::new(),
             faction_relations: Vec::new(),
+            simulation_lod: None,
             passages: Vec::new(),
             spatial_network: Default::default(),
             navigation_generation: None,
