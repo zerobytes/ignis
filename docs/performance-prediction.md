@@ -195,3 +195,44 @@ e de CPU (este só quando os dois relatórios vêm de builds otimizados) em
   console não entram.
 - Os consoles e as GPUs de PC usam APIs (GNM/AGC, D3D12, Vulkan) diferentes do
   Metal do host; a previsão assume o mesmo trabalho em todas.
+
+## Validação numa GPU de PC na nuvem
+
+`scripts/cloud_benchmark.sh` prepara uma máquina Linux com GPU NVIDIA alugada
+(RunPod, Vast.ai, Lambda e parecidas) e roda o mesmo benchmark sem janela: o
+renderer usa Vulkan sem superfície, desenhando em alvos fora da tela. O script
+instala as dependências (`build-essential`, `libvulkan1`, `vulkan-tools`),
+registra o ICD Vulkan da NVIDIA quando o contêiner não o traz, confere com
+`vulkaninfo` que a GPU aparece, instala o Rust, clona a Ignis (ou usa o
+checkout atual), compila em release sem áudio de dispositivo e roda
+`ignis benchmark` com as mesmas opções padrão do Mac. Ele recusa o resultado
+se o adaptador for o `llvmpipe` (Vulkan por software).
+
+```bash
+bash scripts/cloud_benchmark.sh --scene examples/house-e02.scene.json
+```
+
+Em contêineres, a GPU só expõe Vulkan com `NVIDIA_DRIVER_CAPABILITIES=all`
+(no RunPod, uma variável de ambiente do pod). Uma RTX 3070 ou 4060 Ti fica
+perto de um console atual; uma RTX 4090 mostra o teto do PC.
+
+Depois, traga o relatório de volta e compare com a previsão salva:
+
+```bash
+scp <usuário>@<máquina>:<relatório> assets/perf/baselines/
+./target/release/ignis calibrate \
+  --report assets/perf/baselines/house-e02-apple-m4-pro-20c-2026-12-14.json \
+  --measured assets/perf/baselines/<relatório da nuvem>.json
+```
+
+### Linhas de base
+
+`assets/perf/baselines/` guarda os relatórios medidos no Mac M4 Pro (20
+núcleos de GPU, build release) e as previsões feitas a partir deles para RTX
+4090, RTX 3070, RTX 4060 Ti, PS5 e Xbox Series X em 1080p e 1440p, para
+comparar com a primeira medição real:
+
+- `house-e02`: casa com muitas instâncias e caixas, limitada pela GPU
+  (sombreamento de pixels).
+- `world-boss-raid`: 600 jogadores e um chefe, limitada pela CPU (a fase
+  `actors` da simulação).
