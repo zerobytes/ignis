@@ -258,7 +258,9 @@ impl Frame {
                     if current.life != before.life || current.health != before.health {
                         flags |= LIFE;
                     }
-                    if current.appearance != before.appearance {
+                    if !Arc::ptr_eq(&current.appearance, &before.appearance)
+                        && current.appearance != before.appearance
+                    {
                         flags = ALL;
                     }
                     if flags != LIVE {
@@ -322,9 +324,9 @@ impl Frame {
             }
             for (axis, bit) in [X, Y, Z].into_iter().enumerate() {
                 if flags & bit != 0 {
-                    let value = i64::from(current.millimeters[axis])
+                    let value = centimeters(current.millimeters[axis])
                         - if flags & NEW == 0 {
-                            i64::from(before.unwrap().millimeters[axis])
+                            centimeters(before.unwrap().millimeters[axis])
                         } else {
                             0
                         };
@@ -376,7 +378,7 @@ impl Frame {
             var(&mut out, p.execution - prior);
             prior = p.execution;
             for value in p.millimeters {
-                signed(&mut out, i64::from(value));
+                signed(&mut out, centimeters(value));
             }
             out.extend_from_slice(&p.half_extent.to_le_bytes());
         }
@@ -438,7 +440,7 @@ impl Frame {
             var(&mut out, c.tick);
             var(&mut out, c.until - c.tick);
             for value in c.millimeters {
-                signed(&mut out, i64::from(value));
+                signed(&mut out, centimeters(value));
             }
         }
         if out.len() > MAX_FRAME_BYTES {
@@ -447,10 +449,15 @@ impl Frame {
         Ok(out)
     }
 }
+/// Positions travel in centimetres (protocol 11); frames keep millimetres
+/// rounded to whole centimetres.
+fn centimeters(millimeters: i32) -> i64 {
+    (f64::from(millimeters) / 10.).round() as i64
+}
 fn quantize(position: [f32; 3]) -> Result<[i32; 3]> {
     let mut out = [0; 3];
     for (q, value) in out.iter_mut().zip(position) {
-        let value = (f64::from(value) * 1000.).round();
+        let value = (f64::from(value) * 100.).round() * 10.;
         if !value.is_finite() || value < i32::MIN as f64 || value > i32::MAX as f64 {
             return Err(invalid("Object outside replicated coordinate domain"));
         }
@@ -739,7 +746,10 @@ impl Replica {
             };
             for (axis, bit) in [X, Y, Z].into_iter().enumerate() {
                 if flags & bit != 0 {
-                    let value = r.signed()?;
+                    let value = r
+                        .signed()?
+                        .checked_mul(10)
+                        .ok_or_else(|| invalid("Replica position overflow"))?;
                     let base = if flags & NEW == 0 {
                         i64::from(millimeters[axis])
                     } else {
@@ -829,8 +839,11 @@ impl Replica {
                 .ok_or_else(|| invalid("Projectile identity overflow"))?;
             let mut millimeters = [0; 3];
             for q in &mut millimeters {
-                *q = i32::try_from(r.signed()?)
-                    .map_err(|_| invalid("Projectile coordinate domain"))?;
+                *q = r
+                    .signed()?
+                    .checked_mul(10)
+                    .and_then(|v| i32::try_from(v).ok())
+                    .ok_or_else(|| invalid("Projectile coordinate domain"))?;
             }
             let half_extent = r.float()?;
             if !half_extent.is_finite() || half_extent <= 0. || half_extent > 1. {
@@ -960,7 +973,11 @@ impl Replica {
                 .ok_or_else(|| invalid("Cue time overflow"))?;
             let mut millimeters = [0; 3];
             for q in &mut millimeters {
-                *q = i32::try_from(r.signed()?).map_err(|_| invalid("Cue coordinate domain"))?;
+                *q = r
+                    .signed()?
+                    .checked_mul(10)
+                    .and_then(|v| i32::try_from(v).ok())
+                    .ok_or_else(|| invalid("Cue coordinate domain"))?;
             }
             cues.push(Cue {
                 sequence,

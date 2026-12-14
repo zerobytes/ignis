@@ -532,7 +532,7 @@ async fn frame_loop(
             if let Some(packet) = packet {
                 if packet.full {
                     if last_full.is_none_or(|at| at.elapsed() >= Duration::from_secs(1)) {
-                        wire::write_blob(&connection, 1, &packet.data).await?;
+                        wire::write_blob(&connection, 3, &packet.data).await?;
                         counters
                             .sent_bytes
                             .fetch_add(packet.data.len() as u64, Ordering::Relaxed);

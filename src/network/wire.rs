@@ -103,6 +103,26 @@ pub fn datagram(data: &[u8]) -> Result<Datagram> {
         _ => bail!("Invalid client datagram"),
     }
 }
+/// Deflate at its fastest level: full frames shrink to about a third.
+pub fn compress(data: &[u8]) -> Result<Vec<u8>> {
+    use std::io::Write;
+    let mut out = flate2::write::DeflateEncoder::new(
+        Vec::with_capacity(data.len() / 2),
+        flate2::Compression::fast(),
+    );
+    out.write_all(data)?;
+    Ok(out.finish()?)
+}
+/// Inflates a compressed full frame, refusing more than a frame's budget.
+pub fn decompress(data: &[u8]) -> Result<Vec<u8>> {
+    use std::io::Read;
+    let mut out = Vec::new();
+    flate2::read::DeflateDecoder::new(data)
+        .take(MAX_FRAME_BYTES as u64 + 1)
+        .read_to_end(&mut out)?;
+    ensure!(out.len() <= MAX_FRAME_BYTES, "Replica frame exceeds capacity");
+    Ok(out)
+}
 #[derive(Clone)]
 pub struct Packet {
     pub world: u64,
@@ -113,12 +133,18 @@ pub struct Packet {
 }
 impl Packet {
     pub(crate) fn new(frame: &Frame, base: Option<&Frame>) -> Result<Self> {
-        let data: bytes::Bytes = frame.encode(base)?.into();
-        let count = data.len().div_ceil(CHUNK);
+        let raw = frame.encode(base)?;
+        let count = raw.len().div_ceil(CHUNK);
         ensure!(
             count > 0 && count <= MAX_FRAME_BYTES.div_ceil(CHUNK),
             "Snapshot fragment budget"
         );
+        // A full frame goes compressed on its own reliable stream.
+        let data: bytes::Bytes = if base.is_some() {
+            raw.into()
+        } else {
+            compress(&raw)?.into()
+        };
         let fragments = if base.is_some() {
             data.chunks(CHUNK)
                 .enumerate()
@@ -310,7 +336,7 @@ impl Rate {
 pub async fn write_blob(connection: &quinn::Connection, kind: u8, bytes: &[u8]) -> Result<()> {
     let maximum = match kind {
         0 => super::content::MAX_BYTES,
-        1 => MAX_FRAME_BYTES,
+        1 | 3 => MAX_FRAME_BYTES,
         2 => crate::earthwork::mirror::MAX_FEED_BYTES + 64 * 1024,
         _ => bail!("Unknown public stream kind"),
     };
@@ -339,7 +365,7 @@ pub async fn read_blob(stream: &mut quinn::RecvStream) -> Result<(u8, Vec<u8>)> 
         tokio::time::timeout(DEADLINE, stream.read_exact(&mut head)).await??;
         let maximum = match head[0] {
             0 => super::content::MAX_BYTES,
-            1 => MAX_FRAME_BYTES,
+            1 | 3 => MAX_FRAME_BYTES,
             2 => crate::earthwork::mirror::MAX_FEED_BYTES + 64 * 1024,
             _ => bail!("Unknown public stream kind"),
         };
