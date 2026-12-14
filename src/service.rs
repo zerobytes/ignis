@@ -199,7 +199,6 @@ impl Service {
                 &state,
                 frame,
                 self.network_camera.as_ref(),
-                self.network_controls.held_input(),
             )
                 .is_ok()
             {
@@ -1079,7 +1078,6 @@ impl Service {
                     &state,
                     &mut frame,
                     self.network_camera.as_ref(),
-                    self.network_controls.held_input(),
                 ) {
                     self.network_frame = Some(frame);
                     return Err(error);
@@ -1186,8 +1184,9 @@ impl Service {
                 if let Ok(shared) = self.remote_state() {
                     let state = shared.lock().unwrap();
                     value["prediction"] = json!(state
-                        .predicted_offset(self.network_controls.held_input())
+                        .predicted_offset()
                         .map(|(actor, offset)| json!({"actor": actor, "offset": offset})));
+                    value["reconciliation"] = state.prediction.inspect();
                 }
                 value
             }

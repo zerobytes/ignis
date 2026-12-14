@@ -32,11 +32,10 @@ pub fn update(
     state: &State,
     frame: &mut RenderFrame,
     camera: Option<&Camera>,
-    held: Option<crate::physics::Input>,
 ) -> Result<()> {
-    let predicted = state.predicted_offset(held);
+    let predicted = state.predicted_offset();
     let place = |id: u64, p: [f32; 3]| match predicted {
-        Some((owner, d)) if owner == id => [p[0] + d[0], p[1], p[2] + d[2]],
+        Some((owner, d)) if owner == id => [p[0] + d[0], p[1] + d[1], p[2] + d[2]],
         _ => p,
     };
     let content = state

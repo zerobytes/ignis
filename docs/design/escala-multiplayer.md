@@ -263,6 +263,49 @@ Protocolo 12.
 
 Com isso, a raid fica em cerca de 8,5 KB/s por cliente, somando quadros e dono.
 
+### Item 7: predição com reconciliação (14 de dezembro de 2026)
+
+Em `network/prediction.rs`, só no cliente. O protocolo não muda.
+
+- **Histórico de entradas:** o cliente guarda cada movimento que manda, com a hora do envio, por
+  até 2 s.
+- **Reaplicação:**
+  - o ator do dono é desenhado na última posição autoritativa (o `OwnerView`);
+  - por cima dela, o cliente reaplica as entradas no trecho que o host ainda não viu: de um RTT
+    antes da chegada da vista até agora, no máximo 0,5 s, em passos de 1/60 s;
+  - a entrada em vigor em cada instante é a última enviada antes dele, enquanto estiver dentro do
+    prazo de 250 ms que o host também usa;
+  - a velocidade sai da locomoção do dono (andar, furtivo, correr).
+- **Colisão:**
+  - cada passo desliza contra as caixas fixas do quadro replicado: cada eixo anda se não entrar
+    numa parede;
+  - caixas cujo topo fica até 0,3 m acima dos pés contam como chão ou degrau;
+  - antes, a extrapolação de até 0,2 s atravessava a parede e voltava no quadro seguinte.
+- **Correção:**
+  - quando chega uma vista nova, a diferença entre o que estava desenhado e a nova reaplicação vira
+    uma correção de tela, que some em cerca de 0,1 s;
+  - acima de 2 m, o ator salta direto para a posição nova.
+- **Inspeção:** `inspect_multiplayer_client` mostra `reconciliation`:
+  - correções e saltos;
+  - erro médio e máximo;
+  - RTT;
+  - entradas guardadas.
+
+Teste com host em tempo real e cliente QUIC local (RTT ≈ 1 ms):
+
+- O jogador corre 2 s contra uma parede, desliza 1 s ao longo dela e para.
+- **Erro:** 51 correções, com erro médio de 10 cm, máximo de 72 cm (nas trocas de entrada) e
+  nenhum salto.
+- **Parede:** a posição desenhada mais avançada foi x = 3,454, contra a face da parede menos meia
+  largura em 3,45, então o previsto não entra na parede.
+
+Ainda falta:
+
+- colisão com terreno e malhas, porque o cliente só conhece as caixas fixas replicadas;
+- aceleração do controlador: o cliente usa a velocidade direto, e isso explica o erro máximo nas
+  trocas;
+- latência simulada para medir com RTT de WAN.
+
 Medir sem rede pelo MCP tem uma ressalva: em modo contínuo (host ligado), a resposta de `step`
 traz o `snapshot` inteiro em JSON, e isso custa mais que o tick.
 
