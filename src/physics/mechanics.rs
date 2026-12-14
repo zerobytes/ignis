@@ -11,7 +11,7 @@ use glam::Vec3;
 use std::sync::Arc;
 
 #[path = "mechanics_collision.rs"]
-mod collision;
+pub(crate) mod collision;
 #[path = "mechanics_flight.rs"]
 mod flight;
 #[path = "mechanics_links.rs"]
@@ -50,6 +50,9 @@ pub(crate) struct Body {
     /// Inside earthwork water (reported as one more medium).
     #[serde(default)]
     water: bool,
+    /// Belt surface speed, m/s along the template's belt axis.
+    #[serde(default)]
+    pub(super) belt: f32,
     fuse_fired: bool,
     resting: bool,
     stuck: Option<Stuck>,
@@ -117,6 +120,8 @@ pub(crate) struct Runtime {
     /// Pairs that must not touch (holder and held, assembly parts); rebuilt each tick.
     #[serde(skip)]
     pub contact_filter: ContactFilter,
+    /// Belt colliders this tick: axis in the body's frame and speed.
+    pub belts: std::collections::HashMap<ColliderHandle, (Vec3, f32)>,
     /// Guided flight of point bodies thrown by programs, by body ID.
     #[serde(default)]
     pub flights: std::collections::BTreeMap<String, Flight>,
@@ -383,6 +388,7 @@ impl Simulation {
             age: 0,
             media: 0,
             water: false,
+            belt: 0.,
             fuse_fired: false,
             resting: false,
             stuck: None,
@@ -419,6 +425,15 @@ impl Simulation {
         let shape = match t.shape {
             m::Shape::Sphere { radius } => ColliderBuilder::ball(radius),
             m::Shape::Box { half_extents: h } => ColliderBuilder::cuboid(h[0], h[1], h[2]),
+            m::Shape::Cylinder {
+                radius,
+                half_height,
+            } => ColliderBuilder::cylinder(half_height, radius),
+        };
+        let shape = if t.belt.is_some() {
+            shape.active_hooks(ActiveHooks::MODIFY_SOLVER_CONTACTS)
+        } else {
+            shape
         };
         let collider = self.colliders.insert_with_parent(
             shape
@@ -592,6 +607,14 @@ impl Simulation {
                 r.rope_index(rope).is_some() || r.link_index(rope).is_some()
             }
             Action::Release { rope, .. } => r.rope_index(rope).is_some(),
+            Action::Drive { link, .. } => r.link_index(link).is_some_and(|i| {
+                r.links[i].joint.is_some()
+                    && r.document.link_templates[r.links[i].template].motor.is_some()
+            }),
+            Action::Belt { body, .. } => r.body_index(body).is_some_and(|i| {
+                r.bodies[i].handle.is_some()
+                    && r.document.body_templates[r.bodies[i].template].belt.is_some()
+            }),
             Action::Remove { id } => r.body_index(id).is_some() || r.rope_index(id).is_some(),
             Action::Impulse { body, .. } => {
                 r.body_index(body)
@@ -709,6 +732,25 @@ impl Simulation {
                     }
                     if let Some(i) = self.mechanics.link_index(&rope) {
                         self.mechanics.links[i].reel = speed;
+                    }
+                }
+                Action::Drive {
+                    link,
+                    position,
+                    velocity,
+                } => {
+                    if let Some(i) = self.mechanics.link_index(&link) {
+                        let l = &mut self.mechanics.links[i];
+                        l.drive = (position.is_some() || velocity.is_some())
+                            .then_some((position, velocity));
+                        if position.is_none() || velocity.is_none() {
+                            l.commanded = None;
+                        }
+                    }
+                }
+                Action::Belt { body, speed } => {
+                    if let Some(i) = self.mechanics.body_index(&body) {
+                        self.mechanics.bodies[i].belt = speed;
                     }
                 }
                 Action::Release { rope, end: which } => {
@@ -843,6 +885,17 @@ impl Simulation {
         }
         self.links_before_step(dt);
         self.update_contact_filter();
+        let doc = &self.mechanics.document;
+        self.mechanics.belts = self
+            .mechanics
+            .bodies
+            .iter()
+            .filter(|b| !b.remove)
+            .filter_map(|b| {
+                let belt = doc.body_templates[b.template].belt?;
+                Some((b.collider?, (Vec3::from(belt.axis).normalize(), b.belt)))
+            })
+            .collect();
         self.solve_ropes(dt, document.rope_substeps as usize);
         self.slide_attachments(dt);
         // Velocity entering the Rapier step: impacts are changes the step adds beyond gravity.
@@ -1611,6 +1664,54 @@ impl Simulation {
         self.links_removed(tick, &removed);
     }
 
+    /// Rigid mechanics bodies drawn as meshes that turn with them: one asset
+    /// per body template, built to its shape.
+    pub(crate) fn mechanics_meshes(
+        &self,
+        base: &crate::meshes::Document,
+    ) -> Option<crate::meshes::Document> {
+        if !self.mechanics.is_active()
+            || !self
+                .mechanics
+                .bodies
+                .iter()
+                .any(|b| !b.remove && b.handle.is_some())
+        {
+            return None;
+        }
+        let document = &self.mechanics.document;
+        let mut out = base.clone();
+        let asset = |t: usize| format!("mechanics/{t}");
+        for (t, template) in document.body_templates.iter().enumerate() {
+            let (geometry, shading) = shape_geometry(template.shape);
+            out.assets.push(crate::meshes::Asset {
+                id: asset(t),
+                geometry: Arc::new(geometry),
+                shading,
+                material: Default::default(),
+                rig: None,
+                clips: vec![],
+            });
+        }
+        for b in self.mechanics.bodies.iter().filter(|b| !b.remove) {
+            let Some(body) = b.handle.and_then(|h| self.bodies.get(h)) else {
+                continue;
+            };
+            let r = body.rotation();
+            out.instances.push(crate::meshes::Instance {
+                id: format!("mechanics:{}", b.id),
+                asset: asset(b.template),
+                position: v3(body.translation()).to_array(),
+                rotation: [r.i, r.j, r.k, r.w],
+                scale: 1.,
+                color: document.body_templates[b.template].color,
+                playback: None,
+                attachment: None,
+            });
+        }
+        Some(out)
+    }
+
     pub(crate) fn mechanics_boxes(&self, out: &mut Vec<crate::render::RenderBox>) {
         if !self.mechanics.is_active() {
             return;
@@ -1638,6 +1739,10 @@ impl Simulation {
         }
         for b in &self.mechanics.bodies {
             let t = &document.body_templates[b.template];
+            if b.handle.is_some() {
+                // Rigid bodies are drawn as meshes that turn with them.
+                continue;
+            }
             // Boxes have no rotation in the renderer: an elongated rigid box is drawn
             // as cubes along its turned long axis (sticks, rods, blades).
             if let (Some(h), m::Shape::Box { half_extents }) = (b.handle, t.shape) {
@@ -1797,4 +1902,100 @@ fn point_inverse_mass(body: &RigidBody, offset: Vec3) -> glam::Mat3 {
         Vec3::new(r.y, -r.x, 0.),
     );
     glam::Mat3::from_diagonal(Vec3::new(m.x, m.y, m.z)) + skew.transpose() * inertia * skew
+}
+
+/// Triangles of a body shape in its own frame (cylinders about Y).
+fn shape_geometry(shape: m::Shape) -> (crate::meshes::Geometry, crate::meshes::Shading) {
+    use std::f32::consts::TAU;
+    let mut positions: Vec<[f32; 3]> = Vec::new();
+    let mut triangles: Vec<[u32; 3]> = Vec::new();
+    let shading = match shape {
+        m::Shape::Box { half_extents: h } => {
+            // Four corners per face so each face keeps its own normal.
+            let faces: [([f32; 3], [f32; 3], [f32; 3]); 6] = [
+                ([1., 0., 0.], [0., 1., 0.], [0., 0., 1.]),
+                ([-1., 0., 0.], [0., 0., 1.], [0., 1., 0.]),
+                ([0., 1., 0.], [0., 0., 1.], [1., 0., 0.]),
+                ([0., -1., 0.], [1., 0., 0.], [0., 0., 1.]),
+                ([0., 0., 1.], [1., 0., 0.], [0., 1., 0.]),
+                ([0., 0., -1.], [0., 1., 0.], [1., 0., 0.]),
+            ];
+            for (n, u, v) in faces {
+                let base = positions.len() as u32;
+                for (a, b) in [(-1., -1.), (1., -1.), (1., 1.), (-1., 1.)] {
+                    positions.push(std::array::from_fn(|i| (n[i] + u[i] * a + v[i] * b) * h[i]));
+                }
+                triangles.push([base, base + 1, base + 2]);
+                triangles.push([base, base + 2, base + 3]);
+            }
+            crate::meshes::Shading::Flat
+        }
+        m::Shape::Cylinder {
+            radius,
+            half_height,
+        } => {
+            const SIDES: u32 = 24;
+            let ring = |y: f32| {
+                (0..SIDES).map(move |k| {
+                    let a = k as f32 / SIDES as f32 * TAU;
+                    [radius * a.cos(), y, radius * a.sin()]
+                })
+            };
+            // Caps (own vertices), then the side.
+            for (y, up) in [(half_height, true), (-half_height, false)] {
+                let centre = positions.len() as u32;
+                positions.push([0., y, 0.]);
+                positions.extend(ring(y));
+                for k in 0..SIDES {
+                    let (a, b) = (centre + 1 + k, centre + 1 + (k + 1) % SIDES);
+                    triangles.push(if up { [centre, b, a] } else { [centre, a, b] });
+                }
+            }
+            for k in 0..SIDES {
+                let base = positions.len() as u32;
+                let a = k as f32 / SIDES as f32 * TAU;
+                let b = (k + 1) as f32 / SIDES as f32 * TAU;
+                for (angle, y) in [(a, -half_height), (b, -half_height), (b, half_height), (a, half_height)] {
+                    positions.push([radius * angle.cos(), y, radius * angle.sin()]);
+                }
+                triangles.push([base, base + 2, base + 1]);
+                triangles.push([base, base + 3, base + 2]);
+            }
+            crate::meshes::Shading::Flat
+        }
+        m::Shape::Sphere { radius } => {
+            const RINGS: u32 = 8;
+            const SEGMENTS: u32 = 16;
+            for r in 0..=RINGS {
+                let phi = r as f32 / RINGS as f32 * std::f32::consts::PI;
+                for s in 0..SEGMENTS {
+                    let theta = s as f32 / SEGMENTS as f32 * TAU;
+                    positions.push([
+                        radius * phi.sin() * theta.cos(),
+                        radius * phi.cos(),
+                        radius * phi.sin() * theta.sin(),
+                    ]);
+                }
+            }
+            for r in 0..RINGS {
+                for s in 0..SEGMENTS {
+                    let a = r * SEGMENTS + s;
+                    let b = r * SEGMENTS + (s + 1) % SEGMENTS;
+                    let (c, d) = (a + SEGMENTS, b + SEGMENTS);
+                    triangles.push([a, b, d]);
+                    triangles.push([a, d, c]);
+                }
+            }
+            crate::meshes::Shading::Smooth
+        }
+    };
+    (
+        crate::meshes::Geometry {
+            positions,
+            triangles,
+            material_coordinates: None,
+            material_edge: None,
+        },
+        shading,
+    )
 }

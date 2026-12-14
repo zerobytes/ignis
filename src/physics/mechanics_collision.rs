@@ -3,7 +3,7 @@
 //! what it holds, the parts of an assembly that declares no self-collision).
 use super::*;
 use crate::mechanics::links::{BODY_GROUP, Collision, DEFAULT_GROUP};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// Colliders that must not touch, as ordered pairs.
 #[derive(Default, Clone)]
@@ -31,6 +31,70 @@ impl ContactFilter {
 impl PhysicsHooks for ContactFilter {
     fn filter_contact_pair(&self, c: &PairFilterContext) -> Option<SolverFlags> {
         (!self.excludes(c.collider1, c.collider2)).then(SolverFlags::default)
+    }
+}
+
+/// Contact rules for one physics step: excluded pairs, belts driving what
+/// they touch, and the friction of the earthwork material under a contact.
+pub(crate) struct Hooks<'a> {
+    pub filter: &'a ContactFilter,
+    /// Belt colliders: axis in the body's frame and surface speed, m/s.
+    pub belts: &'a HashMap<ColliderHandle, (Vec3, f32)>,
+    pub ground: Option<(
+        RigidBodyHandle,
+        &'a [crate::earthwork::Grid],
+        &'a [crate::earthwork::Material],
+    )>,
+}
+
+impl PhysicsHooks for Hooks<'_> {
+    fn filter_contact_pair(&self, c: &PairFilterContext) -> Option<SolverFlags> {
+        self.filter.filter_contact_pair(c)
+    }
+
+    fn modify_solver_contacts(&self, c: &mut ContactModificationContext) {
+        if let Some((ground, grids, materials)) = self.ground {
+            let other = if c.rigid_body1 == Some(ground) {
+                Some(c.collider2)
+            } else if c.rigid_body2 == Some(ground) {
+                Some(c.collider1)
+            } else {
+                None
+            };
+            if let Some(other) = other.and_then(|h| c.colliders.get(h)) {
+                let own = other.friction();
+                for contact in c.solver_contacts.iter_mut() {
+                    let p = contact.point;
+                    if let Some(f) = grids
+                        .iter()
+                        .find_map(|g| g.top_material(p.x, p.z))
+                        .and_then(|m| materials.get(m as usize)?.friction)
+                    {
+                        contact.friction = f.min(own);
+                    }
+                }
+            }
+        }
+        if self.belts.is_empty() {
+            return;
+        }
+        let normal = Vec3::new(c.normal.x, c.normal.y, c.normal.z);
+        // The desired relative tangent velocity is the first collider's
+        // surface relative to the second's.
+        for (h, sign) in [(c.collider1, 1.), (c.collider2, -1.)] {
+            let Some(&(axis, speed)) = self.belts.get(&h) else {
+                continue;
+            };
+            let Some(body) = c.colliders.get(h).and_then(|k| c.bodies.get(k.parent()?)) else {
+                continue;
+            };
+            let r = body.rotation();
+            let world = v3(&(r * na(axis)));
+            let along = (world - normal * world.dot(normal)).normalize_or_zero() * speed * sign;
+            for contact in c.solver_contacts.iter_mut() {
+                contact.tangent_velocity += na(along);
+            }
+        }
     }
 }
 
