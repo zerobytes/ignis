@@ -611,6 +611,10 @@ pub struct Renderer {
     procedural_uploads: u64,
     shadow_cache: Option<ShadowCache>,
     shadow_cache_hits: u64,
+    /// Static caster identity of the source frame while plant representations
+    /// substitute detail levels: a level swap must not redraw cached shadows.
+    shadow_source_generation: Option<u64>,
+    procedural_digest: Option<u64>,
     shadow_renders: u64,
     shadow_dynamic_passes: u64,
     shadow_cache_enabled: bool,
@@ -1239,6 +1243,8 @@ impl Renderer {
             procedural_uploads: 0,
             shadow_cache: None,
             shadow_cache_hits: 0,
+            shadow_source_generation: None,
+            procedural_digest: None,
             shadow_renders: 0,
             shadow_dynamic_passes: 0,
             shadow_cache_enabled: !std::env::var("IGNIS_SHADOW_CACHE").is_ok_and(|v| v == "0"),
@@ -1557,7 +1563,12 @@ impl Renderer {
         anyhow::ensure!(width > 0 && height > 0, "Viewport cannot be empty");
         if let Some(mut plants) = self.plant_representations.take() {
             let prepared = plants.prepare(scene, height).map_err(|e|anyhow::anyhow!(e.message));
+            // Cached shadows keep whichever level a tree had when they were drawn;
+            // they are redrawn when the authored scene or shared geometry changes.
+            self.shadow_source_generation = prepared.as_ref().ok().filter(|s|**s).map(|_|
+                scene.meshes.static_generation.rotate_left(32) ^ scene.meshes.geometry_generation);
             let result = prepared.and_then(|selected|self.draw(if selected {plants.frame.as_ref().unwrap()}else{scene},view,width,height));
+            self.shadow_source_generation = None;
             self.plant_representations = Some(plants);
             return result;
         }
@@ -1944,7 +1955,18 @@ impl Renderer {
             }
             self.queue
                 .write_buffer(&self.procedural_buffer, 0, procedural_bytes);
-            self.procedural_uploads += 1;
+            // Cached shadows depend on material content, not on how often an
+            // equal table is re-sent (plant levels reshuffle the list per view).
+            let digest = {
+                use std::hash::{Hash, Hasher};
+                let mut h = std::collections::hash_map::DefaultHasher::new();
+                procedural_bytes.hash(&mut h);
+                h.finish()
+            };
+            if self.procedural_digest != Some(digest) {
+                self.procedural_digest = Some(digest);
+                self.procedural_uploads += 1;
+            }
             if self.material_cache.as_ref() != Some(&material_table) {
                 self.queue.write_buffer(&self.material_buffer, 0, bytes);
                 self.material_cache = Some(material_table);
@@ -2417,8 +2439,14 @@ impl Renderer {
                 .to_cols_array()
                 .map(f32::to_bits),
             resolution,
-            instances: self.instanced.shadow_revision,
-            materials: self.procedural_uploads,
+            instances: self.shadow_source_generation.unwrap_or(self.instanced.shadow_revision),
+            // With plant levels substituted the material list is reshuffled per
+            // view; the authored generation already covers material edits.
+            materials: if self.shadow_source_generation.is_some() {
+                0
+            } else {
+                self.procedural_uploads
+            },
         };
         // Reuse only ordinary raster input. Specialized view-dependent/GPU
         // geometry keeps rendering its shadow until it supplies an invalidation
@@ -2430,7 +2458,6 @@ impl Renderer {
                 .iter()
                 .all(|c| c.color.is_none() && c.geometric.is_none())
             && self.surface_field.is_none()
-            && self.planet_grass.is_none()
             && self.object_impostor.is_none()
             && !self.instanced.has_microgeometry()
             && scene.planet_air.is_none()
@@ -2470,7 +2497,11 @@ impl Renderer {
                         depth_or_array_layers: 1,
                     },
                 );
-                if !self.visibility.box_shadow.is_empty() || self.instanced.has_dynamic_shadows() {
+                // Planet grass sways and changes level: it is a movable caster.
+                if !self.visibility.box_shadow.is_empty()
+                    || self.instanced.has_dynamic_shadows()
+                    || self.planet_grass.is_some()
+                {
                     self.shadow_dynamic_passes += 1;
                     self.encode_shadow_pass(&mut encoder, ShadowPhase::Dynamic);
                 }
@@ -2720,11 +2751,11 @@ impl Renderer {
             &self.distant_buffer,
             &self.distant_index_buffer,
         );
+        if !static_only && let Some((_, _, field)) = &self.planet_grass {
+            field.draw(&mut pass, &self.shadow_bind_group, true);
+        }
         if matches!(phase, ShadowPhase::Complete) {
             if let Some(field) = &self.surface_field {
-                field.draw(&mut pass, &self.shadow_bind_group, true);
-            }
-            if let Some((_, _, field)) = &self.planet_grass {
                 field.draw(&mut pass, &self.shadow_bind_group, true);
             }
             if let Some(objects) = &self.object_impostor {
