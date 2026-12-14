@@ -95,3 +95,11 @@ por fio) sobre ele mesmo e sobre a pele.
   abre para fora mas não entra no corpo. Não há colisão entre fios.
 - Barba curta (por fazer) ainda não fica boa como fio; deve virar uma sombra
   na pele.
+
+## Arquivo da cena
+
+A cena guarda a receita de cada penteado (`Scene.grooms`: asset, corpo,
+`Groom` e o material atual), não os fios. Ao abrir o arquivo, os fios são
+gerados de novo a partir do corpo; o resultado é o mesmo porque o penteado
+tem semente. Cinco cabeças com cabelo, barba, sobrancelhas e cílios passaram
+de 1,8 GB para os 110 MB dos corpos. Requer cena 152.

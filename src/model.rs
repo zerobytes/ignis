@@ -3,7 +3,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
-pub const SCENE_VERSION: u32 = 151;
+pub const SCENE_VERSION: u32 = 152;
 /// Scene version that adds entity density.
 pub const DENSITY_VERSION: u32 = 150;
 pub const DIRECT_COLOR_SCENE_VERSION: u32 = 120;
@@ -487,6 +487,9 @@ pub struct Scene {
     /// Rock massif recipes; their meshes are rebuilt from these on load.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub massifs: Vec<crate::massif::Massif>,
+    /// Hair and fur recipes; their strand meshes are regrown from these on load.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub grooms: Vec<crate::creature::groom::Recipe>,
     /// Ground made of material columns that tools dig, dump and push. Empty by default.
     #[serde(default, skip_serializing_if = "crate::earthwork::document_empty")]
     pub earthwork: std::sync::Arc<crate::earthwork::Document>,
@@ -613,6 +616,7 @@ impl Scene {
             ));
         }
         self.validate_inner(true)?;
+        crate::creature::groom::validate_scene(self)?;
         if self.version < DENSITY_VERSION && self.entities.iter().any(|e| e.density.is_some()) {
             return Err(invalid(format!("Entity density requires scene{DENSITY_VERSION}")));
         }
@@ -1724,6 +1728,7 @@ impl RoomRecipe {
             spatial_network: Default::default(),
             navigation_generation: None,
             massifs: Vec::new(),
+            grooms: Vec::new(),
             earthwork: Default::default(),
             extensions: Default::default(),
             version: SCENE_VERSION,

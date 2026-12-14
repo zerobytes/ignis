@@ -11,6 +11,8 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
 pub const MAX_STRANDS: u32 = 60_000;
+/// Scenes that store groom recipes instead of their strand meshes.
+pub const SCENE_VERSION: u32 = 152;
 pub const MAX_SEGMENTS: u8 = 64;
 
 /// A half-space: points with `(p - anchor) · normal >= 0` are inside.
@@ -822,4 +824,81 @@ fn curled(groom: &Groom, r: &Root, line: &[Vec3], rng: &mut Rng) -> Vec<Vec3> {
         out.push(line[i] + offset);
     }
     out
+}
+
+/// A groom as a scene stores it: the strands are regrown from the body on
+/// load, so files hold a few hundred bytes instead of the strand mesh.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Recipe {
+    pub asset: String,
+    pub body: String,
+    pub groom: Groom,
+    /// The material the asset had when saved (it may have been edited).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub material: Option<Material>,
+}
+
+pub(crate) fn validate_scene(scene: &crate::model::Scene) -> Result<()> {
+    if scene.grooms.is_empty() {
+        return Ok(());
+    }
+    if scene.version < SCENE_VERSION {
+        return Err(invalid(format!(
+            "Groom recipes require scene{SCENE_VERSION} or newer"
+        )));
+    }
+    let mut ids = std::collections::BTreeSet::new();
+    for r in &scene.grooms {
+        r.groom.validate()?;
+        if let Some(m) = &r.material {
+            m.validate()?;
+        }
+        if !ids.insert(r.asset.as_str()) {
+            return Err(invalid(format!("Duplicate groom recipe {}", r.asset)));
+        }
+    }
+    Ok(())
+}
+
+/// Regrows every recipe whose strand asset is missing (a loaded file).
+pub(crate) fn materialize(scene: &mut crate::model::Scene) -> Result<()> {
+    let recipes = scene.grooms.clone();
+    for r in &recipes {
+        if scene.meshes.assets.iter().any(|a| a.id == r.asset) {
+            continue;
+        }
+        let body = scene
+            .meshes
+            .assets
+            .iter()
+            .find(|a| a.id == r.body)
+            .ok_or_else(|| invalid(format!("Groom {} needs body asset {}", r.asset, r.body)))?;
+        let (mut asset, _) = grow(body, &r.asset, &r.groom)?;
+        if let Some(m) = &r.material {
+            asset.material = m.clone();
+        }
+        scene.meshes.assets.push(asset);
+    }
+    Ok(())
+}
+
+/// The scene as written to a file: groom strands are left out and their
+/// recipes keep the current material. Recipes whose asset was removed are
+/// dropped. None when the scene stores no recipe.
+pub(crate) fn without_outputs(scene: &crate::model::Scene) -> Option<crate::model::Scene> {
+    if scene.grooms.is_empty() {
+        return None;
+    }
+    let mut copy = scene.clone();
+    copy.grooms.retain(|r| scene.meshes.assets.iter().any(|a| a.id == r.asset));
+    for r in &mut copy.grooms {
+        if let Some(a) = scene.meshes.assets.iter().find(|a| a.id == r.asset) {
+            r.material = Some(a.material.clone());
+        }
+    }
+    let stored: std::collections::BTreeSet<String> =
+        copy.grooms.iter().map(|r| r.asset.clone()).collect();
+    copy.meshes.assets.retain(|a| !stored.contains(&a.id));
+    Some(copy)
 }
