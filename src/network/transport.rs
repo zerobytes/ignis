@@ -43,6 +43,8 @@ pub struct Counters {
     pub accepted: AtomicU64,
     pub closed: AtomicU64,
     pub sent_bytes: AtomicU64,
+    /// Earthwork feed bytes (also counted in `sent_bytes`).
+    pub ground_bytes: AtomicU64,
     pub received_bytes: AtomicU64,
     pub full_frames: AtomicU64,
     pub delta_frames: AtomicU64,
@@ -388,12 +390,103 @@ async fn session(
 async fn snapshots(
     connection: Connection,
     link: Arc<Link>,
-    mut frames: watch::Receiver<Option<Arc<Frame>>>,
+    frames: watch::Receiver<Option<Arc<Frame>>>,
     counters: Arc<Counters>,
     hub: Arc<Mutex<wire::Hub>>,
     content: bytes::Bytes,
 ) -> Result<()> {
     wire::write_blob(&connection, 0, &content).await?;
+    let ground = ground(connection.clone(), frames.clone(), counters.clone());
+    let frames = frame_loop(connection, link, frames, counters, hub);
+    tokio::select! {r=ground=>r,r=frames=>r}
+}
+/// Earthwork chunks the client does not hold yet on reliable streams: water
+/// at most five times a second, a chunk's ground at most once a second
+/// (erosion wears it a little all the time); a large backlog goes in
+/// budgeted parts.
+async fn ground(
+    connection: Connection,
+    mut frames: watch::Receiver<Option<Arc<Frame>>>,
+    counters: Arc<Counters>,
+) -> Result<()> {
+    use crate::earthwork::mirror::{Feed, MAX_FEED_BYTES};
+    // Per chunk: revisions sent and when its ground was last sent.
+    let mut sent = std::collections::HashMap::<(u16, u32), (u64, u64, Instant)>::new();
+    let ground_every = Duration::from_secs(1);
+    loop {
+        let frame = frames.borrow_and_update().clone();
+        let mut deferred = false;
+        if let Some(frame) = frame {
+            let mut chunks = Vec::new();
+            let mut bytes = 0;
+            let now = Instant::now();
+            for (key, state) in frame.ground.iter() {
+                let held = sent.get(key).copied();
+                let ground = held.is_none_or(|(g, _, at)| {
+                    g != state.ground_revision && now.duration_since(at) >= ground_every
+                });
+                let water = held.is_none_or(|(_, w, _)| w != state.water_revision);
+                deferred |= !ground && held.is_some_and(|(g, ..)| g != state.ground_revision);
+                if !ground && !water {
+                    continue;
+                }
+                let mut part = (**state).clone();
+                if !ground {
+                    // Keep the held ground; send only the water.
+                    part.ground_revision = 0;
+                    part.ground = None;
+                }
+                if !water {
+                    part.water_revision = 0;
+                    part.water = None;
+                }
+                if bytes + part.bytes() > MAX_FEED_BYTES && !chunks.is_empty() {
+                    deferred = true;
+                    break;
+                }
+                bytes += part.bytes();
+                let entry = sent.entry(*key).or_insert((0, 0, now));
+                if ground {
+                    (entry.0, entry.2) = (state.ground_revision, now);
+                }
+                if water {
+                    entry.1 = state.water_revision;
+                }
+                chunks.push(part);
+            }
+            if !chunks.is_empty() {
+                let data = Feed {
+                    world: frame.world,
+                    chunks,
+                }
+                .encode()?;
+                wire::write_blob(&connection, 2, &data).await?;
+                counters
+                    .sent_bytes
+                    .fetch_add(data.len() as u64, Ordering::Relaxed);
+                counters
+                    .ground_bytes
+                    .fetch_add(data.len() as u64, Ordering::Relaxed);
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        // Held-back ground still goes out while the host is paused.
+        if deferred {
+            if let Ok(changed) = tokio::time::timeout(ground_every, frames.changed()).await {
+                changed?;
+            }
+        } else {
+            frames.changed().await?;
+        }
+    }
+}
+async fn frame_loop(
+    connection: Connection,
+    link: Arc<Link>,
+    mut frames: watch::Receiver<Option<Arc<Frame>>>,
+    counters: Arc<Counters>,
+    hub: Arc<Mutex<wire::Hub>>,
+) -> Result<()> {
     let mut last_full = None::<Instant>;
     loop {
         let frame = frames.borrow_and_update().clone();

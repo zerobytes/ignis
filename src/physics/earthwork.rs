@@ -1,29 +1,15 @@
 //! Earthwork sites inside the simulation: the column grids, one height-field
 //! collider per chunk, and chunk meshes rebuilt only where the ground changed.
 use super::Simulation;
-use crate::earthwork::{self as e, Document, Grid};
+use crate::earthwork::{
+    self as e, Document, Grid,
+    drawn::{ChunkMesh, WaterMesh},
+};
 use rapier3d::na::DMatrix;
 use rapier3d::prelude::*;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::sync::Arc;
-
-/// One chunk's triangles, shared with the renderer until the chunk changes;
-/// the revision tells the renderer when to upload again.
-#[derive(Default, Clone)]
-pub(crate) struct ChunkMesh {
-    pub revision: u64,
-    /// Full detail, then every 2nd, 4th and 8th column, each built the first
-    /// time a view needs it.
-    pub levels: [std::sync::OnceLock<Arc<Vec<crate::render::Vertex>>>; LEVELS],
-    pub centre: glam::Vec3,
-    pub radius: f32,
-}
-
-static NEXT_REVISION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-const LEVELS: usize = 4;
-/// Columns across the full-detail distance; each level doubles it.
-const DETAIL_COLUMNS: f32 = 40.;
 
 #[derive(Default)]
 pub(crate) struct Runtime {
@@ -38,7 +24,6 @@ pub(crate) struct Runtime {
     pub settled: usize,
     pub rebuilt: usize,
     pub rebuilt_total: u64,
-    revision: u64,
     /// Tick each sleeping stone was first seen asleep, by stone ID.
     resting_since: std::collections::HashMap<u64, u64>,
     pub absorbed: usize,
@@ -97,13 +82,6 @@ struct ToolState {
     load: Vec<f32>,
     last: Option<glam::Vec3>,
     attached: bool,
-}
-
-#[derive(Default, Clone)]
-struct WaterMesh {
-    revision: u64,
-    centre: glam::Vec3,
-    vertices: Arc<Vec<crate::render::Vertex>>,
 }
 
 impl Runtime {
@@ -325,33 +303,7 @@ impl Simulation {
 
     /// Starts a new drawn mesh for chunk `c` of site `s` (built lazily).
     fn new_chunk_mesh(&mut self, s: usize, c: usize) {
-        let grid = &self.earthwork.grids[s];
-        let (cx, cz) = (c % grid.chunks_x, c / grid.chunks_x);
-        let (x0, x1, z0, z1, heights) = e::chunk_heights(grid, cx, cz);
-        let (low, high) = heights
-            .iter()
-            .fold((f32::MAX, f32::MIN), |(a, b), &h| (a.min(h), b.max(h)));
-        let lo = grid.origin
-            + glam::Vec3::new(
-                (x0 as f32 + 0.5) * grid.cell,
-                low,
-                (z0 as f32 + 0.5) * grid.cell,
-            );
-        let hi = grid.origin
-            + glam::Vec3::new(
-                (x1 as f32 - 0.5) * grid.cell,
-                high,
-                (z1 as f32 - 0.5) * grid.cell,
-            );
-        // Unique across simulations: a reset must not reuse the revision a
-        // renderer already holds for this chunk.
-        self.earthwork.revision = NEXT_REVISION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        self.earthwork.meshes[s][c] = ChunkMesh {
-            revision: self.earthwork.revision,
-            levels: Default::default(),
-            centre: (lo + hi) * 0.5,
-            radius: (hi - lo).length() * 0.5,
-        };
+        self.earthwork.meshes[s][c] = ChunkMesh::new(&self.earthwork.grids[s], c);
     }
 
     pub(crate) fn save_earthwork(&self) -> Option<Saved> {
@@ -685,18 +637,8 @@ impl Simulation {
                 if !grid.water.stale[c] {
                     continue;
                 }
-                let (cx, cz) = (c % grid.chunks_x, c / grid.chunks_x);
-                let vertices = e::water::chunk_vertices(grid, cx, cz, &params);
-                e::water::mark_meshed(grid, cx, cz);
-                let centre = vertices
-                    .iter()
-                    .fold(glam::Vec3::ZERO, |a, v| a + glam::Vec3::from(v.position))
-                    / vertices.len().max(1) as f32;
-                self.earthwork.water_meshes[s][c] = WaterMesh {
-                    revision: NEXT_REVISION.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
-                    centre,
-                    vertices: Arc::new(vertices),
-                };
+                self.earthwork.water_meshes[s][c] = WaterMesh::new(grid, c, &params);
+                e::water::mark_meshed(grid, c % grid.chunks_x, c / grid.chunks_x);
                 rebuilt += 1;
             }
         }
@@ -862,51 +804,23 @@ impl Simulation {
         eye: glam::Vec3,
         out: &mut Vec<crate::render_earthwork::Chunk>,
     ) {
-        out.clear();
-        let materials = &self.earthwork.document.materials;
-        for (s, chunks) in self.earthwork.meshes.iter().enumerate() {
-            let grid = &self.earthwork.grids[s];
-            let walls = self.earthwork.document.sites[s].walls;
-            let near = grid.cell * DETAIL_COLUMNS;
-            for (c, chunk) in chunks.iter().enumerate() {
-                let distance = (chunk.centre.distance(eye) - chunk.radius).max(0.);
-                let level = if distance < near {
-                    0
-                } else {
-                    ((distance / near).log2().floor() as usize + 1).min(LEVELS - 1)
-                };
-                let vertices = chunk.levels[level].get_or_init(|| {
-                    let (cx, cz) = (c % grid.chunks_x, c / grid.chunks_x);
-                    Arc::new(e::chunk_vertices(
-                        grid,
-                        cx,
-                        cz,
-                        walls,
-                        materials,
-                        1 << level,
-                    ))
-                });
-                if let Some(w) = self.earthwork.water_meshes.get(s).and_then(|m| m.get(c))
-                    && !w.vertices.is_empty()
-                {
-                    out.push(crate::render_earthwork::Chunk {
-                        key: crate::render_earthwork::WATER | ((s as u64) << 32) | c as u64,
-                        revision: w.revision,
-                        level: 0,
-                        centre: w.centre,
-                        vertices: w.vertices.clone(),
-                    });
-                }
-                out.push(crate::render_earthwork::Chunk {
-                    key: ((s as u64) << 32) | c as u64,
-                    // A new level is new data for the renderer too.
-                    revision: chunk.revision * LEVELS as u64 + level as u64,
-                    level,
-                    centre: chunk.centre,
-                    vertices: vertices.clone(),
-                });
-            }
-        }
+        let r = &self.earthwork;
+        e::drawn::draw(&r.document, &r.grids, &r.meshes, &r.water_meshes, eye, out);
+    }
+
+    /// Chunks that differ from the document, as remote views receive them.
+    pub(crate) fn earthwork_feed(
+        &self,
+        previous: Option<&e::mirror::Shared>,
+    ) -> e::mirror::Shared {
+        let r = &self.earthwork;
+        let empty = e::mirror::Shared::new();
+        e::mirror::capture(
+            &r.grids,
+            &r.meshes,
+            &r.water_meshes,
+            previous.unwrap_or(&empty),
+        )
     }
 
     pub fn inspect_earthwork(&self) -> Value {

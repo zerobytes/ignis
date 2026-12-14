@@ -15,6 +15,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+pub mod drawn;
+pub mod mirror;
 pub mod water;
 
 pub const SCENE_VERSION: u32 = 145;
