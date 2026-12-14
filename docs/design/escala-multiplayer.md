@@ -131,15 +131,43 @@ O que as medidas mostram:
 - A conta da seção anterior (120 KB/s) era pessimista: a maioria dos atores não muda os três eixos
   a cada quadro, e o mundo inteiro da raid fica em cerca de 25 KB/s.
 - Com o raio, o upload do host já fica abaixo da meta de 40 MB/s.
-- **Custo de CPU:** codificar 600 visões leva 125 ms por quadro numa thread só, acima dos 100 ms
-  de um quadro a 10 Hz. No transporte, isso roda em 2 workers do tokio. O item 3 leva esse trabalho
-  para o pool da simulação.
+- **Custo de CPU:** codificar 600 visões levava 125 ms por quadro numa thread só, acima dos 100 ms
+  de um quadro a 10 Hz. O item 3 resolveu isso.
 
 Ainda falta no conjunto de interesse:
 
 - o próprio grupo, os alvos e quem atacou o cliente;
 - o raio por chunk do nível de detalhe;
 - o peso por velocidade.
+
+### Item 3: codificação em paralelo (14 de dezembro de 2026)
+
+Com a relevância ligada, as visões não são mais montadas nas tarefas de socket:
+
+- **Codificador único:** a cada quadro, o host entrega ao codificador o quadro e, para cada link
+  aberto, o tick confirmado e o ator do cliente. O codificador é uma thread com um pool rayon
+  próprio (metade dos núcleos, de 1 a 8 threads), separado do pool da simulação.
+- **Montagem:** ele monta todas as visões em paralelo e deixa o pacote de cada link no `Slot`
+  dele. A tarefa de socket do link só envia.
+- **Sem trava global:** o `Mutex` global do `Hub` sai do caminho. Cada link tem o próprio
+  `Interest`, e só a thread do codificador mexe nele.
+- **Atraso:** se o codificador ficar dois quadros atrás, ele descarta os velhos e codifica só o
+  mais novo (`skipped_frames` no inspect).
+- **Visão mais barata:**
+  - o quadro e a base são percorridos juntos, em ordem de id;
+  - a aparência é comparada por ponteiro;
+  - o raio é testado com distância ao quadrado;
+  - a prioridade só fica guardada para quem está esperando.
+
+| Medida | Antes | Depois |
+| --- | --- | --- |
+| 600 visões da raid, medidor | 125 ms por quadro, 1 thread | 11,7 ms por quadro, 7 threads |
+| 4 clientes QUIC reais na raid | — | 0,30 ms por quadro no codificador, nenhum quadro descartado |
+| Bytes por cliente | 24,8 KB/s | 24,8 KB/s (iguais) |
+
+Com 11,7 ms de 100 ms por quadro, o compartilhamento de pacotes por chunk e base, que a fila
+previa, não é necessário agora. Ele fica para depois da prova de carga (item 9), se ela mostrar que
+falta.
 
 Medir sem rede pelo MCP tem uma ressalva: em modo contínuo (host ligado), a resposta de `step`
 traz o `snapshot` inteiro em JSON, e isso custa mais que o tick.
