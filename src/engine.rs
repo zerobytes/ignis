@@ -2054,6 +2054,13 @@ impl Engine {
             return;
         }
         frame.meshes.wind = self.wind_source();
+        frame.meshes.hair_wind = self
+            .scene
+            .grooms
+            .iter()
+            .filter(|r| r.groom.wind_response > 0.)
+            .map(|r| (r.asset.clone(), r.groom.wind_response))
+            .collect();
         let meshes = self
             .simulation
             .planet

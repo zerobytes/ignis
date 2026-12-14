@@ -13,6 +13,8 @@ use std::sync::Arc;
 pub const MAX_STRANDS: u32 = 60_000;
 /// Scenes that store groom recipes instead of their strand meshes.
 pub const SCENE_VERSION: u32 = 152;
+/// Scenes whose groom recipes may set `wind_response`.
+pub const WIND_SCENE_VERSION: u32 = 154;
 pub const MAX_SEGMENTS: u8 = 64;
 
 /// A half-space: points with `(p - anchor) · normal >= 0` are inside.
@@ -168,6 +170,15 @@ pub struct Groom {
     pub seed: u32,
     #[serde(default)]
     pub hair: Hair,
+    /// Opt-in response to the world wind of the swinging strands, per second
+    /// (0 ignores the wind; about 30 lets a breeze lift long hair). Each
+    /// simulated point is dragged toward the air velocity where it is,
+    /// relative to its own motion. Requires scene 154.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub wind_response: f32,
+}
+fn is_zero(v: &f32) -> bool {
+    *v == 0.
 }
 fn max_default() -> u32 {
     20_000
@@ -259,12 +270,14 @@ impl Groom {
             && (0. ..=0.05).contains(&self.volume)
             && self.edge_length.is_finite()
             && (0.05..=1.).contains(&self.edge_length)
+            && self.wind_response.is_finite()
+            && (0. ..=120.).contains(&self.wind_response)
             && self.sweep.as_ref().is_none_or(|w| {
                 w.from.offset.iter().chain(&w.to.offset).chain(&w.comb_end).all(|v| v.is_finite())
             });
         if !ok {
             return Err(invalid(
-                "Groom needs 1..16 zones (1..32 bones, 0..8 planes), density 0.01..1000/cm², 1..60000 strands, length 0.5 mm..2 m, width 0.02..20 mm, 1..16 segments and bounded shape terms",
+                "Groom needs 1..16 zones (1..32 bones, 0..8 planes), density 0.01..1000/cm², 1..60000 strands, length 0.5 mm..2 m, width 0.02..20 mm, 1..16 segments, wind response 0..120/s and bounded shape terms",
             ));
         }
         Ok(())
@@ -905,6 +918,11 @@ pub(crate) fn validate_scene(scene: &crate::model::Scene) -> Result<()> {
     let mut ids = std::collections::BTreeSet::new();
     for r in &scene.grooms {
         r.groom.validate()?;
+        if r.groom.wind_response > 0. && scene.version < WIND_SCENE_VERSION {
+            return Err(invalid(format!(
+                "Groom wind_response requires scene{WIND_SCENE_VERSION} or newer"
+            )));
+        }
         if let Some(m) = &r.material {
             m.validate()?;
         }

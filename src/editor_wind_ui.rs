@@ -9,6 +9,8 @@ pub(super) struct State {
     error: String,
     path: String,
     heading_degrees: f64,
+    /// Hair wind response being edited, per groom asset.
+    hair: std::collections::BTreeMap<String, f32>,
 }
 impl Default for State {
     fn default() -> Self {
@@ -18,6 +20,7 @@ impl Default for State {
             error: String::new(),
             path: "assets/wind/environment.ignis-wind".into(),
             heading_degrees: 0.,
+            hair: Default::default(),
         }
     }
 }
@@ -236,6 +239,48 @@ fn field_controls(ui: &mut egui::Ui, f: &mut Field) -> bool {
     });
     changed
 }
+/// Opt-in wind of each groom: the same `creature groom` that grew it, with
+/// a new `wind_response` (the strands are regrown from the recipe).
+fn hair_controls(
+    ui: &mut egui::Ui,
+    service: &Service,
+    state: &mut State,
+    commands: &mut Vec<Command>,
+    paused: bool,
+) {
+    let grooms = &service.engine.scene.grooms;
+    if grooms.is_empty() {
+        return;
+    }
+    ui.collapsing(format!("Cabelo ({})", grooms.len()), |ui| {
+        ui.small("Resposta ao vento por segundo; 0 ignora o vento.");
+        for r in grooms {
+            let draft = state
+                .hair
+                .entry(r.asset.clone())
+                .or_insert(r.groom.wind_response);
+            ui.horizontal(|ui| {
+                ui.label(&r.asset);
+                ui.add(egui::DragValue::new(draft).speed(0.5).range(0.0..=120.));
+                let changed = *draft != r.groom.wind_response;
+                if ui
+                    .add_enabled(paused && changed, egui::Button::new("Aplicar"))
+                    .clicked()
+                {
+                    let mut groom = r.groom.clone();
+                    groom.wind_response = *draft;
+                    commands.push(Command::Creature {
+                        operation: Box::new(crate::creature::Operation::Groom {
+                            body: r.body.clone(),
+                            asset: r.asset.clone(),
+                            groom: Box::new(groom),
+                        }),
+                    });
+                }
+            });
+        }
+    });
+}
 pub(super) fn properties(
     ui: &mut egui::Ui,
     service: &Service,
@@ -251,6 +296,7 @@ pub(super) fn properties(
             state.draft =
                 serde_json::to_string_pretty(&service.engine.scene.wind).unwrap_or_default();
             state.error.clear();
+            state.hair.clear();
         }
         ui.horizontal_wrapped(|ui| {
             for preset in Preset::ALL {
@@ -279,6 +325,7 @@ pub(super) fn properties(
                 Err(e) => state.error = e.message,
             }
         }
+        hair_controls(ui, service, state, commands, paused);
         let mut arrows = service.engine.debug_view.wind;
         if ui.checkbox(&mut arrows, "Setas de vento no viewport").changed() {
             commands.push(Command::SetDebugView {
