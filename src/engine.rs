@@ -1449,7 +1449,10 @@ impl Engine {
                         let watered = document.water.is_some()
                             || document.sites.iter().any(|s| !s.water.is_empty());
                         let surfaced = document.materials.iter().any(|m| !m.surface.is_plain());
-                        scene.version = scene.version.max(if surfaced {
+                        let eroding = document.water.as_ref().is_some_and(|w| w.erosion.is_some());
+                        scene.version = scene.version.max(if eroding {
+                            crate::earthwork::EROSION_VERSION
+                        } else if surfaced {
                             crate::earthwork::SURFACE_VERSION
                         } else if watered {
                             crate::earthwork::WATER_VERSION

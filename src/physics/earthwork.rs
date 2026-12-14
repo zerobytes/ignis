@@ -236,6 +236,7 @@ impl Simulation {
     pub(crate) fn settle_earthwork_fully(&mut self, limit: usize) -> usize {
         let mut visited = 0;
         for grid in &mut self.earthwork.grids {
+            e::water::drop_sediment(grid);
             visited += e::settle(grid, &self.earthwork.slopes, limit.saturating_sub(visited));
         }
         self.rebuild_earthwork(usize::MAX);
@@ -271,8 +272,9 @@ impl Simulation {
                     e::water::pour(grid, s.centre[0], s.centre[1], s.radius, s.rate * dt);
                 }
             }
+            let materials = &self.earthwork.document.materials;
             for grid in &mut self.earthwork.grids {
-                e::water::step(grid, &water, dt);
+                e::water::step(grid, &water, materials, dt);
             }
             self.rebuild_water(water.mesh_budget as usize);
         }
@@ -723,6 +725,12 @@ impl Simulation {
                     "last_cells": g.water.cells,
                     "last_solve_ms": g.water.solve_ms,
                     "last_step_ms": g.water.step_ms,
+                    "erosion": r.document.water.as_ref().is_some_and(|w| w.erosion.is_some()).then(|| json!({
+                        "eroded_m3": g.water.eroded_m3,
+                        "deposited_m3": g.water.deposited_m3,
+                        "suspended_m3": e::water::suspended(g),
+                        "last_ms": g.water.erosion_ms,
+                    })),
                 })),
             })).collect::<Vec<_>>(),
             "water_meshes_rebuilt": r.water_rebuilt,
