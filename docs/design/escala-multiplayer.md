@@ -1,0 +1,89 @@
+# Escala do multiplayer: 600 jogadores num host
+
+Análise, sem implementação. O alvo é um host autoritativo com cerca de 600 jogadores conectados,
+todos lutando contra um chefe mundial que invoca mini chefes, além de centenas de NPCs. Este
+documento descreve como o multiplayer funciona hoje (protocolo 9), onde ele quebra nessa escala e
+uma fila de trabalho com estimativas.
+
+## Como funciona hoje
+
+- **Autoridade:** o host roda a simulação inteira a 60 Hz. Os clientes mandam entrada e
+  operações, como pressionar e soltar slots de habilidade, e recebem o mundo replicado. A
+  simulação é determinística, mas o multiplayer não depende disso: o cliente só desenha o que
+  recebe.
+- **Quadros:** a cada 6 ticks (10 Hz), `network/host.rs` captura um `replica::Frame` do mundo
+  inteiro (atores, corpos, projéteis, deixas). O mesmo quadro vai para todos os clientes, por um
+  canal `watch`.
+- **Codificação:** em `network/replica.rs`, cada ator é um id, bandeiras por eixo e posições em
+  milímetros como varint de delta. O delta é feito contra o último quadro que o cliente confirmou
+  (`ack`). Pacotes iguais, com o mesmo quadro e a mesma base, são reaproveitados entre clientes
+  (`wire::Hub::packet`).
+- **Transporte:** QUIC (quinn). Deltas vão como datagramas fragmentados em pedaços de 1000 bytes.
+  Um quadro completo vai como blob confiável, no máximo um por segundo por cliente. Um delta acima
+  de 32 KiB vira quadro completo.
+- **Dono:** cada cliente recebe o próprio `OwnerView` (programas, HUD e locomoção) nos ticks de
+  quadro.
+- **Predição:** o jogador local é desenhado à frente do snapshot, extrapolado pela entrada segurada
+  (até 0,2 s). Não há reconciliação nem colisão.
+- **Limites atuais:**
+  - `MAX_PLAYERS` = 1000 sessões;
+  - `MAX_ACTORS` = 4096 desde o marco de escala de entidades;
+  - quadro de até 1 MiB;
+  - 256 deixas por quadro.
+
+## Onde quebra com 600 jogadores
+
+Conta para um ator em movimento no delta: cerca de 2 bytes de id, 1 de bandeiras e 2 a 3 por eixo
+que mudou, ou seja, perto de 9 bytes.
+
+1. **Sem gerenciamento de interesse,** todo cliente recebe todos os atores. Com 600 jogadores e
+   cerca de 700 NPCs, invocações e chefes, são 1300 atores mudando a cada quadro:
+   - cerca de 12 KB por quadro, ou 120 KB/s (1 Mbit/s) por cliente a 10 Hz;
+   - no host, 600 × 120 KB/s ≈ 72 MB/s (≈ 580 Mbit/s) de upload.
+
+   Isso é caro, mas o pior é o próximo item.
+2. **A regra "delta acima de 32 KiB vira quadro completo"** é um defeito nessa escala. Em combate,
+   com corpos, projéteis e deixas, o delta passa de 32 KiB. O quadro completo só sai uma vez por
+   segundo por cliente, então o cliente cai para 1 Hz, e cada quadro completo pesa centenas de KB.
+3. **Uma base por cliente:** cada cliente confirma um tick diferente, então o reaproveitamento de
+   pacotes quase não acontece com perda e latência variadas. O host codifica até 600 deltas por
+   quadro, todos na mesma thread do `Hub`, travada por `Mutex`.
+4. **O `OwnerView` em JSON** vai inteiro a cada quadro, com HUD, programas e inventário. Somado
+   por 600 donos, é muito texto.
+5. **Deixas e projéteis são globais,** com 256 deixas por quadro para o mundo inteiro. Com 600
+   jogadores usando habilidades, o teto estoura e o cliente perde efeitos que estavam perto dele.
+6. **Custo do host por jogador fora da rede:**
+   - O controlador de personagem já roda em paralelo, e a simulação mede 4,8 ms por tick com 600
+     atores (marco anterior).
+   - Os pedidos de habilidade passam por `queue_program` com até 1024 pedidos por tick
+     (`MAX_PENDING`). Com 600 jogadores apertando ao mesmo tempo isso basta, mas não sobra muito.
+   - Pacotes de influência são até 2048 por tick (`MAX_PACKETS_PER_TICK`).
+7. **Predição sem reconciliação:** com o host a 10 Hz e latência real, o jogador sente
+   escorregões quando a extrapolação erra, como ao bater numa parede ou sofrer um empurrão.
+
+## Fila de trabalho
+
+Estimativas em dias de trabalho, na ordem sugerida. Cada item é um PR com medição.
+
+| # | Item | O que muda | Estimativa |
+| --- | --- | --- | --- |
+| 1 | **Relevância por cliente** | Cada cliente tem um conjunto de interesse: os atores num raio (por chunk, reaproveitando os chunks do nível de detalhe), o próprio grupo, os alvos e quem o atacou, e entidades marcadas como sempre relevantes (o chefe mundial). O quadro de cada cliente só leva esse conjunto, e atores que entram ou saem do conjunto viram `NEW` ou somem. | 4–6 |
+| 2 | **Prioridade e orçamento de banda** | Cada ator relevante acumula prioridade por distância, velocidade e importância (chefe, alvo atual), e o cliente tem um orçamento de bytes por quadro (por exemplo 48 KB/s). Os mais prioritários entram no quadro, e os outros esperam o próximo, com a prioridade crescendo até entrarem. Isso troca o "delta grande vira quadro completo" por um quadro parcial. | 3–4 |
+| 3 | **Codificação em paralelo e por base compartilhada** | Os deltas por cliente rodam no pool de threads da simulação (`parallel.rs`). Com a relevância por chunk, clientes no mesmo chunk e com a mesma base compartilham pacotes. Bases antigas são descartadas por idade, sem `Mutex` global. | 2–3 |
+| 4 | **Quantização e compressão** | Posições relativas ao chunk, em centímetros, com 16 bits por eixo. Orientação em 8 bits. Vida só quando muda. Um compressor leve (LZ4) no quadro completo. | 2 |
+| 5 | **Deixas e projéteis por interesse** | Deixas e projéteis só para quem está no raio, com teto por cliente e não global, e prioridade para quem participa do evento. | 1–2 |
+| 6 | **`OwnerView` binário e por mudança** | HUD e programas do dono em formato binário, mandados só quando mudam, como já é feito para as posições. | 2 |
+| 7 | **Predição com reconciliação** | O cliente guarda as entradas não confirmadas. Ao receber a posição autoritativa do dono, ele volta para ela e reaplica as entradas com o mesmo controlador de personagem, que roda no cliente contra a geometria estática. O resultado é suavizado quando a correção é pequena. | 5–7 |
+| 8 | **Interpolação dos outros** | Os outros atores são desenhados um pouco no passado, com 100 ms de buffer, interpolando entre quadros. Isso esconde perda e a cadência de 10 Hz. | 1–2 |
+| 9 | **Prova de carga** | Um cliente sem janela, que só manda entrada e confirma quadros, rodado em centenas de instâncias contra um host com a cena de chefe mundial. A prova mede a banda por cliente, o upload do host, a CPU do host por fase e a latência de entrada até o efeito. | 3–4 |
+| 10 | **Partição do host (se preciso)** | Se um host só não aguentar, a simulação do chefe e da arena continua num host, e regiões vizinhas vão para outros, com entrega de jogadores entre hosts. Só vale a pena depois da medição do item 9. | aberto |
+
+Total até a prova de carga: cerca de 23 a 32 dias.
+
+## Metas para a prova
+
+- **Banda por cliente:** no máximo 64 KB/s em combate, com 600 jogadores e o chefe no mesmo raio.
+- **Upload do host:** no máximo 40 MB/s (cerca de 320 Mbit/s) com 600 clientes.
+- **Tick do host:** no máximo 16,7 ms com a simulação e a rede juntas. A rede roda fora da thread
+  da simulação, e a captura do quadro fica abaixo de 1 ms.
+- **Latência:** do aperto de botão ao efeito no cliente, no máximo 2 quadros de rede mais o RTT.
