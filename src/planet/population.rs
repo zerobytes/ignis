@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 
 pub const MAX_POPULATIONS: usize = 8;
 pub const MAX_SPECIES: usize = 16;
+const MAX_VARIANTS: usize = 8;
 pub const MAX_PLANTS: usize = 2_000_000;
 const MAX_CELLS: f64 = 64_000_000.;
 
@@ -66,6 +67,10 @@ fn default_octaves() -> u8 {
 pub struct Species {
     /// Index of a template prop in the environment.
     pub prop: usize,
+    /// Further template props of the same species: other individuals, drawn
+    /// evenly with `prop` so neighbors are not copies of one tree.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub variants: Vec<usize>,
     /// Expected share of grid cells occupied where the niche is fully met.
     pub occupancy: f64,
     pub scale: [f64; 2],
@@ -166,6 +171,8 @@ impl Population {
         for s in &self.species {
             let n = &s.niche;
             if templates.get(s.prop) != Some(&true)
+                || s.variants.len() > MAX_VARIANTS
+                || s.variants.iter().any(|v| templates.get(*v) != Some(&true))
                 || !s.occupancy.is_finite()
                 || !(0. ..=1.).contains(&s.occupancy)
                 || s.scale
@@ -185,7 +192,7 @@ impl Population {
                 || n.slope_degrees[0] > n.slope_degrees[1]
             {
                 return Err(invalid(
-                    "Population species requires a template prop, occupancy 0..1, ordered scale/tint ranges, a patch period of 0 or 4..100000 m and ordered niche bands",
+                    "Population species requires a template prop (and at most 8 template variants), occupancy 0..1, ordered scale/tint ranges, a patch period of 0 or 4..100000 m and ordered niche bands",
                 ));
             }
         }
@@ -202,6 +209,8 @@ pub(super) struct Plant {
     pub scale: f32,
     pub tint: f32,
     pub species: u8,
+    /// Index into the population's templates: each species' prop, then its variants.
+    pub template: u8,
 }
 pub(super) struct Grown {
     pub plants: Vec<Plant>,
@@ -303,6 +312,16 @@ pub(super) fn grow(population: &Population, runtime: &runtime::Config) -> Result
         anchor,
     };
     let max_occupancy: f64 = p.species.iter().map(|s| s.occupancy).sum::<f64>().min(1.);
+    let first: Vec<usize> = p
+        .species
+        .iter()
+        .scan(0, |next, s| {
+            let at = *next;
+            *next += 1 + s.variants.len();
+            Some(at)
+        })
+        .collect();
+    let first = &first;
     let results: Vec<(Vec<Plant>, usize)> = std::thread::scope(|scope| {
         let handles: Vec<_> = rows
             .chunks(chunk)
@@ -402,6 +421,11 @@ pub(super) fn grow(population: &Population, runtime: &runtime::Config) -> Result
                                     + (s.tint[1] - s.tint[0]) * unit(p.seed, ix, iz, 8))
                                     as f32,
                                 species: species as u8,
+                                template: (first[species]
+                                    + ((unit(p.seed, ix, iz, 9) * (1 + s.variants.len()) as f64)
+                                        as usize)
+                                        .min(s.variants.len()))
+                                    as u8,
                             });
                         }
                     }
@@ -470,7 +494,7 @@ pub(super) fn append(
             * DQuat::from_rotation_y(f64::from(plant.yaw)))
         .as_quat();
         let origin = base.as_vec3();
-        let template = templates[usize::from(plant.species)];
+        let template = templates[usize::from(plant.template)];
         for (k, source) in template.instances.iter().enumerate() {
             let s = plant.scale;
             out.instances.push(meshes::Instance {

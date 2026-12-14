@@ -233,12 +233,13 @@ impl State {
         let config: Config = serde_json::from_reader(BufReader::new(file(&root, path, 65536)?))
             .map_err(|e| invalid(e.to_string()))?;
         if !(1..=2).contains(&config.version)
-            || config.props.len() > 16
+            || config.props.iter().filter(|p| !p.template).count() > 16
+            || config.props.iter().filter(|p| p.template).count() > 64
             || (config.version == 1 && !config.populations.is_empty())
             || config.populations.len() > super::population::MAX_POPULATIONS
         {
             return Err(invalid(
-                "Environment requires version 1 (or 2 with at most 8 populations) and at most 16 landmark resources",
+                "Environment requires version 1 (or 2 with at most 8 populations), at most 16 landmark resources and at most 64 population templates",
             ));
         }
         let templates: Vec<bool> = config.props.iter().map(|p| p.template).collect();
@@ -480,7 +481,8 @@ impl State {
             let templates: Vec<&meshes::Document> = population
                 .species
                 .iter()
-                .map(|s| &self.landmarks[s.prop].meshes)
+                .flat_map(|s| std::iter::once(s.prop).chain(s.variants.iter().copied()))
+                .map(|prop| &self.landmarks[prop].meshes)
                 .collect();
             super::population::append(index, population, grown, current, distance, &templates, meshes);
         }

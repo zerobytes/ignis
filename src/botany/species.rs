@@ -501,6 +501,7 @@ impl Profile {
                 let phase = rule
                     .azimuth_phase
                     .map_or_else(|| random(seed, &key, 4) * TAU, |r| r.draw(seed, &key, 4));
+                let mut crowded = 0;
                 for slot in 0..count {
                     let id = format!("{key}/{slot}");
                     let fraction = ((f64::from(slot)
@@ -591,7 +592,15 @@ impl Profile {
                                 break;
                             }
                         }
-                        let (candidate,window,start)=accepted.ok_or_else(||invalid(format!("Species rule {} cannot fit its branch population within the insertion interval; adjust spacing, counts or parent proportions",rule.id)))?;
+                        // A crowded slot is left empty (bark has no room for its
+                        // collar), as long as the host keeps the rule's minimum.
+                        let Some((candidate,window,start))=accepted else {
+                            crowded += 1;
+                            if count - crowded < u32::from(rule.count.min).min(count.div_ceil(2)) {
+                                return Err(invalid(format!("Species rule {} cannot fit its branch population within the insertion interval; adjust spacing, counts or parent proportions",rule.id)));
+                            }
+                            continue;
+                        };
                         u = candidate;
                         child_start = start;
                         windows.entry(parent).or_default().push(window);
