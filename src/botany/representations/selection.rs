@@ -17,6 +17,16 @@ pub(crate) struct Stats {
     pub unready_groups: usize,
     pub cpu_ms: f64,
 }
+/// A whole plant drawn this frame as its package's octahedral image.
+#[derive(Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+#[repr(C)]
+pub(crate) struct FarPlant {
+    /// Instance position and uniform scale.
+    pub position_scale: [f32; 4],
+    pub rotation: [f32; 4],
+    /// Package index among the selector's packages.
+    pub pack: [u32; 4],
+}
 /// Triangles all plant representations may select in one view.
 const PLANT_TRIANGLE_BUDGET: usize = 8_000_000;
 #[derive(Clone)]
@@ -45,12 +55,19 @@ pub(crate) struct Selector {
     prior: Vec<u8>,
     templates: Vec<crate::distant::selection::Draw>,
     pub frame: Option<Box<RenderFrame>>,
+    /// Plants drawn as images this frame, and the packages they index.
+    pub far: Vec<FarPlant>,
     pub stats: Stats,
 }
 impl Selector {
+    /// Packages `FarPlant::pack` indexes.
+    pub fn packs(&self) -> &[Arc<Pack>] {
+        &self.packs
+    }
     pub fn prepare(&mut self, input: &RenderFrame, height: u32) -> Result<bool> {
         let started = std::time::Instant::now();
         self.stats = Stats::default();
+        self.far.clear();
         if input.mesh_lods.botanical.is_empty()
             || input.selection.is_some()
             || input.selection_mesh.is_some()
@@ -201,15 +218,13 @@ impl Selector {
             .iter()
             .map(|p| {
                 let level = |l: &[usize]| l.iter().map(|i| p.assets[*i].geometry.triangles.len()).sum::<usize>();
-                let image = p.views.first().map_or(0, |v| p.assets[v.image].geometry.triangles.len());
-                let board = p.views.first().map_or(0, |v| p.assets[v.billboard].geometry.triangles.len());
                 [
                     p.source_triangles,
                     p.levels.get(2).map_or(p.source_triangles, |l| level(l)),
                     level(&p.levels[0]),
                     level(&p.levels[1]),
-                    image,
-                    board,
+                    2,
+                    2,
                 ]
             })
             .collect();
@@ -249,7 +264,7 @@ impl Selector {
                     if rank == 1 && p.levels.len() <= 2 {
                         rank = 0;
                     }
-                    if rank >= 4 && (!complete || p.views.is_empty()) {
+                    if rank >= 4 && (!complete || p.impostor.is_none()) {
                         rank = 3;
                     }
                     Some(costs[g.pack][rank])
@@ -276,6 +291,7 @@ impl Selector {
         self.stats.detail_bias = bias;
         self.plan.clear();
         self.plan.resize(source.instances.len(), None);
+        self.far.clear();
         let plan = &mut self.plan;
         for (gi, g) in self.groups.iter().enumerate() {
             let p = &self.packs[g.pack];
@@ -343,7 +359,7 @@ impl Selector {
             if rank == 1 && !near {
                 rank = 0;
             }
-            if rank >= 4 && (!complete || p.views.is_empty()) {
+            if rank >= 4 && (!complete || p.impostor.is_none()) {
                 rank = 3;
             }
             if rank == 0 {
@@ -351,34 +367,11 @@ impl Selector {
                 self.stats.source_groups += 1;
                 continue;
             }
-            let view = if rank >= 4 {
-                let local = Quat::from_array(root.rotation).conjugate() * (eye - center);
-                let direction = local.normalize();
-                p.views
-                    .iter()
-                    .enumerate()
-                    .max_by(|(_, a), (_, b)| {
-                        let d = |v: &View| {
-                            direction.dot(Vec3::new(
-                                v.azimuth.sin() * v.elevation.cos(),
-                                v.elevation.sin(),
-                                v.azimuth.cos() * v.elevation.cos(),
-                            ))
-                        };
-                        d(a).total_cmp(&d(b))
-                    })
-                    .map(|(i, _)| i)
-                    .unwrap_or(0)
-            } else {
-                0
-            };
             let mut selected = 0;
             for &(instance, part) in &g.members {
                 let asset = match rank {
                     1 => Some(p.levels[2][part]),
                     2 | 3 => Some(p.levels[(rank - 2) as usize][part]),
-                    4 if part == 0 => Some(p.views[view].image),
-                    5 if part == 0 => Some(p.views[view].billboard),
                     _ => None,
                 };
                 plan[instance] = Some(asset.map(|i| (g.pack, i)));
@@ -386,11 +379,21 @@ impl Selector {
                     selected += p.assets[a].geometry.triangles.len();
                 }
             }
+            if rank >= 4 {
+                selected = 2;
+            }
             if selected >= p.source_triangles {
                 for &(i, _) in &g.members {
                     plan[i] = None;
                 }
                 continue;
+            }
+            if rank >= 4 {
+                self.far.push(FarPlant {
+                    position_scale: [root.position[0], root.position[1], root.position[2], root.scale],
+                    rotation: root.rotation,
+                    pack: [g.pack as u32, gi as u32, 0, 0],
+                });
             }
             self.prior[gi] = rank;
             self.stats.instances += 1;
@@ -408,12 +411,9 @@ impl Selector {
         if self.stats.instances == 0 {
             return Ok(false);
         }
-        // Same choices as the frame already holds: only the view changes.
-        // Billboards turn with the camera, so they always rebuild.
-        let reuse = !changed
-            && self.frame.is_some()
-            && self.stats.billboards == 0
-            && *plan == self.built;
+        // Same choices as the frame already holds. Images turn to the camera
+        // on the GPU, so a moving view rebuilds nothing here.
+        let reuse = !changed && self.frame.is_some() && *plan == self.built;
         // Reuse String/Vec storage on the warm path; image instances share one atlas.
         let mut out = 0;
         for (i, instance) in source.instances.iter().enumerate() {
@@ -432,29 +432,6 @@ impl Selector {
                 self.doc.instances[out]
                     .asset
                     .clone_from(&self.doc.assets[self.slots[pi][a]].id);
-                if self.packs[pi]
-                    .views
-                    .iter()
-                    .any(|v| v.image == a || v.billboard == a)
-                {
-                    self.doc.instances[out].color = [1.; 3];
-                }
-                if let Some(view) = self.packs[pi].views.iter().find(|v| v.billboard == a) {
-                    let local_center = Vec3::from(self.packs[pi].center);
-                    let original = Quat::from_array(instance.rotation);
-                    let center =
-                        original * (local_center * instance.scale) + Vec3::from(instance.position);
-                    let direction = (original.conjugate() * (eye - center)).normalize();
-                    let captured = Vec3::new(
-                        view.azimuth.sin() * view.elevation.cos(),
-                        view.elevation.sin(),
-                        view.azimuth.cos() * view.elevation.cos(),
-                    );
-                    let rotation = original * Quat::from_rotation_arc(captured, direction);
-                    self.doc.instances[out].rotation = rotation.to_array();
-                    self.doc.instances[out].position =
-                        (center - rotation * (local_center * instance.scale)).to_array();
-                }
             }
             out += 1;
         }

@@ -328,7 +328,12 @@ impl State {
             if require_cache && let Some(package)=&prop.render_package {
                 let mut bytes=vec![];
                 file(&root,&package.path,(crate::botany::representations::MAX_BYTES+32) as u64)?.take((crate::botany::representations::MAX_BYTES+33) as u64).read_to_end(&mut bytes).map_err(|e|invalid(e.to_string()))?;
-                packages.push(Arc::new(crate::botany::representations::Pack::decode(&bytes,&meshes)?));
+                // A package from an older format or source keeps the plant at
+                // source detail until the environment is prepared again.
+                match crate::botany::representations::Pack::decode(&bytes,&meshes) {
+                    Ok(pack)=>packages.push(Arc::new(pack)),
+                    Err(e)=>eprintln!("Plant package {} not used: {}",package.path,e.message),
+                }
             }
             let normals = meshes
                 .assets

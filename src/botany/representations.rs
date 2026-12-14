@@ -8,8 +8,8 @@ use glam::{Quat, Vec3};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, sync::Arc};
 mod selection;
-pub(crate) use selection::Selector;
-const MAGIC: &[u8; 8] = b"IGPLANT3";
+pub(crate) use selection::{FarPlant, Selector};
+const MAGIC: &[u8; 8] = b"IGPLANT4";
 pub const MAX_BYTES: usize = 512 * 1024 * 1024;
 /// A package's optional near level (`levels[2]`) serves plants up to this
 /// multiple of the geometric level's maximum diameter; larger draws the source.
@@ -33,12 +33,62 @@ pub struct Asset {
     pub normals: Arc<Vec<[f32; 3]>>,
     pub material: usize,
 }
+/// Hemi-octahedral image of the whole plant: `grid`×`grid` frames of
+/// `frame_px` pixels, seen from directions over the upper hemisphere and
+/// framed by the package's bounding sphere. Mips are per frame and stored
+/// finest first; frames never share texels.
 #[derive(Clone, Serialize, Deserialize)]
-pub struct View {
-    pub image: usize,
-    pub billboard: usize,
-    pub azimuth: f32,
-    pub elevation: f32,
+pub struct Impostor {
+    pub grid: u8,
+    pub frame_px: u16,
+    pub mips: u8,
+    /// sRGB albedo and coverage, RGBA8.
+    #[serde(with = "bytes")]
+    pub albedo: Arc<Vec<u8>>,
+    /// Octahedral object-space normal (RG), depth along the frame axis as
+    /// `z / radius * 0.5 + 0.5` (B) and thin-surface transmission (A), RGBA8.
+    #[serde(with = "bytes")]
+    pub surface: Arc<Vec<u8>>,
+}
+impl Impostor {
+    pub fn atlas_px(&self) -> u32 {
+        u32::from(self.grid) * u32::from(self.frame_px)
+    }
+    pub fn mip_bytes(&self) -> impl Iterator<Item = usize> + '_ {
+        (0..self.mips).map(|m| ((self.atlas_px() >> m) as usize).pow(2) * 4)
+    }
+    fn valid(&self) -> bool {
+        (4..=16).contains(&self.grid)
+            && self.frame_px.is_power_of_two()
+            && (16..=256).contains(&self.frame_px)
+            && self.mips >= 1
+            && u32::from(self.mips) <= self.frame_px.ilog2() - 2
+            && self.albedo.len() == self.mip_bytes().sum::<usize>()
+            && self.surface.len() == self.albedo.len()
+    }
+}
+mod bytes {
+    use serde::{Deserializer, Serializer, de};
+    use std::sync::Arc;
+    pub fn serialize<S: Serializer>(v: &Arc<Vec<u8>>, s: S) -> std::result::Result<S::Ok, S::Error> {
+        s.serialize_bytes(v)
+    }
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> std::result::Result<Arc<Vec<u8>>, D::Error> {
+        struct Bytes;
+        impl<'de> de::Visitor<'de> for Bytes {
+            type Value = Vec<u8>;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("a byte string")
+            }
+            fn visit_bytes<E: de::Error>(self, v: &[u8]) -> std::result::Result<Vec<u8>, E> {
+                Ok(v.to_vec())
+            }
+            fn visit_byte_buf<E: de::Error>(self, v: Vec<u8>) -> std::result::Result<Vec<u8>, E> {
+                Ok(v)
+            }
+        }
+        d.deserialize_byte_buf(Bytes).map(Arc::new)
+    }
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Pack {
@@ -53,7 +103,7 @@ pub struct Pack {
     pub materials: Vec<materials::Material>,
     pub assets: Vec<Asset>,
     pub levels: Vec<Vec<usize>>,
-    pub views: Vec<View>,
+    pub impostor: Option<Impostor>,
     pub limits_px: [f32; 4],
     pub warnings: Vec<String>,
     #[serde(skip)]
@@ -96,7 +146,7 @@ impl Pack {
     }
     pub fn validate(&self) -> Result<()> {
         if !super::identifier(&self.prefix)
-            || self.version != 3
+            || self.version != 4
             || self.source.is_empty()
             || self.source.len() > 256
             || self.prefix.len() > 64
@@ -106,7 +156,7 @@ impl Pack {
             || !(2..=3).contains(&self.levels.len())
             || self.assets.len() > 512
             || self.materials.len() > 512
-            || self.views.len() > 64
+            || self.impostor.as_ref().is_some_and(|i| !i.valid())
         {
             return Err(invalid("Invalid plant render package"));
         }
@@ -142,8 +192,6 @@ impl Pack {
         let mut names = std::collections::BTreeSet::new();
         for a in &self.assets {
             if !a.id.starts_with(&format!("{}_plant_", self.prefix))
-                && !a.id.starts_with(&format!("{}_impostor_", self.prefix))
-                && !a.id.starts_with(&format!("{}_billboard_", self.prefix))
                 || !names.insert(&a.id)
                 || self.source.iter().any(|s| s.id == a.id)
             {
@@ -165,19 +213,13 @@ impl Pack {
             .levels
             .iter()
             .any(|l| l.len() != self.source.len() || l.iter().any(|i| *i >= self.assets.len()))
-            || self.views.iter().any(|v| {
-                v.image >= self.assets.len()
-                    || v.billboard >= self.assets.len()
-                    || !v.azimuth.is_finite()
-                    || !v.elevation.is_finite()
-            })
         {
             return Err(invalid("Invalid plant representation references"));
         }
         Ok(())
     }
     pub fn inspect(&self) -> serde_json::Value {
-        serde_json::json!({"prefix":self.prefix,"format":"IGPLANT3","automatic":true,"groups":self.groups.len(),"source_triangles":self.source_triangles,"geometric_lod_triangles":self.levels[0].iter().map(|i|self.assets[*i].geometry.triangles.len()).sum::<usize>(),"card_triangles":self.levels[1].iter().map(|i|self.assets[*i].geometry.triangles.len()).sum::<usize>(),"near_triangles":self.levels.get(2).map(|l|l.iter().map(|i|self.assets[*i].geometry.triangles.len()).sum::<usize>()),"near_maximum_diameter_px":self.limits_px[0]*NEAR_FACTOR,"impostor_views":self.views.len(),"impostor_triangles":self.views.first().map(|v|self.assets[v.image].geometry.triangles.len()),"billboard_triangles":self.views.first().map(|v|self.assets[v.billboard].geometry.triangles.len()),"maximum_diameter_px":self.limits_px,"texture_sample_bytes":self.materials.iter().filter_map(|m|m.procedural.as_ref()?.fixed.as_ref()).map(|f|f.samples.len()*std::mem::size_of::<materials::recipe::Sample>()).sum::<usize>(),"preview":self.preview,"warnings":self.warnings,"physics":"source_unchanged","image_error_is_certified":false})
+        serde_json::json!({"prefix":self.prefix,"format":"IGPLANT4","automatic":true,"groups":self.groups.len(),"source_triangles":self.source_triangles,"geometric_lod_triangles":self.levels[0].iter().map(|i|self.assets[*i].geometry.triangles.len()).sum::<usize>(),"card_triangles":self.levels[1].iter().map(|i|self.assets[*i].geometry.triangles.len()).sum::<usize>(),"near_triangles":self.levels.get(2).map(|l|l.iter().map(|i|self.assets[*i].geometry.triangles.len()).sum::<usize>()),"near_maximum_diameter_px":self.limits_px[0]*NEAR_FACTOR,"impostor":self.impostor.as_ref().map(|i|serde_json::json!({"layout":"hemi_octahedral","frames":u32::from(i.grid).pow(2),"frame_px":i.frame_px,"atlas_px":i.atlas_px(),"mips":i.mips,"bytes":i.albedo.len()+i.surface.len()})),"maximum_diameter_px":self.limits_px,"texture_sample_bytes":self.materials.iter().filter_map(|m|m.procedural.as_ref()?.fixed.as_ref()).map(|f|f.samples.len()*std::mem::size_of::<materials::recipe::Sample>()).sum::<usize>(),"preview":self.preview,"warnings":self.warnings,"physics":"source_unchanged","image_error_is_certified":false})
     }
     pub fn encode(&self) -> Result<Vec<u8>> {
         self.validate()?;
@@ -418,7 +460,7 @@ pub(crate) fn compile_placed(
         }
     }
     let mut p = Pack {
-        version: 3,
+        version: 4,
         recipe_hash: recipe_hash(recipe)?,
         prefix: recipe.prefix.clone(),
         source,
@@ -433,7 +475,7 @@ pub(crate) fn compile_placed(
         materials: vec![],
         assets: vec![],
         levels: vec![vec![], vec![]],
-        views: vec![],
+        impostor: None,
         limits_px,
         warnings,
         preview: None,
@@ -574,18 +616,17 @@ pub(crate) fn compile_placed(
                 .is_none_or(|p| !p.recipe.unique_instances)
     });
     if supported {
-        for (a, n, b, bn, azimuth, elevation) in
-            crate::horizon_lod::compiler::plant_images(&local, &recipe.prefix)?
-        {
-            let image = p.add(a, n);
-            let billboard = p.add(b, bn);
-            p.views.push(View {
-                image,
-                billboard,
-                azimuth,
-                elevation,
-            });
+        // Imaged from the geometric level: at a frame's few dozen pixels it
+        // is indistinguishable from the source and orders of magnitude cheaper.
+        let mut level = local.clone();
+        for (part, a) in level.assets.iter_mut().enumerate() {
+            a.geometry = p.assets[p.levels[0][part]].geometry.clone();
         }
+        p.impostor = Some(crate::horizon_lod::compiler::plant_octahedral(
+            &level,
+            Vec3::from(p.center),
+            p.radius,
+        )?);
     } else {
         p.warnings.push(
             "Image atlas unsupported material/rig combination: retain semantic geometry/cards"
@@ -635,7 +676,7 @@ pub fn recipe_hash(r: &Recipe) -> Result<[u8; 32]> {
     }
     let mut sink = Sink(ring::digest::Context::new(&ring::digest::SHA256));
     // Bumped when the generator changes how levels are derived from a recipe.
-    sink.0.update(b"ignis-plant-levels-9");
+    sink.0.update(b"ignis-plant-levels-10");
     serde_json::to_writer(&mut sink, r).map_err(|e| invalid(e.to_string()))?;
     Ok(sink.0.finish().as_ref().try_into().unwrap())
 }
@@ -698,7 +739,7 @@ pub(crate) fn compile_landmark(
         &serde_json::to_vec(&source).map_err(|e| invalid(e.to_string()))?,
     );
     let mut p = Pack {
-        version: 3,
+        version: 4,
         prefix: prefix.into(),
         recipe_hash: identity.as_ref().try_into().unwrap(),
         source,
@@ -709,7 +750,7 @@ pub(crate) fn compile_landmark(
         materials: vec![],
         assets: vec![],
         levels: vec![vec![], vec![]],
-        views: vec![],
+        impostor: None,
         limits_px: [600., 140., 40., 10.],
         warnings: vec![],
         preview: None,
@@ -773,18 +814,15 @@ pub(crate) fn compile_landmark(
                 .is_none_or(|p| !p.recipe.unique_instances)
     });
     if supported {
-        for (a, n, b, bn, azimuth, elevation) in
-            crate::horizon_lod::compiler::plant_images(doc, prefix)?
-        {
-            let image = p.add(a, n);
-            let billboard = p.add(b, bn);
-            p.views.push(View {
-                image,
-                billboard,
-                azimuth,
-                elevation,
-            });
+        let mut level = doc.clone();
+        for (part, a) in level.assets.iter_mut().enumerate() {
+            a.geometry = p.assets[p.levels[0][part]].geometry.clone();
         }
+        p.impostor = Some(crate::horizon_lod::compiler::plant_octahedral(
+            &level,
+            Vec3::from(p.center),
+            p.radius,
+        )?);
     } else {
         p.warnings.push("Whole-object images unavailable for mixed/unsupported landmark materials; geometric and canopy card representations remain active".into());
     }

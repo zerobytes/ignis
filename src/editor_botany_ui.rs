@@ -160,11 +160,11 @@ pub(super) fn properties(
             ui.label("Preparar representações preservando o recurso nativo e o ajuste ao solo.");
             ui.label("Reabra a cena após preparar para carregar os novos pacotes.");
             for pack in service.engine.mesh_lods.botanical.iter().filter(|p|p.prefix.starts_with("planet_prop")) {
-                ui.label(format!("{} · {} vistas",pack.prefix,pack.views.len()));
+                ui.label(format!("{} · {} vistas",pack.prefix,pack.impostor.as_ref().map_or(0,|i|u32::from(i.grid).pow(2))));
                 ui.horizontal_wrapped(|ui|{
                     if ui.selectable_label(pack.preview.is_none(),"Automático").clicked(){send(commands,Op::PreviewRepresentation{prefix:pack.prefix.clone(),level:None});}
                     for(level,label)in [(0,"Completa"),(1,"Geometria"),(2,"Cards"),(3,"Impostor"),(4,"Billboard")] {
-                        if ui.add_enabled(level<3||!pack.views.is_empty(),egui::Button::new(label).selected(pack.preview==Some(level))).clicked(){send(commands,Op::PreviewRepresentation{prefix:pack.prefix.clone(),level:Some(level)});}
+                        if ui.add_enabled(level<3||pack.impostor.is_some(),egui::Button::new(label).selected(pack.preview==Some(level))).clicked(){send(commands,Op::PreviewRepresentation{prefix:pack.prefix.clone(),level:Some(level)});}
                     }
                 });
             }
@@ -325,11 +325,11 @@ pub(super) fn properties(
         });
         ui.collapsing("Pacote automático · Horizon", |ui| {
             if let Some(pack)=service.engine.mesh_lods.botanical.iter().find(|p|p.prefix==recipe.prefix) {
-                ui.label(format!("{} grupos de folhagem · {} vistas de imagem",pack.groups.len(),pack.views.len()));
+                ui.label(format!("{} grupos de folhagem · {} vistas de imagem",pack.groups.len(),pack.impostor.as_ref().map_or(0,|i|u32::from(i.grid).pow(2))));
                 ui.horizontal_wrapped(|ui| {
                     if ui.selectable_label(pack.preview.is_none(),"Automático").clicked(){send(commands,Op::PreviewRepresentation{prefix:recipe.prefix.clone(),level:None});}
                     for (level,label) in [(0,"Completa"),(1,"Geometria reduzida"),(2,"Cards"),(3,"Impostor"),(4,"Billboard")] {
-                        if ui.add_enabled(level<3||!pack.views.is_empty(),egui::Button::new(label).selected(pack.preview==Some(level))).clicked(){send(commands,Op::PreviewRepresentation{prefix:recipe.prefix.clone(),level:Some(level)});}
+                        if ui.add_enabled(level<3||pack.impostor.is_some(),egui::Button::new(label).selected(pack.preview==Some(level))).clicked(){send(commands,Op::PreviewRepresentation{prefix:recipe.prefix.clone(),level:Some(level)});}
                     }
                 });
                 let mut limits=pack.limits_px;let mut changed=false;
