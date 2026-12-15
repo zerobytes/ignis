@@ -351,7 +351,7 @@ impl Simulation {
         let Some(t) = self.scene.mechanics.template(&s.template).cloned() else {
             return Some("unknown".into());
         };
-        let half = Vec3::from(t.shape.half_extents());
+        let half = Vec3::from(t.half_extents());
         let (centre, yaw) = snap(&s, point, direction, half.y);
         if !self.structure_fits(t.shape, centre, yaw) {
             return Some("occupied".into());

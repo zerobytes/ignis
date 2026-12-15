@@ -1533,15 +1533,7 @@ impl Engine {
                 }
                 SceneEdit::SetMechanics { document } => {
                     if !document.is_empty() {
-                        scene.version = scene.version.max(if document.uses_structure() {
-                            crate::mechanics::STRUCTURE_SCENE_VERSION
-                        } else if document.uses_traction() {
-                            crate::mechanics::TRACTION_SCENE_VERSION
-                        } else if document.uses_links() {
-                            crate::mechanics::LINKS_SCENE_VERSION
-                        } else {
-                            crate::mechanics::SCENE_VERSION
-                        });
+                        scene.version = scene.version.max(document.scene_version());
                     }
                     scene.mechanics = document;
                 }
