@@ -22,9 +22,13 @@ const TELEPORT_METERS: f32 = 8.;
 
 /// One frame of an actor: host tick, position and life.
 type Sample = (u64, [f32; 3], u64);
+/// One frame of a free aerodynamic body: host tick, position, rotation.
+type PoseSample = (u64, [f32; 3], glam::Quat);
 
 pub struct Interpolation {
     samples: HashMap<u64, VecDeque<Sample>>,
+    /// Free aerodynamic bodies by mesh instance (protocol 13).
+    poses: HashMap<u32, VecDeque<PoseSample>>,
     epoch: Instant,
     /// Host seconds minus local seconds, smoothed over arrivals.
     offset: Option<f64>,
@@ -35,6 +39,7 @@ impl Default for Interpolation {
     fn default() -> Self {
         Self {
             samples: HashMap::new(),
+            poses: HashMap::new(),
             epoch: Instant::now(),
             offset: None,
             drawn: Cell::new(0.),
@@ -65,6 +70,52 @@ impl Interpolation {
                 list.pop_front();
             }
         }
+        self.record_poses(replica, tick);
+    }
+    /// Records the aerodynamic body poses the replica holds after a frame.
+    fn record_poses(&mut self, replica: &Replica, tick: u64) {
+        let wind = replica.wind();
+        self.poses.retain(|id, _| wind.contains_key(id));
+        for w in wind.values() {
+            let list = self.poses.entry(w.instance).or_default();
+            if list.back().is_some_and(|s| s.0 >= tick) {
+                continue;
+            }
+            list.push_back((tick, w.position(), glam::Quat::from_array(w.rotation())));
+            if list.len() > SAMPLES {
+                list.pop_front();
+            }
+        }
+    }
+    /// Where aerodynamic body `instance` is drawn at host tick `t`: position
+    /// linear and rotation slerped between the frames around `t`, on the same
+    /// delay as the actors; `current` when unknown or newer.
+    pub fn pose(
+        &self,
+        instance: u32,
+        t: Option<f64>,
+        current: ([f32; 3], [f32; 4]),
+    ) -> ([f32; 3], [f32; 4]) {
+        let (Some(t), Some(list)) = (t, self.poses.get(&instance)) else {
+            return current;
+        };
+        if list.back().is_none_or(|last| t >= last.0 as f64) {
+            return current;
+        }
+        for pair in list.iter().collect::<Vec<_>>().windows(2) {
+            let (a, b) = (pair[0], pair[1]);
+            if t < a.0 as f64 || t >= b.0 as f64 {
+                continue;
+            }
+            let span = glam::Vec3::from(a.1).distance(glam::Vec3::from(b.1));
+            if span > TELEPORT_METERS {
+                return (a.1, a.2.to_array());
+            }
+            let k = ((t - a.0 as f64) / (b.0 - a.0) as f64) as f32;
+            let p = glam::Vec3::from(a.1).lerp(glam::Vec3::from(b.1), k);
+            return (p.to_array(), a.2.slerp(b.2, k).to_array());
+        }
+        list.front().map_or(current, |s| (s.1, s.2.to_array()))
     }
     /// The host tick drawn now.
     pub fn render_tick(&self, now: Instant) -> Option<f64> {
@@ -106,6 +157,7 @@ impl Interpolation {
         serde_json::json!({
             "delay_ms": DELAY_TICKS / TICK_HZ * 1000.,
             "tracked": self.samples.len(),
+            "tracked_poses": self.poses.len(),
             "render_tick": self.render_tick(now),
         })
     }

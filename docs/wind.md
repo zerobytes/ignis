@@ -31,11 +31,16 @@ Each world has exactly one wind: the scene's `wind` document (`Scene::wind`,
   millimetre position, quaternion in 1/32767 steps; a delta sends only bodies
   that moved since the client's baseline), and clients draw the content's
   instances at those poses (`meshes::Frame::update_posed`, the same path the
-  local view uses). Poses go to every client, outside the relevance radius and
-  byte budget (at most 256 bodies, about 20 bytes each). Clients draw the
-  latest pose at the snapshot rate (10 Hz), without interpolation, and do
-  not collide with the bodies. `scripts/verify_wind_network.py` hosts
-  wind-leaves and checks a client sees the leaves move.
+  local view uses). With relevance on, a client gets the bodies within its
+  radius; moved poses cost a row of the byte budget, the nearest first, and
+  one that does not fit keeps the pose the client has. A body that leaves the
+  radius stays where the client last saw it. Clients draw the bodies on the
+  same delay as other replicated actors (`interpolation::DELAY_TICKS`, 7
+  ticks): position linear and rotation slerped between the two frames
+  around the drawn host tick, held at a jump over 8 m. Clients do not collide
+  with the bodies. `scripts/verify_wind_network.py` hosts wind-leaves (release
+  host at 60 Hz, debug client) and checks that a client sees the leaves move
+  and that the drawn pose changes between snapshots.
 - **Rendering**: the world wind GPU grid below.
 - **Particles**: an emitter that lists the `wind` module (below).
 - **Hair**: a groom with `wind_response` > 0 (below).

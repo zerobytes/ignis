@@ -73,11 +73,15 @@ pub fn update(
         .values()
         .filter_map(|w| {
             let i = content.meshes.instances.get(w.instance as usize)?;
+            let (position, rotation) =
+                state
+                    .interpolation
+                    .pose(w.instance, drawn, (w.position(), w.rotation()));
             Some(crate::meshes::RigidPose {
                 id: &i.id,
                 instance: w.instance as usize,
-                position: w.position(),
-                rotation: w.rotation(),
+                position,
+                rotation,
             })
         })
         .collect();
