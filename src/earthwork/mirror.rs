@@ -280,6 +280,10 @@ impl Mirror {
     }
 
     /// Ground height (world Y) at (x, z) over any site.
+    /// The earthwork document the host's ground started from.
+    pub fn document(&self) -> &Document {
+        &self.document
+    }
     pub fn height_at(&self, x: f32, z: f32) -> Option<f32> {
         self.grids.iter().find_map(|g| g.height_at(x, z))
     }

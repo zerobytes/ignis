@@ -146,6 +146,32 @@ pub fn update(
             size: [p.half_extent * 2.; 3],
             color: [1., 0.72, 0.12],
         }));
+    // Protocol 14: loose earthwork grains, drawn as small boxes in their
+    // material's colour (wet soil darker) or the water's.
+    if let Some(ground) = &state.ground {
+        let document = ground.document();
+        let size = 1.8 * document.loose.map_or(0.08, |l| l.radius);
+        let water = document
+            .water
+            .as_ref()
+            .map_or([0.12, 0.3, 0.45], |w| w.shallow_color);
+        frame
+            .boxes
+            .extend(state.replica.grains().0.iter().map(|g| RenderBox {
+                geometry: Default::default(),
+                position: g.centimeters.map(|v| v as f32 / 100.),
+                size: [size; 3],
+                color: if g.kind == super::replica::GRAIN_WATER {
+                    water
+                } else {
+                    let wet = 1. - 0.45 * f32::from(g.moisture) / 255.;
+                    document
+                        .materials
+                        .get(g.kind as usize)
+                        .map_or([0.4, 0.3, 0.2], |m| m.color.map(|c| c * wet))
+                },
+            }));
+    }
     frame.vision_guides.clear();
     frame.hearing_guides.clear();
     frame.noise_guides.clear();
