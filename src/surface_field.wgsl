@@ -189,9 +189,13 @@ fn field_surface(block:vec4<u32>,vertex:u32,shadow:bool)->VertexOut{
                 bend+=vec2<f32>(-field.waves[0].y,field.waves[0].x)*flutter;
                 wave_crest=crest;
             }
-            let compliance=clamp(h/0.9,0.0,1.0);
+            // A cantilever: the offset grows with the square of height over
+            // the field's tallest blade, so a blade bends along one smooth
+            // curve, and the normal follows the curve's slope (2 h / H) with
+            // no crease where an old clamp used to end.
+            let compliance=h/max(field.shape[0].y,0.05);
             position+=vec3<f32>(bend.x*h*compliance,-0.5*dot(bend,bend)*h*compliance*compliance,bend.y*h*compliance);
-            normal.y-=dot(normal.xz,bend)*compliance*select(1.0,2.0,h<0.9);
+            normal.y-=dot(normal.xz,bend)*2.0*compliance;
             normal=normalize(normal);
         }
         let height=clamp((v.p.y-aux.root.y)/field.profile[1].w,0.0,1.0);
