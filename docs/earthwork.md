@@ -40,7 +40,7 @@ Limits: 4 sites, 32 materials, 8 layers per column, 512×512 cells per site,
 | `inspect` | Sites, chunk counts, volumes per material, last tick's settle and rebuild counts, absorbed stones, the document |
 | `replace` | New document (paused). Generated ground comes from the layer recipes; edited chunks from `chunks` |
 | `act` | Up to 64 actions, all validated before any is applied |
-| `sample` | Up to 1024 `[x, z]` points: height, top material, slope |
+| `sample` | Up to 1024 `[x, z]` points: height, top material, slope; water depth with `water`, ground moisture with `loose` |
 | `bake` | Paused, stores the runtime ground and water (as left by play) into the scene document |
 
 Actions, each with an optional `site` (default: the site under the shape):
