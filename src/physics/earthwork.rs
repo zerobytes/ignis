@@ -1075,10 +1075,8 @@ impl Simulation {
                     let k = (((z - g.origin.z) / g.cell) as usize).min(g.nz - 1);
                     out["water_depth"] = json!(g.water.depth[k * g.nx + i]);
                 }
-                if r.document.loose.is_some() {
-                    if let Some(c) = g.column_at(x, z) {
-                        out["moisture"] = json!(g.moisture[c]);
-                    }
+                if let Some(c) = g.column_at(x, z).filter(|_| r.document.loose.is_some()) {
+                    out["moisture"] = json!(g.moisture[c]);
                 }
                 out
             }
