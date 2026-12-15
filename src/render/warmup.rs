@@ -27,6 +27,7 @@ impl Warm<'_> {
         let mut jobs: Vec<Box<dyn FnOnce() + Send + '_>> = vec![
             Box::new(move || crate::render_transparency::warm(device, scene_format)),
             Box::new(move || crate::atmosphere_edges::warm(device, scene_format)),
+            Box::new(move || crate::render_hair::warm(device, scene_layout, scene_format)),
             Box::new(move || crate::screen_occlusion::warm(device, scene_format)),
             Box::new(move || {
                 drop(crate::collective_lod::gpu::pipeline(

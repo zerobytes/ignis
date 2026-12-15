@@ -22,7 +22,7 @@ pub(crate) fn shader_source() -> String {
         source
     }
 }
-fn scene_shader_source() -> String {
+pub(crate) fn scene_shader_source() -> String {
     let source = shader_source();
     if crate::world_ambient::requested() {
         source.replace(
@@ -606,6 +606,7 @@ pub struct Renderer {
     transparent_pipeline: wgpu::RenderPipeline,
     earthwork_water_pipeline: wgpu::RenderPipeline,
     transparency: crate::render_transparency::Transparency,
+    hair: crate::render_hair::Hair,
     particles: crate::render_particles::Gpu,
     earthwork: crate::render_earthwork::Gpu,
     surface_field: Option<crate::surface_field::Gpu>,
@@ -1083,7 +1084,9 @@ impl Renderer {
         let mesh_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("native mesh vertices"),
             size: (mesh_capacity * std::mem::size_of::<Vertex>()) as u64,
-            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            usage: wgpu::BufferUsages::VERTEX
+                | wgpu::BufferUsages::STORAGE
+                | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
         let gpu_timing = timed.then(|| gpu_timing::Timing::new(&device));
@@ -1110,6 +1113,7 @@ impl Renderer {
             transparent_pipeline,
             earthwork_water_pipeline,
             transparency: Default::default(),
+            hair: Default::default(),
             particles,
             earthwork: Default::default(),
             surface_field: None,
@@ -1579,12 +1583,9 @@ impl Renderer {
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
                 format: wgpu::TextureFormat::Depth32Float,
+                // Always sampled by the hair strand rasterizer.
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                    | if readable_depth {
-                        wgpu::TextureUsages::TEXTURE_BINDING
-                    } else {
-                        wgpu::TextureUsages::empty()
-                    },
+                    | wgpu::TextureUsages::TEXTURE_BINDING,
                 view_formats: &[],
             });
             self.depth = Some((
@@ -2062,7 +2063,9 @@ impl Renderer {
                 self.mesh_buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
                     label: Some("native mesh vertices"),
                     size: (self.mesh_capacity * std::mem::size_of::<Vertex>()) as u64,
-                    usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                    usage: wgpu::BufferUsages::VERTEX
+                        | wgpu::BufferUsages::STORAGE
+                        | wgpu::BufferUsages::COPY_DST,
                     mapped_at_creation: false,
                 });
             }
@@ -2371,7 +2374,21 @@ impl Renderer {
             }
         }
 
+        let hair = !reverse
+            && self.hair.prepare(
+                &self.device,
+                &self.queue,
+                &self.shadow_layout,
+                self.scene_format,
+                &self.instanced.hair_quads,
+                &self.mesh_vertices,
+                vp,
+                Vec3::from(scene.camera.position),
+                scene.camera.fov_degrees,
+                (width, height),
+            );
         let scene_depth_store = if soft
+            || hair
             || screen_obscurance
             || transparent_draw_units > 0
             || scene.selection.is_some()
@@ -2510,6 +2527,17 @@ impl Renderer {
                 pass.set_vertex_buffer(0, self.guide_buffer.slice(..));
                 pass.draw(0..guide_count as u32, 0..1);
             }
+        }
+        if hair {
+            self.hair.draw(
+                &self.device,
+                &mut encoder,
+                &self.bind_group,
+                &self.mesh_buffer,
+                &self.depth.as_ref().unwrap().2,
+                &scene_view,
+                self.gpu_timing.as_mut(),
+            );
         }
         if screen_obscurance {
             self.screen_occlusion.draw_mask(
