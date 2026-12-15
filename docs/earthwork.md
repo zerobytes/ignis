@@ -234,7 +234,9 @@ counts by its bounding box).
   centres, so the columns around the footprint come down too, and the body
   sinks as hard as it is pushed.
 - What is cut becomes soil grains in the hollow's free places, lowest
-  first. A full hollow stops the cut; fractions wait in the tool's load.
+  first, then in a heap above the rim (up to half the hollow's narrower
+  half width, narrowing as it rises; only its own friction holds it). A
+  full hollow stops the cut; fractions wait in the tool's load.
 - Under the sites' water, the hollow's free places fill with water grains,
   taken from the water. Soil cut under water pushes the water grains out
   of its places, back into the water.
