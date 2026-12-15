@@ -2598,7 +2598,6 @@ impl Frame {
             motion.bone.clear();
             motion.tips.clear();
         }
-        let gravity = Vec3::new(0., -9.81 / 3600., 0.);
         // Opt-in wind: air over the hair's box, and the implicit drag factor
         // of one step (the swing steps once per drawn frame, taken as 1/60 s).
         let air = wind.and_then(|(response, source)| {
@@ -2643,42 +2642,76 @@ impl Frame {
                 at += count as usize;
                 continue;
             }
+            // TressFX-style strand: velocity shock propagation, then fixed
+            // substeps of Verlet, global shape (root only), local shape in
+            // the frame of the parent segment, length and body side.
+            let n = count as usize;
+            let shock = centre(0) - motion.points[at];
+            for k in 1..n {
+                // Most of a sudden head move carries the whole strand along.
+                motion.points[at + k] += shock * 0.7;
+                motion.previous[at + k] += shock * 0.7;
+            }
             motion.points[at] = centre(0);
             motion.previous[at] = centre(0);
-            for s in 1..count {
-                let i = at + s as usize;
-                let t = s as f32 / (count - 1).max(1) as f32;
-                let target = centre(s);
-                let x = motion.points[i];
-                let mut velocity = (x - motion.previous[i]) * 0.82;
-                if let Some((c, lattice)) = &air {
-                    // Drag toward the air relative to the point's own motion,
-                    // implicit so any response stays stable.
-                    velocity = (velocity + lattice.at(x) * (c / 60.)) / (1. + c);
-                }
-                motion.previous[i] = x;
-                let mut x = x + velocity + gravity;
-                // Root segments stay close to the groomed shape; tips swing.
-                x = x.lerp(target, 0.6 - 0.45 * t);
-                let base = motion.points[i - 1];
-                let length = centre(s).distance(centre(s - 1));
-                x = base + (x - base).normalize_or(target - base) * length;
-                // Never closer to the body than the groomed shape: drop the
-                // part of the swing that points into the nearest bone.
-                if let Some(&k) = motion.bone.get(i)
-                    && (k as usize) < segments.len()
-                {
-                    let out = (target - closest(k as usize, target)).normalize_or_zero();
-                    let inward = (x - target).dot(out);
-                    if inward < 0. {
-                        x -= out * inward;
+            const SUBSTEPS: usize = 2;
+            let h = 1. / (60. * SUBSTEPS as f32);
+            let fall = Vec3::new(0., -9.81 * h * h, 0.);
+            let rest = |k: usize| centre(k as u32);
+            for _ in 0..SUBSTEPS {
+                for k in 1..n {
+                    let i = at + k;
+                    let x = motion.points[i];
+                    let mut velocity = (x - motion.previous[i]) * 0.9;
+                    if let Some((c, lattice)) = &air {
+                        // Drag toward the air relative to the point's own
+                        // motion, implicit so any response stays stable.
+                        velocity = (velocity + lattice.at(x) * (c * h)) / (1. + c * 0.5);
                     }
+                    motion.previous[i] = x;
+                    motion.points[i] = x + velocity + fall;
                 }
-                motion.points[i] = x;
-                let shift = (x - target).to_array();
-                for v in [(first + 2 * s) as usize, (first + 2 * s + 1) as usize] {
-                    for k in 0..3 {
-                        positions[v][k] += shift[k];
+                for k in 1..n {
+                    let i = at + k;
+                    let t = k as f32 / (n - 1).max(1) as f32;
+                    let base = motion.points[i - 1];
+                    let mut x = motion.points[i];
+                    // Global shape: only near the root, so the style holds
+                    // its volume where it leaves the head.
+                    let global = 0.45 * (1. - t).powi(2) + 0.08;
+                    x = x.lerp(rest(k), global);
+                    // Local shape: the groomed bend between this segment and
+                    // its parent, carried by the parent's current direction.
+                    let parent_rest = if k == 1 { rest(1) - rest(0) } else { rest(k - 1) - rest(k - 2) };
+                    let parent_now = if k == 1 { rest(1) - rest(0) } else { base - motion.points[i - 2] };
+                    let turn = Quat::from_rotation_arc(
+                        parent_rest.normalize_or(Vec3::NEG_Y),
+                        parent_now.normalize_or(Vec3::NEG_Y),
+                    );
+                    let want = base + turn * (rest(k) - rest(k - 1));
+                    x = x.lerp(want, 0.25 - 0.1 * t);
+                    let length = rest(k).distance(rest(k - 1));
+                    x = base + (x - base).normalize_or(want - base) * length;
+                    // Never closer to the body than the groomed shape: drop
+                    // the part of the swing that points into the nearest bone.
+                    if let Some(&b) = motion.bone.get(i)
+                        && (b as usize) < segments.len()
+                    {
+                        let target = rest(k);
+                        let out = (target - closest(b as usize, target)).normalize_or_zero();
+                        let inward = (x - target).dot(out);
+                        if inward < 0. {
+                            x -= out * inward;
+                        }
+                    }
+                    motion.points[i] = x;
+                }
+            }
+            for k in 1..n {
+                let shift = (motion.points[at + k] - rest(k)).to_array();
+                for v in [(first + 2 * k as u32) as usize, (first + 2 * k as u32 + 1) as usize] {
+                    for c in 0..3 {
+                        positions[v][c] += shift[c];
                     }
                 }
             }
