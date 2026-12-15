@@ -1287,10 +1287,7 @@ impl Document {
         (consumed, unique_static_residency, rigid_residency): (&[String], bool, &[String]),
         // Draw-to-instance map, and the shared streams already resident for
         // these same assets.
-        (instance_of, mut ranges): (
-            &mut Vec<(usize, usize)>,
-            Vec<Option<std::ops::Range<usize>>>,
-        ),
+        (instance_of, mut ranges): (&mut Vec<(usize, usize)>, ResidentRanges),
     ) {
         let (out, shared_vertices, draws) = streams;
         instance_of.clear();
@@ -1382,6 +1379,8 @@ impl Document {
         }
     }
 }
+/// Per asset, the range of its resident shared vertices, if any.
+type ResidentRanges = Vec<Option<std::ops::Range<usize>>>;
 impl Document {
     /// Re-evaluates world-space draws whose source instance moved, recoloured
     /// or animates, in place. Shared draws only take the new transform.
