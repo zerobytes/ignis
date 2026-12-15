@@ -7,60 +7,82 @@ impl Frame {
         simulation: &crate::physics::Simulation,
         consumed: impl Iterator<Item = &'a str> + Clone,
     ) {
-        let bodies = &simulation.wind.bodies;
+        let poses: Vec<RigidPose> = simulation
+            .wind
+            .bodies
+            .iter()
+            .map(|b| {
+                let (position, rotation) = simulation.aerodynamic_pose(b.handle);
+                RigidPose {
+                    id: &b.id,
+                    instance: b.instance,
+                    position,
+                    rotation,
+                }
+            })
+            .collect();
+        self.update_posed(document, simulation.tick, consumed, &poses);
+    }
+    /// Draws `document` with these instances moved to rigid poses (free
+    /// aerodynamic bodies, locally or as a network client replicates them).
+    /// The posed instances stay resident, so their motion never rebuilds
+    /// static geometry. Poses naming an instance the document lacks are
+    /// skipped.
+    pub(crate) fn update_posed<'a>(
+        &mut self,
+        document: &Document,
+        tick: u64,
+        consumed: impl Iterator<Item = &'a str> + Clone,
+        poses: &[RigidPose],
+    ) {
         if !self
             .wind_residency
             .iter()
             .map(String::as_str)
-            .eq(bodies.iter().map(|b| b.id.as_str()))
+            .eq(poses.iter().map(|b| b.id))
         {
             self.wind_residency.clear();
             self.wind_residency
-                .extend(bodies.iter().map(|b| b.id.clone()));
+                .extend(poses.iter().map(|b| b.id.to_owned()));
             self.wind_draws.clear();
             self.tick = None;
         }
-        self.update_filtered(document, simulation.tick, consumed);
-        if bodies.is_empty() {
+        self.update_filtered(document, tick, consumed);
+        if poses.is_empty() {
             return;
         }
-        if self.wind_draws.len() != bodies.len()
-            || bodies
+        if self.wind_draws.len() != poses.len()
+            || poses
                 .iter()
                 .zip(&self.wind_draws)
                 .any(|(b, &index)| self.draws.get(index).is_none_or(|d| d.instance != b.id))
         {
             self.wind_draws.clear();
-            self.wind_draws.extend(bodies.iter().map(|b| {
-                self.draws
-                    .iter()
-                    .position(|d| d.instance == b.id)
-                    .expect("validated independent aerodynamic draw")
-            }));
+            for b in poses {
+                match self.draws.iter().position(|d| d.instance == b.id) {
+                    Some(index) => self.wind_draws.push(index),
+                    None => return,
+                }
+            }
         }
         let mut changed = false;
-        for (b, &index) in bodies.iter().zip(&self.wind_draws) {
-            let instance = if document
-                .instances
-                .get(b.instance)
-                .is_some_and(|i| i.id == b.id)
-            {
-                &document.instances[b.instance]
-            } else {
-                document
-                    .instances
-                    .iter()
-                    .find(|i| i.id == b.id)
-                    .expect("validated aerodynamic overlay")
+        for (b, &index) in poses.iter().zip(&self.wind_draws) {
+            let instance = match document.instances.get(b.instance) {
+                Some(i) if i.id == b.id => i,
+                _ => match document.instances.iter().find(|i| i.id == b.id) {
+                    Some(i) => i,
+                    None => continue,
+                },
             };
-            let (position, rotation) = simulation.aerodynamic_pose(b.handle);
             let world = Mat4::from_scale_rotation_translation(
                 Vec3::splat(instance.scale),
-                Quat::from_array(rotation),
-                Vec3::from(position),
+                Quat::from_array(b.rotation),
+                Vec3::from(b.position),
             );
             let draw = &mut self.draws[index];
-            assert!(draw.shared, "aerodynamic geometry is resident");
+            if !draw.shared {
+                continue;
+            }
             if draw.world != world {
                 draw.world = world;
                 changed = true;
@@ -72,6 +94,13 @@ impl Frame {
             // changes visibility/instance transforms, not geometry or object bounds.
         }
     }
+}
+/// A mesh instance drawn at a rigid pose instead of its authored placement.
+pub(crate) struct RigidPose<'a> {
+    pub id: &'a str,
+    pub instance: usize,
+    pub position: [f32; 3],
+    pub rotation: [f32; 4],
 }
 
 #[cfg(test)]
