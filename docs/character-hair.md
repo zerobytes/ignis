@@ -104,11 +104,30 @@ largo, pontas mais claras; padrão 0,2), `dirt` (sujeira: cor acinzentada e
 quase sem brilho) e `wetness` (molhado: bem mais escuro e lustroso). Por
 enquanto só mudam o material; molhado ainda não junta os fios em mechas.
 
-O cabelo é desenhado em duas passagens: onde a cobertura dos fios passa de metade, na passagem opaca, com profundidade e sombra; os fios ralos e as pontas, na passagem transparente. Cada mecha tem um fio a cada
-80 µm de largura, cobrindo 75% dela; a cobertura de cada fio é filtrada pelo tamanho do pixel,
-então de longe a mecha vira sua cobertura média em vez de serrilhar, e a raiz
-e a ponta afinam até sumir. O cabelo projeta sombra (com cobertura sorteada
-por fio) sobre ele mesmo e sobre a pele.
+## Desenho dos fios
+
+As mechas geradas pelo penteado são guias: só projetam sombra. Cada segmento
+de mecha gera até 16 fios de verdade (`src/render_hair.rs`), quantos forem
+precisos para que cada um tenha perto de um pixel de largura, de 1 ao longe a
+16 de perto. Cada fio tem uma posição sorteada na largura e na espessura da
+mecha, um frisado que cresce para a ponta, um comprimento um pouco menor que
+o da guia e uma espessura que, somada à dos outros, cobre o que os fios reais
+cobririam (um fio de 70 µm a cada 80 µm de largura).
+
+Um rasterizador em compute, no esquema de Indiana Jones and the Great Circle
+(Kulikov, 2025), desenha cada fio como uma linha com cobertura analítica,
+testa contra a profundidade da cena, soma a cobertura do pixel e guarda os
+três fios mais próximos. Como o WGSL não tem atomics de 64 bits, isso roda em
+duas passadas: a primeira guarda as três profundidades mais próximas com uma
+cadeia de atomics de 32 bits, a segunda guarda o fio de cada uma. Uma
+composição sombreia os três fios (pigmento, Kajiya-Kay difuso, três lobos e
+transmitância pela espessura, com o eixo de cada fio um pouco inclinado ao
+acaso) e mistura sobre a cena pela cobertura somada. A casca da raiz continua
+como superfície. Não há MSAA nem TAA envolvidos.
+
+Custo medido num Mac (1080p, quatro cabeças de teste com 5,7 milhões de
+segmentos de guia): cerca de 16 ms por passada do rasterizador e 0,3 ms de
+composição. O custo cresce com o número de guias e com o tamanho na tela.
 
 ## Balanço
 
@@ -121,8 +140,11 @@ corpo. O cabelo balança e volta à forma do penteado em menos de um segundo.
 
 ## Limites
 
-- As bordas das mechas na passagem opaca não têm anti-aliasing e serrilham um
-  pouco; resolve com o rasterizador de fios em compute.
+- O rasterizador percorre todas as guias a cada quadro, em duas passadas;
+  penteados densos custam caro. Faltam LOD por distância (menos guias ao
+  longe), descarte por tela antes das passadas e a simulação na GPU.
+- Fios atrás de objetos transparentes ou na frente deles não se ordenam com
+  eles: o cabelo é composto antes da transparência.
 - No balanço, cada ponto do fio guarda o osso mais próximo de quando a
   personagem apareceu e não chega mais perto dele que o penteado: o cabelo
   abre para fora mas não entra no corpo. Não há colisão entre fios.

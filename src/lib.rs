@@ -155,6 +155,7 @@ pub mod distant;
 
 pub mod microgeometry;
 mod render_geometry;
+mod render_hair;
 mod render_instances;
 mod render_microgeometry;
 mod render_outline;

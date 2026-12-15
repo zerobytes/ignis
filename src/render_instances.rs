@@ -170,6 +170,9 @@ pub(crate) enum Pass {
 }
 pub(crate) struct Gpu {
     pub shadow_revision: u64,
+    /// First vertex of each hair strand quad (two triangles, six vertices)
+    /// in the vertex buffer: guides for the strand rasterizer.
+    pub hair_quads: Vec<u32>,
     microgeometry: Option<crate::render_microgeometry::Gpu>,
     occluder_pipelines: [wgpu::RenderPipeline; 6],
     pub occlusion: crate::render_occlusion::Gpu,
@@ -585,6 +588,7 @@ impl Gpu {
             batches: Vec::new(),
             shadow_batches: Vec::new(),
             commands: Vec::new(),
+            hair_quads: Vec::new(),
             order: Vec::new(),
             instances: Vec::new(),
             scratch: Vec::new(),
@@ -749,6 +753,7 @@ impl Gpu {
         let mut batches = std::mem::take(&mut self.batches);
         batches.clear();
         self.commands.clear();
+        self.hair_quads.clear();
         let mut end = 0;
         let mut used = BTreeSet::new();
         self.order.clear();
@@ -1354,18 +1359,40 @@ impl Gpu {
             .any(|m| m.transparent() || m.hair.is_some())
         {
             // Avatar tails may mix materials. Partition runs without changing vertex order.
-            // Hair draws twice: its dense core in the opaque pass (depth,
-            // shadows) and its thin strands and tips blended afterwards.
+            // Hair strands are drawn by the strand rasterizer from their quads;
+            // here they only cast shadows. The root shell draws as a surface:
+            // its core opaque, its feathered edge blended.
             let mut hair_tail: Vec<Range<u32>> = Vec::new();
+            let mut strand_run = 0u32..0u32;
             for at in (tail.start..tail.end).step_by(3) {
                 let vertices = if selected.active {
                     &selected.full
                 } else {
                     &frame.meshes.vertices
                 };
-                let material = vertices[at as usize].material as usize;
+                let vertex = &vertices[at as usize];
+                let material = vertex.material as usize;
                 let transparent = frame.meshes.materials[material].transparent();
                 if frame.meshes.materials[material].hair.is_some() {
+                    if vertex.rest_position[0] >= 0. {
+                        if strand_run.end != at {
+                            strand_run = at..at;
+                        }
+                        if (at - strand_run.start) % 6 == 0
+                            && visibility.tail & crate::render_visibility::CAMERA != 0
+                        {
+                            self.hair_quads.push(at);
+                        }
+                        strand_run.end = at + 3;
+                        legacy(
+                            &mut self.commands,
+                            false,
+                            at..at + 3,
+                            visibility.tail & crate::render_visibility::SHADOW,
+                            false,
+                        );
+                        continue;
+                    }
                     match hair_tail.last_mut() {
                         Some(r) if r.end == at => r.end = at + 3,
                         _ => hair_tail.push(at..at + 3),
