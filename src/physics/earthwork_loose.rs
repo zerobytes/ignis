@@ -200,10 +200,11 @@ impl Simulation {
                 let (position, rotation) = self.tool_pose(&t.body)?;
                 let (centre, half, yaw) = hollow(&t.shape)?;
                 let turn = rotation * glam::Quat::from_rotation_y(yaw.to_radians());
+                let lift = 0.5 * heap(half);
                 Some((
-                    position + rotation * centre,
+                    position + rotation * centre + turn * Vec3::new(0., lift, 0.),
                     turn.inverse(),
-                    half + Vec3::splat(r),
+                    half + Vec3::new(r, r + lift, r),
                 ))
             })
             .collect();
@@ -315,15 +316,24 @@ impl Simulation {
         };
         let mut free: Vec<(f32, Vec3, Vec<usize>)> = Vec::new();
         let n = (half / r).floor().max(Vec3::ONE);
+        // Above the rim, a heap narrowing as it rises (held there by its
+        // own friction only).
+        let rows = n.y as i32 + (heap(half) / (2. * r)).floor() as i32;
         for k in 0..n.z as i32 {
-            for j in 0..n.y as i32 {
+            for j in 0..rows {
                 for i in 0..n.x as i32 {
                     let local = Vec3::new(
                         -half.x + r * (1 + 2 * i) as f32,
                         -half.y + r * (1 + 2 * j) as f32,
                         -half.z + r * (1 + 2 * k) as f32,
                     );
-                    if local.abs().cmpgt(half).any() {
+                    let above = (local.y - half.y).max(0.);
+                    let reach = Vec3::new(
+                        half.x - 1.2 * above,
+                        half.y + heap(half),
+                        half.z - 1.2 * above,
+                    );
+                    if local.abs().cmpgt(reach).any() {
                         continue;
                     }
                     let p = hollow_centre + turn * local;
@@ -446,7 +456,9 @@ impl Simulation {
                     for w in water {
                         displaced[w] = true;
                     }
-                    self.earthwork.grains.push(p, Vec3::ZERO, m as u16, moisture);
+                    self.earthwork
+                        .grains
+                        .push(p, Vec3::ZERO, m as u16, moisture);
                     spawned += 1;
                 }
             }
@@ -655,6 +667,11 @@ impl Simulation {
             "reactions": self.earthwork.loose_reactions,
         }))
     }
+}
+
+/// How high a heap a grain tool's hollow takes above its rim, m.
+fn heap(half: Vec3) -> f32 {
+    0.5 * half.x.min(half.z)
 }
 
 /// How far below its underside a grain tool cuts per tick, m.
