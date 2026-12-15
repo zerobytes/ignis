@@ -1980,7 +1980,7 @@ fn lamina(
 }
 /// Kept needles per area-equivalent one: needles of a shoot overlap and
 /// a lone strip reads thinner than its area, so a coarse shoot keeps more.
-const NEEDLE_COVER: f64 = 3.;
+const NEEDLE_COVER: f64 = 1.5;
 /// Fascicles of `pose`'s shoot, as (shoot fraction, needle index, direction).
 fn needle_directions(pose: &Pose, outline: &Outline) -> Vec<(f64, u32, DVec3)> {
     let Outline::Needles {
