@@ -232,8 +232,14 @@ Peças da cena 152 para máquinas montadas por dados, sem um tipo "veículo":
 - **Braço**: dobradiças com `motor`, comandadas por `drive {position, velocity}`.
 - **Atrito por material**: no terreno escavável, cada material pode ter `friction`; o contato
   usa o menor entre o do material e o do corpo (veja [earthwork](earthwork.md)).
-- Os corpos rígidos da mecânica são desenhados como malhas (caixa, cilindro, esfera) que giram
-  com o corpo.
+- **Corpo de várias formas** (cena 157): `parts` no template de corpo acrescenta até 16 formas
+  `{shape, offset, rotation}` (rotação em graus XYZ) à `shape`, no referencial do corpo. O colisor
+  vira um composto, oco onde as partes deixam espaço: uma caçamba é um fundo (`shape`) com as
+  costas e duas laterais. A massa (`mass_kg`) se distribui pelo volume de todas as formas;
+  empuxo, arrasto e o tamanho usado no lançamento contam todas. Corpos pontuais e peças de
+  construção não têm partes.
+- Os corpos rígidos da mecânica são desenhados como malhas (caixa, cilindro, esfera, e o
+  conjunto das partes) que giram com o corpo.
 
 Medido pelo MCP (release, macOS):
 
