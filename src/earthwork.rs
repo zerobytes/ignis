@@ -1215,6 +1215,9 @@ pub struct Grid {
     pub chunks_x: usize,
     pub chunks_z: usize,
     pub water: water::Field,
+    /// How wet the ground is per column, 0 (dry) .. 1 (soaked: under
+    /// water). Kept with `loose`: see [`loose::soak`].
+    pub moisture: Vec<f32>,
 }
 
 impl Grid {
@@ -1266,6 +1269,7 @@ impl Grid {
             chunks_x,
             chunks_z,
             water: water::Field::new(site, nx, nz, chunks_x * chunks_z)?,
+            moisture: vec![0.; nx * nz],
         })
     }
     fn index(&self, i: usize, k: usize) -> usize {
@@ -1295,6 +1299,11 @@ impl Grid {
             lo(l.z, self.nz),
             hi(l.z, self.nz),
         )
+    }
+    /// Marks a column's chunk for remeshing only (its look changed).
+    pub fn remesh(&mut self, index: usize) {
+        let (i, k) = (index % self.nx, index / self.nx);
+        self.stale[(k / CHUNK) * self.chunks_x + i / CHUNK] = true;
     }
     fn touch(&mut self, index: usize) {
         let (i, k) = (index % self.nx, index / self.nx);
@@ -1339,7 +1348,7 @@ impl Grid {
     /// Lays `volume` m³ of `material` around (x, z): half on the column
     /// under it, half shared by its eight neighbours, so one grain does not
     /// raise a single column into a spike.
-    pub fn deposit(&mut self, x: f32, z: f32, material: u8, volume: f32) -> bool {
+    pub fn deposit(&mut self, x: f32, z: f32, material: u8, volume: f32, moisture: f32) -> bool {
         if !self.contains(Vec3::new(x, 0., z)) {
             return false;
         }
@@ -1366,6 +1375,7 @@ impl Grid {
         for &idx in &around {
             self.columns[idx].add(material, thickness * (1. - own) / around.len() as f32);
         }
+        self.moisture[centre] = self.moisture[centre].max(moisture);
         for idx in std::iter::once(centre).chain(around) {
             self.touch(idx);
             self.wake_around(idx);
@@ -2010,6 +2020,9 @@ pub struct GridState {
     stale: Vec<u32>,
     settling: Vec<u32>,
     water: water::FieldState,
+    /// "cx,cz" → moisture per column (f32, base64), chunks with any.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    moisture: BTreeMap<String, String>,
 }
 
 pub(crate) fn pack(values: impl Iterator<Item = f32>) -> String {
@@ -2055,11 +2068,25 @@ impl Grid {
                 .map(|(i, _)| i as u32)
                 .collect()
         };
+        let mut moisture = BTreeMap::new();
+        for cz in 0..self.chunks_z {
+            for cx in 0..self.chunks_x {
+                let (x0, x1, z0, z1) = chunk_range([self.nx as u32, self.nz as u32], cx, cz);
+                let cells = (z0..z1).flat_map(|k| (x0..x1).map(move |i| k * self.nx + i));
+                if cells.clone().any(|c| self.moisture[c] > 0.) {
+                    moisture.insert(
+                        format!("{cx},{cz}"),
+                        pack(cells.map(|c| self.moisture[c])),
+                    );
+                }
+            }
+        }
         GridState {
             chunks,
             stale: flags(&self.stale),
             settling: self.active.clone(),
             water: water::state(self),
+            moisture,
         }
     }
 
@@ -2098,6 +2125,23 @@ impl Grid {
         }
         for c in state.settling {
             self.wake(c as usize);
+        }
+        self.moisture.fill(0.);
+        for (key, data) in &state.moisture {
+            let (cx, cz) = parse_key(key)
+                .filter(|(x, z)| *x < self.chunks_x && *z < self.chunks_z)
+                .ok_or_else(|| invalid(format!("Earthwork checkpoint: bad chunk `{key}`")))?;
+            let (x0, x1, z0, z1) = chunk_range(site.cells, cx, cz);
+            let values = unpack(data, (x1 - x0) * (z1 - z0))?;
+            if values.iter().any(|m| !(0. ..=1.).contains(m)) {
+                return Err(invalid("Earthwork checkpoint moisture is out of range"));
+            }
+            let mut it = values.into_iter();
+            for k in z0..z1 {
+                for i in x0..x1 {
+                    self.moisture[k * self.nx + i] = it.next().unwrap();
+                }
+            }
         }
         water::restore(self, state.water)
     }
@@ -2210,7 +2254,11 @@ pub fn chunk_vertices(
             let corners = [(i, k), (i2, k), (i2, k2), (i, k2)];
             for t in [0, 2, 1, 0, 3, 2] {
                 let (i, k) = corners[t];
-                out.push(ground(point(i, k), normal(i, k), exposed(i, k)));
+                let mut v = ground(point(i, k), normal(i, k), exposed(i, k));
+                // Wet ground is darker.
+                let wet = 1. - 0.45 * grid.moisture[grid.index(i, k)];
+                v.color = v.color.map(|c| c * wet);
+                out.push(v);
             }
         }
     }
