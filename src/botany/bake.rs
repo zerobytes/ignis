@@ -1874,8 +1874,12 @@ fn lamina(
             })
             .collect();
         // Both ends of a strip close to a point: keep a row with width.
+        let span = match detail.map_or(0, |d| d.flexible_segments) {
+            0 => nu,
+            n => nu.div_ceil(n).max(1),
+        };
         let rows = within_tolerance(nu, |a, c, k| {
-            if a == 0 && c == nu {
+            if (a == 0 && c == nu) || c - a > span {
                 return false;
             }
             let t = (u_at(k) - u_at(a)) / (u_at(c) - u_at(a));
@@ -2305,6 +2309,10 @@ const RHOMBUS_LEAF: f64 = 6.;
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Detail {
     pub tolerance: f64,
+    /// Segments a blade keeps along its length whatever its rest shape:
+    /// grass bends at draw time (wind, gusts), so a nearly straight blade
+    /// simplified to two segments would show its joints. 0 for none.
+    pub flexible_segments: usize,
 }
 impl Detail {
     /// The recipe's own resolution controls raised to this tolerance: the

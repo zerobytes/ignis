@@ -411,7 +411,7 @@ pub(crate) fn compile_placed(
     let baked = |px: f32| -> Result<(bake::Detail, bake::Compiled)> {
         let mut tolerance = span / f64::from(px);
         loop {
-            let d = bake::Detail { tolerance };
+            let d = bake::Detail { tolerance, flexible_segments: 0 };
             match bake::compile_with(&d.recipe(recipe), Some(d)).and_then(|mut c| {
                 place(&mut c.document)?;
                 Ok(c)

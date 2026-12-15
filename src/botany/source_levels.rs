@@ -78,6 +78,7 @@ pub fn pack(recipe: &Recipe, scene: &meshes::Document) -> Result<Pack> {
     let mut levels: Vec<Level> = vec![];
     for (k, fraction) in RELATIVE_TOLERANCE.into_iter().enumerate() {
         let detail = bake::Detail {
+            flexible_segments: 0,
             tolerance: f64::from(span * fraction),
         };
         let Ok(baked) = bake::compile_with(&detail.recipe(recipe), Some(detail)) else {

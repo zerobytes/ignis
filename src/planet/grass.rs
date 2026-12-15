@@ -537,6 +537,9 @@ impl Templates {
                 }
                 let detail = generated.then(|| crate::botany::bake::Detail {
                     tolerance: config.rendering.tolerance(level),
+                    // Blades bend in the wind at draw time: keep joints
+                    // close enough that the bent blade still reads curved.
+                    flexible_segments: [8, 6, 5, 4, 3, 2][level],
                 });
                 let compiled = match crate::botany::bake::compile_with(&recipe, detail) {
                     Err(error)
