@@ -159,7 +159,14 @@ pub struct State {
     pub interpolation: super::interpolation::Interpolation,
     /// Static mesh surfaces from the content, for prediction.
     pub surfaces: Vec<crate::surfaces::Surface>,
+    /// Recent frames, newest last: baselines for deltas the host encoded
+    /// against a frame older than the current one.
+    baselines: VecDeque<Replica>,
+    /// Deltas applied on such an older frame.
+    pub older_baselines: u64,
 }
+/// As many frames as the host keeps per client (1.2 s at 10 Hz).
+const BASELINES: usize = 12;
 impl State {
     fn connected(w: &Welcome) -> Self {
         Self {
@@ -198,6 +205,8 @@ impl State {
             prediction: Default::default(),
             interpolation: Default::default(),
             surfaces: Vec::new(),
+            baselines: VecDeque::new(),
+            older_baselines: 0,
         }
     }
     /// Rebuild the particle placements of the playing cues when they change.
@@ -307,7 +316,7 @@ impl State {
         self.results.push_back(result);
     }
     pub fn inspect(&self, actors: bool) -> serde_json::Value {
-        serde_json::json!({"handshake_attempts":self.handshake_attempts,"state":if self.connected{"connected"}else{"disconnected"},"error":self.error,"world":self.world,"session":self.session,"connection":self.connection,"actor":self.actor,"last_operation":self.last_operation,"owner":self.owner,"replica_tick":self.replica.tick(),"actor_count":self.replica.actor_count(),"entity_count":self.replica.actors().len(),"projectile_count":self.replica.projectiles().len(),"wind_bodies":self.replica.wind().len(),"wind_first":self.replica.wind().values().next().map(|w|{let drawn=self.interpolation.pose(w.instance,self.interpolation.render_tick(std::time::Instant::now()),(w.position(),w.rotation()));serde_json::json!({"instance":w.instance,"position":w.position(),"rotation":w.rotation(),"drawn_position":drawn.0,"drawn_rotation":drawn.1})}),"omitted_projectiles":self.replica.omitted_projectiles(),"content":self.content.as_ref().map(|c|serde_json::json!({"version":c.version,"world":c.world,"camera":c.camera,"assets":c.meshes.assets.len(),"instances":c.meshes.instances.len(),"wind":!c.wind.is_calm()})),"actors":actors.then(||self.replica.actors()),"results":self.results,"dropped_results":self.dropped_results,"full_frames":self.full_frames,"delta_frames":self.delta_frames,"need_baseline":self.need_baseline,"cues":self.inspect_cues(),"cue_particles":self.cue_particles.as_ref().map(|d|d.instances.len()),"earthwork":self.ground.as_ref().map(|g|g.summary())})
+        serde_json::json!({"handshake_attempts":self.handshake_attempts,"state":if self.connected{"connected"}else{"disconnected"},"error":self.error,"world":self.world,"session":self.session,"connection":self.connection,"actor":self.actor,"last_operation":self.last_operation,"owner":self.owner,"replica_tick":self.replica.tick(),"actor_count":self.replica.actor_count(),"entity_count":self.replica.actors().len(),"projectile_count":self.replica.projectiles().len(),"wind_bodies":self.replica.wind().len(),"wind_first":self.replica.wind().values().next().map(|w|{let drawn=self.interpolation.pose(w.instance,self.interpolation.render_tick(std::time::Instant::now()),(w.position(),w.rotation()));serde_json::json!({"instance":w.instance,"position":w.position(),"rotation":w.rotation(),"drawn_position":drawn.0,"drawn_rotation":drawn.1})}),"omitted_projectiles":self.replica.omitted_projectiles(),"content":self.content.as_ref().map(|c|serde_json::json!({"version":c.version,"world":c.world,"camera":c.camera,"assets":c.meshes.assets.len(),"instances":c.meshes.instances.len(),"wind":!c.wind.is_calm()})),"actors":actors.then(||self.replica.actors()),"results":self.results,"dropped_results":self.dropped_results,"full_frames":self.full_frames,"delta_frames":self.delta_frames,"need_baseline":self.need_baseline,"older_baselines":self.older_baselines,"cues":self.inspect_cues(),"cue_particles":self.cue_particles.as_ref().map(|d|d.instances.len()),"earthwork":self.ground.as_ref().map(|g|g.summary())})
     }
 }
 pub struct Client {
@@ -363,7 +372,7 @@ fn apply(
     let (world, tick) = {
         let mut state = state.lock().unwrap();
         let content = state.content.clone();
-        match state.replica.apply_with_avatars(bytes, |poses| {
+        let validate = |poses: &[crate::npc_presentation::Pose]| {
             let content = content
                 .as_ref()
                 .ok_or_else(|| crate::model::invalid("Visual content not ready"))?;
@@ -376,8 +385,29 @@ fn apply(
                 p.validate_asset(asset)?;
             }
             Ok(())
-        })? {
+        };
+        let mut applied = state.replica.apply_with_avatars(bytes, validate)?;
+        // The host encodes against the last frame this client confirmed. With
+        // a round trip longer than a frame that is often not the newest one
+        // here, so a recent frame kept for that serves as the baseline.
+        if applied == Applied::NeedBaseline
+            && let Some((_, baseline)) = Replica::header(bytes)
+            && let Some(kept) = state.baselines.iter().find(|r| r.tick() == Some(baseline))
+        {
+            let mut next = kept.clone();
+            applied = next.apply_with_avatars(bytes, validate)?;
+            if applied == Applied::Current {
+                state.replica = next;
+                state.older_baselines += 1;
+            }
+        }
+        match applied {
             Applied::Current => {
+                if state.baselines.len() == BASELINES {
+                    state.baselines.pop_front();
+                }
+                let current = state.replica.clone();
+                state.baselines.push_back(current);
                 if full {
                     state.full_frames += 1;
                 } else {
@@ -540,12 +570,15 @@ pub struct Native {
     ticket: Arc<Mutex<Option<Resume>>>,
     address: SocketAddr,
     certificate: Vec<u8>,
+    /// Simulated network between this client and the host, when asked for.
+    conditions: Option<super::conditions::Shared>,
 }
 impl Native {
     pub fn launch(
         address: SocketAddr,
         certificate: Vec<u8>,
         resume: Option<Resume>,
+        conditions: Option<super::conditions::Shared>,
     ) -> Result<Self> {
         ensure!(
             !certificate.is_empty() && certificate.len() <= 16 * 1024,
@@ -561,18 +594,23 @@ impl Native {
         let (input, mut input_rx) = watch::channel(None);
         let sequence = Arc::new(AtomicU64::new(0));
         let input_sequence = sequence.clone();
-        let (ts, te, tx, tt, cert) = (
+        let (ts, te, tx, tt, cert, relay) = (
             state.clone(),
             error.clone(),
             stop.clone(),
             ticket.clone(),
             certificate.clone(),
+            conditions.clone(),
         );
         std::thread::Builder::new().name("ignis-quic-client".into()).spawn(move || {
             let result = (|| -> Result<()> {
                 let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
                 let result = runtime.block_on(async {
-                    let connector = Connector::new(address, &cert)?;
+                    let target = match relay {
+                        Some(shared) => super::conditions::relay(address, shared).await?,
+                        None => address,
+                    };
+                    let connector = Connector::new(target, &cert)?;
                     let cancelled = async {
                         loop {
                             if tx.load(Ordering::Relaxed) { break; }
@@ -639,7 +677,16 @@ impl Native {
             ticket,
             address,
             certificate,
+            conditions,
         })
+    }
+    /// Changes the simulated network of a client connected with conditions.
+    pub fn set_conditions(&self, conditions: super::conditions::Conditions) -> Result<()> {
+        self.conditions
+            .as_ref()
+            .context("Connect with conditions to simulate the network")?
+            .set(conditions);
+        Ok(())
     }
     pub fn reconnect(&self) -> Result<Self> {
         let ticket = self
@@ -649,7 +696,12 @@ impl Native {
             .clone()
             .ok_or_else(|| anyhow::anyhow!("No resumable session"))?;
         self.stop.store(true, Ordering::Relaxed);
-        Self::launch(self.address, self.certificate.clone(), Some(ticket))
+        Self::launch(
+            self.address,
+            self.certificate.clone(),
+            Some(ticket),
+            self.conditions.clone(),
+        )
     }
     pub fn operation(&self, operation: Operation) -> Result<()> {
         self.operations
@@ -701,6 +753,8 @@ impl Native {
             let mut value = state.lock().unwrap().inspect(actors);
             value["local_input_sequence"] =
                 serde_json::json!(self.sequence.load(Ordering::Relaxed));
+            value["network_conditions"] =
+                serde_json::json!(self.conditions.as_ref().map(|c| c.inspect()));
             value
         } else {
             let error = self.error.lock().unwrap().clone();

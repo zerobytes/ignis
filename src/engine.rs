@@ -497,6 +497,14 @@ pub enum Command {
     ConnectMultiplayer {
         address: String,
         certificate_der: String,
+        /// Simulated latency, jitter and loss between this client and the
+        /// host (a local relay); omitted connects directly.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        conditions: Option<crate::network::conditions::Conditions>,
+    },
+    /// Changes the simulated network of a client connected with conditions.
+    SetMultiplayerConditions {
+        conditions: crate::network::conditions::Conditions,
     },
     ReconnectMultiplayer,
     DisconnectMultiplayer,
