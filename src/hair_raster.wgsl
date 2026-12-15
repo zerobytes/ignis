@@ -11,6 +11,14 @@
 @group(0) @binding(4) var<storage, read_write> hair_layers: array<atomic<u32>>;
 @group(0) @binding(5) var<storage, read_write> hair_coverage: array<atomic<u32>>;
 @group(0) @binding(6) var<storage, read_write> hair_ids: array<atomic<u32>>;
+struct HairDispatch {
+    x: u32,
+    y: u32,
+    z: u32,
+    count: atomic<u32>,
+}
+@group(0) @binding(7) var<storage, read_write> hair_dispatch: HairDispatch;
+@group(0) @binding(8) var<storage, read_write> hair_visible: array<u32>;
 
 override resolve: bool = false;
 const MAX_STEPS: u32 = 4096u;
@@ -92,15 +100,54 @@ fn strand_line(s: StrandSegment, id: u32) {
     }
 }
 
+// Keeps the guide quads that can reach the screen (and survive the
+// distance thinning), so both raster passes read only those.
 @compute @workgroup_size(64)
-fn raster(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(num_workgroups) groups: vec3<u32>) {
+fn cull(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(num_workgroups) groups: vec3<u32>) {
     let quad = gid.x + gid.y * groups.x * 64u;
     if quad >= hair_params.counts.x {
         return;
     }
+    let b = hair_quads[quad];
+    let rest = strand_rest(b);
+    let c0 = hair_params.view_projection * vec4<f32>(strand_position(b), 1.0);
+    let c1 = hair_params.view_projection * vec4<f32>(strand_position(b + 4u), 1.0);
+    if c0.w < 0.02 && c1.w < 0.02 {
+        return;
+    }
+    // Outside the same side of the view volume at both ends: off screen.
+    let margin = 1.02;
+    if (c0.x > c0.w * margin && c1.x > c1.w * margin) || (c0.x < -c0.w * margin && c1.x < -c1.w * margin)
+        || (c0.y > c0.w * margin && c1.y > c1.w * margin) || (c0.y < -c0.w * margin && c1.y < -c1.w * margin) {
+        return;
+    }
+    if strand_hash(bitcast<u32>(rest.y) ^ 0x27d4eb2fu) > strand_keep(quad) {
+        return;
+    }
+    hair_visible[atomicAdd(&hair_dispatch.count, 1u)] = quad;
+}
+
+@compute @workgroup_size(1)
+fn dispatch() {
+    let groups = (atomicLoad(&hair_dispatch.count) + 63u) / 64u;
+    hair_dispatch.x = max(min(groups, 65535u), 1u);
+    hair_dispatch.y = (groups + 65534u) / 65535u;
+    hair_dispatch.z = 1u;
+}
+
+@compute @workgroup_size(64)
+fn raster(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(num_workgroups) groups: vec3<u32>) {
+    let index = gid.x + gid.y * groups.x * 64u;
+    if index >= atomicLoad(&hair_dispatch.count) {
+        return;
+    }
+    let quad = hair_visible[index];
+    let keep = strand_keep(quad);
     let per = strand_count(quad);
     for (var k = 0u; k < per; k++) {
-        let s = strand_segment(quad, k, per);
+        var s = strand_segment(quad, k, per);
+        s.d0 /= keep;
+        s.d1 /= keep;
         if s.valid {
             strand_line(s, quad * MAX_STRANDS + k);
         }

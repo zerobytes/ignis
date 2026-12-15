@@ -108,13 +108,17 @@ enquanto só mudam o material; molhado ainda não junta os fios em mechas.
 
 As mechas geradas pelo penteado são guias: só projetam sombra. Cada segmento
 de mecha gera até 16 fios de verdade (`src/render_hair.rs`), quantos forem
-precisos para que cada um tenha perto de um pixel de largura, de 1 ao longe a
-16 de perto. Cada fio tem uma posição sorteada na largura e na espessura da
+precisos para que haja um fio a cada pixel e pouco da largura da mecha, de 1
+ao longe a 16 de perto. Ao longe, uma guia mais estreita que meio pixel é
+mantida com probabilidade que cai com a largura (a mesma em todo o fio, pela
+sua identidade) e as mantidas engrossam para conservar a cobertura. Cada fio tem uma posição sorteada na largura e na espessura da
 mecha, um frisado que cresce para a ponta, um comprimento um pouco menor que
 o da guia e uma espessura que, somada à dos outros, cobre o que os fios reais
 cobririam (um fio de 70 µm a cada 80 µm de largura).
 
-Um rasterizador em compute, no esquema de Indiana Jones and the Great Circle
+Uma passada de descarte guarda só as guias que podem aparecer na tela e
+sobrevivem ao afinamento de longe; as passadas seguintes leem só essas, com
+despacho indireto. Um rasterizador em compute, no esquema de Indiana Jones and the Great Circle
 (Kulikov, 2025), desenha cada fio como uma linha com cobertura analítica,
 testa contra a profundidade da cena, soma a cobertura do pixel e guarda os
 três fios mais próximos. Como o WGSL não tem atomics de 64 bits, isso roda em
@@ -126,8 +130,10 @@ acaso) e mistura sobre a cena pela cobertura somada. A casca da raiz continua
 como superfície. Não há MSAA nem TAA envolvidos.
 
 Custo medido num Mac (1080p, quatro cabeças de teste com 5,7 milhões de
-segmentos de guia): cerca de 16 ms por passada do rasterizador e 0,3 ms de
-composição. O custo cresce com o número de guias e com o tamanho na tela.
+segmentos de guia), somando as duas passadas do rasterizador: cerca de 5 ms
+com as quatro de corpo inteiro, 13 ms em três quartos e 26 ms com um rosto
+enchendo a tela; a composição fica abaixo de 0,5 ms. O custo cresce com o
+número de guias visíveis e com o tamanho na tela.
 
 ## Balanço
 
@@ -140,9 +146,9 @@ corpo. O cabelo balança e volta à forma do penteado em menos de um segundo.
 
 ## Limites
 
-- O rasterizador percorre todas as guias a cada quadro, em duas passadas;
-  penteados densos custam caro. Faltam LOD por distância (menos guias ao
-  longe), descarte por tela antes das passadas e a simulação na GPU.
+- Penteados densos de perto ainda custam caro, e o balanço roda na CPU sobre
+  todas as guias. Faltam a simulação na GPU e menos guias no próprio
+  penteado (fios de render interpolados entre guias mais esparsas).
 - Fios atrás de objetos transparentes ou na frente deles não se ordenam com
   eles: o cabelo é composto antes da transparência.
 - No balanço, cada ponto do fio guarda o osso mais próximo de quando a
