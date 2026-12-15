@@ -66,3 +66,29 @@ cache); there the step is skipped. `IGNIS_PIPELINE_DISK_CACHE=0` disables it.
 Scenes: program cues (three fireball casts), particle fire, native tree, fox
 character, NPC character controller and terrain walk; no late compilation in
 any of them.
+
+## Cold compile time and call sites
+
+Metal's shader cache is system-wide and keyed by shader source. After any
+change to `scene.wgsl`, the first process to load a renderer compiles every
+scene pipeline from scratch in `MTLCompilerService`; later processes hit the
+cache.
+
+The Metal compiler inlines every function call. A large function reached
+from many call sites is therefore compiled once per site. `recipe_tile_sample`
+is the whole procedural material interpreter (rock, marble, noise layers).
+It was reached through `recipe_sample`, with four sites per call, from about
+fifteen places: relief marching, triplanar, anatomy and the pixel-gradient
+neighbours. So each heavy scene fragment pipeline took 46–57 s to compile
+cold. That made the first capture of a fresh build take over three minutes,
+and `capture_multiplayer` in `scripts/verify_wind_network.py` timed out.
+
+Those places now share one call site each: a loop that runs once without
+the lattice and three times with it, and loops over the sample and its two
+pixel neighbours. Each pipeline now compiles cold in 3–5 s, and the rendered
+images are unchanged bit for bit (rock and marble galleries).
+
+Keep it that way when writing shaders. To evaluate a heavy function at
+several points, use one call inside a loop, not several calls. To measure a
+change, translate it with naga and time `makeRenderPipelineState` on a
+source that isn't cached yet.

@@ -658,19 +658,28 @@ fn recipe_tile_sample(info:vec4<u32>,uv:vec2<f32>,footprint:f32)->SurfaceSample 
 // Triangular lattice blending: each shared lattice vertex owns one transform.
 // A vanishing edge weight gives the same field on either side of every seam.
 fn recipe_sample(info:vec4<u32>,uv:vec2<f32>,footprint:f32)->SurfaceSample {
-    let flag=procedural_data.items[info.y].w;
-    if flag<1.5 {return recipe_tile_sample(info,uv,footprint);}
-    let options=procedural_data.items[info.y+u32(flag)-2u];let seed=u32(options.x)|(u32(options.y)<<16u);
+    // One recipe_tile_sample call site, looped once without the lattice and
+    // three times with it: the Metal compiler inlines every call, and this
+    // function is reached from many places (relief marching, triplanar,
+    // gradients), so separate sites multiplied its pipeline compile time.
+    let flag=procedural_data.items[info.y].w;let lattice=flag>=1.5;
+    var options=vec4<f32>(0.0);if lattice {options=procedural_data.items[info.y+u32(flag)-2u];}
+    let seed=u32(options.x)|(u32(options.y)<<16u);
     let skew=vec2<f32>(uv.x-uv.y*0.57735026,uv.y*1.1547005);let cell=vec2<i32>(floor(skew));let f=fract(skew);
     var offsets=array<vec2<i32>,3>(vec2<i32>(0,0),vec2<i32>(1,0),vec2<i32>(0,1));var bary=vec3<f32>(1.0-f.x-f.y,f.x,f.y);
     if f.x+f.y>1.0 {offsets=array<vec2<i32>,3>(vec2<i32>(1,1),vec2<i32>(0,1),vec2<i32>(1,0));bary=vec3<f32>(f.x+f.y-1.0,1.0-f.x,1.0-f.y);}
     var result=SurfaceSample(vec4<f32>(0.0),vec4<f32>(0.0),vec4<f32>(0.0));var total=0.0;
-    for(var i=0u;i<3u;i++) {
-        let c=cell+offsets[i];let site=vec3<i32>(c,0);let center=vec2<f32>(f32(c.x)+0.5*f32(c.y),f32(c.y)*0.8660254);let delta=uv-center;
-        var q=delta;var turn=0u;if options.w>0.5 {turn=u32(floor(hash_cell(site,seed+31u)*4.0))%4u;}
-        if turn==1u {q=vec2<f32>(-delta.y,delta.x);}else if turn==2u {q=-delta;}else if turn==3u {q=vec2<f32>(delta.y,-delta.x);}
-        q+=vec2<f32>(hash_cell(site,seed+11u),hash_cell(site,seed+23u));
-        let sample=recipe_tile_sample(info,q,footprint);let weight=pow(max(bary[i],0.0),options.z)*(0.25+sample.response.y*sample.response.y);
+    for(var i=0u;i<select(1u,3u,lattice);i++) {
+        var q=uv;let c=cell+offsets[i];let site=vec3<i32>(c,0);
+        if lattice {
+            let center=vec2<f32>(f32(c.x)+0.5*f32(c.y),f32(c.y)*0.8660254);let delta=uv-center;
+            q=delta;var turn=0u;if options.w>0.5 {turn=u32(floor(hash_cell(site,seed+31u)*4.0))%4u;}
+            if turn==1u {q=vec2<f32>(-delta.y,delta.x);}else if turn==2u {q=-delta;}else if turn==3u {q=vec2<f32>(delta.y,-delta.x);}
+            q+=vec2<f32>(hash_cell(site,seed+11u),hash_cell(site,seed+23u));
+        }
+        let sample=recipe_tile_sample(info,q,footprint);
+        if !lattice {return sample;}
+        let weight=pow(max(bary[i],0.0),options.z)*(0.25+sample.response.y*sample.response.y);
         result.color+=sample.color*weight;result.response+=sample.response*weight;result.emission+=sample.emission*weight;total+=weight;
     }
     return SurfaceSample(result.color/max(total,1e-20),result.response/max(total,1e-20),result.emission/max(total,1e-20));
@@ -792,7 +801,9 @@ fn anatomy_sample(info:vec4<u32>,p:vec3<f32>,dx:vec3<f32>,dy:vec3<f32>,hits:Anat
         let du=vec2<f32>(dot(dx,n),dot(dx,tangent)*arc_gain)/tile;let dv=vec2<f32>(dot(dy,n),dot(dy,tangent)*arc_gain)/tile;
         let du2=vec2<f32>(dot(dx,binormal),dot(dx,tangent)*arc_gain)/tile;let dv2=vec2<f32>(dot(dy,binormal),dot(dy,tangent)*arc_gain)/tile;
         let fp=max(length(du),length(dv));let fp2=max(length(du2),length(dv2));
-        var sample=sample_mix(recipe_sample(info,vec2<f32>(q.x,v)/tile,fp),recipe_sample(info,vec2<f32>(q.y,v)/tile,fp2),1.0-w);
+        var pair=array<SurfaceSample,2>();
+        for(var k=0u;k<2u;k++) {pair[k]=recipe_sample(info,vec2<f32>(select(q.x,q.y,k==1u),v)/tile,select(fp,fp2,k==1u));}
+        var sample=sample_mix(pair[0],pair[1],1.0-w);
         if header.w>0.5 {
             let footprint=max(length(dx),length(dy));let g=mix(anatomy_grid(vec2<f32>(q.y,v),footprint),anatomy_grid(vec2<f32>(q.x,v),footprint),w);
             sample=SurfaceSample(vec4<f32>(vec3<f32>(g),0.9),vec4<f32>(0.0,0.5,1.0,1.0),vec4<f32>(0.0));
@@ -864,8 +875,10 @@ fn recipe_delta(rest:vec3<f32>,delta:vec3<f32>,domain:vec4<f32>)->vec2<f32> {
     return recipe_uv(delta,domain);
 }
 fn triplanar_sample(info:vec4<u32>,p:vec3<f32>,w:vec3<f32>,footprint:f32)->SurfaceSample {
-    let tile=procedural_data.items[info.y].xy;let a=recipe_sample(info,p.yz/tile,footprint);let b=recipe_sample(info,p.xz/tile,footprint);let c=recipe_sample(info,p.xy/tile,footprint);
-    return SurfaceSample(a.color*w.x+b.color*w.y+c.color*w.z,a.response*w.x+b.response*w.y+c.response*w.z,a.emission*w.x+b.emission*w.y+c.emission*w.z);
+    let tile=procedural_data.items[info.y].xy;let planes=array<vec2<f32>,3>(p.yz,p.xz,p.xy);
+    var r=SurfaceSample(vec4<f32>(0.0),vec4<f32>(0.0),vec4<f32>(0.0));
+    for(var i=0u;i<3u;i++) {let s=recipe_sample(info,planes[i]/tile,footprint);r.color+=s.color*w[i];r.response+=s.response*w[i];r.emission+=s.emission*w[i];}
+    return r;
 }
 struct ReliefSample { sample:SurfaceSample, shadow:f32, uv:vec2<f32>, };
 fn recipe_relief(info:vec4<u32>,uv:vec2<f32>,footprint:f32,du:vec3<f32>,dv:vec3<f32>,normal:vec3<f32>,world:vec3<f32>,geometric_pixel:f32)->ReliefSample {
@@ -981,26 +994,36 @@ fn shade_surface(in: VertexOut, front: bool) -> ShadedSurface {
                 pixel_normals=true;
             }
         } else if anatomical_material && info.w>0u {
-            let hits=anatomy_hits(info.w,in.rest);let sample=anatomy_sample(info,in.rest,rest_dx,rest_dy,hits);
+            // The sample and its two pixel neighbours share one call site (see
+            // recipe_sample): looped once, or three times for pixel normals.
+            let hits=anatomy_hits(info.w,in.rest);let gradient=procedural_data.items[info.y+1u].w>0.5;
+            var sample=SurfaceSample(vec4<f32>(0.0),vec4<f32>(0.0),vec4<f32>(0.0));var h=vec3<f32>(0.0);
+            for(var k=0u;k<select(1u,3u,gradient);k++) {
+                let s=anatomy_sample(info,in.rest+select(select(vec3<f32>(0.0),rest_dx,k==1u),rest_dy,k==2u),rest_dx,rest_dy,hits);
+                if k==0u {sample=s;}h[k]=s.response.y;
+            }
             result=ReliefSample(sample,1.0,uv);
             let height=procedural_data.items[info.y+1u].x;
-            if procedural_data.items[info.y+1u].w>0.5 {pixel_gradient=vec2<f32>(anatomy_sample(info,in.rest+rest_dx,rest_dx,rest_dy,hits).response.y-sample.response.y,
-                anatomy_sample(info,in.rest+rest_dy,rest_dx,rest_dy,hits).response.y-sample.response.y)*height;
-            pixel_normals=true;}
+            if gradient {pixel_gradient=vec2<f32>(h.y-h.x,h.z-h.x)*height;pixel_normals=true;}
         } else if domain.z>3.5 {
             var rest_normal=abs(cross(rest_dx,rest_dy));if max(rest_normal.x,max(rest_normal.y,rest_normal.z))<1e-25 {rest_normal=abs(geometric_normal);}let scaled=rest_normal/max(max(rest_normal.x,max(rest_normal.y,rest_normal.z)),1e-30);let powers=scaled*scaled*scaled*scaled;let weights=powers/max(dot(powers,vec3<f32>(1.0)),1e-30);
             let fp=max(length(rest_dx),length(rest_dy))/min(domain.x,domain.y);
-            let sample=triplanar_sample(info,in.rest,weights,fp);result=ReliefSample(sample,1.0,uv);
+            let gradient=procedural_data.items[info.y+1u].w>0.5;
+            var sample=SurfaceSample(vec4<f32>(0.0),vec4<f32>(0.0),vec4<f32>(0.0));var h=vec3<f32>(0.0);
+            for(var k=0u;k<select(1u,3u,gradient);k++) {
+                let s=triplanar_sample(info,in.rest+select(select(vec3<f32>(0.0),rest_dx,k==1u),rest_dy,k==2u),weights,fp);
+                if k==0u {sample=s;}h[k]=s.response.y;
+            }
+            result=ReliefSample(sample,1.0,uv);
             let depth=procedural_data.items[info.y+1u].x;
-            if procedural_data.items[info.y+1u].w>0.5 {pixel_gradient=vec2<f32>(triplanar_sample(info,in.rest+rest_dx,weights,fp).response.y-sample.response.y,triplanar_sample(info,in.rest+rest_dy,weights,fp).response.y-sample.response.y)*depth;
-            pixel_normals=true;}
+            if gradient {pixel_gradient=vec2<f32>(h.y-h.x,h.z-h.x)*depth;pixel_normals=true;}
         } else {result=recipe_relief(info,uv,max(length(dx),length(dy)),du,dv,geometric_normal,in.world,max(length(px),length(py)));}
         recipe_color=result.sample.color.xyz;recipe_height=result.sample.response.y*procedural_data.items[info.y+1u].x;
         let relief=procedural_data.items[info.y+1u];
         if info.w==0u && domain.z<3.5 && relief.w>0.5 && relief.x>0.0 {
-            let fp=max(length(dx),length(dy));
-            pixel_gradient=vec2<f32>(recipe_sample(info,result.uv+dx,fp).response.y-result.sample.response.y,
-                recipe_sample(info,result.uv+dy,fp).response.y-result.sample.response.y)*relief.x;
+            let fp=max(length(dx),length(dy));var h=vec2<f32>(0.0);
+            for(var k=0u;k<2u;k++) {h[k]=recipe_sample(info,result.uv+select(dx,dy,k==1u),fp).response.y;}
+            pixel_gradient=(h-result.sample.response.y)*relief.x;
             pixel_normals=true;
         }
         if relief.y<0.0 {recipe_color*=1.0+relief.y*(1.0-clamp(in.material_projection_weights.x,0.0,1.0));}
