@@ -55,12 +55,21 @@ fn strand_offset(left: vec3<f32>, right: vec3<f32>, along: vec3<f32>, t: f32, se
 // Render strands a guide quad grows: enough that each stays near a pixel
 // wide, from one far away to MAX_STRANDS close up.
 const MAX_STRANDS: u32 = 16u;
-fn strand_count(quad: u32) -> u32 {
+// Width of a guide quad on screen, in pixels.
+fn strand_pixels(quad: u32) -> f32 {
     let b = hair_quads[quad];
     let p = (strand_position(b) + strand_position(b + 1u)) * 0.5;
     let w = max(dot(vec4<f32>(hair_params.view_projection[0].w, hair_params.view_projection[1].w, hair_params.view_projection[2].w, hair_params.view_projection[3].w), vec4<f32>(p, 1.0)), 0.02);
-    let pixels = length(strand_position(b + 1u) - strand_position(b)) / (hair_params.camera.w * w);
-    return clamp(u32(ceil(pixels * 1.5)), 1u, MAX_STRANDS);
+    return length(strand_position(b + 1u) - strand_position(b)) / (hair_params.camera.w * w);
+}
+fn strand_count(quad: u32) -> u32 {
+    return clamp(u32(ceil(strand_pixels(quad) * 0.75)), 1u, MAX_STRANDS);
+}
+// Far away a guide narrower than half a pixel is kept with a probability
+// that falls with its width (the same for its whole length, by its strand),
+// and the kept ones thicken to keep the coverage.
+fn strand_keep(quad: u32) -> f32 {
+    return clamp(strand_pixels(quad) * 2.0, 0.15, 1.0);
 }
 fn strand_segment(quad: u32, k: u32, per: u32) -> StrandSegment {
     var s: StrandSegment;

@@ -21,7 +21,8 @@ fn source(body: &str) -> String {
 struct Gpu {
     raster_layout: wgpu::BindGroupLayout,
     composite_layout: wgpu::BindGroupLayout,
-    raster: [wgpu::ComputePipeline; 2],
+    /// Cull, dispatch size, raster, resolve.
+    raster: [wgpu::ComputePipeline; 4],
     composite: wgpu::RenderPipeline,
     params: wgpu::Buffer,
 }
@@ -86,6 +87,8 @@ impl Gpu {
                     storage(4, compute, false),
                     storage(5, compute, false),
                     storage(6, compute, false),
+                    storage(7, compute, false),
+                    storage(8, compute, false),
                 ],
             },
         );
@@ -117,14 +120,20 @@ impl Gpu {
                 push_constant_ranges: &[],
             },
         );
-        let raster = [0., 1.].map(|resolve| {
+        let raster = [
+            ("cull", 0.),
+            ("dispatch", 0.),
+            ("raster", 0.),
+            ("raster", 1.),
+        ]
+        .map(|(entry, resolve)| {
             p::compute(
                 device,
                 &wgpu::ComputePipelineDescriptor {
                     label: Some("hair strand raster"),
                     layout: Some(&raster_pipeline_layout),
                     module: &raster_module,
-                    entry_point: Some("raster"),
+                    entry_point: Some(entry),
                     compilation_options: wgpu::PipelineCompilationOptions {
                         constants: &[("resolve", resolve)],
                         ..Default::default()
@@ -207,6 +216,14 @@ pub(crate) fn warm(
     drop(Gpu::new(device, scene_layout, format));
 }
 
+struct Quads {
+    list: wgpu::Buffer,
+    /// The visible quads the raster passes read, and their dispatch size.
+    visible: wgpu::Buffer,
+    dispatch: wgpu::Buffer,
+    size: usize,
+}
+
 struct Targets {
     size: (u32, u32),
     layers: wgpu::Buffer,
@@ -218,7 +235,7 @@ struct Targets {
 pub(crate) struct Hair {
     gpu: Option<Gpu>,
     targets: Option<Targets>,
-    quads: Option<(wgpu::Buffer, usize)>,
+    quads: Option<Quads>,
     segments: u32,
 }
 
@@ -278,20 +295,29 @@ impl Hair {
         };
         queue.write_buffer(&gpu.params, 0, bytemuck::bytes_of(&params));
         let bytes = std::mem::size_of_val(quads);
-        if self.quads.as_ref().is_none_or(|(_, size)| *size < bytes) {
+        if self.quads.as_ref().is_none_or(|q| q.size < bytes) {
             let size = bytes.next_power_of_two();
-            self.quads = Some((
+            let buffer = |label, size, usage| {
                 device.create_buffer(&wgpu::BufferDescriptor {
-                    label: Some("hair guide quads"),
-                    size: size as u64,
-                    usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                    label: Some(label),
+                    size,
+                    usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST | usage,
                     mapped_at_creation: false,
-                }),
+                })
+            };
+            self.quads = Some(Quads {
+                list: buffer("hair guide quads", size as u64, wgpu::BufferUsages::empty()),
+                visible: buffer(
+                    "hair visible quads",
+                    size as u64,
+                    wgpu::BufferUsages::empty(),
+                ),
+                dispatch: buffer("hair raster dispatch", 16, wgpu::BufferUsages::INDIRECT),
                 size,
-            ));
+            });
         }
         queue.write_buffer(
-            &self.quads.as_ref().unwrap().0,
+            &self.quads.as_ref().unwrap().list,
             0,
             bytemuck::cast_slice(quads),
         );
@@ -332,7 +358,7 @@ impl Hair {
         target: &wgpu::TextureView,
         mut timing: Option<&mut crate::render::gpu_timing::Timing>,
     ) {
-        let (Some(gpu), Some(targets), Some((quads, _))) = (&self.gpu, &self.targets, &self.quads)
+        let (Some(gpu), Some(targets), Some(quads)) = (&self.gpu, &self.targets, &self.quads)
         else {
             return;
         };
@@ -341,6 +367,7 @@ impl Hair {
         }
         encoder.clear_buffer(&targets.layers, 0, None);
         encoder.clear_buffer(&targets.ids, 0, None);
+        encoder.clear_buffer(&quads.dispatch, 0, None);
         encoder.clear_buffer(&targets.coverage, 0, None);
         let raster_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("hair strand raster"),
@@ -356,7 +383,7 @@ impl Hair {
                 },
                 wgpu::BindGroupEntry {
                     binding: 2,
-                    resource: quads.as_entire_binding(),
+                    resource: quads.list.as_entire_binding(),
                 },
                 wgpu::BindGroupEntry {
                     binding: 3,
@@ -374,6 +401,14 @@ impl Hair {
                     binding: 6,
                     resource: targets.ids.as_entire_binding(),
                 },
+                wgpu::BindGroupEntry {
+                    binding: 7,
+                    resource: quads.dispatch.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 8,
+                    resource: quads.visible.as_entire_binding(),
+                },
             ],
         });
         let composite_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -390,7 +425,7 @@ impl Hair {
                 },
                 wgpu::BindGroupEntry {
                     binding: 2,
-                    resource: quads.as_entire_binding(),
+                    resource: quads.list.as_entire_binding(),
                 },
                 wgpu::BindGroupEntry {
                     binding: 3,
@@ -402,16 +437,23 @@ impl Hair {
                 },
             ],
         });
-        for (pipeline, label) in gpu.raster.iter().zip(["hair_raster", "hair_resolve"]) {
+        let labels = ["hair_cull", "hair_dispatch", "hair_raster", "hair_resolve"];
+        for (step, (pipeline, label)) in gpu.raster.iter().zip(labels).enumerate() {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                 label: Some(label),
                 timestamp_writes: timing.as_deref_mut().map(|t| t.compute(label)),
             });
             pass.set_pipeline(pipeline);
             pass.set_bind_group(0, &raster_group, &[]);
-            let groups = self.segments.div_ceil(64);
-            let x = groups.min(65_535);
-            pass.dispatch_workgroups(x, groups.div_ceil(x), 1);
+            match step {
+                0 => {
+                    let groups = self.segments.div_ceil(64);
+                    let x = groups.min(65_535);
+                    pass.dispatch_workgroups(x, groups.div_ceil(x), 1);
+                }
+                1 => pass.dispatch_workgroups(1, 1, 1),
+                _ => pass.dispatch_workgroups_indirect(&quads.dispatch, 0),
+            }
         }
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("hair strand composite"),
