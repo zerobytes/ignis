@@ -90,9 +90,13 @@ tempo `tick × FIXED_DT`. Ver [vento](wind.md#hair).
 `Material.hair`: `melanin` (platinado a preto), `pheomelanin` (cinza a ruivo),
 `grey` (fração de fios brancos), `variation` (diferença entre fios),
 `roughness` e `tint` (tintura ou cor de fantasia). A cor vem da absorção dos
-dois pigmentos; a luz segue o eixo do fio (Kajiya-Kay) com dois brilhos: um
-branco, deslocado para a raiz pela inclinação da cutícula, e um mais largo
-tingido pelo pigmento; contra a luz, um brilho quente atravessa os fios.
+dois pigmentos. O brilho segue o modelo de três lobos de Karis (Unreal,
+2016): R, reflexo branco na cutícula deslocado para a raiz; TT, luz que
+atravessa o fio, tingida e forte contra a luz; TRT, reflexo interno tingido e
+deslocado para a ponta, com gaussianas longitudinais e ajustes azimutais. A
+luz que chega a um fio cai com a espessura de cabelo entre ele e a luz, medida
+no mapa de sombra (cerca de 6 mm reduzem a luz pela metade), então o interior
+da massa escurece.
 
 Condição do fio, de 0 a 1: `oiliness` (oleosidade: um pouco mais escuro,
 brilho mais forte e mais fino; padrão 0,2), `dryness` (secura: brilho fraco e
