@@ -283,10 +283,12 @@ impl Material {
         procedural && detail
     }
     pub fn transparent(&self) -> bool {
-        self.hair.is_some() || self.surface.as_ref().is_some_and(Surface::transparent)
+        self.surface.as_ref().is_some_and(Surface::transparent)
     }
     pub(crate) fn opaque_occluder(&self) -> bool {
-        self.transmission == 0.
+        // Hair discards its thin strands: never an opaque bound.
+        self.hair.is_none()
+            && self.transmission == 0.
             && self.procedural.is_none()
             && self
                 .surface
@@ -296,7 +298,9 @@ impl Material {
     /// The coverage prepass evaluates the same mask as fs_main; procedural
     /// materials and cutouts are not replaced by opaque bounds.
     pub(crate) fn coverage_occluder(&self) -> bool {
-        !self.transparent() && self.surface.as_ref().is_none_or(|s| s.glass.is_none())
+        self.hair.is_none()
+            && !self.transparent()
+            && self.surface.as_ref().is_none_or(|s| s.glass.is_none())
     }
     pub fn has_coverage(&self) -> bool {
         self.procedural.is_some() || self.surface.as_ref().is_some_and(|s| s.coverage.is_some())
@@ -611,8 +615,8 @@ impl From<&Material> for GpuMaterial {
             let g = hair.gpu();
             out.segments[0] = g[0];
             out.segments[1] = g[1];
-            // Blended: strand coverage comes from the hair stripes.
-            out.surface = [2., 1., 0.5, 0.];
+            // Coverage comes from the hair stripes (see hair_coverage).
+            out.surface = [0., 1., 0.5, 0.];
         }
         out.attenuation[3] = (1
             | (u8::from(!material.shadows.cast) << 1)

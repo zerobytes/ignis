@@ -100,7 +100,7 @@ largo, pontas mais claras; padrão 0,2), `dirt` (sujeira: cor acinzentada e
 quase sem brilho) e `wetness` (molhado: bem mais escuro e lustroso). Por
 enquanto só mudam o material; molhado ainda não junta os fios em mechas.
 
-O cabelo é desenhado na passagem transparente. Cada mecha tem um fio a cada
+O cabelo é desenhado em duas passagens: onde a cobertura dos fios passa de metade, na passagem opaca, com profundidade e sombra; os fios ralos e as pontas, na passagem transparente. Cada mecha tem um fio a cada
 80 µm de largura, cobrindo 75% dela; a cobertura de cada fio é filtrada pelo tamanho do pixel,
 então de longe a mecha vira sua cobertura média em vez de serrilhar, e a raiz
 e a ponta afinam até sumir. O cabelo projeta sombra (com cobertura sorteada
