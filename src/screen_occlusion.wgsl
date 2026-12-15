@@ -64,9 +64,9 @@ fn visibility_at(at:vec2<i32>)->f32 {
     if p.size_focal_strength.w>0. {
     // Half of the fixed disk per pixel, alternating in a 2x2 checker: the
     // composite's 2x2 bilateral gather sees all 24 directions.
-    let phase=u32((at.x/2+at.y/2)&1);
-    for(var k=0u;k<12u;k+=1u) {
-        let i=k*2u+phase;
+    // Every mask texel takes the whole disk: alternating half disks between
+    // neighbouring texels left a checker the upsample could not hide.
+    for(var i=0u;i<24u;i+=1u) {
         let offset=vec2<i32>(round(DISK[i]*pixels));
         if all(offset==vec2<i32>(0)) {continue;}
         let q=point(at+offset);

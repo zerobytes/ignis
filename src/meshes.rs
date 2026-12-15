@@ -1286,6 +1286,8 @@ impl Document {
         ),
         (consumed, unique_static_residency, rigid_residency): (&[String], bool, &[String]),
         instance_of: &mut Vec<(usize, usize)>,
+        // Shared streams already resident for these same assets.
+        mut ranges: Vec<Option<std::ops::Range<usize>>>,
     ) {
         let (out, shared_vertices, draws) = streams;
         instance_of.clear();
@@ -1299,7 +1301,7 @@ impl Document {
                 counts[hierarchy.assets[index]] += 1;
             }
         }
-        let mut ranges: Vec<Option<std::ops::Range<usize>>> = vec![None; self.assets.len()];
+        ranges.resize(self.assets.len(), None);
         for (index, i) in self.instances.iter().enumerate() {
             if consumed.contains(i.id.as_str()) {
                 continue;
@@ -2244,15 +2246,42 @@ impl Frame {
             self.consumed.clear();
             self.consumed.extend(consumed.map(str::to_owned));
         }
+        // Streaming changes which instances exist (trees entering or leaving
+        // the area around the player) but not the immutable assets: keep the
+        // resident shared streams and only list the draws again, instead of
+        // evaluating every shared asset's vertices (tens of millions).
+        let resident = !leaving_canonical
+            && self.tick.is_some()
+            && self.source.objects == document.objects
+            && self.source.assets.len() == document.assets.len()
+            && self.source.assets.iter().zip(&document.assets).all(|(a, b)| {
+                a.id == b.id
+                    && Arc::ptr_eq(&a.geometry, &b.geometry)
+                    && a.shading == b.shading
+                    && a.material.resources_match(&b.material)
+                    && a.material == b.material
+                    && a.rig.is_none()
+                    && b.rig.is_none()
+                    && a.clips.is_empty()
+                    && b.clips.is_empty()
+            });
+        let mut resident_ranges = vec![None; document.assets.len()];
+        if resident {
+            for d in self.draws.iter().filter(|d| d.shared) {
+                resident_ranges[d.asset] = Some(d.range.clone());
+            }
+        }
         self.generation = next_frame_generation();
-        self.geometry_generation = self.generation;
-        self.normal_overrides.clear();
-        self.planet_coordinates.clear();
+        if !resident {
+            self.geometry_generation = self.generation;
+            self.normal_overrides.clear();
+            self.planet_coordinates.clear();
+            self.shared_vertices.clear();
+        }
         if changed || mask_changed {
             self.static_generation = self.generation;
         }
         self.vertices.clear();
-        self.shared_vertices.clear();
         self.draws.clear();
         self.projection_cache.prepare(&document.assets);
         if changed {
@@ -2273,6 +2302,7 @@ impl Frame {
                 &self.wind_residency,
             ),
             &mut self.instance_of,
+            resident_ranges,
         );
         if changed {
             self.source.clone_from(document);
