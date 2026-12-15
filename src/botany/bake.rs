@@ -2042,13 +2042,18 @@ fn needles(
     let flat = tolerance.is_some_and(|e| 2. * radius <= e);
     // A strip as wide as the tolerance stands for the needles it replaces:
     // keep the share whose widened strips cover the same area.
+    // A solid core already carries the shoot's mass; flat needles then
+    // only fringe it.
+    let fringe = if core > 0. { (1. - core).max(0.25) } else { 1. };
     let keep = tolerance
         .filter(|_| flat)
-        .map_or(1., |e| (NEEDLE_COVER * 2. * radius / e).clamp(1. / 32., 1.));
+        .map_or(1., |e| (NEEDLE_COVER * 2. * radius / e * fringe).clamp(1. / 32., 1.));
     let widen = match tolerance.filter(|_| flat) {
-        Some(e) => (e / (2. * radius)).min(NEEDLE_COVER / keep),
+        Some(e) => (e / (2. * radius)).min(NEEDLE_COVER * fringe / keep),
         None => 1.,
-    };
+    }
+    // With a core, widened needles read as broad leaves up close.
+    .min(if core > 0. { 2. } else { f64::INFINITY });
     if core > 0. {
         needle_core(b, pose, index, recipe, tolerance, (length, start, angle_radians, droop, core))?;
     }
@@ -2088,7 +2093,11 @@ fn needles(
 }
 /// Stations of a needle core along its shoot: teeth one needle long, or
 /// coarser once the tolerance passes them.
-fn core_stations(pose: &Pose, length: f64, start: f64, tolerance: Option<f64>) -> usize {
+fn core_stations(pose: &Pose, length: f64, start: f64, reach: f64, tolerance: Option<f64>) -> usize {
+    // Teeth deeper than the tolerance only; a coarser core is one smooth strip.
+    if tolerance.is_some_and(|e| e >= 0.3 * reach) {
+        return 2;
+    }
     let period = tolerance.map_or(length, |e| length.max(2. * e));
     let teeth = ((pose.length * (1. - start) / period).ceil() as usize).clamp(1, 512);
     2 * teeth + 1
@@ -2104,8 +2113,8 @@ fn needle_core(
     (length, start, angle, droop, core): (f64, f64, f64, f64, f64),
 ) -> Result<()> {
     let organ = &recipe.source.organs[pose.source];
-    let stations = core_stations(pose, length, start, tolerance);
     let reach = length * angle.sin() * core;
+    let stations = core_stations(pose, length, start, reach, tolerance);
     let ahead = length * angle.cos() * 0.5;
     let mut rings: Vec<[u32; 4]> = Vec::with_capacity(stations);
     for i in 0..stations {
@@ -2113,7 +2122,7 @@ fn needle_core(
         let u = start + (1. - start) * s;
         let f = pose.at(u);
         // Teeth at even stations; the shoot's tip closes to a point.
-        let tooth = if i % 2 == 0 { 1. } else { 0.45 };
+        let tooth = if stations == 2 { 0.75 } else if i % 2 == 0 { 1. } else { 0.45 };
         let h = reach * tooth * (1. - 0.7 * s.powi(3));
         let forward = f.t * ahead * tooth * (1. - s);
         let sag = DVec3::NEG_Y * (droop * length * tooth);
@@ -2260,8 +2269,8 @@ pub fn compile_with(recipe: &Recipe, detail: Option<Detail>) -> Result<Compiled>
                 {
                     needle_directions(p, outline).len() * 5
                         + match outline {
-                            Outline::Needles { core, start, .. } if *core > 0. => {
-                                core_stations(p, p.width, *start, None) * 4
+                            Outline::Needles { core, start, angle_radians, .. } if *core > 0. => {
+                                core_stations(p, p.width, *start, p.width * angle_radians.sin() * core, None) * 4
                             }
                             _ => 0,
                         }
