@@ -483,6 +483,64 @@ Ainda falta:
 - o limite de rampa e o degrau exatos de cada personagem (a predição usa 45° e 0,3 m);
 - a colisão com outros personagens.
 
+### Simulador de rede e medições sob latência e perda (15 de dezembro de 2026)
+
+**Simulador.** `network/conditions.rs` põe um relé UDP no processo do cliente, entre ele e o host.
+
+- **O que o relé faz:** cada datagrama espera a latência de ida, mais um jitter aleatório, ou se
+  perde. As duas direções sofrem o mesmo, então o RTT é cerca de duas vezes a latência.
+- **QUIC por cima:** o QUIC mede o RTT, retransmite o que vai por stream e perde os datagramas
+  (quadros delta, entradas e confirmações), como num caminho real.
+- **Como usar:**
+  - pelo MCP: `connect_multiplayer {conditions: {latency_ms, jitter_ms, loss_percent, seed}}`;
+  - durante a conexão: `set_multiplayer_conditions`;
+  - na prova de carga: `ignis loadtest --latency-ms --jitter-ms --loss-percent`, com um relé por
+    cliente;
+  - os contadores de enviados e perdidos aparecem em `inspect_multiplayer_client`
+    (`network_conditions`).
+
+**Problema 1: bases antigas.** Com 50 ms de latência, o cliente aplicava só 5 dos 10 quadros por
+segundo e o resto dava `need_baseline`.
+
+- Causa: o host codifica o delta contra o último quadro que o cliente confirmou. Com RTT maior
+  que um quadro, essa base não é a mais nova do cliente, e o cliente só aceitava delta sobre o
+  quadro atual.
+- Correção: o cliente guarda os últimos 12 quadros, a mesma janela do host, e aplica o delta
+  sobre a base certa (`older_baselines` conta esses casos).
+- Com isso, 100 ms de RTT (e também 230 ms com jitter de 30 ms) voltaram a 10 quadros por
+  segundo, sem `need_baseline`.
+
+**Problema 2: quadro perdido.** Um quadro perdido deixava a interpolação sem amostra nova: o ator
+parava e depois saltava.
+
+- Correção: passando da última amostra, o ator segue na última velocidade por até um quadro.
+
+Medido com host em tempo real e clientes QUIC locais, quinta condição com RTT de cerca de 230 ms.
+
+Interpolação (um jogador andando em círculo a 3 m/s, visto por outro cliente):
+
+| Condição | Antes: amostras paradas / maior passo | Agora |
+| --- | --- | --- |
+| Sem simulador | 0 % / 3 cm | 0 % / 3 cm |
+| 50 ms ± 10 | 37 % / 29 cm (5 quadros/s) | 0 % / 4 cm |
+| 100 ms ± 30 | — | 0 % / 4 cm |
+| 100 ms ± 30, 5 % de perda | 5 % / 33 cm | 0 % / 5 cm |
+| 100 ms ± 30, 10 % de perda | 9 % / 30 cm | 0 % / 5 cm |
+
+Predição do dono (`terrain-walk`, correndo ida e volta):
+
+| Condição | Correções | Erro médio | Máximo | Saltos |
+| --- | --- | --- | --- | --- |
+| Sem simulador | 103 | 5,3 cm | 45 cm | 0 |
+| 50 ms ± 10 (RTT 114 ms) | 182 | 3,3 cm | 54 cm | 0 |
+| 100 ms ± 30 (RTT 232 ms) | 167 | 4,5 cm | 38 cm | 0 |
+| idem, 5 % de perda | 166 | 4,1 cm | 39 cm | 0 |
+| idem, 10 % de perda | 145 | 20 cm | 1,36 m | 0 |
+
+Com 10 % de perda, o erro vem das entradas perdidas no caminho para o host. O host segue com a
+entrada anterior até o próximo reenvio (100 ms), enquanto o cliente já previu a nova. O próximo
+passo é mandar as últimas entradas de forma redundante em cada datagrama, o que muda o protocolo.
+
 Medir sem rede pelo MCP tem uma ressalva: em modo contínuo (host ligado), a resposta de `step`
 traz o `snapshot` inteiro em JSON, e isso custa mais que o tick.
 
