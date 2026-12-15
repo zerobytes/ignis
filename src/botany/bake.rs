@@ -2033,7 +2033,7 @@ fn needles(
     let Shape::Blade { outline, .. } = &organ.shape else {
         unreachable!()
     };
-    let Outline::Needles { droop, .. } = *outline else {
+    let Outline::Needles { droop, core, start, angle_radians, .. } = *outline else {
         unreachable!()
     };
     let length = pose.width;
@@ -2049,6 +2049,9 @@ fn needles(
         Some(e) => (e / (2. * radius)).min(NEEDLE_COVER / keep),
         None => 1.,
     };
+    if core > 0. {
+        needle_core(b, pose, index, recipe, tolerance, (length, start, angle_radians, droop, core))?;
+    }
     for (u, j, dir) in needle_directions(pose, outline) {
         if keep < 1. {
             let draw = organ.id.bytes().chain(j.to_le_bytes()).fold(0xcbf2_9ce4_8422_2325u64, |h, c| {
@@ -2080,6 +2083,52 @@ fn needles(
         b.face(v[0], v[1], v[2], index)?;
         b.face(v[0], v[2], v[3], index)?;
         b.face(v[3], v[2], tip, index)?;
+    }
+    Ok(())
+}
+/// Stations of a needle core along its shoot: teeth one needle long, or
+/// coarser once the tolerance passes them.
+fn core_stations(pose: &Pose, length: f64, start: f64, tolerance: Option<f64>) -> usize {
+    let period = tolerance.map_or(length, |e| length.max(2. * e));
+    let teeth = ((pose.length * (1. - start) / period).ceil() as usize).clamp(1, 512);
+    2 * teeth + 1
+}
+/// Solid toothed foliage along a needle shoot: two crossed strips whose
+/// edges sweep forward like the needles and alternate full and inner reach.
+fn needle_core(
+    b: &mut Builder,
+    pose: &Pose,
+    index: usize,
+    recipe: &Recipe,
+    tolerance: Option<f64>,
+    (length, start, angle, droop, core): (f64, f64, f64, f64, f64),
+) -> Result<()> {
+    let organ = &recipe.source.organs[pose.source];
+    let stations = core_stations(pose, length, start, tolerance);
+    let reach = length * angle.sin() * core;
+    let ahead = length * angle.cos() * 0.5;
+    let mut rings: Vec<[u32; 4]> = Vec::with_capacity(stations);
+    for i in 0..stations {
+        let s = i as f64 / (stations - 1) as f64;
+        let u = start + (1. - start) * s;
+        let f = pose.at(u);
+        // Teeth at even stations; the shoot's tip closes to a point.
+        let tooth = if i % 2 == 0 { 1. } else { 0.45 };
+        let h = reach * tooth * (1. - 0.7 * s.powi(3));
+        let forward = f.t * ahead * tooth * (1. - s);
+        let sag = DVec3::NEG_Y * (droop * length * tooth);
+        let mut ring = [0u32; 4];
+        for (k, side) in [f.n, -f.n, f.b(), -f.b()].into_iter().enumerate() {
+            let point = f.p + side * h + forward + sag;
+            ring[k] = b.vertex(index, pose, u, point, format!("{}:core:{i}:{k}", organ.id), recipe)?;
+        }
+        if let Some(prev) = rings.last() {
+            for (a, c) in [(0, 1), (2, 3)] {
+                b.face(prev[a], prev[c], ring[c], index)?;
+                b.face(prev[a], ring[c], ring[a], index)?;
+            }
+        }
+        rings.push(ring);
     }
     Ok(())
 }
@@ -2210,6 +2259,12 @@ pub fn compile_with(recipe: &Recipe, detail: Option<Detail>) -> Result<Compiled>
                 } = &recipe.source.organs[p.source].shape
                 {
                     needle_directions(p, outline).len() * 5
+                        + match outline {
+                            Outline::Needles { core, start, .. } if *core > 0. => {
+                                core_stations(p, p.width, *start, None) * 4
+                            }
+                            _ => 0,
+                        }
                 } else {
                     (recipe.settings.blade_samples as usize - 1)
                         * (recipe.settings.blade_columns as usize + 1)

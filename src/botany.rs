@@ -150,6 +150,11 @@ pub enum Outline {
         spread_radians: f64,
         /// Downward sag of a needle's tip as a share of its length.
         droop: f64,
+        /// Share of the needles' reach filled by a solid, toothed foliage
+        /// core (two crossed strips along the shoot). A real shoot carries
+        /// far more needles than a game can draw; the core keeps its mass.
+        #[serde(default)]
+        core: f64,
     },
     Palmate {
         tips: u8,
@@ -756,9 +761,11 @@ impl Outline {
                 angle_radians,
                 spread_radians,
                 droop,
+                core,
             } => {
                 (1..=8).contains(per_fascicle)
-                    && finite(&[*spacing_m, *start, *angle_radians, *spread_radians, *droop])
+                    && finite(&[*spacing_m, *start, *angle_radians, *spread_radians, *droop, *core])
+                    && (0. ..=1.).contains(core)
                     && (0.0005..=0.2).contains(spacing_m)
                     && (0. ..0.95).contains(start)
                     && (0.05..=1.5).contains(angle_radians)
