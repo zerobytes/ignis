@@ -708,6 +708,14 @@ impl Replica {
     pub fn omitted_projectiles(&self) -> u32 {
         self.omitted_projectiles
     }
+    /// The tick and baseline tick of an encoded frame (0 for a full one).
+    pub fn header(bytes: &[u8]) -> Option<(u64, u64)> {
+        let mut r = Reader { bytes, at: 0 };
+        r.bytes(4).ok()?;
+        r.u16().ok()?;
+        r.u64().ok()?;
+        Some((r.u64().ok()?, r.u64().ok()?))
+    }
     /// Every field and resulting actor count is validated before any visible mutation.
     pub fn apply(&mut self, bytes: &[u8]) -> Result<Applied> {
         self.apply_with_avatars(bytes, |_| Ok(()))

@@ -5,7 +5,8 @@
 //! keeps the last few positions of every actor and draws them `DELAY_TICKS`
 //! in the past on an estimate of the host's clock, between the two frames
 //! around that moment. A lost frame only widens the gap that is
-//! interpolated. The owned actor is drawn by prediction instead.
+//! interpolated; when the newest frame is late or lost, actors keep their last
+//! velocity for up to one frame. The owned actor is drawn by prediction instead.
 use super::replica::Replica;
 use std::{
     cell::Cell,
@@ -17,6 +18,8 @@ use std::{
 pub const DELAY_TICKS: f64 = 7.;
 const SAMPLES: usize = 4;
 const TICK_HZ: f64 = 60.;
+/// Past the newest frame (one was lost), keep moving this long at most.
+const EXTRAPOLATE_TICKS: f64 = 6.;
 /// A move this long between two frames is a teleport: no sliding through.
 const TELEPORT_METERS: f32 = 8.;
 
@@ -134,7 +137,21 @@ impl Interpolation {
             return current;
         };
         if t >= last.0 as f64 {
-            return current;
+            // A lost frame leaves no newer sample: keep moving at the last
+            // velocity for a short while instead of stopping and jumping.
+            let ahead = (t - last.0 as f64).min(EXTRAPOLATE_TICKS);
+            let Some(prev) = list.iter().rev().nth(1) else {
+                return current;
+            };
+            let span = (0..3)
+                .map(|i| (last.1[i] - prev.1[i]).powi(2))
+                .sum::<f32>()
+                .sqrt();
+            if ahead <= 0. || prev.2 != last.2 || span > TELEPORT_METERS {
+                return current;
+            }
+            let k = (ahead / (last.0 - prev.0) as f64) as f32;
+            return [0, 1, 2].map(|i| last.1[i] + (last.1[i] - prev.1[i]) * k);
         }
         for pair in list.iter().collect::<Vec<_>>().windows(2) {
             let (a, b) = (pair[0], pair[1]);

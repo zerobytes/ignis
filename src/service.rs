@@ -1143,7 +1143,11 @@ impl Service {
             Command::ConnectMultiplayer {
                 address,
                 certificate_der,
+                conditions,
             } => {
+                if let Some(c) = conditions {
+                    c.validate()?;
+                }
                 if self.network_host.is_some() {
                     return Err(invalid(
                         "Stop the host before connecting this process as a remote client",
@@ -1163,13 +1167,27 @@ impl Service {
                     .parse()
                     .map_err(|_| invalid("Expected numeric server IP:port"))?;
                 self.network_client = Some(
-                    crate::network::client::Native::launch(address, certificate, None)
-                        .map_err(io_error)?,
+                    crate::network::client::Native::launch(
+                        address,
+                        certificate,
+                        None,
+                        conditions.map(crate::network::conditions::Shared::new),
+                    )
+                    .map_err(io_error)?,
                 );
                 self.engine.playing = false;
                 self.network_frame = None;
                 self.network_camera = None;
                 json!({"state":"connecting"})
+            }
+            Command::SetMultiplayerConditions { conditions } => {
+                conditions.validate()?;
+                self.network_client
+                    .as_ref()
+                    .ok_or_else(|| invalid("No multiplayer client"))?
+                    .set_conditions(*conditions)
+                    .map_err(io_error)?;
+                json!({"conditions": conditions})
             }
             Command::ReconnectMultiplayer => {
                 let next = self

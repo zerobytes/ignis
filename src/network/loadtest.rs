@@ -22,10 +22,13 @@ struct Options {
     clients: usize,
     seconds: f64,
     warmup: f64,
+    /// Simulated network for every client, each through its own relay.
+    conditions: Option<super::conditions::Conditions>,
 }
 fn options(mut args: impl Iterator<Item = String>) -> Result<Options> {
     let (mut address, mut certificate, mut clients, mut seconds, mut warmup) =
         (None, None, 100, 20., 5.);
+    let mut conditions: Option<super::conditions::Conditions> = None;
     while let Some(arg) = args.next() {
         let mut value = || args.next().with_context(|| format!("{arg} needs a value"));
         match arg.as_str() {
@@ -42,9 +45,15 @@ fn options(mut args: impl Iterator<Item = String>) -> Result<Options> {
             "--clients" => clients = value()?.parse()?,
             "--seconds" => seconds = value()?.parse()?,
             "--warmup" => warmup = value()?.parse()?,
+            "--latency-ms" => conditions.get_or_insert_default().latency_ms = value()?.parse()?,
+            "--jitter-ms" => conditions.get_or_insert_default().jitter_ms = value()?.parse()?,
+            "--loss-percent" => {
+                conditions.get_or_insert_default().loss_percent = value()?.parse()?
+            }
             "--help" | "-h" => {
                 println!(
                     "ignis loadtest --address IP:port --certificate FILE [--clients 100] [--seconds 20] [--warmup 5]\n\
+                     [--latency-ms 0] [--jitter-ms 0] [--loss-percent 0]: a simulated network per client, both ways.\n\
                      FILE holds the host's certificate_der (base64) from inspect_multiplayer_host.\n\
                      Clients join, decode and confirm frames and walk; the report (JSON) goes to stdout."
                 );
@@ -54,6 +63,9 @@ fn options(mut args: impl Iterator<Item = String>) -> Result<Options> {
         }
     }
     ensure!((1..=2000).contains(&clients), "--clients 1..=2000");
+    if let Some(c) = &conditions {
+        c.validate()?;
+    }
     ensure!(
         seconds > 0. && warmup >= 0.,
         "--seconds and --warmup must be positive"
@@ -64,6 +76,7 @@ fn options(mut args: impl Iterator<Item = String>) -> Result<Options> {
         clients,
         seconds,
         warmup,
+        conditions,
     })
 }
 
@@ -91,12 +104,23 @@ pub fn run(args: impl Iterator<Item = String>) -> Result<()> {
     let tally = Arc::new(Mutex::new(Tally::default()));
     let started = Instant::now();
     runtime.block_on(async {
-        let connector = Connector::new(o.address, &o.certificate)?;
+        let direct = Connector::new(o.address, &o.certificate)?;
         let measure_from = Instant::now() + Duration::from_secs_f64(o.warmup);
         let end = measure_from + Duration::from_secs_f64(o.seconds);
         let mut tasks = tokio::task::JoinSet::new();
         for index in 0..o.clients {
-            let (connector, tally) = (connector.clone(), tally.clone());
+            let tally = tally.clone();
+            let connector = match o.conditions {
+                None => direct.clone(),
+                Some(mut c) => {
+                    c.seed = index as u64 + 1;
+                    let shared = super::conditions::Shared::new(c);
+                    Connector::new(
+                        super::conditions::relay(o.address, shared).await?,
+                        &o.certificate,
+                    )?
+                }
+            };
             tasks.spawn(async move {
                 if let Err(error) = walker(index, connector, measure_from, end, &tally).await {
                     tally
@@ -129,6 +153,7 @@ pub fn run(args: impl Iterator<Item = String>) -> Result<()> {
         "failed": t.failed.len(),
         "failures": t.failed.iter().take(5).collect::<Vec<_>>(),
         "measured_seconds": o.seconds,
+        "conditions": o.conditions,
         "per_client": {
             "bytes_per_second_mean": (mean(&t.bytes) / o.seconds).round(),
             "bytes_per_second_max": (t.bytes.iter().copied().max().unwrap_or(0) as f64 / o.seconds).round(),
