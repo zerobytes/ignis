@@ -1351,9 +1351,12 @@ impl Gpu {
             .meshes
             .materials
             .iter()
-            .any(crate::materials::Material::transparent)
+            .any(|m| m.transparent() || m.hair.is_some())
         {
             // Avatar tails may mix materials. Partition runs without changing vertex order.
+            // Hair draws twice: its dense core in the opaque pass (depth,
+            // shadows) and its thin strands and tips blended afterwards.
+            let mut hair_tail: Vec<Range<u32>> = Vec::new();
             for at in (tail.start..tail.end).step_by(3) {
                 let vertices = if selected.active {
                     &selected.full
@@ -1362,15 +1365,28 @@ impl Gpu {
                 };
                 let material = vertices[at as usize].material as usize;
                 let transparent = frame.meshes.materials[material].transparent();
-                // Hair is blended but still casts (hashed) shadows.
-                let casts = frame.meshes.materials[material].hair.is_some();
+                if frame.meshes.materials[material].hair.is_some() {
+                    match hair_tail.last_mut() {
+                        Some(r) if r.end == at => r.end = at + 3,
+                        _ => hair_tail.push(at..at + 3),
+                    }
+                }
                 let mask = visibility.tail
-                    & if transparent && !casts {
+                    & if transparent {
                         crate::render_visibility::CAMERA
                     } else {
                         u8::MAX
                     };
                 legacy(&mut self.commands, false, at..at + 3, mask, transparent);
+            }
+            for range in hair_tail {
+                legacy(
+                    &mut self.commands,
+                    false,
+                    range,
+                    visibility.tail & crate::render_visibility::CAMERA,
+                    true,
+                );
             }
         } else {
             legacy(&mut self.commands, false, tail, visibility.tail, false);

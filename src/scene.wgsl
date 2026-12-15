@@ -1251,6 +1251,9 @@ fn surface_opacity(rest: vec3<f32>, material: SurfaceMaterial) -> f32 {
 // into its average coverage instead of aliasing, and the tip thins out.
 const HAIR_FILL: f32 = 0.75;
 fn hair_stripe(x: f32) -> f32 { return floor(x) * HAIR_FILL + min(fract(x), HAIR_FILL); }
+// Coverage at which a hair pixel is drawn opaque (with depth) instead of
+// blended: the dense core of a lock is solid, its thin strands and tips blend.
+const HAIR_SOLID: f32 = 0.5;
 fn hair_coverage(rest: vec3<f32>, footprint: f32) -> f32 {
     if rest.x < 0.0 { return rest.z; }
     let z = rest.z + rest.y * 17.0;
@@ -1265,7 +1268,9 @@ fn hair_coverage(rest: vec3<f32>, footprint: f32) -> f32 {
     let shaded = shade_surface(in, front);
     let material = materials.items[in.material];
     let opacity = surface_opacity(in.rest, material);
+    let hair_fw = fwidth(in.rest.z);
     if outside_horizon(in.world) { discard; }
+    if (u32(material.attenuation.w) & 16u) != 0u && hair_coverage(in.rest, hair_fw) < HAIR_SOLID { discard; }
     if material.surface.x == 1.0 && opacity < material.surface.z { discard; }
     return vec4<f32>(shaded.color, 1.0);
 }
@@ -1377,7 +1382,12 @@ fn transparent_surface(in: VertexOut, front: bool, multiplier:f32, tint:vec3<f32
     let material = materials.items[in.material];
     let hair_fw = fwidth(in.rest.z);
     var coverage = surface_opacity(in.rest, material)*multiplier;
-    if (u32(material.attenuation.w) & 16u) != 0u { coverage = hair_coverage(in.rest, hair_fw) * multiplier; }
+    if (u32(material.attenuation.w) & 16u) != 0u {
+        coverage = hair_coverage(in.rest, hair_fw);
+        // Solid pixels were drawn in the opaque pass.
+        if coverage >= HAIR_SOLID { discard; }
+        coverage *= multiplier;
+    }
     if outside_horizon(in.world) { discard; }
     var out: TransparentOut;
     out.accumulation = vec4<f32>(0.0);
