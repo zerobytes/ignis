@@ -21,7 +21,8 @@ pub const MAX_SOURCES: usize = 64;
 pub const MAX_PATCHES: usize = 64;
 pub const MAX_STATUSES: usize = 64;
 pub const MAX_OBJECTS: usize = 64;
-pub const MAX_LOADOUTS: usize = 64;
+/// One per equipped actor, like grants: a raid equips every combatant.
+pub const MAX_LOADOUTS: usize = super::MAX_GRANTS;
 pub const MAX_PATCH_OPS: usize = 16;
 pub const MAX_PARAMS: usize = 32;
 pub const MAX_SLOTS: usize = 16;
@@ -463,7 +464,7 @@ pub(super) fn validate(d: &super::Document, scene: &Scene) -> Result<()> {
         || d.loadouts.len() > MAX_LOADOUTS
     {
         return Err(invalid(
-            "Programs: sources, patches, statuses, objects and loadouts <=64 each",
+            "Programs: sources, patches, statuses and objects <=64 each, loadouts <=4096",
         ));
     }
     let influence = crate::influence::Compiled::new(&scene.influence).ok();
@@ -641,9 +642,10 @@ pub(super) fn validate(d: &super::Document, scene: &Scene) -> Result<()> {
         }
     }
     let mut entities = BTreeSet::new();
+    let known: BTreeSet<&str> = scene.entities.iter().map(|e| e.id.as_str()).collect();
     for l in &d.loadouts {
         let ok = entities.insert(l.entity.as_str())
-            && scene.entities.iter().any(|e| e.id == l.entity)
+            && known.contains(l.entity.as_str())
             && l.slots.len() <= MAX_SLOTS
             && l.slots
                 .iter()

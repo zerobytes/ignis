@@ -273,7 +273,8 @@ impl Simulation {
             .loadout(actor)
             .into_iter()
             .filter(|g| seen.insert(g.program))
-            .map(|g| {
+            .enumerate()
+            .map(|(k, g)| {
                 let def = &d.programs[g.program];
                 let ready = state.map_or(0, |s| {
                     let mut at = s.global.max(s.ready.get(&g.program).copied().unwrap_or(0));
@@ -287,17 +288,34 @@ impl Simulation {
                         .and_then(|s| s.charges.get(&g.program))
                         .map_or(c.max, |x| x.0)
                 });
-                let slot = self
+                // The control slot, or without controls the loadout order
+                // (as `control_slot` resolves it).
+                let slot = match self
                     .programs
                     .by_entity
                     .controls
                     .get(self.grant_entity(actor))
-                    .map(|&i| &self.programs.document.controls[i])
-                    .and_then(|c| c.slots.iter().position(|s| *s == def.id))
-                    .map(|i| i + 1);
+                {
+                    Some(&i) => self.programs.document.controls[i]
+                        .slots
+                        .iter()
+                        .position(|s| *s == def.id)
+                        .map(|i| i + 1),
+                    None => Some(k + 1),
+                };
+                // Range (the source's when it sets one) and decision roles,
+                // so a client, a HUD or a bot can choose targets for it.
+                let range = g
+                    .source
+                    .as_ref()
+                    .and_then(|s| d.source(s))
+                    .and_then(|s| s.params.range)
+                    .unwrap_or(def.range);
+                let roles = def.decision.as_ref().map_or(&[][..], |x| &x.roles[..]);
                 json!({"program": def.id, "source": g.source, "origin": g.origin, "slot": slot,
                        "cooldown_left": ready.saturating_sub(tick),
                        "cooldown": def.cooldown.ticks, "charges": charges,
+                       "range": range, "roles": roles,
                        "blocked": self.program_blocked(actor, def)})
             })
             .collect();

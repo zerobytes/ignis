@@ -206,7 +206,22 @@ impl World {
         };
         self.blocks.clear();
         self.sight_blocks.clear();
+        // A controller that passes through characters walks through them, so
+        // they are no obstacles to route around (in a crowd of hundreds they
+        // would block every straight line and the search would test them all).
+        let through = npc
+            .character_controller
+            .as_ref()
+            .is_some_and(|c| c.pass_through_characters);
         for (index, e) in scene.entities.iter().enumerate() {
+            if through
+                && matches!(
+                    e.body,
+                    Some(crate::model::BodyKind::Player | crate::model::BodyKind::Npc)
+                )
+            {
+                continue;
+            }
             if Some(index as u16) == excluded_entity
                 || e.id == npc.id
                 || e.id == config.surface
