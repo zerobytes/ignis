@@ -368,7 +368,8 @@ impl Selector {
                 rank = if near { 1 } else { 2 };
             }
             if let Some(preview) = p.preview {
-                rank = [0, 2, 3, 4, 5][preview.min(4) as usize];
+                // Level 5 previews the near level, added after the first four.
+                rank = [0, 2, 3, 4, 5, 1][preview.min(5) as usize];
             }
             if rank == 1 && !near {
                 rank = 0;

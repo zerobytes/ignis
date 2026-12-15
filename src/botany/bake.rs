@@ -2033,7 +2033,7 @@ fn needles(
     let Shape::Blade { outline, .. } = &organ.shape else {
         unreachable!()
     };
-    let Outline::Needles { droop, core, start, angle_radians, .. } = *outline else {
+    let Outline::Needles { droop, core, start, angle_radians, per_fascicle, .. } = *outline else {
         unreachable!()
     };
     let length = pose.width;
@@ -2042,6 +2042,12 @@ fn needles(
     let flat = tolerance.is_some_and(|e| 2. * radius <= e);
     // A strip as wide as the tolerance stands for the needles it replaces:
     // keep the share whose widened strips cover the same area.
+    // Single needles (spruce, fir) make toothed sprigs a core reads well as
+    // at any distance. Long fascicled needles read as broad leaves in a solid
+    // core up close, so theirs appears only once it is under the tolerance.
+    let reach = length * angle_radians.sin() * core;
+    let cored = core > 0.;
+    let core = if per_fascicle == 1 || tolerance.is_some_and(|e| e >= 0.5 * reach) { core } else { 0. };
     // A solid core already carries the shoot's mass; flat needles then
     // only fringe it.
     let fringe = if core > 0. { (1. - core).max(0.25) } else { 1. };
@@ -2052,10 +2058,15 @@ fn needles(
         Some(e) => (e / (2. * radius)).min(NEEDLE_COVER * fringe / keep),
         None => 1.,
     }
-    // With a core, widened needles read as broad leaves up close.
-    .min(if core > 0. { 2. } else { f64::INFINITY });
+    // In a cored species, widened needles read as broad leaves up close.
+    .min(if cored { 2. } else { f64::INFINITY });
     if core > 0. {
         needle_core(b, pose, index, recipe, tolerance, (length, start, angle_radians, droop, core))?;
+        // A smooth core is already as fine as the tolerance sees: its
+        // needles would only cost triangles.
+        if core_stations(pose, length, start, reach, tolerance) == 2 {
+            return Ok(());
+        }
     }
     for (u, j, dir) in needle_directions(pose, outline) {
         if keep < 1. {
@@ -2095,7 +2106,7 @@ fn needles(
 /// coarser once the tolerance passes them.
 fn core_stations(pose: &Pose, length: f64, start: f64, reach: f64, tolerance: Option<f64>) -> usize {
     // Teeth deeper than the tolerance only; a coarser core is one smooth strip.
-    if tolerance.is_some_and(|e| e >= 0.3 * reach) {
+    if tolerance.is_some_and(|e| e >= 0.55 * reach) {
         return 2;
     }
     let period = tolerance.map_or(length, |e| length.max(2. * e));
@@ -2116,28 +2127,64 @@ fn needle_core(
     let reach = length * angle.sin() * core;
     let stations = core_stations(pose, length, start, reach, tolerance);
     let ahead = length * angle.cos() * 0.5;
-    let mut rings: Vec<[u32; 4]> = Vec::with_capacity(stations);
-    for i in 0..stations {
+    let frame = |i: usize| {
         let s = i as f64 / (stations - 1) as f64;
         let u = start + (1. - start) * s;
-        let f = pose.at(u);
-        // Teeth at even stations; the shoot's tip closes to a point.
-        let tooth = if stations == 2 { 0.75 } else if i % 2 == 0 { 1. } else { 0.45 };
-        let h = reach * tooth * (1. - 0.7 * s.powi(3));
-        let forward = f.t * ahead * tooth * (1. - s);
-        let sag = DVec3::NEG_Y * (droop * length * tooth);
-        let mut ring = [0u32; 4];
-        for (k, side) in [f.n, -f.n, f.b(), -f.b()].into_iter().enumerate() {
-            let point = f.p + side * h + forward + sag;
-            ring[k] = b.vertex(index, pose, u, point, format!("{}:core:{i}:{k}", organ.id), recipe)?;
-        }
-        if let Some(prev) = rings.last() {
-            for (a, c) in [(0, 1), (2, 3)] {
-                b.face(prev[a], prev[c], ring[c], index)?;
-                b.face(prev[a], ring[c], ring[a], index)?;
+        (s, u, pose.at(u))
+    };
+    let sides = |f: &Frame| [f.n, -f.n, f.b(), -f.b()];
+    if stations == 2 {
+        // Coarse: two crossed smooth strips, tapering to the tip. Once the
+        // tolerance passes the core's reach, a deterministic share of shoots
+        // stays, widened to keep the covered area.
+        let keep = tolerance.map_or(1., |e| (0.4 * reach / e).clamp(1. / 16., 1.));
+        if keep < 1. {
+            let draw = organ.id.bytes().fold(0x9e37_79b9_7f4a_7c15u64, |h, c| {
+                (h ^ u64::from(c)).wrapping_mul(0x0100_0000_01b3)
+            });
+            if ((draw >> 11) as f64) / ((1u64 << 53) as f64) >= keep {
+                return Ok(());
             }
         }
-        rings.push(ring);
+        let reach = reach / keep;
+        let mut rings = [[0u32; 4]; 2];
+        for (i, ring) in rings.iter_mut().enumerate() {
+            let (s, u, f) = frame(i);
+            let h = reach * 0.75 * (1. - 0.7 * s);
+            let at = f.p + f.t * ahead * 0.75 * (1. - s) + DVec3::NEG_Y * (droop * length * 0.75);
+            for (k, side) in sides(&f).into_iter().enumerate() {
+                ring[k] = b.vertex(index, pose, u, at + side * h, format!("{}:core:{i}:{k}", organ.id), recipe)?;
+            }
+        }
+        for (a, c) in [(0, 1), (2, 3)] {
+            b.face(rings[0][a], rings[0][c], rings[1][c], index)?;
+            b.face(rings[0][a], rings[1][c], rings[1][a], index)?;
+        }
+        return Ok(());
+    }
+    // Fine: serrated crossed strips. Each tooth is one triangle from the
+    // shoot's axis to a forward-swept tip, a fishbone of needle tufts.
+    let mut valley = None;
+    let mut tips: Option<[u32; 4]> = None;
+    for i in 0..stations {
+        let (s, u, f) = frame(i);
+        if i % 2 == 0 {
+            let at = b.vertex(index, pose, u, f.p, format!("{}:core:{i}:c", organ.id), recipe)?;
+            if let (Some(prev), Some(tip)) = (valley, tips.take()) {
+                for k in 0..4 {
+                    b.face(prev, tip[k], at, index)?;
+                }
+            }
+            valley = Some(at);
+        } else {
+            let h = reach * (1. - 0.7 * s.powi(3));
+            let at = f.p + f.t * ahead * (1. - s) + DVec3::NEG_Y * (droop * length);
+            let mut tip = [0u32; 4];
+            for (k, side) in sides(&f).into_iter().enumerate() {
+                tip[k] = b.vertex(index, pose, u, at + side * h, format!("{}:core:{i}:{k}", organ.id), recipe)?;
+            }
+            tips = Some(tip);
+        }
     }
     Ok(())
 }

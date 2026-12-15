@@ -863,7 +863,7 @@ impl Service {
                 Ok(json!({"colour":a,"normal":b,"atlas_px":side,"frames":u32::from(image.grid).pow(2),"frame_px":image.frame_px,"layout":"hemi_octahedral","world_changed":false}))
             }
             Op::PreviewRepresentation {prefix,level} => {
-                if level.is_some_and(|l|l>4){return Err(invalid("Plant representation level0..4"));}
+                if level.is_some_and(|l|l>5){return Err(invalid("Plant representation level 0..5 (5 is the near level)"));}
                 let p=std::sync::Arc::make_mut(&mut self.engine.mesh_lods).botanical.iter_mut().find(|p|p.prefix==*prefix).ok_or_else(||invalid("Plant render package not prepared"))?;
                 std::sync::Arc::make_mut(p).preview=*level;self.engine.view_revision+=1;Ok(p.inspect())
             }
