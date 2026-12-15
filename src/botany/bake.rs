@@ -2188,6 +2188,62 @@ fn needle_core(
     }
     Ok(())
 }
+/// Coarse foliage masses: once cored shoots are smooth strips, the shoots
+/// of one branch also share a solid puff filling their spread, so the crown
+/// reads as clumped masses instead of scattered dots.
+fn foliage_puffs(b: &mut Builder, poses: &[Pose], recipe: &Recipe, tolerance: f64) -> Result<()> {
+    let mut groups: std::collections::BTreeMap<usize, (usize, DVec3, DVec3)> = Default::default();
+    for (i, p) in poses.iter().enumerate() {
+        let Some(parent) = p.parent else { continue };
+        let Shape::Blade { outline: Outline::Needles { core, angle_radians, .. }, .. } =
+            &recipe.source.organs[p.source].shape
+        else {
+            continue;
+        };
+        let reach = p.width * angle_radians.sin() * core;
+        if *core <= 0. {
+            continue;
+        }
+        let g = groups.entry(parent).or_insert((i, DVec3::splat(f64::MAX), DVec3::splat(f64::MIN)));
+        for f in &p.samples {
+            g.1 = g.1.min(f.p - DVec3::splat(reach));
+            g.2 = g.2.max(f.p + DVec3::splat(reach));
+        }
+    }
+    // A jittered octahedron: eight faces, smooth normals pointing outward.
+    const AXES: [DVec3; 6] = [DVec3::X, DVec3::NEG_X, DVec3::Y, DVec3::NEG_Y, DVec3::Z, DVec3::NEG_Z];
+    const FACES: [[usize; 3]; 8] =
+        [[0, 2, 4], [2, 1, 4], [1, 3, 4], [3, 0, 4], [2, 0, 5], [1, 2, 5], [3, 1, 5], [0, 3, 5]];
+    for (_, (i, lo, hi)) in groups {
+        let pose = &poses[i];
+        let organ = &recipe.source.organs[pose.source];
+        let center = (lo + hi) * 0.5;
+        // Shoots fill their box loosely; the puff sits inside it. Where the
+        // shoots still show their teeth it stays deeper inside, a dark core
+        // the eye does not see through.
+        let reach = match &organ.shape {
+            Shape::Blade { outline: Outline::Needles { core, angle_radians, .. }, .. } => {
+                pose.width * angle_radians.sin() * core
+            }
+            _ => 0.,
+        };
+        let share = if tolerance >= 0.55 * reach { 0.7 } else { 0.45 };
+        let half = ((hi - lo) * 0.5 * share).max(DVec3::splat(tolerance * 0.5));
+        let seed = organ.id.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, c| {
+            (h ^ u64::from(c)).wrapping_mul(0x0100_0000_01b3)
+        });
+        let mut v = [0u32; 6];
+        for (k, axis) in AXES.iter().enumerate() {
+            let jitter = 0.8 + 0.4 * (((seed >> (k * 8)) & 0xff) as f64 / 255.);
+            let point = center + *axis * half * jitter;
+            v[k] = b.vertex(i, pose, 0.5, point, format!("{}:puff:{k}", organ.id), recipe)?;
+        }
+        for [a, c, d] in FACES {
+            b.face(v[a], v[c], v[d], i)?;
+        }
+    }
+    Ok(())
+}
 fn bake_side(t: DVec3) -> DVec3 {
     let reference = if t.y.abs() < 0.9 { DVec3::Y } else { DVec3::X };
     t.cross(reference).normalize()
@@ -2357,6 +2413,9 @@ pub fn compile_with(recipe: &Recipe, detail: Option<Detail>) -> Result<Compiled>
         } else {
             lamina(&mut builders[1], p, i, recipe, detail)?;
         }
+    }
+    if let Some(d) = detail {
+        foliage_puffs(&mut builders[1], &poses, recipe, d.tolerance)?;
     }
     for joint in &joints {
         stitch(&mut builders[0], joint, &poses, recipe)?;
