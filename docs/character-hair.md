@@ -106,10 +106,19 @@ então de longe a mecha vira sua cobertura média em vez de serrilhar, e a raiz
 e a ponta afinam até sumir. O cabelo projeta sombra (com cobertura sorteada
 por fio) sobre ele mesmo e sobre a pele.
 
+## Balanço
+
+O movimento segue o esquema do TressFX, em dois subpassos de 1/120 s por
+quadro: um choque de velocidade leva 70% de um movimento brusco da cabeça para
+o fio inteiro; depois, Verlet com gravidade e ar, forma global (forte na raiz,
+fraca na ponta), forma local (a curva do penteado entre cada segmento e o
+anterior, levada pela direção atual do anterior), comprimento e o lado do
+corpo. O cabelo balança e volta à forma do penteado em menos de um segundo.
+
 ## Limites
 
-- A transparência é ordenada só aproximadamente: atrás de muitas camadas de
-  cabelo, o que está mais atrás (uma orelha) ainda aparece um pouco.
+- As bordas das mechas na passagem opaca não têm anti-aliasing e serrilham um
+  pouco; resolve com o rasterizador de fios em compute.
 - No balanço, cada ponto do fio guarda o osso mais próximo de quando a
   personagem apareceu e não chega mais perto dele que o penteado: o cabelo
   abre para fora mas não entra no corpo. Não há colisão entre fios.
