@@ -641,7 +641,7 @@ impl Simulation {
                 .get(&def.body)
                 .copied()
                 .or_else(|| self.mechanics_body_handle(&def.body));
-            let force = match (def.contact, handle) {
+            let force = match (def.contact || def.grains, handle) {
                 (true, Some(h)) => self.ground_force(h),
                 _ => 0.,
             };
@@ -656,6 +656,12 @@ impl Simulation {
             };
             let moved = state.last.map_or(glam::Vec3::ZERO, |l| position - l);
             state.last = Some(position);
+            if def.grains {
+                if let Some(h) = handle {
+                    self.work_grain_tool(t, h, force, position, rotation);
+                }
+                continue;
+            }
             if moved.length() / super::FIXED_DT < def.min_speed {
                 continue;
             }
@@ -1021,8 +1027,8 @@ impl Simulation {
                 "id": t.id,
                 "body": t.body,
                 "attached": s.attached,
-                "pressure_kpa": t.contact.then_some(s.pressure_kpa),
-                "resisting_n": t.contact.then_some(s.resisting_n),
+                "pressure_kpa": (t.contact || t.grains).then_some(s.pressure_kpa),
+                "resisting_n": (t.contact || t.grains).then_some(s.resisting_n),
                 "load_m3": r.document.materials.iter().zip(&s.load)
                     .filter(|(_, v)| **v > 0.)
                     .map(|(m, v)| (m.id.clone(), json!(v)))
