@@ -10,7 +10,7 @@
 //! state the client already has. Its priority keeps growing until it is sent. Deltas are taken
 //! against the last view the client confirmed, so a lost datagram only means those actors are
 //! sent again.
-use super::replica::{Actor, Frame, MAX_CUES};
+use super::replica::{Actor, Frame, MAX_CUES, WindPose};
 use crate::model::{Result, invalid};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -139,6 +139,8 @@ fn distance(a: [i32; 3], b: [i32; 3]) -> f32 {
     (d(0) * d(0) + d(1) * d(1) + d(2) * d(2)).sqrt()
 }
 const POSE_COST: usize = 120;
+/// Generous size of one aerodynamic pose row (protocol 13).
+const WIND_ROW: usize = 24;
 
 impl Interest {
     /// The baseline the client confirmed, if it is still in the history.
@@ -266,6 +268,35 @@ impl Interest {
             projectiles.sort_unstable_by_key(|p| p.execution);
         }
         budget = budget.saturating_sub(projectiles.len() * 16);
+        // Free aerodynamic bodies in the radius; a moved pose costs a row,
+        // and one over budget keeps the pose the client has (the nearest
+        // are sent first). Bodies out of range stay where the client last
+        // saw them.
+        let held = baseline.map_or(&[][..], |b| b.wind.as_slice());
+        let holding = |instance: u32| {
+            held.binary_search_by_key(&instance, |w| w.instance)
+                .ok()
+                .map(|i| held[i])
+        };
+        let mut wind: Vec<WindPose> = Vec::with_capacity(frame.wind.len());
+        let mut moved: Vec<(f32, usize)> = Vec::new();
+        for w in frame.wind.iter().filter(|w| near(w.millimeters)) {
+            if holding(w.instance) != Some(*w) {
+                moved.push((center.map_or(0., |c| distance(w.millimeters, c)), wind.len()));
+            }
+            wind.push(*w);
+        }
+        if moved.len() * WIND_ROW > budget {
+            moved.sort_by(|a, b| a.0.total_cmp(&b.0));
+            for &(_, index) in &moved[budget / WIND_ROW..] {
+                match holding(wind[index].instance) {
+                    Some(old) => wind[index] = old,
+                    None => wind[index].instance = u32::MAX,
+                }
+            }
+            wind.retain(|w| w.instance != u32::MAX);
+        }
+        budget = budget.saturating_sub(moved.len().min(budget / WIND_ROW) * WIND_ROW);
         // Cues near the client, the nearest first when over the per-client
         // cap or budget (its own and its fight's cues are the nearest).
         let mut cues: Vec<_> = frame
@@ -296,8 +327,7 @@ impl Interest {
             projectiles,
             omitted_projectiles: frame.omitted_projectiles,
             cues,
-            // Free aerodynamic bodies are few and go to every client.
-            wind: frame.wind.clone(),
+            wind: Arc::new(wind),
             // Earthwork goes on its own stream, not in the encoded frame.
             ground: frame.ground.clone(),
         });
