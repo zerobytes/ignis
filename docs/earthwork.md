@@ -201,6 +201,28 @@ How grains behave:
 material, water volume, totals spawned and settled, water returned and the
 bodies pushed last tick. Grains are in checkpoints and portable saves.
 
+### Grain tools
+
+A tool with `grains` digs with the shape of its body and carries what it
+digs as grains. Its `shape` is then the body's **hollow** in the body's frame
+(a bucket's inside: a box, turned with the body; a sphere or a cylinder
+counts by its bounding box).
+
+- Each tick, where the body's underside is over a column, or within one
+  column of it, and the body presses the ground at least as hard as the top
+  material's cutting resistance (as a contact tool), the column is cut to
+  2.5 cm below the underside. The ground is a surface through column
+  centres, so the columns around the footprint come down too, and the body
+  sinks as hard as it is pushed.
+- What is cut becomes soil grains in the hollow's free places, lowest
+  first. A full hollow stops the cut; fractions wait in the tool's load.
+- Under the sites' water, the hollow's free places fill with water grains,
+  taken from the water. Soil cut under water pushes the water grains out
+  of its places, back into the water.
+- Grains in the hollow are a load: they stay until the body tilts them out,
+  and they slide and pour out at their own friction, water first.
+- The work of cutting slows the body, as for a contact tool.
+
 ## Surface detail
 
 A material's `surface` draws detail where the material is exposed, computed
@@ -228,6 +250,7 @@ vehicle) or a mechanics body by ID. Each tick its body moved at least
 | `min_speed` | m/s the body must move for the tool to work |
 | `heading` | `body` (turns with the body: machines, vehicles) or `motion` (faces the way the body moves: characters, whose bodies do not turn) |
 | `contact` | Scene 153: the tool works by force instead of by reach (below) |
+| `grains` | Scene 158, dig mode, needs `loose`: the tool digs with its body's own shape and fills its hollow with grains (see [Grain tools](#grain-tools)) |
 
 ### Contact tools
 

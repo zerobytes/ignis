@@ -180,6 +180,33 @@ impl Simulation {
                 );
             }
         }
+        // Grains in a grain tool's hollow are its load.
+        let hollows: Vec<(Vec3, glam::Quat, Vec3)> = document
+            .tools
+            .iter()
+            .filter(|t| t.grains)
+            .filter_map(|t| {
+                let (position, rotation) = self.tool_pose(&t.body)?;
+                let (centre, half, yaw) = hollow(&t.shape)?;
+                let turn = rotation * glam::Quat::from_rotation_y(yaw.to_radians());
+                Some((
+                    position + rotation * centre,
+                    turn.inverse(),
+                    half + Vec3::splat(r),
+                ))
+            })
+            .collect();
+        if !hollows.is_empty() {
+            let g = &mut self.earthwork.grains;
+            for i in 0..g.len() {
+                if hollows
+                    .iter()
+                    .any(|(c, back, half)| (*back * (g.x[i] - *c)).abs().cmple(*half).all())
+                {
+                    g.flags[i] |= l::HELD;
+                }
+            }
+        }
         self.settle_grains(&settings);
     }
 
@@ -227,6 +254,236 @@ impl Simulation {
         g.settled_total += settled;
         g.remove(&gone);
         self.earthwork.loose_water_returned += water_back as f64;
+    }
+
+    /// A grain tool: cuts the ground its body presses into, down to the
+    /// body's underside, and fills its hollow with what it cut, as grains
+    /// from the bottom of the hollow up; under water the hollow's free room
+    /// fills with water grains.
+    pub(super) fn work_grain_tool(
+        &mut self,
+        t: usize,
+        handle: RigidBodyHandle,
+        force: f32,
+        position: Vec3,
+        rotation: glam::Quat,
+    ) {
+        let Some(settings) = self.earthwork.document.loose else {
+            return;
+        };
+        let document = self.earthwork.document.clone();
+        let def = &document.tools[t];
+        let Some((centre, half, yaw)) = hollow(&def.shape) else {
+            return;
+        };
+        let turn = rotation * glam::Quat::from_rotation_y(yaw.to_radians());
+        let hollow_centre = position + rotation * centre;
+        let Some(site) = self
+            .earthwork
+            .grids
+            .iter()
+            .position(|g| g.contains(hollow_centre))
+        else {
+            return;
+        };
+        let Some(body) = self.bodies.get(handle) else {
+            return;
+        };
+        let r = settings.radius;
+        let volume = settings.grain_volume();
+        // Places in the hollow free of soil, lowest (in the hollow's frame)
+        // first, with the water grains in each: soil cut under water
+        // pushes the water out of the hollow.
+        let near: Vec<(usize, Vec3, bool)> = {
+            let g = &self.earthwork.grains;
+            let reach = half.length() + 2. * r;
+            (0..g.len())
+                .filter(|&i| g.x[i].distance(hollow_centre) < reach)
+                .map(|i| (i, g.x[i], g.kind[i] == l::WATER))
+                .collect()
+        };
+        let mut free: Vec<(f32, Vec3, Vec<usize>)> = Vec::new();
+        let n = (half / r).floor().max(Vec3::ONE);
+        for k in 0..n.z as i32 {
+            for j in 0..n.y as i32 {
+                for i in 0..n.x as i32 {
+                    let local = Vec3::new(
+                        -half.x + r * (1 + 2 * i) as f32,
+                        -half.y + r * (1 + 2 * j) as f32,
+                        -half.z + r * (1 + 2 * k) as f32,
+                    );
+                    if local.abs().cmpgt(half).any() {
+                        continue;
+                    }
+                    let p = hollow_centre + turn * local;
+                    let mut water = Vec::new();
+                    let mut soil = false;
+                    for (i, q, wet) in &near {
+                        if q.distance_squared(p) <= (1.7 * r).powi(2) {
+                            if *wet {
+                                water.push(*i);
+                            } else {
+                                soil = true;
+                            }
+                        }
+                    }
+                    if !soil {
+                        free.push((local.y, p, water));
+                    }
+                }
+            }
+        }
+        free.sort_by(|a, b| a.0.total_cmp(&b.0));
+        // The ground the body presses into: per column, its underside.
+        let colliders: Vec<(Isometry<f32>, SharedShape)> = body
+            .colliders()
+            .iter()
+            .filter_map(|&c| self.colliders.get(c))
+            .map(|c| (*c.position(), c.shared_shape().clone()))
+            .collect();
+        let mut lo = Vec3::splat(f32::MAX);
+        let mut hi = Vec3::splat(f32::MIN);
+        for (iso, shape) in &colliders {
+            let a = shape.compute_aabb(iso);
+            lo = lo.min(Vec3::new(a.mins.x, a.mins.y, a.mins.z));
+            hi = hi.max(Vec3::new(a.maxs.x, a.maxs.y, a.maxs.z));
+        }
+        let grid = &self.earthwork.grids[site];
+        let mut pressed = Vec::new();
+        let margin = glam::Vec2::splat(grid.cell);
+        for (index, x, z) in grid.columns_in(
+            glam::Vec2::new(lo.x, lo.z) - margin,
+            glam::Vec2::new(hi.x, hi.z) + margin,
+        ) {
+            // The body's lowest point within a column of the column's
+            // centre: the ground is a surface through column centres, so a
+            // lip between them bears on both, and the columns around the
+            // footprint must come down with it for the body to sink.
+            let reach = grid.cell;
+            let under = [
+                (0., 0.),
+                (-1., -1.),
+                (1., -1.),
+                (-1., 1.),
+                (1., 1.),
+                (-1., 0.),
+                (1., 0.),
+                (0., -1.),
+                (0., 1.),
+            ]
+            .iter()
+            .map(|(dx, dz)| {
+                let ray = Ray::new(
+                    point![x + dx * reach, lo.y - 1., z + dz * reach],
+                    vector![0., 1., 0.],
+                );
+                colliders
+                    .iter()
+                    .filter_map(|(iso, shape)| shape.cast_ray(iso, &ray, hi.y - lo.y + 2., true))
+                    .fold(f32::MAX, f32::min)
+            })
+            .fold(f32::MAX, f32::min);
+            if under < f32::MAX {
+                // Where the underside rests on the ground (or in it), the
+                // tool bites a little below it each tick: the body sinks as
+                // fast as it is pushed.
+                let floor = lo.y - 1. + under;
+                if grid.column_top(index) > floor - BITE {
+                    pressed.push((index, floor - BITE));
+                }
+            }
+        }
+        // It cuts only what it presses hard enough (as a contact tool).
+        let area = (4. * half.x * half.z).max(1e-4);
+        let pressure = force / area;
+        self.earthwork.tools[t].pressure_kpa = pressure / 1000.;
+        let top = grid
+            .top_material(hollow_centre.x, hollow_centre.z)
+            .map_or(100e3, |m| e::resistance_pa(&document.materials[m as usize]));
+        let mut spawned = 0;
+        if !pressed.is_empty() && pressure >= top && !free.is_empty() {
+            let room = free.len() as f32 * volume;
+            let mut cut = vec![0.; document.materials.len()];
+            let grid = &mut self.earthwork.grids[site];
+            let mut total = 0.;
+            for (index, floor) in pressed {
+                if total >= room {
+                    break;
+                }
+                total += grid.cut_column(index, floor, def.strength, &document.materials, &mut cut);
+            }
+            // The cut, with what is left over from earlier ticks, as grains.
+            let state = &mut self.earthwork.tools[t];
+            let mut work = 0.;
+            for (m, v) in cut.iter().enumerate() {
+                state.load[m] += v;
+                work += e::resistance_pa(&document.materials[m]) * v;
+            }
+            let mut places = free.drain(..);
+            let mut displaced = vec![false; self.earthwork.grains.len()];
+            for m in 0..state.load.len() {
+                while state.load[m] >= volume {
+                    let Some((_, p, water)) = places.next() else {
+                        break;
+                    };
+                    state.load[m] -= volume;
+                    for w in water {
+                        displaced[w] = true;
+                    }
+                    self.earthwork.grains.push(p, Vec3::ZERO, m as u16, 0.);
+                    spawned += 1;
+                }
+            }
+            free = places.collect();
+            // Displaced water goes back to the sites' water where it was.
+            if displaced.contains(&true) {
+                displaced.resize(self.earthwork.grains.len(), false);
+                let grid = &mut self.earthwork.grids[site];
+                for (i, _) in displaced.iter().enumerate().filter(|d| *d.1) {
+                    let p = self.earthwork.grains.x[i];
+                    e::water::pour(grid, p.x, p.z, 0., volume);
+                }
+                self.earthwork.grains.remove(&displaced);
+                self.earthwork.loose_water_returned +=
+                    volume as f64 * displaced.iter().filter(|d| **d).count() as f64;
+            }
+            if total > 0. {
+                self.earthwork.tools_worked += 1;
+            }
+            // The work of cutting slows the body, as for a contact tool.
+            if let Some(body) = self.bodies.get_mut(handle) {
+                let velocity = body.linvel();
+                let speed = velocity.norm();
+                if work > 0. && speed > 1e-4 {
+                    let impulse = (work / speed).min(body.mass() * speed);
+                    body.apply_impulse(-velocity * (impulse / speed), true);
+                    self.earthwork.tools[t].resisting_n += 0.1 * impulse / crate::physics::FIXED_DT;
+                }
+            }
+        }
+        // Under water, the hollow's free room fills with water.
+        let grid = &mut self.earthwork.grids[site];
+        for (_, p, water) in free {
+            if !water.is_empty() {
+                continue;
+            }
+            if self.earthwork.grains.len() >= settings.capacity as usize || spawned >= 256 {
+                break;
+            }
+            let Some((top, _, _)) = e::water::at(grid, p) else {
+                continue;
+            };
+            if p.y + r > top {
+                continue;
+            }
+            let Some(index) = grid.column_at(p.x, p.z) else {
+                continue;
+            };
+            if grid.take_water(index, volume) >= volume * 0.999 {
+                self.earthwork.grains.push(p, Vec3::ZERO, l::WATER, 1.);
+                spawned += 1;
+            }
+        }
     }
 
     /// Fills a shape with grains (the `spill` action). Returns how many.
@@ -343,6 +600,31 @@ impl Simulation {
             "reactions": self.earthwork.loose_reactions,
         }))
     }
+}
+
+/// How far below its underside a grain tool cuts per tick, m.
+const BITE: f32 = 0.025;
+
+/// The hollow of a grain tool in its body's frame: centre, half extents
+/// and yaw of its box (a sphere or cylinder counts by its bounding box).
+fn hollow(shape: &e::Shape) -> Option<(Vec3, Vec3, f32)> {
+    Some(match *shape {
+        e::Shape::Box {
+            centre,
+            half_extents,
+            yaw_degrees,
+        } => (Vec3::from(centre), Vec3::from(half_extents), yaw_degrees),
+        e::Shape::Sphere { centre, radius } => (Vec3::from(centre), Vec3::splat(radius), 0.),
+        e::Shape::Cylinder {
+            centre,
+            radius,
+            half_height,
+        } => (
+            Vec3::from(centre),
+            Vec3::new(radius, half_height, radius),
+            0.,
+        ),
+    })
 }
 
 /// A low sphere for grains.
