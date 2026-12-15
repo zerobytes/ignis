@@ -328,6 +328,8 @@ impl Interest {
             omitted_projectiles: frame.omitted_projectiles,
             cues,
             wind: Arc::new(wind),
+            grains: frame.grains.clone(),
+            omitted_grains: frame.omitted_grains,
             // Earthwork goes on its own stream, not in the encoded frame.
             ground: frame.ground.clone(),
         });

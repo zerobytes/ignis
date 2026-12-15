@@ -6,7 +6,8 @@ use subtle::ConstantTimeEq;
 /// centimetres and full frames compressed (stream kind 3). Version 12 sends
 /// host messages as CBOR and the owner's HUD and locomotion only on change.
 /// Version 13 adds the rigid poses of free aerodynamic bodies to frames.
-pub const VERSION: u16 = 13;
+/// Version 14 adds loose earthwork grains to frames.
+pub const VERSION: u16 = 14;
 pub const OPERATIONS: usize = 16;
 pub const RESULTS: usize = 64;
 pub const INPUT_TTL_MS: u64 = 250;

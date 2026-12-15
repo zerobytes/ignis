@@ -582,6 +582,28 @@ impl Simulation {
         Some(out)
     }
 
+    /// Loose grains as remote views draw them: the first `max`, and how
+    /// many more there are.
+    pub(crate) fn grain_views(&self, max: usize) -> (Vec<crate::network::replica::Grain>, u32) {
+        use crate::network::replica::{GRAIN_WATER, Grain};
+        let g = &self.earthwork.grains;
+        let n = g.len().min(max);
+        let views = (0..n)
+            .map(|i| Grain {
+                centimeters: g.x[i]
+                    .to_array()
+                    .map(|v| (v * 100.).round().clamp(-2e9, 2e9) as i32),
+                kind: if g.kind[i] == l::WATER {
+                    GRAIN_WATER
+                } else {
+                    g.kind[i].min(254) as u8
+                },
+                moisture: (g.moisture[i].clamp(0., 1.) * 255.).round() as u8,
+            })
+            .collect();
+        (views, (g.len() - n) as u32)
+    }
+
     pub(super) fn inspect_loose(&self) -> Option<Value> {
         let settings = self.earthwork.document.loose?;
         let g = &self.earthwork.grains;

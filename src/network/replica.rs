@@ -107,6 +107,18 @@ impl WindPose {
         q.normalize().to_array()
     }
 }
+/// Protocol 14: the most loose earthwork grains a frame carries.
+pub const MAX_GRAINS: usize = 4096;
+/// Protocol 14: a loose earthwork grain as remote views draw it: its
+/// position in centimetres, its material (255: water) and moisture
+/// (0..255).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Grain {
+    pub centimeters: [i32; 3],
+    pub kind: u8,
+    pub moisture: u8,
+}
+pub const GRAIN_WATER: u8 = u8::MAX;
 #[derive(Debug, Clone)]
 pub struct Frame {
     pub avatars: Vec<crate::npc_presentation::Pose>,
@@ -119,6 +131,11 @@ pub struct Frame {
     /// Free aerodynamic bodies, by instance (every body, every frame; a
     /// delta sends only those that moved since the baseline).
     pub wind: Arc<Vec<WindPose>>,
+    /// Loose earthwork grains (every frame, all of them up to
+    /// [`MAX_GRAINS`]; grains have no lasting identity) and how many more
+    /// the host holds.
+    pub grains: Arc<Vec<Grain>>,
+    pub omitted_grains: u32,
     /// Earthwork chunks that differ from the content's document; sent on
     /// their own reliable stream, not in the snapshot bytes.
     pub ground: Arc<crate::earthwork::mirror::Shared>,
@@ -257,10 +274,17 @@ impl Frame {
             Some(p) if *p.wind == wind => p.wind.clone(),
             _ => Arc::new(wind),
         };
+        let (grains, omitted_grains) = engine.simulation.grain_views(MAX_GRAINS);
+        let grains = match previous {
+            Some(p) if *p.grains == grains => p.grains.clone(),
+            _ => Arc::new(grains),
+        };
         Ok(Self {
             avatars,
             world,
             wind,
+            grains,
+            omitted_grains,
             tick: engine.simulation.tick,
             actors,
             projectiles,
@@ -525,6 +549,21 @@ impl Frame {
                 out.extend(v.to_le_bytes());
             }
         }
+        // Protocol 14: loose grains, each as a step from the one before.
+        if self.grains.len() > MAX_GRAINS {
+            return Err(invalid("Grain budget"));
+        }
+        var(&mut out, self.grains.len() as u64);
+        var(&mut out, u64::from(self.omitted_grains));
+        let mut prior = [0i32; 3];
+        for g in self.grains.iter() {
+            for (p, v) in prior.iter_mut().zip(g.centimeters) {
+                signed(&mut out, i64::from(v) - i64::from(*p));
+                *p = v;
+            }
+            out.push(g.kind);
+            out.push(g.moisture);
+        }
         if out.len() > MAX_FRAME_BYTES {
             return Err(invalid("Replica frame exceeds capacity"));
         }
@@ -662,6 +701,8 @@ pub struct Replica {
     omitted_projectiles: u32,
     cues: Vec<Cue>,
     wind: BTreeMap<u32, WindPose>,
+    grains: Vec<Grain>,
+    omitted_grains: u32,
 }
 impl Replica {
     pub fn new(world: u64) -> Self {
@@ -674,7 +715,14 @@ impl Replica {
             omitted_projectiles: 0,
             cues: Vec::new(),
             wind: BTreeMap::new(),
+            grains: Vec::new(),
+            omitted_grains: 0,
         }
+    }
+    /// Protocol 14: the loose earthwork grains of the last frame, and how
+    /// many more the host held.
+    pub fn grains(&self) -> (&[Grain], u32) {
+        (&self.grains, self.omitted_grains)
     }
     /// Protocol 13: last rigid pose of each free aerodynamic body.
     pub fn wind(&self) -> &BTreeMap<u32, WindPose> {
@@ -1118,6 +1166,30 @@ impl Replica {
                 rotation,
             });
         }
+        let count = usize::try_from(r.var()?).map_err(|_| invalid("Grain count"))?;
+        let omitted_grains =
+            u32::try_from(r.var()?).map_err(|_| invalid("Grain omitted count"))?;
+        if count > MAX_GRAINS {
+            return Err(invalid("Grain budget"));
+        }
+        let mut grains = Vec::with_capacity(count);
+        let mut at = [0i64; 3];
+        for _ in 0..count {
+            let mut centimeters = [0i32; 3];
+            for (p, c) in at.iter_mut().zip(&mut centimeters) {
+                *p = p
+                    .checked_add(r.signed()?)
+                    .ok_or_else(|| invalid("Grain coordinate domain"))?;
+                *c = i32::try_from(*p).map_err(|_| invalid("Grain coordinate domain"))?;
+            }
+            let kind = r.byte()?;
+            let moisture = r.byte()?;
+            grains.push(Grain {
+                centimeters,
+                kind,
+                moisture,
+            });
+        }
         if r.at != bytes.len()
             || resulting > MAX_OBJECTS
             || actor_count > crate::targeting::MAX_ACTORS
@@ -1139,6 +1211,8 @@ impl Replica {
             self.wind.clear();
         }
         self.wind.extend(wind.into_iter().map(|w| (w.instance, w)));
+        self.grains = grains;
+        self.omitted_grains = omitted_grains;
         self.avatars = avatars;
         self.projectiles = projectiles;
         self.omitted_projectiles = omitted_projectiles;

@@ -218,8 +218,7 @@ otherwise drying by 1 per `drying_hours`. Wet ground is drawn darker.
 `inspect` reports `loose`: grains, held (in loads), moving, soil volume per
 material, soil grains by wetness (dry, damp, mud), columns of wet ground,
 water volume, totals spawned and settled, water returned and the
-bodies pushed last tick. Grains are in checkpoints and portable saves, and
-ground moisture in checkpoints.
+bodies pushed last tick. Grains and ground moisture are in checkpoints and portable saves.
 
 ### Grain tools
 
@@ -318,7 +317,10 @@ paused.
 ## Multiplayer
 
 A host shares its running ground with remote clients (protocol 10, content
-18). The content carries the document the host's ground started from; every
+18). Since protocol 14 every snapshot also carries the loose grains (up to
+4096, in centimetres, with material and moisture; about 6 bytes each), which
+clients draw as small boxes in the material's colour, darker when wet, or the
+water's. The content carries the document the host's ground started from; every
 chunk whose ground or water differs from it then follows on a reliable
 stream of its own (deflated JSON with each chunk's host revisions): water at
 most five times a second, a chunk's ground at most once a second, since
