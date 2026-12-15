@@ -33,6 +33,8 @@ pub(crate) struct FarPlant {
 /// An image may cover at most this many times its frame's pixels on screen;
 /// larger, its views smear, and the plant keeps geometry whatever the budget.
 const IMAGE_MAGNIFICATION: f32 = 2.;
+/// Cards may cover this many times their level's largest diameter.
+const CARD_MAGNIFICATION: f32 = 4.;
 fn image_fits(p: &Pack, px: f32) -> bool {
     p.impostor.as_ref().is_some_and(|i| px <= f32::from(i.frame_px) * IMAGE_MAGNIFICATION)
 }
@@ -276,7 +278,7 @@ impl Selector {
                     if rank >= 4 && (!complete || !image_fits(p, px)) {
                         rank = 3;
                     }
-                    if rank == 3 && px > p.limits_px[1] * IMAGE_MAGNIFICATION {
+                    if rank == 3 && px > p.limits_px[1] * CARD_MAGNIFICATION {
                         rank = 2;
                     }
                     Some(costs[g.pack][rank])
@@ -377,7 +379,7 @@ impl Selector {
                 rank = 3;
             }
             // Cards are as coarse as images: a magnified one shows its blobs.
-            if rank == 3 && !outside && p.preview.is_none() && px / bias > p.limits_px[1] * IMAGE_MAGNIFICATION {
+            if rank == 3 && !outside && p.preview.is_none() && px / bias > p.limits_px[1] * CARD_MAGNIFICATION {
                 rank = 2;
             }
             if rank == 0 {
