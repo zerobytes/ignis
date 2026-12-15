@@ -332,6 +332,9 @@ pub enum Operation {
     /// plain meshes baked from these `.ignis-botany` sources.
     PrepareSourceLevels { sources: Vec<String> },
     PreviewRepresentation { prefix: String, level: Option<u8> },
+    /// Write a plant's octahedral image atlas (finest mip) as PNG: colour and
+    /// coverage to `path`, surface normals beside it as `<path>_normal.png`.
+    ExportImpostorAtlas { prefix: String, path: String },
     ClearWorldMoss { #[serde(default)] prefixes:Vec<String> },
     SetWorldMossEnvironment { #[serde(default)] prefixes:Vec<String>, environment:moss_world::Environment },
     PrepareWorldMoss { #[serde(default)] targets:Vec<moss_world::Target> },

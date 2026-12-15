@@ -834,6 +834,34 @@ impl Service {
             }
             Op::InspectRepresentations {prefix} => Ok(self.engine.mesh_lods.botanical.iter().find(|p|p.prefix==*prefix&&p.matches(self.engine.simulation.planet.as_ref().map_or(&self.engine.scene.meshes,|w|&w.meshes))).map(|p|p.inspect()).unwrap_or(json!({"ready":false,"fallback":"full_source"}))),
             Op::PrepareRepresentations {prefix} => self.botanical_publish(self.botanical_recipe(prefix)?,Policy::Preserve),
+            Op::ExportImpostorAtlas {prefix,path} => {
+                if !path.ends_with(".png") {return Err(invalid("Impostor atlas export requires a .png path"));}
+                let pack=self.engine.mesh_lods.botanical.iter().find(|p|p.prefix==*prefix).ok_or_else(||invalid("No prepared plant package with that prefix"))?;
+                let image=pack.impostor.as_ref().ok_or_else(||invalid("Plant package has no image atlas"))?;
+                let side=image.atlas_px();
+                let texels=(side*side) as usize;
+                let colour=&image.albedo[..texels*4];
+                let normal:Vec<u8>=image.surface[..texels*4].chunks_exact(4).zip(colour.chunks_exact(4)).flat_map(|(s,c)|{
+                    // Octahedral normal in RG back to a unit vector, shown as RGB.
+                    // Stored as world x and z; y (up) is recovered, as in the shader.
+                    let (x,z)=(f32::from(s[0])/127.5-1.,f32::from(s[1])/127.5-1.);
+                    let y=1.-x.abs()-z.abs();
+                    let (x,z)=if y<0.{((1.-z.abs())*x.signum(),(1.-x.abs())*z.signum())}else{(x,z)};
+                    let n=glam::Vec3::new(x,y,z).normalize_or_zero();
+                    [((n.x*0.5+0.5)*255.) as u8,((n.y*0.5+0.5)*255.) as u8,((n.z*0.5+0.5)*255.) as u8,c[3]]
+                }).collect();
+                let encode=|pixels:&[u8]|->Result<Vec<u8>>{
+                    let mut bytes=vec![];
+                    let mut e=png::Encoder::new(&mut bytes,side,side);
+                    e.set_color(png::ColorType::Rgba);e.set_depth(png::BitDepth::Eight);
+                    e.write_header().map_err(|e|invalid(e.to_string()))?.write_image_data(pixels).map_err(|e|invalid(e.to_string()))?;
+                    Ok(bytes)
+                };
+                let normal_path=format!("{}_normal.png",path.trim_end_matches(".png"));
+                let a=self.write(path,&encode(colour)?)?;
+                let b=self.write(&normal_path,&encode(&normal)?)?;
+                Ok(json!({"colour":a,"normal":b,"atlas_px":side,"frames":u32::from(image.grid).pow(2),"frame_px":image.frame_px,"layout":"hemi_octahedral","world_changed":false}))
+            }
             Op::PreviewRepresentation {prefix,level} => {
                 if level.is_some_and(|l|l>4){return Err(invalid("Plant representation level0..4"));}
                 let p=std::sync::Arc::make_mut(&mut self.engine.mesh_lods).botanical.iter_mut().find(|p|p.prefix==*prefix).ok_or_else(||invalid("Plant render package not prepared"))?;
