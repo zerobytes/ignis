@@ -118,6 +118,14 @@ pub struct Tool {
     /// reach a little past the body's colliders (the cutting edge).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub contact: bool,
+    /// Scene 158, with `loose`: the tool cuts the ground its body's own
+    /// shape presses into (down to the body's underside) and what it cuts
+    /// becomes grains in its `shape`, here the hollow of the body (a
+    /// bucket's inside), turned with the body. The hollow under water
+    /// fills with water grains. Grains in the hollow are a load; they spill
+    /// when the body turns. Implies `contact`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub grains: bool,
 }
 
 /// Cutting resistance of a material, Pa.
@@ -441,6 +449,12 @@ impl Document {
                 )));
             }
             t.shape.validate()?;
+            if t.grains && (self.loose.is_none() || t.mode != ToolMode::Dig) {
+                return Err(invalid(format!(
+                    "Tool `{}`: grains need `loose` and the dig mode",
+                    t.id
+                )));
+            }
             if t.body.is_empty()
                 || !(0. ..=1.).contains(&t.strength)
                 || !(0. ..=1000.).contains(&t.capacity_m3)
@@ -1357,6 +1371,69 @@ impl Grid {
             self.wake_around(idx);
         }
         true
+    }
+
+    /// Columns whose centres lie in the rectangle, with their centres.
+    pub fn columns_in(&self, min: Vec2, max: Vec2) -> Vec<(usize, f32, f32)> {
+        let c = Vec3::new(0.5 * (min.x + max.x), 0., 0.5 * (min.y + max.y));
+        let reach = 0.5 * (max - min).length() + self.cell;
+        let (x0, x1, z0, z1) = self.window(c, reach);
+        let mut out = Vec::new();
+        for k in z0..z1 {
+            for i in x0..x1 {
+                let (x, z) = self.centre(i, k);
+                if x >= min.x && x <= max.x && z >= min.y && z <= max.y {
+                    out.push((self.index(i, k), x, z));
+                }
+            }
+        }
+        out
+    }
+    /// The column under (x, z).
+    pub fn column_at(&self, x: f32, z: f32) -> Option<usize> {
+        if !self.contains(Vec3::new(x, 0., z)) {
+            return None;
+        }
+        let i = (((x - self.origin.x) / self.cell) as usize).min(self.nx - 1);
+        let k = (((z - self.origin.z) / self.cell) as usize).min(self.nz - 1);
+        Some(self.index(i, k))
+    }
+    /// Ground height of a column, world Y.
+    pub fn column_top(&self, index: usize) -> f32 {
+        self.origin.y + self.columns[index].height
+    }
+    /// Cuts a column down to `floor` (world Y), stopping at layers harder
+    /// than `strength`; adds the volume removed per material to `out`.
+    pub fn cut_column(
+        &mut self,
+        index: usize,
+        floor: f32,
+        strength: f32,
+        materials: &[Material],
+        out: &mut [f32],
+    ) -> f32 {
+        let mut cut = vec![0.; materials.len()];
+        let removed = self.columns[index].cut(floor - self.origin.y, strength, materials, &mut cut);
+        if removed > 0. {
+            let area = self.cell * self.cell;
+            for (o, c) in out.iter_mut().zip(cut) {
+                *o += c * area;
+            }
+            self.touch(index);
+            self.wake_around(index);
+        }
+        removed * self.cell * self.cell
+    }
+    /// Water depth of a column, m.
+    pub fn water_depth(&self, index: usize) -> f32 {
+        self.water.depth[index]
+    }
+    /// Takes up to `volume` m³ of water from a column; returns what it took.
+    pub fn take_water(&mut self, index: usize, volume: f32) -> f32 {
+        let area = self.cell * self.cell;
+        let (i, k) = (index % self.nx, index / self.nx);
+        let (x, z) = self.centre(i, k);
+        -water::pour(self, x, z, 0., -volume.min(self.water.depth[index] * area))
     }
 
     pub fn top_material(&self, x: f32, z: f32) -> Option<u8> {
