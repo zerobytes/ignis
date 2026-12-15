@@ -904,6 +904,9 @@ pub enum Command {
         actor: String,
     },
     InspectVitality,
+    /// A fight in numbers: actors alive and dead per faction with their
+    /// vitality, deaths so far, and units each bar lost and gained.
+    InspectCombat,
     InspectNavigation,
     InspectNpcs,
     InspectNpcMind,
@@ -4406,6 +4409,39 @@ impl Engine {
                     .simulation
                     .vitality
                     .inspect(self.simulation.definitions(), &self.simulation.actors));
+            }
+            Command::InspectCombat => {
+                let sim = &self.simulation;
+                let scene = sim.definitions();
+                let mut factions = std::collections::BTreeMap::<&str, [i64; 4]>::new();
+                for (a, &i) in sim.actors.actors.iter().enumerate() {
+                    if sim.actors.entity_reference(i as usize).is_none() {
+                        continue;
+                    }
+                    let Some(h) = sim.vitality.state.actors[a] else {
+                        continue;
+                    };
+                    let f = scene.entities[i as usize].faction.as_deref().unwrap_or("");
+                    let row = factions.entry(f).or_default();
+                    row[usize::from(h.units == 0)] += 1;
+                    row[2] += h.units;
+                    row[3] += h.maximum;
+                }
+                let factions: serde_json::Map<String, serde_json::Value> = factions
+                    .into_iter()
+                    .map(|(f, [alive, dead, units, maximum])| {
+                        (f.to_string(), json!({"alive":alive,"dead":dead,"units":units,"maximum":maximum}))
+                    })
+                    .collect();
+                let bars: serde_json::Map<String, serde_json::Value> = sim
+                    .influence
+                    .bar_totals
+                    .iter()
+                    .map(|(b, [lost, gained])| (b.clone(), json!({"lost":lost,"gained":gained})))
+                    .collect();
+                let deaths = sim.vitality.state.deaths.len() as u64 + sim.vitality.state.dropped_deaths;
+                return Ok(json!({"tick":sim.tick,"factions":factions,"deaths":deaths,"bars":bars,
+                    "influence_packets":sim.influence.packets}));
             }
             Command::InspectSelection => return Ok(self.inspect_selection()),
             Command::SelectEntity { id } => {

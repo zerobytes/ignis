@@ -256,7 +256,7 @@ válido; usar qualquer peça nova exige `version: 2`.
 | `patches` | Até 64 patches de talento `{id, program, ops}` |
 | `statuses` | Até 64 status |
 | `objects` | `[{object: {kind: template\|assembly\|entity, id}, source}]`: o que um objeto segurado concede |
-| `loadouts` | `[{entity, slots: {slot: source}}]`: equipamento inicial |
+| `loadouts` | `[{entity, slots: {slot: source}}]`: equipamento inicial, até 4096 (um por ator) |
 
 ### Fonte, Grant e loadout
 
@@ -1035,7 +1035,9 @@ O registro guarda as últimas 2048 deixas, e uma deixa que sai dele ainda tocand
 - `hud {actor}`: o que um HUD mostra, dado pela simulação:
   - barras com nível e capacidade;
   - programas que o ator pode usar, com origem, slot de controle, recarga que falta, recarga
-    total, cargas e bloqueio;
+    total, cargas, bloqueio, alcance (`range`) e os papéis da decisão (`roles`). Sem `controls`,
+    o slot é a posição na ordem do loadout (espaços equipados, depois grants), a mesma que os NPCs
+    usam;
   - status com acúmulos, tempo que falta, tags e cor;
   - inventário;
   - `kick`: o chute de visão do recuo, `[pitch, yaw]` em graus.

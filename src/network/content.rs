@@ -7,7 +7,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 /// Version 18 adds the earthwork document; 19 the world wind field; 20 the
 /// collision meshes, which clients predict their own movement on.
-pub const VERSION: u16 = 20;
+pub const VERSION: u16 = 21;
 pub const MAX_BYTES: usize = 8 * 1024 * 1024;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -36,6 +36,10 @@ pub struct Content {
     /// Version 20: the mesh instances that are physical surfaces.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub collision_meshes: Vec<String>,
+    /// Version 21: the scene's faction relations; with each replicated
+    /// actor's faction a client tells allies from hostiles.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub faction_relations: Vec<crate::targeting::Relation>,
 }
 /// A program cue as clients play it: particles, sound and label.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -71,13 +75,25 @@ impl Content {
             earthwork: engine.simulation.earthwork.document.clone(),
             wind: engine.scene.wind.field.clone(),
             collision_meshes: engine.scene.collision_meshes.clone(),
+            faction_relations: engine.scene.faction_relations.clone(),
         }
+    }
+    /// How an actor of faction `from` regards one of faction `to`; neutral
+    /// when either has none.
+    pub fn attitude(&self, from: &str, to: &str) -> crate::targeting::Attitude {
+        if from.is_empty() || to.is_empty() {
+            return crate::targeting::Attitude::Neutral;
+        }
+        crate::targeting::relation_attitude(&self.faction_relations, from, to)
     }
     pub fn validate(&self, world: u64) -> Result<()> {
         if self.version != VERSION || self.world != world || world == 0 {
             return Err(invalid("Visual content version/world mismatch"));
         }
         self.camera.validate()?;
+        if self.faction_relations.len() > crate::targeting::MAX_RELATIONS {
+            return Err(invalid("Visual content: at most 64 faction relations"));
+        }
         self.light.validate()?;
         self.wind.validate()?;
         self.meshes.validate()?;

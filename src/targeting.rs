@@ -48,6 +48,22 @@ impl Aim {
     }
 }
 pub const MAX_PLAYERS: usize = 1000;
+/// The attitude of faction `from` toward faction `to`: the authored relation,
+/// else allied within a faction and neutral across. Network clients use the
+/// same rule on the relations the content carries.
+pub fn relation_attitude(relations: &[Relation], from: &str, to: &str) -> Attitude {
+    relations
+        .iter()
+        .find(|r| r.from == from && r.to == to)
+        .map_or(
+            if from == to {
+                Attitude::Allied
+            } else {
+                Attitude::Neutral
+            },
+            |r| r.attitude,
+        )
+}
 pub const MAX_FACTIONS: usize = 32;
 pub const MAX_RELATIONS: usize = 64;
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
@@ -194,18 +210,7 @@ impl Catalog {
         let mut faction_attitudes = [[Attitude::Neutral; MAX_FACTIONS]; MAX_FACTIONS];
         for (i, from) in labels.iter().enumerate() {
             for (j, to) in labels.iter().enumerate() {
-                faction_attitudes[i][j] = scene
-                    .faction_relations
-                    .iter()
-                    .find(|r| r.from == *from && r.to == *to)
-                    .map_or(
-                        if i == j {
-                            Attitude::Allied
-                        } else {
-                            Attitude::Neutral
-                        },
-                        |r| r.attitude,
-                    );
+                faction_attitudes[i][j] = relation_attitude(&scene.faction_relations, from, to);
             }
         }
         let mut s = Self {

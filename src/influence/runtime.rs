@@ -96,6 +96,10 @@ pub struct Runtime {
     pub touched: bool,
     /// Attributes merged with what links pass on (rings, held weapons), per tick.
     pub linked: BTreeMap<HolderRef, BTreeMap<String, f64>>,
+    /// Units every bar lost and gained through packets since the world
+    /// loaded (a fight's damage and healing). Diagnostic: not saved.
+    #[serde(skip)]
+    pub bar_totals: BTreeMap<String, [i64; 2]>,
 }
 
 impl Runtime {
@@ -661,6 +665,11 @@ impl Runtime {
         if self.receipts.len() == RECEIPTS {
             self.receipts.pop_front();
             self.dropped_receipts += 1;
+        }
+        for b in &receipt.bars {
+            let total = self.bar_totals.entry(b.bar.clone()).or_default();
+            let delta = b.after - b.before;
+            total[usize::from(delta > 0)] += delta.abs();
         }
         self.receipts.push_back(receipt.clone());
         Ok((receipt, reflected))

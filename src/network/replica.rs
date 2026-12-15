@@ -70,6 +70,9 @@ pub const CUE_WINDOW: u64 = 60;
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Appearance {
     pub label: String,
+    /// Protocol 15: the actor's faction, so a client can tell allies from
+    /// hostiles (with the content's relations); empty without one.
+    pub faction: String,
     pub size: [f32; 3],
     pub color: [f32; 3],
     pub player: bool,
@@ -182,6 +185,7 @@ impl Frame {
                 })
                 .filter(|a| {
                     a.label == definition.id
+                        && a.faction == definition.faction.as_deref().unwrap_or("")
                         && a.size == size
                         && a.color == color
                         && a.player == (kind == Kind::Player)
@@ -191,6 +195,7 @@ impl Frame {
                 .unwrap_or_else(|| {
                     Arc::new(Appearance {
                         label: definition.id.clone(),
+                        faction: definition.faction.clone().unwrap_or_default(),
                         size,
                         color,
                         player: kind == Kind::Player,
@@ -374,6 +379,7 @@ impl Frame {
                 let app = &current.appearance;
                 if app.label.is_empty()
                     || app.label.len() > 256
+                    || app.faction.len() > 80
                     || app.player != (app.kind == Kind::Player)
                     || app
                         .size
@@ -388,6 +394,8 @@ impl Frame {
                 }
                 var(&mut out, app.label.len() as u64);
                 out.extend(app.label.as_bytes());
+                var(&mut out, app.faction.len() as u64);
+                out.extend(app.faction.as_bytes());
                 out.push(app.kind as u8);
                 out.push(geometry_code(app.geometry));
                 for v in app.size.into_iter().chain(app.color) {
@@ -845,6 +853,14 @@ impl Replica {
                 let label = std::str::from_utf8(r.bytes(len)?)
                     .map_err(|_| invalid("Invalid replica UTF8"))?
                     .to_owned();
+                let len =
+                    usize::try_from(r.var()?).map_err(|_| invalid("Invalid replica faction"))?;
+                if len > 80 {
+                    return Err(invalid("Invalid replica faction"));
+                }
+                let faction = std::str::from_utf8(r.bytes(len)?)
+                    .map_err(|_| invalid("Invalid replica UTF8"))?
+                    .to_owned();
                 let kind = match r.byte()? {
                     0 => Kind::Visual,
                     1 => Kind::Fixed,
@@ -874,6 +890,7 @@ impl Replica {
                 }
                 Arc::new(Appearance {
                     label,
+                    faction,
                     size,
                     color,
                     player,
