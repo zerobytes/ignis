@@ -42,6 +42,9 @@ pub struct Loose {
     /// 0..1: higher flows thicker.
     #[serde(default = "water_viscosity")]
     pub water_viscosity: f32,
+    /// Hours for soaked ground away from water to dry out.
+    #[serde(default = "drying_hours")]
+    pub drying_hours: f32,
     /// Grains resting on the ground this long become ground again, s;
     /// water grains join the water as soon as they touch it or the ground.
     #[serde(default = "settle_seconds")]
@@ -65,6 +68,9 @@ fn iterations() -> u32 {
 fn water_viscosity() -> f32 {
     0.08
 }
+fn drying_hours() -> f32 {
+    6.
+}
 fn settle_seconds() -> f32 {
     0.3
 }
@@ -79,6 +85,7 @@ impl Default for Loose {
             substeps: substeps(),
             iterations: iterations(),
             water_viscosity: water_viscosity(),
+            drying_hours: drying_hours(),
             settle_seconds: settle_seconds(),
             rest_speed: rest_speed(),
         }
@@ -91,6 +98,7 @@ impl Loose {
             && (1..=16).contains(&self.substeps)
             && (1..=8).contains(&self.iterations)
             && (0. ..=1.).contains(&self.water_viscosity)
+            && (0.001..=10_000.).contains(&self.drying_hours)
             && (0. ..=60.).contains(&self.settle_seconds)
             && (0. ..=5.).contains(&self.rest_speed)
     }
@@ -257,6 +265,67 @@ impl Cells {
 /// A grain's new position, what it touched and the body that held it.
 type Pushed = (Vec3, u8, Option<(u32, Vec3)>);
 
+/// Above this moisture soil is mud: it slips and flows like thick water.
+pub const MUD: f32 = 0.8;
+
+/// Friction of soil at a moisture: damp soil holds together (up to 1.7
+/// times as steep at 0.6), past that it turns to mud and slips (a quarter
+/// of its dry friction when soaked).
+pub fn wet_friction(mu: f32, moisture: f32) -> f32 {
+    let m = moisture.clamp(0., 1.);
+    if m <= 0.6 {
+        mu * (1. + 0.7 * m / 0.6)
+    } else {
+        mu * (1.7 - 1.45 * (m - 0.6) / 0.4)
+    }
+}
+
+/// A column's water reach per column of distance: ground beside water is
+/// damp, fading with distance (capillary rise in a bank).
+const SHORE: f32 = 0.7;
+
+/// Ground moisture over `dt` seconds: soaked under water, damp beside it
+/// (fading by [`SHORE`] per column), drying elsewhere over `drying_hours`.
+/// Columns whose look changed are marked for remeshing.
+pub fn soak(grid: &mut super::Grid, s: &Loose, dt: f32) {
+    let (nx, nz) = (grid.nx, grid.nz);
+    let old = grid.moisture.clone();
+    if grid.water.is_dry() && old.iter().all(|m| *m == 0.) {
+        return;
+    }
+    let dry = dt / (s.drying_hours * 3600.);
+    for k in 0..nz {
+        for i in 0..nx {
+            let c = k * nx + i;
+            let mut m = if grid.water.depth[c] > 0.005 {
+                1.
+            } else {
+                let mut near: f32 = 0.;
+                if i > 0 {
+                    near = near.max(old[c - 1]);
+                }
+                if i + 1 < nx {
+                    near = near.max(old[c + 1]);
+                }
+                if k > 0 {
+                    near = near.max(old[c - nx]);
+                }
+                if k + 1 < nz {
+                    near = near.max(old[c + nx]);
+                }
+                (near * SHORE).max(old[c] - dry)
+            };
+            m = m.clamp(0., 1.);
+            if m != old[c] {
+                grid.moisture[c] = m;
+                if (m * 8.).floor() != (old[c] * 8.).floor() {
+                    grid.remesh(c);
+                }
+            }
+        }
+    }
+}
+
 /// Slip `rel` reduced by friction over a contact of depth `pen`: all of it
 /// while it is under the friction's reach, by that reach beyond.
 fn friction(rel: Vec3, normal: Vec3, pen: f32, mu: f32) -> Vec3 {
@@ -291,6 +360,19 @@ pub fn step(
         .kind
         .iter()
         .map(|&k| kind(k).density * s.grain_volume())
+        .collect();
+    // Soil friction at each grain's moisture; mud flows like water.
+    let mu: Vec<f32> = (0..n)
+        .map(|i| {
+            if g.kind[i] == WATER {
+                0.
+            } else {
+                wet_friction(kinds[g.kind[i] as usize].friction, g.moisture[i])
+            }
+        })
+        .collect();
+    let liquid: Vec<bool> = (0..n)
+        .map(|i| g.kind[i] == WATER || g.moisture[i] > MUD)
         .collect();
     let mut flags = vec![0u8; n];
     // Per body: impulse, and the impulse-weighted sum of points.
@@ -346,7 +428,7 @@ pub fn step(
             let pushed: Vec<Pushed> = (0..n)
                 .into_par_iter()
                 .map(|i| {
-                    let (pi, xi, ki) = (p[i], start[i], kind(g.kind[i]));
+                    let (pi, xi) = (p[i], start[i]);
                     let wi = 1. / mass[i];
                     let mut d = Vec3::ZERO;
                     let mut count = 0u32;
@@ -363,12 +445,7 @@ pub fn step(
                         let normal = e / dist;
                         let pen = 2. * r - dist;
                         let share = wi / (wi + 1. / mass[j]);
-                        let kj = kind(g.kind[j]);
-                        let mu = if g.kind[i] == WATER || g.kind[j] == WATER {
-                            0.
-                        } else {
-                            ki.friction.min(kj.friction)
-                        };
+                        let mu = mu[i].min(mu[j]);
                         let rel = (pi - xi) - (p[j] - start[j]);
                         d += (normal * pen + friction(rel, normal, pen, mu)) * share;
                         count += 1;
@@ -388,7 +465,7 @@ pub fn step(
                         if pen > 0. {
                             let normal = Vec3::Y;
                             let rel = q - xi;
-                            q += normal * pen + friction(rel, normal, pen, ki.friction);
+                            q += normal * pen + friction(rel, normal, pen, mu[i]);
                             f |= TOUCHED_GROUND;
                         }
                     }
@@ -399,7 +476,7 @@ pub fn step(
                         let mu = if g.kind[i] == WATER {
                             0.05
                         } else {
-                            ki.friction.min(c.friction)
+                            mu[i].min(c.friction)
                         };
                         let push = c.normal * c.depth + friction(rel, c.normal, c.depth, mu);
                         q += push;
@@ -442,12 +519,12 @@ pub fn step(
             let c = s.water_viscosity;
             let base = v.clone();
             v.par_iter_mut().enumerate().for_each(|(i, vi)| {
-                if g.kind[i] != WATER {
+                if !liquid[i] {
                     return;
                 }
                 let (mut sum, mut weight) = (Vec3::ZERO, 0.);
                 cells.around(p[i], |j| {
-                    if j == i || g.kind[j] != WATER {
+                    if j == i || !liquid[j] {
                         return;
                     }
                     let dist = p[i].distance(p[j]);
@@ -493,6 +570,23 @@ pub fn step(
             }
         }
     }
+    // Soil touching water, or under the sites' water, soaks it up
+    // (soaked through in about two seconds).
+    let soaked: Vec<f32> = (0..n)
+        .into_par_iter()
+        .map(|i| {
+            let m = g.moisture[i];
+            if g.kind[i] == WATER || m >= 1. {
+                return m;
+            }
+            let mut wet = flags[i] & IN_WATER != 0;
+            cells.around(g.x[i], |j| {
+                wet |= g.kind[j] == WATER && g.x[i].distance_squared(g.x[j]) < 4.8 * r * r;
+            });
+            if wet { (m + 0.5 * dt).min(1.) } else { m }
+        })
+        .collect();
+    g.moisture = soaked;
     g.flags = flags;
     held_by
         .into_iter()

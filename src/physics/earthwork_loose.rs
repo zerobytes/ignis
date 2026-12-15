@@ -86,6 +86,17 @@ impl Simulation {
         let Some(settings) = self.earthwork.document.loose else {
             return;
         };
+        // Ground moisture, twice a second.
+        const SOAK_TICKS: u64 = 30;
+        if self.tick.is_multiple_of(SOAK_TICKS) {
+            for grid in &mut self.earthwork.grids {
+                l::soak(
+                    grid,
+                    &settings,
+                    SOAK_TICKS as f32 * crate::physics::FIXED_DT,
+                );
+            }
+        }
         if self.earthwork.grains.is_empty() {
             self.earthwork.loose_reactions = 0;
             return;
@@ -245,7 +256,7 @@ impl Simulation {
                 0
             };
             if g.rest[i] >= settle_ticks.max(1) {
-                *gone = grids[site].deposit(p.x, p.z, g.kind[i] as u8, volume);
+                *gone = grids[site].deposit(p.x, p.z, g.kind[i] as u8, volume, g.moisture[i]);
             }
         }
         for &x in &gone {
@@ -406,12 +417,17 @@ impl Simulation {
             let mut cut = vec![0.; document.materials.len()];
             let grid = &mut self.earthwork.grids[site];
             let mut total = 0.;
+            let mut wet = 0.;
             for (index, floor) in pressed {
                 if total >= room {
                     break;
                 }
-                total += grid.cut_column(index, floor, def.strength, &document.materials, &mut cut);
+                let v = grid.cut_column(index, floor, def.strength, &document.materials, &mut cut);
+                total += v;
+                wet += v * grid.moisture[index];
             }
+            // The cut carries the ground's moisture.
+            let moisture = if total > 0. { wet / total } else { 0. };
             // The cut, with what is left over from earlier ticks, as grains.
             let state = &mut self.earthwork.tools[t];
             let mut work = 0.;
@@ -430,7 +446,7 @@ impl Simulation {
                     for w in water {
                         displaced[w] = true;
                     }
-                    self.earthwork.grains.push(p, Vec3::ZERO, m as u16, 0.);
+                    self.earthwork.grains.push(p, Vec3::ZERO, m as u16, moisture);
                     spawned += 1;
                 }
             }
@@ -573,10 +589,20 @@ impl Simulation {
         let mut soil = std::collections::BTreeMap::<String, f32>::new();
         let mut water = 0.;
         let (mut held, mut moving) = (0, 0);
+        // Soil grains by moisture: dry (< 0.2), damp, mud (> MUD).
+        let mut wetness = [0usize; 3];
         for i in 0..g.len() {
             if g.kind[i] == l::WATER {
                 water += volume;
             } else {
+                let m = g.moisture[i];
+                wetness[if m > l::MUD {
+                    2
+                } else if m >= 0.2 {
+                    1
+                } else {
+                    0
+                }] += 1;
                 *soil
                     .entry(
                         self.earthwork.document.materials[g.kind[i] as usize]
@@ -593,7 +619,14 @@ impl Simulation {
             "held": held,
             "moving": moving,
             "soil_m3": soil,
+            "soil_grains": {"dry": wetness[0], "damp": wetness[1], "mud": wetness[2]},
             "water_m3": water,
+            "ground_wet_columns": self
+                .earthwork
+                .grids
+                .iter()
+                .map(|g| g.moisture.iter().filter(|m| **m >= 0.2).count())
+                .sum::<usize>(),
             "spawned_total": g.spawned_total,
             "settled_total": g.settled_total,
             "water_returned_m3": self.earthwork.loose_water_returned,
