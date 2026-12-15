@@ -1666,7 +1666,7 @@ impl Renderer {
         let quality_view = self
             .quality
             .as_mut()
-            .map(|q| q.prepare(&self.device, &self.queue, width, height));
+            .map(|q| q.prepare(&self.device, width, height));
         let view = quality_view.as_ref().unwrap_or(output_view);
         if let Some(clip) = scene.clip {
             clip.validate()?;
@@ -1728,7 +1728,9 @@ impl Renderer {
             .and_then(|a| a.edge_softness)
             .filter(|s| s.active());
         let soft = edge_settings.is_some();
+        // The display resolve reprojects its temporal history through it.
         let readable_depth = soft
+            || self.quality.is_some()
             || (crate::screen_occlusion::Occlusion::requested()
                 && !reverse
                 && scene.planet_air.is_none()
@@ -1785,7 +1787,14 @@ impl Renderer {
             );
         }
         let camera = &scene.camera;
-        let vp = crate::picking::view_projection_clip(camera, width, height, scene.clip);
+        let plain_vp = crate::picking::view_projection_clip(camera, width, height, scene.clip);
+        // Rasterized views take the temporal antialiasing sub-pixel jitter;
+        // culling keeps the unjittered view.
+        let temporal = !reverse && scene.planet_air.is_none() && !scene.meshes.canonical_planet;
+        let vp = self
+            .quality
+            .as_mut()
+            .map_or(plain_vp, |q| q.jitter(plain_vp, width, height, temporal));
         let light = scene.light.direction;
         let shadow = scene.light.shadow.as_ref();
         let resolution = shadow.map_or(1, |s| s.resolution);
@@ -1805,7 +1814,7 @@ impl Renderer {
             );
         }
         self.visibility
-            .update(scene, vp, width, height, self.visibility_enabled);
+            .update(scene, plain_vp, width, height, self.visibility_enabled);
         if let Some(gpu) = &mut self.collective
             && !reverse
         {
@@ -2728,8 +2737,14 @@ impl Renderer {
             height,
             vp,
         );
-        if let Some(quality) = &self.quality {
-            quality.draw(&mut encoder, output_view);
+        if let Some(quality) = &mut self.quality {
+            quality.draw(
+                &self.device,
+                &self.queue,
+                &mut encoder,
+                output_view,
+                &self.depth.as_ref().unwrap().2,
+            );
         }
         self.queue.submit([encoder.finish()]);
         if let Some(cache) = next_shadow_cache {
@@ -2841,12 +2856,15 @@ impl Renderer {
             view_formats: &[],
         });
         let draw_started = std::time::Instant::now();
-        self.draw(
-            scene,
-            &texture.create_view(&Default::default()),
-            width,
-            height,
-        )?;
+        let view = texture.create_view(&Default::default());
+        // A still capture has no earlier frames: draw the view a few times so
+        // the temporal antialiasing history converges before the readback.
+        if self.quality.as_ref().is_some_and(|q| q.temporal()) {
+            for _ in 1..crate::render_quality::CAPTURE_CONVERGENCE_DRAWS {
+                self.draw(scene, &view, width, height)?;
+            }
+        }
+        self.draw(scene, &view, width, height)?;
         if let Some(timing) = &mut self.gpu_timing {
             timing.capture_draw_cpu_ms = Some(draw_started.elapsed().as_secs_f64() * 1000.);
         }
