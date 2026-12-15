@@ -1,0 +1,388 @@
+//! Loose grains in the simulation: the solid shapes and ground they meet,
+//! their push on the bodies that hold them, and their return to the columns
+//! (soil) or the water (water) once they come to rest.
+use super::*;
+use crate::earthwork::loose::{self as l, Contact, Kind, Surroundings};
+use glam::Vec3;
+use rapier3d::parry::bounding_volume::Aabb;
+
+/// A collider near the grains, as it stands this tick.
+struct Solid {
+    iso: Isometry<f32>,
+    shape: SharedShape,
+    aabb: Aabb,
+    /// Index into the moving bodies that take reactions.
+    body: Option<u32>,
+    linvel: Vec3,
+    angvel: Vec3,
+    com: Vec3,
+    friction: f32,
+}
+
+struct World<'a> {
+    solids: Vec<Solid>,
+    grids: &'a [Grid],
+}
+
+impl Surroundings for World<'_> {
+    fn contact(&self, p: Vec3, radius: f32) -> Option<Contact> {
+        let mut best: Option<Contact> = None;
+        let point = point![p.x, p.y, p.z];
+        for s in &self.solids {
+            if p.x < s.aabb.mins.x - radius
+                || p.y < s.aabb.mins.y - radius
+                || p.z < s.aabb.mins.z - radius
+                || p.x > s.aabb.maxs.x + radius
+                || p.y > s.aabb.maxs.y + radius
+                || p.z > s.aabb.maxs.z + radius
+            {
+                continue;
+            }
+            let proj = s.shape.project_point(&s.iso, &point, true);
+            let q = Vec3::new(proj.point.x, proj.point.y, proj.point.z);
+            let e = p - q;
+            let dist = e.length();
+            let (normal, depth) = if proj.is_inside {
+                // The centre is inside: out through the nearest face.
+                if dist < 1e-6 {
+                    continue;
+                }
+                (-e / dist, dist + radius)
+            } else if dist < radius && dist > 1e-6 {
+                (e / dist, radius - dist)
+            } else {
+                continue;
+            };
+            if best.is_none_or(|b| depth > b.depth) {
+                best = Some(Contact {
+                    normal,
+                    depth,
+                    velocity: s.linvel + s.angvel.cross(p - s.com),
+                    friction: s.friction,
+                    body: s.body,
+                });
+            }
+        }
+        best
+    }
+
+    fn ground(&self, x: f32, z: f32) -> Option<(f32, f32)> {
+        let p = Vec3::new(x, 0., z);
+        let g = self.grids.iter().find(|g| g.contains(p))?;
+        let ground = g.height_at(x, z)?;
+        let top = e::water::at(g, p).map_or(ground, |(top, _, _)| top);
+        Some((ground, top))
+    }
+}
+
+fn v3(v: &Vector<f32>) -> Vec3 {
+    Vec3::new(v.x, v.y, v.z)
+}
+
+impl Simulation {
+    /// Moves the grains one tick, pushes the bodies that hold them and
+    /// settles the ones at rest back into the ground or the water.
+    pub(super) fn step_loose(&mut self) {
+        let Some(settings) = self.earthwork.document.loose else {
+            return;
+        };
+        if self.earthwork.grains.is_empty() {
+            self.earthwork.loose_reactions = 0;
+            return;
+        }
+        let r = settings.radius;
+        let grains = &self.earthwork.grains;
+        let (lo, hi) = grains.x.iter().fold(
+            (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)),
+            |(lo, hi), &p| (lo.min(p), hi.max(p)),
+        );
+        // Room for a tick of travel.
+        let (lo, hi) = (lo - Vec3::splat(r + 1.), hi + Vec3::splat(r + 1.));
+        let ground_body = self.earthwork.body;
+        let query = self.broad.as_query_pipeline(
+            self.narrow.query_dispatcher(),
+            &self.bodies,
+            &self.colliders,
+            QueryFilter::default().exclude_sensors(),
+        );
+        let mut moving: Vec<RigidBodyHandle> = Vec::new();
+        let mut solids = Vec::new();
+        for (_, c) in query.intersect_aabb_conservative(Aabb::new(
+            point![lo.x, lo.y, lo.z],
+            point![hi.x, hi.y, hi.z],
+        )) {
+            if !c.is_enabled() || c.parent().is_some_and(|b| Some(b) == ground_body) {
+                continue;
+            }
+            let parent = c.parent().and_then(|h| self.bodies.get(h).map(|b| (h, b)));
+            let (body, linvel, angvel, com) = match parent {
+                Some((h, b)) if b.is_dynamic() || b.is_kinematic() => {
+                    let index = moving.iter().position(|&m| m == h).unwrap_or_else(|| {
+                        moving.push(h);
+                        moving.len() - 1
+                    });
+                    (
+                        b.is_dynamic().then_some(index as u32),
+                        v3(b.linvel()),
+                        v3(b.angvel()),
+                        v3(&b.center_of_mass().coords),
+                    )
+                }
+                _ => (None, Vec3::ZERO, Vec3::ZERO, Vec3::ZERO),
+            };
+            solids.push(Solid {
+                iso: *c.position(),
+                shape: c.shared_shape().clone(),
+                aabb: c.compute_aabb(),
+                body,
+                linvel,
+                angvel,
+                com,
+                friction: c.friction(),
+            });
+        }
+        let document = self.earthwork.document.clone();
+        let kinds: Vec<Kind> = document
+            .materials
+            .iter()
+            .map(|m| Kind {
+                density: m.density,
+                friction: m.repose_degrees.min(89.).to_radians().tan(),
+            })
+            .collect();
+        let medium = document.water.as_ref().map(|w| w.medium.density);
+        let water = Kind {
+            density: medium.unwrap_or(1000.),
+            friction: 0.,
+        };
+        let world = World {
+            solids,
+            grids: &self.earthwork.grids,
+        };
+        let gravity = Vec3::new(0., -9.81, 0.);
+        let reactions = l::step(
+            &mut self.earthwork.grains,
+            &settings,
+            &kinds,
+            water,
+            gravity,
+            &world,
+            crate::physics::FIXED_DT,
+        );
+        drop(world);
+        self.earthwork.loose_reactions = reactions.len();
+        for re in reactions {
+            if let Some(b) = self.bodies.get_mut(moving[re.body as usize]) {
+                b.apply_impulse_at_point(
+                    vector![re.impulse.x, re.impulse.y, re.impulse.z],
+                    point![re.point.x, re.point.y, re.point.z],
+                    true,
+                );
+            }
+        }
+        self.settle_grains(&settings);
+    }
+
+    /// Grains back into the sites: water as soon as it reaches the ground or
+    /// the water, soil after resting on the ground (not in a body) long
+    /// enough. Grains that leave every site are lost.
+    fn settle_grains(&mut self, settings: &l::Loose) {
+        let settle_ticks = (settings.settle_seconds * 60.).round() as u16;
+        let volume = settings.grain_volume();
+        let g = &mut self.earthwork.grains;
+        let grids = &mut self.earthwork.grids;
+        let mut gone = vec![false; g.len()];
+        let mut settled = 0;
+        let mut water_back = 0.;
+        for (i, gone) in gone.iter_mut().enumerate() {
+            let p = g.x[i];
+            let Some(site) = grids.iter().position(|s| s.contains(p)) else {
+                // Off every site, below it: lost.
+                *gone = p.y < -1000.;
+                continue;
+            };
+            let f = g.flags[i];
+            let held = f & l::HELD != 0;
+            if g.kind[i] == l::WATER {
+                if !held && f & (l::TOUCHED_GROUND | l::IN_WATER) != 0 {
+                    water_back += e::water::pour(&mut grids[site], p.x, p.z, 0., volume);
+                    *gone = true;
+                }
+                continue;
+            }
+            // At rest on the ground or on other grains (a pile), not in a load.
+            let resting = !held && g.v[i].length() < settings.rest_speed;
+            g.rest[i] = if resting {
+                g.rest[i].saturating_add(1)
+            } else {
+                0
+            };
+            if g.rest[i] >= settle_ticks.max(1) {
+                *gone = grids[site].deposit(p.x, p.z, g.kind[i] as u8, volume);
+            }
+        }
+        for &x in &gone {
+            settled += x as u64;
+        }
+        g.settled_total += settled;
+        g.remove(&gone);
+        self.earthwork.loose_water_returned += water_back as f64;
+    }
+
+    /// Fills a shape with grains (the `spill` action). Returns how many.
+    pub(super) fn spill_grains(
+        &mut self,
+        shape: &e::Shape,
+        material: Option<&str>,
+        moisture: f32,
+    ) -> crate::model::Result<usize> {
+        let Some(settings) = self.earthwork.document.loose else {
+            return Err(crate::model::invalid(
+                "Spill needs `loose` in the earthwork document",
+            ));
+        };
+        let kind = match material {
+            Some(m) => self.earthwork.document.material(m).unwrap() as u16,
+            None => l::WATER,
+        };
+        let points = shape.lattice(2. * settings.radius);
+        let room = (settings.capacity as usize).saturating_sub(self.earthwork.grains.len());
+        if points.len() > room {
+            return Err(crate::model::invalid(format!(
+                "Spill makes {} grains; {room} fit under the capacity",
+                points.len()
+            )));
+        }
+        for p in &points {
+            self.earthwork
+                .grains
+                .push(*p, Vec3::ZERO, kind, moisture.clamp(0., 1.));
+        }
+        Ok(points.len())
+    }
+
+    /// Grains drawn as small spheres: soil in its material's colour, water
+    /// in the water's.
+    pub(crate) fn loose_meshes(
+        &self,
+        base: &crate::meshes::Document,
+    ) -> Option<crate::meshes::Document> {
+        let settings = self.earthwork.document.loose?;
+        let g = &self.earthwork.grains;
+        if g.is_empty() {
+            return None;
+        }
+        let document = &self.earthwork.document;
+        let water_color = document
+            .water
+            .as_ref()
+            .map_or([0.12, 0.3, 0.45], |w| w.shallow_color);
+        let mut out = base.clone();
+        out.assets.push(crate::meshes::Asset {
+            id: "earthwork/grain".into(),
+            geometry: Arc::new(grain_geometry(settings.radius)),
+            shading: crate::meshes::Shading::Smooth,
+            material: Default::default(),
+            rig: None,
+            clips: vec![],
+        });
+        out.instances.reserve(g.len());
+        for i in 0..g.len() {
+            let color = if g.kind[i] == l::WATER {
+                water_color
+            } else {
+                let c = document.materials[g.kind[i] as usize].color;
+                // Wet soil darkens.
+                c.map(|v| v * (1. - 0.45 * g.moisture[i]))
+            };
+            out.instances.push(crate::meshes::Instance {
+                id: format!("grain:{i}"),
+                asset: "earthwork/grain".into(),
+                position: g.x[i].to_array(),
+                rotation: [0., 0., 0., 1.],
+                scale: 1.,
+                color,
+                playback: None,
+                attachment: None,
+            });
+        }
+        Some(out)
+    }
+
+    pub(super) fn inspect_loose(&self) -> Option<Value> {
+        let settings = self.earthwork.document.loose?;
+        let g = &self.earthwork.grains;
+        let volume = settings.grain_volume();
+        let mut soil = std::collections::BTreeMap::<String, f32>::new();
+        let mut water = 0.;
+        let (mut held, mut moving) = (0, 0);
+        for i in 0..g.len() {
+            if g.kind[i] == l::WATER {
+                water += volume;
+            } else {
+                *soil
+                    .entry(
+                        self.earthwork.document.materials[g.kind[i] as usize]
+                            .id
+                            .clone(),
+                    )
+                    .or_default() += volume;
+            }
+            held += (g.flags[i] & l::HELD != 0) as usize;
+            moving += (g.v[i].length() >= settings.rest_speed) as usize;
+        }
+        Some(json!({
+            "grains": g.len(),
+            "held": held,
+            "moving": moving,
+            "soil_m3": soil,
+            "water_m3": water,
+            "spawned_total": g.spawned_total,
+            "settled_total": g.settled_total,
+            "water_returned_m3": self.earthwork.loose_water_returned,
+            "reactions": self.earthwork.loose_reactions,
+        }))
+    }
+}
+
+/// A low sphere for grains.
+fn grain_geometry(radius: f32) -> crate::meshes::Geometry {
+    const RINGS: u32 = 4;
+    const SEGMENTS: u32 = 6;
+    let mut positions = vec![[0., radius, 0.]];
+    for ring in 1..RINGS {
+        let a = std::f32::consts::PI * ring as f32 / RINGS as f32;
+        for s in 0..SEGMENTS {
+            let b = std::f32::consts::TAU * s as f32 / SEGMENTS as f32;
+            positions.push([
+                radius * a.sin() * b.cos(),
+                radius * a.cos(),
+                radius * a.sin() * b.sin(),
+            ]);
+        }
+    }
+    positions.push([0., -radius, 0.]);
+    let bottom = positions.len() as u32 - 1;
+    let mut triangles = Vec::new();
+    for s in 0..SEGMENTS {
+        let n = (s + 1) % SEGMENTS;
+        triangles.push([0, 1 + n, 1 + s]);
+        let last = 1 + (RINGS - 2) * SEGMENTS;
+        triangles.push([bottom, last + s, last + n]);
+    }
+    for ring in 0..RINGS - 2 {
+        for s in 0..SEGMENTS {
+            let n = (s + 1) % SEGMENTS;
+            let (a, b) = (1 + ring * SEGMENTS + s, 1 + ring * SEGMENTS + n);
+            let (c, d) = (a + SEGMENTS, b + SEGMENTS);
+            triangles.push([a, b, d]);
+            triangles.push([a, d, c]);
+        }
+    }
+    crate::meshes::Geometry {
+        positions,
+        triangles,
+        material_coordinates: None,
+        material_edge: None,
+    }
+}

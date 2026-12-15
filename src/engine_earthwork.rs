@@ -14,7 +14,7 @@ impl Engine {
                         "Pause the ordinary scene before authoring earthwork",
                     ));
                 }
-                document.validate(self.scene.version.max(e::FORCE_VERSION))?;
+                document.validate(self.scene.version.max(document.scene_version()))?;
                 self.apply_edits(std::iter::once(SceneEdit::SetEarthwork {
                     document: document.clone(),
                 }))?;

@@ -11,6 +11,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
+#[path = "earthwork_loose.rs"]
+mod loose;
+
 #[derive(Default)]
 pub(crate) struct Runtime {
     pub document: Arc<Document>,
@@ -39,6 +42,12 @@ pub(crate) struct Runtime {
     /// Actions applied to the running ground (after tick 0), which replays
     /// do not record.
     pub actions_total: u64,
+    /// Loose grains lifted from the ground (scene 158).
+    pub grains: e::loose::Grains,
+    /// Last tick: bodies the grains pushed.
+    pub loose_reactions: usize,
+    /// Water grains that went back into the sites' water, m³.
+    pub loose_water_returned: f64,
 }
 
 /// Earthwork runtime in a native checkpoint: grids beyond the document,
@@ -51,6 +60,10 @@ pub(crate) struct Saved {
     colliders: Vec<Vec<Option<ColliderHandle>>>,
     tools: Vec<SavedTool>,
     resting: Vec<(u64, u64)>,
+    #[serde(default)]
+    grains: e::loose::Grains,
+    #[serde(default)]
+    loose_water_returned: f64,
 }
 
 /// Earthwork in a portable save: no backend handles; colliders are rebuilt.
@@ -60,6 +73,10 @@ pub(crate) struct Portable {
     grids: Vec<e::GridState>,
     tools: Vec<SavedTool>,
     resting: Vec<(u64, u64)>,
+    #[serde(default)]
+    grains: e::loose::Grains,
+    #[serde(default)]
+    loose_water_returned: f64,
 }
 
 impl Saved {
@@ -217,6 +234,11 @@ impl Simulation {
         let mut resolved = Vec::with_capacity(actions.len());
         for a in actions {
             a.validate(&document)?;
+            if matches!(a, e::Action::Spill { .. }) && self.tick == 0 {
+                return Err(crate::model::invalid(
+                    "Spill makes runtime grains: step the scene once first",
+                ));
+            }
             let (action, tool) = match a {
                 e::Action::Unload {
                     tool,
@@ -257,7 +279,11 @@ impl Simulation {
                 }
                 other => (other.clone(), None),
             };
-            let site = e::site_for(&document, &self.earthwork.grids, &action)?;
+            let site = if matches!(action, e::Action::Spill { .. }) {
+                0
+            } else {
+                e::site_for(&document, &self.earthwork.grids, &action)?
+            };
             resolved.push((action, tool, site));
         }
         if self.tick > 0 {
@@ -267,6 +293,16 @@ impl Simulation {
         for (a, tool, site) in &resolved {
             if let Some(t) = tool {
                 self.earthwork.tools[*t].load.fill(0.);
+            }
+            if let e::Action::Spill {
+                shape,
+                material,
+                moisture,
+            } = a
+            {
+                let grains = self.spill_grains(shape, material.as_deref(), *moisture)?;
+                out.push(json!({"grains": grains}));
+                continue;
             }
             let outcome = e::apply(&mut self.earthwork.grids[*site], &document.materials, a)?;
             out.push(json!({"site": document.sites[*site].id, "outcome": outcome}));
@@ -293,6 +329,7 @@ impl Simulation {
         }
         self.absorb_stones();
         self.work_tools();
+        self.step_loose();
         let mut budget = self.earthwork.document.settle_budget as usize;
         let mut settled = 0;
         for grid in &mut self.earthwork.grids {
@@ -351,6 +388,8 @@ impl Simulation {
                 v.sort_unstable();
                 v
             },
+            grains: r.grains.clone(),
+            loose_water_returned: r.loose_water_returned,
         })
     }
 
@@ -359,6 +398,8 @@ impl Simulation {
             grids: s.grids,
             tools: s.tools,
             resting: s.resting,
+            grains: s.grains,
+            loose_water_returned: s.loose_water_returned,
         })
     }
 
@@ -411,6 +452,8 @@ impl Simulation {
             t.resisting_n = s.resisting_n;
         }
         self.earthwork.resting_since = saved.resting.into_iter().collect();
+        self.earthwork.grains = saved.grains;
+        self.earthwork.loose_water_returned = saved.loose_water_returned;
         self.rebuild_earthwork(usize::MAX);
         self.rebuild_water(usize::MAX);
         Ok(())
@@ -477,6 +520,8 @@ impl Simulation {
             t.resisting_n = s.resisting_n;
         }
         self.earthwork.resting_since = saved.resting.into_iter().collect();
+        self.earthwork.grains = saved.grains;
+        self.earthwork.loose_water_returned = saved.loose_water_returned;
         // Drawn meshes are not saved: start every chunk's again. Stale chunks
         // rebuild their colliders on the next tick, as they would have.
         for s in 0..self.earthwork.grids.len() {
@@ -987,6 +1032,7 @@ impl Simulation {
             "water_mesh_ms": r.water_mesh_ms,
             "last_tick": {"settled_columns": r.settled, "rebuilt_chunks": r.rebuilt, "absorbed_stones": r.absorbed},
             "absorbed_stones_total": r.absorbed_total,
+            "loose": self.inspect_loose(),
             "rebuilt_chunks_total": r.rebuilt_total,
             "halted": r.halted,
         })

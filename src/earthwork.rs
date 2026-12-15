@@ -16,6 +16,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 pub mod drawn;
+pub mod loose;
 pub mod mirror;
 pub mod water;
 
@@ -75,6 +76,11 @@ pub struct Document {
     /// buckets, blades, shovels, ploughs.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tools: Vec<Tool>,
+    /// Loose material (scene 158): what is lifted from the ground becomes
+    /// grains of soil and water that fall, pile and flow until they settle
+    /// back into the columns. None keeps lifted material a number.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loose: Option<loose::Loose>,
 }
 
 pub const MAX_TOOLS: usize = 32;
@@ -344,9 +350,44 @@ impl Document {
     pub fn site(&self, id: &str) -> Option<usize> {
         self.sites.iter().position(|s| s.id == id)
     }
+    /// Lowest scene version that holds what this document uses.
+    pub fn scene_version(&self) -> u32 {
+        let watered = self.water.is_some() || self.sites.iter().any(|s| !s.water.is_empty());
+        if self.loose.is_some() {
+            loose::LOOSE_VERSION
+        } else if self.tools.iter().any(|t| t.contact)
+            || self.materials.iter().any(|m| m.resistance_kpa.is_some())
+        {
+            FORCE_VERSION
+        } else if self.materials.iter().any(|m| m.friction.is_some()) {
+            FRICTION_VERSION
+        } else if self.water.as_ref().is_some_and(|w| w.erosion.is_some()) {
+            EROSION_VERSION
+        } else if self.materials.iter().any(|m| !m.surface.is_plain()) {
+            SURFACE_VERSION
+        } else if watered {
+            WATER_VERSION
+        } else {
+            SCENE_VERSION
+        }
+    }
+
     pub fn validate(&self, version: u32) -> Result<()> {
         if self.is_empty() {
             return Ok(());
+        }
+        if let Some(l) = &self.loose {
+            if version < loose::LOOSE_VERSION {
+                return Err(invalid(format!(
+                    "Earthwork loose material requires scene{}",
+                    loose::LOOSE_VERSION
+                )));
+            }
+            if !l.validate() {
+                return Err(invalid(
+                    "Loose material: radius 0.03..0.5 m, capacity 1..100000, substeps 1..16, iterations 1..8, water viscosity 0..1, settle 0..60 s, rest speed 0..5 m/s",
+                ));
+            }
         }
         if version < SCENE_VERSION {
             return Err(invalid(format!("Earthwork requires scene{SCENE_VERSION}")));
@@ -576,6 +617,32 @@ pub enum Shape {
 }
 
 impl Shape {
+    /// Points `spacing` apart filling the shape, in a fixed order.
+    pub fn lattice(&self, spacing: f32) -> Vec<Vec3> {
+        let c = self.centre();
+        let reach = self.reach();
+        let steps = (2. * reach / spacing).floor() as i32;
+        let start = -0.5 * steps as f32 * spacing;
+        let mut out = Vec::new();
+        for k in 0..=steps {
+            for i in 0..=steps {
+                let (x, z) = (
+                    c.x + start + i as f32 * spacing,
+                    c.z + start + k as f32 * spacing,
+                );
+                let Some((bottom, top)) = self.span(x, z) else {
+                    continue;
+                };
+                let mut y = bottom + 0.5 * spacing;
+                while y <= top {
+                    out.push(Vec3::new(x, y, z));
+                    y += spacing;
+                }
+            }
+        }
+        out
+    }
+
     fn validate(&self) -> Result<()> {
         let ok = match self {
             Shape::Sphere { centre, radius } => finite(centre) && (0.01..=60.).contains(radius),
@@ -806,6 +873,17 @@ pub enum Action {
         site: Option<String>,
         shape: Shape,
     },
+    /// Fills a shape with loose grains (scene 158; needs `loose` and a
+    /// running scene): soil of `material`, or water without one. They fall
+    /// from there.
+    Spill {
+        shape: Shape,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        material: Option<String>,
+        /// Water held in the soil, 0..1.
+        #[serde(default)]
+        moisture: f32,
+    },
     /// Empties a tool's load as a dump at `centre` (default: under the tool).
     Unload {
         tool: String,
@@ -831,7 +909,7 @@ impl Action {
             | Action::Fracture { site, .. }
             | Action::Pour { site, .. }
             | Action::Drain { site, .. } => site.as_deref(),
-            Action::Unload { .. } => None,
+            Action::Unload { .. } | Action::Spill { .. } => None,
         }
     }
     fn point(&self) -> Vec3 {
@@ -839,7 +917,8 @@ impl Action {
             Action::Dig { shape, .. }
             | Action::Fill { shape, .. }
             | Action::Fracture { shape, .. }
-            | Action::Drain { shape, .. } => shape.centre(),
+            | Action::Drain { shape, .. }
+            | Action::Spill { shape, .. } => shape.centre(),
             Action::Pour { centre, .. } => Vec3::from(*centre),
             Action::Unload { centre, .. } => Vec3::from(centre.unwrap_or_default()),
             Action::Dump { centre, .. }
@@ -926,6 +1005,22 @@ impl Action {
                     return Err(invalid("Drain needs `water` in the earthwork document"));
                 }
                 true
+            }
+            Action::Spill {
+                shape,
+                material,
+                moisture,
+            } => {
+                shape.validate()?;
+                if d.loose.is_none() {
+                    return Err(invalid("Spill needs `loose` in the earthwork document"));
+                }
+                if let Some(m) = material
+                    && d.material(m).is_none()
+                {
+                    return Err(invalid(format!("Unknown earthwork material `{m}`")));
+                }
+                (0. ..=1.).contains(moisture)
             }
             Action::Unload {
                 tool,
@@ -1227,6 +1322,43 @@ impl Grid {
         self.active.len()
     }
     /// Material exposed at (x, z): the top layer of the column there.
+    /// Lays `volume` m³ of `material` around (x, z): half on the column
+    /// under it, half shared by its eight neighbours, so one grain does not
+    /// raise a single column into a spike.
+    pub fn deposit(&mut self, x: f32, z: f32, material: u8, volume: f32) -> bool {
+        if !self.contains(Vec3::new(x, 0., z)) {
+            return false;
+        }
+        let i = (((x - self.origin.x) / self.cell) as usize).min(self.nx - 1);
+        let k = (((z - self.origin.z) / self.cell) as usize).min(self.nz - 1);
+        let mut around = Vec::with_capacity(8);
+        for dk in -1i32..=1 {
+            for di in -1i32..=1 {
+                let (ni, nk) = (i as i32 + di, k as i32 + dk);
+                if (di, dk) != (0, 0)
+                    && ni >= 0
+                    && nk >= 0
+                    && (ni as usize) < self.nx
+                    && (nk as usize) < self.nz
+                {
+                    around.push(self.index(ni as usize, nk as usize));
+                }
+            }
+        }
+        let thickness = volume / (self.cell * self.cell);
+        let centre = self.index(i, k);
+        let own = if around.is_empty() { 1. } else { 0.5 };
+        self.columns[centre].add(material, thickness * own);
+        for &idx in &around {
+            self.columns[idx].add(material, thickness * (1. - own) / around.len() as f32);
+        }
+        for idx in std::iter::once(centre).chain(around) {
+            self.touch(idx);
+            self.wake_around(idx);
+        }
+        true
+    }
+
     pub fn top_material(&self, x: f32, z: f32) -> Option<u8> {
         if !self.contains(Vec3::new(x, 0., z)) {
             return None;
@@ -1325,8 +1457,8 @@ pub fn apply(grid: &mut Grid, materials: &[Material], action: &Action) -> Result
             };
             return Ok(o);
         }
-        Action::Unload { .. } => {
-            return Err(invalid("Unload is resolved by the runtime into a dump"));
+        Action::Unload { .. } | Action::Spill { .. } => {
+            return Err(invalid("Unload and spill are resolved by the runtime"));
         }
         Action::Drain { shape, .. } => {
             check(grid.window(shape.centre(), shape.reach()))?;
