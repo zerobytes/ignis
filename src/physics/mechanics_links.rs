@@ -1011,7 +1011,7 @@ impl Simulation {
                 let radius = self.mechanics.body_index(&body).map_or(0., |i| {
                     let t =
                         &self.mechanics.document.body_templates[self.mechanics.bodies[i].template];
-                    Vec3::from(t.shape.half_extents()).min_element()
+                    Vec3::from(t.half_extents()).min_element()
                 });
                 let gap = correction.length();
                 if gap <= radius {

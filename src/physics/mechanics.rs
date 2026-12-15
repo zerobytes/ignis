@@ -276,7 +276,7 @@ impl Simulation {
                     Some(h) => v3(self.bodies[h].translation()),
                     None => b.position,
                 };
-                let h = t.shape.half_extents();
+                let h = t.half_extents();
                 (position, h[0].max(h[1]).max(h[2]))
             })
             .collect()
@@ -433,13 +433,17 @@ impl Simulation {
                 .ccd_enabled(true)
                 .can_sleep(false),
         );
-        let shape = match t.shape {
-            m::Shape::Sphere { radius } => ColliderBuilder::ball(radius),
-            m::Shape::Box { half_extents: h } => ColliderBuilder::cuboid(h[0], h[1], h[2]),
-            m::Shape::Cylinder {
-                radius,
-                half_height,
-            } => ColliderBuilder::cylinder(half_height, radius),
+        let shape = if t.parts.is_empty() {
+            ColliderBuilder::new(shared_shape(t.shape))
+        } else {
+            let mut shapes = vec![(Isometry::identity(), shared_shape(t.shape))];
+            shapes.extend(t.parts.iter().map(|p| {
+                (
+                    Isometry::new(na(Vec3::from(p.offset)), na(p.rotation().to_scaled_axis())),
+                    shared_shape(p.shape),
+                )
+            }));
+            ColliderBuilder::compound(shapes)
         };
         let shape = if t.belt.is_some() {
             shape.active_hooks(ActiveHooks::MODIFY_SOLVER_CONTACTS)
@@ -448,7 +452,7 @@ impl Simulation {
         };
         let collider = self.colliders.insert_with_parent(
             shape
-                .density(t.mass_kg / t.shape.volume())
+                .density(t.mass_kg / t.volume())
                 .restitution(t.restitution)
                 .friction(t.friction)
                 .collision_groups(groups)
@@ -845,7 +849,7 @@ impl Simulation {
             let body = &mut self.bodies[handle];
             let p = v3(body.translation());
             let v = v3(body.linvel());
-            let half = t.shape.half_extents();
+            let half = t.half_extents();
             // A box medium first, else earthwork water reaching the body.
             let water = if document.media.iter().any(|m| inside(m, p)) {
                 None
@@ -858,7 +862,7 @@ impl Simulation {
                 Some(medium) => {
                     let top = medium.max[1];
                     let fraction = ((top - (p.y - half[1])) / (2. * half[1])).clamp(0., 1.);
-                    force += -GRAVITY * medium.density * t.shape.volume() * fraction;
+                    force += -GRAVITY * medium.density * t.volume() * fraction;
                     let relative = v - Vec3::from(medium.flow);
                     force -= 0.5
                         * medium.drag_coefficient
@@ -1490,7 +1494,7 @@ impl Simulation {
             // Earthwork water, reported as one more medium.
             let was = self.mechanics.bodies[i].water;
             // In once its lower half is wet; a floating body bobs inside.
-            let reach = t.shape.half_extents()[1];
+            let reach = t.half_extents()[1];
             let margin = reach + if was { MEDIUM_HYSTERESIS_M } else { 0. };
             let now = self.earthwork.water_medium(position, margin).is_some();
             if now != was
@@ -1695,7 +1699,7 @@ impl Simulation {
         let mut out = base.clone();
         let asset = |t: usize| format!("mechanics/{t}");
         for (t, template) in document.body_templates.iter().enumerate() {
-            let (geometry, shading) = shape_geometry(template.shape);
+            let (geometry, shading) = template_geometry(template);
             out.assets.push(crate::meshes::Asset {
                 id: asset(t),
                 geometry: Arc::new(geometry),
@@ -1789,11 +1793,11 @@ impl Simulation {
             let (position, size) = match b.handle {
                 Some(h) => (
                     v3(self.bodies[h].translation()),
-                    Vec3::from(t.shape.half_extents()) * 2.,
+                    Vec3::from(t.half_extents()) * 2.,
                 ),
                 None => (
                     b.position,
-                    (Vec3::from(t.shape.half_extents()) * 2.).max(Vec3::splat(0.05)),
+                    (Vec3::from(t.half_extents()) * 2.).max(Vec3::splat(0.05)),
                 ),
             };
             out.push(crate::render::RenderBox {
@@ -1918,6 +1922,36 @@ fn point_inverse_mass(body: &RigidBody, offset: Vec3) -> glam::Mat3 {
 }
 
 /// Triangles of a body shape in its own frame (cylinders about Y).
+/// Rapier shape of one mechanics shape.
+fn shared_shape(shape: m::Shape) -> SharedShape {
+    match shape {
+        m::Shape::Sphere { radius } => SharedShape::ball(radius),
+        m::Shape::Box { half_extents: h } => SharedShape::cuboid(h[0], h[1], h[2]),
+        m::Shape::Cylinder {
+            radius,
+            half_height,
+        } => SharedShape::cylinder(half_height, radius),
+    }
+}
+
+/// Mesh of a body template: its shape and parts in the body's frame.
+fn template_geometry(t: &m::BodyTemplate) -> (crate::meshes::Geometry, crate::meshes::Shading) {
+    let (mut geometry, shading) = shape_geometry(t.shape);
+    for p in &t.parts {
+        // Drawn with the main shape's shading.
+        let (g, _) = shape_geometry(p.shape);
+        let (r, o) = (p.rotation(), Vec3::from(p.offset));
+        let base = geometry.positions.len() as u32;
+        geometry
+            .positions
+            .extend(g.positions.iter().map(|&v| (r * Vec3::from(v) + o).to_array()));
+        geometry
+            .triangles
+            .extend(g.triangles.iter().map(|t| t.map(|i| i + base)));
+    }
+    (geometry, shading)
+}
+
 fn shape_geometry(shape: m::Shape) -> (crate::meshes::Geometry, crate::meshes::Shading) {
     use std::f32::consts::TAU;
     let mut positions: Vec<[f32; 3]> = Vec::new();

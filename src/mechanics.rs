@@ -22,6 +22,10 @@ pub const SCENE_VERSION: u32 = 140;
 pub const LINKS_SCENE_VERSION: u32 = 142;
 /// Cylinders, belts and link motors (vehicles and arms) require this scene version.
 pub const TRACTION_SCENE_VERSION: u32 = 152;
+/// Scene version that adds bodies made of several shapes (`parts`).
+pub const PARTS_SCENE_VERSION: u32 = 157;
+/// Most extra shapes one body template has.
+pub const MAX_PARTS: usize = 16;
 /// Scene version that makes construction pieces loose unless `bonded`.
 pub const BONDED_SCENE_VERSION: u32 = 156;
 /// Scene version that adds construction pieces held up by structural support.
@@ -226,6 +230,35 @@ impl Shape {
     }
 }
 
+/// One more shape of a body, placed in the body's frame: with several, a body
+/// is hollow where its parts leave room (a bucket, a crate, a trough).
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ShapePart {
+    pub shape: Shape,
+    #[serde(default)]
+    pub offset: [f32; 3],
+    /// Euler XYZ, degrees.
+    #[serde(default)]
+    pub rotation: [f32; 3],
+}
+impl ShapePart {
+    pub fn rotation(&self) -> glam::Quat {
+        let r = self.rotation.map(f32::to_radians);
+        glam::Quat::from_euler(glam::EulerRot::XYZ, r[0], r[1], r[2])
+    }
+    /// Half extents of the part's box in the body's frame, around its offset.
+    fn half_extents(&self) -> glam::Vec3 {
+        let h = glam::Vec3::from(self.shape.half_extents());
+        let m = glam::Mat3::from_quat(self.rotation());
+        glam::Vec3::new(
+            m.row(0).abs().dot(h),
+            m.row(1).abs().dot(h),
+            m.row(2).abs().dot(h),
+        )
+    }
+}
+
 /// How a body is simulated.
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -244,6 +277,22 @@ pub struct Explosion {
     pub radius: f32,
     /// Impulse at the centre, N·s, falling linearly to zero at the radius.
     pub impulse: f32,
+}
+
+impl BodyTemplate {
+    /// Solid volume of all the body's shapes, m³.
+    pub fn volume(&self) -> f32 {
+        self.shape.volume() + self.parts.iter().map(|p| p.shape.volume()).sum::<f32>()
+    }
+    /// Half extents of a box about the body's origin holding all its shapes.
+    pub fn half_extents(&self) -> [f32; 3] {
+        self.parts
+            .iter()
+            .fold(glam::Vec3::from(self.shape.half_extents()), |h, p| {
+                h.max(glam::Vec3::from(p.offset).abs() + p.half_extents())
+            })
+            .to_array()
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
@@ -299,6 +348,10 @@ pub struct BodyTemplate {
     /// the `belt` action.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub belt: Option<Belt>,
+    /// More shapes of the body beside `shape` (scene 157): a bucket is a
+    /// floor (`shape`) with a back and two sides.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<ShapePart>,
     /// A construction piece (scene 154): see [`Piece`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub piece: Option<Piece>,
@@ -742,6 +795,8 @@ impl Document {
             || self.uses_traction() && scene.version < TRACTION_SCENE_VERSION
             || self.uses_structure() && scene.version < STRUCTURE_SCENE_VERSION
             || self.uses_bonded() && scene.version < BONDED_SCENE_VERSION
+            || self.body_templates.iter().any(|t| !t.parts.is_empty())
+                && scene.version < PARTS_SCENE_VERSION
             || !bounded(self.air_density, 0., 20.)
             || !(1..=64).contains(&self.rope_substeps)
             || self.media.len() > MAX_MEDIA
@@ -799,6 +854,13 @@ impl Document {
                         || !b.axis.iter().all(|v| v.is_finite())
                         || glam::Vec3::from(b.axis).length() < 0.1
                 })
+                || t.parts.len() > MAX_PARTS
+                || !t.parts.is_empty() && (t.representation == Representation::Point || t.piece.is_some())
+                || t.parts.iter().any(|p| {
+                    !p.shape.validate()
+                        || !p.offset.iter().all(|v| bounded(*v, -50., 50.))
+                        || !p.rotation.iter().all(|v| bounded(*v, -360., 360.))
+                })
                 || t.piece.is_some_and(|p| {
                     t.representation == Representation::Point
                         || !(p.horizontal_loss > 0. && p.horizontal_loss <= 1.)
@@ -808,7 +870,7 @@ impl Document {
                 })
             {
                 return Err(invalid(format!(
-                    "Body template {}: unique ID, shape 0.001..50m, mass>0, restitution0..1, gravity ±10, drag0..10; point bodies cannot stick, run a belt or be a piece; a belt axis is not zero; a piece's losses are in (0, 1], min support 0..1, capacity 0.001..1e9 kg",
+                    "Body template {}: unique ID, shape 0.001..50m, mass>0, restitution0..1, gravity ±10, drag0..10; point bodies cannot stick, run a belt, be a piece or have parts; up to 16 parts within 50 m, not on pieces; a belt axis is not zero; a piece's losses are in (0, 1], min support 0..1, capacity 0.001..1e9 kg",
                     t.id
                 )));
             }

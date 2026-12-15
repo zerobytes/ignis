@@ -506,6 +506,23 @@ impl super::Document {
     pub fn uses_structure(&self) -> bool {
         self.body_templates.iter().any(|t| t.piece.is_some())
     }
+    /// Lowest scene version that holds what this document uses.
+    pub fn scene_version(&self) -> u32 {
+        use super::*;
+        if self.body_templates.iter().any(|t| !t.parts.is_empty()) {
+            PARTS_SCENE_VERSION
+        } else if self.uses_bonded() {
+            BONDED_SCENE_VERSION
+        } else if self.uses_structure() {
+            STRUCTURE_SCENE_VERSION
+        } else if self.uses_traction() {
+            TRACTION_SCENE_VERSION
+        } else if self.uses_links() {
+            LINKS_SCENE_VERSION
+        } else {
+            SCENE_VERSION
+        }
+    }
     pub fn uses_bonded(&self) -> bool {
         self.body_templates.iter().any(|t| t.piece.is_some_and(|p| p.bonded))
     }
