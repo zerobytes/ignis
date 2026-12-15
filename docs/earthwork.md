@@ -26,6 +26,7 @@ terrain). Shallow water flows over the sites (roadmap step 4).
 | `max_moving_stones` | Moving stones over sites allowed before the slowest near the ground become ground |
 | `water` | Shallow water over the sites (scene version 146); absent keeps them dry. See [Water](#water) |
 | `tools[]` | Shapes carried by bodies that work the ground as they move. See [Tools](#tools) |
+| `loose` | Loose material (scene 158): what is lifted becomes grains of soil and water. See [Loose material](#loose-material) |
 
 Limits: 4 sites, 32 materials, 8 layers per column, 512×512 cells per site,
 64 actions per call, 250,000 columns per action.
@@ -55,6 +56,7 @@ Actions, each with an optional `site` (default: the site under the shape):
 | `pour` | `centre`, `radius`, `volume` m³ | Adds water evenly over the disc (needs `water`) |
 | `drain` | `shape` | Removes the water inside the shape (a pump; needs `water`) |
 | `unload` | `tool`, `centre` (default under the tool's body), `radius` | Dumps what a tool carries |
+| `spill` | `shape`, `material` (none: water), `moisture` 0..1 | Fills the shape with loose grains, which fall from there (needs `loose` and a scene that has run) |
 
 Shapes: `sphere` (centre, radius), `box` (centre, half_extents, yaw_degrees),
 `cylinder` (centre, radius, half_height).
@@ -153,6 +155,51 @@ and the last tick's erosion time. Material in suspension is runtime state:
 `bake` drops it where it is before storing the ground. Each column carries one
 material at a time (the larger share wins where flows meet). Water that leaves
 through open edges takes its load with it.
+
+## Loose material
+
+With `loose` (scene 158), soil and water lifted from the sites become
+**grains**: spheres of one radius that fall, pile, slide, slosh and flow, and
+go back into the columns once they come to rest. The columns stay the cheap
+ground of a whole site; grains exist only for what is moving.
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `radius` | 0.08 | Grain radius, m (0.03..0.5). A grain stands for a cube of loose material 2·radius on a side (4.1 litres at the default) |
+| `capacity` | 20,000 | Most grains alive (up to 100,000) |
+| `substeps`, `iterations` | 4, 2 | Solver substeps per tick and contact passes per substep |
+| `water_viscosity` | 0.08 | How much neighbouring water grains share velocity per substep, 0..1 |
+| `settle_seconds` | 0.3 | A soil grain at rest this long becomes ground again |
+| `rest_speed` | 0.25 | Slower than this, m/s, a grain rests |
+
+How grains behave:
+
+- Each substep predicts positions under gravity, pushes overlapping grains
+  apart (shared by mass), holds grains out of solid shapes and the sites'
+  ground, and takes friction from the slip of every contact. Overlap left
+  from the last substep is resolved without adding speed, and a push adds at
+  most 0.5 m/s, so a pile or a rising floor does not launch grains.
+- **Soil** grains take their material's density and slide at its repose
+  angle: their friction is `tan(repose_degrees)`.
+- **Water** grains slip on everything and share velocity with their
+  neighbours (`water_viscosity`); they flow out of a tipped container and
+  spread.
+- Grains collide with every solid collider: mechanics bodies (also hollow
+  ones made of `parts`), scene bodies and terrain. They push moving bodies
+  back with the impulse that holds them: a bucket's motors carry the weight
+  of its load.
+- Under the sites' water a grain is buoyed by the water's density and
+  dragged.
+- A grain that touches a body, off the ground, is part of a **load**, and so
+  is every grain off the ground resting on it. A load never settles.
+- A soil grain at rest (not in a load) for `settle_seconds` becomes ground:
+  its volume is laid on the column under it (half) and its eight neighbours
+  (the other half). A water grain joins the sites' water as soon as it
+  touches the ground or the water, unless it is in a load.
+
+`inspect` reports `loose`: grains, held (in loads), moving, soil volume per
+material, water volume, totals spawned and settled, water returned and the
+bodies pushed last tick. Grains are in checkpoints and portable saves.
 
 ## Surface detail
 

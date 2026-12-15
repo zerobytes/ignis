@@ -1502,26 +1502,7 @@ impl Engine {
                 }
                 SceneEdit::SetEarthwork { document } => {
                     if !document.is_empty() {
-                        let watered = document.water.is_some()
-                            || document.sites.iter().any(|s| !s.water.is_empty());
-                        let surfaced = document.materials.iter().any(|m| !m.surface.is_plain());
-                        let eroding = document.water.as_ref().is_some_and(|w| w.erosion.is_some());
-                        let gripping = document.materials.iter().any(|m| m.friction.is_some());
-                        let forced = document.tools.iter().any(|t| t.contact)
-                            || document.materials.iter().any(|m| m.resistance_kpa.is_some());
-                        scene.version = scene.version.max(if forced {
-                            crate::earthwork::FORCE_VERSION
-                        } else if gripping {
-                            crate::earthwork::FRICTION_VERSION
-                        } else if eroding {
-                            crate::earthwork::EROSION_VERSION
-                        } else if surfaced {
-                            crate::earthwork::SURFACE_VERSION
-                        } else if watered {
-                            crate::earthwork::WATER_VERSION
-                        } else {
-                            crate::earthwork::SCENE_VERSION
-                        });
+                        scene.version = scene.version.max(document.scene_version());
                     }
                     scene.earthwork = document;
                 }
@@ -2074,6 +2055,9 @@ impl Engine {
         // Live stones are instances of shared template assets, rebuilt per frame.
         let granular_document = self.simulation.granular_meshes(meshes);
         let meshes = granular_document.as_ref().unwrap_or(meshes);
+        // Loose earthwork grains.
+        let loose_document = self.simulation.loose_meshes(meshes);
+        let meshes = loose_document.as_ref().unwrap_or(meshes);
         // Rigid mechanics bodies turn with their bodies.
         let mechanics_document = self.simulation.mechanics_meshes(meshes);
         let meshes = mechanics_document.as_ref().unwrap_or(meshes);
