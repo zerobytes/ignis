@@ -296,6 +296,8 @@ impl Interest {
             projectiles,
             omitted_projectiles: frame.omitted_projectiles,
             cues,
+            // Free aerodynamic bodies are few and go to every client.
+            wind: frame.wind.clone(),
             // Earthwork goes on its own stream, not in the encoded frame.
             ground: frame.ground.clone(),
         });

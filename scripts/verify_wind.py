@@ -58,8 +58,8 @@ def main():
         c.call('wind', operation={'op': 'replace', 'document': bad}, expected_error=True)
         after = c.call('inspect')
         assert before['revision'] == after['revision'] and before['runtime_wind'] == after['runtime_wind']
-        c.call('start_multiplayer_host', address='127.0.0.1:0', capacity=1, expected_error=True)
-        report['groups'].append('atomic invalid authoring/unsupported replication boundary')
+        # Hosting free bodies over the network: scripts/verify_wind_network.py.
+        report['groups'].append('atomic invalid authoring')
 
         for _ in range(3):
             started = time.perf_counter()

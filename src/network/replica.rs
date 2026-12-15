@@ -89,6 +89,24 @@ impl Actor {
         self.millimeters.map(|x| x as f32 / 1000.)
     }
 }
+/// Protocol 13: the rigid pose of a free aerodynamic body (a leaf), by the
+/// index of its mesh instance in the visual content. Positions in
+/// millimetres, rotation as a unit quaternion in 1/32767 steps.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub struct WindPose {
+    pub instance: u32,
+    pub millimeters: [i32; 3],
+    pub rotation: [i16; 4],
+}
+impl WindPose {
+    pub fn position(&self) -> [f32; 3] {
+        self.millimeters.map(|x| x as f32 / 1000.)
+    }
+    pub fn rotation(&self) -> [f32; 4] {
+        let q = glam::Quat::from_array(self.rotation.map(|x| f32::from(x) / 32767.));
+        q.normalize().to_array()
+    }
+}
 #[derive(Debug, Clone)]
 pub struct Frame {
     pub avatars: Vec<crate::npc_presentation::Pose>,
@@ -98,6 +116,9 @@ pub struct Frame {
     pub projectiles: Vec<Projectile>,
     pub omitted_projectiles: u32,
     pub cues: Vec<Cue>,
+    /// Free aerodynamic bodies, by instance (every body, every frame; a
+    /// delta sends only those that moved since the baseline).
+    pub wind: Arc<Vec<WindPose>>,
     /// Earthwork chunks that differ from the content's document; sent on
     /// their own reliable stream, not in the snapshot bytes.
     pub ground: Arc<crate::earthwork::mirror::Shared>,
@@ -211,9 +232,35 @@ impl Frame {
                 millimeters: quantize(at)?,
             });
         }
+        let mut wind = Vec::with_capacity(engine.simulation.wind.bodies.len());
+        for b in &engine.simulation.wind.bodies {
+            let (position, rotation) = engine.simulation.aerodynamic_pose(b.handle);
+            let mut millimeters = [0; 3];
+            for (q, v) in millimeters.iter_mut().zip(position) {
+                let v = (f64::from(v) * 1000.).round();
+                if !v.is_finite() || v < f64::from(i32::MIN) || v > f64::from(i32::MAX) {
+                    return Err(invalid("Aerodynamic body outside replicated domain"));
+                }
+                *q = v as i32;
+            }
+            let q = glam::Quat::from_array(rotation).normalize();
+            // One hemisphere, so an unmoved body keeps identical bytes.
+            let q = if q.w < 0. { -q } else { q };
+            wind.push(WindPose {
+                instance: b.instance as u32,
+                millimeters,
+                rotation: q.to_array().map(|x| (x * 32767.).round() as i16),
+            });
+        }
+        wind.sort_unstable_by_key(|w| w.instance);
+        let wind = match previous {
+            Some(p) if *p.wind == wind => p.wind.clone(),
+            _ => Arc::new(wind),
+        };
         Ok(Self {
             avatars,
             world,
+            wind,
             tick: engine.simulation.tick,
             actors,
             projectiles,
@@ -451,6 +498,33 @@ impl Frame {
                 signed(&mut out, centimeters(value));
             }
         }
+        // Protocol 13: aerodynamic bodies that moved since the baseline (all
+        // of them in a full frame); the client keeps the rest.
+        if self.wind.len() > crate::wind::MAX_BODIES
+            || self.wind.windows(2).any(|w| w[0].instance >= w[1].instance)
+        {
+            return Err(invalid("Aerodynamic pose order/budget"));
+        }
+        let before = baseline.map(|b| &*b.wind);
+        let moved: Vec<&WindPose> = self
+            .wind
+            .iter()
+            .filter(|w| before.is_none_or(|b| !b.contains(w)))
+            .collect();
+        var(&mut out, moved.len() as u64);
+        let mut prior = 0u64;
+        for (i, w) in moved.into_iter().enumerate() {
+            // Instances ascend; the first is sent whole, the rest as steps.
+            let instance = u64::from(w.instance);
+            var(&mut out, if i == 0 { instance } else { instance - prior });
+            prior = instance;
+            for v in w.millimeters {
+                signed(&mut out, i64::from(v));
+            }
+            for v in w.rotation {
+                out.extend(v.to_le_bytes());
+            }
+        }
         if out.len() > MAX_FRAME_BYTES {
             return Err(invalid("Replica frame exceeds capacity"));
         }
@@ -587,6 +661,7 @@ pub struct Replica {
     projectiles: Vec<Projectile>,
     omitted_projectiles: u32,
     cues: Vec<Cue>,
+    wind: BTreeMap<u32, WindPose>,
 }
 impl Replica {
     pub fn new(world: u64) -> Self {
@@ -598,7 +673,12 @@ impl Replica {
             projectiles: Vec::new(),
             omitted_projectiles: 0,
             cues: Vec::new(),
+            wind: BTreeMap::new(),
         }
+    }
+    /// Protocol 13: last rigid pose of each free aerodynamic body.
+    pub fn wind(&self) -> &BTreeMap<u32, WindPose> {
+        &self.wind
     }
     /// Protocol 9: program cues playing or just played on the host.
     pub fn cues(&self) -> &[Cue] {
@@ -997,6 +1077,39 @@ impl Replica {
                 millimeters,
             });
         }
+        let count = usize::try_from(r.var()?).map_err(|_| invalid("Aerodynamic pose count"))?;
+        if count > crate::wind::MAX_BODIES {
+            return Err(invalid("Aerodynamic pose budget"));
+        }
+        let mut wind = Vec::with_capacity(count);
+        let mut instance = 0u64;
+        for i in 0..count {
+            let step = r.var()?;
+            if i > 0 && step == 0 {
+                return Err(invalid("Aerodynamic pose order"));
+            }
+            instance = instance
+                .checked_add(step)
+                .ok_or_else(|| invalid("Aerodynamic instance overflow"))?;
+            let mut millimeters = [0; 3];
+            for q in &mut millimeters {
+                *q = i32::try_from(r.signed()?)
+                    .map_err(|_| invalid("Aerodynamic coordinate domain"))?;
+            }
+            let mut rotation = [0i16; 4];
+            for x in &mut rotation {
+                *x = i16::from_le_bytes(r.bytes(2)?.try_into().unwrap());
+            }
+            if rotation.iter().all(|x| *x == 0) {
+                return Err(invalid("Aerodynamic rotation domain"));
+            }
+            wind.push(WindPose {
+                instance: u32::try_from(instance)
+                    .map_err(|_| invalid("Aerodynamic instance domain"))?,
+                millimeters,
+                rotation,
+            });
+        }
         if r.at != bytes.len()
             || resulting > MAX_OBJECTS
             || actor_count > crate::targeting::MAX_ACTORS
@@ -1014,6 +1127,10 @@ impl Replica {
                 self.actors.remove(&id);
             }
         }
+        if full {
+            self.wind.clear();
+        }
+        self.wind.extend(wind.into_iter().map(|w| (w.instance, w)));
         self.avatars = avatars;
         self.projectiles = projectiles;
         self.omitted_projectiles = omitted_projectiles;
