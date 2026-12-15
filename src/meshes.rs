@@ -1285,9 +1285,12 @@ impl Document {
             &mut Vec<crate::distant::selection::Draw>,
         ),
         (consumed, unique_static_residency, rigid_residency): (&[String], bool, &[String]),
-        instance_of: &mut Vec<(usize, usize)>,
-        // Shared streams already resident for these same assets.
-        mut ranges: Vec<Option<std::ops::Range<usize>>>,
+        // Draw-to-instance map, and the shared streams already resident for
+        // these same assets.
+        (instance_of, mut ranges): (
+            &mut Vec<(usize, usize)>,
+            Vec<Option<std::ops::Range<usize>>>,
+        ),
     ) {
         let (out, shared_vertices, draws) = streams;
         instance_of.clear();
@@ -2301,8 +2304,7 @@ impl Frame {
                 !self.legacy_unique_static,
                 &self.wind_residency,
             ),
-            &mut self.instance_of,
-            resident_ranges,
+            (&mut self.instance_of, resident_ranges),
         );
         if changed {
             self.source.clone_from(document);
