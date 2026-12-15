@@ -66,10 +66,26 @@ pub fn update(
         None => frame.earthwork.clear(),
     }
     frame.meshes.wind = wind;
-    frame.meshes.update_filtered(
+    // Protocol 13: free aerodynamic bodies at the host's rigid poses.
+    let poses: Vec<_> = state
+        .replica
+        .wind()
+        .values()
+        .filter_map(|w| {
+            let i = content.meshes.instances.get(w.instance as usize)?;
+            Some(crate::meshes::RigidPose {
+                id: &i.id,
+                instance: w.instance as usize,
+                position: w.position(),
+                rotation: w.rotation(),
+            })
+        })
+        .collect();
+    frame.meshes.update_posed(
         &content.meshes,
         tick,
         content.consumed.iter().map(String::as_str),
+        &poses,
     );
     frame
         .meshes

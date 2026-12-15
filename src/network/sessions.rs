@@ -69,14 +69,6 @@ pub struct Authority {
 }
 impl Authority {
     pub fn new(engine: &mut Engine, max_sessions: usize) -> Result<Self> {
-        // The wind field replicates with the content; free aerodynamic
-        // bodies would need a replicated rigid pose stream, which the
-        // replica does not carry yet.
-        if !engine.scene.wind.bodies.is_empty() {
-            return Err(invalid(
-                "Free aerodynamic bodies are not yet replicated; the wind field is",
-            ));
-        }
         if !(1..=crate::targeting::MAX_PLAYERS).contains(&max_sessions) {
             return Err(invalid("Invalid session capacity"));
         }

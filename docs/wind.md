@@ -26,8 +26,16 @@ Each world has exactly one wind: the scene's `wind` document (`Scene::wind`,
   still and `inspect` says so.
 - **Network**: the field replicates inside the visual content (content
   version 19); clients evaluate it on the replicated tick, so no samples go on
-  the wire. Free aerodynamic bodies are still refused by the authority: their
-  rigid poses would need a replicated pose stream the replica does not carry.
+  the wire. Free aerodynamic bodies run on the host only; since protocol 13
+  each replicated frame carries their rigid poses (mesh instance index,
+  millimetre position, quaternion in 1/32767 steps; a delta sends only bodies
+  that moved since the client's baseline), and clients draw the content's
+  instances at those poses (`meshes::Frame::update_posed`, the same path the
+  local view uses). Poses go to every client, outside the relevance radius and
+  byte budget (at most 256 bodies, about 20 bytes each). Clients draw the
+  latest pose at the snapshot rate (10 Hz), without interpolation, and do
+  not collide with the bodies. `scripts/verify_wind_network.py` hosts
+  wind-leaves and checks a client sees the leaves move.
 - **Rendering**: the world wind GPU grid below.
 - **Particles**: an emitter that lists the `wind` module (below).
 - **Hair**: a groom with `wind_response` > 0 (below).

@@ -7,6 +7,7 @@ use std::{collections::BTreeSet, sync::Arc};
 mod attachments;
 #[path = "meshes_wind.rs"]
 mod wind;
+pub(crate) use wind::RigidPose;
 use attachments::{Hierarchy, Prepared};
 mod extraction;
 pub mod preview;
