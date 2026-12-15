@@ -138,6 +138,7 @@ Uma chamada MCP usa a ferramenta `engine_command`. Argumentos: `{ "expected_revi
 | `inspect_mesh_material_domain` | asset, faces?, options? | Consulta pura do domínio material na geometria local; referência de sessão, taxas/anisotropia/colapsos e amostras limitadas |
 | `preview_mesh_material_domain` | source: Geometry, faces?, options? | Mesma análise de geometria explícita, sem publicar; opções/limites em [mesh-material-domain.md](mesh-material-domain.md) |
 | `inspect_vitality` | — | Vida/máximo/escala/estado e eventos de morte; [contrato](vitality.md) |
+| `inspect_combat` | — | Resumo de uma luta grande: vivos, mortos e vida somada por facção, mortes, unidades perdidas e ganhas por barra desde o carregamento e pacotes de influência do tick |
 | `inspect` | — | Documento, posições, contatos, navegação, conhecimento dos NPCs, revisão e passo |
 | `select_entity` | `id`: string ou null | Seleciona entidade existente ou limpa; estado de sessão |
 | `select_at` | `x`, `y`, `width`, `height` | Seleciona caixa visível mais próxima no pixel indicado; miss limpa |

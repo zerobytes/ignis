@@ -33,6 +33,11 @@ quando ligado. Numa multidão densa, o contato entre personagens é a maior part
 controlador: na cena `world-boss-raid` com 600 jogadores andando, o tick cai de 11,8–13,2 ms para
 6,6–9,2 ms com a opção ligada em todos.
 
+A navegação dos NPCs segue a mesma regra: para quem atravessa personagens, jogadores e NPCs não
+são obstáculos no caminho. Antes, cada NPC perseguindo alguém numa multidão testava a linha
+contra todos os personagens, e a busca em grade rodava a cada tick: na raid em combate, a fase de
+atores caiu de 152 para 6,5 ms.
+
 Alternativa de trocar todos os atores por cinemáticos quebraria gravidade/impulsos/motores aéreos existentes; opt-in preserva esses contratos. Integração Rapier evita recriar solver, ao custo de casts de autostep e alocações internas de manifolds. Sem promessa de escala ou FPS.
 
 ## Exemplo de autoria

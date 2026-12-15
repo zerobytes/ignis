@@ -544,6 +544,48 @@ passo é mandar as últimas entradas de forma redundante em cada datagrama, o qu
 Medir sem rede pelo MCP tem uma ressalva: em modo contínuo (host ligado), a resposta de `step`
 traz o `snapshot` inteiro em JSON, e isso custa mais que o tick.
 
+### Raid em combate (15 de dezembro de 2026)
+
+`examples/world-boss-raid-combat.scene.json` sai de `scripts/make_raid_combat.py`, só com dados,
+a partir da raid:
+
+- duas armas como fontes: `espada_longa` (golpe corpo a corpo) e `cajado_magico` (raio à
+  distância);
+- três classes como fontes: `guerreiro` (espada, golpe forte), `mago` (cajado, bola de fogo que
+  explode em área) e `curandeiro` (cajado, cura num aliado e cura em área);
+- 400 guerreiros, 350 magos e 250 curandeiros entre os 600 jogadores e os 400 heróis; os 200
+  lacaios são guerreiros;
+- vida por classe e uma barra `mana` com regeneração;
+- o chefe com 9 milhões de vida, golpe, pisada em área, rajada (projétil que explode) e a
+  invocação de capitães; os capitães com 150 mil de vida, golpe e brado em área.
+
+`ignis loadtest --fight` faz cada cliente jogar com o seu ator usando só o que recebe: o HUD do
+dono (slots, recargas, alcance, papéis) e os atores replicados com facção (protocolo 15) e as
+relações de facção do conteúdo (conteúdo 21). O cliente anda até o hostil mais próximo, usa os
+programas ofensivos nele quando está no alcance e cura o aliado mais ferido abaixo de 90 %. Os
+NPCs usam os mesmos programas pelos objetivos `use_program`.
+
+Luta de 3 minutos, 600 clientes no loopback, release, 14 núcleos:
+
+| Medida | Valor |
+| --- | --- |
+| Ticks por segundo | 60,0 do começo ao fim |
+| Simulação por tick | 8,3–11,4 ms (atores 5,2–6,6; corpos 0,9–3,3; influência e programas 0,7–1,0) |
+| Snapshot por tick | 1,5–1,8 ms; codificação dos 600 links no pool de rede: 12,7 ms por quadro |
+| Upload do host | 4,1–5,6 MB/s em combate (15,8 MB/s nos primeiros 10 s, com quadros completos) |
+| Banda por cliente | 10,0 KB/s em média, 13,9 KB/s no máximo, 10 quadros/s |
+| Latência de entrada | p50 52 ms, p99 101 ms, máximo 152 ms |
+| Operações de programa | 82.415 em 186 s (443/s), 11 recusadas (alvo já morto) |
+| CPU do host | 2,3–3,2 núcleos |
+
+Linha do tempo: os lacaios caem em 12 s, os capitães invocados morrem aos poucos, e o chefe chega
+a 28 % (2,5 de 9 milhões) aos 3 minutos, com 40 jogadores e 136 heróis de pé. Dano total 10,1
+milhões, cura 1,33 milhão. Replays da cena batem com 1 e 8 threads.
+
+O tick sobra (cerca de 11 ms de 16,7). O gargalo da luta era a navegação, corrigida (ver
+[controlador de personagem](../character-controller.md)). A banda por cliente fica bem abaixo da
+meta de 64 KB/s.
+
 ## Metas para a prova
 
 - **Banda por cliente:** no máximo 64 KB/s em combate, com 600 jogadores e o chefe no mesmo raio.

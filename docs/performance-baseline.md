@@ -183,6 +183,32 @@ The 1300 NPC scene keeps its numbers. Replays recorded on main with 1 thread mat
 14 threads in this scene, in the 1300 scene with and without LOD, and in the 87 NPC, program and
 combat example scenes.
 
+## World boss raid in combat (15 December 2026)
+
+`examples/world-boss-raid-combat.scene.json` (made by `scripts/make_raid_combat.py`) gives the raid
+two weapons and three classes as program sources, class vitality, a regenerating mana bar, a
+9 M boss with four programs and 150 k captains with two. The 600 players are `ignis loadtest
+--fight` clients that pick programs from their HUD and the replicated actors.
+
+NPCs pursuing a moving target in a crowd treated every character as an obstacle: each tick, the
+line to the target failed against some of the 1200 characters and a grid search ran. Characters
+with `pass_through_characters` now ignore characters when planning a route. The actor phase
+with NPCs only went from 152 ms to 6.5 ms per tick.
+
+Three minutes with 600 clients on loopback, release, 14 cores:
+
+| Measure | Value |
+| --- | --- |
+| Ticks per second | 60.0 throughout |
+| Simulation per tick | 8.3–11.4 ms |
+| Snapshot per tick | 1.5–1.8 ms (encoding 600 links: 12.7 ms per frame on the network pool) |
+| Host upload | 4.1–5.6 MB/s in combat |
+| Per client | 10.0 KB/s mean, 13.9 KB/s max |
+| Input latency | p50 52 ms, p99 101 ms |
+| Program operations | 443 per second |
+
+Replays of the scene match between 1 and 8 threads.
+
 ## Dirt Town (reference study)
 
 Dirt Town (Skyturns, early access since 4 December 2026, Windows and Apple
