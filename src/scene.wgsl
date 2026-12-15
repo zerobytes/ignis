@@ -187,6 +187,31 @@ fn selected_visibility(world: vec3<f32>, needed: bool) -> f32 {
     }
     return sum / weights;
 }
+// Light reaching a point inside a hair mass: the depth of hair between the
+// point and the shadow map's nearest occluder, in metres, attenuated
+// exponentially (a cheap stand-in for a deep opacity map). Averaged over a
+// few texels so the interior darkens smoothly.
+fn hair_transmittance(world: vec3<f32>) -> f32 {
+    if globals.shadow_settings.x < 0.5 { return 1.0; }
+    let p = globals.shadow_projection * vec4<f32>(world, 1.0);
+    let ndc = p.xyz / p.w;
+    let uv = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+    if any(uv < vec2<f32>(0.0)) || any(uv > vec2<f32>(1.0)) || ndc.z < 0.0 || ndc.z > 1.0 { return 1.0; }
+    let m = globals.shadow_projection;
+    let per_metre = max(length(vec3<f32>(m[0].z, m[1].z, m[2].z)), 1e-6);
+    let size = vec2<f32>(textureDimensions(shadow_map));
+    var sum = 0.0;
+    for (var y = -1; y <= 1; y++) {
+        for (var x = -1; x <= 1; x++) {
+            let texel = clamp(vec2<i32>(uv * size) + vec2<i32>(x, y) * 2, vec2<i32>(0), vec2<i32>(size) - 1);
+            let occluder = textureLoad(shadow_map, texel, 0);
+            let depth = max(ndc.z - globals.shadow_settings.y - occluder, 0.0) / per_metre;
+            // About 6 mm of hair halves the light; scattering keeps a floor.
+            sum += max(exp(-depth / 0.009), 0.12);
+        }
+    }
+    return sum / 9.0;
+}
 fn hash_cell(p: vec3<i32>, seed: u32) -> f32 {
     let q = bitcast<vec3<u32>>(p);
     var h = (q.x * 1597334677u) ^ (q.y * 3812015801u) ^ (q.z * 2798796415u) ^ seed;
@@ -1068,7 +1093,9 @@ fn shade_surface(in: VertexOut, front: bool) -> ShadedSurface {
     let light = -normalize(globals.light.xyz);
     let diffuse = max(dot(normal, light), 0.0) + material.response.x * max(dot(-normal, light), 0.0);
     var visible: f32;
-    if (u32(material.attenuation.w) & 4u) != 0u {
+    if (u32(material.attenuation.w) & 16u) != 0u {
+        visible = hair_transmittance(in.world);
+    } else if (u32(material.attenuation.w) & 4u) != 0u {
         visible = recipe_shadow;
     } else if cull_zero_light_shadow {
         // Test the bumped/flipped normal and retain thin-sheet backlighting.
@@ -1148,19 +1175,31 @@ fn shade_surface(in: VertexOut, front: bool) -> ShadedSurface {
         let view=normalize(globals.view_position.xyz-in.world);let h=normalize(light+view);
         let k2=materials.items[in.material].segments[1].start;
         let rough=clamp(materials.items[in.material].segments[0].end.w*(1.0-0.4*k2.x-0.5*k2.w)+0.35*k2.y+0.2*k2.z,0.08,1.0);
-        let e1=mix(160.0,12.0,rough);
         let shine=(1.0+1.2*k2.x+2.0*k2.w)*(1.0-0.6*k2.y)*(1.0-0.7*k2.z);
-        let a=dot(normalize(hair_tangent+normal*0.08),h);let b=dot(normalize(hair_tangent-normal*0.12),h);
-        // R: white, shifted toward the root by the cuticle tilt. TRT: tinted
-        // by the pigment (twice through the strand), broader, toward the tip.
-        let s1=pow(sqrt(max(1.0-a*a,0.0)),e1)*0.45;let s2=pow(sqrt(max(1.0-b*b,0.0)),e1*0.35)*0.9;
-        let tinted=sqrt(max(base,vec3<f32>(0.0)));
+        // Three-lobe strand scattering after Karis 2016 (Unreal): R off the
+        // cuticle (white, shifted toward the root), TT through the strand
+        // (tinted, toward the light from behind), TRT inside and back
+        // (tinted, shifted toward the tip). Longitudinal Gaussians in the
+        // sum of the light and view angles to the strand; azimuthal fits.
+        let tl=clamp(dot(light,hair_tangent),-1.0,1.0);let tv=clamp(dot(view,hair_tangent),-1.0,1.0);
+        let lp=light-hair_tangent*tl;let vp=view-hair_tangent*tv;
+        let cos_phi=clamp(dot(lp,vp)*inverseSqrt(max(dot(lp,lp)*dot(vp,vp),1e-6)),-1.0,1.0);
+        let cos_d=sqrt(max(1.0-0.25*(asin(tl)-asin(tv))*(asin(tl)-asin(tv)),0.05));
+        let shift=0.035;let r2=rough*rough;
+        let sum_l=tl+tv;
+        let b_r=max(r2,0.02);let b_tt=max(0.5*r2,0.01);let b_trt=max(2.0*r2,0.04);
+        let m_r=exp(-0.5*(sum_l+2.0*shift)*(sum_l+2.0*shift)/(b_r*b_r))/(2.5066*b_r);
+        let m_tt=exp(-0.5*(sum_l-shift)*(sum_l-shift)/(b_tt*b_tt))/(2.5066*b_tt);
+        let m_trt=exp(-0.5*(sum_l-4.0*shift)*(sum_l-4.0*shift)/(b_trt*b_trt))/(2.5066*b_trt);
+        let fres=0.0465+(1.0-0.0465)*pow(1.0-sqrt(clamp(0.5+0.5*dot(light,view),0.0,1.0)),5.0);
+        let colour=max(base,vec3<f32>(0.001));
+        let through=pow(colour,vec3<f32>(0.5/cos_d));
+        let n_r=0.25*sqrt(clamp(0.5+0.5*cos_phi,0.0,1.0))*fres;
+        let n_tt=exp(-3.65*cos_phi-3.98)*(1.0-fres)*(1.0-fres);
+        let n_trt=exp(17.0*cos_phi-16.78)*fres*(1.0-fres)*(1.0-fres);
         // The root shell under the strands has no strand axis: no sheen.
         let strand_lit=select(1.0,0.0,in.rest.x<0.0);
-        var spec=(vec3<f32>(s1)+s2*tinted*tinted*2.0)*shine*strand_lit*step(0.0,dot(normal,light)+0.3);
-        // TT: light through the strands from behind, a warm rim.
-        let back=pow(clamp(dot(-view,light),0.0,1.0),6.0)*0.6;
-        spec+=back*tinted*strand_lit;
+        let spec=(vec3<f32>(m_r*n_r)*8.0+m_tt*n_tt*through*4.0+m_trt*n_trt*through*through*8.0)*shine*strand_lit;
         color+=(1.0-globals.light.w)*visible*spec;
     }
     if material.high.w > 0.0 {
