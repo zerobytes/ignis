@@ -382,9 +382,12 @@ Remove static collision, attachments, animation, object grouping, plant
 connections or botany ownership before binding the instance as a free body.
 
 Botanical XPBD sessions can opt into `settings.use_scene_wind=true` at start.
-The field is sampled at each material point and at the scene/session clock,
-with a 4M point-field-work admission budget. The experimental botanical session
-captures the field at start; restart it after editing the scene wind. Existing constant-vector sessions
+The session samples the simulation's live field (world wind plus gameplay
+emitters) at each material point. The field is handed over before every step,
+so emitters that start, move or stop reach a running session. (Editing the
+scene wind changes the scene revision, which still ends the session.) The admission budget is 4M point-field work.
+`scripts/demo_wind_botany.py` bends a session's plant with a leaf blower.
+Existing constant-vector sessions
 retain their legacy behavior. The botanical session retains its existing
 effective area/mass drag proxy; it does not acquire the free-body surface model.
 This does not enable whole-forest gameplay

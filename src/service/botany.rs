@@ -664,6 +664,17 @@ impl Service {
         self.botany.basis = None;
         Ok(())
     }
+    /// A session that opted into scene wind samples the simulation's live
+    /// field: world wind and gameplay emitters, as of now.
+    fn botanical_wind(&self, session: &mut b::dynamics::Session) -> Result<()> {
+        if !session.settings.use_scene_wind {
+            return Ok(());
+        }
+        session.set_wind_field(
+            self.engine.simulation.wind.field.clone(),
+            self.engine.simulation.tick as f64 / 60.,
+        )
+    }
     pub(super) fn advance_botany(&mut self, ticks: u32) -> Result<()> {
         self.refresh_botany()?;
         let prepared = if let Some(session) = &self.botany.physics
@@ -671,6 +682,7 @@ impl Service {
             && self.botany.revision == Some(self.engine.revision)
         {
             let mut candidate = session.clone();
+            self.botanical_wind(&mut candidate)?;
             candidate.step(
                 ticks
                     .checked_mul(2)
@@ -1521,15 +1533,7 @@ impl Service {
                 let mut session = if let A::Start { settings } = action {
                     let recipe = self.botanical_preserve(recipe, Policy::Preserve)?;
                     let compiled = bake::compile(&recipe)?;
-                    let mut session =
-                        b::dynamics::Session::new(recipe, compiled, settings.clone())?;
-                    if settings.use_scene_wind {
-                        session.set_wind_field(
-                            &self.engine.scene.wind.field,
-                            self.engine.simulation.tick as f64 / 60.,
-                        )?;
-                    }
-                    session
+                    b::dynamics::Session::new(recipe, compiled, settings.clone())?
                 } else {
                     self.botany
                         .physics
@@ -1545,6 +1549,7 @@ impl Service {
                             )
                         })?
                 };
+                self.botanical_wind(&mut session)?;
                 match action {
                     A::Step { ticks } => session.step(*ticks)?,
                     A::Grow { age } => session.grow(*age)?,
