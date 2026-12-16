@@ -94,6 +94,7 @@ struct SurfaceMaterial {
     shade_radii: vec4<f32>,
     wind0: vec4<f32>,
     wind1: vec4<f32>,
+    wind2: vec4<f32>,
 };
 // Sky light within a material's foliage volume at asset-local `p`; matches
 // materials::FoliageShade::light.
@@ -1806,29 +1807,60 @@ fn plant_gust(q:vec2<f32>)->f32{
 }
 // Gust factor at a plant's root: fronts roll along the mean wind.
 fn plant_gust_at(root:vec2<f32>)->f32{
+    return plant_gust_back(root,0.0);
+}
+fn plant_hash1(x:f32)->f32{
+    return f32(meadow_hash(bitcast<u32>(i32(floor(x)))*0x27d4eb2fu^0x9e3779b9u)&65535u)/65535.0;
+}
+// Gust factor at a plant's root `back` metres of travel ago. Fronts roll
+// along the mean wind in bands across it, each band at its own place in the
+// noise and each tree a little apart in it, so neighbours share a gust but
+// not its instant. Lulls drop well under the mean, gusts rise over it.
+fn plant_gust_back(root:vec2<f32>,back:f32)->f32{
     let g=globals.plant_wind[1];
-    let along=(dot(root,g.xy)-g.z)*g.w;
+    let along=(dot(root,g.xy)-g.z+back)*g.w;
     let across=(g.x*root.y-g.y*root.x)*g.w;
-    return 1.0+0.6*smoothstep(0.3,0.8,plant_gust(vec2<f32>(along,across*0.4)));
+    let band=floor(across*0.4);
+    let tree=plant_hash1(dot(root,vec2<f32>(3.1,7.7)));
+    let x=along+band*7.31+tree*0.35;
+    let c=floor(x);let f=fract(x);let u=f*f*(3.0-2.0*f);
+    let n=mix(plant_hash1(c+band*57.0),plant_hash1(c+1.0+band*57.0),u);
+    return 0.45+1.15*smoothstep(0.15,0.85,n);
 }
-// The trunk's own sway about its bent rest, at its natural frequency.
-fn plant_trunk_beat(hz:f32,phase:f32)->f32{
-    return 1.0+0.35*sin(6.2831853*hz*globals.plant_wind[0].z+phase);
+// Wind pressure a stem feels through its springiness: the gust history at
+// the root, taken at quarter periods of the stem's natural frequency and
+// weighted by the step response of a lightly damped oscillator (damping
+// 0.18). A gust pushes the crown over and past its new lean; when the gust
+// stops the crown swings back past rest and rings down, like a spring.
+fn plant_spring(root:vec2<f32>,speed:f32,hz:f32)->f32{
+    let quarter=0.25/max(hz,0.02)*speed;
+    let w=array<f32,6>(0.8621,0.7059,-0.4897,-0.4010,0.2782,0.0445);
+    var sum=0.0;
+    for(var k=0;k<6;k+=1){
+        let g=plant_gust_back(root,f32(k)*quarter);
+        sum+=w[k]*g*g;
+    }
+    return speed*speed*sum;
 }
-// World wind on a plant that opts in through its material (PlantWind, set
-// by the generator from stem thickness). The trunk bends as a cantilever,
-// its offset growing with the square of height, so the thick base barely
-// moves and the top sways like a fishing rod; limbs add the square of their
-// reach from the trunk, so thin outer shoots move most; leaves flutter.
-// Each tree sways at its own phase; gust fronts roll across the stand.
 // Most a stem point leaves its rest, as a share of its height plus reach.
 const PLANT_MAX_BEND:f32=0.12;
 // Wind speed (m/s) past which leaves flutter no wider.
 const PLANT_FLUTTER_SPEED:f32=8.0;
+// World wind on a plant that opts in through its material (PlantWind, set
+// by the generator from each stem's taper and wood). The trunk bends as a
+// cantilever whose offset grows with a power of height the generator took
+// from its taper, so the thick base barely moves and a thin top whips like a
+// fishing rod; limbs add a power of their reach from the trunk, so thin
+// outer shoots move most. The trunk answers gusts through a spring at its
+// own frequency; each tree is a little stiffer or softer than its
+// neighbours. Outer shoots and leaves add chaotic motion from the small
+// eddies the world wind does not resolve, as much as their limb bends.
 fn plant_sway(i: StaticInstance, p: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
     let w1=materials.items[i.material].wind1;
     if globals.plant_wind[0].w<=0.0 || (w1.x<=0.0 && w1.y<=0.0 && w1.z<=0.0) {return world;}
     let w0=materials.items[i.material].wind0;
+    let w2=materials.items[i.material].wind2;
+    let powers=select(vec2<f32>(2.0),w2.xy,w2.x>0.0);
     let scale=length(i.y.xyz);
     let h=max(p.y-w0.y,0.0)*scale;
     let r=length(p.xz-w0.xz)*scale;
@@ -1836,23 +1868,38 @@ fn plant_sway(i: StaticInstance, p: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
     let speed=length(wind);
     if speed<1e-3 {return world;}
     let dir=wind/speed;
-    let gust=plant_gust_at(i.translation.xz);
-    let pressure=speed*speed*gust*gust;
-    let phase=dot(i.translation.xz,vec2<f32>(0.37,0.61));
-    let trunk=w1.x*h*h*plant_trunk_beat(w1.w,phase);
+    let root=i.translation.xz;
+    let tree=plant_hash1(dot(root,vec2<f32>(1.7,9.3)));
+    // Individuals differ: a softer tree sways lower and further.
+    let soft=0.75+0.5*tree;
+    let gust=plant_gust_at(root);
+    let phase=dot(root,vec2<f32>(0.37,0.61));
+    let trunk=w1.x*soft*pow(h,powers.x)*plant_spring(root,speed,w1.w/sqrt(soft));
     let limb=w0.w*t*6.2831853+phase+dot(world.xz,vec2<f32>(0.9,0.5));
-    let reach=w1.y*r*r*(1.0+0.6*sin(limb));
+    let bend=w1.y*soft*pow(r,powers.y)*speed*speed*gust*gust;
+    let reach=bend*(1.0+0.6*sin(limb));
     // Wood stiffens as it bends: the deflection saturates at a share of the
     // stem's length, so a storm leans a crown hard without melting it.
-    let push=pressure*(trunk+reach);
     let limit=PLANT_MAX_BEND*(h+r)+1e-4;
-    var off=dir*(limit*tanh(push/limit));
+    var off=dir*(limit*tanh((trunk+reach)/limit));
     // Leaves flap faster, not wider, once the wind is strong.
     let flutter=w1.z*min(speed*gust,PLANT_FLUTTER_SPEED)*min(r,1.5)*sin(t*(11.0+0.4*speed)+dot(world,vec3<f32>(7.1,5.3,6.7)));
     off+=vec2<f32>(-dir.y,dir.x)*flutter;
     // Bending keeps stem length: what moves sideways drops a little.
     let drop=0.5*dot(off,off)/max(h+r,0.5);
-    return world+vec3<f32>(off.x,-drop,off.y);
+    var moved=world+vec3<f32>(off.x,-drop,off.y);
+    // Eddies: incoherent waves through the crown, faster in stronger wind,
+    // each tree at its own phase; as wide as a share of the limb's bend.
+    if w2.z>0.0 {
+        let q=p*scale;let tt=t*(1.6+0.12*speed*gust)+tree*40.0;
+        let e=vec3<f32>(
+            sin(dot(q,vec3<f32>(1.7,0.9,-1.3))+tt*2.3)+0.6*sin(dot(q,vec3<f32>(-2.9,1.3,2.1))+tt*3.7),
+            0.5*sin(dot(q,vec3<f32>(-0.8,1.9,1.1))+tt*3.1),
+            sin(dot(q,vec3<f32>(1.2,-1.4,0.7))+tt*2.7)+0.6*sin(dot(q,vec3<f32>(2.3,2.2,-1.9))+tt*4.3));
+        let wide=w2.z*min(bend,PLANT_MAX_BEND*r+0.02)*min(gust,1.4);
+        moved+=e*wide;
+    }
+    return moved;
 }
 fn shared_world(i: StaticInstance, p: vec3<f32>) -> vec3<f32> {
     let world=(mat4x4<f32>(i.x, i.y, i.z, i.translation) * vec4<f32>(p,1.0)).xyz;

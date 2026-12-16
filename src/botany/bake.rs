@@ -2714,8 +2714,7 @@ fn crown_shade(poses: &[Pose]) -> Option<crate::materials::FoliageShade> {
         core: CROWN_CORE_LIGHT,
     })
 }
-/// Green wood: Young's modulus (Pa) and density with sap (kg/m³).
-const WOOD_STIFFNESS: f64 = 8e9;
+/// Green wood with sap, kg/m³ (the modulus is each organ's own).
 const WOOD_DENSITY: f64 = 750.;
 /// Air density times drag coefficient of porous foliage, over two (kg/m³).
 const FOLIAGE_DRAG: f64 = 0.5 * 1.2 * 0.35;
@@ -2743,19 +2742,24 @@ fn plant_wind(poses: &[Pose], recipe: &Recipe) -> Option<crate::materials::Plant
     } else {
         (0.1 * height * height, 0.6 * height)
     };
-    let ei = WOOD_STIFFNESS * inertia(trunk.radius.max(1e-3));
+    // Each stem's own wood: the species sets its modulus per organ, so a
+    // fig's trunk can be stiff while its outer shoots still bend.
+    let modulus = |p: &Pose| (recipe.source.organs[p.source].young * p.stiffness).clamp(1e6, 1e14);
+    let ei = modulus(trunk) * inertia(trunk.radius.max(1e-3));
     let force = FOLIAGE_DRAG * area;
     // Deflection at the top under a point load at `load_at`, per (m/s)².
     let top = TAPER_COMPLIANCE * force * load_at * load_at * (3. * height - load_at) / (6. * ei);
-    let trunk_rate = top / (height * height);
+    let crown = ((lo.y - base.y) / height).clamp(0., 0.95);
+    let trunk_power = bend_power(trunk, recipe, crown);
+    let trunk_rate = top / height.powf(trunk_power);
     // First bending mode of a cantilever, with the mean radius of a taper.
-    let mode = |l: f64, r: f64, extra: f64| {
+    let mode = |l: f64, r: f64, extra: f64, e: f64| {
         let mass = WOOD_DENSITY * std::f64::consts::PI * r * r + extra;
-        0.56 * (WOOD_STIFFNESS * inertia(r) / (mass * l.powi(4))).sqrt()
+        0.56 * (e * inertia(r) / (mass * l.powi(4))).sqrt()
     };
-    let trunk_hz = mode(height, 0.6 * trunk.radius, 0.);
+    let trunk_hz = mode(height, 0.6 * trunk.radius, 0., modulus(trunk));
     // Limbs on the trunk: tip deflection over their horizontal reach².
-    let mut limbs: Vec<(f64, f64)> = poses
+    let mut limbs: Vec<(f64, f64, f64)> = poses
         .iter()
         .filter(|p| p.parent == Some(trunk_index) && axis(p) && p.length > 0.05)
         .filter_map(|p| {
@@ -2765,12 +2769,14 @@ fn plant_wind(poses: &[Pose], recipe: &Recipe) -> Option<crate::materials::Plant
             let l = p.length;
             // Foliage along the limb: a band about a third of its length deep.
             let load = FOLIAGE_DRAG * 0.35 * l;
-            let tip = TAPER_COMPLIANCE * load * l.powi(3) / (8. * WOOD_STIFFNESS * inertia(p.radius.max(1e-4)));
-            Some((tip / (reach * reach), mode(l, 0.6 * p.radius.max(1e-4), 1.5)))
+            let e = modulus(p);
+            let tip = TAPER_COMPLIANCE * load * l.powi(3) / (8. * e * inertia(p.radius.max(1e-4)));
+            let power = bend_power(p, recipe, 0.3);
+            Some((tip / reach.powf(power), mode(l, 0.6 * p.radius.max(1e-4), 1.5, e), power))
         })
         .collect();
     limbs.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let (limb_rate, limb_hz) = limbs.get(limbs.len() / 2).copied().unwrap_or((0., 1.));
+    let (limb_rate, limb_hz, limb_power) = limbs.get(limbs.len() / 2).copied().unwrap_or((0., 1., 2.));
     // Shoots and leaves quiver a few millimetres per m/s.
     let flutter = if poses.iter().any(|p| p.width > 0.) { 0.004 } else { 0. };
     Some(crate::materials::PlantWind {
@@ -2780,7 +2786,40 @@ fn plant_wind(poses: &[Pose], recipe: &Recipe) -> Option<crate::materials::Plant
         flutter,
         trunk_hz: trunk_hz.clamp(0.02, 20.) as f32,
         limb_hz: limb_hz.clamp(0.05, 50.) as f32,
+        trunk_power: trunk_power as f32,
+        limb_power: limb_power as f32,
+        tips: if flutter > 0. { PLANT_TIPS } else { 0. },
     })
+}
+/// Outer shoots' chaotic motion as a share of their limb's bend.
+const PLANT_TIPS: f32 = 0.35;
+/// How a stem's bend grows along it, as the power of distance from its base:
+/// the stem as a cantilever with its own taper and wood under a uniform load
+/// on its outer part (from `loaded`, a share of its length). A uniform rod
+/// gives about 2; a stem tapering to a thin tip bends more toward it, like a
+/// fishing rod, and gives more.
+fn bend_power(p: &Pose, recipe: &Recipe, loaded: f64) -> f64 {
+    const STEPS: usize = 32;
+    let l = p.length.max(1e-3);
+    let a = loaded.clamp(0., 0.95) * l;
+    let (mut theta, mut y, mut half) = (0., 0., 0.);
+    let ds = l / STEPS as f64;
+    for k in 0..STEPS {
+        let s = (k as f64 + 0.5) * ds;
+        let m = s.max(a);
+        // Moment of the load beyond s about s.
+        let moment = ((l - s).powi(2) - (m - s).powi(2)) * 0.5;
+        let r = p.radius_at(&recipe.source, s / l).0.max(1e-5);
+        theta += moment / r.powi(4) * ds;
+        y += theta * ds;
+        if k + 1 == STEPS / 2 {
+            half = y;
+        }
+    }
+    if half <= 0. || y <= 0. {
+        return 2.;
+    }
+    (y / half).log2().clamp(1.5, 4.5)
 }
 /// Derive only a static coating from already placed source-local surfaces.
 /// No trunk/branch/leaf regeneration or synthetic skeletal bindings are used.
