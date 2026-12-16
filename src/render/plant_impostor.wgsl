@@ -132,11 +132,11 @@ fn plant_far_sway(p:FarPlant,kind:PlantKind,world:vec3<f32>)->vec3<f32>{
     if speed<1e-3 {return world;}
     let scale=abs(p.position_scale.w);
     let h=max(world.y-p.position_scale.y-w.z*scale,0.0);
-    let gust=plant_gust_at(p.position_scale.xz);
-    let phase=dot(p.position_scale.xz,vec2<f32>(0.37,0.61));
-    // Saturates like the near wood (plant_sway), so a storm leans the image
-    // as far as it leans the tree.
-    let push=speed*speed*gust*gust*w.x*h*h*plant_trunk_beat(w.y,phase);
+    // The same spring, softness and saturation as the near wood
+    // (plant_sway), so a storm leans the image as far as it leans the tree.
+    let root=p.position_scale.xz;
+    let soft=0.75+0.5*plant_hash1(dot(root,vec2<f32>(1.7,9.3)));
+    let push=w.x*soft*pow(h,w.w)*plant_spring(root,speed,w.y/sqrt(soft));
     let limit=PLANT_MAX_BEND*h+1e-4;
     let off=(wind/speed)*(limit*tanh(push/limit));
     return world+vec3<f32>(off.x,0.0,off.y);

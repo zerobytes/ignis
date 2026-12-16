@@ -81,15 +81,30 @@ pub struct Material {
 pub struct PlantWind {
     /// Base of the trunk axis in the asset's local frame.
     pub base: [f32; 3],
-    /// Trunk as a cantilever: offset `trunk * h²` at height h over the base.
+    /// Trunk as a cantilever: offset `trunk * h^trunk_power` at height h
+    /// over the base.
     pub trunk: f32,
-    /// Limbs: offset `limb * r²` at distance r from the trunk axis.
+    /// Limbs: offset `limb * r^limb_power` at distance r from the trunk axis.
     pub limb: f32,
     /// Leaf and shoot flutter across the wind, metres per m/s.
     pub flutter: f32,
     /// Natural sway frequencies of the trunk and of a limb, hertz.
     pub trunk_hz: f32,
     pub limb_hz: f32,
+    /// How the trunk's bend grows with height: 2 for a uniform rod, more
+    /// for one that tapers to a thin, whippy top (a fishing rod).
+    #[serde(default = "two")]
+    pub trunk_power: f32,
+    /// The same along a limb, with distance from the trunk axis.
+    #[serde(default = "two")]
+    pub limb_power: f32,
+    /// Chaotic motion of the outer shoots and leaves in the wind's small
+    /// eddies, as a share of how far their limb bends. 0 for none.
+    #[serde(default)]
+    pub tips: f32,
+}
+fn two() -> f32 {
+    2.
 }
 impl PlantWind {
     pub fn validate(&self) -> Result<()> {
@@ -98,9 +113,11 @@ impl PlantWind {
             || !rates.iter().all(|v| v.is_finite() && (0. ..=1.).contains(v))
             || !(0.01..=20.).contains(&self.trunk_hz)
             || !(0.01..=50.).contains(&self.limb_hz)
+            || ![self.trunk_power, self.limb_power].iter().all(|p| (1. ..=5.).contains(p))
+            || !(0. ..=2.).contains(&self.tips)
         {
             return Err(invalid(
-                "Plant wind needs a finite base, rates within 0..1 and sway frequencies within 0.01..20 Hz (trunk) and 0.01..50 Hz (limb)",
+                "Plant wind needs a finite base, rates within 0..1, sway frequencies within 0.01..20 Hz (trunk) and 0.01..50 Hz (limb), bend powers within 1..5 and tips within 0..2",
             ));
         }
         Ok(())
@@ -582,8 +599,9 @@ pub(crate) struct GpuMaterial {
     /// Foliage shade: centre and core, radii and whether it applies.
     shade: [[f32; 4]; 2],
     /// Plant wind: base and limb hertz, then trunk, limb, flutter and trunk
-    /// hertz; all zero for an asset that does not move with the wind.
-    wind: [[f32; 4]; 2],
+    /// hertz, then the trunk and limb bend powers and the tips' share; all
+    /// zero for an asset that does not move with the wind.
+    wind: [[f32; 4]; 3],
 }
 impl From<&Material> for GpuMaterial {
     fn from(material: &Material) -> Self {
@@ -613,10 +631,11 @@ impl From<&Material> for GpuMaterial {
                     [f.radii[0], f.radii[1], f.radii[2], 1.],
                 ]
             }),
-            wind: material.plant_wind.map_or([[0.; 4]; 2], |w| {
+            wind: material.plant_wind.map_or([[0.; 4]; 3], |w| {
                 [
                     [w.base[0], w.base[1], w.base[2], w.limb_hz],
                     [w.trunk, w.limb, w.flutter, w.trunk_hz],
+                    [w.trunk_power, w.limb_power, w.tips, 0.],
                 ]
             }),
         };
