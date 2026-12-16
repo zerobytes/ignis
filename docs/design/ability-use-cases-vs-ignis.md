@@ -1,5 +1,8 @@
 # Sistema de habilidades da Ignis: casos de uso × estado atual
 
+> Desatualizado: comparação de 9 de dezembro, anterior aos programas. A auditoria atual está em
+> [auditoria-habilidades.md](auditoria-habilidades.md).
+
 Base: requisitos da Zerobytes (08/12/2026) comparados com o código e os documentos da Ignis (`src/abilities.rs`, `src/projectiles.rs`, `docs/abilities.md` e extensões, `docs/design/rope-and-launched-bodies.md`).
 Legenda: **Sim** = atende hoje por dados · **Parcial** = existe, mas limitado · **Não** = falta.
 
