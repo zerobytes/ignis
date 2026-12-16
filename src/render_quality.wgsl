@@ -51,33 +51,84 @@ fn spatial(p:vec2<i32>)->vec3<f32> {
     let subpixel=clamp(abs((ln+ls+le+lw)*.25-lc)/max(span,.0001),0.,1.);
     return mix(c,neighbors,subpixel*subpixel*.65);
 }
+fn to_ycocg(c:vec3<f32>)->vec3<f32> {
+    return vec3(dot(c,vec3(.25,.5,.25)),dot(c,vec3(.5,0.,-.5)),dot(c,vec3(-.25,.5,-.25)));
+}
+fn from_ycocg(c:vec3<f32>)->vec3<f32> {
+    return vec3(c.x+c.y-c.z,c.x+c.z,c.x-c.y-c.z);
+}
+// History read with a 5-tap Catmull-Rom filter: bilinear reads soften the
+// image a little every frame and, while the view moves, that softening piles
+// up into a smear trailing behind the motion.
+fn history_at(uv:vec2<f32>)->vec3<f32> {
+    let size=params.size.xy;
+    let position=uv*size;
+    let center=floor(position-0.5)+0.5;
+    let f=position-center;
+    let w0=f*(-0.5+f*(1.-0.5*f));
+    let w1=1.+f*f*(-2.5+1.5*f);
+    let w2=f*(0.5+f*(2.-1.5*f));
+    let w3=f*f*(-0.5+0.5*f);
+    let w12=w1+w2;
+    let t0=(center-1.)/size;
+    let t3=(center+2.)/size;
+    let t12=(center+w2/w12)/size;
+    var c=textureSampleLevel(history,linear_clamp,vec2(t12.x,t0.y),0.).rgb*(w12.x*w0.y);
+    c+=textureSampleLevel(history,linear_clamp,vec2(t0.x,t12.y),0.).rgb*(w0.x*w12.y);
+    c+=textureSampleLevel(history,linear_clamp,t12,0.).rgb*(w12.x*w12.y);
+    c+=textureSampleLevel(history,linear_clamp,vec2(t3.x,t12.y),0.).rgb*(w3.x*w12.y);
+    c+=textureSampleLevel(history,linear_clamp,vec2(t12.x,t3.y),0.).rgb*(w12.x*w3.y);
+    let total=w12.x*w0.y+w0.x*w12.y+w12.x*w12.y+w3.x*w12.y+w12.x*w3.y;
+    return max(c/total,vec3(0.));
+}
 // Temporal antialiasing: every frame the camera is offset by a different
 // sub-pixel amount, and the history (reprojected through the depth to where
 // this point was last frame) accumulates those samples. Sub-pixel needles and
-// blades resolve to their coverage instead of a shimmering dot pattern. The
-// history is clamped to this frame's 3x3 neighbourhood, so moving or newly
-// revealed surfaces never smear.
+// blades resolve to their coverage instead of a shimmering dot pattern.
+// Reprojection follows the nearest surface around the pixel, so silhouettes
+// carry their own motion, and the history is clipped toward the colour spread
+// of this frame's 3x3 neighbourhood: what moved, swayed in the wind or was
+// just revealed does not leave a trail.
 fn temporal(p:vec2<i32>)->vec3<f32> {
     let c=hdr(p);
     if params.settings.w<0.5 {return c;}
+    var m1=vec3(0.);var m2=vec3(0.);
     var lo=vec3(1e9);var hi=vec3(-1e9);
+    var z=1.;var nearest=p;
+    let size_i=vec2<i32>(params.size.xy);
     for(var y=-1;y<=1;y+=1) { for(var x=-1;x<=1;x+=1) {
-        let t=weighted(hdr(p+vec2(x,y)));
-        lo=min(lo,t);hi=max(hi,t);
+        let q=p+vec2(x,y);
+        let t=to_ycocg(weighted(hdr(q)));
+        m1+=t;m2+=t*t;lo=min(lo,t);hi=max(hi,t);
+        let d=textureLoad(depths,clamp(q,vec2(0),size_i-vec2(1)),0);
+        if d<z {z=d;nearest=q;}
     }}
+    let mean=m1/9.;
+    let sigma=sqrt(max(m2/9.-mean*mean,vec3(0.)));
     let size=params.size.xy;
     let uv=(vec2<f32>(p)+vec2(0.5))/size;
-    let z=min(textureLoad(depths,p,0),0.9999999);
-    let h=params.inverse_vp*vec4<f32>(uv.x*2.-1.,1.-uv.y*2.,z,1.);
+    let near_uv=(vec2<f32>(nearest)+vec2(0.5))/size;
+    let h=params.inverse_vp*vec4<f32>(near_uv.x*2.-1.,1.-near_uv.y*2.,min(z,0.9999999),1.);
     let q=params.previous_vp*vec4<f32>(h.xyz/h.w,1.);
     if q.w<=0. {return c;}
-    let previous=vec2<f32>(q.x/q.w*0.5+0.5,0.5-q.y/q.w*0.5);
+    let previous=vec2<f32>(q.x/q.w*0.5+0.5,0.5-q.y/q.w*0.5)+(uv-near_uv);
     if any(previous<vec2(0.)) || any(previous>vec2(1.)) {return c;}
-    let past=clamp(weighted(textureSampleLevel(history,linear_clamp,previous,0.).rgb),lo,hi);
+    // Variance box, kept inside the min/max box, then clip the history along
+    // the line to the neighbourhood mean (a clamp per channel shifts hue).
+    let box_lo=max(mean-sigma*1.25,lo);
+    let box_hi=min(mean+sigma*1.25,hi);
+    var past=to_ycocg(weighted(history_at(previous)));
+    let extent=max((box_hi-box_lo)*0.5,vec3(1e-5));
+    let centre=(box_hi+box_lo)*0.5;
+    let offset=past-centre;
+    let scaled=abs(offset/extent);
+    let worst=max(scaled.x,max(scaled.y,scaled.z));
+    if worst>1. {past=centre+offset/worst;}
     // Faster response while the view moves: less blur from resampling.
     let motion=length((previous-uv)*size);
-    let alpha=mix(0.1,0.3,clamp(motion/16.,0.,1.));
-    return unweighted(mix(past,weighted(c),alpha));
+    let alpha=mix(0.08,0.25,clamp(motion/8.,0.,1.));
+    let current=to_ycocg(weighted(c));
+    return unweighted(max(from_ycocg(mix(past,current,alpha)),vec3(0.)));
 }
 @fragment fn fs_main(@builtin(position) pos:vec4<f32>)->Out {
     let p=vec2<i32>(pos.xy);
