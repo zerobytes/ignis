@@ -863,7 +863,7 @@ impl CarrierKind for SweepKind {
             || !(1..=super::MAX_TARGETS as u8).contains(&p.filter.max_targets)
         {
             return Err(invalid(
-                "Sweep carrier: arc yaw ±360°, reach0..20m, height ±5m; a declared socket name; or a body ID; radius0.05..10m; start<=end<=600 ticks; max_targets1..32",
+                "Sweep carrier: arc yaw ±360°, reach0..20m, height ±5m; a declared socket name; or a body ID; radius0.05..10m; start<=end<=600 ticks; max_targets1..255",
             ));
         }
         Ok(Arc::new(Sweep(p)))
@@ -1001,7 +1001,7 @@ impl CarrierKind for VolumeKind {
                 .is_some_and(|t| self.aura || !(1..=32).contains(&t.uses) || t.arm_checks > 36_000)
         {
             return Err(invalid(
-                "Volume/aura carrier: every1..36000 ticks, pulses1..3600, max_targets1..32; on_target only for auras; traps only for volumes, uses1..32, arm_checks<=36000",
+                "Volume/aura carrier: every1..36000 ticks, pulses1..3600, max_targets1..255; on_target only for auras; traps only for volumes, uses1..32, arm_checks<=36000",
             ));
         }
         let shape = registry().shape(&p.shape)?;

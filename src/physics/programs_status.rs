@@ -583,6 +583,14 @@ impl Simulation {
             caster.as_ref().and_then(|h| self.influence_attributes(h)),
             self.influence_attributes(&target),
         );
+        let status_geometry = {
+            let mut g = match &s.instigator {
+                Some(i) => self.caster_geometry(i),
+                None => value::NO_GEOMETRY,
+            };
+            g[4] = self.health_share(&s.target);
+            g
+        };
         let cx = value::EmitContext {
             mass: None,
             relative_speed: None,
@@ -591,7 +599,7 @@ impl Simulation {
             target: attributes.1.as_ref(),
             program: [0., f64::from(s.stacks), 0.],
             params: None,
-            geometry: [0.; 3],
+            geometry: status_geometry,
             rng: None,
         };
         let raw: Vec<RawComponent> = pulse

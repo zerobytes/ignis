@@ -1,4 +1,4 @@
-# Programas de habilidade — Marcos 2, 5 a 27 (cena 147, programas versão 22)
+# Programas de habilidade — Marcos 2, 5 a 28 (cena 147, programas versão 24)
 
 Este é o contrato implementado da camada L4 do [design de habilidades](design/abilities-architecture.md).
 Uma habilidade, um uso de item, um perigo ou uma interação são o mesmo objeto: um **programa**,
@@ -195,6 +195,9 @@ Quando a entrega vem de um corpo, o contexto também traz `mass`, `relative_spee
 
 O roubo de vida, por exemplo, é um estágio `after` que cura o ator em `previous × 0,5`: ele
 devolve metade do dano que de fato entrou, não do dano pedido.
+
+A versão 6 acrescenta distância e altura do acerto, e a versão 24 acrescenta ângulo, vida e
+velocidade (ver [Leituras de combate](#leituras-de-combate--marco-28-versão-24)).
 
 ## Execução e tick
 
@@ -1583,6 +1586,90 @@ fumaça ou uma esteira (formas em [wind.md](wind.md#emitters-gameplay-wind)).
 `programa.estágio.execução`, mais o alvo quando houver; um estágio que dispara de novo reinicia o
 seu emissor. O emissor é estado da simulação: entra no checkpoint, no save portátil e no replay, e
 folhas, partículas, cabelo e grama que usam o vento reagem a ele.
+
+## Leituras de combate — Marco 28 (versão 24)
+
+Leituras e reações que jogos de MMO, furtividade e ação pedem: saber se o golpe veio pelas
+costas, ler a vida do alvo, reagir ao abate e à própria morte, um bloqueio só de frente e o
+empurrão de conjuração.
+
+### Valores novos
+
+Quatro nomes de `context`, avaliados por alvo em cada entrega:
+
+| Nome | Valor |
+|---|---|
+| `facing_angle` | Graus entre para onde o alvo olha e onde o lançador está: 0 de frente, 180 pelas costas. 0 quando o alvo não olha para lugar nenhum |
+| `target_health` | Vitalidade do alvo sobre o máximo, 0..1 (1 sem vitalidade) |
+| `caster_health` | A mesma fração para o lançador |
+| `caster_speed` | Velocidade horizontal do lançador, m/s |
+
+Para onde um ator olha: o NPC usa a direção que já tem (`facing_degrees`). O jogador usa o último
+rumo, que é o do último movimento ou o da última ativação com direção, e começa olhando para
+−Z. Os outros atores usam a velocidade horizontal. O rumo do jogador fica no runtime dos
+programas, então vai no checkpoint e no replay.
+
+Com isso, uma punhalada pelas costas é uma `curve` de `facing_angle` (50 de frente, 500 acima
+de 120°). Uma execução é uma `curve` de `target_health` que vira 9999 abaixo de 20%. Uma
+investida soma `20 × caster_speed`. Fora de programas, as leituras valem 0, 0, 0,5, 0, 1, 1 e 0,
+e o documento de influência continua recusando todas elas.
+
+### Filtros novos
+
+| Campo do `filter` | O que exige |
+|---|---|
+| `facing_degrees: [min, max]` | Ângulo do candidato para o lançador dentro do intervalo (0..180). `[120, 180]` só pega costas |
+| `health: [min, max]` | Fração de vitalidade dentro do intervalo (0..1). `[0, 0.2]` acha quem pode ser executado |
+
+O limite de `max_targets` sobe de 32 para 255 em consultas, volumes e varreduras. Acima de 32 é
+versão 24.
+
+### Reações ao abate e à morte
+
+| `on` | Quando | Alvo da reação |
+|---|---|---|
+| `killed {relation?}` | O dono deu o golpe que matou (último golpe). `relation` filtra a atitude do dono pela vítima | A vítima |
+| `died {}` | O dono morreu | Quem matou |
+
+As duas leem a fila de mortes da vitalidade com um cursor próprio. O programa de `died` roda a
+partir do corpo, mesmo com o dono morto, para uma explosão ou uma maldição final. Qualquer outra
+ativação de ator morto continua recusada.
+
+Uma sequência de abates é um `killed` que aplica um status empilhável com o modificador
+`abates +1`. O golpe da sequência lê `attribute abates` do lançador. A recompensa pelo último
+golpe é um `give` ou uma cura no mesmo `killed`.
+
+### Arco da defesa
+
+`defense.arc_degrees` (1..360) limita bloqueio, aparo ou esquiva a atacantes dentro desse arco
+na frente do dono. Com `180`, a metade da frente: o escudo segura o golpe de frente e deixa
+passar o que vem pelas costas.
+
+### Empurrão de conjuração
+
+`pushback {ticks, max_ticks}` no programa (só com `hold` ou `cast`): cada pacote que tira vida
+do lançador enquanto ele carrega soma `ticks` ao tempo que falta, até `max_ticks` por
+ativação. No `hold`, o mesmo empurrão tira carga.
+
+### Demo
+
+`scripts/make_combat_readings.py` gera `examples/program-combat-readings.scene.json`, e
+`python3 scripts/show_demo.py readings` roda a demo (`--check` sem janela). Resultados medidos
+pelo MCP:
+
+| Prova | Resultado |
+|---|---|
+| Punhalada de frente / pelas costas | 50 / 500 |
+| Execução com 95% / 15% de vida | 30 / 150 (morre) |
+| Investida parado / correndo a 5 m/s | 10 / 109 |
+| Golpe só nas costas, raio 6 m | só `costas` levou 77 |
+| Ceifar quem tem até 50% | só `costas` (42%) levou 11 |
+| Abate do barril | o barril explode ao morrer: 200 no vizinho |
+| Golpe da sequência depois de 2 abates | 10 × (1 + 2) = 30 |
+| Escudo frontal: soco de frente / pelas costas | 0 / 40 |
+| Bola de fogo de 60 ticks com 3 golpes (20 cada, máximo 40) | soltou em 100 ticks |
+
+O replay dessa cena, da raid em combate e de `program-values` bate entre 1 e 8 threads.
 
 ## MCP
 
