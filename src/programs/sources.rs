@@ -293,6 +293,10 @@ pub struct Defense {
     /// Removed after it defends once.
     #[serde(default)]
     pub consume: bool,
+    /// Version 24: only attackers within this arc in front of the holder,
+    /// degrees (180: the front half; a shield wall); any direction when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arc_degrees: Option<f32>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
@@ -588,10 +592,12 @@ pub(super) fn validate(d: &super::Document, scene: &Scene) -> Result<()> {
                 })
                 && f.riposte_status
                     .as_ref()
-                    .is_none_or(|r| r != &s.id && d.statuses.iter().any(|x| &x.id == r));
+                    .is_none_or(|r| r != &s.id && d.statuses.iter().any(|x| &x.id == r))
+                && f.arc_degrees
+                    .is_none_or(|a| a.is_finite() && (1. ..=360.).contains(&a));
             if !ok {
                 return Err(invalid(format!(
-                    "Status {}: defense natures and posture nature/bar registered in influence, reduce0..1, posture factor0..100, against_tags<=16, riposte_status another known status",
+                    "Status {}: defense natures and posture nature/bar registered in influence, reduce0..1, posture factor0..100, against_tags<=16, riposte_status another known status, arc_degrees1..360",
                     s.id
                 )));
             }

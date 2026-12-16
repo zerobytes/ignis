@@ -43,7 +43,7 @@ pub use sources::{
 /// requirements and the status, dispel and displace effects. Version 3 adds
 /// stimuli, decision fields, cast movement, interruption, perception
 /// modifiers and player control slots.
-pub const VERSION: u16 = 23;
+pub const VERSION: u16 = 24;
 pub const SCENE_VERSION: u32 = 142;
 pub const MAX_PROGRAMS: usize = 64;
 pub const MAX_STAGES: usize = 16;
@@ -59,7 +59,9 @@ pub const MAX_RUNS: usize = 8192;
 pub const MAX_LIVE_PER_PROGRAM: usize = 2048;
 /// Stage firings per tick in the world; extra firings are dropped and counted.
 pub const MAX_FIRINGS_PER_TICK: usize = 4096;
-pub const MAX_TARGETS: usize = 32;
+/// Targets a query may pick (32 before version 24).
+pub const MAX_TARGETS: usize = 255;
+pub const MAX_TARGETS_V23: usize = 32;
 pub const EVENTS: usize = 1024;
 pub const MAX_PENDING: usize = 1024;
 pub const MAX_RANGE: f32 = 2000.;
@@ -216,9 +218,22 @@ pub struct Program {
     /// The event a `reaction` program answers (version 5).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reaction: Option<Reaction>,
+    /// Version 24: damage taken while charging or casting delays the release.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pushback: Option<Pushback>,
     /// Stages. Roots are the stages no other stage names in `next`; they fire on
     /// activation phases (`start`, `release`, `pulse`, `recast`).
     pub stages: Vec<Stage>,
+}
+
+/// Cast pushback: each damaging packet the caster takes while charging adds
+/// `ticks` to the time left (a hold loses that much charge), at most
+/// `max_ticks` per activation.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Pushback {
+    pub ticks: u32,
+    pub max_ticks: u32,
 }
 
 /// How the caster drives the program.
@@ -541,6 +556,15 @@ pub struct Filter {
     /// Version 18: only candidates carrying this entity component.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub component: Option<String>,
+    /// Version 24: only candidates whose facing angle to the caster is in
+    /// `[min, max]` degrees (0 the caster is in front of them, 180 behind:
+    /// `[120, 180]` reaches only backs).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub facing_degrees: Option<[f32; 2]>,
+    /// Version 24: only candidates whose vitality share is in `[min, max]`
+    /// (0..1; `[0, 0.2]` finds who can be executed).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub health: Option<[f32; 2]>,
 }
 impl Default for Filter {
     fn default() -> Self {
@@ -553,6 +577,8 @@ impl Default for Filter {
             dead: false,
             line_of_sight: false,
             component: None,
+            facing_degrees: None,
+            health: None,
         }
     }
 }
@@ -1537,6 +1563,27 @@ impl Document {
                 })
         })
     }
+    /// Version-24 combat readings: facing, health and speed values, angle
+    /// and health filters, over 32 targets, kill and death reactions,
+    /// defense arcs and cast pushback.
+    pub fn uses_v24(&self) -> bool {
+        let programs = serde_json::to_value(&self.programs).unwrap_or_default();
+        let statuses = serde_json::to_value(&self.statuses).unwrap_or_default();
+        crate::influence::value::json_uses_state(&programs)
+            || crate::influence::value::json_uses_state(&statuses)
+            || self
+                .statuses
+                .iter()
+                .any(|s| s.defense.as_ref().is_some_and(|d| d.arc_degrees.is_some()))
+            || self.programs.iter().any(|p| {
+                p.pushback.is_some()
+                    || matches!(
+                        p.reaction.as_ref().map(|r| &r.on),
+                        Some(ReactionOn::Killed { .. } | ReactionOn::Died { .. })
+                    )
+            })
+            || json_filters_v24(&programs)
+    }
     /// Version-18 entity components: query filters and the `component` effect.
     pub fn uses_components(&self) -> bool {
         self.programs.iter().flat_map(|p| &p.stages).any(|s| {
@@ -1696,11 +1743,12 @@ impl Document {
                     .iter()
                     .flat_map(|p| &p.stages)
                     .any(|s| s.effects.iter().any(|e| matches!(e, Effect::Wind(_)))))
+            || (self.version < 24 && self.uses_v24())
             || self.programs.len() > MAX_PROGRAMS
             || self.grants.len() > MAX_GRANTS
         {
             return Err(invalid(
-                "Programs version1..4 (sources, patches, statuses and their effects need 2; stimuli, decision, cast movement, interruption, perception and controls need 3; sweeps, multiple bodies, guidance and flight stimuli need 4; passives, reactions, marks, status filters and listeners need 5; curves, random, chance, distance and hit height values and body scatter need 6; combos, defenses and bar-zeroed reactions need 7; transfers and scatter values need 8; summons, traps and fixed bodies need 9; fields need 10; pull, swing, ride, release and gravity need 11; items, inventories, structures, consumes, give and build need 12; cues need 13; form colliders need 14; NPC use_program objectives need 15; aim sources and follow need 17; component filters and effects need 18; vision-blocking fields need 19; items with a world body need 20; steered rides need 21; view kicks need 22; wind effects need 23), programs<=64, grants<=1024",
+                "Programs version1..4 (sources, patches, statuses and their effects need 2; stimuli, decision, cast movement, interruption, perception and controls need 3; sweeps, multiple bodies, guidance and flight stimuli need 4; passives, reactions, marks, status filters and listeners need 5; curves, random, chance, distance and hit height values and body scatter need 6; combos, defenses and bar-zeroed reactions need 7; transfers and scatter values need 8; summons, traps and fixed bodies need 9; fields need 10; pull, swing, ride, release and gravity need 11; items, inventories, structures, consumes, give and build need 12; cues need 13; form colliders need 14; NPC use_program objectives need 15; aim sources and follow need 17; component filters and effects need 18; vision-blocking fields need 19; items with a world body need 20; steered rides need 21; view kicks need 22; wind effects need 23; facing, health and speed readings, angle and health filters, more than 32 targets, kill and death reactions, defense arcs and cast pushback need 24), programs<=64, grants<=1024",
             ));
         }
         let mut ids = BTreeSet::new();
@@ -1808,6 +1856,13 @@ impl Program {
                 "label ID, tags<=16, valid activation ticks, costs<=8, cooldowns<=3600000 ticks, charges1..32, depth1..32, live1..256, runs1..1024, range0..2000m, 1..16 stages",
             );
         }
+        if let Some(pb) = self.pushback
+            && (!matches!(self.activation, Activation::Hold { .. } | Activation::Cast { .. })
+                || !(1..=TICKS).contains(&pb.ticks)
+                || !(pb.ticks..=TICKS).contains(&pb.max_ticks))
+        {
+            return err("pushback needs a hold or cast activation, ticks1.., max_ticks>=ticks");
+        }
         if self.requires.bars.len() > 8
             || self.requires.bars.iter().any(|b| {
                 !scene.influence.bars.iter().any(|x| x.id == b.bar)
@@ -1910,7 +1965,13 @@ impl Program {
             if let Selector::Query { shape, filter, .. } = &s.select {
                 reg.shape(shape)?;
                 if !(1..=MAX_TARGETS as u8).contains(&filter.max_targets) {
-                    return err("query max_targets1..32");
+                    return err("query max_targets1..255");
+                }
+                let range_ok = |r: Option<[f32; 2]>, hi: f32| {
+                    r.is_none_or(|[a, b]| a.is_finite() && b.is_finite() && 0. <= a && a <= b && b <= hi)
+                };
+                if !range_ok(filter.facing_degrees, 180.) || !range_ok(filter.health, 1.) {
+                    return err("query facing_degrees within 0..180 and health within 0..1, min<=max");
                 }
             }
             reg.carrier(&s.carrier, scene)?;
@@ -1943,6 +2004,24 @@ impl Program {
             }
         }
         Ok(())
+    }
+}
+
+/// Whether a filter anywhere (queries, volumes, sweeps) uses version 24.
+fn json_filters_v24(v: &serde_json::Value) -> bool {
+    match v {
+        serde_json::Value::Object(m) => {
+            m.get("filter").and_then(|f| f.as_object()).is_some_and(|f| {
+                f.contains_key("facing_degrees")
+                    || f.contains_key("health")
+                    || f
+                        .get("max_targets")
+                        .and_then(|n| n.as_u64())
+                        .is_some_and(|n| n as usize > MAX_TARGETS_V23)
+            }) || m.values().any(json_filters_v24)
+        }
+        serde_json::Value::Array(a) => a.iter().any(json_filters_v24),
+        _ => false,
     }
 }
 

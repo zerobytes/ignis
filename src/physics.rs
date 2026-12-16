@@ -1560,6 +1560,22 @@ impl Simulation {
                 .sqrt()
                 .max(1.);
             let id = &self.scene.entities[self.actors.actors[player.actor] as usize].id;
+            // Where the player faces: its last movement (angles read it).
+            if movement.x != 0. || movement.z != 0. {
+                let heading = [movement.x / n, movement.z / n];
+                let h = (heading[0] * heading[0] + heading[1] * heading[1])
+                    .sqrt()
+                    .max(1e-6);
+                let heading = [heading[0] / h, heading[1] / h];
+                match self.programs.headings.get_mut(id) {
+                    Some(slot) => *slot = heading,
+                    None => {
+                        self.programs.headings.insert(id.clone(), heading);
+                    }
+                }
+            } else if !self.programs.headings.contains_key(id) {
+                self.programs.headings.insert(id.clone(), [0., -1.]);
+            }
             // A steered ride: the input drives the mount; the rider is carried.
             if let Some((mount, speed)) = self.steered_mount(id) {
                 let walk = player.locomotion.profile(Default::default()).speed.max(0.01);

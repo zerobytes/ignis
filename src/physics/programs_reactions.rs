@@ -29,11 +29,55 @@ impl Simulation {
         if has(&|a| matches!(a, pg::Activation::Passive { .. })) {
             self.program_passives();
         }
+        if d.programs.iter().any(|p| p.pushback.is_some()) {
+            self.cast_pushback();
+        }
         if has(&|a| matches!(a, pg::Activation::Reaction)) {
             self.program_reactions();
         } else {
             self.programs.receipt_cursor = self.influence.packets;
             self.programs.reaction_cursor = self.programs.sequence;
+            self.programs.death_cursor = self.deaths_seen();
+        }
+    }
+
+    fn deaths_seen(&self) -> u64 {
+        self.vitality.state.dropped_deaths + self.vitality.state.deaths.len() as u64
+    }
+
+    /// Damage since the last tick delays the casts of programs with pushback.
+    fn cast_pushback(&mut self) {
+        let cursor = self.programs.receipt_cursor;
+        let mut hits: BTreeMap<String, u32> = BTreeMap::new();
+        for r in self
+            .influence
+            .receipts
+            .iter()
+            .filter(|r| r.packet > cursor && !r.dry_run)
+        {
+            let damaged = r
+                .components
+                .iter()
+                .any(|c| c.polarity == crate::influence::Polarity::Subtract && c.applied > 0);
+            if let Some(t) = r.target.strip_prefix("entity:").filter(|_| damaged) {
+                *hits.entry(t.to_string()).or_default() += 1;
+            }
+        }
+        if hits.is_empty() {
+            return;
+        }
+        for e in self.programs.executions.iter_mut() {
+            let Some(n) = hits.get(&e.actor) else {
+                continue;
+            };
+            let Some(pb) = self.programs.effective[e.program].pushback else {
+                continue;
+            };
+            if let Mode::Charging { since } = &mut e.mode {
+                let add = (pb.ticks * n).min(pb.max_ticks.saturating_sub(e.pushed));
+                *since += u64::from(add);
+                e.pushed += add;
+            }
         }
     }
 
@@ -235,6 +279,41 @@ impl Simulation {
         }
         self.programs.receipt_cursor = self.influence.packets;
         self.programs.chain_packets.clear();
+        // Deaths since the last tick: the killer's kill, the victim's death.
+        let seen = self.deaths_seen();
+        let first = self
+            .programs
+            .death_cursor
+            .max(self.vitality.state.dropped_deaths);
+        for k in first..seen {
+            let d = self.vitality.state.deaths[(k - self.vitality.state.dropped_deaths) as usize];
+            let id = |slot: u16| self.actors.id(&self.scene, slot).to_string();
+            let (victim, killer) = (id(d.actor), id(d.source));
+            let attitude = (d.source != d.actor)
+                .then(|| self.actors.attitude(d.source, d.actor));
+            if d.source != d.actor {
+                triggers.push(Trigger {
+                    holder: killer.clone(),
+                    other: Some(victim.clone()),
+                    key: format!("k{k}"),
+                    chain: 0,
+                    matches: Box::new(move |on| match on {
+                        ReactionOn::Killed { relation } => {
+                            relation.is_none_or(|r| Some(r) == attitude)
+                        }
+                        _ => false,
+                    }),
+                });
+            }
+            triggers.push(Trigger {
+                holder: victim,
+                other: (d.source != d.actor).then_some(killer),
+                key: format!("d{k}"),
+                chain: 0,
+                matches: Box::new(|on| matches!(on, ReactionOn::Died {})),
+            });
+        }
+        self.programs.death_cursor = seen;
         // Statuses applied since the last tick.
         let cursor = self.programs.reaction_cursor;
         for ev in self
