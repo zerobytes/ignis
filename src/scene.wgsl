@@ -987,6 +987,13 @@ fn shade_surface(in: VertexOut, front: bool) -> ShadedSurface {
     let px = dpdx(in.world);
     let py = dpdy(in.world);
     let geometric_normal = normalize(in.normal)*select(-1.0,1.0,front);
+    // Specular antialiasing: where the normal turns within a pixel (needles,
+    // blades, twigs smaller than a pixel) widen the highlight to what the
+    // pixel averages, instead of a single bright texel that sparkles.
+    let normal_dx=dpdx(geometric_normal);let normal_dy=dpdy(geometric_normal);
+    let normal_variance=0.25*(dot(normal_dx,normal_dx)+dot(normal_dy,normal_dy));
+    let alpha_rough=material.low.w*material.low.w;
+    material.low.w=sqrt(sqrt(alpha_rough*alpha_rough+min(2.0*normal_variance,0.18)));
     var recipe_color=vec3<f32>(1.0);var recipe_height=0.0;var recipe_shadow=1.0;var recipe_ao=1.0;
     var pixel_gradient=vec2<f32>(0.0);var pixel_normals=false;
     let rest_dx=dpdx(in.rest);let rest_dy=dpdy(in.rest);
