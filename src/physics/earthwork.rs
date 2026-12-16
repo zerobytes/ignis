@@ -690,7 +690,7 @@ impl Simulation {
     }
 
     /// Pose of a scene entity or mechanics body by ID.
-    fn tool_pose(&self, body: &str) -> Option<(glam::Vec3, glam::Quat)> {
+    pub(crate) fn tool_pose(&self, body: &str) -> Option<(glam::Vec3, glam::Quat)> {
         let handle = self
             .handles
             .get(body)
