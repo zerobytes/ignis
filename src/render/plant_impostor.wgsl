@@ -102,6 +102,9 @@ struct PlantOut {
     @location(2) @interpolate(flat) frames:vec3<u32>,
     @location(3) @interpolate(flat) weights:vec3<f32>,
     @location(4) @interpolate(flat) lod:f32,
+    // How far the wind has moved the card here: the image is shaded and
+    // shadowed where it is drawn, as its swayed shadow caster sees it.
+    @location(5) sway:vec3<f32>,
 };
 const PLANT_CORNERS=array<vec2<f32>,6>(vec2<f32>(-1.0,-1.0),vec2<f32>(1.0,-1.0),vec2<f32>(-1.0,1.0),vec2<f32>(-1.0,1.0),vec2<f32>(1.0,-1.0),vec2<f32>(1.0,1.0));
 fn plant_center(p:FarPlant,kind:PlantKind)->vec3<f32> {return p.position_scale.xyz+plant_rotate(p.rotation,kind.center_radius.xyz*p.position_scale.w);}
@@ -137,11 +140,12 @@ fn plant_far_sway(p:FarPlant,kind:PlantKind,world:vec3<f32>)->vec3<f32>{
     let drag=plant_drag(root,w.y/sqrt(soft));
     // The card spans the crown: its points' reach from the trunk axis
     // stands for the limbs' (the near wood's mean limb bend, no wave).
-    let r=length(world.xz-root);
-    let push=drag.spring*(w.x*soft*pow(h,w.w))+drag.now*(kind.limbs.x*soft*pow(r,max(kind.limbs.y,1.0)));
+    // Limbs bend in the crown, not at the card's foot by the roots.
+    let r=length(world.xz-root)*clamp(h/max(kind.center_radius.w*scale,1e-3),0.0,1.0);
+    let push=drag.spring*(w.x*soft*pow(h,w.w))+plant_drag(root,2.0*w.y/sqrt(soft)).spring*(kind.limbs.x*soft*pow(r,max(kind.limbs.y,1.0)));
     let amount=length(push);
     let limit=PLANT_MAX_BEND*(h+r)+1e-4;
-    let off=push*(limit*tanh(amount/limit)/max(amount,1e-6));
+    let off=push*(limit*plant_saturate(amount/limit)/max(amount,1e-6));
     return world+vec3<f32>(off.x,0.0,off.y);
 }
 // A card facing the eye through the bounding sphere, pulled half a radius
@@ -155,7 +159,11 @@ fn plant_far_sway(p:FarPlant,kind:PlantKind,world:vec3<f32>)->vec3<f32>{
     let chosen=plant_frames(local,kind.grid.x);
     let e=plant_card(kind,chosen,local)*abs(p.position_scale.w);
     let world=center+v*radius*0.5+right*select(e.x,e.y,q.x>0.0)+up*select(e.z,e.w,q.y>0.0);
-    var out:PlantOut;out.clip=globals.view_projection*vec4<f32>(plant_far_sway(p,kind,world),1.0);out.world=world;out.instance=instance;
+    // The card moves only across the view: moving it along the view would
+    // change its flat depth, and neighbouring cards would swap in front of
+    // one another as the wind comes and goes.
+    let sway=plant_far_sway(p,kind,world)-world;
+    var out:PlantOut;out.clip=globals.view_projection*vec4<f32>(world+sway-v*dot(sway,v),1.0);out.world=world;out.sway=sway;out.instance=instance;
     out.frames=chosen.frames;out.weights=chosen.weights;
     let pixels=2.0*radius*plant_params.view.x/distance;
     out.lod=clamp(log2(f32(kind.grid.y)/max(pixels,1.0)),0.0,f32(kind.grid.z-1u));
@@ -167,7 +175,7 @@ fn plant_far_sway(p:FarPlant,kind:PlantKind,world:vec3<f32>)->vec3<f32>{
     let at=plant_unrotate(p.rotation,in.world-p.position_scale.xyz)/scale;
     let b=plant_blend(kind,in.frames,in.weights,origin,normalize(at-origin),in.lod);
     var v:VertexOut;
-    v.world=p.position_scale.xyz+plant_rotate(p.rotation,b.point*scale);
+    v.world=p.position_scale.xyz+plant_rotate(p.rotation,b.point*scale)+in.sway;
     v.clip=globals.view_projection*vec4<f32>(v.world,1.0);
     v.normal=plant_rotate(p.rotation,b.normal);v.color=b.color;v.rest=b.point;
     v.material=plant_params.material.x+select(0u,1u,b.transmission>0.07);
