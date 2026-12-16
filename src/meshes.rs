@@ -2998,10 +2998,19 @@ impl Frame {
         for a in &mut static_catalog.assets {a.rig=None;a.clips.clear();}
         self.prepare_proxy_catalog(&static_catalog)
     }
-    pub(crate) fn set_botanical_instances(&mut self,document:&Document,templates:&[crate::distant::selection::Draw],input:&Frame)->Result<()> {
+    /// Per-frame inputs a derived frame (plant, Horizon and proxy paths)
+    /// shares with the frame it was built from: the world wind, the plant
+    /// wind uniform, the regional grass and the horizon. They change every
+    /// frame even when the placements do not.
+    pub(crate) fn follow_frame(&mut self,input:&Frame) {
         self.planet_grass.clone_from(&input.planet_grass);
         self.plant_wind = input.plant_wind;
+        self.wind.clone_from(&input.wind);
+        self.hair_wind.clone_from(&input.hair_wind);
         self.horizon_distance=input.horizon_distance;
+    }
+    pub(crate) fn set_botanical_instances(&mut self,document:&Document,templates:&[crate::distant::selection::Draw],input:&Frame)->Result<()> {
+        self.follow_frame(input);
         if self.botanical_input_generation==Some(input.generation) && self.source.instances==document.instances && Arc::ptr_eq(&self.source.objects,&document.objects) {return Ok(());}
         // Same placements over an input whose static part held still: only
         // animated or unique-stream draws and their vertices follow it.

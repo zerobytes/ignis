@@ -7,7 +7,8 @@ struct SelectPlant {position_scale:vec4<f32>,rotation:vec4<f32>,tint:vec4<f32>,m
 // A plant and one of its leaf geometries: the copies' range and the lists.
 struct SelectJob {plant:u32,first:u32,count:u32,kind:u32};
 // List starts (u32 units) of a template's geometry and card lists.
-struct SelectTemplate {geometry:u32,card:u32,pad0:u32,pad1:u32};
+// reach: its card serves copies up to this many times lod.x (f32 bits).
+struct SelectTemplate {geometry:u32,card:u32,reach:u32,pad0:u32};
 // planes: view frustum (xyz normal inward, w offset); eye xyz and focal
 // length in pixels; lod: geometry from this many pixels of copy length,
 // whether to cull to the frustum, the air's extinction per metre (a copy
@@ -43,7 +44,8 @@ fn select_rotate(q:vec4<f32>,v:vec3<f32>)->vec3<f32> {let t=2.0*cross(q.xyz,v);r
     }
     let d=max(distance(center,select_params.eye.xyz),0.01);
     let px=select_params.eye.w*length*exp(-select_params.lod.z*d)/d;
-    let geometry=px>select_params.lod.x;
+    let t=select_templates[job.kind];
+    let geometry=px>select_params.lod.x*bitcast<f32>(t.reach);
     // Small cards thin out: a nested, well-mixed share stays, each enlarged
     // by the inverse square root so the crown's coverage holds.
     var scale=1.0;
@@ -55,6 +57,5 @@ fn select_rotate(q:vec4<f32>,v:vec3<f32>)->vec3<f32> {let t=2.0*cross(q.xyz,v);r
     }
     let draw=2u*job.kind+select(1u,0u,geometry);
     let index=atomicAdd(&select_args[draw*5u+1u],1u);
-    let t=select_templates[job.kind];
     select_list[select(t.card,t.geometry,geometry)+index]=vec2<u32>((job.plant<<SELECT_PLACEMENT_BITS)|placement,bitcast<u32>(scale));
 }

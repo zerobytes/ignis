@@ -62,7 +62,9 @@ struct Job {
 struct ListStarts {
     geometry: u32,
     card: u32,
-    pad: [u32; 2],
+    /// The template's card reach, as f32 bits.
+    reach: u32,
+    pad: u32,
 }
 #[derive(Clone, Copy, Pod, Zeroable)]
 #[repr(C)]
@@ -83,6 +85,8 @@ struct Template {
     indices: std::ops::Range<u32>,
     base_vertex: i32,
     placements: std::ops::Range<u32>,
+    /// Its card serves copies up to this many times the geometry length.
+    reach: f32,
 }
 /// One list set (camera or shadow): where each template's lists start, in
 /// bytes, for the draws' dynamic offsets.
@@ -592,12 +596,13 @@ impl State {
             * alignment;
         let mut starts = vec![];
         let mut next = 0;
-        for c in &copies {
+        for (c, t) in copies.iter().zip(&self.templates) {
             let c = c.div_ceil(alignment) * alignment;
             starts.push(ListStarts {
                 geometry: next,
                 card: next + c,
-                pad: [0; 2],
+                reach: t.reach.to_bits(),
+                pad: 0,
             });
             next += 2 * c;
         }
@@ -805,6 +810,7 @@ impl State {
                     indices: first..indices.len() as u32,
                     base_vertex,
                     placements: start..placements.len() as u32,
+                    reach: f.card.reach,
                 });
                 stats.templates += 1;
                 stats.template_triangles += g.triangles.len();

@@ -1985,6 +1985,14 @@ fn lamina(
 /// Kept needles per area-equivalent one: needles of a shoot overlap and
 /// a lone strip reads thinner than its area, so a coarse shoot keeps more.
 const NEEDLE_COVER: f64 = 1.5;
+/// Needles a shoot's card draws per needle of its geometry, when the shoot
+/// has a core standing for the ones its geometry leaves out. Fascicles
+/// already bundle several needles: they multiply by this over the needles
+/// per fascicle, at least 1.
+const NEEDLE_CARD_DENSITY: f64 = 8.;
+/// Needle shoots draw their card up to this many times the usual length on
+/// screen (see `FoliageCard::reach`).
+const NEEDLE_CARD_REACH: f32 = 4.;
 /// Fascicles of `pose`'s shoot, as (shoot fraction, needle index, direction).
 fn needle_directions(pose: &Pose, outline: &Outline) -> Vec<(f64, u32, DVec3)> {
     let Outline::Needles {
@@ -2037,7 +2045,7 @@ fn needles(
     let Shape::Blade { outline, .. } = &organ.shape else {
         unreachable!()
     };
-    let Outline::Needles { droop, core, start, angle_radians, per_fascicle, .. } = *outline else {
+    let Outline::Needles { droop, core, start, angle_radians, .. } = *outline else {
         unreachable!()
     };
     let length = pose.width;
@@ -2046,15 +2054,14 @@ fn needles(
     let flat = tolerance.is_some_and(|e| 2. * radius <= e);
     // A strip as wide as the tolerance stands for the needles it replaces:
     // keep the share whose widened strips cover the same area.
-    // Single needles (spruce, fir) make toothed sprigs a core reads well as
-    // at any distance. Long fascicled needles read as broad leaves in a solid
-    // core up close, so theirs appears only once it is under the tolerance.
     let reach = length * angle_radians.sin() * core;
     let cored = core > 0.;
-    // Generated levels are seen from metres away, where a 2 mm needle is
-    // far under a pixel and vanishes: fascicled shoots then need their core
-    // too, or the crown reads as bare branches.
-    let core = if per_fascicle == 1 || tolerance.is_some() { core } else { 0. };
+    // Up close every needle is its own blade, like a grass leaf: a toothed
+    // core there reads as a saw. Generated levels are seen from metres away,
+    // where a 2 mm needle is far under a pixel and vanishes, so they (and
+    // the far leaf cards built from them) keep the core, or the crown reads
+    // as bare branches.
+    let core = if tolerance.is_some() { core } else { 0. };
     // A solid core already carries the shoot's mass; flat needles then
     // only fringe it.
     let fringe = if core > 0. { (1. - core).max(0.25) } else { 1. };
@@ -2396,16 +2403,8 @@ pub fn compile_with(recipe: &Recipe, detail: Option<Detail>) -> Result<Compiled>
                     ..
                 } = &recipe.source.organs[p.source].shape
                 {
+                    // No needle core at full detail: each needle is its own blade.
                     needle_directions(p, outline).len() * 5
-                        + match outline {
-                            // Fascicled needles get no core at full detail.
-                            Outline::Needles { core, start, angle_radians, per_fascicle, .. }
-                                if *core > 0. && *per_fascicle == 1 =>
-                            {
-                                core_stations(p, p.width, *start, p.width * angle_radians.sin() * core, None) * 5
-                            }
-                            _ => 0,
-                        }
                 } else {
                     (recipe.settings.blade_samples as usize - 1)
                         * (recipe.settings.blade_columns as usize + 1)
@@ -2825,8 +2824,15 @@ pub struct FoliageTemplate {
     pub geometry: meshes::Geometry,
     /// The same leaf as seen from metres away, in the same frame: shoots of
     /// needles add the solid core that carries their mass once each needle
-    /// is under a pixel. Images and cards are taken from it.
+    /// is under a pixel. Plant images are taken from it.
     pub distant: meshes::Geometry,
+    /// The leaf its card draws (a copy under `GEOMETRY_PX` long): every
+    /// needle kept as its own blade, widened to two texels of the card's
+    /// image, with no core. A toothed core in a card reads as a saw.
+    pub card: meshes::Geometry,
+    /// How much longer on screen copies keep drawing the card (see
+    /// `FoliageCard::reach`).
+    pub card_reach: f32,
     /// Per copy: position and scale, then rotation (quaternion xyzw), in the
     /// plant's frame.
     pub placements: Vec<[f32; 8]>,
@@ -2855,7 +2861,7 @@ pub fn foliage_templates(recipe: &Recipe, poses: &[Pose]) -> Result<Vec<FoliageT
         let model = by_length[by_length.len() / 2];
         let pose = &poses[model];
         let base = pose.at(0.);
-        let leaf = |detail: Option<Detail>| -> Result<meshes::Geometry> {
+        let leaf_of = |recipe: &Recipe, detail: Option<Detail>| -> Result<meshes::Geometry> {
             let mut b = Builder::new();
             lamina(&mut b, pose, model, recipe, detail)?;
             Ok(meshes::Geometry {
@@ -2869,6 +2875,7 @@ pub fn foliage_templates(recipe: &Recipe, poses: &[Pose]) -> Result<Vec<FoliageT
                 material_edge: None,
             })
         };
+        let leaf = |detail: Option<Detail>| leaf_of(recipe, detail);
         let geometry = leaf(None)?;
         if geometry.triangles.is_empty() {
             continue;
@@ -2876,6 +2883,23 @@ pub fn foliage_templates(recipe: &Recipe, poses: &[Pose]) -> Result<Vec<FoliageT
         // A tolerance far under a needle's width keeps every needle and
         // adds the core generated levels draw.
         let distant = leaf(Some(Detail { tolerance: 1e-4, flexible_segments: 0 }))?;
+        let mut card_reach = 1.;
+        let card = {
+            let mut bare = recipe.clone();
+            if let Shape::Blade { outline: Outline::Needles { core, spacing_m, per_fascicle, .. }, .. } =
+                &mut Arc::make_mut(&mut bare.source).organs[pose.source].shape
+            {
+                // A shoot's core stands for needles its geometry cannot
+                // afford; an image can: it draws them at that density.
+                if *core > 0. {
+                    *spacing_m /= (NEEDLE_CARD_DENSITY / f64::from(*per_fascicle)).max(1.);
+                }
+                *core = 0.;
+                card_reach = NEEDLE_CARD_REACH;
+            }
+            // Cards are 128 texels along the leaf; two texels per needle.
+            leaf_of(&bare, Some(Detail { tolerance: pose.length / 64., flexible_segments: 0 }))?
+        };
         let placements = members
             .iter()
             .map(|&i| {
@@ -2894,7 +2918,7 @@ pub fn foliage_templates(recipe: &Recipe, poses: &[Pose]) -> Result<Vec<FoliageT
                 ]
             })
             .collect();
-        out.push(FoliageTemplate { geometry, distant, placements });
+        out.push(FoliageTemplate { geometry, distant, card, card_reach, placements });
     }
     Ok(out)
 }
