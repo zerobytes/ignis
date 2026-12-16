@@ -16,6 +16,10 @@ pub(crate) struct Summoned {
     pub order: pg::SummonOrder,
     #[serde(default)]
     pub hold: [f32; 3],
+    /// Version 25: a tamed actor of the scene, not spawned: it goes back to
+    /// its own faction when dismissed instead of being removed.
+    #[serde(default)]
+    pub tamed: bool,
 }
 
 impl Simulation {
@@ -82,6 +86,7 @@ impl Simulation {
                 until: self.tick + u64::from(ticks),
                 order: Default::default(),
                 hold: [0.; 3],
+                tamed: false,
             });
             made.push(id);
         }
@@ -253,12 +258,14 @@ impl Simulation {
         }
     }
 
-    fn dismiss(&mut self, id: &str, reason: &str) {
+    pub(super) fn dismiss(&mut self, id: &str, reason: &str) {
         let Some(i) = self.programs.summons.iter().position(|s| s.entity == id) else {
             return;
         };
         let s = self.programs.summons.remove(i);
-        if let Some(index) = self.scene.entities.iter().position(|x| x.id == id) {
+        if s.tamed {
+            self.refresh_factions();
+        } else if let Some(index) = self.scene.entities.iter().position(|x| x.id == id) {
             self.remove_entity(index);
         }
         let program = self

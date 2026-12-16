@@ -21,6 +21,8 @@ use std::sync::Arc;
 
 #[path = "programs_aim.rs"]
 mod aim;
+#[path = "programs_control.rs"]
+mod control;
 #[path = "programs_cues.rs"]
 mod cues;
 #[path = "programs_fields.rs"]
@@ -345,6 +347,10 @@ pub(crate) struct Runtime {
     /// seen, dropped ones included).
     #[serde(default)]
     death_cursor: u64,
+    /// Version 25: actors a status or a taming made count as another
+    /// faction, with the faction they go back to.
+    #[serde(default)]
+    pub(crate) faction_base: BTreeMap<String, Option<String>>,
     /// Version 22: view kick per actor, [pitch, yaw] in degrees, and the
     /// share kept each tick.
     #[serde(default)]
@@ -1208,6 +1214,7 @@ impl Simulation {
         self.step_forms();
         at = self.programs.profile.record(0, at);
         self.step_summons();
+        self.refresh_factions();
         at = self.programs.profile.record(1, at);
         self.step_fields();
         at = self.programs.profile.record(2, at);
@@ -1238,6 +1245,7 @@ impl Simulation {
         self.program_timers();
         self.cast_movement();
         self.program_runs();
+        self.refresh_factions();
         // Drop finished runs and executions.
         // One pass keeps the survivors in order; the events only record, so
         // emitting them after the pass is the same as removing one by one.
@@ -2303,6 +2311,12 @@ impl Simulation {
                         .component
                         .as_ref()
                         .is_none_or(|c| self.component(id, c).is_some())
+                    && (!filter.summoned_by_caster
+                        || self
+                            .programs
+                            .summons
+                            .iter()
+                            .any(|s| s.entity == *id && s.owner == caster))
                     && filter.health.is_none_or(|[lo, hi]| {
                         let h = self.health_share(id) as f32;
                         lo <= h && h <= hi
@@ -2681,6 +2695,22 @@ impl Simulation {
                         }
                         applied += self.remove_status_instances(target, "dispelled", &ids) as f64;
                     }
+                }
+                Action::Steal { tags, max } => {
+                    for target in &delivery.targets {
+                        applied += self.steal_statuses(&e.actor, target, &tags, max) as f64;
+                    }
+                }
+                Action::Cooldown {
+                    programs,
+                    change_ticks,
+                } => {
+                    for target in &delivery.targets {
+                        applied += self.change_cooldowns(target, &programs, change_ticks) as f64;
+                    }
+                }
+                Action::Tame { ticks, limit } => {
+                    applied += self.tame(&e, &delivery.targets, ticks, limit) as f64;
                 }
                 Action::Revive { units } => {
                     let source = self.actor_slot_by_id(&e.actor);
