@@ -7,6 +7,8 @@ use glam::{Quat, Vec3};
 pub(super) struct Sculpture {
     pub positions: Vec<[f32; 3]>,
     pub triangles: Vec<[u32; 3]>,
+    /// Each closed sweep has independent inside/outside parity, even at joints.
+    pub shells: Vec<std::ops::Range<usize>>,
     pub owners: Vec<Joint>,
 }
 
@@ -19,6 +21,7 @@ impl Sculpture {
     }
 
     pub fn sweep(&mut self, bone: Joint, sections: &[(Vec3, f32, f32)], across: Vec3, sides: u32) {
+        let begin = self.triangles.len();
         let last = sections.len() - 1;
         let first = self.positions.len() as u32;
         let mut tangent = (sections[1].0 - sections[0].0).normalize();
@@ -50,6 +53,7 @@ impl Sculpture {
             self.triangles
                 .extend([[a, first + k, first + i], [b, end + i, end + k]]);
         }
+        self.shells.push(begin..self.triangles.len());
     }
 
     pub fn oval(&mut self, bone: Joint, p: Vec3, r: Vec3) {

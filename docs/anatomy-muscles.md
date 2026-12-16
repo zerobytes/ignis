@@ -194,3 +194,30 @@ no exact surface or bone collision, no physical force feedback, and no animation
 retargeting of arbitrary gameplay poses. This representation has a high
 key and mesh cost. Production character LOD and live deformation need
 separate work.
+
+### Bone support and tendon routing
+
+[Bone study](../examples/anatomy-bone.json) uses two independent settings
+from 0 (default) to 1. `bone_contact` lets the muscle belly yield to bone.
+`tendon_glide` allows transverse motion along the tendon runs and their
+transition into the belly. Both respect bundle mobility. The first and
+last rings follow their attachments. Pure tendon sections keep their
+cross-sectional area. This is a geometric path adjustment, with no model
+of friction or tensile force.
+
+At each sampled pose the solver slices the posed triangles of each closed
+bone piece in each station plane. That plane stays fixed during relaxation.
+In coordinates where the ellipse is a unit circle, the nearest contour
+segment and an odd/even crossing count give the direction and sign of
+contact. This also handles centres inside a piece. A dual basis maps
+the pressure back to the pose. Six bounded relaxation passes follow
+neighbour contact. Bones are rigid. Belly strain and volume adjustment
+use the compliant part of the profile.
+
+Read `contact_scores.start.bone` and `contact_scores.peak.bone`. The
+reported before/after values are RMS estimates of the largest directional
+deficit per mobile station in millimetres, including zeros. The baseline
+already includes any neighbour relaxation. Keep the set of active
+stations fixed when comparing. Pair scores reflect the final pose and may
+increase as bone displaces tissue. Pinned ends, narrow features between
+sections, competing contacts and the shift limit can leave intersections.

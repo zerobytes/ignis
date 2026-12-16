@@ -165,6 +165,12 @@ struct Settings {
     /// Strength of neighbouring muscle contact. Zero keeps independent paths.
     #[schemars(range(min = 0, max = 1))]
     contact: f32,
+    /// Response of muscle bellies to the posed bone surfaces.
+    #[schemars(range(min = 0, max = 1))]
+    bone_contact: f32,
+    /// Slide the free tendon runs around bone, preserving the two insertions.
+    #[schemars(range(min = 0, max = 1))]
+    tendon_glide: f32,
     build: Build,
     side: Side,
     /// Global volume multiplier, 0.5..1.75.
@@ -180,8 +186,14 @@ struct Settings {
     animate_to: Option<Pose>,
 }
 impl Settings {
+    fn coupled(&self) -> bool {
+        self.contact > 0. || self.bone_contact > 0. || self.tendon_glide > 0.
+    }
     fn validate(&self, bundles: &[Bundle]) -> Result<()> {
-        if !(0.0..=1.).contains(&self.contact) {
+        if [self.contact, self.bone_contact, self.tendon_glide]
+            .iter()
+            .any(|v| !(0.0..=1.).contains(v))
+        {
             return Err(invalid("Contact must be in 0..1"));
         }
         self.pose.validate()?;

@@ -1,5 +1,6 @@
 //! Pose-local, simultaneous relaxation of adjacent muscle sections. Contact
 //! is estimated from opposing supports, not from triangle intersections.
+mod bone;
 use super::sections::{N, Ring, Shape, smooth};
 use super::*;
 use glam::{Mat3, Vec2};
@@ -151,6 +152,7 @@ fn relax(
     offsets: &mut [Offset; N],
     loads: &[Pressure; N],
     strength: f32,
+    bone_limits: Option<(&[f32; N], &[f32; N])>,
 ) -> Result<()> {
     // Spread the corrections along each bundle before tapering them to
     // zero at both tendon runs. Use original frames to avoid twist drift.
@@ -241,6 +243,11 @@ fn relax(
         }
         r.centre += shift;
         // sqrt(1+|S|^2) I - S has determinant one for traceless symmetric S.
+        let strain = match bone_limits {
+            Some((limits, _)) => strain.clamp_length_max(0.20 * limits[i]),
+            None => strain,
+        };
+        next[i].strain = strain;
         let k = (1. + strain.length_squared()).sqrt();
         let x = origin.u.normalize();
         let y = x.cross(origin.v).normalize().cross(x);
@@ -256,11 +263,12 @@ fn relax(
     // Bending changes centreline length. Return the displaced volume to
     // compliant sections using the same integral as the original pose.
     shape.measure();
+    let weights = bone_limits.map_or(&guide.freedom, |(_, volume)| volume);
     let mut weight = 0.;
     for i in 1..N {
         let area = |k: usize| {
             let s = shape.rings[k];
-            guide.freedom[k] * std::f32::consts::PI * s.u.cross(s.v).length()
+            weights[k] * std::f32::consts::PI * s.u.cross(s.v).length()
         };
         weight += 0.5
             * (area(i - 1) + area(i))
@@ -268,7 +276,7 @@ fn relax(
     }
     if weight > 0. {
         let adjustment = (base.volume - shape.volume) / weight;
-        for (r, &w) in shape.rings.iter_mut().zip(&guide.freedom) {
+        for (r, &w) in shape.rings.iter_mut().zip(weights) {
             let factor = 1. + adjustment * w;
             if !(0.25..=4.).contains(&factor) {
                 return Err(invalid("Excessive muscle contact strain"));
@@ -300,6 +308,9 @@ pub(super) fn solve(
     let mut scores = BTreeMap::<_, [f32; 2]>::new();
     const PASSES: usize = 6;
     for pass in 0..=PASSES {
+        if settings.contact == 0. {
+            break;
+        }
         if pass == PASSES && !report {
             break;
         }
@@ -320,11 +331,27 @@ pub(super) fn solve(
                 &mut offsets[i],
                 &loads[i],
                 settings.contact,
+                None,
             )?;
         }
     }
+    let bones = if settings.bone_contact > 0. || settings.tendon_glide > 0. {
+        Some(bone::solve(
+            body, sample, atlas, settings, scale, shapes, report,
+        )?)
+    } else {
+        None
+    };
     if !report {
         return Ok(Value::Null);
+    }
+    if bones.is_some() && settings.contact > 0. {
+        for v in scores.values_mut() {
+            v[1] = 0.;
+        }
+        pressure(shapes, &mut loads, |i, j, v| {
+            scores.entry((i, j)).or_default()[1] = v
+        });
     }
     let mut totals = [0.; 2];
     let mut pairs = Vec::new();
@@ -337,5 +364,13 @@ pub(super) fn solve(
             "before_mm":mm[0], "after_mm":mm[1]}));
     }
     let mm = totals.map(|v| (v / (N * shapes.len()) as f32).sqrt() * 1000. * scale);
-    Ok(json!({"before_mm":mm[0],"after_mm":mm[1],"pairs":pairs}))
+    let mut summary = if settings.contact > 0. {
+        json!({"before_mm":mm[0],"after_mm":mm[1],"pairs":pairs})
+    } else {
+        json!({})
+    };
+    if let Some(v) = bones {
+        summary["bone"] = v;
+    }
+    Ok(summary)
 }

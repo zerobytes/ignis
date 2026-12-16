@@ -45,7 +45,7 @@ const CLIP: &str = "muscle_pose";
 
 impl CommandKind for Tool {
     fn description(&self) -> &str {
-        "Compile torso and arm muscles from a humanoid anatomy.templates recipe. Omit publish to discover ids. Set settings.pose and optionally animate_to. Use detailed for measurements, settings.contact for neighbouring tissues and section_bundles for cross sections."
+        "Compile torso and arm muscles from a humanoid anatomy.templates recipe. Omit publish to discover ids. Set settings.pose and optionally animate_to. Use detailed for measurements, settings.contact for neighbouring tissues, bone_contact for skeletal support, tendon_glide for routing and section_bundles for cross sections."
     }
     fn schema(&self) -> Value {
         extensions::schema_of::<Input>()
@@ -105,7 +105,7 @@ impl CommandKind for Tool {
             studies.push((edit, bind, poses));
         }
         let mut contacts = json!({});
-        let step = if settings.contact > 0. {
+        let step = if settings.coupled() {
             for (tick, sample) in samples.iter().enumerate().step_by(CONTACT_STEP) {
                 let mut pose: Vec<_> = studies
                     .iter()
@@ -177,7 +177,7 @@ impl CommandKind for Tool {
             "vertices":parts.iter().map(|a|a.geometry.positions.len()).sum::<usize>(),
             "triangles":parts.iter().map(|a|a.geometry.triangles.len()).sum::<usize>(),
             "position":input.position,"published":input.publish.is_some()});
-        if settings.contact > 0. {
+        if settings.coupled() {
             report["contact_scores"] = contacts;
         }
         if !input.section_bundles.is_empty() {
