@@ -496,7 +496,7 @@ impl State {
                     .materials
                     .iter()
                     .find_map(|m| m.plant_wind)
-                    .map_or([0.; 4], |w| [w.trunk, w.trunk_hz, w.base[1], 1.]);
+                    .map_or([0.; 4], |w| [w.trunk, w.trunk_hz, w.base[1], w.trunk_power]);
                 Kind {
                     wind,
                     frames: [first, 0, 0, 0],
