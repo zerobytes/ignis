@@ -666,14 +666,16 @@ impl Body {
             Pennate,
             [
                 thigh(0.065, 0.024, -0.004),
-                thigh(0.255, 0.047, -0.021),
-                thigh(0.705, 0.041, -0.041),
+                thigh(0.255, 0.047, -0.026),
+                thigh(0.705, 0.039, -0.059),
                 rim(0.81, 0.52),
             ],
-            z + x * 0.30,
+            // Turn the broad face anterolaterally before the tendon
+            // converges towards the unchanged patellar attachment.
+            z - x * 0.32,
             [0.020, 0.014],
-            0.565,
-            [0.09, 0.285],
+            0.55,
+            [0.09, 0.315],
         );
         a.add(
             "vastus_medialis",

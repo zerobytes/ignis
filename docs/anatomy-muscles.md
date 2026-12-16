@@ -420,12 +420,20 @@ peak and attachment radii fixed. It changes bind volume, so use
 on the profiled leg and foot bundles only.
 
 The rectus femoris retains a broad middle section. Both vasti widen
-towards the knee. Their default peaks are at 0.565 (lateral) and 0.735
+towards the knee. Their default peaks are at 0.55 (lateral) and 0.735
 (medial) along their respective paths, measured from the origin.
 The lateral sweep ends higher and the medial belly extends closer to
-the patella. These fractions describe different paths. Compare their
-physical heights with `measurements[].start.max_section_center_m`
-in a detailed report. The quadriceps approach the
+the patella. The lateral belly rounds off before the long, thin run
+to the patellar rim. Positive activation increases its distal taper
+by a factor of `1 + 0.5 * drive` before volume compensation. The remap
+preserves the authored peak coordinate and both attachments. The
+widest measured section can shift after volume compensation. To
+isolate this effect, set `settings.edits.vastus_lateralis_left.contraction` to 1
+and leave the right side relaxed with both knees extended.
+
+The two vasti follow different paths. Compare their physical heights
+with `measurements[].start.max_section_center_m` in a detailed report.
+The quadriceps approach the
 [patellar borders](https://www.ncbi.nlm.nih.gov/books/NBK519534/)
 using the skeleton's `bone_girth`. A pair of femoral condyles and a
 tibial plateau provide support around the joint independently of
@@ -587,7 +595,10 @@ compartments. The output also reports the number of animation keys.
   Thickness units refer to a stature of 1.8 m and scale with the body.
 * `smoothing`, `coupling`, `slide` and `folds` are fractions in 0…1.
   Coupling transfers the change of outward support of selected muscle
-  bellies. Slide transfers the bounded axial component of the movement.
+  bellies. Each lateral vastus has a second surface control near its
+  distal taper, so the outer belly can expand while its lower edge
+  draws in. Rebuilding the envelope adds these two tracks to the rig.
+  Slide transfers the bounded axial component of the movement.
   Folds move a narrow band at the inner elbow and knee during flexion.
 * Add `skin: {}` for a 1.5 mm reference outer layer and a teal study
   material. Inside skin, `tint` is linear RGB. Colour, pores and freckles

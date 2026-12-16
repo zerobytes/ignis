@@ -667,10 +667,11 @@ pub(super) fn compile(
     };
     foundation(&mut grid, body, env, &input.recipe);
     let mut drivers = vec![];
-    for (i, (bundle, (_, bind, _))) in atlas.iter().zip(studies).enumerate() {
+    for (i, (bundle, (edit, bind, _))) in atlas.iter().zip(studies).enumerate() {
         let pad = env.thickness(bundle.zone);
         let j = bundle.path[1].joint;
-        let outward = match bundle.id.rsplit_once('_').unwrap().0 {
+        let name = bundle.id.rsplit_once('_').unwrap().0;
+        let outward = match name {
             "biceps_long" | "biceps_short" | "brachialis" | "rectus_femoris"
             | "tibialis_anterior" | "pec_sternal" | "pec_clavicular" | "rectus_abdominis" => {
                 Some(Vec3::NEG_Z)
@@ -693,6 +694,23 @@ pub(super) fn compile(
             });
             body.pivots.len() + drivers.len() - 1
         });
+        // A single translation at the widest ring would carry the
+        // narrowing distal edge outwards when the belly contracts.
+        // Track both supports independently, leaving the tendon on bone.
+        let distal = (name == "vastus_lateralis").then(|| {
+            // Invert the profile's taper map at 30% of the distal run.
+            let rate = edit.taper.unwrap_or([1.; 2])[1];
+            let fraction = 0.30 / (0.30 + 0.70 * rate);
+            let span = N - 1 - bind.belly;
+            let station = bind.belly + (span as f32 * fraction).round() as usize;
+            drivers.push(Driver {
+                joint: j,
+                muscle: i,
+                station,
+                direction: (Vec3::X * bundle.side - Vec3::Z).normalize(),
+            });
+            (station, body.pivots.len() + drivers.len() - 1)
+        });
         if body.pivots.len() + drivers.len() > MAX_BONES {
             return Err(invalid("Envelope control capacity exceeded"));
         }
@@ -711,7 +729,13 @@ pub(super) fn compile(
             let along = |l: usize| bind.rings[l].centre.distance(r.centre);
             let length = along(k.saturating_sub(1)).max(along((k + 1).min(N - 1)));
             let axes = Mat3::from_cols(grow(r.u), grow(r.v), n * (pad + reach(0.97 * length)));
-            let owner = if let Some(h) = helper.filter(|_| k.abs_diff(bind.belly) <= 3) {
+            let owner = if let Some((_, h)) = distal
+                .filter(|(s, _)| k.abs_diff(*s) < k.abs_diff(bind.belly) && k.abs_diff(*s) <= 1)
+            {
+                h
+            } else if let Some(h) =
+                helper.filter(|_| k.abs_diff(bind.belly) <= 3 && distal.is_none_or(|(s, _)| k < s))
+            {
                 h
             } else {
                 bundle.path[((k * 3 + 8) / 16).min(3)].joint
@@ -770,7 +794,14 @@ pub(super) fn compile(
         let j = driver.map_or(index, |d| d.joint);
         let name = driver.map_or_else(
             || body.pivots[j].name.clone(),
-            |d| format!("surface_{}", atlas[d.muscle].id),
+            |d| {
+                let suffix = if d.station == studies[d.muscle].1.belly {
+                    ""
+                } else {
+                    "_distal"
+                };
+                format!("surface_{}{suffix}", atlas[d.muscle].id)
+            },
         );
         let centre = body.at(j);
         bones.push(Bone {

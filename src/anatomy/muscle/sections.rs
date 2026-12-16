@@ -170,6 +170,13 @@ impl Bundle {
         let mut free = [0.; N];
         let peak = self.peak;
         let profile = self.leg_profile();
+        let mut rates = edit.taper.unwrap_or([1.; 2]);
+        if self.id.starts_with("vastus_lateralis_") {
+            // Gather the distal fullness towards the peak under tension.
+            // The remap fixes both endpoints. The volume solve below
+            // redistributes the displaced area over the free belly.
+            rates[1] *= 1. + 0.50 * drive.max(0.);
+        }
         let segmented = matches!(self.form, Form::Segmented);
         let [lo, mid, hi] = edit.intersections.unwrap_or(INSCRIPTIONS);
         let borders = [0., lo, mid, hi, 1.];
@@ -263,7 +270,7 @@ impl Bundle {
             let mut wide = self.sheet.map_or(wide, |sheet| sheet.width(t));
             let mut depth = spindle;
             if let Some(shape) = &profile {
-                [wide, depth] = shape.radii(t, peak, edit.taper.unwrap_or([1.; 2]));
+                [wide, depth] = shape.radii(t, peak, rates);
             }
             depth *= 1. + drive * 0.20 * free[i] * taper;
             if segmented {
