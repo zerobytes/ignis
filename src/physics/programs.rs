@@ -2653,6 +2653,40 @@ impl Simulation {
                         applied += f64::from(u8::from(made.is_some()));
                     }
                 }
+                Action::Wind(wind) => {
+                    use crate::wind::emitters::Anchor;
+                    let base = format!("{program_id}.{stage_id}.{}", e.id);
+                    let entity = |entity: &str| Anchor::Entity {
+                        entity: entity.into(),
+                        socket: None,
+                        offset: wind.offset,
+                        direction: wind.direction,
+                    };
+                    let placed: Vec<(String, Anchor)> = match wind.attach {
+                        pg::WindAttach::Point => {
+                            let d = delivery.direction.as_dvec3().normalize_or(glam::DVec3::NEG_Z);
+                            vec![(
+                                base,
+                                Anchor::Point {
+                                    position: delivery.point.as_dvec3().to_array(),
+                                    direction: d.to_array(),
+                                },
+                            )]
+                        }
+                        pg::WindAttach::Caster => vec![(base, entity(&e.actor))],
+                        pg::WindAttach::Targets => delivery
+                            .targets
+                            .iter()
+                            .take(8)
+                            .map(|t| (format!("{base}.{t}"), entity(t)))
+                            .collect(),
+                    };
+                    for (id, anchor) in placed {
+                        if self.emit_wind(wind.emitter(id, anchor)).is_ok() {
+                            applied += 1.;
+                        }
+                    }
+                }
                 Action::Give { item, count } => {
                     for target in &delivery.targets {
                         applied += f64::from(self.add_items(target, &item, count, "give"));

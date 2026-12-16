@@ -43,7 +43,7 @@ pub use sources::{
 /// requirements and the status, dispel and displace effects. Version 3 adds
 /// stimuli, decision fields, cast movement, interruption, perception
 /// modifiers and player control slots.
-pub const VERSION: u16 = 22;
+pub const VERSION: u16 = 23;
 pub const SCENE_VERSION: u32 = 142;
 pub const MAX_PROGRAMS: usize = 64;
 pub const MAX_STAGES: usize = 16;
@@ -961,11 +961,76 @@ pub enum Effect {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         value: Option<serde_json::Value>,
     },
+    /// Version 23: a wind emitter on the caster, on each target or at the
+    /// delivery point (a blower, a downwash, a shock wave, a smoke ring).
+    Wind(WindEffect),
     Custom {
         name: String,
         #[serde(default)]
         params: serde_json::Value,
     },
+}
+/// Where a wind effect's emitter sits.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum WindAttach {
+    /// At the delivery point, pointing along the delivery direction.
+    #[default]
+    Point,
+    /// On the caster, following it.
+    Caster,
+    /// On each target, following it.
+    Targets,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct WindEffect {
+    pub shape: crate::wind::emitters::Shape,
+    #[serde(default)]
+    pub attach: WindAttach,
+    /// Entity frame (caster or target): offset and direction (forward -Z).
+    #[serde(default)]
+    pub offset: [f64; 3],
+    #[serde(default = "wind_forward")]
+    pub direction: [f64; 3],
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration_seconds: Option<f64>,
+    #[serde(default = "wind_fade")]
+    pub fade_seconds: f64,
+}
+fn wind_forward() -> [f64; 3] {
+    [0., 0., -1.]
+}
+fn wind_fade() -> f64 {
+    0.25
+}
+impl WindEffect {
+    /// The emitter this effect starts, with `id` and `anchor`.
+    pub fn emitter(
+        &self,
+        id: String,
+        anchor: crate::wind::emitters::Anchor,
+    ) -> crate::wind::emitters::Emitter {
+        crate::wind::emitters::Emitter {
+            id,
+            shape: self.shape.clone(),
+            anchor,
+            duration_seconds: self.duration_seconds,
+            fade_seconds: self.fade_seconds,
+        }
+    }
+    pub fn validate(&self) -> Result<()> {
+        let anchor = match self.attach {
+            WindAttach::Point => crate::wind::emitters::Anchor::default(),
+            _ => crate::wind::emitters::Anchor::Entity {
+                entity: "check".into(),
+                socket: None,
+                offset: self.offset,
+                direction: self.direction,
+            },
+        };
+        self.emitter("check".into(), anchor).validate()
+    }
 }
 impl Effect {
     pub fn registered_name(&self) -> &str {
@@ -986,6 +1051,7 @@ impl Effect {
             Self::Give { .. } => "give",
             Self::Build { .. } => "build",
             Self::Component { .. } => "component",
+            Self::Wind(_) => "wind",
             Self::Custom { name, .. } => name,
         }
     }
@@ -1624,11 +1690,17 @@ impl Document {
             || (self.version < 20 && self.items.iter().any(|i| i.world.is_some()))
             || (self.version < 21 && self.steers())
             || (self.version < 22 && self.statuses.iter().any(|s| s.kick.is_some()))
+            || (self.version < 23
+                && self
+                    .programs
+                    .iter()
+                    .flat_map(|p| &p.stages)
+                    .any(|s| s.effects.iter().any(|e| matches!(e, Effect::Wind(_)))))
             || self.programs.len() > MAX_PROGRAMS
             || self.grants.len() > MAX_GRANTS
         {
             return Err(invalid(
-                "Programs version1..4 (sources, patches, statuses and their effects need 2; stimuli, decision, cast movement, interruption, perception and controls need 3; sweeps, multiple bodies, guidance and flight stimuli need 4; passives, reactions, marks, status filters and listeners need 5; curves, random, chance, distance and hit height values and body scatter need 6; combos, defenses and bar-zeroed reactions need 7; transfers and scatter values need 8; summons, traps and fixed bodies need 9; fields need 10; pull, swing, ride, release and gravity need 11; items, inventories, structures, consumes, give and build need 12; cues need 13; form colliders need 14; NPC use_program objectives need 15; aim sources and follow need 17; component filters and effects need 18; vision-blocking fields need 19; items with a world body need 20; steered rides need 21; view kicks need 22), programs<=64, grants<=1024",
+                "Programs version1..4 (sources, patches, statuses and their effects need 2; stimuli, decision, cast movement, interruption, perception and controls need 3; sweeps, multiple bodies, guidance and flight stimuli need 4; passives, reactions, marks, status filters and listeners need 5; curves, random, chance, distance and hit height values and body scatter need 6; combos, defenses and bar-zeroed reactions need 7; transfers and scatter values need 8; summons, traps and fixed bodies need 9; fields need 10; pull, swing, ride, release and gravity need 11; items, inventories, structures, consumes, give and build need 12; cues need 13; form colliders need 14; NPC use_program objectives need 15; aim sources and follow need 17; component filters and effects need 18; vision-blocking fields need 19; items with a world body need 20; steered rides need 21; view kicks need 22; wind effects need 23), programs<=64, grants<=1024",
             ));
         }
         let mut ids = BTreeSet::new();

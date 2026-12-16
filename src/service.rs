@@ -688,13 +688,19 @@ impl Service {
         ) {
             self.wind_panel_open = false;
         }
+        // Gameplay wind (emitters, inspection) leaves panels and sessions alone.
+        let runtime_wind = matches!(
+            &request.command,
+            Command::Wind { operation } if operation.is_runtime()
+        );
         if matches!(
             &request.command,
             Command::Botany { .. }
                 | Command::OpenCharacterPanel { .. }
                 | Command::Particles { .. }
                 | Command::Wind { .. }
-        ) {
+        ) && !runtime_wind
+        {
             self.programs_panel_open = false;
         }
         let clear_botany = (clear_mesh
@@ -723,7 +729,7 @@ impl Service {
                 | Command::LoadScene { .. }
                 | Command::LoadCheckpoint { .. }
                 | Command::LoadPortableSave { .. }
-        );
+        ) && !runtime_wind;
         if matches!(
             &request.command,
             Command::OpenCharacterPanel { open: true, .. }
