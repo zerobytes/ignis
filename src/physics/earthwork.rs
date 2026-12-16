@@ -121,7 +121,11 @@ impl Runtime {
         if !self.document.materials.iter().any(|m| m.friction.is_some()) {
             return None;
         }
-        Some((self.body?, self.grids.as_slice(), self.document.materials.as_slice()))
+        Some((
+            self.body?,
+            self.grids.as_slice(),
+            self.document.materials.as_slice(),
+        ))
     }
 
     pub fn is_active(&self) -> bool {
@@ -229,15 +233,39 @@ impl Simulation {
         actions: &[e::Action],
     ) -> crate::model::Result<Vec<Value>> {
         let document = self.earthwork.document.clone();
-        // Validate everything before changing anything. A tool's unload
-        // becomes a dump of what it carries.
+        // Reserve spill slots and each tool load once. All fallible work
+        // precedes the first mutation, without cloning an entire site.
+        enum Prepared {
+            Spill(Vec<glam::Vec3>, Option<String>, f32),
+            Ground {
+                site: usize,
+                bounds: (usize, usize, usize, usize),
+                action: e::Action,
+                tool: Option<usize>,
+            },
+        }
+        let mut reserved = vec![false; document.tools.len()];
+        let mut grains = self.earthwork.grains.len();
         let mut resolved = Vec::with_capacity(actions.len());
         for a in actions {
             a.validate(&document)?;
-            if matches!(a, e::Action::Spill { .. }) && self.tick == 0 {
-                return Err(crate::model::invalid(
-                    "Spill makes runtime grains: step the scene once first",
-                ));
+            if let e::Action::Spill {
+                shape,
+                material,
+                moisture,
+            } = a
+            {
+                if self.tick == 0 {
+                    return Err(crate::model::invalid(
+                        "Spill makes runtime grains: step the scene once first",
+                    ));
+                }
+                let settings = document.loose.expect("validated spill");
+                let room = (settings.capacity as usize).saturating_sub(grains);
+                let points = shape.lattice_with_limit(2. * settings.radius, room)?;
+                grains += points.len();
+                resolved.push(Prepared::Spill(points, material.clone(), *moisture));
+                continue;
             }
             let (action, tool) = match a {
                 e::Action::Unload {
@@ -257,18 +285,18 @@ impl Simulation {
                                 ))
                             })?,
                     };
+                    let already_empty = std::mem::replace(&mut reserved[t], true);
                     let mut load: Vec<e::Load> = self.earthwork.tools[t]
                         .load
                         .iter()
                         .enumerate()
-                        .filter(|(_, v)| **v > 0.)
+                        .filter(|(_, v)| !already_empty && **v > 0.)
                         .map(|(m, v)| e::Load {
                             material: document.materials[m].id.clone(),
                             volume: *v,
                         })
                         .collect();
                     load.sort_by(|a, b| b.volume.total_cmp(&a.volume));
-                    load.truncate(8);
                     let dump = e::Action::Dump {
                         site: None,
                         centre: centre.to_array(),
@@ -279,33 +307,44 @@ impl Simulation {
                 }
                 other => (other.clone(), None),
             };
-            let site = if matches!(action, e::Action::Spill { .. }) {
-                0
-            } else {
-                e::site_for(&document, &self.earthwork.grids, &action)?
-            };
-            resolved.push((action, tool, site));
+            let site = e::site_for(&document, &self.earthwork.grids, &action)?;
+            let bounds = e::action_window(&self.earthwork.grids[site], &action, false)?;
+            resolved.push(Prepared::Ground {
+                site,
+                bounds,
+                action,
+                tool,
+            });
         }
         if self.tick > 0 {
             self.earthwork.actions_total += resolved.len() as u64;
         }
         let mut out = Vec::with_capacity(actions.len());
-        for (a, tool, site) in &resolved {
-            if let Some(t) = tool {
-                self.earthwork.tools[*t].load.fill(0.);
+        for item in resolved {
+            match item {
+                Prepared::Spill(points, material, moisture) => {
+                    self.spill_grains(&points, material.as_deref(), moisture);
+                    out.push(json!({"grains": points.len()}));
+                }
+                Prepared::Ground {
+                    site,
+                    bounds,
+                    action,
+                    tool,
+                } => {
+                    let outcome = e::apply_window(
+                        &mut self.earthwork.grids[site],
+                        &document.materials,
+                        &action,
+                        bounds,
+                        None,
+                    );
+                    if let Some(t) = tool {
+                        self.earthwork.tools[t].load.fill(0.);
+                    }
+                    out.push(json!({"site": document.sites[site].id, "outcome": outcome}));
+                }
             }
-            if let e::Action::Spill {
-                shape,
-                material,
-                moisture,
-            } = a
-            {
-                let grains = self.spill_grains(shape, material.as_deref(), *moisture)?;
-                out.push(json!({"grains": grains}));
-                continue;
-            }
-            let outcome = e::apply(&mut self.earthwork.grids[*site], &document.materials, a)?;
-            out.push(json!({"site": document.sites[*site].id, "outcome": outcome}));
         }
         Ok(out)
     }
@@ -626,7 +665,11 @@ impl Simulation {
         let mut impulse = 0.;
         for &c in body.colliders() {
             for pair in self.narrow.contact_pairs_with(c) {
-                let other = if pair.collider1 == c { pair.collider2 } else { pair.collider1 };
+                let other = if pair.collider1 == c {
+                    pair.collider2
+                } else {
+                    pair.collider1
+                };
                 if self.colliders.get(other).and_then(|o| o.parent()) != Some(ground) {
                     continue;
                 }
@@ -745,9 +788,11 @@ impl Simulation {
                 None
             };
             let grid = &mut self.earthwork.grids[site];
-            let Ok(outcome) = e::apply(grid, &document.materials, &action) else {
+            let Ok(bounds) = e::action_window(grid, &action, true) else {
                 continue;
             };
+            let room = (def.capacity_m3 - self.earthwork.tools[t].load.iter().sum::<f32>()).max(0.);
+            let outcome = e::apply_window(grid, &document.materials, &action, bounds, Some(room));
             // The work of cutting (resistance × volume) comes out of the
             // body's motion: a force against it, never more than stops it.
             if resistance.is_some()
@@ -773,7 +818,8 @@ impl Simulation {
                     if cut > 0. {
                         work *= (cut - again) / cut;
                     }
-                    work += mass * (again / volume.max(1e-6)) * 9.81 * 0.6 * speed * super::FIXED_DT;
+                    work +=
+                        mass * (again / volume.max(1e-6)) * 9.81 * 0.6 * speed * super::FIXED_DT;
                     state.carried = (outcome.added.values().sum(), outcome.mass_kg);
                 }
                 if work > 0. && speed > 1e-4 {
@@ -886,7 +932,8 @@ impl Simulation {
             let s = &world.stones[i];
             let template = &world.templates[s.template as usize];
             let into = &document.materials[document.material(&rules[rule].material).unwrap()];
-            let volume = template.volume_m3 * into.swell;
+            let volume =
+                template.volume_m3 * world.materials[s.material as usize].density / into.density;
             let p = s.position * unit;
             let grid = &mut self.earthwork.grids[site];
             let radius = (volume.cbrt() * 0.9).max(grid.cell * 0.75);
@@ -899,13 +946,15 @@ impl Simulation {
                     volume,
                 }],
             };
-            if e::apply(grid, &document.materials, &dump).is_ok() {
+            if e::apply(grid, &document.materials, &dump)
+                .is_ok_and(|o| o.spilled == 0. && o.columns > 0)
+            {
+                self.earthwork.absorbed += 1;
                 world.remove_quietly(i, "absorbed");
                 self.earthwork.resting_since.remove(&world.stones[i].id);
             }
         }
-        self.earthwork.absorbed = chosen.len();
-        self.earthwork.absorbed_total += chosen.len() as u64;
+        self.earthwork.absorbed_total += self.earthwork.absorbed as u64;
     }
 
     /// Rebuilds up to `limit` stale chunks: mesh and height-field collider.
@@ -945,7 +994,13 @@ impl Simulation {
                     let mut b = ColliderBuilder::heightfield(matrix, vector![width, 1., depth])
                         .translation(centre)
                         .friction(0.8);
-                    if self.earthwork.document.materials.iter().any(|m| m.friction.is_some()) {
+                    if self
+                        .earthwork
+                        .document
+                        .materials
+                        .iter()
+                        .any(|m| m.friction.is_some())
+                    {
                         // Friction from the material under each contact.
                         b = b.active_hooks(ActiveHooks::MODIFY_SOLVER_CONTACTS);
                     }
@@ -987,10 +1042,7 @@ impl Simulation {
     }
 
     /// Chunks that differ from the document, as remote views receive them.
-    pub(crate) fn earthwork_feed(
-        &self,
-        previous: Option<&e::mirror::Shared>,
-    ) -> e::mirror::Shared {
+    pub(crate) fn earthwork_feed(&self, previous: Option<&e::mirror::Shared>) -> e::mirror::Shared {
         let r = &self.earthwork;
         let empty = e::mirror::Shared::new();
         e::mirror::capture(

@@ -35,8 +35,8 @@ pub const FORCE_VERSION: u32 = 153;
 pub const MAX_SITES: usize = 4;
 pub const MAX_MATERIALS: usize = 32;
 pub const MAX_SITE_LAYERS: usize = 8;
-/// Layers one column holds; more are merged into the thicker neighbour.
-pub const MAX_LAYERS: usize = 8;
+/// Even a saturated column has space for every distinct material.
+pub const MAX_LAYERS: usize = MAX_MATERIALS;
 pub const MAX_CELLS: u32 = 512;
 pub const CHUNK: usize = 32;
 pub const MAX_ACTIONS: usize = 64;
@@ -244,7 +244,7 @@ pub struct Material {
     /// Material this one becomes when fractured (rock to rubble).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub broken: Option<String>,
-    /// Volume gained when fractured into this material (1 none, 1.3 rubble).
+    /// Legacy expansion hint. Explicit densities determine the volume ratio.
     #[serde(default = "one")]
     pub swell: f32,
     #[serde(default = "roughness")]
@@ -675,6 +675,12 @@ pub enum Shape {
 impl Shape {
     /// Points `spacing` apart filling the shape, in a fixed order.
     pub fn lattice(&self, spacing: f32) -> Vec<Vec3> {
+        self.lattice_with_limit(spacing, usize::MAX).unwrap()
+    }
+
+    /// Reserve a spill before editing any grid. Stop at the first grain
+    /// that does not fit, even when the requested shape is very large.
+    pub(crate) fn lattice_with_limit(&self, spacing: f32, room: usize) -> Result<Vec<Vec3>> {
         let c = self.centre();
         let reach = self.reach();
         let steps = (2. * reach / spacing).floor() as i32;
@@ -691,12 +697,17 @@ impl Shape {
                 };
                 let mut y = bottom + 0.5 * spacing;
                 while y <= top {
+                    if out.len() == room {
+                        return Err(invalid(format!(
+                            "Spill exceeds remaining capacity of {room} grains"
+                        )));
+                    }
                     out.push(Vec3::new(x, y, z));
                     y += spacing;
                 }
             }
         }
-        out
+        Ok(out)
     }
 
     fn validate(&self) -> Result<()> {
@@ -1132,94 +1143,110 @@ pub struct Layer {
     pub thickness: f32,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Column {
-    pub count: u8,
-    pub layers: [Layer; MAX_LAYERS],
+    /// The common case (bedrock, subsoil, topsoil and a deposit) stays inline.
+    pub layers: smallvec::SmallVec<[Layer; 4]>,
     /// Top above the floor, metres.
     pub height: f32,
 }
 
 impl Column {
     fn layers(&self) -> &[Layer] {
-        &self.layers[..self.count as usize]
+        &self.layers
     }
+
     fn refresh(&mut self) {
-        let mut n = 0;
-        // Drop empty layers and merge equal neighbours.
-        for i in 0..self.count as usize {
-            let l = self.layers[i];
-            if l.thickness <= 1e-6 {
-                continue;
+        self.layers.retain(|l| l.thickness > 0.);
+        self.layers.dedup_by(|upper, lower| {
+            if upper.material != lower.material {
+                return false;
             }
-            if n > 0 && self.layers[n - 1].material == l.material {
-                self.layers[n - 1].thickness += l.thickness;
-            } else {
-                self.layers[n] = l;
-                n += 1;
-            }
-        }
-        self.count = n as u8;
-        self.height = self.layers().iter().map(|l| l.thickness).sum();
+            lower.thickness += upper.thickness;
+            true
+        });
+        self.height = self.layers.iter().map(|l| l.thickness).sum();
     }
-    /// Adds material on top.
+
     fn add(&mut self, material: u8, thickness: f32) {
         if thickness <= 0. {
             return;
         }
-        let n = self.count as usize;
-        if n > 0 && self.layers[n - 1].material == material {
-            self.layers[n - 1].thickness += thickness;
-        } else {
-            if n == MAX_LAYERS {
-                self.squeeze();
+        self.height += thickness;
+        if let Some(top) = self.layers.last_mut()
+            && top.material == material
+        {
+            top.thickness += thickness;
+            return;
+        }
+        if self.layers.len() == MAX_LAYERS {
+            // Among MAX_MATERIALS + 1 layers there must be a repeat. Fold
+            // the closest pair of the same kind, preserving the new surface.
+            let mut seen = [None; MAX_MATERIALS];
+            let mut pair = (0, MAX_LAYERS + 1);
+            for (i, m) in self
+                .layers
+                .iter()
+                .map(|l| l.material)
+                .chain([material])
+                .enumerate()
+            {
+                if let Some(prev) = seen[m as usize].replace(i)
+                    && i - prev < pair.1 - pair.0
+                {
+                    pair = (prev, i);
+                }
             }
-            let n = self.count as usize;
-            self.layers[n] = Layer {
+            let mut deposit = thickness;
+            if pair.1 == MAX_LAYERS {
+                deposit += self.layers.remove(pair.0).thickness;
+            } else {
+                self.layers[pair.0].thickness += self.layers.remove(pair.1).thickness;
+            }
+            self.layers.push(Layer {
+                material,
+                thickness: deposit,
+            });
+            self.refresh();
+        } else {
+            self.layers.push(Layer {
                 material,
                 thickness,
-            };
-            self.count += 1;
+            });
         }
-        self.height += thickness;
     }
-    /// Makes room for one layer: merges the thinnest layer into the thicker
-    /// of its neighbours.
-    fn squeeze(&mut self) {
-        let n = self.count as usize;
-        let (k, _) = self.layers[..n]
-            .iter()
-            .enumerate()
-            .min_by(|a, b| a.1.thickness.total_cmp(&b.1.thickness))
-            .unwrap();
-        let into = if k == 0 {
-            1
-        } else if k == n - 1 || self.layers[k - 1].thickness >= self.layers[k + 1].thickness {
-            k - 1
-        } else {
-            k + 1
-        };
-        self.layers[into].thickness += self.layers[k].thickness;
-        self.layers[k].thickness = 0.;
-        self.refresh();
-    }
+
     /// Removes from the top down to `floor` (above the column floor), stopping
     /// at a layer harder than `strength`. Adds what was removed to `out`.
     fn cut(&mut self, floor: f32, strength: f32, materials: &[Material], out: &mut [f32]) -> f32 {
+        self.cut_up_to(floor, strength, materials, out, f32::INFINITY)
+    }
+
+    fn cut_up_to(
+        &mut self,
+        floor: f32,
+        strength: f32,
+        materials: &[Material],
+        out: &mut [f32],
+        limit: f32,
+    ) -> f32 {
         let mut removed = 0.;
-        while self.count > 0 && self.height > floor + 1e-6 {
-            let n = self.count as usize - 1;
+        while !self.layers.is_empty() && self.height > floor + 1e-6 && removed < limit {
+            let n = self.layers.len() - 1;
             let l = self.layers[n];
             if materials[l.material as usize].hardness > strength + 1e-6 {
                 break;
             }
-            let take = l.thickness.min(self.height - floor);
+            let take = l.thickness.min(self.height - floor).min(limit - removed);
+            if l.thickness - take == l.thickness {
+                break;
+            }
             out[l.material as usize] += take;
             removed += take;
             self.layers[n].thickness -= take;
             self.height -= take;
-            if self.layers[n].thickness <= 1e-6 {
-                self.count -= 1;
+            if self.layers[n].thickness <= 0. {
+                self.layers.pop();
             }
         }
         if removed > 0. {
@@ -1494,7 +1521,10 @@ impl Grid {
         }
         let i = (((x - self.origin.x) / self.cell) as usize).min(self.nx - 1);
         let k = (((z - self.origin.z) / self.cell) as usize).min(self.nz - 1);
-        self.columns[self.index(i, k)].layers().last().map(|l| l.material)
+        self.columns[self.index(i, k)]
+            .layers()
+            .last()
+            .map(|l| l.material)
     }
     /// Surface height (world Y) at (x, z), bilinear between column centres.
     pub fn height_at(&self, x: f32, z: f32) -> Option<f32> {
@@ -1558,21 +1588,62 @@ impl Outcome {
     }
 }
 
-/// Applies one action to a grid. Thicknesses are tracked per column and
-/// turned into volumes by the cell area.
+/// The only fallible part of applying a validated grid action. The bounds
+/// depend on site dimensions, never on edits earlier in the same batch.
+pub(crate) fn action_window(
+    grid: &Grid,
+    action: &Action,
+    attached: bool,
+) -> Result<(usize, usize, usize, usize)> {
+    let reach = match action {
+        Action::Pour { .. } => return Ok((0, 0, 0, 0)),
+        Action::Dump { radius, .. } => *radius,
+        Action::Push {
+            half_extents: h, ..
+        }
+        | Action::Level {
+            half_extents: h, ..
+        } => {
+            if attached || matches!(action, Action::Push { .. }) {
+                h[0].hypot(h[1] + 2. * grid.cell) + grid.cell
+            } else {
+                h[0].hypot(h[1])
+            }
+        }
+        Action::Dig { shape, .. }
+        | Action::Drain { shape, .. }
+        | Action::Fracture { shape, .. }
+        | Action::Fill { shape, .. } => shape.reach(),
+        Action::Unload { .. } | Action::Spill { .. } => {
+            return Err(invalid("Unload and spill are resolved by the runtime"));
+        }
+    };
+    let w = grid.window(action.point(), reach);
+    if (w.1 - w.0) * (w.3 - w.2) > MAX_ACTION_COLUMNS {
+        return Err(invalid("Earthwork action reaches too many columns"));
+    }
+    Ok(w)
+}
+
 pub fn apply(grid: &mut Grid, materials: &[Material], action: &Action) -> Result<Outcome> {
+    let bounds = action_window(grid, action, false)?;
+    Ok(apply_window(grid, materials, action, bounds, None))
+}
+
+/// An attached tool has a finite receiving volume. A blade must keep
+/// its surplus in the world, while an authoring cut can return it.
+pub(crate) fn apply_window(
+    grid: &mut Grid,
+    materials: &[Material],
+    action: &Action,
+    (x0, x1, z0, z1): (usize, usize, usize, usize),
+    room_m3: Option<f32>,
+) -> Outcome {
     let area = grid.cell * grid.cell;
     let mut removed = vec![0f32; materials.len()];
     let mut added = vec![0f32; materials.len()];
     let mut touched = 0usize;
     let mut spilled = 0f32;
-    let check = |w: (usize, usize, usize, usize)| {
-        if (w.1 - w.0) * (w.3 - w.2) > MAX_ACTION_COLUMNS {
-            Err(invalid("Earthwork action reaches too many columns"))
-        } else {
-            Ok(w)
-        }
-    };
     match action {
         Action::Pour {
             centre,
@@ -1584,24 +1655,23 @@ pub fn apply(grid: &mut Grid, materials: &[Material], action: &Action) -> Result
                 water: water::pour(grid, centre[0], centre[2], *radius, *volume),
                 ..Default::default()
             };
-            return Ok(o);
+            return o;
         }
         Action::Unload { .. } | Action::Spill { .. } => {
-            return Err(invalid("Unload and spill are resolved by the runtime"));
+            unreachable!("action_window only accepts grid actions");
         }
         Action::Drain { shape, .. } => {
-            check(grid.window(shape.centre(), shape.reach()))?;
             let o = Outcome {
                 water: -water::drain(grid, shape),
                 ..Default::default()
             };
-            return Ok(o);
+            return o;
         }
         Action::Dig {
             shape, strength, ..
         } => {
-            let (x0, x1, z0, z1) = check(grid.window(shape.centre(), shape.reach()))?;
-            for k in z0..z1 {
+            let mut remaining = room_m3.unwrap_or(f32::INFINITY) / area;
+            'dig: for k in z0..z1 {
                 for i in x0..x1 {
                     let (x, z) = grid.centre(i, k);
                     let Some((lo, hi)) = shape.span(x, z) else {
@@ -1615,10 +1685,21 @@ pub fn apply(grid: &mut Grid, materials: &[Material], action: &Action) -> Result
                         continue;
                     }
                     let floor = (lo - grid.origin.y).max(0.);
-                    if grid.columns[idx].cut(floor, *strength, materials, &mut removed) > 0. {
+                    let cut = grid.columns[idx].cut_up_to(
+                        floor,
+                        *strength,
+                        materials,
+                        &mut removed,
+                        remaining,
+                    );
+                    if cut > 0. {
+                        remaining -= cut;
                         touched += 1;
                         grid.touch(idx);
                         grid.wake_around(idx);
+                        if remaining <= 0. {
+                            break 'dig;
+                        }
                     }
                 }
             }
@@ -1626,7 +1707,6 @@ pub fn apply(grid: &mut Grid, materials: &[Material], action: &Action) -> Result
         Action::Fracture {
             shape, strength, ..
         } => {
-            let (x0, x1, z0, z1) = check(grid.window(shape.centre(), shape.reach()))?;
             for k in z0..z1 {
                 for i in x0..x1 {
                     let (x, z) = grid.centre(i, k);
@@ -1654,7 +1734,6 @@ pub fn apply(grid: &mut Grid, materials: &[Material], action: &Action) -> Result
             shape, material, ..
         } => {
             let m = materials.iter().position(|x| &x.id == material).unwrap();
-            let (x0, x1, z0, z1) = check(grid.window(shape.centre(), shape.reach()))?;
             for k in z0..z1 {
                 for i in x0..x1 {
                     let (x, z) = grid.centre(i, k);
@@ -1680,8 +1759,7 @@ pub fn apply(grid: &mut Grid, materials: &[Material], action: &Action) -> Result
             ..
         } => {
             let c = Vec3::from(*centre);
-            let (x0, x1, z0, z1) = check(grid.window(c, *radius))?;
-            let disc: Vec<usize> = (z0..z1)
+            let mut disc: Vec<usize> = (z0..z1)
                 .flat_map(|k| (x0..x1).map(move |i| (i, k)))
                 .filter(|&(i, k)| {
                     let (x, z) = grid.centre(i, k);
@@ -1689,6 +1767,14 @@ pub fn apply(grid: &mut Grid, materials: &[Material], action: &Action) -> Result
                 })
                 .map(|(i, k)| grid.index(i, k))
                 .collect();
+            if disc.is_empty()
+                && let Some(idx) = grid.column_at(c.x, c.z)
+            {
+                disc.push(idx);
+            }
+            if load.is_empty() {
+                return Outcome::default();
+            }
             let total: f32 = load.iter().map(|l| l.volume).sum();
             if disc.is_empty() {
                 spilled = total;
@@ -1725,13 +1811,22 @@ pub fn apply(grid: &mut Grid, materials: &[Material], action: &Action) -> Result
             height,
             strength,
             ..
+        }
+        | Action::Level {
+            centre,
+            half_extents,
+            yaw_degrees,
+            height,
+            strength,
+            ..
         } => {
             let c = Vec3::from(*centre);
-            let ahead = 2. * grid.cell;
-            let reach = half_extents[0].hypot(half_extents[1] + ahead) + grid.cell;
-            let (x0, x1, z0, z1) = check(grid.window(c, reach))?;
-            let floor = height - grid.origin.y;
+            let level = matches!(action, Action::Level { .. });
+            let attached = room_m3.is_some();
+            let floor = (height - grid.origin.y).max(0.);
             let mut strip = Vec::new();
+            let mut high = Vec::new();
+            let mut low = Vec::new();
             for k in z0..z1 {
                 for i in x0..x1 {
                     let (x, z) = grid.centre(i, k);
@@ -1741,105 +1836,82 @@ pub fn apply(grid: &mut Grid, materials: &[Material], action: &Action) -> Result
                     }
                     let idx = grid.index(i, k);
                     if local.y.abs() <= half_extents[1] {
-                        if grid.columns[idx].cut(floor.max(0.), *strength, materials, &mut removed)
-                            > 0.
-                        {
-                            touched += 1;
-                            grid.touch(idx);
-                            grid.wake_around(idx);
+                        let deficit = floor - grid.columns[idx].height;
+                        if deficit < 0. {
+                            high.push(idx);
+                        } else if level && deficit > 1e-5 {
+                            low.push((idx, deficit));
                         }
-                    } else if local.y > half_extents[1] && local.y <= half_extents[1] + ahead {
+                    } else if local.y > half_extents[1]
+                        && local.y <= half_extents[1] + 2. * grid.cell
+                    {
                         strip.push(idx);
                     }
                 }
             }
-            // What the blade cut piles up in front of it.
-            if strip.is_empty() {
-                spilled = removed.iter().sum::<f32>() * area;
-            } else {
-                let n = strip.len() as f32;
-                for (m, &t) in removed.iter().enumerate() {
-                    if t > 0. {
-                        for &idx in &strip {
-                            grid.columns[idx].add(m as u8, t / n);
-                        }
-                        added[m] += t;
-                    }
-                }
-                for &idx in &strip {
-                    grid.touch(idx);
-                    grid.wake_around(idx);
-                }
-            }
-        }
-        Action::Level {
-            centre,
-            half_extents,
-            yaw_degrees,
-            height,
-            strength,
-            ..
-        } => {
-            let c = Vec3::from(*centre);
-            let (x0, x1, z0, z1) = check(grid.window(c, half_extents[0].hypot(half_extents[1])))?;
-            let level = height - grid.origin.y;
-            let mut low = Vec::new();
-            for k in z0..z1 {
-                for i in x0..x1 {
-                    let (x, z) = grid.centre(i, k);
-                    let local = turn(Vec2::new(x - c.x, z - c.z), -*yaw_degrees);
-                    if local.x.abs() > half_extents[0] || local.y.abs() > half_extents[1] {
-                        continue;
-                    }
-                    let idx = grid.index(i, k);
-                    let h = grid.columns[idx].height;
-                    if h > level + 1e-5 {
-                        if grid.columns[idx].cut(level.max(0.), *strength, materials, &mut removed)
-                            > 0.
-                        {
-                            touched += 1;
-                            grid.touch(idx);
-                            grid.wake_around(idx);
-                        }
-                    } else if h < level - 1e-5 {
-                        low.push((idx, level - h));
-                    }
-                }
-            }
-            // Fill the low columns from what was cut, in proportion.
+            // At a site boundary with no receiving strip, an attached blade
+            // can move only as much material as fits in the low columns.
             let need: f32 = low.iter().map(|l| l.1).sum();
-            let have: f32 = removed.iter().sum();
-            if need > 0. && have > 0. {
-                let share = (have / need).min(1.);
-                for m in 0..removed.len() {
-                    let part = removed[m] / have;
-                    if part <= 0. {
-                        continue;
-                    }
-                    for &(idx, deficit) in &low {
-                        let t = deficit * share * part;
-                        grid.columns[idx].add(m as u8, t);
-                        added[m] += t;
-                    }
+            let mut room = if attached && strip.is_empty() {
+                need
+            } else {
+                f32::INFINITY
+            };
+            for idx in high {
+                if room <= 0. {
+                    break;
                 }
-                for &(idx, _) in &low {
+                let cut =
+                    grid.columns[idx].cut_up_to(floor, *strength, materials, &mut removed, room);
+                if cut > 0. {
+                    room -= cut;
                     touched += 1;
                     grid.touch(idx);
                     grid.wake_around(idx);
                 }
-                let used = need * share;
-                for r in removed.iter_mut() {
-                    *r -= used * (*r / have);
+            }
+            let have: f32 = removed.iter().sum();
+            if have > 0. {
+                let fill = (need / have).min(1.);
+                for (m, cut) in removed.iter_mut().enumerate() {
+                    if *cut <= 0. {
+                        continue;
+                    }
+                    let used = *cut * fill;
+                    for &(idx, deficit) in &low {
+                        grid.columns[idx].add(m as u8, used * (deficit / need));
+                    }
+                    added[m] += used;
+                    let excess = *cut - used;
+                    if level && !attached {
+                        // Authoring returns the surplus. Contact work below
+                        // uses the gross cut, including redistributed soil.
+                        *cut = excess;
+                    } else if strip.is_empty() {
+                        spilled += excess * area;
+                    } else if excess > 0. {
+                        for &idx in &strip {
+                            grid.columns[idx].add(m as u8, excess / strip.len() as f32);
+                        }
+                        added[m] += excess;
+                    }
                 }
-                // `added` counts what moved inside the footprint; `removed`
-                // what is left over for the tool.
+                touched += low.len();
+                for idx in low.into_iter().map(|(i, _)| i).chain(
+                    strip
+                        .into_iter()
+                        .filter(|_| (!level || attached) && fill < 1.),
+                ) {
+                    grid.touch(idx);
+                    grid.wake_around(idx);
+                }
             }
         }
     }
     let mut outcome = Outcome::from(materials, &removed, &added, area);
     outcome.spilled = spilled;
     outcome.columns = touched;
-    Ok(outcome)
+    outcome
 }
 
 /// Converts the part of the column inside [lo, hi] (above the floor) into
@@ -1856,7 +1928,7 @@ fn fracture(
     if hi <= lo {
         return false;
     }
-    let mut out: Vec<Layer> = Vec::with_capacity(MAX_LAYERS + 2);
+    let mut out: Vec<Layer> = Vec::with_capacity(c.layers.len() + 2);
     let mut bottom = 0.;
     let mut changed = false;
     for l in c.layers() {
@@ -1870,7 +1942,9 @@ fn fracture(
         let (a, b) = (lo.max(bottom), hi.min(top));
         match broken {
             Some(into) if b > a => {
-                let swell = materials[into].swell;
+                // Density is the mass per occupied cubic metre. Swell is
+                // implicit in the two densities, never a second multiplier.
+                let swell = m.density / materials[into].density;
                 out.push(Layer {
                     material: l.material,
                     thickness: a - bottom,
@@ -1894,9 +1968,9 @@ fn fracture(
         return false;
     }
     // Rebuild, merging when the column runs out of layers.
-    c.count = 0;
+    c.layers.clear();
     c.height = 0.;
-    for l in out.into_iter().filter(|l| l.thickness > 1e-6) {
+    for l in out.into_iter().filter(|l| l.thickness > 0.) {
         c.add(l.material, l.thickness);
     }
     c.refresh();
@@ -1932,7 +2006,7 @@ pub fn settle(grid: &mut Grid, slopes: &[f32], budget: usize) -> usize {
 }
 
 fn relax(grid: &mut Grid, index: usize, slopes: &[f32]) {
-    let c = grid.columns[index];
+    let c = &grid.columns[index];
     let Some(top) = c.layers().last().copied() else {
         return;
     };
@@ -1973,14 +2047,13 @@ fn relax(grid: &mut Grid, index: usize, slopes: &[f32]) {
     if amount <= 1e-5 {
         return;
     }
-    let mut column = c;
-    let n = column.count as usize - 1;
+    let column = &mut grid.columns[index];
+    let n = column.layers.len() - 1;
     column.layers[n].thickness -= amount;
     column.height -= amount;
-    if column.layers[n].thickness <= 1e-6 {
-        column.count -= 1;
+    if column.layers[n].thickness <= 0. {
+        column.layers.pop();
     }
-    grid.columns[index] = column;
     grid.touch(index);
     for &(n, e) in &excess[..count] {
         grid.columns[n].add(top.material, amount * e / total);
@@ -1996,7 +2069,7 @@ fn encode_chunk(grid: &Grid, cx: usize, cz: usize) -> String {
     for k in z0..z1 {
         for i in x0..x1 {
             let c = &grid.columns[grid.index(i, k)];
-            bytes.push(c.count);
+            bytes.push(c.layers.len() as u8);
             for l in c.layers() {
                 bytes.push(l.material);
                 bytes.extend_from_slice(&l.thickness.to_le_bytes());
@@ -2096,9 +2169,10 @@ impl Grid {
             for cx in 0..self.chunks_x {
                 if self.changed[cz * self.chunks_x + cx] {
                     let (x0, x1, z0, z1) = chunk_range([self.nx as u32, self.nz as u32], cx, cz);
-                    let heights = pack((z0..z1).flat_map(|k| {
-                        (x0..x1).map(move |i| self.columns[k * self.nx + i].height)
-                    }));
+                    let heights =
+                        pack((z0..z1).flat_map(|k| {
+                            (x0..x1).map(move |i| self.columns[k * self.nx + i].height)
+                        }));
                     chunks.insert(format!("{cx},{cz}"), (encode_chunk(self, cx, cz), heights));
                 }
             }
@@ -2116,10 +2190,7 @@ impl Grid {
                 let (x0, x1, z0, z1) = chunk_range([self.nx as u32, self.nz as u32], cx, cz);
                 let cells = (z0..z1).flat_map(|k| (x0..x1).map(move |i| k * self.nx + i));
                 if cells.clone().any(|c| self.moisture[c] > 0.) {
-                    moisture.insert(
-                        format!("{cx},{cz}"),
-                        pack(cells.map(|c| self.moisture[c])),
-                    );
+                    moisture.insert(format!("{cx},{cz}"), pack(cells.map(|c| self.moisture[c])));
                 }
             }
         }

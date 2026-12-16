@@ -2,7 +2,7 @@
 
 Ground that players and agents can dig, dump, push, level and blast while the
 game runs. An earthwork site is a grid of material columns: each column stores
-up to eight layers (material, thickness) over a fixed floor. Digging removes
+up to eight authored layers (material, thickness) over a fixed floor. Runtime deposits can build up to 32 layers. Digging removes
 layers from the top, dumping adds them, and loose material slides to its angle
 of repose. Meshes and colliders are rebuilt per chunk, only where the ground
 changed. Direction and the steps around it are in the
@@ -21,7 +21,7 @@ and a proposed path to continuous earthmoving.
 
 | Field | Meaning |
 | --- | --- |
-| `materials[]` | `id`, `color` (linear), `density` kg/m³, `repose_degrees` (≥ 89.9: never slides), `hardness` 0..1 (a dig with lower `strength` stops at it), `broken` (material a fracture turns it into), `swell` (volume factor when broken), `roughness`, `resistance_kpa` (scene 153: what a contact tool must press with to cut it, and its work per volume; none is 100; see [Contact tools](#contact-tools)), `friction` (scene 152: bodies on the exposed material use the lower of this and their own friction; none keeps 0.8), `surface` (scene 149: `grain` 0..1, `size_m` 0.02..10, `stones` 0..1; see [Surface detail](#surface-detail)) |
+| `materials[]` | `id`, `color` (linear), `density` kg/m³, `repose_degrees` (≥ 89.9: never slides), `hardness` 0..1 (a dig with lower `strength` stops at it), `broken` (material a fracture turns it into), `swell` (legacy hint, see below), `roughness`, `resistance_kpa` (scene 153: what a contact tool must press with to cut it, and its work per volume; none is 100; see [Contact tools](#contact-tools)), `friction` (scene 152: bodies on the exposed material use the lower of this and their own friction; none keeps 0.8), `surface` (scene 149: `grain` 0..1, `size_m` 0.02..10, `stones` 0..1; see [Surface detail](#surface-detail)) |
 | `sites[]` | `id`, `origin` (corner and floor height), `cell_size` 0.1..4 m, `cells` [x, z] 2..512, `layers[]` bottom first (`material`, `thickness`, optional `noise` amplitude, wavelength, seed, octaves), `walls` (draw strata on the site edges), `chunks` (edited chunks, written by the engine), `water` (water depth of wet chunks, written by the engine) |
 | `settle_budget` | Columns relaxed per tick over all sites (1000..2,000,000, default 40,000) |
 | `chunk_budget` | Chunks remeshed and recollided per tick (default 24) |
@@ -32,8 +32,17 @@ and a proposed path to continuous earthmoving.
 | `tools[]` | Shapes carried by bodies that work the ground as they move. See [Tools](#tools) |
 | `loose` | Loose material (scene 158): what is lifted becomes grains of soil and water. See [Loose material](#loose-material) |
 
-Limits: 4 sites, 32 materials, 8 layers per column, 512×512 cells per site,
+Limits: 4 sites, 32 materials, 8 initial layers, 32 layers per edited column, 512×512 cells per site,
 64 actions per call, 250,000 columns per action.
+
+Fracture and stone absorption conserve the source mass. The volume ratio is
+source density divided by destination density. Set rubble density to intact
+density divided by the intended expansion. The former independent `swell`
+multiplier is still readable but no longer overrides the densities.
+At the edited layer limit, the nearest repeated layers of one material
+coalesce. This preserves composition while approximating the depth order.
+The chunk layout is unchanged. Older readers reject columns over eight
+layers. Use matching builds for multiplayer and saves of these sites.
 
 ## Operations
 
@@ -65,6 +74,13 @@ Actions, each with an optional `site` (default: the site under the shape):
 Shapes: `sphere` (centre, radius), `box` (centre, half_extents, yaw_degrees),
 `cylinder` (centre, radius, half_height).
 
+An action batch reserves grain capacity and tool loads and checks grid bounds
+before editing. Repeated unloads in one batch see an empty tool after the first.
+Unloading transfers every carried material. A small dump between cell centres
+lands on the cell containing the centre. An attached blade leaves surplus in
+a strip ahead, limiting the cut to available fill at a closed site boundary.
+The standalone level action still returns surplus to its caller.
+
 The reply reports removed, added and spilled volume, columns touched and mass
 moved. Before the scene runs (paused at tick 0), an action settles fully and is
 stored in the scene (undo works). Once the scene has run, playing or paused and
@@ -87,7 +103,7 @@ the tick's budget until `bake`; storing it would rebuild the running world
   vertices.
 - **Stones to ground.** With `absorb` rules, granular stones resting over a site
   for `rest_seconds` become a dump of the rule's material with the stone's
-  volume times the material's swell; `max_moving_stones` turns the slowest
+  mass divided by the receiving material's density; `max_moving_stones` turns the slowest
   moving stones near the ground into ground too. Absorbed stones do not wake
   their neighbours.
 
@@ -394,7 +410,7 @@ Release build, Apple M-series, `inspect_performance` and profiled `capture`
 | A crate (150 kg, 0.8 m), a rock (300 kg, 0.3 m radius) and a character dropped in a 2.3 m pond | the crate floats with its centre at the surface, the rock sinks to the bottom, the character floats with 0.57 m of its centre under water (80% submerged) |
 | Scene dynamic boxes (0.8 m) with density 600, 900 and 2600 kg/m³ and none, in a 2.3 m pond | wood settles with its centre 0.02–0.04 m under the surface (0.08 expected), ice 0.36 (0.32), stone on the bottom, the box without density on the surface |
 | A character walking with a blade (`push`, `heading: motion`, bottom at its feet) in six directions | walks 3.7–4.0 m/s every way, as without the tool; with the blade facing a fixed direction it stalled in all but one |
-| A character walking with a dig tool (box 1.0×0.6×1.2 m under its feet), capacity 3 m³ | fills 3.09 m³ in under a second and stops; `unload` returns it, volume conserved |
+| A character walking with a dig tool (box 1.0×0.6×1.2 m under its feet), capacity 3 m³ | historical, before the capacity fix: filled 3.09 m³ in under a second; `unload` returns it, volume conserved |
 | Contact `dig` tool (0.8×0.6 m edge) pressed down by a slider motor at 0.3 m/s into soil of 100 kPa | 80 kN cuts at 0.25 m/s (1.75 m³ in 6 s); 30 kN (63 kPa) does not cut; with 1000 kPa soil 80 kN does not cut |
 | 800 kg four-wheeled machine with a welded 2.6 m blade (contact `push`, cut level at the blade's edge), wheels driven at 2.5 m/s | soil of 20 kPa: the blade rides on it, 1.6 m/s; 5 kPa: cuts and slows from 0.6 to 0.2 m/s as the pile grows; 1 kPa: 0.4–0.8 m/s |
 | 1000 granular stones falling on a site | granular 17.6 ms peak tick; with `absorb` the tick falls to 7 ms by 8 s; with `max_moving_stones: 300` the peak is 5 ms and 0.24 ms by 8 s |
@@ -417,6 +433,5 @@ Release build, Apple M-series, `inspect_performance` and profiled `capture`
   cut are not yet reproduced bit for bit. With no cut in progress it is
   identical. This was so before contact tools.
 - A tool without `contact` works by shape alone: it does not slow its body.
-  A contact tool's work counts what it cuts (a leveller's cut that fills its
-  own low ground costs nothing), and its pressure is taken over the whole
-  footprint.
+  Contact work counts the gross cut including a leveller's own fill.
+  Pressure is taken over the whole footprint.

@@ -534,7 +534,9 @@ impl Simulation {
                     };
                     // Through an edge, soil enters at the edge's speed.
                     let v = match edge {
-                        Some((_, _, inward, advance)) => velocity_at(p) + inward * advance.max(ENTRY_SPEED),
+                        Some((_, _, inward, advance)) => {
+                            velocity_at(p) + inward * advance.max(ENTRY_SPEED)
+                        }
                         None => Vec3::ZERO,
                     };
                     self.earthwork.grains.push(p, v, m as u16, moisture, pore);
@@ -600,42 +602,24 @@ impl Simulation {
         }
     }
 
-    /// Fills a shape with grains (the `spill` action). Returns how many.
-    pub(super) fn spill_grains(
-        &mut self,
-        shape: &e::Shape,
-        material: Option<&str>,
-        moisture: f32,
-    ) -> crate::model::Result<usize> {
-        let Some(settings) = self.earthwork.document.loose else {
-            return Err(crate::model::invalid(
-                "Spill needs `loose` in the earthwork document",
-            ));
-        };
+    /// Commit a spill whose positions and capacity were reserved by act_earthwork.
+    pub(super) fn spill_grains(&mut self, points: &[Vec3], material: Option<&str>, moisture: f32) {
+        let settings = self.earthwork.document.loose.expect("validated spill");
         let kind = match material {
             Some(m) => self.earthwork.document.material(m).unwrap() as u16,
             None => l::WATER,
         };
-        let points = shape.lattice(2. * settings.radius);
-        let room = (settings.capacity as usize).saturating_sub(self.earthwork.grains.len());
-        if points.len() > room {
-            return Err(crate::model::invalid(format!(
-                "Spill makes {} grains; {room} fit under the capacity",
-                points.len()
-            )));
-        }
         // Spilled mud brings the water in its pores (sites with water only).
         let pore = if kind != l::WATER && self.earthwork.document.water.is_some() {
             moisture.clamp(0., 1.) * settings.pore_water * settings.grain_volume()
         } else {
             0.
         };
-        for p in &points {
+        for p in points {
             self.earthwork
                 .grains
                 .push(*p, Vec3::ZERO, kind, moisture.clamp(0., 1.), pore);
         }
-        Ok(points.len())
     }
 
     /// Grains drawn as small spheres: soil in its material's colour, water
