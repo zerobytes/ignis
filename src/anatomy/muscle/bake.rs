@@ -26,12 +26,18 @@ struct Input {
     /// Include bind anchors, lengths, peak section areas and volume estimates.
     #[serde(default)]
     detailed: bool,
+    /// Bundle names for section geometry at the start and peak, in asset metres.
+    #[serde(default)]
+    section_bundles: BTreeSet<String>,
     /// Omit to inspect without editing. Use a new id up to 60 characters.
     publish: Option<adapter::Publish>,
 }
 
 // Keep the two attachments synchronized with the skeleton at every
 // tick. Interior keys share a coarser cadence that includes the peak.
+// Contact can animate previously stationary sections. Six ticks keeps
+// even 76 fully moving bundles within the native document key budget.
+const CONTACT_STEP: usize = 6;
 const STEP: usize = 5;
 const SIDES: usize = 24;
 const PER_ASSET: usize = MAX_BONES / (3 * N);
@@ -39,7 +45,7 @@ const CLIP: &str = "muscle_pose";
 
 impl CommandKind for Tool {
     fn description(&self) -> &str {
-        "Compile torso and arm muscles from a humanoid anatomy.templates recipe. Omit publish to discover ids. Set settings.pose and optionally animate_to. Use detailed to inspect attachments and contraction."
+        "Compile torso and arm muscles from a humanoid anatomy.templates recipe. Omit publish to discover ids. Set settings.pose and optionally animate_to. Use detailed for measurements, settings.contact for neighbouring tissues and section_bundles for cross sections."
     }
     fn schema(&self) -> Value {
         extensions::schema_of::<Input>()
@@ -60,6 +66,13 @@ impl CommandKind for Tool {
         let mut atlas = body.atlas(settings.side, input.recipe.skull_scale);
         settings.validate(&atlas)?;
         atlas.retain(|b| settings.only.is_empty() || settings.only.contains(&b.id));
+        if input
+            .section_bundles
+            .iter()
+            .any(|id| !atlas.iter().any(|b| &b.id == id))
+        {
+            return Err(invalid("Unknown or excluded section bundle"));
+        }
         for bundle in &mut atlas {
             bundle.customize(settings, scale);
         }
@@ -79,19 +92,58 @@ impl CommandKind for Tool {
             })
             .collect();
 
+        // All anatomical neighbours must be available together before
+        // the renderer partitions the atlas into independent rigs.
+        let mut studies = Vec::with_capacity(atlas.len());
+        for bundle in &atlas {
+            let edit = settings.edits.get(&bundle.id).cloned().unwrap_or_default();
+            let bind = bundle.sections(&rest, None, &edit)?;
+            let poses = samples
+                .iter()
+                .map(|s| bundle.sections(s, Some(&bind), &edit))
+                .collect::<Result<Vec<_>>>()?;
+            studies.push((edit, bind, poses));
+        }
+        let mut contacts = json!({});
+        let step = if settings.contact > 0. {
+            for (tick, sample) in samples.iter().enumerate().step_by(CONTACT_STEP) {
+                let mut pose: Vec<_> = studies
+                    .iter()
+                    .map(|(_, _, poses)| poses[tick].clone())
+                    .collect();
+                let summarize = tick == 0 || tick == duration / 2;
+                let summary =
+                    contact::solve(&body, sample, &atlas, settings, scale, &mut pose, summarize)?;
+                if summarize {
+                    contacts[if tick == 0 { "start" } else { "peak" }] = summary;
+                }
+                for ((_, _, poses), shape) in studies.iter_mut().zip(pose) {
+                    poses[tick] = shape;
+                }
+            }
+            CONTACT_STEP
+        } else {
+            STEP
+        };
+        let mut sections = json!({});
         let mut parts = vec![];
         let mut stats = vec![];
         let material = tissue()?;
         for (batch, group) in atlas.chunks(PER_ASSET).enumerate() {
             let name = format!("{id}_m{batch:02}");
             let mut mesh = Batch::default();
-            for bundle in group {
-                let edit = settings.edits.get(&bundle.id).cloned().unwrap_or_default();
-                let bind = bundle.sections(&rest, None, &edit)?;
-                let poses = samples
-                    .iter()
-                    .map(|s| bundle.sections(s, Some(&bind), &edit))
-                    .collect::<Result<Vec<_>>>()?;
+            for (offset, bundle) in group.iter().enumerate() {
+                let (edit, bind, poses) = &studies[batch * PER_ASSET + offset];
+                let peak = if duration == 1 { 0 } else { duration / 2 };
+                if input.section_bundles.contains(&bundle.id) {
+                    let data = |shape: &Shape| {
+                        shape
+                            .rings
+                            .map(|r| json!({"center":r.centre*scale,"u":r.u*scale,"v":r.v*scale}))
+                    };
+                    sections[&bundle.id] =
+                        json!({"start":data(&poses[0]),"peak":data(&poses[peak])});
+                }
                 if input.detailed {
                     let anchor = |point: Anchor| {
                         json!({"joint":body.pivots[point.joint].name,
@@ -108,10 +160,10 @@ impl CommandKind for Tool {
                     };
                     stats.push(json!({"id":bundle.id,"region":bundle.zone,"form":bundle.form,
                         "asset":name,"origin":anchor(bundle.path[0]),"insertion":anchor(bundle.path[3]),
-                        "bind":measures(&bind),"start":measures(&poses[0]),
-                        "peak":measures(&poses[poses.len()/2])}));
+                        "bind":measures(bind),"start":measures(&poses[0]),
+                        "peak":measures(&poses[peak])}));
                 }
-                mesh.add(bundle, &edit, &bind, &poses, scale);
+                mesh.add(bundle, edit, bind, poses, scale, step);
             }
             parts.push(mesh.asset(name, material.clone(), duration as u32)?);
         }
@@ -125,6 +177,12 @@ impl CommandKind for Tool {
             "vertices":parts.iter().map(|a|a.geometry.positions.len()).sum::<usize>(),
             "triangles":parts.iter().map(|a|a.geometry.triangles.len()).sum::<usize>(),
             "position":input.position,"published":input.publish.is_some()});
+        if settings.contact > 0. {
+            report["contact_scores"] = contacts;
+        }
+        if !input.section_bundles.is_empty() {
+            report["sections"] = sections;
+        }
         if input.detailed {
             report["measurements"] = Value::Array(stats);
         }
@@ -154,7 +212,15 @@ fn control(r: Ring, k: usize) -> Vec3 {
 }
 
 impl Batch {
-    fn add(&mut self, b: &Bundle, edit: &Edit, bind: &Shape, poses: &[Shape], scale: f32) {
+    fn add(
+        &mut self,
+        b: &Bundle,
+        edit: &Edit,
+        bind: &Shape,
+        poses: &[Shape],
+        scale: f32,
+        step: usize,
+    ) {
         let start = self.vertices.len() as u32;
         let sides = SIDES as u32;
         let slope = edit
@@ -179,7 +245,7 @@ impl Batch {
                     translation: (control(r, k) * scale).into(),
                     rotation: Quat::IDENTITY.into(),
                 });
-                let cadence = if i == 0 || i == N - 1 { 1 } else { STEP };
+                let cadence = if i == 0 || i == N - 1 { 1 } else { step };
                 let mut keys: Vec<_> = poses
                     .iter()
                     .enumerate()

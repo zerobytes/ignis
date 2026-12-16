@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 mod atlas;
 mod bake;
+mod contact;
 mod sections;
 
 pub(super) use bake::Tool;
@@ -103,6 +104,9 @@ impl Pose {
 #[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, default)]
 struct Edit {
+    /// Contact mobility. Zero makes this bundle a fixed obstacle.
+    #[schemars(range(min = 0, max = 1))]
+    mobility: Option<f32>,
     /// Multiplicative volume, 0.35..2.5.
     volume: Option<f32>,
     /// Width/depth multiplier at constant area, 0.65..1.55.
@@ -125,6 +129,7 @@ struct Edit {
 impl Edit {
     fn validate(&self) -> Result<()> {
         for (name, v, min, max) in [
+            ("mobility", self.mobility, 0., 1.),
             ("volume", self.volume, 0.35, 2.5),
             ("aspect", self.aspect, 0.65, 1.55),
             ("peak", self.peak, 0.25, 0.75),
@@ -157,6 +162,9 @@ impl Edit {
 #[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, default)]
 struct Settings {
+    /// Strength of neighbouring muscle contact. Zero keeps independent paths.
+    #[schemars(range(min = 0, max = 1))]
+    contact: f32,
     build: Build,
     side: Side,
     /// Global volume multiplier, 0.5..1.75.
@@ -173,6 +181,9 @@ struct Settings {
 }
 impl Settings {
     fn validate(&self, bundles: &[Bundle]) -> Result<()> {
+        if !(0.0..=1.).contains(&self.contact) {
+            return Err(invalid("Contact must be in 0..1"));
+        }
         self.pose.validate()?;
         if let Some(p) = self.animate_to {
             p.validate()?;

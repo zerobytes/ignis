@@ -11,6 +11,7 @@ pub(super) struct Ring {
     pub v: Vec3,
 }
 
+#[derive(Clone)]
 pub(super) struct Shape {
     pub rings: [Ring; N],
     path_length: f32,
@@ -129,7 +130,6 @@ impl Bundle {
         let mut areas = [0.; N];
         let mut volume = 0.;
         let mut adjustable = 0.;
-        let mut length = 0.;
         let centres = rings;
 
         for i in 0..N {
@@ -169,7 +169,6 @@ impl Bundle {
             areas[i] = area;
             if i > 0 {
                 let ds = rings[i].centre.distance(rings[i - 1].centre);
-                length += ds;
                 volume += 0.5 * (area + areas[i - 1]) * ds;
                 adjustable += 0.5 * (area * free[i] + areas[i - 1] * free[i - 1]) * ds;
             }
@@ -192,32 +191,42 @@ impl Bundle {
                 ring.v *= factor;
             }
         }
-        let mut peak_area = 0.;
-        let mut belly = 0;
-        volume = 0.;
-        for i in 0..N {
-            areas[i] = PI * rings[i].u.cross(rings[i].v).length();
-            if areas[i] > peak_area {
-                peak_area = areas[i];
-                belly = i;
-            }
-            if i > 0 {
-                volume +=
-                    0.5 * (areas[i] + areas[i - 1]) * rings[i].centre.distance(rings[i - 1].centre);
-            }
-        }
-        Ok(Shape {
+        let mut result = Shape {
             rings,
             path_length,
-            length,
-            volume,
-            peak_area,
-            belly,
-        })
+            length: 0.,
+            volume: 0.,
+            peak_area: 0.,
+            belly: 0,
+        };
+        result.measure();
+        Ok(result)
     }
 }
 
-fn smooth(x: f32) -> f32 {
+impl Shape {
+    pub(super) fn measure(&mut self) {
+        self.length = 0.;
+        self.volume = 0.;
+        self.peak_area = 0.;
+        let mut previous = 0.;
+        for (i, ring) in self.rings.iter().enumerate() {
+            let area = PI * ring.u.cross(ring.v).length();
+            if area > self.peak_area {
+                self.peak_area = area;
+                self.belly = i;
+            }
+            if i > 0 {
+                let ds = ring.centre.distance(self.rings[i - 1].centre);
+                self.length += ds;
+                self.volume += 0.5 * (area + previous) * ds;
+            }
+            previous = area;
+        }
+    }
+}
+
+pub(super) fn smooth(x: f32) -> f32 {
     let t = x.clamp(0., 1.);
     t * t * (3. - 2. * t)
 }

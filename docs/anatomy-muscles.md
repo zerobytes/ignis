@@ -44,6 +44,7 @@ These bounded artistic controls are independent of the walking solver.
 | build | reduced, lean, standard (default), athletic, powerful, bodybuilder |
 | volume | Global volume multiplier from 0.5 to 1.75 |
 | regions | Per-region multipliers from 0.5 to 1.75 keyed by thorax (includes the neck), shoulder, arm and forearm |
+| contact | Neighbour contact strength from 0 (default) to 1 |
 | only | List of bundle names to isolate, empty includes all selected bundles |
 | edits | Per-bundle controls keyed by name including the side suffix |
 | pose, animate_to | raise 0…105, forward −20…90, twist −60…60, curl −15…110 and roll −80…80 |
@@ -118,7 +119,7 @@ follow a smooth distribution of length change over the free belly, with
 a cap at high compression to preserve station order. On the elbow flexors
 the first 25 percent of the path is protected from belly expansion, and
 the middle can bow forward. This is a geometric approximation of support.
-There is no collision constraint between neighbouring bundles.
+Neighbour contact is an optional second stage.
 
 The report gives length along the final section centres in mm, maximum
 sampled area in cm² and the trapezoidal integral of the areas in cm³.
@@ -128,13 +129,59 @@ integral. The reported volume is integrated again after compensation.
 Excessive strain or folded paths can cause a refusal. Overlapping bundles
 are measured separately and the estimates describe authored geometry.
 
+### Neighbour contact
+
+Use [the elbow example](../examples/anatomy-contact.json) with
+`anatomy.muscles`. It keeps the shoulder fixed and uses `settings.contact`
+of 0.85. To compare the same pose without contact, change this value to
+zero. Omission keeps the original deformation. Existing scene clips
+retain the settings they were compiled with.
+
+All included bundles participate together before the mesh is partitioned
+into rigs. The `only` filter therefore changes the contact environment.
+For an individual bundle set `settings.edits.<id>.mobility` in the range
+0 to 1 (default 1). Zero allows the bundle to follow its ordinary pose
+while its neighbours respond to it. To inspect a subset without removing
+any neighbours, pass a list of IDs as top-level `section_bundles`.
+The response field `sections` maps each requested ID to `start` and
+`peak` arrays. Each contains 17 rings in asset metres. A point on a ring
+is `center + u cos(angle) + v sin(angle)`. These two transverse vectors
+can be nonorthogonal after contact. The mesh uses 24 samples per ring.
+
+At each interior key, six simultaneous relaxation passes estimate pressure
+between elliptical sections. For each pair of centres with separation
+direction n, each section contributes its projected support radius
+`sqrt((n·u)² + (n·v)²)`. The positive excess of the two radii over centre
+distance is weighted toward transverse contacts. Nearly coincident centres
+are attenuated because their separation direction is unstable. Pressure is
+smoothed along each path. Responding sections translate in their original
+planes and flatten along the load, expanding across it. The initial planar
+deformation preserves area. A second correction redistributes the change
+in integrated volume due to path bending, targeting the independent pose's
+volume even with partial elasticity. The arm and forearm use joint axes
+to limit inward centre movement. Tendon runs, including both attachment
+rings, and the supported quarter of the elbow flexors are pinned.
+
+`contact_scores.start` and, for clips, `contact_scores.peak` contain
+`before_mm`, `after_mm` and `pairs`. Each pair score is the square root of
+the sum of weighted squared excesses across its station pairs divided by
+17. The total uses all unordered bundle pairs and divides the squared sum
+by 17 times the bundle count before taking the square root. Compare scores
+for the same pose and bundle set. These are directional overlap estimates.
+They do not measure mesh intersection depth or displaced tissue volume.
+Some pair scores may rise as pressure transfers to adjacent bundles.
+
+### Scene representation
+
 Each ring gets three control points enclosing its ellipse. Barycentric
 weights express any ring vertex using those points. Their translations
 reproduce section rotation, motion and expansion at the sampled keys using
 ordinary Ignis skinning. The bake groups at most five bundles per rig
 (255 controls). Controls are distinct from anatomical joints. Skeleton
 and attachment keys follow every tick. Interior sections use five-tick
-spacing including the target at tick 60. Constant tracks store one key.
+spacing with independent paths. Contact uses six-tick spacing to keep a
+bilateral study within the scene key budget even when neighbours begin
+moving. Both cadences include the target at tick 60. Constant tracks store one key.
 Interpolated sections between keys can differ from the sampled volume. The result is editable scene geometry with
 one synchronized clip per asset. Keep these clips in phase. Editing a
 skeleton track after publication does not regenerate muscle keys.
@@ -143,7 +190,7 @@ This is an authoring study. The new shoulder and elbow landmarks are
 specific to this tool. The original skeleton and walk remain available
 through `anatomy.compile`. Current limits include approximate insertions,
 possible interpenetration and exposed bone, simplified shoulder motion,
-no tendon contact solver, no physical force feedback, and no animation
+no exact surface or bone collision, no physical force feedback, and no animation
 retargeting of arbitrary gameplay poses. This representation has a high
 key and mesh cost. Production character LOD and live deformation need
 separate work.
