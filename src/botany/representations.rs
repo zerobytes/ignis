@@ -9,7 +9,9 @@ use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, sync::Arc};
 mod selection;
 pub(crate) use selection::{Air, FarPlant, NearPlant, Selector};
-const MAGIC: &[u8; 8] = b"IGPLANT7";
+const MAGIC: &[u8; 8] = b"IGPLANT8";
+/// IGPLANT7 packages are IGPLANT8 without a card reach (every card 1).
+const MAGIC_7: &[u8; 8] = b"IGPLANT7";
 pub const MAX_BYTES: usize = 512 * 1024 * 1024;
 /// A package's optional near level (`levels[2]`) serves plants up to this
 /// multiple of the geometric level's maximum diameter; larger draws the source.
@@ -57,6 +59,15 @@ pub struct FoliageCard {
     /// RGBA8, `FOLIAGE_CARD_PX` square, mips finest first down to 8 px.
     #[serde(with = "bytes")]
     pub texels: Arc<Vec<u8>>,
+    /// Copies draw this card until this many times the renderer's geometry
+    /// length on screen. Needle shoots keep theirs much longer: the image
+    /// holds needles at the density they have, which their geometry, within
+    /// the plant's vertex budget, cannot.
+    #[serde(default = "one")]
+    pub reach: f32,
+}
+fn one() -> f32 {
+    1.
 }
 pub const FOLIAGE_CARD_PX: u32 = 128;
 pub const FOLIAGE_CARD_MIPS: u32 = 5;
@@ -68,6 +79,8 @@ impl FoliageCard {
         self.texels.len() == Self::mip_bytes().sum::<usize>()
             && self.extent.iter().all(|v| v.is_finite())
             && self.extent.chunks(2).all(|r| r[1] > r[0])
+            && self.reach.is_finite()
+            && (1.0..=16.).contains(&self.reach)
     }
 }
 fn octahedral(n: Vec3) -> [f32; 2] {
@@ -198,6 +211,7 @@ pub fn foliage_card(g: &meshes::Geometry, normals: &[[f32; 3]]) -> FoliageCard {
     FoliageCard {
         extent: [lo.x, hi.x, lo.y, hi.y, lo.z, hi.z],
         texels: Arc::new(texels),
+        reach: 1.,
     }
 }
 #[derive(Clone, Serialize, Deserialize)]
@@ -444,7 +458,7 @@ impl Pack {
         Ok(())
     }
     pub fn inspect(&self) -> serde_json::Value {
-        serde_json::json!({"prefix":self.prefix,"format":"IGPLANT7","automatic":true,"groups":self.groups.len(),"source_triangles":self.source_triangles,"geometric_lod_triangles":self.levels[0].iter().map(|i|self.assets[*i].geometry.triangles.len()).sum::<usize>(),"card_triangles":self.levels[1].iter().map(|i|self.assets[*i].geometry.triangles.len()).sum::<usize>(),"near_triangles":self.levels.get(2).map(|l|l.iter().map(|i|self.assets[*i].geometry.triangles.len()).sum::<usize>()),"near_maximum_diameter_px":self.limits_px[0]*NEAR_FACTOR,"impostor":self.impostor.as_ref().map(|i|serde_json::json!({"layout":"hemi_octahedral","frames":u32::from(i.grid).pow(2),"frame_px":i.frame_px,"cropped_frames":true,"atlas_px":i.atlas_px(),"mips":i.mips,"bytes":i.albedo.len()+i.surface.len()})),"maximum_diameter_px":self.limits_px,"texture_sample_bytes":self.materials.iter().filter_map(|m|m.procedural.as_ref()?.fixed.as_ref()).map(|f|f.samples.len()*std::mem::size_of::<materials::recipe::Sample>()).sum::<usize>(),"foliage":self.foliage.iter().map(|f|serde_json::json!({"triangles":self.assets[f.asset].geometry.triangles.len(),"copies":f.placements.len()})).collect::<Vec<_>>(),"clustered":self.clustered.iter().map(|c|serde_json::json!({"part":c.part,"clusters":c.dag.clusters.len(),"levels":c.dag.levels(),"stored_triangles":c.dag.triangles.len()})).collect::<Vec<_>>(),"preview":self.preview,"warnings":self.warnings,"physics":"source_unchanged","image_error_is_certified":false})
+        serde_json::json!({"prefix":self.prefix,"format":"IGPLANT8","automatic":true,"groups":self.groups.len(),"source_triangles":self.source_triangles,"geometric_lod_triangles":self.levels[0].iter().map(|i|self.assets[*i].geometry.triangles.len()).sum::<usize>(),"card_triangles":self.levels[1].iter().map(|i|self.assets[*i].geometry.triangles.len()).sum::<usize>(),"near_triangles":self.levels.get(2).map(|l|l.iter().map(|i|self.assets[*i].geometry.triangles.len()).sum::<usize>()),"near_maximum_diameter_px":self.limits_px[0]*NEAR_FACTOR,"impostor":self.impostor.as_ref().map(|i|serde_json::json!({"layout":"hemi_octahedral","frames":u32::from(i.grid).pow(2),"frame_px":i.frame_px,"cropped_frames":true,"atlas_px":i.atlas_px(),"mips":i.mips,"bytes":i.albedo.len()+i.surface.len()})),"maximum_diameter_px":self.limits_px,"texture_sample_bytes":self.materials.iter().filter_map(|m|m.procedural.as_ref()?.fixed.as_ref()).map(|f|f.samples.len()*std::mem::size_of::<materials::recipe::Sample>()).sum::<usize>(),"foliage":self.foliage.iter().map(|f|serde_json::json!({"triangles":self.assets[f.asset].geometry.triangles.len(),"copies":f.placements.len()})).collect::<Vec<_>>(),"clustered":self.clustered.iter().map(|c|serde_json::json!({"part":c.part,"clusters":c.dag.clusters.len(),"levels":c.dag.levels(),"stored_triangles":c.dag.triangles.len()})).collect::<Vec<_>>(),"preview":self.preview,"warnings":self.warnings,"physics":"source_unchanged","image_error_is_certified":false})
     }
     pub fn encode(&self) -> Result<Vec<u8>> {
         self.validate()?;
@@ -477,7 +491,7 @@ impl Pack {
         Ok(bytes)
     }
     pub fn decode(bytes: &[u8], doc: &meshes::Document) -> Result<Self> {
-        if bytes.len() < 40 || bytes.len() > MAX_BYTES + 32 || bytes.get(..8) != Some(MAGIC) {
+        if bytes.len() < 40 || bytes.len() > MAX_BYTES + 32 || !matches!(bytes.get(..8), Some(m) if m == MAGIC || m == MAGIC_7) {
             return Err(invalid("Invalid plant package header/size"));
         }
         let end = bytes.len() - 32;
@@ -728,8 +742,8 @@ pub(crate) fn compile_placed(
         let mut a = local.assets[LEAF_PART].clone();
         a.id = format!("{}_plant_leaf_{k}", recipe.prefix);
         a.geometry = Arc::new(t.geometry);
-        let distant_normals = normals(&t.distant);
-        let card = foliage_card(&t.distant, &distant_normals);
+        let card_normals = normals(&t.card);
+        let card = FoliageCard { reach: t.card_reach, ..foliage_card(&t.card, &card_normals) };
         distant.push(t.distant);
         let n = normals(&a.geometry);
         let asset = p.add(a, n);
