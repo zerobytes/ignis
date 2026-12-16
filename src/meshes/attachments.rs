@@ -102,6 +102,63 @@ pub(super) struct Prepared {
     pub(super) worlds: Vec<Mat4>,
     skeletons: Vec<Option<Box<Skeleton>>>,
 }
+/// Worlds and skeletons of a few instances and their parents only.
+pub(super) struct Sparse {
+    worlds: std::collections::HashMap<usize, Mat4>,
+    skeletons: std::collections::HashMap<usize, Skeleton>,
+}
+impl Sparse {
+    pub(super) fn new(
+        document: &Document,
+        hierarchy: &Hierarchy,
+        tick: u64,
+        wanted: impl Iterator<Item = usize>,
+    ) -> Self {
+        let mut chain = std::collections::HashMap::<usize, usize>::new();
+        for index in wanted {
+            let mut cursor = Some(index);
+            while let Some(i) = cursor {
+                if chain.contains_key(&i) {
+                    break;
+                }
+                let mut depth = 0;
+                let mut up = hierarchy.parents[i].map(|(p, _)| p);
+                while let Some(p) = up {
+                    depth += 1;
+                    up = hierarchy.parents[p].map(|(q, _)| q);
+                }
+                chain.insert(i, depth);
+                cursor = hierarchy.parents[i].map(|(p, _)| p);
+            }
+        }
+        let mut order: Vec<_> = chain.into_iter().collect();
+        order.sort_unstable_by_key(|&(i, depth)| (depth, i));
+        let mut out = Self {
+            worlds: Default::default(),
+            skeletons: Default::default(),
+        };
+        for (index, _) in order {
+            let i = &document.instances[index];
+            let asset = &document.assets[hierarchy.assets[index]];
+            if asset.rig.is_some() {
+                out.skeletons.insert(index, skeleton(asset, i, tick));
+            }
+            let local = transform(i.position, i.rotation) * Mat4::from_scale(Vec3::splat(i.scale));
+            let world = hierarchy.parents[index].map_or(local, |(parent, bone)| {
+                let anchor = bone.map_or(Mat4::IDENTITY, |bone| out.skeleton(parent).posed[bone]);
+                out.worlds[&parent] * anchor * local
+            });
+            out.worlds.insert(index, world);
+        }
+        out
+    }
+    pub(super) fn skeleton(&self, index: usize) -> &Skeleton {
+        self.skeletons.get(&index).unwrap_or(&EMPTY)
+    }
+    pub(super) fn world(&self, index: usize) -> Mat4 {
+        self.worlds[&index]
+    }
+}
 impl Prepared {
     pub(super) fn skeleton(&self, index: usize) -> &Skeleton {
         self.skeletons[index].as_deref().unwrap_or(&EMPTY)

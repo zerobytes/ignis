@@ -1269,6 +1269,7 @@ pub(crate) fn lod_pack(
         source,
         center: [0., m.shape.height * 0.5, 0.],
         hysteresis: 0.1,
+        clusters: None,
         levels,
     };
     pack.validate()?;

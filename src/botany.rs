@@ -24,6 +24,7 @@ pub mod lifecycle;
 pub mod seasons;
 pub mod lod;
 pub mod representations;
+pub mod source_levels;
 pub mod moss_layer;
 pub mod moss_habitat;
 pub mod moss_world;
@@ -132,6 +133,28 @@ pub enum Outline {
     Strip {
         base_power: f64,
         tip_power: f64,
+    },
+    /// A conifer shoot: the organ's path is the green shoot and it carries
+    /// fascicles of needles. The blade's width is one needle's length and its
+    /// thickness the needle's diameter.
+    Needles {
+        /// Needles bound in one fascicle (1 for spruce/fir-like single needles).
+        per_fascicle: u8,
+        /// Distance between fascicles along the shoot, in metres.
+        spacing_m: f64,
+        /// Shoot fraction where needles start; older wood below is bare.
+        start: f64,
+        /// Angle between a needle and the shoot, in radians.
+        angle_radians: f64,
+        /// Spread of the needles of one fascicle around its axis, in radians.
+        spread_radians: f64,
+        /// Downward sag of a needle's tip as a share of its length.
+        droop: f64,
+        /// Share of the needles' reach filled by a solid, toothed foliage
+        /// core (two crossed strips along the shoot). A real shoot carries
+        /// far more needles than a game can draw; the core keeps its mass.
+        #[serde(default)]
+        core: f64,
     },
     Palmate {
         tips: u8,
@@ -310,7 +333,13 @@ pub enum Operation {
     SetRepresentationPolicy {prefix: String, maximum_diameter_px:[f32;4]},
     InspectRepresentations { prefix: String },
     PrepareRepresentations { prefix: String },
+    /// Gives Horizon generator-made levels for plants the scene holds as
+    /// plain meshes baked from these `.ignis-botany` sources.
+    PrepareSourceLevels { sources: Vec<String> },
     PreviewRepresentation { prefix: String, level: Option<u8> },
+    /// Write a plant's octahedral image atlas (finest mip) as PNG: colour and
+    /// coverage to `path`, surface normals beside it as `<path>_normal.png`.
+    ExportImpostorAtlas { prefix: String, path: String },
     ClearWorldMoss { #[serde(default)] prefixes:Vec<String> },
     SetWorldMossEnvironment { #[serde(default)] prefixes:Vec<String>, environment:moss_world::Environment },
     PrepareWorldMoss { #[serde(default)] targets:Vec<moss_world::Target> },
@@ -725,6 +754,24 @@ impl Outline {
                 base_power,
                 tip_power,
             } => finite(&[*base_power, *tip_power]) && *base_power > 0. && *tip_power > 0.,
+            Self::Needles {
+                per_fascicle,
+                spacing_m,
+                start,
+                angle_radians,
+                spread_radians,
+                droop,
+                core,
+            } => {
+                (1..=8).contains(per_fascicle)
+                    && finite(&[*spacing_m, *start, *angle_radians, *spread_radians, *droop, *core])
+                    && (0. ..=1.).contains(core)
+                    && (0.0005..=0.2).contains(spacing_m)
+                    && (0. ..0.95).contains(start)
+                    && (0.05..=1.5).contains(angle_radians)
+                    && (0. ..=1.).contains(spread_radians)
+                    && (-0.5..=0.5).contains(droop)
+            }
             Self::Palmate {
                 tips,
                 spread,

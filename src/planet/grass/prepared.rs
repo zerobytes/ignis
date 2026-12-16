@@ -121,6 +121,15 @@ pub fn load_project(root: &Path, config: &str, manifest: &str) -> Result<Option<
 }
 
 fn key(config: Config, source: [u8; 32]) -> Result<[u8; 32]> {
+    // Tufts only shade the field; templates stay valid across their edits.
+    let config = Config {
+        clumps: None,
+        blade_light: None,
+        geometry_fade_meters: None,
+        shadow_meters: None,
+        gust_waves: None,
+        ..config
+    };
     let mut digest = ring::digest::Context::new(&ring::digest::SHA256);
     digest.update(env!("IGNIS_BUILD_ID").as_bytes());
     digest.update(&source);
@@ -134,11 +143,20 @@ fn key(config: Config, source: [u8; 32]) -> Result<[u8; 32]> {
             "IGNIS_HORIZON_GRASS_COARSE",
             config.rendering.sampled_support,
         ),
+        (
+            "IGNIS_HORIZON_GRASS_GENERATED",
+            config.rendering.generated_levels,
+        ),
     ] {
         digest.update(&[u8::from(
             enabled || std::env::var(name).is_ok_and(|v| v == "1"),
         )]);
     }
+    digest.update(
+        std::env::var("IGNIS_HORIZON_GRASS_DENSITY")
+            .unwrap_or_default()
+            .as_bytes(),
+    );
     Ok(digest.finish().as_ref().try_into().unwrap())
 }
 
@@ -155,7 +173,7 @@ pub fn prepare(config: Config, sources: &[Source]) -> Result<Vec<u8>> {
         color: config.color,
         continuous: Some(Continuous {
             plant_mask: None,
-            thresholds: [0.01, 0.022, 0.05, 0.12, 0.3],
+            thresholds: config.rendering.thresholds(),
             blend: 0.25,
             blade_width: config.blade_width_meters,
             blade_height: config.stalk_height_meters[1],
