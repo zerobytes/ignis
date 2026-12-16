@@ -2,6 +2,7 @@
 //! reference frame (+Y up, -Z forward). Only the adapter knows scene assets.
 mod adapter;
 mod axial;
+mod hand;
 mod head;
 pub use head::Head;
 mod limbs;

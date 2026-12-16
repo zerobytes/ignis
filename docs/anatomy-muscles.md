@@ -153,8 +153,9 @@ The atlas identifies individual heads, subdivisions and grouped compartments
 separately. The upper atlas on each side has 38 bundles including three portions of the
 pectoralis major, three portions of the deltoid, four rotator cuff muscles,
 two heads of the biceps and three heads of the triceps. Bundle counts are not counts of distinct anatomical muscles.
-Each path has an origin, two routing controls and an insertion in bone
-space. An initial cubic path is sampled over 64 intervals. For the biceps
+Most paths have an origin, two routing controls and an insertion in bone
+space. The compiler samples the initial curve over 64 intervals.
+[Digital tendons](#hand-motion) have additional guides. For the biceps
 heads and brachialis, the proximal route follows the upper arm and blends
 into the forearm-driven insertion. A transported frame orients 17 elliptical
 sections. Colour and relief follow a material chart made with the general
@@ -349,8 +350,8 @@ fixed, so a knee bend can lift the feet. Poses do not solve ground contact,
 balance, or skeletal self-collision. Extreme combined poses may be rejected.
 Use `anatomy.compile` for the separate terrain-aware skeleton walk.
 
-In full-body mode, four primary bundles share each rig. Auxiliary strips
-fit the remaining carrier budget by drawing alternate rings (9 of 17,
+The compiler packs the largest bundles first and shares joint carriers
+within each rig. Auxiliary strips draw alternate rings (9 of 17,
 including both attachments). Contact, tissue compilation and the section
 report use all 17. This leaves the 256 bone limit per rig and 64 clip
 limit per scene unchanged. Joint carriers transmit
@@ -363,6 +364,54 @@ interior controls. If necessary, both limits rise together to at most
 six times these values. Each candidate uses the original samples. These bounds apply
 to the sampled keys only. Broad compound motion can still exceed the
 scene's key limit. Isolate a side or request a smaller motion in that case.
+
+### Hand motion
+
+Send [this pinch](../examples/anatomy-hand.json) to `anatomy.muscles`.
+Set `settings.full_body` and supply `hand` inside `pose` or `animate_to`.
+The same values mirror across the selected sides. The compiler resolves
+missing controls at each endpoint before interpolating the pose.
+
+| Field | Range | Effect |
+| --- | --- | --- |
+| `grip` outside `hand` | 0…48 | Shared closure, 48 gives a fist |
+| `hand.finger_curl` | Four values 0…1 | Index, middle, ring, little. Overrides `grip / 48` for these digits |
+| `hand.spread` | −3…18° | Fan around the middle ray, diminishing with flexion |
+| `hand.opposition` | 0…1 | Move the thumb across the palm. Defaults to `grip / 48` |
+| `hand.pinch` | 0…1 | Blend the index into a pinch and target its pad with the thumb |
+| `hand.wrist_flex` | −55…55° | Extension to palmar flexion |
+| `hand.deviation` | −25…15° | Little finger side to thumb side |
+
+The [carpal bones](https://www.ncbi.nlm.nih.gov/sites/books/NBK538240/?report=classic)
+move in two rows. The wrist and midcarpal pivots share the wrist angles.
+The five `fore_<side>_digit_<ray>_1` pivots locate the metacarpal bases,
+numbered from thumb to little finger. Following pivots carry the proximal,
+middle and distal phalanges, with no middle phalanx on the thumb. The
+ulnar metacarpals cup as the fingers close. The thumb uses a three-link
+arc fitted to its bind lengths. Pinch uses the posed index tip plus an
+estimated pad offset scaled with the hand. All joint angles, the timing
+of distal flexion and the pad offset are authored approximations.
+
+Each hand has 19 intrinsic muscle bundles including the two heads of
+the adductor, four dorsal and three palmar interossei and four lumbricals.
+The names `thenar` and `hypothenar` now refer to the abductor in each
+group. See [intrinsic compartments](https://www.ncbi.nlm.nih.gov/books/NBK539810/).
+Another 26 paths represent [digital tendons and their branches](https://www.ncbi.nlm.nih.gov/books/NBK570159/).
+The superficial flexor divides around the deep flexor. The dorsal expansion
+uses a central slip and two lateral bands. Branches share portions of
+their routes. The forearm ends are grouped by function. Five additional
+runs carry the wrist tendons and proximal palmar fascia into the hand.
+
+Each [pulley](https://pmc.ncbi.nlm.nih.gov/articles/PMC11558498/) is
+approximated by guides attached to successive bones. A quadratic spline
+rounds the bends. Guided paths keep their cross sections as the exposed
+length changes, so the bake needs one rigid frame per ring. These frames
+share the wrist transform. Clip reduction includes both the translation
+error and the rotation error at the outer radius of the ring. The guides
+take precedence over transverse contact, mobility, contraction and volume
+compensation on those paths. These are kinematic gestures. The solver
+does not simulate tendon forces, individual carpal sliding, pad contact
+or a grasp constrained by a held object.
 
 ### Rectus abdominis and regional layers
 
@@ -571,7 +620,7 @@ uppermost left oblique, pass this object in `settings.edits`.
 
 ### Thoracic and cranial studies
 
-The complete bilateral atlas has 286 geometric bundles. This includes
+The complete bilateral atlas has 354 geometric bundles. This includes
 11 intercostal strips per side. Each follows the space between two
 consecutive rib curves, with shorter coverage near the floating ends.
 The long direction of a strip is the gap it fills. Oblique material grain
@@ -735,7 +784,9 @@ The surface component connected to the crown is retained. Shallow brow,
 eyelid, nose and lip details are applied in the skull frame. Dual cell
 vertices share indexed quads. Near the wrists, a local subdivision splits
 edges shared by the hand triangles before diffusion. Diffusion smooths
-positions and spreads ownership over four controls per vertex. The palm
+positions and spreads ownership over four controls per vertex. The thumb
+web and palm combine these weights with distance-based influences from
+the metacarpals and proximal phalanges. The palm
 arch and metacarpal heads follow the wrist frame. Each finger uses its
 phalanges to place tapered tips, pads and creases. These surface details
 do not add new joints or change the resolution of the underlying field. Skeletal motion, belly offsets

@@ -324,6 +324,9 @@ pub(super) fn solve(
             break;
         }
         for i in 0..shapes.len() {
+            if !atlas[i].route.is_empty() {
+                continue;
+            }
             relax(
                 &mut shapes[i],
                 &reference[i],

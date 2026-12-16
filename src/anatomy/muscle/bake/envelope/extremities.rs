@@ -23,15 +23,15 @@ pub(super) fn radius(finger: usize, station: f32) -> f32 {
 // the base of the thumb. The dorsal surface stays close to the bones.
 pub(super) fn palm(x: f32, y: f32, z: f32) -> f32 {
     let t = smooth((y - 4.) / 35.);
-    let offset = 3. + 6.5 * t;
+    let offset = 1. + 2. * t;
     let u = (x - offset) / (17. + 6. * t);
-    let mid = -2. - 8. * t + (x - offset) * 0.18 * t;
+    let mid = -2. - 5. * t - 0.005 * (x - offset).powi(2) * t;
     let v = (z - mid) / (13. - 4.4 * t);
     let a = u * u;
     let b = v * v;
     let slab = (1. - (a + b - 0.97 * a * b / (a + b + 0.0001)).sqrt()) * 11.;
     let thumb = (1.
-        - (((x + 10.) / 10.).powi(2) + ((y - 25.) / 21.).powi(2) + ((z + 14.) / 11.).powi(2))
+        - (((x - 16.) / 10.).powi(2) + ((y - 25.) / 21.).powi(2) + ((z + 14.) / 11.).powi(2))
             .sqrt())
         * 10.;
     super::contour::union(slab, thumb, 5.)
@@ -93,21 +93,82 @@ pub(super) fn refine(
     region
 }
 
-pub(super) fn finish(mesh: &mut Geometry, body: &Body, input: &Input, env: &Envelope) {
+pub(super) fn finish(
+    mesh: &mut Geometry,
+    weights: &mut [Weight],
+    body: &Body,
+    input: &Input,
+    env: &Envelope,
+) -> Result<()> {
     let size = input.recipe.hand_scale;
     let scale = input.recipe.scale_m;
     let cushion = (env.thickness("hand") * 0.18).min(0.0012);
     for arm in &body.arms {
         let wrist = body.at(arm.wrist);
         let segments: Vec<_> = body.digits.iter().filter(|p| p.base == arm.wrist).collect();
-        for v in &mut mesh.positions {
+        let rays: Vec<_> = segments
+            .iter()
+            .filter(|p| p.segment == 1)
+            .map(|seg| {
+                let met = body.pivots[seg.joint].parent.unwrap();
+                (met, body.at(met), body.at(seg.joint), seg.end)
+            })
+            .collect();
+        let carpus = body.pivots[rays[0].0].parent.unwrap();
+        for (v, weight) in mesh.positions.iter_mut().zip(weights.iter_mut()) {
             let p = Vec3::from(*v) / scale;
             let d = (p - wrist) / size;
             if d.x.abs() > 0.053 || d.z.abs() > 0.075 || !(-0.118..0.0).contains(&d.y) {
                 continue;
             }
+            // Diffusion alone can carry a small patch of the thumb web
+            // with a neighbouring digit. Bind the palm to the five actual
+            // rays, then fade to the original weights beyond the knuckles.
+            let down = -d.y;
+            let mix = smooth((down - 0.003) / 0.014) * smooth((0.065 - down) / 0.009);
+            if mix > 0. {
+                let mut blend = [0.; MAX_BONES];
+                for (j, w) in weight.influences() {
+                    blend[j as usize] += ((1. - mix) * w) as f64;
+                }
+                let mut contributions = Vec::with_capacity(5);
+                let mut total = 0.;
+                for &(met, a, b, c) in &rays {
+                    let project = |a: Vec3, b: Vec3| {
+                        ((p - a).dot(b - a) / (b - a).length_squared()).clamp(0., 1.)
+                    };
+                    let t = project(a, b);
+                    let u = project(b, c);
+                    let distance = p.distance(a.lerp(b, t)).min(p.distance(b.lerp(c, u))) / size;
+                    let is_thumb = met == rays[0].0;
+                    // Keep the first web attached to both rays. Below the
+                    // web the thumb has its own chain, including its IP.
+                    let width = if is_thumb { 0.008 } else { 0.005 };
+                    let amount = 1. / (1. + (distance / width).powi(2)).powi(3);
+                    let proximal =
+                        smooth(((p - b).dot((c - a).normalize()) / size + 0.008) / 0.015);
+                    let tip = if is_thumb {
+                        smooth(((p - c).dot((c - b).normalize()) / size + 0.006) / 0.012)
+                    } else {
+                        0.
+                    };
+                    let base = smooth((t + 0.17) / 0.67);
+                    contributions.push((met, amount, base, proximal, tip));
+                    total += amount;
+                }
+                for (met, amount, base, proximal, tip) in contributions {
+                    let w = (amount * mix / total) as f64;
+                    blend[carpus] += w * (1. - base) as f64;
+                    blend[met] += w * (base * (1. - proximal)) as f64;
+                    blend[met + 1] += w * (base * proximal * (1. - tip)) as f64;
+                    if tip > 0. {
+                        blend[met + 2] += w * (base * proximal * tip) as f64;
+                    }
+                }
+                *weight = Weight::from_sums(&blend)?;
+            }
             // Four metacarpal heads and the longitudinal dorsal tendons.
-            let lateral = d.x * arm.side - 0.009;
+            let lateral = d.x * arm.side - 0.003;
             let palm = smooth((-d.z - 0.009) / 0.007);
             let hollow = bell(lateral / 0.012) * bell((d.y + 0.025) / 0.014);
             let fold = bell((d.y + 0.034 - lateral * 0.19) / 0.0017) * bell(lateral / 0.016);
@@ -121,7 +182,7 @@ pub(super) fn finish(mesh: &mut Geometry, body: &Body, input: &Input, env: &Enve
                     let facing = smooth((q.z - 0.001) / 0.005);
                     let head = bell(q.x / 0.005) * bell(q.y / 0.006);
                     let ridge =
-                        bell((q.x + q.y * (seg.finger as f32 - 3.) * 0.11 * arm.side) / 0.0029)
+                        bell((q.x - q.y * (seg.finger as f32 - 2.5) * 0.12 * arm.side) / 0.0029)
                             * bell((q.y - 0.015) / 0.014);
                     relief += facing * (0.00165 * head + 0.00085 * ridge);
                 }
@@ -157,4 +218,5 @@ pub(super) fn finish(mesh: &mut Geometry, body: &Body, input: &Input, env: &Enve
             *v = ((p + size * (correction + Vec3::Z * relief)) * scale).into();
         }
     }
+    Ok(())
 }

@@ -68,6 +68,8 @@ For humanoids, `hand_scale` (0.90…1.45, default 1) scales palm, joints,
 digits and their supporting anatomy about the wrist. `arm_clearance`
 (0…0.045, default 0) moves the elbow and wrist laterally by a fraction
 of reference height, changing upper arm length and resting direction.
+For wrist motion, opposition and individual finger controls, see
+[hand motion](anatomy-muscles.md#hand-motion).
 Quadrupeds use the defaults. For complete body recipes see
 [body types](anatomy-muscles.md#body-types).
 

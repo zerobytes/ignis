@@ -2,6 +2,7 @@
 //! carried by its own joint, including intermediate points on curved paths.
 use super::*;
 use Form::*;
+mod hand;
 
 struct Atlas<'a> {
     out: &'a mut Vec<Bundle>,
@@ -46,6 +47,7 @@ impl Atlas<'_> {
             sheet: None,
             interspace: None,
             ankle_guide: None,
+            route: vec![],
             waist_bend: 0.,
             dorsal_reach: 0.,
             development: 0.,
@@ -83,14 +85,8 @@ impl Body {
             bend(leg.end, pose.ankle);
             let suffix = if arm.side > 0. { "left" } else { "right" };
             for i in 1..=5 {
-                let hand = self.landmark(&format!("fore_{suffix}_digit_{i}_1"));
                 let foot = self.landmark(&format!("hind_{suffix}_digit_{i}_1"));
                 bend(foot + 1, pose.toes);
-                bend(hand + 1, pose.grip * if i == 1 { 0.45 } else { 1. });
-                bend(hand + 2, pose.grip * 0.82);
-                if i != 1 {
-                    bend(hand + 3, pose.grip * 0.42);
-                }
             }
         }
     }
@@ -1046,75 +1042,6 @@ impl Body {
 }
 
 impl Body {
-    fn hand(&self, a: &mut Atlas, arm: &Arm, scale: f32) {
-        let begin = a.out.len();
-        a.zone = "hand";
-        let x = Vec3::X * a.side;
-        let z = Vec3::Z;
-        let h = arm.wrist;
-        let w = self.at(h);
-        let palm = |dx, dy, dz| anchor(h, w + (x * dx + Vec3::Y * dy + z * dz) * scale);
-        for i in 1..=5 {
-            let first = self.landmark(&format!("fore_{}_digit_{i}_1", a.suffix));
-            let tip = first + if i == 1 { 2 } else { 3 };
-            let dx = (i as f32 - 3.) * 0.0105 + 0.006;
-            let base = self.at(first + 1);
-            let (x, z) = (x * scale, z * scale);
-            if i == 1 || i == 5 {
-                let d = if i == 1 { -1. } else { 1. };
-                a.add(
-                    if i == 1 { "thenar" } else { "hypothenar" },
-                    Pennate,
-                    [
-                        palm(d * 0.006, -0.007, -0.006),
-                        palm(dx * 0.82, -0.021, -0.014),
-                        anchor(first, base - z * 0.006 - x * d * 0.003),
-                        anchor(first + 1, base - z * 0.006),
-                    ],
-                    x,
-                    [0.009, 0.006],
-                    0.42,
-                    [0.09, 0.09],
-                );
-            }
-            if i > 1 {
-                a.add(
-                    &format!("interosseous_{}", i - 1),
-                    Pennate,
-                    [
-                        palm(dx * 0.58, -0.015, -0.006),
-                        palm(dx - 0.004, -0.025, -0.011),
-                        anchor(first, base + x * (-0.005) + Vec3::Y * (0.011 * scale)),
-                        anchor(first + 1, base - x * 0.003),
-                    ],
-                    x,
-                    [0.005, 0.005],
-                    0.55,
-                    [0.05, 0.14],
-                );
-            }
-            for (name, d) in [("flexor", -1.), ("extensor", 1.)] {
-                a.add(
-                    &format!("finger_{name}_{i}"),
-                    Tendon,
-                    [
-                        palm(dx * 0.45, -0.003, -0.004 + 0.010 * d),
-                        anchor(first, base + Vec3::Y * (0.014 * scale) + z * 0.009 * d),
-                        anchor(first + 1, self.at(first + 2) + z * 0.006 * d),
-                        anchor(tip, self.at(tip) + z * 0.003 * d),
-                    ],
-                    x,
-                    [0.0024, 0.0016],
-                    0.37,
-                    [0.22, 0.32],
-                );
-            }
-        }
-        for bundle in &mut a.out[begin..] {
-            bundle.radii = bundle.radii.map(|radius| radius * scale);
-        }
-    }
-
     fn face(&self, a: &mut Atlas, recipe: &Recipe) {
         let scale = recipe.skull_scale;
         let x = Vec3::X * a.side;

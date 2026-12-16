@@ -160,7 +160,11 @@ impl Body {
         let vertices = self.shape.positions.len();
         let joints = self.pivots.len();
         let spans = self.digits.len();
-        self.digits(end, side, s, h, true, g);
+        if h {
+            self.hand_bones(end, side, s, g);
+        } else {
+            self.digits(end, side, s, false, true, g);
+        }
         // Scale the complete articulated hand in the same bind frame.
         if h && r.hand_scale != 1. {
             let map = |p: Vec3| wrist + (p - wrist) * r.hand_scale;
@@ -178,12 +182,9 @@ impl Body {
 
     fn digits(&mut self, base: Joint, side: &str, s: f32, h: bool, front: bool, g: f32) {
         let a = self.at(base);
-        let hand = h && front;
         let name = if front { "fore" } else { "hind" };
         let w = if h { 0.0031 } else { 0.0085 } * g;
-        let palm = if hand {
-            a + vec3(0.006 * s, -0.012, -0.004)
-        } else if h {
+        let palm = if h {
             vec3(a.x, 0.021, 0.017)
         } else {
             vec3(a.x, 0.036, a.z - 0.047)
@@ -194,9 +195,7 @@ impl Body {
         self.shape.oval(
             base,
             palm,
-            if hand {
-                vec3(0.017, 0.012, 0.009)
-            } else if h {
+            if h {
                 vec3(0.016, 0.019, 0.025)
             } else {
                 vec3(0.037, 0.025, 0.038)
@@ -218,32 +217,15 @@ impl Body {
             let spread = f as f32 - (count - 1) as f32 * 0.5;
             let lateral = spread * s;
             let thumb = h && f == 0;
-            let knuckle = if hand {
-                palm + vec3(
-                    lateral * 0.0105,
-                    -if thumb {
-                        0.019
-                    } else {
-                        [0., 0.041, 0.043, 0.041, 0.036][f]
-                    },
-                    -0.008 + spread * 0.003,
-                )
-            } else {
-                palm + vec3(
+            let knuckle = palm
+                + vec3(
                     lateral * if h { 0.0105 } else { 0.022 },
                     if h { -0.011 } else { -0.017 },
                     if h { -0.068 } else { -0.055 } + spread.abs() * 0.004,
-                )
-            };
+                );
             let mut prev = base;
             let mut start = palm + Vec3::X * lateral * w * 1.9;
-            let length = if hand {
-                [0.034, 0.044, 0.048, 0.045, 0.035][f]
-            } else if h {
-                0.035 - 0.003 * f as f32
-            } else {
-                0.058
-            };
+            let length = if h { 0.035 - 0.003 * f as f32 } else { 0.058 };
             let mut end = knuckle;
             for i in 0..if thumb { 3 } else { 4 } {
                 let j = self.joint(
@@ -294,19 +276,7 @@ impl Body {
                 } else {
                     [0.46, 0.31, 0.23, 0.][i]
                 };
-                let direction = if hand {
-                    vec3(
-                        if thumb { -0.54 * s } else { lateral * 0.078 },
-                        -1.,
-                        if thumb {
-                            -0.45 - i as f32 * 0.11
-                        } else {
-                            -0.16 - i as f32 * (0.19 + 0.05 * spread)
-                        },
-                    )
-                } else {
-                    vec3(lateral * 0.07, -0.11, -1.)
-                };
+                let direction = vec3(lateral * 0.07, -0.11, -1.);
                 end = start + direction.normalize() * length * fraction;
             }
         }

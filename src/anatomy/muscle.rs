@@ -9,6 +9,8 @@ mod atlas;
 mod bake;
 mod body;
 mod contact;
+mod dexterity;
+use dexterity::HandPose;
 mod sections;
 
 pub(super) use bake::Tool;
@@ -92,6 +94,8 @@ struct Pose {
     /// Full atlas. Finger flexion.
     #[schemars(range(min = 0, max = 48))]
     grip: f32,
+    /// Full atlas. Optional finger and wrist controls.
+    hand: HandPose,
     /// Full atlas. Neck flexion.
     #[schemars(range(min=-15,max=20))]
     nod: f32,
@@ -102,6 +106,7 @@ struct Pose {
 
 impl Pose {
     fn validate(self, full: bool) -> Result<()> {
+        self.hand.validate(full)?;
         if !full
             && [
                 self.spine, self.hip, self.knee, self.ankle, self.toes, self.grip, self.nod,
@@ -147,6 +152,7 @@ impl Pose {
             ankle: mix(self.ankle, b.ankle),
             toes: mix(self.toes, b.toes),
             grip: mix(self.grip, b.grip),
+            hand: HandPose::blend(self, b, t),
             nod: mix(self.nod, b.nod),
             jaw: mix(self.jaw, b.jaw),
         }
@@ -394,12 +400,13 @@ struct Bundle {
     form: Form,
     path: [Anchor; 4],
     across: Vec3,
-    // Short auxiliary slips share a rig with four primary bundles.
+    // Short auxiliary slips use alternate mesh rings.
     auxiliary: bool,
     sheet: Option<architecture::Sheet>,
     interspace: Option<[ribs::Rib; 2]>,
     // Distal turn for the long tendons that cross the ankle.
     ankle_guide: Option<[Anchor; 2]>,
+    route: Vec<Anchor>,
     // Signed lateral excursions in the local anatomical frame.
     waist_bend: f32,
     dorsal_reach: f32,
@@ -454,8 +461,11 @@ impl Body {
                 (blade, girdle),
                 (upper, girdle.inverse() * arm),
                 (lower, elbow),
-                (wrist, roll),
+                (wrist, roll * pose.hand.wrist(s, 0.55)),
             ]);
+            if settings.full_body {
+                self.pose_hand(wrist, s, pose, &mut rotations);
+            }
         }
         // Skin transforms around bind-space pivots, with parent motion already applied.
         let mut xf = Vec::with_capacity(self.pivots.len());

@@ -132,6 +132,9 @@ pub(super) fn solve(
     let mut total = [0.; 2];
     let mut count = 0;
     for (b, shape) in atlas.iter().zip(shapes.iter_mut()) {
+        if !b.route.is_empty() {
+            continue;
+        }
         let base = shape.clone();
         let mut guide = Guide::new(body, sample, b, settings);
         guide.shaft = None;

@@ -222,8 +222,8 @@ impl Grid {
                     let along = if hand { -local.y } else { -local.z };
                     let web = if hand {
                         0.059
-                            - 0.022 * sections::smooth((-lateral - 0.007) / 0.012)
-                            - 0.006 * sections::smooth((lateral - 0.010) / 0.016)
+                            - 0.022 * sections::smooth((lateral - 0.020) / 0.010)
+                            - 0.006 * sections::smooth((-lateral - 0.002) / 0.014)
                     } else {
                         0.076
                     };
@@ -620,7 +620,7 @@ fn foundation(grid: &mut Grid, body: &Body, env: &Envelope, recipe: &Recipe) {
             }
         }
         grid.oval(
-            body.at(arm.wrist) + vec3(arm.side * 0.006, -0.029, -0.008) * recipe.hand_scale,
+            body.at(arm.wrist) + vec3(arm.side * 0.003, -0.029, -0.008) * recipe.hand_scale,
             vec3(0.025, 0.031, 0.012) * recipe.hand_scale,
             arm.wrist,
         );
@@ -788,7 +788,7 @@ pub(super) fn compile(
     let (mut geometry, mut weights) =
         grid.mesh(env.smoothing, scale, body, input.recipe.hand_scale)?;
     contour::landmarks(&mut geometry, body, input);
-    extremities::finish(&mut geometry, body, input, env);
+    extremities::finish(&mut geometry, &mut weights, body, input, env)?;
     let skull = body.pivots.iter().find(|p| p.name == "skull").unwrap().p;
     for v in &mut geometry.positions {
         let p = (Vec3::from(*v) / scale - skull) / input.recipe.skull_scale;

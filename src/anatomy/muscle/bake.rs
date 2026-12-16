@@ -51,7 +51,7 @@ const CLIP: &str = "muscle_pose";
 
 impl CommandKind for Tool {
     fn description(&self) -> &str {
-        "Compile upper-body or full_body muscles from a humanoid anatomy.templates recipe. Omit publish to discover ids. Set settings.pose and optionally animate_to. Set muscles_only to omit bones or envelope for a continuous bilateral surface. Use detailed for measurements, settings.contact for neighbouring tissues, bone_contact for skeletal support, tendon_glide for routing and section_bundles for cross sections."
+        "Compile upper-body or full_body muscles from a humanoid anatomy.templates recipe. Omit publish to discover ids. Set settings.pose and optionally animate_to. Use pose.hand for pinch, opposition, finger_curl, spread, wrist_flex and deviation. Set muscles_only to omit bones or envelope for a continuous bilateral surface. Use detailed for measurements, settings.contact for neighbouring tissues, bone_contact for skeletal support, tendon_glide for routing and section_bundles for cross sections."
     }
     fn schema(&self) -> Value {
         extensions::schema_of::<Input>()
@@ -167,22 +167,46 @@ impl CommandKind for Tool {
         let mut parts = vec![];
         let mut stats = vec![];
         let material = tissue()?;
-        // Four extra carrier slots per bundle in the full-body case.
-        let batch_size = MAX_BONES / (3 * N + if settings.full_body { 4 } else { 0 });
-        // Fit short auxiliary bands into the spare space in a primary
-        // rig. Keep the full sampling for contact, reports and tissue.
-        let mut primary = (0..atlas.len()).filter(|&i| !atlas[i].auxiliary);
-        let mut slips = (0..atlas.len()).filter(|&i| atlas[i].auxiliary);
-        let mut groups = vec![];
-        loop {
-            let mut group = primary.by_ref().take(batch_size).collect::<Vec<_>>();
-            let carriers = if settings.full_body { 4 } else { 0 };
-            let spare = MAX_BONES - group.len() * (N * 3 + carriers);
-            group.extend(slips.by_ref().take(spare / (3 * N.div_ceil(2) + carriers)));
-            if group.is_empty() {
-                break;
+        // Pack largest first. Account for the exact number of shared joint
+        // carriers, rather than reserving four fresh carriers for every slip.
+        let mut order: Vec<_> = (0..atlas.len()).collect();
+        let cost = |b: &Bundle| {
+            if !b.route.is_empty() {
+                N
+            } else if b.auxiliary {
+                3 * N.div_ceil(2)
+            } else {
+                3 * N
             }
-            groups.push(group);
+        };
+        order.sort_by_key(|&i| std::cmp::Reverse(cost(&atlas[i])));
+        let mut rigid_radii = vec![];
+        let mut groups: Vec<Vec<usize>> = vec![];
+        let mut usage: Vec<(usize, BTreeSet<Joint>)> = vec![];
+        for i in order {
+            let b = &atlas[i];
+            let extra = cost(b);
+            let mut carriers = BTreeSet::new();
+            if !b.route.is_empty() {
+                carriers.insert(b.path[0].joint);
+            } else if settings.full_body {
+                carriers.extend(b.path.map(|a| a.joint));
+            }
+            let batch = usage
+                .iter()
+                .position(|(used, joints)| {
+                    // Keep digital runs together in the frame of their wrist.
+                    (b.route.is_empty() || joints.contains(&b.path[0].joint))
+                        && used + extra + joints.union(&carriers).count() <= MAX_BONES
+                })
+                .unwrap_or_else(|| {
+                    groups.push(vec![]);
+                    usage.push(Default::default());
+                    usage.len() - 1
+                });
+            usage[batch].0 += extra;
+            usage[batch].1.extend(carriers);
+            groups[batch].push(i);
         }
         for (batch, group) in groups.iter().enumerate() {
             let name = if batch == 0 && input.muscles_only {
@@ -231,6 +255,7 @@ impl CommandKind for Tool {
                 }
             }
             if input.envelope.is_none() {
+                rigid_radii.push(std::mem::take(&mut mesh.rigid_radii));
                 parts.push(mesh.asset(name, material.clone(), duration as u32)?);
             }
         }
@@ -267,8 +292,11 @@ impl CommandKind for Tool {
                 envelope::measure::outlines(&parts[0].geometry, &input.recipe);
         }
         if settings.full_body && parts.len() > 1 && duration > 1 {
-            report["control_tolerance_mm"] =
-                json!(compact_clips(&mut parts, usize::from(!input.muscles_only))?);
+            report["control_tolerance_mm"] = json!(compact_clips(
+                &mut parts,
+                usize::from(!input.muscles_only),
+                &rigid_radii
+            )?);
         }
         report["animation_keys"] = json!(key_count(&parts));
         if settings.coupled() {
@@ -293,6 +321,7 @@ impl CommandKind for Tool {
 struct Batch {
     compact: bool,
     carriers: BTreeMap<Joint, u8>,
+    rigid_radii: BTreeMap<u8, f32>,
     vertices: Vec<[f32; 3]>,
     coords: Vec<[f32; 3]>,
     triangles: Vec<[u32; 3]>,
@@ -379,14 +408,25 @@ impl Batch {
                 _ => 2,
             }]
             .joint;
+            let guided = !b.route.is_empty();
+            let joint = if guided { b.path[0].joint } else { joint };
             let parent = self.compact.then(|| self.carrier(joint, samples, scale));
             let first = self.bones.len() as u8;
-            for k in 0..3 {
-                let bone = self.bones.len() as u8;
+            if guided {
+                // A rigid transverse section needs one frame, not three
+                // independent control points. The centre travels with its guide.
+                let frame = |r: Ring| {
+                    let x = r.u.normalize();
+                    let z = x.cross(r.v).normalize();
+                    Quat::from_mat3(&glam::Mat3::from_cols(x, z.cross(x), z)).normalize()
+                };
+                self.rigid_radii
+                    .insert(first, scale * r.u.length().max(r.v.length()));
+                let inverse = frame(r).conjugate();
                 self.bones.push(Bone {
-                    name: format!("{}_{}_{}", b.id, i, k),
+                    name: format!("{}_{}", b.id, i),
                     parent,
-                    translation: (control(r, k) * scale).into(),
+                    translation: (r.centre * scale).into(),
                     rotation: Quat::IDENTITY.into(),
                 });
                 let cadence = if i == 0 || i == N - 1 { 1 } else { step };
@@ -394,32 +434,67 @@ impl Batch {
                     .iter()
                     .enumerate()
                     .step_by(cadence)
-                    .map(|(tick, p)| Keyframe {
-                        tick: tick as u32,
-                        translation: {
-                            let v = control(p.rings[i], k);
-                            let local = if parent.is_some() {
-                                let xf = samples[tick].xf[joint];
-                                glam::Mat3::from_mat4(xf).transpose() * (v - xf.w_axis.truncate())
-                            } else {
-                                v
-                            };
-                            (local * scale).into()
-                        },
-                        rotation: Quat::IDENTITY.into(),
+                    .map(|(tick, p)| {
+                        let ring = p.rings[i];
+                        let xf = samples[tick].xf[joint];
+                        let local = Quat::from_mat4(&xf).normalize().conjugate();
+                        Keyframe {
+                            tick: tick as u32,
+                            translation: (local * (ring.centre - xf.w_axis.truncate()) * scale)
+                                .into(),
+                            rotation: (local * frame(ring) * inverse).normalize().into(),
+                        }
                     })
                     .collect();
-                // A single constant key suffices for stationary controls.
-                if keys.iter().all(|key| {
-                    key.translation == keys[0].translation
-                        || (self.compact
-                            && Vec3::from(key.translation)
-                                .distance_squared(keys[0].translation.into())
-                                < 1e-12)
-                }) {
+                if keys
+                    .iter()
+                    .all(|k| k.translation == keys[0].translation && k.rotation == keys[0].rotation)
+                {
                     keys.truncate(1);
                 }
-                self.tracks.push(Track { bone, keys });
+                self.tracks.push(Track { bone: first, keys });
+            } else {
+                for k in 0..3 {
+                    let bone = self.bones.len() as u8;
+                    self.bones.push(Bone {
+                        name: format!("{}_{}_{}", b.id, i, k),
+                        parent,
+                        translation: (control(r, k) * scale).into(),
+                        rotation: Quat::IDENTITY.into(),
+                    });
+                    let cadence = if i == 0 || i == N - 1 { 1 } else { step };
+                    let mut keys: Vec<_> = poses
+                        .iter()
+                        .enumerate()
+                        .step_by(cadence)
+                        .map(|(tick, p)| Keyframe {
+                            tick: tick as u32,
+                            translation: {
+                                let v = control(p.rings[i], k);
+                                let local = if parent.is_some() {
+                                    let xf = samples[tick].xf[joint];
+                                    glam::Mat3::from_mat4(xf).transpose()
+                                        * (v - xf.w_axis.truncate())
+                                } else {
+                                    v
+                                };
+                                (local * scale).into()
+                            },
+                            rotation: Quat::IDENTITY.into(),
+                        })
+                        .collect();
+                    // A single constant key suffices for stationary controls.
+                    if keys.iter().all(|key| {
+                        key.translation == keys[0].translation
+                            || (self.compact
+                                && Vec3::from(key.translation)
+                                    .distance_squared(keys[0].translation.into())
+                                    < 1e-12)
+                    }) {
+                        keys.truncate(1);
+                    }
+                    self.tracks.push(Track { bone, keys });
+                }
             }
             let [a, d] = b.tendons;
             let v = if matches!(b.form, Form::Segmented) {
@@ -451,8 +526,16 @@ impl Batch {
                 // translation of each control reproduces the posed ellipse.
                 let bary = |k: f32| (1. + 2. / 2.02 * (angle - TAU * k / 3.).cos()) / 3.;
                 self.weights.push(Weight {
-                    joints: [first, first + 1, first + 2, 0],
-                    weights: [bary(0.), bary(1.), bary(2.), 0.],
+                    joints: if guided {
+                        [first, 0, 0, 0]
+                    } else {
+                        [first, first + 1, first + 2, 0]
+                    },
+                    weights: if guided {
+                        [1., 0., 0., 0.]
+                    } else {
+                        [bary(0.), bary(1.), bary(2.), 0.]
+                    },
                     extra: None,
                 });
                 if i != 0 {
@@ -570,6 +653,7 @@ fn reduce_ring(
     duration: u32,
     attachment: f32,
     interior: f32,
+    radius: f32,
 ) {
     // All three controls use the same retained times. This preserves the
     // centroid of a rotating attachment in its carrier frame between keys.
@@ -595,7 +679,15 @@ fn reduce_ring(
             let p = |i: usize| Vec3::from(track.keys[i].translation);
             for i in a + 1..b {
                 let t = (keys[i].tick - keys[a].tick) as f32 / (keys[b].tick - keys[a].tick) as f32;
-                let error = p(a).lerp(p(b), t).distance_squared(p(i));
+                let mut error = p(a).lerp(p(b), t).distance_squared(p(i));
+                if radius > 0. {
+                    // The chord swept by the outermost point bounds rotational
+                    // error across the entire rigid section, in asset metres.
+                    let q = |k: usize| Quat::from_array(track.keys[k].rotation).normalize();
+                    let dot = q(a).slerp(q(b), t).dot(q(i));
+                    let chord = 2. * radius * (1. - dot * dot).max(0.).sqrt();
+                    error = (error.sqrt() + chord).powi(2);
+                }
                 if error > max {
                     max = error;
                     split = Some(i);
@@ -630,7 +722,11 @@ fn key_count(parts: &[Asset]) -> usize {
 
 // Work against the original control samples for every candidate, so errors
 // never accumulate. Do not resample the skeleton or parent rotations.
-fn compact_clips(parts: &mut [Asset], first: usize) -> Result<Value> {
+fn compact_clips(
+    parts: &mut [Asset],
+    first: usize,
+    rigid_radii: &[BTreeMap<u8, f32>],
+) -> Result<Value> {
     let original: Vec<_> = parts
         .iter()
         .skip(first)
@@ -639,7 +735,7 @@ fn compact_clips(parts: &mut [Asset], first: usize) -> Result<Value> {
     for factor in [1., 1.5, 2., 3., 4., 6.] {
         let attachment = 0.12 * factor;
         let interior = 0.38 * factor;
-        for (p, source) in parts.iter_mut().skip(first).zip(&original) {
+        for ((p, source), radii) in parts.iter_mut().skip(first).zip(&original).zip(rigid_radii) {
             let clip = Arc::make_mut(&mut p.clips[0]);
             let bones = &p.rig.as_ref().unwrap().bones;
             let mut i = 0;
@@ -648,14 +744,17 @@ fn compact_clips(parts: &mut [Asset], first: usize) -> Result<Value> {
                     i += 1;
                     continue;
                 }
+                let radius = radii.get(&source.tracks[i].bone);
+                let n = if radius.is_some() { 1 } else { 3 };
                 reduce_ring(
-                    &source.tracks[i..i + 3],
-                    &mut clip.tracks[i..i + 3],
+                    &source.tracks[i..i + n],
+                    &mut clip.tracks[i..i + n],
                     source.duration_ticks,
                     attachment,
                     interior,
+                    radius.copied().unwrap_or(0.),
                 );
-                i += 3;
+                i += n;
             }
         }
         if key_count(parts) <= crate::meshes::MAX_KEYS {

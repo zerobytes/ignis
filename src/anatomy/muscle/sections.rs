@@ -27,7 +27,10 @@ impl Bundle {
     // same material coordinate for shape, contact and fibre colour.
     pub(super) fn station(&self, i: usize) -> f32 {
         let t = i as f32 / (N - 1) as f32;
-        if self.ankle_guide.is_some() {
+        if !self.route.is_empty() {
+            // Spend more stations around the small distal joints.
+            t + 0.55 * t * (1. - t)
+        } else if self.ankle_guide.is_some() {
             t + 0.68 * t * (1. - t)
         } else {
             t
@@ -95,7 +98,24 @@ impl Bundle {
         let ankle = self
             .ankle_guide
             .map(|pair| pair.map(|guide| guide.posed(&sample.xf)));
+        // A clamped quadratic B-spline rounds each turn around a digital
+        // pulley while preserving the exact origin and insertion.
+        let mut route = Vec::new();
+        if !self.route.is_empty() {
+            route.extend([a, a]);
+            route.extend(self.route.iter().map(|g| g.posed(&sample.xf)));
+            route.extend([d, d]);
+        }
         let curve = |t: f32| {
+            if !route.is_empty() {
+                let coord = t * (route.len() - 2) as f32;
+                let i = (coord as usize).min(route.len() - 3);
+                let t = coord - i as f32;
+                let k = route[i + 1];
+                let start = route[i].lerp(k, 0.5);
+                let end = k.lerp(route[i + 2], 0.5);
+                return start.lerp(k, t).lerp(k.lerp(end, t), t);
+            }
             if let Some([guide, exit]) = ankle {
                 // Join a cubic on the shin to a second cubic turning onto
                 // the foot. Match derivatives in the original parameter,
@@ -160,7 +180,13 @@ impl Bundle {
         let reference = rest.map_or(path_length, |shape| shape.path_length);
         // smoothstep's maximum derivative is 1.5. This cap keeps the
         // material-to-distance map strictly increasing even at large bends.
-        let base = reference.min(path_length / (1. - 0.5 * span));
+        // Guided tendons glide through their stations, keeping the calibre
+        // of each cross section fixed even when the visible run changes.
+        let base = if route.is_empty() {
+            reference.min(path_length / (1. - 0.5 * span))
+        } else {
+            path_length
+        };
         let drive = if rest.is_some() {
             let strain = (reference - path_length) / reference;
             (strain * 6. * self.response + edit.contraction.unwrap_or(0.)).clamp(-1., 1.)
@@ -281,6 +307,10 @@ impl Bundle {
                 }
             }
             depth *= 1. + drive * 0.20 * free[i] * taper;
+            if !route.is_empty() {
+                wide = 0.76 + 0.24 * taper;
+                depth = wide;
+            }
             if segmented {
                 let k = (i / 4).min(3);
                 let station = i - 4 * k;
@@ -322,7 +352,7 @@ impl Bundle {
         // Area changes have zero weight on the tendon runs. Solve the
         // trapezoidal integral for the free sections, then measure the mesh
         // stations again. Never permit a section to collapse or invert.
-        if let Some(bind) = rest {
+        if let Some(bind) = rest.filter(|_| route.is_empty()) {
             let target = volume * (bind.volume / volume).powf(edit.elasticity.unwrap_or(1.));
             let correction = (target - volume) / adjustable;
             if !(-0.94..=5.25).contains(&correction) {
