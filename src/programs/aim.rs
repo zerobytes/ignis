@@ -74,6 +74,10 @@ pub struct Inputs {
     /// a twin-stick, a gamepad.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub direction: Option<[f32; 3]>,
+    /// Version 27: the host tick the client was showing when it shot (lag
+    /// compensation).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seen_tick: Option<u64>,
 }
 impl Inputs {
     pub fn validate(&self) -> Result<()> {

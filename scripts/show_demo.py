@@ -863,6 +863,21 @@ def threat(show):
     show.wait(3)
 
 
+def netshot(show):
+    scene = "examples/program-combat-netshot.scene.json"
+    show.scene(scene, "tiro em rede: penetração por densidade e recuo dos atores", [6, 9, 6], [0, 0.9, 0])
+    a = lambda program, d, **o: show.program(op="activate", actor="jogador", program=program, direction=d, **o)
+    show.wait(1)
+    a("fuzil", [0, 0, -1])  # tábua e dois bonecos
+    show.wait(0.7)
+    a("pistola", [0, 0, -1])  # para no primeiro boneco
+    show.wait(0.7)
+    a("pistola", [1, 0, 0])  # a chapa de aço segura
+    show.wait(0.7)
+    a("fuzil", [1, 0, 0])  # passa com metade da força
+    show.wait(2)
+
+
 def ice(show):
     show.scene("examples/influence-ice-cube.scene.json", "cubos de gelo: humano, homem das neves e cavaleiro",
                [4, 3, -9], [4, 0.9, 0])
@@ -875,14 +890,14 @@ def ice(show):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("demo", choices=["links", "programs", "ice", "sources", "controls", "flight", "reactions", "values", "melee", "shooting", "summons", "fields", "movement", "items", "cues", "scale", "forms", "npc", "senses", "mind", "life", "aim", "components", "smoke", "breakable", "lod", "stress", "boss", "readings", "control", "threat"])
+    parser.add_argument("demo", choices=["links", "programs", "ice", "sources", "controls", "flight", "reactions", "values", "melee", "shooting", "summons", "fields", "movement", "items", "cues", "scale", "forms", "npc", "senses", "mind", "life", "aim", "components", "smoke", "breakable", "lod", "stress", "boss", "readings", "control", "threat", "netshot"])
     parser.add_argument("--binary", type=Path, default=ROOT / "target/debug/ignis")
     parser.add_argument("--pace", type=float, default=1.0)
     parser.add_argument("--check", action="store_true", help="no window; step the clock instead")
     args = parser.parse_args()
     show = Show(args.binary.resolve(), not args.check, args.pace)
     try:
-        {"links": links, "programs": programs, "ice": ice, "sources": sources, "controls": controls, "flight": flight, "reactions": reactions, "values": values, "melee": melee, "shooting": shooting, "summons": summons, "fields": fields, "movement": movement, "items": items, "cues": cues, "scale": scale, "forms": forms, "npc": npc, "senses": senses, "mind": mind, "life": life, "aim": aim, "components": components, "smoke": smoke, "breakable": breakable, "lod": lod, "stress": stress, "boss": boss, "readings": readings, "control": control, "threat": threat}[args.demo](show)
+        {"links": links, "programs": programs, "ice": ice, "sources": sources, "controls": controls, "flight": flight, "reactions": reactions, "values": values, "melee": melee, "shooting": shooting, "summons": summons, "fields": fields, "movement": movement, "items": items, "cues": cues, "scale": scale, "forms": forms, "npc": npc, "senses": senses, "mind": mind, "life": life, "aim": aim, "components": components, "smoke": smoke, "breakable": breakable, "lod": lod, "stress": stress, "boss": boss, "readings": readings, "control": control, "threat": threat, "netshot": netshot}[args.demo](show)
         print("fim", flush=True)
         if not args.check:
             time.sleep(3 * args.pace)

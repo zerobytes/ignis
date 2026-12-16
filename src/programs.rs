@@ -44,7 +44,7 @@ pub use sources::{
 /// requirements and the status, dispel and displace effects. Version 3 adds
 /// stimuli, decision fields, cast movement, interruption, perception
 /// modifiers and player control slots.
-pub const VERSION: u16 = 26;
+pub const VERSION: u16 = 27;
 pub const SCENE_VERSION: u32 = 142;
 pub const MAX_PROGRAMS: usize = 64;
 pub const MAX_STAGES: usize = 16;
@@ -149,6 +149,37 @@ pub struct Document {
     /// whoever they fight), and taunts force them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub threat: Option<ThreatRules>,
+    /// Version 27: rays of activations that say which tick their client was
+    /// showing hit the actors where they stood then, up to this far back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lag_compensation: Option<LagCompensation>,
+}
+/// How far back the host rewinds actors for a client's shot.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct LagCompensation {
+    /// Ticks kept and rewound at most, 1..60 (12 at 60 Hz is 200 ms).
+    pub max_ticks: u16,
+}
+/// A ray that goes through what it hits while it has power left.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Penetration {
+    /// Areal density the ray goes through, kg/m² (density × thickness:
+    /// 10 cm of wood at 600 kg/m³ costs 60), 0..100000.
+    pub power: f32,
+    /// kg/m³ of what has no `density` (characters, static walls); 1000.
+    #[serde(default = "water_density")]
+    pub default_density: f32,
+    /// Hits delivered at most, 1..16.
+    #[serde(default = "eight")]
+    pub max_hits: u8,
+}
+fn water_density() -> f32 {
+    1000.
+}
+fn eight() -> u8 {
+    8
 }
 /// How threat is built and read.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
@@ -198,6 +229,7 @@ impl Default for Document {
             structures: vec![],
             cues: vec![],
             threat: None,
+            lag_compensation: None,
         }
     }
 }
@@ -687,6 +719,9 @@ pub enum Carrier {
         /// Origin offset from the caster's centre (eyes, muzzle).
         #[serde(default)]
         offset: [f32; 3],
+        /// Version 27: goes through what it hits, one delivery per hit.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        penetration: Option<Penetration>,
     },
     /// A mechanics thrown body (point or rigid template), optionally on a rope.
     /// Its impacts are deliveries; its other events fire armed stages.
@@ -1213,6 +1248,10 @@ pub enum Operation {
         /// The pointer ray (through the cursor) for `cursor` aims.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pointer: Option<aim::Ray>,
+        /// Version 27: the host tick the client was showing (lag
+        /// compensation rewinds the actors its rays hit to it).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        seen_tick: Option<u64>,
     },
     /// Update the aim inputs of an actor's live execution of a program (a held
     /// beam steered by the camera, a channel following the cursor). Stages
@@ -1657,6 +1696,25 @@ impl Document {
             })
             || json_filters_v24(&programs)
     }
+    /// Version-27 networked shooting: lag compensation, penetrating rays and
+    /// the penetration reading.
+    pub fn uses_v27(&self) -> bool {
+        let programs = serde_json::to_value(&self.programs).unwrap_or_default();
+        self.lag_compensation.is_some()
+            || crate::influence::value::json_uses_penetration(&programs)
+            || crate::influence::value::json_uses_penetration(
+                &serde_json::to_value(&self.statuses).unwrap_or_default(),
+            )
+            || self.programs.iter().flat_map(|p| &p.stages).any(|s| {
+                matches!(
+                    &s.carrier,
+                    Carrier::Ray {
+                        penetration: Some(_),
+                        ..
+                    }
+                )
+            })
+    }
     /// Version-25 control: fear and faction statuses, steal, cooldown and
     /// tame effects, the own-summons filter.
     pub fn uses_v25(&self) -> bool {
@@ -1834,6 +1892,11 @@ impl Document {
                     .any(|s| s.effects.iter().any(|e| matches!(e, Effect::Wind(_)))))
             || (self.version < 24 && self.uses_v24())
             || (self.version < 25 && self.uses_v25())
+            || (self.version < 27 && self.uses_v27())
+            || self
+                .lag_compensation
+                .as_ref()
+                .is_some_and(|l| !(1..=60).contains(&l.max_ticks))
             || (self.version < 26
                 && (self.threat.is_some()
                     || self
@@ -1845,7 +1908,7 @@ impl Document {
             || self.grants.len() > MAX_GRANTS
         {
             return Err(invalid(
-                "Programs version1..4 (sources, patches, statuses and their effects need 2; stimuli, decision, cast movement, interruption, perception and controls need 3; sweeps, multiple bodies, guidance and flight stimuli need 4; passives, reactions, marks, status filters and listeners need 5; curves, random, chance, distance and hit height values and body scatter need 6; combos, defenses and bar-zeroed reactions need 7; transfers and scatter values need 8; summons, traps and fixed bodies need 9; fields need 10; pull, swing, ride, release and gravity need 11; items, inventories, structures, consumes, give and build need 12; cues need 13; form colliders need 14; NPC use_program objectives need 15; aim sources and follow need 17; component filters and effects need 18; vision-blocking fields need 19; items with a world body need 20; steered rides need 21; view kicks need 22; wind effects need 23; facing, health and speed readings, angle and health filters, more than 32 targets, kill and death reactions, defense arcs and cast pushback need 24; fear, faction statuses, steal, cooldown and tame effects and the own-summons filter need 25; threat rules and taunts need 26), programs<=64, grants<=1024",
+                "Programs version1..4 (sources, patches, statuses and their effects need 2; stimuli, decision, cast movement, interruption, perception and controls need 3; sweeps, multiple bodies, guidance and flight stimuli need 4; passives, reactions, marks, status filters and listeners need 5; curves, random, chance, distance and hit height values and body scatter need 6; combos, defenses and bar-zeroed reactions need 7; transfers and scatter values need 8; summons, traps and fixed bodies need 9; fields need 10; pull, swing, ride, release and gravity need 11; items, inventories, structures, consumes, give and build need 12; cues need 13; form colliders need 14; NPC use_program objectives need 15; aim sources and follow need 17; component filters and effects need 18; vision-blocking fields need 19; items with a world body need 20; steered rides need 21; view kicks need 22; wind effects need 23; facing, health and speed readings, angle and health filters, more than 32 targets, kill and death reactions, defense arcs and cast pushback need 24; fear, faction statuses, steal, cooldown and tame effects and the own-summons filter need 25; threat rules and taunts need 26; lag compensation, ray penetration and the penetration reading need 27; lag compensation keeps 1..60 ticks), programs<=64, grants<=1024",
             ));
         }
         let mut ids = BTreeSet::new();

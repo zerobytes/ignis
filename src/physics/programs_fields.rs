@@ -141,7 +141,11 @@ impl Simulation {
         }
         // Statuses on the actors inside.
         let mut apply: Vec<(String, usize, Option<String>)> = Vec::new();
-        let actors: Vec<(String, Vec3)> = SimWorld { sim: self }.actors();
+        let actors: Vec<(String, Vec3)> = SimWorld {
+            sim: self,
+            rewind: None,
+        }
+        .actors();
         for f in self.programs.fields.iter_mut().filter(|f| tick >= f.next) {
             f.next = tick + u64::from(doc.fields[f.def].every_ticks);
         }
