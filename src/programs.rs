@@ -34,7 +34,8 @@ pub use senses::{
     Sound, Stimulus,
 };
 pub use sources::{
-    BarRequirement, Blocks, Defense, DefenseKind, Form, Heading, Loadout, Modifier, Motion, Mover,
+    BarRequirement, Blocks, Defense, DefenseKind, FactionChange, Flee, Form, Heading, Loadout,
+    Modifier, Motion, Mover,
     ObjectRef, ObjectSource, ParameterSet, Patch, PatchKind, PatchOp, PostureCost, Pulse, Requires,
     Source, Stacking, Status,
 };
@@ -43,7 +44,7 @@ pub use sources::{
 /// requirements and the status, dispel and displace effects. Version 3 adds
 /// stimuli, decision fields, cast movement, interruption, perception
 /// modifiers and player control slots.
-pub const VERSION: u16 = 24;
+pub const VERSION: u16 = 25;
 pub const SCENE_VERSION: u32 = 142;
 pub const MAX_PROGRAMS: usize = 64;
 pub const MAX_STAGES: usize = 16;
@@ -565,6 +566,9 @@ pub struct Filter {
     /// (0..1; `[0, 0.2]` finds who can be executed).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub health: Option<[f32; 2]>,
+    /// Version 25: only the caster's own summons and tamed beasts.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub summoned_by_caster: bool,
 }
 impl Default for Filter {
     fn default() -> Self {
@@ -579,6 +583,7 @@ impl Default for Filter {
             component: None,
             facing_degrees: None,
             health: None,
+            summoned_by_caster: false,
         }
     }
 }
@@ -990,6 +995,32 @@ pub enum Effect {
     /// Version 23: a wind emitter on the caster, on each target or at the
     /// delivery point (a blower, a downwash, a shock wave, a smoke ring).
     Wind(WindEffect),
+    /// Version 25: takes the targets' statuses carrying any of `tags` (at
+    /// most `max` per target, newest first) and gives them to the caster
+    /// with the time they had left (steal a buff).
+    Steal {
+        tags: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        max: Option<u8>,
+    },
+    /// Version 25: adds `change_ticks` to the time left on the targets'
+    /// cooldowns (negative shortens; a large negative resets) of these
+    /// programs, or of all of them when empty.
+    Cooldown {
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        programs: Vec<String>,
+        change_ticks: Value,
+    },
+    /// Version 25: NPC targets join the caster's side as its summons (they
+    /// take its faction and its orders); after `ticks`, or when the caster
+    /// dies, they go back to their own faction. Forever when absent; past
+    /// `limit` tamed by this program, the oldest go back first.
+    Tame {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ticks: Option<u32>,
+        #[serde(default)]
+        limit: u8,
+    },
     Custom {
         name: String,
         #[serde(default)]
@@ -1078,6 +1109,9 @@ impl Effect {
             Self::Build { .. } => "build",
             Self::Component { .. } => "component",
             Self::Wind(_) => "wind",
+            Self::Steal { .. } => "steal",
+            Self::Cooldown { .. } => "cooldown",
+            Self::Tame { .. } => "tame",
             Self::Custom { name, .. } => name,
         }
     }
@@ -1584,6 +1618,22 @@ impl Document {
             })
             || json_filters_v24(&programs)
     }
+    /// Version-25 control: fear and faction statuses, steal, cooldown and
+    /// tame effects, the own-summons filter.
+    pub fn uses_v25(&self) -> bool {
+        self.statuses
+            .iter()
+            .any(|s| s.flee.is_some() || s.faction.is_some())
+            || self.programs.iter().flat_map(|p| &p.stages).any(|s| {
+                s.effects.iter().any(|e| {
+                    matches!(
+                        e,
+                        Effect::Steal { .. } | Effect::Cooldown { .. } | Effect::Tame { .. }
+                    )
+                })
+            })
+            || json_summoned_filter(&serde_json::to_value(&self.programs).unwrap_or_default())
+    }
     /// Version-18 entity components: query filters and the `component` effect.
     pub fn uses_components(&self) -> bool {
         self.programs.iter().flat_map(|p| &p.stages).any(|s| {
@@ -1744,11 +1794,12 @@ impl Document {
                     .flat_map(|p| &p.stages)
                     .any(|s| s.effects.iter().any(|e| matches!(e, Effect::Wind(_)))))
             || (self.version < 24 && self.uses_v24())
+            || (self.version < 25 && self.uses_v25())
             || self.programs.len() > MAX_PROGRAMS
             || self.grants.len() > MAX_GRANTS
         {
             return Err(invalid(
-                "Programs version1..4 (sources, patches, statuses and their effects need 2; stimuli, decision, cast movement, interruption, perception and controls need 3; sweeps, multiple bodies, guidance and flight stimuli need 4; passives, reactions, marks, status filters and listeners need 5; curves, random, chance, distance and hit height values and body scatter need 6; combos, defenses and bar-zeroed reactions need 7; transfers and scatter values need 8; summons, traps and fixed bodies need 9; fields need 10; pull, swing, ride, release and gravity need 11; items, inventories, structures, consumes, give and build need 12; cues need 13; form colliders need 14; NPC use_program objectives need 15; aim sources and follow need 17; component filters and effects need 18; vision-blocking fields need 19; items with a world body need 20; steered rides need 21; view kicks need 22; wind effects need 23; facing, health and speed readings, angle and health filters, more than 32 targets, kill and death reactions, defense arcs and cast pushback need 24), programs<=64, grants<=1024",
+                "Programs version1..4 (sources, patches, statuses and their effects need 2; stimuli, decision, cast movement, interruption, perception and controls need 3; sweeps, multiple bodies, guidance and flight stimuli need 4; passives, reactions, marks, status filters and listeners need 5; curves, random, chance, distance and hit height values and body scatter need 6; combos, defenses and bar-zeroed reactions need 7; transfers and scatter values need 8; summons, traps and fixed bodies need 9; fields need 10; pull, swing, ride, release and gravity need 11; items, inventories, structures, consumes, give and build need 12; cues need 13; form colliders need 14; NPC use_program objectives need 15; aim sources and follow need 17; component filters and effects need 18; vision-blocking fields need 19; items with a world body need 20; steered rides need 21; view kicks need 22; wind effects need 23; facing, health and speed readings, angle and health filters, more than 32 targets, kill and death reactions, defense arcs and cast pushback need 24; fear, faction statuses, steal, cooldown and tame effects and the own-summons filter need 25), programs<=64, grants<=1024",
             ));
         }
         let mut ids = BTreeSet::new();
@@ -2004,6 +2055,20 @@ impl Program {
             }
         }
         Ok(())
+    }
+}
+
+/// Whether a filter anywhere asks for the caster's own summons (version 25).
+fn json_summoned_filter(v: &serde_json::Value) -> bool {
+    match v {
+        serde_json::Value::Object(m) => {
+            m.get("filter")
+                .and_then(|f| f.get("summoned_by_caster"))
+                .is_some_and(|b| b == true)
+                || m.values().any(json_summoned_filter)
+        }
+        serde_json::Value::Array(a) => a.iter().any(json_summoned_filter),
+        _ => false,
     }
 }
 
