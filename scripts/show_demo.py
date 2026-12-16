@@ -786,6 +786,32 @@ def components(show):
     print("  no fim:", comp(op="inspect")["entities"], flush=True)
 
 
+def readings(show):
+    scene = "examples/program-combat-readings.scene.json"
+    show.scene(scene, "costas, execução, velocidade, abates, morte, escudo frontal e empurrão", [0, 12, -12], [0, 0.9, 2])
+    a = lambda program, actor="jogador", **o: show.program(op="activate", actor=actor, program=program, **o)
+    life = lambda: {k: v["units"] for k, v in show.call("inspect_vitality")["actors"].items()}
+    a("apunhalar", target="frente")  # 50: está de frente
+    a("apunhalar", target="costas")  # 500: está de costas
+    a("executar", target="ferido")  # abaixo de 20%: morre
+    show.wait(0.1)
+    a("golpe_pelas_costas")  # só quem está de costas
+    a("ceifar_feridos")  # só quem tem até metade da vida
+    a("soco", target="barril")  # o barril explode ao morrer
+    show.wait(0.1)
+    a("golpe_da_sequencia", target="frente")  # 10 x (1 + abates)
+    a("erguer_escudo", actor="escudeiro")
+    show.wait(0.05)
+    a("soco", target="escudeiro")  # bloqueado pela frente
+    a("soco", actor="aliado", target="escudeiro")  # pelas costas passa
+    a("bola_de_fogo", target="costas")
+    for _ in range(3):
+        show.wait(0.15)
+        a("soco", actor="frente", target="jogador")  # cada golpe atrasa 20 ticks
+    show.wait(1.5)
+    print("vida", life())
+
+
 def ice(show):
     show.scene("examples/influence-ice-cube.scene.json", "cubos de gelo: humano, homem das neves e cavaleiro",
                [4, 3, -9], [4, 0.9, 0])
@@ -798,14 +824,14 @@ def ice(show):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("demo", choices=["links", "programs", "ice", "sources", "controls", "flight", "reactions", "values", "melee", "shooting", "summons", "fields", "movement", "items", "cues", "scale", "forms", "npc", "senses", "mind", "life", "aim", "components", "smoke", "breakable", "lod", "stress", "boss"])
+    parser.add_argument("demo", choices=["links", "programs", "ice", "sources", "controls", "flight", "reactions", "values", "melee", "shooting", "summons", "fields", "movement", "items", "cues", "scale", "forms", "npc", "senses", "mind", "life", "aim", "components", "smoke", "breakable", "lod", "stress", "boss", "readings"])
     parser.add_argument("--binary", type=Path, default=ROOT / "target/debug/ignis")
     parser.add_argument("--pace", type=float, default=1.0)
     parser.add_argument("--check", action="store_true", help="no window; step the clock instead")
     args = parser.parse_args()
     show = Show(args.binary.resolve(), not args.check, args.pace)
     try:
-        {"links": links, "programs": programs, "ice": ice, "sources": sources, "controls": controls, "flight": flight, "reactions": reactions, "values": values, "melee": melee, "shooting": shooting, "summons": summons, "fields": fields, "movement": movement, "items": items, "cues": cues, "scale": scale, "forms": forms, "npc": npc, "senses": senses, "mind": mind, "life": life, "aim": aim, "components": components, "smoke": smoke, "breakable": breakable, "lod": lod, "stress": stress, "boss": boss}[args.demo](show)
+        {"links": links, "programs": programs, "ice": ice, "sources": sources, "controls": controls, "flight": flight, "reactions": reactions, "values": values, "melee": melee, "shooting": shooting, "summons": summons, "fields": fields, "movement": movement, "items": items, "cues": cues, "scale": scale, "forms": forms, "npc": npc, "senses": senses, "mind": mind, "life": life, "aim": aim, "components": components, "smoke": smoke, "breakable": breakable, "lod": lod, "stress": stress, "boss": boss, "readings": readings}[args.demo](show)
         print("fim", flush=True)
         if not args.check:
             time.sleep(3 * args.pace)

@@ -123,7 +123,7 @@ impl Simulation {
     }
 
     /// Horizontal speed an actor is moving at, m/s.
-    fn actor_speed(&self, actor: &str) -> f32 {
+    pub(crate) fn actor_speed(&self, actor: &str) -> f32 {
         if let Some(c) = self.character_controllers.get(actor) {
             return glam::Vec2::from(c.requested_velocity).length();
         }
@@ -252,7 +252,7 @@ impl Simulation {
             None,
             None,
             &params,
-            [0., 0., 0.5],
+            self.caster_geometry(actor),
             None,
         );
         // Costs by phase, each option with whether it can be paid now.

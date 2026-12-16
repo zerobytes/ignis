@@ -64,6 +64,16 @@ pub enum ReactionOn {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         bar: Option<String>,
     },
+    /// Version 24: the holder killed an actor (the last hit). Its target is
+    /// the one that died.
+    Killed {
+        /// Only victims the holder sees with this attitude; any when absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        relation: Option<crate::targeting::Attitude>,
+    },
+    /// Version 24: the holder died. Its target is the killer; the program
+    /// runs from the body (a death curse, an explosion).
+    Died {},
 }
 fn subtract() -> Polarity {
     Polarity::Subtract
@@ -212,6 +222,7 @@ pub fn validate(d: &Document) -> Result<()> {
                             tags.len() <= 16
                         }
                         ReactionOn::BarZeroed { bar } => bar.as_ref().is_none_or(|b| label(b)),
+                        ReactionOn::Killed { .. } | ReactionOn::Died {} => true,
                     }
             });
         if !ok {

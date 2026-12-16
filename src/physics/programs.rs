@@ -203,6 +203,9 @@ struct Execution {
     /// Version 17: root stages' frozen aims.
     #[serde(default)]
     frozen: Vec<aim::FrozenAim>,
+    /// Version 24: ticks damage has pushed this cast back so far.
+    #[serde(default)]
+    pushed: u32,
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -334,6 +337,14 @@ pub(crate) struct Runtime {
     /// rebuilt from the input every tick).
     #[serde(skip)]
     pub(crate) steered: Vec<(String, Vec3)>,
+    /// Version 24: where each player last moved or aimed, on the ground
+    /// plane ([x, z], unit); the facing that angles read.
+    #[serde(default)]
+    pub(crate) headings: BTreeMap<String, [f32; 2]>,
+    /// Version 24: deaths read by the kill and death reactions (the total
+    /// seen, dropped ones included).
+    #[serde(default)]
+    death_cursor: u64,
     /// Version 22: view kick per actor, [pitch, yaw] in degrees, and the
     /// share kept each tick.
     #[serde(default)]
@@ -1105,7 +1116,7 @@ impl Simulation {
         mass: Option<f32>,
         speed: Option<f32>,
         params: &'a pg::ParameterSet,
-        geometry: [f64; 3],
+        geometry: value::Geometry,
         rng: Option<&'a std::cell::Cell<u64>>,
     ) -> value::EmitContext<'a> {
         value::EmitContext {
@@ -1120,10 +1131,53 @@ impl Simulation {
             rng,
         }
     }
-    /// Caster distance, point distance and hit height of a delivery on `target`.
-    fn delivery_geometry(&self, caster: &str, point: Vec3, target: Option<&str>) -> [f64; 3] {
+    /// The readings of a program with no delivery: the caster's own health
+    /// and speed.
+    pub(crate) fn caster_geometry(&self, caster: &str) -> value::Geometry {
+        let mut g = value::NO_GEOMETRY;
+        g[5] = self.health_share(caster);
+        g[6] = f64::from(self.actor_speed(caster));
+        g
+    }
+    /// Vitality as a share of its maximum, 0..1; 1 without vitality.
+    pub(crate) fn health_share(&self, actor: &str) -> f64 {
+        self.actor_slot_by_id(actor)
+            .and_then(|a| self.vitality.state.actors.get(a as usize).copied().flatten())
+            .map_or(1., |h| h.units as f64 / h.maximum.max(1) as f64)
+    }
+    /// Where an actor faces on the ground plane: an NPC's facing, a player's
+    /// last heading (movement or aim), else its horizontal velocity.
+    pub(crate) fn actor_facing(&self, actor: &str) -> Option<Vec3> {
+        if let Some(n) = self.npcs.get(actor) {
+            let yaw = n.facing_degrees.to_radians();
+            return Some(Vec3::new(yaw.sin(), 0., -yaw.cos()));
+        }
+        if let Some(h) = self.programs.headings.get(actor) {
+            return Some(Vec3::new(h[0], 0., h[1]));
+        }
+        let h = self.handles.get(actor)?;
+        let v = self.bodies[*h].linvel();
+        let flat = Vec3::new(v.x, 0., v.z);
+        (flat.length_squared() > 0.0025).then(|| flat.normalize())
+    }
+    /// Degrees between where `target` faces and where `from` stands, 0 (in
+    /// front) to 180 (behind); 0 when it faces nowhere.
+    pub(crate) fn facing_angle(&self, target: &str, from: Vec3) -> f64 {
+        let (Some(f), Some(t)) = (self.actor_facing(target), self.entity_position(target)) else {
+            return 0.;
+        };
+        let to = Vec3::new(from.x - t.x, 0., from.z - t.z);
+        if to.length_squared() < 1e-6 {
+            return 0.;
+        }
+        f64::from(f.angle_between(to.normalize()).to_degrees())
+    }
+    /// Distances, hit height, facing angle, health and speed of a delivery
+    /// on `target`.
+    fn delivery_geometry(&self, caster: &str, point: Vec3, target: Option<&str>) -> value::Geometry {
+        let mut g = self.caster_geometry(caster);
         let Some(t) = target.and_then(|t| self.entity_position(t)) else {
-            return [0., 0., 0.5];
+            return g;
         };
         let from = self.entity_position(caster).unwrap_or(point);
         let height = target
@@ -1131,11 +1185,13 @@ impl Simulation {
             .map(|i| &self.scene.entities[i])
             .map_or(1.8, |e| e.transform.size[1].max(0.01));
         let hit = ((point.y - (t.y - height * 0.5)) / height).clamp(0., 1.);
-        [
-            f64::from(from.distance(t)),
-            f64::from(point.distance(t)),
-            f64::from(hit),
-        ]
+        let target = target.unwrap_or_default();
+        g[0] = f64::from(from.distance(t));
+        g[1] = f64::from(point.distance(t));
+        g[2] = f64::from(hit);
+        g[3] = self.facing_angle(target, from);
+        g[4] = self.health_share(target);
+        g
     }
 
     /// Per-tick program step.
@@ -1322,6 +1378,7 @@ impl Simulation {
             rng: 0,
             inputs: Default::default(),
             frozen: vec![],
+            pushed: 0,
         };
         self.program_event(EventKind::Rejected, &e, |ev| {
             ev.reason = Some(reason.to_string())
@@ -1375,7 +1432,7 @@ impl Simulation {
             None,
             None,
             &ex.params,
-            [0., 0., 0.5],
+            self.caster_geometry(&ex.actor),
             None,
         );
         let mut chosen: Vec<(String, i64)> = Vec::new();
@@ -1419,9 +1476,17 @@ impl Simulation {
                 chain,
                 inputs,
             } => {
+                let on_death = aim.as_ref().is_some_and(|a| a.kind == pg::AimKind::Reaction)
+                    && matches!(
+                        self.programs.document.programs[program]
+                            .reaction
+                            .as_ref()
+                            .map(|r| &r.on),
+                        Some(pg::automatic::ReactionOn::Died {})
+                    );
                 if self
                     .actor_slot_by_id(&actor)
-                    .is_none_or(|a| self.vitality.dead(a as usize))
+                    .is_none_or(|a| self.vitality.dead(a as usize) && !on_death)
                 {
                     return self.reject(&actor, program, "actor_unavailable");
                 }
@@ -1575,6 +1640,13 @@ impl Simulation {
                     .or_else(|| aim_point.map(|p| (p - caster).normalize_or_zero()))
                     .filter(|d| *d != Vec3::ZERO)
                     .unwrap_or(Vec3::Z);
+                if self.programs.headings.contains_key(&actor) {
+                    let flat = Vec3::new(direction.x, 0., direction.z);
+                    if flat.length_squared() > 1e-6 {
+                        let f = flat.normalize();
+                        self.programs.headings.insert(actor.clone(), [f.x, f.z]);
+                    }
+                }
                 self.programs.next_execution += 1;
                 let id = self.programs.next_execution;
                 // Recorded with the execution; replays and saves draw the same.
@@ -1633,6 +1705,7 @@ impl Simulation {
                     rng: seed,
                     inputs,
                     frozen: vec![],
+                    pushed: 0,
                 });
                 let i = self.programs.executions.len() - 1;
                 if let Err(reason) = self.pay_phase(i, Phase::Start) {
@@ -1848,7 +1921,7 @@ impl Simulation {
                             None,
                             None,
                             &e.params,
-                            [0., 0., 0.5],
+                            self.caster_geometry(&e.actor),
                             None,
                         );
                         if value.eval(&cx) >= *at_least {
@@ -1957,11 +2030,15 @@ impl Simulation {
                     || (0..c.natures.names.len())
                         .any(|k| r.natures & 1u128 << k != 0 && c.natures.lineage[k] & want != 0))
         };
+        let attacker = self.entity_position(&e.actor);
         let Some((index, f)) = instances.iter().find_map(|s| {
             let f = doc.statuses[s.status].defense.as_ref()?;
             let against =
                 f.against_tags.is_empty() || f.against_tags.iter().any(|t| tags.contains(t));
-            (against && raw.iter().any(|r| hits(f, r))).then_some((s.status, f))
+            let facing = f.arc_degrees.is_none_or(|arc| {
+                attacker.is_some_and(|p| self.facing_angle(target, p) as f32 <= arc * 0.5)
+            });
+            (against && facing && raw.iter().any(|r| hits(f, r))).then_some((s.status, f))
         }) else {
             return;
         };
@@ -2226,6 +2303,15 @@ impl Simulation {
                         .component
                         .as_ref()
                         .is_none_or(|c| self.component(id, c).is_some())
+                    && filter.health.is_none_or(|[lo, hi]| {
+                        let h = self.health_share(id) as f32;
+                        lo <= h && h <= hi
+                    })
+                    && filter.facing_degrees.is_none_or(|[lo, hi]| {
+                        let from = self.entity_position(caster).unwrap_or(center);
+                        let a = self.facing_angle(id, from) as f32;
+                        lo <= a && a <= hi
+                    })
                     && filter.relation.is_none_or(|r| {
                         caster_slot
                             .zip(self.actor_slot_by_id(id))
@@ -2303,7 +2389,7 @@ impl Simulation {
                 target: None,
                 program,
                 params: Some(&e.params.values),
-                geometry: [0., 0., 0.5],
+                geometry: self.caster_geometry(&e.actor),
                 rng: Some(&rng),
             };
             let actor = e.actor.clone();
@@ -3109,6 +3195,7 @@ fn e_clone(e: &Execution) -> Box<Execution> {
         rng: e.rng,
         inputs: e.inputs.clone(),
         frozen: vec![],
+        pushed: e.pushed,
     })
 }
 impl Execution {

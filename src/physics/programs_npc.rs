@@ -406,7 +406,7 @@ impl Simulation {
             None,
             None,
             params,
-            [0., 0., 0.5],
+            self.caster_geometry(actor),
             None,
         );
         let mut spent: Vec<(&str, i64)> = Vec::new();
