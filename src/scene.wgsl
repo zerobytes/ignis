@@ -20,9 +20,12 @@ struct Globals {
     planet_axis0:vec4<f32>,planet_axis1:vec4<f32>,planet_axis2:vec4<f32>,
     direct_light:vec4<f32>,
     grass_far:array<vec4<f32>,4>,
-    // World wind for plants: [wind x, wind z at the eye (m/s), seconds, on],
-    // [gust direction x, z, travelled metres, 1 / gust wavelength].
-    plant_wind:array<vec4<f32>,2>,
+    // World wind for plants: [wind x, wind z at the anchor (m/s), seconds,
+    // on], [gust direction x, z, travelled metres, 1 / gust wavelength],
+    // [grid corner x, z, spacing, cells per side]; then per grid cell the
+    // world wind's drag now and through two springs (see plant_air_at).
+    plant_wind:array<vec4<f32>,3>,
+    plant_air:array<vec4<f32>,512>,
 };
 @group(0) @binding(0) var<uniform> globals: Globals;
 @group(0) @binding(1) var shadow_map: texture_depth_2d;
@@ -1842,6 +1845,51 @@ fn plant_spring(root:vec2<f32>,speed:f32,hz:f32)->f32{
     }
     return speed*speed*sum;
 }
+// The world wind at a plant's root, from the grid the engine samples around
+// the camera from its wind system: the drag v|v| across the ground now, and
+// that drag through a spring at 0.25 Hz and at 0.8 Hz (planet::environment::
+// PlantAir). `inside` fades to 0 at the grid's edge, past which callers use
+// the mean wind and its gust fronts.
+struct PlantAir {now:vec2<f32>,slow:vec2<f32>,fast:vec2<f32>,inside:f32};
+fn plant_air_cell(x:i32,z:i32,n:i32)->array<vec4<f32>,2>{
+    let k=2*(clamp(z,0,n-1)*n+clamp(x,0,n-1));
+    return array<vec4<f32>,2>(globals.plant_air[k],globals.plant_air[k+1]);
+}
+fn plant_air_at(root:vec2<f32>)->PlantAir{
+    var out:PlantAir;
+    let g=globals.plant_wind[2];
+    if g.w<1.0 {out.inside=0.0;return out;}
+    let n=i32(g.w);
+    let uv=(root-g.xy)/g.z-0.5;
+    let edge=min(min(uv.x,uv.y),min(g.w-1.0-uv.x,g.w-1.0-uv.y));
+    out.inside=smoothstep(-0.5,1.5,edge);
+    if out.inside<=0.0 {return out;}
+    let c=vec2<i32>(floor(uv));let f=fract(uv);
+    let a=plant_air_cell(c.x,c.y,n);let b=plant_air_cell(c.x+1,c.y,n);
+    let d=plant_air_cell(c.x,c.y+1,n);let e=plant_air_cell(c.x+1,c.y+1,n);
+    let v0=mix(mix(a[0],b[0],f.x),mix(d[0],e[0],f.x),f.y);
+    let v1=mix(mix(a[1],b[1],f.x),mix(d[1],e[1],f.x),f.y);
+    out.now=v0.xy;out.slow=v0.zw;out.fast=v1.xy;
+    return out;
+}
+// Drag on a stem of natural frequency `hz` at `root`: now, and through its
+// spring. In the grid it is the world wind's own; past it, the mean wind
+// with rolling gust fronts.
+struct PlantDrag {now:vec2<f32>,spring:vec2<f32>,inside:f32};
+fn plant_drag(root:vec2<f32>,hz:f32)->PlantDrag{
+    var out:PlantDrag;
+    let mean=globals.plant_wind[0].xy;let speed=length(mean);
+    let dir=select(vec2<f32>(1.0,0.0),mean/max(speed,1e-4),speed>1e-4);
+    let gust=plant_gust_at(root);
+    let air=plant_air_at(root);
+    out.inside=air.inside;
+    let far_now=dir*speed*speed*gust*gust;
+    let far_spring=select(vec2<f32>(0.0),dir*plant_spring(root,speed,hz),air.inside<1.0&&speed>1e-3);
+    let blend=clamp((hz-0.25)/0.55,0.0,1.0);
+    out.now=mix(far_now,air.now,air.inside);
+    out.spring=mix(far_spring,mix(air.slow,air.fast,blend),air.inside);
+    return out;
+}
 // Most a stem point leaves its rest, as a share of its height plus reach.
 const PLANT_MAX_BEND:f32=0.12;
 // Wind speed (m/s) past which leaves flutter no wider.
@@ -1864,42 +1912,45 @@ fn plant_sway(i: StaticInstance, p: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
     let scale=length(i.y.xyz);
     let h=max(p.y-w0.y,0.0)*scale;
     let r=length(p.xz-w0.xz)*scale;
-    let wind=globals.plant_wind[0].xy;let t=globals.plant_wind[0].z;
-    let speed=length(wind);
-    if speed<1e-3 {return world;}
-    let dir=wind/speed;
+    let t=globals.plant_wind[0].z;
     let root=i.translation.xz;
     let tree=plant_hash1(dot(root,vec2<f32>(1.7,9.3)));
     // Individuals differ: a softer tree sways lower and further.
     let soft=0.75+0.5*tree;
-    let gust=plant_gust_at(root);
+    let drag=plant_drag(root,w1.w/sqrt(soft));
+    let force=length(drag.now);
+    if force<1e-4 && length(drag.spring)<1e-4 {return world;}
+    let speed=sqrt(force);
+    let dir=select(vec2<f32>(1.0,0.0),drag.now/max(force,1e-6),force>1e-6);
     let phase=dot(root,vec2<f32>(0.37,0.61));
-    let trunk=w1.x*soft*pow(h,powers.x)*plant_spring(root,speed,w1.w/sqrt(soft));
+    let trunk=drag.spring*(w1.x*soft*pow(h,powers.x));
     let limb=w0.w*t*6.2831853+phase+dot(world.xz,vec2<f32>(0.9,0.5));
-    let bend=w1.y*soft*pow(r,powers.y)*speed*speed*gust*gust;
-    let reach=bend*(1.0+0.6*sin(limb));
+    let bend=w1.y*soft*pow(r,powers.y)*force;
+    let push=trunk+dir*bend*(1.0+0.6*sin(limb));
     // Wood stiffens as it bends: the deflection saturates at a share of the
     // stem's length, so a storm leans a crown hard without melting it.
     let limit=PLANT_MAX_BEND*(h+r)+1e-4;
-    var off=dir*(limit*tanh((trunk+reach)/limit));
+    let amount=length(push);
+    var off=push*(limit*tanh(amount/limit)/max(amount,1e-6));
     // Leaves quiver a little faster, not wider, once the wind is strong.
-    let flutter=w1.z*min(speed*gust,PLANT_FLUTTER_SPEED)*min(r,1.5)*sin(t*(3.5+0.08*speed)+dot(world,vec3<f32>(7.1,5.3,6.7)));
+    let flutter=w1.z*min(speed,PLANT_FLUTTER_SPEED)*min(r,1.5)*sin(t*(3.5+0.08*speed)+dot(world,vec3<f32>(7.1,5.3,6.7)));
     off+=vec2<f32>(-dir.y,dir.x)*flutter;
     // Bending keeps stem length: what moves sideways drops a little.
     let drop=0.5*dot(off,off)/max(h+r,0.5);
     var moved=world+vec3<f32>(off.x,-drop,off.y);
-    // Eddies: pockets of faster and slower air through the crown, each
-    // tree at its own phase. A thin shoot has too little spring to push
-    // back against the wind: pockets press it further downstream, and it
-    // eases back only a little in the slower air between them; across the
-    // wind and up and down it wanders less. As wide as a share of its
-    // limb's bend, slow, and only a little quicker in stronger wind.
+    // Eddies: pockets of faster and slower air through the crown, smaller
+    // than the world wind resolves, each tree at its own phase. A thin
+    // shoot has too little spring to push back against the wind: pockets
+    // press it further downstream, and it eases back only a little in the
+    // slower air between them; across the wind and up and down it wanders
+    // less. As wide as a share of its limb's bend, slow, and only a little
+    // quicker in stronger wind.
     if w2.z>0.0 {
-        let q=p*scale;let tt=t*(0.55+0.025*speed*gust)+tree*40.0;
+        let q=p*scale;let tt=t*(0.55+0.025*speed)+tree*40.0;
         let pocket=0.5+0.3*sin(dot(q,vec3<f32>(1.7,0.9,-1.3))+tt*2.3)+0.2*sin(dot(q,vec3<f32>(-2.9,1.3,2.1))+tt*3.7);
         let across=sin(dot(q,vec3<f32>(1.2,-1.4,0.7))+tt*1.9);
         let up=sin(dot(q,vec3<f32>(-0.8,1.9,1.1))+tt*2.1);
-        let wide=w2.z*min(bend,PLANT_MAX_BEND*r+0.02)*min(gust,1.4);
+        let wide=w2.z*min(bend,PLANT_MAX_BEND*r+0.02);
         moved+=wide*vec3<f32>(dir.x*pocket-dir.y*0.3*across,0.2*up,dir.y*pocket+dir.x*0.3*across);
     }
     return moved;
