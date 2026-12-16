@@ -41,6 +41,16 @@ fn point(pixel:vec2<i32>)->vec4<f32> {
     let h=p.inverse_vp*vec4<f32>(uv.x*2.-1.,1.-uv.y*2.,z,1.);
     return vec4<f32>(h.xyz/h.w,1.);
 }
+// World distance between two adjacent depth values at this pixel. Far away a
+// forward depth buffer stores the ground in visible steps; occlusion read off
+// those steps draws stripes along the slopes, so it fades out where the steps
+// grow toward the sampling radius.
+fn depth_step(pixel:vec2<i32>,center:vec3<f32>)->f32 {
+    let z=textureLoad(depths,pixel,0);
+    let uv=(vec2<f32>(pixel)+vec2<f32>(0.5))/p.size_focal_strength.xy;
+    let h=p.inverse_vp*vec4<f32>(uv.x*2.-1.,1.-uv.y*2.,min(z+2.4e-7,1.),1.);
+    return length(h.xyz/h.w-center);
+}
 fn neighbour_delta(at:vec2<i32>,axis:vec2<i32>,center:vec3<f32>)->vec3<f32> {
     let a=point(at+axis);let b=point(at-axis);
     let da=a.xyz-center;let db=center-b.xyz;
@@ -60,6 +70,9 @@ fn visibility_at(at:vec2<i32>)->f32 {
     let projected_pixels=p.size_focal_strength.z*radius/max(length(toward),0.01);
     if projected_pixels<1. {return 1.;}
     let pixels=clamp(projected_pixels,2.,p.tuning.z);
+    let step=depth_step(at,center.xyz);
+    let resolved=1.-smoothstep(radius*0.01,radius*0.05,step);
+    if resolved<=0. {return 1.;}
     var sum=0.;var weight=0.;
     if p.size_focal_strength.w>0. {
     // Half of the fixed disk per pixel, alternating in a 2x2 checker: the
@@ -73,13 +86,15 @@ fn visibility_at(at:vec2<i32>)->f32 {
         if q.w==0. {continue;}
         let delta=q.xyz-center.xyz;let distance=length(delta);
         if distance<0.0001 || distance>=radius {continue;}
-        let hemisphere=max(0.,dot(normal,delta)/distance-p.tuning.x);
+        // Rises smaller than a few depth steps are the buffer's own stairs.
+        let rise=max(0.,dot(normal,delta)-step*4.);
+        let hemisphere=max(0.,rise/distance-p.tuning.x);
         // Metric falloff suppresses distant foreground silhouettes and sky borders.
         let falloff=1.-smoothstep(radius*0.2,radius,distance);
         sum+=hemisphere*falloff;weight+=1.;
     }
     }
-    let obscurance=clamp(sum/max(weight,4.)*2.5,0.,0.95);
+    let obscurance=clamp(sum/max(weight,4.)*2.5,0.,0.95)*resolved;
     let visibility=max(p.tuning.y,pow(1.-obscurance,p.size_focal_strength.w));
     var contact=1.;
     if p.tuning.w>0. && projected_pixels>=4. && dot(normal,p.light.xyz)>0. {
