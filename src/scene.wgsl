@@ -994,10 +994,15 @@ fn shade_surface(in: VertexOut, front: bool) -> ShadedSurface {
     let normal_variance=0.25*(dot(normal_dx,normal_dx)+dot(normal_dy,normal_dy));
     let alpha_rough=material.low.w*material.low.w;
     material.low.w=sqrt(sqrt(alpha_rough*alpha_rough+min(2.0*normal_variance,0.18)));
+    let air = air_transmission(in.world,in.material);
+    if air < AIR_SURFACE && material.surface.w <= 0.5 {
+        return ShadedSurface(air_only(in.world), geometric_normal, vec3<f32>(0.0));
+    }
+    let detailed = !uniform_material && air >= AIR_DETAIL;
     var recipe_color=vec3<f32>(1.0);var recipe_height=0.0;var recipe_shadow=1.0;var recipe_ao=1.0;
     var pixel_gradient=vec2<f32>(0.0);var pixel_normals=false;
     let rest_dx=dpdx(in.rest);let rest_dy=dpdy(in.rest);
-    if !uniform_material && material.procedural.x>0u {
+    if detailed && material.procedural.x>0u {
         let info=material.procedural;let domain=procedural_data.items[info.y];
         let uv=recipe_uv(in.rest,domain);let dx=recipe_delta(in.rest,rest_dx,domain);let dy=recipe_delta(in.rest,rest_dy,domain);
         let r1=cross(py,geometric_normal);let r2=cross(geometric_normal,px);let determinant=dot(px,r1);
@@ -1044,7 +1049,7 @@ fn shade_surface(in: VertexOut, front: bool) -> ShadedSurface {
     var tint = vec3<f32>(1.0);
     var hx = 0.0;
     var hy = 0.0;
-    if !uniform_material && !fixed_recipe && !prepared_anatomy {
+    if detailed && !fixed_recipe && !prepared_anatomy {
         let p = in.rest * material.frequency.xyz;
         // Derivatives remain in uniform control flow; neutral materials skip noise.
         let footprint = max(length(dpdx(p)), length(dpdy(p)));
@@ -1178,7 +1183,7 @@ fn shade_surface(in: VertexOut, front: bool) -> ShadedSurface {
         let response = dielectric(normal, light, in.world, material.low.w, material.response.w);
         color += (1.0 - globals.light.w) * visible * (vec3<f32>(response.y) - base * response.x);
     }
-    if !uniform_material && material.procedural.x>0u {color-=base*globals.light.w*ambient_visibility*(1.0-recipe_ao);}
+    if detailed && material.procedural.x>0u {color-=base*globals.light.w*ambient_visibility*(1.0-recipe_ao);}
     if any(globals.direct_light.xyz != vec3<f32>(1.0)) {
         let ambient_color = base * globals.light.w * recipe_ao * ambient_visibility;
         color = ambient_color + (color-ambient_color) * globals.direct_light.xyz;
@@ -1213,9 +1218,9 @@ fn shade_surface(in: VertexOut, front: bool) -> ShadedSurface {
             color=planet_terrain_air(color,in.world,in.rest);
         }else if material.surface.w > 0.5 {
             let alpha = 1.0-dot(glass_transmission(base,normal,in.world,material),vec3<f32>(1.0/3.0));
-            color = atmosphere_surface(color/max(alpha,0.000001), in.world)*alpha;
+            color = atmosphere_through(color/max(alpha,0.000001), in.world, air)*alpha;
         } else {
-            color = atmosphere_surface(color, in.world);
+            color = atmosphere_through(color, in.world, air);
         }
     }
     return ShadedSurface(color, normal, base);
@@ -1406,11 +1411,39 @@ fn outside_horizon(world:vec3<f32>) -> bool {
     let limit=globals.atmosphere_detail.z;
     return limit>0.0 && distance(world,globals.view_position.xyz)>limit;
 }
-fn atmosphere_surface(surface: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
+// Share of a surface's own colour that reaches the eye through the air.
+// Planet terrain has its own air (planet_terrain_air) and keeps full detail.
+fn air_transmission(world: vec3<f32>, material: u32) -> f32 {
+    if globals.atmosphere.w <= 0.0 && globals.atmosphere_sky.w <= 0.0 { return 1.0; }
+    if globals.planet_optics.x > 0.0 && material>0u && material<=u32(globals.planet_space.w) { return 1.0; }
+    return air_path_transmission(world);
+}
+fn air_path_transmission(world: vec3<f32>) -> f32 {
     let ray = world - globals.view_position.xyz;
     let distance = length(ray);
     if globals.planet_optics.x > 0.0 {
-        let transmission=exp(-planet_air_path(ray/max(distance,0.000001),distance/globals.planet_radial.w)*globals.planet_optics.w);
+        return exp(-planet_air_path(ray/max(distance,0.000001),distance/globals.planet_radial.w)*globals.planet_optics.w);
+    }
+    return exp(-globals.atmosphere.w * distance);
+}
+// Atmospheric fade of colour computation: where the air leaves under 1/64 of
+// a surface, its material detail (recipes, patterns, cavities) is below a
+// display step and is skipped; under 1/512, the surface itself is, and the
+// pixel is the air alone.
+const AIR_DETAIL: f32 = 1.0 / 64.0;
+const AIR_SURFACE: f32 = 1.0 / 512.0;
+fn air_only(world: vec3<f32>) -> vec3<f32> {
+    let ray = world - globals.view_position.xyz;
+    return atmosphere_color(ray / max(length(ray), 0.000001));
+}
+fn atmosphere_surface(surface: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
+    return atmosphere_through(surface, world, air_path_transmission(world));
+}
+// The air over a surface, with its transmission already known.
+fn atmosphere_through(surface: vec3<f32>, world: vec3<f32>, transmission: f32) -> vec3<f32> {
+    let ray = world - globals.view_position.xyz;
+    let distance = length(ray);
+    if globals.planet_optics.x > 0.0 {
         return mix(atmosphere_color(ray/max(distance,0.000001)),surface,transmission);
     }
     var color = surface;
@@ -1418,7 +1451,6 @@ fn atmosphere_surface(surface: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
         let fade = smoothstep(globals.atmosphere_detail.x, globals.atmosphere_detail.y, distance) * globals.atmosphere_base.w;
         color = mix(color, globals.atmosphere_base.xyz, fade);
     }
-    let transmission = exp(-globals.atmosphere.w * distance);
     return mix(atmosphere_color(ray / max(distance,0.000001)),color,transmission);
 }
 
