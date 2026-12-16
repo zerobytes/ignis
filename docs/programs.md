@@ -1,4 +1,4 @@
-# Programas de habilidade — Marcos 2, 5 a 32 (cena 147, programas versão 28)
+# Programas de habilidade — Marcos 2, 5 a 33 (cena 147, programas versão 29)
 
 Este é o contrato implementado da camada L4 do [design de habilidades](design/abilities-architecture.md).
 Uma habilidade, um uso de item, um perigo ou uma interação são o mesmo objeto: um **programa**,
@@ -1845,6 +1845,75 @@ Carregado para trás de uma parede, ninguém o vê.
 - Carregado logo e largado atrás do muro, o guarda continua sem saber de nada.
 - O refém agarrado vivo vai sobre o jogador, atordoado, e é arremessado a 8 m.
 - O boneco é lançado 5 m sem ser carregado.
+
+## Veículos — Marco 33 (versão 29)
+
+Um veículo é qualquer meio de locomoção que não seja o próprio ator: montaria, carruagem, carro,
+barco, máquina de esteiras. Não existe um tipo por meio. É sempre um corpo com assentos, um jeito
+de ser guiado e, se quiser, uma rota.
+
+| Campo de `vehicles[]` | Conteúdo |
+|---|---|
+| `id` | Rótulo único |
+| `body` | `actor {entity}`: um ator (cavalo, criatura, carroça feita de ator), cujo referencial é a direção para onde olha (x à direita, y para cima, z à frente). `mechanics {body, forward}`: um corpo da mecânica (a parte de uma Assembly, como `carro.chassi`), cujo referencial é o do próprio corpo, e `forward` é o eixo em que anda |
+| `seats` | 1..16 assentos `{id, offset, driver, exit}`. O ocupante vai no `offset`, no referencial do veículo. `driver` guia o veículo. `exit` é onde sai (sem ele, sai 1,5 m para o lado do assento) |
+| `enter_range` | Distância para entrar, 0,5..20 m (padrão 3) |
+| `drive` | `steer {speed}` para atores: o corpo anda para onde o motorista pede, a até `speed` m/s, e olha para onde vai. `wheels {motors, steering, belts}` para a mecânica: veja abaixo |
+| `route` | `{points, throttle, arrive, loop, stop_distance, driverless}`: 2..64 pontos seguidos em ordem quando um NPC guia o veículo, ou ninguém, se `driverless` |
+
+Em `wheels`:
+- os `motors` (`{link, degrees_per_second}`) giram com o acelerador, pela ação `drive` dos Links
+  com motor;
+- as dobradiças de `steering` (`{link, max_degrees}`, o ângulo de giro máximo para a direita) viram
+  para a direção pedida;
+- as `belts` (`{body, speed, side}`) correm, e virar acelera o lado de fora (tanque, escavadeira).
+
+A entrada do motorista é uma direção no chão:
+- à frente (até 107° do eixo): acelera e vira as rodas para ela, até 45° de erro dando giro máximo;
+- atrás: dá ré, virando a traseira para ela.
+
+Sem ninguém guiando, as rodas freiam uma vez e seguram: o carro estacionado não desliza.
+
+### Entrar e sair
+
+| Forma | Efeito |
+|---|---|
+| Efeito `board {vehicle, seat}` | Cada alvo entra no veículo mais perto dentro do alcance que tenha assento livre. `vehicle` e `seat` restringem a escolha; sem eles, vale o primeiro assento livre na ordem |
+| Efeito `alight {}` | Cada alvo sai do veículo |
+| Operações `board {actor, vehicle, seat}` e `alight {actor}` | O mesmo pelo MCP, aplicado no tick seguinte e gravado no replay |
+| Operação `vehicles` | Veículos, posição, frente, velocidade, se alguém guia, próximo ponto da rota e ocupantes |
+
+Regras:
+- O ocupante não anda por conta própria. A cada tick ele vai até o assento, já descontando o
+  movimento do veículo naquele tick. Os colisores dele não tocam o veículo, nem as partes ligadas
+  a ele.
+- O motorista jogador guia com a própria entrada, a mesma do controle local ou do cliente em rede.
+- Um NPC na boleia segue a rota. Uma rota `driverless` anda vazia.
+- A rota freia enquanto um ator, que não seja do próprio veículo, ou outro veículo estiver a menos
+  de `stop_distance` à frente (num cone de 45°).
+- Quem morre sai do assento. Se o veículo morre ou some, todos saem.
+- Em rede, o dono sentado não é previsto pelo cliente: a velocidade enviada vira zero e o
+  movimento vem dos snapshots do veículo. Montaria, carroça e ocupantes viajam nos snapshots como
+  qualquer ator, e o carro viaja como corpo da mecânica.
+
+### Demo
+
+`scripts/make_vehicles.py` gera `examples/program-vehicles.scene.json`, e
+`python3 scripts/show_demo.py vehicles` roda a demo. Medido pelo MCP (release):
+
+| Teste | Resultado |
+|---|---|
+| Montar o cavalo (`montar` pega o veículo mais perto), 2 s para +z e 1 s para +x | 7 m/s, com o jogador na sela o tempo todo; ao descer, o jogador vai ao chão no `exit` |
+| Entrar no carro de longe | Recusado (fora do alcance) |
+| Carro: 3 s acelerando, depois virando para +x | 8,2 m/s; a direção chega a 30° e o carro vira de 0° para 87° em 4 s |
+| Carro: soltar o volante | Para em 2 s e fica parado |
+| Carroça: cocheiro e passageiro embarcam | Segue a rota de 4 pontos a 3 m/s e dá a volta |
+| Carroça: pedestre cruzando a pista | Para a 4 m dele e segue quando ele sai da frente |
+| Cliente em rede monta o cavalo pelo slot e anda 2 s | O host e o cliente desenham o cavalo no mesmo lugar, com o jogador a −0,1 m dele (o offset da sela) em todas as amostras |
+| Checkpoint com o carro andando e a carroça na rota | Continuar do checkpoint é idêntico |
+
+Para virar a roda, o motor de aceleração de uma junta precisa de inércia: com uma manga de 15 kg e
+10 cm, o giro não saía do lugar. Com 60 kg e 24 cm, a direção segue o comando com menos de 2° de erro.
 
 ## MCP
 

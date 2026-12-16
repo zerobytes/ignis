@@ -347,7 +347,8 @@ Os eventos novos da mecânica são:
 `mechanics inspect` lista:
 
 - `links`: resolvedor (`joint`/`chain`), âncoras, comprimento, distância, força (N), recolher,
-  ruptura e holder;
+  ruptura e holder, e nas juntas a posição atual (`joint_position`, graus na dobradiça, metros no
+  trilho) e a comandada pelo motor (`commanded`);
 - `instances`, com seus corpos;
 - `carried`: entidades seguradas e seu instigador.
 

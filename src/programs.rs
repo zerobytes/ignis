@@ -26,6 +26,7 @@ pub mod items;
 pub mod registry;
 pub mod senses;
 pub mod sources;
+pub mod vehicles;
 pub use automatic::{
     DataListener, ListenerActor, Mark, MarkShare, Reaction, ReactionOn, StatusRole,
 };
@@ -44,7 +45,7 @@ pub use sources::{
 /// requirements and the status, dispel and displace effects. Version 3 adds
 /// stimuli, decision fields, cast movement, interruption, perception
 /// modifiers and player control slots.
-pub const VERSION: u16 = 28;
+pub const VERSION: u16 = 29;
 pub const SCENE_VERSION: u32 = 142;
 pub const MAX_PROGRAMS: usize = 64;
 pub const MAX_STAGES: usize = 16;
@@ -157,6 +158,9 @@ pub struct Document {
     /// (NPCs that see one investigate it); carried away, they stop.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub corpses: Option<CorpseRules>,
+    /// Version 29: vehicles, with seats, a drive and an optional route.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub vehicles: Vec<vehicles::Vehicle>,
 }
 /// How dead bodies are noticed.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
@@ -243,6 +247,7 @@ impl Default for Document {
             threat: None,
             lag_compensation: None,
             corpses: None,
+            vehicles: Vec::new(),
         }
     }
 }
@@ -1105,6 +1110,17 @@ pub enum Effect {
     /// Version 26: NPC targets must attack the caster for `ticks`, and the
     /// caster's threat on them rises to the top of their table.
     Taunt { ticks: u32 },
+    /// Version 29: each target gets into the nearest vehicle within its
+    /// enter range that has a free seat: `vehicle` and `seat` narrow it
+    /// down, else the first free seat in order.
+    Board {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        vehicle: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        seat: Option<String>,
+    },
+    /// Version 29: each target gets out of its vehicle.
+    Alight {},
     Custom {
         name: String,
         #[serde(default)]
@@ -1197,6 +1213,8 @@ impl Effect {
             Self::Cooldown { .. } => "cooldown",
             Self::Tame { .. } => "tame",
             Self::Taunt { .. } => "taunt",
+            Self::Board { .. } => "board",
+            Self::Alight {} => "alight",
             Self::Custom { name, .. } => name,
         }
     }
@@ -1362,6 +1380,19 @@ pub enum Operation {
     Loadout { actor: String },
     /// Version 26: an NPC's threat table, highest first, and who taunts it.
     Threat { npc: String },
+    /// Version 29: an actor gets into a vehicle (the nearest in range when
+    /// absent) at a seat (the first free when absent); applied next tick.
+    Board {
+        actor: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        vehicle: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        seat: Option<String>,
+    },
+    /// Version 29: an actor gets out of its vehicle; applied next tick.
+    Alight { actor: String },
+    /// Version 29: vehicles, their seats and who sits in them.
+    Vehicles,
     /// A player control slot (1..10): press activates the slot's program, with
     /// the selection as target and the cursor (or the camera) as point and
     /// direction; `release` releases a held one. Recorded as the resolved
@@ -1728,6 +1759,16 @@ impl Document {
                 )
             })
     }
+    /// Version-29 vehicles: vehicles, board and alight effects.
+    pub fn uses_v29(&self) -> bool {
+        vehicles::uses(self)
+            || self
+                .programs
+                .iter()
+                .flat_map(|p| &p.stages)
+                .flat_map(|s| &s.effects)
+                .any(|e| matches!(e, Effect::Board { .. } | Effect::Alight {}))
+    }
     /// Version-28 bodies: carry and throw motions, the carried mover, corpse
     /// rules.
     pub fn uses_v28(&self) -> bool {
@@ -1929,6 +1970,7 @@ impl Document {
             || (self.version < 25 && self.uses_v25())
             || (self.version < 27 && self.uses_v27())
             || (self.version < 28 && self.uses_v28())
+            || (self.version < 29 && self.uses_v29())
             || self.corpses.as_ref().is_some_and(|c| {
                 !(1..=600).contains(&c.every_ticks)
                     || Stimulus {
@@ -1953,7 +1995,7 @@ impl Document {
             || self.grants.len() > MAX_GRANTS
         {
             return Err(invalid(
-                "Programs version1..4 (sources, patches, statuses and their effects need 2; stimuli, decision, cast movement, interruption, perception and controls need 3; sweeps, multiple bodies, guidance and flight stimuli need 4; passives, reactions, marks, status filters and listeners need 5; curves, random, chance, distance and hit height values and body scatter need 6; combos, defenses and bar-zeroed reactions need 7; transfers and scatter values need 8; summons, traps and fixed bodies need 9; fields need 10; pull, swing, ride, release and gravity need 11; items, inventories, structures, consumes, give and build need 12; cues need 13; form colliders need 14; NPC use_program objectives need 15; aim sources and follow need 17; component filters and effects need 18; vision-blocking fields need 19; items with a world body need 20; steered rides need 21; view kicks need 22; wind effects need 23; facing, health and speed readings, angle and health filters, more than 32 targets, kill and death reactions, defense arcs and cast pushback need 24; fear, faction statuses, steal, cooldown and tame effects and the own-summons filter need 25; threat rules and taunts need 26; lag compensation, ray penetration and the penetration reading need 27; lag compensation keeps 1..60 ticks; carry and throw motions, the carried mover and corpse rules need 28; corpses look every 1..600 ticks), programs<=64, grants<=1024",
+                "Programs version1..4 (sources, patches, statuses and their effects need 2; stimuli, decision, cast movement, interruption, perception and controls need 3; sweeps, multiple bodies, guidance and flight stimuli need 4; passives, reactions, marks, status filters and listeners need 5; curves, random, chance, distance and hit height values and body scatter need 6; combos, defenses and bar-zeroed reactions need 7; transfers and scatter values need 8; summons, traps and fixed bodies need 9; fields need 10; pull, swing, ride, release and gravity need 11; items, inventories, structures, consumes, give and build need 12; cues need 13; form colliders need 14; NPC use_program objectives need 15; aim sources and follow need 17; component filters and effects need 18; vision-blocking fields need 19; items with a world body need 20; steered rides need 21; view kicks need 22; wind effects need 23; facing, health and speed readings, angle and health filters, more than 32 targets, kill and death reactions, defense arcs and cast pushback need 24; fear, faction statuses, steal, cooldown and tame effects and the own-summons filter need 25; threat rules and taunts need 26; lag compensation, ray penetration and the penetration reading need 27; lag compensation keeps 1..60 ticks; carry and throw motions, the carried mover and corpse rules need 28; corpses look every 1..600 ticks; vehicles and the board and alight effects need 29), programs<=64, grants<=1024",
             ));
         }
         let mut ids = BTreeSet::new();
@@ -1998,6 +2040,7 @@ impl Document {
         senses::validate(self, scene)?;
         fields::validate(self, scene)?;
         items::validate(self, scene)?;
+        vehicles::validate(self, scene)?;
         cues::validate(self, scene)?;
         automatic::validate(self)
     }
