@@ -515,6 +515,7 @@ impl Selector {
                 selection_mesh: None,
             })
         });
+        frame.meshes.follow_frame(&input.meshes);
         frame.camera = input.camera.clone();
         frame.earthwork.clone_from(&input.earthwork);
         frame.light = input.light.clone();

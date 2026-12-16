@@ -495,8 +495,10 @@ impl Selector {
     }
 }
 
-/// Copies everything but the meshes from the scene's frame.
+/// Copies everything but the meshes from the scene's frame, plus the
+/// per-frame mesh inputs (wind, grass, horizon).
 fn refresh(frame: &mut RenderFrame, input: &RenderFrame) {
+    frame.meshes.follow_frame(&input.meshes);
     frame.camera = input.camera.clone();
     frame.earthwork.clone_from(&input.earthwork);
     frame.light = input.light.clone();
