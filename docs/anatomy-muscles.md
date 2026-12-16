@@ -47,7 +47,14 @@ The original `templates` map still contains skeleton recipes.
 
 These are artistic silhouette studies. They use the same humanoid topology
 and face controls. The fantasy recipes cover body proportions only.
-Omit `envelope` to inspect the underlying compartments. The recipes start
+Omit `envelope` to inspect the underlying compartments with the skeleton.
+For just the muscle and tendon geometry, also set `muscles_only` to `true`
+at the top level. It is independent of the `settings.only` list, which
+selects individual bundles. With `muscles_only`, all joints still participate
+in pose evaluation and bone contact. The first muscle rig takes the requested
+asset id and becomes the placement root. Subsequent batches start at
+`_m01`. A simultaneous request for an envelope is rejected.
+The recipes start
 without a contact pass. Add the contact controls explicitly to study
 interaction at a given pose. Extreme combinations can intersect, especially
 with low arm clearance or very narrow hip spacing.
@@ -106,12 +113,12 @@ The four regional controls affect all included bundles in those regions.
 Use `only` for a dissection. For example, `["biceps_long_left",
 "biceps_short_left", "brachialis_left", "triceps_long_left",
 "triceps_lateral_left", "triceps_medial_left"]` retains the elbow study
-and the complete skeleton. Excluded bundle names in `edits` are rejected.
+and, by default, the complete skeleton. Excluded bundle names in `edits` are rejected.
 
-Volume multipliers compose. The six builds scale the reference volume by
+Volume multipliers compose. The six builds request volume factors of
 0.55, 0.78, 1, 1.24, 1.52 and 1.89 in the order shown above. These are
 artistic presets. Per-bundle volume accepts 0.35 to 2.5. Aspect (0.65 to 1.55) trades width against depth while
-preserving area. Peak (0.25 to 0.75) shifts the belly along the path. Tendons set the
+preserving the nominal area before anatomical constraints. Peak (0.25 to 0.75) shifts the belly along the path. Tendons set the
 length fractions (0.02 to 0.32 each) of the two tapered ends and their material transitions.
 Contraction (0 to 1) redistributes the belly and elasticity (0 to 1) sets the fraction of
 sectional volume compensation. Fibre direction (−35° to 35°) changes the surface grain.
@@ -132,6 +139,41 @@ into the forearm-driven insertion. A transported frame orients 17 elliptical
 sections. Colour and relief follow a material chart made with the general
 material generator. A fixed tile carries the tendon gradient at both ends
 and filtered mip levels.
+
+### Broad muscles of the trunk and pelvis
+
+The large dorsal, pectoral and abdominal sheets, parts of the shoulder
+girdle, lumbar columns and gluteal groups use individual width profiles.
+Five material stations define a monotone cubic interpolation on each
+interval. The anatomical frame scales selected spans with torso length,
+pelvic width and shoulder width. The latissimus routes from the lumbar
+spine over the thorax to the moving humerus. Width grows more slowly
+than depth. Depth gain tapers at high loads. The combined volume setting
+is an authoring input, and the realised volume is in the `detailed` report.
+
+The bilateral constraint uses the full transverse reach of the section,
+`hypot(u.x, v.x)`, in body space. For a centre on its assigned side it
+limits reach to 97% of the distance to the midline, including after pose
+compensation and optional contact. This leaves a narrow medial gap and
+does not move the authored attachments. The constraint can reduce the
+achieved area. Moving an anchor across the axis or moving a joint across
+the body can take a centre outside this model. It assumes the current
+spinal flexion about X. Adjacent muscles on the same side can intersect,
+and pressure relaxation remains optional.
+
+For an asymmetric study, take `physiques.bodybuilder`, omit `envelope`,
+set `muscles_only` to true and use the following `settings.edits` object.
+
+```json
+{
+  "latissimus_left": {"volume": 0.35},
+  "latissimus_right": {"volume": 2.5}
+}
+```
+
+Use `section_bundles` to inspect individual ellipses and `detailed` for
+their aggregate dimensions. Both views use the same sections as the
+visible dissection. None of the sheet controls requires the outer surface.
 
 ### Isolating the elbow
 

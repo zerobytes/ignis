@@ -342,10 +342,13 @@ pub(super) fn solve(
     } else {
         None
     };
+    for (bundle, shape) in atlas.iter().zip(shapes.iter_mut()) {
+        bundle.fit_after_contact(shape);
+    }
     if !report {
         return Ok(Value::Null);
     }
-    if bones.is_some() && settings.contact > 0. {
+    if settings.contact > 0. {
         for v in scores.values_mut() {
             v[1] = 0.;
         }

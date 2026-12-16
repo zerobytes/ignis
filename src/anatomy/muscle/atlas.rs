@@ -32,6 +32,9 @@ impl Body {
             let f = Vec3::NEG_Z;
             let y = Vec3::Y;
             let breadth = h.x.abs();
+            let pelvis = self.at(self.supports[0].upper);
+            let lumbar = self.landmark("spine_03");
+            let low = self.landmark("spine_06");
             let point = |joint, p| Anchor { joint, p };
             let a = |t, x, z| point(arm, h.lerp(e, t) + out * x + f * z);
             let b = |t, x, z| point(fore, e.lerp(w, t) + out * x + f * z);
@@ -45,6 +48,7 @@ impl Body {
                     form,
                     path,
                     across,
+                    sheet: None,
                     radii,
                     peak,
                     tendons,
@@ -54,10 +58,12 @@ impl Body {
                 });
             };
             // Three broad overlapping sheets from clavicle, sternum and ribs.
-            for (id, level, offset) in [
-                ("pec_clavicular", 0.8, 0.00),
-                ("pec_sternal", 0.766, 0.014),
-                ("pec_costal", 0.733, 0.024),
+            // The fan has a common prominence over the sternal head. The
+            // costal fibres turn upwards behind it towards the humerus.
+            for (id, level, offset, bow, radii) in [
+                ("pec_clavicular", 0.8, 0.00, 0.001, [0.019, 0.009]),
+                ("pec_sternal", 0.765, 0.014, 0.009, [0.029, 0.014]),
+                ("pec_costal", 0.733, 0.024, 0.004, [0.019, 0.010]),
             ] {
                 let origin = if offset == 0. {
                     point(blade, vec3(s * 0.016, level, -0.063))
@@ -70,12 +76,12 @@ impl Body {
                     Convergent,
                     [
                         origin,
-                        trunk(0.37, level - 0.006, -0.086),
-                        trunk(0.78, level - 0.005, -0.076),
-                        a(0.19 + offset * 2., -0.003, 0.012),
+                        trunk(0.35, level - 0.005, -0.083 - bow),
+                        trunk(0.77, level - 0.017 + offset * 0.86, -0.068 - bow),
+                        a(0.232 - offset * 1.3, -0.003, 0.012),
                     ],
                     y,
-                    [if offset == 0. { 0.019 } else { 0.021 }, 0.010],
+                    radii,
                     0.38,
                     [0.035, 0.105],
                     0.15,
@@ -197,12 +203,12 @@ impl Body {
                 Pennate,
                 [
                     head(0.009, 0.008, 0.034),
-                    trunk(0.065, 0.842, 0.041),
-                    trunk(0.48, 0.831, 0.054),
-                    scap(-0.008, 0.014, -0.005),
+                    trunk(0.075, 0.837, 0.067),
+                    trunk(0.45, 0.833, 0.073),
+                    scap(-0.009, 0.010, -0.029),
                 ],
-                y,
-                [0.014, 0.010],
+                out,
+                [0.018, 0.009],
                 0.40,
                 [0.06, 0.05],
                 0.,
@@ -212,13 +218,13 @@ impl Body {
                 "thorax",
                 Convergent,
                 [
-                    trunk(0.03, 0.804, 0.058),
-                    trunk(0.18, 0.809, 0.079),
-                    trunk(0.58, 0.813, 0.073),
-                    scap(-0.012, 0.004, -0.024),
+                    trunk(0.036, 0.792, 0.076),
+                    trunk(0.22, 0.800, 0.093),
+                    trunk(0.58, 0.814, 0.077),
+                    scap(-0.013, -0.006, -0.039),
                 ],
                 y,
-                [0.027, 0.009],
+                [0.030, 0.008],
                 0.45,
                 [0.04, 0.05],
                 0.,
@@ -228,13 +234,13 @@ impl Body {
                 "thorax",
                 Pennate,
                 [
-                    trunk(0.025, 0.672, 0.038),
-                    trunk(0.15, 0.734, 0.084),
-                    trunk(0.27, 0.782, 0.096),
-                    scap(-breadth * 0.38, -0.015, -0.073),
+                    point(low, vec3(s * 0.004, 0.659, 0.064)),
+                    trunk(0.102, 0.721, 0.087),
+                    trunk(0.245, 0.768, 0.101),
+                    scap(-breadth * 0.39, -0.016, -0.077),
                 ],
                 out,
-                [0.026, 0.009],
+                [0.026, 0.008],
                 0.56,
                 [0.13, 0.08],
                 0.,
@@ -244,13 +250,16 @@ impl Body {
                 "thorax",
                 Convergent,
                 [
-                    trunk(0.16, 0.609, 0.041),
-                    trunk(0.44, 0.676, 0.065),
-                    trunk(0.98, 0.718, 0.079),
-                    a(0.2, -0.009, 0.001),
+                    point(
+                        lumbar,
+                        vec3(s * pelvis.x.abs() * 0.57, pelvis.y + 0.054, 0.046),
+                    ),
+                    point(low, vec3(s * breadth * 0.38, 0.653, 0.074)),
+                    trunk(0.59, 0.737, 0.089),
+                    a(0.215, -0.012, 0.001),
                 ],
                 out,
-                [0.034, 0.012],
+                [0.042, 0.011],
                 0.43,
                 [0.12, 0.13],
                 0.,
@@ -268,8 +277,15 @@ impl Body {
                     "shoulder",
                     Convergent,
                     [
-                        point(blade, vec3(s * breadth * 0.45, v, z)),
-                        point(blade, vec3(s * breadth * 0.67, v + 0.008, z)),
+                        point(blade, vec3(s * breadth * 0.39, v, z)),
+                        point(
+                            blade,
+                            vec3(
+                                s * breadth * 0.65,
+                                v + 0.006,
+                                z + if id == "infraspinatus" { 0.015 } else { 0. },
+                            ),
+                        ),
                         scap(-0.014, v - h.y + 0.005, back * 3.2),
                         a(t, 0.006, back),
                     ],

@@ -22,15 +22,21 @@ pub(super) struct Shape {
 }
 
 impl Bundle {
-    pub(super) fn customize(&mut self, settings: &Settings, scale: f32) {
+    pub(super) fn customize(&mut self, settings: &Settings, recipe: &Recipe) {
         let edit = settings.edits.get(&self.id).cloned().unwrap_or_default();
         let volume = settings.volume.unwrap_or(1.)
             * settings.build.mass()
             * settings.regions.get(self.zone).copied().unwrap_or(1.)
             * edit.volume.unwrap_or(1.);
         let aspect = edit.aspect.unwrap_or(1.);
-        self.radii[0] *= (volume * aspect).sqrt();
-        self.radii[1] *= (volume / aspect).sqrt();
+        let scale = recipe.scale_m;
+        self.sheet = self.footprint(recipe);
+        let gain = self.sheet.map_or_else(
+            || [(volume * aspect).sqrt(), (volume / aspect).sqrt()],
+            |sheet| sheet.growth(volume, aspect),
+        );
+        self.radii[0] *= gain[0];
+        self.radii[1] *= gain[1];
         self.peak = edit.peak.unwrap_or(self.peak);
         self.tendons = edit.tendons.unwrap_or(self.tendons);
         for (i, shift) in [(0, edit.origin_m), (3, edit.insertion_m)] {
@@ -165,13 +171,14 @@ impl Bundle {
             };
             // Three tendinous intersections on a continuous abdominal strip.
             let groove = match (self.form, i) {
-                (Form::Segmented, 5 | 8 | 11) => 0.58,
+                (Form::Segmented, 6 | 9 | 12) => 0.48,
                 _ => 1.,
             };
-            let wide = wide * (0.83 + 0.17 * groove);
+            let wide = self.sheet.map_or(wide, |sheet| sheet.width(t)) * (0.83 + 0.17 * groove);
             let depth = profile * (1. + drive * 0.20 * free[i] * taper) * groove;
             rings[i].u = width * (self.radii[0] * wide);
             rings[i].v = tangent.cross(width) * (self.radii[1] * depth);
+            self.medial_fit(&mut rings[i]);
             let area = PI * rings[i].u.cross(rings[i].v).length();
             areas[i] = area;
             if i > 0 {
@@ -196,6 +203,7 @@ impl Bundle {
                 let factor = (1. + correction * weight).sqrt();
                 ring.u *= factor;
                 ring.v *= factor;
+                self.medial_fit(ring);
             }
         }
         let mut result = Shape {

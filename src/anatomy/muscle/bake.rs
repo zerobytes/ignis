@@ -24,6 +24,9 @@ struct Input {
     settings: Settings,
     /// Replace the dissection with a continuous full-body tissue study.
     envelope: Option<envelope::Envelope>,
+    /// Publish just the muscle rigs, without visible skeletal geometry.
+    #[serde(default)]
+    muscles_only: bool,
     #[serde(default)]
     position: [f32; 3],
     /// Include bind anchors, lengths, peak section areas and volume estimates.
@@ -48,7 +51,7 @@ const CLIP: &str = "muscle_pose";
 
 impl CommandKind for Tool {
     fn description(&self) -> &str {
-        "Compile upper-body or full_body muscles from a humanoid anatomy.templates recipe. Omit publish to discover ids. Set settings.pose and optionally animate_to. Set envelope for a continuous bilateral surface. Use detailed for measurements, settings.contact for neighbouring tissues, bone_contact for skeletal support, tendon_glide for routing and section_bundles for cross sections."
+        "Compile upper-body or full_body muscles from a humanoid anatomy.templates recipe. Omit publish to discover ids. Set settings.pose and optionally animate_to. Set muscles_only to omit bones or envelope for a continuous bilateral surface. Use detailed for measurements, settings.contact for neighbouring tissues, bone_contact for skeletal support, tendon_glide for routing and section_bundles for cross sections."
     }
     fn schema(&self) -> Value {
         extensions::schema_of::<Input>()
@@ -85,6 +88,9 @@ impl CommandKind for Tool {
         }
         settings.validate(&atlas)?;
         if let Some(env) = &input.envelope {
+            if input.muscles_only {
+                return Err(invalid("muscles_only cannot include an envelope"));
+            }
             if !settings.full_body
                 || !matches!(settings.side, Side::Both)
                 || !settings.only.is_empty()
@@ -106,7 +112,7 @@ impl CommandKind for Tool {
             return Err(invalid("Unknown or excluded section bundle"));
         }
         for bundle in &mut atlas {
-            bundle.customize(settings, scale);
+            bundle.customize(settings, &input.recipe);
         }
         let rest = body.pose_sample(Pose::default(), settings);
         let duration = if settings.animate_to.is_some() {
@@ -164,7 +170,11 @@ impl CommandKind for Tool {
         // Four extra carrier slots per bundle in the full-body case.
         let batch_size = MAX_BONES / (3 * N + if settings.full_body { 4 } else { 0 });
         for (batch, group) in atlas.chunks(batch_size).enumerate() {
-            let name = format!("{id}_m{batch:02}");
+            let name = if batch == 0 && input.muscles_only {
+                id.to_owned()
+            } else {
+                format!("{id}_m{batch:02}")
+            };
             let mut mesh = Batch {
                 compact: settings.full_body,
                 ..Default::default()
@@ -213,7 +223,7 @@ impl CommandKind for Tool {
             parts.push(envelope::compile(
                 &body, &input, &atlas, &studies, &samples, step, env, id,
             )?);
-        } else {
+        } else if !input.muscles_only {
             let mut frames = samples.into_iter().map(|s| s.frame).collect::<Vec<_>>();
             if settings.full_body {
                 let active: BTreeSet<_> = frames
@@ -230,7 +240,7 @@ impl CommandKind for Tool {
             parts.insert(0, skeleton);
         }
         let mut report = json!({"recipe":input.recipe,"settings":settings,"duration_ticks":duration,
-            "joints":joints,"bundles":atlas.iter().map(|b|&b.id).collect::<Vec<_>>(),
+            "muscles_only":input.muscles_only,"joints":joints,"bundles":atlas.iter().map(|b|&b.id).collect::<Vec<_>>(),
             "assets":parts.iter().map(|a|&a.id).collect::<Vec<_>>(),
             "vertices":parts.iter().map(|a|a.geometry.positions.len()).sum::<usize>(),
             "triangles":parts.iter().map(|a|a.geometry.triangles.len()).sum::<usize>(),
@@ -241,7 +251,8 @@ impl CommandKind for Tool {
                 envelope::measure::outlines(&parts[0].geometry, &input.recipe);
         }
         if settings.full_body && parts.len() > 1 && duration > 1 {
-            report["control_tolerance_mm"] = json!(compact_clips(&mut parts)?);
+            report["control_tolerance_mm"] =
+                json!(compact_clips(&mut parts, usize::from(!input.muscles_only))?);
         }
         report["animation_keys"] = json!(key_count(&parts));
         if settings.coupled() {
@@ -594,12 +605,16 @@ fn key_count(parts: &[Asset]) -> usize {
 
 // Work against the original control samples for every candidate, so errors
 // never accumulate. Do not resample the skeleton or parent rotations.
-fn compact_clips(parts: &mut [Asset]) -> Result<Value> {
-    let original: Vec<_> = parts.iter().skip(1).map(|p| p.clips[0].clone()).collect();
+fn compact_clips(parts: &mut [Asset], first: usize) -> Result<Value> {
+    let original: Vec<_> = parts
+        .iter()
+        .skip(first)
+        .map(|p| p.clips[0].clone())
+        .collect();
     for factor in [1., 1.5, 2., 3., 4., 6.] {
         let attachment = 0.12 * factor;
         let interior = 0.38 * factor;
-        for (p, source) in parts.iter_mut().skip(1).zip(&original) {
+        for (p, source) in parts.iter_mut().skip(first).zip(&original) {
             let clip = Arc::make_mut(&mut p.clips[0]);
             let bones = &p.rig.as_ref().unwrap().bones;
             let mut i = 0;

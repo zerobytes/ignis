@@ -28,6 +28,7 @@ impl Atlas<'_> {
             form,
             path,
             across,
+            sheet: None,
             radii,
             peak,
             tendons,
@@ -74,7 +75,7 @@ impl Body {
         }
     }
 
-    fn landmark(&self, name: &str) -> Joint {
+    pub(super) fn landmark(&self, name: &str) -> Joint {
         self.pivots
             .iter()
             .position(|j| j.name == name)
@@ -122,12 +123,12 @@ impl Body {
             Segmented,
             [
                 p(sac, 0.010, h - 0.022, -0.044),
-                p(lumbar, 0.019, mid - 0.02, -0.069),
-                p(low, 0.021, 0.664, -0.069),
+                p(lumbar, 0.022, mid - 0.02, -0.074),
+                p(low, 0.023, 0.664, -0.083),
                 p(high, 0.024, 0.72, -0.074),
             ],
             x,
-            [0.019, 0.009],
+            [0.020, 0.011],
             0.62,
             t,
         );
@@ -138,10 +139,10 @@ impl Body {
                 p(lumbar, wide * 0.77, mid + 0.013, 0.025),
                 p(low, wide * 1.09, 0.658, -0.039),
                 p(lumbar, wide * 0.64, mid + 0.025, -0.062),
-                p(lumbar, 0.009, mid, -0.065),
+                p(lumbar, 0.016, mid, -0.048),
             ],
             y,
-            [0.049, 0.006],
+            [0.043, 0.005],
             0.56,
             [0.025, 0.06],
         );
@@ -163,13 +164,13 @@ impl Body {
                     p(low, wide * 1.03, 0.658 + 0.013 * u, -0.042 - 0.039 * u),
                     p(
                         lumbar,
-                        wide * (0.90 - 0.49 * u),
+                        wide * (0.99 - 0.38 * u),
                         mid - 0.025,
                         -0.037 - 0.023 * u,
                     ),
                     p(
                         sac,
-                        half * (1.27 - 0.82 * u),
+                        half * (1.30 - 0.56 * u),
                         h + 0.043 - 0.048 * u,
                         -0.005 - 0.053 * u,
                     ),
@@ -187,7 +188,7 @@ impl Body {
                 p(sac, half * 1.4, h + 0.044, 0.006),
                 p(lumbar, wide * 0.91, mid, -0.032),
                 p(low, wide * 0.7, 0.637, -0.066),
-                p(high, 0.025, 0.694, -0.066),
+                p(high, 0.039, 0.695, -0.058),
             ],
             x,
             [0.019, 0.006],
@@ -201,12 +202,12 @@ impl Body {
                 Parallel,
                 [
                     p(sac, 0.014 + 0.021 * u, h, 0.048),
-                    p(lumbar, 0.018 + 0.024 * u, mid, 0.037 + 0.006 * u),
-                    p(low, 0.024 + 0.031 * u, 0.674, 0.063),
+                    p(lumbar, half * (0.30 + 0.43 * u), mid, 0.058 - 0.010 * u),
+                    p(low, rib * (0.20 + 0.27 * u), 0.674, 0.064 - 0.009 * u),
                     p(high, 0.013 + 0.045 * u, 0.768 - 0.047 * u, 0.059),
                 ],
                 x,
-                [0.015, 0.013],
+                [0.013 - 0.002 * u, 0.012 - 0.003 * u],
                 0.43,
                 [0.14, 0.09],
             );
@@ -270,22 +271,25 @@ impl Body {
             0.41,
             t,
         );
-        for (id, u) in [
-            ("gluteus_maximus_superior", 0.),
-            ("gluteus_maximus_middle", 0.5),
-            ("gluteus_maximus_inferior", 1.),
+        // Three independently driven fascicles run into the same mass.
+        // The broad middle crosses the posterior hip; the flanking
+        // portions lie deeper and rotate towards the lateral femur.
+        for (id, u, reach, radii) in [
+            ("gluteus_maximus_superior", 0., 0.066, [0.021, 0.013]),
+            ("gluteus_maximus_middle", 0.5, 0.083, [0.033, 0.020]),
+            ("gluteus_maximus_inferior", 1., 0.073, [0.019, 0.014]),
         ] {
             a.add(
                 id,
                 Pennate,
                 [
-                    p(sac, 0.009, h + 0.048 - 0.059 * u, 0.046),
-                    p(sac, half * 0.6, h + 0.031 - 0.061 * u, 0.076),
-                    thigh(0.06 + 0.20 * u, 0.045, 0.070 - 0.027 * u),
-                    thigh(0.16 + 0.22 * u, 0.024, 0.013),
+                    p(sac, half * 0.19, h + 0.048 - 0.066 * u, 0.051),
+                    p(sac, half * (0.72 - 0.36 * u), h + 0.042 - 0.075 * u, reach),
+                    thigh(0.028 + 0.17 * u, half * (0.72 - 0.43 * u), reach - 0.008),
+                    thigh(0.13 + 0.17 * u, 0.025 - 0.013 * u, 0.010),
                 ],
                 x + y,
-                [0.027, 0.019],
+                radii,
                 0.52,
                 [0.05, 0.14],
             );

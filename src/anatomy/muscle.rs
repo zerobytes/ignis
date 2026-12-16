@@ -4,6 +4,7 @@ use super::*;
 use glam::{Mat4, Quat};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod architecture;
 mod atlas;
 mod bake;
 mod body;
@@ -320,6 +321,7 @@ struct Bundle {
     form: Form,
     path: [Anchor; 4],
     across: Vec3,
+    sheet: Option<architecture::Sheet>,
     radii: [f32; 2],
     peak: f32,
     tendons: [f32; 2],
