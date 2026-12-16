@@ -418,6 +418,10 @@ impl Simulation {
                 Ok(())
             };
         };
+        let mut saved = saved;
+        if !saved.grains.fit() {
+            return Err(invalid("Earthwork save: loose grains are inconsistent"));
+        }
         let r = &self.earthwork;
         if !active
             || saved.grids.len() != r.grids.len()
@@ -471,6 +475,10 @@ impl Simulation {
                 Ok(())
             };
         };
+        let mut saved = saved;
+        if !saved.grains.fit() {
+            return Err(invalid("Earthwork save: loose grains are inconsistent"));
+        }
         let r = &self.earthwork;
         if !active
             || saved.grids.len() != r.grids.len()
