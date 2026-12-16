@@ -71,7 +71,20 @@ struct SelectParams {
 struct Part {
     clusters: std::ops::Range<u32>,
     material: u32,
+    /// Faceted asset: shade each triangle with its own face normal.
+    flat: bool,
 }
+/// What the uploaded parts were made from: plant packages or the scene's
+/// generated packs, by identity.
+#[derive(PartialEq, Default)]
+enum Origin {
+    #[default]
+    None,
+    Plants(Vec<usize>),
+    Generated(Vec<usize>),
+}
+/// One part to upload: its source asset and hierarchy.
+type PartSource<'a> = Option<(&'a crate::meshes::Asset, &'a crate::horizon_lod::clusters::Dag)>;
 struct Lists {
     list: wgpu::Buffer,
     args: wgpu::Buffer,
@@ -109,8 +122,8 @@ pub(crate) struct State {
     jobs: wgpu::Buffer,
     camera: Lists,
     shadow: Lists,
-    packs: Vec<Arc<Pack>>,
-    /// Per package, per entry of `Pack::clustered`: its part, if uploaded.
+    origin: Origin,
+    /// Per package, per clustered entry: its part, if uploaded.
     parts: Vec<Vec<Option<Part>>>,
     materials: Vec<crate::materials::Material>,
     near: Vec<NearPlant>,
@@ -322,7 +335,7 @@ impl State {
             jobs: buffer(device, "plant cluster jobs", 64, storage_usage),
             camera: lists("plant cluster camera list"),
             shadow: lists("plant cluster shadow list"),
-            packs: vec![],
+            origin: Origin::None,
             parts: vec![],
             materials: vec![],
             near: vec![],
@@ -350,11 +363,68 @@ impl State {
         source: &crate::meshes::Document,
         near: &[NearPlant],
     ) -> Result<()> {
-        let same = self.packs.len() == packs.len()
-            && self.packs.iter().zip(packs).all(|(a, b)| Arc::ptr_eq(a, b));
-        if !same {
-            self.upload_packs(device, queue, packs, source);
+        let origin = Origin::Plants(packs.iter().map(|p| Arc::as_ptr(p) as usize).collect());
+        if self.origin != origin {
+            let parts: Vec<Vec<PartSource>> = packs
+                .iter()
+                .map(|p| {
+                    p.clustered
+                        .iter()
+                        .map(|c| {
+                            p.source
+                                .get(c.part)
+                                .and_then(|s| {
+                                    source
+                                        .asset(&s.id)
+                                        .ok()
+                                        .filter(|a| crate::distant::digest(a) == s.hash)
+                                })
+                                .filter(|a| a.shading == crate::meshes::Shading::Smooth)
+                                .map(|a| (a, &*c.dag))
+                        })
+                        .collect()
+                })
+                .collect();
+            self.upload_parts(device, queue, &parts);
+            self.origin = origin;
         }
+        self.keep(near);
+        Ok(())
+    }
+
+    /// Upload the scene's generated packs that carry a hierarchy (vertices
+    /// from `source`) when they change, and keep this frame's instances;
+    /// `near` names entry 0 of a pack.
+    pub fn update_generated(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        packs: &[Arc<crate::horizon_lod::generated::Pack>],
+        source: &crate::meshes::Document,
+        near: &[NearPlant],
+    ) {
+        let origin = Origin::Generated(packs.iter().map(|p| Arc::as_ptr(p) as usize).collect());
+        if self.origin != origin {
+            let parts: Vec<Vec<PartSource>> = packs
+                .iter()
+                .map(|p| {
+                    vec![p.clusters.as_deref().and_then(|dag| {
+                        let (id, g) = p.source.first()?;
+                        source
+                            .asset(id)
+                            .ok()
+                            .filter(|a| Arc::ptr_eq(&a.geometry, g))
+                            .map(|a| (a, dag))
+                    })]
+                })
+                .collect();
+            self.upload_parts(device, queue, &parts);
+            self.origin = origin;
+        }
+        self.keep(near);
+    }
+
+    fn keep(&mut self, near: &[NearPlant]) {
         self.near.clear();
         self.near.extend(near.iter().filter(|p| {
             self.parts
@@ -363,24 +433,17 @@ impl State {
                 .is_some_and(Option::is_some)
         }));
         self.stats.plants = self.near.len();
-        Ok(())
     }
 
     /// Nothing is drawn as clusters this frame.
     pub fn clear(&mut self) {
+        self.uploaded.clear();
         self.near.clear();
         self.stats.plants = 0;
         self.stats.tested = 0;
     }
 
-    fn upload_packs(
-        &mut self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        packs: &[Arc<Pack>],
-        source: &crate::meshes::Document,
-    ) {
-        self.packs = packs.to_vec();
+    fn upload_parts(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, packs: &[Vec<PartSource>]) {
         self.uploaded.clear();
         self.parts.clear();
         self.materials.clear();
@@ -395,25 +458,16 @@ impl State {
         };
         for p in packs {
             let mut list = vec![];
-            for c in &p.clustered {
-                let part = p
-                    .source
-                    .get(c.part)
-                    .and_then(|s| {
-                        source
-                            .asset(&s.id)
-                            .ok()
-                            .filter(|a| crate::distant::digest(a) == s.hash)
-                    })
-                    .filter(|a| a.shading == crate::meshes::Shading::Smooth)
-                    .filter(|a| {
-                        c.dag
+            for &entry in p {
+                let part = entry
+                    .filter(|(a, dag)| {
+                        dag
                             .triangles
                             .iter()
                             .flatten()
                             .all(|v| (*v as usize) < a.geometry.positions.len())
                     })
-                    .and_then(|a| {
+                    .and_then(|(a, dag)| {
                         let g = &a.geometry;
                         let weights = crate::mesh_projection::weights(g).ok()?;
                         let mut normals = vec![glam::Vec3::ZERO; g.positions.len()];
@@ -450,12 +504,12 @@ impl State {
                         let start = clusters.len() as u32;
                         let finite = |e: f32| if e.is_finite() { e } else { f32::MAX };
                         let mut local: Vec<u32> = Vec::with_capacity(384);
-                        for k in &c.dag.clusters {
+                        for k in &dag.clusters {
                             local.clear();
                             let first = triangles.len() as u32;
                             let refs = refs_list.len() as u32;
                             for t in
-                                &c.dag.triangles[k.first as usize..(k.first + k.count) as usize]
+                                &dag.triangles[k.first as usize..(k.first + k.count) as usize]
                             {
                                 let mut packed = 0u32;
                                 for (corner, v) in t.iter().enumerate() {
@@ -493,12 +547,16 @@ impl State {
                             });
                         }
                         stats.parts += 1;
-                        stats.clusters += c.dag.clusters.len();
+                        stats.clusters += dag.clusters.len();
                         stats.source_triangles += g.triangles.len();
-                        stats.stored_triangles += c.dag.triangles.len();
-                        Some((start..clusters.len() as u32, a.material.clone()))
+                        stats.stored_triangles += dag.triangles.len();
+                        Some((
+                            start..clusters.len() as u32,
+                            a.material.clone(),
+                            a.shading == crate::meshes::Shading::Flat,
+                        ))
                     })
-                    .map(|(range, material)| {
+                    .map(|(range, material, flat)| {
                         let slot = self
                             .materials
                             .iter()
@@ -510,6 +568,7 @@ impl State {
                         Part {
                             clusters: range,
                             material: slot as u32,
+                            flat,
                         }
                     });
                 list.push(part);
@@ -578,15 +637,15 @@ impl State {
                 position_scale: p.position_scale,
                 rotation: p.rotation,
                 tint: p.tint,
-                material: [
-                    material
-                        + self.parts[p.pack[0] as usize][p.pack[1] as usize]
-                            .as_ref()
-                            .map_or(0, |part| part.material),
-                    0,
-                    0,
-                    0,
-                ],
+                material: {
+                    let part = self.parts[p.pack[0] as usize][p.pack[1] as usize].as_ref();
+                    [
+                        material + part.map_or(0, |part| part.material),
+                        u32::from(part.is_some_and(|part| part.flat)),
+                        0,
+                        0,
+                    ]
+                },
             })
             .collect();
         if plants != self.uploaded {

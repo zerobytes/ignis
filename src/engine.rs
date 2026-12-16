@@ -1291,6 +1291,9 @@ impl Engine {
         for error in crate::massif::refresh_lods(&engine.scene, &mut engine.mesh_lods) {
             eprintln!("Massif LOD unavailable, drawing full detail: {error}");
         }
+        for error in crate::horizon_lod::clusters::refresh_packs(&engine.scene, &mut engine.mesh_lods) {
+            eprintln!("Horizon clusters unavailable, drawing full detail: {error}");
+        }
         Ok(engine)
     }
     pub fn new_with_mode(scene: Scene, mode: ExecutionMode) -> Result<Self> {
@@ -1712,6 +1715,9 @@ impl Engine {
         // Generators hand Horizon their own levels; rebuilt only when stale.
         for error in crate::massif::refresh_lods(&self.scene, &mut self.mesh_lods) {
             eprintln!("Massif LOD unavailable, drawing full detail: {error}");
+        }
+        for error in crate::horizon_lod::clusters::refresh_packs(&self.scene, &mut self.mesh_lods) {
+            eprintln!("Horizon clusters unavailable, drawing full detail: {error}");
         }
         self.player_view = None;
         self.baseline = None;

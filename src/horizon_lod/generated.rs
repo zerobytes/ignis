@@ -41,6 +41,10 @@ pub struct Pack {
     /// choice, so a camera at a boundary does not flicker.
     pub hysteresis: f32,
     pub levels: Vec<Level>,
+    /// The single source asset as a Horizon cluster hierarchy: from the
+    /// first level on, the object is drawn by clusters each picking its own
+    /// detail on screen, instead of the level's assets.
+    pub clusters: Option<Arc<super::clusters::Dag>>,
 }
 
 impl Pack {
@@ -56,6 +60,15 @@ impl Pack {
             return Err(invalid(
                 "Generated LOD pack needs an owner, sources, 1..4 levels and hysteresis 0..0.5",
             ));
+        }
+        if let Some(d) = &self.clusters {
+            let vertices = self.source.first().map_or(0, |(_, g)| g.positions.len());
+            if self.source.len() != 1
+                || d.triangles.iter().flatten().any(|v| *v as usize >= vertices)
+                || d.clusters.iter().any(|c| (c.first as usize + c.count as usize) > d.triangles.len())
+            {
+                return Err(invalid("Generated LOD clusters need one source and valid triangles"));
+            }
         }
         let mut previous = 0.;
         for l in &self.levels {
@@ -90,6 +103,11 @@ impl Pack {
             "owner": self.owner,
             "source_assets": self.source.len(),
             "source_triangles": self.source_triangles,
+            "clusters": self.clusters.as_ref().map(|d| serde_json::json!({
+                "clusters": d.clusters.len(),
+                "levels": d.levels(),
+                "stored_triangles": d.triangles.len(),
+            })),
             "levels": self.levels.iter().map(|l| serde_json::json!({
                 "distance_m": l.distance_m,
                 "assets": l.assets.len(),
@@ -141,6 +159,9 @@ pub(crate) struct Selector {
     seen_generation: Option<u64>,
     templates: Vec<crate::distant::selection::Draw>,
     pub frame: Option<Box<RenderFrame>>,
+    /// Objects drawn as their pack's cluster hierarchy this frame, with
+    /// `pack[0]` the pack index (`pack[1]` is 0).
+    pub clustered: Vec<crate::botany::representations::NearPlant>,
     pub stats: Stats,
 }
 
@@ -149,6 +170,7 @@ impl Selector {
     pub fn prepare(&mut self, input: &RenderFrame) -> Result<bool> {
         let started = std::time::Instant::now();
         self.stats = Stats::default();
+        self.clustered.clear();
         let packs = &input.mesh_lods.generated;
         if packs.is_empty()
             || input.selection.is_some()
@@ -235,6 +257,18 @@ impl Selector {
             }
         }
         self.stats.objects = self.groups.len();
+        for (g, &level) in self.groups.iter().zip(&levels) {
+            if level == 0 || self.packs[g.pack].clusters.is_none() {
+                continue;
+            }
+            let root = &source.instances[g.members[0]];
+            self.clustered.push(crate::botany::representations::NearPlant {
+                position_scale: [root.position[0], root.position[1], root.position[2], root.scale],
+                rotation: root.rotation,
+                tint: [root.color[0], root.color[1], root.color[2], 1.],
+                pack: [g.pack as u32, 0, 0, 0],
+            });
+        }
         if self.stats.replaced == 0 {
             self.built.clear();
             return Ok(false);
@@ -340,7 +374,12 @@ impl Selector {
         let source = &self.source;
         let mut owners = BTreeMap::new();
         for (pi, p) in self.packs.iter().enumerate() {
-            if self.slots[pi].iter().all(Vec::is_empty) {
+            let empty = if p.clusters.is_some() {
+                !p.matches(source)
+            } else {
+                self.slots[pi].iter().all(Vec::is_empty)
+            };
+            if empty {
                 continue;
             }
             for (part, (id, _)) in p.source.iter().enumerate() {

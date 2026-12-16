@@ -158,6 +158,7 @@ pub fn pack(recipe: &Recipe, scene: &meshes::Document) -> Result<Pack> {
         source_triangles,
         center: ((lo + hi) * 0.5).to_array(),
         hysteresis: 0.1,
+        clusters: None,
         levels,
     };
     pack.validate()?;
@@ -256,6 +257,7 @@ pub fn decode(bytes: &[u8], scene: &meshes::Document) -> Vec<Arc<Pack>> {
                 source_triangles: s.source_triangles,
                 center: s.center,
                 hysteresis: s.hysteresis,
+                clusters: None,
                 levels: s
                     .levels
                     .into_iter()

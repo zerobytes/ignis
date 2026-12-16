@@ -1,4 +1,4 @@
-// Plant parts drawn as Horizon cluster hierarchies (wood up close): each
+// Plant wood and big static meshes drawn as Horizon cluster hierarchies: each
 // instance of a draw is one selected cluster of one plant, up to 128
 // triangles over the source asset's own vertices. Vertices past the
 // cluster's triangles collapse to a point. The point goes through the
@@ -38,15 +38,24 @@ fn cluster_instance(plant:ClusterPlant)->StaticInstance {
     i.tint=plant.tint.xyz;i.material=plant.material.x;
     return i;
 }
-struct ClusterCorner {valid:bool,vertex:ClusterVertex,instance:StaticInstance};
+struct ClusterCorner {valid:bool,vertex:ClusterVertex,instance:StaticInstance,flat:bool,face:vec3<f32>};
 fn cluster_corner(vertex:u32,instance:u32)->ClusterCorner {
     let entry=cluster_list[instance];let info=cluster_infos[entry.y];
     var out:ClusterCorner;
-    out.instance=cluster_instance(cluster_plants[entry.x]);
+    let plant=cluster_plants[entry.x];
+    out.instance=cluster_instance(plant);
     out.valid=vertex/3u<info.count;
     let corner=min(vertex,info.count*3u-1u);
     let local=(cluster_triangles[info.first+corner/3u]>>(8u*(corner%3u)))&255u;
     out.vertex=cluster_unpack(cluster_vertices[cluster_refs[info.vertices+local]]);
+    // Faceted assets shade each triangle flat: its own face normal.
+    out.flat=plant.material.y!=0u;
+    if out.flat {
+        let packed=cluster_triangles[info.first+corner/3u];
+        var q:array<vec3<f32>,3>;
+        for (var c=0u;c<3u;c++) {q[c]=cluster_vertices[cluster_refs[info.vertices+((packed>>(8u*c))&255u)]].a.xyz;}
+        out.face=cross(q[1]-q[0],q[2]-q[0]);
+    }
     return out;
 }
 @vertex fn vs_plant_cluster(@builtin(vertex_index) vertex:u32,@builtin(instance_index) instance:u32)->VertexOut {
@@ -56,7 +65,7 @@ fn cluster_corner(vertex:u32,instance:u32)->ClusterCorner {
     out.world=shared_world(i,local);
     out.clip=globals.view_projection*vec4<f32>(out.world,1.0);
     if !k.valid {out.clip=vec4<f32>(0.0,0.0,-2.0,1.0);}
-    out.normal=normalize(mat3x3<f32>(i.x.xyz,i.y.xyz,i.z.xyz)*v.normal);
+    out.normal=normalize(mat3x3<f32>(i.x.xyz,i.y.xyz,i.z.xyz)*select(v.normal,k.face,k.flat));
     out.color=i.tint*foliage_light(local,i.material);
     out.rest=v.rest;out.material=i.material;out.material_projection_weights=v.weights;
     return out;

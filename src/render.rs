@@ -583,6 +583,8 @@ pub struct Renderer {
     plant_impostors: Option<plant_impostor::State>,
     plant_foliage: Option<plant_foliage::State>,
     plant_clusters: Option<plant_clusters::State>,
+    /// Big static meshes drawn as their cluster hierarchies.
+    static_clusters: Option<plant_clusters::State>,
     plant_materials: [crate::materials::Material; 2],
     depth_layout: wgpu::BindGroupLayout,
     shadow_pipeline: wgpu::RenderPipeline,
@@ -1275,6 +1277,7 @@ impl Renderer {
             plant_impostors: None,
             plant_foliage: None,
             plant_clusters: None,
+            static_clusters: None,
             plant_materials: plant_impostor::materials(),
             depth_layout,
             shadow_pipeline,
@@ -1565,7 +1568,7 @@ impl Renderer {
     }
     pub fn info(&self) -> serde_json::Value {
         let info = self.adapter.get_info();
-        serde_json::json!({"camera_depth":self.camera_depth,"name":info.name,"backend":format!("{:?}",info.backend),"device_type":format!("{:?}",info.device_type),"environment_preparation":self.environment.stats(),"distant_selection":self.distant.stats,"mesh_lods":self.distant.lods.stats,"plant_representations":self.plant_representations.as_ref().map(|p|&p.stats),"generated_lods":self.generated_lods.as_ref().map(|g|&g.stats),"generic_lod":self.generic_lod.as_ref().map(|g|&g.stats),"instancing":self.instanced.stats,"collective_lod":self.collective.as_ref().map(|g|&g.stats),"object_impostor":self.object_impostor_info(),"plant_images":self.plant_impostors.as_ref().map(|p|&p.stats),"plant_foliage":self.plant_foliage.as_ref().map(|p|&p.stats),"plant_clusters":self.plant_clusters.as_ref().map(|p|&p.stats),"planet_grass":self.planet_grass.as_ref().map(|(_,_,g)|&g.stats),"visibility":self.visibility.stats,"occlusion":self.instanced.occlusion.stats,"regional_visibility":self.instanced.regions.stats,"device_limits":{"max_buffer_bytes":self.device.limits().max_buffer_size,"max_material_binding_bytes":self.device.limits().max_storage_buffer_binding_size},"selection_outline":self.outline.info(),"atmospheric_edges":self.atmosphere_edges.info(),"screen_occlusion":self.screen_occlusion.info(),"world_ambient":self.world_ambient.stats,"transparency":self.transparency.info(),"particles":self.particles.inspect(),"shadow_cache":{"enabled":self.shadow_cache_enabled,"eligible":self.shadow_cache_eligible,"renders":self.shadow_renders,"hits":self.shadow_cache_hits,"dynamic_passes":self.shadow_dynamic_passes,"extra_depth_bytes":self.shadow_static.as_ref().map_or(0,|(size,_)|u64::from(*size)*u64::from(*size)*4)},"procedural_materials":{"storage_bytes":self.procedural_buffer.size(),"texture_bytes":self.fixed_materials.bytes,"texture_uploads":self.fixed_materials.uploads,"uploads":self.procedural_uploads,"materials":self.material_source.iter().filter(|m|m.procedural.is_some()).count()}})
+        serde_json::json!({"camera_depth":self.camera_depth,"name":info.name,"backend":format!("{:?}",info.backend),"device_type":format!("{:?}",info.device_type),"environment_preparation":self.environment.stats(),"distant_selection":self.distant.stats,"mesh_lods":self.distant.lods.stats,"plant_representations":self.plant_representations.as_ref().map(|p|&p.stats),"generated_lods":self.generated_lods.as_ref().map(|g|&g.stats),"generic_lod":self.generic_lod.as_ref().map(|g|&g.stats),"instancing":self.instanced.stats,"collective_lod":self.collective.as_ref().map(|g|&g.stats),"object_impostor":self.object_impostor_info(),"plant_images":self.plant_impostors.as_ref().map(|p|&p.stats),"plant_foliage":self.plant_foliage.as_ref().map(|p|&p.stats),"plant_clusters":self.plant_clusters.as_ref().map(|p|&p.stats),"static_clusters":self.static_clusters.as_ref().map(|p|&p.stats),"planet_grass":self.planet_grass.as_ref().map(|(_,_,g)|&g.stats),"visibility":self.visibility.stats,"occlusion":self.instanced.occlusion.stats,"regional_visibility":self.instanced.regions.stats,"device_limits":{"max_buffer_bytes":self.device.limits().max_buffer_size,"max_material_binding_bytes":self.device.limits().max_storage_buffer_binding_size},"selection_outline":self.outline.info(),"atmospheric_edges":self.atmosphere_edges.info(),"screen_occlusion":self.screen_occlusion.info(),"world_ambient":self.world_ambient.stats,"transparency":self.transparency.info(),"particles":self.particles.inspect(),"shadow_cache":{"enabled":self.shadow_cache_enabled,"eligible":self.shadow_cache_eligible,"renders":self.shadow_renders,"hits":self.shadow_cache_hits,"dynamic_passes":self.shadow_dynamic_passes,"extra_depth_bytes":self.shadow_static.as_ref().map_or(0,|(size,_)|u64::from(*size)*u64::from(*size)*4)},"procedural_materials":{"storage_bytes":self.procedural_buffer.size(),"texture_bytes":self.fixed_materials.bytes,"texture_uploads":self.fixed_materials.uploads,"uploads":self.procedural_uploads,"materials":self.material_source.iter().filter(|m|m.procedural.is_some()).count()}})
     }
     pub fn draw(
         &mut self,
@@ -1634,6 +1637,27 @@ impl Renderer {
         // Generator-owned levels: swapped in for drawing only.
         if let Some(mut generated) = self.generated_lods.take() {
             let prepared = generated.prepare(scene).map_err(|e| anyhow::anyhow!(e.message));
+            if matches!(prepared, Ok(true)) && !generated.clustered.is_empty() && self.static_clusters.is_none() {
+                self.static_clusters = Some(plant_clusters::State::new(
+                    &self.device,
+                    self.scene_format,
+                    &self.pipeline.get_bind_group_layout(0),
+                    &self.shadow_pipeline.get_bind_group_layout(0),
+                ));
+            }
+            if let Some(clusters) = &mut self.static_clusters {
+                if matches!(prepared, Ok(true)) {
+                    clusters.update_generated(
+                        &self.device,
+                        &self.queue,
+                        &scene.mesh_lods.generated,
+                        &scene.meshes.source,
+                        &generated.clustered,
+                    );
+                } else {
+                    clusters.clear();
+                }
+            }
             let result = prepared.and_then(|selected| {
                 self.draw(
                     if selected {
@@ -1947,11 +1971,14 @@ impl Renderer {
                     .flatten(),
             )
             .chain(self.plant_foliage.iter().flat_map(|f| f.materials().iter()))
-            .chain(self.plant_clusters.iter().flat_map(|f| f.materials().iter()));
+            .chain(self.plant_clusters.iter().flat_map(|f| f.materials().iter()))
+            .chain(self.static_clusters.iter().flat_map(|f| f.materials().iter()));
         let foliage_material = plant_material
             + if self.plant_impostors.is_some() { self.plant_materials.len() as u32 } else { 0 };
         let cluster_material =
             foliage_material + self.plant_foliage.as_ref().map_or(0, |f| f.materials().len() as u32);
+        let static_cluster_material =
+            cluster_material + self.plant_clusters.as_ref().map_or(0, |f| f.materials().len() as u32);
         if self.material_cache.is_none()
             || self.material_source.len() != all_materials.clone().count()
             || !self
@@ -2060,6 +2087,17 @@ impl Renderer {
                 &self.device,
                 &self.queue,
                 foliage_material,
+                plain_vp,
+                Vec3::from(camera.position),
+                height as f32 / (2. * (camera.fov_degrees.to_radians() * 0.5).tan()),
+                crate::botany::representations::Air::of(&scene.light).density,
+            );
+        }
+        if let Some(clusters) = &mut self.static_clusters {
+            clusters.set_view(
+                &self.device,
+                &self.queue,
+                static_cluster_material,
                 plain_vp,
                 Vec3::from(camera.position),
                 height as f32 / (2. * (camera.fov_degrees.to_radians() * 0.5).tan()),
@@ -2532,6 +2570,9 @@ impl Renderer {
         if let Some(wood) = &self.plant_clusters {
             wood.select(&mut encoder);
         }
+        if let Some(clusters) = &self.static_clusters {
+            clusters.select(&mut encoder);
+        }
         for field in self
             .surface_field
             .iter()
@@ -2703,6 +2744,9 @@ impl Renderer {
             }
             if let Some(wood) = &self.plant_clusters {
                 wood.draw(&mut pass, &self.bind_group, reverse);
+            }
+            if let Some(clusters) = &self.static_clusters {
+                clusters.draw(&mut pass, &self.bind_group, reverse);
             }
             if let Some(field) = &self.surface_field {
                 field.draw(&mut pass, &self.bind_group, false);
@@ -2910,6 +2954,11 @@ impl Renderer {
             && let Some(wood) = &self.plant_clusters
         {
             wood.draw_shadow(&mut pass, &self.shadow_bind_group);
+        }
+        if !matches!(phase, ShadowPhase::Dynamic)
+            && let Some(clusters) = &self.static_clusters
+        {
+            clusters.draw_shadow(&mut pass, &self.shadow_bind_group);
         }
         if matches!(phase, ShadowPhase::Complete) {
             if let Some(field) = &self.surface_field {

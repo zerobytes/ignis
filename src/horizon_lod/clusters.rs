@@ -289,3 +289,103 @@ pub fn build(positions: &[[f32; 3]], triangles: &[[u32; 3]]) -> Dag {
     }
     dag
 }
+
+/// Static assets with at least this many triangles get a hierarchy.
+pub const MIN_TRIANGLES: usize = 20_000;
+const OWNER: &str = "horizon:";
+
+/// Whether an asset of the scene may be drawn by clusters: big, static
+/// (no rig or clips) and not already given levels by a generator.
+fn eligible(asset: &crate::meshes::Asset, lods: &crate::mesh_lods::Document) -> bool {
+    asset.geometry.triangles.len() >= MIN_TRIANGLES
+        && asset.rig.is_none()
+        && asset.clips.is_empty()
+        && !lods.botanical.iter().any(|p| p.owns(&asset.id))
+        && !lods
+            .generated
+            .iter()
+            .any(|p| !p.owner.starts_with(OWNER) && p.owns(&asset.id))
+}
+
+/// Brings the scene's cluster hierarchies up to date: every big static asset
+/// placed in the scene has one, as a Horizon pack drawn by clusters from the
+/// first level on; stale and orphaned ones go. Hierarchies are derived data,
+/// built in parallel and never saved. Returns failures, which leave full
+/// detail.
+pub(crate) fn refresh_packs(
+    scene: &crate::model::Scene,
+    lods: &mut std::sync::Arc<crate::mesh_lods::Document>,
+) -> Vec<String> {
+    if std::env::var_os("IGNIS_HORIZON_CLUSTERS_OFF").is_some() {
+        if lods.generated.iter().any(|p| p.owner.starts_with(OWNER)) {
+            std::sync::Arc::make_mut(lods).generated.retain(|p| !p.owner.starts_with(OWNER));
+        }
+        return vec![];
+    }
+    let meshes = &scene.meshes;
+    let wanted: Vec<&crate::meshes::Asset> = meshes
+        .assets
+        .iter()
+        .filter(|a| eligible(a, lods) && meshes.instances.iter().any(|i| i.asset == a.id))
+        .collect();
+    let owner = |a: &crate::meshes::Asset| format!("{OWNER}{}", a.id);
+    let keep = |p: &super::generated::Pack| {
+        !p.owner.starts_with(OWNER) || (p.matches(meshes) && wanted.iter().any(|a| owner(a) == p.owner))
+    };
+    let missing: Vec<_> = wanted
+        .iter()
+        .filter(|a| !lods.generated.iter().any(|p| p.owner == owner(a) && p.matches(meshes)))
+        .copied()
+        .collect();
+    if missing.is_empty() && lods.generated.iter().all(|p| keep(p)) {
+        return vec![];
+    }
+    let started = std::time::Instant::now();
+    let built: Vec<_> = std::thread::scope(|scope| {
+        let jobs: Vec<_> = missing
+            .iter()
+            .map(|a| scope.spawn(move || pack(a)))
+            .collect();
+        jobs.into_iter()
+            .map(|j| j.join().unwrap_or_else(|_| Err(crate::model::invalid("Cluster build panicked"))))
+            .collect()
+    });
+    let document = std::sync::Arc::make_mut(lods);
+    document.generated.retain(|p| keep(p));
+    let mut errors = vec![];
+    for (a, result) in missing.iter().zip(built) {
+        match result {
+            Ok(p) => document.generated.push(std::sync::Arc::new(p)),
+            Err(e) => errors.push(format!("{}: {}", a.id, e.message)),
+        }
+    }
+    if !missing.is_empty() {
+        eprintln!(
+            "Horizon clusters built for {} assets in {:.1} s",
+            missing.len(),
+            started.elapsed().as_secs_f64()
+        );
+    }
+    errors
+}
+
+fn pack(asset: &crate::meshes::Asset) -> crate::model::Result<super::generated::Pack> {
+    let g = &asset.geometry;
+    let dag = build(&g.positions, &g.triangles);
+    if dag.clusters.is_empty() {
+        return Err(crate::model::invalid("No clusters"));
+    }
+    let (center, _) = sphere(g.positions.iter().copied());
+    let pack = super::generated::Pack {
+        owner: format!("{OWNER}{}", asset.id),
+        source: vec![(asset.id.clone(), g.clone())],
+        source_triangles: g.triangles.len(),
+        center,
+        hysteresis: 0.,
+        // Clusters choose their own detail at every distance.
+        levels: vec![super::generated::Level { distance_m: 1e-3, assets: vec![] }],
+        clusters: Some(std::sync::Arc::new(dag)),
+    };
+    pack.validate()?;
+    Ok(pack)
+}
