@@ -42,6 +42,10 @@ pub struct Loose {
     /// 0..1: higher flows thicker.
     #[serde(default = "water_viscosity")]
     pub water_viscosity: f32,
+    /// Water a soaked soil grain holds in its pores, as a share of its
+    /// volume: mud cut from under water takes it from the water.
+    #[serde(default = "pore_water")]
+    pub pore_water: f32,
     /// Hours for soaked ground away from water to dry out.
     #[serde(default = "drying_hours")]
     pub drying_hours: f32,
@@ -68,6 +72,9 @@ fn iterations() -> u32 {
 fn water_viscosity() -> f32 {
     0.08
 }
+fn pore_water() -> f32 {
+    0.3
+}
 fn drying_hours() -> f32 {
     6.
 }
@@ -85,6 +92,7 @@ impl Default for Loose {
             substeps: substeps(),
             iterations: iterations(),
             water_viscosity: water_viscosity(),
+            pore_water: pore_water(),
             drying_hours: drying_hours(),
             settle_seconds: settle_seconds(),
             rest_speed: rest_speed(),
@@ -99,6 +107,7 @@ impl Loose {
             && (1..=8).contains(&self.iterations)
             && (0. ..=1.).contains(&self.water_viscosity)
             && (0.001..=10_000.).contains(&self.drying_hours)
+            && (0. ..=0.6).contains(&self.pore_water)
             && (0. ..=60.).contains(&self.settle_seconds)
             && (0. ..=5.).contains(&self.rest_speed)
     }
@@ -136,6 +145,10 @@ pub struct Grains {
     pub kind: Vec<u16>,
     /// Water held in the soil, 0..1.
     pub moisture: Vec<f32>,
+    /// Water carried in the soil's pores, m³ (taken from the sites' water
+    /// when the grain was cut; given back when it settles).
+    #[serde(default)]
+    pub pore: Vec<f32>,
     /// Ticks spent resting on the ground.
     pub rest: Vec<u16>,
     /// What each touched last tick (`TOUCHED_*`, `IN_WATER`).
@@ -151,14 +164,25 @@ impl Grains {
     pub fn is_empty(&self) -> bool {
         self.x.is_empty()
     }
-    pub fn push(&mut self, x: Vec3, v: Vec3, kind: u16, moisture: f32) {
+    pub fn push(&mut self, x: Vec3, v: Vec3, kind: u16, moisture: f32, pore: f32) {
         self.x.push(x);
         self.v.push(v);
         self.kind.push(kind);
         self.moisture.push(moisture);
+        self.pore.push(pore);
         self.rest.push(0);
         self.flags.push(0);
         self.spawned_total += 1;
+    }
+    /// Whether every per-grain list has one entry per grain (a saved set
+    /// from before `pore` gets none carried).
+    pub fn fit(&mut self) -> bool {
+        let n = self.x.len();
+        self.pore.resize(n, 0.);
+        self.pore.iter().all(|p| p.is_finite() && *p >= 0.)
+            && [self.v.len(), self.kind.len(), self.moisture.len(), self.rest.len(), self.flags.len()]
+                .iter()
+                .all(|&l| l == n)
     }
     /// Removes the grains marked, keeping the order of the rest.
     pub fn remove(&mut self, gone: &[bool]) {
@@ -171,6 +195,7 @@ impl Grains {
             self.v[k] = self.v[i];
             self.kind[k] = self.kind[i];
             self.moisture[k] = self.moisture[i];
+            self.pore[k] = self.pore[i];
             self.rest[k] = self.rest[i];
             self.flags[k] = self.flags[i];
             k += 1;
@@ -180,6 +205,7 @@ impl Grains {
         }
         self.kind.truncate(k);
         self.moisture.truncate(k);
+        self.pore.truncate(k);
         self.rest.truncate(k);
         self.flags.truncate(k);
     }

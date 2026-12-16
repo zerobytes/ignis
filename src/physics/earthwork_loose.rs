@@ -228,6 +228,7 @@ impl Simulation {
     fn settle_grains(&mut self, settings: &l::Loose) {
         let settle_ticks = (settings.settle_seconds * 60.).round() as u16;
         let volume = settings.grain_volume();
+        let has_water = self.earthwork.document.water.is_some();
         let g = &mut self.earthwork.grains;
         let grids = &mut self.earthwork.grids;
         let mut gone = vec![false; g.len()];
@@ -258,6 +259,10 @@ impl Simulation {
             };
             if g.rest[i] >= settle_ticks.max(1) {
                 *gone = grids[site].deposit(p.x, p.z, g.kind[i] as u8, volume, g.moisture[i]);
+                // The water in its pores runs out where it lands.
+                if *gone && g.pore[i] > 0. && has_water {
+                    water_back += e::water::pour(&mut grids[site], p.x, p.z, 0., g.pore[i]);
+                }
             }
         }
         for &x in &gone {
@@ -456,9 +461,17 @@ impl Simulation {
                     for w in water {
                         displaced[w] = true;
                     }
+                    // Wet soil carries water in its pores, from the water
+                    // over the ground it was cut from.
+                    let wanted = moisture * settings.pore_water * volume;
+                    let grid = &mut self.earthwork.grids[site];
+                    let pore = match grid.column_at(p.x, p.z) {
+                        Some(c) if wanted > 0. => grid.take_water(c, wanted),
+                        _ => 0.,
+                    };
                     self.earthwork
                         .grains
-                        .push(p, Vec3::ZERO, m as u16, moisture);
+                        .push(p, Vec3::ZERO, m as u16, moisture, pore);
                     spawned += 1;
                 }
             }
@@ -508,7 +521,7 @@ impl Simulation {
                 continue;
             };
             if grid.take_water(index, volume) >= volume * 0.999 {
-                self.earthwork.grains.push(p, Vec3::ZERO, l::WATER, 1.);
+                self.earthwork.grains.push(p, Vec3::ZERO, l::WATER, 1., 0.);
                 spawned += 1;
             }
         }
@@ -538,10 +551,16 @@ impl Simulation {
                 points.len()
             )));
         }
+        // Spilled mud brings the water in its pores (sites with water only).
+        let pore = if kind != l::WATER && self.earthwork.document.water.is_some() {
+            moisture.clamp(0., 1.) * settings.pore_water * settings.grain_volume()
+        } else {
+            0.
+        };
         for p in &points {
             self.earthwork
                 .grains
-                .push(*p, Vec3::ZERO, kind, moisture.clamp(0., 1.));
+                .push(*p, Vec3::ZERO, kind, moisture.clamp(0., 1.), pore);
         }
         Ok(points.len())
     }
@@ -654,6 +673,7 @@ impl Simulation {
             "moving": moving,
             "soil_m3": soil,
             "soil_grains": {"dry": wetness[0], "damp": wetness[1], "mud": wetness[2]},
+            "pore_water_m3": g.pore.iter().sum::<f32>(),
             "water_m3": water,
             "ground_wet_columns": self
                 .earthwork

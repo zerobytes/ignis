@@ -171,6 +171,7 @@ ground of a whole site; grains exist only for what is moving.
 | `water_viscosity` | 0.08 | How much neighbouring water grains share velocity per substep, 0..1 |
 | `settle_seconds` | 0.3 | A soil grain at rest this long becomes ground again |
 | `rest_speed` | 0.25 | Slower than this, m/s, a grain rests |
+| `pore_water` | 0.3 | Water a soaked soil grain holds in its pores, as a share of its volume (0..0.6) |
 | `drying_hours` | 6 | Hours for soaked ground away from water to dry out |
 
 How grains behave:
@@ -214,9 +215,15 @@ otherwise drying by 1 per `drying_hours`. Wet ground is drawn darker.
   soaked.
 - A soil grain that becomes ground wets the column it lands on with its
   moisture.
+- **Pore water.** A grain tool's wet grain takes `moisture · pore_water`
+  of its volume from the sites' water over where it is made (none where
+  there is no water there: a damp bank gives damp soil, not water). Spilled
+  mud brings its own. When the grain becomes ground, that water runs out
+  where it lands. Water is conserved: the sites' water, water grains and
+  pore water always add up to the same volume.
 
 `inspect` reports `loose`: grains, held (in loads), moving, soil volume per
-material, soil grains by wetness (dry, damp, mud), columns of wet ground,
+material, soil grains by wetness (dry, damp, mud), pore water, columns of wet ground,
 water volume, totals spawned and settled, water returned and the
 bodies pushed last tick. Grains and ground moisture are in checkpoints and portable saves.
 
