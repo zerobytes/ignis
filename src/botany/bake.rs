@@ -2113,7 +2113,8 @@ fn core_stations(pose: &Pose, length: f64, start: f64, reach: f64, tolerance: Op
     if tolerance.is_some_and(|e| e >= 0.55 * reach) {
         return 2;
     }
-    let period = tolerance.map_or(length, |e| length.max(2. * e));
+    // Teeth overlap like the needles of a real shoot (several per length).
+    let period = tolerance.map_or(0.8 * length, |e| (0.8 * length).max(2. * e));
     let teeth = ((pose.length * (1. - start) / period).ceil() as usize).clamp(1, 512);
     2 * teeth + 1
 }
@@ -2166,20 +2167,28 @@ fn needle_core(
         }
         return Ok(());
     }
-    // Fine: serrated crossed strips. Each tooth is one triangle from the
-    // shoot's axis to a forward-swept tip, a fishbone of needle tufts.
-    let mut valley = None;
+    // Fine: serrated crossed strips. A solid band along the shoot carries its
+    // mass (a real shoot is an opaque bottle brush), and each tooth is one
+    // triangle from the band's edge to a forward-swept tip.
+    let mut valley: Option<(u32, [u32; 4])> = None;
     let mut tips: Option<[u32; 4]> = None;
     for i in 0..stations {
         let (s, u, f) = frame(i);
         if i % 2 == 0 {
             let at = b.vertex(index, pose, u, f.p, format!("{}:core:{i}:c", organ.id), recipe)?;
-            if let (Some(prev), Some(tip)) = (valley, tips.take()) {
+            let band = reach * 0.5 * (1. - 0.7 * s.powi(3));
+            let mut edge = [0u32; 4];
+            for (k, side) in sides(&f).into_iter().enumerate() {
+                edge[k] = b.vertex(index, pose, u, f.p + side * band, format!("{}:core:{i}:e{k}", organ.id), recipe)?;
+            }
+            if let (Some((prev, prev_edge)), Some(tip)) = (valley, tips.take()) {
                 for k in 0..4 {
-                    b.face(prev, tip[k], at, index)?;
+                    b.face(prev, prev_edge[k], edge[k], index)?;
+                    b.face(prev, edge[k], at, index)?;
+                    b.face(prev_edge[k], tip[k], edge[k], index)?;
                 }
             }
-            valley = Some(at);
+            valley = Some((at, edge));
         } else {
             let h = reach * (1. - 0.7 * s.powi(3));
             let at = f.p + f.t * ahead * (1. - s) + DVec3::NEG_Y * (droop * length);
@@ -2231,7 +2240,13 @@ fn foliage_puffs(b: &mut Builder, poses: &[Pose], recipe: &Recipe, tolerance: f6
             }
             _ => 0.,
         };
-        let share = if tolerance >= 0.55 * reach { 0.7 } else { 0.45 };
+        // Where the shoots still show their teeth (near levels) the needles
+        // themselves carry the mass: a solid puff would read as a faceted
+        // stone among them.
+        if tolerance < 0.55 * reach {
+            continue;
+        }
+        let share = 0.7;
         let half = ((hi - lo) * 0.5 * share).max(DVec3::splat(tolerance * 0.5));
         let seed = organ.id.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, c| {
             (h ^ u64::from(c)).wrapping_mul(0x0100_0000_01b3)
@@ -2380,8 +2395,11 @@ pub fn compile_with(recipe: &Recipe, detail: Option<Detail>) -> Result<Compiled>
                 {
                     needle_directions(p, outline).len() * 5
                         + match outline {
-                            Outline::Needles { core, start, angle_radians, .. } if *core > 0. => {
-                                core_stations(p, p.width, *start, p.width * angle_radians.sin() * core, None) * 4
+                            // Fascicled needles get no core at full detail.
+                            Outline::Needles { core, start, angle_radians, per_fascicle, .. }
+                                if *core > 0. && *per_fascicle == 1 =>
+                            {
+                                core_stations(p, p.width, *start, p.width * angle_radians.sin() * core, None) * 5
                             }
                             _ => 0,
                         }
