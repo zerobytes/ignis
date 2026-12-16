@@ -1564,7 +1564,10 @@ impl Gpu {
                 && visible(*lo, *hi, shadow_vp)
             {
                 let mut command = command;
-                let l = if self.pack.continuous.is_some() { 3 } else { 5 };
+                // Blade shadows come from the coarsest template: a sun shadow
+                // map texel spans many blade segments, and the finest kept
+                // levels drew three times the triangles for the same shadow.
+                let l = LEVELS - 1;
                 command[3] = l as u32;
                 shadows[l].push(command);
             }
