@@ -1,4 +1,4 @@
-struct CompactControl { eye:vec3<f32>, blocks:u32, ranges:array<vec4<u32>,6>, organs:array<vec4<u32>,6>, arena:vec4<u32> };
+struct CompactControl { eye:vec3<f32>, blocks:u32, ranges:array<vec4<u32>,6>, organs:array<vec4<u32>,6>, arena:vec4<u32>, organ:vec4<u32> };
 @group(1) @binding(6) var<storage,read_write> scratch_roots:array<u32>;
 @group(1) @binding(7) var<storage,read_write> block_counts:array<vec4<u32>>;
 @group(1) @binding(8) var<storage,read_write> output_roots:array<u32>;
@@ -54,16 +54,19 @@ fn possibly_visible(block:vec4<u32>,plant:u32,organ:u32)->bool {
 var<workgroup> prefix_flags:array<u32,256>;
 var<workgroup> local_roots:array<u32,256>;
 var<workgroup> heavy_values:array<vec2<u32>,256>;
+var<workgroup> organ_totals:array<atomic<u32>,32>;
+var<workgroup> organ_scan:array<u32,256>;
+var<workgroup> organ_level:u32;
 fn add_wide(a:vec2<u32>,b:vec2<u32>)->vec2<u32> {let low=a.x+b.x;return vec2<u32>(low,a.y+b.y+select(0u,1u,low<a.x));}
 @compute @workgroup_size(256) fn select_roots(@builtin(workgroup_id) group:vec3<u32>,@builtin(local_invocation_index) lane:u32) {
-    let b=group.x;
-    if b>=compact.blocks {return;}
+    let b=group.x+group.y*32768u;if b>=compact.blocks {return;}
     let block=field_commands[b];let organs=compact.organs[block.w];
     let cache=organs.w!=0xffffffffu;
     let occurrence=b*256u+lane;
     let mask_base=compact.arena.y+occurrence*compact.arena.z;
     if cache {for(var word=0u;word<compact.arena.z;word+=1u) {output_roots[mask_base+word]=0u;}}
-    var keep=false;var heavy=0u;var bits=0u;
+    var keep=false;var heavy=0u;var bits=0u;var all_bits=0u;
+    if lane<32u {atomicStore(&organ_totals[lane],0u);}
     for(var i=0u;i<organs.y;i+=1u) {
         let organ=organ_ids[organs.x+i];
         let visible=possibly_visible(block,lane,organ.x);
@@ -72,11 +75,20 @@ fn add_wide(a:vec2<u32>,b:vec2<u32>)->vec2<u32> {let low=a.x+b.x;return vec2<u32
         if cache {safe=output_roots[organs.w+1u+organ.x]!=0u;}
         if visible || !safe {heavy+=organ.y;}
         if cache {
-            if visible {bits|=1u<<(i%32u);}
+            if visible {bits|=1u<<(i%32u);all_bits|=1u<<(i%32u);}
             if i%32u==31u || i+1u==organs.y {output_roots[mask_base+i/32u]=bits;bits=0u;}
         } else if keep {heavy=field.levels[block.w].y;break;}
     }
     if !keep {heavy=0u;}
+    // Per-organ counts for the organ draw lists (one mask word per occurrence).
+    workgroupBarrier();
+    if compact.organ.w>0u {
+        for(var i=0u;i<organs.y;i+=1u) {if (all_bits&(1u<<i))!=0u {atomicAdd(&organ_totals[i],1u);}}
+    }
+    workgroupBarrier();
+    if compact.organ.w>0u && lane<organs.y {
+        output_roots[organ_count(b,lane)]=atomicLoad(&organ_totals[lane]);
+    }
     let own=select(0u,1u,keep);prefix_flags[lane]=own;heavy_values[lane]=vec2<u32>(heavy,0u);
     workgroupBarrier();
     for(var stride=1u;stride<256u;stride*=2u) {
@@ -101,10 +113,80 @@ fn add_wide(a:vec2<u32>,b:vec2<u32>)->vec2<u32> {let low=a.x+b.x;return vec2<u32
     draw_args[level]=DrawArgs(r.w,count,r.z,i32(compact.organs[level].z),0u,r.y*256u,heavy.x,heavy.y);
 }
 @compute @workgroup_size(256) fn scatter_roots(@builtin(workgroup_id) group:vec3<u32>,@builtin(local_invocation_index) lane:u32) {
-    let b=group.x;if b>=compact.blocks {return;}
+    let b=group.x+group.y*32768u;if b>=compact.blocks {return;}
     let record=block_counts[b];if lane>=record.x {return;}
     let local=(scratch_roots[b*64u+lane/4u]>>((lane%4u)*8u))&255u;
     let level=field_commands[b].w;
     let destination=compact.ranges[level].x*256u+record.y+lane;
     output_roots[compact.arena.x+destination]=b*256u+local;
+}
+
+// Organ draw lists: every (level, organ) slot draws only the occurrences where
+// that organ is visible, instead of every organ of every kept occurrence.
+// Per-block organ counts, then exclusive offsets; scalar words so parallel
+// lanes never share a vector in storage.
+fn organ_count(block:u32,organ:u32)->u32 {return compact.organ.y+compact.organ.z+block*32u+organ;}
+fn slot_level(slot:u32)->u32 {
+    var level=0u;
+    for(var l=0u;l<6u;l+=1u) {if compact.organs[l].y>0u && slot>=compact.organs[l].x {level=l;}}
+    return level;
+}
+@compute @workgroup_size(64) fn prefix_organs(@builtin(global_invocation_id) id:vec3<u32>) {
+    let slot=id.x;if slot>=compact.organ.w {return;}
+    let level=slot_level(slot);let organ=slot-compact.organs[level].x;
+    let r=compact.ranges[level];var running=0u;
+    for(var b=r.x;b<r.x+r.y;b+=1u) {
+        let at=organ_count(b,organ);
+        let count=output_roots[at];
+        output_roots[at]=running;running+=count;
+    }
+    output_roots[compact.organ.x+slot]=running;
+}
+@compute @workgroup_size(1) fn finalize_organs() {
+    if compact.organ.w==0u {return;}
+    var total=0u;
+    for(var slot=0u;slot<compact.organ.w;slot+=1u) {
+        let count=output_roots[compact.organ.x+slot];
+        output_roots[compact.organ.x+slot]=total;total+=count;
+        draw_args[6u+slot].instances=(count+ORGAN_BATCH-1u)/ORGAN_BATCH;
+    }
+    // The total closes the last slot's run; the flag follows it.
+    output_roots[compact.organ.x+compact.organ.w]=total;
+    let fits=total<=compact.organ.z;
+    output_roots[compact.organ.x+compact.organ.w+1u]=select(0u,1u,fits);
+    if fits {
+        for(var l=0u;l<6u;l+=1u) {draw_args[l].instances=0u;}
+    } else {
+        for(var slot=0u;slot<compact.organ.w;slot+=1u) {draw_args[6u+slot].instances=0u;}
+    }
+}
+@compute @workgroup_size(256) fn scatter_organs(@builtin(workgroup_id) group:vec3<u32>,@builtin(local_invocation_index) lane:u32) {
+    let b=group.x+group.y*32768u;if b>=compact.blocks || compact.organ.w==0u {return;}
+    if lane==0u {organ_level=field_commands[b].w;}
+    let level=workgroupUniformLoad(&organ_level);let organs=compact.organs[level];
+    let fits=output_roots[compact.organ.x+compact.organ.w+1u]!=0u;
+    let bits=output_roots[compact.arena.y+(b*256u+lane)*compact.arena.z];
+    // Three organs per word: counts of at most 256 fit in ten bits each.
+    for(var g=0u;g<organs.y;g+=3u) {
+        var own=0u;
+        for(var j=0u;j<3u;j+=1u) {if g+j<organs.y && (bits&(1u<<(g+j)))!=0u {own|=1u<<(10u*j);}}
+        organ_scan[lane]=own;
+        workgroupBarrier();
+        for(var stride=1u;stride<256u;stride*=2u) {
+            var add=0u;
+            if lane>=stride {add=organ_scan[lane-stride];}
+            workgroupBarrier();organ_scan[lane]+=add;workgroupBarrier();
+        }
+        let before=organ_scan[lane]-own;
+        for(var j=0u;j<3u;j+=1u) {
+            let organ=g+j;
+            if fits && organ<organs.y && (bits&(1u<<organ))!=0u {
+                let slot=organs.x+organ;
+                let local=(before>>(10u*j))&1023u;
+                let destination=output_roots[compact.organ.x+slot]+output_roots[organ_count(b,organ)]+local;
+                output_roots[compact.organ.y+destination]=b*256u+lane;
+            }
+        }
+        workgroupBarrier();
+    }
 }

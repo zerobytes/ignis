@@ -179,7 +179,7 @@ impl<'a> Output<'a> {
         v: Point,
         nodes: &[Node],
         scores: &[f64],
-        cuts: &[f64; 5],
+        cuts: &[f64],
     ) -> u32 {
         let dominant = (0..3).max_by(|&a, &b| v.w[a].total_cmp(&v.w[b])).unwrap();
         let (key, rest, normal, score, support) = if v.w[dominant] >= 1. - 1e-10 {
@@ -443,7 +443,9 @@ pub(super) fn append(
     recipe: &Recipe,
     skin: Option<&super::super::wood_bundle::Skin>,
     document: &mut meshes::Document,
+    detail: Option<super::Detail>,
 ) -> Result<Option<Derived>> {
+    let tolerance = detail.map_or(0., |d| d.tolerance);
     let Some(cfg) = &recipe.settings.moss_layer else {
         return Ok(None);
     };
@@ -509,7 +511,8 @@ pub(super) fn append(
             .iter()
             .map(|t| t.map(|i| remap[i as usize]))
             .collect();
-        let max_edge = (cfg.patch_size_m * 0.25).max(0.005);
+        // A coarser level resolves patches only as finely as its tolerance.
+        let max_edge = (cfg.patch_size_m * 0.25).max(0.005).max(8. * tolerance);
         // Conforming midpoint refinement only where the substrate cannot resolve patches.
         for _ in 0..24 {
             let mut split = BTreeMap::new();
@@ -642,13 +645,19 @@ pub(super) fn append(
             (lo + hi) * 0.5
         };
         let width = (cfg.edge_width_m / cfg.patch_size_m).clamp(1e-8, 1.);
-        let cuts = [
-            threshold,
-            threshold + width * 0.15,
-            threshold + width * 0.4,
-            threshold + width * 0.7,
-            threshold + width,
-        ];
+        // The darkened rim keeps its bands only while they are wider than
+        // the tolerance.
+        let cuts = if tolerance * 2. > cfg.edge_width_m {
+            vec![threshold, threshold + width]
+        } else {
+            vec![
+                threshold,
+                threshold + width * 0.15,
+                threshold + width * 0.4,
+                threshold + width * 0.7,
+                threshold + width,
+            ]
+        };
         let mut output = Output::new(poses, cfg.thickness_m, threshold, width, cfg.edge_darkening>0.);
         let mut repairs = std::collections::BTreeSet::new();
         for t in &triangles {

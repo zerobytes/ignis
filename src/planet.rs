@@ -15,6 +15,7 @@ mod ground;
 pub mod horizon;
 pub mod mesh;
 pub mod orbit;
+pub mod population;
 pub mod residency;
 pub mod runtime;
 pub mod view;

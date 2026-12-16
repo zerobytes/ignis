@@ -214,6 +214,11 @@ impl Service {
                 json!({"placements":reports,"world_changed":false,"runtime_generation":false}),
             );
         }
+        let coated: BTreeSet<_> = reports
+            .iter()
+            .filter_map(|r| r["coating"].as_str().and(r["target"]["prefix"].as_str()))
+            .map(str::to_owned)
+            .collect();
         edits.push(SceneEdit::SetBotany { recipes });
         let result = self.engine.execute(Command::EditScene { edits }.into())?;
         self.botany.revision = None;
@@ -226,8 +231,39 @@ impl Service {
                 self.engine.botany_lods.remove(&r.prefix);
             }
         }
+        // The coat is part of the plant's levels: regenerate its render package
+        // against the placed coating, offline, as publication does.
+        let mut packages = vec![];
+        for prefix in coated {
+            let Some(recipe) = self
+                .engine
+                .scene
+                .botany
+                .iter()
+                .find(|r| r.prefix == prefix)
+                .cloned()
+            else {
+                continue;
+            };
+            let document = self.engine.scene.meshes.clone();
+            let package = b::bake::compile(&recipe)
+                .and_then(|full| self.prepare_plant_package(&recipe, &document, &full, None));
+            let lods = std::sync::Arc::make_mut(&mut self.engine.mesh_lods);
+            lods.botanical.retain(|p| p.prefix != prefix);
+            packages.push(match package {
+                Ok(pack) => {
+                    let report = pack.inspect();
+                    lods.botanical.push(pack);
+                    report
+                }
+                Err(e) => {
+                    json!({"prefix":prefix,"fallback":"full_source","generation_error":e.message})
+                }
+            });
+        }
+        self.engine.view_revision += 1;
         Ok(
-            json!({"edit":result,"placements":reports,"wood_and_foliage_preserved":true,"runtime_generation":false}),
+            json!({"edit":result,"placements":reports,"render_packages":packages,"wood_and_foliage_preserved":true,"runtime_generation":false}),
         )
     }
     pub(super) fn clear_world_moss(&mut self, prefixes: &[String]) -> Result<Value> {

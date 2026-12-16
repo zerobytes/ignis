@@ -28,6 +28,26 @@ pub struct BladeVertex {
     pub root: [f32; 4],
     pub center: [f32; 4],
 }
+/// Distinct foliage organs of a level (the shared stem and plume excluded):
+/// a level with fewer widens each one so coverage stays the same.
+fn foliage_count(vertices: &[BladeVertex]) -> u32 {
+    let ids: std::collections::BTreeSet<u32> = vertices
+        .iter()
+        .map(|v| v.root[3] as u32)
+        .filter(|&id| id < crate::planet::grass::STEM_ID as u32)
+        .collect();
+    (ids.len() as u32).max(1)
+}
+/// Which faces of a field's templates are visible.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Faces {
+    /// Closed skins shaded on both sides with the back skin discarded.
+    Any,
+    /// Planet grass with closed skins: the back skin is culled.
+    Front,
+    /// Planet grass with one-sided sheets, seen from both sides.
+    Sheet,
+}
 pub struct Continuous {
     /// Optional tile-major occupancy; regular terrain heights remain complete.
     pub plant_mask: Option<Vec<u32>>,
@@ -594,7 +614,41 @@ struct Params {
     gradient: [f32; 4],
     wind: [u32; 4],
     exclusion: [u32; 4],
+    clumps: [[f32; 4]; 3],
+    blade_light: [f32; 4],
+    /// Gust waves: [direction x, direction z, front offset m, time s] and
+    /// [1/wavelength, strength, flutter, sheen].
+    waves: [[f32; 4]; 2],
 }
+/// Gust waves of planet grass: [direction x, direction z, front offset m,
+/// time s] and [1/wavelength, strength, flutter, sheen]; zero without wind.
+/// The blades and the far meadow read the same values.
+pub(crate) fn gust_wave_params(
+    frame: &crate::planet::grass::Frame,
+    wind: Option<&crate::wind::grid::Source>,
+) -> [[f32; 4]; 2] {
+    let (Some(g), Some(wind)) = (frame.config.gust_waves, wind) else {
+        return [[0.; 4]; 2];
+    };
+    let mean = wind.rotation.inverse() * wind.field.mean();
+    let flat = glam::DVec2::new(mean.x, mean.z);
+    let speed = flat.length();
+    if speed <= 1e-3 {
+        return [[0.; 4]; 2];
+    }
+    let dir = flat / speed;
+    // Fronts repeat every 64 wavelengths in the shader's noise, so the
+    // travelled distance wraps there and stays precise in f32.
+    let period = f64::from(g.wavelength_meters) * 64.;
+    let travelled = (wind.time * speed * f64::from(g.speed_gain)).rem_euclid(period);
+    [
+        [dir.x as f32, dir.y as f32, travelled as f32, wind.time.rem_euclid(628.318_530_7) as f32],
+        [1. / g.wavelength_meters, g.strength, g.flutter, g.sheen],
+    ]
+}
+/// Planet grass shadow reach, metres; kept beside the uniform, not in it.
+#[derive(Clone, Copy)]
+struct ShadowReach(f32);
 #[derive(Default, serde::Serialize)]
 pub struct Stats {
     pub population: usize,
@@ -624,7 +678,9 @@ pub(crate) struct Gpu {
     reverse_pipeline: wgpu::RenderPipeline,
     reverse_depth: bool,
     compaction: Option<crate::surface_compact::Compact>,
-    compact_pipelines: Option<[wgpu::RenderPipeline; 2]>,
+    shadow_reach: ShadowReach,
+    /// Compacted per-occurrence draws, then per-organ draws; normal and reverse depth.
+    compact_pipelines: Option<[wgpu::RenderPipeline; 4]>,
     bind: wgpu::BindGroup,
     shadow_bind: wgpu::BindGroup,
     shared_instances: bool,
@@ -781,23 +837,39 @@ pub(crate) struct Variant {
     pub continuous: bool,
     pub shared: bool,
     pub compaction: bool,
+    /// Which template faces are drawn (continuous fields only).
+    pub faces: Faces,
 }
 impl Variant {
     /// Every combination `Gpu::new` can build: shared instances need a
-    /// continuous field, compaction needs shared instances.
-    pub const ALL: [Variant; 4] = [
-        Variant { continuous: false, shared: false, compaction: false },
-        Variant { continuous: true, shared: false, compaction: false },
-        Variant { continuous: true, shared: true, compaction: false },
-        Variant { continuous: true, shared: true, compaction: true },
-    ];
+    /// continuous field, compaction needs shared instances, and only
+    /// continuous fields choose their faces.
+    pub const ALL: [Variant; 10] = {
+        const fn v(continuous: bool, shared: bool, compaction: bool, faces: Faces) -> Variant {
+            Variant { continuous, shared, compaction, faces }
+        }
+        use Faces::{Any, Front, Sheet};
+        [
+            v(false, false, false, Any),
+            v(true, false, false, Any),
+            v(true, true, false, Any),
+            v(true, true, true, Any),
+            v(true, false, false, Front),
+            v(true, true, false, Front),
+            v(true, true, true, Front),
+            v(true, false, false, Sheet),
+            v(true, true, false, Sheet),
+            v(true, true, true, Sheet),
+        ]
+    };
 }
 pub(crate) struct FieldPipelines {
     layout: wgpu::BindGroupLayout,
     pipeline: wgpu::RenderPipeline,
     reverse_pipeline: wgpu::RenderPipeline,
     shadow: wgpu::RenderPipeline,
-    compact_pipelines: Option<[wgpu::RenderPipeline; 2]>,
+    /// Compacted per-occurrence draws, then per-organ draws; normal and reverse depth.
+    compact_pipelines: Option<[wgpu::RenderPipeline; 4]>,
 }
 pub(crate) fn pipelines(
     device: &wgpu::Device,
@@ -906,8 +978,18 @@ pub(crate) fn pipelines(
             include_str!("surface_field_legacy.wgsl").to_owned()
         };
         if variant.compaction {
+            field_source.push_str(&crate::surface_compact::shader_constants());
             field_source.push_str(include_str!("surface_compact_vertex.wgsl"));
         }
+        // Planet grass blades are closed skins whose visible side is always the
+        // front face: cull the back skin in the rasterizer instead of shading
+        // and discarding it. IGNIS_HORIZON_GRASS_TWO_SIDED=1 keeps the previous
+        // discard path for comparison. Generated levels hold one-sided sheets
+        // seen from both sides.
+        let sheet = variant.faces == Faces::Sheet && variant.continuous;
+        let front_only = variant.faces == Faces::Front
+            && variant.continuous
+            && std::env::var("IGNIS_HORIZON_GRASS_TWO_SIDED").as_deref() != Ok("1");
         let shader = crate::render_pipelines::shader(device, wgpu::ShaderModuleDescriptor {
             label: Some("IGFLD1 native surfaces"),
             source: wgpu::ShaderSource::Wgsl(
@@ -941,14 +1023,14 @@ pub(crate) fn pipelines(
             blend: None,
             write_mask: wgpu::ColorWrites::ALL,
         })];
-        let make = |shadow: bool, reverse: bool, compacted: bool| {
+        let make = |shadow: bool, reverse: bool, compacted: Option<&'static str>| {
             crate::render_pipelines::render(device, &wgpu::RenderPipelineDescriptor {
                 label: Some("IGFLD1 mesh field"),
                 layout: Some(if shadow { &shadow_pl } else { &pl }),
                 vertex: wgpu::VertexState {
                     module: &shader,
-                    entry_point: Some(if compacted {
-                        "vs_field_compacted"
+                    entry_point: Some(if let Some(entry) = compacted {
+                        entry
                     } else {
                         match (variant.shared, shadow) {
                             (true, true) => "vs_field_shared_shadow",
@@ -971,6 +1053,10 @@ pub(crate) fn pipelines(
                     module: &shader,
                     entry_point: Some(if shadow {
                         "fs_shadow"
+                    } else if front_only {
+                        "fs_field_front"
+                    } else if sheet {
+                        "fs_field_sheet"
                     } else if variant.continuous {
                         "fs_field"
                     } else {
@@ -983,7 +1069,7 @@ pub(crate) fn pipelines(
                     targets: if shadow { &[] } else { &targets },
                 }),
                 primitive: wgpu::PrimitiveState {
-                    cull_mode: None,
+                    cull_mode: (front_only && !shadow).then_some(wgpu::Face::Back),
                     ..Default::default()
                 },
                 depth_stencil: Some(wgpu::DepthStencilState {
@@ -1002,12 +1088,17 @@ pub(crate) fn pipelines(
                 cache: None,
             })
         };
-        let pipeline = make(false, false, false);
-        let reverse_pipeline = make(false, true, false);
-        let shadow = make(true, false, false);
-        let compact_pipelines = variant
-            .compaction
-            .then(|| [make(false, false, true), make(false, true, true)]);
+        let pipeline = make(false, false, None);
+        let reverse_pipeline = make(false, true, None);
+        let shadow = make(true, false, None);
+        let compact_pipelines = variant.compaction.then(|| {
+            [
+                make(false, false, Some("vs_field_compacted")),
+                make(false, true, Some("vs_field_compacted")),
+                make(false, false, Some("vs_field_organ")),
+                make(false, true, Some("vs_field_organ")),
+            ]
+        });
         FieldPipelines {
             layout,
             pipeline,
@@ -1025,15 +1116,34 @@ impl Gpu {
         format: wgpu::TextureFormat,
         pack: Arc<Pack>,
     ) -> Result<Self> {
-        Self::new_with_exclusion(device, queue, scene, depth, format, pack, None)
+        Self::new_with_exclusion(device, queue, scene, depth, format, pack, None, Faces::Any)
     }
     pub fn new_planet(
-        device: &wgpu::Device, queue: &wgpu::Queue,
-        scene: &wgpu::BindGroupLayout, depth: &wgpu::BindGroupLayout,
-        format: wgpu::TextureFormat, frame: &crate::planet::grass::Frame,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        scene: &wgpu::BindGroupLayout,
+        depth: &wgpu::BindGroupLayout,
+        format: wgpu::TextureFormat,
+        frame: &crate::planet::grass::Frame,
     ) -> Result<Self> {
-        Self::new_with_exclusion(device,queue,scene,depth,format,frame.pack.clone(),frame.exclusion.as_deref())
+        // Generated levels hold one-sided sheets seen from both sides.
+        let faces = if frame.config.rendering.generated() {
+            Faces::Sheet
+        } else {
+            Faces::Front
+        };
+        Self::new_with_exclusion(
+            device,
+            queue,
+            scene,
+            depth,
+            format,
+            frame.pack.clone(),
+            frame.exclusion.as_deref(),
+            faces,
+        )
     }
+    #[allow(clippy::too_many_arguments)]
     fn new_with_exclusion(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -1042,6 +1152,7 @@ impl Gpu {
         format: wgpu::TextureFormat,
         pack: Arc<Pack>,
         exclusion: Option<&crate::planet::groundcover::Baked>,
+        faces: Faces,
     ) -> Result<Self> {
         use wgpu::util::DeviceExt;
         pack.validate()?;
@@ -1056,6 +1167,9 @@ impl Gpu {
             shape: [[0.; 4]; 2],
             gradient: [0.; 4],
             exclusion: [0; 4],
+            clumps: [[0.; 4]; 3],
+            blade_light: [0.; 4],
+            waves: [[0.; 4]; 2],
             wind: [
                 pack.tiles[0]
                     * pack.tiles[1]
@@ -1075,10 +1189,7 @@ impl Gpu {
                 c.thresholds[..4].try_into().unwrap(),
                 [c.thresholds[4], c.blend, c.blade_width, c.blade_height],
             ];
-            params.color[3] = c.vertices[0]
-                .iter()
-                .map(|v| v.root[3] + 1.)
-                .fold(0., f32::max);
+            params.color[3] = foliage_count(&c.vertices[0]) as f32;
         }
         let mut vertices = Vec::new();
         let mut blade_vertices = Vec::new();
@@ -1094,13 +1205,18 @@ impl Gpu {
         for (i, l) in pack.levels.iter().enumerate() {
             params.levels[i] = [vertices.len() as u32, l.vertices.len() as u32, l.stride, 0];
             if let Some(c) = &pack.continuous {
-                params.levels[i][3] = c.vertices[i]
-                    .iter()
-                    .map(|v| v.root[3] as u32 + 1)
-                    .max()
-                    .unwrap_or(1);
+                params.levels[i][3] = foliage_count(&c.vertices[i]);
                 if indexed {
-                    let (v, a, local) = indexed_blades(&l.vertices, &c.vertices[i]);
+                    let (v, a, mut local) = indexed_blades(&l.vertices, &c.vertices[i]);
+                    if shared_instances {
+                        // Group each organ's triangles into one contiguous index
+                        // range (stable within the organ), so the GPU selection
+                        // can draw every organ only where it is visible.
+                        let mut triangles: Vec<[u32; 3]> =
+                            local.chunks_exact(3).map(|t| [t[0], t[1], t[2]]).collect();
+                        triangles.sort_by_key(|t| a[t[0] as usize].root[3].to_bits());
+                        local = triangles.into_iter().flatten().collect();
+                    }
                     params.levels[i][1] = v.len() as u32;
                     let start = indices.len() as u32;
                     for plant in 0..if shared_instances {
@@ -1221,6 +1337,7 @@ impl Gpu {
             continuous: pack.continuous.is_some(),
             shared: shared_instances,
             compaction: compaction.is_some(),
+            faces: if pack.continuous.is_some() { faces } else { Faces::Any },
         };
         let FieldPipelines {
             layout,
@@ -1311,6 +1428,7 @@ impl Gpu {
             reverse_pipeline,
             reverse_depth: false,
             compaction,
+            shadow_reach: ShadowReach(f32::INFINITY),
             compact_pipelines,
             bind,
             shadow_bind,
@@ -1333,6 +1451,7 @@ impl Gpu {
         &mut self,
         queue: &wgpu::Queue,
         frame: &crate::planet::grass::Frame,
+        wind: Option<&crate::wind::grid::Source>,
     ) -> Result<()> {
         if !Arc::ptr_eq(&self.pack, &frame.pack) {
             ensure!(
@@ -1376,8 +1495,8 @@ impl Gpu {
                 frame.config.stalk_height_meters[1],
             ],
             [
-                crate::planet::grass::FADE_START,
-                crate::planet::grass::FADE_END,
+                frame.config.fade()[0],
+                frame.config.fade()[1],
                 frame.config.stalk_fraction(),
                 0.,
             ],
@@ -1386,6 +1505,13 @@ impl Gpu {
             .config
             .blade_root_color
             .map_or([0.; 4], |rgb| [rgb[0], rgb[1], rgb[2], 1.]);
+        self.params.clumps = frame.config.clumps.map_or([[0.; 4]; 3], |c| c.packed());
+        self.shadow_reach = ShadowReach(frame.config.shadow_reach());
+        self.params.blade_light = frame
+            .config
+            .blade_light
+            .map_or([0.; 4], |l| [l.translucency, l.sheen, 0., 0.]);
+        self.params.waves = gust_wave_params(frame, wind);
         Ok(())
     }
     pub fn prepare(
@@ -1484,10 +1610,14 @@ impl Gpu {
                 }
             }
             if let Some(shadow_vp) = shadow_vp
+                && (self.params.domain[1] == 0 || d <= self.shadow_reach.0)
                 && visible(*lo, *hi, shadow_vp)
             {
                 let mut command = command;
-                let l = if self.pack.continuous.is_some() { 3 } else { 5 };
+                // Blade shadows come from the coarsest template: a sun shadow
+                // map texel spans many blade segments, and the finest kept
+                // levels drew three times the triangles for the same shadow.
+                let l = LEVELS - 1;
                 command[3] = l as u32;
                 shadows[l].push(command);
             }
@@ -1592,8 +1722,20 @@ impl Gpu {
         }
         if !shadow && self.compact_active() {
             let c = self.compaction.as_ref().unwrap();
+            // The selection zeroes whichever path it did not choose this frame.
             for level in 0..LEVELS {
                 pass.draw_indexed_indirect(&c.args, level as u64 * 32);
+            }
+            if c.stats.organ_draws > 0 {
+                pass.set_pipeline(
+                    &self.compact_pipelines.as_ref().unwrap()[2 + usize::from(self.reverse_depth)],
+                );
+                if let Some(indices) = &c.organ_indices {
+                    pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
+                }
+                for slot in 0..u64::from(c.stats.organ_draws) {
+                    pass.draw_indexed_indirect(&c.args, (LEVELS as u64 + slot) * 32);
+                }
             }
             return;
         }
