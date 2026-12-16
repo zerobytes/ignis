@@ -519,6 +519,10 @@ pub enum Reason {
     Retained,
     SwitchedCloser,
     PreviousNotObserved,
+    /// Programs version 26: someone else built more threat than the target.
+    SwitchedThreat,
+    /// Programs version 26: a taunt forces the target.
+    Taunted,
 }
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq)]
 pub struct Selection {

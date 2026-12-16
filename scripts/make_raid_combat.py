@@ -11,7 +11,12 @@ examples/world-boss-raid-combat.scene.json with:
   `classe`), with vitality and a regenerating mana bar;
 - enemies as sword warriors, the boss with a strike, a stomp, a fire volley
   and the captain summon, the captains with a strike and a war cry;
-- NPC objectives that use those programs (healers pick the most hurt ally).
+- NPC objectives that use those programs (healers pick the most hurt ally);
+- a tank class (sword) with a defensive stance that blocks half of the damage
+  and multiplies its threat by 6, and a taunt;
+- threat rules (programs version 26): the boss and its captains attack
+  whoever built the most threat on them (damage, and healing on whoever they
+  fight), and a taunt forces them onto the tank.
 
 Players act through `ignis loadtest --fight`, which reads each actor's HUD.
 
@@ -73,6 +78,15 @@ PROGRAMS = [
      'costs': [{'bar': 'mana', 'units': lit(25)}],
      'stages': [{'id': 'alvo', 'select': {'kind': 'target'},
                  'effects': [hit('cura', 'add', lit(260))]}]},
+    # Tank: a taunt and a stance kept up by a passive.
+    {'id': 'provocar', 'range': 20.0, 'cooldown': {'ticks': 480}, 'decision': offense('dano'),
+     'stages': [{'id': 'alvo', 'select': {'kind': 'target'},
+                 'effects': [{'kind': 'taunt', 'ticks': 240}, hit('dano', 'subtract', lit(40))]}]},
+    {'id': 'postura', 'activation': {'kind': 'passive', 'pulse_ticks': 300},
+     'stages': [{'id': 's', 'when': {'kind': 'pulse'}, 'select': {'kind': 'caster'},
+                 'effects': [{'kind': 'status', 'status': 'postura_defensiva'}]},
+                {'id': 'inicio', 'select': {'kind': 'caster'},
+                 'effects': [{'kind': 'status', 'status': 'postura_defensiva'}]}]},
     {'id': 'cura_em_area', 'range': 20.0, 'cooldown': {'ticks': 480}, 'decision': heal_decision(),
      'costs': [{'bar': 'mana', 'units': lit(60)}],
      'stages': [{'id': 'area', 'select': area('target', 8.0, 'allied', 16, include_caster=True),
@@ -106,6 +120,7 @@ SOURCES = [
     {'id': 'espada_longa', 'kind': 'weapon', 'programs': ['golpe'], 'params': {'values': {'dano': 90}}},
     {'id': 'cajado_magico', 'kind': 'weapon', 'programs': ['raio_arcano'], 'params': {'values': {'dano': 50}}},
     {'id': 'guerreiro', 'kind': 'class', 'programs': ['golpe_forte']},
+    {'id': 'tanque', 'kind': 'class', 'programs': ['provocar', 'postura']},
     {'id': 'mago', 'kind': 'class', 'programs': ['bola_de_fogo']},
     {'id': 'curandeiro', 'kind': 'class', 'programs': ['cura', 'cura_em_area']},
 ]
@@ -124,6 +139,8 @@ def ally(below):
             'vitality_below': {'subject': 'target', 'basis_points': below}, 'approach': {'margin': 1.0}}
 
 CLASSES = {
+    'tanque': {'weapon': 'espada_longa', 'vitality': 5000, 'color': [0.55, 0.55, 0.6],
+               'objectives': [use(2, 2, **HOSTILE), use(1, 1, **HOSTILE)]},
     'guerreiro': {'weapon': 'espada_longa', 'vitality': 1500, 'color': [0.9, 0.42, 0.1],
                   'objectives': [use(2, 2, **HOSTILE), use(1, 1, **HOSTILE)]},
     'mago': {'weapon': 'cajado_magico', 'vitality': 900, 'color': [0.25, 0.42, 1.0],
@@ -134,9 +151,9 @@ CLASSES = {
 WAIT = {'priority': 0, 'when': 'always', 'action': {'kind': 'wait'}}
 
 def class_of(i):
-    """40% warriors, 35% mages, 25% healers, interleaved around the ring."""
+    """5% tanks, 35% warriors, 35% mages, 25% healers, interleaved around the ring."""
     k = i % 20
-    return 'guerreiro' if k < 8 else 'mago' if k < 15 else 'curandeiro'
+    return 'tanque' if k == 0 else 'guerreiro' if k < 8 else 'mago' if k < 15 else 'curandeiro'
 
 def main():
     s = json.loads(SOURCE.read_text())
@@ -175,6 +192,9 @@ def main():
                                       use(1, 1, **HOSTILE), WAIT]
     for t in s['npc_templates']:
         if t['id'] == 'capitao':
+            # Like every other fighter here, captains walk through characters
+            # (around a crowd of a thousand the path search would test them all).
+            t.setdefault('character_controller', {})['pass_through_characters'] = True
             t['vitality'] = {'initial': 150_000, 'maximum': 150_000, 'scale': 1}
             t['npc']['objectives'] = [use(2, 2, **HOSTILE), use(1, 1, **HOSTILE), WAIT]
             grants.append({'entity': 'capitao', 'programs': ['golpe_capitao', 'brado']})
@@ -196,8 +216,14 @@ def main():
         'profiles': [{'id': 'combatente', 'bars': ['mana', 'vida'], 'default_bar': 'vida'}],
         'holders': holders,
     }
-    s['programs'] = {'version': s['programs']['version'], 'programs': PROGRAMS, 'grants': grants,
-                     'sources': SOURCES, 'loadouts': loadouts, 'cues': []}
+    stance = {'id': 'postura_defensiva', 'tags': ['postura'], 'duration_ticks': 400,
+              'stacking': {'kind': 'refresh'},
+              'modifiers': [{'attribute': 'ameaca', 'add': 6}],
+              'defense': {'kind': 'block', 'reduce': 0.5}}
+    s['programs'] = {'version': 26, 'programs': PROGRAMS, 'grants': grants,
+                     'sources': SOURCES, 'loadouts': loadouts, 'cues': [], 'statuses': [stance],
+                     'threat': {'npcs': ['chefe', 'capitao'], 'healing': 0.5, 'switch_margin': 0.1,
+                                'attribute': 'ameaca'}}
     s['mechanics'] = {'version': 2, 'body_templates': [
         {'id': 'bola_fogo', 'representation': 'point', 'shape': {'kind': 'sphere', 'radius': 0.25},
          'mass_kg': 1.0, 'gravity_scale': 0.0, 'remove_on_impact': True, 'lifetime_ticks': 180,

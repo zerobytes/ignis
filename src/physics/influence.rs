@@ -294,6 +294,9 @@ impl Simulation {
             };
             let (receipt, reflected) =
                 self.influence.resolve(&p, &mut store, self.tick, dry_run)?;
+            if !dry_run && self.programs.document.threat.is_some() {
+                self.record_threat(&receipt);
+            }
             receipts.push(receipt);
             queue.extend(reflected.into_iter().rev());
         }

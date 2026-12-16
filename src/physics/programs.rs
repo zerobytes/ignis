@@ -41,6 +41,8 @@ mod senses;
 mod status;
 #[path = "programs_summons.rs"]
 mod summons;
+#[path = "programs_threat.rs"]
+mod threat;
 
 #[derive(Clone)]
 struct CompiledProgram {
@@ -351,6 +353,12 @@ pub(crate) struct Runtime {
     /// faction, with the faction they go back to.
     #[serde(default)]
     pub(crate) faction_base: BTreeMap<String, Option<String>>,
+    /// Version 26: threat tables of the NPCs that pick by threat.
+    #[serde(default)]
+    pub(crate) threat: BTreeMap<String, threat::ThreatTable>,
+    /// Deaths seen when the threat tables were last cleaned.
+    #[serde(default)]
+    pub(crate) threat_deaths: u64,
     /// Version 22: view kick per actor, [pitch, yaw] in degrees, and the
     /// share kept each tick.
     #[serde(default)]
@@ -1215,6 +1223,7 @@ impl Simulation {
         at = self.programs.profile.record(0, at);
         self.step_summons();
         self.refresh_factions();
+        self.step_threat();
         at = self.programs.profile.record(1, at);
         self.step_fields();
         at = self.programs.profile.record(2, at);
@@ -2708,6 +2717,9 @@ impl Simulation {
                     for target in &delivery.targets {
                         applied += self.change_cooldowns(target, &programs, change_ticks) as f64;
                     }
+                }
+                Action::Taunt { ticks } => {
+                    applied += self.taunt(&e.actor, &delivery.targets, ticks) as f64;
                 }
                 Action::Tame { ticks, limit } => {
                     applied += self.tame(&e, &delivery.targets, ticks, limit) as f64;

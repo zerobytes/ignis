@@ -299,8 +299,28 @@ impl World {
             previous,
             queue,
         } = scratch;
+        // Same test as `clear(point, point)`, but each obstacle only visits
+        // the cells under it: a crowd of hundreds would otherwise test every
+        // obstacle in every cell.
         free.clear();
-        free.extend((0..nx * nz).map(|i| self.clear(point(i), point(i))));
+        free.extend((0..nx * nz).map(|i| self.bounds.contains(point(i))));
+        for r in &self.blocks {
+            let lo = ((r.min - self.bounds.min) / CELL).floor() - Vec2::ONE;
+            let hi = ((r.max - self.bounds.min) / CELL).ceil() + Vec2::ONE;
+            if !(hi.x >= 0. && hi.y >= 0. && lo.x < nx as f32 && lo.y < nz as f32) {
+                continue;
+            }
+            let (x0, z0) = (lo.x.max(0.) as usize, lo.y.max(0.) as usize);
+            let (x1, z1) = ((hi.x as usize).min(nx - 1), (hi.y as usize).min(nz - 1));
+            for z in z0..=z1 {
+                for x in x0..=x1 {
+                    let i = z * nx + x;
+                    if free[i] && r.contains(point(i)) {
+                        free[i] = false;
+                    }
+                }
+            }
+        }
         let connect = |p: Vec2| -> Option<usize> {
             let local = (p - self.bounds.min) / CELL;
             let (cx, cz) = (local.x.round() as isize, local.y.round() as isize);
