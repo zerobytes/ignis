@@ -2051,7 +2051,10 @@ fn needles(
     // core up close, so theirs appears only once it is under the tolerance.
     let reach = length * angle_radians.sin() * core;
     let cored = core > 0.;
-    let core = if per_fascicle == 1 || tolerance.is_some_and(|e| e >= 0.5 * reach) { core } else { 0. };
+    // Generated levels are seen from metres away, where a 2 mm needle is
+    // far under a pixel and vanishes: fascicled shoots then need their core
+    // too, or the crown reads as bare branches.
+    let core = if per_fascicle == 1 || tolerance.is_some() { core } else { 0. };
     // A solid core already carries the shoot's mass; flat needles then
     // only fringe it.
     let fringe = if core > 0. { (1. - core).max(0.25) } else { 1. };

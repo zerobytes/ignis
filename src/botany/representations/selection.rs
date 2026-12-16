@@ -39,8 +39,6 @@ const CARD_MAGNIFICATION: f32 = 4.;
 fn image_fits(p: &Pack, px: f32) -> bool {
     p.impostor.as_ref().is_some_and(|i| px <= f32::from(i.frame_px) * IMAGE_MAGNIFICATION)
 }
-/// Triangles all plant representations may select in one view.
-const PLANT_TRIANGLE_BUDGET: usize = 2_500_000;
 #[derive(Clone)]
 struct Grouped {
     pack: usize,
@@ -280,39 +278,11 @@ impl Selector {
             }
             Some(costs[self.groups[gi].pack][rank])
         };
-        let budget = std::env::var("IGNIS_PLANT_TRIANGLES")
-            .ok()
-            .and_then(|v| v.parse::<usize>().ok())
-            .unwrap_or(PLANT_TRIANGLE_BUDGET);
-        // Over budget, the largest plants on screen keep their detail and the
-        // smallest give it up first. A uniform scale on every size used to
-        // drop the tree right in front of the eye to its coarsest geometry
-        // as soon as a few more trees came into view.
-        let mut biases = vec![1f32; self.groups.len()];
-        let full: usize = (0..self.groups.len()).filter_map(|gi| group_cost(gi, 1.)).sum();
-        let mut bias = 1f32;
-        if full > budget {
-            const STEPS: [f32; 8] = [1., 0.5, 0.25, 0.125, 0.06, 0.03, 0.01, 1e-3];
-            biases.fill(1e-3);
-            let mut total: usize = (0..self.groups.len()).filter_map(|gi| group_cost(gi, 1e-3)).sum();
-            // Plants that cannot go coarser (magnified cards, images that
-            // would smear) may already pass the budget; the largest plants
-            // still get half a budget of detail above that floor.
-            let budget = budget.max(total + budget / 2);
-            let mut order: Vec<usize> = (0..self.groups.len()).filter(|gi| measured[*gi].is_some()).collect();
-            order.sort_by(|a, b| measured[*b].unwrap().0.total_cmp(&measured[*a].unwrap().0));
-            for gi in order {
-                let floor = group_cost(gi, 1e-3).unwrap_or(0);
-                if let Some(&step) = STEPS
-                    .iter()
-                    .find(|&&b| total - floor + group_cost(gi, b).unwrap_or(0) <= budget)
-                {
-                    total = total - floor + group_cost(gi, step).unwrap_or(0);
-                    biases[gi] = step;
-                }
-            }
-            bias = biases.iter().copied().fold(1f32, f32::min);
-        }
+        // Plant detail follows distance only: no frame budget trades the
+        // tree in front of the eye for the crowd behind it.
+        let _ = &group_cost;
+        let biases = vec![1f32; self.groups.len()];
+        let bias = 1f32;
         self.stats.detail_bias = bias;
         self.plan.clear();
         self.plan.resize(source.instances.len(), None);
@@ -382,6 +352,12 @@ impl Selector {
             if let Some(preview) = p.preview {
                 // Level 5 previews the near level, added after the first four.
                 rank = [0, 2, 3, 4, 5, 1][preview.min(5) as usize];
+            }
+            // The coarse geometric and card levels read as clumps where a
+            // real crown has shoots: a plant keeps its near geometry until
+            // its image is as sharp as the screen, then turns to the image.
+            if rank == 2 || rank == 3 {
+                rank = if complete && p.impostor.is_some() && image_fits(p, px) { 4 } else { 1 };
             }
             if rank == 1 && !near {
                 rank = 0;
