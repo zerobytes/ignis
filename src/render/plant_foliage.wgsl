@@ -14,7 +14,7 @@ struct FoliageCardInfo {low:vec4<f32>,high:vec4<f32>};
 @group(1) @binding(1) var<storage,read> foliage_placements:array<FoliagePlacement>;
 @group(1) @binding(2) var<storage,read> foliage_plants:array<FoliagePlant>;
 // This draw's selected copies: plant in the high bits, placement in the low.
-@group(1) @binding(3) var<storage,read> foliage_list:array<u32>;
+@group(1) @binding(3) var<storage,read> foliage_list:array<vec2<u32>>;
 @group(1) @binding(4) var<storage,read> foliage_template_of:array<u32>;
 @group(1) @binding(5) var<storage,read> foliage_cards:array<FoliageCardInfo>;
 @group(1) @binding(6) var foliage_card_image:texture_2d_array<f32>;
@@ -31,10 +31,11 @@ fn foliage_instance(plant:FoliagePlant)->StaticInstance {
     i.tint=plant.tint.xyz;i.material=plant.material.x;
     return i;
 }
-struct FoliageCopy {placement:u32,placed:FoliagePlacement,instance:StaticInstance};
+struct FoliageCopy {placement:u32,placed:FoliagePlacement,instance:StaticInstance,scale:f32};
 fn foliage_copy(instance:u32)->FoliageCopy {
-    let entry=foliage_list[instance];
+    let item=foliage_list[instance];let entry=item.x;
     var out:FoliageCopy;
+    out.scale=bitcast<f32>(item.y);
     out.placement=entry&((1u<<FOLIAGE_PLACEMENT_BITS)-1u);
     out.placed=foliage_placements[out.placement];
     out.instance=foliage_instance(foliage_plants[entry>>FOLIAGE_PLACEMENT_BITS]);
@@ -67,6 +68,9 @@ fn foliage_card_corner(c:FoliageCopy,vertex:u32)->FoliageCardCorner {
     let plane=vertex/6u;let q=FOLIAGE_CORNERS[vertex%6u];
     var p=vec3<f32>(mix(card.low.x,card.high.x,q.x),0.0,0.0);
     if plane==0u {p.y=mix(card.low.y,card.high.y,q.y);} else {p.z=mix(card.low.z,card.high.z,q.y);}
+    // A thinned card grows about its centre.
+    let centre=vec3<f32>(0.5*(card.low.x+card.high.x),select(0.0,0.5*(card.low.y+card.high.y),plane==0u),select(0.5*(card.low.z+card.high.z),0.0,plane==0u));
+    p=centre+(p-centre)*c.scale;
     var out:FoliageCardCorner;
     out.local=foliage_local(c,p);out.uv=vec2<f32>(q.x,(f32(plane)+q.y)*0.5);out.layer=u32(card.low.w);
     return out;

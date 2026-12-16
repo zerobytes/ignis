@@ -29,6 +29,11 @@ const SHADOW_GEOMETRY_PX: f32 = 120.;
 /// Words per indirect draw slot (an indexed draw's five; a plain draw uses four).
 const ARGS_WORDS: usize = 5;
 const WORKGROUP: u32 = 64;
+/// Bytes per list entry: plant and placement, then the card's scale.
+const ENTRY_BYTES: u32 = 8;
+/// Cards shorter than this on screen thin out: a nested share of them
+/// stays, enlarged so the crown keeps its coverage.
+const THIN_PX: f32 = 10.;
 
 #[derive(Clone, Copy, Pod, Zeroable)]
 #[repr(C)]
@@ -495,6 +500,10 @@ impl State {
             .ok()
             .and_then(|v| v.parse().ok())
             .unwrap_or(GEOMETRY_PX);
+        let thin_px = std::env::var("IGNIS_LEAF_THIN_PX")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(THIN_PX);
         for (lists, geometry_px, cull) in [
             (&self.camera, geometry_px, 1.),
             (&self.shadow, SHADOW_GEOMETRY_PX, 0.),
@@ -505,7 +514,7 @@ impl State {
                 bytemuck::bytes_of(&SelectParams {
                     planes,
                     eye: [eye.x, eye.y, eye.z, focal_px],
-                    lod: [geometry_px, cull, air_density, 0.],
+                    lod: [geometry_px, cull, air_density, thin_px],
                 }),
             );
         }
@@ -527,7 +536,7 @@ impl State {
     }
 
     fn upload_plants(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, plants: &[Plant]) {
-        let alignment = device.limits().min_storage_buffer_offset_alignment.max(4) / 4;
+        let alignment = device.limits().min_storage_buffer_offset_alignment.max(ENTRY_BYTES) / ENTRY_BYTES;
         let mut jobs = vec![];
         let mut copies = vec![0u32; self.templates.len()];
         for (k, p) in self.near.iter().enumerate() {
@@ -565,7 +574,7 @@ impl State {
         self.stats.copies = copies.iter().map(|c| *c as usize).sum();
         self.job_count = jobs.len() as u32;
         self.widest_job = jobs.iter().map(|j| j.count).max().unwrap_or(0);
-        let words = (next + span) as u64 * 4;
+        let words = u64::from(next + span) * u64::from(ENTRY_BYTES);
         let mut rebind = false;
         let mut write = |buffer: &mut wgpu::Buffer, label: &str, usage, bytes: &[u8]| {
             if bytes.len() as u64 > buffer.size() {
@@ -626,7 +635,7 @@ impl State {
         let Some(image) = &self.image else {
             return;
         };
-        let span = (u64::from(self.list_span) * 4).max(4);
+        let span = (u64::from(self.list_span) * u64::from(ENTRY_BYTES)).max(u64::from(ENTRY_BYTES));
         for lists in [&mut self.camera, &mut self.shadow] {
             lists.select = Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("plant foliage selection"),
@@ -927,7 +936,7 @@ impl State {
                 } else {
                     starts.card
                 };
-                pass.set_bind_group(1, bind, &[start * 4]);
+                pass.set_bind_group(1, bind, &[start * ENTRY_BYTES]);
                 let offset = ((t * 2 + kind) * ARGS_WORDS * 4) as u64;
                 if kind == 0 {
                     pass.draw_indexed_indirect(&lists.args, offset);

@@ -21,7 +21,8 @@ struct SelectParams {planes:array<vec4<f32>,6>,eye:vec4<f32>,lod:vec4<f32>};
 // Indirect draws, five words each: template t's geometry draw at 2t, its
 // card draw at 2t+1; the instance count is word 1.
 @group(0) @binding(5) var<storage,read_write> select_args:array<atomic<u32>>;
-@group(0) @binding(6) var<storage,read_write> select_list:array<u32>;
+// Entries: plant and placement, then the card's scale (f32 bits).
+@group(0) @binding(6) var<storage,read_write> select_list:array<vec2<u32>>;
 const SELECT_PLACEMENT_BITS:u32=21u;
 fn select_rotate(q:vec4<f32>,v:vec3<f32>)->vec3<f32> {let t=2.0*cross(q.xyz,v);return v+q.w*t+cross(q.xyz,t);}
 @compute @workgroup_size(64) fn select_foliage(@builtin(global_invocation_id) id:vec3<u32>) {
@@ -41,9 +42,19 @@ fn select_rotate(q:vec4<f32>,v:vec3<f32>)->vec3<f32> {let t=2.0*cross(q.xyz,v);r
         }
     }
     let d=max(distance(center,select_params.eye.xyz),0.01);
-    let geometry=select_params.eye.w*length*exp(-select_params.lod.z*d)/d>select_params.lod.x;
+    let px=select_params.eye.w*length*exp(-select_params.lod.z*d)/d;
+    let geometry=px>select_params.lod.x;
+    // Small cards thin out: a nested, well-mixed share stays, each enlarged
+    // by the inverse square root so the crown's coverage holds.
+    var scale=1.0;
+    if !geometry && px<select_params.lod.w {
+        let keep=max(px/select_params.lod.w,0.12);
+        var h=placement*747796405u+2891336453u;h=((h>>((h>>28u)+4u))^h)*277803737u;h=(h>>22u)^h;
+        if f32(h&0xffffu)/65536.0>=keep {return;}
+        scale=inverseSqrt(keep);
+    }
     let draw=2u*job.kind+select(1u,0u,geometry);
     let index=atomicAdd(&select_args[draw*5u+1u],1u);
     let t=select_templates[job.kind];
-    select_list[select(t.card,t.geometry,geometry)+index]=(job.plant<<SELECT_PLACEMENT_BITS)|placement;
+    select_list[select(t.card,t.geometry,geometry)+index]=vec2<u32>((job.plant<<SELECT_PLACEMENT_BITS)|placement,bitcast<u32>(scale));
 }
