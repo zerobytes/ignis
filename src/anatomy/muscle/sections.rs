@@ -23,6 +23,17 @@ pub(super) struct Shape {
 }
 
 impl Bundle {
+    // Concentrate the same ring budget at the ankle turn. Use the
+    // same material coordinate for shape, contact and fibre colour.
+    pub(super) fn station(&self, i: usize) -> f32 {
+        let t = i as f32 / (N - 1) as f32;
+        if self.ankle_guide.is_some() {
+            t + 0.68 * t * (1. - t)
+        } else {
+            t
+        }
+    }
+
     pub(super) fn resolved_edit(&self, settings: &Settings) -> Edit {
         let mut edit = settings.edits.get(&self.id).cloned().unwrap_or_default();
         if matches!(self.form, Form::Segmented) {
@@ -44,10 +55,7 @@ impl Bundle {
 
     pub(super) fn customize(&mut self, settings: &Settings, recipe: &Recipe) {
         let edit = settings.edits.get(&self.id).cloned().unwrap_or_default();
-        let volume = settings.volume.unwrap_or(1.)
-            * settings.build.mass()
-            * settings.regions.get(self.zone).copied().unwrap_or(1.)
-            * edit.volume.unwrap_or(1.);
+        let volume = settings.regional_volume(self.zone) * edit.volume.unwrap_or(1.);
         let aspect = edit.aspect.unwrap_or(1.);
         let scale = recipe.scale_m;
         self.sheet = self.footprint(recipe);
@@ -83,7 +91,31 @@ impl Bundle {
         let arm = sample.xf[self.path[2].joint];
         let supported_tip = arm.transform_point3(self.path[3].p);
         let inward = arm.transform_vector3(Vec3::X) * (self.side * self.waist_bend);
+        let ankle = self
+            .ankle_guide
+            .map(|pair| pair.map(|guide| guide.posed(&sample.xf)));
         let curve = |t: f32| {
+            if let Some([guide, exit]) = ankle {
+                // Join a cubic on the shin to a second cubic turning onto
+                // the foot. Match derivatives in the original parameter,
+                // then sample the entire route by arc length below.
+                const JOIN: f32 = 0.8;
+                let turn = c.lerp(guide, JOIN);
+                if t >= JOIN {
+                    let q = (t - JOIN) / (1. - JOIN);
+                    let u = 1. - q;
+                    return turn * (u * u * u)
+                        + guide * (3. * u * u * q)
+                        + exit * (3. * u * q * q)
+                        + d * (q * q * q);
+                }
+                let q = t / JOIN;
+                let u = 1. - q;
+                return a * (u * u * u)
+                    + b * (3. * u * u * q)
+                    + c * (3. * u * q * q)
+                    + turn * (q * q * q);
+            }
             if let Some(pair) = self.interspace {
                 // Thoracic joints currently move as a unit. Keep the two
                 // authored offsets exact at their respective attachments.
@@ -137,6 +169,7 @@ impl Bundle {
         let mut rings = [Ring::default(); N];
         let mut free = [0.; N];
         let peak = self.peak;
+        let profile = self.leg_profile();
         let segmented = matches!(self.form, Form::Segmented);
         let [lo, mid, hi] = edit.intersections.unwrap_or(INSCRIPTIONS);
         let borders = [0., lo, mid, hi, 1.];
@@ -152,7 +185,7 @@ impl Bundle {
                 let u = [0., 0.22, 0.5, shoulder, 1.][i - k * 4];
                 borders[k] + u * (borders[k + 1] - borders[k])
             } else {
-                i as f32 / (N - 1) as f32
+                self.station(i)
             };
             let q = ((s - supported) / span).clamp(0., 1.);
             let dist = base * s + (path_length - base) * smooth(q);
@@ -206,7 +239,7 @@ impl Bundle {
             }
             width = (Quat::from_rotation_arc(prev, tangent) * width).normalize();
             prev = tangent;
-            let t = i as f32 / (N - 1) as f32;
+            let t = self.station(i);
             let x = if t < peak {
                 (peak - t) / peak
             } else {
@@ -221,14 +254,18 @@ impl Bundle {
             };
             let taper = (1. - x * x).max(0.).powf(exponent);
             let tendon = (t / start).min((1. - t) / end).clamp(0., 1.);
-            let profile = 0.14 + 0.86 * taper * (0.25 + 0.75 * tendon);
+            let spindle = 0.14 + 0.86 * taper * (0.25 + 0.75 * tendon);
             let wide = match self.form {
-                Form::Convergent => 0.88 * (1. - t) + profile * 0.68,
-                Form::Pennate => profile * (1.13 - 0.30 * t),
-                _ => profile,
+                Form::Convergent => 0.88 * (1. - t) + spindle * 0.68,
+                Form::Pennate => spindle * (1.13 - 0.30 * t),
+                _ => spindle,
             };
             let mut wide = self.sheet.map_or(wide, |sheet| sheet.width(t));
-            let mut depth = profile * (1. + drive * 0.20 * free[i] * taper);
+            let mut depth = spindle;
+            if let Some(shape) = &profile {
+                [wide, depth] = shape.radii(t, peak);
+            }
+            depth *= 1. + drive * 0.20 * free[i] * taper;
             if segmented {
                 let k = (i / 4).min(3);
                 let station = i - 4 * k;

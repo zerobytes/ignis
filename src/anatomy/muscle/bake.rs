@@ -371,7 +371,7 @@ impl Batch {
         let stride = if b.auxiliary { 2 } else { 1 };
         for i in (0..N).step_by(stride) {
             let r = bind.rings[i];
-            let t = i as f32 / (N - 1) as f32;
+            let t = b.station(i);
             let joint = b.path[match i {
                 0 => 0,
                 i if i == N - 1 => 3,

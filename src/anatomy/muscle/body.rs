@@ -45,6 +45,7 @@ impl Atlas<'_> {
             auxiliary: false,
             sheet: None,
             interspace: None,
+            ankle_guide: None,
             waist_bend: 0.,
             dorsal_reach: 0.,
             radii,
@@ -115,8 +116,9 @@ impl Body {
             };
             self.core(&mut atlas, leg, arm, settings, recipe);
             self.intercostals(&mut atlas);
-            self.limb_slips(&mut atlas, arm, leg);
-            self.leg(&mut atlas, leg);
+            let calf = (settings.regional_volume("leg").sqrt() / 1.46).clamp(0.45, 1.);
+            self.limb_slips(&mut atlas, arm, leg, recipe, calf);
+            self.leg(&mut atlas, leg, settings, recipe, calf);
             self.hand(&mut atlas, arm, recipe.hand_scale);
             self.face(&mut atlas, recipe);
         }
@@ -485,7 +487,7 @@ impl Body {
 }
 
 impl Body {
-    fn limb_slips(&self, a: &mut Atlas, arm: &Arm, leg: &Support) {
+    fn limb_slips(&self, a: &mut Atlas, arm: &Arm, leg: &Support, recipe: &Recipe, calf: f32) {
         let x = Vec3::X * a.side;
         let z = Vec3::Z;
         let e = self.at(arm.lower);
@@ -556,6 +558,7 @@ impl Body {
         let knee = self.at(leg.lower);
         let ankle = self.at(leg.end);
         let shin = |u, dx, dz| anchor(leg.lower, knee.lerp(ankle, u) + x * dx + z * dz);
+        let foot = |dx, dy, dz| anchor(leg.end, ankle + x * dx + Vec3::Y * dy + z * dz);
         let thigh = |u, dx, dz| {
             anchor(
                 leg.upper,
@@ -563,17 +566,18 @@ impl Body {
             )
         };
         a.zone = "thigh";
+        let radius = recipe.bone_girth * 0.0106;
         a.slip(
             "patellar_ligament",
             Tendon,
             [
-                thigh(0.963, 0., -0.022),
-                shin(0., 0., -0.026),
-                shin(0.036, 0., -0.024),
-                shin(0.105, 0., -0.014),
+                shin(0.016, 0., -1.73 * radius),
+                shin(0.042, 0., -1.74 * radius),
+                shin(0.097, 0., -1.51 * radius),
+                shin(0.135, 0., -1.08 * radius),
             ],
             x,
-            [0.011, 0.003],
+            [0.0072, 0.0024],
             0.41,
             [0.14, 0.14],
         );
@@ -581,14 +585,14 @@ impl Body {
             "biceps_femoris_short",
             Pennate,
             [
-                thigh(0.43, 0.012, 0.008),
-                thigh(0.61, 0.031, 0.017),
-                thigh(0.77, 0.027, 0.021),
+                thigh(0.26, 0.012, 0.002),
+                thigh(0.51, 0.032, 0.005),
+                thigh(0.79, 0.024, 0.021),
                 shin(0.062, 0.016, 0.010),
             ],
             x,
-            [0.011, 0.009],
-            0.5,
+            [0.013, 0.012],
+            0.54,
             [0.10, 0.19],
         );
         a.zone = "leg";
@@ -597,32 +601,20 @@ impl Body {
             Pennate,
             [
                 shin(0.36, 0.017, 0.001),
-                shin(0.56, 0.025, 0.007),
-                shin(0.85, 0.016, 0.012),
-                anchor(leg.end, ankle + x * 0.018 - z * 0.026 - Vec3::Y * 0.025),
+                shin(0.56, 0.016 + 0.009 * calf, 0.007),
+                shin(0.77, 0.014, 0.005),
+                foot(0.017, -0.025, -0.026),
             ],
             z,
             [0.007, 0.005],
-            0.39,
-            [0.08, 0.27],
+            0.29,
+            [0.08, 0.32],
         );
-        a.slip(
-            "extensor_hallucis",
-            Fusiform,
-            [
-                shin(0.28, 0.014, -0.008),
-                shin(0.53, 0.013, -0.026),
-                shin(0.87, 0.006, -0.018),
-                anchor(leg.end, ankle - x * 0.010 - z * 0.065 - Vec3::Y * 0.027),
-            ],
-            x,
-            [0.0048, 0.005],
-            0.35,
-            [0.09, 0.32],
-        );
+        a.out.last_mut().unwrap().ankle_guide =
+            Some([shin(1.002, 0.017, 0.006), foot(0.020, -0.022, -0.006)]);
     }
 
-    fn leg(&self, a: &mut Atlas, leg: &Support) {
+    fn leg(&self, a: &mut Atlas, leg: &Support, settings: &Settings, recipe: &Recipe, calf: f32) {
         a.zone = "thigh";
         let (f, k, h) = (leg.upper, leg.lower, leg.end);
         let hip = self.at(f);
@@ -637,53 +629,66 @@ impl Body {
         let shin = |u, dx, dz| anchor(k, knee.lerp(ankle, u) + x * dx + z * dz);
         let foot = |dx, dy, dz| anchor(h, ankle + x * dx + y * dy + z * dz);
         let t = [0.09, 0.15];
+        // Converge onto the upper rim of the patella, which is carried
+        // by the shin. The ligament continues separately to the tibia.
+        let patella = 0.0106 * recipe.bone_girth;
+        let rim = |dx, dy| anchor(k, knee + (x * dx + y * dy - z * 1.54) * patella);
         a.add(
             "rectus_femoris",
             Fusiform,
             [
-                pelvis(0.021, 0.037, -0.023),
-                thigh(0.29, 0.014, -0.049),
-                thigh(0.71, 0.003, -0.050),
-                shin(0.055, 0., -0.019),
+                pelvis(0.018, 0.034, -0.021),
+                thigh(0.25, 0.010, -0.055),
+                thigh(0.69, 0.004, -0.056),
+                rim(0., 0.66),
             ],
             x,
-            [0.020, 0.016],
+            [0.0195, 0.0155],
             0.46,
-            t,
+            [0.10, 0.245],
         );
         a.add(
             "vastus_intermedius",
             Pennate,
             [
                 thigh(0.17, 0.014, -0.012),
-                thigh(0.42, 0.015, -0.036),
-                thigh(0.69, 0.009, -0.034),
-                shin(0.048, 0., -0.019),
+                thigh(0.42, 0.015, -0.032),
+                thigh(0.69, 0.009, -0.030),
+                rim(0., 0.87),
             ],
             x,
-            [0.024, 0.013],
+            [0.021, 0.011],
             0.49,
-            t,
+            [0.09, 0.21],
         );
-        for (id, d, peak) in [
-            ("vastus_lateralis", 1., 0.43),
-            ("vastus_medialis", -1., 0.745),
-        ] {
-            a.add(
-                id,
-                Pennate,
-                [
-                    thigh(0.09, 0.016 + d * 0.008, -0.007),
-                    thigh(0.30, 0.013 + d * 0.038, -0.031),
-                    thigh(0.8, d * 0.030, if d < 0. { -0.042 } else { -0.031 }),
-                    shin(0.049, d * 0.006, -0.018),
-                ],
-                z,
-                [0.018, 0.013],
-                peak,
-                [0.075, 0.12],
-            );
-        }
+        a.add(
+            "vastus_lateralis",
+            Pennate,
+            [
+                thigh(0.065, 0.024, -0.004),
+                thigh(0.26, 0.050, -0.016),
+                thigh(0.76, 0.036, -0.033),
+                rim(0.87, 0.20),
+            ],
+            z + x * 0.30,
+            [0.0195, 0.0125],
+            0.46,
+            [0.09, 0.195],
+        );
+        a.add(
+            "vastus_medialis",
+            Pennate,
+            [
+                thigh(0.18, 0.003, -0.013),
+                thigh(0.47, -0.012, -0.029),
+                thigh(0.82, -0.037, -0.047),
+                rim(-0.88, 0.05),
+            ],
+            z - x * 0.43,
+            [0.016, 0.013],
+            0.71,
+            [0.095, 0.10],
+        );
         a.add(
             "tensor_fasciae_latae",
             Fusiform,
@@ -712,19 +717,23 @@ impl Body {
             0.39,
             [0.29, 0.31],
         );
+        // Leave room for the quadriceps under the diagonal strap.
+        // The two guide points follow the femur, not the moving shin.
+        let bulk = settings.regional_volume("thigh").sqrt();
+        let clearance = (bulk - 1.).clamp(-0.42, 0.95);
         a.add(
             "sartorius",
             Parallel,
             [
                 pelvis(0.024, 0.045, -0.016),
-                thigh(0.19, 0.014, -0.086),
-                thigh(0.66, -0.048, -0.077),
-                shin(0.1, -0.012, -0.006),
+                thigh(0.22, 0.002, -0.095 - 0.026 * clearance),
+                thigh(0.59, -0.069 - 0.021 * clearance, -0.046 - 0.013 * clearance),
+                shin(0.087, -0.016, -0.003),
             ],
-            x,
-            [0.008, 0.004],
-            0.41,
-            t,
+            x - z * 0.24,
+            [0.0065, 0.0034],
+            0.40,
+            [0.055, 0.25],
         );
         for (id, u) in [("adductor_longus", 0.), ("adductor_magnus", 1.)] {
             a.add(
@@ -732,12 +741,12 @@ impl Body {
                 Convergent,
                 [
                     pelvis(-hip.x.abs() * 0.70, -0.024, -0.035 + u * 0.045),
-                    thigh(0.25, -0.052, -0.019 + 0.052 * u),
+                    thigh(0.23, -0.045, -0.022 + 0.051 * u),
                     thigh(0.43 + u * 0.22, -0.019, 0.003 + u * 0.016),
                     thigh(0.54 + u * 0.37, -0.008, 0.004),
                 ],
                 z,
-                [0.019, 0.016],
+                [0.018, 0.012 + u * 0.002],
                 0.42,
                 t,
             );
@@ -748,32 +757,43 @@ impl Body {
             [
                 pelvis(-hip.x.abs() * 0.76, -0.03, -0.023),
                 thigh(0.37, -0.044, -0.005),
-                thigh(0.74, -0.032, 0.017),
-                shin(0.074, -0.012, -0.003),
+                thigh(0.79, -0.034, 0.022),
+                shin(0.085, -0.016, -0.002),
             ],
             z,
             [0.011, 0.007],
             0.41,
             [0.07, 0.23],
         );
-        for (id, d, depth) in [
-            ("biceps_femoris", 1.0f32, 0.051),
-            ("semitendinosus", -0.2, 0.063),
-            ("semimembranosus", -1., 0.046),
+        // Reduce the space between the posterior bellies when regional
+        // volume falls. Keep their insertions beside the knee fixed.
+        let hamstring_span = (bulk / 1.45).clamp(0.56, 1.);
+        for (id, d, depth, peak, distal) in [
+            ("biceps_femoris", 1.0f32, 0.052, 0.44, 0.245),
+            ("semitendinosus", -0.12, 0.062, 0.39, 0.285),
+            ("semimembranosus", -1., 0.041, 0.57, 0.18),
         ] {
             a.add(
                 id,
                 Fusiform,
                 [
                     pelvis(-0.013, -0.023, 0.021),
-                    thigh(0.29, d * 0.035 + 0.006, depth),
-                    thigh(0.72, d * 0.028, depth * 0.77),
+                    thigh(
+                        0.29,
+                        d * 0.035 * hamstring_span + 0.006,
+                        depth * (0.58 + 0.42 * hamstring_span),
+                    ),
+                    thigh(
+                        0.77,
+                        d * 0.030 * hamstring_span + 0.003,
+                        depth * (0.44 + 0.28 * hamstring_span),
+                    ),
                     shin(0.066, d.signum() * 0.014, 0.008),
                 ],
                 x,
-                [0.014, 0.016],
-                0.41,
-                [0.09, 0.22],
+                [0.014, 0.015],
+                peak,
+                [0.09, distal],
             );
         }
         a.zone = "leg";
@@ -791,23 +811,29 @@ impl Body {
             0.53,
             t,
         );
-        for (id, d, peak) in [
-            ("gastrocnemius_medial", -1., 0.42),
-            ("gastrocnemius_lateral", 1., 0.35),
+        // Offset the two bellies in height. Their distal fans overlap
+        // the broad proximal Achilles sheet on the back of the soleus.
+        // The head separation follows the available muscle radius.
+        // The lower bound leaves space for the bones and deep soleus.
+        let spread = 0.020 * calf;
+        let depth = 0.031 + 0.019 * calf;
+        for (id, d, peak, length, radius) in [
+            ("gastrocnemius_medial", -1., 0.605, 0.64, 0.0155),
+            ("gastrocnemius_lateral", 1., 0.57, 0.575, 0.0135),
         ] {
             a.add(
                 id,
                 Pennate,
                 [
-                    thigh(0.95, d * 0.011, 0.012),
-                    shin(0.19, d * 0.021, 0.059),
-                    shin(0.44, d * 0.018, 0.046),
-                    shin(if d < 0. { 0.69 } else { 0.62 }, d * 0.003, 0.024),
+                    thigh(0.958, 0.002 + d * 0.009, 0.014),
+                    shin(0.15, 0.004 + d * spread * 0.69, depth - 0.005),
+                    shin(0.425, d * spread * 1.09, depth + 0.009),
+                    shin(length, d * 0.004, 0.026),
                 ],
                 x,
-                [if d < 0. { 0.015 } else { 0.013 }, 0.014],
+                [radius, 0.014],
                 peak,
-                [0.09, 0.24],
+                [0.135, 0.19],
             );
         }
         a.add(
@@ -815,86 +841,179 @@ impl Body {
             Pennate,
             [
                 shin(0.10, 0.006, 0.009),
-                shin(0.30, 0.007, 0.029),
-                shin(0.55, 0., 0.022),
-                shin(0.79, 0., 0.018),
+                shin(0.30, 0.004, 0.027),
+                shin(0.54, -0.002, 0.020),
+                shin(0.77, 0., 0.015),
             ],
             x,
-            [0.023, 0.011],
-            0.42,
-            t,
+            [0.024, 0.011],
+            0.37,
+            [0.09, 0.23],
         );
         a.add(
             "achilles",
             Tendon,
             [
-                shin(0.51, 0., 0.036),
-                shin(0.71, 0., 0.021),
-                shin(0.92, 0., 0.015),
-                foot(0., -0.027, 0.023),
+                shin(0.425, 0., 0.034),
+                shin(0.60, 0., 0.025 + 0.009 * calf),
+                // Approach the back of the shin before turning out
+                // into the posterior surface of the heel.
+                shin(0.951, 0., 0.010),
+                foot(0., -0.021, 0.028),
             ],
             x,
-            [0.008, 0.004],
-            0.34,
+            [0.014, 0.0036],
+            0.27,
             [0.32, 0.32],
         );
-        for (id, dx, dz, tx, tz) in [
-            ("tibialis_anterior", 0.011, -0.021, -0.013, -0.054),
-            ("fibularis_longus", 0.023, 0.004, 0.014, -0.034),
-            ("extensor_digitorum_longus", 0.021, -0.009, 0.008, -0.071),
-            ("tibialis_posterior", -0.012, 0.012, -0.016, -0.034),
+        // Separate the anterior ridge, extensor channel and lateral
+        // compartment. The distal paths return to the ankle before
+        // spreading again toward their individual foot attachments.
+        // Long extensors pass their load to the toe tendons on the
+        // dorsum. Keep the lateral and medial paths behind the ankle.
+        let hallux = foot(-0.006, -0.014, -0.032);
+        let extensor_fan = foot(0.006, -0.015, -0.032);
+        a.slip(
+            "extensor_hallucis",
+            Fusiform,
+            [
+                shin(0.28, 0.014, -0.008),
+                shin(0.46, 0.013, -0.019),
+                shin(0.79, 0.006, -0.012),
+                hallux,
+            ],
+            x,
+            [0.0048, 0.005],
+            0.35,
+            [0.09, 0.32],
+        );
+        a.out.last_mut().unwrap().ankle_guide =
+            Some([shin(1.005, 0.002, -0.016), foot(-0.003, -0.007, -0.023)]);
+        for (id, origin, belly, distal, guide, exit, tip, radii, peak) in [
+            (
+                "tibialis_anterior",
+                [0.010, -0.009],
+                [0.015, -0.033],
+                [0.008, -0.013],
+                shin(1.005, -0.005, -0.018),
+                foot(-0.010, -0.011, -0.024),
+                foot(-0.014, -0.019, -0.033),
+                [0.0084, 0.009],
+                0.265,
+            ),
+            (
+                "fibularis_longus",
+                [0.015, 0.002],
+                [0.035, 0.007],
+                [0.016, 0.007],
+                shin(1.018, 0.017, 0.011),
+                foot(0.022, -0.031, -0.011),
+                foot(-0.012, -0.023, -0.035),
+                [0.0068, 0.008],
+                0.25,
+            ),
+            (
+                "extensor_digitorum_longus",
+                [0.012, -0.004],
+                [0.031, -0.018],
+                [0.012, -0.007],
+                shin(1.003, 0.011, -0.013),
+                foot(0.008, -0.008, -0.023),
+                extensor_fan,
+                [0.0055, 0.007],
+                0.31,
+            ),
+            (
+                "tibialis_posterior",
+                [-0.008, 0.004],
+                [-0.020, 0.016],
+                [-0.012, 0.005],
+                shin(1.022, -0.015, 0.007),
+                foot(-0.017, -0.024, -0.003),
+                foot(-0.012, -0.021, -0.023),
+                [0.0065, 0.008],
+                0.31,
+            ),
         ] {
             a.add(
                 id,
                 Fusiform,
                 [
-                    shin(0.065, dx * 0.65, 0.),
-                    shin(0.26, dx * 1.26, dz * 1.49),
-                    shin(0.81, dx * 0.80, dz * 0.68),
-                    foot(tx, -0.024, tz),
+                    shin(0.065, origin[0], origin[1]),
+                    shin(0.235, belly[0] * (0.64 + 0.36 * calf), belly[1]),
+                    shin(0.78, distal[0] * (0.66 + 0.34 * calf), distal[1]),
+                    tip,
                 ],
                 x,
-                [0.0075, 0.009],
-                0.285,
-                [0.07, 0.32],
+                radii,
+                peak,
+                [0.085, 0.32],
             );
+            a.out.last_mut().unwrap().ankle_guide = Some([guide, exit]);
         }
         a.zone = "foot";
-        for (id, d) in [
-            ("abductor_hallucis", -1.),
-            ("flexor_digitorum_brevis", 0.),
-            ("abductor_digiti_minimi", 1.),
+        // Keep the plantar bellies under the arch. The central flexor
+        // represents a grouped slip to the middle ray.
+        for (id, d, digit) in [
+            ("abductor_hallucis", -1., 1),
+            ("flexor_digitorum_brevis", 0., 3),
+            ("abductor_digiti_minimi", 1., 5),
         ] {
+            let base = self.landmark(&format!("hind_{}_digit_{digit}_1", a.suffix)) + 1;
+            let insertion = self
+                .at(base)
+                .lerp(self.at(base + 1), if digit == 3 { 0.95 } else { 0.15 });
             a.add(
                 id,
                 Parallel,
                 [
-                    foot(d * 0.003, -0.031, 0.013),
-                    foot(d * 0.019, -0.039, -0.009),
-                    foot(d * 0.021, -0.031, -0.065),
-                    foot(d * 0.016, -0.034, -0.089),
+                    foot(d * 0.006, -0.036, 0.013),
+                    foot(d * 0.019, -0.022 - d * 0.003, -0.008),
+                    foot(d * 0.022, -0.022 - d * 0.003, -0.037),
+                    anchor(base, insertion - y * 0.002),
                 ],
                 x,
-                [0.008, 0.006],
-                0.5,
-                t,
+                [0.0057, 0.0035],
+                0.35,
+                [0.09, 0.32],
             );
         }
+        // An insertion edit moves the junction on the dorsum as a unit.
+        // An explicit origin on an individual ray can still detach it.
+        let junction = |mut root: Anchor, parent: &str| {
+            if let Some(delta) = settings
+                .edits
+                .get(&format!("{parent}_{}", a.suffix))
+                .and_then(|edit| edit.insertion_m)
+            {
+                root.p += Vec3::from(delta) / recipe.scale_m;
+            }
+            root
+        };
+        let great_toe = junction(hallux, "extensor_hallucis");
+        let other_toes = junction(extensor_fan, "extensor_digitorum_longus");
         for i in 1..=5 {
             let first = self.landmark(&format!("hind_{}_digit_{i}_1", a.suffix));
             let tip = first + if i == 1 { 2 } else { 3 };
             let dx = (i as f32 - 3.) * 0.009;
+            let last = self
+                .digits
+                .iter()
+                .find(|p| p.joint == tip)
+                .expect("distal phalanx");
+            let bed = self.at(tip).lerp(last.end, 0.14)
+                + y * recipe.bone_girth * if i == 1 { 0.0026 } else { 0.0018 };
             a.add(
                 &format!("toe_extensor_{i}"),
                 Tendon,
                 [
-                    foot(dx * 0.32, -0.005, -0.012),
-                    foot(dx, -0.01, -0.058),
-                    anchor(first + 1, self.at(first + 1) + y * 0.006),
-                    anchor(tip, self.at(tip) + y * 0.003),
+                    if i == 1 { great_toe } else { other_toes },
+                    foot(dx, -0.025, -0.046),
+                    anchor(first + 1, self.at(first + 1) + y * 0.0058),
+                    anchor(tip, bed),
                 ],
                 x,
-                [0.0031, 0.0021],
+                [0.0010, 0.00075],
                 0.37,
                 [0.08, 0.31],
             );

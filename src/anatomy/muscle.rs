@@ -253,6 +253,12 @@ struct Settings {
     animate_to: Option<Pose>,
 }
 impl Settings {
+    fn regional_volume(&self, zone: &str) -> f32 {
+        self.volume.unwrap_or(1.)
+            * self.build.mass()
+            * self.regions.get(zone).copied().unwrap_or(1.)
+    }
+
     // Half-width of the abdominal wall in the caller's coordinate units.
     fn wall_span(&self, hip: f32, shoulder: f32) -> f32 {
         (hip * 0.69 + shoulder * 0.297) * self.waist.unwrap_or(1.)
@@ -363,6 +369,8 @@ struct Bundle {
     auxiliary: bool,
     sheet: Option<architecture::Sheet>,
     interspace: Option<[ribs::Rib; 2]>,
+    // Distal turn for the long tendons that cross the ankle.
+    ankle_guide: Option<[Anchor; 2]>,
     // Signed lateral excursions in the local anatomical frame.
     waist_bend: f32,
     dorsal_reach: f32,

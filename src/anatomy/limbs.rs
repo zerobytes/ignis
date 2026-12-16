@@ -177,7 +177,15 @@ impl Body {
             },
         );
         if h && !front {
-            self.shape.shaft(base, a, palm, 0.011 * g, Vec3::ZERO);
+            // The talus supports the distal shin above the heel.
+            self.shape
+                .oval(base, a - Vec3::Y * 0.006, vec3(0.012, 0.010, 0.012));
+            // Group the midfoot under the dorsum, moving with the ankle.
+            self.shape.oval(
+                base,
+                palm + vec3(0., 0.002, -0.023),
+                vec3(0.016, 0.006, 0.014),
+            );
         }
         let count = if h { 5 } else { 4 };
         for f in 0..count {
@@ -217,13 +225,33 @@ impl Body {
                     Some(prev),
                     start,
                 );
-                self.shape.shaft(
-                    j,
-                    start,
-                    end,
-                    w * if i == 0 { 1. } else { 0.77 },
-                    Vec3::ZERO,
-                );
+                if h && !front && i > 0 {
+                    // A long-bone flare overwhelms the shaft of a short
+                    // phalanx. Round the joint surfaces over its own span.
+                    let r = w * if thumb { 1.03 } else { 0.91 - 0.065 * i as f32 };
+                    let sections = [
+                        (0., 0.64),
+                        (0.10, 1.08),
+                        (0.22, 1.),
+                        (0.46, 0.78),
+                        (0.67, 0.79),
+                        (0.83, 0.99),
+                        (0.93, 0.95),
+                        (1., 0.6),
+                    ]
+                    .map(|(t, size)| (start.lerp(end, t), r * size, r * size * 0.82));
+                    self.shape.sweep(j, &sections, Vec3::X, 10);
+                } else {
+                    // Higher on the hallux side. Leave the ball and
+                    // the toe articulation at their original heights.
+                    let bow = if h && !front {
+                        Vec3::Y * (0.012 - 0.0012 * f as f32)
+                    } else {
+                        Vec3::ZERO
+                    };
+                    self.shape
+                        .shaft(j, start, end, w * if i == 0 { 1. } else { 0.77 }, bow);
+                }
                 if h && i > 0 {
                     self.digits.push(Phalanx {
                         base,

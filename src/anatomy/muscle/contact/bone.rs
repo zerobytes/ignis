@@ -143,7 +143,7 @@ pub(super) fn solve(
         let compliant = guide.freedom;
         let squeeze = compliant.map(|w| w * settings.bone_contact);
         for (i, w) in guide.freedom.iter_mut().enumerate() {
-            let t = i as f32 / (N - 1) as f32;
+            let t = b.station(i);
             let glide = mobility * settings.tendon_glide * smooth(t.min(1. - t) / 0.13);
             *w = squeeze[i] + glide * (1. - *w / mobility.max(1e-8));
         }

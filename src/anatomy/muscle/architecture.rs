@@ -13,26 +13,30 @@ pub(super) struct Sheet {
     frame: f32,
 }
 
+// Shape-preserving interpolation between five positive material samples.
+fn sample(span: [f32; 5], t: f32) -> f32 {
+    let s = t * 4.;
+    let i = (s as usize).min(3);
+    let u = s - i as f32;
+    let slope = |k: usize| {
+        if k == 0 {
+            return span[1] - span[0];
+        }
+        if k == 4 {
+            return span[4] - span[3];
+        }
+        let a = span[k] - span[k - 1];
+        let b = span[k + 1] - span[k];
+        if a * b > 0. { 2. * a * b / (a + b) } else { 0. }
+    };
+    let a = span[i];
+    let b = span[i + 1];
+    a + (b - a) * u * u * (3. - 2. * u) + u * (1. - u) * ((1. - u) * slope(i) - u * slope(i + 1))
+}
+
 impl Sheet {
     pub(super) fn width(self, t: f32) -> f32 {
-        let s = t * 4.;
-        let i = (s as usize).min(3);
-        let u = s - i as f32;
-        let slope = |k: usize| {
-            if k == 0 {
-                return self.span[1] - self.span[0];
-            }
-            if k == 4 {
-                return self.span[4] - self.span[3];
-            }
-            let a = self.span[k] - self.span[k - 1];
-            let b = self.span[k + 1] - self.span[k];
-            if a * b > 0. { 2. * a * b / (a + b) } else { 0. }
-        };
-        let a = self.span[i];
-        let b = self.span[i + 1];
-        a + (b - a) * u * u * (3. - 2. * u)
-            + u * (1. - u) * ((1. - u) * slope(i) - u * slope(i + 1))
+        sample(self.span, t)
     }
 
     // Restrict lateral expansion where attachment length is finite. Width
@@ -145,5 +149,67 @@ impl Bundle {
             }
             shape.measure();
         }
+    }
+}
+
+/// Independent transverse radii for a belly and its flattened or cord-like
+/// ends. The middle sample follows the editable peak in material space.
+pub(super) struct Profile {
+    width: [f32; 5],
+    depth: [f32; 5],
+}
+
+impl Profile {
+    pub(super) fn radii(&self, t: f32, peak: f32) -> [f32; 2] {
+        let u = if t <= peak {
+            0.5 * t / peak
+        } else {
+            0.5 + 0.5 * (t - peak) / (1. - peak)
+        };
+        [sample(self.width, u), sample(self.depth, u)]
+    }
+}
+
+impl Bundle {
+    pub(super) fn leg_profile(&self) -> Option<Profile> {
+        if !matches!(self.zone, "thigh" | "leg" | "foot") {
+            return None;
+        }
+        let (width, depth) = match self.id.rsplit_once('_')?.0 {
+            // Broad central tendon, high lateral sweep and low medial bulge.
+            "rectus_femoris" => ([0.23, 0.82, 1., 0.70, 0.36], [0.17, 0.79, 1., 0.64, 0.14]),
+            "vastus_intermedius" => ([0.33, 0.9, 1., 0.84, 0.39], [0.24, 0.71, 1., 0.73, 0.15]),
+            "vastus_lateralis" => ([0.30, 0.89, 1., 0.80, 0.17], [0.28, 0.74, 1., 0.81, 0.25]),
+            "vastus_medialis" => ([0.13, 0.55, 1., 0.83, 0.16], [0.11, 0.39, 1., 0.85, 0.23]),
+            "sartorius" => ([0.53, 0.91, 1., 0.79, 0.32], [0.28, 0.81, 1., 0.71, 0.23]),
+            "adductor_longus" => ([0.25, 0.72, 1., 0.81, 0.32], [0.19, 0.78, 1., 0.56, 0.15]),
+            "adductor_magnus" => ([0.22, 0.76, 1., 0.68, 0.12], [0.27, 0.9, 1., 0.65, 0.18]),
+            "biceps_femoris" => ([0.18, 0.79, 1., 0.66, 0.14], [0.13, 0.67, 1., 0.61, 0.18]),
+            "semitendinosus" => ([0.26, 0.9, 1., 0.64, 0.14], [0.18, 0.82, 1., 0.60, 0.14]),
+            "semimembranosus" => ([0.25, 0.7, 1., 0.86, 0.17], [0.11, 0.56, 1., 0.78, 0.15]),
+            "patellar_ligament" => ([0.78, 1., 1., 0.78, 0.56], [0.37, 0.8, 1., 0.86, 0.33]),
+            "gastrocnemius_medial" => ([0.31, 0.66, 1., 0.89, 0.32], [0.15, 0.61, 1., 0.83, 0.10]),
+            "gastrocnemius_lateral" => ([0.29, 0.64, 1., 0.86, 0.35], [0.17, 0.62, 1., 0.76, 0.10]),
+            "soleus" => ([0.37, 0.85, 1., 0.62, 0.13], [0.21, 0.79, 1., 0.61, 0.12]),
+            "achilles" => ([0.94, 1., 0.72, 0.35, 0.28], [0.40, 0.73, 1., 0.88, 0.61]),
+            "abductor_hallucis" | "abductor_digiti_minimi" | "flexor_digitorum_brevis" => {
+                ([0.46, 0.89, 1., 0.65, 0.19], [0.35, 0.81, 1., 0.56, 0.18])
+            }
+            "toe_extensor_1" => ([0.87, 1., 0.94, 0.83, 0.42], [0.91, 1., 0.94, 0.74, 0.31]),
+            // Split the shared cross section across the four lesser rays.
+            key if key.starts_with("toe_extensor_") => {
+                ([0.48, 0.81, 1., 0.78, 0.38], [0.55, 0.92, 1., 0.72, 0.30])
+            }
+            // The long tendons emerge at different heights above the ankle.
+            "tibialis_anterior" => ([0.31, 0.84, 1., 0.34, 0.11], [0.28, 0.75, 1., 0.29, 0.09]),
+            "tibialis_posterior" => ([0.26, 0.8, 1., 0.33, 0.12], [0.22, 0.77, 1., 0.28, 0.10]),
+            "fibularis_longus" => ([0.38, 0.88, 1., 0.31, 0.11], [0.31, 0.73, 1., 0.26, 0.10]),
+            "fibularis_brevis" => ([0.21, 0.71, 1., 0.34, 0.12], [0.17, 0.76, 1., 0.29, 0.10]),
+            "extensor_hallucis" | "extensor_digitorum_longus" => {
+                ([0.22, 0.72, 1., 0.30, 0.16], [0.32, 0.83, 1., 0.25, 0.12])
+            }
+            _ => return None,
+        };
+        Some(Profile { width, depth })
     }
 }

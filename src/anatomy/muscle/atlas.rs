@@ -51,6 +51,7 @@ impl Body {
                     auxiliary: matches!(id, "serratus_costal_08" | "serratus_costal_09"),
                     sheet: None,
                     interspace: None,
+                    ankle_guide: None,
                     waist_bend: 0.,
                     dorsal_reach: 0.,
                     radii,

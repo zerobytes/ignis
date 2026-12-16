@@ -397,6 +397,74 @@ These include grouped paths and connective tissues. Recompiling an older
 recipe will update its attachment routes and may change the geometry,
 weights and asset membership.
 
+### Thigh, knee, lower leg and foot
+
+In the full atlas the quadriceps, sartorius, adductors, long hamstrings,
+patellar ligament, calf, Achilles and long shin muscles have independent
+width and depth profiles. Each axis interpolates five material stations
+with a monotone cubic per interval. The centre station follows the
+bundle's editable `peak` between 0.25 and 0.75. The same stations
+drive the dissection, contact supports, volume estimates and envelope
+inputs. The envelope can soften the resulting relief.
+
+The lateral and medial vasti reach maximum width at different levels.
+The quadriceps terminate around the patella using the skeleton's
+`bone_girth`. The patella still moves with the shin. The sartorius
+crosses the thigh with clearance based on build, global volume and
+the thigh multiplier. The posterior thigh and calf paths
+narrow their spacing on lighter builds based on the regional volume
+before individual edits. The two gastrocnemius heads meet the Achilles
+sheet at different heights. The two heads keep distinct origins on
+the femur and overlap the proximal fan of the Achilles tendon. This
+approximates a shared insertion with separate editable meshes.
+
+Six long shin tendons follow paired shin and foot guides. The two
+cubic portions share position and tangent before arc sampling.
+The 17 stations for these routes use `s = t + 0.68 t (1 - t)`,
+where `t` is the normalized ring index. This gives the ankle bend more
+samples within the same rig budget. Fibre colour, contact and radius
+profiles share that coordinate.
+
+The extensor paths meet the toe tendons on the dorsum. Editing
+`extensor_digitorum_longus_left.insertion_m` also moves the four
+origins of `toe_extensor_2_left` through `toe_extensor_5_left`.
+The hallux follows `extensor_hallucis_left`. The same holds on the
+right. An individual ray's `origin_m` is relative to this junction.
+The attachment centres coincide by default. The meshes remain
+separately editable, with no automatic area matching after radius edits.
+
+The humanoid skeleton uses a talus and a grouped midfoot shell carried
+by the ankle. Short toe bones use rounded ends scaled to the phalanx.
+Each metatarsal bows upwards, with greater rise towards the hallux.
+The plantar paths follow that arch. The abductors attach to the
+proximal phalanges of the first and fifth toes. The short flexor uses
+one representative central slip. The arch has no load response.
+There is no independent patellar tracking or guarantee against
+intersections with adjacent tissues.
+
+The [lower limb muscle tables](https://pressbooks-dev.oer.hawaii.edu/anatomyandphysiology2021/chapter/11-skeletal-muscle-anatomy/)
+inform attachment placement. The [superficial rectus](https://www.ncbi.nlm.nih.gov/books/NBK539897/)
+and [lateral vastus](https://www.ncbi.nlm.nih.gov/books/NBK532309/)
+use separate paths so frontal prominence can vary independently of
+overall mass. All profile samples and offsets are authored for Ignis.
+
+For a bilateral study, start with `physiques.warrior` and use this
+`settings.edits` object. The first pair moves the medial mass up the
+thigh. The second increases the volume requested for the inner calf.
+
+```json
+{
+  "vastus_medialis_left": {"peak": 0.53},
+  "vastus_medialis_right": {"peak": 0.53},
+  "gastrocnemius_medial_left": {"volume": 1.30},
+  "gastrocnemius_medial_right": {"volume": 1.30}
+}
+```
+
+Omit `envelope` to see the muscle and bone layers. Include
+`section_bundles` with the desired side-qualified IDs to inspect
+the resulting cross sections at the start and peak of a pose.
+
 ### Costal margin and iliac crest
 
 In the full atlas each side has six external oblique paths. They start

@@ -46,7 +46,7 @@ impl Guide {
             start = start.max(0.25);
         }
         let freedom = std::array::from_fn(|i| {
-            let s = i as f32 / (N - 1) as f32;
+            let s = bundle.station(i);
             mobility * smooth((s - start) / 0.22) * smooth((1. - end - s) / 0.22)
         });
         Self { shaft, freedom }
