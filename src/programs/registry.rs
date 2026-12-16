@@ -292,6 +292,21 @@ pub enum Action {
         to: String,
         amount: Option<i64>,
     },
+    /// The targets' statuses with these tags move to the caster.
+    Steal {
+        tags: Vec<String>,
+        max: Option<u8>,
+    },
+    /// Ticks added to the targets' cooldowns of these programs (all when empty).
+    Cooldown {
+        programs: Vec<String>,
+        change_ticks: i64,
+    },
+    /// NPC targets become the caster's summons for `ticks` (forever when None).
+    Tame {
+        ticks: Option<u32>,
+        limit: u8,
+    },
 }
 /// A displacement with its numbers evaluated.
 #[derive(Clone, Debug)]
@@ -437,7 +452,10 @@ impl Registry {
             .effect_kind("component", Arc::new(ComponentKind))
             .effect_kind("build", Arc::new(BuildKind))
             .effect_kind("field", Arc::new(FieldKind))
-            .effect_kind("wind", Arc::new(WindKind));
+            .effect_kind("wind", Arc::new(WindKind))
+            .effect_kind("steal", Arc::new(StealKind))
+            .effect_kind("cooldown", Arc::new(CooldownKind))
+            .effect_kind("tame", Arc::new(TameKind));
         super::aim::native(&mut r);
         r
     }
@@ -1486,6 +1504,97 @@ impl EffectOp for Dispel {
         out.push(Action::Dispel {
             tags: self.0.clone(),
             max: self.1,
+        });
+    }
+}
+
+struct StealKind;
+struct Steal(Vec<String>, Option<u8>);
+impl EffectKind for StealKind {
+    fn compile(&self, params: &serde_json::Value, _: &Scene) -> Result<Arc<dyn EffectOp>> {
+        let p: DispelParams = parse(params, "Steal effect")?;
+        if p.tags.is_empty()
+            || p.tags.len() > 16
+            || !p.tags.iter().all(|t| super::label(t))
+            || p.max == Some(0)
+        {
+            return Err(invalid("Steal effect: 1..16 label tags, max >= 1"));
+        }
+        Ok(Arc::new(Steal(p.tags, p.max)))
+    }
+}
+impl EffectOp for Steal {
+    fn actions(&self, _: &EmitContext<'_>, out: &mut Vec<Action>) {
+        out.push(Action::Steal {
+            tags: self.0.clone(),
+            max: self.1,
+        });
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CooldownParams {
+    #[serde(default)]
+    programs: Vec<String>,
+    change_ticks: Value,
+}
+struct CooldownKind;
+struct CooldownChange(Vec<String>, Value);
+impl EffectKind for CooldownKind {
+    fn compile(&self, params: &serde_json::Value, scene: &Scene) -> Result<Arc<dyn EffectOp>> {
+        let p: CooldownParams = parse(params, "Cooldown effect")?;
+        p.change_ticks.validate(0)?;
+        if p.programs.len() > 16
+            || p
+                .programs
+                .iter()
+                .any(|id| scene.programs.program(id).is_none())
+        {
+            return Err(invalid("Cooldown effect: at most 16 known programs"));
+        }
+        Ok(Arc::new(CooldownChange(p.programs, p.change_ticks)))
+    }
+}
+impl EffectOp for CooldownChange {
+    fn actions(&self, cx: &EmitContext<'_>, out: &mut Vec<Action>) {
+        let v = self.1.eval(cx);
+        let ticks = if v.is_finite() {
+            v.round().clamp(-(super::TICKS as f64), super::TICKS as f64) as i64
+        } else {
+            0
+        };
+        out.push(Action::Cooldown {
+            programs: self.0.clone(),
+            change_ticks: ticks,
+        });
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TameParams {
+    #[serde(default)]
+    ticks: Option<u32>,
+    #[serde(default)]
+    limit: u8,
+}
+struct TameKind;
+struct Tame(Option<u32>, u8);
+impl EffectKind for TameKind {
+    fn compile(&self, params: &serde_json::Value, _: &Scene) -> Result<Arc<dyn EffectOp>> {
+        let p: TameParams = parse(params, "Tame effect")?;
+        if p.ticks.is_some_and(|t| !(1..=super::TICKS).contains(&t)) {
+            return Err(invalid("Tame effect: ticks1..3600000"));
+        }
+        Ok(Arc::new(Tame(p.ticks, p.limit)))
+    }
+}
+impl EffectOp for Tame {
+    fn actions(&self, _: &EmitContext<'_>, out: &mut Vec<Action>) {
+        out.push(Action::Tame {
+            ticks: self.0,
+            limit: self.1,
         });
     }
 }

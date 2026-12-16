@@ -1,0 +1,691 @@
+{
+ "version": 142,
+ "name": "program-combat-control",
+ "npc_capacity": 12,
+ "camera": {
+  "position": [
+   0,
+   18,
+   -10
+  ],
+  "target": [
+   2,
+   0,
+   8
+  ],
+  "fov_degrees": 60.0
+ },
+ "light": {
+  "direction": [
+   -0.5,
+   -1.0,
+   -0.3
+  ],
+  "ambient": 0.32
+ },
+ "entities": [
+  {
+   "id": "floor",
+   "name": "floor",
+   "transform": {
+    "position": [
+     0,
+     -0.25,
+     10
+    ],
+    "size": [
+     40,
+     0.5,
+     50
+    ]
+   },
+   "color": [
+    0.13,
+    0.19,
+    0.25
+   ],
+   "body": "fixed"
+  },
+  {
+   "id": "jogador",
+   "name": "jogador",
+   "transform": {
+    "position": [
+     0,
+     0.9,
+     0
+    ],
+    "size": [
+     0.6,
+     1.8,
+     0.6
+    ]
+   },
+   "color": [
+    0.15,
+    0.55,
+    1.0
+   ],
+   "body": "player",
+   "vitality": {
+    "initial": 1000,
+    "maximum": 1000,
+    "scale": 1
+   },
+   "faction": "herois",
+   "locomotion": {
+    "walk": {
+     "speed": 3.0,
+     "noise_multiplier": 0.5
+    },
+    "sneak": {
+     "speed": 1.0,
+     "noise_multiplier": 0.1
+    },
+    "run": {
+     "speed": 5.0,
+     "noise_multiplier": 1.2
+    }
+   }
+  },
+  {
+   "id": "orc",
+   "name": "orc",
+   "transform": {
+    "position": [
+     0,
+     0.9,
+     3
+    ],
+    "size": [
+     0.6,
+     1.8,
+     0.6
+    ]
+   },
+   "color": [
+    0.4,
+    0.7,
+    0.3
+   ],
+   "body": "npc",
+   "npc": {
+    "objectives": [
+     {
+      "priority": 1,
+      "when": "always",
+      "action": {
+       "kind": "wait"
+      }
+     }
+    ],
+    "surface": "floor",
+    "speed": 2.0,
+    "stop_distance": 1.0,
+    "enabled": true,
+    "awareness": {
+     "mode": "perceptive",
+     "vision_range": 0.1,
+     "fov_degrees": 10.0,
+     "initial_facing_degrees": 0.0,
+     "memory_ticks": 1,
+     "search_ticks": 1,
+     "search_turn_degrees_per_second": 0.0
+    }
+   },
+   "vitality": {
+    "initial": 600,
+    "maximum": 1000,
+    "scale": 1
+   },
+   "faction": "orcs"
+  },
+  {
+   "id": "guarda",
+   "name": "guarda",
+   "transform": {
+    "position": [
+     -3,
+     0.9,
+     1
+    ],
+    "size": [
+     0.6,
+     1.8,
+     0.6
+    ]
+   },
+   "color": [
+    0.3,
+    0.3,
+    0.8
+   ],
+   "body": "npc",
+   "npc": {
+    "objectives": [
+     {
+      "priority": 1,
+      "when": "always",
+      "action": {
+       "kind": "wait"
+      }
+     }
+    ],
+    "surface": "floor",
+    "speed": 2.0,
+    "stop_distance": 1.0,
+    "enabled": true,
+    "awareness": {
+     "mode": "perceptive",
+     "vision_range": 0.1,
+     "fov_degrees": 10.0,
+     "initial_facing_degrees": 0.0,
+     "memory_ticks": 1,
+     "search_ticks": 1,
+     "search_turn_degrees_per_second": 0.0
+    }
+   },
+   "vitality": {
+    "initial": 600,
+    "maximum": 1000,
+    "scale": 1
+   },
+   "faction": "guardas"
+  },
+  {
+   "id": "lobo",
+   "name": "lobo",
+   "transform": {
+    "position": [
+     3,
+     0.9,
+     2
+    ],
+    "size": [
+     0.6,
+     1.8,
+     0.6
+    ]
+   },
+   "color": [
+    0.5,
+    0.5,
+    0.5
+   ],
+   "body": "npc",
+   "npc": {
+    "objectives": [
+     {
+      "priority": 1,
+      "when": "always",
+      "action": {
+       "kind": "wait"
+      }
+     }
+    ],
+    "surface": "floor",
+    "speed": 2.0,
+    "stop_distance": 1.0,
+    "enabled": true,
+    "awareness": {
+     "mode": "perceptive",
+     "vision_range": 0.1,
+     "fov_degrees": 10.0,
+     "initial_facing_degrees": 0.0,
+     "memory_ticks": 1,
+     "search_ticks": 1,
+     "search_turn_degrees_per_second": 0.0
+    }
+   },
+   "vitality": {
+    "initial": 600,
+    "maximum": 1000,
+    "scale": 1
+   },
+   "faction": "feras"
+  }
+ ],
+ "faction_relations": [
+  {
+   "from": "herois",
+   "to": "orcs",
+   "attitude": "hostile"
+  },
+  {
+   "from": "orcs",
+   "to": "herois",
+   "attitude": "hostile"
+  },
+  {
+   "from": "guardas",
+   "to": "herois",
+   "attitude": "hostile"
+  },
+  {
+   "from": "herois",
+   "to": "guardas",
+   "attitude": "hostile"
+  },
+  {
+   "from": "feras",
+   "to": "herois",
+   "attitude": "hostile"
+  },
+  {
+   "from": "feras",
+   "to": "orcs",
+   "attitude": "hostile"
+  },
+  {
+   "from": "herois",
+   "to": "feras",
+   "attitude": "hostile"
+  },
+  {
+   "from": "orcs",
+   "to": "feras",
+   "attitude": "hostile"
+  }
+ ],
+ "spatial_network": {
+  "nodes": [],
+  "links": []
+ },
+ "mechanics": {
+  "version": 2,
+  "body_templates": [
+   {
+    "id": "bala",
+    "tags": [
+     "projetil"
+    ],
+    "representation": "point",
+    "shape": {
+     "kind": "sphere",
+     "radius": 0.03
+    },
+    "mass_kg": 0.01,
+    "gravity_scale": 0.0,
+    "remove_on_impact": true,
+    "lifetime_ticks": 120,
+    "color": [
+     1,
+     0.9,
+     0.4
+    ]
+   }
+  ]
+ },
+ "influence": {
+  "version": 2,
+  "natures": [
+   "dano",
+   "cura"
+  ],
+  "bars": [
+   {
+    "id": "vida",
+    "storage": {
+     "kind": "vitality"
+    }
+   }
+  ],
+  "profiles": [
+   {
+    "id": "ser",
+    "bars": [
+     "vida"
+    ],
+    "default_bar": "vida"
+   }
+  ],
+  "holders": [
+   {
+    "subject": {
+     "kind": "entity",
+     "id": "jogador"
+    },
+    "profile": "ser"
+   },
+   {
+    "subject": {
+     "kind": "entity",
+     "id": "orc"
+    },
+    "profile": "ser"
+   },
+   {
+    "subject": {
+     "kind": "entity",
+     "id": "guarda"
+    },
+    "profile": "ser"
+   },
+   {
+    "subject": {
+     "kind": "entity",
+     "id": "lobo"
+    },
+    "profile": "ser"
+   }
+  ]
+ },
+ "programs": {
+  "version": 25,
+  "programs": [
+   {
+    "id": "medo",
+    "range": 20,
+    "stages": [
+     {
+      "id": "s",
+      "select": {
+       "kind": "target"
+      },
+      "effects": [
+       {
+        "kind": "status",
+        "status": "apavorado"
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "furia_prog",
+    "cooldown": {
+     "ticks": 300
+    },
+    "stages": [
+     {
+      "id": "s",
+      "select": {
+       "kind": "caster"
+      },
+      "effects": [
+       {
+        "kind": "status",
+        "status": "furia"
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "roubar",
+    "range": 20,
+    "stages": [
+     {
+      "id": "s",
+      "select": {
+       "kind": "target"
+      },
+      "effects": [
+       {
+        "kind": "steal",
+        "tags": [
+         "buff"
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "golpe_lento",
+    "range": 20,
+    "cooldown": {
+     "ticks": 600
+    },
+    "stages": [
+     {
+      "id": "s",
+      "select": {
+       "kind": "target"
+      },
+      "effects": [
+       {
+        "kind": "influence",
+        "components": [
+         {
+          "natures": [
+           "dano"
+          ],
+          "polarity": "subtract",
+          "amount": {
+           "kind": "literal",
+           "value": 10
+          }
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "renovar",
+    "stages": [
+     {
+      "id": "s",
+      "select": {
+       "kind": "caster"
+      },
+      "effects": [
+       {
+        "kind": "cooldown",
+        "programs": [
+         "golpe_lento"
+        ],
+        "change_ticks": {
+         "kind": "literal",
+         "value": -3600000
+        }
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "atrasar",
+    "range": 20,
+    "stages": [
+     {
+      "id": "s",
+      "select": {
+       "kind": "target"
+      },
+      "effects": [
+       {
+        "kind": "cooldown",
+        "change_ticks": {
+         "kind": "literal",
+         "value": 600
+        }
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "disfarce",
+    "stages": [
+     {
+      "id": "s",
+      "select": {
+       "kind": "caster"
+      },
+      "effects": [
+       {
+        "kind": "status",
+        "status": "uniforme"
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "varrer_inimigos",
+    "stages": [
+     {
+      "id": "s",
+      "select": {
+       "kind": "query",
+       "shape": {
+        "kind": "sphere",
+        "radius": 8
+       },
+       "center": "caster",
+       "filter": {
+        "relation": "hostile"
+       }
+      },
+      "effects": [
+       {
+        "kind": "influence",
+        "components": [
+         {
+          "natures": [
+           "dano"
+          ],
+          "polarity": "subtract",
+          "amount": {
+           "kind": "literal",
+           "value": 25
+          }
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "domar",
+    "range": 20,
+    "stages": [
+     {
+      "id": "s",
+      "select": {
+       "kind": "target"
+      },
+      "effects": [
+       {
+        "kind": "tame",
+        "ticks": 300
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "cuidar_dos_bichos",
+    "stages": [
+     {
+      "id": "s",
+      "select": {
+       "kind": "query",
+       "shape": {
+        "kind": "sphere",
+        "radius": 10
+       },
+       "center": "caster",
+       "filter": {
+        "summoned_by_caster": true
+       }
+      },
+      "effects": [
+       {
+        "kind": "influence",
+        "components": [
+         {
+          "natures": [
+           "cura"
+          ],
+          "polarity": "add",
+          "amount": {
+           "kind": "literal",
+           "value": 50
+          }
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  ],
+  "grants": [
+   {
+    "entity": "jogador",
+    "programs": [
+     "medo",
+     "roubar",
+     "golpe_lento",
+     "renovar",
+     "atrasar",
+     "disfarce",
+     "domar",
+     "cuidar_dos_bichos"
+    ]
+   },
+   {
+    "entity": "orc",
+    "programs": [
+     "furia_prog"
+    ]
+   },
+   {
+    "entity": "guarda",
+    "programs": [
+     "varrer_inimigos"
+    ]
+   },
+   {
+    "entity": "lobo",
+    "programs": [
+     "varrer_inimigos"
+    ]
+   }
+  ],
+  "statuses": [
+   {
+    "id": "apavorado",
+    "tags": [
+     "controle.medo"
+    ],
+    "duration_ticks": 60,
+    "flee": {
+     "speed": 4.0
+    },
+    "blocks": {
+     "all": true
+    }
+   },
+   {
+    "id": "furia",
+    "tags": [
+     "buff"
+    ],
+    "duration_ticks": 600,
+    "modifiers": [
+     {
+      "attribute": "forca",
+      "add": 10
+     }
+    ]
+   },
+   {
+    "id": "uniforme",
+    "tags": [
+     "disfarce"
+    ],
+    "duration_ticks": 600,
+    "faction": {
+     "kind": "named",
+     "faction": "guardas"
+    }
+   }
+  ]
+ }
+}

@@ -698,8 +698,9 @@ impl Simulation {
             return out;
         }
         for s in &self.programs.statuses {
-            let b = &self.status_def(s.status).blocks;
-            if (b.all || b.movement)
+            let def = self.status_def(s.status);
+            let b = &def.blocks;
+            if (b.all || b.movement || def.flee.is_some())
                 && let Some(a) = self.actor_slot_by_id(&s.target)
             {
                 out.insert(a as usize);
@@ -754,6 +755,7 @@ impl Simulation {
         {
             return;
         }
+        self.apply_fear();
         let tick = self.tick;
         let motions = self.programs.motions.clone();
         let mut ended = Vec::new();
@@ -818,6 +820,9 @@ impl Simulation {
         }
     }
     /// Set an actor's horizontal velocity for this tick, whatever its body.
+    pub(super) fn drive_actor(&mut self, actor: &str, v: Vec3) {
+        self.drive(actor, v);
+    }
     fn drive(&mut self, actor: &str, v: Vec3) {
         let Some(&h) = self.handles.get(actor) else {
             return;

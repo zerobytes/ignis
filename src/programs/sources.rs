@@ -191,6 +191,29 @@ pub struct Status {
     /// Version 22: each application kicks the target's view (recoil).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kick: Option<Kick>,
+    /// Version 25: the holder runs away from whoever applied it (fear), its
+    /// own movement and orders taken away.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flee: Option<Flee>,
+    /// Version 25: the holder counts as another faction while it lasts
+    /// (a disguise, a charm); attitudes, targeting and NPC hostility follow.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub faction: Option<FactionChange>,
+}
+/// Fear: run from the instigator at `speed` m/s.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Flee {
+    pub speed: f32,
+}
+/// Which faction a status gives its holder.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum FactionChange {
+    /// The faction of whoever applied it (charm, mind control).
+    Instigator,
+    /// A faction label of the scene (a guard's uniform).
+    Named { faction: String },
 }
 /// A view kick: degrees added to the player camera's pitch (up) and yaw
 /// (right), plus a yaw drawn in ±`yaw_spread` from the tick and actor, coming
@@ -563,10 +586,15 @@ pub(super) fn validate(d: &super::Document, scene: &Scene) -> Result<()> {
                         || f.size
                             .is_some_and(|v| v.iter().all(|x| (0.1..=4.).contains(x))))
             })
-            && s.tint.is_none_or(colour);
+            && s.tint.is_none_or(colour)
+            && s.flee.is_none_or(|f| f.speed.is_finite() && (0. ..=50.).contains(&f.speed))
+            && s.faction.as_ref().is_none_or(|f| match f {
+                FactionChange::Instigator => true,
+                FactionChange::Named { faction } => crate::targeting::known_faction(scene, faction),
+            });
         if !ok {
             return Err(invalid(format!(
-                "Status {}: unique label, tags<=16, duration1..3600000 ticks, stack max1..32, modifiers<=16 with multiply0..1000, speed0..10, known sources<=8, size0.05..50m (a form collider needs a size of 0.1..4m), colours0..1",
+                "Status {}: unique label, tags<=16, duration1..3600000 ticks, stack max1..32, modifiers<=16 with multiply0..1000, speed0..10, known sources<=8, size0.05..50m (a form collider needs a size of 0.1..4m), colours0..1, flee speed0..50, a faction of the scene",
                 s.id
             )));
         }

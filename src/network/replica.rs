@@ -179,6 +179,14 @@ impl Frame {
                 Some(crate::model::BodyKind::Player) => Kind::Player,
                 Some(crate::model::BodyKind::Npc) => Kind::Npc,
             };
+            // The faction it counts as now (a disguise or a taming changes it).
+            let catalog = &engine.simulation.actors;
+            let slot = catalog.slot(entity);
+            let faction = if (slot as usize) < catalog.actors.len() {
+                catalog.faction_label(slot).unwrap_or("")
+            } else {
+                definition.faction.as_deref().unwrap_or("")
+            };
             let appearance = previous
                 .and_then(|f| {
                     f.actors
@@ -188,7 +196,7 @@ impl Frame {
                 })
                 .filter(|a| {
                     a.label == definition.id
-                        && a.faction == definition.faction.as_deref().unwrap_or("")
+                        && a.faction == faction
                         && a.size == size
                         && a.color == color
                         && a.player == (kind == Kind::Player)
@@ -198,7 +206,7 @@ impl Frame {
                 .unwrap_or_else(|| {
                     Arc::new(Appearance {
                         label: definition.id.clone(),
-                        faction: definition.faction.clone().unwrap_or_default(),
+                        faction: faction.to_string(),
                         size,
                         color,
                         player: kind == Kind::Player,

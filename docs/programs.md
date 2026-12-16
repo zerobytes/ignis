@@ -1,4 +1,4 @@
-# Programas de habilidade — Marcos 2, 5 a 28 (cena 147, programas versão 24)
+# Programas de habilidade — Marcos 2, 5 a 29 (cena 147, programas versão 25)
 
 Este é o contrato implementado da camada L4 do [design de habilidades](design/abilities-architecture.md).
 Uma habilidade, um uso de item, um perigo ou uma interação são o mesmo objeto: um **programa**,
@@ -1670,6 +1670,52 @@ pelo MCP:
 | Bola de fogo de 60 ticks com 3 golpes (20 cada, máximo 40) | soltou em 100 ticks |
 
 O replay dessa cena, da raid em combate e de `program-values` bate entre 1 e 8 threads.
+
+## Efeitos de controle — Marco 29 (versão 25)
+
+Medo, roubo de bônus, recarga mexida por efeito, disfarce, encanto e domar.
+
+### Status novos
+
+| Campo do status | Efeito |
+|---|---|
+| `flee {speed}` | Medo: o dono corre para longe de quem aplicou, a `speed` m/s, sem andar por conta própria. Junto com `blocks.all`, também não age |
+| `faction` | O dono conta como outra facção enquanto o status dura: `{kind: named, faction}` (um uniforme de guarda) ou `{kind: instigator}` (a facção de quem aplicou: encanto, controle mental) |
+
+A facção mexe no catálogo de atores. Atitudes, filtros `relation`, hostilidade dos NPCs e a
+aparência replicada para os clientes leem dali. Quando há mais de um status de facção, vale o
+mais novo. Quando o último acaba, o ator volta à facção que tinha. A facção original fica em
+`faction_base`, no runtime dos programas, e entra no checkpoint e no replay.
+
+### Efeitos novos
+
+| Efeito | O que faz |
+|---|---|
+| `steal {tags, max?}` | Tira dos alvos os status com uma dessas tags, os mais novos primeiro, e os aplica ao lançador com o tempo que faltava e as mesmas pilhas |
+| `cooldown {programs?, change_ticks}` | Soma `change_ticks` ao tempo que falta nas recargas dos alvos, só desses programas ou de todos quando vazio. Negativo encurta e um negativo grande zera (reiniciar recarga). Positivo atrasa |
+| `tame {ticks?, limit}` | NPCs alvo viram invocações do lançador: ganham a facção dele e aceitam suas ordens (`summons`). Quando o tempo acaba, quando o dono morre ou quando passa do `limit`, voltam à própria facção sem sumir. Sem `ticks`, é para sempre |
+
+### Filtro novo
+
+`summoned_by_caster: true` aceita só as invocações e os bichos domados do próprio lançador
+(curar os bichos, sacrificar um lacaio).
+
+### Demo
+
+`scripts/make_combat_control.py` gera `examples/program-combat-control.scene.json`, e
+`python3 scripts/show_demo.py control` roda a demo. Resultados medidos pelo MCP:
+
+| Prova | Resultado |
+|---|---|
+| Medo de 60 ticks a 4 m/s | o orc foi de 3,0 m para 6,96 m do jogador; a fúria dele foi recusada (`blocked:apavorado`) |
+| Roubar o bônus | a `furia` saiu do orc e foi para o jogador com o tempo que faltava |
+| Reiniciar a própria recarga | o golpe recusado por recarga voltou a sair |
+| Atrasar a recarga do orc em 600 | a fúria continuou em recarga 300 ticks depois |
+| Lobo selvagem / domado / 300 ticks depois | acerta jogador e orc / acerta guarda e orc / jogador e orc de novo |
+| Cuidar dos bichos (raio 10) | só o lobo domado curou 50 |
+| Guarda varre hostis: sem / com uniforme | 25 no jogador / ninguém |
+
+O replay das provas de leitura e de controle, com as ativações, bate entre 1 e 8 threads.
 
 ## MCP
 
