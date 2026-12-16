@@ -62,11 +62,11 @@ impl Section {
 // of the thinnest radius of the muscle supporting a given section.
 struct Support(Vec<Vec2>);
 impl Support {
-    fn sample(grid: &Grid, hip: f32) -> Self {
+    fn sample(grid: &Grid, hip: f32, calf: f32) -> Self {
         let mut surface = vec![Vec2::ZERO; NX * NY];
         for iy in 0..NY {
             let y = 1000. * (LO.y + iy as f32 * DX);
-            if y < hip - 25. || y > 855. {
+            if !(hip - 25. ..=855.).contains(&y) && !(0. ..=calf).contains(&y) {
                 continue;
             }
             for ix in 0..NX {
@@ -252,7 +252,8 @@ impl Grid {
             [839., 1., 1., -19., 4.],
         ];
 
-        let support = Support::sample(self, h);
+        let calf_base = 45. + 0.38 * tibia;
+        let support = Support::sample(self, h, calf_base + 10.);
         for iy in 0..NY {
             let y = 1000. * (LO.y + iy as f32 * DX);
             if !(4.0..924.).contains(&y) {
@@ -286,6 +287,23 @@ impl Grid {
                 } else {
                     line(l.lower, l.end)
                 };
+            // Match the posterior section to the padded Achilles and
+            // calcaneus independently on each side. Move centre and
+            // radius equally so the anterior shin stays in place.
+            let mut legs = [lower; 2];
+            if y < calf_base {
+                let follow = smooth((calf_base - y) / (0.18 * tibia)) * smooth((y - 15.) / 16.);
+                for (p, leg) in legs.iter_mut().zip(&body.supports) {
+                    let x = body.at(leg.end).x.signum() * p.z * 0.001;
+                    let ix = (((x - LO.x) / DX).round() as usize).min(NX - 1);
+                    let back = support.filtered(ix, iy, env.adipose_mm("leg")).y;
+                    if back > 0. {
+                        let shift = 0.5 * follow * (back - p.w - p.y).clamp(-12., 12.);
+                        p.y += shift;
+                        p.w += shift;
+                    }
+                }
+            }
             let shoulder_lift = (deltoid - 6.).max(0.) * 0.67 * smooth((y - 730.) / 85.);
             let upper = profile(&arm, y - shoulder_lift)
                 + if y > body.at(a.lower).y * 1000. {
@@ -344,7 +362,7 @@ impl Grid {
                     if leg_cap > -20. {
                         let l = &body.supports[side];
                         let shin = Section {
-                            p: lower,
+                            p: legs[side],
                             joint: if y > knee {
                                 l.upper
                             } else if y > 45. {
@@ -370,13 +388,19 @@ impl Grid {
                         let top = 46. - 23. * u;
                         let arch = bell((z + 16.) / 21.) * smooth(-lateral / 17.) * 5.;
                         let half_height = (top - arch) * 0.5;
+                        // Round the rear cap over the heel bone instead
+                        // of clipping the entire sole to a vertical plane.
+                        let heel = (z - 17.).max(0.) / (25. + pad("foot"));
                         let foot = (1.
-                            - ((lateral / width).powi(2)
+                            - (heel * heel
+                                + (lateral / width).powi(2)
                                 + ((y - arch - half_height) / half_height).powi(2))
                             .sqrt())
                             * half_height;
-                        let sole = foot.min(z + 71.).min(37. - z);
-                        d = union(d.min(y - 20.), sole, 17.);
+                        let sole = foot.min(z + 71.);
+                        // Both fields already cover the calcaneus. Reduce
+                        // the smoothing radius there to avoid double padding.
+                        d = union(d.min(y - 20.), sole, 17. - 11. * smooth(heel));
                         influence *= smooth((y - 4.) / 13.);
                     }
                     if arm_cap + shoulder_lift > -15. && hand_t < 67. {

@@ -129,7 +129,7 @@ artistic presets. Per-bundle volume accepts 0.35 to 2.5. Aspect (0.65 to 1.55) t
 preserving the nominal area before anatomical constraints. Peak (0.25 to 0.75) shifts the belly along the path. Tendons set the
 length fractions of the two ends and their material transitions. Both
 fractions accept 0.02 to 0.32. The distal fraction can reach 0.50
-on the six guided ankle paths to account for the run across the foot.
+on the seven guided ankle paths, including the Achilles.
 Contraction (0 to 1) redistributes the belly and elasticity (0 to 1) sets the fraction of
 sectional volume compensation. Fibre direction (−35° to 35°) changes the surface grain.
 `origin_m` and `insertion_m` offset the end points in bind axes in metres,
@@ -419,15 +419,21 @@ peak and attachment radii fixed. It changes bind volume, so use
 `detailed` to see the resulting measures. The parameter is accepted
 on the profiled leg and foot bundles only.
 
-The lateral vastus reaches its widest section higher and narrows
-sooner than the medial vastus. The quadriceps approach the
+The rectus femoris retains a broad middle section. Both vasti widen
+towards the knee. Their default peaks are at 0.565 (lateral) and 0.735
+(medial) along their respective paths, measured from the origin.
+The lateral sweep ends higher and the medial belly extends closer to
+the patella. These fractions describe different paths. Compare their
+physical heights with `measurements[].start.max_section_center_m`
+in a detailed report. The quadriceps approach the
 [patellar borders](https://www.ncbi.nlm.nih.gov/books/NBK519534/)
 using the skeleton's `bone_girth`. A pair of femoral condyles and a
 tibial plateau provide support around the joint independently of
 muscle gain. The envelope takes the patella and medial relief from
-the underlying anatomy. The patella still moves with the shin. The sartorius
-crosses the thigh with clearance based on build, global volume and
-the thigh multiplier. The posterior thigh and calf paths
+the underlying anatomy. The patella still moves with the shin. The flat sartorius
+turns inward along the edge of the rectus femoris over the adductor
+longus. Its clearance depends on build, global volume and the thigh
+multiplier. The posterior thigh and calf paths
 narrow their spacing on lighter builds based on the regional volume
 before individual edits. The two gastrocnemius heads differ in
 sweep, length and location of maximum section. The medial belly
@@ -436,8 +442,11 @@ extends lower in this default design, one of the forms described in
 the femur and overlap the proximal fan of the Achilles tendon. This
 approximates a shared insertion with separate editable meshes.
 
-Six long shin tendons follow paired shin and foot guides. The two
-cubic portions share position and tangent before arc sampling.
+Six long shin tendons and the Achilles follow paired shin and foot
+guides. The Achilles approaches the tibia above the ankle. Its final
+guide rotates with the calcaneus, carrying the insertion tangent with
+the foot. The two cubic portions share position and tangent before
+arc sampling.
 The 17 stations for these routes use `s = t + 0.68 t (1 - t)`,
 where `t` is the normalized ring index. This gives the ankle bend more
 samples within the same rig budget. Fibre colour, contact and radius
@@ -664,7 +673,10 @@ and rear zero crossings of the padded anatomy before contouring. Increasing
 fat widens a local average of those depths independently on the two faces,
 preserving broad volumes while softening small valleys. The weighting
 fades near the sides, hip and neck. Limb support uses the local field
-directly. The `definition` control increases the contribution of anatomy
+directly. At the ankle, each leg also samples the padded posterior
+depth along its axis in the bind pose. The section follows this depth
+towards the heel while preserving its front edge. A rounded rear cap
+joins the sole to the calcaneus. The `definition` control increases the contribution of anatomy
 to the contour independently of the amount of padding. For a direct
 comparison use `physiques.warrior` with `envelope.fat_mm` set to 1, 5.5
 and 17 and keep `fat_regions` unchanged. The compiler no longer stamps

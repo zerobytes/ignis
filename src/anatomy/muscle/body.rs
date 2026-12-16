@@ -666,13 +666,13 @@ impl Body {
             Pennate,
             [
                 thigh(0.065, 0.024, -0.004),
-                thigh(0.235, 0.056, -0.016),
-                thigh(0.67, 0.031, -0.027),
+                thigh(0.255, 0.047, -0.021),
+                thigh(0.705, 0.041, -0.041),
                 rim(0.81, 0.52),
             ],
             z + x * 0.30,
-            [0.020, 0.0135],
-            0.425,
+            [0.020, 0.014],
+            0.565,
             [0.09, 0.285],
         );
         a.add(
@@ -680,13 +680,13 @@ impl Body {
             Pennate,
             [
                 thigh(0.18, 0.003, -0.013),
-                thigh(0.47, -0.012, -0.029),
-                thigh(0.79, -0.039, -0.039),
+                thigh(0.49, -0.014, -0.038),
+                thigh(0.835, -0.038, -0.045),
                 rim(-0.87, 0.27),
             ],
             z - x * 0.43,
-            [0.0155, 0.0125],
-            0.69,
+            [0.0165, 0.013],
+            0.735,
             [0.095, 0.14],
         );
         a.add(
@@ -694,9 +694,9 @@ impl Body {
             Fusiform,
             [
                 pelvis(0.018, 0.048, -0.014),
-                thigh(0.12, 0.048, -0.017),
-                thigh(0.24, 0.042, -0.008),
-                thigh(0.49, 0.036, 0.006),
+                thigh(0.12, 0.042, -0.017),
+                thigh(0.24, 0.037, -0.008),
+                thigh(0.53, 0.036, 0.006),
             ],
             z,
             [0.013, 0.012],
@@ -717,7 +717,8 @@ impl Body {
             0.39,
             [0.29, 0.31],
         );
-        // Leave room for the quadriceps under the diagonal strap.
+        // Cross the upper rectus, then turn along its medial edge. The
+        // flat strap needs less forward clearance as it turns inward.
         // The two guide points follow the femur, not the moving shin.
         let bulk = settings.regional_volume("thigh").sqrt();
         let clearance = (bulk - 1.).clamp(-0.42, 0.95);
@@ -726,12 +727,12 @@ impl Body {
             Parallel,
             [
                 pelvis(0.024, 0.045, -0.016),
-                thigh(0.22, 0.002, -0.084 - 0.022 * clearance),
-                thigh(0.59, -0.062 - 0.015 * clearance, -0.044 - 0.009 * clearance),
+                thigh(0.22, -0.003, -0.078 - 0.018 * clearance),
+                thigh(0.59, -0.057 - 0.010 * clearance, -0.028 - 0.004 * clearance),
                 shin(0.087, -0.016, -0.003),
             ],
-            x - z * 0.24,
-            [0.0056, 0.0028],
+            x - z * 0.39,
+            [0.0053, 0.00155],
             0.40,
             [0.055, 0.25],
         );
@@ -741,8 +742,8 @@ impl Body {
                 Convergent,
                 [
                     pelvis(-hip.x.abs() * 0.70, -0.024, -0.035 + u * 0.045),
-                    thigh(0.23, -0.045, -0.022 + 0.051 * u),
-                    thigh(0.43 + u * 0.22, -0.019, 0.003 + u * 0.016),
+                    thigh(0.23, -0.045, -0.034 + 0.063 * u),
+                    thigh(0.43 + u * 0.22, -0.019, -0.012 + u * 0.031),
                     thigh(0.54 + u * 0.37, -0.008, 0.004),
                 ],
                 z,
@@ -863,17 +864,20 @@ impl Body {
             Tendon,
             [
                 shin(0.395, 0., 0.034),
-                shin(0.60, 0., 0.025 + 0.009 * calf),
-                // Approach the back of the shin before turning out
-                // into the posterior surface of the heel.
-                shin(0.951, 0., 0.010),
-                foot(0., -0.021, 0.028),
+                shin(0.57, 0., 0.026 + 0.009 * calf),
+                shin(0.815, 0., 0.013),
+                foot(0., -0.021, 0.029),
             ],
             x,
             [0.014, 0.0036],
             0.27,
             [0.32, 0.32],
         );
+        // Draw in behind the tibia, then wrap down the rounded heel.
+        // The last handle rotates with the heel to retain the tangent
+        // at the insertion during dorsiflexion.
+        a.out.last_mut().unwrap().ankle_guide =
+            Some([shin(0.991, 0., 0.017), foot(0., -0.011, 0.027)]);
         // Separate the anterior ridge, extensor channel and lateral
         // compartment. The distal paths return to the ankle before
         // spreading again toward their individual foot attachments.

@@ -180,11 +180,12 @@ impl Bundle {
             return None;
         }
         let (width, depth) = match self.id.rsplit_once('_')?.0 {
-            // Broad central tendon, high lateral sweep and low medial bulge.
-            "rectus_femoris" => ([0.23, 0.85, 1., 0.61, 0.31], [0.17, 0.81, 1., 0.44, 0.085]),
+            // Keep the central belly broad. Both vasti build towards the
+            // knee, with the outer sweep ending above the medial drop.
+            "rectus_femoris" => ([0.23, 0.86, 1., 0.70, 0.31], [0.17, 0.83, 1., 0.53, 0.085]),
             "vastus_intermedius" => ([0.33, 0.9, 1., 0.64, 0.33], [0.24, 0.71, 1., 0.48, 0.11]),
-            "vastus_lateralis" => ([0.30, 0.91, 1., 0.59, 0.13], [0.28, 0.86, 1., 0.51, 0.12]),
-            "vastus_medialis" => ([0.13, 0.48, 1., 0.71, 0.15], [0.11, 0.35, 1., 0.66, 0.12]),
+            "vastus_lateralis" => ([0.20, 0.68, 1., 0.58, 0.13], [0.16, 0.65, 1., 0.51, 0.12]),
+            "vastus_medialis" => ([0.12, 0.50, 1., 0.69, 0.15], [0.09, 0.36, 1., 0.63, 0.12]),
             "sartorius" => ([0.53, 0.91, 1., 0.62, 0.27], [0.28, 0.81, 1., 0.55, 0.18]),
             "adductor_longus" => ([0.25, 0.72, 1., 0.81, 0.32], [0.19, 0.78, 1., 0.56, 0.15]),
             "adductor_magnus" => ([0.22, 0.76, 1., 0.68, 0.12], [0.27, 0.9, 1., 0.65, 0.18]),
