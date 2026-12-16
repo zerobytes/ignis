@@ -75,11 +75,11 @@ impl Envelope {
     }
 }
 
-const DX: f32 = 0.0032;
-const LO: Vec3 = Vec3::new(-0.355, -0.061, -0.245);
-const NX: usize = 222;
-const NY: usize = 368;
-const NZ: usize = 135;
+const DX: f32 = 0.0024;
+const LO: Vec3 = Vec3::new(-0.36, -0.06, -0.2448);
+const NX: usize = 301;
+const NY: usize = 490;
+const NZ: usize = 181;
 const STRIDE: [usize; 3] = [1, NX, NX * NY];
 const LEN: usize = NX * NY * NZ;
 
@@ -152,6 +152,109 @@ impl Grid {
         }
     }
 
+    // Recover the web spaces after smoothing the coarse hand and foot.
+    // Keep each distal capsule attached to its own articulated phalanx.
+    fn digits(&mut self, body: &Body, base: Joint, hand: bool, env: &Envelope) {
+        let root = body.at(base);
+        let bounds = if hand {
+            vec3(0.061, 0.128, 0.073)
+        } else {
+            vec3(0.051, 0.068, 0.124)
+        };
+        let node = |p: Vec3| {
+            ((p - LO) / DX)
+                .max(Vec3::ZERO)
+                .as_uvec3()
+                .min(UVec3::new(NX as u32, NY as u32, NZ as u32))
+        };
+        let low = node(root - bounds);
+        let high = node(root + bounds);
+        let segments: Vec<_> = body.digits.iter().filter(|p| p.base == base).collect();
+        let cushion = (env.thickness(if hand { "hand" } else { "foot" }) * 0.18).min(0.0012);
+        for z in low.z..high.z {
+            for y in low.y..high.y {
+                for x in low.x..high.x {
+                    let point = LO + vec3(x as f32, y as f32, z as f32) * DX;
+                    let local = point - root;
+                    let lateral = local.x * root.x.signum();
+                    let along = if hand { -local.y } else { -local.z };
+                    let web = if hand {
+                        0.061 - 0.022 * sections::smooth((-lateral - 0.011) / 0.014)
+                    } else {
+                        0.076
+                    };
+                    let transition = if hand { 0.026 } else { 0.041 };
+                    let fade = sections::smooth((web - along) / transition);
+                    if fade >= 1. {
+                        continue;
+                    }
+                    if hand && lateral < -0.049 {
+                        continue;
+                    }
+                    let i = index(x as usize, y as usize, z as usize);
+                    let mut nearest = [f32::NEG_INFINITY; 5];
+                    let mut best = f32::NEG_INFINITY;
+                    let mut owner = 0;
+                    for &seg in &segments {
+                        let a = body.at(seg.joint);
+                        let axis = seg.end - a;
+                        // Continue the proximal axis into the palm, with
+                        // increasing thickness at the knuckle or ball.
+                        let limit = if seg.segment == 1 {
+                            -transition / axis.length()
+                        } else {
+                            0.
+                        };
+                        let t = ((point - a).dot(axis) / axis.length_squared()).clamp(limit, 1.);
+                        let tip = (seg.segment - 1) as f32 + t;
+                        let width = if seg.finger == 0 {
+                            0.0054
+                        } else if seg.finger == 4 {
+                            0.00385
+                        } else {
+                            0.00445
+                        };
+                        let radius = (width + cushion) * (1. - 0.05 * tip.max(0.))
+                            + fade * if hand { 0.004 } else { 0.007 };
+                        let delta = point - (a + axis * t);
+                        let d = radius
+                            - vec3(
+                                delta.x,
+                                delta.y * if hand { 1. } else { 0.76 },
+                                delta.z * if hand { 0.83 } else { 1. },
+                            )
+                            .length();
+                        nearest[seg.finger] = nearest[seg.finger].max(d);
+                        if d > best {
+                            owner = seg.joint;
+                            best = d;
+                        }
+                    }
+                    // Force one outside grid sample between neighbouring
+                    // digits even when their padding exceeds the gap.
+                    let mut second = f32::NEG_INFINITY;
+                    let mut found = false;
+                    for d in nearest {
+                        if !found && d == best {
+                            found = true;
+                        } else {
+                            second = second.max(d);
+                        }
+                    }
+                    let margin = 0.56 * DX;
+                    let gap = (best - second) * 0.5 - margin + 0.019 * fade;
+                    let shape = best.min(gap);
+                    let palm = self.field[i];
+                    if fade < 0.5 {
+                        self.joint[i] = owner as u8;
+                    }
+                    // Blending signed fields avoids a planar cut across
+                    // the roots and allows a separate web on either side.
+                    self.field[i] = shape + (palm - shape) * fade;
+                }
+            }
+        }
+    }
     fn mesh(&self, softness: f32, scale: f32) -> Result<(Geometry, Vec<Weight>)> {
         // One dual vertex at the mean crossing of each non-uniform cell.
         // Edges from the low corner own their quad. Reverse winding on entry.
@@ -297,11 +400,12 @@ impl Grid {
                     }
                 }
                 if iter < rounds {
-                    let amount = if prev[i].x.abs() > 0.18 && prev[i].y < 0.5 {
-                        0.14
-                    } else {
-                        0.45
-                    };
+                    let amount =
+                        if (prev[i].x.abs() > 0.155 && prev[i].y < 0.46) || prev[i].y < 0.04 {
+                            0.075
+                        } else {
+                            0.45
+                        };
                     vertices[i] = prev[i]
                         .lerp(centre / (neighbours.len() + 1) as f32, amount)
                         .lerp(original[i], 0.008);
@@ -547,7 +651,16 @@ pub(super) fn compile(
         }
     }
     grid.soften(0.46 + 0.47 * env.smoothing);
-    let (geometry, mut weights) = grid.mesh(env.smoothing, scale)?;
+    for (arm, leg) in body.arms.iter().zip(&body.supports) {
+        grid.digits(body, arm.wrist, true, env);
+        grid.digits(body, leg.end, false, env);
+    }
+    let (mut geometry, mut weights) = grid.mesh(env.smoothing, scale)?;
+    let skull = body.pivots.iter().find(|p| p.name == "skull").unwrap().p;
+    for v in &mut geometry.positions {
+        let p = (Vec3::from(*v) / scale - skull) / input.recipe.skull_scale;
+        v[2] -= face_relief(p) * scale * input.recipe.skull_scale;
+    }
     // Flat world-space driver tracks follow the pose matrices. Add a
     // bounded local displacement from the resolved belly's outer support.
     let mut bones = vec![];
@@ -682,4 +795,36 @@ pub(super) fn compile(
     };
     asset.validate()?;
     Ok(asset)
+}
+
+// Final shallow details in the skull's local frame, smaller than the
+// smoothing kernel. Closed lids and lip seam stay part of the same mesh.
+fn face_relief(p: Vec3) -> f32 {
+    let x = p.x.abs() * 1000.;
+    let y = p.y * 1000.;
+    if p.z > -0.028 || x > 46. || !(-44.0..=67.).contains(&y) {
+        return 0.;
+    }
+    let falloff = sections::smooth((-p.z - 0.028) / 0.021)
+        * sections::smooth((46. - x) / 10.)
+        * sections::smooth((y + 44.) / 10.)
+        * sections::smooth((67. - y) / 20.);
+    let patch =
+        |u: f32, v: f32, w: f32, h: f32| (-((x - u) / w).powi(2) - ((y - v) / h).powi(2)).exp();
+    let eye = x - 18.;
+    let lid = 17. + 0.021 * eye * eye;
+    let sockets = -9.2 * patch(18., 18., 14., 9.6) + 4.6 * patch(18., lid + 2.6, 10., 5.1)
+        - 3.4 * patch(18., lid, 10., 1.55)
+        + 2.6 * patch(18., 30. - 0.018 * eye * eye, 15., 4.);
+    let bridge = 4.1 * patch(0., 10., 6.5, 17.)
+        + 6.4 * patch(0., 0., 6.3, 6.3)
+        + 2.8 * patch(8., -3.8, 4.2, 4.5)
+        - 3.5 * patch(6., -6.4, 2.4, 1.9);
+    let cheek = 2.8 * patch(25., 2., 11., 9.) - 2.7 * patch(28., -14., 12., 10.);
+    let lip = -20. + 0.008 * x * x + 0.95 * (-((x - 4.) / 3.).powi(2)).exp();
+    let mouth = 2.9 * patch(5., lip + 2.1, 8.6, 2.6) + 3.5 * patch(0., lip - 3.3, 12., 3.5)
+        - 3.7 * patch(0., lip, 16., 1.45)
+        - 2.8 * patch(15., -18., 3., 3.)
+        - 1.9 * patch(0., -28., 10., 3.);
+    (sockets + bridge + cheek + mouth) * falloff * 0.001
 }

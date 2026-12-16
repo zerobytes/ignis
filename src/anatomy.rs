@@ -229,8 +229,17 @@ struct Support {
     bend: f32,
     phase: f32,
 }
+struct Phalanx {
+    base: Joint,
+    joint: Joint,
+    finger: usize,
+    segment: usize,
+    end: Vec3,
+}
+
 #[derive(Default)]
 struct Body {
+    digits: Vec<Phalanx>,
     pivots: Vec<Pivot>,
     shape: Sculpture,
     supports: Vec<Support>,

@@ -204,6 +204,15 @@ impl Body {
                     w * if i == 0 { 1. } else { 0.77 },
                     Vec3::ZERO,
                 );
+                if h && i > 0 {
+                    self.digits.push(Phalanx {
+                        base,
+                        joint: j,
+                        finger: f,
+                        segment: i,
+                        end,
+                    });
+                }
                 prev = j;
                 start = end;
                 let fraction = if thumb {

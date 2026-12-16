@@ -292,7 +292,11 @@ compartments. The output also reports the number of animation keys.
   Height controls lighting relief. It does not displace silhouette vertices.
 
 The envelope compiler merges elliptical samples of the bind sections,
-rigid bone samples and cavity fills on a 0.0032 body-unit grid. Dual cell
+rigid bone samples and cavity fills on a 0.0024 body-unit grid. The compiler
+smooths the field, then rebuilds distal digits as tapered capsules from
+the phalanges. A separation margin limits bridging between neighbours.
+The surface component connected to the crown is retained. Shallow brow,
+eyelid, nose and lip details are applied in the skull frame. Dual cell
 vertices share indexed quads. Diffusion smooths positions and spreads
 ownership over four controls per vertex. Skeletal motion, belly offsets
 and crease controls are baked in asset space. The finite grid limits fine
