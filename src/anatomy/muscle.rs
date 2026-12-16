@@ -262,6 +262,12 @@ impl Settings {
             * self.regions.get(zone).copied().unwrap_or(1.)
     }
 
+    // Relative muscle mass is authored independently of pose and tissue.
+    // Reach the full athletic contour gradually, well before maximal builds.
+    fn development(volume: f32) -> f32 {
+        sections::smooth((volume - 0.85) / 0.95)
+    }
+
     // Half-width of the abdominal wall in the caller's coordinate units.
     fn wall_span(&self, hip: f32, shoulder: f32) -> f32 {
         (hip * 0.69 + shoulder * 0.297) * self.waist.unwrap_or(1.)
@@ -397,6 +403,7 @@ struct Bundle {
     // Signed lateral excursions in the local anatomical frame.
     waist_bend: f32,
     dorsal_reach: f32,
+    development: f32,
     radii: [f32; 2],
     peak: f32,
     tendons: [f32; 2],

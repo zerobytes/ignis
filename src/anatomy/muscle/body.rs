@@ -48,6 +48,7 @@ impl Atlas<'_> {
             ankle_guide: None,
             waist_bend: 0.,
             dorsal_reach: 0.,
+            development: 0.,
             radii,
             peak,
             tendons,
@@ -633,13 +634,18 @@ impl Body {
         // by the shin. The ligament continues separately to the tibia.
         let patella = 0.0106 * recipe.bone_girth;
         let rim = |dx, dy| anchor(k, knee + (x * dx + y * dy - z * 1.88) * patella);
+        // Keep the superficial paths together as the quadriceps shrink.
+        // Only the free controls move. The sartorius and lateral band ride
+        // the same surface, with the deep origins and knee rim fixed.
+        let reach = 0.85 + 0.15 * Settings::development(settings.regional_volume("thigh"));
+        let guide = |u, dx, dz| thigh(u, dx * reach, dz * reach);
         a.add(
             "rectus_femoris",
             Fusiform,
             [
                 pelvis(0.018, 0.034, -0.021),
-                thigh(0.25, 0.010, -0.055),
-                thigh(0.69, 0.004, -0.056),
+                guide(0.25, 0.010, -0.055),
+                guide(0.69, 0.004, -0.056),
                 rim(0., 0.91),
             ],
             x,
@@ -652,8 +658,8 @@ impl Body {
             Pennate,
             [
                 thigh(0.17, 0.014, -0.012),
-                thigh(0.42, 0.015, -0.032),
-                thigh(0.69, 0.009, -0.030),
+                guide(0.42, 0.015, -0.032),
+                guide(0.69, 0.009, -0.030),
                 rim(0., 1.),
             ],
             x,
@@ -666,8 +672,8 @@ impl Body {
             Pennate,
             [
                 thigh(0.065, 0.024, -0.004),
-                thigh(0.255, 0.047, -0.026),
-                thigh(0.705, 0.039, -0.059),
+                guide(0.255, 0.047, -0.026),
+                guide(0.705, 0.039, -0.059),
                 rim(0.81, 0.52),
             ],
             // Turn the broad face anterolaterally before the tendon
@@ -682,8 +688,8 @@ impl Body {
             Pennate,
             [
                 thigh(0.18, 0.003, -0.013),
-                thigh(0.49, -0.014, -0.038),
-                thigh(0.835, -0.038, -0.045),
+                guide(0.49, -0.014, -0.038),
+                guide(0.835, -0.038, -0.045),
                 rim(-0.87, 0.27),
             ],
             z - x * 0.43,
@@ -696,8 +702,8 @@ impl Body {
             Fusiform,
             [
                 pelvis(0.018, 0.048, -0.014),
-                thigh(0.12, 0.042, -0.017),
-                thigh(0.24, 0.037, -0.008),
+                guide(0.12, 0.042, -0.017),
+                guide(0.24, 0.037, -0.008),
                 thigh(0.53, 0.036, 0.006),
             ],
             z,
@@ -710,8 +716,8 @@ impl Body {
             Tendon,
             [
                 pelvis(0.026, 0.042, 0.002),
-                thigh(0.24, 0.058, 0.004),
-                thigh(0.74, 0.026, 0.006),
+                guide(0.24, 0.058, 0.004),
+                guide(0.74, 0.026, 0.006),
                 shin(0.083, 0.016, 0.),
             ],
             z,
@@ -729,8 +735,8 @@ impl Body {
             Parallel,
             [
                 pelvis(0.024, 0.045, -0.016),
-                thigh(0.22, -0.003, -0.078 - 0.018 * clearance),
-                thigh(0.59, -0.057 - 0.010 * clearance, -0.028 - 0.004 * clearance),
+                guide(0.22, -0.003, -0.078 - 0.018 * clearance),
+                guide(0.59, -0.057 - 0.010 * clearance, -0.028 - 0.004 * clearance),
                 shin(0.087, -0.016, -0.003),
             ],
             x - z * 0.39,

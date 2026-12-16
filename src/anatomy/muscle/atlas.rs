@@ -54,6 +54,7 @@ impl Body {
                     ankle_guide: None,
                     waist_bend: 0.,
                     dorsal_reach: 0.,
+                    development: 0.,
                     radii,
                     peak,
                     tendons,

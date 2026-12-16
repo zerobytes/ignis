@@ -40,6 +40,8 @@ The original `templates` map still contains skeleton recipes.
 
 | Entry | Design |
 | --- | --- |
+| `female_standard` | 1.66 m adult, modest muscle volume, low definition and more padding over hips and thighs |
+| `male_standard` | 1.77 m adult, unit mass multipliers, moderate padding and low definition |
 | `high_elf` | 1.75 m adult, light arms, relatively full thighs and hips, tapered pinnae and a separate bust volume |
 | `warrior` | 1.90 m adult, broad rib cage, strong shoulder girdle, thicker neck and substantial limb mass |
 | `female_athletic` | 1.68 m adult, narrower shoulder span, wider hip spacing, long femora and independently adjustable regional mass |
@@ -72,6 +74,15 @@ the surface relief of the chest, abdomen, clavicles, arms and thighs. It leaves 
 volume estimates unchanged. In the full atlas `regions.neck` now includes
 the upper trapezius, splenius capitis, levator scapulae and sternocleidomastoid.
 In the upper-only atlas those groups retain the thorax control.
+
+Start with either standard entry to design a body with little visible
+muscle separation. Both use the same continuous response as the athletic
+entries. The names identify examples only. For a study at a fixed pose,
+set `contraction` to 1 on both sides of `rectus_femoris`,
+`vastus_intermedius`, `vastus_medialis` and `vastus_lateralis`. Increasing
+activation alone keeps the chosen physique. To change development while
+holding the skeleton and tissue constant, vary `settings.regions.thigh`.
+Increase `envelope.definition` separately for more distinct boundaries.
 
 ## Controls
 
@@ -425,7 +436,9 @@ towards the knee. Their default peaks are at 0.55 (lateral) and 0.735
 The lateral sweep ends higher and the medial belly extends closer to
 the patella. The lateral belly rounds off before the long, thin run
 to the patellar rim. Positive activation increases its distal taper
-by a factor of `1 + 0.5 * drive` before volume compensation. The remap
+by a factor of `1 + (0.12 + 0.38 * development) * drive` before volume
+compensation. Development follows a smoothstep from 0.85 to 1.8 times
+unit volume, including the individual bundle multiplier. The remap
 preserves the authored peak coordinate and both attachments. The
 widest measured section can shift after volume compensation. To
 isolate this effect, set `settings.edits.vastus_lateralis_left.contraction` to 1
@@ -441,7 +454,12 @@ muscle gain. The envelope takes the patella and medial relief from
 the underlying anatomy. The patella still moves with the shin. The flat sartorius
 turns inward along the edge of the rectus femoris over the adductor
 longus. Its clearance depends on build, global volume and the thigh
-multiplier. The posterior thigh and calf paths
+multiplier. The quadriceps, lateral band and sartorius share a regional
+reach factor from 0.85 to 1 on their intermediate guides. This brings the
+paths closer at low mass without moving the insertions. Profiled thigh and
+lower leg muscles also trade depth for up to 13% extra transverse width in
+the free belly at low development. The reciprocal factors preserve each
+section's area. The posterior thigh and calf paths
 narrow their spacing on lighter builds based on the regional volume
 before individual edits. The two gastrocnemius heads differ in
 sweep, length and location of maximum section. The medial belly
@@ -599,6 +617,7 @@ compartments. The output also reports the number of animation keys.
   distal taper, so the outer belly can expand while its lower edge
   draws in. Rebuilding the envelope adds these two tracks to the rig.
   Slide transfers the bounded axial component of the movement.
+  Both gains are modulated by the same regional response as resting relief.
   Folds move a narrow band at the inner elbow and knee during flexion.
 * Add `skin: {}` for a 1.5 mm reference outer layer and a teal study
   material. Inside skin, `tint` is linear RGB. Colour, pores and freckles
@@ -684,11 +703,23 @@ and rear zero crossings of the padded anatomy before contouring. Increasing
 fat widens a local average of those depths independently on the two faces,
 preserving broad volumes while softening small valleys. The weighting
 fades near the sides, hip and neck. Limb support uses the local field
-directly. At the ankle, each leg also samples the padded posterior
+directly. At lower definition, each thigh also takes the broad inner
+contour from the padded adductors. A strip across the medial surface
+is averaged along the leg, keeping the outside edge and knee in place.
+At the ankle, each leg also samples the padded posterior
 depth along its axis in the bind pose. The section follows this depth
 towards the heel while preserving its front edge. A rounded rear cap
-joins the sole to the calcaneus. The `definition` control increases the contribution of anatomy
-to the contour independently of the amount of padding. For a direct
+joins the sole to the calcaneus.
+
+The contribution of local muscle detail depends on regional development
+(before individual edits), `definition` and padding. Higher development
+retains more relief at a given definition. Above 8 mm of local fat,
+the contribution decreases gradually up to 24 mm. At 0.8 definition
+or more with light padding, the full original contribution is retained.
+The field blends neighbouring regions across the hips, shoulders and
+elbows. Relief returns to full strength at the knee and towards the
+ankle and wrist. The broad contour still follows regional mass and
+thickness. These transfer curves are artistic controls. For a direct
 comparison use `physiques.warrior` with `envelope.fat_mm` set to 1, 5.5
 and 17 and keep `fat_regions` unchanged. The compiler no longer stamps
 separate pectoral, abdominal, upper-arm or quadriceps bulges onto the mesh.

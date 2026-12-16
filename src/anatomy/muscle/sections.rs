@@ -56,6 +56,7 @@ impl Bundle {
     pub(super) fn customize(&mut self, settings: &Settings, recipe: &Recipe) {
         let edit = settings.edits.get(&self.id).cloned().unwrap_or_default();
         let volume = settings.regional_volume(self.zone) * edit.volume.unwrap_or(1.);
+        self.development = Settings::development(volume);
         let aspect = edit.aspect.unwrap_or(1.);
         let scale = recipe.scale_m;
         self.sheet = self.footprint(recipe);
@@ -175,7 +176,7 @@ impl Bundle {
             // Gather the distal fullness towards the peak under tension.
             // The remap fixes both endpoints. The volume solve below
             // redistributes the displaced area over the free belly.
-            rates[1] *= 1. + 0.50 * drive.max(0.);
+            rates[1] *= 1. + (0.12 + 0.38 * self.development) * drive.max(0.);
         }
         let segmented = matches!(self.form, Form::Segmented);
         let [lo, mid, hi] = edit.intersections.unwrap_or(INSCRIPTIONS);
@@ -271,6 +272,13 @@ impl Bundle {
             let mut depth = spindle;
             if let Some(shape) = &profile {
                 [wide, depth] = shape.radii(t, peak, rates);
+                // At modest mass, spread the free belly across its neighbours.
+                // Reciprocal scaling keeps the section area and tendon ends.
+                if matches!(self.zone, "thigh" | "leg") && !matches!(self.form, Form::Tendon) {
+                    let spread = 1. + 0.13 * (1. - self.development) * free[i];
+                    wide *= spread;
+                    depth /= spread;
+                }
             }
             depth *= 1. + drive * 0.20 * free[i] * taper;
             if segmented {

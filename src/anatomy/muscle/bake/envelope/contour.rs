@@ -117,6 +117,45 @@ impl Support {
 }
 
 impl Grid {
+    // The adductors fill the proximal inner thigh even when individual
+    // bellies are indistinct. Sample the padded medial wall across a strip
+    // around the femur, then average along its length before contouring.
+    fn medial_wall(&self, knee: f32, hip: f32) -> [[f32; 2]; NY] {
+        let mut rows = [[0.; 2]; NY];
+        let mid = NX / 2;
+        let stride = 1000. * DX;
+        let centre = (-LO.z / DX).round() as usize;
+        for (iy, row) in rows.iter_mut().enumerate() {
+            let y = LO.y * 1000. + iy as f32 * stride;
+            if !(knee..hip).contains(&y) {
+                continue;
+            }
+            for (side, x) in row.iter_mut().enumerate() {
+                let mut samples = 0;
+                for iz in centre - 8..=centre + 8 {
+                    let depth = |i| self.field[index(i, iy, iz)];
+                    let mut prev = depth(mid);
+                    for k in 0..NX / 4 {
+                        let d = depth(if side == 0 { mid + k } else { mid - k });
+                        if d > 0. {
+                            let t = if k == 0 { 0. } else { d / (d - prev) };
+                            *x += (k as f32 - t) * stride;
+                            samples += 1;
+                            break;
+                        }
+                        prev = d;
+                    }
+                }
+                *x = if samples == 0 {
+                    180.
+                } else {
+                    *x / samples as f32
+                };
+            }
+        }
+        rows
+    }
+
     pub(super) fn contour(&mut self, body: &Body, input: &Input, env: &Envelope) {
         let recipe = &input.recipe;
         let settings = &input.settings;
@@ -124,9 +163,7 @@ impl Grid {
         let half = recipe.pelvis_ratio * 500.;
         let shoulder = recipe.shoulder_ratio * 500.;
         let knee = body.at(body.supports[0].lower).y * 1000.;
-        let volume = settings.build.mass() * settings.volume.unwrap_or(1.);
-        let bulk =
-            |zone: &str| (volume * settings.regions.get(zone).copied().unwrap_or(1.)).sqrt() - 1.;
+        let bulk = |zone: &str| settings.regional_volume(zone).sqrt() - 1.;
         let pad = |zone: &str| 1000. * env.thickness(zone);
         let neck = (bulk("neck") * 19. + pad("neck") * 0.55).clamp(-10., 32.);
         let hip = half + 37. + bulk("pelvis") * 19. + pad("pelvis");
@@ -252,6 +289,9 @@ impl Grid {
             [839., 1., 1., -19., 4.],
         ];
 
+        let detail = |zone| env.transmission(settings, zone);
+        let softness = 1. - detail("thigh");
+        let medial = (softness > 0.).then(|| self.medial_wall(knee, h));
         let calf_base = 45. + 0.38 * tibia;
         let support = Support::sample(self, h, calf_base + 10.);
         for iy in 0..NY {
@@ -287,10 +327,36 @@ impl Grid {
                 } else {
                     line(l.lower, l.end)
                 };
+            let mut legs = [lower; 2];
+            if let Some(rows) = &medial {
+                let u = (y - knee) / femur;
+                let follow = softness * smooth((u - 0.20) / 0.36) * smooth((1. - u) / 0.24);
+                if follow > 0. {
+                    for (p, leg) in legs.iter_mut().zip(&body.supports) {
+                        let side = usize::from(body.at(leg.upper).x < 0.);
+                        let mut inner = 0.;
+                        let mut weight = 0.;
+                        for (j, row) in rows
+                            .iter()
+                            .enumerate()
+                            .take(iy + 11)
+                            .skip(iy.saturating_sub(10))
+                        {
+                            let w = (11 - j.abs_diff(iy)) as f32;
+                            inner += w * row[side];
+                            weight += w;
+                        }
+                        // Increase medial coverage without displacing the
+                        // lateral contour or crossing the inter-leg gap.
+                        let shift = follow * 0.5 * (p.z - p.x - inner / weight).clamp(0., 14.);
+                        p.x += shift;
+                        p.z -= shift;
+                    }
+                }
+            }
             // Match the posterior section to the padded Achilles and
             // calcaneus independently on each side. Move centre and
             // radius equally so the anterior shin stays in place.
-            let mut legs = [lower; 2];
             if y < calf_base {
                 let follow = smooth((calf_base - y) / (0.18 * tibia)) * smooth((y - 15.) / 16.);
                 for (p, leg) in legs.iter_mut().zip(&body.supports) {
@@ -320,6 +386,26 @@ impl Grid {
             let gap = smooth((h - 58. - y) / 22.);
             let fat = |zone| env.adipose_mm(zone);
             let blend = |a: f32, b: f32, t: f32| a + (b - a) * smooth(t);
+            // Blend across the actual joint spans. Keep the knee, wrist,
+            // ankle and neck landmarks even when belly relief is subtle.
+            let calf_detail = blend(1., detail("leg"), (y - 75.) / (0.32 * tibia));
+            let knee_detail = blend(calf_detail, 1., (y - knee + 0.17 * tibia) / (0.17 * tibia));
+            let leg_detail = blend(knee_detail, detail("thigh"), (y - knee) / (0.17 * femur));
+            let hip_detail = blend(
+                leg_detail,
+                0.32 + 0.68 * detail("pelvis"),
+                (y - h + 80.) / 68.,
+            );
+            let trunk_detail = |zone| {
+                let mid = blend(hip_detail, detail(zone), (y - h - 10.) / 50.);
+                let chest = blend(mid, detail("thorax"), (y - 661.) / 57.);
+                blend(chest, 1., (y - 805.) / 38.)
+            };
+            let anterior = trunk_detail("abdomen");
+            let posterior = trunk_detail("lumbar");
+            let wrist_detail = blend(1., detail("forearm"), (y - 495.) / 55.);
+            let arm_detail = blend(wrist_detail, detail("arm"), (y - 620.) / 44.);
+            let arm_detail = blend(arm_detail, detail("shoulder"), (y - 745.) / 44.);
             let front = blend(
                 blend(fat("pelvis"), fat("abdomen"), (y - h - 10.) / 50.),
                 fat("thorax"),
@@ -338,6 +424,7 @@ impl Grid {
             }
             for iz in 0..NZ {
                 let z = 1000. * (LO.z + iz as f32 * DX);
+                let body_detail = blend(anterior, posterior, (z + 18.) / 36.);
                 // Preserve the chin anteriorly. Follow the nape to the skull
                 // instead of ending all neck support in one transverse plane.
                 let jaw = smooth((-z - 20.) / 35.);
@@ -378,6 +465,7 @@ impl Grid {
                         }
                         d = union(d, f, 19.);
                     }
+                    let mut detail = body_detail;
                     let mut influence = mix;
                     if y < 80. {
                         // Longitudinal sections across the arch. Merge the
@@ -435,6 +523,9 @@ impl Grid {
                             ) * wrist;
                             f += (palm - f) * smooth((hand_t + 8.) / 21.);
                         }
+                        // Use relative support distances to follow the arm
+                        // without imposing a vertical seam down the trunk.
+                        detail = blend(body_detail, arm_detail, (f - d + 18.) / 36.);
                         let blend = smooth((67. - hand_t) / 14.);
                         if f > d {
                             owner = limb.joint
@@ -459,7 +550,7 @@ impl Grid {
                         - 0.84
                             * smooth((hand_t + 3.) / 24.)
                             * smooth((x - shoulder - spread - 37.) / 23.);
-                    let relief = relief * shin * neck_detail * palm_detail;
+                    let relief = relief * shin * neck_detail * palm_detail * detail;
                     // Interpolate towards the actual padded support. Limit
                     // recession in deep voids and keep the contour as a
                     // guard against isolated insertions, especially at joints.

@@ -101,6 +101,16 @@ impl Envelope {
             });
         self.fat_mm * pad
     }
+    // Fraction of fine anatomical relief carried through the regional
+    // cushion. The same response damps excursions in the moving surface.
+    fn transmission(&self, settings: &Settings, zone: &str) -> f32 {
+        let development = Settings::development(settings.regional_volume(zone));
+        let contrast = sections::smooth(self.definition / 0.8);
+        let exposure = contrast + (1. - contrast) * 0.45 * development;
+        let cover = sections::smooth((self.adipose_mm(zone) - 8.) / 16.);
+        0.14 + 0.86 * exposure * (1. - 0.82 * cover)
+    }
+
     fn thickness(&self, region: &str) -> f32 {
         (self.fascia_mm + self.adipose_mm(region) + if self.skin.is_some() { 1.5 } else { 0. })
             / 1800.
@@ -792,6 +802,9 @@ pub(super) fn compile(
     for index in 0..body.pivots.len() + drivers.len() {
         let driver = index.checked_sub(body.pivots.len()).map(|k| &drivers[k]);
         let j = driver.map_or(index, |d| d.joint);
+        let transmission = driver.map_or(1., |d| {
+            env.transmission(&input.settings, atlas[d.muscle].zone)
+        });
         let name = driver.map_or_else(
             || body.pivots[j].name.clone(),
             |d| {
@@ -826,11 +839,12 @@ pub(super) fn compile(
                 let ideal =
                     support(bind.rings[d.station], d.direction) + xf.w_axis.truncate().dot(n);
                 let current = support(poses[tick].rings[d.station], n);
-                point += n * ((current - ideal).clamp(-0.012, 0.016) * env.coupling);
+                point += n * ((current - ideal).clamp(-0.012, 0.016) * env.coupling * transmission);
                 let rest = bind.rings[d.station];
                 let tangent = xf.transform_vector3(rest.u.cross(rest.v).normalize());
                 let travel = poses[tick].rings[d.station].centre - xf.transform_point3(rest.centre);
-                point += tangent * travel.dot(tangent).clamp(-0.016, 0.016) * env.slide;
+                point +=
+                    tangent * travel.dot(tangent).clamp(-0.016, 0.016) * env.slide * transmission;
             }
             keys.push(Keyframe {
                 tick: tick as u32,
