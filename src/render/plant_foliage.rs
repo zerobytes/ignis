@@ -446,6 +446,7 @@ impl State {
     /// `material` is the slot of the first of `materials()` in the renderer's
     /// table. Uploads this frame's plants and selection jobs when they
     /// changed, and the view the selection culls and measures against.
+    #[allow(clippy::too_many_arguments)]
     pub fn set_view(
         &mut self,
         device: &wgpu::Device,
@@ -454,6 +455,7 @@ impl State {
         view_projection: glam::Mat4,
         eye: glam::Vec3,
         focal_px: f32,
+        air_density: f32,
     ) {
         let plants: Vec<Plant> = self
             .near
@@ -503,7 +505,7 @@ impl State {
                 bytemuck::bytes_of(&SelectParams {
                     planes,
                     eye: [eye.x, eye.y, eye.z, focal_px],
-                    lod: [geometry_px, cull, 0., 0.],
+                    lod: [geometry_px, cull, air_density, 0.],
                 }),
             );
         }

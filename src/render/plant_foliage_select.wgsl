@@ -10,7 +10,8 @@ struct SelectJob {plant:u32,first:u32,count:u32,kind:u32};
 struct SelectTemplate {geometry:u32,card:u32,pad0:u32,pad1:u32};
 // planes: view frustum (xyz normal inward, w offset); eye xyz and focal
 // length in pixels; lod: geometry from this many pixels of copy length,
-// whether to cull to the frustum.
+// whether to cull to the frustum, the air's extinction per metre (a copy
+// the air dims needs its geometry only as late as a smaller one would).
 struct SelectParams {planes:array<vec4<f32>,6>,eye:vec4<f32>,lod:vec4<f32>};
 @group(0) @binding(0) var<storage,read> select_placements:array<SelectPlacement>;
 @group(0) @binding(1) var<storage,read> select_plants:array<SelectPlant>;
@@ -40,7 +41,7 @@ fn select_rotate(q:vec4<f32>,v:vec3<f32>)->vec3<f32> {let t=2.0*cross(q.xyz,v);r
         }
     }
     let d=max(distance(center,select_params.eye.xyz),0.01);
-    let geometry=select_params.eye.w*length/d>select_params.lod.x;
+    let geometry=select_params.eye.w*length*exp(-select_params.lod.z*d)/d>select_params.lod.x;
     let draw=2u*job.kind+select(1u,0u,geometry);
     let index=atomicAdd(&select_args[draw*5u+1u],1u);
     let t=select_templates[job.kind];

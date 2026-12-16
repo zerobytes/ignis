@@ -2042,6 +2042,7 @@ impl Renderer {
                 plain_vp,
                 Vec3::from(camera.position),
                 height as f32 / (2. * (camera.fov_degrees.to_radians() * 0.5).tan()),
+                crate::botany::representations::Air::of(&scene.light).density,
             );
         }
         if let Some(images) = &self.plant_impostors {

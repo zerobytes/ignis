@@ -50,6 +50,25 @@ pub(crate) struct FarPlant {
 const IMAGE_MAGNIFICATION: f32 = 2.;
 /// Cards may cover this many times their level's largest diameter.
 const CARD_MAGNIFICATION: f32 = 4.;
+/// How much of an object's own contrast the scene's air leaves at a
+/// distance: details it dims may be coarser by the same factor. One when
+/// the scene does not ask for atmospheric reduction.
+#[derive(Clone, Copy)]
+pub(crate) struct Air {
+    pub density: f32,
+}
+impl Air {
+    pub fn of(light: &crate::model::Light) -> Self {
+        let density = light
+            .atmosphere
+            .filter(|a| a.reduce_details && a.density > 0.)
+            .map_or(0., |a| a.density);
+        Self { density }
+    }
+    pub fn contrast(self, distance: f32) -> f32 {
+        (-self.density * distance.max(0.)).exp()
+    }
+}
 fn image_fits(p: &Pack, px: f32) -> bool {
     p.impostor.as_ref().is_some_and(|i| px <= f32::from(i.frame_px) * IMAGE_MAGNIFICATION)
 }
@@ -246,6 +265,7 @@ impl Selector {
         // Diagnostic: the plant's own leaves instead of copies.
         let copies = std::env::var_os("IGNIS_PLANT_LEAF_COPIES_OFF").is_none();
         self.stats.detail_bias = bias;
+        let air = Air::of(&input.light);
         self.plan.clear();
         self.plan.resize(source.instances.len(), None);
         self.far.clear();
@@ -282,7 +302,10 @@ impl Selector {
             // not on screen: the frustum culls it, and only shadows may show it.
             let lateral = delta.cross(forward).length();
             let outside = behind || lateral > z * cone + radius * (1. + cone * cone).sqrt();
-            let px = bias * 2. * radius * focal / (z - radius).max(1e-3) * (1. + lateral.min(z * cone) / z);
+            // Seen through air, a plant's contrast falls with its distance:
+            // an error the air dims is as visible as a smaller one.
+            let px = bias * air.contrast(delta.length() - radius) * 2. * radius * focal / (z - radius).max(1e-3)
+                * (1. + lateral.min(z * cone) / z);
             // Ranks from finest to coarsest: source, near, geometric, cards,
             // depth impostor, billboard. Each threshold is its rank's largest
             // projected diameter.

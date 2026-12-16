@@ -8,7 +8,7 @@ use glam::{Quat, Vec3};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, sync::Arc};
 mod selection;
-pub(crate) use selection::{FarPlant, NearPlant, Selector};
+pub(crate) use selection::{Air, FarPlant, NearPlant, Selector};
 const MAGIC: &[u8; 8] = b"IGPLANT6";
 pub const MAX_BYTES: usize = 512 * 1024 * 1024;
 /// A package's optional near level (`levels[2]`) serves plants up to this
