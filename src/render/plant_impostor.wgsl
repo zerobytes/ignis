@@ -107,6 +107,15 @@ struct PlantOut {
     @location(5) sway:vec3<f32>,
 };
 const PLANT_CORNERS=array<vec2<f32>,6>(vec2<f32>(-1.0,-1.0),vec2<f32>(1.0,-1.0),vec2<f32>(-1.0,1.0),vec2<f32>(-1.0,1.0),vec2<f32>(1.0,-1.0),vec2<f32>(1.0,1.0));
+// The card in PLANT_CARD_ROWS bands stacked up its height (6 vertices
+// each), so the wind bends it along a curve as it bends the wood, instead
+// of shearing it as one flat plane. x is -1 or 1, y runs -1 to 1.
+const PLANT_CARD_ROWS:u32=4u;
+fn plant_corner(vertex:u32)->vec2<f32>{
+    let c=PLANT_CORNERS[vertex%6u];
+    let row=f32(vertex/6u)+0.5*(c.y+1.0);
+    return vec2<f32>(c.x,row*2.0/f32(PLANT_CARD_ROWS)-1.0);
+}
 fn plant_center(p:FarPlant,kind:PlantKind)->vec3<f32> {return p.position_scale.xyz+plant_rotate(p.rotation,kind.center_radius.xyz*p.position_scale.w);}
 // The card's extent along its right and up axes (low x, high x, low y,
 // high y; plant units): the union of the chosen frames' silhouettes, each
@@ -135,14 +144,14 @@ fn plant_far_sway(p:FarPlant,kind:PlantKind,world:vec3<f32>)->vec3<f32>{
     let h=max(world.y-p.position_scale.y-w.z*scale,0.0);
     // The same drag, spring, softness and saturation as the near wood
     // (plant_sway), so the image leans as far, as soon and the same way.
-    let root=p.position_scale.xz;
+    let root=plant_place(p.position_scale.xyz).xz;
     let soft=0.75+0.5*plant_hash1(dot(root,vec2<f32>(1.7,9.3)));
-    let drag=plant_drag(root,w.y/sqrt(soft));
+    let drag=plant_drag(root,w.y/sqrt(soft),2.0*w.y/sqrt(soft));
     // The card spans the crown: its points' reach from the trunk axis
     // stands for the limbs' (the near wood's mean limb bend, no wave).
     // Limbs bend in the crown, not at the card's foot by the roots.
-    let r=length(world.xz-root)*clamp(h/max(kind.center_radius.w*scale,1e-3),0.0,1.0);
-    let push=drag.spring*(w.x*soft*pow(h,w.w))+plant_drag(root,2.0*w.y/sqrt(soft)).spring*(kind.limbs.x*soft*pow(r,max(kind.limbs.y,1.0)));
+    let r=length(world.xz-p.position_scale.xz)*clamp(h/max(kind.center_radius.w*scale,1e-3),0.0,1.0);
+    let push=drag.spring*(w.x*soft*pow(h,w.w))+drag.limbs*(kind.limbs.x*soft*pow(r,max(kind.limbs.y,1.0)));
     let amount=length(push);
     let limit=PLANT_MAX_BEND*(h+r)+1e-4;
     let off=push*(limit*plant_saturate(amount/limit)/max(amount,1e-6));
@@ -154,11 +163,11 @@ fn plant_far_sway(p:FarPlant,kind:PlantKind,world:vec3<f32>)->vec3<f32>{
     let p=far_plants[instance];let kind=plant_kinds[p.pack.x];
     let center=plant_center(p,kind);let radius=kind.center_radius.w*abs(p.position_scale.w);
     let toward=globals.view_position.xyz-center;let distance=max(length(toward),1e-3);let v=toward/distance;
-    let right=plant_basis_right(v);let up=cross(v,right);let q=PLANT_CORNERS[vertex];
+    let right=plant_basis_right(v);let up=cross(v,right);let q=plant_corner(vertex);
     let local=plant_unrotate(p.rotation,v);
     let chosen=plant_frames(local,kind.grid.x);
     let e=plant_card(kind,chosen,local)*abs(p.position_scale.w);
-    let world=center+v*radius*0.5+right*select(e.x,e.y,q.x>0.0)+up*select(e.z,e.w,q.y>0.0);
+    let world=center+v*radius*0.5+right*select(e.x,e.y,q.x>0.0)+up*mix(e.z,e.w,0.5*(q.y+1.0));
     // The card moves only across the view: moving it along the view would
     // change its flat depth, and neighbouring cards would swap in front of
     // one another as the wind comes and goes.
@@ -198,13 +207,13 @@ struct PlantShadowOut {
 @vertex fn vs_plant_shadow(@builtin(vertex_index) vertex:u32,@builtin(instance_index) instance:u32)->PlantShadowOut {
     let p=far_plants[instance];let kind=plant_kinds[p.pack.x];
     let center=plant_center(p,kind);let radius=kind.center_radius.w*abs(p.position_scale.w);
-    let v=-normalize(globals.light.xyz);let right=plant_basis_right(v);let up=cross(v,right);let q=PLANT_CORNERS[vertex];
+    let v=-normalize(globals.light.xyz);let right=plant_basis_right(v);let up=cross(v,right);let q=plant_corner(vertex);
     // A quarter radius away from the sun: the crown's sunlit half never
     // compares against its own flat caster.
     let local=plant_unrotate(p.rotation,v);
     let chosen=plant_frames(local,kind.grid.x);
     let e=plant_card(kind,chosen,local)*abs(p.position_scale.w);
-    let world=center-v*radius*0.25+right*select(e.x,e.y,q.x>0.0)+up*select(e.z,e.w,q.y>0.0);
+    let world=center-v*radius*0.25+right*select(e.x,e.y,q.x>0.0)+up*mix(e.z,e.w,0.5*(q.y+1.0));
     var out:PlantShadowOut;out.clip=globals.shadow_projection*vec4<f32>(plant_far_sway(p,kind,world),1.0);out.world=world;out.instance=instance;
     out.frames=chosen.frames;out.weights=chosen.weights;
     return out;

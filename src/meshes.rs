@@ -1674,6 +1674,9 @@ pub struct Frame {
     pub(crate) planet_grass: Option<crate::planet::grass::Frame>,
     /// The world wind this frame samples into the shared GPU grid.
     pub(crate) wind: Option<crate::wind::grid::Source>,
+    /// Where the render origin sits in a fixed world frame (origin,
+    /// rotation) when the render frame travels with the eye, as on a planet.
+    pub(crate) placement: Option<(glam::DVec3, glam::DQuat)>,
     /// World wind for plants that opt in, as the scene shader takes it.
     pub(crate) plant_wind: Option<std::sync::Arc<crate::planet::environment::PlantAir>>,
     wind_residency: Vec<String>,
@@ -3005,6 +3008,7 @@ impl Frame {
     pub(crate) fn follow_frame(&mut self,input:&Frame) {
         self.planet_grass.clone_from(&input.planet_grass);
         self.plant_wind.clone_from(&input.plant_wind);
+        self.placement = input.placement;
         self.wind.clone_from(&input.wind);
         self.hair_wind.clone_from(&input.hair_wind);
         self.horizon_distance=input.horizon_distance;
