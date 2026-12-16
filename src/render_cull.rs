@@ -74,43 +74,55 @@ impl Cull {
             },
             count: None,
         };
-        let layout = crate::render_pipelines::bind_group_layout(device, &wgpu::BindGroupLayoutDescriptor {
-            label: Some("instance cull"),
-            entries: &[
-                wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::COMPUTE,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
+        let layout = crate::render_pipelines::bind_group_layout(
+            device,
+            &wgpu::BindGroupLayoutDescriptor {
+                label: Some("instance cull"),
+                entries: &[
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: wgpu::ShaderStages::COMPUTE,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Uniform,
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
                     },
-                    count: None,
-                },
-                storage(1, true),
-                storage(2, true),
-                storage(3, false),
-                storage(4, false),
-                storage(5, false),
-            ],
-        });
-        let pipeline_layout = crate::render_pipelines::pipeline_layout(device, &wgpu::PipelineLayoutDescriptor {
-            label: Some("instance cull"),
-            bind_group_layouts: &[&layout],
-            push_constant_ranges: &[],
-        });
-        let shader = crate::render_pipelines::shader(device, wgpu::ShaderModuleDescriptor {
-            label: Some("instance cull"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("render_cull.wgsl").into()),
-        });
-        let pipeline = crate::render_pipelines::compute(device, &wgpu::ComputePipelineDescriptor {
-            label: Some("instance cull"),
-            layout: Some(&pipeline_layout),
-            module: &shader,
-            entry_point: Some("main"),
-            compilation_options: Default::default(),
-            cache: None,
-        });
+                    storage(1, true),
+                    storage(2, true),
+                    storage(3, false),
+                    storage(4, false),
+                    storage(5, false),
+                ],
+            },
+        );
+        let pipeline_layout = crate::render_pipelines::pipeline_layout(
+            device,
+            &wgpu::PipelineLayoutDescriptor {
+                label: Some("instance cull"),
+                bind_group_layouts: &[&layout],
+                push_constant_ranges: &[],
+            },
+        );
+        let shader = crate::render_pipelines::shader(
+            device,
+            wgpu::ShaderModuleDescriptor {
+                label: Some("instance cull"),
+                source: wgpu::ShaderSource::Wgsl(include_str!("render_cull.wgsl").into()),
+            },
+        );
+        let pipeline = crate::render_pipelines::compute(
+            device,
+            &wgpu::ComputePipelineDescriptor {
+                label: Some("instance cull"),
+                layout: Some(&pipeline_layout),
+                module: &shader,
+                entry_point: Some("main"),
+                compilation_options: Default::default(),
+                cache: None,
+            },
+        );
         let view = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("instance cull view"),
             size: std::mem::size_of::<View>() as u64,

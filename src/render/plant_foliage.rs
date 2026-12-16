@@ -183,146 +183,172 @@ impl State {
             min_binding_size: None,
         };
         let vertex = wgpu::ShaderStages::VERTEX;
-        let layout = crate::render_pipelines::bind_group_layout(device, &wgpu::BindGroupLayoutDescriptor {
-            label: Some("plant foliage"),
-            entries: &[
-                entry(0, vertex, storage(true, false)),
-                entry(1, vertex, storage(true, false)),
-                entry(2, vertex, storage(true, false)),
-                entry(3, vertex, storage(true, true)),
-                entry(4, vertex, storage(true, false)),
-                entry(5, vertex, storage(true, false)),
-                entry(
-                    6,
-                    wgpu::ShaderStages::FRAGMENT,
-                    wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                        view_dimension: wgpu::TextureViewDimension::D2Array,
-                        multisampled: false,
-                    },
-                ),
-                entry(
-                    7,
-                    wgpu::ShaderStages::FRAGMENT,
-                    wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                ),
-            ],
-        });
+        let layout = crate::render_pipelines::bind_group_layout(
+            device,
+            &wgpu::BindGroupLayoutDescriptor {
+                label: Some("plant foliage"),
+                entries: &[
+                    entry(0, vertex, storage(true, false)),
+                    entry(1, vertex, storage(true, false)),
+                    entry(2, vertex, storage(true, false)),
+                    entry(3, vertex, storage(true, true)),
+                    entry(4, vertex, storage(true, false)),
+                    entry(5, vertex, storage(true, false)),
+                    entry(
+                        6,
+                        wgpu::ShaderStages::FRAGMENT,
+                        wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                            view_dimension: wgpu::TextureViewDimension::D2Array,
+                            multisampled: false,
+                        },
+                    ),
+                    entry(
+                        7,
+                        wgpu::ShaderStages::FRAGMENT,
+                        wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    ),
+                ],
+            },
+        );
         let compute = wgpu::ShaderStages::COMPUTE;
-        let select_layout = crate::render_pipelines::bind_group_layout(device, &wgpu::BindGroupLayoutDescriptor {
-            label: Some("plant foliage selection"),
-            entries: &[
-                entry(0, compute, storage(true, false)),
-                entry(1, compute, storage(true, false)),
-                entry(2, compute, storage(true, false)),
-                entry(3, compute, storage(true, false)),
-                entry(
-                    4,
-                    compute,
-                    wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
+        let select_layout = crate::render_pipelines::bind_group_layout(
+            device,
+            &wgpu::BindGroupLayoutDescriptor {
+                label: Some("plant foliage selection"),
+                entries: &[
+                    entry(0, compute, storage(true, false)),
+                    entry(1, compute, storage(true, false)),
+                    entry(2, compute, storage(true, false)),
+                    entry(3, compute, storage(true, false)),
+                    entry(
+                        4,
+                        compute,
+                        wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Uniform,
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                    ),
+                    entry(5, compute, storage(false, false)),
+                    entry(6, compute, storage(false, false)),
+                ],
+            },
+        );
+        let shader = crate::render_pipelines::shader(
+            device,
+            wgpu::ShaderModuleDescriptor {
+                label: Some("plant foliage"),
+                source: wgpu::ShaderSource::Wgsl(
+                    format!(
+                        "{}\n{}",
+                        crate::render::shader_source(),
+                        include_str!("plant_foliage.wgsl")
+                    )
+                    .into(),
                 ),
-                entry(5, compute, storage(false, false)),
-                entry(6, compute, storage(false, false)),
-            ],
-        });
-        let shader = crate::render_pipelines::shader(device, wgpu::ShaderModuleDescriptor {
-            label: Some("plant foliage"),
-            source: wgpu::ShaderSource::Wgsl(
-                format!(
-                    "{}\n{}",
-                    crate::render::shader_source(),
-                    include_str!("plant_foliage.wgsl")
-                )
-                .into(),
-            ),
-        });
-        let select_shader = crate::render_pipelines::shader(device, wgpu::ShaderModuleDescriptor {
-            label: Some("plant foliage selection"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("plant_foliage_select.wgsl").into()),
-        });
-        let color_layout = crate::render_pipelines::pipeline_layout(device, &wgpu::PipelineLayoutDescriptor {
-            label: Some("plant foliage"),
-            bind_group_layouts: &[scene_layout, &layout],
-            push_constant_ranges: &[],
-        });
-        let shadow_layout = crate::render_pipelines::pipeline_layout(device, &wgpu::PipelineLayoutDescriptor {
-            label: Some("plant foliage shadows"),
-            bind_group_layouts: &[shadow_scene_layout, &layout],
-            push_constant_ranges: &[],
-        });
+            },
+        );
+        let select_shader = crate::render_pipelines::shader(
+            device,
+            wgpu::ShaderModuleDescriptor {
+                label: Some("plant foliage selection"),
+                source: wgpu::ShaderSource::Wgsl(include_str!("plant_foliage_select.wgsl").into()),
+            },
+        );
+        let color_layout = crate::render_pipelines::pipeline_layout(
+            device,
+            &wgpu::PipelineLayoutDescriptor {
+                label: Some("plant foliage"),
+                bind_group_layouts: &[scene_layout, &layout],
+                push_constant_ranges: &[],
+            },
+        );
+        let shadow_layout = crate::render_pipelines::pipeline_layout(
+            device,
+            &wgpu::PipelineLayoutDescriptor {
+                label: Some("plant foliage shadows"),
+                bind_group_layouts: &[shadow_scene_layout, &layout],
+                push_constant_ranges: &[],
+            },
+        );
         let pipeline = |vs: &str, fs: &str, reverse: bool, shadow: bool| {
             let targets = [Some(wgpu::ColorTargetState {
                 format,
                 blend: None,
                 write_mask: wgpu::ColorWrites::ALL,
             })];
-            crate::render_pipelines::render(device, &wgpu::RenderPipelineDescriptor {
-                label: Some("plant foliage"),
-                layout: Some(if shadow {
-                    &shadow_layout
-                } else {
-                    &color_layout
-                }),
-                vertex: wgpu::VertexState {
-                    module: &shader,
-                    entry_point: Some(vs),
-                    compilation_options: Default::default(),
-                    buffers: &[],
-                },
-                fragment: Some(wgpu::FragmentState {
-                    module: &shader,
-                    entry_point: Some(fs),
-                    compilation_options: Default::default(),
-                    targets: if shadow { &[] } else { &targets },
-                }),
-                primitive: wgpu::PrimitiveState {
-                    cull_mode: None,
-                    ..Default::default()
-                },
-                depth_stencil: Some(wgpu::DepthStencilState {
-                    format: wgpu::TextureFormat::Depth32Float,
-                    depth_write_enabled: true,
-                    depth_compare: if shadow {
-                        wgpu::CompareFunction::LessEqual
-                    } else if reverse {
-                        wgpu::CompareFunction::Greater
+            crate::render_pipelines::render(
+                device,
+                &wgpu::RenderPipelineDescriptor {
+                    label: Some("plant foliage"),
+                    layout: Some(if shadow {
+                        &shadow_layout
                     } else {
-                        wgpu::CompareFunction::Less
+                        &color_layout
+                    }),
+                    vertex: wgpu::VertexState {
+                        module: &shader,
+                        entry_point: Some(vs),
+                        compilation_options: Default::default(),
+                        buffers: &[],
                     },
-                    stencil: Default::default(),
-                    bias: if shadow {
-                        wgpu::DepthBiasState {
-                            constant: 1,
-                            slope_scale: 1.,
-                            clamp: 0.,
-                        }
-                    } else {
-                        Default::default()
+                    fragment: Some(wgpu::FragmentState {
+                        module: &shader,
+                        entry_point: Some(fs),
+                        compilation_options: Default::default(),
+                        targets: if shadow { &[] } else { &targets },
+                    }),
+                    primitive: wgpu::PrimitiveState {
+                        cull_mode: None,
+                        ..Default::default()
                     },
-                }),
-                multisample: Default::default(),
-                multiview: None,
-                cache: None,
-            })
+                    depth_stencil: Some(wgpu::DepthStencilState {
+                        format: wgpu::TextureFormat::Depth32Float,
+                        depth_write_enabled: true,
+                        depth_compare: if shadow {
+                            wgpu::CompareFunction::LessEqual
+                        } else if reverse {
+                            wgpu::CompareFunction::Greater
+                        } else {
+                            wgpu::CompareFunction::Less
+                        },
+                        stencil: Default::default(),
+                        bias: if shadow {
+                            wgpu::DepthBiasState {
+                                constant: 1,
+                                slope_scale: 1.,
+                                clamp: 0.,
+                            }
+                        } else {
+                            Default::default()
+                        },
+                    }),
+                    multisample: Default::default(),
+                    multiview: None,
+                    cache: None,
+                },
+            )
         };
-        let select_pipeline_layout =
-            crate::render_pipelines::pipeline_layout(device, &wgpu::PipelineLayoutDescriptor {
+        let select_pipeline_layout = crate::render_pipelines::pipeline_layout(
+            device,
+            &wgpu::PipelineLayoutDescriptor {
                 label: Some("plant foliage selection"),
                 bind_group_layouts: &[&select_layout],
                 push_constant_ranges: &[],
-            });
-        let select_pipeline = crate::render_pipelines::compute(device, &wgpu::ComputePipelineDescriptor {
-            label: Some("plant foliage selection"),
-            layout: Some(&select_pipeline_layout),
-            module: &select_shader,
-            entry_point: Some("select_foliage"),
-            compilation_options: Default::default(),
-            cache: None,
-        });
+            },
+        );
+        let select_pipeline = crate::render_pipelines::compute(
+            device,
+            &wgpu::ComputePipelineDescriptor {
+                label: Some("plant foliage selection"),
+                layout: Some(&select_pipeline_layout),
+                module: &select_shader,
+                entry_point: Some("select_foliage"),
+                compilation_options: Default::default(),
+                cache: None,
+            },
+        );
         let lists = |label: &str| Lists {
             list: buffer(device, label, 64, wgpu::BufferUsages::STORAGE),
             args: buffer(
@@ -536,7 +562,11 @@ impl State {
     }
 
     fn upload_plants(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, plants: &[Plant]) {
-        let alignment = device.limits().min_storage_buffer_offset_alignment.max(ENTRY_BYTES) / ENTRY_BYTES;
+        let alignment = device
+            .limits()
+            .min_storage_buffer_offset_alignment
+            .max(ENTRY_BYTES)
+            / ENTRY_BYTES;
         let mut jobs = vec![];
         let mut copies = vec![0u32; self.templates.len()];
         for (k, p) in self.near.iter().enumerate() {

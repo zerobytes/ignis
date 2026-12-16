@@ -110,70 +110,127 @@ impl State {
             },
             count: None,
         };
-        let layout = crate::render_pipelines::bind_group_layout(device, &wgpu::BindGroupLayoutDescriptor {
-            label: Some("plant images"),
-            entries: &[
-                texture(0),
-                texture(1),
-                wgpu::BindGroupLayoutEntry {
-                    binding: 2,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                    count: None,
-                },
-                storage(3),
-                storage(4),
-                storage(6),
-                wgpu::BindGroupLayoutEntry {
-                    binding: 5,
-                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                },
-            ],
-        });
-        let shader = crate::render_pipelines::shader(device, wgpu::ShaderModuleDescriptor {
-            label: Some("plant images"),
-            source: wgpu::ShaderSource::Wgsl(
-                format!(
-                    "{}\n{}",
-                    crate::render::shader_source(),
-                    include_str!("plant_impostor.wgsl")
-                )
-                .into(),
-            ),
-        });
-        let color_layout = crate::render_pipelines::pipeline_layout(device, &wgpu::PipelineLayoutDescriptor {
-            label: Some("plant images"),
-            bind_group_layouts: &[scene_layout, &layout],
-            push_constant_ranges: &[],
-        });
-        let color = |reverse: bool| {
-            crate::render_pipelines::render(device, &wgpu::RenderPipelineDescriptor {
+        let layout = crate::render_pipelines::bind_group_layout(
+            device,
+            &wgpu::BindGroupLayoutDescriptor {
                 label: Some("plant images"),
-                layout: Some(&color_layout),
+                entries: &[
+                    texture(0),
+                    texture(1),
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 2,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                        count: None,
+                    },
+                    storage(3),
+                    storage(4),
+                    storage(6),
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 5,
+                        visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Uniform,
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                ],
+            },
+        );
+        let shader = crate::render_pipelines::shader(
+            device,
+            wgpu::ShaderModuleDescriptor {
+                label: Some("plant images"),
+                source: wgpu::ShaderSource::Wgsl(
+                    format!(
+                        "{}\n{}",
+                        crate::render::shader_source(),
+                        include_str!("plant_impostor.wgsl")
+                    )
+                    .into(),
+                ),
+            },
+        );
+        let color_layout = crate::render_pipelines::pipeline_layout(
+            device,
+            &wgpu::PipelineLayoutDescriptor {
+                label: Some("plant images"),
+                bind_group_layouts: &[scene_layout, &layout],
+                push_constant_ranges: &[],
+            },
+        );
+        let color = |reverse: bool| {
+            crate::render_pipelines::render(
+                device,
+                &wgpu::RenderPipelineDescriptor {
+                    label: Some("plant images"),
+                    layout: Some(&color_layout),
+                    vertex: wgpu::VertexState {
+                        module: &shader,
+                        entry_point: Some("vs_plant_impostor"),
+                        compilation_options: Default::default(),
+                        buffers: &[],
+                    },
+                    fragment: Some(wgpu::FragmentState {
+                        module: &shader,
+                        entry_point: Some("fs_plant_impostor"),
+                        compilation_options: wgpu::PipelineCompilationOptions {
+                            constants: &[("uniform_material", 1.)],
+                            ..Default::default()
+                        },
+                        targets: &[Some(wgpu::ColorTargetState {
+                            format,
+                            blend: None,
+                            write_mask: wgpu::ColorWrites::ALL,
+                        })],
+                    }),
+                    primitive: wgpu::PrimitiveState {
+                        cull_mode: None,
+                        ..Default::default()
+                    },
+                    depth_stencil: Some(wgpu::DepthStencilState {
+                        format: wgpu::TextureFormat::Depth32Float,
+                        depth_write_enabled: true,
+                        depth_compare: if reverse {
+                            wgpu::CompareFunction::Greater
+                        } else {
+                            wgpu::CompareFunction::Less
+                        },
+                        stencil: Default::default(),
+                        bias: Default::default(),
+                    }),
+                    multisample: Default::default(),
+                    multiview: None,
+                    cache: None,
+                },
+            )
+        };
+        let shadow_layout = crate::render_pipelines::pipeline_layout(
+            device,
+            &wgpu::PipelineLayoutDescriptor {
+                label: Some("plant image shadows"),
+                bind_group_layouts: &[shadow_scene_layout, &layout],
+                push_constant_ranges: &[],
+            },
+        );
+        let shadow_pipeline = crate::render_pipelines::render(
+            device,
+            &wgpu::RenderPipelineDescriptor {
+                label: Some("plant image shadows"),
+                layout: Some(&shadow_layout),
                 vertex: wgpu::VertexState {
                     module: &shader,
-                    entry_point: Some("vs_plant_impostor"),
+                    entry_point: Some("vs_plant_shadow"),
                     compilation_options: Default::default(),
                     buffers: &[],
                 },
                 fragment: Some(wgpu::FragmentState {
                     module: &shader,
-                    entry_point: Some("fs_plant_impostor"),
-                    compilation_options: wgpu::PipelineCompilationOptions {
-                        constants: &[("uniform_material", 1.)],
-                        ..Default::default()
-                    },
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format,
-                        blend: None,
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
+                    entry_point: Some("fs_plant_shadow"),
+                    compilation_options: Default::default(),
+                    targets: &[],
                 }),
                 primitive: wgpu::PrimitiveState {
                     cull_mode: None,
@@ -182,54 +239,15 @@ impl State {
                 depth_stencil: Some(wgpu::DepthStencilState {
                     format: wgpu::TextureFormat::Depth32Float,
                     depth_write_enabled: true,
-                    depth_compare: if reverse {
-                        wgpu::CompareFunction::Greater
-                    } else {
-                        wgpu::CompareFunction::Less
-                    },
+                    depth_compare: wgpu::CompareFunction::LessEqual,
                     stencil: Default::default(),
                     bias: Default::default(),
                 }),
                 multisample: Default::default(),
                 multiview: None,
                 cache: None,
-            })
-        };
-        let shadow_layout = crate::render_pipelines::pipeline_layout(device, &wgpu::PipelineLayoutDescriptor {
-            label: Some("plant image shadows"),
-            bind_group_layouts: &[shadow_scene_layout, &layout],
-            push_constant_ranges: &[],
-        });
-        let shadow_pipeline = crate::render_pipelines::render(device, &wgpu::RenderPipelineDescriptor {
-            label: Some("plant image shadows"),
-            layout: Some(&shadow_layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs_plant_shadow"),
-                compilation_options: Default::default(),
-                buffers: &[],
             },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fs_plant_shadow"),
-                compilation_options: Default::default(),
-                targets: &[],
-            }),
-            primitive: wgpu::PrimitiveState {
-                cull_mode: None,
-                ..Default::default()
-            },
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: wgpu::TextureFormat::Depth32Float,
-                depth_write_enabled: true,
-                depth_compare: wgpu::CompareFunction::LessEqual,
-                stencil: Default::default(),
-                bias: Default::default(),
-            }),
-            multisample: Default::default(),
-            multiview: None,
-            cache: None,
-        });
+        );
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("plant images"),
             mag_filter: wgpu::FilterMode::Linear,
@@ -474,9 +492,11 @@ impl State {
                 if let Some(i) = p.impostor.as_ref().filter(|_| self.layers[pi].is_some()) {
                     rects.extend(&i.rects);
                 }
-                let wind = p.materials.iter().find_map(|m| m.plant_wind).map_or([0.; 4], |w| {
-                    [w.trunk, w.trunk_hz, w.base[1], 1.]
-                });
+                let wind = p
+                    .materials
+                    .iter()
+                    .find_map(|m| m.plant_wind)
+                    .map_or([0.; 4], |w| [w.trunk, w.trunk_hz, w.base[1], 1.]);
                 Kind {
                     wind,
                     frames: [first, 0, 0, 0],

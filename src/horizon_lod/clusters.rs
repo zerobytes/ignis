@@ -318,7 +318,9 @@ pub(crate) fn refresh_packs(
 ) -> Vec<String> {
     if std::env::var_os("IGNIS_HORIZON_CLUSTERS_OFF").is_some() {
         if lods.generated.iter().any(|p| p.owner.starts_with(OWNER)) {
-            std::sync::Arc::make_mut(lods).generated.retain(|p| !p.owner.starts_with(OWNER));
+            std::sync::Arc::make_mut(lods)
+                .generated
+                .retain(|p| !p.owner.starts_with(OWNER));
         }
         return vec![];
     }
@@ -330,11 +332,17 @@ pub(crate) fn refresh_packs(
         .collect();
     let owner = |a: &crate::meshes::Asset| format!("{OWNER}{}", a.id);
     let keep = |p: &super::generated::Pack| {
-        !p.owner.starts_with(OWNER) || (p.matches(meshes) && wanted.iter().any(|a| owner(a) == p.owner))
+        !p.owner.starts_with(OWNER)
+            || (p.matches(meshes) && wanted.iter().any(|a| owner(a) == p.owner))
     };
     let missing: Vec<_> = wanted
         .iter()
-        .filter(|a| !lods.generated.iter().any(|p| p.owner == owner(a) && p.matches(meshes)))
+        .filter(|a| {
+            !lods
+                .generated
+                .iter()
+                .any(|p| p.owner == owner(a) && p.matches(meshes))
+        })
         .copied()
         .collect();
     if missing.is_empty() && lods.generated.iter().all(|p| keep(p)) {
@@ -347,7 +355,10 @@ pub(crate) fn refresh_packs(
             .map(|a| scope.spawn(move || pack(a)))
             .collect();
         jobs.into_iter()
-            .map(|j| j.join().unwrap_or_else(|_| Err(crate::model::invalid("Cluster build panicked"))))
+            .map(|j| {
+                j.join()
+                    .unwrap_or_else(|_| Err(crate::model::invalid("Cluster build panicked")))
+            })
             .collect()
     });
     let document = std::sync::Arc::make_mut(lods);
@@ -383,7 +394,10 @@ fn pack(asset: &crate::meshes::Asset) -> crate::model::Result<super::generated::
         center,
         hysteresis: 0.,
         // Clusters choose their own detail at every distance.
-        levels: vec![super::generated::Level { distance_m: 1e-3, assets: vec![] }],
+        levels: vec![super::generated::Level {
+            distance_m: 1e-3,
+            assets: vec![],
+        }],
         clusters: Some(std::sync::Arc::new(dag)),
     };
     pack.validate()?;
