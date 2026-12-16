@@ -1280,6 +1280,8 @@ pub struct Engine {
     /// The plants' springs around the camera, carried from frame to frame
     /// whichever frame (editor, game, capture) is drawn.
     plant_air: std::sync::Mutex<crate::planet::environment::PlantAirState>,
+    /// The planet anchor render placements are measured from.
+    render_reference: std::sync::Mutex<Option<crate::planet::residency::Anchor>>,
 }
 
 impl Engine {
@@ -1330,6 +1332,7 @@ impl Engine {
             runtime_inputs: Vec::new(),
             replaying_runtime: false,
             plant_air: Default::default(),
+            render_reference: Default::default(),
         };
         for error in crate::massif::refresh_lods(&engine.scene, &mut engine.mesh_lods) {
             eprintln!("Massif LOD unavailable, drawing full detail: {error}");
@@ -2102,6 +2105,18 @@ impl Engine {
         );
         // The mesh update resets the per-frame plant inputs: derive the plant
         // wind uniform from the world wind only after it.
+        frame.meshes.placement = self.simulation.planet.as_ref().map(|world| {
+            let mut reference = self.render_reference.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut origin = world.anchor.origin_in(*reference.get_or_insert(world.anchor));
+            // Far from the reference, f64 metres still hold but a fresh one keeps
+            // the travel matrices small.
+            if origin.length() > 20_000. {
+                *reference = Some(world.anchor);
+                origin = world.anchor.origin_in(world.anchor);
+            }
+            let r = reference.expect("set above");
+            (origin, world.anchor.rotation_to(r))
+        });
         frame.meshes.plant_wind = frame.meshes.wind.as_ref().and_then(|w| {
             self.plant_air
                 .lock()
