@@ -535,6 +535,18 @@ impl Templates {
                         recipe.settings.leaf_density = [1., 1., 0.65, 0.32, 0.14, 0.07][level];
                     }
                 }
+                // The plume's spikelets keep a few triangles each at any
+                // tolerance: far away they held almost every triangle of the
+                // tuft. Coarser levels keep a nested, well-mixed share of
+                // them, like the leaves.
+                if generated && source.role == Role::Plume {
+                    let keep = [1., 1., 0.6, 0.35, 0.2, 0.12][level];
+                    for organ in &source.recipe.source.organs {
+                        if mixed_fraction(&organ.id) >= keep {
+                            recipe.pruned.insert(organ.id.clone());
+                        }
+                    }
+                }
                 let detail = generated.then(|| crate::botany::bake::Detail {
                     tolerance: config.rendering.tolerance(level),
                     // Blades bend in the wind at draw time: keep joints
