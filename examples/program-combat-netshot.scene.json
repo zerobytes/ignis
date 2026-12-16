@@ -1,0 +1,606 @@
+{
+ "version": 159,
+ "name": "program-combat-netshot",
+ "npc_capacity": 12,
+ "camera": {
+  "position": [
+   0,
+   18,
+   -10
+  ],
+  "target": [
+   2,
+   0,
+   8
+  ],
+  "fov_degrees": 60.0
+ },
+ "light": {
+  "direction": [
+   -0.5,
+   -1.0,
+   -0.3
+  ],
+  "ambient": 0.32
+ },
+ "entities": [
+  {
+   "id": "floor",
+   "name": "floor",
+   "transform": {
+    "position": [
+     0,
+     -0.25,
+     10
+    ],
+    "size": [
+     40,
+     0.5,
+     50
+    ]
+   },
+   "color": [
+    0.13,
+    0.19,
+    0.25
+   ],
+   "body": "fixed"
+  },
+  {
+   "id": "jogador",
+   "name": "jogador",
+   "transform": {
+    "position": [
+     0,
+     0.9,
+     0
+    ],
+    "size": [
+     0.6,
+     1.8,
+     0.6
+    ]
+   },
+   "color": [
+    0.15,
+    0.55,
+    1.0
+   ],
+   "body": "player",
+   "vitality": {
+    "initial": 500,
+    "maximum": 500,
+    "scale": 1
+   },
+   "faction": "herois",
+   "locomotion": {
+    "walk": {
+     "speed": 3.0,
+     "noise_multiplier": 0.5
+    },
+    "sneak": {
+     "speed": 1.0,
+     "noise_multiplier": 0.1
+    },
+    "run": {
+     "speed": 5.0,
+     "noise_multiplier": 1.2
+    }
+   }
+  },
+  {
+   "id": "corredor",
+   "name": "corredor",
+   "transform": {
+    "position": [
+     -6,
+     0.9,
+     10
+    ],
+    "size": [
+     0.6,
+     1.8,
+     0.6
+    ]
+   },
+   "color": [
+    0.9,
+    0.3,
+    0.2
+   ],
+   "body": "npc",
+   "faction": "alvos",
+   "vitality": {
+    "initial": 1000,
+    "maximum": 1000,
+    "scale": 1
+   },
+   "npc": {
+    "surface": "floor",
+    "speed": 4.0,
+    "stop_distance": 1.0,
+    "enabled": true,
+    "patrol": {
+     "route": {
+      "kind": "points",
+      "points": [
+       [
+        -6.0,
+        10.0
+       ],
+       [
+        6.0,
+        10.0
+       ]
+      ]
+     },
+     "traversal": "ping_pong",
+     "wait_ticks": 0,
+     "travel_ticks": 1800,
+     "retry_ticks": 60,
+     "arrival_distance": 0.25
+    }
+   }
+  },
+  {
+   "id": "parede",
+   "name": "parede",
+   "transform": {
+    "position": [
+     0,
+     1.5,
+     14
+    ],
+    "size": [
+     16,
+     3,
+     0.4
+    ]
+   },
+   "color": [
+    0.5,
+    0.5,
+    0.55
+   ],
+   "body": "fixed",
+   "density": null
+  },
+  {
+   "id": "tabua",
+   "name": "tabua",
+   "transform": {
+    "position": [
+     0,
+     1.0,
+     -3
+    ],
+    "size": [
+     1.2,
+     2.0,
+     0.1
+    ]
+   },
+   "color": [
+    0.6,
+    0.4,
+    0.2
+   ],
+   "body": "fixed",
+   "density": 600
+  },
+  {
+   "id": "boneco1",
+   "name": "boneco1",
+   "transform": {
+    "position": [
+     0,
+     0.9,
+     -5
+    ],
+    "size": [
+     0.6,
+     1.8,
+     0.6
+    ]
+   },
+   "color": [
+    0.8,
+    0.75,
+    0.6
+   ],
+   "body": "npc",
+   "faction": "alvos",
+   "vitality": {
+    "initial": 1000,
+    "maximum": 1000,
+    "scale": 1
+   },
+   "npc": {
+    "objectives": [
+     {
+      "priority": 0,
+      "when": "always",
+      "action": {
+       "kind": "wait"
+      }
+     }
+    ],
+    "surface": "floor",
+    "speed": 1.0,
+    "stop_distance": 1.0,
+    "enabled": true
+   }
+  },
+  {
+   "id": "boneco2",
+   "name": "boneco2",
+   "transform": {
+    "position": [
+     0,
+     0.9,
+     -7
+    ],
+    "size": [
+     0.6,
+     1.8,
+     0.6
+    ]
+   },
+   "color": [
+    0.8,
+    0.75,
+    0.6
+   ],
+   "body": "npc",
+   "faction": "alvos",
+   "vitality": {
+    "initial": 1000,
+    "maximum": 1000,
+    "scale": 1
+   },
+   "npc": {
+    "objectives": [
+     {
+      "priority": 0,
+      "when": "always",
+      "action": {
+       "kind": "wait"
+      }
+     }
+    ],
+    "surface": "floor",
+    "speed": 1.0,
+    "stop_distance": 1.0,
+    "enabled": true
+   }
+  },
+  {
+   "id": "chapa",
+   "name": "chapa",
+   "transform": {
+    "position": [
+     3,
+     1.0,
+     0
+    ],
+    "size": [
+     0.05,
+     2.0,
+     1.2
+    ]
+   },
+   "color": [
+    0.7,
+    0.72,
+    0.75
+   ],
+   "body": "fixed",
+   "density": 7850
+  },
+  {
+   "id": "boneco3",
+   "name": "boneco3",
+   "transform": {
+    "position": [
+     5,
+     0.9,
+     0
+    ],
+    "size": [
+     0.6,
+     1.8,
+     0.6
+    ]
+   },
+   "color": [
+    0.8,
+    0.75,
+    0.6
+   ],
+   "body": "npc",
+   "faction": "alvos",
+   "vitality": {
+    "initial": 1000,
+    "maximum": 1000,
+    "scale": 1
+   },
+   "npc": {
+    "objectives": [
+     {
+      "priority": 0,
+      "when": "always",
+      "action": {
+       "kind": "wait"
+      }
+     }
+    ],
+    "surface": "floor",
+    "speed": 1.0,
+    "stop_distance": 1.0,
+    "enabled": true
+   }
+  }
+ ],
+ "faction_relations": [
+  {
+   "from": "herois",
+   "to": "alvos",
+   "attitude": "hostile"
+  }
+ ],
+ "spatial_network": {
+  "nodes": [],
+  "links": []
+ },
+ "mechanics": {
+  "version": 2,
+  "body_templates": [
+   {
+    "id": "bala",
+    "tags": [
+     "projetil"
+    ],
+    "representation": "point",
+    "shape": {
+     "kind": "sphere",
+     "radius": 0.03
+    },
+    "mass_kg": 0.01,
+    "gravity_scale": 0.0,
+    "remove_on_impact": true,
+    "lifetime_ticks": 120,
+    "color": [
+     1,
+     0.9,
+     0.4
+    ]
+   }
+  ]
+ },
+ "influence": {
+  "version": 2,
+  "natures": [
+   "dano"
+  ],
+  "bars": [
+   {
+    "id": "vida",
+    "storage": {
+     "kind": "vitality"
+    }
+   }
+  ],
+  "profiles": [
+   {
+    "id": "ser",
+    "bars": [
+     "vida"
+    ],
+    "default_bar": "vida"
+   }
+  ],
+  "holders": [
+   {
+    "subject": {
+     "kind": "entity",
+     "id": "jogador"
+    },
+    "profile": "ser"
+   },
+   {
+    "subject": {
+     "kind": "entity",
+     "id": "corredor"
+    },
+    "profile": "ser"
+   },
+   {
+    "subject": {
+     "kind": "entity",
+     "id": "boneco1"
+    },
+    "profile": "ser"
+   },
+   {
+    "subject": {
+     "kind": "entity",
+     "id": "boneco2"
+    },
+    "profile": "ser"
+   },
+   {
+    "subject": {
+     "kind": "entity",
+     "id": "boneco3"
+    },
+    "profile": "ser"
+   }
+  ]
+ },
+ "programs": {
+  "version": 27,
+  "programs": [
+   {
+    "id": "tiro",
+    "range": 40,
+    "stages": [
+     {
+      "id": "s",
+      "select": {
+       "kind": "direction"
+      },
+      "carrier": {
+       "kind": "ray",
+       "range": 40,
+       "offset": [
+        0,
+        0.5,
+        0
+       ]
+      },
+      "effects": [
+       {
+        "kind": "influence",
+        "components": [
+         {
+          "natures": [
+           "dano"
+          ],
+          "polarity": "subtract",
+          "amount": {
+           "kind": "literal",
+           "value": 100
+          }
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "fuzil",
+    "range": 40,
+    "stages": [
+     {
+      "id": "s",
+      "select": {
+       "kind": "direction"
+      },
+      "carrier": {
+       "kind": "ray",
+       "range": 40,
+       "offset": [
+        0,
+        0.5,
+        0
+       ],
+       "penetration": {
+        "power": 800
+       }
+      },
+      "effects": [
+       {
+        "kind": "influence",
+        "components": [
+         {
+          "natures": [
+           "dano"
+          ],
+          "polarity": "subtract",
+          "amount": {
+           "kind": "product",
+           "terms": [
+            {
+             "kind": "literal",
+             "value": 100
+            },
+            {
+             "kind": "context",
+             "name": "penetration"
+            }
+           ]
+          }
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "pistola",
+    "range": 40,
+    "stages": [
+     {
+      "id": "s",
+      "select": {
+       "kind": "direction"
+      },
+      "carrier": {
+       "kind": "ray",
+       "range": 40,
+       "offset": [
+        0,
+        0.5,
+        0
+       ],
+       "penetration": {
+        "power": 100
+       }
+      },
+      "effects": [
+       {
+        "kind": "influence",
+        "components": [
+         {
+          "natures": [
+           "dano"
+          ],
+          "polarity": "subtract",
+          "amount": {
+           "kind": "product",
+           "terms": [
+            {
+             "kind": "literal",
+             "value": 100
+            },
+            {
+             "kind": "context",
+             "name": "penetration"
+            }
+           ]
+          }
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  ],
+  "grants": [
+   {
+    "entity": "jogador",
+    "programs": [
+     "tiro",
+     "fuzil",
+     "pistola"
+    ]
+   }
+  ],
+  "controls": [
+   {
+    "entity": "jogador",
+    "slots": [
+     "tiro",
+     "fuzil",
+     "pistola"
+    ]
+   }
+  ],
+  "lag_compensation": {
+   "max_ticks": 30
+  }
+ }
+}

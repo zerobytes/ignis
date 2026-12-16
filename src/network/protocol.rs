@@ -7,8 +7,9 @@ use subtle::ConstantTimeEq;
 /// host messages as CBOR and the owner's HUD and locomotion only on change.
 /// Version 13 adds the rigid poses of free aerodynamic bodies to frames.
 /// Version 14 adds loose earthwork grains to frames. Version 15 adds actor
-/// factions. Version 16 adds the live wind emitters.
-pub const VERSION: u16 = 16;
+/// factions. Version 16 adds the live wind emitters. Version 17 adds the
+/// tick a client was showing to its program operations (lag compensation).
+pub const VERSION: u16 = 17;
 pub const OPERATIONS: usize = 16;
 pub const RESULTS: usize = 64;
 pub const INPUT_TTL_MS: u64 = 250;
@@ -70,6 +71,10 @@ pub enum Intent {
         /// pressing it (a beam steered by the camera).
         #[serde(default)]
         steer: bool,
+        /// Protocol 17: the host tick the client was drawing when the player
+        /// pressed (lag compensation rewinds the actors its rays hit).
+        #[serde(default)]
+        seen: Option<u64>,
     },
 }
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, schemars::JsonSchema, PartialEq)]

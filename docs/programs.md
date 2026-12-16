@@ -1,4 +1,4 @@
-# Programas de habilidade — Marcos 2, 5 a 30 (cena 147, programas versão 26)
+# Programas de habilidade — Marcos 2, 5 a 31 (cena 147, programas versão 27)
 
 Este é o contrato implementado da camada L4 do [design de habilidades](design/abilities-architecture.md).
 Uma habilidade, um uso de item, um perigo ou uma interação são o mesmo objeto: um **programa**,
@@ -1761,6 +1761,56 @@ As tabelas ficam no runtime dos programas (checkpoint e replay).
 ganhou a classe tanque (postura com bloqueio de 50% e ameaça ×6, provocação) e as regras de
 ameaça para o chefe e os capitães. Com 600 clientes lutando por 2 minutos, o chefe mirou um tanque
 em todas as 29 amostras, a 47–59 ticks/s.
+
+## Tiro em rede — Marco 31 (versão 27)
+
+### Compensação de atraso
+
+O cliente desenha os outros alguns ticks atrás do quadro mais novo, e o host está ainda mais à
+frente. Sem compensação, quem mira no corredor que vê na tela erra. Com ela, o host faz o raio
+acertar os atores onde o atirador os via.
+
+- O documento ganha `lag_compensation {max_ticks}` (1..60). Com ele, o host guarda, a cada tick,
+  onde cada ator vivo está, pelos últimos `max_ticks`. As posições vão no runtime, então
+  checkpoint e replay veem o mesmo.
+- A ativação diz que tick o cliente mostrava: `seen_tick` em `programs {op:"activate"}` e
+  `seen` na operação de programa (protocolo 17). O cliente de rede preenche esse campo
+  sozinho, com o tick que está desenhando.
+- O host limita o tick à janela. Um raio dessa ativação acerta os atores pela caixa (o
+  `size`) onde estavam naquele tick, e o resto do mundo onde está agora. Um ator que morreu
+  desde então não é acertado.
+- A leitura de altura do acerto usa o centro do alvo naquele tick, então o tiro na cabeça
+  continua valendo.
+
+### Penetração
+
+O carregador `ray` ganha `penetration {power, default_density, max_hits}`. O raio atravessa o
+que acerta enquanto tem força e entrega uma vez por acerto.
+
+| Campo | Padrão | Conteúdo |
+|---|---|---|
+| `power` | — | Densidade de área que o raio atravessa, kg/m² (0..100000) |
+| `default_density` | 1000 | kg/m³ do que não tem `density` (personagens, paredes sem material) |
+| `max_hits` | 8 | Acertos entregues no máximo (1..16) |
+
+- Cada acerto custa a `density` da entidade × a espessura atravessada: 10 cm de madeira a
+  600 kg/m³ custam 60.
+- A espessura vem da forma real do colisor, até 20 m. A `density` de entidade agora vale também
+  em corpos fixos, onde é só o material.
+- A leitura `penetration` dá a fração da força que sobrou ao chegar no alvo (1 no primeiro
+  acerto e fora disso). O dano escala com ela, por exemplo `100 × penetration`.
+
+### Demo
+
+`scripts/make_combat_netshot.py` gera `examples/program-combat-netshot.scene.json` (um estande),
+e `python3 scripts/show_demo.py netshot` roda a demo.
+
+- O fuzil (800 kg/m²) atravessa a tábua e o primeiro boneco: 93 e 18 de dano.
+- A pistola (100 kg/m²) para no primeiro boneco (40) e não passa da chapa de aço. O fuzil passa
+  da chapa com metade da força (51).
+- Um cliente de rede real atirou quando desenhava o corredor (4 m/s) no meio da raia. Com a
+  compensação, acertou 8 de 8. Sem ela, errou 8 de 8: o host já tinha o corredor cerca de 0,46 m
+  à frente.
 
 ## MCP
 

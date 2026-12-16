@@ -417,6 +417,12 @@ impl Fighter {
             if d > reach.max(1.) { [to.x, to.y] } else { [0., 0.] }
         });
         let last = s.last_operation;
+        // What a drawing client would show now (it lags the newest frame).
+        let last_tick = s
+            .interpolation
+            .render_tick(now)
+            .map(|t| t.max(0.).round() as u64)
+            .or(s.replica.tick());
         drop(s);
         if let Some((slot, cooldown, heal, actor, life, point)) = choice {
             self.operation = self.operation.max(last) + 1;
@@ -432,6 +438,7 @@ impl Fighter {
                     view: None,
                     pointer: None,
                     steer: false,
+                    seen: last_tick,
                 },
             })?;
             self.casts += 1;

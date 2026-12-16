@@ -106,6 +106,9 @@ pub enum ContextName {
     CasterHealth,
     /// Programs version 24: the caster's speed, m/s (0 elsewhere).
     CasterSpeed,
+    /// Programs version 27: the share of a penetrating ray's power left when
+    /// it reached the target, 0..1 (1 for the first hit and elsewhere).
+    Penetration,
 }
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
@@ -130,16 +133,30 @@ pub struct EmitContext<'a> {
     /// Parameter set of the source that granted the program.
     pub params: Option<&'a BTreeMap<String, f64>>,
     /// Programs: caster distance, point distance, hit height, facing angle,
-    /// target health, caster health and caster speed (see `ContextName`).
+    /// target health, caster health, caster speed and penetration (see
+    /// `ContextName`).
     pub geometry: Geometry,
     /// Programs: the execution's random stream.
     pub rng: Option<&'a std::cell::Cell<u64>>,
 }
 
 /// Readings of a program delivery, in `ContextName` order from caster distance.
-pub type Geometry = [f64; 7];
+pub type Geometry = [f64; 8];
 /// The readings when there is no delivery (outside programs).
-pub const NO_GEOMETRY: Geometry = [0., 0., 0.5, 0., 1., 1., 0.];
+pub const NO_GEOMETRY: Geometry = [0., 0., 0.5, 0., 1., 1., 0., 1.];
+
+/// Whether a serialized document reads the version-27 penetration share.
+pub fn json_uses_penetration(v: &serde_json::Value) -> bool {
+    match v {
+        serde_json::Value::Object(m) => {
+            (m.get("kind").and_then(|k| k.as_str()) == Some("context")
+                && m.get("name").and_then(|k| k.as_str()) == Some("penetration"))
+                || m.values().any(json_uses_penetration)
+        }
+        serde_json::Value::Array(a) => a.iter().any(json_uses_penetration),
+        _ => false,
+    }
+}
 
 /// Whether a serialized document holds a version-24 reading anywhere.
 pub fn json_uses_state(v: &serde_json::Value) -> bool {
@@ -171,6 +188,7 @@ pub fn json_uses_rich(v: &serde_json::Value) -> bool {
                     ))
                 || m.values().any(json_uses_rich)
                 || json_uses_state(v)
+                || json_uses_penetration(v)
         }
         serde_json::Value::Array(a) => a.iter().any(json_uses_rich),
         _ => false,
@@ -292,6 +310,7 @@ impl Value {
                     ContextName::TargetHealth => cx.geometry[4],
                     ContextName::CasterHealth => cx.geometry[5],
                     ContextName::CasterSpeed => cx.geometry[6],
+                    ContextName::Penetration => cx.geometry[7],
                 }
             }
             Self::Attribute { name, of, default } => {

@@ -53,6 +53,9 @@ struct CompiledProgram {
     aims: Vec<Option<Arc<dyn pg::aim::AimOp>>>,
 }
 
+/// Version 27: a tick and where each live actor (slot) stood at its start.
+pub(crate) type RewindFrame = (u64, Vec<(u16, [f32; 3])>);
+
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 enum Request {
     Activate {
@@ -359,6 +362,10 @@ pub(crate) struct Runtime {
     /// Deaths seen when the threat tables were last cleaned.
     #[serde(default)]
     pub(crate) threat_deaths: u64,
+    /// Version 27: where each live actor stood at the start of recent ticks
+    /// (lag compensation), oldest first.
+    #[serde(default)]
+    pub(crate) rewind: std::collections::VecDeque<RewindFrame>,
     /// Version 22: view kick per actor, [pitch, yaw] in degrees, and the
     /// share kept each tick.
     #[serde(default)]
@@ -529,6 +536,8 @@ impl Runtime {
 /// The simulation as carriers see it.
 struct SimWorld<'a> {
     sim: &'a mut Simulation,
+    /// Version 27: the tick the shooter's client was showing, for rays.
+    rewind: Option<u64>,
 }
 impl World for SimWorld<'_> {
     fn tick(&self) -> u64 {
@@ -587,6 +596,17 @@ impl World for SimWorld<'_> {
             .map(|&slot| s.contact_names[slot].clone())
             .filter(|id| s.scene.entities.iter().any(|e| e.id == *id));
         Some((point, entity))
+    }
+    fn ray_hits(
+        &self,
+        from: Vec3,
+        direction: Vec3,
+        range: f32,
+        exclude: &str,
+        all: bool,
+    ) -> Vec<pg::registry::RayHit> {
+        self.sim
+            .program_ray_hits(from, direction, range, exclude, all, self.rewind)
     }
     fn throw(&mut self, spec: ThrowSpec<'_>) -> crate::model::Result<()> {
         use crate::mechanics::{Action, Anchor, Origin, ThrowRope};
@@ -883,12 +903,14 @@ impl Simulation {
                 aim,
                 view,
                 pointer,
+                seen_tick,
             } => {
                 let p = program_index(actor, program)?;
                 let inputs = pg::aim::Inputs {
                     view: *view,
                     pointer: *pointer,
                     direction: *direction,
+                    seen_tick: *seen_tick,
                 };
                 inputs.validate()?;
                 if self.actor_slot_by_id(actor).is_none() {
@@ -939,6 +961,7 @@ impl Simulation {
                     view: *view,
                     pointer: *pointer,
                     direction: *direction,
+                    seen_tick: None,
                 };
                 inputs.validate()?;
                 if target
@@ -1188,9 +1211,20 @@ impl Simulation {
     }
     /// Distances, hit height, facing angle, health and speed of a delivery
     /// on `target`.
-    fn delivery_geometry(&self, caster: &str, point: Vec3, target: Option<&str>) -> value::Geometry {
+    fn delivery_geometry(
+        &self,
+        caster: &str,
+        delivery: &Delivery,
+        target: Option<&str>,
+    ) -> value::Geometry {
+        let point = delivery.point;
         let mut g = self.caster_geometry(caster);
-        let Some(t) = target.and_then(|t| self.entity_position(t)) else {
+        g[7] = delivery.power.unwrap_or(1.);
+        // A rewound hit reads the target where the shooter saw it.
+        let seen = delivery
+            .center
+            .filter(|_| target.is_some() && target == delivery.targets.first().map(String::as_str));
+        let Some(t) = seen.or_else(|| target.and_then(|t| self.entity_position(t))) else {
             return g;
         };
         let from = self.entity_position(caster).unwrap_or(point);
@@ -1217,6 +1251,7 @@ impl Simulation {
         self.programs.stimulus_counts.clear();
         let tick = self.tick;
         let mut at = std::time::Instant::now();
+        self.record_rewind();
         self.step_statuses();
         self.step_kicks();
         self.step_forms();
@@ -1327,6 +1362,7 @@ impl Simulation {
                     mass: (e.mass > 0.).then_some(e.mass),
                     normal: e.normal.map(Vec3::from),
                     incoming: e.incoming.map(Vec3::from),
+                    ..Default::default()
                 };
                 self.deliver(run_id, delivery, true);
                 continue;
@@ -2416,7 +2452,8 @@ impl Simulation {
                 rng: Some(&rng),
             };
             let actor = e.actor.clone();
-            let mut world = SimWorld { sim: self };
+            let rewind = e.inputs.seen_tick;
+            let mut world = SimWorld { sim: self, rewind };
             carrier.launch(
                 &mut world,
                 &LaunchCx {
@@ -2535,7 +2572,7 @@ impl Simulation {
             let attributes = (caster_attributes.clone(), None::<BTreeMap<String, f64>>);
             let geometry = self.delivery_geometry(
                 &e.actor,
-                delivery.point,
+                &delivery,
                 delivery.targets.first().map(String::as_str),
             );
             let cx = self.value_context(
@@ -2565,8 +2602,7 @@ impl Simulation {
                             caster_attributes.clone(),
                             self.influence_attributes(&holder),
                         );
-                        let geometry =
-                            self.delivery_geometry(&e.actor, delivery.point, Some(target));
+                        let geometry = self.delivery_geometry(&e.actor, &delivery, Some(target));
                         let cx = self.value_context(
                             &attributes,
                             program_values,
@@ -2978,7 +3014,10 @@ impl Simulation {
             };
             let actor = self.programs.executions[ei].actor.clone();
             let candidates: Vec<(String, Vec3)> = {
-                let world = SimWorld { sim: self };
+                let world = SimWorld {
+                    sim: self,
+                    rewind: None,
+                };
                 world.actors()
             };
             let r = &self.programs.runs[ri];

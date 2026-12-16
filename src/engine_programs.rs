@@ -255,6 +255,7 @@ impl Engine {
             view: Some(crate::programs::aim::Ray::from_camera(&self.scene.camera)),
             pointer,
             direction,
+            seen_tick: None,
         };
         self.resolve_slot(actor, slot, release, target, point, inputs)
     }
@@ -375,6 +376,7 @@ impl Engine {
             aim,
             view: inputs.view,
             pointer: inputs.pointer,
+            seen_tick: inputs.seen_tick,
         }))
     }
 }
