@@ -418,7 +418,9 @@ impl Grid {
                         continue;
                     }
                     let relief = 0.66 + 0.30 * env.definition - 0.10 * env.smoothing;
-                    let shin = 0.08 + 0.92 * smooth((y - 89.) / 95.);
+                    // Let the tendon paths drive the lower shin as soon as
+                    // the envelope clears the ankle and foot supports.
+                    let shin = 0.08 + 0.92 * smooth((y - 65.) / (0.31 * tibia));
                     let neck_detail = 1. - 0.86 * smooth((y - 817.) / 39.);
                     let palm_detail = 1.
                         - 0.84
@@ -463,9 +465,6 @@ pub(super) fn landmarks(mesh: &mut Geometry, body: &Body, input: &Input) {
     let waist = waist_level(r.hip_ratio) * 1000.;
     let half = r.shoulder_ratio * 500.;
     let s = r.scale_m * 0.001;
-    let knee = body.at(body.supports[0].lower) * 1000.;
-
-    let (kx, ky) = (knee.x.abs(), knee.y);
     for v in &mut mesh.positions {
         let x = v[0].abs() / s;
         let y = v[1] / s;
@@ -476,11 +475,6 @@ pub(super) fn landmarks(mesh: &mut Geometry, body: &Body, input: &Input) {
             let ankle =
                 bell((y - level) / 10.) * bell((z - 11.) / 10.) * smooth((lateral.abs() - 7.) / 9.);
             v[0] += s * v[0].signum() * lateral.signum() * 2.2 * ankle;
-        }
-        if (y - ky).abs() < 68. && z < -27. {
-            let patella = bell((x - kx) / 14.) * bell((y - ky) / 18.);
-            let medial = bell((x - kx + 14.) / 14.) * bell((y - ky - 32.) / 20.);
-            v[2] -= s * smooth((-z - 27.) / 18.) * (5.2 * patella + 3.3 * medial);
         }
         if y < h - 98. || y > 862. || x > half * 1.12 {
             continue;

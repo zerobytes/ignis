@@ -595,7 +595,18 @@ fn foundation(grid: &mut Grid, body: &Body, env: &Envelope, recipe: &Recipe) {
                 let t = i as f32 / 20.;
                 let r = r0 + (r1 - r0) * t + env.thickness(zone);
                 let j = if i == 20 { b } else { a };
-                grid.oval(body.at(a).lerp(body.at(b), t), Vec3::splat(r), j);
+                let mut centre = body.at(a).lerp(body.at(b), t);
+                let mut radii = Vec3::splat(r);
+                if a == leg.upper || a == leg.lower {
+                    // Fill the space behind the patella between the condyles.
+                    // A sphere at the hinge also buried the patellar ligament.
+                    let distance = (centre.y - body.at(leg.lower).y).abs();
+                    let joint = 1. - sections::smooth(distance / (0.062 * recipe.bone_girth));
+                    centre.z += joint * 0.17 * r;
+                    radii.z *= 1. - 0.32 * joint;
+                    radii.x += joint * (0.024 * recipe.bone_girth + env.thickness(zone) - r);
+                }
+                grid.oval(centre, radii, j);
             }
         }
         grid.oval(

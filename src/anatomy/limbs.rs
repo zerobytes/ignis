@@ -34,8 +34,34 @@ impl Body {
         self.shape.shaft(upper, hip, neck, w, Vec3::ZERO);
         self.shape
             .shaft(upper, neck, knee, w, vec3(s, 0., -0.72) * w);
-        self.shape
-            .oval(lower, knee - Vec3::Z * w * 1.3, vec3(0.92, 1.14, 0.53) * w);
+        if h {
+            // Keep the bony width of the knee independent of muscle gain.
+            // The two condyles travel with the thigh, the plateau and
+            // patella with the lower leg in the current hinge abstraction.
+            for side in [-1., 1.] {
+                self.shape.oval(
+                    upper,
+                    knee + vec3(side * 0.94, 0.49, 0.16) * w,
+                    vec3(1.02, 1.12, 1.37) * w,
+                );
+            }
+            self.shape.oval(
+                lower,
+                knee + vec3(0., -0.86, 0.07) * w,
+                vec3(1.90, 0.68, 1.25) * w,
+            );
+            // Tibial tuberosity beneath the distal patellar ligament.
+            self.shape.oval(
+                lower,
+                knee.lerp(ankle, 0.135) - Vec3::Z * w * 0.92,
+                vec3(0.55, 0.93, 0.47) * w,
+            );
+            self.shape
+                .oval(lower, knee - Vec3::Z * w * 1.78, vec3(0.98, 1.07, 0.57) * w);
+        } else {
+            self.shape
+                .oval(lower, knee - Vec3::Z * w * 1.3, vec3(0.92, 1.14, 0.53) * w);
+        }
         self.shape
             .shaft(lower, knee, ankle, w * 0.93, Vec3::NEG_Z * w * 0.46);
         self.shape.shaft(

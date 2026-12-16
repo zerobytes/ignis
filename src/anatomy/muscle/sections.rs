@@ -263,7 +263,7 @@ impl Bundle {
             let mut wide = self.sheet.map_or(wide, |sheet| sheet.width(t));
             let mut depth = spindle;
             if let Some(shape) = &profile {
-                [wide, depth] = shape.radii(t, peak);
+                [wide, depth] = shape.radii(t, peak, edit.taper.unwrap_or([1.; 2]));
             }
             depth *= 1. + drive * 0.20 * free[i] * taper;
             if segmented {

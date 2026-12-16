@@ -127,7 +127,9 @@ Volume multipliers compose. The six builds request volume factors of
 0.55, 0.78, 1, 1.24, 1.52 and 1.89 in the order shown above. These are
 artistic presets. Per-bundle volume accepts 0.35 to 2.5. Aspect (0.65 to 1.55) trades width against depth while
 preserving the nominal area before anatomical constraints. Peak (0.25 to 0.75) shifts the belly along the path. Tendons set the
-length fractions (0.02 to 0.32 each) of the two tapered ends and their material transitions.
+length fractions of the two ends and their material transitions. Both
+fractions accept 0.02 to 0.32. The distal fraction can reach 0.50
+on the six guided ankle paths to account for the run across the foot.
 Contraction (0 to 1) redistributes the belly and elasticity (0 to 1) sets the fraction of
 sectional volume compensation. Fibre direction (−35° to 35°) changes the surface grain.
 `origin_m` and `insertion_m` offset the end points in bind axes in metres,
@@ -407,14 +409,30 @@ bundle's editable `peak` between 0.25 and 0.75. The same stations
 drive the dissection, contact supports, volume estimates and envelope
 inputs. The envelope can soften the resulting relief.
 
-The lateral and medial vasti reach maximum width at different levels.
-The quadriceps terminate around the patella using the skeleton's
-`bone_girth`. The patella still moves with the shin. The sartorius
+The optional `settings.edits.<id>.taper` pair controls how quickly each
+profile narrows away from its peak, towards the origin first and the
+insertion second. Each factor ranges from 0.5 to 2 with 1 as the default.
+For normalized distance d from the peak to the corresponding end and
+factor r, the profile is sampled at r d / (1 + (r − 1) d). Increasing r
+brings the narrower sections closer to the peak. This keeps the authored
+peak and attachment radii fixed. It changes bind volume, so use
+`detailed` to see the resulting measures. The parameter is accepted
+on the profiled leg and foot bundles only.
+
+The lateral vastus reaches its widest section higher and narrows
+sooner than the medial vastus. The quadriceps approach the
+[patellar borders](https://www.ncbi.nlm.nih.gov/books/NBK519534/)
+using the skeleton's `bone_girth`. A pair of femoral condyles and a
+tibial plateau provide support around the joint independently of
+muscle gain. The envelope takes the patella and medial relief from
+the underlying anatomy. The patella still moves with the shin. The sartorius
 crosses the thigh with clearance based on build, global volume and
 the thigh multiplier. The posterior thigh and calf paths
 narrow their spacing on lighter builds based on the regional volume
-before individual edits. The two gastrocnemius heads meet the Achilles
-sheet at different heights. The two heads keep distinct origins on
+before individual edits. The two gastrocnemius heads differ in
+sweep, length and location of maximum section. The medial belly
+extends lower in this default design, one of the forms described in
+[this study of calf variation](https://pubmed.ncbi.nlm.nih.gov/17708559/). The two heads keep distinct origins on
 the femur and overlap the proximal fan of the Achilles tendon. This
 approximates a shared insertion with separate editable meshes.
 
@@ -450,14 +468,14 @@ overall mass. All profile samples and offsets are authored for Ignis.
 
 For a bilateral study, start with `physiques.warrior` and use this
 `settings.edits` object. The first pair moves the medial mass up the
-thigh. The second increases the volume requested for the inner calf.
+thigh. The second makes the outer calf taper sooner towards the ankle.
 
 ```json
 {
   "vastus_medialis_left": {"peak": 0.53},
   "vastus_medialis_right": {"peak": 0.53},
-  "gastrocnemius_medial_left": {"volume": 1.30},
-  "gastrocnemius_medial_right": {"volume": 1.30}
+  "gastrocnemius_lateral_left": {"taper": [1.0, 1.7]},
+  "gastrocnemius_lateral_right": {"taper": [1.0, 1.7]}
 }
 ```
 

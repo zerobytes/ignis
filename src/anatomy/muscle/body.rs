@@ -571,13 +571,13 @@ impl Body {
             "patellar_ligament",
             Tendon,
             [
-                shin(0.016, 0., -1.73 * radius),
-                shin(0.042, 0., -1.74 * radius),
-                shin(0.097, 0., -1.51 * radius),
-                shin(0.135, 0., -1.08 * radius),
+                anchor(leg.lower, knee - (Vec3::Y * 0.82 + z * 1.97) * radius),
+                shin(0.069, 0., -1.77 * radius),
+                shin(0.115, 0., -1.54 * radius),
+                shin(0.142, 0., -1.26 * radius),
             ],
             x,
-            [0.0072, 0.0024],
+            [0.0062, 0.00165],
             0.41,
             [0.14, 0.14],
         );
@@ -600,15 +600,15 @@ impl Body {
             "fibularis_brevis",
             Pennate,
             [
-                shin(0.36, 0.017, 0.001),
-                shin(0.56, 0.016 + 0.009 * calf, 0.007),
-                shin(0.77, 0.014, 0.005),
+                shin(0.31, 0.016, 0.001),
+                shin(0.45, 0.014 + 0.008 * calf, 0.007),
+                shin(0.74, 0.011, 0.005),
                 foot(0.017, -0.025, -0.026),
             ],
             z,
-            [0.007, 0.005],
-            0.29,
-            [0.08, 0.32],
+            [0.0063, 0.0046],
+            0.26,
+            [0.08, 0.49],
         );
         a.out.last_mut().unwrap().ankle_guide =
             Some([shin(1.002, 0.017, 0.006), foot(0.020, -0.022, -0.006)]);
@@ -632,7 +632,7 @@ impl Body {
         // Converge onto the upper rim of the patella, which is carried
         // by the shin. The ligament continues separately to the tibia.
         let patella = 0.0106 * recipe.bone_girth;
-        let rim = |dx, dy| anchor(k, knee + (x * dx + y * dy - z * 1.54) * patella);
+        let rim = |dx, dy| anchor(k, knee + (x * dx + y * dy - z * 1.88) * patella);
         a.add(
             "rectus_femoris",
             Fusiform,
@@ -640,12 +640,12 @@ impl Body {
                 pelvis(0.018, 0.034, -0.021),
                 thigh(0.25, 0.010, -0.055),
                 thigh(0.69, 0.004, -0.056),
-                rim(0., 0.66),
+                rim(0., 0.91),
             ],
             x,
             [0.0195, 0.0155],
             0.46,
-            [0.10, 0.245],
+            [0.10, 0.28],
         );
         a.add(
             "vastus_intermedius",
@@ -654,7 +654,7 @@ impl Body {
                 thigh(0.17, 0.014, -0.012),
                 thigh(0.42, 0.015, -0.032),
                 thigh(0.69, 0.009, -0.030),
-                rim(0., 0.87),
+                rim(0., 1.),
             ],
             x,
             [0.021, 0.011],
@@ -666,14 +666,14 @@ impl Body {
             Pennate,
             [
                 thigh(0.065, 0.024, -0.004),
-                thigh(0.26, 0.050, -0.016),
-                thigh(0.76, 0.036, -0.033),
-                rim(0.87, 0.20),
+                thigh(0.235, 0.056, -0.016),
+                thigh(0.67, 0.031, -0.027),
+                rim(0.81, 0.52),
             ],
             z + x * 0.30,
-            [0.0195, 0.0125],
-            0.46,
-            [0.09, 0.195],
+            [0.020, 0.0135],
+            0.425,
+            [0.09, 0.285],
         );
         a.add(
             "vastus_medialis",
@@ -681,13 +681,13 @@ impl Body {
             [
                 thigh(0.18, 0.003, -0.013),
                 thigh(0.47, -0.012, -0.029),
-                thigh(0.82, -0.037, -0.047),
-                rim(-0.88, 0.05),
+                thigh(0.79, -0.039, -0.039),
+                rim(-0.87, 0.27),
             ],
             z - x * 0.43,
-            [0.016, 0.013],
-            0.71,
-            [0.095, 0.10],
+            [0.0155, 0.0125],
+            0.69,
+            [0.095, 0.14],
         );
         a.add(
             "tensor_fasciae_latae",
@@ -709,7 +709,7 @@ impl Body {
             [
                 pelvis(0.026, 0.042, 0.002),
                 thigh(0.24, 0.058, 0.004),
-                thigh(0.74, 0.032, 0.006),
+                thigh(0.74, 0.026, 0.006),
                 shin(0.083, 0.016, 0.),
             ],
             z,
@@ -726,12 +726,12 @@ impl Body {
             Parallel,
             [
                 pelvis(0.024, 0.045, -0.016),
-                thigh(0.22, 0.002, -0.095 - 0.026 * clearance),
-                thigh(0.59, -0.069 - 0.021 * clearance, -0.046 - 0.013 * clearance),
+                thigh(0.22, 0.002, -0.084 - 0.022 * clearance),
+                thigh(0.59, -0.062 - 0.015 * clearance, -0.044 - 0.009 * clearance),
                 shin(0.087, -0.016, -0.003),
             ],
             x - z * 0.24,
-            [0.0065, 0.0034],
+            [0.0056, 0.0028],
             0.40,
             [0.055, 0.25],
         );
@@ -757,7 +757,7 @@ impl Body {
             [
                 pelvis(-hip.x.abs() * 0.76, -0.03, -0.023),
                 thigh(0.37, -0.044, -0.005),
-                thigh(0.79, -0.034, 0.022),
+                thigh(0.79, -0.029, 0.019),
                 shin(0.085, -0.016, -0.002),
             ],
             z,
@@ -788,7 +788,7 @@ impl Body {
                         d * 0.030 * hamstring_span + 0.003,
                         depth * (0.44 + 0.28 * hamstring_span),
                     ),
-                    shin(0.066, d.signum() * 0.014, 0.008),
+                    shin(0.066, d.signum() * 0.017, 0.008),
                 ],
                 x,
                 [0.014, 0.015],
@@ -817,23 +817,31 @@ impl Body {
         // The lower bound leaves space for the bones and deep soleus.
         let spread = 0.020 * calf;
         let depth = 0.031 + 0.019 * calf;
-        for (id, d, peak, length, radius) in [
-            ("gastrocnemius_medial", -1., 0.605, 0.64, 0.0155),
-            ("gastrocnemius_lateral", 1., 0.57, 0.575, 0.0135),
+        for (id, d, peak, length, radius, sweep, distal) in [
+            ("gastrocnemius_medial", -1., 0.605, 0.625, 0.016, 0.46, 0.20),
+            (
+                "gastrocnemius_lateral",
+                1.,
+                0.485,
+                0.54,
+                0.0135,
+                0.335,
+                0.235,
+            ),
         ] {
             a.add(
                 id,
                 Pennate,
                 [
                     thigh(0.958, 0.002 + d * 0.009, 0.014),
-                    shin(0.15, 0.004 + d * spread * 0.69, depth - 0.005),
-                    shin(0.425, d * spread * 1.09, depth + 0.009),
-                    shin(length, d * 0.004, 0.026),
+                    shin(0.13, 0.002 + d * spread * 0.87, depth - 0.002),
+                    shin(sweep, d * spread * 1.14, depth + 0.005),
+                    shin(length, d * 0.004, 0.028),
                 ],
                 x,
                 [radius, 0.014],
                 peak,
-                [0.135, 0.19],
+                [0.125, distal],
             );
         }
         a.add(
@@ -841,20 +849,20 @@ impl Body {
             Pennate,
             [
                 shin(0.10, 0.006, 0.009),
-                shin(0.30, 0.004, 0.027),
-                shin(0.54, -0.002, 0.020),
-                shin(0.77, 0., 0.015),
+                shin(0.31, 0.002, 0.027),
+                shin(0.56, -0.008, 0.021),
+                shin(0.785, 0., 0.016),
             ],
             x,
-            [0.024, 0.011],
-            0.37,
-            [0.09, 0.23],
+            [0.023, 0.011],
+            0.39,
+            [0.09, 0.29],
         );
         a.add(
             "achilles",
             Tendon,
             [
-                shin(0.425, 0., 0.034),
+                shin(0.395, 0., 0.034),
                 shin(0.60, 0., 0.025 + 0.009 * calf),
                 // Approach the back of the shin before turning out
                 // into the posterior surface of the heel.
@@ -877,19 +885,19 @@ impl Body {
             "extensor_hallucis",
             Fusiform,
             [
-                shin(0.28, 0.014, -0.008),
-                shin(0.46, 0.013, -0.019),
+                shin(0.235, 0.014, -0.008),
+                shin(0.405, 0.013, -0.019),
                 shin(0.79, 0.006, -0.012),
                 hallux,
             ],
             x,
             [0.0048, 0.005],
-            0.35,
-            [0.09, 0.32],
+            0.285,
+            [0.09, 0.49],
         );
         a.out.last_mut().unwrap().ankle_guide =
             Some([shin(1.005, 0.002, -0.016), foot(-0.003, -0.007, -0.023)]);
-        for (id, origin, belly, distal, guide, exit, tip, radii, peak) in [
+        for (id, origin, belly, distal, guide, exit, tip, radii, peak, tendon) in [
             (
                 "tibialis_anterior",
                 [0.010, -0.009],
@@ -899,18 +907,20 @@ impl Body {
                 foot(-0.010, -0.011, -0.024),
                 foot(-0.014, -0.019, -0.033),
                 [0.0084, 0.009],
-                0.265,
+                0.25,
+                0.435,
             ),
             (
                 "fibularis_longus",
                 [0.015, 0.002],
-                [0.035, 0.007],
-                [0.016, 0.007],
+                [0.034, 0.007],
+                [0.011, 0.006],
                 shin(1.018, 0.017, 0.011),
                 foot(0.022, -0.031, -0.011),
                 foot(-0.012, -0.023, -0.035),
                 [0.0068, 0.008],
                 0.25,
+                0.47,
             ),
             (
                 "extensor_digitorum_longus",
@@ -921,7 +931,8 @@ impl Body {
                 foot(0.008, -0.008, -0.023),
                 extensor_fan,
                 [0.0055, 0.007],
-                0.31,
+                0.26,
+                0.44,
             ),
             (
                 "tibialis_posterior",
@@ -932,7 +943,8 @@ impl Body {
                 foot(-0.017, -0.024, -0.003),
                 foot(-0.012, -0.021, -0.023),
                 [0.0065, 0.008],
-                0.31,
+                0.275,
+                0.415,
             ),
         ] {
             a.add(
@@ -947,7 +959,7 @@ impl Body {
                 x,
                 radii,
                 peak,
-                [0.085, 0.32],
+                [0.085, tendon],
             );
             a.out.last_mut().unwrap().ankle_guide = Some([guide, exit]);
         }

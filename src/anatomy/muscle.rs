@@ -169,7 +169,10 @@ struct Edit {
     aspect: Option<f32>,
     /// Longitudinal position of the belly, 0.25..0.75.
     peak: Option<f32>,
-    /// Proximal/distal tendon fractions, each 0.02..0.32.
+    /// Proximal and distal falloff of a profiled leg bundle. Each 0.5..2,
+    /// with larger values narrowing the section sooner away from the peak.
+    taper: Option<[f32; 2]>,
+    /// Proximal/distal tendon fractions, 0.02..0.32 (up to 0.5 distally across the ankle).
     tendons: Option<[f32; 2]>,
     /// Fraction of longitudinal change compensated by cross section.
     elasticity: Option<f32>,
@@ -198,10 +201,10 @@ impl Edit {
             }
         }
         if self
-            .tendons
-            .is_some_and(|t| t.iter().any(|x| !(0.02..=0.32).contains(x)))
+            .taper
+            .is_some_and(|v| v.iter().any(|x| !(0.5..=2.).contains(x)))
         {
-            return Err(invalid("Tendon fractions must be in 0.02..0.32"));
+            return Err(invalid("Taper factors must be in 0.5..2"));
         }
         if [self.origin_m, self.insertion_m]
             .into_iter()
@@ -305,14 +308,34 @@ impl Settings {
                 )));
             }
         }
-        for id in self.edits.keys().chain(&self.only) {
-            if !bundles.iter().any(|b| &b.id == id)
-                || !self.only.is_empty() && !self.only.contains(id)
-            {
+        for id in &self.only {
+            if !bundles.iter().any(|b| &b.id == id) {
                 return Err(invalid(format!("Unknown or excluded muscle bundle {id}")));
             }
         }
         for (id, e) in &self.edits {
+            let bundle = bundles
+                .iter()
+                .find(|b| &b.id == id)
+                .filter(|_| self.only.is_empty() || self.only.contains(id))
+                .ok_or_else(|| invalid(format!("Unknown or excluded muscle bundle {id}")))?;
+            if e.taper.is_some() && bundle.leg_profile().is_none() {
+                return Err(invalid(format!(
+                    "Taper requires a profiled leg bundle: {id}"
+                )));
+            }
+            if let Some([proximal, distal]) = e.tendons {
+                let limit = if bundle.ankle_guide.is_some() {
+                    0.5
+                } else {
+                    0.32
+                };
+                if !(0.02..=0.32).contains(&proximal) || !(0.02..=limit).contains(&distal) {
+                    return Err(invalid(format!(
+                        "Tendon fractions for {id} must be in 0.02..0.32 proximally and 0.02..{limit} distally"
+                    )));
+                }
+            }
             if e.intersections.is_some() || e.bellies.is_some() {
                 if !id.starts_with("rectus_abdominis_") {
                     return Err(invalid(

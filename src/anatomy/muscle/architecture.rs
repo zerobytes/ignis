@@ -160,12 +160,16 @@ pub(super) struct Profile {
 }
 
 impl Profile {
-    pub(super) fn radii(&self, t: f32, peak: f32) -> [f32; 2] {
-        let u = if t <= peak {
-            0.5 * t / peak
+    pub(super) fn radii(&self, t: f32, peak: f32, taper: [f32; 2]) -> [f32; 2] {
+        // Remap distance from the belly independently on each side.
+        // This positive rational map fixes the peak and both attachments
+        // and cannot fold or overshoot the profile between them.
+        let (distance, rate, direction) = if t <= peak {
+            ((peak - t) / peak, taper[0], -1.)
         } else {
-            0.5 + 0.5 * (t - peak) / (1. - peak)
+            ((t - peak) / (1. - peak), taper[1], 1.)
         };
+        let u = 0.5 + direction * 0.5 * distance * rate / (1. + distance * (rate - 1.));
         [sample(self.width, u), sample(self.depth, u)]
     }
 }
@@ -177,20 +181,20 @@ impl Bundle {
         }
         let (width, depth) = match self.id.rsplit_once('_')?.0 {
             // Broad central tendon, high lateral sweep and low medial bulge.
-            "rectus_femoris" => ([0.23, 0.82, 1., 0.70, 0.36], [0.17, 0.79, 1., 0.64, 0.14]),
-            "vastus_intermedius" => ([0.33, 0.9, 1., 0.84, 0.39], [0.24, 0.71, 1., 0.73, 0.15]),
-            "vastus_lateralis" => ([0.30, 0.89, 1., 0.80, 0.17], [0.28, 0.74, 1., 0.81, 0.25]),
-            "vastus_medialis" => ([0.13, 0.55, 1., 0.83, 0.16], [0.11, 0.39, 1., 0.85, 0.23]),
-            "sartorius" => ([0.53, 0.91, 1., 0.79, 0.32], [0.28, 0.81, 1., 0.71, 0.23]),
+            "rectus_femoris" => ([0.23, 0.85, 1., 0.61, 0.31], [0.17, 0.81, 1., 0.44, 0.085]),
+            "vastus_intermedius" => ([0.33, 0.9, 1., 0.64, 0.33], [0.24, 0.71, 1., 0.48, 0.11]),
+            "vastus_lateralis" => ([0.30, 0.91, 1., 0.59, 0.13], [0.28, 0.86, 1., 0.51, 0.12]),
+            "vastus_medialis" => ([0.13, 0.48, 1., 0.71, 0.15], [0.11, 0.35, 1., 0.66, 0.12]),
+            "sartorius" => ([0.53, 0.91, 1., 0.62, 0.27], [0.28, 0.81, 1., 0.55, 0.18]),
             "adductor_longus" => ([0.25, 0.72, 1., 0.81, 0.32], [0.19, 0.78, 1., 0.56, 0.15]),
             "adductor_magnus" => ([0.22, 0.76, 1., 0.68, 0.12], [0.27, 0.9, 1., 0.65, 0.18]),
             "biceps_femoris" => ([0.18, 0.79, 1., 0.66, 0.14], [0.13, 0.67, 1., 0.61, 0.18]),
             "semitendinosus" => ([0.26, 0.9, 1., 0.64, 0.14], [0.18, 0.82, 1., 0.60, 0.14]),
             "semimembranosus" => ([0.25, 0.7, 1., 0.86, 0.17], [0.11, 0.56, 1., 0.78, 0.15]),
             "patellar_ligament" => ([0.78, 1., 1., 0.78, 0.56], [0.37, 0.8, 1., 0.86, 0.33]),
-            "gastrocnemius_medial" => ([0.31, 0.66, 1., 0.89, 0.32], [0.15, 0.61, 1., 0.83, 0.10]),
-            "gastrocnemius_lateral" => ([0.29, 0.64, 1., 0.86, 0.35], [0.17, 0.62, 1., 0.76, 0.10]),
-            "soleus" => ([0.37, 0.85, 1., 0.62, 0.13], [0.21, 0.79, 1., 0.61, 0.12]),
+            "gastrocnemius_medial" => ([0.24, 0.68, 1., 0.77, 0.29], [0.13, 0.65, 1., 0.63, 0.08]),
+            "gastrocnemius_lateral" => ([0.26, 0.78, 1., 0.63, 0.32], [0.14, 0.71, 1., 0.54, 0.09]),
+            "soleus" => ([0.33, 0.83, 1., 0.53, 0.12], [0.21, 0.77, 1., 0.46, 0.10]),
             "achilles" => ([0.94, 1., 0.72, 0.35, 0.28], [0.40, 0.73, 1., 0.88, 0.61]),
             "abductor_hallucis" | "abductor_digiti_minimi" | "flexor_digitorum_brevis" => {
                 ([0.46, 0.89, 1., 0.65, 0.19], [0.35, 0.81, 1., 0.56, 0.18])
@@ -201,12 +205,12 @@ impl Bundle {
                 ([0.48, 0.81, 1., 0.78, 0.38], [0.55, 0.92, 1., 0.72, 0.30])
             }
             // The long tendons emerge at different heights above the ankle.
-            "tibialis_anterior" => ([0.31, 0.84, 1., 0.34, 0.11], [0.28, 0.75, 1., 0.29, 0.09]),
-            "tibialis_posterior" => ([0.26, 0.8, 1., 0.33, 0.12], [0.22, 0.77, 1., 0.28, 0.10]),
-            "fibularis_longus" => ([0.38, 0.88, 1., 0.31, 0.11], [0.31, 0.73, 1., 0.26, 0.10]),
-            "fibularis_brevis" => ([0.21, 0.71, 1., 0.34, 0.12], [0.17, 0.76, 1., 0.29, 0.10]),
+            "tibialis_anterior" => ([0.26, 0.88, 1., 0.23, 0.11], [0.22, 0.84, 1., 0.18, 0.09]),
+            "tibialis_posterior" => ([0.23, 0.8, 1., 0.24, 0.12], [0.20, 0.77, 1., 0.19, 0.10]),
+            "fibularis_longus" => ([0.25, 0.89, 1., 0.21, 0.11], [0.22, 0.81, 1., 0.16, 0.10]),
+            "fibularis_brevis" => ([0.21, 0.78, 1., 0.23, 0.12], [0.17, 0.76, 1., 0.19, 0.10]),
             "extensor_hallucis" | "extensor_digitorum_longus" => {
-                ([0.22, 0.72, 1., 0.30, 0.16], [0.32, 0.83, 1., 0.25, 0.12])
+                ([0.22, 0.77, 1., 0.22, 0.16], [0.27, 0.83, 1., 0.17, 0.12])
             }
             _ => return None,
         };
