@@ -139,6 +139,9 @@ pub struct Frame {
     /// the host holds.
     pub grains: Arc<Vec<Grain>>,
     pub omitted_grains: u32,
+    /// Live wind emitters (protocol 16), sent whole when they differ from
+    /// the baseline.
+    pub emitters: Arc<Vec<crate::wind::emitters::Live>>,
     /// Earthwork chunks that differ from the content's document; sent on
     /// their own reliable stream, not in the snapshot bytes.
     pub ground: Arc<crate::earthwork::mirror::Shared>,
@@ -279,6 +282,11 @@ impl Frame {
             Some(p) if *p.wind == wind => p.wind.clone(),
             _ => Arc::new(wind),
         };
+        let emitters = &engine.simulation.wind.emitters.live;
+        let emitters = match previous {
+            Some(p) if *p.emitters == *emitters => p.emitters.clone(),
+            _ => Arc::new(emitters.clone()),
+        };
         let (grains, omitted_grains) = engine.simulation.grain_views(MAX_GRAINS);
         let grains = match previous {
             Some(p) if *p.grains == grains => p.grains.clone(),
@@ -288,6 +296,7 @@ impl Frame {
             avatars,
             world,
             wind,
+            emitters,
             grains,
             omitted_grains,
             tick: engine.simulation.tick,
@@ -572,6 +581,18 @@ impl Frame {
             out.push(g.kind);
             out.push(g.moisture);
         }
+        // Protocol 16: wind emitters as CBOR when they changed (always in a
+        // full frame); 0 keeps the client's.
+        if baseline.is_some_and(|b| *b.emitters == *self.emitters) {
+            out.push(0);
+        } else {
+            let mut bytes = Vec::new();
+            ciborium::ser::into_writer(&*self.emitters, &mut bytes)
+                .map_err(|e| invalid(format!("Wind emitter encode: {e}")))?;
+            out.push(1);
+            var(&mut out, bytes.len() as u64);
+            out.extend(bytes);
+        }
         if out.len() > MAX_FRAME_BYTES {
             return Err(invalid("Replica frame exceeds capacity"));
         }
@@ -711,6 +732,7 @@ pub struct Replica {
     wind: BTreeMap<u32, WindPose>,
     grains: Vec<Grain>,
     omitted_grains: u32,
+    emitters: Arc<Vec<crate::wind::emitters::Live>>,
 }
 impl Replica {
     pub fn new(world: u64) -> Self {
@@ -725,7 +747,13 @@ impl Replica {
             wind: BTreeMap::new(),
             grains: Vec::new(),
             omitted_grains: 0,
+            emitters: Arc::default(),
         }
+    }
+    /// Protocol 16: the host's live wind emitters (a new `Arc` when they
+    /// change).
+    pub fn emitters(&self) -> &Arc<Vec<crate::wind::emitters::Live>> {
+        &self.emitters
     }
     /// Protocol 14: the loose earthwork grains of the last frame, and how
     /// many more the host held.
@@ -1207,6 +1235,21 @@ impl Replica {
                 moisture,
             });
         }
+        let emitters = match r.byte()? {
+            0 if !full => None,
+            1 => {
+                let length = usize::try_from(r.var()?)
+                    .ok()
+                    .filter(|n| *n <= MAX_FRAME_BYTES)
+                    .ok_or_else(|| invalid("Wind emitter length"))?;
+                let live: Vec<crate::wind::emitters::Live> =
+                    ciborium::de::from_reader(r.bytes(length)?)
+                        .map_err(|e| invalid(format!("Wind emitter decode: {e}")))?;
+                crate::wind::emitters::State { live: live.clone() }.validate()?;
+                Some(live)
+            }
+            _ => return Err(invalid("Wind emitter flag")),
+        };
         if r.at != bytes.len()
             || resulting > MAX_OBJECTS
             || actor_count > crate::targeting::MAX_ACTORS
@@ -1228,6 +1271,9 @@ impl Replica {
             self.wind.clear();
         }
         self.wind.extend(wind.into_iter().map(|w| (w.instance, w)));
+        if let Some(live) = emitters {
+            self.emitters = Arc::new(live);
+        }
         self.grains = grains;
         self.omitted_grains = omitted_grains;
         self.avatars = avatars;

@@ -250,6 +250,16 @@ impl CompiledField {
     pub fn is_calm(&self) -> bool {
         self.source.is_calm() && self.emitters.live.is_empty()
     }
+    /// Emitter rows for the shared GPU wind (see `emitters::Compiled::shader_rows`).
+    pub fn shader_emitters(
+        &self,
+        seconds: f64,
+        camera: DVec3,
+        place: impl Fn(DVec3) -> DVec3,
+        turn: impl Fn(DVec3) -> DVec3,
+    ) -> (Vec<super::emitters::ShaderRow>, u32) {
+        self.emitters.shader_rows(seconds, camera, place, turn)
+    }
     /// Upper bound of the emitters' added speed, m/s.
     pub fn emitter_peak(&self) -> f64 {
         self.emitters.peak()
@@ -337,8 +347,12 @@ impl FieldSnapshot<'_> {
     pub fn sample(&self, x: DVec3) -> DVec3 {
         self.sample_field(x) + self.field.emitters.sample(&self.emitters, x)
     }
-    /// The authored field alone, without runtime emitters (for consumers
-    /// that evaluate the emitters themselves at finer detail).
+    /// Without the emitters whose bit is set in `skip` (a consumer that
+    /// evaluates those itself at finer detail, like the GPU grid).
+    pub fn sample_except(&self, x: DVec3, skip: u32) -> DVec3 {
+        self.sample_field(x) + self.field.emitters.sample_except(&self.emitters, x, skip)
+    }
+    /// The authored field alone, without runtime emitters.
     pub fn sample_field(&self, x: DVec3) -> DVec3 {
         let mut flow = self.mean;
         for (m, phase) in self.field.modes.iter().zip(&self.phases) {

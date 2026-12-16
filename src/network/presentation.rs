@@ -49,7 +49,14 @@ pub fn update(
         .ok_or_else(|| invalid("Remote baseline is not ready"))?;
     frame.camera = camera.unwrap_or(&content.camera).clone();
     frame.light = content.light.clone();
+    // Protocol 16: the host's emitters ride on the content's field.
+    let emitters = state.replica.emitters();
     let wind = state.wind.clone().map(|field| {
+        let field = if emitters.is_empty() {
+            field
+        } else {
+            std::sync::Arc::new(field.with_emitters(emitters.as_ref().clone()))
+        };
         crate::wind::grid::Source::local(
             field,
             tick as f64 * f64::from(crate::model::FIXED_DT),

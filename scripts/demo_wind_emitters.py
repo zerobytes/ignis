@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Gameplay wind emitters over MCP: a leaf blower, a shock wave from a
-program, and a smoke ring that carries smoke.
+program, a landing craft's downwash, a walker's wake and a smoke ring that
+carries smoke.
 
 Checks that
 - a jet anchored to an entity clears the settled leaves of wind-leaves in
@@ -9,6 +10,10 @@ Checks that
   portable save keeps it, and the replay (emit recorded) matches;
 - a program `wind` effect (pulse at the delivery point) pushes leaves
   outward from where it lands;
+- a downward jet that spreads on the ground (downwash) finds the floor and
+  pushes the leaves under it outward along the floor;
+- a wake on a walking player drags air behind it and pushes it aside, and
+  stops while the player stands;
 - a vortex ring is divergence-free, blows forward through its hole, travels,
   and moves an opted-in smoke plume while a plume without the wind module
   stays put.
@@ -137,6 +142,77 @@ def main():
         assert report['pulse']['mean_radial_gain_m'] > 0.5 and report['pulse']['outward'] > len(gains) // 2, report['pulse']
         assert report['pulse']['emitters_after'] == 0, report['pulse']
         report['checks'].append('program wind effect: a pulse at the delivery point pushes leaves outward, then ends')
+
+        # -------------------------------------------------------- downwash
+        c.call('load_scene', path='examples/wind-leaves.scene.json')
+        document = wind(op='inspect')['document']
+        document['field'] = {}
+        wind(op='replace', document=document)
+        c.call('edit_scene', edits=[{'op': 'upsert', 'entity': {
+            'id': 'craft', 'name': 'craft', 'color': [0.7, 0.7, 0.75],
+            'transform': {'position': [0.3, 4., 0.2], 'size': [2., 0.6, 3.]}}}])
+        # Arrows sit one metre over the camera target: aim it under the floor
+        # so they show the spread along the ground.
+        c.call('set_camera', camera={'position': [7., 8., 11.], 'target': [0.3, -0.7, 0.2], 'fov_degrees': 50})
+        c.call('step', ticks=240)
+        settled = bodies()
+        wind(op='emit', emitter={'id': 'downwash', 'fade_seconds': 0.5,
+                                 'anchor': {'kind': 'entity', 'entity': 'craft', 'offset': [0., -0.4, 0.],
+                                            'direction': [0., -1., 0.]},
+                                 'shape': {'kind': 'jet', 'speed': 22., 'nozzle_radius': 1.2, 'spread_degrees': 10.,
+                                           'range': 12., 'radial_falloff': 1.5, 'axial_falloff': 0.5,
+                                           'ground': {'reach': 10., 'thickness': 0.6}}})
+        hit = wind(op='inspect')['emitters'][0]['ground']
+        assert hit and abs(hit['point'][1]) < 0.05 and hit['normal'][1] > 0.99, hit
+        t = c.call('inspect')['tick'] / 60. + 1.
+        spread = wind(op='sample', positions=[[0.3 + r, 0.15, 0.2] for r in (0.5, 2., 4., 8., 11.)],
+                      time_seconds=t)['velocity_mps']
+        c.call('step', ticks=120)
+        c.call('set_debug_view', wind=True)
+        capture('downwash')
+        c.call('set_debug_view', wind=False)
+        blown = bodies()
+        flat = lambda p: math.hypot(p[0] - 0.3, p[2] - 0.2)
+        gains = [flat(b['position']) - flat(a['position']) for a, b in zip(settled, blown)]
+        report['downwash'] = {'ground': hit, 'radial_mps_at': dict(zip(['0.5', '2', '4', '8', '11'], [v[0] for v in spread])),
+                              'mean_radial_gain_m': sum(gains) / len(gains), 'outward': sum(g > 0.2 for g in gains)}
+        assert spread[1][0] > 2. and spread[2][0] > 1. and spread[4] == [0., 0., 0.], report['downwash']
+        assert report['downwash']['mean_radial_gain_m'] > 0.5, report['downwash']
+        report['checks'].append('downwash finds the floor and spreads the leaves outward along it')
+
+        # ------------------------------------------------------------ wake
+        c.call('load_scene', path='examples/wind-leaves.scene.json')
+        document = wind(op='inspect')['document']
+        document['field'] = {}
+        wind(op='replace', document=document)
+        c.call('edit_scene', edits=[{'op': 'upsert', 'entity': {
+            'id': 'player', 'name': 'player', 'color': [1, 0.5, 0.08], 'body': 'player',
+            'transform': {'position': [-7., 0.85, 0.], 'size': [0.7, 1.6, 0.7]}}}])
+        c.call('step', ticks=60)
+        wind(op='emit', emitter={'id': 'wake', 'fade_seconds': 0.1,
+                                 'anchor': {'kind': 'entity', 'entity': 'player'},
+                                 'shape': {'kind': 'wake', 'length': 4., 'radius': 1.8, 'drag': 1., 'push': 1.}})
+
+        def behind():
+            live = wind(op='inspect')['emitters'][0]
+            o = live['origin']
+            t = c.call('inspect')['tick'] / 60.
+            v = wind(op='sample', positions=[[o[0] - 1., 0.1, 0.], [o[0] - 1., 0.1, 1.], [o[0] + 3., 0.1, 0.]],
+                     time_seconds=t)['velocity_mps']
+            return live['velocity'], v
+        c.call('set_input', input={'x': 1, 'z': 0})
+        c.call('step', ticks=90)
+        moving, air = behind()
+        capture('wake')
+        c.call('set_input', input={'x': 0, 'z': 0})
+        c.call('step', ticks=30)
+        standing, still = behind()
+        report['wake'] = {'anchor_velocity': moving, 'behind_mps': air[0], 'beside_mps': air[1], 'ahead_mps': air[2],
+                          'standing_velocity': standing, 'standing_behind_mps': still[0]}
+        speed = math.hypot(*moving)
+        assert speed > 2. and air[0][0] > 0.4 * speed and air[1][2] > 0.1 * speed, report['wake']
+        assert air[2] == [0., 0., 0.] and still[0] == [0., 0., 0.], report['wake']
+        report['checks'].append('a wake drags air behind a walking player and pushes it aside; none while it stands')
 
         # ------------------------------------------------------ smoke ring
         c.call('generate', recipe={'seed': 7, 'width': 24, 'depth': 20, 'obstacles': 0})

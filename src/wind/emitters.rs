@@ -402,14 +402,144 @@ impl Compiled {
         self.live.iter().map(|l| l.emitter.peak()).sum()
     }
     pub fn sample(&self, now: &[Now; MAX_EMITTERS], x: DVec3) -> DVec3 {
+        self.sample_except(now, x, 0)
+    }
+    /// Without the emitters whose bit is set in `skip`.
+    pub fn sample_except(&self, now: &[Now; MAX_EMITTERS], x: DVec3, skip: u32) -> DVec3 {
         let mut flow = DVec3::ZERO;
-        for (l, n) in self.live.iter().zip(now) {
-            if n.envelope > 0. {
+        for (i, (l, n)) in self.live.iter().zip(now).enumerate() {
+            if n.envelope > 0. && skip & (1 << i) == 0 {
                 flow += sample(l, n, x) * n.envelope;
             }
         }
         flow
     }
+    /// Rows for `render_wind.wgsl` at `seconds`: the active emitters nearest
+    /// `camera` (field coordinates), at most `SHADER_EMITTERS`, mapped to the
+    /// render frame by `place` (positions) and `turn` (directions), and the
+    /// mask of the emitters they cover.
+    pub fn shader_rows(
+        &self,
+        seconds: f64,
+        camera: DVec3,
+        place: impl Fn(DVec3) -> DVec3,
+        turn: impl Fn(DVec3) -> DVec3,
+    ) -> (Vec<ShaderRow>, u32) {
+        let mut active: Vec<(f64, usize, Now)> = self
+            .live
+            .iter()
+            .enumerate()
+            .filter_map(|(i, l)| {
+                let n = l.now(seconds);
+                (n.envelope > 0.).then(|| (n.center.distance_squared(camera), i, n))
+            })
+            .collect();
+        active.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        active.truncate(SHADER_EMITTERS);
+        let mut mask = 0;
+        let rows = active
+            .into_iter()
+            .map(|(_, i, n)| {
+                mask |= 1 << i;
+                let l = &self.live[i];
+                let f = |v: DVec3, w: f64| [v.x as f32, v.y as f32, v.z as f32, w as f32];
+                let center = f(place(n.center), n.envelope);
+                let axis = turn(DVec3::from_array(l.direction));
+                let mut row = ShaderRow {
+                    center,
+                    ..Default::default()
+                };
+                match &l.emitter.shape {
+                    Shape::Jet {
+                        speed,
+                        nozzle_radius,
+                        spread_degrees,
+                        range,
+                        radial_falloff,
+                        axial_falloff,
+                        ground,
+                    } => {
+                        row.axis = f(axis, 0.);
+                        row.a = [
+                            *speed as f32,
+                            *nozzle_radius as f32,
+                            spread_degrees.to_radians().tan() as f32,
+                            *range as f32,
+                        ];
+                        row.b = [*radial_falloff as f32, *axial_falloff as f32, 0., 0.];
+                        if let (Some(g), Some(h)) = (ground, l.ground) {
+                            row.b[2] = g.thickness as f32;
+                            row.b[3] = g.reach as f32;
+                            row.c = f(place(DVec3::from_array(h.point)), 0.);
+                            row.d = f(turn(DVec3::from_array(h.normal)), 0.);
+                        }
+                    }
+                    Shape::Pulse {
+                        peak_speed,
+                        thickness,
+                        form,
+                        ..
+                    } => {
+                        let kind = match form {
+                            PulseForm::Sphere => 1.,
+                            PulseForm::Ring => 2.,
+                        };
+                        row.axis = f(axis, kind);
+                        row.a = [*peak_speed as f32, n.front as f32, *thickness as f32, 0.];
+                    }
+                    Shape::Ring {
+                        ring_radius,
+                        core_radius,
+                        peak_speed,
+                        ..
+                    } => {
+                        row.axis = f(axis, 3.);
+                        row.a = [
+                            *ring_radius as f32,
+                            *core_radius as f32,
+                            ring_constant(*ring_radius, *core_radius, *peak_speed) as f32,
+                            0.,
+                        ];
+                    }
+                    Shape::Wake {
+                        length,
+                        radius,
+                        drag,
+                        push,
+                    } => {
+                        row.axis = f(axis, 4.);
+                        row.a = [*length as f32, *radius as f32, *drag as f32, *push as f32];
+                        row.b = f(turn(DVec3::from_array(l.velocity)), 0.);
+                    }
+                }
+                row
+            })
+            .collect();
+        (rows, mask)
+    }
+}
+
+/// Emitters the shared GPU wind evaluates per sample (`render_wind.wgsl`).
+pub const SHADER_EMITTERS: usize = 16;
+
+/// One emitter as `render_wind.wgsl` reads it, in the render frame.
+/// `center.w` is the envelope; `axis.w` the kind (0 jet, 1 pulse sphere,
+/// 2 pulse ring, 3 vortex ring, 4 wake).
+#[repr(C)]
+#[derive(Clone, Copy, Default, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct ShaderRow {
+    pub center: [f32; 4],
+    pub axis: [f32; 4],
+    pub a: [f32; 4],
+    pub b: [f32; 4],
+    pub c: [f32; 4],
+    pub d: [f32; 4],
+}
+
+/// The vortex ring's stream function scale for a core swirl of `peak`.
+fn ring_constant(ring_radius: f64, core_radius: f64, peak: f64) -> f64 {
+    let t_core = (1. - (core_radius / (2. * ring_radius)).powi(2)).powi(2);
+    peak * core_radius / t_core
 }
 
 /// A unit vector across `axis`.
@@ -544,8 +674,7 @@ fn sample(l: &Live, n: &Now, x: DVec3) -> DVec3 {
             let w = phi * t;
             // dw/dq divided by q, finite at the core.
             let wq = phi_q * t + phi * t_q;
-            let t_core = (1. - (core / reach).powi(2)).powi(2);
-            let c = peak_speed * core / t_core;
+            let c = ring_constant(big, core, *peak_speed);
             let radial = -c * (rho / big) * wq * z;
             let up = c / big * (2. * w + rho * (rho - big) * wq);
             let e = if rho > 1e-9 { flat / rho } else { across(axis) };
