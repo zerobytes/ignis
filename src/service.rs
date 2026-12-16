@@ -1051,6 +1051,11 @@ impl Service {
                         view,
                         pointer,
                         steer: *steer,
+                        // The tick drawn now: what the player aimed at.
+                        seen: state
+                            .interpolation
+                            .render_tick(std::time::Instant::now())
+                            .map(|t| t.max(0.).round() as u64),
                     },
                 )?;
                 drop(state);

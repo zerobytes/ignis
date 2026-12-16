@@ -66,6 +66,24 @@ pub struct Delivery {
     /// Impacts: surface normal and the body's travel direction.
     pub normal: Option<Vec3>,
     pub incoming: Option<Vec3>,
+    /// Version 27: where the first target's centre was when it was hit (a
+    /// rewound actor), for the hit-height and distance readings.
+    pub center: Option<Vec3>,
+    /// Version 27: share of a penetrating ray's power left at this hit.
+    pub power: Option<f64>,
+}
+
+/// One surface a ray crosses.
+#[derive(Clone, Debug)]
+pub struct RayHit {
+    pub point: Vec3,
+    /// Metres of it the ray crosses (to the far side, bounded).
+    pub thickness: f32,
+    pub entity: Option<String>,
+    /// kg/m³ when the entity has a density.
+    pub density: Option<f32>,
+    /// The entity's centre when hit (rewound for lag compensation).
+    pub center: Option<Vec3>,
 }
 
 /// What carriers may ask of the world.
@@ -84,6 +102,29 @@ pub trait World {
         range: f32,
         exclude: &str,
     ) -> Option<(Vec3, Option<String>)>;
+    /// The surfaces a ray crosses, nearest first: the first only unless
+    /// `all`. Hosts with lag compensation hit actors where the shooter saw
+    /// them.
+    fn ray_hits(
+        &self,
+        from: Vec3,
+        direction: Vec3,
+        range: f32,
+        exclude: &str,
+        all: bool,
+    ) -> Vec<RayHit> {
+        let _ = all;
+        self.raycast(from, direction, range, exclude)
+            .map(|(point, entity)| RayHit {
+                point,
+                thickness: 0.,
+                entity,
+                density: None,
+                center: None,
+            })
+            .into_iter()
+            .collect()
+    }
     fn throw(&mut self, spec: ThrowSpec<'_>) -> Result<()>;
     /// Spawn an assembly instance `id` and optionally tether one part to the
     /// caster; returns the part body IDs, the tethered one first.
@@ -609,6 +650,8 @@ struct RayParams {
     range: f32,
     #[serde(default)]
     offset: [f32; 3],
+    #[serde(default)]
+    penetration: Option<super::Penetration>,
 }
 struct RayKind;
 struct Ray(RayParams);
@@ -617,8 +660,15 @@ impl CarrierKind for RayKind {
         let p: RayParams = parse(params, "Ray carrier")?;
         if !bounded(p.range, 0.01, super::MAX_RANGE)
             || !p.offset.iter().all(|v| bounded(*v, -10., 10.))
+            || p.penetration.as_ref().is_some_and(|n| {
+                !bounded(n.power, 0., 100_000.)
+                    || !bounded(n.default_density, 1., 30_000.)
+                    || !(1..=16).contains(&n.max_hits)
+            })
         {
-            return Err(invalid("Ray carrier: range0.01..2000m, offset ±10m"));
+            return Err(invalid(
+                "Ray carrier: range0.01..2000m, offset ±10m; penetration power0..100000 kg/m², default_density1..30000 kg/m³, max_hits1..16",
+            ));
         }
         Ok(Arc::new(Ray(p)))
     }
@@ -629,16 +679,35 @@ impl CarrierOp for Ray {
             world.position(cx.caster).unwrap_or(cx.selection.point) + Vec3::from(self.0.offset)
         });
         let dir = cx.selection.direction;
-        let deliveries = match world.raycast(from, dir, self.0.range, cx.caster) {
-            Some((point, hit)) => vec![Delivery {
-                point,
+        let pen = self.0.penetration.as_ref();
+        let hits = world.ray_hits(from, dir, self.0.range, cx.caster, pen.is_some());
+        let mut deliveries = Vec::new();
+        // Power left, kg/m²: each hit costs its density times the thickness
+        // crossed; the ray stops in what drains it.
+        let mut left = pen.map_or(0., |n| n.power);
+        for hit in hits {
+            let share = pen.map(|n| {
+                if n.power > 0. {
+                    f64::from(left / n.power)
+                } else {
+                    1.
+                }
+            });
+            deliveries.push(Delivery {
+                point: hit.point,
                 direction: dir,
-                targets: hit.into_iter().collect(),
-                magnitude: f64::from(point.distance(from)),
+                targets: hit.entity.into_iter().collect(),
+                magnitude: f64::from(hit.point.distance(from)),
+                center: hit.center,
+                power: share,
                 ..Default::default()
-            }],
-            None => vec![],
-        };
+            });
+            let Some(n) = pen else { break };
+            left -= hit.density.unwrap_or(n.default_density) * hit.thickness;
+            if left <= 0. || deliveries.len() >= usize::from(n.max_hits) {
+                break;
+            }
+        }
         Ok(Launched {
             deliveries,
             bodies: vec![],

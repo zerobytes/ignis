@@ -354,6 +354,7 @@ impl Authority {
             view,
             pointer,
             steer,
+            seen,
         } = operation.intent;
         if !engine.simulation.actors.matches(s.actor, s.reference) {
             return Err(Rejection::Unavailable);
@@ -371,6 +372,7 @@ impl Authority {
             view,
             pointer,
             direction,
+            seen_tick: seen,
         };
         let op = if steer {
             let program = engine
