@@ -7,6 +7,7 @@ pub(crate) mod anatomy;
 pub(crate) mod fixed_materials;
 pub(crate) mod gpu_timing;
 pub mod object_impostor;
+pub(crate) mod plant_foliage;
 pub(crate) mod plant_impostor;
 
 pub(crate) fn shader_source() -> String {
@@ -579,6 +580,7 @@ pub struct Renderer {
     generated_lods: Option<crate::horizon_lod::generated::Selector>,
     object_impostor: Option<object_impostor::State>,
     plant_impostors: Option<plant_impostor::State>,
+    plant_foliage: Option<plant_foliage::State>,
     plant_materials: [crate::materials::Material; 2],
     depth_layout: wgpu::BindGroupLayout,
     shadow_pipeline: wgpu::RenderPipeline,
@@ -1269,6 +1271,7 @@ impl Renderer {
             generated_lods: Some(Default::default()),
             object_impostor: None,
             plant_impostors: None,
+            plant_foliage: None,
             plant_materials: plant_impostor::materials(),
             depth_layout,
             shadow_pipeline,
@@ -1559,7 +1562,7 @@ impl Renderer {
     }
     pub fn info(&self) -> serde_json::Value {
         let info = self.adapter.get_info();
-        serde_json::json!({"camera_depth":self.camera_depth,"name":info.name,"backend":format!("{:?}",info.backend),"device_type":format!("{:?}",info.device_type),"environment_preparation":self.environment.stats(),"distant_selection":self.distant.stats,"mesh_lods":self.distant.lods.stats,"plant_representations":self.plant_representations.as_ref().map(|p|&p.stats),"generated_lods":self.generated_lods.as_ref().map(|g|&g.stats),"generic_lod":self.generic_lod.as_ref().map(|g|&g.stats),"instancing":self.instanced.stats,"collective_lod":self.collective.as_ref().map(|g|&g.stats),"object_impostor":self.object_impostor_info(),"plant_images":self.plant_impostors.as_ref().map(|p|&p.stats),"planet_grass":self.planet_grass.as_ref().map(|(_,_,g)|&g.stats),"visibility":self.visibility.stats,"occlusion":self.instanced.occlusion.stats,"regional_visibility":self.instanced.regions.stats,"device_limits":{"max_buffer_bytes":self.device.limits().max_buffer_size,"max_material_binding_bytes":self.device.limits().max_storage_buffer_binding_size},"selection_outline":self.outline.info(),"atmospheric_edges":self.atmosphere_edges.info(),"screen_occlusion":self.screen_occlusion.info(),"world_ambient":self.world_ambient.stats,"transparency":self.transparency.info(),"particles":self.particles.inspect(),"shadow_cache":{"enabled":self.shadow_cache_enabled,"eligible":self.shadow_cache_eligible,"renders":self.shadow_renders,"hits":self.shadow_cache_hits,"dynamic_passes":self.shadow_dynamic_passes,"extra_depth_bytes":self.shadow_static.as_ref().map_or(0,|(size,_)|u64::from(*size)*u64::from(*size)*4)},"procedural_materials":{"storage_bytes":self.procedural_buffer.size(),"texture_bytes":self.fixed_materials.bytes,"texture_uploads":self.fixed_materials.uploads,"uploads":self.procedural_uploads,"materials":self.material_source.iter().filter(|m|m.procedural.is_some()).count()}})
+        serde_json::json!({"camera_depth":self.camera_depth,"name":info.name,"backend":format!("{:?}",info.backend),"device_type":format!("{:?}",info.device_type),"environment_preparation":self.environment.stats(),"distant_selection":self.distant.stats,"mesh_lods":self.distant.lods.stats,"plant_representations":self.plant_representations.as_ref().map(|p|&p.stats),"generated_lods":self.generated_lods.as_ref().map(|g|&g.stats),"generic_lod":self.generic_lod.as_ref().map(|g|&g.stats),"instancing":self.instanced.stats,"collective_lod":self.collective.as_ref().map(|g|&g.stats),"object_impostor":self.object_impostor_info(),"plant_images":self.plant_impostors.as_ref().map(|p|&p.stats),"plant_foliage":self.plant_foliage.as_ref().map(|p|&p.stats),"planet_grass":self.planet_grass.as_ref().map(|(_,_,g)|&g.stats),"visibility":self.visibility.stats,"occlusion":self.instanced.occlusion.stats,"regional_visibility":self.instanced.regions.stats,"device_limits":{"max_buffer_bytes":self.device.limits().max_buffer_size,"max_material_binding_bytes":self.device.limits().max_storage_buffer_binding_size},"selection_outline":self.outline.info(),"atmospheric_edges":self.atmosphere_edges.info(),"screen_occlusion":self.screen_occlusion.info(),"world_ambient":self.world_ambient.stats,"transparency":self.transparency.info(),"particles":self.particles.inspect(),"shadow_cache":{"enabled":self.shadow_cache_enabled,"eligible":self.shadow_cache_eligible,"renders":self.shadow_renders,"hits":self.shadow_cache_hits,"dynamic_passes":self.shadow_dynamic_passes,"extra_depth_bytes":self.shadow_static.as_ref().map_or(0,|(size,_)|u64::from(*size)*u64::from(*size)*4)},"procedural_materials":{"storage_bytes":self.procedural_buffer.size(),"texture_bytes":self.fixed_materials.bytes,"texture_uploads":self.fixed_materials.uploads,"uploads":self.procedural_uploads,"materials":self.material_source.iter().filter(|m|m.procedural.is_some()).count()}})
     }
     pub fn draw(
         &mut self,
@@ -1584,6 +1587,21 @@ impl Renderer {
                     images.update(&self.device, &self.queue, plants.packs(), &plants.far)?;
                 } else {
                     images.clear();
+                }
+            }
+            if matches!(prepared, Ok(true)) && !plants.near.is_empty() && self.plant_foliage.is_none() {
+                self.plant_foliage = Some(plant_foliage::State::new(
+                    &self.device,
+                    self.scene_format,
+                    &self.pipeline.get_bind_group_layout(0),
+                    &self.shadow_pipeline.get_bind_group_layout(0),
+                ));
+            }
+            if let Some(leaves) = &mut self.plant_foliage {
+                if matches!(prepared, Ok(true)) {
+                    leaves.update(&self.device, &self.queue, plants.packs(), &plants.near)?;
+                } else {
+                    leaves.clear();
                 }
             }
             // Cached shadows keep whichever level a tree had when they were drawn;
@@ -1909,7 +1927,10 @@ impl Renderer {
                     .then_some(self.plant_materials.iter())
                     .into_iter()
                     .flatten(),
-            );
+            )
+            .chain(self.plant_foliage.iter().flat_map(|f| f.materials().iter()));
+        let foliage_material = plant_material
+            + if self.plant_impostors.is_some() { self.plant_materials.len() as u32 } else { 0 };
         if self.material_cache.is_none()
             || self.material_source.len() != all_materials.clone().count()
             || !self
@@ -2012,6 +2033,16 @@ impl Renderer {
                 self.material_cache = Some(material_table);
             }
             self.material_source.clone_from(selected_materials);
+        }
+        if let Some(leaves) = &mut self.plant_foliage {
+            leaves.set_view(
+                &self.device,
+                &self.queue,
+                foliage_material,
+                plain_vp,
+                Vec3::from(camera.position),
+                height as f32 / (2. * (camera.fov_degrees.to_radians() * 0.5).tan()),
+            );
         }
         if let Some(images) = &self.plant_impostors {
             images.set_view(
@@ -2462,6 +2493,9 @@ impl Renderer {
         if let Some(timer) = &mut self.gpu_timing {
             timer.reset();
         }
+        if let Some(leaves) = &self.plant_foliage {
+            leaves.select(&mut encoder);
+        }
         for field in self
             .surface_field
             .iter()
@@ -2627,6 +2661,9 @@ impl Renderer {
             );
             if let Some(images) = &self.plant_impostors {
                 images.draw(&mut pass, &self.bind_group, reverse);
+            }
+            if let Some(leaves) = &self.plant_foliage {
+                leaves.draw(&mut pass, &self.bind_group, reverse);
             }
             if let Some(field) = &self.surface_field {
                 field.draw(&mut pass, &self.bind_group, false);
@@ -2824,6 +2861,11 @@ impl Renderer {
             && let Some(images) = &self.plant_impostors
         {
             images.draw_shadow(&mut pass, &self.shadow_bind_group);
+        }
+        if !matches!(phase, ShadowPhase::Dynamic)
+            && let Some(leaves) = &self.plant_foliage
+        {
+            leaves.draw_shadow(&mut pass, &self.shadow_bind_group);
         }
         if matches!(phase, ShadowPhase::Complete) {
             if let Some(field) = &self.surface_field {

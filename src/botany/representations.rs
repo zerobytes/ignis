@@ -8,8 +8,8 @@ use glam::{Quat, Vec3};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, sync::Arc};
 mod selection;
-pub(crate) use selection::{FarPlant, Selector};
-const MAGIC: &[u8; 8] = b"IGPLANT5";
+pub(crate) use selection::{FarPlant, NearPlant, Selector};
+const MAGIC: &[u8; 8] = b"IGPLANT6";
 pub const MAX_BYTES: usize = 512 * 1024 * 1024;
 /// A package's optional near level (`levels[2]`) serves plants up to this
 /// multiple of the geometric level's maximum diameter; larger draws the source.
@@ -25,6 +25,172 @@ pub struct Group {
     pub organ: String,
     pub leaves: usize,
     pub parent: Option<String>,
+}
+/// A leaf geometry the species draws once (`bake::foliage_templates`): the
+/// asset holding it and where each of its copies goes on the plant.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Foliage {
+    pub asset: usize,
+    /// Position and scale, then rotation (quaternion xyzw), per copy.
+    pub placements: Arc<Vec<[f32; 8]>>,
+    /// The same geometry seen across its two long planes, for copies a few
+    /// pixels long.
+    pub card: FoliageCard,
+}
+/// A leaf geometry as two crossed cards: its silhouette on the plane of its
+/// length and normal (top half of the image) and on the plane of its length
+/// and side (bottom half). Each texel holds the octahedral normal (RG) and
+/// coverage (A) of the geometry under it.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct FoliageCard {
+    /// Length, normal and side extents the image spans, in the geometry's
+    /// units: x low/high, y low/high, z low/high.
+    pub extent: [f32; 6],
+    /// RGBA8, `FOLIAGE_CARD_PX` square, mips finest first down to 8 px.
+    #[serde(with = "bytes")]
+    pub texels: Arc<Vec<u8>>,
+}
+pub const FOLIAGE_CARD_PX: u32 = 128;
+pub const FOLIAGE_CARD_MIPS: u32 = 5;
+impl FoliageCard {
+    pub fn mip_bytes() -> impl Iterator<Item = usize> {
+        (0..FOLIAGE_CARD_MIPS).map(|m| ((FOLIAGE_CARD_PX >> m) as usize).pow(2) * 4)
+    }
+    fn valid(&self) -> bool {
+        self.texels.len() == Self::mip_bytes().sum::<usize>()
+            && self.extent.iter().all(|v| v.is_finite())
+            && self.extent.chunks(2).all(|r| r[1] > r[0])
+    }
+}
+fn octahedral(n: Vec3) -> [f32; 2] {
+    let p = n / (n.x.abs() + n.y.abs() + n.z.abs()).max(1e-6);
+    let (x, z) = if p.y < 0. {
+        ((1. - p.z.abs()) * p.x.signum(), (1. - p.x.abs()) * p.z.signum())
+    } else {
+        (p.x, p.z)
+    };
+    [x * 0.5 + 0.5, z * 0.5 + 0.5]
+}
+fn unoctahedral(e: [f32; 2]) -> Vec3 {
+    let (x, z) = (e[0] * 2. - 1., e[1] * 2. - 1.);
+    let mut n = Vec3::new(x, 1. - x.abs() - z.abs(), z);
+    let t = (-n.y).max(0.);
+    n.x += if n.x >= 0. { -t } else { t };
+    n.z += if n.z >= 0. { -t } else { t };
+    n.normalize_or(Vec3::Y)
+}
+/// Rasterize a leaf geometry onto its two cards, four by four samples a texel.
+pub fn foliage_card(g: &meshes::Geometry, normals: &[[f32; 3]]) -> FoliageCard {
+    let px = FOLIAGE_CARD_PX as usize;
+    let half = px / 2;
+    let mut lo = Vec3::splat(f32::INFINITY);
+    let mut hi = -lo;
+    for v in &g.positions {
+        lo = lo.min(Vec3::from(*v));
+        hi = hi.max(Vec3::from(*v));
+    }
+    let pad = (hi - lo).max_element() * 0.02 + 1e-4;
+    let (lo, hi) = (lo - pad, hi + pad);
+    // Per texel: covered samples, and the normal sum.
+    let mut covered = vec![0u32; px * px];
+    let mut normal = vec![Vec3::ZERO; px * px];
+    const SS: usize = 4;
+    for (plane, (axis, facing)) in [(1usize, Vec3::Z), (2usize, Vec3::Y)].into_iter().enumerate() {
+        let to = |v: Vec3| -> [f32; 2] {
+            [
+                (v.x - lo.x) / (hi.x - lo.x) * (px * SS) as f32,
+                (v[axis] - lo[axis]) / (hi[axis] - lo[axis]) * (half * SS) as f32,
+            ]
+        };
+        let mut seen = vec![false; px * SS * half * SS];
+        for t in &g.triangles {
+            let [a, b, c] = t.map(|i| to(Vec3::from(g.positions[i as usize])));
+            let n = t
+                .iter()
+                .map(|i| Vec3::from(normals[*i as usize]))
+                .sum::<Vec3>()
+                .normalize_or(facing);
+            let n = if n.dot(facing) < 0. { -n } else { n };
+            let area = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+            if area.abs() < 1e-9 {
+                continue;
+            }
+            let x0 = a[0].min(b[0]).min(c[0]).floor().max(0.) as usize;
+            let x1 = (a[0].max(b[0]).max(c[0]).ceil() as usize).min(px * SS);
+            let y0 = a[1].min(b[1]).min(c[1]).floor().max(0.) as usize;
+            let y1 = (a[1].max(b[1]).max(c[1]).ceil() as usize).min(half * SS);
+            let edge = |p: [f32; 2], q: [f32; 2], x: f32, y: f32| (q[0] - p[0]) * (y - p[1]) - (q[1] - p[1]) * (x - p[0]);
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
+                    let w = [edge(b, c, fx, fy), edge(c, a, fx, fy), edge(a, b, fx, fy)];
+                    if !(w.iter().all(|w| *w * area >= 0.)) {
+                        continue;
+                    }
+                    let s = y * px * SS + x;
+                    let texel = (plane * half + y / SS) * px + x / SS;
+                    normal[texel] += n;
+                    if !seen[s] {
+                        seen[s] = true;
+                        covered[texel] += 1;
+                    }
+                }
+            }
+        }
+    }
+    let mut level: Vec<[f32; 4]> = covered
+        .iter()
+        .zip(&normal)
+        .map(|(c, n)| {
+            let e = octahedral(n.normalize_or(Vec3::Y));
+            [e[0], e[1], 0., *c as f32 / (SS * SS) as f32]
+        })
+        .collect();
+    let coverage = |l: &[[f32; 4]], scale: f32| l.iter().filter(|t| t[3] * scale >= 0.5).count() as f32 / l.len() as f32;
+    // The share of the card the geometry truly covers: needles narrower
+    // than a texel cover it partly, and every mip's cut-off keeps that share.
+    let target = level.iter().map(|t| t[3]).sum::<f32>() / level.len() as f32;
+    let mut texels = vec![];
+    for m in 0..FOLIAGE_CARD_MIPS {
+        let side = px >> m;
+        if m > 0 {
+            let prev = side * 2;
+            let mut next = vec![[0f32; 4]; side * side];
+            for y in 0..side {
+                for x in 0..side {
+                    let mut n = Vec3::ZERO;
+                    let mut a = 0.;
+                    for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                        let t = level[(y * 2 + dy) * prev + x * 2 + dx];
+                        n += unoctahedral([t[0], t[1]]) * t[3].max(1e-3);
+                        a += t[3] * 0.25;
+                    }
+                    let e = octahedral(n.normalize_or(Vec3::Y));
+                    next[y * side + x] = [e[0], e[1], 0., a];
+                }
+            }
+            level = next;
+        }
+        // Thin needles average to faint alpha: scale each mip so the share of
+        // texels passing the cut-off is the share truly covered.
+        let (mut low, mut high) = (0.25f32, 16f32);
+        for _ in 0..24 {
+            let mid = (low * high).sqrt();
+            if coverage(&level, mid) < target {
+                low = mid;
+            } else {
+                high = mid;
+            }
+        }
+        let scale = high;
+        texels.extend(level.iter().flat_map(|t| {
+            [t[0], t[1], t[2], (t[3] * scale).min(1.)].map(|v| (v.clamp(0., 1.) * 255. + 0.5) as u8)
+        }));
+    }
+    FoliageCard {
+        extent: [lo.x, hi.x, lo.y, hi.y, lo.z, hi.z],
+        texels: Arc::new(texels),
+    }
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Asset {
@@ -117,6 +283,10 @@ pub struct Pack {
     pub impostor: Option<Impostor>,
     pub limits_px: [f32; 4],
     pub warnings: Vec<String>,
+    /// Leaf geometries copied over the plant in place of source part
+    /// `foliage_part` at every geometry level the renderer draws up close.
+    pub foliage: Vec<Foliage>,
+    pub foliage_part: Option<usize>,
     #[serde(skip)]
     pub preview: Option<u8>,
     #[serde(skip)]
@@ -156,20 +326,28 @@ impl Pack {
         self.validate()
     }
     pub fn validate(&self) -> Result<()> {
-        if !super::identifier(&self.prefix)
-            || self.version != 4
-            || self.source.is_empty()
-            || self.source.len() > 256
-            || self.prefix.len() > 64
-            || !Vec3::from(self.center).is_finite()
-            || !self.radius.is_finite()
-            || self.radius <= 0.
-            || !(2..=3).contains(&self.levels.len())
-            || self.assets.len() > 512
-            || self.materials.len() > 512
-            || self.impostor.as_ref().is_some_and(|i| !i.valid())
-        {
-            return Err(invalid("Invalid plant render package"));
+        if self.version != 5 {
+            return Err(invalid("Plant render package version is not 5"));
+        }
+        if self.impostor.as_ref().is_some_and(|i| !i.valid()) {
+            return Err(invalid("Invalid plant render package image"));
+        }
+        if !super::identifier(&self.prefix) || self.prefix.len() > 64 {
+            return Err(invalid(format!("Invalid plant render package prefix {}", self.prefix)));
+        }
+        if self.source.is_empty() || self.source.len() > 256 {
+            return Err(invalid(format!("Invalid plant render package sources: {}", self.source.len())));
+        }
+        if !Vec3::from(self.center).is_finite() || !self.radius.is_finite() || self.radius <= 0. {
+            return Err(invalid("Invalid plant render package bounds"));
+        }
+        if !(2..=3).contains(&self.levels.len()) || self.assets.len() > 512 || self.materials.len() > 512 {
+            return Err(invalid(format!(
+                "Invalid plant render package size: {} levels, {} assets, {} materials",
+                self.levels.len(),
+                self.assets.len(),
+                self.materials.len()
+            )));
         }
         if self.limits_px.iter().any(|p| !p.is_finite() || *p <= 0.)
             || self.limits_px.windows(2).any(|w| w[0] <= w[1])
@@ -227,10 +405,28 @@ impl Pack {
         {
             return Err(invalid("Invalid plant representation references"));
         }
+        if self.foliage_part.is_some_and(|p| p >= self.source.len())
+            || self.foliage_part.is_some() == self.foliage.is_empty()
+            || self.foliage.len() > 64
+            || self.foliage.iter().any(|f| {
+                f.asset >= self.assets.len()
+                    || !f.card.valid()
+                    || f.placements.is_empty()
+                    || f.placements.len() > 1 << 21
+                    || f.placements.iter().any(|c| {
+                        c.iter().any(|v| !v.is_finite())
+                            || c[3] <= 0.
+                            || (Vec3::new(c[0], c[1], c[2]) - Vec3::from(self.center)).length() > self.radius * 1.01
+                            || (glam::Vec4::from_slice(&c[4..]).length() - 1.).abs() > 1e-3
+                    })
+            })
+        {
+            return Err(invalid("Invalid plant foliage copies"));
+        }
         Ok(())
     }
     pub fn inspect(&self) -> serde_json::Value {
-        serde_json::json!({"prefix":self.prefix,"format":"IGPLANT4","automatic":true,"groups":self.groups.len(),"source_triangles":self.source_triangles,"geometric_lod_triangles":self.levels[0].iter().map(|i|self.assets[*i].geometry.triangles.len()).sum::<usize>(),"card_triangles":self.levels[1].iter().map(|i|self.assets[*i].geometry.triangles.len()).sum::<usize>(),"near_triangles":self.levels.get(2).map(|l|l.iter().map(|i|self.assets[*i].geometry.triangles.len()).sum::<usize>()),"near_maximum_diameter_px":self.limits_px[0]*NEAR_FACTOR,"impostor":self.impostor.as_ref().map(|i|serde_json::json!({"layout":"hemi_octahedral","frames":u32::from(i.grid).pow(2),"frame_px":i.frame_px,"cropped_frames":true,"atlas_px":i.atlas_px(),"mips":i.mips,"bytes":i.albedo.len()+i.surface.len()})),"maximum_diameter_px":self.limits_px,"texture_sample_bytes":self.materials.iter().filter_map(|m|m.procedural.as_ref()?.fixed.as_ref()).map(|f|f.samples.len()*std::mem::size_of::<materials::recipe::Sample>()).sum::<usize>(),"preview":self.preview,"warnings":self.warnings,"physics":"source_unchanged","image_error_is_certified":false})
+        serde_json::json!({"prefix":self.prefix,"format":"IGPLANT6","automatic":true,"groups":self.groups.len(),"source_triangles":self.source_triangles,"geometric_lod_triangles":self.levels[0].iter().map(|i|self.assets[*i].geometry.triangles.len()).sum::<usize>(),"card_triangles":self.levels[1].iter().map(|i|self.assets[*i].geometry.triangles.len()).sum::<usize>(),"near_triangles":self.levels.get(2).map(|l|l.iter().map(|i|self.assets[*i].geometry.triangles.len()).sum::<usize>()),"near_maximum_diameter_px":self.limits_px[0]*NEAR_FACTOR,"impostor":self.impostor.as_ref().map(|i|serde_json::json!({"layout":"hemi_octahedral","frames":u32::from(i.grid).pow(2),"frame_px":i.frame_px,"cropped_frames":true,"atlas_px":i.atlas_px(),"mips":i.mips,"bytes":i.albedo.len()+i.surface.len()})),"maximum_diameter_px":self.limits_px,"texture_sample_bytes":self.materials.iter().filter_map(|m|m.procedural.as_ref()?.fixed.as_ref()).map(|f|f.samples.len()*std::mem::size_of::<materials::recipe::Sample>()).sum::<usize>(),"foliage":self.foliage.iter().map(|f|serde_json::json!({"triangles":self.assets[f.asset].geometry.triangles.len(),"copies":f.placements.len()})).collect::<Vec<_>>(),"preview":self.preview,"warnings":self.warnings,"physics":"source_unchanged","image_error_is_certified":false})
     }
     pub fn encode(&self) -> Result<Vec<u8>> {
         self.validate()?;
@@ -470,8 +666,22 @@ pub(crate) fn compile_placed(
             warnings.push(format!("Generator level fallback: {}", e.message));
         }
     }
+    // The leaves come from one geometry per organ when the source leaves are
+    // the bake's own, unplaced (a planet landmark deforms them).
+    const LEAF_PART: usize = 1;
+    let templated = full.document.assets.get(LEAF_PART).is_some_and(|a| {
+        source
+            .get(LEAF_PART)
+            .is_some_and(|s| s.id == a.id && s.hash == crate::distant::digest(a))
+            && a.material.procedural.is_none()
+    });
+    let templates = if templated {
+        bake::foliage_templates(recipe, &full.poses)?
+    } else {
+        vec![]
+    };
     let mut p = Pack {
-        version: 4,
+        version: 5,
         recipe_hash: recipe_hash(recipe)?,
         prefix: recipe.prefix.clone(),
         source,
@@ -489,9 +699,30 @@ pub(crate) fn compile_placed(
         impostor: None,
         limits_px,
         warnings,
+        foliage: vec![],
+        foliage_part: None,
         preview: None,
         refs: vec![],
     };
+    let mut distant = vec![];
+    for (k, t) in templates.into_iter().enumerate() {
+        let mut a = local.assets[LEAF_PART].clone();
+        a.id = format!("{}_plant_leaf_{k}", recipe.prefix);
+        a.geometry = Arc::new(t.geometry);
+        let distant_normals = normals(&t.distant);
+        let card = foliage_card(&t.distant, &distant_normals);
+        distant.push(t.distant);
+        let n = normals(&a.geometry);
+        let asset = p.add(a, n);
+        p.foliage.push(Foliage {
+            asset,
+            placements: Arc::new(t.placements),
+            card,
+        });
+    }
+    if !p.foliage.is_empty() {
+        p.foliage_part = Some(LEAF_PART);
+    }
     let generated = levels[..2].iter().all(Result::is_ok);
     let lod = if generated {
         Err(invalid("generator levels"))
@@ -580,6 +811,11 @@ pub(crate) fn compile_placed(
     if let Some(near) = near {
         let mut slots = vec![];
         for (part, (a, g)) in local.assets.iter().zip(near).enumerate() {
+            // The near leaves are the copies: no per-plant geometry is kept.
+            if p.foliage_part == Some(part) {
+                slots.push(p.foliage[0].asset);
+                continue;
+            }
             let mut a = a.clone();
             a.id = format!("{}_plant_near_{part}", recipe.prefix);
             a.geometry = g;
@@ -632,7 +868,11 @@ pub(crate) fn compile_placed(
         // while coarse levels would thin fine foliage such as needles.
         let mut level = local.clone();
         for (part, a) in level.assets.iter_mut().enumerate() {
-            a.geometry = p.assets[p.levels[image_level(&p)][part]].geometry.clone();
+            a.geometry = if p.foliage_part == Some(part) {
+                Arc::new(expand_foliage(&p, &distant))
+            } else {
+                p.assets[p.levels[image_level(&p)][part]].geometry.clone()
+            };
         }
         p.impostor = Some(crate::horizon_lod::compiler::plant_octahedral(
             &level,
@@ -649,6 +889,28 @@ pub(crate) fn compile_placed(
     Ok(p)
 }
 
+/// The plant's leaves as one geometry: every copy of every leaf geometry
+/// (`leaves`, one per `p.foliage`).
+pub fn expand_foliage(p: &Pack, leaves: &[meshes::Geometry]) -> meshes::Geometry {
+    let mut g = meshes::Geometry {
+        positions: vec![],
+        triangles: vec![],
+        material_coordinates: None,
+        material_edge: None,
+    };
+    for (f, t) in p.foliage.iter().zip(leaves) {
+        for c in f.placements.iter() {
+            let base = g.positions.len() as u32;
+            let q = Quat::from_slice(&c[4..]);
+            let at = Vec3::new(c[0], c[1], c[2]);
+            g.positions
+                .extend(t.positions.iter().map(|v| (at + q * (Vec3::from(*v) * c[3])).to_array()));
+            g.triangles
+                .extend(t.triangles.iter().map(|tri| tri.map(|i| i + base)));
+        }
+    }
+    g
+}
 /// Level the image atlas is rendered from: near when the package has it.
 fn image_level(p: &Pack) -> usize {
     if p.levels.len() > 2 { 2 } else { 0 }
@@ -693,7 +955,7 @@ pub fn recipe_hash(r: &Recipe) -> Result<[u8; 32]> {
     }
     let mut sink = Sink(ring::digest::Context::new(&ring::digest::SHA256));
     // Bumped when the generator changes how levels are derived from a recipe.
-    sink.0.update(b"ignis-plant-levels-29");
+    sink.0.update(b"ignis-plant-levels-34");
     serde_json::to_writer(&mut sink, r).map_err(|e| invalid(e.to_string()))?;
     Ok(sink.0.finish().as_ref().try_into().unwrap())
 }
@@ -756,7 +1018,7 @@ pub(crate) fn compile_landmark(
         &serde_json::to_vec(&source).map_err(|e| invalid(e.to_string()))?,
     );
     let mut p = Pack {
-        version: 4,
+        version: 5,
         prefix: prefix.into(),
         recipe_hash: identity.as_ref().try_into().unwrap(),
         source,
@@ -770,6 +1032,8 @@ pub(crate) fn compile_landmark(
         impostor: None,
         limits_px: [600., 140., 40., 10.],
         warnings: vec![],
+        foliage: vec![],
+        foliage_part: None,
         preview: None,
         refs: vec![],
     };
@@ -833,7 +1097,11 @@ pub(crate) fn compile_landmark(
     if supported {
         let mut level = doc.clone();
         for (part, a) in level.assets.iter_mut().enumerate() {
-            a.geometry = p.assets[p.levels[image_level(&p)][part]].geometry.clone();
+            a.geometry = if p.foliage_part == Some(part) {
+                Arc::new(expand_foliage(&p, &[]))
+            } else {
+                p.assets[p.levels[image_level(&p)][part]].geometry.clone()
+            };
         }
         p.impostor = Some(crate::horizon_lod::compiler::plant_octahedral(
             &level,

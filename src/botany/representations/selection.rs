@@ -10,9 +10,10 @@ pub(crate) struct Stats {
     pub billboards: usize,
     pub source_triangles: usize,
     pub selected_triangles: usize,
-    /// Smallest scale on a plant's projected size that kept the frame
-    /// within budget (the largest plants on screen keep 1).
+    /// Scale on projected sizes; 1 since detail follows distance only.
     pub detail_bias: f32,
+    /// Plants whose leaves are drawn as copies of their species' leaf.
+    pub foliage_plants: usize,
     /// Largest true on-screen diameter of a plant drawn as an image this frame;
     /// above the image's frame size it is magnified.
     pub image_max_px: f32,
@@ -20,6 +21,19 @@ pub(crate) struct Stats {
     pub source_groups: usize,
     pub unready_groups: usize,
     pub cpu_ms: f64,
+}
+/// A plant whose leaves are drawn this frame as copies of its package's leaf
+/// geometries (`Pack::foliage`).
+#[derive(Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+#[repr(C)]
+pub(crate) struct NearPlant {
+    /// Instance position and uniform scale.
+    pub position_scale: [f32; 4],
+    pub rotation: [f32; 4],
+    /// The leaf instance's tint.
+    pub tint: [f32; 4],
+    /// Package index among the selector's packages.
+    pub pack: [u32; 4],
 }
 /// A whole plant drawn this frame as its package's octahedral image.
 #[derive(Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
@@ -67,6 +81,8 @@ pub(crate) struct Selector {
     pub frame: Option<Box<RenderFrame>>,
     /// Plants drawn as images this frame, and the packages they index.
     pub far: Vec<FarPlant>,
+    /// Plants whose leaves are copies of their species' leaf this frame.
+    pub near: Vec<NearPlant>,
     pub stats: Stats,
 }
 impl Selector {
@@ -78,6 +94,7 @@ impl Selector {
         let started = std::time::Instant::now();
         self.stats = Stats::default();
         self.far.clear();
+        self.near.clear();
         if input.mesh_lods.botanical.is_empty()
             || input.selection.is_some()
             || input.selection_mesh.is_some()
@@ -223,70 +240,16 @@ impl Selector {
         let cone = (input.camera.fov_degrees.to_radians() * 0.5).tan() * 2.6;
         // Triangles each rank costs, per package: source, near, geometric,
         // cards, impostor, billboard.
-        let costs: Vec<[usize; 6]> = self
-            .packs
-            .iter()
-            .map(|p| {
-                let level = |l: &[usize]| l.iter().map(|i| p.assets[*i].geometry.triangles.len()).sum::<usize>();
-                [
-                    p.source_triangles,
-                    p.levels.get(2).map_or(p.source_triangles, |l| level(l)),
-                    level(&p.levels[0]),
-                    level(&p.levels[1]),
-                    2,
-                    2,
-                ]
-            })
-            .collect();
-        // A crowd of plants on screen would overrun any frame if every one got
-        // the detail its size alone earns. Scale projected sizes down uniformly
-        // until the selection fits the triangle budget.
-        let measured: Vec<Option<(f32, bool)>> = self
-            .groups
-            .iter()
-            .map(|g| {
-                let p = &self.packs[g.pack];
-                let root = &source.instances[g.members[0].0];
-                let center = Quat::from_array(root.rotation) * (Vec3::from(p.center) * root.scale)
-                    + Vec3::from(root.position);
-                let radius = p.radius * root.scale.abs();
-                let delta = center - eye;
-                let z = delta.dot(forward);
-                let lateral = delta.cross(forward).length();
-                let complete = g.members.len() == p.source.len()
-                    && g.members
-                        .iter()
-                        .all(|(i, part)| source.instances[*i].color == p.source[*part].tint);
-                (z > radius + 0.05 && lateral <= z * cone + radius * (1. + cone * cone).sqrt()).then(|| {
-                    (2. * radius * focal / (z - radius) * (1. + lateral.min(z * cone) / z), complete)
-                })
-            })
-            .collect();
-        let group_cost = |gi: usize, bias: f32| -> Option<usize> {
-            let (px, complete) = measured[gi]?;
-            let p = &self.packs[self.groups[gi].pack];
-            let th = [p.limits_px[0] * NEAR_FACTOR, p.limits_px[0], p.limits_px[1], p.limits_px[2], p.limits_px[3]];
-            let mut rank = th.iter().take_while(|t| px * bias <= **t).count();
-            if rank == 1 && p.levels.len() <= 2 {
-                rank = 0;
-            }
-            if rank >= 4 && (!complete || !image_fits(p, px)) {
-                rank = 3;
-            }
-            if rank == 3 && px > p.limits_px[1] * CARD_MAGNIFICATION {
-                rank = 2;
-            }
-            Some(costs[self.groups[gi].pack][rank])
-        };
         // Plant detail follows distance only: no frame budget trades the
         // tree in front of the eye for the crowd behind it.
-        let _ = &group_cost;
-        let biases = vec![1f32; self.groups.len()];
         let bias = 1f32;
+        // Diagnostic: the plant's own leaves instead of copies.
+        let copies = std::env::var_os("IGNIS_PLANT_LEAF_COPIES_OFF").is_none();
         self.stats.detail_bias = bias;
         self.plan.clear();
         self.plan.resize(source.instances.len(), None);
         self.far.clear();
+        self.near.clear();
         let plan = &mut self.plan;
         for (gi, g) in self.groups.iter().enumerate() {
             let p = &self.packs[g.pack];
@@ -319,7 +282,6 @@ impl Selector {
             // not on screen: the frustum culls it, and only shadows may show it.
             let lateral = delta.cross(forward).length();
             let outside = behind || lateral > z * cone + radius * (1. + cone * cone).sqrt();
-            let bias = biases[gi];
             let px = bias * 2. * radius * focal / (z - radius).max(1e-3) * (1. + lateral.min(z * cone) / z);
             // Ranks from finest to coarsest: source, near, geometric, cards,
             // depth impostor, billboard. Each threshold is its rank's largest
@@ -371,6 +333,23 @@ impl Selector {
             if rank == 3 && !outside && p.preview.is_none() && px / bias > p.limits_px[1] * CARD_MAGNIFICATION {
                 rank = 2;
             }
+            // Up close the leaves are copies of the species' leaf geometry,
+            // drawn by the plant foliage pass; the plant's own leaves hide.
+            if rank <= 1
+                && copies
+                && let Some(part) = p.foliage_part
+                && let Some(&(leaf, _)) = g.members.iter().find(|(_, q)| *q == part)
+            {
+                plan[leaf] = Some(None);
+                let c = source.instances[leaf].color;
+                self.near.push(NearPlant {
+                    position_scale: [root.position[0], root.position[1], root.position[2], root.scale],
+                    rotation: root.rotation,
+                    tint: [c[0], c[1], c[2], 1.],
+                    pack: [g.pack as u32, 0, 0, 0],
+                });
+                self.stats.foliage_plants += 1;
+            }
             if rank == 0 {
                 self.prior[gi] = 0;
                 self.stats.source_groups += 1;
@@ -383,6 +362,9 @@ impl Selector {
                     2 | 3 => Some(p.levels[(rank - 2) as usize][part]),
                     _ => None,
                 };
+                if matches!(plan[instance], Some(None)) {
+                    continue;
+                }
                 plan[instance] = Some(asset.map(|i| (g.pack, i)));
                 if let Some(a) = asset {
                     selected += p.assets[a].geometry.triangles.len();
@@ -391,7 +373,7 @@ impl Selector {
             if rank >= 4 {
                 selected = 2;
             }
-            if selected >= p.source_triangles {
+            if selected >= p.source_triangles && rank != 1 {
                 for &(i, _) in &g.members {
                     plan[i] = None;
                 }
@@ -420,7 +402,7 @@ impl Selector {
                 _ => {}
             }
         }
-        if self.stats.instances == 0 {
+        if self.stats.instances == 0 && self.near.is_empty() {
             return Ok(false);
         }
         // Same choices as the frame already holds. Images turn to the camera

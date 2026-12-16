@@ -2815,3 +2815,86 @@ pub fn compile_static_moss_with(recipe:&Recipe, wood:&meshes::Geometry, foliage:
     asset.validate()?;
     Ok(asset)
 }
+
+/// One leaf-bearing organ of a species, drawn from a single geometry: every
+/// leaf or shoot of that organ, on every individual, is a copy of it placed
+/// by position, rotation and scale.
+#[derive(Clone)]
+pub struct FoliageTemplate {
+    /// Leaf or shoot of unit length along +x, its first frame's normal on +y.
+    pub geometry: meshes::Geometry,
+    /// The same leaf as seen from metres away, in the same frame: shoots of
+    /// needles add the solid core that carries their mass once each needle
+    /// is under a pixel. Images and cards are taken from it.
+    pub distant: meshes::Geometry,
+    /// Per copy: position and scale, then rotation (quaternion xyzw), in the
+    /// plant's frame.
+    pub placements: Vec<[f32; 8]>,
+}
+/// The species' leaf geometries and where each copy goes on this individual.
+/// The copy of median length is the model; every other copy keeps only its
+/// base frame and length, so its own curvature and needle count give way to
+/// the model's.
+pub fn foliage_templates(recipe: &Recipe, poses: &[Pose]) -> Result<Vec<FoliageTemplate>> {
+    // Organs are per instance; leaves of one kind share the blade's form
+    // (fold, cup, outline) and differ only in size, which the copy's scale
+    // carries.
+    let mut organs = BTreeMap::<String, Vec<usize>>::new();
+    for (i, p) in poses.iter().enumerate() {
+        if p.width > 0. && p.length > 0.
+            && let Shape::Blade { fold, cup, outline, .. } = &recipe.source.organs[p.source].shape
+        {
+            let key = serde_json::to_string(&(fold, cup, outline)).map_err(|e| invalid(e.to_string()))?;
+            organs.entry(key).or_default().push(i);
+        }
+    }
+    let mut out = vec![];
+    for members in organs.values() {
+        let mut by_length = members.clone();
+        by_length.sort_by(|a, b| poses[*a].length.total_cmp(&poses[*b].length));
+        let model = by_length[by_length.len() / 2];
+        let pose = &poses[model];
+        let base = pose.at(0.);
+        let leaf = |detail: Option<Detail>| -> Result<meshes::Geometry> {
+            let mut b = Builder::new();
+            lamina(&mut b, pose, model, recipe, detail)?;
+            Ok(meshes::Geometry {
+                positions: b
+                    .positions
+                    .iter()
+                    .map(|p| (base.local(DVec3::from_array(p.map(f64::from)) - base.p) / pose.length).as_vec3().to_array())
+                    .collect(),
+                triangles: b.triangles,
+                material_coordinates: None,
+                material_edge: None,
+            })
+        };
+        let geometry = leaf(None)?;
+        if geometry.triangles.is_empty() {
+            continue;
+        }
+        // A tolerance far under a needle's width keeps every needle and
+        // adds the core generated levels draw.
+        let distant = leaf(Some(Detail { tolerance: 1e-4, flexible_segments: 0 }))?;
+        let placements = members
+            .iter()
+            .map(|&i| {
+                let q = &poses[i];
+                let f = q.at(0.);
+                let rotation = DQuat::from_mat3(&DMat3::from_cols(f.t, f.n, f.b())).normalize();
+                [
+                    f.p.x as f32,
+                    f.p.y as f32,
+                    f.p.z as f32,
+                    q.length as f32,
+                    rotation.x as f32,
+                    rotation.y as f32,
+                    rotation.z as f32,
+                    rotation.w as f32,
+                ]
+            })
+            .collect();
+        out.push(FoliageTemplate { geometry, distant, placements });
+    }
+    Ok(out)
+}

@@ -335,6 +335,14 @@ impl State {
                             .read_to_end(&mut bytes)
                             .map_err(|e| invalid(e.to_string()))?;
                         crate::botany::representations::Pack::decode(&bytes,&meshes)
+                    })
+                    // A package grown by an older generator no longer matches
+                    // its recipe.
+                    .and_then(|pack| match &recipe {
+                        Some(r) if pack.recipe_hash != crate::botany::representations::recipe_hash(r)? => {
+                            Err(invalid("Plant package grown by an older generator"))
+                        }
+                        _ => Ok(pack),
                     });
                 match cached {
                     Ok(pack)=>packages.push(Arc::new(pack)),
