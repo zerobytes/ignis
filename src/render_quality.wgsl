@@ -7,6 +7,9 @@ struct Params {
     inverse_vp: mat4x4<f32>,
     // Previous frame's unjittered view projection (what the history holds).
     previous_vp: mat4x4<f32>,
+    // This frame's unjittered view projection: its w is the view depth the
+    // history keeps for the next frame's comparison.
+    current_vp: mat4x4<f32>,
 };
 @group(0) @binding(0) var source: texture_2d<f32>;
 @group(0) @binding(1) var<uniform> params: Params;
@@ -88,14 +91,24 @@ fn history_at(uv:vec2<f32>)->vec3<f32> {
 // Reprojection follows the nearest surface around the pixel, so silhouettes
 // carry their own motion, and the history is clipped toward the colour spread
 // of this frame's 3x3 neighbourhood: what moved, swayed in the wind or was
-// just revealed does not leave a trail.
-fn temporal(p:vec2<i32>)->vec3<f32> {
+// just revealed does not leave a trail. The history keeps each pixel's view
+// depth too: where the surface found there last frame is not the one this
+// pixel shows now (a blade that swept past, a trunk the eye stepped beside),
+// its colour is dropped instead of smeared over the new surface.
+// Returns the colour and this pixel's view depth for the next frame.
+fn temporal(p:vec2<i32>)->vec4<f32> {
     let c=hdr(p);
-    if params.settings.w<0.5 {return c;}
+    let size_i=vec2<i32>(params.size.xy);
+    let size=params.size.xy;
+    let uv=(vec2<f32>(p)+vec2(0.5))/size;
+    let own_z=textureLoad(depths,clamp(p,vec2(0),size_i-vec2(1)),0);
+    let own_h=params.inverse_vp*vec4<f32>(uv.x*2.-1.,1.-uv.y*2.,min(own_z,0.9999999),1.);
+    let own_world=own_h.xyz/own_h.w;
+    let own_depth=(params.current_vp*vec4<f32>(own_world,1.)).w;
+    if params.settings.w<0.5 {return vec4(c,own_depth);}
     var m1=vec3(0.);var m2=vec3(0.);
     var lo=vec3(1e9);var hi=vec3(-1e9);
     var z=1.;var nearest=p;
-    let size_i=vec2<i32>(params.size.xy);
     for(var y=-1;y<=1;y+=1) { for(var x=-1;x<=1;x+=1) {
         let q=p+vec2(x,y);
         let t=to_ycocg(weighted(hdr(q)));
@@ -105,18 +118,32 @@ fn temporal(p:vec2<i32>)->vec3<f32> {
     }}
     let mean=m1/9.;
     let sigma=sqrt(max(m2/9.-mean*mean,vec3(0.)));
-    let size=params.size.xy;
-    let uv=(vec2<f32>(p)+vec2(0.5))/size;
     let near_uv=(vec2<f32>(nearest)+vec2(0.5))/size;
     let h=params.inverse_vp*vec4<f32>(near_uv.x*2.-1.,1.-near_uv.y*2.,min(z,0.9999999),1.);
     let q=params.previous_vp*vec4<f32>(h.xyz/h.w,1.);
-    if q.w<=0. {return c;}
+    if q.w<=0. {return vec4(c,own_depth);}
     let previous=vec2<f32>(q.x/q.w*0.5+0.5,0.5-q.y/q.w*0.5)+(uv-near_uv);
-    if any(previous<vec2(0.)) || any(previous>vec2(1.)) {return c;}
+    if any(previous<vec2(0.)) || any(previous>vec2(1.)) {return vec4(c,own_depth);}
+    // The depth this pixel's surface had from last frame's eye, against the
+    // nearest depth the history holds around where it was.
+    let expected=(params.previous_vp*vec4<f32>(own_world,1.)).w;
+    let at=vec2<i32>(previous*size);
+    var held=1e9;
+    for(var y=-1;y<=1;y+=1) { for(var x=-1;x<=1;x+=1) {
+        let d=textureLoad(history,clamp(at+vec2(x,y),vec2(0),size_i-vec2(1)),0).a;
+        held=select(held,d,abs(d-expected)<abs(held-expected));
+    }}
+    let mismatch=abs(held-expected)/max(expected,0.05);
+    let trust=1.-smoothstep(0.1,0.3,mismatch);
     // Variance box, kept inside the min/max box, then clip the history along
     // the line to the neighbourhood mean (a clamp per channel shifts hue).
-    let box_lo=max(mean-sigma*1.25,lo);
-    let box_hi=min(mean+sigma*1.25,hi);
+    // Moving, the history has been resampled and its surfaces have swayed:
+    // trust it less and clip it tighter, so nothing trails behind the step.
+    let motion=length((previous-uv)*size);
+    let moving=clamp(motion/8.,0.,1.);
+    let gamma=mix(1.25,1.0,moving);
+    let box_lo=max(mean-sigma*gamma,lo);
+    let box_hi=min(mean+sigma*gamma,hi);
     var past=to_ycocg(weighted(history_at(previous)));
     let extent=max((box_hi-box_lo)*0.5,vec3(1e-5));
     let centre=(box_hi+box_lo)*0.5;
@@ -125,21 +152,20 @@ fn temporal(p:vec2<i32>)->vec3<f32> {
     let worst=max(scaled.x,max(scaled.y,scaled.z));
     if worst>1. {past=centre+offset/worst;}
     // Faster response while the view moves: less blur from resampling.
-    let motion=length((previous-uv)*size);
-    let alpha=mix(0.08,0.25,clamp(motion/8.,0.,1.));
+    let alpha=mix(mix(0.08,0.25,moving),1.,1.-trust);
     let current=to_ycocg(weighted(c));
-    return unweighted(max(from_ycocg(mix(past,current,alpha)),vec3(0.)));
+    return vec4(unweighted(max(from_ycocg(mix(past,current,alpha)),vec3(0.))),own_depth);
 }
 @fragment fn fs_main(@builtin(position) pos:vec4<f32>)->Out {
     let p=vec2<i32>(pos.xy);
     var out:Out;
     if params.settings.z<0.5 {
         out.display=vec4(spatial(p),1.);
-        out.history=vec4(hdr(p),1.);
+        out.history=vec4(hdr(p),0.);
         return out;
     }
     let resolved=temporal(p);
-    out.history=vec4(resolved,1.);
-    out.display=vec4(tonemap(resolved),1.);
+    out.history=resolved;
+    out.display=vec4(tonemap(resolved.rgb),1.);
     return out;
 }

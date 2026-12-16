@@ -536,6 +536,12 @@ impl State {
 /// Gust fronts across a stand of trees repeat every 64 of these, so the
 /// travelled distance wraps and stays precise in f32.
 const PLANT_GUST_METERS: f64 = 35.;
+/// Drag (m²/s², v|v|) past which a crown streamlines: the force a plant
+/// takes is d·k/(k+|d|), nearly v|v| in a breeze and levelling off in a
+/// gale (`PLANT_DRAG_KNEE` in scene.wgsl).
+const PLANT_DRAG_KNEE: f64 = 400.;
+/// Plant places wrap at this many metres: f32 keeps millimetres there.
+const PLANT_PLACE_METERS: f64 = 16384.;
 /// Cells per side of the plants' wind grid around the camera, and their
 /// spacing in metres: the stand the eye can tell apart.
 pub(crate) const PLANT_AIR_SIDE: usize = 16;
@@ -557,13 +563,14 @@ const PLANT_RESTART_SECONDS: f64 = 2.;
 /// mean wind ([x, z m/s, seconds, on]), steady: past the grid it drives
 /// every plant at once, so the eddies at one point must not shake them all, the gust fronts used past
 /// the grid ([direction x, z, travelled metres, 1 / wavelength]) and the
-/// grid's place ([corner x, z, spacing, cells per side]). `cells` holds, per
+/// grid's place ([corner x, z, spacing, cells per side]) and the render
+/// origin's place ([x, y, z, 0], wrapped every `PLANT_PLACE_METERS`). `cells` holds, per
 /// grid cell (x fastest), the drag the world wind exerts across the ground,
 /// v|v| smoothed a little, and that drag through a damped spring at each of
 /// `PLANT_AIR_HZ`: [drag x, z, spring 0 x, z], [spring 1 x, z, 0, 0].
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct PlantAir {
-    pub head: [[f32; 4]; 3],
+    pub head: [[f32; 4]; 4],
     pub cells: Vec<[f32; 4]>,
 }
 /// One ground cell's springs, kept from frame to frame while the cell is
@@ -594,13 +601,21 @@ impl PlantAirState {
             self.cells.clear();
         }
         self.time = Some(w.time);
+        // Plants are placed in world coordinates along the render axes: the
+        // render point plus where the render origin sits in the field. A
+        // render frame that travels with the eye then leaves every plant's
+        // place, phase and air cell where they are. Wrapped for f32.
+        let offset = local * w.origin;
+        let wrapped = offset - (offset / PLANT_PLACE_METERS).floor() * PLANT_PLACE_METERS;
+        let shift = offset - wrapped;
+        let eye = camera.as_dvec3() + offset;
         let half = PLANT_AIR_SIDE as f64 * 0.5;
         let first = glam::DVec2::new(
-            (f64::from(camera.x) / PLANT_AIR_METERS).floor() - half,
-            (f64::from(camera.z) / PLANT_AIR_METERS).floor() - half,
+            (eye.x / PLANT_AIR_METERS).floor() - half,
+            (eye.z / PLANT_AIR_METERS).floor() - half,
         );
         let snapshot = w.field.at_time(w.time);
-        let height = f64::from(camera.y);
+        let height = eye.y;
         let steps = if dt.is_finite() { (dt / PLANT_STEP_SECONDS).ceil().max(1.) } else { 1. };
         let h = if dt.is_finite() { dt / steps } else { 0. };
         let smooth = if dt.is_finite() { 1. - (-dt / PLANT_DRAG_SECONDS).exp() } else { 1. };
@@ -609,9 +624,10 @@ impl PlantAirState {
             for x in 0..PLANT_AIR_SIDE {
                 let key = (first.x as i64 + x as i64, first.y as i64 + z as i64);
                 let p = glam::DVec3::new((key.0 as f64 + 0.5) * PLANT_AIR_METERS, height, (key.1 as f64 + 0.5) * PLANT_AIR_METERS);
-                let v = local * snapshot.sample(w.origin + w.rotation * p);
+                let v = local * snapshot.sample(w.rotation * p);
                 let flat = glam::DVec2::new(v.x, v.z);
                 let drag = flat * flat.length();
+                let drag = drag * (PLANT_DRAG_KNEE / (PLANT_DRAG_KNEE + drag.length()));
                 let cell = self.cells.entry(key).or_insert(PlantCell { drag, springs: [(drag, glam::DVec2::ZERO); 2], seen: w.time });
                 cell.seen = w.time;
                 cell.drag += (drag - cell.drag) * smooth;
@@ -630,12 +646,13 @@ impl PlantAirState {
         }
         let time = w.time;
         self.cells.retain(|_, c| time - c.seen < PLANT_RESTART_SECONDS);
-        let corner = first * PLANT_AIR_METERS;
+        let corner = first * PLANT_AIR_METERS - glam::DVec2::new(shift.x, shift.z);
         Some(std::sync::Arc::new(PlantAir {
             head: [
                 [mean.x as f32, mean.z as f32, w.time.rem_euclid(3600.) as f32, 1.],
                 [dir.x as f32, dir.y as f32, travelled as f32, (1. / PLANT_GUST_METERS) as f32],
                 [corner.x as f32, corner.y as f32, PLANT_AIR_METERS as f32, PLANT_AIR_SIDE as f32],
+                [wrapped.x as f32, wrapped.y as f32, wrapped.z as f32, 0.],
             ],
             cells,
         }))

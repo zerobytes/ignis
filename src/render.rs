@@ -81,9 +81,10 @@ struct Globals {
     grass_far: [[f32; 4]; 4],
     // World wind for plants that opt in: [x, z (m/s), seconds, on],
     // [gust direction x, z, travelled metres, 1 / gust wavelength], [grid
-    // corner x, z, spacing, cells per side]; then the grid's cells (see
+    // corner x, z, spacing, cells per side], [render origin's place]; then
+    // the grid's cells (see
     // planet::environment::PlantAir).
-    plant_wind: [[f32; 4]; 3],
+    plant_wind: [[f32; 4]; 4],
     plant_air: [[f32; 4]; PLANT_AIR_VEC4S],
 }
 
@@ -1729,7 +1730,7 @@ impl Renderer {
         let vp = self
             .quality
             .as_mut()
-            .map_or(plain_vp, |q| q.jitter(plain_vp, width, height, temporal));
+            .map_or(plain_vp, |q| q.jitter(plain_vp, width, height, temporal, scene.meshes.placement));
         let light = scene.light.direction;
         let shadow = scene.light.shadow.as_ref();
         let resolution = shadow.map_or(1, |s| s.resolution);
@@ -2186,7 +2187,7 @@ impl Renderer {
                     let cover = 1. - (-0.5 * area).exp();
                     [dry, [patch, f32::from_bits(g.config.seed), cover, 0.], waves[0], waves[1]]
                 }),
-                plant_wind: scene.meshes.plant_wind.as_ref().map_or([[0.; 4]; 3], |a| a.head),
+                plant_wind: scene.meshes.plant_wind.as_ref().map_or([[0.; 4]; 4], |a| a.head),
                 plant_air: scene.meshes.plant_wind.as_ref().map_or([[0.; 4]; PLANT_AIR_VEC4S], |a| {
                     let mut out = [[0.; 4]; PLANT_AIR_VEC4S];
                     out[..a.cells.len().min(PLANT_AIR_VEC4S)].copy_from_slice(&a.cells[..a.cells.len().min(PLANT_AIR_VEC4S)]);

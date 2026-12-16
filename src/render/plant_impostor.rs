@@ -8,6 +8,9 @@ use bytemuck::{Pod, Zeroable};
 use serde::Serialize;
 use std::sync::Arc;
 
+/// Bands a card is drawn in (`PLANT_CARD_ROWS` in plant_impostor.wgsl).
+const CARD_ROWS: u32 = 4;
+
 #[derive(Clone, Copy, Pod, Zeroable)]
 #[repr(C)]
 struct Kind {
@@ -557,7 +560,7 @@ impl State {
         });
         pass.set_bind_group(0, scene, &[]);
         pass.set_bind_group(1, bind, &[]);
-        pass.draw(0..6, 0..self.stats.instances);
+        pass.draw(0..6 * CARD_ROWS, 0..self.stats.instances);
     }
     pub fn draw_shadow<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, scene: &'a wgpu::BindGroup) {
         let Some(bind) = self.bind.as_ref().filter(|_| self.active()) else {
@@ -566,6 +569,6 @@ impl State {
         pass.set_pipeline(&self.shadow_pipeline);
         pass.set_bind_group(0, scene, &[]);
         pass.set_bind_group(1, bind, &[]);
-        pass.draw(0..6, 0..self.stats.instances);
+        pass.draw(0..6 * CARD_ROWS, 0..self.stats.instances);
     }
 }

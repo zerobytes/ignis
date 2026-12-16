@@ -23,7 +23,7 @@ struct Globals {
     // World wind for plants: [mean wind x, z (m/s), seconds, on], [gust direction x, z, travelled metres, 1 / gust wavelength],
     // [grid corner x, z, spacing, cells per side]; then per grid cell the
     // world wind's drag now and through two springs (see plant_air_at).
-    plant_wind:array<vec4<f32>,3>,
+    plant_wind:array<vec4<f32>,4>,
     plant_air:array<vec4<f32>,512>,
 };
 @group(0) @binding(0) var<uniform> globals: Globals;
@@ -1842,10 +1842,20 @@ fn plant_spring(root:vec2<f32>,speed:f32,hz:f32)->f32{
     var sum=0.0;
     for(var k=0;k<6;k+=1){
         let g=plant_gust_back(root,f32(k)*quarter);
-        sum+=w[k]*g*g;
+        sum+=w[k]*plant_yield(speed*speed*g*g);
     }
-    return speed*speed*sum;
+    return sum;
 }
+// Wind drag as a crown takes it: leaves fold and branches streamline as the
+// wind rises, so the force grows like v|v| in a breeze and ever more slowly
+// in a gale (planet::environment::PLANT_DRAG_KNEE). A storm's gusts then
+// sway a leaning crown around its lean, not from side to side.
+const PLANT_DRAG_KNEE:f32=400.0;
+fn plant_yield(drag:f32)->f32{return drag*PLANT_DRAG_KNEE/(PLANT_DRAG_KNEE+abs(drag));}
+// A render point's place in the world, along the render axes: a render
+// frame that travels with the eye moves every render point each step, but
+// a plant's place, its hashes and its air stay put.
+fn plant_place(p:vec3<f32>)->vec3<f32>{return p+globals.plant_wind[3].xyz;}
 // The world wind at a plant's root, from the grid the engine samples around
 // the camera from its wind system: the drag v|v| across the ground now, and
 // that drag through a spring at 0.25 Hz and at 0.8 Hz (planet::environment::
@@ -1873,22 +1883,29 @@ fn plant_air_at(root:vec2<f32>)->PlantAir{
     out.now=v0.xy;out.slow=v0.zw;out.fast=v1.xy;
     return out;
 }
-// Drag on a stem of natural frequency `hz` at `root`: now, and through its
-// spring. In the grid it is the world wind's own; past it, the mean wind
-// with rolling gust fronts.
-struct PlantDrag {now:vec2<f32>,spring:vec2<f32>,inside:f32};
-fn plant_drag(root:vec2<f32>,hz:f32)->PlantDrag{
+// Drag on a stem at `root`: now, through a spring at its natural frequency
+// `hz`, and through one at its limbs' `limb_hz`. In the grid it is the world
+// wind's own; past it, the mean wind with rolling gust fronts (worked out
+// only there: it costs a dozen noise reads per vertex).
+struct PlantDrag {now:vec2<f32>,spring:vec2<f32>,limbs:vec2<f32>,inside:f32};
+fn plant_drag(root:vec2<f32>,hz:f32,limb_hz:f32)->PlantDrag{
     var out:PlantDrag;
-    let mean=globals.plant_wind[0].xy;let speed=length(mean);
-    let dir=select(vec2<f32>(1.0,0.0),mean/max(speed,1e-4),speed>1e-4);
-    let gust=plant_gust_at(root);
     let air=plant_air_at(root);
     out.inside=air.inside;
-    let far_now=dir*speed*speed*gust*gust;
-    let far_spring=select(vec2<f32>(0.0),dir*plant_spring(root,speed,hz),air.inside<1.0&&speed>1e-3);
-    let blend=clamp((hz-0.25)/0.55,0.0,1.0);
-    out.now=mix(far_now,air.now,air.inside);
-    out.spring=mix(far_spring,mix(air.slow,air.fast,blend),air.inside);
+    let mix_hz=clamp((vec2<f32>(hz,limb_hz)-0.25)/0.55,vec2<f32>(0.0),vec2<f32>(1.0));
+    out.now=air.now;
+    out.spring=mix(air.slow,air.fast,mix_hz.x);
+    out.limbs=mix(air.slow,air.fast,mix_hz.y);
+    if air.inside<1.0 {
+        let mean=globals.plant_wind[0].xy;let speed=length(mean);
+        let dir=select(vec2<f32>(1.0,0.0),mean/max(speed,1e-4),speed>1e-4);
+        let gust=plant_gust_at(root);
+        var far_spring=vec2<f32>(0.0);var far_limbs=vec2<f32>(0.0);
+        if speed>1e-3 {far_spring=dir*plant_spring(root,speed,hz);far_limbs=dir*plant_spring(root,speed,limb_hz);}
+        out.now=mix(dir*plant_yield(speed*speed*gust*gust),air.now,air.inside);
+        out.spring=mix(far_spring,out.spring,air.inside);
+        out.limbs=mix(far_limbs,out.limbs,air.inside);
+    }
     return out;
 }
 // tanh, safe for any push: the GPU's tanh overflows to NaN past about 40,
@@ -1917,21 +1934,22 @@ fn plant_sway(i: StaticInstance, p: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
     let h=max(p.y-w0.y,0.0)*scale;
     let r=length(p.xz-w0.xz)*scale;
     let t=globals.plant_wind[0].z;
-    let root=i.translation.xz;
+    let placed=plant_place(world);
+    let root=plant_place(i.translation.xyz).xz;
     let tree=plant_hash1(dot(root,vec2<f32>(1.7,9.3)));
     // Individuals differ: a softer tree sways lower and further.
     let soft=0.75+0.5*tree;
-    let drag=plant_drag(root,w1.w/sqrt(soft));
     // Limbs ride the same air through their own, quicker spring, so the
     // crown bends as one curve with the trunk instead of against it.
-    let limbs=plant_drag(root,w0.w/sqrt(soft)).spring;
+    let drag=plant_drag(root,w1.w/sqrt(soft),w0.w/sqrt(soft));
+    let limbs=drag.limbs;
     let force=length(limbs);
     if force<1e-4 && length(drag.spring)<1e-4 {return world;}
     let speed=sqrt(length(drag.now));
     let dir=select(vec2<f32>(1.0,0.0),limbs/max(force,1e-6),force>1e-6);
     let phase=dot(root,vec2<f32>(0.37,0.61));
     let trunk=drag.spring*(w1.x*soft*pow(h,powers.x));
-    let limb=w0.w*t*6.2831853+phase+dot(world.xz,vec2<f32>(0.9,0.5));
+    let limb=w0.w*t*6.2831853+phase+dot(placed.xz,vec2<f32>(0.9,0.5));
     let bend=w1.y*soft*pow(r,powers.y)*force;
     let push=trunk+dir*bend*(1.0+0.6*sin(limb));
     // Wood stiffens as it bends: the deflection saturates at a share of the
@@ -1940,7 +1958,7 @@ fn plant_sway(i: StaticInstance, p: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
     let amount=length(push);
     var off=push*(limit*plant_saturate(amount/limit)/max(amount,1e-6));
     // Leaves quiver a little faster, not wider, once the wind is strong.
-    let flutter=w1.z*min(speed,PLANT_FLUTTER_SPEED)*min(r,1.5)*sin(t*(3.5+0.08*speed)+dot(world,vec3<f32>(7.1,5.3,6.7)));
+    let flutter=w1.z*min(speed,PLANT_FLUTTER_SPEED)*min(r,1.5)*sin(t*(3.5+0.08*speed)+dot(placed,vec3<f32>(7.1,5.3,6.7)));
     off+=vec2<f32>(-dir.y,dir.x)*flutter;
     // Bending keeps stem length: what moves sideways drops a little.
     let drop=0.5*dot(off,off)/max(h+r,0.5);

@@ -3,8 +3,8 @@
 //! history), with the spatial edge filter as the fallback.
 use glam::Mat4;
 
-/// Bytes of the resolve parameters: settings, size and two matrices.
-const PARAMS_BYTES: u64 = 16 + 16 + 64 + 64;
+/// Bytes of the resolve parameters: settings, size and three matrices.
+const PARAMS_BYTES: u64 = 16 + 16 + 64 + 64 + 64;
 /// Draws a capture makes of the same view so the temporal history converges.
 pub(crate) const CAPTURE_CONVERGENCE_DRAWS: u32 = 8;
 
@@ -70,6 +70,11 @@ pub(crate) struct Quality {
     current: Option<(Mat4, Mat4)>,
     /// Last frame's unjittered view projection, when its history is valid.
     previous: Option<Mat4>,
+    /// Where this frame's and last frame's render origins sit in a fixed
+    /// world frame (origin, rotation), when the render frame travels with
+    /// the eye: the history moves with the world, not with the origin.
+    placement: Option<(glam::DVec3, glam::DQuat)>,
+    previous_placement: Option<(glam::DVec3, glam::DQuat)>,
 }
 impl Quality {
     pub fn requested() -> bool {
@@ -167,6 +172,8 @@ impl Quality {
             frame: 0,
             current: None,
             previous: None,
+            placement: None,
+            previous_placement: None,
         }
     }
     /// Whether temporal antialiasing is enabled at all.
@@ -202,7 +209,15 @@ impl Quality {
     /// This frame's view projection with its sub-pixel jitter, when temporal
     /// antialiasing applies (`eligible`: an ordinary depth the resolve can
     /// reproject). Culling keeps the unjittered matrix.
-    pub fn jitter(&mut self, vp: Mat4, width: u32, height: u32, eligible: bool) -> Mat4 {
+    pub fn jitter(
+        &mut self,
+        vp: Mat4,
+        width: u32,
+        height: u32,
+        eligible: bool,
+        placement: Option<(glam::DVec3, glam::DQuat)>,
+    ) -> Mat4 {
+        self.placement = placement;
         if !(self.temporal && eligible) {
             self.current = None;
             return vp;
@@ -238,7 +253,7 @@ impl Quality {
         let (_, _, history) = self.history.as_ref().unwrap();
         let temporal = self.current.is_some();
         let valid = temporal && self.previous.is_some();
-        let (_, jittered) = self.current.unwrap_or((Mat4::IDENTITY, Mat4::IDENTITY));
+        let (plain, jittered) = self.current.unwrap_or((Mat4::IDENTITY, Mat4::IDENTITY));
         let mut data = vec![
             exposure.exp2(),
             f32::from(aa),
@@ -250,7 +265,17 @@ impl Quality {
             0.,
         ];
         data.extend(jittered.inverse().to_cols_array());
-        data.extend(self.previous.unwrap_or(Mat4::IDENTITY).to_cols_array());
+        // Last frame's view of this frame's render points: through the
+        // world frame from this origin to the last one.
+        let travel = match (self.placement, self.previous_placement) {
+            (Some((o, r)), Some((po, pr))) => {
+                let back = pr.inverse();
+                glam::DMat4::from_rotation_translation(back * r, back * (o - po)).as_mat4()
+            }
+            _ => Mat4::IDENTITY,
+        };
+        data.extend((self.previous.unwrap_or(Mat4::IDENTITY) * travel).to_cols_array());
+        data.extend(plain.to_cols_array());
         queue.write_buffer(&self.params, 0, bytemuck::cast_slice(&data));
         let write = 1 - self.read;
         let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -304,6 +329,7 @@ impl Quality {
         }
         self.read = write;
         self.previous = self.current.map(|(plain, _)| plain);
+        self.previous_placement = self.placement;
         self.frame += 1;
     }
 }
