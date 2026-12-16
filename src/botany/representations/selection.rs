@@ -14,6 +14,8 @@ pub(crate) struct Stats {
     pub detail_bias: f32,
     /// Plants whose leaves are drawn as copies of their species' leaf.
     pub foliage_plants: usize,
+    /// Plants whose wood is drawn as a cluster hierarchy this frame.
+    pub clustered_plants: usize,
     /// Largest true on-screen diameter of a plant drawn as an image this frame;
     /// above the image's frame size it is magnified.
     pub image_max_px: f32,
@@ -102,6 +104,9 @@ pub(crate) struct Selector {
     pub far: Vec<FarPlant>,
     /// Plants whose leaves are copies of their species' leaf this frame.
     pub near: Vec<NearPlant>,
+    /// Plants with source parts drawn as cluster hierarchies this frame:
+    /// `pack[1]` is the index in `Pack::clustered`.
+    pub clustered: Vec<NearPlant>,
     pub stats: Stats,
 }
 impl Selector {
@@ -114,6 +119,7 @@ impl Selector {
         self.stats = Stats::default();
         self.far.clear();
         self.near.clear();
+        self.clustered.clear();
         if input.mesh_lods.botanical.is_empty()
             || input.selection.is_some()
             || input.selection_mesh.is_some()
@@ -264,12 +270,14 @@ impl Selector {
         let bias = 1f32;
         // Diagnostic: the plant's own leaves instead of copies.
         let copies = std::env::var_os("IGNIS_PLANT_LEAF_COPIES_OFF").is_none();
+        let clusters = std::env::var_os("IGNIS_PLANT_CLUSTERS_OFF").is_none();
         self.stats.detail_bias = bias;
         let air = Air::of(&input.light);
         self.plan.clear();
         self.plan.resize(source.instances.len(), None);
         self.far.clear();
         self.near.clear();
+        self.clustered.clear();
         let plan = &mut self.plan;
         for (gi, g) in self.groups.iter().enumerate() {
             let p = &self.packs[g.pack];
@@ -373,6 +381,21 @@ impl Selector {
                 });
                 self.stats.foliage_plants += 1;
             }
+            if rank <= 1 && clusters && !p.clustered.is_empty() {
+                for (k, c) in p.clustered.iter().enumerate() {
+                    if let Some(&(member, _)) = g.members.iter().find(|(_, q)| *q == c.part) {
+                        plan[member] = Some(None);
+                        let t = source.instances[member].color;
+                        self.clustered.push(NearPlant {
+                            position_scale: [root.position[0], root.position[1], root.position[2], root.scale],
+                            rotation: root.rotation,
+                            tint: [t[0], t[1], t[2], 1.],
+                            pack: [g.pack as u32, k as u32, 0, 0],
+                        });
+                    }
+                }
+                self.stats.clustered_plants += 1;
+            }
             if rank == 0 {
                 self.prior[gi] = 0;
                 self.stats.source_groups += 1;
@@ -425,7 +448,7 @@ impl Selector {
                 _ => {}
             }
         }
-        if self.stats.instances == 0 && self.near.is_empty() {
+        if self.stats.instances == 0 && self.near.is_empty() && self.clustered.is_empty() {
             return Ok(false);
         }
         // Same choices as the frame already holds. Images turn to the camera

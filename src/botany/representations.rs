@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, sync::Arc};
 mod selection;
 pub(crate) use selection::{Air, FarPlant, NearPlant, Selector};
-const MAGIC: &[u8; 8] = b"IGPLANT6";
+const MAGIC: &[u8; 8] = b"IGPLANT7";
 pub const MAX_BYTES: usize = 512 * 1024 * 1024;
 /// A package's optional near level (`levels[2]`) serves plants up to this
 /// multiple of the geometric level's maximum diameter; larger draws the source.
@@ -25,6 +25,14 @@ pub struct Group {
     pub organ: String,
     pub leaves: usize,
     pub parent: Option<String>,
+}
+/// A source part drawn up close as a Horizon cluster hierarchy
+/// (`horizon_lod::clusters`) over the source asset's own vertices: each
+/// cluster picks its level by its error on screen.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Clustered {
+    pub part: usize,
+    pub dag: Arc<crate::horizon_lod::clusters::Dag>,
 }
 /// A leaf geometry the species draws once (`bake::foliage_templates`): the
 /// asset holding it and where each of its copies goes on the plant.
@@ -287,6 +295,8 @@ pub struct Pack {
     /// `foliage_part` at every geometry level the renderer draws up close.
     pub foliage: Vec<Foliage>,
     pub foliage_part: Option<usize>,
+    /// Source parts drawn as cluster hierarchies up close.
+    pub clustered: Vec<Clustered>,
     #[serde(skip)]
     pub preview: Option<u8>,
     #[serde(skip)]
@@ -326,8 +336,16 @@ impl Pack {
         self.validate()
     }
     pub fn validate(&self) -> Result<()> {
-        if self.version != 5 {
-            return Err(invalid("Plant render package version is not 5"));
+        if self.version != 6 {
+            return Err(invalid("Plant render package version is not 6"));
+        }
+        if self.clustered.iter().any(|c| {
+            c.part >= self.source.len()
+                || c.dag.clusters.iter().any(|k| {
+                    (k.first as usize).checked_add(k.count as usize).is_none_or(|end| end > c.dag.triangles.len())
+                })
+        }) {
+            return Err(invalid("Invalid plant render package clusters"));
         }
         if self.impostor.as_ref().is_some_and(|i| !i.valid()) {
             return Err(invalid("Invalid plant render package image"));
@@ -426,7 +444,7 @@ impl Pack {
         Ok(())
     }
     pub fn inspect(&self) -> serde_json::Value {
-        serde_json::json!({"prefix":self.prefix,"format":"IGPLANT6","automatic":true,"groups":self.groups.len(),"source_triangles":self.source_triangles,"geometric_lod_triangles":self.levels[0].iter().map(|i|self.assets[*i].geometry.triangles.len()).sum::<usize>(),"card_triangles":self.levels[1].iter().map(|i|self.assets[*i].geometry.triangles.len()).sum::<usize>(),"near_triangles":self.levels.get(2).map(|l|l.iter().map(|i|self.assets[*i].geometry.triangles.len()).sum::<usize>()),"near_maximum_diameter_px":self.limits_px[0]*NEAR_FACTOR,"impostor":self.impostor.as_ref().map(|i|serde_json::json!({"layout":"hemi_octahedral","frames":u32::from(i.grid).pow(2),"frame_px":i.frame_px,"cropped_frames":true,"atlas_px":i.atlas_px(),"mips":i.mips,"bytes":i.albedo.len()+i.surface.len()})),"maximum_diameter_px":self.limits_px,"texture_sample_bytes":self.materials.iter().filter_map(|m|m.procedural.as_ref()?.fixed.as_ref()).map(|f|f.samples.len()*std::mem::size_of::<materials::recipe::Sample>()).sum::<usize>(),"foliage":self.foliage.iter().map(|f|serde_json::json!({"triangles":self.assets[f.asset].geometry.triangles.len(),"copies":f.placements.len()})).collect::<Vec<_>>(),"preview":self.preview,"warnings":self.warnings,"physics":"source_unchanged","image_error_is_certified":false})
+        serde_json::json!({"prefix":self.prefix,"format":"IGPLANT7","automatic":true,"groups":self.groups.len(),"source_triangles":self.source_triangles,"geometric_lod_triangles":self.levels[0].iter().map(|i|self.assets[*i].geometry.triangles.len()).sum::<usize>(),"card_triangles":self.levels[1].iter().map(|i|self.assets[*i].geometry.triangles.len()).sum::<usize>(),"near_triangles":self.levels.get(2).map(|l|l.iter().map(|i|self.assets[*i].geometry.triangles.len()).sum::<usize>()),"near_maximum_diameter_px":self.limits_px[0]*NEAR_FACTOR,"impostor":self.impostor.as_ref().map(|i|serde_json::json!({"layout":"hemi_octahedral","frames":u32::from(i.grid).pow(2),"frame_px":i.frame_px,"cropped_frames":true,"atlas_px":i.atlas_px(),"mips":i.mips,"bytes":i.albedo.len()+i.surface.len()})),"maximum_diameter_px":self.limits_px,"texture_sample_bytes":self.materials.iter().filter_map(|m|m.procedural.as_ref()?.fixed.as_ref()).map(|f|f.samples.len()*std::mem::size_of::<materials::recipe::Sample>()).sum::<usize>(),"foliage":self.foliage.iter().map(|f|serde_json::json!({"triangles":self.assets[f.asset].geometry.triangles.len(),"copies":f.placements.len()})).collect::<Vec<_>>(),"clustered":self.clustered.iter().map(|c|serde_json::json!({"part":c.part,"clusters":c.dag.clusters.len(),"levels":c.dag.levels(),"stored_triangles":c.dag.triangles.len()})).collect::<Vec<_>>(),"preview":self.preview,"warnings":self.warnings,"physics":"source_unchanged","image_error_is_certified":false})
     }
     pub fn encode(&self) -> Result<Vec<u8>> {
         self.validate()?;
@@ -681,7 +699,7 @@ pub(crate) fn compile_placed(
         vec![]
     };
     let mut p = Pack {
-        version: 5,
+        version: 6,
         recipe_hash: recipe_hash(recipe)?,
         prefix: recipe.prefix.clone(),
         source,
@@ -701,6 +719,7 @@ pub(crate) fn compile_placed(
         warnings,
         foliage: vec![],
         foliage_part: None,
+        clustered: vec![],
         preview: None,
         refs: vec![],
     };
@@ -722,6 +741,20 @@ pub(crate) fn compile_placed(
     }
     if !p.foliage.is_empty() {
         p.foliage_part = Some(LEAF_PART);
+    }
+    // The wood up close is the source wood itself, as a cluster hierarchy
+    // the renderer cuts by on-screen error.
+    let wood_id = format!("{}_wood", recipe.prefix);
+    // A placed plant (a planet landmark) has its assets renamed with a prefix.
+    if let Some(part) = full.document.assets.iter().position(|a| a.id.ends_with(&wood_id))
+        && let Some(s) = p.source.get(part)
+        && let Ok(a) = doc.asset(&s.id)
+        && a.geometry.triangles.len() >= crate::horizon_lod::clusters::CLUSTER_TRIANGLES * 4
+    {
+        let dag = crate::horizon_lod::clusters::build(&a.geometry.positions, &a.geometry.triangles);
+        if !dag.clusters.is_empty() {
+            p.clustered.push(Clustered { part, dag: Arc::new(dag) });
+        }
     }
     let generated = levels[..2].iter().all(Result::is_ok);
     let lod = if generated {
@@ -955,7 +988,7 @@ pub fn recipe_hash(r: &Recipe) -> Result<[u8; 32]> {
     }
     let mut sink = Sink(ring::digest::Context::new(&ring::digest::SHA256));
     // Bumped when the generator changes how levels are derived from a recipe.
-    sink.0.update(b"ignis-plant-levels-34");
+    sink.0.update(b"ignis-plant-levels-37");
     serde_json::to_writer(&mut sink, r).map_err(|e| invalid(e.to_string()))?;
     Ok(sink.0.finish().as_ref().try_into().unwrap())
 }
@@ -1018,7 +1051,7 @@ pub(crate) fn compile_landmark(
         &serde_json::to_vec(&source).map_err(|e| invalid(e.to_string()))?,
     );
     let mut p = Pack {
-        version: 5,
+        version: 6,
         prefix: prefix.into(),
         recipe_hash: identity.as_ref().try_into().unwrap(),
         source,
@@ -1034,6 +1067,7 @@ pub(crate) fn compile_landmark(
         warnings: vec![],
         foliage: vec![],
         foliage_part: None,
+        clustered: vec![],
         preview: None,
         refs: vec![],
     };
