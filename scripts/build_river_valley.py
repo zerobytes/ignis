@@ -161,8 +161,14 @@ def terrain(e, source):
         ],
     )
     e["loose"].update(radius=0.105, capacity=6000)
-    bucket = e["tools"][0]
-    bucket.update(strength=0.78, capacity_m3=4.8)
+    # Sandbox power is opt-in for these two tools only. Keep the finite
+    # bucket, material mass and the actual height of the moving cutting edge.
+    bucket, blade = e["tools"]
+    blade["blade"].pop("grade_y", None)
+    blade.update(power_assist=True, strength=1.0)
+    # Raise the retaining face by 45 cm without moving its cutting lip.
+    blade["shape"].update(centre=[0.065, 0.225, 0], half_extents=[2.25, 0.975, 0.18])
+    bucket.update(power_assist=True, strength=1.0, capacity_m3=4.8)
     bucket["shape"].update(centre=[-0.06, 0.55, 0], half_extents=[0.74, 0.49, 1.06])
     bucket["edge"].update(start=[-0.8, -0.06, -1.06], end=[-0.8, -0.06, 1.06])
 
@@ -171,6 +177,9 @@ def machines(m):
     dozer = read(QUARRY / "excavator.controls.json")
     excavator = dozer.pop("alternate")
     dozer.update(spawn=[-26, 3.43, 14], cab=[-0.13, 2.01, 0.15], render_width=1280)
+    # Joint angles relative to the chassis. No absolute elevation target.
+    dozer["axes"][0].update(min=-32, max=32)
+    dozer["poses"] = [[angle, None, None, None] for angle in (-12, -9, 18, -17)]
     excavator.update(
         alternate=dozer,
         cab=[1.34, 1.59, 0.78],
@@ -204,14 +213,44 @@ def machines(m):
     m["link_templates"].append(boom)
     links["pe_lanca"]["template"] = boom["id"]
     for joint, torque in [
-        (boom, 1800000),
-        (drives["braco"], 850000),
-        (drives["cacamba"], 320000),
-        (drives["giro"], 680000),
+        (boom, 3500000),
+        (drives["braco"], 1650000),
+        (drives["cacamba"], 570000),
+        (drives["giro"], 1100000),
+        (drives["lanca"], 1200000),
     ]:
         joint["motor"]["max_force"] = torque
-    templates["chassi"]["mass_kg"] = 15600
-    templates["casa"]["mass_kg"] = 18000
+    # A long reach needs restoring moment in every slew direction.
+    # The ballast turns with the house. The low, wide base stays on the tracks.
+    templates["chassi"].update(
+        mass_kg=52000, shape=dict(kind="box", half_extents=[1.85, 0.30, 1.38])
+    )
+    house = templates["casa"]
+    house["mass_kg"] = 38000
+    house["parts"].append(
+        dict(
+            shape=dict(kind="box", half_extents=[0.66, 0.65, 1.25]),
+            offset=[-2.17, 0.13, 0],
+        )
+    )
+    # Both vehicles use the longer shoes for a stable contact patch.
+    crawler = templates["esteira"]
+    crawler.update(mass_kg=11000, restitution=0)
+    crawler["shape"]["half_extents"] = [2.62, 0.4, 0.39]
+    for cleat in crawler["parts"]:
+        cleat["offset"][0] *= 1.31
+        cleat["shape"]["half_extents"][2] *= 1.30
+    for side, z in (("esq", 1.76), ("dir", -1.76)):
+        parts[side]["offset"] = [0, -0.5, z]
+        links["solda_" + side]["start"]["offset"] = parts[side]["offset"]
+    templates["estrutura"]["mass_kg"] = 10500
+    templates["lamina"].update(mass_kg=2450, restitution=0)
+    templates["lamina"]["parts"].append(
+        dict(
+            shape=dict(kind="box", half_extents=[0.14, 0.225, 2.25]),
+            offset=[0, 0.975, 0],
+        )
+    )
     for name, x, half, mass, child in [
         ("lanca", 5, 3.5, 2150, "braco"),
         ("braco", 10.6, 2.1, 1060, "cacamba"),
@@ -373,8 +412,12 @@ def visuals(assets, templates):
                 g.rod(FRAME, (x, r - 0.33, -0.304), (x, r - 0.33, 0.304), r * 0.8, 14)
                 g.rod(PAINT, (x, r - 0.33, -0.316), (x, r - 0.33, 0.316), r * 0.38)
             g.box(FRAME, 0, 0.11, 0, 1.26, 0.13, 0.307)
+            for group in g.groups.values():
+                for point in group["positions"]:
+                    point[0] *= 1.31
+                    point[2] *= 1.30
         elif name in ("chassi", "estrutura"):
-            g.box(FRAME, 0, 0, 0, 1.62, 0.30, 1.03)
+            g.box(FRAME, 0, 0, 0, *template["shape"]["half_extents"])
             if name == "chassi":
                 g.rod(EDGE, (0, 0.18, 0), (0, 0.47, 0), 1.16, 32)
                 g.rod(TIRE, (0, 0.29, 0), (0, 0.39, 0), 1.18, 32)
@@ -407,19 +450,20 @@ def visuals(assets, templates):
                     (0.25, -0.71),
                     (0.08, -0.27),
                     (0.08, 0.36),
-                    (0.17, 0.71),
-                    (-0.13, 0.71),
+                    (0.12, 0.92),
+                    (0.24, 1.16),
+                    (-0.13, 1.16),
                 ],
                 0,
                 2.25,
             )
             g.box(EDGE, 0.217, -0.68, 0, 0.054, 0.07, 2.26)
-            g.box(GOLD, 0.03, 0.72, 0, 0.16, 0.04, 2.26)
+            g.box(GOLD, 0.055, 1.17, 0, 0.19, 0.04, 2.26)
             for side in (-1, 1):
                 z = side * 0.83
                 g.box(FRAME, -1.04, -0.09, z, 0.96, 0.14, 0.13)
                 g.rod(PAINT, (-1.72, 0.06, z), (-0.12, 0.45, z * 2), 0.11)
-                g.box(GOLD, -0.12, 0, z * 2.65, 0.21, 0.75, 0.058)
+                g.box(GOLD, -0.12, 0.225, z * 2.65, 0.21, 0.975, 0.058)
         elif name == "vidro":
             cab(g, 0, 0.025, 0, 0.49)
         elif name == "casa":
@@ -437,13 +481,28 @@ def visuals(assets, templates):
                 0,
                 1.24,
             )
-            g.box(FRAME, -1.847, 0.37, 0, 0.022, 0.236, 1.2)
+            g.plate(
+                PAINT,
+                [
+                    (-2.83, -0.22),
+                    (-2.52, -0.52),
+                    (-1.52, -0.52),
+                    (-1.52, 0.78),
+                    (-2.62, 0.78),
+                    (-2.83, 0.54),
+                ],
+                0,
+                1.25,
+            )
+            g.box(FRAME, -2.84, 0.22, 0, 0.022, 0.236, 1.2)
+            for i in range(-3, 4):
+                g.box(GOLD, -2.87, 0.22, i * 0.20, 0.012, 0.09, 0.055)
             g.box(EDGE, -1.19, 1.07, 0, 0.35, 0.054, 1.08)
             for side in (-1, 1):
                 z = side * 1.25
                 for i in range(8):
                     g.box(TIRE, -1.53 + i * 0.093, 0.45, z, 0.025, 0.26, 0.012)
-                g.box(LAMP, -1.87, 0.44, side * 1.02, 0.026, 0.066, 0.11)
+                g.box(LAMP, -2.87, 0.34, side * 1.02, 0.026, 0.066, 0.11)
                 g.box(GOLD, 0.45, -0.15, z, 0.98, 0.046, 0.016)
                 for x in (-0.74, 0.08):
                     g.rod(FRAME, (x, 0.4, z), (x, 1.44, z), 0.023)
