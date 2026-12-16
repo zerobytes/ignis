@@ -3,13 +3,76 @@ use crate::render::RenderFrame;
 #[derive(Default, Serialize)]
 pub(crate) struct Stats {
     pub instances: usize,
+    pub near: usize,
     pub geometric: usize,
     pub cards: usize,
     pub impostors: usize,
     pub billboards: usize,
     pub source_triangles: usize,
     pub selected_triangles: usize,
+    /// Scale on projected sizes; 1 since detail follows distance only.
+    pub detail_bias: f32,
+    /// Plants whose leaves are drawn as copies of their species' leaf.
+    pub foliage_plants: usize,
+    /// Plants whose wood is drawn as a cluster hierarchy this frame.
+    pub clustered_plants: usize,
+    /// Largest true on-screen diameter of a plant drawn as an image this frame;
+    /// above the image's frame size it is magnified.
+    pub image_max_px: f32,
+    /// Plants left at full source detail, and why.
+    pub source_groups: usize,
+    pub unready_groups: usize,
     pub cpu_ms: f64,
+}
+/// A plant whose leaves are drawn this frame as copies of its package's leaf
+/// geometries (`Pack::foliage`).
+#[derive(Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+#[repr(C)]
+pub(crate) struct NearPlant {
+    /// Instance position and uniform scale.
+    pub position_scale: [f32; 4],
+    pub rotation: [f32; 4],
+    /// The leaf instance's tint.
+    pub tint: [f32; 4],
+    /// Package index among the selector's packages.
+    pub pack: [u32; 4],
+}
+/// A whole plant drawn this frame as its package's octahedral image.
+#[derive(Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+#[repr(C)]
+pub(crate) struct FarPlant {
+    /// Instance position and uniform scale.
+    pub position_scale: [f32; 4],
+    pub rotation: [f32; 4],
+    /// Package index among the selector's packages.
+    pub pack: [u32; 4],
+}
+/// An image may cover at most this many times its frame's pixels on screen;
+/// larger, its views smear, and the plant keeps geometry whatever the budget.
+const IMAGE_MAGNIFICATION: f32 = 2.;
+/// Cards may cover this many times their level's largest diameter.
+const CARD_MAGNIFICATION: f32 = 4.;
+/// How much of an object's own contrast the scene's air leaves at a
+/// distance: details it dims may be coarser by the same factor. One when
+/// the scene does not ask for atmospheric reduction.
+#[derive(Clone, Copy)]
+pub(crate) struct Air {
+    pub density: f32,
+}
+impl Air {
+    pub fn of(light: &crate::model::Light) -> Self {
+        let density = light
+            .atmosphere
+            .filter(|a| a.reduce_details && a.density > 0.)
+            .map_or(0., |a| a.density);
+        Self { density }
+    }
+    pub fn contrast(self, distance: f32) -> f32 {
+        (-self.density * distance.max(0.)).exp()
+    }
+}
+fn image_fits(p: &Pack, px: f32) -> bool {
+    p.impostor.as_ref().is_some_and(|i| px <= f32::from(i.frame_px) * IMAGE_MAGNIFICATION)
 }
 #[derive(Clone)]
 struct Grouped {
@@ -26,15 +89,37 @@ pub(crate) struct Selector {
     groups: Vec<Grouped>,
     slots: Vec<Vec<usize>>,
     plan: Vec<Option<Option<(usize, usize)>>>,
+    /// Plan and input generation the current frame's instances were built from.
+    built: Vec<Option<Option<(usize, usize)>>>,
+    /// Per source instance: its asset is a part some package replaces.
+    owned: Vec<bool>,
+    /// Input draw count the groups were made over.
+    drawn: usize,
+    /// Input generation whose instances `source` holds.
+    seen_generation: Option<u64>,
     prior: Vec<u8>,
     templates: Vec<crate::distant::selection::Draw>,
     pub frame: Option<Box<RenderFrame>>,
+    /// Plants drawn as images this frame, and the packages they index.
+    pub far: Vec<FarPlant>,
+    /// Plants whose leaves are copies of their species' leaf this frame.
+    pub near: Vec<NearPlant>,
+    /// Plants with source parts drawn as cluster hierarchies this frame:
+    /// `pack[1]` is the index in `Pack::clustered`.
+    pub clustered: Vec<NearPlant>,
     pub stats: Stats,
 }
 impl Selector {
+    /// Packages `FarPlant::pack` indexes.
+    pub fn packs(&self) -> &[Arc<Pack>] {
+        &self.packs
+    }
     pub fn prepare(&mut self, input: &RenderFrame, height: u32) -> Result<bool> {
         let started = std::time::Instant::now();
         self.stats = Stats::default();
+        self.far.clear();
+        self.near.clear();
+        self.clustered.clear();
         if input.mesh_lods.botanical.is_empty()
             || input.selection.is_some()
             || input.selection_mesh.is_some()
@@ -60,7 +145,14 @@ impl Selector {
             });
         let changed = catalog_changed
             || !Arc::ptr_eq(&self.source.objects, &source.objects)
-            || self.source.instances != source.instances;
+            || self.drawn != input.meshes.draws.len()
+            || (self.seen_generation != Some(input.meshes.generation)
+                && !meshes::follow_unowned(
+                    &mut self.source.instances,
+                    &source.instances,
+                    &self.owned,
+                ));
+        self.seen_generation = Some(input.meshes.generation);
         if changed {
             self.lod_source = Some(input.mesh_lods.clone());
             self.packs = input.mesh_lods.botanical.clone();
@@ -96,6 +188,12 @@ impl Selector {
             }
             // Keep unrelated composite/region membership. Only plant-containing
             // objects lose membership because image tiers can hide their parts.
+            self.owned = source
+                .instances
+                .iter()
+                .map(|i| owners.contains_key(i.asset.as_str()))
+                .collect();
+            self.drawn = input.meshes.draws.len();
             let plant_ids = source
                 .instances
                 .iter()
@@ -164,8 +262,22 @@ impl Selector {
         let eye = Vec3::from(input.camera.position);
         let forward = (Vec3::from(input.camera.target) - eye).normalize();
         let focal = height as f32 / (2. * (input.camera.fov_degrees.to_radians() * 0.5).tan());
+        let cone = (input.camera.fov_degrees.to_radians() * 0.5).tan() * 2.6;
+        // Triangles each rank costs, per package: source, near, geometric,
+        // cards, impostor, billboard.
+        // Plant detail follows distance only: no frame budget trades the
+        // tree in front of the eye for the crowd behind it.
+        let bias = 1f32;
+        // Diagnostic: the plant's own leaves instead of copies.
+        let copies = std::env::var_os("IGNIS_PLANT_LEAF_COPIES_OFF").is_none();
+        let clusters = std::env::var_os("IGNIS_PLANT_CLUSTERS_OFF").is_none();
+        self.stats.detail_bias = bias;
+        let air = Air::of(&input.light);
         self.plan.clear();
         self.plan.resize(source.instances.len(), None);
+        self.far.clear();
+        self.near.clear();
+        self.clustered.clear();
         let plan = &mut self.plan;
         for (gi, g) in self.groups.iter().enumerate() {
             let p = &self.packs[g.pack];
@@ -176,6 +288,7 @@ impl Selector {
                     .iter()
                     .all(|n| input.meshes.botanical_static_draw(*n))
             {
+                self.stats.unready_groups += 1;
                 continue;
             }
             // Whole-object images cannot represent missing parts, independent tints or
@@ -189,96 +302,164 @@ impl Selector {
             let radius = p.radius * root.scale.abs();
             let delta = center - eye;
             let z = delta.dot(forward);
-            if z <= radius + 0.05 {
-                continue;
-            }
-            let px = 2. * radius * focal / (z - radius) * (1. + delta.cross(forward).length() / z);
-            let mut level = if px <= p.limits_px[3] {
+            // The eye within the plant's crown: the finest crowd-safe level, never
+            // the full source, whose millions of triangles also fill the shadow map.
+            let inside = delta.length() <= radius * 1.5;
+            let behind = z <= radius + 0.05 && !inside;
+            // Outside a generous view cone (wide aspect up to 2.4:1) the plant is
+            // not on screen: the frustum culls it, and only shadows may show it.
+            let lateral = delta.cross(forward).length();
+            let outside = behind || lateral > z * cone + radius * (1. + cone * cone).sqrt();
+            // Seen through air, a plant's contrast falls with its distance:
+            // an error the air dims is as visible as a smaller one.
+            let px = bias * air.contrast(delta.length() - radius) * 2. * radius * focal / (z - radius).max(1e-3)
+                * (1. + lateral.min(z * cone) / z);
+            // Ranks from finest to coarsest: source, near, geometric, cards,
+            // depth impostor, billboard. Each threshold is its rank's largest
+            // projected diameter.
+            let near = p.levels.len() > 2;
+            let th = [
+                p.limits_px[0] * NEAR_FACTOR,
+                p.limits_px[0],
+                p.limits_px[1],
+                p.limits_px[2],
+                p.limits_px[3],
+            ];
+            let mut rank = if outside {
                 4
-            } else if px <= p.limits_px[2] {
-                3
-            } else if px <= p.limits_px[1] {
-                2
-            } else if px <= p.limits_px[0] {
-                1
             } else {
-                0
+                th.iter().take_while(|t| px <= **t).count() as u8
             };
             let old = self.prior[gi];
-            // Hysteresis: stay on the old level near either threshold.
-            if (level > old && old < 4 && px > p.limits_px[old as usize] * 0.9)
-                || (level < old && old > 0 && px < p.limits_px[(old - 1) as usize] * 1.1)
+            // Ten-percent hysteresis around the boundary the plant would cross.
+            // Off screen there is no boundary: the projected size is meaningless
+            // (huge behind the eye) and would pin the source level for shadows.
+            if !outside && ((rank > old && old < 5 && px > th[old as usize] * 0.9)
+                || (rank < old && old > 0 && px < th[(old - 1) as usize] * 1.1))
             {
-                level = old;
+                rank = old;
+            }
+            if inside {
+                rank = if near { 1 } else { 2 };
             }
             if let Some(preview) = p.preview {
-                level = preview.min(4);
+                // Level 5 previews the near level, added after the first four.
+                rank = [0, 2, 3, 4, 5, 1][preview.min(5) as usize];
             }
-            if level >= 3 && (!complete || p.views.is_empty()) {
-                level = 2;
+            // The coarse geometric and card levels read as clumps where a
+            // real crown has shoots: a plant keeps its near geometry until
+            // its image is as sharp as the screen, then turns to the image.
+            if rank == 2 || rank == 3 {
+                rank = if complete && p.impostor.is_some() && image_fits(p, px) { 4 } else { 1 };
             }
-            if level == 0 {
+            if rank == 1 && !near {
+                rank = 0;
+            }
+            // Off screen only shadows see the image; on screen its true size
+            // decides, not the budget-scaled one.
+            if rank >= 4 && (!complete || p.impostor.is_none() || (!outside && p.preview.is_none() && !image_fits(p, px / bias))) {
+                rank = 3;
+            }
+            // Cards are as coarse as images: a magnified one shows its blobs.
+            if rank == 3 && !outside && p.preview.is_none() && px / bias > p.limits_px[1] * CARD_MAGNIFICATION {
+                rank = 2;
+            }
+            // Up close the leaves are copies of the species' leaf geometry,
+            // drawn by the plant foliage pass; the plant's own leaves hide.
+            if rank <= 1
+                && copies
+                && let Some(part) = p.foliage_part
+                && let Some(&(leaf, _)) = g.members.iter().find(|(_, q)| *q == part)
+            {
+                plan[leaf] = Some(None);
+                let c = source.instances[leaf].color;
+                self.near.push(NearPlant {
+                    position_scale: [root.position[0], root.position[1], root.position[2], root.scale],
+                    rotation: root.rotation,
+                    tint: [c[0], c[1], c[2], 1.],
+                    pack: [g.pack as u32, 0, 0, 0],
+                });
+                self.stats.foliage_plants += 1;
+            }
+            if rank <= 1 && clusters && !p.clustered.is_empty() {
+                for (k, c) in p.clustered.iter().enumerate() {
+                    if let Some(&(member, _)) = g.members.iter().find(|(_, q)| *q == c.part) {
+                        plan[member] = Some(None);
+                        let t = source.instances[member].color;
+                        self.clustered.push(NearPlant {
+                            position_scale: [root.position[0], root.position[1], root.position[2], root.scale],
+                            rotation: root.rotation,
+                            tint: [t[0], t[1], t[2], 1.],
+                            pack: [g.pack as u32, k as u32, 0, 0],
+                        });
+                    }
+                }
+                self.stats.clustered_plants += 1;
+            }
+            if rank == 0 {
                 self.prior[gi] = 0;
+                self.stats.source_groups += 1;
                 continue;
             }
-            let view = if level >= 3 {
-                let local = Quat::from_array(root.rotation).conjugate() * (eye - center);
-                let direction = local.normalize();
-                p.views
-                    .iter()
-                    .enumerate()
-                    .max_by(|(_, a), (_, b)| {
-                        let d = |v: &View| {
-                            direction.dot(Vec3::new(
-                                v.azimuth.sin() * v.elevation.cos(),
-                                v.elevation.sin(),
-                                v.azimuth.cos() * v.elevation.cos(),
-                            ))
-                        };
-                        d(a).total_cmp(&d(b))
-                    })
-                    .map(|(i, _)| i)
-                    .unwrap_or(0)
-            } else {
-                0
-            };
             let mut selected = 0;
             for &(instance, part) in &g.members {
-                let asset = match level {
-                    1 | 2 => Some(p.levels[(level - 1) as usize][part]),
-                    3 if part == 0 => Some(p.views[view].image),
-                    4 if part == 0 => Some(p.views[view].billboard),
+                let asset = match rank {
+                    1 => Some(p.levels[2][part]),
+                    2 | 3 => Some(p.levels[(rank - 2) as usize][part]),
                     _ => None,
                 };
+                if matches!(plan[instance], Some(None)) {
+                    continue;
+                }
                 plan[instance] = Some(asset.map(|i| (g.pack, i)));
                 if let Some(a) = asset {
                     selected += p.assets[a].geometry.triangles.len();
                 }
             }
-            if selected >= p.source_triangles {
+            if rank >= 4 {
+                selected = 2;
+            }
+            if selected >= p.source_triangles && rank != 1 {
                 for &(i, _) in &g.members {
                     plan[i] = None;
                 }
                 continue;
             }
-            self.prior[gi] = level;
+            if rank >= 4 {
+                if !outside {
+                    self.stats.image_max_px = self.stats.image_max_px.max(px / bias);
+                }
+                self.far.push(FarPlant {
+                    position_scale: [root.position[0], root.position[1], root.position[2], root.scale],
+                    rotation: root.rotation,
+                    pack: [g.pack as u32, gi as u32, 0, 0],
+                });
+            }
+            self.prior[gi] = rank;
             self.stats.instances += 1;
             self.stats.source_triangles += p.source_triangles;
             self.stats.selected_triangles += selected;
-            match level {
-                1 => self.stats.geometric += 1,
-                2 => self.stats.cards += 1,
-                3 => self.stats.impostors += 1,
-                4 => self.stats.billboards += 1,
+            match rank {
+                1 => self.stats.near += 1,
+                2 => self.stats.geometric += 1,
+                3 => self.stats.cards += 1,
+                4 => self.stats.impostors += 1,
+                5 => self.stats.billboards += 1,
                 _ => {}
             }
         }
-        if self.stats.instances == 0 {
+        if self.stats.instances == 0 && self.near.is_empty() && self.clustered.is_empty() {
             return Ok(false);
         }
+        // Same choices as the frame already holds. Images turn to the camera
+        // on the GPU, so a moving view rebuilds nothing here.
+        let reuse = !changed && self.frame.is_some() && *plan == self.built;
         // Reuse String/Vec storage on the warm path; image instances share one atlas.
         let mut out = 0;
         for (i, instance) in source.instances.iter().enumerate() {
+            if reuse {
+                break;
+            }
             if matches!(plan[i], Some(None)) {
                 continue;
             }
@@ -291,33 +472,12 @@ impl Selector {
                 self.doc.instances[out]
                     .asset
                     .clone_from(&self.doc.assets[self.slots[pi][a]].id);
-                if self.packs[pi]
-                    .views
-                    .iter()
-                    .any(|v| v.image == a || v.billboard == a)
-                {
-                    self.doc.instances[out].color = [1.; 3];
-                }
-                if let Some(view) = self.packs[pi].views.iter().find(|v| v.billboard == a) {
-                    let local_center = Vec3::from(self.packs[pi].center);
-                    let original = Quat::from_array(instance.rotation);
-                    let center =
-                        original * (local_center * instance.scale) + Vec3::from(instance.position);
-                    let direction = (original.conjugate() * (eye - center)).normalize();
-                    let captured = Vec3::new(
-                        view.azimuth.sin() * view.elevation.cos(),
-                        view.elevation.sin(),
-                        view.azimuth.cos() * view.elevation.cos(),
-                    );
-                    let rotation = original * Quat::from_rotation_arc(captured, direction);
-                    self.doc.instances[out].rotation = rotation.to_array();
-                    self.doc.instances[out].position =
-                        (center - rotation * (local_center * instance.scale)).to_array();
-                }
             }
             out += 1;
         }
-        self.doc.instances.truncate(out);
+        if !reuse {
+            self.doc.instances.truncate(out);
+        }
         // Membership no longer references hidden source parts in the derived catalog.
 
         let frame = self.frame.get_or_insert_with(|| {
@@ -390,9 +550,14 @@ impl Selector {
                 .collect::<Vec<_>>();
             frame.meshes.apply_proxy_normals(&normals)?;
         }
-        frame
-            .meshes
-            .set_botanical_instances(&self.doc, &self.templates, &input.meshes)?;
+        if !reuse || frame.meshes.botanical_input_generation() != Some(input.meshes.generation) {
+            frame
+                .meshes
+                .set_botanical_instances(&self.doc, &self.templates, &input.meshes)?;
+        }
+        if !reuse {
+            self.built.clone_from(&self.plan);
+        }
         frame.resolve_automatic_depth();
         self.stats.cpu_ms = started.elapsed().as_secs_f64() * 1000.;
         Ok(true)

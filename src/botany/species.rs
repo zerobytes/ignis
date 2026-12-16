@@ -104,6 +104,10 @@ pub struct Rule {
     pub azimuth_phase: Option<Range>,
     pub azimuth_jitter: f64,
     pub insertion_jitter: f64,
+    /// Organs per whorl: children are inserted in rings at one height, spread
+    /// evenly around the parent (conifer branch tiers). Absent: one per height.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub whorl: Option<u16>,
     pub curvature: f64,
     pub torsion: f64,
     /// Signed bend toward world up; negative values droop.
@@ -346,6 +350,7 @@ impl Profile {
                 || !(0. ..=TAU).contains(&r.azimuth_jitter)
                 || !r.insertion_jitter.is_finite()
                 || !(0. ..=1.).contains(&r.insertion_jitter)
+                || r.whorl.is_some_and(|w| !(2..=16).contains(&w))
                 || [r.curvature, r.torsion, r.tropism]
                     .iter()
                     .any(|v| !v.is_finite())
@@ -501,12 +506,21 @@ impl Profile {
                 let phase = rule
                     .azimuth_phase
                     .map_or_else(|| random(seed, &key, 4) * TAU, |r| r.draw(seed, &key, 4));
+                let mut crowded = 0;
                 for slot in 0..count {
                     let id = format!("{key}/{slot}");
-                    let fraction = ((f64::from(slot)
+                    // In a whorl every member shares its ring's height and jitter.
+                    let (place, places, jitter_key) = match rule.whorl {
+                        Some(w) => {
+                            let w = u32::from(w);
+                            (slot / w, count.div_ceil(w), format!("{key}/whorl{}", slot / w))
+                        }
+                        None => (slot, count, id.clone()),
+                    };
+                    let fraction = ((f64::from(place)
                         + 0.5
-                        + rule.insertion_jitter * (random(seed, &id, 5) - 0.5))
-                        / f64::from(count))
+                        + rule.insertion_jitter * (random(seed, &jitter_key, 5) - 0.5))
+                        / f64::from(places))
                     .clamp(0., 1.);
                     let mut u =
                         rule.insertion.min + (rule.insertion.max - rule.insertion.min) * fraction;
@@ -591,7 +605,15 @@ impl Profile {
                                 break;
                             }
                         }
-                        let (candidate,window,start)=accepted.ok_or_else(||invalid(format!("Species rule {} cannot fit its branch population within the insertion interval; adjust spacing, counts or parent proportions",rule.id)))?;
+                        // A crowded slot is left empty (bark has no room for its
+                        // collar), as long as the host keeps the rule's minimum.
+                        let Some((candidate,window,start))=accepted else {
+                            crowded += 1;
+                            if count - crowded < u32::from(rule.count.min).min(count.div_ceil(2)) {
+                                return Err(invalid(format!("Species rule {} cannot fit its branch population within the insertion interval; adjust spacing, counts or parent proportions",rule.id)));
+                            }
+                            continue;
+                        };
                         u = candidate;
                         child_start = start;
                         windows.entry(parent).or_default().push(window);
@@ -638,9 +660,15 @@ impl Profile {
                         |i| frame(&organs[i], u),
                     );
                     let theta = rule.inclination_radians.draw(seed, &id, 6);
-                    let azimuth = phase
-                        + f64::from(slot) * rule.azimuth_step
-                        + rule.azimuth_jitter * (random(seed, &id, 7) - 0.5);
+                    let azimuth = match rule.whorl {
+                        Some(w) => {
+                            let w = u32::from(w);
+                            phase
+                                + f64::from(slot / w) * rule.azimuth_step
+                                + TAU * f64::from(slot % w) / f64::from(w)
+                        }
+                        None => phase + f64::from(slot) * rule.azimuth_step,
+                    } + rule.azimuth_jitter * (random(seed, &id, 7) - 0.5);
                     let sideways =
                         parent_frame.n * azimuth.cos() + parent_frame.b() * azimuth.sin();
                     let mut t = (parent_frame.t * theta.cos() + sideways * theta.sin()).normalize();
@@ -997,6 +1025,7 @@ pub fn infer(recipe: &Recipe) -> Result<Profile> {
             azimuth_phase: None,
             azimuth_jitter: 0.65,
             insertion_jitter: 0.8,
+            whorl: None,
             curvature: if axis { 0.32 } else { 0.12 },
             torsion: if axis { 0.12 } else { 0.04 },
             tropism: if axis { 0.18 } else { 0.05 },

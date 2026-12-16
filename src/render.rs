@@ -8,6 +8,9 @@ mod core_pipelines;
 pub(crate) mod fixed_materials;
 pub(crate) mod gpu_timing;
 pub mod object_impostor;
+pub(crate) mod plant_clusters;
+pub(crate) mod plant_foliage;
+pub(crate) mod plant_impostor;
 mod warmup;
 use warmup::Warm;
 
@@ -71,6 +74,12 @@ struct Globals {
     planet_axis2: [f32; 4],
     // xyz: linear color * direct intensity; w: exact legacy-white path for glass.
     direct_light: [f32; 4],
+    // Far meadow past the planet grass blades: [dry rgb, dry share],
+    // [patch metres, seed bits, 0, 0], then the two gust wave vectors.
+    grass_far: [[f32; 4]; 4],
+    // World wind for plants that opt in: [x, z (m/s), seconds, on],
+    // [gust direction x, z, travelled metres, 1 / gust wavelength].
+    plant_wind: [[f32; 4]; 2],
 }
 
 #[cfg(test)]
@@ -622,6 +631,12 @@ pub struct Renderer {
     plant_representations: Option<crate::botany::representations::Selector>,
     generated_lods: Option<crate::horizon_lod::generated::Selector>,
     object_impostor: Option<object_impostor::State>,
+    plant_impostors: Option<plant_impostor::State>,
+    plant_foliage: Option<plant_foliage::State>,
+    plant_clusters: Option<plant_clusters::State>,
+    /// Big static meshes drawn as their cluster hierarchies.
+    static_clusters: Option<plant_clusters::State>,
+    plant_materials: [crate::materials::Material; 2],
     depth_layout: wgpu::BindGroupLayout,
     shadow_pipeline: wgpu::RenderPipeline,
     shadow_bind_group: wgpu::BindGroup,
@@ -659,6 +674,10 @@ pub struct Renderer {
     procedural_uploads: u64,
     shadow_cache: Option<ShadowCache>,
     shadow_cache_hits: u64,
+    /// Static caster identity of the source frame while plant representations
+    /// substitute detail levels: a level swap must not redraw cached shadows.
+    shadow_source_generation: Option<u64>,
+    procedural_digest: Option<u64>,
     shadow_renders: u64,
     shadow_dynamic_passes: u64,
     shadow_cache_enabled: bool,
@@ -818,7 +837,7 @@ impl Renderer {
                 },
                 wgpu::BindGroupLayoutEntry {
                     binding: 3,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
                     ty: wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Storage { read_only: true },
                         has_dynamic_offset: false,
@@ -934,7 +953,7 @@ impl Renderer {
                 },
                 wgpu::BindGroupLayoutEntry {
                     binding: 3,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
                     ty: wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Storage { read_only: true },
                         has_dynamic_offset: false,
@@ -1103,6 +1122,8 @@ impl Renderer {
             procedural_uploads: 0,
             shadow_cache: None,
             shadow_cache_hits: 0,
+            shadow_source_generation: None,
+            procedural_digest: None,
             shadow_renders: 0,
             shadow_dynamic_passes: 0,
             shadow_cache_enabled: !std::env::var("IGNIS_SHADOW_CACHE").is_ok_and(|v| v == "0"),
@@ -1124,6 +1145,11 @@ impl Renderer {
             plant_representations: Some(Default::default()),
             generated_lods: Some(Default::default()),
             object_impostor: None,
+            plant_impostors: None,
+            plant_foliage: None,
+            plant_clusters: None,
+            static_clusters: None,
+            plant_materials: plant_impostor::materials(),
             depth_layout,
             shadow_pipeline,
             shadow_bind_group,
@@ -1412,7 +1438,7 @@ impl Renderer {
     }
     pub fn info(&self) -> serde_json::Value {
         let info = self.adapter.get_info();
-        serde_json::json!({"camera_depth":self.camera_depth,"name":info.name,"backend":format!("{:?}",info.backend),"device_type":format!("{:?}",info.device_type),"environment_preparation":self.environment.stats(),"distant_selection":self.distant.stats,"mesh_lods":self.distant.lods.stats,"plant_representations":self.plant_representations.as_ref().map(|p|&p.stats),"generated_lods":self.generated_lods.as_ref().map(|g|&g.stats),"generic_lod":self.generic_lod.as_ref().map(|g|&g.stats),"instancing":self.instanced.stats,"collective_lod":self.collective.as_ref().map(|g|&g.stats),"object_impostor":self.object_impostor_info(),"planet_grass":self.planet_grass.as_ref().map(|(_,_,g)|&g.stats),"world_wind":&self.wind.stats,"visibility":self.visibility.stats,"occlusion":self.instanced.occlusion.stats,"regional_visibility":self.instanced.regions.stats,"device_limits":{"max_buffer_bytes":self.device.limits().max_buffer_size,"max_material_binding_bytes":self.device.limits().max_storage_buffer_binding_size},"selection_outline":self.outline.info(),"atmospheric_edges":self.atmosphere_edges.info(),"screen_occlusion":self.screen_occlusion.info(),"world_ambient":self.world_ambient.stats,"transparency":self.transparency.info(),"particles":self.particles.inspect(),"pipelines":self.pipelines.report(),"effects":self.effects.info(),"earthwork":self.earthwork.stats,"shadow_cache":{"enabled":self.shadow_cache_enabled,"eligible":self.shadow_cache_eligible,"renders":self.shadow_renders,"hits":self.shadow_cache_hits,"dynamic_passes":self.shadow_dynamic_passes,"extra_depth_bytes":self.shadow_static.as_ref().map_or(0,|(size,_)|u64::from(*size)*u64::from(*size)*4)},"procedural_materials":{"storage_bytes":self.procedural_buffer.size(),"texture_bytes":self.fixed_materials.bytes,"texture_uploads":self.fixed_materials.uploads,"uploads":self.procedural_uploads,"materials":self.material_source.iter().filter(|m|m.procedural.is_some()).count()}})
+        serde_json::json!({"camera_depth":self.camera_depth,"name":info.name,"backend":format!("{:?}",info.backend),"device_type":format!("{:?}",info.device_type),"environment_preparation":self.environment.stats(),"distant_selection":self.distant.stats,"mesh_lods":self.distant.lods.stats,"plant_representations":self.plant_representations.as_ref().map(|p|&p.stats),"generated_lods":self.generated_lods.as_ref().map(|g|&g.stats),"generic_lod":self.generic_lod.as_ref().map(|g|&g.stats),"instancing":self.instanced.stats,"collective_lod":self.collective.as_ref().map(|g|&g.stats),"object_impostor":self.object_impostor_info(),"plant_images":self.plant_impostors.as_ref().map(|p|&p.stats),"plant_foliage":self.plant_foliage.as_ref().map(|p|&p.stats),"plant_clusters":self.plant_clusters.as_ref().map(|p|&p.stats),"static_clusters":self.static_clusters.as_ref().map(|p|&p.stats),"planet_grass":self.planet_grass.as_ref().map(|(_,_,g)|&g.stats),"world_wind":&self.wind.stats,"visibility":self.visibility.stats,"occlusion":self.instanced.occlusion.stats,"regional_visibility":self.instanced.regions.stats,"device_limits":{"max_buffer_bytes":self.device.limits().max_buffer_size,"max_material_binding_bytes":self.device.limits().max_storage_buffer_binding_size},"selection_outline":self.outline.info(),"atmospheric_edges":self.atmosphere_edges.info(),"screen_occlusion":self.screen_occlusion.info(),"world_ambient":self.world_ambient.stats,"transparency":self.transparency.info(),"particles":self.particles.inspect(),"pipelines":self.pipelines.report(),"effects":self.effects.info(),"earthwork":self.earthwork.stats,"shadow_cache":{"enabled":self.shadow_cache_enabled,"eligible":self.shadow_cache_eligible,"renders":self.shadow_renders,"hits":self.shadow_cache_hits,"dynamic_passes":self.shadow_dynamic_passes,"extra_depth_bytes":self.shadow_static.as_ref().map_or(0,|(size,_)|u64::from(*size)*u64::from(*size)*4)},"procedural_materials":{"storage_bytes":self.procedural_buffer.size(),"texture_bytes":self.fixed_materials.bytes,"texture_uploads":self.fixed_materials.uploads,"uploads":self.procedural_uploads,"materials":self.material_source.iter().filter(|m|m.procedural.is_some()).count()}})
     }
     pub fn draw(
         &mut self,
@@ -1424,13 +1450,84 @@ impl Renderer {
         anyhow::ensure!(width > 0 && height > 0, "Viewport cannot be empty");
         if let Some(mut plants) = self.plant_representations.take() {
             let prepared = plants.prepare(scene, height).map_err(|e|anyhow::anyhow!(e.message));
+            if matches!(prepared, Ok(true)) && !plants.far.is_empty() && self.plant_impostors.is_none() {
+                self.plant_impostors = Some(plant_impostor::State::new(
+                    &self.device,
+                    self.scene_format,
+                    &self.shadow_layout,
+                    &self.depth_layout,
+                ));
+            }
+            if let Some(images) = &mut self.plant_impostors {
+                if matches!(prepared, Ok(true)) {
+                    images.update(&self.device, &self.queue, plants.packs(), &plants.far)?;
+                } else {
+                    images.clear();
+                }
+            }
+            if matches!(prepared, Ok(true)) && !plants.near.is_empty() && self.plant_foliage.is_none() {
+                self.plant_foliage = Some(plant_foliage::State::new(
+                    &self.device,
+                    self.scene_format,
+                    &self.shadow_layout,
+                    &self.depth_layout,
+                ));
+            }
+            if let Some(leaves) = &mut self.plant_foliage {
+                if matches!(prepared, Ok(true)) {
+                    leaves.update(&self.device, &self.queue, plants.packs(), &plants.near)?;
+                } else {
+                    leaves.clear();
+                }
+            }
+            if matches!(prepared, Ok(true)) && !plants.clustered.is_empty() && self.plant_clusters.is_none() {
+                self.plant_clusters = Some(plant_clusters::State::new(
+                    &self.device,
+                    self.scene_format,
+                    &self.shadow_layout,
+                    &self.depth_layout,
+                ));
+            }
+            if let Some(wood) = &mut self.plant_clusters {
+                if matches!(prepared, Ok(true)) {
+                    wood.update(&self.device, &self.queue, plants.packs(), &scene.meshes.source, &plants.clustered)?;
+                } else {
+                    wood.clear();
+                }
+            }
+            // Cached shadows keep whichever level a tree had when they were drawn;
+            // they are redrawn when the authored scene or shared geometry changes.
+            self.shadow_source_generation = prepared.as_ref().ok().filter(|s|**s).map(|_|
+                scene.meshes.static_generation.rotate_left(32) ^ scene.meshes.geometry_generation);
             let result = prepared.and_then(|selected|self.draw(if selected {plants.frame.as_ref().unwrap()}else{scene},view,width,height));
+            self.shadow_source_generation = None;
             self.plant_representations = Some(plants);
             return result;
         }
         // Generator-owned levels: swapped in for drawing only.
         if let Some(mut generated) = self.generated_lods.take() {
             let prepared = generated.prepare(scene).map_err(|e| anyhow::anyhow!(e.message));
+            if matches!(prepared, Ok(true)) && !generated.clustered.is_empty() && self.static_clusters.is_none() {
+                self.static_clusters = Some(plant_clusters::State::new(
+                    &self.device,
+                    self.scene_format,
+                    &self.shadow_layout,
+                    &self.depth_layout,
+                ));
+            }
+            if let Some(clusters) = &mut self.static_clusters {
+                if matches!(prepared, Ok(true)) {
+                    clusters.update_generated(
+                        &self.device,
+                        &self.queue,
+                        &scene.mesh_lods.generated,
+                        &scene.meshes.source,
+                        &generated.clustered,
+                    );
+                } else {
+                    clusters.clear();
+                }
+            }
             let result = prepared.and_then(|selected| {
                 self.draw(
                     if selected {
@@ -1502,7 +1599,7 @@ impl Renderer {
         let quality_view = self
             .quality
             .as_mut()
-            .map(|q| q.prepare(&self.device, &self.queue, width, height));
+            .map(|q| q.prepare(&self.device, width, height));
         let view = quality_view.as_ref().unwrap_or(output_view);
         if let Some(clip) = scene.clip {
             clip.validate()?;
@@ -1564,7 +1661,9 @@ impl Renderer {
             .and_then(|a| a.edge_softness)
             .filter(|s| s.active());
         let soft = edge_settings.is_some();
+        // The display resolve reprojects its temporal history through it.
         let readable_depth = soft
+            || self.quality.is_some()
             || (crate::screen_occlusion::Occlusion::requested()
                 && !reverse
                 && scene.planet_air.is_none()
@@ -1618,7 +1717,14 @@ impl Renderer {
             );
         }
         let camera = &scene.camera;
-        let vp = crate::picking::view_projection_clip(camera, width, height, scene.clip);
+        let plain_vp = crate::picking::view_projection_clip(camera, width, height, scene.clip);
+        // Rasterized views take the temporal antialiasing sub-pixel jitter;
+        // culling keeps the unjittered view.
+        let temporal = !reverse && scene.planet_air.is_none() && !scene.meshes.canonical_planet;
+        let vp = self
+            .quality
+            .as_mut()
+            .map_or(plain_vp, |q| q.jitter(plain_vp, width, height, temporal));
         let light = scene.light.direction;
         let shadow = scene.light.shadow.as_ref();
         let resolution = shadow.map_or(1, |s| s.resolution);
@@ -1638,7 +1744,7 @@ impl Renderer {
             );
         }
         self.visibility
-            .update(scene, vp, width, height, self.visibility_enabled);
+            .update(scene, plain_vp, width, height, self.visibility_enabled);
         if let Some(gpu) = &mut self.collective
             && !reverse
         {
@@ -1731,9 +1837,26 @@ impl Renderer {
             self.material_cache = None;
         }
         let particle_base = selected_materials.len() as u32;
+        let plant_material = particle_base + scene.particles.materials.len() as u32;
         let all_materials = selected_materials
             .iter()
-            .chain(scene.particles.materials.iter());
+            .chain(scene.particles.materials.iter())
+            .chain(
+                self.plant_impostors
+                    .is_some()
+                    .then_some(self.plant_materials.iter())
+                    .into_iter()
+                    .flatten(),
+            )
+            .chain(self.plant_foliage.iter().flat_map(|f| f.materials().iter()))
+            .chain(self.plant_clusters.iter().flat_map(|f| f.materials().iter()))
+            .chain(self.static_clusters.iter().flat_map(|f| f.materials().iter()));
+        let foliage_material = plant_material
+            + if self.plant_impostors.is_some() { self.plant_materials.len() as u32 } else { 0 };
+        let cluster_material =
+            foliage_material + self.plant_foliage.as_ref().map_or(0, |f| f.materials().len() as u32);
+        let static_cluster_material =
+            cluster_material + self.plant_clusters.as_ref().map_or(0, |f| f.materials().len() as u32);
         if self.material_cache.is_none()
             || self.material_source.len() != all_materials.clone().count()
             || !self
@@ -1821,7 +1944,18 @@ impl Renderer {
             }
             self.queue
                 .write_buffer(&self.procedural_buffer, 0, procedural_bytes);
-            self.procedural_uploads += 1;
+            // Cached shadows depend on material content, not on how often an
+            // equal table is re-sent (plant levels reshuffle the list per view).
+            let digest = {
+                use std::hash::{Hash, Hasher};
+                let mut h = std::collections::hash_map::DefaultHasher::new();
+                procedural_bytes.hash(&mut h);
+                h.finish()
+            };
+            if self.procedural_digest != Some(digest) {
+                self.procedural_digest = Some(digest);
+                self.procedural_uploads += 1;
+            }
             if self.material_cache.as_ref() != Some(&material_table) {
                 self.queue.write_buffer(&self.material_buffer, 0, bytes);
                 self.material_cache = Some(material_table);
@@ -1832,6 +1966,46 @@ impl Renderer {
             self.effects.set(
                 scene.particles.declared().cloned(),
                 effects_started.elapsed().as_secs_f64() * 1000.,
+            );
+        }
+        if let Some(leaves) = &mut self.plant_foliage {
+            leaves.set_view(
+                &self.device,
+                &self.queue,
+                foliage_material,
+                plain_vp,
+                Vec3::from(camera.position),
+                height as f32 / (2. * (camera.fov_degrees.to_radians() * 0.5).tan()),
+                crate::botany::representations::Air::of(&scene.light).density,
+            );
+        }
+        if let Some(clusters) = &mut self.static_clusters {
+            clusters.set_view(
+                &self.device,
+                &self.queue,
+                static_cluster_material,
+                plain_vp,
+                Vec3::from(camera.position),
+                height as f32 / (2. * (camera.fov_degrees.to_radians() * 0.5).tan()),
+                crate::botany::representations::Air::of(&scene.light).density,
+            );
+        }
+        if let Some(wood) = &mut self.plant_clusters {
+            wood.set_view(
+                &self.device,
+                &self.queue,
+                cluster_material,
+                plain_vp,
+                Vec3::from(camera.position),
+                height as f32 / (2. * (camera.fov_degrees.to_radians() * 0.5).tan()),
+                crate::botany::representations::Air::of(&scene.light).density,
+            );
+        }
+        if let Some(images) = &self.plant_impostors {
+            images.set_view(
+                &self.queue,
+                plant_material,
+                height as f32 / (2. * (camera.fov_degrees.to_radians() * 0.5).tan()),
             );
         }
         let atmosphere = scene
@@ -1992,6 +2166,22 @@ impl Renderer {
                     || grass.map_or([0.; 4], |g| g.transform.z_axis.to_array()),
                     |p| [p.axes[2][0], p.axes[2][1], p.axes[2][2], 0.],
                 ),
+                grass_far: grass.map_or([[0.; 4]; 4], |g| {
+                    let waves = crate::surface_field::gust_wave_params(g, scene.meshes.wind.as_ref());
+                    let (dry, patch) = g.config.clumps.map_or(([0.; 4], 1.), |c| {
+                        ([c.dry_color[0], c.dry_color[1], c.dry_color[2], c.dry_share], c.patch_meters)
+                    });
+                    // Leaf area per ground area: how much of the soil the blades
+                    // hide and shade, seen from above.
+                    let c = &g.config;
+                    let area = c.blades_per_square_meter
+                        * 0.5
+                        * (c.blade_height_meters[0] + c.blade_height_meters[1])
+                        * c.blade_width_meters;
+                    let cover = 1. - (-0.5 * area).exp();
+                    [dry, [patch, f32::from_bits(g.config.seed), cover, 0.], waves[0], waves[1]]
+                }),
+                plant_wind: scene.meshes.plant_wind.unwrap_or_default(),
                 direct_light: [
                     scene.light.direct_color[0] * scene.light.direct_intensity,
                     scene.light.direct_color[1] * scene.light.direct_intensity,
@@ -2266,7 +2456,7 @@ impl Renderer {
             }
             let field = &mut self.planet_grass.as_mut().unwrap().2;
             field.set_reverse_depth(reverse);
-            field.update_planet(&self.queue, grass)?;
+            field.update_planet(&self.queue, grass, scene.meshes.wind.as_ref())?;
             field.prepare(&self.queue, &scene.camera, width, height, &scene.light);
         } else {
             self.planet_grass = None;
@@ -2275,16 +2465,22 @@ impl Renderer {
         if let Some(timer) = &mut self.gpu_timing {
             timer.reset();
         }
+        if let Some(leaves) = &self.plant_foliage {
+            leaves.select(&mut encoder);
+        }
+        if let Some(wood) = &self.plant_clusters {
+            wood.select(&mut encoder);
+        }
+        if let Some(clusters) = &self.static_clusters {
+            clusters.select(&mut encoder);
+        }
         for field in self
             .surface_field
             .iter()
             .chain(self.planet_grass.iter().map(|(_, _, f)| f))
         {
             if field.compact_active() {
-                for (stage, label) in ["surface_select", "surface_prefix", "surface_scatter"]
-                    .into_iter()
-                    .enumerate()
-                {
+                for (stage, label) in crate::surface_compact::STAGES.into_iter().enumerate() {
                     let timing = self.gpu_timing.as_mut().map(|t| t.pass(label)).map(|t| {
                         wgpu::ComputePassTimestampWrites {
                             query_set: t.query_set,
@@ -2296,6 +2492,7 @@ impl Renderer {
                 }
             }
         }
+        self.instanced.cull.encode(&mut encoder);
         self.instanced.encode_occlusion(
             &mut encoder,
             &self.bind_group,
@@ -2310,8 +2507,14 @@ impl Renderer {
                 .to_cols_array()
                 .map(f32::to_bits),
             resolution,
-            instances: self.instanced.shadow_revision,
-            materials: self.procedural_uploads,
+            instances: self.shadow_source_generation.unwrap_or(self.instanced.shadow_revision),
+            // With plant levels substituted the material list is reshuffled per
+            // view; the authored generation already covers material edits.
+            materials: if self.shadow_source_generation.is_some() {
+                0
+            } else {
+                self.procedural_uploads
+            },
         };
         // Reuse only ordinary raster input. Specialized view-dependent/GPU
         // geometry keeps rendering its shadow until it supplies an invalidation
@@ -2323,7 +2526,6 @@ impl Renderer {
                 .iter()
                 .all(|c| c.color.is_none() && c.geometric.is_none())
             && self.surface_field.is_none()
-            && self.planet_grass.is_none()
             && self.object_impostor.is_none()
             && !self.instanced.has_microgeometry()
             && scene.planet_air.is_none()
@@ -2363,7 +2565,11 @@ impl Renderer {
                         depth_or_array_layers: 1,
                     },
                 );
-                if !self.visibility.box_shadow.is_empty() || self.instanced.has_dynamic_shadows() {
+                // Planet grass sways and changes level: it is a movable caster.
+                if !self.visibility.box_shadow.is_empty()
+                    || self.instanced.has_dynamic_shadows()
+                    || self.planet_grass.is_some()
+                {
                     self.shadow_dynamic_passes += 1;
                     self.encode_shadow_pass(&mut encoder, ShadowPhase::Dynamic);
                 }
@@ -2494,6 +2700,18 @@ impl Renderer {
                     &self.distant_buffer,
                     &self.distant_index_buffer,
                 );
+                if let Some(images) = &self.plant_impostors {
+                    images.draw(&mut pass, &self.bind_group, reverse);
+                }
+                if let Some(leaves) = &self.plant_foliage {
+                    leaves.draw(&mut pass, &self.bind_group, reverse);
+                }
+                if let Some(wood) = &self.plant_clusters {
+                    wood.draw(&mut pass, &self.bind_group, reverse);
+                }
+                if let Some(clusters) = &self.static_clusters {
+                    clusters.draw(&mut pass, &self.bind_group, reverse);
+                }
             }
             if parts & SCENE_SURFACES != 0 {
                 if let Some(field) = &self.surface_field {
@@ -2639,8 +2857,15 @@ impl Renderer {
             vp,
             self.gpu_timing.as_mut(),
         );
-        if let Some(quality) = &self.quality {
-            quality.draw(&mut encoder, output_view, self.gpu_timing.as_mut());
+        if let Some(quality) = &mut self.quality {
+            quality.draw(
+                &self.device,
+                &self.queue,
+                &mut encoder,
+                output_view,
+                &self.depth.as_ref().unwrap().2,
+                self.gpu_timing.as_mut(),
+            );
         }
         self.queue.submit([encoder.finish()]);
         if let Some(cache) = next_shadow_cache {
@@ -2701,11 +2926,32 @@ impl Renderer {
             &self.distant_buffer,
             &self.distant_index_buffer,
         );
+        if !static_only && let Some((_, _, field)) = &self.planet_grass {
+            field.draw(&mut pass, &self.shadow_bind_group, &self.wind.bind_group, true);
+        }
+        // Images belong to the static scene: drawn into the cached map.
+        if !matches!(phase, ShadowPhase::Dynamic)
+            && let Some(images) = &self.plant_impostors
+        {
+            images.draw_shadow(&mut pass, &self.shadow_bind_group);
+        }
+        if !matches!(phase, ShadowPhase::Dynamic)
+            && let Some(leaves) = &self.plant_foliage
+        {
+            leaves.draw_shadow(&mut pass, &self.shadow_bind_group);
+        }
+        if !matches!(phase, ShadowPhase::Dynamic)
+            && let Some(wood) = &self.plant_clusters
+        {
+            wood.draw_shadow(&mut pass, &self.shadow_bind_group);
+        }
+        if !matches!(phase, ShadowPhase::Dynamic)
+            && let Some(clusters) = &self.static_clusters
+        {
+            clusters.draw_shadow(&mut pass, &self.shadow_bind_group);
+        }
         if matches!(phase, ShadowPhase::Complete) {
             if let Some(field) = &self.surface_field {
-                field.draw(&mut pass, &self.shadow_bind_group, &self.wind.bind_group, true);
-            }
-            if let Some((_, _, field)) = &self.planet_grass {
                 field.draw(&mut pass, &self.shadow_bind_group, &self.wind.bind_group, true);
             }
             if let Some(objects) = &self.object_impostor {
@@ -2883,12 +3129,15 @@ impl Renderer {
             view_formats: &[],
         });
         let draw_started = std::time::Instant::now();
-        self.draw(
-            scene,
-            &texture.create_view(&Default::default()),
-            width,
-            height,
-        )?;
+        let view = texture.create_view(&Default::default());
+        // A still capture has no earlier frames: draw the view a few times so
+        // the temporal antialiasing history converges before the readback.
+        if self.quality.as_ref().is_some_and(|q| q.temporal()) {
+            for _ in 1..crate::render_quality::CAPTURE_CONVERGENCE_DRAWS {
+                self.draw(scene, &view, width, height)?;
+            }
+        }
+        self.draw(scene, &view, width, height)?;
         if let Some(timing) = &mut self.gpu_timing {
             timing.capture_draw_cpu_ms = Some(draw_started.elapsed().as_secs_f64() * 1000.);
         }
@@ -2914,6 +3163,44 @@ impl Renderer {
             field.capture_compaction(&self.device, &self.queue)?;
         }
         Ok(png)
+    }
+    /// Wall time of `frames` consecutive offscreen frames of `scene`, each
+    /// waited to GPU completion: the figure FPS comes from, unlike per-pass
+    /// timestamps, which overlap on tile GPUs. Caches stay warm between frames.
+    pub fn measure_frames(
+        &mut self,
+        scene: &RenderFrame,
+        width: u32,
+        height: u32,
+        frames: u32,
+    ) -> Result<Vec<(f64, f64)>> {
+        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("frame timing target"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: self.format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&Default::default());
+        let mut times = Vec::with_capacity(frames as usize);
+        for _ in 0..frames {
+            let started = std::time::Instant::now();
+            self.draw(scene, &view, width, height)?;
+            let cpu = started.elapsed().as_secs_f64() * 1000.;
+            self.device.poll(wgpu::PollType::Wait {
+                submission_index: None,
+                timeout: Some(std::time::Duration::from_secs(20)),
+            })?;
+            times.push((started.elapsed().as_secs_f64() * 1000., cpu));
+        }
+        Ok(times)
     }
     pub fn read_texture_png(
         &self,

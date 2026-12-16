@@ -18,10 +18,72 @@ pub struct Rendering {
     pub retriangulate: bool,
     pub sampled_support: bool,
     pub shared_templates: bool,
+    /// Bake every level with the botanical generator at the geometric
+    /// tolerance of the distance where it is drawn, instead of simplifying the
+    /// full mesh. Thin laminae become two-sided sheets. Omitted when off, so
+    /// configs, keys and prepared masks from before it stay identical.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub generated_levels: bool,
 }
 impl Rendering {
     fn is_default(&self) -> bool {
         *self == Self::default()
+    }
+    pub fn generated(&self) -> bool {
+        self.generated_levels
+            || std::env::var("IGNIS_HORIZON_GRASS_GENERATED").is_ok_and(|v| v == "1")
+    }
+}
+/// Level transition centres in metres per camera pixel.
+const THRESHOLDS: [f32; 5] = [0.01, 0.022, 0.05, 0.12, 0.3];
+/// Generated levels are cheap enough to start coarsening much closer: the
+/// first transition sits about 2.6 m away in a 1000-pixel-high 60 degree view.
+const GENERATED_THRESHOLDS: [f32; 5] = [0.003, 0.01, 0.022, 0.05, 0.12];
+const BLEND: f32 = 0.25;
+/// A uniform fraction in [0, 1) from an organ id.
+fn mixed_fraction(id: &str) -> f64 {
+    let mut x = id.bytes().fold(0x9e37_79b9_7f4a_7c15u64, |h, b| {
+        (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3)
+    });
+    x ^= x >> 30;
+    x = x.wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    x ^= x >> 27;
+    x = x.wrapping_mul(0x94d0_49bb_1331_11eb);
+    x ^= x >> 31;
+    (x >> 11) as f64 / (1u64 << 53) as f64
+}
+/// Share of foliage organs a generated level keeps; IGNIS_HORIZON_GRASS_DENSITY
+/// (six comma-separated fractions) overrides it for measurements.
+fn generated_density(level: usize) -> f64 {
+    const DENSITY: [f64; 6] = [1., 1., 0.7, 0.45, 0.3, 0.2];
+    std::env::var("IGNIS_HORIZON_GRASS_DENSITY")
+        .ok()
+        .and_then(|v| v.split(',').nth(level)?.trim().parse().ok())
+        .filter(|v: &f64| *v > 0. && *v <= 1.)
+        .unwrap_or(DENSITY[level])
+}
+/// Metres per pixel where the full level is drawn nearest: a blade about
+/// 0.4 m from the same view.
+const NEAREST: f32 = 0.0005;
+/// Fraction of a pixel a generated level may deviate from the authored surface.
+const LEVEL_PIXELS: f64 = 0.4;
+impl Rendering {
+    pub fn thresholds(&self) -> [f32; 5] {
+        if self.generated() {
+            GENERATED_THRESHOLDS
+        } else {
+            THRESHOLDS
+        }
+    }
+    /// Geometric tolerance, in metres, of a generated level: a fraction of a
+    /// pixel where the level is first drawn.
+    fn tolerance(&self, level: usize) -> f64 {
+        let start = if level == 0 {
+            NEAREST
+        } else {
+            self.thresholds()[level - 1] * (1. - BLEND)
+        };
+        f64::from(start) * LEVEL_PIXELS
     }
 }
 
@@ -49,9 +111,122 @@ pub struct Config {
     pub color: [f32; 3],
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub blade_root_color: Option<[f32; 3]>,
+    /// Tufts: neighboring blades share height, facing and lean, and patches
+    /// dry out, so a field reads as grown rather than as a uniform carpet.
+    /// Shading only; prepared templates do not depend on it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clumps: Option<Clumps>,
+    /// Light through and off thin blades. Shading only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blade_light: Option<BladeLight>,
+    /// Distances over which blade geometry thins out, [start, end] metres.
+    /// The resident window grows to cover the end, within the root budget.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub geometry_fade_meters: Option<[f32; 2]>,
+    /// Blades cast sun shadows only this close to the eye (default 30 m);
+    /// farther, a blade's shadow is below a pixel and costs a full pass.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shadow_meters: Option<f32>,
+    /// Gust waves rolling across the field with the mean wind, and a flutter
+    /// of single blades. Needs the environment's wind; shading only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gust_waves: Option<GustWaves>,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GustWaves {
+    /// Spacing between wave fronts along the wind.
+    pub wavelength_meters: f32,
+    /// Extra lean at a wave crest, as tip offset per metre of blade height.
+    pub strength: f32,
+    /// Speed of the fronts as a multiple of the mean wind speed.
+    pub speed_gain: f32,
+    /// Tip flutter of single blades, metres per metre of height squared.
+    pub flutter: f32,
+    /// Brightening at a crest, where bent blades show their lit side (0..1).
+    pub sheen: f32,
+}
+impl GustWaves {
+    fn valid(&self) -> bool {
+        (1. ..=500.).contains(&self.wavelength_meters)
+            && (0. ..=2.).contains(&self.strength)
+            && (0. ..=4.).contains(&self.speed_gain)
+            && (0. ..=0.5).contains(&self.flutter)
+            && (0. ..=1.).contains(&self.sheen)
+    }
+}
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BladeLight {
+    /// Sunlight carried through a blade seen against the sun (0..2).
+    pub translucency: f32,
+    /// Glossy sheen of the waxy blade surface (0..1).
+    pub sheen: f32,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Clumps {
+    /// Mean spacing between tuft centres.
+    pub size_meters: f32,
+    /// Height multiplier range drawn per tuft.
+    pub height_gain: [f32; 2],
+    /// Horizontal tip lean as a fraction of blade height, away from the tuft centre.
+    pub lean: f32,
+    /// Share of each blade's offset drawn toward its tuft centre (0..1).
+    pub pull: f32,
+    /// Colour of dry grass; tips dry first.
+    pub dry_color: [f32; 3],
+    /// Share of the field that is dry, in patches.
+    pub dry_share: f32,
+    /// Size of dry and green patches.
+    pub patch_meters: f32,
+}
+impl Clumps {
+    fn valid(&self) -> bool {
+        (0.1..=20.).contains(&self.size_meters)
+            && self.height_gain.iter().all(|v| (0.1..=4.).contains(v))
+            && self.height_gain[0] <= self.height_gain[1]
+            && (0. ..=1.5).contains(&self.lean)
+            && (0. ..=1.).contains(&self.pull)
+            && self.dry_color.iter().all(|v| (0. ..=1.).contains(v))
+            && (0. ..=1.).contains(&self.dry_share)
+            && (1. ..=10000.).contains(&self.patch_meters)
+    }
+    /// Shader parameters: [size, gain min, gain max, lean], [pull, dry share, patch, 1], [dry rgb, 0].
+    pub(crate) fn packed(&self) -> [[f32; 4]; 3] {
+        [
+            [self.size_meters, self.height_gain[0], self.height_gain[1], self.lean],
+            [self.pull, self.dry_share, self.patch_meters, 1.],
+            [self.dry_color[0], self.dry_color[1], self.dry_color[2], 0.],
+        ]
+    }
 }
 impl Config {
     pub fn validate(self) -> Result<()> {
+        if self.blade_light.is_some_and(|l| {
+            !(0. ..=2.).contains(&l.translucency) || !(0. ..=1.).contains(&l.sheen)
+        }) {
+            return Err(invalid("Blade light requires translucency 0..2 and sheen 0..1"));
+        }
+        if self
+            .geometry_fade_meters
+            .is_some_and(|[a, b]| !(a >= 1. && a < b && b <= 1000.))
+        {
+            return Err(invalid("Grass geometry fade requires 1 <= start < end <= 1000 m"));
+        }
+        if self.shadow_meters.is_some_and(|m| !(0. ..=1000.).contains(&m)) {
+            return Err(invalid("Grass shadow distance requires 0..1000 m"));
+        }
+        if self.gust_waves.is_some_and(|g| !g.valid()) {
+            return Err(invalid(
+                "Grass gust waves require wavelength 1..500 m, strength 0..2, speed gain 0..4, flutter 0..0.5 and sheen 0..1",
+            ));
+        }
+        if self.clumps.is_some_and(|c| !c.valid()) {
+            return Err(invalid(
+                "Grass clumps require size 0.1..20 m, ordered height gain 0.1..4, lean 0..1.5, pull and dry share 0..1, RGB 0..1 and patch 1..10000 m",
+            ));
+        }
         if self.rendering.sampled_support && !self.rendering.retriangulate {
             return Err(invalid("Sampled grass support requires retriangulation"));
         }
@@ -111,8 +286,15 @@ impl Config {
     pub fn spacing(self) -> f32 {
         (LEAVES as f32 / self.blades_per_square_meter).sqrt()
     }
+    pub fn shadow_reach(self) -> f32 {
+        self.shadow_meters.unwrap_or(30.)
+    }
+    pub fn fade(self) -> [f32; 2] {
+        self.geometry_fade_meters.unwrap_or([FADE_START, FADE_END])
+    }
     pub fn half_cells(self) -> u32 {
-        ((128. / (self.spacing() * surface_field::SIDE as f32)).ceil() as u32)
+        let reach = (self.fade()[1] + 8.).max(128.);
+        ((reach / (self.spacing() * surface_field::SIDE as f32)).ceil() as u32)
             .saturating_mul(surface_field::SIDE)
     }
     pub fn stalk_fraction(self) -> f32 {
@@ -297,6 +479,8 @@ impl Templates {
         let source_hash = Self::source_hash(sources)?;
         let retriangulate = config.rendering.retriangulate
             || std::env::var("IGNIS_HORIZON_GRASS_RETRIANGULATE").is_ok_and(|v| v == "1");
+        let generated = config.rendering.generated();
+        let retriangulate = retriangulate && !generated;
         let coarse_support = config.rendering.sampled_support
             || std::env::var("IGNIS_HORIZON_GRASS_COARSE").is_ok_and(|v| v == "1");
         let mut levels: [Level; 6] = std::array::from_fn(|_| Level {
@@ -311,7 +495,20 @@ impl Templates {
                 // Every representation is evaluated by the native botanical
                 // compiler from the same curves. Close geometry keeps the full
                 // authored source and resolution; no hand-built ribbons/cards.
-                if level > 1 && !retriangulate {
+                if generated && source.role == Role::Foliage {
+                    // Coarser levels keep fewer, wider leaves (the field
+                    // widens each by the ratio of foliage organs).
+                    // Prune by a well-mixed hash of each organ id, nested
+                    // across levels (the recipe's leaf density hash is
+                    // nearly constant over ids that differ in a few digits).
+                    let keep = generated_density(level);
+                    for organ in &source.recipe.source.organs {
+                        if organ.parent.is_none() && mixed_fraction(&organ.id) >= keep {
+                            recipe.pruned.insert(organ.id.clone());
+                        }
+                    }
+                }
+                if level > 1 && !retriangulate && !generated {
                     if source.role == Role::Plume {
                         recipe.version = recipe.version.max(17);
                         // Wide floral bracts need transverse curvature too.
@@ -339,14 +536,32 @@ impl Templates {
                         recipe.settings.leaf_density = [1., 1., 0.65, 0.32, 0.14, 0.07][level];
                     }
                 }
-                let compiled = match crate::botany::bake::compile(&recipe) {
+                // The plume's spikelets keep a few triangles each at any
+                // tolerance: far away they held almost every triangle of the
+                // tuft. Coarser levels keep a nested, well-mixed share of
+                // them, like the leaves.
+                if generated && source.role == Role::Plume {
+                    let keep = [1., 1., 0.6, 0.35, 0.2, 0.12][level];
+                    for organ in &source.recipe.source.organs {
+                        if mixed_fraction(&organ.id) >= keep {
+                            recipe.pruned.insert(organ.id.clone());
+                        }
+                    }
+                }
+                let detail = generated.then(|| crate::botany::bake::Detail {
+                    tolerance: config.rendering.tolerance(level),
+                    // Blades bend in the wind at draw time: keep joints
+                    // close enough that the bent blade still reads curved.
+                    flexible_segments: [8, 6, 5, 4, 3, 2][level],
+                });
+                let compiled = match crate::botany::bake::compile_with(&recipe, detail) {
                     Err(error)
                         if level > 1 && error.message == "Recipe excludes every botanical root" =>
                     {
                         // A small native source can have no surviving roots at
                         // a coarse density. Preserve its full source instead.
                         recipe.settings.leaf_density = source.recipe.settings.leaf_density;
-                        crate::botany::bake::compile(&recipe)?
+                        crate::botany::bake::compile_with(&recipe, detail)?
                     }
                     result => result?,
                 };
@@ -532,8 +747,8 @@ pub(crate) fn pack(
         color: config.color,
         continuous: Some(Continuous {
             plant_mask: Some(mask),
-            thresholds: [0.01, 0.022, 0.05, 0.12, 0.3],
-            blend: 0.25,
+            thresholds: config.rendering.thresholds(),
+            blend: BLEND,
             blade_width: config.blade_width_meters,
             blade_height: config.stalk_height_meters[1],
             vertices: metadata,

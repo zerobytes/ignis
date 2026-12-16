@@ -1075,6 +1075,10 @@ pub enum Command {
         /// drawn twice and the second, warmed-up draw is reported.
         #[serde(default)]
         profile: bool,
+        /// After the capture, draw this many more frames of the same view
+        /// (0..=240), each waited to GPU completion, and report frame times.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        measure_frames: Option<u32>,
     },
     /// Measure the open (or given) scene on this machine: GPU time per pass
     /// at several resolutions, CPU time of frame building, render encoding
@@ -1325,6 +1329,9 @@ impl Engine {
         };
         for error in crate::massif::refresh_lods(&engine.scene, &mut engine.mesh_lods) {
             eprintln!("Massif LOD unavailable, drawing full detail: {error}");
+        }
+        for error in crate::horizon_lod::clusters::refresh_packs(&engine.scene, &mut engine.mesh_lods) {
+            eprintln!("Horizon clusters unavailable, drawing full detail: {error}");
         }
         Ok(engine)
     }
@@ -1782,6 +1789,9 @@ impl Engine {
         for error in crate::massif::refresh_lods(&self.scene, &mut self.mesh_lods) {
             eprintln!("Massif LOD unavailable, drawing full detail: {error}");
         }
+        for error in crate::horizon_lod::clusters::refresh_packs(&self.scene, &mut self.mesh_lods) {
+            eprintln!("Horizon clusters unavailable, drawing full detail: {error}");
+        }
         self.player_view = None;
         self.baseline = None;
         self.baseline_tick = 0;
@@ -2027,6 +2037,7 @@ impl Engine {
         frame.meshes.horizon_distance = None;
         frame.meshes.planet_grass = None;
         frame.meshes.wind = None;
+        frame.meshes.plant_wind = None;
         frame.suppress_diagnostic_grid = self.planet_active();
         if let Some(view) = self.planet_view.as_ref().filter(|v| v.render_ready()) {
             frame.light = self.scene.light.clone();
@@ -2040,6 +2051,11 @@ impl Engine {
             return;
         }
         frame.meshes.wind = self.wind_source();
+        frame.meshes.plant_wind = frame
+            .meshes
+            .wind
+            .as_ref()
+            .and_then(crate::planet::environment::plant_wind);
         frame.meshes.hair_wind = self
             .scene
             .grooms

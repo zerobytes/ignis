@@ -54,7 +54,47 @@ impl Service {
                 saved += 1;
             }
         }
+        let levels = format!("{path}.plant-render/{}", b::source_levels::FILE_NAME);
+        if engine
+            .mesh_lods
+            .generated
+            .iter()
+            .any(|p| p.owner.starts_with("botany:") && p.matches(&engine.scene.meshes))
+        {
+            self.write(
+                &levels,
+                &b::source_levels::encode(&engine.mesh_lods.generated, &engine.scene.meshes)?,
+            )?;
+        } else if let Ok(stale) = self.resolve(&levels) {
+            let _ = std::fs::remove_file(stale);
+        }
         Ok(saved)
+    }
+    /// Generator levels for plants kept as plain meshes, saved beside the scene.
+    pub(crate) fn load_source_levels(
+        &self,
+        scene: &crate::model::Scene,
+        scene_path: Option<&str>,
+    ) -> Vec<std::sync::Arc<crate::horizon_lod::generated::Pack>> {
+        let Some(path) = scene_path
+            .map(|p| format!("{p}.plant-render/{}", b::source_levels::FILE_NAME))
+            .and_then(|p| self.resolve(&p).ok())
+        else {
+            return vec![];
+        };
+        let Ok(file) = std::fs::File::open(path) else {
+            return vec![];
+        };
+        let mut bytes = vec![];
+        if file
+            .take((b::source_levels::MAX_BYTES + 1) as u64)
+            .read_to_end(&mut bytes)
+            .is_err()
+            || bytes.len() > b::source_levels::MAX_BYTES
+        {
+            return vec![];
+        }
+        b::source_levels::decode(&bytes, &scene.meshes)
     }
     pub(crate) fn load_plant_packages(
         &self,
@@ -99,7 +139,11 @@ impl Service {
         if self.engine.planet_active(){return Ok(self.engine.mesh_lods.botanical.len());}
         let packs = self.load_plant_packages(&self.engine.scene, self.scene_path.as_deref())?;
         let count = packs.len();
-        std::sync::Arc::make_mut(&mut self.engine.mesh_lods).botanical = packs;
+        let levels = self.load_source_levels(&self.engine.scene, self.scene_path.as_deref());
+        let d = std::sync::Arc::make_mut(&mut self.engine.mesh_lods);
+        d.botanical = packs;
+        d.generated.retain(|p| !p.owner.starts_with("botany:"));
+        d.generated.extend(levels);
         Ok(count)
     }
 }
