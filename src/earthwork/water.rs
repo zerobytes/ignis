@@ -349,12 +349,14 @@ pub fn drain(grid: &mut Grid, shape: &Shape) -> f32 {
             };
             let c = grid.index(i, k);
             let ground = grid.origin.y + grid.columns[c].height;
-            let surface = ground + grid.water.depth[c];
-            // The part of the water column inside the shape.
-            let cut = (surface.min(high) - ground.max(low)).max(0.);
-            if cut > 0. {
-                grid.water.depth[c] -= cut;
-                removed += cut * area;
+            // Clip in depth coordinates. Adding the water to a world height
+            // and subtracting it again can overdraw a thin film by one ulp.
+            let before = grid.water.depth[c];
+            let cut = ((high - ground).min(before) - (low - ground).max(0.)).max(0.);
+            let after = before - cut;
+            if after < before {
+                grid.water.depth[c] = after;
+                removed += (before - after) * area;
                 touch(grid, c);
             }
         }
