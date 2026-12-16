@@ -2180,7 +2180,15 @@ impl Renderer {
                     let (dry, patch) = g.config.clumps.map_or(([0.; 4], 1.), |c| {
                         ([c.dry_color[0], c.dry_color[1], c.dry_color[2], c.dry_share], c.patch_meters)
                     });
-                    [dry, [patch, f32::from_bits(g.config.seed), 0., 0.], waves[0], waves[1]]
+                    // Leaf area per ground area: how much of the soil the blades
+                    // hide and shade, seen from above.
+                    let c = &g.config;
+                    let area = c.blades_per_square_meter
+                        * 0.5
+                        * (c.blade_height_meters[0] + c.blade_height_meters[1])
+                        * c.blade_width_meters;
+                    let cover = 1. - (-0.5 * area).exp();
+                    [dry, [patch, f32::from_bits(g.config.seed), cover, 0.], waves[0], waves[1]]
                 }),
                 direct_light: [
                     scene.light.direct_color[0] * scene.light.direct_intensity,

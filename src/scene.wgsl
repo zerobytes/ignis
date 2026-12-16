@@ -1130,6 +1130,18 @@ fn shade_surface(in: VertexOut, front: bool) -> ShadedSurface {
             let crest=meadow_wave(p.xz)*globals.grass_far[3].w;
             meadow=mix(meadow*(1.0+0.7*crest),vec3<f32>(dot(meadow,vec3<f32>(0.3,0.5,0.2))),crest*0.25);
         }
+        // Blade cover: a dense field shades its own soil and reads darker
+        // and grainier than lit ground. The ground keeps that look under and
+        // past the blades, so the field does not end where they thin out.
+        let cover=globals.grass_far[1].z;
+        if cover>0.0 {
+            let cell=vec2<i32>(floor(p.xz/0.11));
+            let grain=f32(meadow_hash(bitcast<u32>(cell.x)*0x27d4eb2fu^bitcast<u32>(cell.y)*0x165667b1u)&255u)/255.0;
+            // Single blades fade before they alias; the tuft scale stays.
+            let fine=mix(grain,0.5,smoothstep(12.0,45.0,length(rel)));
+            let tuft=meadow_wave_noise(p.xz/1.6+vec2<f32>(31.0,7.0));
+            meadow*=mix(1.0,(0.42+0.36*fine)*(0.75+0.5*tuft),cover);
+        }
         base=mix(base,meadow,slope*region*height);
     }
     let ambient_visibility=world_ambient_visibility(in.world,normalize(in.normal))*outdoor_ambient(in.world,normal);
