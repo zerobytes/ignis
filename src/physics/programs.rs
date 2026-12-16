@@ -43,6 +43,8 @@ mod status;
 mod summons;
 #[path = "programs_threat.rs"]
 mod threat;
+#[path = "programs_vehicles.rs"]
+mod vehicles;
 
 #[derive(Clone)]
 struct CompiledProgram {
@@ -58,6 +60,14 @@ pub(crate) type RewindFrame = (u64, Vec<(u16, [f32; 3])>);
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 enum Request {
+    Board {
+        actor: String,
+        vehicle: Option<String>,
+        seat: Option<String>,
+    },
+    Alight {
+        actor: String,
+    },
     Activate {
         actor: String,
         program: usize,
@@ -370,6 +380,24 @@ pub(crate) struct Runtime {
     /// share kept each tick.
     #[serde(default)]
     pub(crate) kicks: BTreeMap<String, ([f32; 2], f32)>,
+    /// Version 29: occupant → (vehicle, seat).
+    #[serde(default)]
+    pub(crate) seats: BTreeMap<String, (String, String)>,
+    /// Version 29: next waypoint of each vehicle on its route.
+    #[serde(default)]
+    pub(crate) routes: BTreeMap<String, usize>,
+    /// Version 29: vehicles steered last tick (true) or parked with their
+    /// wheels braked (false).
+    #[serde(default)]
+    pub(crate) vehicles_driven: BTreeMap<String, bool>,
+    /// Version 29: player drivers' input this tick, by vehicle (not saved:
+    /// rebuilt from the input every tick).
+    #[serde(skip)]
+    pub(crate) vehicle_inputs: Vec<(usize, Vec3)>,
+    /// Velocity asked of actor vehicles this tick, to seat occupants where
+    /// the vehicle will be.
+    #[serde(skip)]
+    pub(crate) vehicle_velocity: BTreeMap<String, Vec3>,
     /// Version 20: items lying in the world, by body: item and count.
     #[serde(default)]
     pub(crate) loose: BTreeMap<String, (String, u32)>,
@@ -513,7 +541,10 @@ impl Runtime {
             Request::Give { item, .. } | Request::Drop { item, .. } => {
                 !saved.document.items.iter().any(|i| i.id == *item)
             }
-            Request::Pick { .. } | Request::Order { .. } => false,
+            Request::Pick { .. } | Request::Order { .. } | Request::Alight { .. } => false,
+            Request::Board { vehicle, .. } => vehicle
+                .as_ref()
+                .is_some_and(|v| !saved.document.vehicles.iter().any(|x| x.id == *v)),
             Request::EquipItem { item, .. } => item
                 .as_ref()
                 .is_some_and(|i| !saved.document.items.iter().any(|x| x.id == *i)),
@@ -1100,6 +1131,29 @@ impl Simulation {
                     status: status_index(status)?,
                     instigator: instigator.clone(),
                     ticks: *ticks,
+                }
+            }
+            pg::Operation::Board {
+                actor,
+                vehicle,
+                seat,
+            } => {
+                actor_known(actor)?;
+                if let Some(v) = vehicle
+                    && !r.document.vehicles.iter().any(|x| x.id == *v)
+                {
+                    return Err(invalid(format!("Unknown vehicle {v}")));
+                }
+                Request::Board {
+                    actor: actor.clone(),
+                    vehicle: vehicle.clone(),
+                    seat: seat.clone(),
+                }
+            }
+            pg::Operation::Alight { actor } => {
+                actor_known(actor)?;
+                Request::Alight {
+                    actor: actor.clone(),
                 }
             }
             pg::Operation::RemoveStatus { target, status } => {
@@ -1878,6 +1932,16 @@ impl Simulation {
             Request::RemoveStatus { target, status } => {
                 let id = self.programs.document.statuses[status].id.clone();
                 self.remove_statuses(&target, "removed", |s| s.id == id);
+            }
+            Request::Board {
+                actor,
+                vehicle,
+                seat,
+            } => {
+                self.board(&actor, vehicle.as_deref(), seat.as_deref());
+            }
+            Request::Alight { actor } => {
+                self.alight(&actor);
             }
         }
     }
@@ -2753,6 +2817,20 @@ impl Simulation {
                 } => {
                     for target in &delivery.targets {
                         applied += self.change_cooldowns(target, &programs, change_ticks) as f64;
+                    }
+                }
+                Action::Board { vehicle, seat } => {
+                    for target in &delivery.targets {
+                        applied += f64::from(u8::from(self.board(
+                            target,
+                            vehicle.as_deref(),
+                            seat.as_deref(),
+                        )));
+                    }
+                }
+                Action::Alight => {
+                    for target in &delivery.targets {
+                        applied += f64::from(u8::from(self.alight(target)));
                     }
                 }
                 Action::Taunt { ticks } => {

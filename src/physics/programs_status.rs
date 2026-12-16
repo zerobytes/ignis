@@ -764,6 +764,11 @@ impl Simulation {
                 out.insert(a as usize);
             }
         }
+        for actor in self.seated() {
+            if let Some(a) = self.actor_slot_by_id(actor) {
+                out.insert(a as usize);
+            }
+        }
         for actor in self.cast_locks() {
             if let Some(a) = self.actor_slot_by_id(actor) {
                 out.insert(a as usize);
@@ -796,6 +801,7 @@ impl Simulation {
 
     /// Forced motions and slows, right before characters move.
     pub(crate) fn apply_program_motion(&mut self) {
+        self.step_vehicles();
         let steered = std::mem::take(&mut self.programs.steered);
         for (mount, v) in steered {
             self.drive(&mount, v);
@@ -904,7 +910,7 @@ impl Simulation {
     pub(super) fn drive_actor(&mut self, actor: &str, v: Vec3) {
         self.drive(actor, v);
     }
-    fn drive(&mut self, actor: &str, v: Vec3) {
+    pub(super) fn drive(&mut self, actor: &str, v: Vec3) {
         let Some(&h) = self.handles.get(actor) else {
             return;
         };
@@ -969,7 +975,7 @@ impl Simulation {
 
     /// Where an actor could stand at `p`: on ground within `max_drop` below,
     /// overlapping nothing. Returns the body centre.
-    fn landing(&self, actor: &str, p: Vec3, max_drop: f32) -> Option<Vec3> {
+    pub(super) fn landing(&self, actor: &str, p: Vec3, max_drop: f32) -> Option<Vec3> {
         let &h = self.handles.get(actor)?;
         let collider = *self.bodies[h].colliders().first()?;
         let shape = self.colliders[collider].shared_shape().clone();
@@ -1024,7 +1030,7 @@ impl Simulation {
         query.intersect_shape(pose, shape.as_ref()).next().is_none()
     }
     /// Move along a path without stopping what the actor was doing otherwise.
-    fn carry(&mut self, actor: &str, centre: Vec3) {
+    pub(super) fn carry(&mut self, actor: &str, centre: Vec3) {
         let Some(&h) = self.handles.get(actor) else {
             return;
         };
@@ -1099,7 +1105,7 @@ impl Simulation {
         }
         out
     }
-    fn place(&mut self, actor: &str, centre: Vec3) {
+    pub(super) fn place(&mut self, actor: &str, centre: Vec3) {
         let Some(&h) = self.handles.get(actor) else {
             return;
         };
@@ -1117,7 +1123,7 @@ impl Simulation {
             n.idle();
         }
     }
-    fn displaced(&mut self, actor: &str, kind: &str, from: Vec3, to: Vec3, by: &str) {
+    pub(super) fn displaced(&mut self, actor: &str, kind: &str, from: Vec3, to: Vec3, by: &str) {
         self.push_program_event(pg::Event {
             sequence: 0,
             tick: self.tick,

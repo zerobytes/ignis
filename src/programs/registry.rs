@@ -352,6 +352,13 @@ pub enum Action {
     Taunt {
         ticks: u32,
     },
+    /// The targets get into a vehicle.
+    Board {
+        vehicle: Option<String>,
+        seat: Option<String>,
+    },
+    /// The targets get out of their vehicle.
+    Alight,
 }
 /// A displacement with its numbers evaluated.
 #[derive(Clone, Debug)]
@@ -510,7 +517,9 @@ impl Registry {
             .effect_kind("steal", Arc::new(StealKind))
             .effect_kind("cooldown", Arc::new(CooldownKind))
             .effect_kind("tame", Arc::new(TameKind))
-            .effect_kind("taunt", Arc::new(TauntKind));
+            .effect_kind("taunt", Arc::new(TauntKind))
+            .effect_kind("board", Arc::new(BoardKind))
+            .effect_kind("alight", Arc::new(AlightKind));
         super::aim::native(&mut r);
         r
     }
@@ -1701,6 +1710,53 @@ impl EffectKind for TauntKind {
 impl EffectOp for Taunt {
     fn actions(&self, _: &EmitContext<'_>, out: &mut Vec<Action>) {
         out.push(Action::Taunt { ticks: self.0 });
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BoardParams {
+    #[serde(default)]
+    vehicle: Option<String>,
+    #[serde(default)]
+    seat: Option<String>,
+}
+struct BoardKind;
+struct Board(Option<String>, Option<String>);
+impl EffectKind for BoardKind {
+    fn compile(&self, params: &serde_json::Value, _: &Scene) -> Result<Arc<dyn EffectOp>> {
+        let p: BoardParams = parse(params, "Board effect")?;
+        if [&p.vehicle, &p.seat]
+            .iter()
+            .any(|s| s.as_deref().is_some_and(|s| !super::label(s)))
+        {
+            return Err(invalid("Board effect: vehicle and seat are labels"));
+        }
+        Ok(Arc::new(Board(p.vehicle, p.seat)))
+    }
+}
+impl EffectOp for Board {
+    fn actions(&self, _: &EmitContext<'_>, out: &mut Vec<Action>) {
+        out.push(Action::Board {
+            vehicle: self.0.clone(),
+            seat: self.1.clone(),
+        });
+    }
+}
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AlightParams {}
+struct AlightKind;
+struct Alight;
+impl EffectKind for AlightKind {
+    fn compile(&self, params: &serde_json::Value, _: &Scene) -> Result<Arc<dyn EffectOp>> {
+        let _: AlightParams = parse(params, "Alight effect")?;
+        Ok(Arc::new(Alight))
+    }
+}
+impl EffectOp for Alight {
+    fn actions(&self, _: &EmitContext<'_>, out: &mut Vec<Action>) {
+        out.push(Action::Alight);
     }
 }
 

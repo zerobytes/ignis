@@ -1577,6 +1577,14 @@ impl Simulation {
                 self.programs.headings.insert(id.clone(), [0., -1.]);
             }
             // A steered ride: the input drives the mount; the rider is carried.
+            // A vehicle's driver: the input steers the vehicle.
+            if let Some(v) = self.driven_vehicle(id) {
+                let n = (drive.x * drive.x + drive.z * drive.z).sqrt().max(1.);
+                self.programs
+                    .vehicle_inputs
+                    .push((v, glam::Vec3::new(drive.x / n, 0., drive.z / n)));
+                continue;
+            }
             if let Some((mount, speed)) = self.steered_mount(id) {
                 let walk = player.locomotion.profile(Default::default()).speed.max(0.01);
                 let s = speed * profile.speed / walk;
@@ -2296,8 +2304,17 @@ impl Simulation {
             .profile(mode)
     }
     /// Protocol 9: the speeds a player actor moves at, for client prediction.
+    /// The owned player's speeds, for the client's prediction: none (zero)
+    /// while it sits in a vehicle, whose own movement comes in snapshots.
     pub(crate) fn player_locomotion(&self, actor: usize) -> Option<crate::model::Locomotion> {
-        self.players.iter().find(|p| p.actor == actor).map(|p| p.locomotion)
+        let mut l = self.players.iter().find(|p| p.actor == actor)?.locomotion;
+        let id = &self.scene.entities[self.actors.actors[actor] as usize].id;
+        if self.programs.seats.contains_key(id) {
+            for p in [&mut l.walk, &mut l.sneak, &mut l.run] {
+                p.speed = 0.;
+            }
+        }
+        Some(l)
     }
     pub fn player_count(&self) -> usize {
         self.players.len()
