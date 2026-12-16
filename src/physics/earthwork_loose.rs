@@ -523,14 +523,14 @@ impl Simulation {
                 }
             }
         }
-        // It cuts only what it presses hard enough (as a contact tool).
+        // Power assist supplies the cutting pressure at the contacted columns.
         let area = (4. * half.x * half.z).max(1e-4);
         let pressure = force / area;
         self.earthwork.tools[t].pressure_kpa = pressure / 1000.;
         let top = grid
             .top_material(hollow_centre.x, hollow_centre.z)
             .map_or(100e3, |m| e::resistance_pa(&document.materials[m as usize]));
-        if pressure < top {
+        if !def.power_assist && pressure < top {
             pressed.clear();
         }
         // The slice the edge swept this tick, down to the edge.
@@ -684,7 +684,7 @@ impl Simulation {
             if let Some(body) = self.bodies.get_mut(handle) {
                 let velocity = body.linvel();
                 let speed = velocity.norm();
-                if work > 0. && speed > 1e-4 {
+                if !def.power_assist && work > 0. && speed > 1e-4 {
                     let impulse = (work / speed).min(body.mass() * speed);
                     body.apply_impulse(-velocity * (impulse / speed), true);
                     self.earthwork.tools[t].resisting_n += 0.1 * impulse / crate::physics::FIXED_DT;

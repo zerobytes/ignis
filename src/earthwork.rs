@@ -138,6 +138,9 @@ pub struct Tool {
     /// A grading blade uses the lower front edge of its box, facing local +Z.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub blade: Option<Blade>,
+    /// External power pays the digging work. Geometry, hardness and load room still apply.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub power_assist: bool,
 }
 
 /// Scene 159: a grain tool's cutting edge in its body's frame: a segment,
@@ -390,7 +393,9 @@ impl Document {
     }
     /// Lowest scene version that holds what this document uses.
     pub fn scene_version(&self) -> u32 {
-        if self.sites.iter().any(|s| s.landscape.is_some()) {
+        if self.sites.iter().any(|s| s.landscape.is_some())
+            || self.tools.iter().any(|t| t.power_assist)
+        {
             return 161;
         }
         let watered = self.water.is_some() || self.sites.iter().any(|s| !s.water.is_empty());
@@ -493,6 +498,11 @@ impl Document {
                 )));
             }
             t.shape.validate()?;
+            if t.power_assist && (version < 161 || !(t.grains || t.blade.is_some())) {
+                return Err(invalid(
+                    "Power assist requires a grading blade or grain bucket and scene161",
+                ));
+            }
             if let Some(blade) = t.blade {
                 if t.mode != ToolMode::Push
                     || t.heading != ToolHeading::Body
@@ -2128,12 +2138,16 @@ fn relax(grid: &mut Grid, index: usize, slopes: &[f32], retained: &mut Vec<usize
         } * grid.cell;
         let e = c.height - grid.columns[n].height - slope * distance;
         if e > 1e-4 {
-            if grid.blades.iter().any(|blade| blade.blocks(grid, index, n)) {
-                if retained.last() != Some(&index) {
-                    retained.push(index);
-                }
+            let free = grid.blades.iter().fold(e, |head, blade| {
+                blade.free_head(grid, index, n, head)
+            });
+            if free < e && retained.last() != Some(&index) {
+                retained.push(index);
+            }
+            if free <= 1e-4 {
                 continue;
             }
+            let e = free;
             excess[count] = (n, e);
             count += 1;
             total += e;

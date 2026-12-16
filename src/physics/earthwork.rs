@@ -758,8 +758,15 @@ impl Simulation {
                 state.last = None;
                 continue;
             };
-            let moved = state.last.map_or(glam::Vec3::ZERO, |l| position - l);
-            state.last = Some(position);
+            // Rotation about a lift joint can lower the cutting edge
+            // while the body's origin barely moves.
+            let point = if def.blade.is_some() {
+                e::Blade::lip(def, position, rotation)
+            } else {
+                position
+            };
+            let moved = state.last.map_or(glam::Vec3::ZERO, |l| point - l);
+            state.last = Some(point);
             if let Some(blade) = def.blade {
                 let Some(h) = handle else { continue };
                 let centre = def.shape.placed(position, rotation).0.centre();

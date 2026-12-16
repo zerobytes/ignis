@@ -369,6 +369,7 @@ vehicle) or a mechanics body by ID. Each tick its body moved at least
 | `grains` | Scene 158, dig mode, needs `loose`: the tool digs with its body's own shape and fills its hollow with grains (see [Grain tools](#grain-tools)) |
 | `edge` | Scene 159, grain tools: the cutting edge, `start` and `end` in the body's frame and `inward` (from the edge into the hollow); see [Grain tools](#grain-tools) |
 | `blade` | Scene 160, body-facing contact push box. Sets drawbar limit and optional grade stop |
+| `power_assist` | Scene 161, optional, defaults to false. Supply cutting power externally to a grading blade or grain bucket |
 
 ### Grading a road
 
@@ -380,14 +381,26 @@ For a vehicle driving along +X, set the yaw to 90 degrees. In
 a free edge that follows the lift joint. This option only affects the blade
 body. Put tracks and load-bearing chassis colliders on separate bodies.
 
-Forward travel cuts a strip of columns across the projected span. Each
-layer retains its material and volume during transfer. The pile stays in the terrain in
-front of the edge. Height above the stable slope to each end drives
-lateral overflow. The blade blocks slumping through the working face.
-When it lifts, the slope can settle again. The impulse opposes travel,
-using cutting resistance for estimated fresh soil and sliding friction for
-the pile. Available effort limits penetration. Hard ground and separate
-stones retain rigid contacts. Ordinary push tools use the existing rules.
+Advancing or lowering the lip cuts the strip of columns across its span.
+The lip follows the hinge rotation even with stationary tracks. All removed
+volume first moves forward. A strip steeper than the material's repose angle
+can spread into adjacent rows ahead, over a pressure zone of one blade height.
+The rest of the pile moves through the same neighbour transfers as any bank.
+The blade retains the pile across its width. Soil escapes around the open ends,
+through a gap under a raised edge or over the crest as it fills. Lifting and
+reversing leaves the pile in the terrain.
+
+With normal power, the impulse opposes travel, using cutting resistance for
+estimated fresh soil and sliding friction for the pile. Available effort
+limits penetration. Hard ground and separate stones retain rigid contacts.
+Ordinary push tools use the existing rules.
+
+The [river valley](../examples/vale-dos-rios/README.md) omits `grade_y` and
+opts its two tools into `power_assist`. This bypasses the blade drawbar limit
+and cutting drag, and supplies bucket penetration pressure without charging
+the moving body for the work. Material hardness, finite site depth, geometry,
+capacity, the mass of the load and the stability of the carrier still apply.
+Use `strength` to choose which strata yield to the tool.
 
 The model estimates the fresh surface one blade height ahead. Accuracy
 depends on cell size, pose and speed. It resolves one column vertically,

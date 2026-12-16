@@ -11,6 +11,22 @@ pub struct Blade {
     pub max_force_n: f32,
 }
 
+impl Blade {
+    pub(crate) fn lip(tool: &Tool, position: Vec3, rotation: glam::Quat) -> Vec3 {
+        let Shape::Box {
+            centre,
+            half_extents: [_, h, depth],
+            yaw_degrees,
+        } = tool.shape
+        else {
+            return position;
+        };
+        let local =
+            glam::Quat::from_rotation_y(yaw_degrees.to_radians()) * Vec3::new(0., -h, depth);
+        position + rotation * (Vec3::from(centre) + local)
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Fence {
     edge: Vec2,
@@ -28,7 +44,9 @@ impl Fence {
         (self.floor + offset * self.rise).max(self.grade)
     }
 
-    pub(super) fn blocks(&self, grid: &Grid, from: usize, to: usize) -> bool {
+    /// Only the material above the crest or the space below the lip
+    /// permits flow through the face. The two ends remain open.
+    pub(super) fn free_head(&self, grid: &Grid, from: usize, to: usize, head: f32) -> f32 {
         let delta = |i| {
             let (x, z) = grid.centre(i % grid.nx, i / grid.nx);
             Vec2::new(x, z) - self.edge
@@ -38,17 +56,17 @@ impl Fence {
         let da = a.dot(self.forward);
         let db = b.dot(self.forward);
         if (da > 0.) == (db > 0.) {
-            return false;
+            return head;
         }
         let s = a.lerp(b, da / (da - db)).dot(self.side);
-        // Leave a gap under a lifted blade. An overfull wedge can also
-        // overtop the lip instead of being retained by an infinite wall.
-        let base = self.bottom(s);
-        let high = grid.column_top(from);
-        s.abs() <= self.half
-            && high > base
-            && high <= self.floor + s * self.rise + self.height
-            && grid.column_top(to) + 0.1 * grid.cell >= base
+        if s.abs() > self.half {
+            return head;
+        }
+        let bottom = self.bottom(s);
+        let crest = self.floor + s * self.rise + self.height;
+        let over = (grid.column_top(from) - crest).max(0.);
+        let under = (bottom - grid.column_top(to)).max(0.);
+        head.min(over + under)
     }
 }
 
@@ -73,15 +91,15 @@ impl Grid {
     ) -> Work {
         let mut work = Work::default();
         let Shape::Box {
-            centre,
-            half_extents: [half, h, depth],
+            half_extents: [half, h, _],
             yaw_degrees,
+            ..
         } = tool.shape
         else {
             return work;
         };
         let frame = rotation * glam::Quat::from_rotation_y(yaw_degrees.to_radians());
-        let lip = position + rotation * Vec3::from(centre) + frame * Vec3::new(0., -h, depth);
+        let lip = Blade::lip(tool, position, rotation);
         let span = frame * Vec3::X;
         let flat = Vec2::new(span.x, span.z);
         if flat.length() < 0.1 || (frame * Vec3::Y).y <= 0. {
@@ -105,7 +123,8 @@ impl Grid {
             height: 2. * h * (frame * Vec3::Y).y,
         };
         self.blades.push(fence);
-        if advance <= tool.min_speed * dt || advance > 8. * cell {
+        // A lowering edge also displaces soil, even with stationary tracks.
+        if advance.max(-moved.y) <= tool.min_speed * dt || advance.abs() > 8. * cell {
             return work;
         }
         let sweep = advance.clamp(0., 8. * cell).max(cell);
@@ -147,45 +166,30 @@ impl Grid {
             if m.hardness > tool.strength {
                 continue;
             }
-            // Follow the normal to the face and let the wedge escape toward
-            // the nearest end as its head exceeds the bank's stable slope.
-            let front = edge + side * s + forward * (1.35 * cell);
+            // First column entirely on the forward side of the cutting
+            // plane (allow for rounding onto either axis of the grid).
+            let reach = cell * (0.5 * forward.abs().element_sum() + 0.001);
+            let front = edge + side * s + forward * reach;
             let Some(to) = self.column_at(front.x, front.y) else {
                 continue;
             };
-            let sign = if s < 0. { -1. } else { 1. };
-            let end = edge + side * (sign * (half + 1.5 * cell)) + forward * (0.5 * cell);
-            let bank = self.column_at(end.x, end.y).unwrap_or(to);
-            let slope = m.repose_degrees.min(89.9).to_radians().tan();
-            let head =
-                (self.column_top(i) - self.column_top(bank) - slope * (half - s.abs())).max(0.);
-            // The passive pressure rises sharply as the wedge approaches
-            // the rim. Excess above the safe fill also escapes sideways,
-            // provided the adjacent bank is low enough to receive it.
-            let freeboard = (lip.y + s * fence.rise + fence.height - floor).max(cell);
-            let surcharge = (bite - 0.70 * freeboard).max(0.);
-            let side_drop = (self.column_top(i) - self.column_top(bank)).max(0.);
-            let overflow = surcharge.min(side_drop) / bite;
-            let flow = (head / (head + cell + 0.5 * h)).max(overflow);
-            // Spread the wedge along its direction of travel and the spill
-            // along a short fan outside the end. Fold missing samples back
-            // onto the valid receiver at the boundary of the site.
-            let sample = |p: Vec2, fallback| self.column_at(p.x, p.y).unwrap_or(fallback);
-            let toe = sample(front + forward * cell, to);
-            let outer = end + side * (sign * cell);
-            let fan = [
-                bank,
-                sample(end - forward * cell, bank),
-                sample(end + forward * cell, bank),
-                sample(outer, bank),
-            ];
-            cuts.push((i, to, toe, fan, floor, flow));
+            cuts.push((i, to, front, floor));
         }
-        let effort = resistance.min(blade.max_force_n);
+        let effort = if tool.power_assist {
+            resistance
+        } else {
+            resistance.min(blade.max_force_n)
+        };
         work.pressure = effort / face_area.max(0.001) * 0.001;
-        work.force = -Vec3::new(forward.x, 0., forward.y) * effort;
-        let fraction = blade.max_force_n / resistance.max(blade.max_force_n);
-        for (i, to, toe, fan, floor, flow) in cuts {
+        let fraction = if tool.power_assist {
+            1.
+        } else {
+            if advance > 0. {
+                work.force = -Vec3::new(forward.x, 0., forward.y) * effort;
+            }
+            blade.max_force_n / resistance.max(blade.max_force_n)
+        };
+        for (i, to, front, floor) in cuts {
             let mut cut = [0.; MAX_MATERIALS];
             let room = (self.column_top(i) - floor) * area * fraction;
             let volume = self.cut_column_up_to(i, floor, tool.strength, materials, &mut cut, room);
@@ -197,24 +201,47 @@ impl Grid {
                 if v <= 0. {
                     continue;
                 }
-                work.mass += v * materials[k].density;
-                let spill = v * flow;
-                let wedge = v - spill;
-                for (n, amount) in [
-                    (to, wedge * 0.75),
-                    (toe, wedge * 0.25),
-                    (fan[0], spill * 0.375),
-                    (fan[1], spill * 0.25),
-                    (fan[2], spill * 0.25),
-                    (fan[3], spill * 0.125),
-                ] {
-                    if amount <= 0. {
-                        continue;
+                let material = &materials[k];
+                work.mass += v * material.density;
+                // Move the entire slice along the face normal. Share the
+                // excess with the next row when this one would be too steep.
+                // Never send earth directly to an end. Only neighbour-to-
+                // neighbour settling can build the banks beside the blade.
+                let slope = material.repose_degrees.min(89.9).to_radians().tan();
+                let mut height = v / area;
+                let mut receiver = to;
+                let mut p = front;
+                // Bound the pressure zone to one blade height. Further
+                // travel down a slope belongs to the budgeted settling pass.
+                let stride = cell / forward.abs().max_element();
+                let reach = (2. * h).max(stride);
+                let mut run = 0.;
+                loop {
+                    let here = self.column_top(receiver);
+                    // Step along the dominant axis so adjacent deposits are
+                    // distinct even for a blade at 45 degrees to the grid.
+                    p += forward * stride;
+                    run += stride;
+                    let next = if run <= reach {
+                        self.column_at(p.x, p.y)
+                    } else {
+                        None
+                    };
+                    let carry = next.filter(|&n| n != receiver).map_or(0., |n| {
+                        let excess = here + height - self.column_top(n) - slope * stride;
+                        (0.5 * excess).clamp(0., height)
+                    });
+                    if height > carry {
+                        self.columns[receiver].add(k as u8, height - carry);
+                        self.moisture[receiver] = self.moisture[receiver].max(self.moisture[i]);
+                        self.touch(receiver);
+                        self.wake_around(receiver);
                     }
-                    self.columns[n].add(k as u8, amount / area);
-                    self.moisture[n] = self.moisture[n].max(self.moisture[i]);
-                    self.touch(n);
-                    self.wake_around(n);
+                    if carry <= 0. {
+                        break;
+                    }
+                    receiver = next.expect("carried soil has a receiving column");
+                    height = carry;
                 }
             }
         }
