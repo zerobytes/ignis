@@ -1821,6 +1821,10 @@ fn plant_trunk_beat(hz:f32,phase:f32)->f32{
 // moves and the top sways like a fishing rod; limbs add the square of their
 // reach from the trunk, so thin outer shoots move most; leaves flutter.
 // Each tree sways at its own phase; gust fronts roll across the stand.
+// Most a stem point leaves its rest, as a share of its height plus reach.
+const PLANT_MAX_BEND:f32=0.12;
+// Wind speed (m/s) past which leaves flutter no wider.
+const PLANT_FLUTTER_SPEED:f32=8.0;
 fn plant_sway(i: StaticInstance, p: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
     let w1=materials.items[i.material].wind1;
     if globals.plant_wind[0].w<=0.0 || (w1.x<=0.0 && w1.y<=0.0 && w1.z<=0.0) {return world;}
@@ -1838,8 +1842,13 @@ fn plant_sway(i: StaticInstance, p: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
     let trunk=w1.x*h*h*plant_trunk_beat(w1.w,phase);
     let limb=w0.w*t*6.2831853+phase+dot(world.xz,vec2<f32>(0.9,0.5));
     let reach=w1.y*r*r*(1.0+0.6*sin(limb));
-    var off=dir*(pressure*(trunk+reach));
-    let flutter=w1.z*speed*gust*min(r,1.5)*sin(t*11.0+dot(world,vec3<f32>(7.1,5.3,6.7)));
+    // Wood stiffens as it bends: the deflection saturates at a share of the
+    // stem's length, so a storm leans a crown hard without melting it.
+    let push=pressure*(trunk+reach);
+    let limit=PLANT_MAX_BEND*(h+r)+1e-4;
+    var off=dir*(limit*tanh(push/limit));
+    // Leaves flap faster, not wider, once the wind is strong.
+    let flutter=w1.z*min(speed*gust,PLANT_FLUTTER_SPEED)*min(r,1.5)*sin(t*(11.0+0.4*speed)+dot(world,vec3<f32>(7.1,5.3,6.7)));
     off+=vec2<f32>(-dir.y,dir.x)*flutter;
     // Bending keeps stem length: what moves sideways drops a little.
     let drop=0.5*dot(off,off)/max(h+r,0.5);
