@@ -68,7 +68,7 @@ impl CommandKind for Tool {
         let scale = input.recipe.scale_m;
         let mut atlas = body.atlas(settings.side, input.recipe.skull_scale);
         if settings.full_body {
-            body.extend_atlas(&mut atlas, settings.side, input.recipe.skull_scale);
+            body.extend_atlas(&mut atlas, settings, input.recipe.skull_scale);
         }
         settings.validate(&atlas)?;
         if let Some(env) = &input.envelope {
@@ -224,6 +224,8 @@ impl CommandKind for Tool {
             "position":input.position,"published":input.publish.is_some()});
         if let Some(env) = &input.envelope {
             report["envelope"] = json!(env);
+            report["bind_outlines_m"] =
+                envelope::measure::outlines(&parts[0].geometry, &input.recipe);
         }
         if settings.full_body && parts.len() > 1 && duration > 1 {
             report["control_tolerance_mm"] = json!(compact_clips(&mut parts)?);

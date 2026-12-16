@@ -35,8 +35,12 @@ impl Body {
                 &[
                     (hip, width * 0.28, width * 0.29),
                     (hip.lerp(blade, 0.52), width * 0.46, width * 0.51),
-                    (blade, width * 0.61, width * 0.51),
-                    (blade + Vec3::Y * width * 0.18, width * 0.58, width * 0.44),
+                    (blade, width * if h { 0.53 } else { 0.61 }, width * 0.51),
+                    (
+                        blade + Vec3::Y * width * 0.18,
+                        width * if h { 0.49 } else { 0.58 },
+                        width * 0.44,
+                    ),
                     (blade + Vec3::Y * width * 0.26, width * 0.24, width * 0.28),
                 ],
                 Vec3::X,
@@ -150,7 +154,13 @@ impl Body {
             );
             if i > lumbar && !neck {
                 let arch = (u * std::f32::consts::PI).sin();
-                let width = r.shoulder_ratio * (0.30 + 0.18 * arch - 0.104 * u);
+                // Taper the floating ribs towards the lumbar column.
+                let width = r.shoulder_ratio
+                    * if h {
+                        0.236 + 0.204 * arch - 0.094 * u
+                    } else {
+                        0.30 + 0.18 * arch - 0.104 * u
+                    };
                 for s in [-1., 1.] {
                     let lateral = Vec3::X * width * s;
                     let drop = if h {

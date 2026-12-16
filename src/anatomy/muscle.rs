@@ -226,6 +226,9 @@ struct Settings {
     tendon_glide: f32,
     build: Build,
     side: Side,
+    /// Lateral abdominal wall span, 0.85..1.25 relative to the skeletal frame.
+    #[schemars(range(min = 0.85, max = 1.25))]
+    waist: Option<f32>,
     /// Global volume multiplier, 0.5..1.75.
     volume: Option<f32>,
     /// Bundle regions from the measurements report. Multipliers 0.5..1.75.
@@ -239,6 +242,10 @@ struct Settings {
     animate_to: Option<Pose>,
 }
 impl Settings {
+    // Half-width of the abdominal wall in the caller's coordinate units.
+    fn wall_span(&self, hip: f32, shoulder: f32) -> f32 {
+        (hip * 0.69 + shoulder * 0.297) * self.waist.unwrap_or(1.)
+    }
     fn coupled(&self) -> bool {
         self.contact > 0. || self.bone_contact > 0. || self.tendon_glide > 0.
     }
@@ -248,6 +255,13 @@ impl Settings {
             .any(|v| !(0.0..=1.).contains(v))
         {
             return Err(invalid("Contact must be in 0..1"));
+        }
+        if let Some(w) = self.waist {
+            if !self.full_body || !(0.85..=1.25).contains(&w) {
+                return Err(invalid(
+                    "Waist requires full_body and a multiplier in 0.85..1.25",
+                ));
+            }
         }
         self.pose.validate(self.full_body)?;
         if let Some(p) = self.animate_to {

@@ -170,8 +170,12 @@ impl Body {
             let thumb = h && f == 0;
             let knuckle = if hand {
                 palm + vec3(
-                    lateral * 0.009,
-                    -if thumb { 0.019 } else { 0.043 },
+                    lateral * 0.0105,
+                    -if thumb {
+                        0.019
+                    } else {
+                        0.043 - 0.005 * (spread.max(0.) * 0.5).powi(2)
+                    },
                     -0.008 + spread * 0.003,
                 )
             } else {
@@ -222,7 +226,7 @@ impl Body {
                 };
                 let direction = if hand {
                     vec3(
-                        if thumb { -0.54 * s } else { lateral * 0.068 },
+                        if thumb { -0.54 * s } else { lateral * 0.078 },
                         -1.,
                         -0.24 - i as f32 * 0.18,
                     )

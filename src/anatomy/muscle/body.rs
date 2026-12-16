@@ -81,7 +81,13 @@ impl Body {
             .expect("humanoid landmark")
     }
 
-    pub(super) fn extend_atlas(&self, all: &mut Vec<Bundle>, side: Side, skull_scale: f32) {
+    pub(super) fn extend_atlas(
+        &self,
+        all: &mut Vec<Bundle>,
+        settings: &Settings,
+        skull_scale: f32,
+    ) {
+        let side = settings.side;
         for (leg, arm) in self.supports.iter().zip(&self.arms) {
             let s = arm.side;
             if !side.includes(s) {
@@ -93,14 +99,14 @@ impl Body {
                 side: s,
                 zone: "abdomen",
             };
-            self.core(&mut atlas, leg, arm);
+            self.core(&mut atlas, leg, arm, settings);
             self.leg(&mut atlas, leg);
             self.hand(&mut atlas, arm);
             self.face(&mut atlas, skull_scale);
         }
     }
 
-    fn core(&self, a: &mut Atlas, leg: &Support, arm: &Arm) {
+    fn core(&self, a: &mut Atlas, leg: &Support, arm: &Arm, settings: &Settings) {
         let x = Vec3::X * a.side;
         let y = Vec3::Y;
         let z = Vec3::Z;
@@ -108,7 +114,7 @@ impl Body {
         let hip = self.at(leg.upper);
         let half = hip.x.abs();
         let rib = self.at(arm.upper).x.abs();
-        let wide = half * 0.87 + rib * 0.34;
+        let wide = settings.wall_span(half, rib);
         let lumbar = self.landmark("spine_03");
         let low = self.landmark("spine_06");
         let high = self.landmark("spine_10");
@@ -121,12 +127,12 @@ impl Body {
             Segmented,
             [
                 p(sac, 0.010, h - 0.022, -0.044),
-                p(lumbar, 0.021, mid - 0.02, -0.082),
-                p(low, 0.024, 0.664, -0.080),
+                p(lumbar, 0.019, mid - 0.02, -0.069),
+                p(low, 0.021, 0.664, -0.069),
                 p(high, 0.024, 0.72, -0.074),
             ],
             x,
-            [0.022, 0.013],
+            [0.019, 0.009],
             0.62,
             t,
         );
@@ -135,12 +141,12 @@ impl Body {
             Parallel,
             [
                 p(lumbar, wide * 0.77, mid + 0.013, 0.025),
-                p(low, wide * 1.31, 0.658, -0.058),
-                p(lumbar, wide * 0.69, mid + 0.025, -0.077),
+                p(low, wide * 1.09, 0.658, -0.039),
+                p(lumbar, wide * 0.64, mid + 0.025, -0.062),
                 p(lumbar, 0.009, mid, -0.065),
             ],
             y,
-            [0.064, 0.008],
+            [0.049, 0.006],
             0.56,
             [0.025, 0.06],
         );
@@ -155,16 +161,16 @@ impl Body {
                 [
                     p(
                         high,
-                        rib * (0.84 - 0.16 * u),
+                        rib * (0.78 - 0.16 * u),
                         0.682 + 0.025 * u,
-                        -0.012 - 0.027 * u,
+                        -0.022 - 0.030 * u,
                     ),
-                    p(low, wide * 1.24, 0.658 + 0.013 * u, -0.037 - 0.034 * u),
+                    p(low, wide * 1.03, 0.658 + 0.013 * u, -0.042 - 0.039 * u),
                     p(
                         lumbar,
-                        wide * (1.07 - 0.51 * u),
+                        wide * (0.90 - 0.49 * u),
                         mid - 0.025,
-                        -0.051 - 0.023 * u,
+                        -0.037 - 0.023 * u,
                     ),
                     p(
                         sac,
@@ -174,7 +180,7 @@ impl Body {
                     ),
                 ],
                 x + z * 0.8,
-                [0.017, 0.007],
+                [0.014, 0.005],
                 0.47,
                 t,
             );
@@ -184,12 +190,12 @@ impl Body {
             Convergent,
             [
                 p(sac, half * 1.4, h + 0.044, 0.006),
-                p(lumbar, wide, mid, -0.044),
+                p(lumbar, wide * 0.91, mid, -0.032),
                 p(low, wide * 0.7, 0.637, -0.066),
                 p(high, 0.025, 0.694, -0.066),
             ],
             x,
-            [0.024, 0.008],
+            [0.019, 0.006],
             0.45,
             t,
         );
@@ -200,7 +206,7 @@ impl Body {
                 Parallel,
                 [
                     p(sac, 0.014 + 0.021 * u, h, 0.048),
-                    p(lumbar, 0.019 + 0.029 * u, mid, 0.049 + 0.013 * u),
+                    p(lumbar, 0.018 + 0.024 * u, mid, 0.037 + 0.006 * u),
                     p(low, 0.024 + 0.031 * u, 0.674, 0.063),
                     p(high, 0.013 + 0.045 * u, 0.768 - 0.047 * u, 0.059),
                 ],
@@ -215,12 +221,12 @@ impl Body {
             Pennate,
             [
                 p(sac, half * 1.2, h + 0.042, 0.026),
-                p(lumbar, wide * 0.94, mid, 0.042),
+                p(lumbar, wide * 0.79, mid, 0.032),
                 p(low, rib * 0.66, 0.647, 0.041),
                 p(high, rib * 0.62, 0.683, 0.027),
             ],
             x,
-            [0.023, 0.012],
+            [0.017, 0.010],
             0.5,
             t,
         );
@@ -260,8 +266,8 @@ impl Body {
             Convergent,
             [
                 p(sac, half * 1.10, h + 0.062, 0.033),
-                p(sac, half * 1.82, h + 0.058, 0.032),
-                thigh(0.01, 0.042, 0.015),
+                p(sac, half * 1.57, h + 0.058, 0.032),
+                thigh(0.01, 0.034, 0.015),
                 thigh(0.14, 0.022, 0.001),
             ],
             z,
@@ -313,8 +319,8 @@ impl Body {
             Fusiform,
             [
                 pelvis(0.021, 0.037, -0.023),
-                thigh(0.29, 0.017, -0.066),
-                thigh(0.71, 0.002, -0.060),
+                thigh(0.29, 0.014, -0.053),
+                thigh(0.71, 0.002, -0.047),
                 shin(0.055, 0., -0.019),
             ],
             x,
@@ -345,12 +351,12 @@ impl Body {
                 Pennate,
                 [
                     thigh(0.09, 0.016 + d * 0.008, -0.007),
-                    thigh(0.30, 0.015 + d * 0.046, -0.027),
-                    thigh(0.78, d * 0.031, -0.033),
+                    thigh(0.30, 0.012 + d * 0.036, -0.027),
+                    thigh(0.78, d * 0.024, -0.025),
                     shin(0.049, d * 0.006, -0.018),
                 ],
                 z,
-                [0.026, 0.018],
+                [0.021, 0.015],
                 peak,
                 [0.075, 0.12],
             );
@@ -360,9 +366,9 @@ impl Body {
             Fusiform,
             [
                 pelvis(0.018, 0.048, -0.014),
-                thigh(0.12, 0.060, -0.017),
-                thigh(0.24, 0.052, -0.008),
-                thigh(0.49, 0.043, 0.006),
+                thigh(0.12, 0.048, -0.017),
+                thigh(0.24, 0.042, -0.008),
+                thigh(0.49, 0.036, 0.006),
             ],
             z,
             [0.013, 0.012],
@@ -374,8 +380,8 @@ impl Body {
             Tendon,
             [
                 pelvis(0.026, 0.042, 0.002),
-                thigh(0.24, 0.071, 0.004),
-                thigh(0.74, 0.042, 0.006),
+                thigh(0.24, 0.058, 0.004),
+                thigh(0.74, 0.032, 0.006),
                 shin(0.083, 0.016, 0.),
             ],
             z,
@@ -388,8 +394,8 @@ impl Body {
             Parallel,
             [
                 pelvis(0.024, 0.045, -0.016),
-                thigh(0.18, 0.009, -0.073),
-                thigh(0.54, -0.054, -0.036),
+                thigh(0.18, 0.009, -0.056),
+                thigh(0.54, -0.041, -0.036),
                 shin(0.1, -0.012, -0.006),
             ],
             x,
@@ -418,8 +424,8 @@ impl Body {
             Parallel,
             [
                 pelvis(-hip.x.abs() * 0.76, -0.03, -0.023),
-                thigh(0.37, -0.054, -0.005),
-                thigh(0.74, -0.042, 0.017),
+                thigh(0.37, -0.044, -0.005),
+                thigh(0.74, -0.032, 0.017),
                 shin(0.074, -0.012, -0.003),
             ],
             z,
@@ -442,7 +448,7 @@ impl Body {
                     shin(0.066, d.signum() * 0.014, 0.008),
                 ],
                 x,
-                [0.016, 0.019],
+                [0.014, 0.016],
                 0.41,
                 [0.09, 0.22],
             );
@@ -471,12 +477,12 @@ impl Body {
                 Pennate,
                 [
                     thigh(0.95, d * 0.011, 0.012),
-                    shin(0.19, d * 0.026, 0.062),
+                    shin(0.19, d * 0.023, 0.052),
                     shin(0.49, d * 0.015, 0.041),
                     shin(0.72, d * 0.003, 0.019),
                 ],
                 x,
-                [0.017, 0.019],
+                [0.015, 0.016],
                 peak,
                 [0.09, 0.24],
             );
@@ -520,8 +526,8 @@ impl Body {
                 Fusiform,
                 [
                     shin(0.065, dx * 0.65, 0.),
-                    shin(0.31, dx * 1.61, dz * 1.56),
-                    shin(0.94, dx, dz),
+                    shin(0.31, dx * 1.31, dz * 1.22),
+                    shin(1.02, dx, dz * 0.66),
                     foot(tx, -0.024, tz),
                 ],
                 x,
@@ -584,7 +590,7 @@ impl Body {
         for i in 1..=5 {
             let first = self.landmark(&format!("fore_{}_digit_{i}_1", a.suffix));
             let tip = first + if i == 1 { 2 } else { 3 };
-            let dx = (i as f32 - 3.) * 0.009 + 0.006;
+            let dx = (i as f32 - 3.) * 0.0105 + 0.006;
             let base = self.at(first + 1);
             if i == 1 || i == 5 {
                 let d = if i == 1 { -1. } else { 1. };
@@ -593,8 +599,8 @@ impl Body {
                     Pennate,
                     [
                         palm(d * 0.006, -0.007, -0.006),
-                        palm(dx * 1.3, -0.021, -0.024),
-                        anchor(first, base - z * 0.012 + x * d * 0.008),
+                        palm(dx * 0.82, -0.021, -0.014),
+                        anchor(first, base - z * 0.006 - x * d * 0.003),
                         anchor(first + 1, base - z * 0.006),
                     ],
                     x,

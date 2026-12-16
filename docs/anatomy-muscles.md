@@ -45,6 +45,7 @@ These bounded artistic controls are independent of the walking solver.
 | build | reduced, lean, standard (default), athletic, powerful, bodybuilder |
 | volume | Global volume multiplier from 0.5 to 1.75 |
 | regions | Per-region multipliers from 0.5 to 1.75 keyed by thorax (includes the neck), shoulder, arm and forearm |
+| waist | Relative lateral abdominal span, 0.85 to 1.25 (default 1). Requires full_body |
 | full_body | Include the extended humanoid atlas (default false) |
 | bone_contact | Response to posed skeleton surfaces from 0 (default) to 1 |
 | tendon_glide | Free tendon routing from 0 (default) to 1 |
@@ -291,10 +292,35 @@ compartments. The output also reports the number of animation keys.
   and `vein_height_mm` (0…2) separately. Zero height leaves pigment only.
   Height controls lighting relief. It does not displace silhouette vertices.
 
+### Proportions and cross sections
+
+For a neutral study remove `envelope.skin` from the example and keep
+the fat layer. Set `settings.waist` to 0.90, 1.00 or 1.15 to compare
+the same frame. The multiplier adjusts the abdominal wall paths and
+the broad fascial contour. The pelvis and shoulder pivots stay fixed.
+Muscle volume, local padding and smoothing also contribute to the
+result, so a 10% change in this control is not a 10% change in girth.
+
+With `envelope`, the MCP response includes `bind_outlines_m` for
+`hips` (hip height), `waist` (66% from hip height to 0.666 of the
+reference stature) and `lower_chest` (0.706 of the reference stature).
+Each reports `height_m`, `width_m`, `depth_m` and `perimeter_m` of the
+triangle contour crossing the anterior midline in the undeformed mesh.
+The contour follows shared edges, excluding separate arm loops. If an
+arm joins the trunk at the measurement level the perimeter includes it.
+A missing or ambiguous loop gives null. The levels are artistic landmarks.
+Use the same recipe, material and layer settings for comparisons.
+
 The envelope compiler merges elliptical samples of the bind sections,
-rigid bone samples and cavity fills on a 0.0024 body-unit grid. The compiler
-smooths the field, then rebuilds distal digits as tapered capsules from
-the phalanges. A separation margin limits bridging between neighbours.
+rigid bone samples and cavity fills on a 0.0024 body-unit grid. Interpolated
+cross sections follow the live trunk, upper and lower limbs. Independent
+lateral and sagittal radii moderate the support sampled from individual
+muscles. Their residual relief varies with smoothing and padding. This
+is an artistic approximation and local geometry can intersect the separate
+dissection. The compiler smooths the field and rebuilds distal digits as
+tapered capsules. The interdigital clearance uses the grid diagonal since
+even diagonal neighbours can share a surface vertex. A height mask confines
+toe carving to the forefoot.
 The surface component connected to the crown is retained. Shallow brow,
 eyelid, nose and lip details are applied in the skull frame. Dual cell
 vertices share indexed quads. Diffusion smooths positions and spreads

@@ -1,5 +1,7 @@
 //! Continuous envelope study in the unposed anatomical frame. The field
 //! unites compartment sections, skeletal landmarks and cavity volumes.
+mod contour;
+pub(super) mod measure;
 use super::*;
 use crate::materials::dermis::Dermis;
 use glam::{Mat3, UVec3};
@@ -179,12 +181,21 @@ impl Grid {
                     let lateral = local.x * root.x.signum();
                     let along = if hand { -local.y } else { -local.z };
                     let web = if hand {
-                        0.061 - 0.022 * sections::smooth((-lateral - 0.011) / 0.014)
+                        0.061
+                            - 0.022 * sections::smooth((-lateral - 0.011) / 0.014)
+                            - 0.004 * sections::smooth((lateral - 0.012) / 0.016)
                     } else {
                         0.076
                     };
-                    let transition = if hand { 0.026 } else { 0.041 };
-                    let fade = sections::smooth((web - along) / transition);
+                    let transition = if hand { 0.022 } else { 0.025 };
+                    // Only carve across the distal foot. A box ending above the
+                    // ankle used to cut a horizontal ledge into the shin.
+                    let foot = if hand {
+                        1.
+                    } else {
+                        sections::smooth((0.047 - point.y) / 0.013)
+                    };
+                    let fade = 1. - foot * (1. - sections::smooth((web - along) / transition));
                     if fade >= 1. {
                         continue;
                     }
@@ -210,9 +221,9 @@ impl Grid {
                         let width = if seg.finger == 0 {
                             0.0054
                         } else if seg.finger == 4 {
-                            0.00385
+                            0.00415
                         } else {
-                            0.00445
+                            0.00485
                         };
                         let radius = (width + cushion) * (1. - 0.05 * tip.max(0.))
                             + fade * if hand { 0.004 } else { 0.007 };
@@ -241,8 +252,10 @@ impl Grid {
                             second = second.max(d);
                         }
                     }
-                    let margin = 0.56 * DX;
-                    let gap = (best - second) * 0.5 - margin + 0.019 * fade;
+                    // Even corner-adjacent positive samples share a dual cell.
+                    // Leave half the voxel diagonal on each side of the bisector.
+                    let margin = 0.88 * DX;
+                    let gap = (best - second) * 0.5 - margin + 0.014 * fade;
                     let shape = best.min(gap);
                     let palm = self.field[i];
                     if fade < 0.5 {
@@ -516,12 +529,12 @@ fn foundation(grid: &mut Grid, body: &Body, env: &Envelope, recipe: &Recipe) {
         }
     }
     grid.oval(
-        skull_point(0., 0.012, -0.061),
+        skull_point(0., 0.012, -0.059),
         vec3(0.0065, 0.022, 0.010) * recipe.skull_scale,
         head,
     );
     grid.oval(
-        skull_point(0., -0.002, -0.068),
+        skull_point(0., -0.002, -0.064),
         vec3(0.008, 0.007, 0.009) * recipe.skull_scale,
         head,
     );
@@ -547,6 +560,15 @@ fn foundation(grid: &mut Grid, body: &Body, env: &Envelope, recipe: &Recipe) {
             vec3(0.025, 0.031, 0.012),
             arm.wrist,
         );
+        // Connect the ankle to the ball along the arch and extensor tendons.
+        for i in 0..=12 {
+            let t = i as f32 / 12.;
+            grid.oval(
+                body.at(leg.end) + vec3(0., -0.004 - 0.026 * t, -0.064 * t),
+                vec3(0.017 + 0.008 * t, 0.019 - 0.007 * t, 0.022),
+                leg.end,
+            );
+        }
         grid.oval(
             body.at(leg.end) + vec3(0., -0.022, -0.030),
             vec3(0.024, 0.023, 0.061),
@@ -650,12 +672,14 @@ pub(super) fn compile(
             }
         }
     }
+    grid.contour(body, input, env);
     grid.soften(0.46 + 0.47 * env.smoothing);
     for (arm, leg) in body.arms.iter().zip(&body.supports) {
         grid.digits(body, arm.wrist, true, env);
         grid.digits(body, leg.end, false, env);
     }
     let (mut geometry, mut weights) = grid.mesh(env.smoothing, scale)?;
+    contour::landmarks(&mut geometry, body, input, env);
     let skull = body.pivots.iter().find(|p| p.name == "skull").unwrap().p;
     for v in &mut geometry.positions {
         let p = (Vec3::from(*v) / scale - skull) / input.recipe.skull_scale;
@@ -816,8 +840,8 @@ fn face_relief(p: Vec3) -> f32 {
     let sockets = -9.2 * patch(18., 18., 14., 9.6) + 4.6 * patch(18., lid + 2.6, 10., 5.1)
         - 3.4 * patch(18., lid, 10., 1.55)
         + 2.6 * patch(18., 30. - 0.018 * eye * eye, 15., 4.);
-    let bridge = 4.1 * patch(0., 10., 6.5, 17.)
-        + 6.4 * patch(0., 0., 6.3, 6.3)
+    let bridge = 2.1 * patch(0., 10., 6.5, 17.)
+        + 2.0 * patch(0., 0., 6.3, 6.3)
         + 2.8 * patch(8., -3.8, 4.2, 4.5)
         - 3.5 * patch(6., -6.4, 2.4, 1.9);
     let cheek = 2.8 * patch(25., 2., 11., 9.) - 2.7 * patch(28., -14., 12., 10.);
