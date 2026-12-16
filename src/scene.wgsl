@@ -1908,6 +1908,13 @@ fn plant_drag(root:vec2<f32>,hz:f32,limb_hz:f32)->PlantDrag{
     }
     return out;
 }
+// Far off a sway reads larger than it is: a whole crown swings across
+// pixels that up close would be one limb's travel. Plants bend less with
+// distance, to a third by 400 m, the same for wood and image so the swap
+// between them does not jump.
+fn plant_far_calm(root:vec3<f32>)->f32{
+    return mix(1.0,0.35,smoothstep(60.0,400.0,distance(root,globals.view_position.xyz)));
+}
 // tanh, safe for any push: the GPU's tanh overflows to NaN past about 40,
 // which a storm's push over a short stem reaches, and the plant vanishes.
 fn plant_saturate(x:f32)->f32{return tanh(min(x,9.0));}
@@ -1956,7 +1963,7 @@ fn plant_sway(i: StaticInstance, p: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
     // stem's length, so a storm leans a crown hard without melting it.
     let limit=PLANT_MAX_BEND*(h+r)+1e-4;
     let amount=length(push);
-    var off=push*(limit*plant_saturate(amount/limit)/max(amount,1e-6));
+    var off=push*(limit*plant_saturate(amount/limit)/max(amount,1e-6)*plant_far_calm(i.translation.xyz));
     // Leaves quiver a little faster, not wider, once the wind is strong.
     let flutter=w1.z*min(speed,PLANT_FLUTTER_SPEED)*min(r,1.5)*sin(t*(3.5+0.08*speed)+dot(placed,vec3<f32>(7.1,5.3,6.7)));
     off+=vec2<f32>(-dir.y,dir.x)*flutter;
