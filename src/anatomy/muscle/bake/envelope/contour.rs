@@ -388,19 +388,28 @@ impl Grid {
                         let top = 46. - 23. * u;
                         let arch = bell((z + 16.) / 21.) * smooth(-lateral / 17.) * 5.;
                         let half_height = (top - arch) * 0.5;
-                        // Round the rear cap over the heel bone instead
-                        // of clipping the entire sole to a vertical plane.
+                        // Both sections already include the calcaneus. At
+                        // the rear, continue the sole arc up to the tendon
+                        // instead of adding the two padded volumes together.
+                        let rear = smooth((z - 17.) / 15.);
                         let heel = (z - 17.).max(0.) / (25. + pad("foot"));
+                        let dy = y - arch - half_height;
+                        // The two halves share a vertical tangent at the
+                        // widest point. The upper arc rises more gradually.
+                        let radius = if dy > 0. {
+                            half_height + 11. * rear
+                        } else {
+                            half_height
+                        };
                         let foot = (1.
-                            - (heel * heel
-                                + (lateral / width).powi(2)
-                                + ((y - arch - half_height) / half_height).powi(2))
-                            .sqrt())
+                            - (heel * heel + (lateral / width).powi(2) + (dy / radius).powi(2))
+                                .sqrt())
                             * half_height;
                         let sole = foot.min(z + 71.);
-                        // Both fields already cover the calcaneus. Reduce
-                        // the smoothing radius there to avoid double padding.
-                        d = union(d.min(y - 20.), sole, 17. - 11. * smooth(heel));
+                        let ankle = d.min(y - 20.);
+                        let instep = union(ankle, sole, 17.);
+                        let posterior = blend(sole, ankle, (dy - 3.) / 24.);
+                        d = instep + rear * (posterior - instep);
                         influence *= smooth((y - 4.) / 13.);
                     }
                     if arm_cap + shoulder_lift > -15. && hand_t < 67. {
