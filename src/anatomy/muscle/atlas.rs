@@ -38,7 +38,7 @@ impl Body {
             let wrist = |x, z| point(hand, w + out * x + f * z);
             let scap = |x, v, z| point(blade, h + out * x + y * v + f * z);
             let trunk = |x, v, z| point(chest, vec3(x * breadth * s, v, z));
-            let mut add = |id: &str, zone, form, path, across, radii, peak, tendons, drive| {
+            let mut add = |id: &str, zone, form, path, across, radii, peak, tendons, response| {
                 all.push(Bundle {
                     id: format!("{id}_{suffix}"),
                     zone,
@@ -48,7 +48,8 @@ impl Body {
                     radii,
                     peak,
                     tendons,
-                    drive,
+                    response,
+                    flexor: matches!(id, "biceps_long" | "biceps_short" | "brachialis"),
                     side: s,
                 });
             };
@@ -408,7 +409,7 @@ impl Body {
                     [0.014, 0.014],
                     0.48,
                     [0.07, 0.17],
-                    -0.6,
+                    0.6,
                 );
             }
             add(
@@ -425,7 +426,7 @@ impl Body {
                 [0.009, 0.006],
                 0.44,
                 [0.04, 0.09],
-                -0.2,
+                0.2,
             );
             // Forearm compartments. Distal tendons follow the hand roll.
             add(

@@ -30,7 +30,9 @@ struct Input {
     publish: Option<adapter::Publish>,
 }
 
-const STEP: usize = 4;
+// Keep the two attachments synchronized with the skeleton at every
+// tick. Interior keys share a coarser cadence that includes the peak.
+const STEP: usize = 5;
 const SIDES: usize = 24;
 const PER_ASSET: usize = MAX_BONES / (3 * N);
 const CLIP: &str = "muscle_pose";
@@ -88,7 +90,6 @@ impl CommandKind for Tool {
                 let bind = bundle.sections(&rest, None, &edit)?;
                 let poses = samples
                     .iter()
-                    .step_by(STEP)
                     .map(|s| bundle.sections(s, Some(&bind), &edit))
                     .collect::<Result<Vec<_>>>()?;
                 if input.detailed {
@@ -99,6 +100,9 @@ impl CommandKind for Tool {
                     };
                     let measures = |shape: &Shape| {
                         json!({"length_mm":shape.length*scale*1000.,
+                        "origin_m":shape.rings[0].centre*scale,
+                        "insertion_m":shape.rings[N-1].centre*scale,
+                        "max_section_center_m":shape.rings[shape.belly].centre*scale,
                         "section_cm2":shape.peak_area*scale.powi(2)*1e4,
                         "volume_cm3":shape.volume*scale.powi(3)*1e6})
                     };
@@ -175,15 +179,24 @@ impl Batch {
                     translation: (control(r, k) * scale).into(),
                     rotation: Quat::IDENTITY.into(),
                 });
-                let keys = poses
+                let cadence = if i == 0 || i == N - 1 { 1 } else { STEP };
+                let mut keys: Vec<_> = poses
                     .iter()
                     .enumerate()
-                    .map(|(j, p)| Keyframe {
-                        tick: (j * STEP) as u32,
+                    .step_by(cadence)
+                    .map(|(tick, p)| Keyframe {
+                        tick: tick as u32,
                         translation: (control(p.rings[i], k) * scale).into(),
                         rotation: Quat::IDENTITY.into(),
                     })
                     .collect();
+                // A single constant key suffices for stationary controls.
+                if keys
+                    .iter()
+                    .all(|key| key.translation == keys[0].translation)
+                {
+                    keys.truncate(1);
+                }
                 self.tracks.push(Track { bone, keys });
             }
             let [a, d] = b.tendons;

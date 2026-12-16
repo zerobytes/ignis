@@ -231,12 +231,13 @@ struct Bundle {
     radii: [f32; 2],
     peak: f32,
     tendons: [f32; 2],
-    drive: f32,
+    response: f32,
+    /// Proximal run supported by the upper arm, and direction of free bow.
+    flexor: bool,
     side: f32,
 }
 
 struct Sample {
-    pose: Pose,
     xf: Vec<Mat4>,
     frame: motion::Frame,
 }
@@ -287,7 +288,6 @@ impl Body {
             xf.push(parent * Mat4::from_rotation_translation(q, pivot.p - q * pivot.p));
         }
         Sample {
-            pose,
             xf,
             frame: motion::Frame {
                 displacement: Vec3::ZERO,

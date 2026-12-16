@@ -13,7 +13,9 @@ pub(super) struct Ring {
 
 pub(super) struct Shape {
     pub rings: [Ring; N],
+    path_length: f32,
     pub length: f32,
+    pub belly: usize,
     pub volume: f32,
     pub peak_area: f32,
 }
@@ -43,20 +45,19 @@ impl Bundle {
         rest: Option<&Shape>,
         edit: &Edit,
     ) -> Result<Shape> {
-        let [a, mut b, mut c, d] = self.path.map(|p| p.posed(&sample.xf));
-        let curl = (sample.pose.curl / 110.).clamp(0., 1.);
-        let drive = (curl * self.drive + edit.contraction.unwrap_or(0.)).clamp(-1., 1.);
-        if self.zone == "arm" && self.drive > 0. {
-            // The shortening flexor displaces anteriorly. Its distal tendon
-            // still lands at the rotated radial or ulnar insertion.
-            let bulge =
-                sample.xf[self.path[1].joint].transform_vector3(Vec3::NEG_Z) * drive * 0.013;
-            b += bulge;
-            c += bulge;
-        }
+        let [a, b, c, d] = self.path.map(|p| p.posed(&sample.xf));
+        let arm = sample.xf[self.path[2].joint];
+        let supported_tip = arm.transform_point3(self.path[3].p);
         let curve = |t: f32| {
+            // Keep the supported proximal path in the upper-arm frame.
+            // Only the free part follows the distal bone around the elbow.
+            let tip = if self.flexor {
+                supported_tip.lerp(d, smooth((t - 0.25) / 0.75))
+            } else {
+                d
+            };
             let u = 1. - t;
-            a * (u * u * u) + b * (3. * u * u * t) + c * (3. * u * t * t) + d * (t * t * t)
+            a * (u * u * u) + b * (3. * u * u * t) + c * (3. * u * t * t) + tip * (t * t * t)
         };
         const SUB: usize = 64;
         let mut arc = [0.; SUB + 1];
@@ -64,17 +65,49 @@ impl Bundle {
             arc[i] = arc[i - 1]
                 + curve(i as f32 / SUB as f32).distance(curve((i - 1) as f32 / SUB as f32));
         }
-        let length = arc[SUB];
-        if !length.is_finite() || length < 0.005 || a.distance(d) < 0.003 {
+        let path_length = arc[SUB];
+        if !path_length.is_finite() || path_length < 0.005 || a.distance(d) < 0.003 {
             return Err(invalid(format!("Collapsed path for {}", self.id)));
         }
+        let [start, end] = self.tendons;
+        // Material coordinates travel with the tissue. Put the length change
+        // in the belly, preserving absolute tendon runs until severe strain.
+        let supported = if self.flexor { start.max(0.25) } else { start };
+        let span = 1. - end - supported;
+        let reference = rest.map_or(path_length, |shape| shape.path_length);
+        // smoothstep's maximum derivative is 1.5. This cap keeps the
+        // material-to-distance map strictly increasing even at large bends.
+        let base = reference.min(path_length / (1. - 0.5 * span));
+        let drive = if rest.is_some() {
+            let strain = (reference - path_length) / reference;
+            (strain * 6. * self.response + edit.contraction.unwrap_or(0.)).clamp(-1., 1.)
+        } else {
+            0.
+        };
         let mut rings = [Ring::default(); N];
+        let mut free = [0.; N];
+        let peak = self.peak;
         for (i, ring) in rings.iter_mut().enumerate() {
-            let dist = length * i as f32 / (N - 1) as f32;
+            let s = i as f32 / (N - 1) as f32;
+            let q = ((s - supported) / span).clamp(0., 1.);
+            let dist = base * s + (path_length - base) * smooth(q);
             let k = arc.partition_point(|v| *v < dist).clamp(1, SUB);
             let t = ((k - 1) as f32 + (dist - arc[k - 1]) / (arc[k] - arc[k - 1]).max(1e-9))
                 / SUB as f32;
+            // The belly takes up volume over a broad region. Its width
+            // distribution is independent of the centreline curvature.
+            free[i] = smooth(q / 0.34) * smooth((1. - q) / 0.34);
             ring.centre = if i == N - 1 { d } else { curve(t) };
+            if self.flexor {
+                // A smooth bow in posed arc distance avoids a sharp corner
+                // where compressed material stations crowd together.
+                let u = (dist / path_length).clamp(0., 1.);
+                let bow = (4. * u * (1. - u)).powi(3);
+                if i > 0 && i < N - 1 {
+                    ring.centre +=
+                        arm.transform_vector3(Vec3::NEG_Z) * (0.005 * drive.max(0.) * bow);
+                }
+            }
         }
         let axis = |i: usize| {
             (rings[(i + 1).min(N - 1)].centre - rings[i.saturating_sub(1)].centre)
@@ -84,8 +117,9 @@ impl Bundle {
         let mut prev = axis(0)?;
         let mut width = if let Some(bind) = rest {
             let start = bind.rings[0];
-            let old = start.u.cross(start.v).normalize();
-            Quat::from_rotation_arc(old, prev) * start.u.normalize()
+            let origin = sample.xf[self.path[0].joint];
+            let old = origin.transform_vector3(start.u.cross(start.v)).normalize();
+            Quat::from_rotation_arc(old, prev) * origin.transform_vector3(start.u).normalize()
         } else {
             self.across
                 .reject_from_normalized(prev)
@@ -94,10 +128,10 @@ impl Bundle {
         };
         let mut areas = [0.; N];
         let mut volume = 0.;
-        let mut peak_area = 0f32;
+        let mut adjustable = 0.;
+        let mut length = 0.;
         let centres = rings;
-        let [start, end] = self.tendons;
-        let peak = self.peak - 0.045 * drive;
+
         for i in 0..N {
             let tangent = (centres[(i + 1).min(N - 1)].centre
                 - centres[i.saturating_sub(1)].centre)
@@ -120,7 +154,7 @@ impl Bundle {
                 Form::Parallel => 0.33,
                 Form::Pennate => 0.62,
             };
-            let taper = (1. - x * x).max(0.).powf(exponent + drive * 0.36);
+            let taper = (1. - x * x).max(0.).powf(exponent);
             let tendon = (t / start).min((1. - t) / end).clamp(0., 1.);
             let profile = 0.14 + 0.86 * taper * (0.25 + 0.75 * tendon);
             let wide = match self.form {
@@ -128,39 +162,62 @@ impl Bundle {
                 Form::Pennate => profile * (1.13 - 0.30 * t),
                 _ => profile,
             };
-            let depth = profile * (1. + drive * 0.17 * taper);
+            let depth = profile * (1. + drive * 0.20 * free[i] * taper);
             rings[i].u = width * (self.radii[0] * wide);
             rings[i].v = tangent.cross(width) * (self.radii[1] * depth);
             let area = PI * rings[i].u.cross(rings[i].v).length();
             areas[i] = area;
-            peak_area = peak_area.max(area);
             if i > 0 {
-                volume +=
-                    0.5 * (area + areas[i - 1]) * rings[i].centre.distance(rings[i - 1].centre);
+                let ds = rings[i].centre.distance(rings[i - 1].centre);
+                length += ds;
+                volume += 0.5 * (area + areas[i - 1]) * ds;
+                adjustable += 0.5 * (area * free[i] + areas[i - 1] * free[i - 1]) * ds;
             }
         }
-        if !volume.is_finite() || volume < 1e-10 {
+        if !volume.is_finite() || volume < 1e-10 || adjustable <= 0. {
             return Err(invalid(format!("Invalid volume for {}", self.id)));
         }
-        // Integrate the sectional areas, then scale both axes together. Full
-        // compensation preserves this integral exactly at authored samples.
+        // Area changes have zero weight on the tendon runs. Solve the
+        // trapezoidal integral for the free sections, then measure the mesh
+        // stations again. Never permit a section to collapse or invert.
         if let Some(bind) = rest {
-            let ratio = (bind.volume / volume).powf(edit.elasticity.unwrap_or(1.));
-            if !(0.16..=6.25).contains(&ratio) {
+            let target = volume * (bind.volume / volume).powf(edit.elasticity.unwrap_or(1.));
+            let correction = (target - volume) / adjustable;
+            if !(-0.94..=5.25).contains(&correction) {
                 return Err(invalid(format!("Excessive strain for {}", self.id)));
             }
-            for r in &mut rings {
-                r.u *= ratio.sqrt();
-                r.v *= ratio.sqrt();
+            for (ring, weight) in rings.iter_mut().zip(free) {
+                let factor = (1. + correction * weight).sqrt();
+                ring.u *= factor;
+                ring.v *= factor;
             }
-            volume *= ratio;
-            peak_area *= ratio;
+        }
+        let mut peak_area = 0.;
+        let mut belly = 0;
+        volume = 0.;
+        for i in 0..N {
+            areas[i] = PI * rings[i].u.cross(rings[i].v).length();
+            if areas[i] > peak_area {
+                peak_area = areas[i];
+                belly = i;
+            }
+            if i > 0 {
+                volume +=
+                    0.5 * (areas[i] + areas[i - 1]) * rings[i].centre.distance(rings[i - 1].centre);
+            }
         }
         Ok(Shape {
             rings,
+            path_length,
             length,
             volume,
             peak_area,
+            belly,
         })
     }
+}
+
+fn smooth(x: f32) -> f32 {
+    let t = x.clamp(0., 1.);
+    t * t * (3. - 2. * t)
 }

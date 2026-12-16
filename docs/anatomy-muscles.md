@@ -90,29 +90,52 @@ separately. Each side has 38 bundles including three portions of the
 pectoralis major, three portions of the deltoid, four rotator cuff muscles,
 two heads of the biceps and three heads of the triceps. Bundle counts are not counts of distinct anatomical muscles.
 Each path has an origin, two routing controls and an insertion in bone
-space. A cubic curve interpolates the two attachments. Arc length is
-estimated along 64 intervals. Seventeen stations carry elliptical sections
-whose width and depth vary with the chosen longitudinal profile. The
-frame is transported along the path. Some flexors receive additional
-anterior bow under load. Colour and relief follow an intrinsic fibre chart
-made with the general material generator. A fixed tile carries the tendon
-gradient at both ends and filtered mip levels.
+space. An initial cubic path is sampled over 64 intervals. For the biceps
+heads and brachialis, the proximal route follows the upper arm and blends
+into the forearm-driven insertion. A transported frame orients 17 elliptical
+sections. Colour and relief follow a material chart made with the general
+material generator. A fixed tile carries the tendon gradient at both ends
+and filtered mip levels.
 
-For each bundle the report gives path length in mm, maximum sampled
-cross section in cm² and the trapezoidal integral of section areas along
-the path in cm³. Full elasticity rescales both transverse axes by the
-square root of the ratio between bind and posed integrals. This preserves
-the estimated volume at authored samples. Intersecting or overlapping
-bundles are measured independently. The integral is an approximation,
-not a physical measurement of a body.
+### Isolating the elbow
+
+In the example, replace the entire `settings.animate_to` object with
+`{"curl":88}` to keep the shoulder, scapula and hand roll fixed. The original
+example also elevates and rotates the shoulder. In that version an attachment
+on the scapula moves with the scapula. With `detailed` enabled, the `bind`,
+`start` and `peak` records include `origin_m`, `insertion_m` and
+`max_section_center_m` in asset coordinates, before instance placement.
+These are absolute sample positions in metres. The similarly named fields
+in `edits` are offsets. The largest sampled section can change stations.
+Its centre and the visible border between overlapping meshes are both
+distinct from the bone attachment.
+
+Automatic activation follows the fractional shortening of each bundle's
+own routed path, scaled by its atlas response. An unchanged path receives
+no automatic activation. Voluntary contraction adds to that response.
+The authored peak stays at its material coordinate. Material stations
+follow a smooth distribution of length change over the free belly, with
+a cap at high compression to preserve station order. On the elbow flexors
+the first 25 percent of the path is protected from belly expansion, and
+the middle can bow forward. This is a geometric approximation of support.
+There is no collision constraint between neighbouring bundles.
+
+The report gives length along the final section centres in mm, maximum
+sampled area in cm² and the trapezoidal integral of the areas in cm³.
+The volume correction distributes area changes over the free sections
+with zero weight at the tendon ends. Full elasticity targets the bind
+integral. The reported volume is integrated again after compensation.
+Excessive strain or folded paths can cause a refusal. Overlapping bundles
+are measured separately and the estimates describe authored geometry.
 
 Each ring gets three control points enclosing its ellipse. Barycentric
 weights express any ring vertex using those points. Their translations
 reproduce section rotation, motion and expansion at the sampled keys using
 ordinary Ignis skinning. The bake groups at most five bundles per rig
 (255 controls). Controls are distinct from anatomical joints. Skeleton
-keys follow each tick. Muscle keys are sampled every four ticks and
-interpolated between samples. The result is editable scene geometry with
+and attachment keys follow every tick. Interior sections use five-tick
+spacing including the target at tick 60. Constant tracks store one key.
+Interpolated sections between keys can differ from the sampled volume. The result is editable scene geometry with
 one synchronized clip per asset. Keep these clips in phase. Editing a
 skeleton track after publication does not regenerate muscle keys.
 
