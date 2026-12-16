@@ -379,6 +379,15 @@ pub enum Move {
         steer: bool,
     },
     Release,
+    Carry {
+        ticks: u32,
+        offset: [f32; 3],
+    },
+    Throw {
+        speed: f32,
+        pitch_degrees: f32,
+        ticks: u32,
+    },
 }
 pub trait EffectOp: Send + Sync {
     fn actions(&self, cx: &EmitContext<'_>, out: &mut Vec<Action>);
@@ -1758,10 +1767,23 @@ impl EffectKind for DisplaceKind {
                 (1..=360_000).contains(ticks) && offset.iter().all(|v| bounded(*v, -5., 5.))
             }
             super::Motion::Release {} => true,
+            super::Motion::Carry { ticks, offset } => {
+                (1..=360_000).contains(ticks)
+                    && offset.iter().all(|v| bounded(*v, -5., 5.))
+                    && p.who == super::Mover::Targets
+            }
+            super::Motion::Throw {
+                speed,
+                pitch_degrees,
+                ticks,
+            } => {
+                speed.validate(0)?;
+                bounded(*pitch_degrees, -45., 85.) && (1..=600).contains(ticks)
+            }
         };
         if !ok {
             return Err(invalid(
-                "Displace effect: teleport max_drop0..100m, dash, pull and swing 1..600 ticks, pull stop -3..10m, ride 1..360000 ticks with offset ±5m, swap moves the caster",
+                "Displace effect: teleport max_drop0..100m, dash, pull and swing 1..600 ticks, pull stop -3..10m, ride 1..360000 ticks with offset ±5m, swap moves the caster, carry 1..360000 ticks with offset ±5m moves targets, throw pitch -45..85° over 1..600 ticks",
             ));
         }
         Ok(Arc::new(Displace(p)))
@@ -1804,6 +1826,19 @@ impl EffectOp for Displace {
                 steer: *steer,
             },
             super::Motion::Release {} => Move::Release,
+            super::Motion::Carry { ticks, offset } => Move::Carry {
+                ticks: *ticks,
+                offset: *offset,
+            },
+            super::Motion::Throw {
+                speed,
+                pitch_degrees,
+                ticks,
+            } => Move::Throw {
+                speed: speed.eval(cx).clamp(0., 100.) as f32,
+                pitch_degrees: *pitch_degrees,
+                ticks: *ticks,
+            },
         };
         out.push(Action::Displace {
             who: self.0.who,

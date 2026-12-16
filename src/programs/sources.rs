@@ -405,6 +405,8 @@ pub enum Mover {
     #[default]
     Caster,
     Targets,
+    /// Version 28: the actors the caster carries (to throw or drop them).
+    Carried,
 }
 
 /// Direction of a dash, push or pull.
@@ -474,6 +476,28 @@ pub enum Motion {
     },
     /// Version 11: ends the movers' program motions (dismount, let go).
     Release {},
+    /// Version 28: carried by the caster (an actor or a body, alive or
+    /// dead): on top of it, then `offset` in its facing frame (x right, y up,
+    /// z forward), for `ticks` or until a `release`, a throw or the
+    /// carrier's death.
+    Carry {
+        ticks: u32,
+        #[serde(default)]
+        offset: [f32; 3],
+    },
+    /// Version 28: thrown along the aim raised by `pitch_degrees` at
+    /// `speed` m/s, flying under gravity until it hits something or `ticks`
+    /// pass.
+    Throw {
+        speed: crate::influence::Value,
+        #[serde(default)]
+        pitch_degrees: f32,
+        #[serde(default = "throw_ticks")]
+        ticks: u32,
+    },
+}
+fn throw_ticks() -> u32 {
+    180
 }
 fn one_f32() -> f32 {
     1.

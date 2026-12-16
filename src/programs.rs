@@ -44,7 +44,7 @@ pub use sources::{
 /// requirements and the status, dispel and displace effects. Version 3 adds
 /// stimuli, decision fields, cast movement, interruption, perception
 /// modifiers and player control slots.
-pub const VERSION: u16 = 27;
+pub const VERSION: u16 = 28;
 pub const SCENE_VERSION: u32 = 142;
 pub const MAX_PROGRAMS: usize = 64;
 pub const MAX_STAGES: usize = 16;
@@ -153,6 +153,18 @@ pub struct Document {
     /// showing hit the actors where they stood then, up to this far back.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lag_compensation: Option<LagCompensation>,
+    /// Version 28: dead actors' bodies draw a look every `every_ticks`
+    /// (NPCs that see one investigate it); carried away, they stop.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub corpses: Option<CorpseRules>,
+}
+/// How dead bodies are noticed.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct CorpseRules {
+    pub sight: senses::Sight,
+    /// 1..600 ticks between looks.
+    pub every_ticks: u32,
 }
 /// How far back the host rewinds actors for a client's shot.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
@@ -230,6 +242,7 @@ impl Default for Document {
             cues: vec![],
             threat: None,
             lag_compensation: None,
+            corpses: None,
         }
     }
 }
@@ -1715,6 +1728,28 @@ impl Document {
                 )
             })
     }
+    /// Version-28 bodies: carry and throw motions, the carried mover, corpse
+    /// rules.
+    pub fn uses_v28(&self) -> bool {
+        self.corpses.is_some()
+            || self
+                .programs
+                .iter()
+                .flat_map(|p| &p.stages)
+                .flat_map(|s| &s.effects)
+                .any(|e| {
+                    matches!(
+                        e,
+                        Effect::Displace {
+                            motion: Motion::Carry { .. } | Motion::Throw { .. },
+                            ..
+                        } | Effect::Displace {
+                            who: Mover::Carried,
+                            ..
+                        }
+                    )
+                })
+    }
     /// Version-25 control: fear and faction statuses, steal, cooldown and
     /// tame effects, the own-summons filter.
     pub fn uses_v25(&self) -> bool {
@@ -1893,6 +1928,16 @@ impl Document {
             || (self.version < 24 && self.uses_v24())
             || (self.version < 25 && self.uses_v25())
             || (self.version < 27 && self.uses_v27())
+            || (self.version < 28 && self.uses_v28())
+            || self.corpses.as_ref().is_some_and(|c| {
+                !(1..=600).contains(&c.every_ticks)
+                    || Stimulus {
+                        sound: None,
+                        sight: Some(c.sight),
+                    }
+                    .validate()
+                    .is_err()
+            })
             || self
                 .lag_compensation
                 .as_ref()
@@ -1908,7 +1953,7 @@ impl Document {
             || self.grants.len() > MAX_GRANTS
         {
             return Err(invalid(
-                "Programs version1..4 (sources, patches, statuses and their effects need 2; stimuli, decision, cast movement, interruption, perception and controls need 3; sweeps, multiple bodies, guidance and flight stimuli need 4; passives, reactions, marks, status filters and listeners need 5; curves, random, chance, distance and hit height values and body scatter need 6; combos, defenses and bar-zeroed reactions need 7; transfers and scatter values need 8; summons, traps and fixed bodies need 9; fields need 10; pull, swing, ride, release and gravity need 11; items, inventories, structures, consumes, give and build need 12; cues need 13; form colliders need 14; NPC use_program objectives need 15; aim sources and follow need 17; component filters and effects need 18; vision-blocking fields need 19; items with a world body need 20; steered rides need 21; view kicks need 22; wind effects need 23; facing, health and speed readings, angle and health filters, more than 32 targets, kill and death reactions, defense arcs and cast pushback need 24; fear, faction statuses, steal, cooldown and tame effects and the own-summons filter need 25; threat rules and taunts need 26; lag compensation, ray penetration and the penetration reading need 27; lag compensation keeps 1..60 ticks), programs<=64, grants<=1024",
+                "Programs version1..4 (sources, patches, statuses and their effects need 2; stimuli, decision, cast movement, interruption, perception and controls need 3; sweeps, multiple bodies, guidance and flight stimuli need 4; passives, reactions, marks, status filters and listeners need 5; curves, random, chance, distance and hit height values and body scatter need 6; combos, defenses and bar-zeroed reactions need 7; transfers and scatter values need 8; summons, traps and fixed bodies need 9; fields need 10; pull, swing, ride, release and gravity need 11; items, inventories, structures, consumes, give and build need 12; cues need 13; form colliders need 14; NPC use_program objectives need 15; aim sources and follow need 17; component filters and effects need 18; vision-blocking fields need 19; items with a world body need 20; steered rides need 21; view kicks need 22; wind effects need 23; facing, health and speed readings, angle and health filters, more than 32 targets, kill and death reactions, defense arcs and cast pushback need 24; fear, faction statuses, steal, cooldown and tame effects and the own-summons filter need 25; threat rules and taunts need 26; lag compensation, ray penetration and the penetration reading need 27; lag compensation keeps 1..60 ticks; carry and throw motions, the carried mover and corpse rules need 28; corpses look every 1..600 ticks), programs<=64, grants<=1024",
             ));
         }
         let mut ids = BTreeSet::new();
