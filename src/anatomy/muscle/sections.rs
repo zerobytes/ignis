@@ -58,7 +58,14 @@ impl Bundle {
 
     pub(super) fn customize(&mut self, settings: &Settings, recipe: &Recipe) {
         let edit = settings.edits.get(&self.id).cloned().unwrap_or_default();
-        let volume = settings.regional_volume(self.zone) * edit.volume.unwrap_or(1.);
+        // Hand size sets the tendon cross section. Muscle development acts
+        // on the belly, while explicit per-tendon volume edits still apply.
+        let mass = if self.route.is_empty() {
+            settings.regional_volume(self.zone)
+        } else {
+            1.
+        };
+        let volume = mass * edit.volume.unwrap_or(1.);
         self.development = Settings::development(volume);
         let aspect = edit.aspect.unwrap_or(1.);
         let scale = recipe.scale_m;
@@ -106,6 +113,7 @@ impl Bundle {
             route.extend(self.route.iter().map(|g| g.posed(&sample.xf)));
             route.extend([d, d]);
         }
+        let lead = self.wrist.map(|run| arm.transform_vector3(run.lead));
         let curve = |t: f32| {
             if !route.is_empty() {
                 let coord = t * (route.len() - 2) as f32;
@@ -154,6 +162,11 @@ impl Bundle {
             let u = 1. - t;
             let centre =
                 a * (u * u * u) + b * (3. * u * u * t) + c * (3. * u * t * t) + tip * (t * t * t);
+            if let Some(lead) = lead {
+                // Join the curved belly to the forearm tangent with zero
+                // blend slope at each end. Preserve the posed attachment.
+                return centre.lerp(d + lead * (1. - t), smooth((t - 0.29) / 0.63));
+            }
             // The long slips cross the narrow waist, then turn outward
             // again over the ilium. Apply before arc sampling so contact,
             // tension and the cutaway share the same fibre lengths.
@@ -307,9 +320,21 @@ impl Bundle {
                 }
             }
             depth *= 1. + drive * 0.20 * free[i] * taper;
+            if let Some(run) = self.wrist {
+                let mix = WristRun::blend(t, end);
+                wide += (run.calibre[0] / self.radii[0] - wide) * mix;
+                depth += (run.calibre[1] / self.radii[1] - depth) * mix;
+                free[i] *= 1. - mix;
+            }
             if !route.is_empty() {
                 wide = 0.76 + 0.24 * taper;
                 depth = wide;
+                if self.id.starts_with("palmaris_longus_insertion_") {
+                    // A fine tendon opens into a flat aponeurotic fan.
+                    let fan = smooth((t - 0.12) / 0.82);
+                    wide = (1. + 5.4 * fan) * (1. - 0.23 * smooth((t - 0.85) / 0.15));
+                    depth = 0.76 - 0.42 * fan;
+                }
             }
             if segmented {
                 let k = (i / 4).min(3);

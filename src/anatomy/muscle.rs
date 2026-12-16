@@ -12,6 +12,8 @@ mod contact;
 mod dexterity;
 use dexterity::HandPose;
 mod sections;
+mod wrist;
+use wrist::WristRun;
 
 pub(super) use bake::Tool;
 
@@ -178,7 +180,7 @@ struct Edit {
     /// Proximal and distal falloff of a profiled leg bundle. Each 0.5..2,
     /// with larger values narrowing the section sooner away from the peak.
     taper: Option<[f32; 2]>,
-    /// Proximal/distal tendon fractions, 0.02..0.32 (up to 0.5 distally across the ankle).
+    /// Proximal/distal tendon fractions, 0.02..0.32 (up to 0.5 for wrist and ankle runs).
     tendons: Option<[f32; 2]>,
     /// Fraction of longitudinal change compensated by cross section.
     elasticity: Option<f32>,
@@ -337,7 +339,7 @@ impl Settings {
                 )));
             }
             if let Some([proximal, distal]) = e.tendons {
-                let limit = if bundle.ankle_guide.is_some() {
+                let limit = if bundle.ankle_guide.is_some() || bundle.wrist.is_some() {
                     0.5
                 } else {
                     0.32
@@ -407,6 +409,7 @@ struct Bundle {
     // Distal turn for the long tendons that cross the ankle.
     ankle_guide: Option<[Anchor; 2]>,
     route: Vec<Anchor>,
+    wrist: Option<WristRun>,
     // Signed lateral excursions in the local anatomical frame.
     waist_bend: f32,
     dorsal_reach: f32,

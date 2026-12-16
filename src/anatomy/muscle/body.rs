@@ -48,6 +48,7 @@ impl Atlas<'_> {
             interspace: None,
             ankle_guide: None,
             route: vec![],
+            wrist: None,
             waist_bend: 0.,
             dorsal_reach: 0.,
             development: 0.,
@@ -116,6 +117,7 @@ impl Body {
             let calf = (settings.regional_volume("leg").sqrt() / 1.46).clamp(0.45, 1.);
             self.limb_slips(&mut atlas, arm, leg, recipe, calf);
             self.leg(&mut atlas, leg, settings, recipe, calf);
+            self.seat_wrist(atlas.out, arm, recipe);
             self.hand(&mut atlas, arm, recipe.hand_scale);
             self.face(&mut atlas, recipe);
         }
@@ -491,7 +493,7 @@ impl Body {
         let w = self.at(arm.wrist);
         let elbow = |dx, dz| anchor(arm.upper, e + x * dx + z * dz);
         let fore = |u, dx, dz| anchor(arm.lower, e.lerp(w, u) + x * dx + z * dz);
-        let hand = |dx, dz| anchor(arm.wrist, w + x * dx + z * dz);
+        let hand = anchor(arm.wrist, w);
         a.zone = "arm";
         let posterior =
             |t, dx, dz| anchor(arm.upper, self.at(arm.upper).lerp(e, t) + x * dx + z * dz);
@@ -516,13 +518,13 @@ impl Body {
             [
                 elbow(-0.015, -0.008),
                 fore(0.18, -0.018, -0.032),
-                fore(0.5, -0.006, -0.029),
-                hand(-0.002, -0.014),
+                fore(0.46, -0.006, -0.021),
+                hand,
             ],
             x,
             [0.004, 0.0038],
-            0.30,
-            [0.06, 0.32],
+            0.27,
+            [0.06, 0.50],
         );
         a.slip(
             "extensor_pollicis",
@@ -531,7 +533,7 @@ impl Body {
                 fore(0.3, -0.008, 0.016),
                 fore(0.49, 0.002, 0.031),
                 fore(0.73, 0.019, 0.019),
-                hand(0.014, 0.008),
+                hand,
             ],
             x,
             [0.005, 0.004],
@@ -544,13 +546,13 @@ impl Body {
             [
                 fore(0.23, 0.012, -0.012),
                 fore(0.42, 0.022, -0.017),
-                fore(0.69, 0.014, -0.019),
-                hand(0.008, -0.012),
+                fore(0.65, 0.014, -0.015),
+                hand,
             ],
             x,
             [0.006, 0.005],
-            0.42,
-            [0.10, 0.29],
+            0.39,
+            [0.10, 0.355],
         );
         let knee = self.at(leg.lower);
         let ankle = self.at(leg.end);

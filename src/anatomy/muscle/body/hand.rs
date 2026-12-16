@@ -22,27 +22,27 @@ impl Body {
         for (id, origin, belly, distal, end, width, depth) in [
             (
                 "thenar",
-                palm(10., 7., 9.),
-                palm(18., 14., 20.),
-                shaft(thumb, 0.72, 2., 7.),
-                head(thumb, 2., 2.),
-                5.9,
-                4.3,
+                palm(9., 7., 7.),
+                palm(15., 14., 14.),
+                shaft(thumb, 0.68, 1.5, 4.3),
+                head(thumb, 2., 1.8),
+                5.1,
+                3.1,
             ),
             (
                 "flexor_pollicis_brevis",
                 palm(6., 12., 9.),
-                palm(11., 23., 20.),
-                shaft(thumb, 0.82, -4., 6.),
+                palm(10., 21., 15.),
+                shaft(thumb, 0.78, -4., 4.),
                 head(thumb, -1., 3.),
                 4.4,
-                3.7,
+                3.1,
             ),
             (
                 "opponens_pollicis",
                 palm(8., 10., 7.),
-                palm(15., 17., 13.),
-                shaft(thumb, 0.51, 2., 3.),
+                palm(14., 17., 10.),
+                shaft(thumb, 0.51, 2., 1.5),
                 shaft(thumb, 0.91, 2., 1.),
                 4.1,
                 3.4,
@@ -104,8 +104,8 @@ impl Body {
                 [origin, belly, distal, end],
                 across,
                 [width, depth],
-                0.46,
-                [0.08, 0.13],
+                if end.joint == thumb + 1 { 0.39 } else { 0.46 },
+                [0.08, if end.joint == thumb + 1 { 0.22 } else { 0.13 }],
             );
         }
         for (i, pair) in rays.windows(2).enumerate() {
@@ -179,16 +179,11 @@ impl Body {
         for (stem, via, end, r) in [
             (
                 "flexor_radial",
-                palm(9., 8., 10.),
+                palm(9., 8., 9.),
                 shaft(index, 0.07, 0., 2.),
                 1.35,
             ),
-            (
-                "flexor_ulnar",
-                palm(-12., 4., 10.),
-                palm(-10., 8., 9.),
-                1.38,
-            ),
+            ("flexor_ulnar", palm(-11., 4., 8.), palm(-10., 8., 9.), 1.38),
             (
                 "extensor_radial",
                 palm(9., 8., -5.),
@@ -203,9 +198,9 @@ impl Body {
             ),
             (
                 "palmaris_longus",
-                palm(1., 14., 14.),
-                palm(2., 31., 15.),
-                2.8,
+                palm(0., 14., 12.5),
+                palm(2., 34., 13.),
+                1.,
             ),
         ] {
             let start = origin(a, stem);
@@ -230,7 +225,15 @@ impl Body {
                     let stem = if flex { "flexor" } else { "extensor" };
                     let group = if f == 0 { "pollicis" } else { "digits" };
                     let origin = origin(a, &format!("{stem}_{group}"));
-                    let mut guides = vec![];
+                    // Stay close to the carpal arch before the rays diverge.
+                    // The long thumb extensor crosses the radial extensors on
+                    // the dorsal side before wrapping onto the first ray.
+                    let mut guides = match (f, flex) {
+                        (0, false) => vec![palm(8., 6., -6.), palm(15., 12., 1.)],
+                        (0, true) => vec![palm(6.5, 9., 10.)],
+                        (_, true) => vec![palm((2.5 - f as f32) * 2.25, 9., 10.)],
+                        (_, false) => vec![palm((2.5 - f as f32) * 3.7, 9., -4.6)],
+                    };
                     let offset = |i: usize, part: f32| {
                         let joint = j + i;
                         let start = self.at(joint);

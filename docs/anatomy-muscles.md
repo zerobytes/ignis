@@ -140,7 +140,8 @@ artistic presets. Per-bundle volume accepts 0.35 to 2.5. Aspect (0.65 to 1.55) t
 preserving the nominal area before anatomical constraints. Peak (0.25 to 0.75) shifts the belly along the path. Tendons set the
 length fractions of the two ends and their material transitions. Both
 fractions accept 0.02 to 0.32. The distal fraction can reach 0.50
-on the seven guided ankle paths, including the Achilles.
+on the seven guided ankle paths, including the Achilles, and on
+the forearm runs approaching the wrist.
 Contraction (0 to 1) redistributes the belly and elasticity (0 to 1) sets the fraction of
 sectional volume compensation. Fibre direction (−35° to 35°) changes the surface grain.
 `origin_m` and `insertion_m` offset the end points in bind axes in metres,
@@ -401,6 +402,26 @@ The superficial flexor divides around the deep flexor. The dorsal expansion
 uses a central slip and two lateral bands. Branches share portions of
 their routes. The forearm ends are grouped by function. Five additional
 runs carry the wrist tendons and proximal palmar fascia into the hand.
+
+The skeletal and muscular views share the same radius, ulna and eight
+carpal bones. The [brachioradialis](https://www.ncbi.nlm.nih.gov/books/NBK526110/)
+narrows to its attachment on the distal radius. Each forearm run uses
+its own tendon fraction for both shape and material. The
+[palmaris longus](https://pmc.ncbi.nlm.nih.gov/articles/PMC6704193/)
+transitions around mid-forearm, earlier than the ulnar flexor.
+The other distal paths approach their wrist landmarks along the forearm
+axis, then the hand routes diverge on either side of the carpus.
+The long thumb extensor crosses the radial extensors on the dorsal side,
+and the palmaris continuation widens into a thin fan. These are grouped
+[compartments](https://pmc.ncbi.nlm.nih.gov/articles/PMC8678645/).
+The retinacula are approximated by path constraints.
+
+The distal tendon calibre follows `hand_scale` while the muscle belly
+responds to build and regional volume. Explicit volume and aspect
+overrides can still shape individual hand tendons. The
+[thenar bellies](https://www.ncbi.nlm.nih.gov/books/NBK580533/) lie
+against the first metacarpal and narrow towards the thumb base. Skin
+coverage and the shape of the web are controlled separately.
 
 Each [pulley](https://pmc.ncbi.nlm.nih.gov/articles/PMC11558498/) is
 approximated by guides attached to successive bones. A quadratic spline

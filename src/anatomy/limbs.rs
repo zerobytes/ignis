@@ -136,8 +136,43 @@ impl Body {
             .shaft(upper, shoulder, elbow, w * 0.82, Vec3::X * s * w * 0.56);
         for d in [-1., 1.] {
             let off = vec3(s * 0.54, 0., 0.38) * d * w;
-            self.shape
-                .shaft(lower, elbow + off, wrist + off, w * 0.44, off * 0.65);
+            if h {
+                // Broader radial articular surface, narrower ulnar head.
+                // Both shafts turn into the transverse plane of the carpus.
+                let radial = d > 0.;
+                let unit = 0.001 * g;
+                let end = wrist
+                    + vec3(
+                        s * if radial { 6.1 } else { -8.1 },
+                        if radial { 0. } else { 1.8 },
+                        0.,
+                    ) * unit;
+                let profile = [
+                    (0.015, 3.6, 3.6),
+                    (0.05, 6.4, 6.8),
+                    (0.12, 5.5, 5.9),
+                    (0.29, 3.9, 4.1),
+                    (0.55, 3.4, 3.5),
+                    (0.75, 3.6, 3.5),
+                    (0.86, 4.7, 3.6),
+                    (0.94, 6.8, 4.6),
+                    (0.98, 7.5, 4.8),
+                    (1., 6.4, 3.6),
+                ];
+                let rings = profile.map(|(t, r, u)| {
+                    let centre = (elbow + off).lerp(end, t) + off * (2.6 * t * (1. - t));
+                    let radius = if radial { r } else { u };
+                    (
+                        centre,
+                        radius * unit,
+                        radius * unit * if radial { 0.84 } else { 1.03 },
+                    )
+                });
+                self.shape.sweep(lower, &rings, Vec3::X, 12);
+            } else {
+                self.shape
+                    .shaft(lower, elbow + off, wrist + off, w * 0.44, off * 0.65);
+            }
         }
         if h {
             self.arms.push(Arm {

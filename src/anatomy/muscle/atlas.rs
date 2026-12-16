@@ -38,7 +38,7 @@ impl Body {
             let point = |joint, p| Anchor { joint, p };
             let a = |t, x, z| point(arm, h.lerp(e, t) + out * x + f * z);
             let b = |t, x, z| point(fore, e.lerp(w, t) + out * x + f * z);
-            let wrist = |x, z| point(hand, w + out * x + f * z);
+            let wrist = point(hand, w); // resolved by seat_wrist before branching
             let scap = |x, v, z| point(blade, h + out * x + y * v + f * z);
             let trunk = |x, v, z| point(chest, vec3(x * breadth * s, v, z));
             let mut add = |id: &str, zone, form, path, across, radii, peak, tendons, response| {
@@ -53,6 +53,7 @@ impl Body {
                     interspace: None,
                     ankle_guide: None,
                     route: vec![],
+                    wrist: None,
                     waist_bend: 0.,
                     dorsal_reach: 0.,
                     development: 0.,
@@ -507,13 +508,13 @@ impl Body {
                 [
                     a(0.77, 0.011, 0.006),
                     b(0.09, 0.033, 0.023),
-                    b(0.48, 0.019, 0.032),
-                    wrist(0.011, 0.002),
+                    b(0.44, 0.020, 0.024),
+                    wrist,
                 ],
                 f,
                 [0.011, 0.010],
-                0.35,
-                [0.08, 0.31],
+                0.32,
+                [0.08, 0.405],
                 0.52,
             );
             add(
@@ -534,13 +535,15 @@ impl Body {
             );
             // Cross the proximal flexors from the medial epicondyle.
             // The dorsal extensors follow a flatter arc round the radius.
-            for (id, x, z, distal, peak, radius) in [
-                ("flexor_radial", 0.006, 0.022, 0.008, 0.31, 0.008),
-                ("flexor_digits", -0.006, 0.018, -0.002, 0.46, 0.010),
-                ("flexor_ulnar", -0.019, 0.009, -0.013, 0.36, 0.009),
-                ("extensor_radial", 0.020, -0.009, 0.011, 0.25, 0.009),
-                ("extensor_digits", 0.003, -0.021, 0.002, 0.38, 0.011),
-                ("extensor_ulnar", -0.014, -0.016, -0.010, 0.34, 0.008),
+            // Stagger the musculotendinous junctions. The radial group
+            // narrows earlier than the ulnar flexor along the medial edge.
+            for (id, x, z, peak, radius, distal) in [
+                ("flexor_radial", 0.006, 0.022, 0.30, 0.008, 0.42),
+                ("flexor_digits", -0.006, 0.018, 0.39, 0.010, 0.34),
+                ("flexor_ulnar", -0.019, 0.009, 0.36, 0.009, 0.29),
+                ("extensor_radial", 0.020, -0.009, 0.26, 0.009, 0.43),
+                ("extensor_digits", 0.003, -0.021, 0.35, 0.011, 0.37),
+                ("extensor_ulnar", -0.014, -0.016, 0.33, 0.008, 0.33),
             ] {
                 let start = if z > 0. { -0.014 } else { 0.014 };
                 add(
@@ -550,15 +553,20 @@ impl Body {
                     [
                         a(0.967, start, z * 0.24),
                         b(0.11, x * 1.45 + start * 0.36, z * 1.48),
-                        b(0.54, x, z * 1.19),
-                        wrist(distal, z * 0.5),
+                        b(0.51, x, z * 1.08),
+                        wrist,
                     ],
                     out,
                     [radius, radius * 0.95],
                     peak,
-                    [0.065, 0.32],
+                    [0.065, distal],
                     0.12,
                 );
+            }
+        }
+        if !full_body {
+            for arm in &self.arms {
+                self.seat_wrist(&mut all, arm, recipe);
             }
         }
         all
@@ -573,14 +581,12 @@ impl Body {
             blade,
             upper,
             lower,
-            wrist,
             side,
             ..
         } in &self.arms
         {
             let h = self.at(upper);
             let e = self.at(lower);
-            let w = self.at(wrist);
             let x = Vec3::X * side;
             let y = Vec3::Y;
             let z = Vec3::Z;
@@ -621,24 +627,11 @@ impl Body {
                     e + x * (sign * unit * 9.) + y * unit * 4.,
                     r(8., 9., 10.),
                 );
-                self.shape.oval(
-                    lower,
-                    w + x * (sign * unit * 7.) + y * unit * 4.,
-                    r(5.3, 6., 6.5),
-                );
             }
             self.shape
                 .oval(lower, e + z * unit * 10. - x * unit * 4., r(6., 9., 6.5));
             self.shape
                 .oval(lower, e - y * unit * 8. + x * unit * 8., r(6., 4., 6.));
-            // Distinct carpal landmarks carried by wrist roll.
-            for j in 0..4 {
-                self.shape.oval(
-                    wrist,
-                    w + x * unit * (j as f32 - 1.5) * 6. - y * unit * 5.,
-                    r(3.9, 4., 6.),
-                );
-            }
         }
     }
 }
