@@ -1,13 +1,15 @@
 # Procedural anatomy
 
-This first increment builds articulated **skeletal studies**. It covers a
+See [upper-body muscle authoring](anatomy-muscles.md) for the additional `anatomy.muscles` tool.
+
+The core generator builds articulated **skeletal studies**. It covers a
 humanoid and a digitigrade canid, optional paired wings, an optional vertebral
 tail and a short walk. Dimensions and templates are authored artistic choices.
 They are unsuitable for medical or population inference.
 
 ## Use from an agent
 
-For an empty lit stage, run `target/release/ignis --mcp --scene examples/anatomy-studio.scene.json` from the checkout. Both operations appear directly in `tools/list`.
+For an empty lit stage, run `target/release/ignis --mcp --scene examples/anatomy-studio.scene.json` from the checkout. All three tools appear directly in `tools/list`.
 They are also available as `engine_command` with
 `{"command":{"op":"extension","name":"anatomy.templates","params":{}}}`.
 
@@ -83,9 +85,12 @@ source and recipes usable.
   No continuous outer skin, anatomical collision, clinical joint constraints
   or full bone inventory is implied.
 - `motion` works in body units with a supplied ground function. It has
-  no dependency on engine actor state. `adapter` alone converts to native
-  mesh, rig, track and instance data. General physics supplies the fixed
-  collider probe. No new scene format or external package is needed.
+  no dependency on engine actor state. General physics supplies the fixed
+  collider probe.
+- `muscle` compiles upper-body paths, profiles and section changes around
+  the humanoid pivots. Its `bake` module and the shared `adapter` convert
+  the studies to native mesh, rig, track and instance data. No new scene
+  format or external package is needed.
 
 ## Motion scope
 

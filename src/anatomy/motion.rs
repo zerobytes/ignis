@@ -141,7 +141,13 @@ impl Body {
                 solve(self, leg, target, pitch, &mut frame)?;
             }
             // An arm moves opposite the leg on the same side.
-            for &(arm, forearm, phase) in &self.arms {
+            for &Arm {
+                upper: arm,
+                lower: forearm,
+                phase,
+                ..
+            } in &self.arms
+            {
                 let swing = ((cycle + phase - 0.055) * std::f32::consts::TAU).cos();
                 frame
                     .rotations

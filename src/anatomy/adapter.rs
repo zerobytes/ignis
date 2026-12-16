@@ -15,6 +15,7 @@ use std::sync::Arc;
 pub(crate) fn register(r: &mut Registry) -> Result<()> {
     r.command("anatomy.templates", Arc::new(Templates))?;
     r.command("anatomy.compile", Arc::new(Compile))?;
+    r.command("anatomy.muscles", Arc::new(muscle::Tool))?;
     Ok(())
 }
 struct Templates;
@@ -41,10 +42,10 @@ impl CommandKind for Templates {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-struct Publish {
+pub(super) struct Publish {
     /// New asset and instance identifier. Existing names are protected.
-    id: String,
-    expected_revision: u64,
+    pub(super) id: String,
+    pub(super) expected_revision: u64,
 }
 
 #[derive(Deserialize, JsonSchema, Clone, Copy)]
@@ -79,24 +80,8 @@ impl CommandKind for Compile {
     }
     fn execute(&self, engine: &mut Engine, params: &Value) -> Result<Value> {
         let input: Input = extensions::parse(params, "anatomy.compile")?;
-        let id = if let Some(p) = &input.publish {
-            engine.guard(Some(p.expected_revision))?;
-            if engine.playing || engine.planet_active() {
-                return Err(invalid("Pause an ordinary scene to publish anatomy"));
-            }
-            let doc = &engine.scene.meshes;
-            if doc.assets.iter().any(|a| a.id == p.id) || doc.instances.iter().any(|a| a.id == p.id)
-            {
-                return Err(invalid("Choose a new anatomy asset and instance id"));
-            }
-            p.id.as_str()
-        } else {
-            "anatomy_preview"
-        };
+        let id = prepare(engine, &input.publish, input.position)?;
         let origin = Vec3::from(input.position);
-        if !origin.is_finite() || origin.abs().max_element() > 9990. {
-            return Err(invalid("Invalid anatomy origin"));
-        }
         let body = Body::build(&input.recipe)?;
         let scale = input.recipe.scale_m;
         let stride = if input.recipe.plan == Plan::Humanoid {
@@ -140,33 +125,9 @@ impl CommandKind for Compile {
             report["walk"] = json!({"ticks":frames.len()-1,"distance_m":stride*2.*scale,
                 "root_m":frames.iter().step_by(15).map(|f|f.displacement*scale).collect::<Vec<_>>()});
         }
-        let asset = body.asset(id, scale, &frames)?;
+        let asset = body.asset(id, scale, &frames, "walk")?;
         if input.publish.is_some() {
-            let instance = Instance {
-                id: id.into(),
-                asset: id.into(),
-                position: input.position,
-                rotation: Quat::IDENTITY.into(),
-                scale: 1.,
-                color: [0.89, 0.76, 0.57],
-                attachment: None,
-                playback: input.walk.map(|_| Playback {
-                    clip: "walk".into(),
-                    offset_ticks: 0,
-                    looping: false,
-                }),
-            };
-            engine.apply_edits(
-                [
-                    SceneEdit::Mesh {
-                        edit: Edit::PutAsset { asset },
-                    },
-                    SceneEdit::Mesh {
-                        edit: Edit::PutInstance { instance },
-                    },
-                ]
-                .into_iter(),
-            )?;
+            publish_assets(engine, vec![asset], input.position)?;
             report["id"] = json!(id);
         }
         report["revision"] = json!(engine.revision);
@@ -174,8 +135,87 @@ impl CommandKind for Compile {
     }
 }
 
+pub(super) fn prepare<'a>(
+    engine: &Engine,
+    publish: &'a Option<Publish>,
+    position: [f32; 3],
+) -> Result<&'a str> {
+    let id = if let Some(p) = publish {
+        engine.guard(Some(p.expected_revision))?;
+        if engine.playing || engine.planet_active() {
+            return Err(invalid("Pause an ordinary scene to publish anatomy"));
+        }
+        let doc = &engine.scene.meshes;
+        if doc.assets.iter().any(|a| a.id == p.id) || doc.instances.iter().any(|a| a.id == p.id) {
+            return Err(invalid("Choose a new anatomy asset and instance id"));
+        }
+        p.id.as_str()
+    } else {
+        "anatomy_preview"
+    };
+    let origin = Vec3::from(position);
+    if !origin.is_finite() || origin.abs().max_element() > 9990. {
+        return Err(invalid("Invalid anatomy origin"));
+    }
+    Ok(id)
+}
+
+pub(super) fn publish_assets(
+    engine: &mut Engine,
+    assets: Vec<Asset>,
+    position: [f32; 3],
+) -> Result<()> {
+    let mut edits = Vec::new();
+    let parent = assets[0].id.clone();
+    for (index, asset) in assets.into_iter().enumerate() {
+        let doc = &engine.scene.meshes;
+        if doc.assets.iter().any(|a| a.id == asset.id)
+            || doc.instances.iter().any(|i| i.id == asset.id)
+        {
+            return Err(invalid(format!(
+                "Asset or instance already exists: {}",
+                asset.id
+            )));
+        }
+        let instance = Instance {
+            id: asset.id.clone(),
+            asset: asset.id.clone(),
+            position: if index == 0 { position } else { [0.; 3] },
+            rotation: Quat::IDENTITY.into(),
+            scale: 1.,
+            color: if index == 0 {
+                [0.89, 0.76, 0.57]
+            } else {
+                [1.; 3]
+            },
+            attachment: (index != 0).then(|| meshes::Attachment {
+                parent: parent.clone(),
+                bone: None,
+            }),
+            playback: asset.clips.first().map(|clip| Playback {
+                clip: clip.id.clone(),
+                offset_ticks: 0,
+                looping: false,
+            }),
+        };
+        edits.push(SceneEdit::Mesh {
+            edit: Edit::PutAsset { asset },
+        });
+        edits.push(SceneEdit::Mesh {
+            edit: Edit::PutInstance { instance },
+        });
+    }
+    engine.apply_edits(edits.into_iter())
+}
+
 impl Body {
-    fn asset(self, id: &str, scale: f32, frames: &[motion::Frame]) -> Result<Asset> {
+    pub(super) fn asset(
+        self,
+        id: &str,
+        scale: f32,
+        frames: &[motion::Frame],
+        clip_name: &str,
+    ) -> Result<Asset> {
         if self.pivots.len() > meshes::MAX_BONES {
             return Err(invalid("Anatomy exceeds renderer joint capacity"));
         }
@@ -220,7 +260,7 @@ impl Body {
                 });
             }
             clips.push(Arc::new(Clip {
-                id: "walk".into(),
+                id: clip_name.into(),
                 duration_ticks: frames.len() as u32 - 1,
                 tracks,
             }));

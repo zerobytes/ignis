@@ -1,0 +1,298 @@
+//! Upper-body myology. Paths and profiles live in body units. Only the
+//! output adapter is concerned with renderer bones, weights and clips.
+use super::*;
+use glam::{Mat4, Quat};
+use std::collections::{BTreeMap, BTreeSet};
+
+mod atlas;
+mod bake;
+mod sections;
+
+pub(super) use bake::Tool;
+
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+enum Side {
+    Left,
+    Right,
+    #[default]
+    Both,
+}
+impl Side {
+    fn includes(self, s: f32) -> bool {
+        match self {
+            Self::Left => s > 0.,
+            Self::Right => s < 0.,
+            Self::Both => true,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+enum Build {
+    Reduced,
+    Lean,
+    #[default]
+    Standard,
+    Athletic,
+    Powerful,
+    Bodybuilder,
+}
+
+impl Build {
+    fn mass(self) -> f32 {
+        match self {
+            Self::Reduced => 0.55,
+            Self::Lean => 0.78,
+            Self::Standard => 1.,
+            Self::Athletic => 1.24,
+            Self::Powerful => 1.52,
+            Self::Bodybuilder => 1.89,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields, default)]
+struct Pose {
+    /// Additional lateral raise from the authored rest arm, in degrees.
+    #[schemars(range(min = 0, max = 105))]
+    raise: f32,
+    /// Forward shoulder rotation, in degrees.
+    #[schemars(range(min=-20,max=90))]
+    forward: f32,
+    /// Humeral axial rotation, in degrees.
+    #[schemars(range(min=-60,max=60))]
+    twist: f32,
+    /// Flexion added to the slightly bent rest elbow, in degrees.
+    #[schemars(range(min=-15,max=110))]
+    curl: f32,
+    /// Rotation of the hand about the forearm, in degrees.
+    #[schemars(range(min=-80,max=80))]
+    roll: f32,
+}
+
+impl Pose {
+    fn validate(self) -> Result<()> {
+        for (name, v, min, max) in [
+            ("raise", self.raise, 0., 105.),
+            ("forward", self.forward, -20., 90.),
+            ("twist", self.twist, -60., 60.),
+            ("curl", self.curl, -15., 110.),
+            ("roll", self.roll, -80., 80.),
+        ] {
+            if !(min..=max).contains(&v) {
+                return Err(invalid(format!("{name} outside {min}..{max} degrees")));
+            }
+        }
+        Ok(())
+    }
+    fn blend(self, b: Self, t: f32) -> Self {
+        let mix = |a: f32, b: f32| a + (b - a) * t;
+        Self {
+            raise: mix(self.raise, b.raise),
+            forward: mix(self.forward, b.forward),
+            twist: mix(self.twist, b.twist),
+            curl: mix(self.curl, b.curl),
+            roll: mix(self.roll, b.roll),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields, default)]
+struct Edit {
+    /// Multiplicative volume, 0.35..2.5.
+    volume: Option<f32>,
+    /// Width/depth multiplier at constant area, 0.65..1.55.
+    aspect: Option<f32>,
+    /// Longitudinal position of the belly, 0.25..0.75.
+    peak: Option<f32>,
+    /// Proximal/distal tendon fractions, each 0.02..0.32.
+    tendons: Option<[f32; 2]>,
+    /// Fraction of longitudinal change compensated by cross section.
+    elasticity: Option<f32>,
+    /// Voluntary contraction, 0..1, in addition to pose-driven tension.
+    contraction: Option<f32>,
+    /// Fibre direction adjustment in degrees, -35..35.
+    fibre_degrees: Option<f32>,
+    /// Extra local offset at the origin, metres, max 0.03 per axis.
+    origin_m: Option<[f32; 3]>,
+    /// Extra local offset at the insertion, metres, max 0.03 per axis.
+    insertion_m: Option<[f32; 3]>,
+}
+impl Edit {
+    fn validate(&self) -> Result<()> {
+        for (name, v, min, max) in [
+            ("volume", self.volume, 0.35, 2.5),
+            ("aspect", self.aspect, 0.65, 1.55),
+            ("peak", self.peak, 0.25, 0.75),
+            ("elasticity", self.elasticity, 0., 1.),
+            ("contraction", self.contraction, 0., 1.),
+            ("fibre_degrees", self.fibre_degrees, -35., 35.),
+        ] {
+            if v.is_some_and(|x| !(min..=max).contains(&x)) {
+                return Err(invalid(format!("{name} must lie in {min}..{max}")));
+            }
+        }
+        if self
+            .tendons
+            .is_some_and(|t| t.iter().any(|x| !(0.02..=0.32).contains(x)))
+        {
+            return Err(invalid("Tendon fractions must be in 0.02..0.32"));
+        }
+        if [self.origin_m, self.insertion_m]
+            .into_iter()
+            .flatten()
+            .flatten()
+            .any(|x| !(-0.03..=0.03).contains(&x))
+        {
+            return Err(invalid("Attachment offsets must be within 30 mm per axis"));
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields, default)]
+struct Settings {
+    build: Build,
+    side: Side,
+    /// Global volume multiplier, 0.5..1.75.
+    volume: Option<f32>,
+    /// thorax, shoulder, arm or forearm. Multipliers 0.5..1.75.
+    regions: BTreeMap<String, f32>,
+    /// Values keyed by full bundle id including side, e.g. biceps_long_left.
+    edits: BTreeMap<String, Edit>,
+    /// Leave empty to include all bundles on the selected side(s).
+    only: BTreeSet<String>,
+    pose: Pose,
+    /// Optional peak at tick 60. The clip returns to pose at tick 120.
+    animate_to: Option<Pose>,
+}
+impl Settings {
+    fn validate(&self, bundles: &[Bundle]) -> Result<()> {
+        self.pose.validate()?;
+        if let Some(p) = self.animate_to {
+            p.validate()?;
+        }
+        let volume = self.volume.unwrap_or(1.);
+        if !(0.5..=1.75).contains(&volume) {
+            return Err(invalid("Volume must be 0.5..1.75"));
+        }
+        for (zone, &v) in &self.regions {
+            if !bundles.iter().any(|b| b.zone == zone) || !(0.5..=1.75).contains(&v) {
+                return Err(invalid(format!(
+                    "Unknown region or multiplier outside 0.5..1.75: {zone}"
+                )));
+            }
+        }
+        for id in self.edits.keys().chain(&self.only) {
+            if !bundles.iter().any(|b| &b.id == id)
+                || !self.only.is_empty() && !self.only.contains(id)
+            {
+                return Err(invalid(format!("Unknown or excluded muscle bundle {id}")));
+            }
+        }
+        for e in self.edits.values() {
+            e.validate()?;
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Anchor {
+    joint: Joint,
+    p: Vec3,
+}
+impl Anchor {
+    fn posed(self, xf: &[Mat4]) -> Vec3 {
+        xf[self.joint].transform_point3(self.p)
+    }
+}
+
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Form {
+    Fusiform,
+    Parallel,
+    Convergent,
+    Pennate,
+}
+
+struct Bundle {
+    id: String,
+    zone: &'static str,
+    form: Form,
+    path: [Anchor; 4],
+    across: Vec3,
+    radii: [f32; 2],
+    peak: f32,
+    tendons: [f32; 2],
+    drive: f32,
+    side: f32,
+}
+
+struct Sample {
+    pose: Pose,
+    xf: Vec<Mat4>,
+    frame: motion::Frame,
+}
+
+impl Body {
+    fn pose_sample(&self, pose: Pose, side: Side) -> Sample {
+        let mut rotations = vec![];
+        for &Arm {
+            upper,
+            lower,
+            blade,
+            wrist,
+            side: s,
+            ..
+        } in &self.arms
+        {
+            if !side.includes(s) {
+                continue;
+            }
+
+            let humerus = (self.at(lower) - self.at(upper)).normalize();
+            let forearm = (self.at(wrist) - self.at(lower)).normalize();
+            let hinge = humerus.cross(Vec3::NEG_Z).normalize();
+            let rise = pose.raise.to_radians();
+            let forward = pose.forward.to_radians();
+            let girdle =
+                Quat::from_rotation_z(s * rise * 0.26) * Quat::from_rotation_y(s * forward * 0.12);
+            let arm = Quat::from_rotation_x(forward)
+                * Quat::from_rotation_z(s * rise)
+                * Quat::from_axis_angle(humerus, s * pose.twist.to_radians());
+            let elbow = Quat::from_axis_angle(hinge, pose.curl.to_radians());
+            let roll = Quat::from_axis_angle(forearm, s * pose.roll.to_radians());
+            rotations.extend([
+                (blade, girdle),
+                (upper, girdle.inverse() * arm),
+                (lower, elbow),
+                (wrist, roll),
+            ]);
+        }
+        // Skin transforms around bind-space pivots, with parent motion already applied.
+        let mut xf = Vec::with_capacity(self.pivots.len());
+        for (i, pivot) in self.pivots.iter().enumerate() {
+            let parent = pivot.parent.map_or(Mat4::IDENTITY, |j| xf[j]);
+            let q = rotations
+                .iter()
+                .find(|(j, _)| *j == i)
+                .map_or(Quat::IDENTITY, |(_, q)| *q);
+            xf.push(parent * Mat4::from_rotation_translation(q, pivot.p - q * pivot.p));
+        }
+        Sample {
+            pose,
+            xf,
+            frame: motion::Frame {
+                displacement: Vec3::ZERO,
+                rotations,
+            },
+        }
+    }
+}

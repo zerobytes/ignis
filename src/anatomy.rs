@@ -4,6 +4,7 @@ mod adapter;
 mod axial;
 mod limbs;
 mod motion;
+mod muscle;
 mod shape;
 pub(crate) use adapter::register;
 
@@ -213,6 +214,14 @@ struct Pivot {
     parent: Option<Joint>,
     p: Vec3,
 }
+struct Arm {
+    blade: Joint,
+    upper: Joint,
+    lower: Joint,
+    wrist: Joint,
+    side: f32,
+    phase: f32,
+}
 struct Support {
     upper: Joint,
     lower: Joint,
@@ -225,7 +234,7 @@ struct Body {
     pivots: Vec<Pivot>,
     shape: Sculpture,
     supports: Vec<Support>,
-    arms: Vec<(Joint, Joint, f32)>,
+    arms: Vec<Arm>,
 }
 impl Body {
     fn joint(&mut self, name: impl Into<String>, parent: Option<Joint>, p: Vec3) -> Joint {

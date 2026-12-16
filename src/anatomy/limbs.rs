@@ -114,7 +114,14 @@ impl Body {
                 .shaft(lower, elbow + off, wrist + off, w * 0.44, off * 0.65);
         }
         if h {
-            self.arms.push((upper, lower, phase));
+            self.arms.push(Arm {
+                blade: scapula,
+                upper,
+                lower,
+                wrist: end,
+                side: s,
+                phase,
+            });
         } else {
             self.supports.push(Support {
                 upper,
