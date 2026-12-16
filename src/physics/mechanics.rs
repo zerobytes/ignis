@@ -2013,7 +2013,10 @@ fn shape_geometry(shape: m::Shape) -> (crate::meshes::Geometry, crate::meshes::S
         m::Shape::Sphere { radius } => {
             const RINGS: u32 = 8;
             const SEGMENTS: u32 = 16;
-            for r in 0..=RINGS {
+            // The poles are single vertices. A full ring at either pole
+            // produces zero-area faces when the projection cache validates it.
+            positions.push([0., radius, 0.]);
+            for r in 1..RINGS {
                 let phi = r as f32 / RINGS as f32 * std::f32::consts::PI;
                 for s in 0..SEGMENTS {
                     let theta = s as f32 / SEGMENTS as f32 * TAU;
@@ -2024,10 +2027,18 @@ fn shape_geometry(shape: m::Shape) -> (crate::meshes::Geometry, crate::meshes::S
                     ]);
                 }
             }
-            for r in 0..RINGS {
+            let bottom = positions.len() as u32;
+            positions.push([0., -radius, 0.]);
+            let last = bottom - SEGMENTS;
+            for s in 0..SEGMENTS {
+                let next = (s + 1) % SEGMENTS;
+                triangles.push([0, 1 + next, 1 + s]);
+                triangles.push([last + s, last + next, bottom]);
+            }
+            for r in 0..RINGS - 2 {
                 for s in 0..SEGMENTS {
-                    let a = r * SEGMENTS + s;
-                    let b = r * SEGMENTS + (s + 1) % SEGMENTS;
+                    let a = 1 + r * SEGMENTS + s;
+                    let b = 1 + r * SEGMENTS + (s + 1) % SEGMENTS;
                     let (c, d) = (a + SEGMENTS, b + SEGMENTS);
                     triangles.push([a, b, d]);
                     triangles.push([a, d, c]);
