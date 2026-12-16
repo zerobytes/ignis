@@ -2051,11 +2051,6 @@ impl Engine {
             return;
         }
         frame.meshes.wind = self.wind_source();
-        frame.meshes.plant_wind = frame
-            .meshes
-            .wind
-            .as_ref()
-            .and_then(crate::planet::environment::plant_wind);
         frame.meshes.hair_wind = self
             .scene
             .grooms
@@ -2101,6 +2096,13 @@ impl Engine {
                 .iter()
                 .map(|c| c.child_instance.as_str()),
         );
+        // The mesh update resets the per-frame plant inputs: derive the plant
+        // wind uniform from the world wind only after it.
+        frame.meshes.plant_wind = frame
+            .meshes
+            .wind
+            .as_ref()
+            .and_then(crate::planet::environment::plant_wind);
         if let Some(world) = &self.simulation.planet {
             frame
                 .meshes

@@ -134,7 +134,11 @@ fn plant_far_sway(p:FarPlant,kind:PlantKind,world:vec3<f32>)->vec3<f32>{
     let h=max(world.y-p.position_scale.y-w.z*scale,0.0);
     let gust=plant_gust_at(p.position_scale.xz);
     let phase=dot(p.position_scale.xz,vec2<f32>(0.37,0.61));
-    let off=(wind/speed)*(speed*speed*gust*gust*w.x*h*h*plant_trunk_beat(w.y,phase));
+    // Saturates like the near wood (plant_sway), so a storm leans the image
+    // as far as it leans the tree.
+    let push=speed*speed*gust*gust*w.x*h*h*plant_trunk_beat(w.y,phase);
+    let limit=PLANT_MAX_BEND*h+1e-4;
+    let off=(wind/speed)*(limit*tanh(push/limit));
     return world+vec3<f32>(off.x,0.0,off.y);
 }
 // A card facing the eye through the bounding sphere, pulled half a radius
