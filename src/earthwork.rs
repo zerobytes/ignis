@@ -126,7 +126,25 @@ pub struct Tool {
     /// when the body turns. Implies `contact`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub grains: bool,
+    /// Scene 159, grain tools: the cutting edge (a bucket's lip). With it
+    /// the tool also cuts the slice of ground the edge sweeps as it moves
+    /// against `inward`, and what it cuts enters at the edge, moving with
+    /// it into the hollow, rather than appearing inside.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edge: Option<Edge>,
 }
+
+/// Scene 159: a grain tool's cutting edge in its body's frame: a segment,
+/// and the direction from it into the tool's hollow. The edge cuts moving
+/// the other way.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Edge {
+    pub start: [f32; 3],
+    pub end: [f32; 3],
+    pub inward: [f32; 3],
+}
+pub const EDGE_VERSION: u32 = 159;
 
 /// Cutting resistance of a material, Pa.
 pub fn resistance_pa(m: &Material) -> f32 {
@@ -361,7 +379,9 @@ impl Document {
     /// Lowest scene version that holds what this document uses.
     pub fn scene_version(&self) -> u32 {
         let watered = self.water.is_some() || self.sites.iter().any(|s| !s.water.is_empty());
-        if self.loose.is_some() {
+        if self.tools.iter().any(|t| t.edge.is_some()) {
+            EDGE_VERSION
+        } else if self.loose.is_some() {
             loose::LOOSE_VERSION
         } else if self.tools.iter().any(|t| t.contact)
             || self.materials.iter().any(|m| m.resistance_kpa.is_some())
@@ -454,6 +474,28 @@ impl Document {
                     "Tool `{}`: grains need `loose` and the dig mode",
                     t.id
                 )));
+            }
+            if let Some(edge) = t.edge {
+                let (s, e, i) = (
+                    Vec3::from(edge.start),
+                    Vec3::from(edge.end),
+                    Vec3::from(edge.inward),
+                );
+                if !t.grains
+                    || !s.is_finite()
+                    || !e.is_finite()
+                    || !i.is_finite()
+                    || s.abs().max_element() > 50.
+                    || e.abs().max_element() > 50.
+                    || !(0.02..=20.).contains(&s.distance(e))
+                    || i.length() < 0.1
+                {
+                    return Err(invalid(format!(
+                        "Tool `{}`: an edge needs `grains`, ends within 50 m of the body \
+                         0.02..20 m apart, and an inward direction",
+                        t.id
+                    )));
+                }
             }
             if t.body.is_empty()
                 || !(0. ..=1.).contains(&t.strength)
