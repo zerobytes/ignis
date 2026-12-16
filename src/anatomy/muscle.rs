@@ -234,6 +234,12 @@ struct Settings {
     /// Lateral abdominal wall span, 0.85..1.25 relative to the skeletal frame.
     #[schemars(range(min = 0.85, max = 1.25))]
     waist: Option<f32>,
+    /// Inward sweep from the costal margin to the iliac crest. Default 0.8.
+    #[schemars(range(min = 0, max = 1))]
+    flank_taper: Option<f32>,
+    /// Signed variation between rectus spans. Zero mirrors the defaults.
+    #[schemars(range(min = -1, max = 1))]
+    rectus_asymmetry: Option<f32>,
     /// Global volume multiplier, 0.5..1.75.
     volume: Option<f32>,
     /// Bundle regions from the measurements report. Multipliers 0.5..1.75.
@@ -266,6 +272,16 @@ impl Settings {
                 return Err(invalid(
                     "Waist requires full_body and a multiplier in 0.85..1.25",
                 ));
+            }
+        }
+        for (name, value, min) in [
+            ("flank_taper", self.flank_taper, 0.),
+            ("rectus_asymmetry", self.rectus_asymmetry, -1.),
+        ] {
+            if value.is_some_and(|v| !self.full_body || !(min..=1.).contains(&v)) {
+                return Err(invalid(format!(
+                    "{name} requires full_body and a value in {min}..1"
+                )));
             }
         }
         self.pose.validate(self.full_body)?;
@@ -347,6 +363,9 @@ struct Bundle {
     auxiliary: bool,
     sheet: Option<architecture::Sheet>,
     interspace: Option<[ribs::Rib; 2]>,
+    // Signed lateral excursions in the local anatomical frame.
+    waist_bend: f32,
+    dorsal_reach: f32,
     radii: [f32; 2],
     peak: f32,
     tendons: [f32; 2],

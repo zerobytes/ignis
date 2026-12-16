@@ -67,7 +67,7 @@ impl Bundle {
             "orbicularis_oculi_superior" | "orbicularis_oculi_inferior" => {
                 ([0.70, 1., 1., 1., 0.74], recipe.head.height)
             }
-            "latissimus" => ([0.61, 0.91, 1., 0.71, 0.10], (rib * height).sqrt()),
+            "latissimus" => ([0.60, 0.76, 1., 0.78, 0.10], (rib * height).sqrt()),
             "trap_upper" => ([0.20, 0.77, 1., 0.82, 0.23], 1.),
             "trap_middle" => ([0.96, 1., 0.80, 0.52, 0.18], 1.),
             "trap_lower" => ([0.14, 0.49, 0.93, 1., 0.15], rib),
@@ -83,7 +83,7 @@ impl Bundle {
             "thoracolumbar_fascia" => ([0.26, 0.75, 0.72, 0.38, 0.11], 1.),
             "transversus_abdominis" => ([0.69, 0.95, 1., 0.90, 0.57], height),
             "oblique_internal" => ([0.39, 0.97, 1., 0.71, 0.18], rib.sqrt()),
-            "oblique_aponeurosis" => ([0.28, 0.86, 0.98, 0.78, 0.42], 1.),
+            "oblique_aponeurosis" => ([0.18, 0.78, 0.98, 0.78, 0.42], 1.),
             "oblique_iliac" => ([0.28, 0.68, 0.95, 1.05, 0.48], hip.sqrt()),
             "oblique_external_lower" => ([0.38, 0.69, 0.99, 1., 0.64], height.sqrt()),
             "oblique_costal_09" | "oblique_external_middle" => {
@@ -99,7 +99,8 @@ impl Bundle {
             "gluteus_maximus_superior" | "gluteus_maximus_middle" | "gluteus_maximus_inferior" => {
                 ([0.49, 0.94, 1., 0.84, 0.25], hip.sqrt())
             }
-            "gluteus_medius" => ([0.65, 1., 0.89, 0.58, 0.21], hip.sqrt()),
+            "iliacus" => ([0.78, 1.15, 1.15, 0.67, 0.18], hip.sqrt()),
+            "gluteus_medius" => ([0.49, 0.84, 0.93, 0.58, 0.21], hip.sqrt()),
             _ => return None,
         };
         Some(Sheet { span, frame })

@@ -23,6 +23,25 @@ pub(super) struct Shape {
 }
 
 impl Bundle {
+    pub(super) fn resolved_edit(&self, settings: &Settings) -> Edit {
+        let mut edit = settings.edits.get(&self.id).cloned().unwrap_or_default();
+        if matches!(self.form, Form::Segmented) {
+            // Offsets live in material coordinates, so the same mismatch
+            // follows the contracting spans. Explicit side edits win.
+            let s = self.side * settings.rectus_asymmetry.unwrap_or(0.6);
+            let [a, b, c] = INSCRIPTIONS;
+            edit.intersections
+                .get_or_insert([a + 0.010 * s, b - 0.016 * s, c + 0.012 * s]);
+            edit.bellies.get_or_insert([
+                0.84 - 0.026 * s,
+                1. + 0.064 * s,
+                1. - 0.047 * s,
+                0.88 + 0.031 * s,
+            ]);
+        }
+        edit
+    }
+
     pub(super) fn customize(&mut self, settings: &Settings, recipe: &Recipe) {
         let edit = settings.edits.get(&self.id).cloned().unwrap_or_default();
         let volume = settings.volume.unwrap_or(1.)
@@ -36,6 +55,13 @@ impl Bundle {
             || [(volume * aspect).sqrt(), (volume / aspect).sqrt()],
             |sheet| sheet.growth(volume, aspect),
         );
+        if self.id.starts_with("latissimus_") {
+            // Only the free lateral edge spreads with hypertrophy.
+            // Splitting the extension between centre and radius preserves
+            // the medial edge and keeps both attachments in place.
+            self.dorsal_reach =
+                recipe.shoulder_ratio * 0.076 * (volume.sqrt() - 1.).clamp(-0.45, 1.45);
+        }
         self.radii[0] *= gain[0];
         self.radii[1] *= gain[1];
         self.peak = edit.peak.unwrap_or(self.peak);
@@ -56,6 +82,7 @@ impl Bundle {
         let [a, b, c, d] = self.path.map(|p| p.posed(&sample.xf));
         let arm = sample.xf[self.path[2].joint];
         let supported_tip = arm.transform_point3(self.path[3].p);
+        let inward = arm.transform_vector3(Vec3::X) * (self.side * self.waist_bend);
         let curve = |t: f32| {
             if let Some(pair) = self.interspace {
                 // Thoracic joints currently move as a unit. Keep the two
@@ -72,7 +99,15 @@ impl Bundle {
                 d
             };
             let u = 1. - t;
-            a * (u * u * u) + b * (3. * u * u * t) + c * (3. * u * t * t) + tip * (t * t * t)
+            let centre =
+                a * (u * u * u) + b * (3. * u * u * t) + c * (3. * u * t * t) + tip * (t * t * t);
+            // The long slips cross the narrow waist, then turn outward
+            // again over the ilium. Apply before arc sampling so contact,
+            // tension and the cutaway share the same fibre lengths.
+            // Normalized t²(1-t)⁵ peaks at 2/7 and leaves both
+            // attachment positions and tangents unchanged.
+            let sweep = (t * 3.5).powi(2) * (u * 1.4).powi(5);
+            centre - inward * sweep
         };
         const SUB: usize = 64;
         let mut arc = [0.; SUB + 1];
@@ -214,6 +249,12 @@ impl Bundle {
             };
             rings[i].u = (width + tangent * tilt) * (self.radii[0] * wide);
             rings[i].v = tangent.cross(width) * (self.radii[1] * depth);
+            if self.dorsal_reach != 0. {
+                let fan = smooth((t - 0.30) / 0.33) * smooth((1. - t) / 0.28);
+                let extension = width * (self.dorsal_reach * fan * 0.5);
+                rings[i].u += extension;
+                rings[i].centre += extension;
+            }
             self.medial_fit(&mut rings[i]);
             let area = PI * rings[i].u.cross(rings[i].v).length();
             areas[i] = area;

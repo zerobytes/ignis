@@ -45,6 +45,8 @@ impl Atlas<'_> {
             auxiliary: false,
             sheet: None,
             interspace: None,
+            waist_bend: 0.,
+            dorsal_reach: 0.,
             radii,
             peak,
             tendons,
@@ -148,7 +150,15 @@ impl Body {
         let half = hip.x.abs();
         let rib = self.at(arm.upper).x.abs();
         let wide = settings.wall_span(half, rib);
+
         let iliac = half * recipe.iliac_flare;
+        // As the crest extends past the wall, fan out the hip attachments
+        // but keep the anterior edge of the iliac slip under the lower
+        // external oblique. Otherwise the two paths diverge over the crest.
+        let flare = ((iliac / wide - 0.84) / 0.20).clamp(0., 1.);
+        // A narrow waist already bends the path inward. Limit the
+        // additional sweep to keep the deep layers below the surface.
+        let taper = settings.flank_taper.unwrap_or(0.8) * (1. - 0.72 * flare);
         let cage = &self.ribs[usize::from(a.side < 0.)];
         let lumbar = self.landmark("spine_03");
         let low = self.landmark("spine_06");
@@ -194,7 +204,7 @@ impl Body {
             Parallel,
             [
                 p(lumbar, wide * 0.84, mid + 0.005, 0.027),
-                p(low, wide * 1.21, 0.658, -0.039),
+                p(low, wide * (1.21 - 0.21 * taper), 0.658, -0.039),
                 p(lumbar, wide * 0.74, mid + 0.025, -0.060),
                 p(lumbar, 0.014, mid, -0.049),
             ],
@@ -211,7 +221,12 @@ impl Body {
             Tendon,
             [
                 p(sac, 0.016, h - 0.026, -0.045),
-                p(sac, iliac * 0.89, h + 0.028, -0.056),
+                p(
+                    sac,
+                    iliac * (1.12 - 0.14 * flare),
+                    h + 0.021,
+                    -0.060 + 0.006 * flare,
+                ),
                 p(lumbar, rectus * 1.92, wall(0.68), -0.072),
                 p(high, insertion * 1.98, 0.709, -0.071),
             ],
@@ -231,8 +246,22 @@ impl Body {
             ("oblique_costal_07", 7, 0.711, 0.82, 0.012, 0.0048),
             ("oblique_external_middle", 8, 0.671, 0.69, 0.015, 0.0056),
             ("oblique_costal_09", 9, 0.615, 0.48, 0.018, 0.0062),
-            ("oblique_external_lower", 10, 0.54, 0.29, 0.025, 0.0082),
-            ("oblique_iliac", 11, 0.48, 0.23, 0.022, 0.0060),
+            (
+                "oblique_external_lower",
+                10,
+                0.54,
+                0.235 + 0.055 * flare,
+                0.023 + 0.002 * flare,
+                0.0082,
+            ),
+            (
+                "oblique_iliac",
+                11,
+                0.48,
+                0.265 - 0.035 * flare,
+                0.019 + 0.004 * flare,
+                0.0060,
+            ),
         ] {
             let origin = cage[n - 1];
             let start = origin.at(station) + x * 0.003 - z * 0.004;
@@ -241,8 +270,13 @@ impl Body {
             // anterior face. The iliac portion wraps farther around the
             // hip and sits behind the broad lower external fibres.
             let (edge, front, peak, tendon) = match n {
-                11 => (iliac * 0.68, 0.044, 0.54, 0.14),
-                10 => (rectus * 1.45, 0.057, 0.70, 0.11),
+                11 => (
+                    iliac * (1.05 - 0.32 * flare),
+                    0.035 + 0.009 * flare,
+                    0.66 - 0.10 * flare,
+                    0.14,
+                ),
+                10 => (rectus * 1.41, 0.056, 0.70, 0.16),
                 _ => (
                     rectus * 1.5,
                     0.071 - 0.011 * lower.powi(2),
@@ -255,8 +289,8 @@ impl Body {
             // iliac crest. Use the waist for the upper control and let
             // the lower control follow the actual spread of the pelvis.
             let (side, flank) = match n {
-                11 => (wide * 1.08, iliac * 1.07 + wide * 0.39),
-                10 => (wide * 1.03, iliac * 0.65 + wide * 0.52),
+                11 => (wide * 1.08, iliac * (1.16 - 0.08 * flare) + wide * 0.40),
+                10 => (wide * 1.03, iliac * (0.72 + 0.10 * flare) + wide * 0.50),
                 9 => (start.x.abs() * 0.54 + wide * 0.51, wide * 0.89),
                 _ => (start.x.abs() + wide * 0.015, wide * (0.80 + 0.24 * lower)),
             };
@@ -284,15 +318,25 @@ impl Body {
                 peak,
                 [0.045, tendon],
             );
-            a.out.last_mut().unwrap().auxiliary = n % 2 == 1;
+            let slip = a.out.last_mut().unwrap();
+            // Keep full section density on the silhouette over the crest.
+            slip.auxiliary = matches!(n, 7 | 9);
+            slip.waist_bend = wide
+                * taper
+                * match n {
+                    11 => 0.205,
+                    10 => 0.225,
+                    9 => 0.11,
+                    _ => 0.,
+                };
         }
-        a.add(
+        a.slip(
             "oblique_internal",
             Convergent,
             [
                 p(sac, iliac * 1.28, h + 0.038, 0.012),
-                p(lumbar, wide * 1.04, mid, -0.021),
-                p(low, wide * 0.73, 0.636, -0.047),
+                p(lumbar, wide * (1.04 - 0.12 * taper), mid, -0.021),
+                p(low, wide * (0.73 - 0.11 * taper), 0.636, -0.047),
                 p(high, rectus * 1.6, 0.697, -0.056),
             ],
             y + x * 0.5,
@@ -304,9 +348,9 @@ impl Body {
             "inguinal_band",
             Tendon,
             [
-                p(sac, iliac * 1.28, h + 0.043, -0.015),
-                p(sac, half * 1.25, h + 0.012, -0.048),
-                p(sac, half * 0.6, h - 0.018, -0.054),
+                p(sac, iliac * (1.38 - 0.1 * flare), h + 0.050, -0.030),
+                p(sac, half * 1.15, h + 0.018, -0.053),
+                p(sac, half * 0.6, h - 0.015, -0.058),
                 p(sac, 0.009, h - 0.033, -0.041),
             ],
             y,
@@ -350,8 +394,8 @@ impl Body {
             Pennate,
             [
                 p(sac, half * 1.2, h + 0.042, 0.026),
-                p(lumbar, wide * 0.79, mid, 0.032),
-                p(low, rib * 0.66, 0.647, 0.041),
+                p(lumbar, wide * (0.79 - 0.14 * taper), mid, 0.032),
+                p(low, rib * (0.66 - 0.15 * taper), 0.647, 0.041),
                 p(high, rib * 0.62, 0.683, 0.027),
             ],
             x,
@@ -380,9 +424,9 @@ impl Body {
             "iliacus",
             Convergent,
             [
-                p(sac, half * 1.22, h + 0.061, 0.002),
-                p(sac, half * 1.32, h + 0.048, -0.025),
-                p(sac, half * 1.1, h, -0.032),
+                p(sac, half * 1.17, h + 0.055, 0.002),
+                p(sac, half * 1.24, h + 0.037, -0.021),
+                p(sac, half * 1.07, h, -0.032),
                 thigh(0.15, 0.003, -0.008),
             ],
             x,
@@ -394,9 +438,19 @@ impl Body {
             "gluteus_medius",
             Convergent,
             [
-                p(sac, iliac * 1.10, h + 0.062, 0.033),
-                p(sac, iliac * 1.48, h + 0.058, 0.032),
-                thigh(0.01, 0.034, 0.015),
+                p(
+                    sac,
+                    iliac * (1.10 + 0.32 * flare),
+                    h + 0.056 + 0.006 * flare,
+                    0.033 - 0.039 * flare,
+                ),
+                p(
+                    sac,
+                    iliac * (1.38 + 0.18 * flare),
+                    h + 0.046 + 0.010 * flare,
+                    0.032 - 0.029 * flare,
+                ),
+                thigh(0.01, 0.031, 0.015),
                 thigh(0.14, 0.022, 0.001),
             ],
             z,

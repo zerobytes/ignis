@@ -89,6 +89,8 @@ These bounded artistic controls are independent of the walking solver.
 | volume | Global volume multiplier from 0.5 to 1.75 |
 | regions | Per-region multipliers from 0.5 to 1.75 keyed by thorax (includes the neck), shoulder, arm and forearm |
 | waist | Relative lateral abdominal span, 0.85 to 1.25 (default 1). Requires full_body |
+| flank_taper | Inward sweep above the iliac crest, 0 to 1 (default 0.8). Requires full_body |
+| rectus_asymmetry | Signed left/right variation in rectus spans and depth, −1 to 1 (default 0.6). Requires full_body |
 | full_body | Include the extended humanoid atlas (default false) |
 | bone_contact | Response to posed skeleton surfaces from 0 (default) to 1 |
 | tendon_glide | Free tendon routing from 0 (default) to 1 |
@@ -377,7 +379,12 @@ and adjust belly depth independently on each side.
 
 Intersections are fractions of the material path, with each interval
 including the end spans in 0.12–0.52. Depth multipliers are in 0.5–1.5.
-The right side above shows the defaults on both sides. Use `volume` to
+The right side above shows the symmetric base. Full-body recipes accept
+`settings.rectus_asymmetry` from -1 to 1, default 0.6. A value of zero
+uses the symmetric base. Changing the sign exchanges the sides. Each
+side's explicit `intersections` or `bellies` replaces the corresponding
+automatic array independently. These differences follow the material
+through a pose and are deterministic across bakes. Use `volume` to
 scale the whole bundle. The fibre chart follows the same stations as the
 geometry. Contact and volume compensation still act on the full chain.
 
@@ -402,6 +409,29 @@ serratus slips wrap around the thorax in the opposite direction.
 The illustrations are art direction. The [layering of the abdominal
 wall](https://www.ncbi.nlm.nih.gov/books/NBK525975/) informs these paths,
 which group fibres rather than resolving every anatomical attachment.
+
+Full-body `settings.flank_taper` (0 to 1, default 0.8) controls the
+inward sweep of the long oblique paths between ribs and pelvis, along
+with the position of the deeper wall. It is separate from `settings.waist`,
+which sets overall breadth. Zero removes the added sweep. When the
+iliac crest is wide relative to the waist, the paths already converge
+more strongly. The additional sweep then decreases and the lower
+attachments spread according to the relative widths. The ilium,
+inguinal band and hip muscles continue to shape the lower transition.
+
+The lateral edge of the latissimus responds to development between
+the lumbar and humeral attachments. To change that projection without
+moving the shoulder joints, set `settings.edits.latissimus_left.volume`
+and `settings.edits.latissimus_right.volume` (for example, 1.85 on each).
+The extra reach is bounded and falls to zero at both attachments.
+The dissection and padded surface use the same underlying sections.
+The visible iliac slip uses all 17 rings. The deeper internal oblique
+uses 9 for display. The control budget stays the same.
+
+Recompiling a full-body recipe without these controls applies the new
+defaults. Setting both to zero removes the sweep and paired variation,
+but retains the revised muscle paths and the new dorsal response.
+Saved meshes keep their baked appearance.
 
 The order from top to bottom is `oblique_external_upper`, `oblique_costal_07`,
 `oblique_external_middle`, `oblique_costal_09`, `oblique_external_lower` and

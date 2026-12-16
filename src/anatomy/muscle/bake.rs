@@ -134,7 +134,7 @@ impl CommandKind for Tool {
         // the renderer partitions the atlas into independent rigs.
         let mut studies = Vec::with_capacity(atlas.len());
         for bundle in &atlas {
-            let edit = settings.edits.get(&bundle.id).cloned().unwrap_or_default();
+            let edit = bundle.resolved_edit(settings);
             let bind = bundle.sections(&rest, None, &edit)?;
             let poses = samples
                 .iter()
