@@ -878,6 +878,24 @@ def netshot(show):
     show.wait(2)
 
 
+def bodies(show):
+    scene = "examples/program-combat-bodies.scene.json"
+    show.scene(scene, "corpos: carregar e esconder, agarrar vivo e arremessar", [6, 8, 8], [0.5, 0.9, 0])
+    a = lambda program, **o: show.program(op="activate", actor="jogador", program=program, **o)
+    show.wait(1)
+    a("matar", target="vitima")
+    a("carregar", target="vitima")  # some de vista do guarda
+    show.wait(1.5)
+    a("largar")  # atrás do muro
+    show.wait(1)
+    a("agarrar", target="refem")
+    show.wait(1)
+    a("arremessar", direction=[1, 0, 0])
+    show.wait(1.5)
+    a("lancar", target="boneco", direction=[0, 0, 1])
+    show.wait(2)
+
+
 def ice(show):
     show.scene("examples/influence-ice-cube.scene.json", "cubos de gelo: humano, homem das neves e cavaleiro",
                [4, 3, -9], [4, 0.9, 0])
@@ -890,14 +908,14 @@ def ice(show):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("demo", choices=["links", "programs", "ice", "sources", "controls", "flight", "reactions", "values", "melee", "shooting", "summons", "fields", "movement", "items", "cues", "scale", "forms", "npc", "senses", "mind", "life", "aim", "components", "smoke", "breakable", "lod", "stress", "boss", "readings", "control", "threat", "netshot"])
+    parser.add_argument("demo", choices=["links", "programs", "ice", "sources", "controls", "flight", "reactions", "values", "melee", "shooting", "summons", "fields", "movement", "items", "cues", "scale", "forms", "npc", "senses", "mind", "life", "aim", "components", "smoke", "breakable", "lod", "stress", "boss", "readings", "control", "threat", "netshot", "bodies"])
     parser.add_argument("--binary", type=Path, default=ROOT / "target/debug/ignis")
     parser.add_argument("--pace", type=float, default=1.0)
     parser.add_argument("--check", action="store_true", help="no window; step the clock instead")
     args = parser.parse_args()
     show = Show(args.binary.resolve(), not args.check, args.pace)
     try:
-        {"links": links, "programs": programs, "ice": ice, "sources": sources, "controls": controls, "flight": flight, "reactions": reactions, "values": values, "melee": melee, "shooting": shooting, "summons": summons, "fields": fields, "movement": movement, "items": items, "cues": cues, "scale": scale, "forms": forms, "npc": npc, "senses": senses, "mind": mind, "life": life, "aim": aim, "components": components, "smoke": smoke, "breakable": breakable, "lod": lod, "stress": stress, "boss": boss, "readings": readings, "control": control, "threat": threat, "netshot": netshot}[args.demo](show)
+        {"links": links, "programs": programs, "ice": ice, "sources": sources, "controls": controls, "flight": flight, "reactions": reactions, "values": values, "melee": melee, "shooting": shooting, "summons": summons, "fields": fields, "movement": movement, "items": items, "cues": cues, "scale": scale, "forms": forms, "npc": npc, "senses": senses, "mind": mind, "life": life, "aim": aim, "components": components, "smoke": smoke, "breakable": breakable, "lod": lod, "stress": stress, "boss": boss, "readings": readings, "control": control, "threat": threat, "netshot": netshot, "bodies": bodies}[args.demo](show)
         print("fim", flush=True)
         if not args.check:
             time.sleep(3 * args.pace)

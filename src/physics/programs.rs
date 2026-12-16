@@ -1252,6 +1252,7 @@ impl Simulation {
         let tick = self.tick;
         let mut at = std::time::Instant::now();
         self.record_rewind();
+        self.corpse_looks();
         self.step_statuses();
         self.step_kicks();
         self.step_forms();

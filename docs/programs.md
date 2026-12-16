@@ -1,4 +1,4 @@
-# Programas de habilidade — Marcos 2, 5 a 31 (cena 147, programas versão 27)
+# Programas de habilidade — Marcos 2, 5 a 32 (cena 147, programas versão 28)
 
 Este é o contrato implementado da camada L4 do [design de habilidades](design/abilities-architecture.md).
 Uma habilidade, um uso de item, um perigo ou uma interação são o mesmo objeto: um **programa**,
@@ -1811,6 +1811,40 @@ e `python3 scripts/show_demo.py netshot` roda a demo.
 - Um cliente de rede real atirou quando desenhava o corredor (4 m/s) no meio da raia. Com a
   compensação, acertou 8 de 8. Sem ela, errou 8 de 8: o host já tinha o corredor cerca de 0,46 m
   à frente.
+
+## Agarrar, carregar e arremessar — Marco 32 (versão 28)
+
+O efeito `displace` ganha dois movimentos e um tipo de quem se move. Valem para atores vivos ou
+mortos.
+
+| Peça | Conteúdo |
+|---|---|
+| `carry {ticks, offset}` | Os alvos (`who: targets`) vão sobre o lançador. Depois aplica-se o `offset` no referencial dele: x à direita, y para cima, z à frente. Dura `ticks` ou até um `release`, um arremesso ou a morte de quem carrega |
+| `throw {speed, pitch_degrees, ticks}` | Lança na direção da mira, erguida por `pitch_degrees` (−45..85), a `speed` m/s (um valor). Voa sob gravidade até bater em algo ou passar `ticks` (até 600) |
+| `who: carried` | Os atores que o lançador carrega: para soltar (`release`) ou arremessar sem mirar neles |
+
+Regras do movimento:
+- Quem é carregado não se move por conta própria. Um status que trava tudo (`blocks.all`) não o
+  solta: ser carregado não é movimento do próprio ator.
+- Ao soltar, ou quando o arremesso bate ou acaba, o ator é posto no chão. No caso do carregado,
+  na frente de quem carregava, senão ao lado ou atrás. Um corpo morto não cai sozinho.
+- O `throw` com `who: targets` arremessa os alvos sem carregá-los antes.
+
+### Corpos que chamam atenção
+
+`corpses {sight, every_ticks}` no documento faz o corpo de cada ator morto emitir um estímulo de
+visão onde está, a cada `every_ticks`. Um NPC que o vê, com linha de visão, investiga o ponto.
+Carregado para trás de uma parede, ninguém o vê.
+
+### Demo
+
+`scripts/make_combat_bodies.py` gera `examples/program-combat-bodies.scene.json`, e
+`python3 scripts/show_demo.py bodies` roda a demo.
+
+- Deixado à vista, o corpo leva o guarda a investigar o ponto (memória `flash` na posição do corpo).
+- Carregado logo e largado atrás do muro, o guarda continua sem saber de nada.
+- O refém agarrado vivo vai sobre o jogador, atordoado, e é arremessado a 8 m.
+- O boneco é lançado 5 m sem ser carregado.
 
 ## MCP
 
