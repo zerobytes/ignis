@@ -53,6 +53,9 @@ pub(crate) struct Saved {
     wind_handles: Vec<RigidBodyHandle>,
     #[serde(default)]
     wind: Vec<super::wind::Primary>,
+    /// Runtime wind emitters (checkpoint 10).
+    #[serde(default, skip_serializing_if = "crate::wind::emitters::State::is_empty")]
+    wind_emitters: crate::wind::emitters::State,
     world: crate::runtime_world::RuntimeWorld,
     actors: crate::targeting::Catalog,
     vitality: crate::vitality::State,
@@ -142,6 +145,7 @@ impl Simulation {
             tick: self.tick,
             layers: self.save_layers(),
             earthwork: self.save_earthwork(),
+            wind_emitters: self.wind.emitters.clone(),
         }
     }
     pub(crate) fn from_checkpoint(author: &Scene, data: Saved) -> Result<Self> {
@@ -199,6 +203,7 @@ impl Simulation {
         out.events = data.events;
         out.dropped_events = data.dropped_events;
         out.tick = data.tick;
+        out.restore_wind_emitters(data.wind_emitters)?;
         out.restore_layers(data.layers)?;
         out.restore_earthwork(data.earthwork)?;
         out.ground_motors.clear();
