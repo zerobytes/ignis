@@ -16,6 +16,8 @@ struct Kind {
     grid: [u32; 4],
     /// First of this kind's frame rectangles in the rectangle buffer.
     frames: [u32; 4],
+    /// Trunk wind rate, trunk hertz, trunk base height, and whether it sways.
+    wind: [f32; 4],
 }
 #[derive(Clone, Copy, Pod, Zeroable)]
 #[repr(C)]
@@ -472,7 +474,11 @@ impl State {
                 if let Some(i) = p.impostor.as_ref().filter(|_| self.layers[pi].is_some()) {
                     rects.extend(&i.rects);
                 }
+                let wind = p.materials.iter().find_map(|m| m.plant_wind).map_or([0.; 4], |w| {
+                    [w.trunk, w.trunk_hz, w.base[1], 1.]
+                });
                 Kind {
+                    wind,
                     frames: [first, 0, 0, 0],
                     center_radius: [p.center[0], p.center[1], p.center[2], p.radius],
                     grid: p.impostor.as_ref().map_or([2, 16, 1, 0], |i| {

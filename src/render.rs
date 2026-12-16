@@ -72,6 +72,9 @@ struct Globals {
     // Far meadow past the planet grass blades: [dry rgb, dry share],
     // [patch metres, seed bits, 0, 0], then the two gust wave vectors.
     grass_far: [[f32; 4]; 4],
+    // World wind for plants that opt in: [x, z (m/s), seconds, on],
+    // [gust direction x, z, travelled metres, 1 / gust wavelength].
+    plant_wind: [[f32; 4]; 2],
 }
 
 #[cfg(test)]
@@ -2190,6 +2193,7 @@ impl Renderer {
                     let cover = 1. - (-0.5 * area).exp();
                     [dry, [patch, f32::from_bits(g.config.seed), cover, 0.], waves[0], waves[1]]
                 }),
+                plant_wind: scene.meshes.plant_wind.unwrap_or_default(),
                 direct_light: [
                     scene.light.direct_color[0] * scene.light.direct_intensity,
                     scene.light.direct_color[1] * scene.light.direct_intensity,

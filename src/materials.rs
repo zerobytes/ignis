@@ -60,6 +60,43 @@ pub struct Material {
     pub reflectance: Option<Reflectance>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub foliage_shade: Option<FoliageShade>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plant_wind: Option<PlantWind>,
+}
+
+/// How a plant bends in the world wind, worked out once from its stems'
+/// thickness by the generator that grew it. Only an asset that carries it
+/// moves (the plant opts in); every representation of the asset shares it.
+/// Offsets are in metres per (m/s)² of wind, along the wind.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct PlantWind {
+    /// Base of the trunk axis in the asset's local frame.
+    pub base: [f32; 3],
+    /// Trunk as a cantilever: offset `trunk * h²` at height h over the base.
+    pub trunk: f32,
+    /// Limbs: offset `limb * r²` at distance r from the trunk axis.
+    pub limb: f32,
+    /// Leaf and shoot flutter across the wind, metres per m/s.
+    pub flutter: f32,
+    /// Natural sway frequencies of the trunk and of a limb, hertz.
+    pub trunk_hz: f32,
+    pub limb_hz: f32,
+}
+impl PlantWind {
+    pub fn validate(&self) -> Result<()> {
+        let rates = [self.trunk, self.limb, self.flutter];
+        if !self.base.iter().all(|v| v.is_finite())
+            || !rates.iter().all(|v| v.is_finite() && (0. ..=1.).contains(v))
+            || !(0.01..=20.).contains(&self.trunk_hz)
+            || !(0.01..=50.).contains(&self.limb_hz)
+        {
+            return Err(invalid(
+                "Plant wind needs a finite base, rates within 0..1 and sway frequencies within 0.01..20 Hz (trunk) and 0.01..50 Hz (limb)",
+            ));
+        }
+        Ok(())
+    }
 }
 
 /// Sky light within a volume of foliage, such as a tree crown or a tuft. In
@@ -111,6 +148,7 @@ impl PartialEq for Material {
             && self.transmission == other.transmission
             && self.reflectance == other.reflectance
             && self.foliage_shade == other.foliage_shade
+            && self.plant_wind == other.plant_wind
             && match (&self.detail, &other.detail) {
                 (None, None) => true,
                 (Some(a), Some(b)) => Arc::ptr_eq(a, b) || a == b,
@@ -398,6 +436,9 @@ impl Material {
         if let Some(shade) = &self.foliage_shade {
             shade.validate()?;
         }
+        if let Some(wind) = &self.plant_wind {
+            wind.validate()?;
+        }
         if let Some(detail) = &self.detail {
             detail.validate()?;
         }
@@ -503,6 +544,9 @@ pub(crate) struct GpuMaterial {
     pub(crate) procedural: [u32; 4],
     /// Foliage shade: centre and core, radii and whether it applies.
     shade: [[f32; 4]; 2],
+    /// Plant wind: base and limb hertz, then trunk, limb, flutter and trunk
+    /// hertz; all zero for an asset that does not move with the wind.
+    wind: [[f32; 4]; 2],
 }
 impl From<&Material> for GpuMaterial {
     fn from(material: &Material) -> Self {
@@ -530,6 +574,12 @@ impl From<&Material> for GpuMaterial {
                 [
                     [f.center[0], f.center[1], f.center[2], f.core],
                     [f.radii[0], f.radii[1], f.radii[2], 1.],
+                ]
+            }),
+            wind: material.plant_wind.map_or([[0.; 4]; 2], |w| {
+                [
+                    [w.base[0], w.base[1], w.base[2], w.limb_hz],
+                    [w.trunk, w.limb, w.flutter, w.trunk_hz],
                 ]
             }),
         };

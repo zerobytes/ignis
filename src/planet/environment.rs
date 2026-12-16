@@ -519,6 +519,24 @@ impl State {
     }
 }
 
+/// Gust fronts across a stand of trees repeat every 64 of these, so the
+/// travelled distance wraps and stays precise in f32.
+const PLANT_GUST_METERS: f64 = 35.;
+/// The world wind as plants read it in the scene shader: the wind at the
+/// anchor now (turbulence and gusts included) and rolling gust fronts.
+pub(crate) fn plant_wind(w: WindFrame) -> Option<[[f32; 4]; 2]> {
+    let local = w.rotation.inverse();
+    let now = local * w.field.sample(w.origin, w.time);
+    let mean = local * w.field.mean();
+    let flat = glam::DVec2::new(mean.x, mean.z);
+    let speed = flat.length();
+    let dir = if speed > 1e-3 { flat / speed } else { glam::DVec2::X };
+    let travelled = (w.time * speed).rem_euclid(PLANT_GUST_METERS * 64.);
+    Some([
+        [now.x as f32, now.z as f32, w.time.rem_euclid(3600.) as f32, 1.],
+        [dir.x as f32, dir.y as f32, travelled as f32, (1. / PLANT_GUST_METERS) as f32],
+    ])
+}
 /// Offline package preparation shares the exact grounding/renaming path used at
 /// runtime. It does not rebake the source tree or alter its growth/collision.
 pub(crate) fn prepare_plant_packages(root:&Path,path:&str,runtime:&runtime::Config)->Result<Vec<(String,crate::botany::representations::Pack)>> {

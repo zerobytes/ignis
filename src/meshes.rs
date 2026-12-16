@@ -1624,6 +1624,8 @@ pub struct Frame {
     /// Explicit finite planetary presentation; zero/absent retains legacy coverage.
     pub(crate) horizon_distance: Option<f32>,
     pub(crate) planet_grass: Option<crate::planet::grass::Frame>,
+    /// World wind for plants that opt in, as the scene shader takes it.
+    pub(crate) plant_wind: Option<[[f32; 4]; 2]>,
     wind_residency: Vec<String>,
     wind_draws: Vec<usize>,
     // Aerodynamic draw indices are checked against their instance IDs.
@@ -2117,6 +2119,7 @@ impl Frame {
     ) {
         self.horizon_distance = None;
         self.planet_grass = None;
+        self.plant_wind = None;
         let leaving_canonical = self.canonical_planet;
         if leaving_canonical {
             self.canonical_planet = false;
@@ -2642,6 +2645,7 @@ impl Frame {
     }
     pub(crate) fn set_botanical_instances(&mut self,document:&Document,templates:&[crate::distant::selection::Draw],input:&Frame)->Result<()> {
         self.planet_grass.clone_from(&input.planet_grass);
+        self.plant_wind = input.plant_wind;
         self.horizon_distance=input.horizon_distance;
         if self.botanical_input_generation==Some(input.generation) && self.source.instances==document.instances && Arc::ptr_eq(&self.source.objects,&document.objects) {return Ok(());}
         // Same placements over an input whose static part held still: only

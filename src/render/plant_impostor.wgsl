@@ -1,7 +1,8 @@
 // Hemi-octahedral plant images: one camera-facing card per distant plant,
 // the 3 nearest captured frames blended, each reprojected through its baked
 // depth. Appended to the scene shader; shades with the same surface light.
-struct PlantKind {center_radius:vec4<f32>,grid:vec4<u32>,frames:vec4<u32>};
+// wind: trunk rate, trunk hertz and trunk base height (PlantWind), on.
+struct PlantKind {center_radius:vec4<f32>,grid:vec4<u32>,frames:vec4<u32>,wind:vec4<f32>};
 struct FarPlant {position_scale:vec4<f32>,rotation:vec4<f32>,pack:vec4<u32>};
 struct PlantParams {material:vec4<u32>,view:vec4<f32>};
 @group(1) @binding(0) var plant_albedo:texture_2d_array<f32>;
@@ -122,6 +123,20 @@ fn plant_card(kind:PlantKind,chosen:PlantFrames,v:vec3<f32>)->vec4<f32> {
     if e.x>e.y {return vec4<f32>(-radius,radius,-radius,radius);}
     return clamp(e,vec4<f32>(-radius),vec4<f32>(radius));
 }
+// The trunk's sway at a distant plant: the card shears with the top of the
+// tree, as the geometry's cantilever does; its image stays put on the card.
+fn plant_far_sway(p:FarPlant,kind:PlantKind,world:vec3<f32>)->vec3<f32>{
+    let w=kind.wind;
+    if globals.plant_wind[0].w<=0.0 || w.w<=0.0 {return world;}
+    let wind=globals.plant_wind[0].xy;let speed=length(wind);
+    if speed<1e-3 {return world;}
+    let scale=abs(p.position_scale.w);
+    let h=max(world.y-p.position_scale.y-w.z*scale,0.0);
+    let gust=plant_gust_at(p.position_scale.xz);
+    let phase=dot(p.position_scale.xz,vec2<f32>(0.37,0.61));
+    let off=(wind/speed)*(speed*speed*gust*gust*w.x*h*h*plant_trunk_beat(w.y,phase));
+    return world+vec3<f32>(off.x,0.0,off.y);
+}
 // A card facing the eye through the bounding sphere, pulled half a radius
 // toward the viewer so seen from above its lower half stays out of the ground.
 @vertex fn vs_plant_impostor(@builtin(vertex_index) vertex:u32,@builtin(instance_index) instance:u32)->PlantOut {
@@ -133,7 +148,7 @@ fn plant_card(kind:PlantKind,chosen:PlantFrames,v:vec3<f32>)->vec4<f32> {
     let chosen=plant_frames(local,kind.grid.x);
     let e=plant_card(kind,chosen,local)*abs(p.position_scale.w);
     let world=center+v*radius*0.5+right*select(e.x,e.y,q.x>0.0)+up*select(e.z,e.w,q.y>0.0);
-    var out:PlantOut;out.clip=globals.view_projection*vec4<f32>(world,1.0);out.world=world;out.instance=instance;
+    var out:PlantOut;out.clip=globals.view_projection*vec4<f32>(plant_far_sway(p,kind,world),1.0);out.world=world;out.instance=instance;
     out.frames=chosen.frames;out.weights=chosen.weights;
     let pixels=2.0*radius*plant_params.view.x/distance;
     out.lod=clamp(log2(f32(kind.grid.y)/max(pixels,1.0)),0.0,f32(kind.grid.z-1u));
@@ -175,7 +190,7 @@ struct PlantShadowOut {
     let chosen=plant_frames(local,kind.grid.x);
     let e=plant_card(kind,chosen,local)*abs(p.position_scale.w);
     let world=center-v*radius*0.25+right*select(e.x,e.y,q.x>0.0)+up*select(e.z,e.w,q.y>0.0);
-    var out:PlantShadowOut;out.clip=globals.shadow_projection*vec4<f32>(world,1.0);out.world=world;out.instance=instance;
+    var out:PlantShadowOut;out.clip=globals.shadow_projection*vec4<f32>(plant_far_sway(p,kind,world),1.0);out.world=world;out.instance=instance;
     out.frames=chosen.frames;out.weights=chosen.weights;
     return out;
 }

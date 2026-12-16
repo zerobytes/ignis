@@ -2048,6 +2048,11 @@ impl Engine {
                 .map(|g| g.frame(world.anchor, world.terrain_material_count(),
                     world.environment.as_ref().and_then(|e| e.wind_frame(g.anchor,
                         self.simulation.tick as f64*f64::from(FIXED_DT)))));
+            frame.meshes.plant_wind = world.environment.as_ref().and_then(|e| {
+                crate::planet::environment::plant_wind(
+                    e.wind_frame(world.anchor, self.simulation.tick as f64 * f64::from(FIXED_DT))?,
+                )
+            });
             if let Some(horizon) = world.horizon {
                 horizon.apply(&mut frame.light);
                 frame.meshes.horizon_distance = Some(horizon.distance_meters);

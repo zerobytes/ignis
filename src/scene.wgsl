@@ -20,6 +20,9 @@ struct Globals {
     planet_axis0:vec4<f32>,planet_axis1:vec4<f32>,planet_axis2:vec4<f32>,
     direct_light:vec4<f32>,
     grass_far:array<vec4<f32>,4>,
+    // World wind for plants: [wind x, wind z at the eye (m/s), seconds, on],
+    // [gust direction x, z, travelled metres, 1 / gust wavelength].
+    plant_wind:array<vec4<f32>,2>,
 };
 @group(0) @binding(0) var<uniform> globals: Globals;
 @group(0) @binding(1) var shadow_map: texture_depth_2d;
@@ -79,6 +82,8 @@ struct SurfaceMaterial {
     procedural: vec4<u32>,
     shade_center: vec4<f32>,
     shade_radii: vec4<f32>,
+    wind0: vec4<f32>,
+    wind1: vec4<f32>,
 };
 // Sky light within a material's foliage volume at asset-local `p`; matches
 // materials::FoliageShade::light.
@@ -1412,8 +1417,58 @@ struct StaticInstance {
     @location(8) z: vec4<f32>, @location(9) translation: vec4<f32>,
     @location(10) tint: vec3<f32>, @location(11) material: u32,
 };
+fn plant_gust_hash(c:vec2<i32>)->f32{
+    let x=bitcast<u32>(((c.x%64)+64)%64);
+    return f32(meadow_hash(x*0x27d4eb2fu^bitcast<u32>(c.y)*0x165667b1u^0x5bd1e995u)&65535u)/65535.0;
+}
+fn plant_gust(q:vec2<f32>)->f32{
+    let c=vec2<i32>(floor(q));let t=fract(q);let u=t*t*(3.0-2.0*t);
+    return mix(mix(plant_gust_hash(c),plant_gust_hash(c+vec2<i32>(1,0)),u.x),mix(plant_gust_hash(c+vec2<i32>(0,1)),plant_gust_hash(c+vec2<i32>(1,1)),u.x),u.y);
+}
+// Gust factor at a plant's root: fronts roll along the mean wind.
+fn plant_gust_at(root:vec2<f32>)->f32{
+    let g=globals.plant_wind[1];
+    let along=(dot(root,g.xy)-g.z)*g.w;
+    let across=(g.x*root.y-g.y*root.x)*g.w;
+    return 1.0+0.6*smoothstep(0.3,0.8,plant_gust(vec2<f32>(along,across*0.4)));
+}
+// The trunk's own sway about its bent rest, at its natural frequency.
+fn plant_trunk_beat(hz:f32,phase:f32)->f32{
+    return 1.0+0.35*sin(6.2831853*hz*globals.plant_wind[0].z+phase);
+}
+// World wind on a plant that opts in through its material (PlantWind, set
+// by the generator from stem thickness). The trunk bends as a cantilever,
+// its offset growing with the square of height, so the thick base barely
+// moves and the top sways like a fishing rod; limbs add the square of their
+// reach from the trunk, so thin outer shoots move most; leaves flutter.
+// Each tree sways at its own phase; gust fronts roll across the stand.
+fn plant_sway(i: StaticInstance, p: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
+    let w1=materials.items[i.material].wind1;
+    if globals.plant_wind[0].w<=0.0 || (w1.x<=0.0 && w1.y<=0.0 && w1.z<=0.0) {return world;}
+    let w0=materials.items[i.material].wind0;
+    let scale=length(i.y.xyz);
+    let h=max(p.y-w0.y,0.0)*scale;
+    let r=length(p.xz-w0.xz)*scale;
+    let wind=globals.plant_wind[0].xy;let t=globals.plant_wind[0].z;
+    let speed=length(wind);
+    if speed<1e-3 {return world;}
+    let dir=wind/speed;
+    let gust=plant_gust_at(i.translation.xz);
+    let pressure=speed*speed*gust*gust;
+    let phase=dot(i.translation.xz,vec2<f32>(0.37,0.61));
+    let trunk=w1.x*h*h*plant_trunk_beat(w1.w,phase);
+    let limb=w0.w*t*6.2831853+phase+dot(world.xz,vec2<f32>(0.9,0.5));
+    let reach=w1.y*r*r*(1.0+0.6*sin(limb));
+    var off=dir*(pressure*(trunk+reach));
+    let flutter=w1.z*speed*gust*min(r,1.5)*sin(t*11.0+dot(world,vec3<f32>(7.1,5.3,6.7)));
+    off+=vec2<f32>(-dir.y,dir.x)*flutter;
+    // Bending keeps stem length: what moves sideways drops a little.
+    let drop=0.5*dot(off,off)/max(h+r,0.5);
+    return world+vec3<f32>(off.x,-drop,off.y);
+}
 fn shared_world(i: StaticInstance, p: vec3<f32>) -> vec3<f32> {
-    return (mat4x4<f32>(i.x, i.y, i.z, i.translation) * vec4<f32>(p,1.0)).xyz;
+    let world=(mat4x4<f32>(i.x, i.y, i.z, i.translation) * vec4<f32>(p,1.0)).xyz;
+    return plant_sway(i,p,world);
 }
 @vertex fn vs_shared(@location(0) position: vec3<f32>, @location(1) normal: vec3<f32>, @location(2) color: vec3<f32>,
     @location(3) rest: vec3<f32>, @location(4) material: u32, @location(5) weights: vec3<f32>, i: StaticInstance) -> VertexOut {

@@ -2659,6 +2659,12 @@ pub fn compile_with(recipe: &Recipe, detail: Option<Detail>) -> Result<Compiled>
         document.assets[0].material.foliage_shade = Some(shade);
         document.assets[1].material.foliage_shade = Some(shade);
     }
+    // How the stems bend in the wind, from their thickness; worked out once
+    // here so every level and the runtime only apply it.
+    if let Some(wind) = plant_wind(&poses, recipe) {
+        document.assets[0].material.plant_wind = Some(wind);
+        document.assets[1].material.plant_wind = Some(wind);
+    }
     super::reproduction::append(recipe, &poses, &mut document)?;
     if let Some(layer) = &mut moss_layer {
         layer.asset = document.assets.len();
@@ -2704,6 +2710,74 @@ fn crown_shade(poses: &[Pose]) -> Option<crate::materials::FoliageShade> {
         // Leaves reach a little past their axes: the open shell is the hull.
         radii: (half * 1.1).as_vec3().to_array(),
         core: CROWN_CORE_LIGHT,
+    })
+}
+/// Green wood: Young's modulus (Pa) and density with sap (kg/m³).
+const WOOD_STIFFNESS: f64 = 8e9;
+const WOOD_DENSITY: f64 = 750.;
+/// Air density times drag coefficient of porous foliage, over two (kg/m³).
+const FOLIAGE_DRAG: f64 = 0.5 * 1.2 * 0.35;
+/// A tapered stem bends this much more than a cylinder as thick as its base.
+const TAPER_COMPLIANCE: f64 = 4.;
+/// Plant wind from the stems: the trunk as a cantilever loaded by the
+/// crown's drag at the crown's centre, limbs as cantilevers loaded along
+/// their length by their foliage. Thicker stems bend less, as r⁴.
+fn plant_wind(poses: &[Pose], recipe: &Recipe) -> Option<crate::materials::PlantWind> {
+    let axis = |p: &Pose| matches!(recipe.source.organs[p.source].shape, Shape::Axis { .. });
+    let (trunk_index, trunk) = poses.iter().enumerate().find(|(_, p)| p.parent.is_none() && axis(p))?;
+    let base = trunk.samples.first()?.p;
+    let height = trunk.length.max(0.1);
+    let inertia = |r: f64| std::f64::consts::PI * r.powi(4) / 4.;
+    // Crown: frontal area and the height its drag acts at.
+    let mut lo = DVec3::splat(f64::INFINITY);
+    let mut hi = -lo;
+    for f in poses.iter().filter(|p| p.width > 0.).flat_map(|p| &p.samples) {
+        lo = lo.min(f.p);
+        hi = hi.max(f.p);
+    }
+    let (area, load_at) = if lo.x.is_finite() {
+        let size = hi - lo;
+        (std::f64::consts::FRAC_PI_4 * size.x.max(size.z) * size.y, ((lo.y + hi.y) * 0.5 - base.y).clamp(0.1, height))
+    } else {
+        (0.1 * height * height, 0.6 * height)
+    };
+    let ei = WOOD_STIFFNESS * inertia(trunk.radius.max(1e-3));
+    let force = FOLIAGE_DRAG * area;
+    // Deflection at the top under a point load at `load_at`, per (m/s)².
+    let top = TAPER_COMPLIANCE * force * load_at * load_at * (3. * height - load_at) / (6. * ei);
+    let trunk_rate = top / (height * height);
+    // First bending mode of a cantilever, with the mean radius of a taper.
+    let mode = |l: f64, r: f64, extra: f64| {
+        let mass = WOOD_DENSITY * std::f64::consts::PI * r * r + extra;
+        0.56 * (WOOD_STIFFNESS * inertia(r) / (mass * l.powi(4))).sqrt()
+    };
+    let trunk_hz = mode(height, 0.6 * trunk.radius, 0.);
+    // Limbs on the trunk: tip deflection over their horizontal reach².
+    let mut limbs: Vec<(f64, f64)> = poses
+        .iter()
+        .filter(|p| p.parent == Some(trunk_index) && axis(p) && p.length > 0.05)
+        .filter_map(|p| {
+            let (a, b) = (p.samples.first()?.p, p.samples.last()?.p);
+            // A limb hanging straight down still swings out to its length.
+            let reach = DVec3::new(b.x - a.x, 0., b.z - a.z).length().max(0.2 * (b - a).length()).max(0.05);
+            let l = p.length;
+            // Foliage along the limb: a band about a third of its length deep.
+            let load = FOLIAGE_DRAG * 0.35 * l;
+            let tip = TAPER_COMPLIANCE * load * l.powi(3) / (8. * WOOD_STIFFNESS * inertia(p.radius.max(1e-4)));
+            Some((tip / (reach * reach), mode(l, 0.6 * p.radius.max(1e-4), 1.5)))
+        })
+        .collect();
+    limbs.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let (limb_rate, limb_hz) = limbs.get(limbs.len() / 2).copied().unwrap_or((0., 1.));
+    // Shoots and leaves quiver a few millimetres per m/s.
+    let flutter = if poses.iter().any(|p| p.width > 0.) { 0.004 } else { 0. };
+    Some(crate::materials::PlantWind {
+        base: base.as_vec3().to_array(),
+        trunk: trunk_rate.min(1.) as f32,
+        limb: limb_rate.min(1.) as f32,
+        flutter,
+        trunk_hz: trunk_hz.clamp(0.02, 20.) as f32,
+        limb_hz: limb_hz.clamp(0.05, 50.) as f32,
     })
 }
 /// Derive only a static coating from already placed source-local surfaces.
