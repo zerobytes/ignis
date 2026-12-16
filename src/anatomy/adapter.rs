@@ -183,7 +183,7 @@ pub(super) fn publish_assets(
             position: if index == 0 { position } else { [0.; 3] },
             rotation: Quat::IDENTITY.into(),
             scale: 1.,
-            color: if index == 0 {
+            color: if index == 0 && asset.material.procedural.is_none() {
                 [0.89, 0.76, 0.57]
             } else {
                 [1.; 3]

@@ -263,3 +263,41 @@ interior controls. If necessary, both limits rise together to at most
 six times these values. Each candidate uses the original samples. These bounds apply
 to the sampled keys only. Broad compound motion can still exceed the
 scene's key limit. Isolate a side or request a smaller motion in that case.
+
+### Surface study
+
+Use [the tissue example](../examples/anatomy-envelope.json). Top-level
+`envelope` changes the output to a single rigged outer surface driven by
+the atlas. The dissection and the envelope are alternate presentations.
+Use the bilateral full humanoid without an isolation filter or appendages.
+The measurements and section report still describe the underlying
+compartments. The output also reports the number of animation keys.
+
+* For a fascia study set `envelope` to `{"fat_mm":0}`. The default
+  fascia thickness is 2 mm. Choose 0.5…5 mm.
+* Set `fat_mm` to 0…22 mm and use `fat_regions` to replace individual
+  regional factors (0…2). At rest the defaults reduce padding on face,
+  hands, feet, shins and forearms, and add padding over the pelvis.
+  Thickness units refer to a stature of 1.8 m and scale with the body.
+* `smoothing`, `coupling`, `slide` and `folds` are fractions in 0…1.
+  Coupling transfers the change of outward support of selected muscle
+  bellies. Slide transfers the bounded axial component of the movement.
+  Folds move a narrow band at the inner elbow and knee during flexion.
+* Add `skin: {}` for a 1.5 mm reference outer layer and a teal study
+  material. Inside skin, `tint` is linear RGB. Colour, pores and freckles
+  are independently editable. The procedural material uses a 96 mm
+  repeating triplanar tile with seeded pigment, spots, recessed pores and
+  branching vessels. Tune `vein_width_mm` (0.4…6), `vein_color` (0…1)
+  and `vein_height_mm` (0…2) separately. Zero height leaves pigment only.
+  Height controls lighting relief. It does not displace silhouette vertices.
+
+The envelope compiler merges elliptical samples of the bind sections,
+rigid bone samples and cavity fills on a 0.0032 body-unit grid. Dual cell
+vertices share indexed quads. Diffusion smooths positions and spreads
+ownership over four controls per vertex. Skeletal motion, belly offsets
+and crease controls are baked in asset space. The finite grid limits fine
+detail, particularly between digits. Contact is computed in the muscle
+study. The outer mesh approximates the response with skinning and a subset
+of the sections. The method has no manifold guarantee, skin self-contact,
+tissue dynamics, or finished face topology. Large bends can pinch or stretch
+the surface. These geometric layers do not constitute a force solver.

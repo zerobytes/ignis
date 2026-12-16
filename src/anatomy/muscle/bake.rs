@@ -1,6 +1,7 @@
 //! Compact deformation bake. Three control points per elliptical section
 //! span every position on that section, including simultaneous translation,
 //! rotation and non-uniform radial change.
+mod envelope;
 use super::sections::{N, Ring, Shape};
 use super::*;
 use crate::{
@@ -21,6 +22,8 @@ struct Input {
     recipe: Recipe,
     #[serde(default)]
     settings: Settings,
+    /// Replace the dissection with a continuous full-body tissue study.
+    envelope: Option<envelope::Envelope>,
     #[serde(default)]
     position: [f32; 3],
     /// Include bind anchors, lengths, peak section areas and volume estimates.
@@ -45,7 +48,7 @@ const CLIP: &str = "muscle_pose";
 
 impl CommandKind for Tool {
     fn description(&self) -> &str {
-        "Compile upper-body or full_body muscles from a humanoid anatomy.templates recipe. Omit publish to discover ids. Set settings.pose and optionally animate_to. Use detailed for measurements, settings.contact for neighbouring tissues, bone_contact for skeletal support, tendon_glide for routing and section_bundles for cross sections."
+        "Compile upper-body or full_body muscles from a humanoid anatomy.templates recipe. Omit publish to discover ids. Set settings.pose and optionally animate_to. Set envelope for a continuous bilateral surface. Use detailed for measurements, settings.contact for neighbouring tissues, bone_contact for skeletal support, tendon_glide for routing and section_bundles for cross sections."
     }
     fn schema(&self) -> Value {
         extensions::schema_of::<Input>()
@@ -68,6 +71,19 @@ impl CommandKind for Tool {
             body.extend_atlas(&mut atlas, settings.side, input.recipe.skull_scale);
         }
         settings.validate(&atlas)?;
+        if let Some(env) = &input.envelope {
+            if !settings.full_body
+                || !matches!(settings.side, Side::Both)
+                || !settings.only.is_empty()
+                || input.recipe.wings.is_some()
+                || input.recipe.tail.is_some()
+            {
+                return Err(invalid(
+                    "Tissue requires the complete bilateral full_body atlas without appendages",
+                ));
+            }
+            env.validate(&atlas)?;
+        }
         atlas.retain(|b| settings.only.is_empty() || settings.only.contains(&b.id));
         if input
             .section_bundles
@@ -167,35 +183,48 @@ impl CommandKind for Tool {
                         "volume_cm3":shape.volume*scale.powi(3)*1e6})
                     };
                     stats.push(json!({"id":bundle.id,"region":bundle.zone,"form":bundle.form,
-                        "asset":name,"origin":anchor(bundle.path[0]),"insertion":anchor(bundle.path[3]),
+                        "asset":if input.envelope.is_some(){id}else{name.as_str()},"origin":anchor(bundle.path[0]),"insertion":anchor(bundle.path[3]),
                         "bind":measures(bind),"start":measures(&poses[0]),
                         "peak":measures(&poses[peak])}));
                 }
-                mesh.add(bundle, edit, bind, poses, scale, step, &samples);
+                if input.envelope.is_none() {
+                    mesh.add(bundle, edit, bind, poses, scale, step, &samples);
+                }
             }
-            parts.push(mesh.asset(name, material.clone(), duration as u32)?);
+            if input.envelope.is_none() {
+                parts.push(mesh.asset(name, material.clone(), duration as u32)?);
+            }
         }
         let joints = body.pivots.len();
-        let mut frames = samples.into_iter().map(|s| s.frame).collect::<Vec<_>>();
-        if settings.full_body {
-            let active: BTreeSet<_> = frames
-                .iter()
-                .flat_map(|f| f.rotations.iter())
-                .filter(|(_, q)| *q != Quat::IDENTITY)
-                .map(|&(j, _)| j)
-                .collect();
-            for frame in &mut frames {
-                frame.rotations.retain(|(j, _)| active.contains(j));
+        if let Some(env) = &input.envelope {
+            parts.push(envelope::compile(
+                &body, &input, &atlas, &studies, &samples, step, env, id,
+            )?);
+        } else {
+            let mut frames = samples.into_iter().map(|s| s.frame).collect::<Vec<_>>();
+            if settings.full_body {
+                let active: BTreeSet<_> = frames
+                    .iter()
+                    .flat_map(|f| f.rotations.iter())
+                    .filter(|(_, q)| *q != Quat::IDENTITY)
+                    .map(|&(j, _)| j)
+                    .collect();
+                for frame in &mut frames {
+                    frame.rotations.retain(|(j, _)| active.contains(j));
+                }
             }
+            let skeleton = body.asset(id, scale, &frames, CLIP)?;
+            parts.insert(0, skeleton);
         }
-        let skeleton = body.asset(id, scale, &frames, CLIP)?;
-        parts.insert(0, skeleton);
         let mut report = json!({"recipe":input.recipe,"settings":settings,"duration_ticks":duration,
             "joints":joints,"bundles":atlas.iter().map(|b|&b.id).collect::<Vec<_>>(),
             "assets":parts.iter().map(|a|&a.id).collect::<Vec<_>>(),
             "vertices":parts.iter().map(|a|a.geometry.positions.len()).sum::<usize>(),
             "triangles":parts.iter().map(|a|a.geometry.triangles.len()).sum::<usize>(),
             "position":input.position,"published":input.publish.is_some()});
+        if let Some(env) = &input.envelope {
+            report["envelope"] = json!(env);
+        }
         if settings.full_body && parts.len() > 1 && duration > 1 {
             report["control_tolerance_mm"] = json!(compact_clips(&mut parts)?);
         }
