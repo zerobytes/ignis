@@ -1,6 +1,6 @@
-//! Local controls for tracked assemblies with one or four powered joints.
+//! Local controls for tracked assemblies and an optional free-flight earthwork tool.
 //! The profile is a launch option. The scene and simulation only see normal
-//! mechanics commands, exactly as they would from a game client.
+//! mechanics and earthwork commands, exactly as they would from a game client.
 use super::*;
 use crate::{
     mechanics::{Action, Operation},
@@ -8,6 +8,8 @@ use crate::{
 };
 use glam::Vec3;
 use serde::Deserialize;
+
+mod iris;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -21,6 +23,7 @@ struct Axis {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Profile {
+    iris: Option<iris::Profile>,
     #[serde(default)]
     cab: Option<[f32; 3]>,
     #[serde(default)]
@@ -39,6 +42,9 @@ struct Profile {
 }
 
 pub(super) struct Pilot {
+    iris: Option<iris::Iris>,
+    flying: bool,
+    alternate: bool,
     profile: Profile,
     parked: Option<(Profile, [f32; 4])>,
     targets: [f32; 4],
@@ -65,6 +71,11 @@ impl Pilot {
     pub fn load(service: &mut Service, path: &str) -> anyhow::Result<Self> {
         let mut primary: Profile =
             serde_json::from_reader(std::fs::File::open(service.resolve(path)?)?)?;
+        let iris = primary
+            .iris
+            .take()
+            .map(|cfg| iris::Iris::new(cfg, service))
+            .transpose()?;
         let parked = primary.alternate.take().map(|p| (*p, [0.; 4]));
         for profile in std::iter::once(&primary).chain(parked.iter().map(|p| &p.0)) {
             anyhow::ensure!(
@@ -75,6 +86,7 @@ impl Pilot {
                     && profile
                         .render_width
                         .is_none_or(|w| (640..=8192).contains(&w))
+                    && profile.iris.is_none()
                     && profile.alternate.is_none()
                     && profile.poses.len() <= 9
                     && (0.01..=50.).contains(&profile.speed)
@@ -98,6 +110,9 @@ impl Pilot {
             }
         }
         let mut pilot = Self {
+            flying: iris.is_some(),
+            iris,
+            alternate: false,
             profile: primary,
             parked,
             targets: [0.; 4],
@@ -114,6 +129,9 @@ impl Pilot {
     }
 
     fn start(&mut self, service: &mut Service) -> Result<()> {
+        if let Some(iris) = self.iris.as_mut() {
+            iris.home();
+        }
         if let Some((_, targets)) = self.parked.as_mut() {
             *targets = [0.; 4];
         }
@@ -155,6 +173,9 @@ impl Pilot {
     }
 
     pub fn cancel(&mut self) {
+        if let Some(iris) = self.iris.as_mut() {
+            iris.stop();
+        }
         self.goal = [None; 4];
         self.dragging = false;
     }
@@ -167,11 +188,17 @@ impl Pilot {
     ) -> Result<()> {
         use KeyCode::*;
         match code {
-            KeyV if self.parked.is_some() => {
-                act(service, stop_tracks(&self.profile).collect())?;
-                if let Some((p, t)) = self.parked.as_mut() {
-                    std::mem::swap(p, &mut self.profile);
-                    std::mem::swap(t, &mut self.targets);
+            KeyV if self.parked.is_some() || self.iris.is_some() => {
+                if self.flying {
+                    self.flying = false;
+                } else {
+                    act(service, stop_tracks(&self.profile).collect())?;
+                    if let Some((p, t)) = self.parked.as_mut() {
+                        std::mem::swap(p, &mut self.profile);
+                        std::mem::swap(t, &mut self.targets);
+                        self.alternate = !self.alternate;
+                    }
+                    self.flying = !self.alternate && self.iris.is_some();
                 }
                 keys.clear();
                 self.cancel();
@@ -193,6 +220,15 @@ impl Pilot {
                 keys.clear();
                 service.execute(Command::Reset.into())?;
                 self.start(service)?;
+            }
+            Tab if self.flying => {
+                self.view = (self.view + 1) % 3;
+                self.reset_camera();
+            }
+            _ if self.flying => {
+                if let Some(iris) = self.iris.as_mut() {
+                    iris.key(code);
+                }
             }
             Space => {
                 keys.clear();
@@ -231,6 +267,11 @@ impl Pilot {
         } else {
             1.
         };
+        if self.flying
+            && let Some(iris) = self.iris.as_mut()
+        {
+            return iris.tick(service, keys, self.orbit, scale);
+        }
         let forward = axis(KeyW, KeyS);
         let turn = axis(KeyA, KeyD) * 0.68;
         let mut actions = Vec::new();
@@ -301,7 +342,21 @@ impl Pilot {
             ((height as u64 * w as u64 / width.max(1) as u64) as u32).max(1),
         )
     }
+    pub fn overlay(&self, service: &Service, frame: &mut RenderFrame) {
+        if self.flying
+            && let Some(iris) = &self.iris
+        {
+            iris.draw(service, frame);
+        }
+    }
     pub fn camera(&self, service: &Service, frame: &mut RenderFrame) {
+        frame.meshes.camera_cutaway.clear();
+        if self.flying
+            && let Some(iris) = &self.iris
+        {
+            iris.camera(frame, self);
+            return;
+        }
         let sim = &service.engine.simulation;
         let (Some((base, rot)), Some((tip, _))) = (
             sim.tool_pose(&self.profile.pivot),
@@ -350,6 +405,11 @@ impl Pilot {
         frame.camera.fov_degrees = 49.;
     }
     pub fn title(&self, status: &str, metrics: &str) -> String {
+        if self.flying
+            && let Some(iris) = &self.iris
+        {
+            return iris.title(status, metrics);
+        }
         let [a, b, c, d] = self.targets;
         let swap = if self.parked.is_some() {
             "V trocar   "

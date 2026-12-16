@@ -1542,6 +1542,9 @@ impl HairMotions {
 }
 #[derive(Default)]
 pub struct Frame {
+    /// Optional per-asset camera cutaway. Only the view pass can hide
+    /// obstructing instances. Shadow casters and transforms are untouched.
+    pub(crate) camera_cutaway: Vec<bool>,
     pub(crate) hair_motion: HairMotions,
     /// Groom assets that opted into the world wind, with their response per
     /// second (`Groom::wind_response`); filled from the scene's recipes.

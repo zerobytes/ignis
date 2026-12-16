@@ -182,6 +182,27 @@ def machines(m):
     dozer["poses"] = [[angle, None, None, None] for angle in (-12, -9, 18, -17)]
     excavator.update(
         alternate=dozer,
+        # The route only steers the same beam as the player. The intact
+        # bank, original river, springs and drain belong to the scene.
+        iris=dict(
+            site="vale",
+            material="terra",
+            spawn=[river(5), 5],
+            bed=0.35,
+            crest=3.8,
+            radius=3.25,
+            route=[
+                [12, 5],
+                [9, 6],
+                [6.5, 8.5],
+                [5, 12],
+                [4, 17],
+                [4.5, 21],
+                [6, 24],
+                [9, 27],
+                [13, 29],
+            ],
+        ),
         cab=[1.34, 1.59, 0.78],
         render_width=1280,
         poses=[
@@ -697,6 +718,9 @@ def build(output, source):
     assets = scene["meshes"]["assets"]
     visuals(assets, templates)
     forest(scene["mechanics"], assets, source)
+    controls["iris"]["cutaway"] = [
+        a["id"] for a in assets if a["id"].startswith("pinheiro")
+    ]
     entry = "scenes/vale.scene.json"
     project = dict(version=1, name=scene["name"], entry_scene=entry, scenes=[entry])
     (output / "scenes").mkdir(parents=True, exist_ok=True)

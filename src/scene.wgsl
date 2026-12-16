@@ -1378,6 +1378,8 @@ fn earthwork_stones(p: vec2<f32>, layer: i32, share: f32) -> vec3<f32> {
 // vertex colour, faded where the features shrink under a pixel.
 @fragment fn fs_earthwork(vertex_in: VertexOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
     if outside_horizon(vertex_in.world) { discard; }
+    // Emissive guidance geometry in the dynamic earthwork stream.
+    if vertex_in.material_projection_weights.x < -2.5 { return vec4<f32>(vertex_in.color, 1.0); }
     var in = vertex_in;
     let grain = clamp(in.material_projection_weights.x, 0.0, 1.0);
     let size = max(in.material_projection_weights.y, 0.02);

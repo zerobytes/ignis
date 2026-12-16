@@ -223,6 +223,7 @@ impl App {
             service.engine.simulation.earthwork_chunks(
                 glam::Vec3::from(frame.camera.position), &mut frame.earthwork,
             );
+            pilot.overlay(&service, frame);
         }
         let status = if service.engine.playing {
             "PLAY"
