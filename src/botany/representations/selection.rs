@@ -10,7 +10,8 @@ pub(crate) struct Stats {
     pub billboards: usize,
     pub source_triangles: usize,
     pub selected_triangles: usize,
-    /// Uniform scale on projected sizes that kept the frame within budget.
+    /// Smallest scale on a plant's projected size that kept the frame
+    /// within budget (the largest plants on screen keep 1).
     pub detail_bias: f32,
     /// Largest true on-screen diameter of a plant drawn as an image this frame;
     /// above the image's frame size it is magnified.
@@ -263,44 +264,54 @@ impl Selector {
                 })
             })
             .collect();
-        let cost = |bias: f32| -> usize {
-            self.groups
-                .iter()
-                .zip(&measured)
-                .filter_map(|(g, m)| {
-                    let (px, complete) = (*m)?;
-                    let p = &self.packs[g.pack];
-                    let th = [p.limits_px[0] * NEAR_FACTOR, p.limits_px[0], p.limits_px[1], p.limits_px[2], p.limits_px[3]];
-                    let mut rank = th.iter().take_while(|t| px * bias <= **t).count();
-                    if rank == 1 && p.levels.len() <= 2 {
-                        rank = 0;
-                    }
-                    if rank >= 4 && (!complete || !image_fits(p, px)) {
-                        rank = 3;
-                    }
-                    if rank == 3 && px > p.limits_px[1] * CARD_MAGNIFICATION {
-                        rank = 2;
-                    }
-                    Some(costs[g.pack][rank])
-                })
-                .sum()
+        let group_cost = |gi: usize, bias: f32| -> Option<usize> {
+            let (px, complete) = measured[gi]?;
+            let p = &self.packs[self.groups[gi].pack];
+            let th = [p.limits_px[0] * NEAR_FACTOR, p.limits_px[0], p.limits_px[1], p.limits_px[2], p.limits_px[3]];
+            let mut rank = th.iter().take_while(|t| px * bias <= **t).count();
+            if rank == 1 && p.levels.len() <= 2 {
+                rank = 0;
+            }
+            if rank >= 4 && (!complete || !image_fits(p, px)) {
+                rank = 3;
+            }
+            if rank == 3 && px > p.limits_px[1] * CARD_MAGNIFICATION {
+                rank = 2;
+            }
+            Some(costs[self.groups[gi].pack][rank])
         };
         let budget = std::env::var("IGNIS_PLANT_TRIANGLES")
             .ok()
             .and_then(|v| v.parse::<usize>().ok())
             .unwrap_or(PLANT_TRIANGLE_BUDGET);
+        // Over budget, the largest plants on screen keep their detail and the
+        // smallest give it up first. A uniform scale on every size used to
+        // drop the tree right in front of the eye to its coarsest geometry
+        // as soon as a few more trees came into view.
+        let mut biases = vec![1f32; self.groups.len()];
+        let full: usize = (0..self.groups.len()).filter_map(|gi| group_cost(gi, 1.)).sum();
         let mut bias = 1f32;
-        if cost(1.) > budget {
-            let (mut lo, mut hi) = (1e-3f32, 1f32);
-            for _ in 0..14 {
-                let mid = (lo * hi).sqrt();
-                if cost(mid) > budget {
-                    hi = mid;
-                } else {
-                    lo = mid;
+        if full > budget {
+            const STEPS: [f32; 8] = [1., 0.5, 0.25, 0.125, 0.06, 0.03, 0.01, 1e-3];
+            biases.fill(1e-3);
+            let mut total: usize = (0..self.groups.len()).filter_map(|gi| group_cost(gi, 1e-3)).sum();
+            // Plants that cannot go coarser (magnified cards, images that
+            // would smear) may already pass the budget; the largest plants
+            // still get half a budget of detail above that floor.
+            let budget = budget.max(total + budget / 2);
+            let mut order: Vec<usize> = (0..self.groups.len()).filter(|gi| measured[*gi].is_some()).collect();
+            order.sort_by(|a, b| measured[*b].unwrap().0.total_cmp(&measured[*a].unwrap().0));
+            for gi in order {
+                let floor = group_cost(gi, 1e-3).unwrap_or(0);
+                if let Some(&step) = STEPS
+                    .iter()
+                    .find(|&&b| total - floor + group_cost(gi, b).unwrap_or(0) <= budget)
+                {
+                    total = total - floor + group_cost(gi, step).unwrap_or(0);
+                    biases[gi] = step;
                 }
             }
-            bias = lo;
+            bias = biases.iter().copied().fold(1f32, f32::min);
         }
         self.stats.detail_bias = bias;
         self.plan.clear();
@@ -338,6 +349,7 @@ impl Selector {
             // not on screen: the frustum culls it, and only shadows may show it.
             let lateral = delta.cross(forward).length();
             let outside = behind || lateral > z * cone + radius * (1. + cone * cone).sqrt();
+            let bias = biases[gi];
             let px = bias * 2. * radius * focal / (z - radius).max(1e-3) * (1. + lateral.min(z * cone) / z);
             // Ranks from finest to coarsest: source, near, geometric, cards,
             // depth impostor, billboard. Each threshold is its rank's largest
