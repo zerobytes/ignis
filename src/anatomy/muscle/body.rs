@@ -163,10 +163,10 @@ impl Body {
             "rectus_abdominis",
             Segmented,
             [
-                p(sac, 0.010, h - 0.018, -0.046),
+                p(sac, 0.010, h - 0.018, -0.050),
                 p(lumbar, rectus, mid - 0.024, -0.085),
                 p(low, rectus, 0.665, -0.087),
-                p(high, insertion, 0.722, -0.077),
+                p(high, insertion, 0.710, -0.077),
             ],
             x,
             [0.023, 0.009],
@@ -180,12 +180,12 @@ impl Body {
             Tendon,
             [
                 p(sac, 0.012, h - 0.025, -0.045),
-                p(lumbar, rectus, mid - 0.02, -0.081),
-                p(low, rectus, 0.666, -0.081),
-                p(high, insertion, 0.722, -0.074),
+                p(lumbar, rectus, mid - 0.02, -0.084),
+                p(low, rectus, 0.666, -0.084),
+                p(high, insertion, 0.712, -0.074),
             ],
             x,
-            [rectus * 1.04, 0.002],
+            [rectus * 1.08, 0.0018],
             0.57,
             [0.12, 0.12],
         );
@@ -203,26 +203,63 @@ impl Body {
             0.56,
             [0.025, 0.06],
         );
-        // Rib slips spread over the flank. Upper fibres run towards the
-        // sheath, lower fibres descend to the crest above the hip.
-        for (i, id) in [
-            "oblique_external_lower",
-            "oblique_costal_09",
-            "oblique_external_middle",
-            "oblique_costal_07",
-            "oblique_external_upper",
-        ]
-        .iter()
-        .enumerate()
-        {
-            let u = i as f32 * 0.25;
-            let origin = cage[9 - i];
-            let start = origin.at(0.49 + 0.105 * u) + x * 0.004 - z * 0.002;
-            // The lower aponeurosis turns back under the sheath towards
-            // the inguinal band. Keep upper slips on the costal margin.
-            let lower = (1. - 2. * u).max(0.);
-            let end_y = h + 0.018 + u * (0.675 - h - 0.018) - 0.012 * lower;
-            let edge = (1. - u) * iliac * (0.66 + 0.18 * u) + u * rectus * 1.38;
+        // The aponeurosis fans up from the pubis into the lateral
+        // margin of the sheath. Its medial edge sits behind the rectus.
+        let wall = |t: f32| h + (0.695 - h) * t;
+        a.slip(
+            "oblique_aponeurosis",
+            Tendon,
+            [
+                p(sac, 0.016, h - 0.026, -0.045),
+                p(sac, iliac * 0.89, h + 0.028, -0.056),
+                p(lumbar, rectus * 1.92, wall(0.68), -0.072),
+                p(high, insertion * 1.98, 0.709, -0.071),
+            ],
+            x + z * 0.35,
+            [0.30 * wide, 0.0022],
+            0.48,
+            [0.12, 0.12],
+        );
+
+        // Follow individual ribs around the costal arch. The superior
+        // slips travel a short distance from the anterior rib surface.
+        // More lateral origins feed the longer fibres towards the ilium.
+        // Each row specifies rib, rib station, height on the wall, width
+        // and depth. Paths use the same rest landmarks as the rib cage.
+        for (id, n, station, level, breadth, depth) in [
+            ("oblique_external_upper", 6, 0.744, 0.93, 0.010, 0.0042),
+            ("oblique_costal_07", 7, 0.711, 0.82, 0.012, 0.0048),
+            ("oblique_external_middle", 8, 0.671, 0.69, 0.015, 0.0056),
+            ("oblique_costal_09", 9, 0.615, 0.48, 0.018, 0.0062),
+            ("oblique_external_lower", 10, 0.54, 0.29, 0.025, 0.0082),
+            ("oblique_iliac", 11, 0.48, 0.23, 0.022, 0.0060),
+        ] {
+            let origin = cage[n - 1];
+            let start = origin.at(station) + x * 0.003 - z * 0.004;
+            let lower = (n - 6) as f32 / 5.;
+            // Turn the thin tips into the aponeurosis, below its
+            // anterior face. The iliac portion wraps farther around the
+            // hip and sits behind the broad lower external fibres.
+            let (edge, front, peak, tendon) = match n {
+                11 => (iliac * 0.68, 0.044, 0.54, 0.14),
+                10 => (rectus * 1.45, 0.057, 0.70, 0.11),
+                _ => (
+                    rectus * 1.5,
+                    0.071 - 0.011 * lower.powi(2),
+                    0.50 + 0.16 * lower,
+                    0.09,
+                ),
+            };
+            let end = wall(level);
+            // The long paths cross the waist before flaring out over the
+            // iliac crest. Use the waist for the upper control and let
+            // the lower control follow the actual spread of the pelvis.
+            let (side, flank) = match n {
+                11 => (wide * 1.08, iliac * 1.07 + wide * 0.39),
+                10 => (wide * 1.03, iliac * 0.65 + wide * 0.52),
+                9 => (start.x.abs() * 0.54 + wide * 0.51, wide * 0.89),
+                _ => (start.x.abs() + wide * 0.015, wide * (0.80 + 0.24 * lower)),
+            };
             a.add(
                 id,
                 Pennate,
@@ -230,38 +267,33 @@ impl Body {
                     anchor(origin.joint, start),
                     p(
                         low,
-                        wide * (1.22 - 0.10 * u),
-                        start.y - 0.022,
-                        -0.038 - 0.022 * u,
+                        side,
+                        start.y - 0.010 - 0.015 * lower,
+                        -0.073 + 0.044 * lower.powi(2),
                     ),
                     p(
                         lumbar,
-                        wide * (0.99 - 0.24 * u),
-                        end_y + 0.022,
-                        -0.057 - 0.018 * u,
+                        flank,
+                        end + 0.009 + 0.022 * lower,
+                        -0.082 + 0.017 * lower.powi(2),
                     ),
-                    p(
-                        if i == 0 { sac } else { lumbar },
-                        edge,
-                        end_y,
-                        -0.065 - 0.014 * u + 0.016 * (1. - u).powi(2),
-                    ),
+                    p(if n >= 10 { sac } else { lumbar }, edge, end, -front),
                 ],
                 y - x * 0.65 - z * 0.4,
-                [0.020, 0.0055],
-                0.53,
-                [0.08, 0.12],
+                [breadth, depth],
+                peak,
+                [0.045, tendon],
             );
-            a.out.last_mut().unwrap().auxiliary = i % 2 == 1;
+            a.out.last_mut().unwrap().auxiliary = n % 2 == 1;
         }
         a.add(
             "oblique_internal",
             Convergent,
             [
                 p(sac, iliac * 1.28, h + 0.038, 0.012),
-                p(lumbar, wide * 1.09, mid, -0.034),
-                p(low, wide * 0.77, 0.636, -0.060),
-                p(high, rectus * 1.6, 0.697, -0.062),
+                p(lumbar, wide * 1.04, mid, -0.021),
+                p(low, wide * 0.73, 0.636, -0.047),
+                p(high, rectus * 1.6, 0.697, -0.056),
             ],
             y + x * 0.5,
             [0.034, 0.007],

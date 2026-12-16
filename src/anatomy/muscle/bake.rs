@@ -69,7 +69,7 @@ impl CommandKind for Tool {
         body.refine_girdle(input.recipe.bone_girth);
         let settings = &input.settings;
         let scale = input.recipe.scale_m;
-        let mut atlas = body.atlas(settings.side, &input.recipe);
+        let mut atlas = body.atlas(settings.side, &input.recipe, settings.full_body);
         if settings.full_body {
             body.extend_atlas(&mut atlas, settings, &input.recipe);
             for bundle in &mut atlas {

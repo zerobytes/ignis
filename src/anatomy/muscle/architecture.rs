@@ -83,11 +83,18 @@ impl Bundle {
             "thoracolumbar_fascia" => ([0.26, 0.75, 0.72, 0.38, 0.11], 1.),
             "transversus_abdominis" => ([0.69, 0.95, 1., 0.90, 0.57], height),
             "oblique_internal" => ([0.39, 0.97, 1., 0.71, 0.18], rib.sqrt()),
-            "oblique_costal_09"
-            | "oblique_costal_07"
-            | "oblique_external_lower"
-            | "oblique_external_middle"
-            | "oblique_external_upper" => ([0.50, 0.98, 1., 1., 1.], rib.sqrt()),
+            "oblique_aponeurosis" => ([0.28, 0.86, 0.98, 0.78, 0.42], 1.),
+            "oblique_iliac" => ([0.28, 0.68, 0.95, 1.05, 0.48], hip.sqrt()),
+            "oblique_external_lower" => ([0.38, 0.69, 0.99, 1., 0.64], height.sqrt()),
+            "oblique_costal_09" | "oblique_external_middle" => {
+                ([0.45, 0.85, 1., 0.98, 0.78], height.sqrt())
+            }
+            "oblique_costal_07" | "oblique_external_upper" => {
+                ([0.34, 0.82, 1., 0.98, 0.76], rib.sqrt())
+            }
+            "serratus_lower" | "serratus_costal_08" | "serratus_costal_09" => {
+                ([0.26, 1., 0.87, 0.69, 0.22], rib.sqrt())
+            }
             "longissimus" | "iliocostalis" => ([0.35, 0.95, 1., 0.81, 0.21], hip.sqrt()),
             "gluteus_maximus_superior" | "gluteus_maximus_middle" | "gluteus_maximus_inferior" => {
                 ([0.49, 0.94, 1., 0.84, 0.25], hip.sqrt())
@@ -107,10 +114,16 @@ impl Bundle {
         }
         let room = ring.centre.x * self.side;
         let extent = ring.u.x.hypot(ring.v.x);
-        if room <= 0. || extent <= room * 0.97 {
+        // Leave room for the midline of the underlying rectus sheath.
+        let limit = if matches!(self.form, super::Form::Segmented) {
+            0.91
+        } else {
+            0.97
+        };
+        if room <= 0. || extent <= room * limit {
             return;
         }
-        let available = room * 0.97;
+        let available = room * limit;
         // Constrain the transverse component first. Leave thickness alone
         // when the long axis alone can absorb the change.
         // Continuous weighting avoids switching axes at 45 degrees.

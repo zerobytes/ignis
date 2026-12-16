@@ -4,7 +4,7 @@ use super::*;
 use Form::*;
 
 impl Body {
-    pub(super) fn atlas(&self, side: Side, recipe: &Recipe) -> Vec<Bundle> {
+    pub(super) fn atlas(&self, side: Side, recipe: &Recipe, full_body: bool) -> Vec<Bundle> {
         let mut all = vec![];
         let skull = self
             .pivots
@@ -48,7 +48,7 @@ impl Body {
                     form,
                     path,
                     across,
-                    auxiliary: false,
+                    auxiliary: matches!(id, "serratus_costal_08" | "serratus_costal_09"),
                     sheet: None,
                     interspace: None,
                     radii,
@@ -127,24 +127,44 @@ impl Body {
             for (id, n, t) in [
                 ("serratus_upper", 5, 0.63),
                 ("serratus_middle", 6, 0.66),
-                ("serratus_lower", 7, 0.69),
+                ("serratus_lower", 7, 0.741),
+                ("serratus_costal_08", 8, 0.728),
+                ("serratus_costal_09", 9, 0.703),
             ] {
+                if n > 7 && !full_body {
+                    continue;
+                }
                 let rib = ribs[n - 1];
                 let end = 0.778 - 0.012 * (n - 5) as f32;
+                // Wrap the lower digitations around the outside of the
+                // ribs before turning back to the scapula.
+                let wrap = if n >= 7 { 1. } else { 0. };
                 add(
                     id,
                     "thorax",
                     Parallel,
                     [
-                        point(rib.joint, rib.at(t) + out * 0.002 + f * 0.002),
-                        point(rib.joint, rib.at(0.53) + out * 0.018 + f * 0.006),
-                        point(rib.joint, rib.at(0.39) + out * 0.017 + Vec3::Z * 0.018),
+                        point(
+                            rib.joint,
+                            rib.at(t) + out * (0.002 + wrap * 0.003) + f * (0.002 + wrap * 0.009),
+                        ),
+                        point(
+                            rib.joint,
+                            rib.at(0.53)
+                                + out * (0.018 - 0.005 * wrap)
+                                + f * (0.006 + 0.039 * wrap)
+                                - y * (0.022 * wrap),
+                        ),
+                        point(
+                            rib.joint,
+                            rib.at(0.39) + out * 0.017 + Vec3::Z * 0.018 - y * (0.022 * wrap),
+                        ),
                         point(blade, vec3(s * breadth * 0.54, end, 0.061)),
                     ],
                     y,
-                    [0.0088, 0.0042],
+                    [0.0088, 0.0042 + wrap * 0.0003],
                     0.43,
-                    [0.05, 0.07],
+                    [0.05 - 0.028 * wrap, 0.07],
                     0.,
                 );
             }

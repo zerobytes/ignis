@@ -159,7 +159,8 @@ is an authoring input, and the realised volume is in the `detailed` report.
 
 The bilateral constraint uses the full transverse reach of the section,
 `hypot(u.x, v.x)`, in body space. For a centre on its assigned side it
-limits reach to 97% of the distance to the midline, including after pose
+limits reach to 97% of the distance to the midline (91% for the rectus
+to leave room for the central sheath), including after pose
 compensation and optional contact. This leaves a narrow medial gap and
 does not move the authored attachments. The constraint can reduce the
 achieved area. Moving an anchor across the axis or moving a joint across
@@ -358,7 +359,7 @@ bridge and the underlying sheath remain in place between spans. This is
 an authored four-span variant. The natural number and extent of the
 intersections [can vary](https://pmc.ncbi.nlm.nih.gov/articles/PMC6173272/).
 
-For example, use these entries in `settings.edits` to shift one tendon
+For example, use these entries in `settings.edits` to shift the tendons
 and adjust belly depth independently on each side.
 
 ```json
@@ -368,7 +369,7 @@ and adjust belly depth independently on each side.
     "bellies": [0.8, 1.25, 0.85, 0.9]
   },
   "rectus_abdominis_right": {
-    "intersections": [0.41, 0.612, 0.813],
+    "intersections": [0.495, 0.651, 0.813],
     "bellies": [0.84, 1.0, 1.0, 0.88]
   }
 }
@@ -389,9 +390,37 @@ These include grouped paths and connective tissues. Recompiling an older
 recipe will update its attachment routes and may change the geometry,
 weights and asset membership.
 
+### Costal margin and iliac crest
+
+In the full atlas each side has six external oblique paths. They start
+at different stations on ribs 6 through 11. Shorter, thinner slips near
+the chest give way to broader fibres above the iliac crest. Pelvic
+width, rib flare, lumbar height and the waist setting shape the fan.
+The external sheet overlaps a separate aponeurosis running from the
+pubis towards the lateral margin of the rectus sheath. The lower
+serratus slips wrap around the thorax in the opposite direction.
+The illustrations are art direction. The [layering of the abdominal
+wall](https://www.ncbi.nlm.nih.gov/books/NBK525975/) informs these paths,
+which group fibres rather than resolving every anatomical attachment.
+
+The order from top to bottom is `oblique_external_upper`, `oblique_costal_07`,
+`oblique_external_middle`, `oblique_costal_09`, `oblique_external_lower` and
+`oblique_iliac`. The separate `oblique_aponeurosis` shares the abdomen region.
+`serratus_costal_08` and `serratus_costal_09` belong to the thorax.
+Append `_left` or `_right` for `settings.only` and `settings.edits`. For
+example, to add volume only at the left iliac crest and narrow the
+uppermost left oblique, pass this object in `settings.edits`.
+
+```json
+{
+  "oblique_iliac_left": {"volume": 1.12},
+  "oblique_external_upper_left": {"aspect": 0.9}
+}
+```
+
 ### Thoracic and cranial studies
 
-The complete bilateral atlas has 278 geometric bundles. This includes
+The complete bilateral atlas has 286 geometric bundles. This includes
 11 intercostal strips per side. Each follows the space between two
 consecutive rib curves, with shorter coverage near the floating ends.
 The long direction of a strip is the gap it fills. Oblique material grain
