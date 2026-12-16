@@ -132,6 +132,9 @@ pub const TOUCHED_BODY: u8 = 2;
 pub const IN_WATER: u8 = 4;
 /// Touching a body, or touching grains that are (a load in a bucket).
 pub const HELD: u8 = 8;
+/// Grains per parallel task at least: a few hundred grains run on one
+/// thread, where splitting them costs more than it saves.
+const PAR_MIN: usize = 512;
 /// Most speed a substep's pushes may add to a grain, m/s: overlap from a
 /// rising floor is resolved without launching grains.
 const MAX_PUSH_SPEED: f32 = 0.5;
@@ -180,9 +183,15 @@ impl Grains {
         let n = self.x.len();
         self.pore.resize(n, 0.);
         self.pore.iter().all(|p| p.is_finite() && *p >= 0.)
-            && [self.v.len(), self.kind.len(), self.moisture.len(), self.rest.len(), self.flags.len()]
-                .iter()
-                .all(|&l| l == n)
+            && [
+                self.v.len(),
+                self.kind.len(),
+                self.moisture.len(),
+                self.rest.len(),
+                self.flags.len(),
+            ]
+            .iter()
+            .all(|&l| l == n)
     }
     /// Removes the grains marked, keeping the order of the rest.
     pub fn remove(&mut self, gone: &[bool]) {
@@ -412,6 +421,7 @@ pub fn step(
             let x = &g.x;
             let fixed: Vec<Vec3> = (0..n)
                 .into_par_iter()
+                .with_min_len(PAR_MIN)
                 .map(|i| {
                     let wi = 1. / mass[i];
                     let (mut d, mut count) = (Vec3::ZERO, 0u32);
@@ -435,6 +445,7 @@ pub fn step(
         // sites' water.
         g.v = (0..n)
             .into_par_iter()
+            .with_min_len(PAR_MIN)
             .map(|i| {
                 let k = kind(g.kind[i]);
                 let v = g.v[i];
@@ -453,6 +464,7 @@ pub fn step(
         for _ in 0..s.iterations {
             let pushed: Vec<Pushed> = (0..n)
                 .into_par_iter()
+                .with_min_len(PAR_MIN)
                 .map(|i| {
                     let (pi, xi) = (p[i], start[i]);
                     let wi = 1. / mass[i];
@@ -534,6 +546,7 @@ pub fn step(
         let free = &g.v;
         let mut v: Vec<Vec3> = (0..n)
             .into_par_iter()
+            .with_min_len(PAR_MIN)
             .map(|i| {
                 let v = (p[i] - start[i]) / h;
                 let len = v.length();
@@ -544,26 +557,29 @@ pub fn step(
         if s.water_viscosity > 0. {
             let c = s.water_viscosity;
             let base = v.clone();
-            v.par_iter_mut().enumerate().for_each(|(i, vi)| {
-                if !liquid[i] {
-                    return;
-                }
-                let (mut sum, mut weight) = (Vec3::ZERO, 0.);
-                cells.around(p[i], |j| {
-                    if j == i || !liquid[j] {
+            v.par_iter_mut()
+                .with_min_len(PAR_MIN)
+                .enumerate()
+                .for_each(|(i, vi)| {
+                    if !liquid[i] {
                         return;
                     }
-                    let dist = p[i].distance(p[j]);
-                    if dist < 2.5 * r {
-                        let w = 1. - dist / (2.5 * r);
-                        sum += (base[j] - base[i]) * w;
-                        weight += w;
+                    let (mut sum, mut weight) = (Vec3::ZERO, 0.);
+                    cells.around(p[i], |j| {
+                        if j == i || !liquid[j] {
+                            return;
+                        }
+                        let dist = p[i].distance(p[j]);
+                        if dist < 2.5 * r {
+                            let w = 1. - dist / (2.5 * r);
+                            sum += (base[j] - base[i]) * w;
+                            weight += w;
+                        }
+                    });
+                    if weight > 0. {
+                        *vi += sum * (c / weight.max(1.));
                     }
                 });
-                if weight > 0. {
-                    *vi += sum * (c / weight.max(1.));
-                }
-            });
         }
         g.x = p;
         g.v = v;
@@ -600,6 +616,7 @@ pub fn step(
     // (soaked through in about two seconds).
     let soaked: Vec<f32> = (0..n)
         .into_par_iter()
+        .with_min_len(PAR_MIN)
         .map(|i| {
             let m = g.moisture[i];
             if g.kind[i] == WATER || m >= 1. {

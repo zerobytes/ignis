@@ -360,6 +360,37 @@ impl Simulation {
             }
         }
         free.sort_by(|a, b| a.0.total_cmp(&b.0));
+        // With an edge, what is cut enters at the edge, moving with it.
+        let (linvel, angvel, com) = (
+            glam::Vec3::from(body.linvel().data.0[0]),
+            glam::Vec3::from(body.angvel().data.0[0]),
+            glam::Vec3::from(body.center_of_mass().coords.data.0[0]),
+        );
+        let velocity_at = |p: Vec3| linvel + angvel.cross(p - com);
+        let upright = (turn * Vec3::Y).y > 0.;
+        let edge = def.edge.map(|ed| {
+            let s = position + rotation * Vec3::from(ed.start);
+            let e = position + rotation * Vec3::from(ed.end);
+            let inward = (rotation * Vec3::from(ed.inward)).normalize();
+            // How fast the edge advances into the ground (against inward).
+            let advance = -velocity_at(0.5 * (s + e)).dot(inward);
+            (s, e, inward, advance)
+        });
+        // Through an edge, soil fills the hollow's free places nearest the
+        // edge first, and flows in from there.
+        let mut lip = Vec::new();
+        if let Some((s, e, _, _)) = edge {
+            let span = e - s;
+            let distance = |p: Vec3| {
+                let t = ((p - s).dot(span) / span.length_squared()).clamp(0., 1.);
+                p.distance(s + span * t)
+            };
+            lip = free.clone();
+            for place in &mut lip {
+                place.0 = distance(place.1);
+            }
+            lip.sort_by(|a, b| a.0.total_cmp(&b.0));
+        }
         // The ground the body presses into: per column, its underside.
         let colliders: Vec<(Isometry<f32>, SharedShape)> = body
             .colliders()
@@ -426,9 +457,40 @@ impl Simulation {
         let top = grid
             .top_material(hollow_centre.x, hollow_centre.z)
             .map_or(100e3, |m| e::resistance_pa(&document.materials[m as usize]));
+        if pressure < top {
+            pressed.clear();
+        }
+        // The slice the edge swept this tick, down to the edge.
+        if let Some((s, e, _, advance)) = edge
+            && advance > 0.02
+        {
+            let step = velocity_at(0.5 * (s + e)) * crate::physics::FIXED_DT;
+            let quad = [s - step, e - step, e, s].map(|p| glam::Vec2::new(p.x, p.z));
+            let lo2 = quad.iter().fold(glam::Vec2::MAX, |a, b| a.min(*b));
+            let hi2 = quad.iter().fold(glam::Vec2::MIN, |a, b| a.max(*b));
+            let span = glam::Vec2::new(e.x - s.x, e.z - s.z);
+            for (index, x, z) in grid.columns_in(lo2 - margin * 0.5, hi2 + margin * 0.5) {
+                let q = glam::Vec2::new(x, z);
+                if !inside(&quad, q) {
+                    continue;
+                }
+                let t = ((q - glam::Vec2::new(s.x, s.z)).dot(span)
+                    / span.length_squared().max(1e-6))
+                .clamp(0., 1.);
+                let floor = s.y + (e.y - s.y) * t;
+                if grid.column_top(index) > floor {
+                    pressed.push((index, floor));
+                }
+            }
+        }
+        // A tool with an edge fills through it, and only right way up.
+        if edge.is_some() && !upright {
+            pressed.clear();
+        }
         let mut spawned = 0;
-        if !pressed.is_empty() && pressure >= top && !free.is_empty() {
-            let room = free.len() as f32 * volume;
+        let places = if edge.is_some() { lip } else { free.clone() };
+        if !pressed.is_empty() && !places.is_empty() {
+            let room = places.len() as f32 * volume;
             let mut cut = vec![0.; document.materials.len()];
             let grid = &mut self.earthwork.grids[site];
             let mut total = 0.;
@@ -450,7 +512,8 @@ impl Simulation {
                 state.load[m] += v;
                 work += e::resistance_pa(&document.materials[m]) * v;
             }
-            let mut places = free.drain(..);
+            let edge_mode = edge.is_some();
+            let mut places = places.into_iter();
             let mut displaced = vec![false; self.earthwork.grains.len()];
             for m in 0..state.load.len() {
                 while state.load[m] >= volume {
@@ -469,13 +532,23 @@ impl Simulation {
                         Some(c) if wanted > 0. => grid.take_water(c, wanted),
                         _ => 0.,
                     };
-                    self.earthwork
-                        .grains
-                        .push(p, Vec3::ZERO, m as u16, moisture, pore);
+                    // Through an edge, soil enters at the edge's speed.
+                    let v = match edge {
+                        Some((_, _, inward, advance)) => velocity_at(p) + inward * advance.max(ENTRY_SPEED),
+                        None => Vec3::ZERO,
+                    };
+                    self.earthwork.grains.push(p, v, m as u16, moisture, pore);
                     spawned += 1;
                 }
             }
-            free = places.collect();
+            if edge_mode {
+                // The hollow's lattice no longer knows where soil went.
+                if spawned > 0 {
+                    free.clear();
+                }
+            } else {
+                free = places.collect();
+            }
             // Displaced water goes back to the sites' water where it was.
             if displaced.contains(&true) {
                 displaced.resize(self.earthwork.grains.len(), false);
@@ -687,6 +760,27 @@ impl Simulation {
             "reactions": self.earthwork.loose_reactions,
         }))
     }
+}
+
+/// The least speed soil enters a tool through its edge, m/s.
+const ENTRY_SPEED: f32 = 0.5;
+
+/// Whether a point lies in a convex quadrilateral (either winding).
+fn inside(quad: &[glam::Vec2; 4], q: glam::Vec2) -> bool {
+    let mut sign = 0.;
+    for i in 0..4 {
+        let (a, b) = (quad[i], quad[(i + 1) % 4]);
+        let c = (b - a).perp_dot(q - a);
+        if c.abs() < 1e-9 {
+            continue;
+        }
+        if sign == 0. {
+            sign = c.signum();
+        } else if c.signum() != sign {
+            return false;
+        }
+    }
+    true
 }
 
 /// How high a heap a grain tool's hollow takes above its rim, m.
