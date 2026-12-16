@@ -313,12 +313,31 @@ impl Simulation {
         // pushes the water out of the hollow.
         let near: Vec<(usize, Vec3, bool)> = {
             let g = &self.earthwork.grains;
-            let reach = half.length() + 2. * r;
+            let reach = half.length() + heap(half) + 2. * r;
             (0..g.len())
                 .filter(|&i| g.x[i].distance(hollow_centre) < reach)
                 .map(|i| (i, g.x[i], g.kind[i] == l::WATER))
                 .collect()
         };
+        // Count the physical contents as well as the carried fractions.
+        let back = turn.inverse();
+        let inside_load = |p: Vec3| {
+            let local = back * (p - hollow_centre);
+            local.y >= -half.y - r
+                && local.y <= half.y + heap(half) + r
+                && local.x.abs() <= half.x + r
+                && local.z.abs() <= half.z + r
+        };
+        let soil_count = near
+            .iter()
+            .filter(|(_, p, water)| !*water && inside_load(*p))
+            .count();
+        let water_load: Vec<_> = near
+            .iter()
+            .filter(|(_, p, water)| *water && inside_load(*p))
+            .map(|&(i, p, _)| (i, self.earthwork.grids[site].contains(p)))
+            .collect();
+        let water_count = water_load.len();
         let mut free: Vec<(f32, Vec3, Vec<usize>)> = Vec::new();
         let n = (half / r).floor().max(Vec3::ONE);
         // Above the rim, a heap narrowing as it rises (held there by its
@@ -346,7 +365,7 @@ impl Simulation {
                     let mut soil = false;
                     for (i, q, wet) in &near {
                         if q.distance_squared(p) <= (1.7 * r).powi(2) {
-                            if *wet {
+                            if *wet && self.earthwork.grids[site].contains(*q) {
                                 water.push(*i);
                             } else {
                                 soil = true;
@@ -488,50 +507,72 @@ impl Simulation {
             pressed.clear();
         }
         let mut spawned = 0;
+        let mut displaced_count = 0;
         let places = if edge.is_some() { lip } else { free.clone() };
         if !pressed.is_empty() && !places.is_empty() {
-            let room = places.len() as f32 * volume;
-            let mut cut = vec![0.; document.materials.len()];
+            let state = &mut self.earthwork.tools[t];
+            let slots = places
+                .len()
+                .min((settings.capacity as usize).saturating_sub(self.earthwork.grains.len()));
+            // Water across a site boundary has no local return column.
+            let fixed = soil_count + water_load.iter().filter(|(_, local)| !local).count();
+            let room = (slots as f32 * volume).min(def.capacity_m3 - fixed as f32 * volume)
+                - state.load.iter().sum::<f32>();
             let grid = &mut self.earthwork.grids[site];
             let mut total = 0.;
-            let mut wet = 0.;
+            let mut work = 0.;
+            // Charge each source column for its own pore water. A fraction
+            // retains its water and moisture even across ticks and sites.
             for (index, floor) in pressed {
                 if total >= room {
                     break;
                 }
-                let v = grid.cut_column(index, floor, def.strength, &document.materials, &mut cut);
+                let mut cut = [0.; e::MAX_MATERIALS];
+                let v = grid.cut_column_up_to(
+                    index,
+                    floor,
+                    def.strength,
+                    &document.materials,
+                    &mut cut,
+                    room - total,
+                );
+                if v <= 0. {
+                    continue;
+                }
                 total += v;
-                wet += v * grid.moisture[index];
-            }
-            // The cut carries the ground's moisture.
-            let moisture = if total > 0. { wet / total } else { 0. };
-            // The cut, with what is left over from earlier ticks, as grains.
-            let state = &mut self.earthwork.tools[t];
-            let mut work = 0.;
-            for (m, v) in cut.iter().enumerate() {
-                state.load[m] += v;
-                work += e::resistance_pa(&document.materials[m]) * v;
+                let wet = grid.moisture[index];
+                let water = grid.take_water(index, v * wet * settings.pore_water);
+                for (m, &amount) in cut[..state.load.len()].iter().enumerate() {
+                    if amount <= 0. {
+                        continue;
+                    }
+                    state.load[m] += amount;
+                    state.wet[m].moisture_volume += wet * amount;
+                    state.wet[m].pore += water * (amount / v);
+                    work += e::resistance_pa(&document.materials[m]) * amount;
+                }
             }
             let edge_mode = edge.is_some();
             let mut places = places.into_iter();
             let mut displaced = vec![false; self.earthwork.grains.len()];
             for m in 0..state.load.len() {
-                while state.load[m] >= volume {
+                while state.load[m] >= volume && spawned < slots {
                     let Some((_, p, water)) = places.next() else {
                         break;
                     };
+                    let fraction = volume / state.load[m];
+                    let wet = &mut state.wet[m];
+                    let moisture = (wet.moisture_volume / state.load[m]).clamp(0., 1.);
+                    let pore = wet.pore * fraction;
+                    wet.moisture_volume *= 1. - fraction;
+                    wet.pore -= pore;
                     state.load[m] -= volume;
                     for w in water {
-                        displaced[w] = true;
+                        if !displaced[w] {
+                            displaced_count += usize::from(inside_load(self.earthwork.grains.x[w]));
+                            displaced[w] = true;
+                        }
                     }
-                    // Wet soil carries water in its pores, from the water
-                    // over the ground it was cut from.
-                    let wanted = moisture * settings.pore_water * volume;
-                    let grid = &mut self.earthwork.grids[site];
-                    let pore = match grid.column_at(p.x, p.z) {
-                        Some(c) if wanted > 0. => grid.take_water(c, wanted),
-                        _ => 0.,
-                    };
                     // Through an edge, soil enters at the edge's speed.
                     let v = match edge {
                         Some((_, _, inward, advance)) => {
@@ -550,6 +591,21 @@ impl Simulation {
                 }
             } else {
                 free = places.collect();
+            }
+            // A rated capacity can be smaller than the hollow. Even a
+            // fraction of soil entering an empty slot may displace water.
+            if total > 0. {
+                let remaining = def.capacity_m3 - state.load.iter().sum::<f32>();
+                for (i, local) in water_load {
+                    let occupied = soil_count + spawned + water_count - displaced_count;
+                    if occupied as f32 * volume <= remaining {
+                        break;
+                    }
+                    if local && !displaced[i] {
+                        displaced[i] = true;
+                        displaced_count += 1;
+                    }
+                }
             }
             // Displaced water goes back to the sites' water where it was.
             if displaced.contains(&true) {
@@ -579,7 +635,12 @@ impl Simulation {
         }
         // Under water, the hollow's free room fills with water.
         let grid = &mut self.earthwork.grids[site];
+        let remaining = def.capacity_m3 - self.earthwork.tools[t].load.iter().sum::<f32>();
+        let occupied = soil_count + water_count - displaced_count;
         for (_, p, water) in free {
+            if (occupied + spawned + 1) as f32 * volume > remaining {
+                break;
+            }
             if !water.is_empty() {
                 continue;
             }
@@ -595,7 +656,7 @@ impl Simulation {
             let Some(index) = grid.column_at(p.x, p.z) else {
                 continue;
             };
-            if grid.take_water(index, volume) >= volume * 0.999 {
+            if grid.take_water_grain(index, volume) {
                 self.earthwork.grains.push(p, Vec3::ZERO, l::WATER, 1., 0.);
                 spawned += 1;
             }

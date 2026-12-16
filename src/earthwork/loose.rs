@@ -181,8 +181,11 @@ impl Grains {
     /// from before `pore` gets none carried).
     pub fn fit(&mut self) -> bool {
         let n = self.x.len();
-        self.pore.resize(n, 0.);
-        self.pore.iter().all(|p| p.is_finite() && *p >= 0.)
+        if self.pore.is_empty() {
+            self.pore.resize(n, 0.);
+        }
+        self.pore.len() == n
+            && self.pore.iter().all(|p| p.is_finite() && *p >= 0.)
             && [
                 self.v.len(),
                 self.kind.len(),
@@ -192,6 +195,15 @@ impl Grains {
             ]
             .iter()
             .all(|&l| l == n)
+    }
+
+    pub(crate) fn fits_document(&mut self, document: &super::Document) -> bool {
+        self.len() <= document.loose.map_or(0, |s| s.capacity as usize)
+            && self.fit()
+            && self
+                .kind
+                .iter()
+                .all(|&k| k == WATER || (k as usize) < document.materials.len())
     }
     /// Removes the grains marked, keeping the order of the rest.
     pub fn remove(&mut self, gone: &[bool]) {
@@ -391,10 +403,13 @@ pub fn step(
     let r = s.radius;
     let h = dt / s.substeps as f32;
     let kind = |k: u16| if k == WATER { water } else { kinds[k as usize] };
+    let volume = s.grain_volume();
+    let displaced_mass = water.density * volume;
     let mass: Vec<f32> = g
         .kind
         .iter()
-        .map(|&k| kind(k).density * s.grain_volume())
+        .zip(&g.pore)
+        .map(|(&k, &pore)| kind(k).density * volume + pore * water.density)
         .collect();
     // Soil friction at each grain's moisture; mud flows like water.
     let mu: Vec<f32> = (0..n)
@@ -447,13 +462,12 @@ pub fn step(
             .into_par_iter()
             .with_min_len(PAR_MIN)
             .map(|i| {
-                let k = kind(g.kind[i]);
                 let v = g.v[i];
                 let wet = env
                     .ground(g.x[i].x, g.x[i].z)
                     .is_some_and(|(ground, top)| top > ground && g.x[i].y < top);
                 if wet {
-                    (v + gravity * (1. - water.density / k.density) * h) * (1. - 4. * h).max(0.)
+                    (v + gravity * (1. - displaced_mass / mass[i]) * h) * (1. - 4. * h).max(0.)
                 } else {
                     v + gravity * h
                 }

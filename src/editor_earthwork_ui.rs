@@ -70,6 +70,25 @@ pub(super) fn show(
         .show(ctx, |ui| {
             ui.label("Colunas de material que ferramentas cavam, despejam, empurram e nivelam; água rasa, erosão e ferramentas presas a corpos.");
             let view = service.engine.simulation.inspect_earthwork();
+            if !scene.earthwork.is_empty() {
+                let stock = &view["inventory"];
+                let water = &stock["water"];
+                let litres = |key: &str| 1000. * water[key].as_f64().unwrap_or_default();
+                egui::CollapsingHeader::new(format!("Estoque total  ·  {:.3} kg secos  ·  {:.3} L de água",
+                        stock["dry_mass_kg"].as_f64().unwrap_or_default(), litres("total_m3")))
+                    .id_salt("earthwork_inventory")
+                    .show(ui, |ui| {
+                        ui.small(format!("Água em litros  ·  superfície {:.3}  ·  grãos livres {:.3}  ·  poros dos grãos {:.3}  ·  poros nas ferramentas {:.3}",
+                            litres("surface_m3"), litres("grains_m3"), litres("pore_m3"), litres("tools_pore_m3")));
+                        for (id, material) in stock["materials"].as_object().into_iter().flatten() {
+                            let amount = |key: &str| material[key].as_f64().unwrap_or_default();
+                            ui.small(format!("{id}  ·  {:.3} kg secos  ·  em m³ no solo {:.6}, em ferramentas {:.6}, em grãos {:.6}, em suspensão {:.6}",
+                                amount("dry_mass_kg"), amount("ground_m3"), amount("tools_m3"),
+                                amount("grains_m3"), amount("suspended_m3")));
+                        }
+                        ui.small("Pedras rígidas entram no estoque quando o solo as absorve. Grãos carregados contam uma vez.");
+                    });
+            }
             for site in view["sites"].as_array().into_iter().flatten() {
                 let water = &site["water"];
                 let mut line = format!(

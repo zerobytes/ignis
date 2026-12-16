@@ -3,7 +3,8 @@
 Revisão técnica de 16/12/2026 sobre `bucket-edge` em `2727abb7`. Os arquivos de
 `earthwork`, extração em `engine_granular` e solver granular coincidem com a
 referência local `origin/main` em `ecb561eb`. Em `massif.rs` a diferença é
-um campo de LOD. Este relatório propõe mudanças futuras. A física ficou intacta.
+um campo de LOD. As observações da revisão descrevem essa base histórica.
+O [primeiro incremento](#primeiro-incremento) registra as correções posteriores.
 
 **Conclusão.** Preservaria as colunas, a água rasa, a representação volumétrica
 de rocha e os dois tipos de partículas. O primeiro objetivo é poder responder,
@@ -32,6 +33,67 @@ no [orçamento conjunto](#orçamento-conjunto-no-macbook).
 | Niveladora em terreno de 4 m³, sem depressão para preencher, `min_speed=0` | Após um passo restaram 3,5 m³, sem carga nem grãos. | O excedente de 0,5 m³ ficou sem destino. |
 | Escavação simples por forma, sem grãos, capacidade de 0,1 m³ | Um único passo carregou 0,5 m³. Duas ações `unload` da mesma ferramenta para destinos distintos no mesmo lote depositaram 0,5 m³ cada. O terreno passou de 4 para 3,5 e terminou em 4,5 m³ com a ferramenta vazia. | Capacidade excedida e carga duplicada. São dois problemas independentes. |
 | Fratura de 1 m³ de camada de rocha com densidade de 2.600 kg/m³, destino a 2.000 kg/m³ e expansão de 1,5 | A cena aceitou os parâmetros e gerou 1,5 m³ de fragmentos na coluna. | Pelas densidades declaradas, 2.600 kg viraram 3.000 kg. É uma inconsistência permitida pela configuração, não uma medição de força nem uma extração de maciço. |
+
+## Primeiro incremento
+
+O [contrato de terraplenagem](earthwork.md#accounting-for-material-and-water)
+explica o estoque do editor e do MCP. A soma é feita sob demanda. Durante o
+passo, a ferramenta reserva espaço local, corta só o que cabe e mantém a
+fração de cada material com sua água. A simulação continua em precisão
+simples. A soma em precisão dupla permite medir a deriva que antes ficava
+oculta pelo arredondamento ao litro.
+
+Inspeção manual por MCP no Mac, em release intermediário `9d328d5045d449bf`,
+sem janela. Repeti os casos da tabela com os seguintes resultados.
+
+| Operação | Resultado observado |
+| --- | --- |
+| Retirada de água | Com 2 L ficaram 1,999999994 L na superfície. Após acrescentar 6 L, um grão levou 4,096 L e sobraram 3,904 L no terreno. |
+| Nivelamento | A lâmina deixou alturas de 0,5 e 1,5 m nas duas colunas envolvidas. O estoque permaneceu em 4 m³. |
+| Carga e lote recusado | A pá de 100 L levou 100 L. Um lote com descarga seguida de um despejo acima do limite de grãos foi recusado, preservando carga e terreno. Duas descargas válidas no mesmo lote devolveram 100 L e depois zero. Total final de 4 m³. |
+| Fratura | Dos 10.400 kg iniciais, restaram 7.800 kg intactos e 2.599,999905 kg em 1,3 m³ de fragmentos. Desvio de 0,095 g, cerca de 9,2 × 10⁻⁹ do total. |
+| Depósito fora do centro | Um disco de raio 5 cm sobre uma célula de 1 m acrescentou 250 L como nona camada. As oito anteriores conservaram material e espessura após gravar a edição na cena. |
+| Canal | A segunda bacia atingiu 9,43 cm no ponto inspecionado. O estoque final foi de 599,999813 L para 600 L solicitados, desvio de 0,187 mL ou 3,1 × 10⁻⁷. |
+| Erosão com dois materiais | Em uma grade 10 × 6 fechada com dois aportes de 1 m³ de água, havia 11,342 L e 1,465 L dos dois sólidos em suspensão após 120 passos. Após 1.120 passos e gravação do terreno, a massa seca caiu cerca de 22,7 g em 39.500 kg (5,7 × 10⁻⁷). |
+
+**Release final do incremento, `d28e3a6c37ae72a0`.** Repeti retirada de água,
+nivelamento, carga, recusa do lote, descarga, fratura e canal com os mesmos
+resultados. Na [cena da escavadeira](#orçamento-conjunto-no-macbook) o
+checkpoint e o save portátil recuperaram os 73 grãos em carga no passo 1.936
+e o mesmo inventário, incluindo 0,579 L de argila com 0,174 L de água e
+3,437 L de terra na ferramenta. A descarga explícita devolveu a água da
+fração ao chão. Depois de restaurar o portátil, transportei água do lago
+até o buraco em três viagens. O ponto (1,615 m, −9,159 m) começou seco e
+registrou 5,32 cm, 8,85 cm e 10,63 cm após as descargas.
+
+No passo 6.146, a diferença em relação à cena inicial foi de +0,979 mL em
+14.000 L de água (7,0 × 10⁻⁸) e +2,88 g em 4.755.663 kg secos (6,1 × 10⁻¹⁰).
+A conta inclui 13 grãos de solo ainda ativos e a fração na ferramenta.
+As capturas Metal de 960 × 540 mostram grãos esféricos na queda e contornos
+da grade na água rasa. A aparência ainda é de protótipo.
+
+| Movimento em solo seco | Passos | Terraplenagem média / pico (ms) | Simulação média / pico (ms) |
+| --- | ---: | ---: | ---: |
+| Alinhar | 150 | 0,11 / 0,38 | 0,39 / 1,16 |
+| Baixar a lança | 150 | 0,10 / 0,55 | 0,36 / 1,39 |
+| Puxar e fechar a concha | 180 | 0,56 / 1,06 | 0,87 / 1,68 |
+| Reposicionar e levantar | 180 | 1,05 / 3,67 | 1,28 / 4,58 |
+
+Uma passagem por MCP sem janela, com 99 grãos ao levantar, 98 em carga.
+O pico da terraplenagem na elevação ficou acima dos 2,92 ms da revisão.
+O instante de início da máquina, a trajetória e a quantidade transportada
+podem variar. As capturas ocorreram fora dessas medições. A meta de tempo
+por quadro com a cena integrada continua pendente.
+
+**Limites.** Uma fração aguarda completar um grão ou uma descarga explícita.
+Ainda falta simular sua saída pela boca e sua reação no implemento. A
+umidade do chão continua sendo um indicador, sem reservatório subterrâneo.
+Na confluência de sedimentos diferentes, a menor contribuição se deposita
+antes de continuar o transporte, com dependência da ordem dos fluxos.
+Não há ainda um balanço acumulado de entradas e saídas externas, nem um
+estoque compartilhado com pedras rígidas antes da absorção. A reserva do lote
+cobre limites espaciais, grãos e cargas. Os limites de persistência e a
+gravação da cena após uma edição são uma etapa separada.
 
 ## Por onde passa a matéria
 

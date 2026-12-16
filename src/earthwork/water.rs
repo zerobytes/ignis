@@ -239,11 +239,10 @@ pub struct Field {
     /// and which material it is; ground worn since the column was last
     /// marked for remeshing.
     pub sediment: Vec<f32>,
-    sediment_material: Vec<u8>,
+    pub(super) sediment_material: Vec<u8>,
     worn: Vec<f32>,
     /// Scratch for carrying sediment between columns.
     carry: Vec<f32>,
-    carry_share: Vec<f32>,
     carry_material: Vec<u8>,
     /// Since the site started: volume worn away and dropped, m³.
     pub eroded_m3: f64,
@@ -264,7 +263,6 @@ impl Field {
             sediment_material: vec![0; nx * nz],
             worn: vec![0.; nx * nz],
             carry: vec![0.; nx * nz],
-            carry_share: vec![0.; nx * nz],
             carry_material: vec![0; nx * nz],
             ..Default::default()
         };
@@ -292,7 +290,7 @@ impl Field {
 }
 
 /// Marks the chunk of column `index` wet, stale and changed.
-fn touch(grid: &mut Grid, index: usize) {
+pub(super) fn touch(grid: &mut Grid, index: usize) {
     let (i, k) = (index % grid.nx, index / grid.nx);
     let c = (k / CHUNK) * grid.chunks_x + i / CHUNK;
     let w = &mut grid.water;
@@ -584,6 +582,21 @@ fn erode(
     let (nx, nz) = (grid.nx, grid.nz);
     let area = grid.cell * grid.cell;
     let mut touched = Vec::new();
+    // One suspended material per cell. At a confluence deposit the smaller
+    // incompatible load at its destination instead of changing its identity.
+    let mut deposits = Vec::new();
+    let mut combine = |c: usize, amount: &mut f32, kind: &mut u8, incoming: f32, material: u8| {
+        if *amount == 0. || *kind == material {
+            *kind = material;
+            *amount += incoming;
+        } else if incoming > *amount {
+            deposits.push((c, *kind, *amount));
+            *kind = material;
+            *amount = incoming;
+        } else {
+            deposits.push((c, material, incoming));
+        }
+    };
     // Carry: what leaves a column goes where its water goes (upwind).
     for &(x0, x1, z0, z1) in ranges {
         for k in z0..z1 {
@@ -620,23 +633,27 @@ fn erode(
                     if w.carry[n] == 0. {
                         touched.push(n);
                     }
-                    w.carry[n] += share;
-                    if share > w.carry_share[n] {
-                        w.carry_share[n] = share;
-                        w.carry_material[n] = material;
-                    }
+                    combine(
+                        n,
+                        &mut w.carry[n],
+                        &mut w.carry_material[n],
+                        share,
+                        material,
+                    );
                 }
             }
         }
     }
     let w = &mut grid.water;
     for &n in &touched {
-        if w.carry[n] > w.sediment[n] {
-            w.sediment_material[n] = w.carry_material[n];
-        }
-        w.sediment[n] += w.carry[n];
+        combine(
+            n,
+            &mut w.sediment[n],
+            &mut w.sediment_material[n],
+            w.carry[n],
+            w.carry_material[n],
+        );
         w.carry[n] = 0.;
-        w.carry_share[n] = 0.;
     }
     // Trade with the ground.
     let mut out = [0f32; super::MAX_MATERIALS];
@@ -658,19 +675,24 @@ fn erode(
                 let change = if s < capacity {
                     let want = (e.pickup_rate * (capacity - s) * dt).min(e.max_rate_m_s * dt);
                     let column = &mut grid.columns[c];
+                    let Some(top) = column.layers().last().copied() else {
+                        continue;
+                    };
+                    // Do not relabel another material at the bottom of a thin stratum.
+                    if s > 0. && grid.water.sediment_material[c] != top.material {
+                        continue;
+                    }
                     out.fill(0.);
-                    let got = column.cut(column.height - want, e.strength, materials, &mut out);
+                    let got = column.cut_up_to(
+                        column.height - want,
+                        e.strength,
+                        materials,
+                        &mut out,
+                        top.thickness,
+                    );
                     if got > 0. {
-                        let w = &mut grid.water;
-                        let (m, most) = out
-                            .iter()
-                            .enumerate()
-                            .max_by(|a, b| a.1.total_cmp(b.1))
-                            .unwrap();
-                        if *most > w.sediment[c] {
-                            w.sediment_material[c] = m as u8;
-                        }
-                        w.sediment[c] += got;
+                        grid.water.sediment_material[c] = top.material;
+                        grid.water.sediment[c] += got;
                         eroded += f64::from(got);
                     }
                     got
@@ -699,6 +721,16 @@ fn erode(
                     grid.touch(c);
                 }
             }
+        }
+    }
+    for (c, material, amount) in deposits {
+        grid.columns[c].add(material, amount);
+        deposited += f64::from(amount);
+        grid.changed[(c / nx / CHUNK) * grid.chunks_x + c % nx / CHUNK] = true;
+        grid.water.worn[c] += amount;
+        if grid.water.worn[c] > 5e-3 {
+            grid.water.worn[c] = 0.;
+            grid.touch(c);
         }
     }
     let w = &mut grid.water;
@@ -771,7 +803,7 @@ pub fn state(grid: &Grid) -> FieldState {
     }
 }
 
-pub fn restore(grid: &mut Grid, state: FieldState) -> Result<()> {
+pub fn restore(grid: &mut Grid, state: FieldState, materials: usize) -> Result<()> {
     let chunks = grid.chunks_x * grid.chunks_z;
     if state
         .wet
@@ -806,7 +838,9 @@ pub fn restore(grid: &mut Grid, state: FieldState) -> Result<()> {
         let material = super::unpack(&data[3], m)?;
         let worn = super::unpack(&data[4], m)?;
         if depth.iter().chain(&sediment).any(|v| *v < 0.)
-            || material.iter().any(|v| !(0. ..32.).contains(v))
+            || material
+                .iter()
+                .any(|v| v.fract() != 0. || !(0. ..materials as f32).contains(v))
         {
             return Err(invalid(
                 "Earthwork water checkpoint values are out of range",

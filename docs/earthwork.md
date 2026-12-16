@@ -65,7 +65,7 @@ Actions, each with an optional `site` (default: the site under the shape):
 | `fill` | `shape`, `material` | Fills the shape up to its top with one material |
 | `push` | `centre`, `half_extents` [x, z], `yaw_degrees`, `height`, `strength` | A blade: cuts above `height` and deposits the cut ahead of the blade |
 | `level` | same as push | Cuts above and fills below `height` |
-| `fracture` | `shape`, `strength` | Turns material inside into its `broken` material times `swell` (blasting) |
+| `fracture` | `shape`, `strength` | Turns material inside into the same mass of its `broken` material |
 | `pour` | `centre`, `radius`, `volume` m³ | Adds water evenly over the disc (needs `water`) |
 | `drain` | `shape` | Removes the water inside the shape (a pump; needs `water`) |
 | `unload` | `tool`, `centre` (default under the tool's body), `radius` | Dumps what a tool carries |
@@ -81,12 +81,36 @@ lands on the cell containing the centre. An attached blade leaves surplus in
 a strip ahead, limiting the cut to available fill at a closed site boundary.
 The standalone level action still returns surplus to its caller.
 
-The reply reports removed, added and spilled volume, columns touched and mass
-moved. Before the scene runs (paused at tick 0), an action settles fully and is
+The reply reports removed, added and spilled volume and columns touched.
+`outcome.mass_kg` covers only `removed`. For a deposit or in-place fracture
+compare the inventory before and after the action.
+Before the scene runs (paused at tick 0), an action settles fully and is
 stored in the scene (undo works). Once the scene has run, playing or paused and
 stepped by hand, it changes the runtime ground only, and settling runs within
 the tick's budget until `bake`; storing it would rebuild the running world
 (bodies, machines) from the scene.
+
+### Accounting for material and water
+
+Open **Terreno escavável → Estoque total** in the editor for the breakdown.
+Use `earthwork.inspect` to compare `inventory` before and after a transfer.
+The totals are computed on demand in double precision from the simulation
+state. The site display still rounds to litres. Expect floating-point drift.
+
+- `materials[id]` gives `ground_m3`, `tools_m3`, `grains_m3`, `suspended_m3`,
+  `total_m3` and `dry_mass_kg`. Compare the combined `inventory.dry_mass_kg`
+  across fracture, where both material and volume can change.
+- `water` gives `surface_m3`, `grains_m3`, `pore_m3`, `tools_pore_m3`,
+  `total_m3` and `mass_kg`. Grain mass includes its actual pore water.
+  A held grain counts once. Ground moisture controls appearance and behaviour
+  and has no associated water volume in this model.
+
+These totals cover the earthwork sites and their tools and grains. Rigid
+stones enter when absorbed. Account separately for authoring actions, open
+edges, evaporation, sources, drains and grains lost below the world.
+Use a checkpoint or portable save for a working machine. Older builds can
+reject the new per-tool `wet` field. Missing fields load as dry. Baking stores the
+terrain and surface water and does not preserve live loads or grains.
 
 ## Runtime
 
@@ -173,8 +197,11 @@ woken for settling, so undercut banks slump.
 `inspect` reports per site the volume worn away, dropped and in suspension,
 and the last tick's erosion time. Material in suspension is runtime state:
 `bake` drops it where it is before storing the ground. Each column carries one
-material at a time (the larger share wins where flows meet). Water that leaves
-through open edges takes its load with it.
+material at a time. A column picks up only its exposed material and only
+when compatible with its suspended load. When two different loads meet,
+the smaller contribution settles at the destination with its original
+identity. With several inflows this approximation depends on processing
+order. Water that leaves through open edges takes its load with it.
 
 ## Loose material
 
@@ -240,8 +267,9 @@ otherwise drying by 1 per `drying_hours`. Wet ground is drawn darker.
   there is no water there: a damp bank gives damp soil, not water). Spilled
   mud brings its own. When the grain becomes ground, that water runs out
   where it lands. For a closed site, track surface water, water grains and
-  pore water together. Bucket pickup can currently debit less than one
-  grain without creating a grain. The audit above documents a 2 L loss.
+  pore water together, including the water in incomplete tool loads.
+  Surface pickup requires enough water in the source cell for a full
+  water grain. A smaller amount stays in that cell.
 
 `inspect` reports `loose`: grains, held (in loads), moving, soil volume per
 material, soil grains by wetness (dry, damp, mud), pore water, columns of wet ground,
@@ -264,7 +292,11 @@ counts by its bounding box).
 - What is cut becomes soil grains in the hollow's free places, lowest
   first, then in a heap above the rim (up to half the hollow's narrower
   half width, narrowing as it rises; only its own friction holds it). A
-  full hollow stops the cut; fractions wait in the tool's load.
+  full hollow stops the cut. The tool also checks its rated capacity and
+  the global grain limit before cutting. Fractions wait in the tool's load
+  by material with their moisture and pore water. An explicit `unload`
+  deposits those fractions and returns their water at the destination.
+  Physical grains stay in the solver and pour out by tipping the tool.
 - Under the sites' water, the hollow's free places fill with water grains,
   taken from the water. Soil cut under water pushes the water grains out
   of its places, back into the water.
@@ -310,7 +342,7 @@ vehicle) or a mechanics body by ID. Each tick its body moved at least
 | `shape` | Working shape in the body's frame: centre relative to the body; a box turns with the body's heading plus its own yaw |
 | `mode` | `dig` (into the tool's load, a bucket or shovel), `push` (a blade cutting above the shape's bottom and pushing ahead along the body's heading), `level` (cut above, fill below) |
 | `strength` | Hardness still cut, 0..1 |
-| `capacity_m3` | Digging stops when the load reaches it; `unload` empties it |
+| `capacity_m3` | Limits new pickup. For grain tools it includes soil, water grains in the hollow and carried fractions |
 | `min_speed` | m/s the body must move for the tool to work |
 | `heading` | `body` (turns with the body: machines, vehicles) or `motion` (faces the way the body moves: characters, whose bodies do not turn) |
 | `contact` | Scene 153: the tool works by force instead of by reach (below) |

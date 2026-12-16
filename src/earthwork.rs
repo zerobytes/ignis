@@ -1218,10 +1218,6 @@ impl Column {
 
     /// Removes from the top down to `floor` (above the column floor), stopping
     /// at a layer harder than `strength`. Adds what was removed to `out`.
-    fn cut(&mut self, floor: f32, strength: f32, materials: &[Material], out: &mut [f32]) -> f32 {
-        self.cut_up_to(floor, strength, materials, out, f32::INFINITY)
-    }
-
     fn cut_up_to(
         &mut self,
         floor: f32,
@@ -1491,10 +1487,28 @@ impl Grid {
         materials: &[Material],
         out: &mut [f32],
     ) -> f32 {
-        let mut cut = vec![0.; materials.len()];
-        let removed = self.columns[index].cut(floor - self.origin.y, strength, materials, &mut cut);
+        self.cut_column_up_to(index, floor, strength, materials, out, f32::INFINITY)
+    }
+
+    pub(crate) fn cut_column_up_to(
+        &mut self,
+        index: usize,
+        floor: f32,
+        strength: f32,
+        materials: &[Material],
+        out: &mut [f32],
+        room: f32,
+    ) -> f32 {
+        let mut cut = [0.; MAX_MATERIALS];
+        let area = self.cell * self.cell;
+        let removed = self.columns[index].cut_up_to(
+            floor - self.origin.y,
+            strength,
+            materials,
+            &mut cut,
+            room / area,
+        );
         if removed > 0. {
-            let area = self.cell * self.cell;
             for (o, c) in out.iter_mut().zip(cut) {
                 *o += c * area;
             }
@@ -1510,9 +1524,30 @@ impl Grid {
     /// Takes up to `volume` m³ of water from a column; returns what it took.
     pub fn take_water(&mut self, index: usize, volume: f32) -> f32 {
         let area = self.cell * self.cell;
-        let (i, k) = (index % self.nx, index / self.nx);
-        let (x, z) = self.centre(i, k);
-        -water::pour(self, x, z, 0., -volume.min(self.water.depth[index] * area))
+        let before = self.water.depth[index];
+        let after = (before - volume / area).max(0.);
+        if after >= before {
+            return 0.;
+        }
+        self.water.depth[index] = after;
+        water::touch(self, index);
+        (before - after) * area
+    }
+
+    /// A discrete water grain must be funded in full before any debit.
+    pub(crate) fn take_water_grain(&mut self, index: usize, volume: f32) -> bool {
+        let area = self.cell * self.cell;
+        let before = self.water.depth[index];
+        if before * area < volume {
+            return false;
+        }
+        let after = (before - volume / area).max(0.);
+        if after >= before {
+            return false;
+        }
+        self.water.depth[index] = after;
+        water::touch(self, index);
+        true
     }
 
     pub fn top_material(&self, x: f32, z: f32) -> Option<u8> {
@@ -1981,13 +2016,13 @@ fn fracture(
 /// at most `budget` columns. Returns the columns visited.
 pub fn settle(grid: &mut Grid, slopes: &[f32], budget: usize) -> usize {
     let mut visited = 0;
-    let mut next = Vec::new();
     while visited < budget && !grid.active.is_empty() {
         let batch = std::mem::take(&mut grid.active);
         for (n, &index) in batch.iter().enumerate() {
             if visited >= budget {
                 // Keep the rest for the next tick.
-                next.extend_from_slice(&batch[n..]);
+                // Their queued bits are already set. Calling wake would skip them.
+                grid.active.extend_from_slice(&batch[n..]);
                 break;
             }
             visited += 1;
@@ -1998,9 +2033,6 @@ pub fn settle(grid: &mut Grid, slopes: &[f32], budget: usize) -> usize {
         if visited >= budget {
             break;
         }
-    }
-    for index in next {
-        grid.wake(index as usize);
     }
     visited
 }
@@ -2256,7 +2288,7 @@ impl Grid {
                 }
             }
         }
-        water::restore(self, state.water)
+        water::restore(self, state.water, materials)
     }
 }
 
@@ -2533,18 +2565,40 @@ pub fn sample(grid: &Grid, materials: &[Material], x: f32, z: f32) -> serde_json
 
 /// Total volume per material over a grid, m³.
 pub fn volumes(grid: &Grid, materials: &[Material]) -> BTreeMap<String, f64> {
-    let mut v = vec![0f64; materials.len()];
+    let v = ground_volumes(grid, materials.len());
+    materials
+        .iter()
+        .zip(v)
+        .map(|(m, v)| (m.id.clone(), (v * 1000.).round() / 1000.))
+        .collect()
+}
+
+pub(crate) fn ground_volumes(grid: &Grid, count: usize) -> Vec<f64> {
+    let mut v = vec![0f64; count];
     for c in &grid.columns {
         for l in c.layers() {
             v[l.material as usize] += f64::from(l.thickness);
         }
     }
     let area = f64::from(grid.cell * grid.cell);
-    materials
+    for amount in &mut v {
+        *amount *= area;
+    }
+    v
+}
+
+pub(crate) fn suspended_volumes(grid: &Grid, counts: &mut [f64]) {
+    let area = f64::from(grid.cell * grid.cell);
+    for (&s, &m) in grid
+        .water
+        .sediment
         .iter()
-        .zip(v)
-        .map(|(m, t)| (m.id.clone(), (t * area * 1000.).round() / 1000.))
-        .collect()
+        .zip(&grid.water.sediment_material)
+    {
+        if s > 0. {
+            counts[m as usize] += f64::from(s) * area;
+        }
+    }
 }
 
 /// Which site an action works on: named, or the one under its point.
