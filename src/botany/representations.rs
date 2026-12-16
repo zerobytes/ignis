@@ -70,8 +70,16 @@ fn one() -> f32 {
     1.
 }
 pub const FOLIAGE_CARD_PX: u32 = 128;
+/// Share of the distant shoot's card coverage a needle tuft must reach.
+const TUFT_COVER: f32 = 0.9;
 pub const FOLIAGE_CARD_MIPS: u32 = 5;
 impl FoliageCard {
+    /// Share of the finest image's texels the leaf covers.
+    pub fn coverage(&self) -> f32 {
+        let n = (FOLIAGE_CARD_PX * FOLIAGE_CARD_PX) as usize;
+        let covered = self.texels.chunks_exact(4).take(n).filter(|t| t[3] >= 128).count();
+        covered as f32 / n as f32
+    }
     pub fn mip_bytes() -> impl Iterator<Item = usize> {
         (0..FOLIAGE_CARD_MIPS).map(|m| ((FOLIAGE_CARD_PX >> m) as usize).pow(2) * 4)
     }
@@ -741,9 +749,27 @@ pub(crate) fn compile_placed(
     for (k, t) in templates.into_iter().enumerate() {
         let mut a = local.assets[LEAF_PART].clone();
         a.id = format!("{}_plant_leaf_{k}", recipe.prefix);
-        a.geometry = Arc::new(t.geometry);
-        let card_normals = normals(&t.card);
-        let card = FoliageCard { reach: t.card_reach, ..foliage_card(&t.card, &card_normals) };
+        // A needle shoot draws the first tuft that covers about as much of
+        // its card as the distant shoot does, near and far alike.
+        let (geometry, card) = if t.tufts.is_empty() {
+            let n = normals(&t.geometry);
+            let card = foliage_card(&t.geometry, &n);
+            (t.geometry, card)
+        } else {
+            let target = TUFT_COVER * foliage_card(&t.distant, &normals(&t.distant)).coverage();
+            let mut chosen = None;
+            for tuft in t.tufts {
+                let card = foliage_card(&tuft, &normals(&tuft));
+                let enough = card.coverage() >= target;
+                chosen = Some((tuft, card));
+                if enough {
+                    break;
+                }
+            }
+            chosen.expect("tufts are not empty")
+        };
+        let card = FoliageCard { reach: t.card_reach, ..card };
+        a.geometry = Arc::new(geometry);
         distant.push(t.distant);
         let n = normals(&a.geometry);
         let asset = p.add(a, n);

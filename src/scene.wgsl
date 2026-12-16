@@ -1882,22 +1882,25 @@ fn plant_sway(i: StaticInstance, p: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
     // stem's length, so a storm leans a crown hard without melting it.
     let limit=PLANT_MAX_BEND*(h+r)+1e-4;
     var off=dir*(limit*tanh((trunk+reach)/limit));
-    // Leaves flap faster, not wider, once the wind is strong.
-    let flutter=w1.z*min(speed*gust,PLANT_FLUTTER_SPEED)*min(r,1.5)*sin(t*(11.0+0.4*speed)+dot(world,vec3<f32>(7.1,5.3,6.7)));
+    // Leaves quiver a little faster, not wider, once the wind is strong.
+    let flutter=w1.z*min(speed*gust,PLANT_FLUTTER_SPEED)*min(r,1.5)*sin(t*(3.5+0.08*speed)+dot(world,vec3<f32>(7.1,5.3,6.7)));
     off+=vec2<f32>(-dir.y,dir.x)*flutter;
     // Bending keeps stem length: what moves sideways drops a little.
     let drop=0.5*dot(off,off)/max(h+r,0.5);
     var moved=world+vec3<f32>(off.x,-drop,off.y);
-    // Eddies: incoherent waves through the crown, faster in stronger wind,
-    // each tree at its own phase; as wide as a share of the limb's bend.
+    // Eddies: pockets of faster and slower air through the crown, each
+    // tree at its own phase. A thin shoot has too little spring to push
+    // back against the wind: pockets press it further downstream, and it
+    // eases back only a little in the slower air between them; across the
+    // wind and up and down it wanders less. As wide as a share of its
+    // limb's bend, slow, and only a little quicker in stronger wind.
     if w2.z>0.0 {
-        let q=p*scale;let tt=t*(1.6+0.12*speed*gust)+tree*40.0;
-        let e=vec3<f32>(
-            sin(dot(q,vec3<f32>(1.7,0.9,-1.3))+tt*2.3)+0.6*sin(dot(q,vec3<f32>(-2.9,1.3,2.1))+tt*3.7),
-            0.5*sin(dot(q,vec3<f32>(-0.8,1.9,1.1))+tt*3.1),
-            sin(dot(q,vec3<f32>(1.2,-1.4,0.7))+tt*2.7)+0.6*sin(dot(q,vec3<f32>(2.3,2.2,-1.9))+tt*4.3));
+        let q=p*scale;let tt=t*(0.55+0.025*speed*gust)+tree*40.0;
+        let pocket=0.5+0.3*sin(dot(q,vec3<f32>(1.7,0.9,-1.3))+tt*2.3)+0.2*sin(dot(q,vec3<f32>(-2.9,1.3,2.1))+tt*3.7);
+        let across=sin(dot(q,vec3<f32>(1.2,-1.4,0.7))+tt*1.9);
+        let up=sin(dot(q,vec3<f32>(-0.8,1.9,1.1))+tt*2.1);
         let wide=w2.z*min(bend,PLANT_MAX_BEND*r+0.02)*min(gust,1.4);
-        moved+=e*wide;
+        moved+=wide*vec3<f32>(dir.x*pocket-dir.y*0.3*across,0.2*up,dir.y*pocket+dir.x*0.3*across);
     }
     return moved;
 }

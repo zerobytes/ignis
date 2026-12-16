@@ -1985,11 +1985,10 @@ fn lamina(
 /// Kept needles per area-equivalent one: needles of a shoot overlap and
 /// a lone strip reads thinner than its area, so a coarse shoot keeps more.
 const NEEDLE_COVER: f64 = 1.5;
-/// Needles a shoot's card draws per needle of its geometry, when the shoot
-/// has a core standing for the ones its geometry leaves out. Fascicles
-/// already bundle several needles: they multiply by this over the needles
-/// per fascicle, at least 1.
-const NEEDLE_CARD_DENSITY: f64 = 8.;
+/// Tufts tried for a cored needle shoot, sparsest first: needles per needle
+/// of its geometry (over the needles per fascicle, at least 1) and needle
+/// width in texels of its card.
+const NEEDLE_TUFTS: [(f64, f64); 6] = [(4., 1.5), (6., 2.), (8., 2.5), (12., 3.), (16., 3.5), (24., 4.5)];
 /// Needle shoots draw their card up to this many times the usual length on
 /// screen (see `FoliageCard::reach`).
 const NEEDLE_CARD_REACH: f32 = 4.;
@@ -2792,7 +2791,7 @@ fn plant_wind(poses: &[Pose], recipe: &Recipe) -> Option<crate::materials::Plant
     })
 }
 /// Outer shoots' chaotic motion as a share of their limb's bend.
-const PLANT_TIPS: f32 = 0.35;
+const PLANT_TIPS: f32 = 0.15;
 /// How a stem's bend grows along it, as the power of distance from its base:
 /// the stem as a cantilever with its own taper and wood under a uniform load
 /// on its outer part (from `loaded`, a share of its length). A uniform rod
@@ -2865,10 +2864,10 @@ pub struct FoliageTemplate {
     /// needles add the solid core that carries their mass once each needle
     /// is under a pixel. Plant images are taken from it.
     pub distant: meshes::Geometry,
-    /// The leaf its card draws (a copy under `GEOMETRY_PX` long): every
-    /// needle kept as its own blade, widened to two texels of the card's
-    /// image, with no core. A toothed core in a card reads as a saw.
-    pub card: meshes::Geometry,
+    /// Needle shoots only: the shoot as loose needles with no core (a toothed
+    /// core reads as a saw), denser and wider from one to the next. Empty
+    /// for other leaves, whose card is taken from `geometry`.
+    pub tufts: Vec<meshes::Geometry>,
     /// How much longer on screen copies keep drawing the card (see
     /// `FoliageCard::reach`).
     pub card_reach: f32,
@@ -2900,7 +2899,7 @@ pub fn foliage_templates(recipe: &Recipe, poses: &[Pose]) -> Result<Vec<FoliageT
         let model = by_length[by_length.len() / 2];
         let pose = &poses[model];
         let base = pose.at(0.);
-        let leaf_of = |recipe: &Recipe, detail: Option<Detail>| -> Result<meshes::Geometry> {
+            let leaf = |detail: Option<Detail>| -> Result<meshes::Geometry> {
             let mut b = Builder::new();
             lamina(&mut b, pose, model, recipe, detail)?;
             Ok(meshes::Geometry {
@@ -2914,7 +2913,6 @@ pub fn foliage_templates(recipe: &Recipe, poses: &[Pose]) -> Result<Vec<FoliageT
                 material_edge: None,
             })
         };
-        let leaf = |detail: Option<Detail>| leaf_of(recipe, detail);
         let geometry = leaf(None)?;
         if geometry.triangles.is_empty() {
             continue;
@@ -2922,23 +2920,43 @@ pub fn foliage_templates(recipe: &Recipe, poses: &[Pose]) -> Result<Vec<FoliageT
         // A tolerance far under a needle's width keeps every needle and
         // adds the core generated levels draw.
         let distant = leaf(Some(Detail { tolerance: 1e-4, flexible_segments: 0 }))?;
+        // Needle shoots: tufts of needles of growing density and width, for
+        // the caller to pick the first that covers as much as the distant
+        // shoot. Copies draw the chosen tuft as their geometry up close and
+        // as their card farther out, so a shoot is as full near as far.
         let mut card_reach = 1.;
-        let card = {
-            let mut bare = recipe.clone();
-            if let Shape::Blade { outline: Outline::Needles { core, spacing_m, per_fascicle, .. }, .. } =
-                &mut Arc::make_mut(&mut bare.source).organs[pose.source].shape
-            {
-                // A shoot's core stands for needles its geometry cannot
-                // afford; an image can: it draws them at that density.
-                if *core > 0. {
-                    *spacing_m /= (NEEDLE_CARD_DENSITY / f64::from(*per_fascicle)).max(1.);
+        let mut tufts = vec![];
+        if let Shape::Blade { outline: Outline::Needles { core, per_fascicle, .. }, .. } =
+            recipe.source.organs[pose.source].shape
+            && core > 0.
+        {
+            card_reach = NEEDLE_CARD_REACH;
+            let fascicle = f64::from(per_fascicle);
+            for (density, width) in NEEDLE_TUFTS {
+                let mut bare = recipe.clone();
+                if let Shape::Blade { outline: Outline::Needles { core, spacing_m, .. }, .. } =
+                    &mut Arc::make_mut(&mut bare.source).organs[pose.source].shape
+                {
+                    *core = 0.;
+                    *spacing_m /= (density / fascicle).max(1.);
                 }
-                *core = 0.;
-                card_reach = NEEDLE_CARD_REACH;
+                // Width in texels of the card's image, 128 along the shoot.
+                let mut wide = pose.clone();
+                wide.radius = pose.radius.max(0.5 * width * pose.length / 128.);
+                let mut b = Builder::new();
+                lamina(&mut b, &wide, model, &bare, None)?;
+                tufts.push(meshes::Geometry {
+                    positions: b
+                        .positions
+                        .iter()
+                        .map(|p| (base.local(DVec3::from_array(p.map(f64::from)) - base.p) / pose.length).as_vec3().to_array())
+                        .collect(),
+                    triangles: b.triangles,
+                    material_coordinates: None,
+                    material_edge: None,
+                });
             }
-            // Cards are 128 texels along the leaf; two texels per needle.
-            leaf_of(&bare, Some(Detail { tolerance: pose.length / 64., flexible_segments: 0 }))?
-        };
+        }
         let placements = members
             .iter()
             .map(|&i| {
@@ -2957,7 +2975,7 @@ pub fn foliage_templates(recipe: &Recipe, poses: &[Pose]) -> Result<Vec<FoliageT
                 ]
             })
             .collect();
-        out.push(FoliageTemplate { geometry, distant, card, card_reach, placements });
+        out.push(FoliageTemplate { geometry, distant, tufts, card_reach, placements });
     }
     Ok(out)
 }
