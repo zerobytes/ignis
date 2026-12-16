@@ -170,9 +170,18 @@ impl App {
         elapsed: f32,
         pilot: &mut Option<machine::Pilot>,
         keys: &BTreeSet<KeyCode>,
+        interactive_budget: bool,
     ) {
         if service.engine.playing {
-            *accumulator += elapsed;
+            // A deep cut can activate many water cells at once. Keep the
+            // original 60 Hz steps, but drop excess wall time under load
+            // instead of spending the next frame catching up again.
+            let start = interactive_budget.then(Instant::now);
+            *accumulator += if interactive_budget {
+                elapsed.min(2. * FIXED_DT)
+            } else {
+                elapsed
+            };
             while *accumulator >= FIXED_DT {
                 if let Some(pilot) = pilot
                     && let Err(e) = pilot.tick(service, keys)
@@ -187,10 +196,19 @@ impl App {
                     break;
                 }
                 *accumulator -= FIXED_DT;
+                if *accumulator >= FIXED_DT
+                    && start.is_some_and(|t| t.elapsed() >= Duration::from_millis(16))
+                {
+                    *accumulator %= FIXED_DT;
+                    break;
+                }
             }
         } else {
             *accumulator = 0.;
         }
+    }
+    fn interactive_budget(&self) -> bool {
+        !self.occluded && self.pilot.as_ref().is_some_and(machine::Pilot::has_flight_tool)
     }
     fn redraw(&mut self) -> anyhow::Result<()> {
         let now = Instant::now();
@@ -200,12 +218,14 @@ impl App {
         if !service.engine.playing {
             let _ = service.poll_network();
         }
+        let interactive = self.interactive_budget();
         Self::advance_clock(
             &mut service,
             &mut self.accumulator,
             elapsed,
             &mut self.pilot,
             &self.keys,
+            interactive,
         );
         if let Some(config) = &self.config {
             service
@@ -993,7 +1013,10 @@ impl ApplicationHandler for App {
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         let mut service = self.service.lock().unwrap();
         let _ = service.poll_network();
-        if self.occluded || self.last.elapsed() > Duration::from_millis(100) {
+        // A slow visible flight frame is already advancing in redraw.
+        if self.occluded
+            || (!self.interactive_budget() && self.last.elapsed() > Duration::from_millis(100))
+        {
             // No redraws arrive while the window is hidden (or the screen is
             // locked); time keeps running for agents driving the session.
             let now = Instant::now();
@@ -1005,6 +1028,7 @@ impl ApplicationHandler for App {
                 elapsed,
                 &mut self.pilot,
                 &self.keys,
+                false,
             );
         }
         let local_context = service.engine.player_view_context();

@@ -335,6 +335,9 @@ impl Pilot {
     pub fn zoom(&mut self, amount: f32) {
         self.zoom = (self.zoom * (-0.09 * amount).exp()).clamp(0.35, 2.2);
     }
+    pub(super) fn has_flight_tool(&self) -> bool {
+        self.iris.is_some()
+    }
     pub fn render_size(&self, width: u32, height: u32) -> (u32, u32) {
         let w = self.profile.render_width.unwrap_or(width).min(width);
         (
