@@ -4,18 +4,23 @@ Data: 16 de dezembro de 2026, contra o main em `65797f89` (programas versão 22,
 versão 5). Substitui a comparação de 9 de dezembro em
 [ability-use-cases-vs-ignis.md](ability-use-cases-vs-ignis.md), que é anterior aos Marcos 5 a 24.
 
+**Atualização no mesmo dia, contra `f61c204a` (programas versão 29).** Os Marcos 28 a 33 (PRs
+#127 e #129 a #133) fecharam 16 casos C. A contagem passou de A 63, B 2, C 29, D 6 para
+**A 79, B 2, C 13, D 6**. As linhas abaixo já estão com a classe nova; o que mudou está em
+[Fechado desde a primeira contagem](#fechado-desde-a-primeira-contagem).
+
 **Resposta curta: quase.**
 
-- Dos 100 casos de uso de [ability-use-cases.md](ability-use-cases.md), 63 se fazem hoje só com
+- Dos 100 casos de uso de [ability-use-cases.md](ability-use-cases.md), 79 se fazem hoje só com
   dados (programas, influência e cena) e 2 com uma extensão Rust do jogo.
-- Faltam peças da engine em 29. Desses, 19 são pequenos (até um dia cada).
+- Faltam peças da engine em 13. Seis deles são o movimento do próprio jogador, que outra frente
+  está tratando.
 - Os 6 restantes dependem de outra frente: animação, personagens, câmera, UI ou render.
-- O núcleo de RPG, MOBA, sobrevivência, ambiente e tiro está coberto.
-- As maiores lacunas estão em quatro lugares:
-  - o movimento do próprio jogador (pulo, parede, escalar);
-  - ameaça e provocação;
-  - veículos dirigíveis;
-  - compensação de latência para tiro em rede.
+- O núcleo de RPG, MMO de raides, MOBA, sobrevivência, ambiente, furtividade e tiro, inclusive em
+  rede, está coberto. Veículos de qualquer tipo também.
+- As maiores lacunas agora estão em dois lugares:
+  - o movimento do próprio jogador (pulo, parede, escalar, voo);
+  - projéteis especiais (aceleração, espoleta pela carga, virar item ao parar).
 
 ## Classes
 
@@ -30,20 +35,19 @@ versão 5). Substitui a comparação de 9 de dezembro em
 
 | Gênero | Casos | A | B | C | D |
 |---|---|---|---|---|---|
-| 1.1 Tiro | 17 | 10 | 0 | 7 | 0 |
-| 1.2 MMO e RPG | 30 | 22 | 0 | 6 | 2 |
-| 1.3 Ação e corpo a corpo | 13 | 6 | 0 | 5 | 2 |
+| 1.1 Tiro | 17 | 14 | 0 | 3 | 0 |
+| 1.2 MMO e RPG | 30 | 28 | 0 | 0 | 2 |
+| 1.3 Ação e corpo a corpo | 13 | 9 | 0 | 2 | 2 |
 | 1.4 Movimento e plataforma | 7 | 1 | 0 | 6 | 0 |
-| 1.5 Sobrevivência e criação | 9 | 6 | 1 | 2 | 0 |
+| 1.5 Sobrevivência e criação | 9 | 7 | 1 | 1 | 0 |
 | 1.6 Esportes e corrida | 5 | 3 | 1 | 1 | 0 |
-| 1.7 Heróis e MOBA | 8 | 7 | 0 | 1 | 0 |
-| 1.8 Furtividade e terror | 5 | 2 | 0 | 1 | 2 |
+| 1.7 Heróis e MOBA | 8 | 8 | 0 | 0 | 0 |
+| 1.8 Furtividade e terror | 5 | 3 | 0 | 0 | 2 |
 | 1.9 Natureza e ambiente | 6 | 6 | 0 | 0 | 0 |
-| **Total** | **100** | **63** | **2** | **29** | **6** |
+| **Total** | **100** | **79** | **2** | **13** | **6** |
 
-Dos 29 casos C, 19 precisam de uma peça pequena (até um dia cada) e 10 de uma peça média ou
-grande. Toda peça C também pode ser escrita por um jogo como extensão (B). A classe C diz que a
-peça é genérica e deveria morar na engine.
+Na primeira contagem (`65797f89`) eram A 63, B 2, C 29, D 6. Toda peça C também pode ser escrita
+por um jogo como extensão (B). A classe C diz que a peça é genérica e deveria morar na engine.
 
 ## Provas pelo MCP
 
@@ -70,9 +74,9 @@ outra leitura. Fica anotado na lista abaixo.
 |---|---|---|
 | T1 rifle automático | A | `channel {pulse_ticks}` para a cadência, barras `pente` e `municao`, `transfer` na recarga, status que bloqueia a tag dos tiros, `requires.bars` para recarga tática ou vazia |
 | T2 hitscan e balístico | A | Portador `ray`; `body` com template `point`, gravidade e arrasto (850 m/s provado) |
-| T3 dispersão e recuo | C | Recuo, `kick` e `scatter` crescendo com os tiros existem. Falta um valor que leia a velocidade do atirador, para abrir a dispersão andando |
+| T3 dispersão e recuo | A | Recuo, `kick` e `scatter` crescendo com os tiros; o valor `caster_speed` (versão 24) abre a dispersão andando |
 | T4 espingarda | A | `count` e `spread_degrees` no `body` |
-| T5 penetração por material | C | `pierce` atravessa atores, não superfícies. Falta atravessar geometria com perda por material |
+| T5 penetração por material | A | Raio com `penetration {power}` (versão 27): cada acerto custa densidade × espessura, e o dano cai com a força que sobra (`penetration`) |
 | T6 dano por parte do corpo e queda | A | `curve(hit_height)`, `curve(caster_distance)` e o fator `zone` da influência. Em personagens com esqueleto, as zonas por osso dependem da animação (D) |
 | T7 mira (ADS) | A | `toggle` que renova um status com `mira` e `speed_multiplier`. O FOV é da câmera do cliente |
 | T8 sniper com respiração | A | Status empilhável por pulso de `toggle` soma o balanço; segurar a respiração é um status que o zera |
@@ -81,10 +85,10 @@ outra leitura. Fica anotado na lista abaixo.
 | T11 lança-foguetes | C | Queda da explosão e empurrão existem. Falta aceleração do projétil |
 | T12 lança-chamas | A | `channel`, consulta `cone` por pulso, custo por pulso |
 | T13 mina e claymore | A | `volume` com `trap {arm_checks}`; claymore com forma `cone` na direção |
-| T14 faca e morte por trás | C | O golpe existe. Falta saber se o atacante está atrás do alvo (ângulo relativo) |
+| T14 faca e morte por trás | A | `curve(facing_angle)` (versão 24): 0 de frente, 180 pelas costas |
 | T15 ataque aéreo | A | Ponto marcado, `volume` com pulsos e atraso |
 | T16 drone e torreta | A | `summon` de template com objetivos `use_program` e `order` |
-| T17 escudo balístico | C | `defense block` existe, mas sem direção: falta "só de frente" |
+| T17 escudo balístico | A | `defense` com arco (versão 24): só de frente |
 
 ### 1.2 MMO e RPG
 
@@ -94,16 +98,16 @@ outra leitura. Fica anotado na lista abaixo.
 | R2 curas | A | Alvo, consulta `allied`, `chain {falloff}` |
 | R3 HoT, DoT, escudos | A | `pulse` de status, `layers` da influência, barra de escudo com `rate` (provado) |
 | R4 buffs e debuffs | A | `modifiers` por pilha, recepção `scale` e `vulnerable` |
-| R5 controle | C | Atordoar, silenciar, enraizar, lentidão, cegueira, desarmar e sono que quebra com dano existem. Falta medo: forçar a fuga do alvo |
-| R6 provocação e ameaça | C | Falta uma tabela de ameaça e um efeito que force o alvo de um NPC |
-| R7 dissipar, purificar, roubar | C | `dispel {tags, max}` existe. Falta roubar: mover o status para o lançador |
+| R5 controle | A | Atordoar, silenciar, enraizar, lentidão, cegueira, desarmar, sono que quebra com dano e medo (`flee`, versão 25) |
+| R6 provocação e ameaça | A | `threat` por NPC e efeito `taunt` (versão 26), provados com o chefe da raide |
+| R7 dissipar, purificar, roubar | A | `dispel {tags, max}` e `steal` (versão 25) |
 | R8 canalização interrompível | A | `cast_movement interrupt`; reação `received` com `interrupt` no próprio lançador |
 | R9 carregar e soltar | A | `hold` e o contexto `charge` |
 | R10 alternável com custo | A | `toggle {pulse_ticks}` com custo na fase `pulse` |
 | R11 recarga global, por tag, cargas | A | `cooldown {global_ticks, tags}`, `charges` |
 | R12 pontos de combo | A | Status empilhável, atributo, `dispel` (provado) |
 | R13 recurso secundário | A | Reação `received` que soma numa barra; `rate` rápida; várias barras |
-| R14 custo em vida, escudo, lacaio | C | Vida e escudo como custo existem. Falta selecionar as próprias invocações (sacrificar um lacaio) |
+| R14 custo em vida, escudo, lacaio | A | Vida e escudo como custo; o filtro das próprias invocações (versão 25) escolhe o lacaio a sacrificar |
 | R15 roubo de vida e de mana | A | Estágio `after` com `previous` (provado); componente com `bar` fixa para drenar mana |
 | R16 proc | A | Reação `dealt {chance}` |
 | R17 crítico, esquiva, bloqueio, aparo, resistência | A | Valor `chance`, `defense` (`evade`, `block`, `parry`), recepção `resist`. Uma esquiva passiva por sorteio seria uma operação de recepção `custom` |
@@ -116,10 +120,10 @@ outra leitura. Fica anotado na lista abaixo.
 | R24 montaria | A | `ride {steer}`; reação `received` com `release` |
 | R25 passivas | A | `passive`, `reaction`. Regenerar fora de combate: reação `received` aplica um status "em combate", e a passiva exige `without_tags` |
 | R26 talentos | A | `patches` |
-| R27 resetar recarga de outra | C | Falta um efeito que altere recargas |
+| R27 resetar recarga de outra | A | Efeito `cooldown {programs, change_ticks}` (versão 25) |
 | R28 imunidade | A | `immune_tags` |
 | R29 formas de área | A | Esfera, cone, anel, linha, caixa, cápsula |
-| R30 execução abaixo de 20% | C | Falta um valor ou requisito que leia a vida do alvo (o `requires.bars` é do lançador) |
+| R30 execução abaixo de 20% | A | `target_health` como valor e filtro de vida (versão 24) |
 
 ### 1.3 Ação e corpo a corpo
 
@@ -128,10 +132,10 @@ outra leitura. Fica anotado na lista abaixo.
 | M1 varredura da lâmina | D | `sweep` com janela em ticks e acerto único. A janela vir dos eventos do clipe depende da animação |
 | M2 combo de 3 golpes | A | `combo {window_ticks, steps}` |
 | M3 pesado, em salto, correndo | C | O pesado é `hold`. Falta o pulo do jogador e uma condição de corrida |
-| M4 bloqueio, aparo, contra-ataque | C | `block`, `parry`, `riposte_status` e postura existem. Falta o bloqueio só frontal |
+| M4 bloqueio, aparo, contra-ataque | A | `block`, `parry`, `riposte_status`, postura e o arco de defesa (versão 24) para o bloqueio só frontal |
 | M5 esquiva com i-frames | A | `defense evade` e `displace dash` |
-| M6 empurra, derruba, levanta, puxa | C | Empurrar, puxar e derrubar existem. Falta lançar para cima (juggle) |
-| M7 agarrar e arremessar | C | `grab` pega objetos da mecânica, não atores |
+| M6 empurra, derruba, levanta, puxa | A | Empurrar, puxar, derrubar e lançar para cima com `throw {pitch_degrees}` nos alvos (versão 28) |
+| M7 agarrar e arremessar | A | `carry` e `throw` (versão 28) em atores vivos ou mortos; `grab` continua para objetos da mecânica |
 | M8 corrente com lâmina | A | `body {rope}` ou `assembly {tether}`, `reel`, `pull` |
 | M9 arma que volta | A | `return_after_ticks` |
 | M10 postura e stagger | A | Barra de postura, `block.posture`, reação `bar_zeroed` |
@@ -161,7 +165,7 @@ outra leitura. Fica anotado na lista abaixo.
 | S4 comer e beber | A | `cast`, `consumes`, `pulse`, `requires.bars` |
 | S5 craftar | A | `cast` interrompível, `consumes`, `give` |
 | S6 fogueira e tocha | A | Campo com status. A luz é render |
-| S7 domar | C | Canal e chance existem. Falta mudar a facção ou o dono do alvo |
+| S7 domar | A | Canal, chance e o efeito `tame` (versão 25): o NPC vira invocação do lançador |
 | S8 plantar e regar | B | O crescimento é regra de jogo: sistema de extensão com barras da influência |
 | S9 flechas recuperáveis | C | Falta o projétil virar item solto ao parar |
 
@@ -171,7 +175,7 @@ outra leitura. Fica anotado na lista abaixo.
 |---|---|---|
 | E1 chutar a bola | A | `hold`, `impulse` com força pela `charge` |
 | E2 passe, cabeceio, carrinho | A | Impulso na direção do aliado; carrinho é `dash` mais status |
-| E3 turbo do carro | C | Carros existem como Assemblies com motor. Falta o jogador dirigir |
+| E3 turbo do carro | C | Dirigir existe (`vehicles`, versão 29: carro de rodas com motorista). Falta o turbo: um efeito que acelere o veículo (impulso num corpo da mecânica ou multiplicador do acelerador) |
 | E4 itens de corrida | B | Armadilha e escudo são A. Seguir a pista é um portador `custom` |
 | E5 arremesso de basquete | A | `body` em arco com `pitch_degrees`, `chance` |
 
@@ -183,7 +187,7 @@ outra leitura. Fica anotado na lista abaixo.
 | H2 recast | A | `recast {window_ticks, max_recasts}` |
 | H3 muro | A | `body {fixed: true}` |
 | H4 ricochete e perfuração | A | `bounce`, `pierce` |
-| H5 habilidade global | C | Consulta grande existe, mas com teto de 32 alvos |
+| H5 habilidade global | A | Consulta grande com até 255 alvos (versão 24) |
 | H6 marca consumida | A | `filter.status`, `dispel` |
 | H7 raio em cadeia | A | `chain` |
 | H8 investida arrastando | A | `dash` do lançador com `aura` que desloca os alvos |
@@ -192,7 +196,7 @@ outra leitura. Fica anotado na lista abaixo.
 
 | Caso | Classe | Peças ou o que falta |
 |---|---|---|
-| F1 invisível e disfarce | C | Invisível (`seen_range`) que sai ao atacar (reação `dealt`) existe. Falta o disfarce: mudar a facção percebida |
+| F1 invisível e disfarce | A | Invisível (`seen_range`) que sai ao atacar, e disfarce como status de facção (versão 25) |
 | F2 distração | A | Corpo lançado com `impact_stimulus` de som |
 | F3 visão térmica e marcar | D | Marcar através de paredes é A (`mark`). A visão térmica é render |
 | F4 lanterna com bateria | A | `toggle` com custo por pulso e estímulo de visão. A luz é render |
@@ -223,9 +227,9 @@ Mecânicas descritas de forma genérica, sem nomes nem conteúdo de jogos.
 | Recuo que sobe a câmera e dispersão | A |
 | Mira com zoom | A (jogo); D (FOV) |
 | Granadas de arco com espoleta e fumaça | A; cozinhar é C |
-| Recompensa por sequência de abates | C (falta a reação "ao matar") |
-| Acertos de raio coerentes com o que o cliente viu (compensação de latência) | C |
-| Atravessar paredes finas | C |
+| Recompensa por sequência de abates | A (reação `kill`, versão 24) |
+| Acertos de raio coerentes com o que o cliente viu (compensação de latência) | A (versão 27, protocolo 17) |
+| Atravessar paredes finas | A (penetração por densidade, versão 27) |
 
 ### MMO de raides
 
@@ -236,9 +240,9 @@ Mecânicas descritas de forma genérica, sem nomes nem conteúdo de jogos.
 | Curas em alvo, em área e em cadeia | A |
 | Talentos que alteram habilidades | A |
 | Lacaios com IA | A |
-| Ameaça e provocação do tanque | C |
-| Execução abaixo de uma fração de vida | C |
-| Lançamento empurrado por dano (atraso no cast) | C |
+| Ameaça e provocação do tanque | A (versão 26) |
+| Execução abaixo de uma fração de vida | A (versão 24) |
+| Lançamento empurrado por dano (atraso no cast) | A (versão 24) |
 | Áreas no chão com aviso e atraso | A |
 
 ### Furtividade com disfarces
@@ -249,9 +253,9 @@ Mecânicas descritas de forma genérica, sem nomes nem conteúdo de jogos.
 | Distração por som | A |
 | Invisibilidade, camuflagem, passos abafados | A |
 | Itens envenenados e acidentes empurrando de beiradas | A |
-| Disfarce que muda como os NPCs te classificam | C |
-| Carregar e esconder um corpo | C |
-| Golpe furtivo por trás | C |
+| Disfarce que muda como os NPCs te classificam | A (versão 25) |
+| Carregar e esconder um corpo | A (versão 28: corpos chamam atenção onde estão) |
+| Golpe furtivo por trás | A (versão 24) |
 | Misturar-se a uma multidão | C |
 
 ### Mundo aberto urbano
@@ -261,8 +265,8 @@ Mecânicas descritas de forma genérica, sem nomes nem conteúdo de jogos.
 | Armas, munição, recuo | A |
 | Planar com paraquedas, nadar | A |
 | Nível de procurado que traz reforços | B (listeners mais um sistema do jogo) |
-| Dirigir carros e roubar veículos | C |
-| Trânsito com IA | C |
+| Dirigir carros e roubar veículos | A (versão 29: `alight` no motorista, `board` no assento dele) |
+| Trânsito com IA | A (rota com motorista NPC que freia, versão 29) |
 | Pular, escalar, cobertura | C |
 | Ragdoll ao ser atingido | D |
 | Roda de armas e celular | D |
@@ -276,7 +280,7 @@ Mecânicas descritas de forma genérica, sem nomes nem conteúdo de jogos.
 | Postura que quebra | A |
 | Cura com cargas limitadas | A |
 | Ataque especial da arma | A |
-| Golpe por trás e bloqueio frontal | C |
+| Golpe por trás e bloqueio frontal | A (versão 24) |
 | Ataque mergulhando de cima | C |
 | Trava de alvo | D |
 
@@ -288,7 +292,7 @@ Mecânicas descritas de forma genérica, sem nomes nem conteúdo de jogos.
 | Torres e ondas de lacaios | A (`summon`, geradores) |
 | Ultimate e níveis que liberam talentos | A |
 | Teleporte canalizado para a base | A |
-| Ouro por último golpe | C (reação "ao matar") |
+| Ouro por último golpe | A (reação `kill`, versão 24) |
 | Névoa de guerra | C e D |
 
 ### Sobrevivência
@@ -298,7 +302,7 @@ Mecânicas descritas de forma genérica, sem nomes nem conteúdo de jogos.
 | Fome, sede, temperatura | A |
 | Coletar, craftar, construir na grade | A |
 | Fogueira, fumaça, fogo que se alastra | A |
-| Domar animais | C |
+| Domar animais | A (versão 25) |
 | Plantar e colher | B |
 | Durabilidade de ferramentas | C |
 
@@ -308,23 +312,27 @@ Em ordem sugerida, juntando os casos que a mesma peça resolve.
 
 | # | Peça | Casos | Estimativa |
 |---|---|---|---|
-| 1 | Ângulo relativo: valor ou filtro "por trás", "de frente", "olhando para o ponto" | T10, T14, T17, M4 | 1 dia |
-| 2 | Valores de estado: barra do alvo e do lançador em fração, velocidade do lançador; leitura do absorvido pelas camadas | R30, T3 | 0,5–1 dia |
-| 3 | Reações "ao matar" e "ao morrer" | sequências, último golpe, procs ao abater | 0,5–1 dia |
-| 4 | Efeitos de controle: alterar recargas, roubar status, mudar facção ou dono, medo; filtro das próprias invocações; teto de alvos maior | R5, R7, R14, R27, F1, S7, H5 | 2–3 dias |
-| 5 | Projéteis: aceleração, espoleta pela carga, virar item ao parar | T9, T11, S9 | 1–2 dias |
-| 6 | Ameaça e provocação | R6 | 2–3 dias |
-| 7 | Movimento do jogador: pulo, pulo duplo, dash aéreo, parede, escalar, voo vertical, lançar para cima | P1, P3, P5, M3, M6 | 5–8 dias, mais a animação |
-| 8 | Agarrar, carregar e arremessar atores | M7, esconder corpo | 2–3 dias |
-| 9 | Penetração por material | T5 | 1–2 dias |
-| 10 | Portal e mecanismos: teleporte a destino nomeado com velocidade; efeito que aciona motores e dobradiças | P6, P7 | 1–2 dias |
-| 11 | Estado por instância de item (durabilidade) | M13 | 1–2 dias |
-| 12 | Atraso do lançamento por dano | raides | 0,5 dia |
-| 13 | Compensação de latência no host para acertos de raio | tiro em rede | 3–5 dias |
-| 14 | Veículos dirigíveis pelo jogador e trânsito | E3, mundo aberto | 5–10 dias |
-| 15 | Tempo do ator: rebobinar, câmera lenta local | P4 | 3–5 dias |
+| 1 | Projéteis: aceleração, espoleta pela carga, virar item ao parar | T9, T11, S9 | 1–2 dias |
+| 2 | Clarão pelo ângulo até o ponto da explosão (o `facing_angle` mede até o lançador) | T10 | 0,5 dia |
+| 3 | Turbo: efeito que acelera um veículo | E3 | 0,5 dia |
+| 4 | Portal e mecanismos: teleporte a destino nomeado com velocidade; efeito que aciona motores e dobradiças | P6, P7 | 1–2 dias |
+| 5 | Estado por instância de item (durabilidade) | M13 | 1–2 dias |
+| 6 | Movimento do jogador (outra frente): pulo, pulo duplo, dash aéreo, parede, escalar, voo vertical | P1, P3, P5, M3 | 5–8 dias, mais a animação |
+| 7 | Tempo do ator: rebobinar, câmera lenta local | P4 | 3–5 dias |
+| 8 | Misturar-se a uma multidão (furtividade por gênero, fora dos 100 casos) | — | 1 dia |
 
-Os itens 1 a 6 fecham 19 dos 29 casos em cerca de 7 a 11 dias. Tudo junto dá de 28 a 49 dias.
+Os itens 1 a 5 fecham 8 dos 13 casos em cerca de 4 a 7 dias.
+
+## Fechado desde a primeira contagem
+
+| Marco (PR) | Versão | Peças | Casos |
+|---|---|---|---|
+| 28 (#127) | 24 | `facing_angle`, `target_health`, `caster_health`, `caster_speed`; filtros de ângulo e vida; até 255 alvos; reações `kill` e `death`; arcos de defesa; atraso do lançamento por dano | T3, T14, T17, R30, M4, H5, sequências de abates, último golpe, atraso no cast |
+| 29 (#129) | 25 | Medo, status de facção (disfarce, encanto), `steal`, `cooldown`, `tame`, filtro das próprias invocações | R5, R7, R14, R27, S7, F1 |
+| 30 (#130) | 26 | Tabelas de ameaça e `taunt` | R6 |
+| 31 (#131) | 27 | Compensação de atraso no host e penetração por densidade | T5, tiro em rede, paredes finas |
+| 32 (#132) | 28 | `carry`, `throw`, `who: carried`; corpos que chamam atenção | M6, M7, esconder corpo |
+| 33 (#133) | 29 | Veículos: assentos, motorista jogador ou NPC, rodas, direção, esteiras, rota que freia | Dirigir e roubar veículos, trânsito (E3 segue C pelo turbo) |
 
 ## O que depende de outras frentes (D)
 
