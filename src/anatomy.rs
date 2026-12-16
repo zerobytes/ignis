@@ -2,9 +2,12 @@
 //! reference frame (+Y up, -Z forward). Only the adapter knows scene assets.
 mod adapter;
 mod axial;
+mod head;
+pub use head::Head;
 mod limbs;
 mod motion;
 mod muscle;
+mod ribs;
 mod shape;
 pub(crate) use adapter::register;
 
@@ -64,6 +67,21 @@ pub struct Recipe {
     pub bone_girth: f32,
     #[schemars(range(min = 0.8, max = 1.2))]
     pub skull_scale: f32,
+    /// Shared human skull, jaw and facial attachment proportions.
+    #[serde(default)]
+    pub head: Head,
+    /// Thoracic width independent of shoulder separation.
+    #[serde(default = "unit_scale")]
+    #[schemars(range(min = 0.82, max = 1.18))]
+    pub rib_width: f32,
+    /// Lateral spread of the lower thoracic arch.
+    #[serde(default = "unit_scale")]
+    #[schemars(range(min = 0.80, max = 1.20))]
+    pub costal_flare: f32,
+    /// Iliac crest offset relative to the hip joints.
+    #[serde(default = "unit_scale")]
+    #[schemars(range(min = 0.85, max = 1.18))]
+    pub iliac_flare: f32,
     /// Humanoid hand lengths, girth and spacing relative to the wrist.
     #[serde(default = "unit_scale")]
     #[schemars(range(min = 0.9, max = 1.45))]
@@ -91,6 +109,10 @@ pub fn templates() -> [(&'static str, Recipe); 6] {
         thigh_share: 0.51,
         bone_girth: 0.95,
         skull_scale: 1.,
+        head: Head::default(),
+        rib_width: 1.,
+        costal_flare: 1.,
+        iliac_flare: 1.,
         hand_scale: 1.,
         arm_clearance: 0.,
         wings: None,
@@ -113,6 +135,10 @@ pub fn templates() -> [(&'static str, Recipe); 6] {
         thigh_share: 0.48,
         bone_girth: 1.,
         skull_scale: 1.,
+        head: Head::default(),
+        rib_width: 1.,
+        costal_flare: 1.,
+        iliac_flare: 1.,
         hand_scale: 1.,
         arm_clearance: 0.,
         wings: None,
@@ -195,6 +221,9 @@ impl Recipe {
             ("thigh_share", self.thigh_share, (0.42, 0.58)),
             ("bone_girth", self.bone_girth, (0.7, 1.4)),
             ("skull_scale", self.skull_scale, (0.8, 1.2)),
+            ("rib_width", self.rib_width, (0.82, 1.18)),
+            ("costal_flare", self.costal_flare, (0.80, 1.20)),
+            ("iliac_flare", self.iliac_flare, (0.85, 1.18)),
             ("hand_scale", self.hand_scale, (0.9, 1.45)),
             ("arm_clearance", self.arm_clearance, (0., 0.045)),
         ] {
@@ -204,6 +233,17 @@ impl Recipe {
                     self.plan
                 )));
             }
+        }
+        self.head.validate()?;
+        if self.plan != Plan::Humanoid
+            && (self.head != Head::default()
+                || self.rib_width != 1.
+                || self.costal_flare != 1.
+                || self.iliac_flare != 1.)
+        {
+            return Err(invalid(
+                "Head, rib and iliac proportions require a humanoid",
+            ));
         }
         if self.plan != Plan::Humanoid && (self.hand_scale != 1. || self.arm_clearance != 0.) {
             return Err(invalid("Hand scale and arm clearance require a humanoid"));
@@ -260,6 +300,7 @@ struct Phalanx {
 
 #[derive(Default)]
 struct Body {
+    ribs: [Vec<ribs::Rib>; 2],
     digits: Vec<Phalanx>,
     pivots: Vec<Pivot>,
     shape: Sculpture,

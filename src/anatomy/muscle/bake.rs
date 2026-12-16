@@ -69,7 +69,7 @@ impl CommandKind for Tool {
         body.refine_girdle(input.recipe.bone_girth);
         let settings = &input.settings;
         let scale = input.recipe.scale_m;
-        let mut atlas = body.atlas(settings.side, input.recipe.skull_scale);
+        let mut atlas = body.atlas(settings.side, &input.recipe);
         if settings.full_body {
             body.extend_atlas(&mut atlas, settings, &input.recipe);
             for bundle in &mut atlas {
@@ -344,6 +344,7 @@ impl Batch {
         let slope = edit
             .fibre_degrees
             .unwrap_or(match b.form {
+                Form::Parallel if b.interspace.is_some() => 32.,
                 Form::Pennate => 16.,
                 Form::Convergent => 7.,
                 _ => 0.,

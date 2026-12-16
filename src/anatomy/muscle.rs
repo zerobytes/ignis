@@ -322,6 +322,7 @@ struct Bundle {
     path: [Anchor; 4],
     across: Vec3,
     sheet: Option<architecture::Sheet>,
+    interspace: Option<[ribs::Rib; 2]>,
     radii: [f32; 2],
     peak: f32,
     tendons: [f32; 2],

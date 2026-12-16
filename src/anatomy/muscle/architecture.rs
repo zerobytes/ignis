@@ -59,6 +59,14 @@ impl Bundle {
         let hip = recipe.pelvis_ratio / 0.108;
         let key = self.id.rsplit_once('_')?.0;
         let (span, frame) = match key {
+            _ if self.interspace.is_some() => ([0.42, 0.98, 1., 0.98, 0.32], 1.),
+            "frontalis" => ([0.55, 0.91, 1., 1., 0.82], recipe.head.width),
+            "occipitalis" => ([0.73, 1., 1., 0.95, 0.68], recipe.head.width),
+            "temporalis" => ([0.61, 1., 0.94, 0.62, 0.18], recipe.head.depth),
+            "masseter" => ([0.88, 1., 1., 0.94, 0.73], recipe.head.depth),
+            "orbicularis_oculi_superior" | "orbicularis_oculi_inferior" => {
+                ([0.70, 1., 1., 1., 0.74], recipe.head.height)
+            }
             "latissimus" => ([0.61, 0.91, 1., 0.71, 0.10], (rib * height).sqrt()),
             "trap_upper" => ([0.20, 0.77, 1., 0.82, 0.23], 1.),
             "trap_middle" => ([0.96, 1., 0.80, 0.52, 0.18], 1.),

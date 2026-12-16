@@ -29,6 +29,7 @@ impl Atlas<'_> {
             path,
             across,
             sheet: None,
+            interspace: None,
             radii,
             peak,
             tendons,
@@ -95,14 +96,34 @@ impl Body {
                 side: s,
                 zone: "abdomen",
             };
-            self.core(&mut atlas, leg, arm, settings);
+            self.core(&mut atlas, leg, arm, settings, recipe);
+            self.intercostals(&mut atlas);
             self.leg(&mut atlas, leg);
             self.hand(&mut atlas, arm, recipe.hand_scale);
-            self.face(&mut atlas, recipe.skull_scale);
+            self.face(&mut atlas, recipe);
         }
     }
 
-    fn core(&self, a: &mut Atlas, leg: &Support, arm: &Arm, settings: &Settings) {
+    fn intercostals(&self, a: &mut Atlas) {
+        a.zone = "intercostal";
+        for (i, pair) in self.ribs[usize::from(a.side < 0.)].windows(2).enumerate() {
+            let space = [pair[0], pair[1]];
+            let path = [0., 1. / 3., 2. / 3., 1.]
+                .map(|t| anchor(pair[0].joint, ribs::interspace(space, t)));
+            a.add(
+                &format!("intercostal_{:02}", i + 1),
+                Parallel,
+                path,
+                Vec3::Y,
+                [0.0069, 0.0024],
+                0.50,
+                [0.045, 0.045],
+            );
+            a.out.last_mut().unwrap().interspace = Some(space);
+        }
+    }
+
+    fn core(&self, a: &mut Atlas, leg: &Support, arm: &Arm, settings: &Settings, recipe: &Recipe) {
         let x = Vec3::X * a.side;
         let y = Vec3::Y;
         let z = Vec3::Z;
@@ -111,6 +132,8 @@ impl Body {
         let half = hip.x.abs();
         let rib = self.at(arm.upper).x.abs();
         let wide = settings.wall_span(half, rib);
+        let iliac = half * recipe.iliac_flare;
+        let cage = &self.ribs[usize::from(a.side < 0.)];
         let lumbar = self.landmark("spine_03");
         let low = self.landmark("spine_06");
         let high = self.landmark("spine_10");
@@ -151,26 +174,23 @@ impl Body {
             ("oblique_external_middle", 0.5),
             ("oblique_external_upper", 1.),
         ] {
+            let origin = cage[9 - (u * 4.) as usize];
+            let start = origin.at(0.59 + 0.125 * u) + x * 0.003 - z * 0.003;
             a.add(
                 id,
                 Pennate,
                 [
-                    p(
-                        high,
-                        rib * (0.78 - 0.16 * u),
-                        0.682 + 0.025 * u,
-                        -0.022 - 0.030 * u,
-                    ),
-                    p(low, wide * 1.03, 0.658 + 0.013 * u, -0.042 - 0.039 * u),
+                    anchor(origin.joint, start),
+                    anchor(low, start + vec3(a.side * 0.001, -0.024, -0.017)),
                     p(
                         lumbar,
-                        wide * (0.99 - 0.38 * u),
+                        wide * (1.04 - 0.36 * u),
                         mid - 0.025,
-                        -0.037 - 0.023 * u,
+                        -0.037 - 0.028 * u,
                     ),
                     p(
                         sac,
-                        half * (1.30 - 0.56 * u),
+                        iliac * (1.22 - 0.56 * u),
                         h + 0.043 - 0.048 * u,
                         -0.005 - 0.053 * u,
                     ),
@@ -185,7 +205,7 @@ impl Body {
             "oblique_internal",
             Convergent,
             [
-                p(sac, half * 1.4, h + 0.044, 0.006),
+                p(sac, iliac * 1.4, h + 0.044, 0.006),
                 p(lumbar, wide * 0.91, mid, -0.032),
                 p(low, wide * 0.7, 0.637, -0.066),
                 p(high, 0.039, 0.695, -0.058),
@@ -261,8 +281,8 @@ impl Body {
             "gluteus_medius",
             Convergent,
             [
-                p(sac, half * 1.10, h + 0.062, 0.033),
-                p(sac, half * 1.57, h + 0.058, 0.032),
+                p(sac, iliac * 1.10, h + 0.062, 0.033),
+                p(sac, iliac * 1.48, h + 0.058, 0.032),
                 thigh(0.01, 0.034, 0.015),
                 thigh(0.14, 0.022, 0.001),
             ],
@@ -648,13 +668,19 @@ impl Body {
         }
     }
 
-    fn face(&self, a: &mut Atlas, scale: f32) {
+    fn face(&self, a: &mut Atlas, recipe: &Recipe) {
+        let scale = recipe.skull_scale;
         let x = Vec3::X * a.side;
         let y = Vec3::Y;
         let z = Vec3::Z;
         let skull = self.landmark("skull");
         let jaw = self.landmark("mandible");
-        let pt = |j, dx, dy, dz| anchor(j, self.at(skull) + (x * dx + y * dy + z * dz) * scale);
+        let pt = |j, dx, dy, dz| {
+            anchor(
+                j,
+                self.at(skull) + recipe.head.map(x * dx + y * dy + z * dz) * scale,
+            )
+        };
         let p = |dx, dy, dz| pt(skull, dx, dy, dz);
         let q = |dx, dy, dz| pt(jaw, dx, dy, dz);
         let t = [0.06, 0.08];
@@ -697,40 +723,40 @@ impl Body {
             "masseter",
             Pennate,
             [
-                p(0.035, 0.006, -0.032),
-                p(0.043, -0.005, -0.024),
-                q(0.036, -0.021, -0.021),
+                p(0.037, 0.005, -0.031),
+                p(0.041, -0.005, -0.030),
+                q(0.036, -0.021, -0.027),
                 q(0.029, -0.028, -0.019),
             ],
             z,
-            0.011,
-            0.005,
+            0.013,
+            0.0048,
         );
         muscle(
             "temporalis",
             Convergent,
             [
-                p(0.035, 0.060, -0.002),
-                p(0.053, 0.044, -0.009),
-                p(0.048, 0.013, -0.015),
+                p(0.039, 0.064, 0.006),
+                p(0.049, 0.048, 0.008),
+                p(0.044, 0.016, -0.014),
                 q(0.032, -0.007, -0.024),
             ],
             z,
-            0.020,
-            0.005,
+            0.024,
+            0.004,
         );
         muscle(
             "frontalis",
             Parallel,
             [
-                p(0.016, 0.071, -0.031),
-                p(0.016, 0.057, -0.054),
-                p(0.016, 0.044, -0.060),
-                p(0.016, 0.031, -0.058),
+                p(0.012, 0.074, -0.034),
+                p(0.014, 0.061, -0.050),
+                p(0.016, 0.043, -0.053),
+                p(0.017, 0.030, -0.052),
             ],
-            x,
-            0.014,
-            0.003,
+            x + z * 0.50,
+            0.016,
+            0.0026,
         );
         muscle(
             "zygomaticus",
@@ -771,19 +797,71 @@ impl Body {
             0.0055,
             0.003,
         );
+        muscle(
+            "occipitalis",
+            Parallel,
+            [
+                p(0.019, 0.010, 0.041),
+                p(0.021, 0.023, 0.048),
+                p(0.020, 0.041, 0.054),
+                p(0.018, 0.057, 0.051),
+            ],
+            x - z * 0.53,
+            0.016,
+            0.0024,
+        );
+        muscle(
+            "levator_labii",
+            Parallel,
+            [
+                p(0.015, 0.005, -0.057),
+                p(0.012, -0.004, -0.063),
+                p(0.010, -0.010, -0.065),
+                p(0.010, -0.016, -0.064),
+            ],
+            x,
+            0.0047,
+            0.0023,
+        );
+        muscle(
+            "nasalis",
+            Convergent,
+            [
+                p(0.013, -0.009, -0.058),
+                p(0.011, -0.005, -0.067),
+                p(0.005, 0.002, -0.067),
+                p(0.0007, 0.006, -0.064),
+            ],
+            y,
+            0.0042,
+            0.002,
+        );
+        muscle(
+            "depressor_anguli",
+            Convergent,
+            [
+                q(0.018, -0.033, -0.046),
+                q(0.018, -0.029, -0.055),
+                q(0.017, -0.023, -0.057),
+                q(0.015, -0.020, -0.058),
+            ],
+            x,
+            0.007,
+            0.0024,
+        );
         for (id, d) in [("superior", 1.), ("inferior", -1.)] {
             muscle(
                 &format!("orbicularis_oculi_{id}"),
                 Parallel,
                 [
-                    p(0.004, 0.018, -0.062),
-                    p(0.009, 0.018 + 0.017 * d, -0.064),
-                    p(0.026, 0.018 + 0.018 * d, -0.056),
-                    p(0.034, 0.017, -0.044),
+                    p(0.003, 0.018, -0.059),
+                    p(0.009, 0.018 + 0.018 * d, -0.060),
+                    p(0.026, 0.018 + 0.019 * d, -0.052),
+                    p(0.034, 0.017, -0.036),
                 ],
                 y,
-                0.0038,
-                0.0023,
+                0.0045,
+                0.0018,
             );
             let lip = if d > 0. { skull } else { jaw };
             muscle(

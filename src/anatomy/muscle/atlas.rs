@@ -4,7 +4,7 @@ use super::*;
 use Form::*;
 
 impl Body {
-    pub(super) fn atlas(&self, side: Side, skull_scale: f32) -> Vec<Bundle> {
+    pub(super) fn atlas(&self, side: Side, recipe: &Recipe) -> Vec<Bundle> {
         let mut all = vec![];
         let skull = self
             .pivots
@@ -49,6 +49,7 @@ impl Body {
                     path,
                     across,
                     sheet: None,
+                    interspace: None,
                     radii,
                     peak,
                     tendons,
@@ -103,25 +104,30 @@ impl Body {
                 [0.05, 0.08],
                 0.,
             );
-            for (id, v) in [
-                ("serratus_upper", 0.744),
-                ("serratus_middle", 0.724),
-                ("serratus_lower", 0.704),
+            // Interlocking slips leave the anterolateral rib cage for
+            // the medial scapular border. Their origins follow rib flare.
+            let ribs = &self.ribs[usize::from(s < 0.)];
+            for (id, n, t) in [
+                ("serratus_upper", 5, 0.63),
+                ("serratus_middle", 6, 0.66),
+                ("serratus_lower", 7, 0.69),
             ] {
+                let rib = ribs[n - 1];
+                let end = 0.778 - 0.012 * (n - 5) as f32;
                 add(
                     id,
                     "thorax",
                     Parallel,
                     [
-                        trunk(0.69, v, -0.043),
-                        trunk(0.94, v - 0.017, -0.014),
-                        trunk(0.94, v + 0.003, 0.057),
-                        trunk(0.60, v + 0.024, 0.061),
+                        point(rib.joint, rib.at(t) + out * 0.002 + f * 0.002),
+                        point(rib.joint, rib.at(0.53) + out * 0.018 + f * 0.006),
+                        point(rib.joint, rib.at(0.39) + out * 0.017 + Vec3::Z * 0.018),
+                        point(blade, vec3(s * breadth * 0.54, end, 0.061)),
                     ],
                     y,
-                    [0.011, 0.0058],
-                    0.5,
-                    [0.04, 0.04],
+                    [0.0088, 0.0042],
+                    0.43,
+                    [0.05, 0.07],
                     0.,
                 );
             }
@@ -130,7 +136,8 @@ impl Body {
             let head = |x, v, z| {
                 point(
                     skull,
-                    self.at(skull) + (out * x + y * v + Vec3::Z * z) * skull_scale,
+                    self.at(skull)
+                        + recipe.head.map(out * x + y * v + Vec3::Z * z) * recipe.skull_scale,
                 )
             };
             add(

@@ -56,6 +56,13 @@ impl Bundle {
         let arm = sample.xf[self.path[2].joint];
         let supported_tip = arm.transform_point3(self.path[3].p);
         let curve = |t: f32| {
+            if let Some(pair) = self.interspace {
+                // Thoracic joints currently move as a unit. Keep the two
+                // authored offsets exact at their respective attachments.
+                let xf = sample.xf[pair[0].joint];
+                let at = |s| xf.transform_point3(ribs::interspace(pair, s));
+                return at(t) + (a - at(0.)) * (1. - t).powi(3) + (d - at(1.)) * t.powi(3);
+            }
             // Keep the supported proximal path in the upper-arm frame.
             // Only the free part follows the distal bone around the elbow.
             let tip = if self.flexor {

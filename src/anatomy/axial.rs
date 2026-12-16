@@ -25,7 +25,7 @@ impl Body {
                     vec3(x, 0., 0.)
                 };
             let blade = if h {
-                vec3(x * 1.12, pelvis.y + 0.058, 0.016)
+                vec3(x * 1.12 * r.iliac_flare, pelvis.y + 0.058, 0.016)
             } else {
                 hip + vec3(0., 0.06, -0.08)
             };
@@ -152,40 +152,21 @@ impl Body {
                 w * 0.28,
                 Vec3::ZERO,
             );
-            if i > lumbar && !neck {
+            if i > lumbar && !neck && !h {
                 let arch = (u * std::f32::consts::PI).sin();
-                // Taper the floating ribs towards the lumbar column.
-                let width = r.shoulder_ratio
-                    * if h {
-                        0.236 + 0.204 * arch - 0.094 * u
-                    } else {
-                        0.30 + 0.18 * arch - 0.104 * u
-                    };
+                let width = r.shoulder_ratio * (0.30 + 0.18 * arch - 0.104 * u);
                 for s in [-1., 1.] {
                     let lateral = Vec3::X * width * s;
-                    let drop = if h {
-                        Vec3::NEG_Y * 0.032
-                    } else {
-                        Vec3::Z * 0.09
-                    };
-                    let depth = if h {
-                        0.094 + 0.021 * arch
-                    } else {
-                        0.28 + 0.13 * arch
-                    };
+                    let drop = Vec3::Z * 0.09;
+                    let depth = 0.28 + 0.13 * arch;
                     let middle = p + lateral - dorsal * depth * 0.46 + drop * 0.58;
-                    let end = if h {
-                        vec3(0., p.y - 0.026, -0.063 - 0.007 * arch)
+                    let end = vec3(0., 0.65 - 0.062 * arch, p.z + 0.032);
+                    let tip = if u < 0.34 {
+                        end + lateral * (0.82 - u * 2.1) + drop * 0.27
                     } else {
-                        vec3(0., 0.65 - 0.062 * arch, p.z + 0.032)
+                        end
                     };
-                    let tip = end
-                        + if u < 0.34 {
-                            lateral * (0.82 - u * 2.1) + drop * 0.27
-                        } else {
-                            Vec3::ZERO
-                        };
-                    let rad = if h { 0.0038 } else { 0.009 } * girth;
+                    let rad = 0.009 * girth;
                     self.shape.arch(
                         j,
                         [
@@ -209,11 +190,22 @@ impl Body {
                         0.64,
                     );
                 }
+            }
+            if i == lumbar + thoracic {
                 chest = j;
             }
             prev = j;
         }
         if h {
+            for side in [1., -1.] {
+                for n in 1..=12 {
+                    let rib = self.rib(r, n, side);
+                    let rad = 0.0036 * girth;
+                    self.shape.arch(rib.joint, rib.back, rad, 0.62);
+                    self.shape.arch(rib.joint, rib.front, rad, 0.64);
+                    self.ribs[usize::from(side < 0.)].push(rib);
+                }
+            }
             self.shape.shaft(
                 chest,
                 vec3(0., 0.702, -0.071),
@@ -244,6 +236,7 @@ impl Body {
         let head = self.joint("skull", Some(neck), base);
         let scale = r.skull_scale * if human { 1. } else { 1.82 };
         let p = |x, y, z| base + vec3(x, y, z) * scale;
+        let first = self.shape.positions.len();
         self.shape.cranium(head, base, scale, human);
         let jaw = self.joint("mandible", Some(head), p(0., 0., -0.014));
         let reach = if human { 0.061 } else { 0.146 };
@@ -313,6 +306,13 @@ impl Body {
                 );
                 self.shape.oval(jaw, p(x * 0.96, -0.024, z + 0.0013), tooth);
             }
+        }
+        if human && r.head != Head::default() {
+            let map = |p: Vec3| base + r.head.map((p - base) / scale) * scale;
+            for v in &mut self.shape.positions[first..] {
+                *v = map(Vec3::from(*v)).into();
+            }
+            self.pivots[jaw].p = map(self.at(jaw));
         }
     }
 }

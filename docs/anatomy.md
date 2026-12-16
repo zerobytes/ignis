@@ -71,6 +71,32 @@ of reference height, changing upper arm length and resting direction.
 Quadrupeds use the defaults. For complete body recipes see
 [body types](anatomy-muscles.md#body-types).
 
+## Humanoid shape
+
+The controls below are optional for a version 1 humanoid. A value of one
+is neutral except for projection, which defaults to zero. The global
+`skull_scale` acts on the whole head. The smaller shape controls are
+relative to that scaled head. Shoulder and hip ratios refer to the
+distance between joint pivots, independent of the outer contour.
+
+| Recipe field | Range | Effect |
+| --- | --- | --- |
+| `rib_width` | 0.82–1.18 | Width of the rib arcs relative to shoulder span |
+| `costal_flare` | 0.80–1.20 | Lateral spread concentrated on the lower ribs |
+| `iliac_flare` | 0.85–1.18 | Spread of the iliac crests and associated muscle origins |
+| `head.width` | 0.84–1.18 | Skull breadth |
+| `head.height` | 0.84–1.16 | Vault height above the neck pivot |
+| `head.depth` | 0.84–1.18 | Anterior and posterior skull depth |
+| `head.jaw_width` | 0.78–1.30 | Lower face width relative to skull width |
+| `head.jaw_height` | 0.80–1.25 | Lower face length |
+| `head.cheek_width` | 0.90–1.16 | Local cheekbone breadth |
+| `head.projection` | −0.006–0.012 | Forward displacement in stature units before skull scaling |
+
+For a complete example use `anatomy.templates` and select
+`physiques.female_athletic`. Its `recipe` also goes directly into the
+`recipe` field of `anatomy.compile`. The preset is one authored body.
+All proportions and region multipliers remain independent.
+
 ## Ownership
 
 The new generator lives in `src/anatomy.rs` and `src/anatomy/`. It consumes

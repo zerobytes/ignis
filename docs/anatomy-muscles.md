@@ -40,6 +40,7 @@ The original `templates` map still contains skeleton recipes.
 
 | Entry | Design |
 | --- | --- |
+| `female_athletic` | 1.68 m adult, narrower shoulder span, wider hip spacing, long femora and independently adjustable regional mass |
 | `gaunt` | Narrow skeleton, low muscle volume and very little subcutaneous padding |
 | `bodybuilder` | Heavy arms and thighs, broad shoulders, low padding and strong definition |
 | `orc` | Broad and deep torso, low hips, heavy forearms, large hands and a forward stance |
@@ -305,8 +306,9 @@ Use [the full-body recipe](../examples/anatomy-body.json) to opt into
 `settings.full_body`. The default upper atlas and its original names stay
 available. Use `detailed` to discover regions for volume control and named
 bundles for isolation. New regions are abdomen, lumbar, pelvis, thigh, leg,
-foot, hand, neck and face. The original neck columns retain their thorax
-region. The atlas includes grouped structures and tendon bands. Its counts
+foot, hand, neck and face. In the extended atlas the upper trapezius, splenius, levator scapulae
+and sternocleidomastoid use the neck region. In the upper atlas they retain
+their thorax region. The atlas includes grouped structures and tendon bands. Its counts
 describe geometry, with no claim of an exhaustive anatomical inventory.
 
 | Added pose control | Range in degrees |
@@ -336,6 +338,33 @@ interior controls. If necessary, both limits rise together to at most
 six times these values. Each candidate uses the original samples. These bounds apply
 to the sampled keys only. Broad compound motion can still exceed the
 scene's key limit. Isolate a side or request a smaller motion in that case.
+
+### Thoracic and cranial studies
+
+The complete bilateral atlas has 252 geometric bundles. This includes
+11 intercostal strips per side. Each follows the space between two
+consecutive rib curves, with shorter coverage near the floating ends.
+The long direction of a strip is the gap it fills. Oblique material grain
+suggests the fibre direction. A strip represents a compartment, without
+separate layers of intercostal fibres. The thoracic vertebrae currently
+move together. These controls do not simulate ventilation.
+
+Change `settings.regions.intercostal` for the entire group, or use
+`settings.edits.intercostal_08_left` for a single strip. The serratus
+and oblique attachments share rib coordinates with the skeletal compiler.
+Use `settings.only` for a cutaway with the skeleton, for example
+`["intercostal_07_left","intercostal_08_left","serratus_lower_left","oblique_external_upper_left"]`.
+The abdominal wall, pectorals and lats will obscure some arcs in a full view.
+The visibility of the costal margin through subcutaneous tissue remains a
+separate surface study.
+
+The facial atlas includes occipitalis, nasalis, levator labii and depressor
+anguli on both sides. `recipe.head` deforms bone and muscle landmarks in
+the same skull coordinates before jaw and neck rotations. The vault
+remains partially exposed. There are no eyes, skin, scalp sheet or
+expression rig in this dissection. See [head dimensions](anatomy.md#humanoid-shape).
+The full dissection with visible bones uses the scene allowance of 64
+clips. Isolate a subset or use a fresh scene when publishing another study.
 
 ### Surface study
 
