@@ -1140,10 +1140,13 @@ fn shade_surface(in: VertexOut, front: bool) -> ShadedSurface {
         // past the blades, so the field does not end where they thin out.
         let cover=globals.grass_far[1].z;
         if cover>0.0 {
-            let cell=vec2<i32>(floor(p.xz/0.11));
-            let grain=f32(meadow_hash(bitcast<u32>(cell.x)*0x27d4eb2fu^bitcast<u32>(cell.y)*0x165667b1u)&255u)/255.0;
-            // Single blades fade before they alias; the tuft scale stays.
-            let fine=mix(grain,0.5,smoothstep(12.0,45.0,length(rel)));
+            // Smooth grain at about a blade's spacing. Near the eye the real
+            // blades stand in front of it, and its cells would read as
+            // squares; far away single blades fade before they alias, and
+            // the tuft scale stays.
+            let grain=meadow_wave_noise(p.xz/0.14+vec2<f32>(3.0,11.0));
+            let d=length(rel);
+            let fine=mix(0.5,grain,smoothstep(6.0,14.0,d)*(1.0-smoothstep(25.0,60.0,d)));
             let tuft=meadow_wave_noise(p.xz/1.6+vec2<f32>(31.0,7.0));
             meadow*=mix(1.0,(0.42+0.36*fine)*(0.75+0.5*tuft),cover);
         }
