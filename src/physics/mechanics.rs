@@ -1699,6 +1699,9 @@ impl Simulation {
         let mut out = base.clone();
         let asset = |t: usize| format!("mechanics/{t}");
         for (t, template) in document.body_templates.iter().enumerate() {
+            if !template.visuals.is_empty() {
+                continue;
+            }
             let (geometry, shading) = template_geometry(template);
             out.assets.push(crate::meshes::Asset {
                 id: asset(t),
@@ -1714,16 +1717,24 @@ impl Simulation {
                 continue;
             };
             let r = body.rotation();
-            out.instances.push(crate::meshes::Instance {
-                id: format!("mechanics:{}", b.id),
-                asset: asset(b.template),
+            let template = &document.body_templates[b.template];
+            let mut push = |id, asset, color| out.instances.push(crate::meshes::Instance {
+                id,
+                asset,
                 position: v3(body.translation()).to_array(),
                 rotation: [r.i, r.j, r.k, r.w],
                 scale: 1.,
-                color: document.body_templates[b.template].color,
+                color,
                 playback: None,
                 attachment: None,
             });
+            if template.visuals.is_empty() {
+                push(format!("mechanics:{}", b.id), asset(b.template), template.color);
+            } else {
+                for (i, part) in template.visuals.iter().enumerate() {
+                    push(format!("mechanics/{i}:{}", b.id), part.asset.clone(), part.color);
+                }
+            }
         }
         Some(out)
     }

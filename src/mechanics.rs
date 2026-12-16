@@ -297,7 +297,17 @@ impl BodyTemplate {
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
 #[serde(deny_unknown_fields)]
+pub struct BodyVisual {
+    pub asset: String,
+    pub color: [f32; 3],
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
 pub struct BodyTemplate {
+    /// Rigid meshes in body-local coordinates, independent of contact geometry.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub visuals: Vec<BodyVisual>,
     pub id: String,
     #[serde(default)]
     pub tags: Vec<String>,
@@ -831,6 +841,17 @@ impl Document {
         }
         let mut template_ids = BTreeSet::new();
         for t in &self.body_templates {
+            if !t.visuals.is_empty() {
+                if scene.version < 161 || t.visuals.len() > 32 {
+                    return Err(invalid("Body visuals require scene161 and at most 32 meshes"));
+                }
+                for visual in &t.visuals {
+                    let asset = scene.meshes.asset(&visual.asset)?;
+                    if asset.rig.is_some() || !visual.color.iter().all(|v| bounded(*v, 0., 1.)) {
+                        return Err(invalid("Body visuals require rigid assets and colors in 0..1"));
+                    }
+                }
+            }
             if !label(&t.id)
                 || !template_ids.insert(t.id.as_str())
                 || !tags(&t.tags)
