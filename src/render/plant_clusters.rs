@@ -23,9 +23,11 @@ const WORKGROUP: u32 = 64;
 #[derive(Clone, Copy, Pod, Zeroable)]
 #[repr(C)]
 struct Vertex {
+    /// Position and rest x.
     a: [f32; 4],
-    b: [f32; 4],
-    c: [f32; 4],
+    /// Rest y and z, octahedral normal (two snorm16), projection weights
+    /// (unorm8 x, y, z).
+    b: [u32; 4],
 }
 #[derive(Clone, Copy, Pod, Zeroable)]
 #[repr(C)]
@@ -33,8 +35,13 @@ struct ClusterInfo {
     own: [f32; 4],
     parent: [f32; 4],
     errors: [f32; 2],
+    /// First packed triangle (three 8-bit corners into the cluster's
+    /// vertices) and triangle count.
     first: u32,
     count: u32,
+    /// First of the cluster's vertices in the vertex list.
+    vertices: u32,
+    pad: [u32; 3],
 }
 #[derive(Clone, Copy, PartialEq, Pod, Zeroable)]
 #[repr(C)]
@@ -96,6 +103,7 @@ pub(crate) struct State {
     select_layout: wgpu::BindGroupLayout,
     vertices: wgpu::Buffer,
     indices: wgpu::Buffer,
+    refs: wgpu::Buffer,
     clusters: wgpu::Buffer,
     plants: wgpu::Buffer,
     jobs: wgpu::Buffer,
@@ -164,6 +172,7 @@ impl State {
                 entry(2, vertex, storage(true)),
                 entry(3, vertex, storage(true)),
                 entry(4, vertex, storage(true)),
+                entry(5, vertex, storage(true)),
             ],
         });
         let compute = wgpu::ShaderStages::COMPUTE;
@@ -306,7 +315,8 @@ impl State {
             layout,
             select_layout,
             vertices: buffer(device, "plant cluster vertices", 64, storage_usage),
-            indices: buffer(device, "plant cluster indices", 64, storage_usage),
+            indices: buffer(device, "plant cluster triangles", 64, storage_usage),
+            refs: buffer(device, "plant cluster vertex lists", 64, storage_usage),
             clusters: buffer(device, "plant clusters", 64, storage_usage),
             plants: buffer(device, "plant cluster plants", 64, storage_usage),
             jobs: buffer(device, "plant cluster jobs", 64, storage_usage),
@@ -375,7 +385,9 @@ impl State {
         self.parts.clear();
         self.materials.clear();
         let mut vertices: Vec<Vertex> = vec![];
-        let mut indices: Vec<u32> = vec![];
+        // Packed cluster triangles and each cluster's vertex list.
+        let mut triangles: Vec<u32> = vec![];
+        let mut refs_list: Vec<u32> = vec![];
         let mut clusters: Vec<ClusterInfo> = vec![];
         let mut stats = Stats {
             packages: packs.len(),
@@ -408,40 +420,78 @@ impl State {
                         crate::mesh_normals::accumulate(&g.triangles, &g.positions, &mut normals);
                         let rest = g.material_coordinates.as_ref().unwrap_or(&g.positions);
                         let base = vertices.len() as u32;
+                        let pack_normal = |n: glam::Vec3| {
+                            let n = n / (n.x.abs() + n.y.abs() + n.z.abs()).max(1e-12);
+                            let (x, z) = if n.y >= 0. {
+                                (n.x, n.z)
+                            } else {
+                                (
+                                    (1. - n.z.abs()) * n.x.signum(),
+                                    (1. - n.x.abs()) * n.z.signum(),
+                                )
+                            };
+                            let q =
+                                |v: f32| ((v.clamp(-1., 1.) * 32767.).round() as i16) as u16 as u32;
+                            q(x) | (q(z) << 16)
+                        };
+                        let unorm = |v: f32| (v.clamp(0., 1.) * 255.).round() as u32;
                         vertices.extend((0..g.positions.len()).map(|i| {
-                            let (p, n, r, w) = (
-                                g.positions[i],
-                                normals[i].normalize_or(glam::Vec3::Y),
-                                rest[i],
-                                weights[i],
-                            );
+                            let (p, r, w) = (g.positions[i], rest[i], weights[i]);
                             Vertex {
                                 a: [p[0], p[1], p[2], r[0]],
-                                b: [n.x, n.y, n.z, r[1]],
-                                c: [r[2], w[0], w[1], w[2]],
+                                b: [
+                                    r[1].to_bits(),
+                                    r[2].to_bits(),
+                                    pack_normal(normals[i].normalize_or(glam::Vec3::Y)),
+                                    unorm(w[0]) | unorm(w[1]) << 8 | unorm(w[2]) << 16,
+                                ],
                             }
                         }));
-                        let first_index = indices.len() as u32 / 3;
-                        indices.extend(c.dag.triangles.iter().flatten().map(|v| v + base));
                         let start = clusters.len() as u32;
                         let finite = |e: f32| if e.is_finite() { e } else { f32::MAX };
-                        clusters.extend(c.dag.clusters.iter().map(|k| ClusterInfo {
-                            own: [
-                                k.own.center[0],
-                                k.own.center[1],
-                                k.own.center[2],
-                                k.own.radius,
-                            ],
-                            parent: [
-                                k.parent.center[0],
-                                k.parent.center[1],
-                                k.parent.center[2],
-                                k.parent.radius,
-                            ],
-                            errors: [finite(k.own.error), finite(k.parent.error)],
-                            first: first_index + k.first,
-                            count: k.count,
-                        }));
+                        let mut local: Vec<u32> = Vec::with_capacity(384);
+                        for k in &c.dag.clusters {
+                            local.clear();
+                            let first = triangles.len() as u32;
+                            let refs = refs_list.len() as u32;
+                            for t in
+                                &c.dag.triangles[k.first as usize..(k.first + k.count) as usize]
+                            {
+                                let mut packed = 0u32;
+                                for (corner, v) in t.iter().enumerate() {
+                                    let slot =
+                                        local.iter().position(|x| x == v).unwrap_or_else(|| {
+                                            local.push(*v);
+                                            local.len() - 1
+                                        });
+                                    packed |= (slot as u32) << (8 * corner);
+                                }
+                                triangles.push(packed);
+                            }
+                            if local.len() > 256 {
+                                return None;
+                            }
+                            refs_list.extend(local.iter().map(|v| v + base));
+                            clusters.push(ClusterInfo {
+                                own: [
+                                    k.own.center[0],
+                                    k.own.center[1],
+                                    k.own.center[2],
+                                    k.own.radius,
+                                ],
+                                parent: [
+                                    k.parent.center[0],
+                                    k.parent.center[1],
+                                    k.parent.center[2],
+                                    k.parent.radius,
+                                ],
+                                errors: [finite(k.own.error), finite(k.parent.error)],
+                                first,
+                                count: k.count,
+                                vertices: refs,
+                                pad: [0; 3],
+                            });
+                        }
                         stats.parts += 1;
                         stats.clusters += c.dag.clusters.len();
                         stats.source_triangles += g.triangles.len();
@@ -486,8 +536,13 @@ impl State {
         );
         upload(
             &mut self.indices,
-            "plant cluster indices",
-            bytemuck::cast_slice(&indices),
+            "plant cluster triangles",
+            bytemuck::cast_slice(&triangles),
+        );
+        upload(
+            &mut self.refs,
+            "plant cluster vertex lists",
+            bytemuck::cast_slice(&refs_list),
         );
         upload(
             &mut self.clusters,
@@ -495,7 +550,8 @@ impl State {
             bytemuck::cast_slice(&clusters),
         );
         stats.buffer_bytes = (std::mem::size_of_val(vertices.as_slice())
-            + std::mem::size_of_val(indices.as_slice())
+            + std::mem::size_of_val(triangles.as_slice())
+            + std::mem::size_of_val(refs_list.as_slice())
             + std::mem::size_of_val(clusters.as_slice())) as u64;
         self.stats = stats;
         self.rebind(device);
@@ -654,6 +710,7 @@ impl State {
                     &self.clusters,
                     &self.plants,
                     &lists.list,
+                    &self.refs,
                 ]),
             }));
         }

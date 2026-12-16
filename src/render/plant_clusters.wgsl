@@ -4,16 +4,29 @@
 // cluster's triangles collapse to a point. The point goes through the
 // shared plant path (wind, crown light) and shades with the part's own
 // material. Appended to the scene shader.
-// Position and rest x; normal and rest y; rest z and projection weights.
-struct ClusterVertex {a:vec4<f32>,b:vec4<f32>,c:vec4<f32>};
-struct ClusterInfo {own:vec4<f32>,parent:vec4<f32>,errors:vec2<f32>,first:u32,count:u32};
+// Position and rest x; rest y, rest z (bits), octahedral normal (two
+// snorm16), projection weights (unorm8 x, y, z).
+struct ClusterVertexPacked {a:vec4<f32>,b:vec4<u32>};
+struct ClusterVertex {position:vec3<f32>,rest:vec3<f32>,normal:vec3<f32>,weights:vec3<f32>};
+// first: packed triangles (three 8-bit corners into the cluster's vertex
+// list starting at `vertices`).
+struct ClusterInfo {own:vec4<f32>,parent:vec4<f32>,errors:vec2<f32>,first:u32,count:u32,vertices:u32,pad0:u32,pad1:u32,pad2:u32};
 struct ClusterPlant {position_scale:vec4<f32>,rotation:vec4<f32>,tint:vec4<f32>,material:vec4<u32>};
-@group(1) @binding(0) var<storage,read> cluster_vertices:array<ClusterVertex>;
-@group(1) @binding(1) var<storage,read> cluster_indices:array<u32>;
+@group(1) @binding(0) var<storage,read> cluster_vertices:array<ClusterVertexPacked>;
+@group(1) @binding(1) var<storage,read> cluster_triangles:array<u32>;
 @group(1) @binding(2) var<storage,read> cluster_infos:array<ClusterInfo>;
 @group(1) @binding(3) var<storage,read> cluster_plants:array<ClusterPlant>;
 // Selected clusters: (plant, cluster) pairs.
 @group(1) @binding(4) var<storage,read> cluster_list:array<vec2<u32>>;
+@group(1) @binding(5) var<storage,read> cluster_refs:array<u32>;
+fn cluster_unpack(p:ClusterVertexPacked)->ClusterVertex {
+    var v:ClusterVertex;
+    v.position=p.a.xyz;v.rest=vec3<f32>(p.a.w,bitcast<f32>(p.b.x),bitcast<f32>(p.b.y));
+    let e=unpack2x16snorm(p.b.z);var n=vec3<f32>(e.x,1.0-abs(e.x)-abs(e.y),e.y);
+    let t=max(-n.y,0.0);n.x+=select(t,-t,n.x>=0.0);n.z+=select(t,-t,n.z>=0.0);
+    v.normal=normalize(n);v.weights=unpack4x8unorm(p.b.w).xyz;
+    return v;
+}
 fn cluster_rotate(q:vec4<f32>,v:vec3<f32>)->vec3<f32> {let t=2.0*cross(q.xyz,v);return v+q.w*t+cross(q.xyz,t);}
 fn cluster_instance(plant:ClusterPlant)->StaticInstance {
     let s=plant.position_scale.w;let q=plant.rotation;
@@ -31,24 +44,26 @@ fn cluster_corner(vertex:u32,instance:u32)->ClusterCorner {
     var out:ClusterCorner;
     out.instance=cluster_instance(cluster_plants[entry.x]);
     out.valid=vertex/3u<info.count;
-    out.vertex=cluster_vertices[cluster_indices[info.first*3u+min(vertex,info.count*3u-1u)]];
+    let corner=min(vertex,info.count*3u-1u);
+    let local=(cluster_triangles[info.first+corner/3u]>>(8u*(corner%3u)))&255u;
+    out.vertex=cluster_unpack(cluster_vertices[cluster_refs[info.vertices+local]]);
     return out;
 }
 @vertex fn vs_plant_cluster(@builtin(vertex_index) vertex:u32,@builtin(instance_index) instance:u32)->VertexOut {
     let k=cluster_corner(vertex,instance);let i=k.instance;let v=k.vertex;
-    let local=v.a.xyz;
+    let local=v.position;
     var out:VertexOut;
     out.world=shared_world(i,local);
     out.clip=globals.view_projection*vec4<f32>(out.world,1.0);
     if !k.valid {out.clip=vec4<f32>(0.0,0.0,-2.0,1.0);}
-    out.normal=normalize(mat3x3<f32>(i.x.xyz,i.y.xyz,i.z.xyz)*v.b.xyz);
+    out.normal=normalize(mat3x3<f32>(i.x.xyz,i.y.xyz,i.z.xyz)*v.normal);
     out.color=i.tint*foliage_light(local,i.material);
-    out.rest=vec3<f32>(v.a.w,v.b.w,v.c.x);out.material=i.material;out.material_projection_weights=v.c.yzw;
+    out.rest=v.rest;out.material=i.material;out.material_projection_weights=v.weights;
     return out;
 }
 @vertex fn vs_plant_cluster_shadow(@builtin(vertex_index) vertex:u32,@builtin(instance_index) instance:u32)->ShadowOut {
     let k=cluster_corner(vertex,instance);let v=k.vertex;
-    var out=shared_shadow(v.a.xyz,vec3<f32>(v.a.w,v.b.w,v.c.x),k.instance.material,k.instance);
+    var out=shared_shadow(v.position,v.rest,k.instance.material,k.instance);
     if !k.valid {out.clip=vec4<f32>(0.0,0.0,-2.0,1.0);}
     return out;
 }

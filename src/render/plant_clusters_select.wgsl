@@ -3,7 +3,7 @@
 // that replaced it does not. Errors and spheres grow towards the roots, so
 // each cluster decides alone and the chosen clusters meet without gaps.
 // The air's extinction dims errors as it dims contrast.
-struct SelectCluster {own:vec4<f32>,parent:vec4<f32>,errors:vec2<f32>,first:u32,count:u32};
+struct SelectCluster {own:vec4<f32>,parent:vec4<f32>,errors:vec2<f32>,first:u32,count:u32,vertices:u32,pad0:u32,pad1:u32,pad2:u32};
 struct SelectPlant {position_scale:vec4<f32>,rotation:vec4<f32>,tint:vec4<f32>,material:vec4<u32>};
 struct SelectJob {plant:u32,first:u32,count:u32,pad:u32};
 // planes: view frustum (xyz inward normal, w offset); eye xyz and focal
