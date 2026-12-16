@@ -14,6 +14,8 @@ struct Kind {
     center_radius: [f32; 4],
     /// Frames per side, frame pixels, mips, array layer.
     grid: [u32; 4],
+    /// First of this kind's frame rectangles in the rectangle buffer.
+    frames: [u32; 4],
 }
 #[derive(Clone, Copy, Pod, Zeroable)]
 #[repr(C)]
@@ -44,6 +46,7 @@ pub(crate) struct State {
     sampler: wgpu::Sampler,
     textures: Option<(wgpu::TextureView, wgpu::TextureView)>,
     kinds: wgpu::Buffer,
+    rects: wgpu::Buffer,
     instances: wgpu::Buffer,
     params: wgpu::Buffer,
     bind: Option<wgpu::BindGroup>,
@@ -118,6 +121,7 @@ impl State {
                 },
                 storage(3),
                 storage(4),
+                storage(6),
                 wgpu::BindGroupLayoutEntry {
                     binding: 5,
                     visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
@@ -240,6 +244,7 @@ impl State {
             sampler,
             textures: None,
             kinds: buffer(device, "plant image kinds", 64, storage_usage),
+            rects: buffer(device, "plant image frame rectangles", 64, storage_usage),
             instances: buffer(device, "plant image instances", 64, storage_usage),
             params: buffer(
                 device,
@@ -326,6 +331,10 @@ impl State {
                     wgpu::BindGroupEntry {
                         binding: 5,
                         resource: self.params.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 6,
+                        resource: self.rects.as_entire_binding(),
                     },
                 ],
             }));
@@ -455,10 +464,16 @@ impl State {
                 - images.len(),
             ..Default::default()
         };
+        let mut rects: Vec<[f32; 4]> = vec![[0.; 4]];
         let kinds: Vec<Kind> = (0..packs.len())
             .map(|pi| {
                 let p = &packs[pi];
+                let first = rects.len() as u32;
+                if let Some(i) = p.impostor.as_ref().filter(|_| self.layers[pi].is_some()) {
+                    rects.extend(&i.rects);
+                }
                 Kind {
+                    frames: [first, 0, 0, 0],
                     center_radius: [p.center[0], p.center[1], p.center[2], p.radius],
                     grid: p.impostor.as_ref().map_or([2, 16, 1, 0], |i| {
                         [
@@ -481,6 +496,16 @@ impl State {
             );
         }
         queue.write_buffer(&self.kinds, 0, bytes);
+        let bytes = bytemuck::cast_slice::<_, u8>(&rects);
+        if bytes.len() as u64 > self.rects.size() {
+            self.rects = buffer(
+                device,
+                "plant image frame rectangles",
+                (bytes.len() as u64).next_power_of_two(),
+                wgpu::BufferUsages::STORAGE,
+            );
+        }
+        queue.write_buffer(&self.rects, 0, bytes);
         Ok(())
     }
 

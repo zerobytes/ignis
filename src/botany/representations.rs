@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, sync::Arc};
 mod selection;
 pub(crate) use selection::{FarPlant, Selector};
-const MAGIC: &[u8; 8] = b"IGPLANT4";
+const MAGIC: &[u8; 8] = b"IGPLANT5";
 pub const MAX_BYTES: usize = 512 * 1024 * 1024;
 /// A package's optional near level (`levels[2]`) serves plants up to this
 /// multiple of the geometric level's maximum diameter; larger draws the source.
@@ -49,6 +49,12 @@ pub struct Impostor {
     /// `z / radius * 0.5 + 0.5` (B) and thin-surface transmission (A), RGBA8.
     #[serde(with = "bytes")]
     pub surface: Arc<Vec<u8>>,
+    /// Per frame, the rectangle its pixels cover on the frame's plane, in
+    /// the plant's units: centre along the frame's right and up axes from
+    /// the bounding-sphere centre, then half width and half height. Each
+    /// frame is cropped to the plant's own silhouette from that direction,
+    /// so a tall narrow tree fills its frames instead of a sphere's square.
+    pub rects: Vec<[f32; 4]>,
 }
 impl Impostor {
     pub fn atlas_px(&self) -> u32 {
@@ -65,6 +71,11 @@ impl Impostor {
             && u32::from(self.mips) <= self.frame_px.ilog2() - 2
             && self.albedo.len() == self.mip_bytes().sum::<usize>()
             && self.surface.len() == self.albedo.len()
+            && self.rects.len() == usize::from(self.grid).pow(2)
+            && self
+                .rects
+                .iter()
+                .all(|r| r.iter().all(|v| v.is_finite()) && r[2] > 0. && r[3] > 0.)
     }
 }
 mod bytes {
@@ -219,7 +230,7 @@ impl Pack {
         Ok(())
     }
     pub fn inspect(&self) -> serde_json::Value {
-        serde_json::json!({"prefix":self.prefix,"format":"IGPLANT4","automatic":true,"groups":self.groups.len(),"source_triangles":self.source_triangles,"geometric_lod_triangles":self.levels[0].iter().map(|i|self.assets[*i].geometry.triangles.len()).sum::<usize>(),"card_triangles":self.levels[1].iter().map(|i|self.assets[*i].geometry.triangles.len()).sum::<usize>(),"near_triangles":self.levels.get(2).map(|l|l.iter().map(|i|self.assets[*i].geometry.triangles.len()).sum::<usize>()),"near_maximum_diameter_px":self.limits_px[0]*NEAR_FACTOR,"impostor":self.impostor.as_ref().map(|i|serde_json::json!({"layout":"hemi_octahedral","frames":u32::from(i.grid).pow(2),"frame_px":i.frame_px,"atlas_px":i.atlas_px(),"mips":i.mips,"bytes":i.albedo.len()+i.surface.len()})),"maximum_diameter_px":self.limits_px,"texture_sample_bytes":self.materials.iter().filter_map(|m|m.procedural.as_ref()?.fixed.as_ref()).map(|f|f.samples.len()*std::mem::size_of::<materials::recipe::Sample>()).sum::<usize>(),"preview":self.preview,"warnings":self.warnings,"physics":"source_unchanged","image_error_is_certified":false})
+        serde_json::json!({"prefix":self.prefix,"format":"IGPLANT4","automatic":true,"groups":self.groups.len(),"source_triangles":self.source_triangles,"geometric_lod_triangles":self.levels[0].iter().map(|i|self.assets[*i].geometry.triangles.len()).sum::<usize>(),"card_triangles":self.levels[1].iter().map(|i|self.assets[*i].geometry.triangles.len()).sum::<usize>(),"near_triangles":self.levels.get(2).map(|l|l.iter().map(|i|self.assets[*i].geometry.triangles.len()).sum::<usize>()),"near_maximum_diameter_px":self.limits_px[0]*NEAR_FACTOR,"impostor":self.impostor.as_ref().map(|i|serde_json::json!({"layout":"hemi_octahedral","frames":u32::from(i.grid).pow(2),"frame_px":i.frame_px,"cropped_frames":true,"atlas_px":i.atlas_px(),"mips":i.mips,"bytes":i.albedo.len()+i.surface.len()})),"maximum_diameter_px":self.limits_px,"texture_sample_bytes":self.materials.iter().filter_map(|m|m.procedural.as_ref()?.fixed.as_ref()).map(|f|f.samples.len()*std::mem::size_of::<materials::recipe::Sample>()).sum::<usize>(),"preview":self.preview,"warnings":self.warnings,"physics":"source_unchanged","image_error_is_certified":false})
     }
     pub fn encode(&self) -> Result<Vec<u8>> {
         self.validate()?;
@@ -682,7 +693,7 @@ pub fn recipe_hash(r: &Recipe) -> Result<[u8; 32]> {
     }
     let mut sink = Sink(ring::digest::Context::new(&ring::digest::SHA256));
     // Bumped when the generator changes how levels are derived from a recipe.
-    sink.0.update(b"ignis-plant-levels-23");
+    sink.0.update(b"ignis-plant-levels-24");
     serde_json::to_writer(&mut sink, r).map_err(|e| invalid(e.to_string()))?;
     Ok(sink.0.finish().as_ref().try_into().unwrap())
 }

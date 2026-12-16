@@ -1,7 +1,7 @@
 // Hemi-octahedral plant images: one camera-facing card per distant plant,
 // the 3 nearest captured frames blended, each reprojected through its baked
 // depth. Appended to the scene shader; shades with the same surface light.
-struct PlantKind {center_radius:vec4<f32>,grid:vec4<u32>};
+struct PlantKind {center_radius:vec4<f32>,grid:vec4<u32>,frames:vec4<u32>};
 struct FarPlant {position_scale:vec4<f32>,rotation:vec4<f32>,pack:vec4<u32>};
 struct PlantParams {material:vec4<u32>,view:vec4<f32>};
 @group(1) @binding(0) var plant_albedo:texture_2d_array<f32>;
@@ -10,6 +10,9 @@ struct PlantParams {material:vec4<u32>,view:vec4<f32>};
 @group(1) @binding(3) var<storage,read> plant_kinds:array<PlantKind>;
 @group(1) @binding(4) var<storage,read> far_plants:array<FarPlant>;
 @group(1) @binding(5) var<uniform> plant_params:PlantParams;
+// Per frame: the rectangle its pixels cover (centre right, centre up, half
+// width, half height), cropped to the plant's silhouette from that view.
+@group(1) @binding(6) var<storage,read> plant_rects:array<vec4<f32>>;
 
 fn plant_rotate(q:vec4<f32>,v:vec3<f32>)->vec3<f32> {let t=2.0*cross(q.xyz,v);return v+q.w*t+cross(q.xyz,t);}
 fn plant_unrotate(q:vec4<f32>,v:vec3<f32>)->vec3<f32> {return plant_rotate(vec4<f32>(-q.xyz,q.w),v);}
@@ -60,12 +63,13 @@ fn plant_sample(kind:PlantKind,index:u32,origin:vec3<f32>,direction:vec3<f32>,lo
     if abs(denom)<0.05 {return out;}
     let level=min(u32(lod),kind.grid.z-1u);let half=0.5/f32(kind.grid.y>>level);
     let cell=vec2<f32>(f32(index%n),f32(index/n));
+    let rect=plant_rects[kind.frames.x+index];
     var t=dot(c-origin,forward)/denom;var q=origin+direction*t-c;
-    var uv=vec2<f32>(dot(q,right),-dot(q,up))/(2.0*radius)+0.5;
+    var uv=vec2<f32>(dot(q,right)-rect.x,rect.y-dot(q,up))/(2.0*rect.zw)+0.5;
     if any(uv<vec2<f32>(0.0))||any(uv>vec2<f32>(1.0)) {return out;}
     let depth=(textureSampleLevel(plant_surface,plant_sampler,(cell+clamp(uv,vec2<f32>(half),vec2<f32>(1.0-half)))/f32(n),kind.grid.w,lod).b*2.0-1.0)*radius;
     t=dot(c+forward*depth-origin,forward)/denom;q=origin+direction*t-c;
-    uv=vec2<f32>(dot(q,right),-dot(q,up))/(2.0*radius)+0.5;
+    uv=vec2<f32>(dot(q,right)-rect.x,rect.y-dot(q,up))/(2.0*rect.zw)+0.5;
     if any(uv<vec2<f32>(0.0))||any(uv>vec2<f32>(1.0)) {return out;}
     let at=(cell+clamp(uv,vec2<f32>(half),vec2<f32>(1.0-half)))/f32(n);
     out.albedo=textureSampleLevel(plant_albedo,plant_sampler,at,kind.grid.w,lod);
@@ -100,6 +104,24 @@ struct PlantOut {
 };
 const PLANT_CORNERS=array<vec2<f32>,6>(vec2<f32>(-1.0,-1.0),vec2<f32>(1.0,-1.0),vec2<f32>(-1.0,1.0),vec2<f32>(-1.0,1.0),vec2<f32>(1.0,-1.0),vec2<f32>(1.0,1.0));
 fn plant_center(p:FarPlant,kind:PlantKind)->vec3<f32> {return p.position_scale.xyz+plant_rotate(p.rotation,kind.center_radius.xyz*p.position_scale.w);}
+// The card's extent along its right and up axes (low x, high x, low y,
+// high y; plant units): the union of the chosen frames' silhouettes, each
+// widened by how far depth can shift it between that frame's direction and
+// the view's, and never beyond the bounding sphere. Empty card area costs
+// fragments, so tall narrow trees get tall narrow cards.
+fn plant_card(kind:PlantKind,chosen:PlantFrames,v:vec3<f32>)->vec4<f32> {
+    let n=kind.grid.x;let radius=kind.center_radius.w;
+    var e=vec4<f32>(1e9,-1e9,1e9,-1e9);
+    for(var k=0u;k<3u;k+=1u) {
+        if chosen.weights[k]<=0.0 {continue;}
+        let index=chosen.frames[k];let r=plant_rects[kind.frames.x+index];
+        let forward=plant_frame_direction(vec2<f32>(f32(index%n),f32(index/n)),f32(n));
+        let margin=radius*sqrt(max(1.0-dot(forward,v)*dot(forward,v),0.0));
+        e=vec4<f32>(min(e.x,r.x-r.z-margin),max(e.y,r.x+r.z+margin),min(e.z,r.y-r.w-margin),max(e.w,r.y+r.w+margin));
+    }
+    if e.x>e.y {return vec4<f32>(-radius,radius,-radius,radius);}
+    return clamp(e,vec4<f32>(-radius),vec4<f32>(radius));
+}
 // A card facing the eye through the bounding sphere, pulled half a radius
 // toward the viewer so seen from above its lower half stays out of the ground.
 @vertex fn vs_plant_impostor(@builtin(vertex_index) vertex:u32,@builtin(instance_index) instance:u32)->PlantOut {
@@ -107,9 +129,12 @@ fn plant_center(p:FarPlant,kind:PlantKind)->vec3<f32> {return p.position_scale.x
     let center=plant_center(p,kind);let radius=kind.center_radius.w*abs(p.position_scale.w);
     let toward=globals.view_position.xyz-center;let distance=max(length(toward),1e-3);let v=toward/distance;
     let right=plant_basis_right(v);let up=cross(v,right);let q=PLANT_CORNERS[vertex];
-    let world=center+v*radius*0.5+(right*q.x+up*q.y)*radius;
+    let local=plant_unrotate(p.rotation,v);
+    let chosen=plant_frames(local,kind.grid.x);
+    let e=plant_card(kind,chosen,local)*abs(p.position_scale.w);
+    let world=center+v*radius*0.5+right*select(e.x,e.y,q.x>0.0)+up*select(e.z,e.w,q.y>0.0);
     var out:PlantOut;out.clip=globals.view_projection*vec4<f32>(world,1.0);out.world=world;out.instance=instance;
-    let chosen=plant_frames(plant_unrotate(p.rotation,v),kind.grid.x);out.frames=chosen.frames;out.weights=chosen.weights;
+    out.frames=chosen.frames;out.weights=chosen.weights;
     let pixels=2.0*radius*plant_params.view.x/distance;
     out.lod=clamp(log2(f32(kind.grid.y)/max(pixels,1.0)),0.0,f32(kind.grid.z-1u));
     return out;
@@ -146,9 +171,12 @@ struct PlantShadowOut {
     let v=-normalize(globals.light.xyz);let right=plant_basis_right(v);let up=cross(v,right);let q=PLANT_CORNERS[vertex];
     // A quarter radius away from the sun: the crown's sunlit half never
     // compares against its own flat caster.
-    let world=center-v*radius*0.25+(right*q.x+up*q.y)*radius;
+    let local=plant_unrotate(p.rotation,v);
+    let chosen=plant_frames(local,kind.grid.x);
+    let e=plant_card(kind,chosen,local)*abs(p.position_scale.w);
+    let world=center-v*radius*0.25+right*select(e.x,e.y,q.x>0.0)+up*select(e.z,e.w,q.y>0.0);
     var out:PlantShadowOut;out.clip=globals.shadow_projection*vec4<f32>(world,1.0);out.world=world;out.instance=instance;
-    let chosen=plant_frames(plant_unrotate(p.rotation,v),kind.grid.x);out.frames=chosen.frames;out.weights=chosen.weights;
+    out.frames=chosen.frames;out.weights=chosen.weights;
     return out;
 }
 @fragment fn fs_plant_shadow(in:PlantShadowOut) {

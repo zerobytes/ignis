@@ -572,10 +572,11 @@ pub(crate) fn plant_cards(
 /// from source triangles. Eight-pixel atlas gutters are excluded from UV domains.
 /// Frames per side of the hemi-octahedral plant image.
 pub(crate) const IMPOSTOR_GRID: usize = 8;
-/// Pixels per frame side at the finest mip.
-pub(crate) const IMPOSTOR_FRAME: usize = 128;
+/// Pixels per frame side at the finest mip. Frames are cropped to the
+/// plant's silhouette, so all of them hold plant.
+pub(crate) const IMPOSTOR_FRAME: usize = 256;
 /// Mips kept per frame; the coarsest frame is still 8 pixels across.
-pub(crate) const IMPOSTOR_MIPS: usize = 5;
+pub(crate) const IMPOSTOR_MIPS: usize = 6;
 
 /// Direction toward the viewer of hemi-octahedral frame `(i, j)` of an `n`×`n`
 /// grid, in the plant's frame (Y up). The grid's border is the horizon.
@@ -617,20 +618,42 @@ struct Texel {
 /// One frame, supersampled 2×2: coverage is the covered fraction, the other
 /// channels are means over covered samples. Empty texels take their nearest
 /// covered neighbour's surface so filtering never pulls in a void.
+/// The rectangle `[centre right, centre up, half width, half height]` that
+/// the plant's vertices cover seen along `-forward`, padded by a texel.
+fn frame_rect(doc: &meshes::Document, center: Vec3, radius: f32, forward: Vec3) -> Result<[f32; 4]> {
+    let (right, up) = frame_basis(forward);
+    let (mut lo, mut hi) = (glam::Vec2::splat(f32::INFINITY), glam::Vec2::splat(f32::NEG_INFINITY));
+    for instance in &doc.instances {
+        for p in &doc.asset(&instance.asset)?.geometry.positions {
+            let q = Vec3::from(*p) - center;
+            let v = glam::Vec2::new(q.dot(right), q.dot(up));
+            lo = lo.min(v);
+            hi = hi.max(v);
+        }
+    }
+    if !lo.is_finite() || !hi.is_finite() {
+        return Ok([0., 0., radius, radius]);
+    }
+    let pad = (hi - lo) / (IMPOSTOR_FRAME as f32 - 2.) + glam::Vec2::splat(radius * 1e-3);
+    let (lo, hi) = (lo - pad, hi + pad);
+    let (c, h) = ((lo + hi) * 0.5, (hi - lo) * 0.5);
+    Ok([c.x, c.y, h.x, h.y])
+}
+
 fn impostor_frame(
     doc: &meshes::Document,
     center: Vec3,
-    radius: f32,
+    rect: [f32; 4],
     forward: Vec3,
 ) -> Result<Vec<Texel>> {
     let side = IMPOSTOR_FRAME;
     let (right, up) = frame_basis(forward);
     let capture = Capture {
-        center,
+        center: center + right * rect[0] + up * rect[1],
         right,
         up,
         forward,
-        extent: [2. * radius; 2],
+        extent: [2. * rect[2], 2. * rect[3]],
     };
     let mut raster = Raster::new(side * 2);
     for instance in &doc.instances {
@@ -731,21 +754,25 @@ pub(crate) fn plant_octahedral(
                     (w..n * n)
                         .step_by(threads)
                         .map(|k| {
-                            impostor_frame(doc, center, radius, hemi_octahedral(k % n, k / n, n))
-                                .map(|t| (k, t))
+                            let forward = hemi_octahedral(k % n, k / n, n);
+                            let rect = frame_rect(doc, center, radius, forward)?;
+                            impostor_frame(doc, center, rect, forward).map(|t| (k, t, rect))
                         })
                         .collect::<Result<Vec<_>>>()
                 })
             })
             .collect::<Vec<_>>();
         let mut frames = vec![vec![]; n * n];
+        let mut rects = vec![[0f32; 4]; n * n];
         for w in workers {
-            for (k, t) in w.join().map_err(|_| invalid("Impostor bake worker failed"))?? {
+            for (k, t, rect) in w.join().map_err(|_| invalid("Impostor bake worker failed"))?? {
                 frames[k] = t;
+                rects[k] = rect;
             }
         }
-        Ok::<_, crate::model::Error>(frames)
+        Ok::<_, crate::model::Error>((frames, rects))
     })?;
+    let (frames, rects) = frames;
     let mut albedo = vec![];
     let mut surface = vec![];
     let mut level = frames;
@@ -838,6 +865,7 @@ pub(crate) fn plant_octahedral(
         mips: IMPOSTOR_MIPS as u8,
         albedo: Arc::new(albedo),
         surface: Arc::new(surface),
+        rects,
     })
 }
 
