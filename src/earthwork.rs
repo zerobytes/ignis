@@ -2123,7 +2123,7 @@ fn relax(grid: &mut Grid, index: usize, slopes: &[f32], retained: &mut Vec<usize
     // only from the top layer: the layer below moves on a later visit.
     let largest = excess[..count].iter().map(|e| e.1).fold(0., f32::max);
     let amount = (largest * 0.5).min(top.thickness);
-    if amount <= 1e-5 {
+    if amount <= 0. {
         return;
     }
     let column = &mut grid.columns[index];
@@ -2134,6 +2134,9 @@ fn relax(grid: &mut Grid, index: usize, slopes: &[f32], retained: &mut Vec<usize
         column.layers.pop();
     }
     grid.touch(index);
+    // Lowering the donor removes support from previously stable neighbours.
+    // They may have already been visited in this batch.
+    grid.wake_around(index);
     for &(n, e) in &excess[..count] {
         grid.columns[n].add(top.material, amount * e / total);
         grid.touch(n);

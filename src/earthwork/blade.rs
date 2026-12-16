@@ -167,13 +167,25 @@ impl Grid {
             let side_drop = (self.column_top(i) - self.column_top(bank)).max(0.);
             let overflow = surcharge.min(side_drop) / bite;
             let flow = (head / (head + cell + 0.5 * h)).max(overflow);
-            cuts.push((i, to, bank, floor, flow));
+            // Spread the wedge along its direction of travel and the spill
+            // along a short fan outside the end. Fold missing samples back
+            // onto the valid receiver at the boundary of the site.
+            let sample = |p: Vec2, fallback| self.column_at(p.x, p.y).unwrap_or(fallback);
+            let toe = sample(front + forward * cell, to);
+            let outer = end + side * (sign * cell);
+            let fan = [
+                bank,
+                sample(end - forward * cell, bank),
+                sample(end + forward * cell, bank),
+                sample(outer, bank),
+            ];
+            cuts.push((i, to, toe, fan, floor, flow));
         }
         let effort = resistance.min(blade.max_force_n);
         work.pressure = effort / face_area.max(0.001) * 0.001;
         work.force = -Vec3::new(forward.x, 0., forward.y) * effort;
         let fraction = blade.max_force_n / resistance.max(blade.max_force_n);
-        for (i, to, bank, floor, flow) in cuts {
+        for (i, to, toe, fan, floor, flow) in cuts {
             let mut cut = [0.; MAX_MATERIALS];
             let room = (self.column_top(i) - floor) * area * fraction;
             let volume = self.cut_column_up_to(i, floor, tool.strength, materials, &mut cut, room);
@@ -187,7 +199,15 @@ impl Grid {
                 }
                 work.mass += v * materials[k].density;
                 let spill = v * flow;
-                for (n, amount) in [(to, v - spill), (bank, spill)] {
+                let wedge = v - spill;
+                for (n, amount) in [
+                    (to, wedge * 0.75),
+                    (toe, wedge * 0.25),
+                    (fan[0], spill * 0.375),
+                    (fan[1], spill * 0.25),
+                    (fan[2], spill * 0.25),
+                    (fan[3], spill * 0.125),
+                ] {
                     if amount <= 0. {
                         continue;
                     }
