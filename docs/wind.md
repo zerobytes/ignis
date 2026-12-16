@@ -42,6 +42,7 @@ Each world has exactly one wind: the scene's `wind` document (`Scene::wind`,
   host at 60 Hz, debug client) and checks that a client sees the leaves move
   and that the drawn pose changes between snapshots.
 - **Rendering**: the world wind GPU grid below.
+- **[Fog, steam and smoke](mist.md)** use local wind samples for atmospheric transport.
 - **Particles**: an emitter that lists the `wind` module (below).
 - **Hair**: a groom with `wind_response` > 0 (below).
 
@@ -106,7 +107,7 @@ cannot be botanical parts.
 
 ### GPU wind grid
 
-Every frame the renderer samples the world wind on a fixed grid around the
+When a surface field or planetary grass needs it, the renderer samples the world wind on a fixed grid around the
 camera (`src/wind/grid.rs`) and uploads it as a shared resource
 (`src/render_wind.rs`, `src/render_wind.wgsl`):
 

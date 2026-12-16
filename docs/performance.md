@@ -1,3 +1,40 @@
+## EAF-263 — wind-driven fog, steam and smoke
+
+See [atmospheric media](mist.md) for authoring, the visual model and limits.
+
+| Area | Cost and controls |
+|---|---|
+| Frequency | The local humidity map updates at 5 Hz or when crossing a map tile. Visible frames prepare media and sample wind. Automatic formation uses at most 625 extra wind samples per draw. |
+| Allocation and reuse | The view owns one integrated RGBA16F volume, input buffers and reusable CPU vectors. A changed depth view or grid size replaces the targets. Disabling releases targets. Pipeline warmup still applies. |
+| Limits | Up to 24 ordered regions including six released plumes with 13 points each. The 96 × 96 map samples each active earthwork grid. Forest roots use a spatial index. Overlapping regions increase shader work. |
+| GPU and I/O | One compute integration and one depth composite for all sources. No per-frame file access, readback, worker or new simulation lock. The native controller changes only view quality. |
+| Invalidation | Scene edits invalidate the root index and humidity cache. A map revision controls upload. The view reconstructs plumes from the current clock and wind field. |
+
+Morning at Pine Lake, release `d2e6292f84cf19f4`, Apple M4 Pro on Metal.
+The built-in benchmark used tick 240, one camera, 1280 × 800, ten warmup
+frames and 48 measured frames per setting. Wall time includes draw and
+wait. Frame construction is separate. All values below are milliseconds.
+
+| Setting | Median frame build | Median encode | Median wall | p95 wall |
+|---|---:|---:|---:|---:|
+| Off | 0.058 | 0.598 | 29.86 | 38.34 |
+| Low | 0.059 | 0.769 | 28.80 | 36.61 |
+| Balanced | 0.065 | 0.855 | 31.07 | 40.36 |
+
+The runs overlap substantially. The lower wall time on low is within the
+observed variation. Metal returned zero for the isolated integration timestamp
+in a capture, so the table uses whole draws. Balanced used 5,062,864 bytes
+of volume and input resources. Off reported zero bytes and zero passes.
+
+In a separate 2200 × 1520 native window with continuous redraw and VSync
+off requested, the 60 FPS target reduced balanced to low (1,822,288 bytes).
+At tick 240, two short paused samples showed 37.0 and 38.9 FPS off, 35.3
+and 35.7 FPS on. During playback the host also had concurrent builds.
+Presentation varied from 13.9 to 40.7 FPS even with the effect off and fell
+as low as 12.8 FPS with it on. A reliable gameplay delta needs a quieter host.
+Save and reload retained all authored mist settings. The four captures in
+`artifacts/mist/review.html` use the same tick and camera.
+
 ## EAF-219 — parametric fire
 
 Preflight and final contract: [particle-fire.md](particle-fire.md). Six families
