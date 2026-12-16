@@ -10,6 +10,10 @@ changed. Direction and the steps around it are in the
 height-field ground (overhangs and tunnels stay with massifs and volumetric
 terrain). Shallow water flows over the sites (roadmap step 4).
 
+The [simulation audit (pt-BR)](earthwork-simulation-audit.pt-BR.md) records
+observed transfer errors, the limits of tool contact and rock extraction,
+and a proposed path to continuous earthmoving.
+
 ## Document
 
 `Scene.earthwork` (scene version 145), replaced as a whole with
@@ -219,8 +223,9 @@ otherwise drying by 1 per `drying_hours`. Wet ground is drawn darker.
   of its volume from the sites' water over where it is made (none where
   there is no water there: a damp bank gives damp soil, not water). Spilled
   mud brings its own. When the grain becomes ground, that water runs out
-  where it lands. Water is conserved: the sites' water, water grains and
-  pore water always add up to the same volume.
+  where it lands. For a closed site, track surface water, water grains and
+  pore water together. Bucket pickup can currently debit less than one
+  grain without creating a grain. The audit above documents a 2 L loss.
 
 `inspect` reports `loose`: grains, held (in loads), moving, soil volume per
 material, soil grains by wetness (dry, damp, mud), pore water, columns of wet ground,
