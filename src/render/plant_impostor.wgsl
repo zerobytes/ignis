@@ -190,9 +190,9 @@ fn plant_far_sway(p:FarPlant,kind:PlantKind,world:vec3<f32>)->vec3<f32>{
     v.material=plant_params.material.x+select(0u,1u,b.transmission>0.07);
     v.material_projection_weights=vec3<f32>(0.0);
     let shaded=shade_surface(v,true);
-    // Three frames rarely agree on a leaf's edge: their blend is tested lower
-    // than any single frame's coverage would be.
-    if b.coverage<0.35 {discard;}
+    // The same 0.5 test the bake's mips keep coverage for: a lower one fills
+    // the crown's gaps where frames disagree and turns it into a block.
+    if b.coverage<0.5 {discard;}
     return vec4<f32>(shaded.color,1.0);
 }
 

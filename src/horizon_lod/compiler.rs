@@ -732,6 +732,75 @@ fn impostor_frame(
     Ok(out)
 }
 
+/// Darkest an image texel gets when no frame sees it: the crown's own shade.
+const CROWN_SHADE: f32 = 0.55;
+/// How far behind a frame's nearest surface a point still counts as on it
+/// (share of the plant's radius): a needle tuft's thickness.
+const CROWN_SURFACE: f32 = 0.04;
+
+/// Darken what lies inside the crown. A plant up close shows its depth
+/// through gaps: the shoots seen there are shaded by the shoots around them.
+/// An image keeps only the nearest surface and its albedo, so without this it
+/// reads as a flat, pale block. Each texel's point is tested against every
+/// other frame's depth: the share of views (sky weighted) that see it is its
+/// light, as a crude ambient occlusion from the frames themselves.
+fn crown_light(frames: &mut [Vec<Texel>], rects: &[[f32; 4]], n: usize, side: usize) {
+    let views: Vec<(Vec3, Vec3, Vec3, [f32; 4], f32)> = (0..n * n)
+        .map(|k| {
+            let forward = hemi_octahedral(k % n, k / n, n);
+            let (right, up) = frame_basis(forward);
+            (forward, right, up, rects[k], 0.5 + forward.y.max(0.))
+        })
+        .collect();
+    let radius = rects.iter().map(|r| r[2].max(r[3])).fold(0f32, f32::max);
+    let slack = radius * CROWN_SURFACE;
+    let total: f32 = views.iter().map(|v| v.4).sum();
+    let read: &[Vec<Texel>] = frames;
+    let light: Vec<Vec<f32>> = std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..n * n)
+            .map(|k| {
+                let views = &views;
+                scope.spawn(move || {
+                    let (_, right, up, rect, _) = views[k];
+                    let forward = views[k].0;
+                    (0..side * side)
+                        .map(|at| {
+                            // Gutter texels carry a neighbour's surface: shade
+                            // them alike so filtering pulls in no brighter rim.
+                            let t = &read[k][at];
+                            let (x, y) = ((at % side) as f32 + 0.5, (at / side) as f32 + 0.5);
+                            let point = right * (rect[0] + (x / side as f32 - 0.5) * 2. * rect[2])
+                                + up * (rect[1] + (0.5 - y / side as f32) * 2. * rect[3])
+                                + forward * t.depth;
+                            let mut seen = 0.;
+                            for (j, &(f, r, u, q, w)) in views.iter().enumerate() {
+                                let sx = ((point.dot(r) - q[0]) / (2. * q[2]) + 0.5) * side as f32;
+                                let sy = (0.5 - (point.dot(u) - q[1]) / (2. * q[3])) * side as f32;
+                                let open = if sx < 0. || sy < 0. || sx >= side as f32 || sy >= side as f32 {
+                                    true
+                                } else {
+                                    let other = &read[j][sy as usize * side + sx as usize];
+                                    other.alpha <= 0. || point.dot(f) >= other.depth - slack
+                                };
+                                if open {
+                                    seen += w;
+                                }
+                            }
+                            seen / total
+                        })
+                        .collect()
+                })
+            })
+            .collect();
+        workers.into_iter().map(|w| w.join().unwrap_or_default()).collect()
+    });
+    for (frame, light) in frames.iter_mut().zip(light) {
+        for (t, l) in frame.iter_mut().zip(light) {
+            t.color *= CROWN_SHADE + (1. - CROWN_SHADE) * l;
+        }
+    }
+}
+
 /// Bake the plant as a hemi-octahedral impostor: `IMPOSTOR_GRID`² frames of
 /// albedo/coverage and normal/depth/transmission, framed by the bounding
 /// sphere. Each mip keeps the finest mip's covered share, so distant trees
@@ -771,7 +840,8 @@ pub(crate) fn plant_octahedral(
         }
         Ok::<_, crate::model::Error>((frames, rects))
     })?;
-    let (frames, rects) = frames;
+    let (mut frames, rects) = frames;
+    crown_light(&mut frames, &rects, n, f);
     let mut albedo = vec![];
     let mut surface = vec![];
     let mut level = frames;
