@@ -6,8 +6,8 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use std::io::{Read, Write};
 /// Version 3 adds entity components; 4, earthwork; 5, link motors and
-/// belts; 6, contact tools.
-pub const VERSION: u16 = 6;
+/// belts; 6, contact tools; 7, runtime wind emitters.
+pub const VERSION: u16 = 7;
 pub const MAX_BYTES: usize = 128 * 1024 * 1024;
 const HEADER: usize = 50;
 const MAGIC: &[u8; 8] = b"IGNISPSV";

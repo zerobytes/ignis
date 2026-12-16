@@ -23,6 +23,10 @@ pub enum RuntimeCommand {
     Components {
         operation: crate::components::Operation,
     },
+    /// Wind emitters started or stopped.
+    Wind {
+        operation: crate::wind::Operation,
+    },
     /// A registered command that declares itself recorded.
     Extension {
         name: String,
@@ -38,6 +42,11 @@ pub struct RuntimeInput {
 }
 
 impl PartialEq for crate::programs::Operation {
+    fn eq(&self, other: &Self) -> bool {
+        serde_json::to_value(self).ok() == serde_json::to_value(other).ok()
+    }
+}
+impl PartialEq for crate::wind::Operation {
     fn eq(&self, other: &Self) -> bool {
         serde_json::to_value(self).ok() == serde_json::to_value(other).ok()
     }
@@ -84,6 +93,7 @@ impl Engine {
             RuntimeCommand::Programs { operation } => self.programs_command(operation),
             RuntimeCommand::Influence { operation } => self.influence_command(operation),
             RuntimeCommand::Components { operation } => self.components_command(operation),
+            RuntimeCommand::Wind { operation } => self.wind_command(operation),
             RuntimeCommand::Extension { name, params } => self.extension_command(name, params),
         };
         self.replaying_runtime = false;

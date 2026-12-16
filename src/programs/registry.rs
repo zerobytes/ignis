@@ -279,6 +279,8 @@ pub enum Action {
         ticks: u32,
         limit: u8,
     },
+    /// A wind emitter on the caster, the targets or the delivery point.
+    Wind(super::WindEffect),
     /// Sets (`Some`) or removes (`None`) an entity component on each target.
     Component {
         component: String,
@@ -434,7 +436,8 @@ impl Registry {
             .effect_kind("give", Arc::new(GiveKind))
             .effect_kind("component", Arc::new(ComponentKind))
             .effect_kind("build", Arc::new(BuildKind))
-            .effect_kind("field", Arc::new(FieldKind));
+            .effect_kind("field", Arc::new(FieldKind))
+            .effect_kind("wind", Arc::new(WindKind));
         super::aim::native(&mut r);
         r
     }
@@ -1219,6 +1222,21 @@ impl EffectOp for FieldEffect {
             field: self.0.field.clone(),
             ticks: self.0.ticks,
         });
+    }
+}
+
+struct WindKind;
+struct WindOp(super::WindEffect);
+impl EffectKind for WindKind {
+    fn compile(&self, params: &serde_json::Value, _: &Scene) -> Result<Arc<dyn EffectOp>> {
+        let p: super::WindEffect = parse(params, "Wind effect")?;
+        p.validate()?;
+        Ok(Arc::new(WindOp(p)))
+    }
+}
+impl EffectOp for WindOp {
+    fn actions(&self, _: &EmitContext<'_>, out: &mut Vec<Action>) {
+        out.push(Action::Wind(self.0.clone()));
     }
 }
 

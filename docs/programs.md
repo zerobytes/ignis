@@ -1567,6 +1567,23 @@ O filtro de consulta `component` seleciona só quem tem o componente, e o efeito
 `component {component, value?}` põe ou tira um componente em cada alvo. Contrato em
 [components.md](components.md).
 
+## Vento (versão 23)
+
+O efeito `wind {shape, attach, offset, direction, duration_seconds, fade_seconds}` cria um emissor
+de vento do mundo: um jato (de cilindro a cone, com espalhamento no chão), um pulso, um anel de
+fumaça ou uma esteira (formas em [wind.md](wind.md#emitters-gameplay-wind)).
+
+- `attach: point` coloca o emissor no ponto da entrega, apontando na direção da entrega: uma onda de
+  choque no impacto.
+- `attach: caster` prende o emissor no lançador, que ele acompanha a cada tick: um soprador ou o
+  downwash de uma nave.
+- `attach: targets` prende um emissor em cada alvo, até 8.
+
+`offset` e `direction` ficam no referencial da entidade (frente em -Z). O emissor se chama
+`programa.estágio.execução`, mais o alvo quando houver; um estágio que dispara de novo reinicia o
+seu emissor. O emissor é estado da simulação: entra no checkpoint, no save portátil e no replay, e
+folhas, partículas, cabelo e grama que usam o vento reagem a ele.
+
 ## MCP
 
 `programs {operation}`:

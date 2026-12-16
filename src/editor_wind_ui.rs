@@ -281,6 +281,153 @@ fn hair_controls(
         }
     });
 }
+/// Sample emitters for trying gameplay wind: on the selected entity, or at
+/// the scene origin. Each goes out as `Wind emit` (recorded, works playing).
+fn emitter_controls(ui: &mut egui::Ui, service: &Service, commands: &mut Vec<Command>) {
+    use crate::wind::emitters::{Anchor, Emitter, GroundSpread, PulseForm, Shape};
+    ui.collapsing("Fontes de vento (gameplay)", |ui| {
+        let selected = service.engine.selected_id().map(str::to_owned);
+        ui.label(match &selected {
+            Some(id) => format!("Novas fontes presas a {id}"),
+            None => "Novas fontes na origem da cena (selecione uma entidade para prender)".into(),
+        });
+        let anchor = |direction: [f64; 3], offset: [f64; 3]| match &selected {
+            Some(entity) => Anchor::Entity {
+                entity: entity.clone(),
+                socket: None,
+                offset,
+                direction,
+            },
+            None => Anchor::Point {
+                position: [offset[0], offset[1] + 1., offset[2]],
+                direction,
+            },
+        };
+        let samples: [(&str, Emitter); 5] = [
+            (
+                "Soprador",
+                Emitter {
+                    id: "editor.blower".into(),
+                    shape: Shape::Jet {
+                        speed: 25.,
+                        nozzle_radius: 0.05,
+                        spread_degrees: 8.,
+                        range: 6.,
+                        radial_falloff: 2.,
+                        axial_falloff: 1.,
+                        ground: None,
+                    },
+                    anchor: anchor([0., -0.3, -0.954], [0., 0., -0.5]),
+                    duration_seconds: None,
+                    fade_seconds: 0.2,
+                },
+            ),
+            (
+                "Nave (downwash)",
+                Emitter {
+                    id: "editor.downwash".into(),
+                    shape: Shape::Jet {
+                        speed: 18.,
+                        nozzle_radius: 2.,
+                        spread_degrees: 12.,
+                        range: 20.,
+                        radial_falloff: 1.5,
+                        axial_falloff: 0.5,
+                        ground: Some(GroundSpread {
+                            reach: 18.,
+                            thickness: 0.8,
+                        }),
+                    },
+                    anchor: anchor([0., -1., 0.], [0., 4., 0.]),
+                    duration_seconds: None,
+                    fade_seconds: 0.5,
+                },
+            ),
+            (
+                "Esteira",
+                Emitter {
+                    id: "editor.wake".into(),
+                    shape: Shape::Wake {
+                        length: 12.,
+                        radius: 3.,
+                        drag: 0.5,
+                        push: 0.4,
+                    },
+                    anchor: anchor([0., 0., -1.], [0., 0., 0.]),
+                    duration_seconds: None,
+                    fade_seconds: 0.3,
+                },
+            ),
+            (
+                "Pulso",
+                Emitter {
+                    id: "editor.pulse".into(),
+                    shape: Shape::Pulse {
+                        peak_speed: 30.,
+                        front_speed: 25.,
+                        thickness: 1.5,
+                        reach: 20.,
+                        form: PulseForm::Sphere,
+                    },
+                    anchor: anchor([0., 1., 0.], [0., 0., 0.]),
+                    duration_seconds: None,
+                    fade_seconds: 0.05,
+                },
+            ),
+            (
+                "Anel de fumaça",
+                Emitter {
+                    id: "editor.ring".into(),
+                    shape: Shape::Ring {
+                        ring_radius: 0.8,
+                        core_radius: 0.4,
+                        peak_speed: 6.,
+                        travel_speed: 2.5,
+                    },
+                    anchor: anchor([0., 0., -1.], [0., 0.5, -1.]),
+                    duration_seconds: Some(5.),
+                    fade_seconds: 0.3,
+                },
+            ),
+        ];
+        ui.horizontal_wrapped(|ui| {
+            for (label, emitter) in samples {
+                if ui.button(label).clicked() {
+                    send(commands, Op::Emit { emitter });
+                }
+            }
+        });
+        let live = service.engine.simulation.wind.emitters.live.clone();
+        for l in &live {
+            ui.horizontal(|ui| {
+                ui.label(format!(
+                    "{} · {}{}",
+                    l.emitter.id,
+                    match l.emitter.shape {
+                        Shape::Jet { .. } => "jato",
+                        Shape::Pulse { .. } => "pulso",
+                        Shape::Ring { .. } => "anel",
+                        Shape::Wake { .. } => "esteira",
+                    },
+                    if l.stop_tick.is_some() { " (parando)" } else { "" }
+                ));
+                if l.stop_tick.is_none() && ui.small_button("Parar").clicked() {
+                    send(
+                        commands,
+                        Op::Stop {
+                            id: Some(l.emitter.id.clone()),
+                        },
+                    );
+                }
+            });
+        }
+        if !live.is_empty() && ui.button("Parar todas").clicked() {
+            send(commands, Op::Stop { id: None });
+        }
+        ui.small("Somadas ao vento natural: folhas, partículas, cabelo e grama reagem sem configuração extra.");
+    });
+}
+
 pub(super) fn properties(
     ui: &mut egui::Ui,
     service: &Service,
@@ -326,6 +473,7 @@ pub(super) fn properties(
             }
         }
         hair_controls(ui, service, state, commands, paused);
+        emitter_controls(ui, service, commands);
         let mut arrows = service.engine.debug_view.wind;
         if ui.checkbox(&mut arrows, "Setas de vento no viewport").changed() {
             commands.push(Command::SetDebugView {

@@ -7,6 +7,9 @@ use rapier3d::na::{Quaternion, UnitQuaternion};
 pub(crate) struct Saved {
     #[serde(default)]
     wind: Vec<super::wind::Primary>,
+    /// Runtime wind emitters (portable save 7).
+    #[serde(default, skip_serializing_if = "crate::wind::emitters::State::is_empty")]
+    wind_emitters: crate::wind::emitters::State,
     world: crate::runtime_world::RuntimeWorld,
     actors: crate::targeting::Catalog,
     vitality: crate::vitality::State,
@@ -122,6 +125,7 @@ impl Simulation {
         }
         Ok(Saved {
             wind: self.wind_primaries(),
+            wind_emitters: self.wind.emitters.clone(),
             world: self.scene.clone(),
             actors: self.actors.clone(),
             vitality: self.vitality.state.clone(),
@@ -267,6 +271,7 @@ impl Saved {
         out.insert_surfaces();
         out.insert_aerodynamics();
         out.restore_wind_primaries(self.wind)?;
+        out.restore_wind_emitters(self.wind_emitters)?;
         out.restore_portable_mechanics(self.mechanics)
             .map_err(|e| invalid(format!("Portable save mechanics: {e}")))?;
         match (self.influence, out.influence.is_active()) {

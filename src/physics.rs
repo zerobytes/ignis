@@ -2019,6 +2019,7 @@ impl Simulation {
         self.step_earthwork();
         self.float_in_earthwork_water();
         let at = self.tick_profile.record(8, at);
+        self.update_wind_emitters();
         self.prepare_wind_kinematics(substeps);
         self.mechanics_before_step();
         for substep in 0..substeps {
