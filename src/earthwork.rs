@@ -15,6 +15,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+mod blade;
+pub use blade::Blade;
 pub mod drawn;
 pub mod loose;
 pub mod mirror;
@@ -132,6 +134,9 @@ pub struct Tool {
     /// it into the hollow, rather than appearing inside.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub edge: Option<Edge>,
+    /// A grading blade uses the lower front edge of its box, facing local +Z.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blade: Option<Blade>,
 }
 
 /// Scene 159: a grain tool's cutting edge in its body's frame: a segment,
@@ -144,6 +149,7 @@ pub struct Edge {
     pub end: [f32; 3],
     pub inward: [f32; 3],
 }
+pub const BLADE_VERSION: u32 = 160;
 pub const EDGE_VERSION: u32 = 159;
 
 /// Cutting resistance of a material, Pa.
@@ -260,6 +266,9 @@ pub struct Material {
     /// clay ~300, soft rock several thousand).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resistance_kpa: Option<f32>,
+    /// Maximum tensile acceleration of a dry clod in m/s².
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cohesion: Option<f32>,
     /// Procedural surface detail drawn on the exposed material (scene 149).
     #[serde(default, skip_serializing_if = "Surface::is_plain")]
     pub surface: Surface,
@@ -379,7 +388,11 @@ impl Document {
     /// Lowest scene version that holds what this document uses.
     pub fn scene_version(&self) -> u32 {
         let watered = self.water.is_some() || self.sites.iter().any(|s| !s.water.is_empty());
-        if self.tools.iter().any(|t| t.edge.is_some()) {
+        if self.tools.iter().any(|t| t.blade.is_some())
+            || self.materials.iter().any(|m| m.cohesion.is_some())
+        {
+            BLADE_VERSION
+        } else if self.tools.iter().any(|t| t.edge.is_some()) {
             EDGE_VERSION
         } else if self.loose.is_some() {
             loose::LOOSE_VERSION
@@ -432,6 +445,11 @@ impl Document {
                 "Earthwork water requires scene{WATER_VERSION}"
             )));
         }
+        if version < BLADE_VERSION && self.scene_version() == BLADE_VERSION {
+            return Err(invalid(format!(
+                "Grading blades and soil cohesion require scene{BLADE_VERSION}"
+            )));
+        }
         if version < FORCE_VERSION
             && (self.materials.iter().any(|m| m.resistance_kpa.is_some())
                 || self.tools.iter().any(|t| t.contact))
@@ -469,6 +487,19 @@ impl Document {
                 )));
             }
             t.shape.validate()?;
+            if let Some(blade) = t.blade {
+                if t.mode != ToolMode::Push
+                    || t.heading != ToolHeading::Body
+                    || !matches!(t.shape, Shape::Box { .. })
+                    || !t.contact
+                    || blade.grade_y.is_some_and(|v| !v.is_finite())
+                    || !(1. ..=1e9).contains(&blade.max_force_n)
+                {
+                    return Err(invalid(
+                        "A blade needs a body-facing contact push box, finite grade and 1..1e9 N",
+                    ));
+                }
+            }
             if t.grains && (self.loose.is_none() || t.mode != ToolMode::Dig) {
                 return Err(invalid(format!(
                     "Tool `{}`: grains need `loose` and the dig mode",
@@ -549,10 +580,11 @@ impl Document {
                 || !(0.02..=10.).contains(&m.surface.size_m)
                 || !(0. ..=1.).contains(&m.surface.stones)
                 || m.friction.is_some_and(|f| !(0. ..=4.).contains(&f))
+                || m.cohesion.is_some_and(|c| !(0. ..=100.).contains(&c))
                 || m.resistance_kpa.is_some_and(|r| !(1. ..=1e6).contains(&r))
             {
                 return Err(invalid(format!(
-                    "Material `{}`: color and hardness 0..1, density 100..25000, repose 0..90, swell 1..2, friction 0..4, resistance 1..1e6 kPa",
+                    "Material `{}`: color and hardness 0..1, density 100..25000, repose 0..90, swell 1..2, friction 0..4, resistance 1..1e6 kPa, cohesion 0..100 m/s²",
                     m.id
                 )));
             }
@@ -1271,6 +1303,7 @@ pub struct Grid {
     pub nx: usize,
     pub nz: usize,
     pub columns: Vec<Column>,
+    pub(crate) blades: Vec<blade::Fence>,
     active: Vec<u32>,
     queued: Vec<bool>,
     /// Chunks whose mesh and collider are stale.
@@ -1327,6 +1360,7 @@ impl Grid {
             nx,
             nz,
             columns,
+            blades: Vec::new(),
             active: Vec::new(),
             queued: vec![false; nx * nz],
             stale: vec![true; chunks_x * chunks_z],
@@ -2016,6 +2050,7 @@ fn fracture(
 /// at most `budget` columns. Returns the columns visited.
 pub fn settle(grid: &mut Grid, slopes: &[f32], budget: usize) -> usize {
     let mut visited = 0;
+    let mut retained = Vec::new();
     while visited < budget && !grid.active.is_empty() {
         let batch = std::mem::take(&mut grid.active);
         for (n, &index) in batch.iter().enumerate() {
@@ -2028,16 +2063,22 @@ pub fn settle(grid: &mut Grid, slopes: &[f32], budget: usize) -> usize {
             visited += 1;
             let index = index as usize;
             grid.queued[index] = false;
-            relax(grid, index, slopes);
+            relax(grid, index, slopes, &mut retained);
         }
         if visited >= budget {
             break;
         }
     }
+    // Reconsider supported slopes next tick, even if the blade was raised
+    // or detached. Do not exhaust this tick's budget on a blocked slope.
+    for index in retained {
+        grid.wake(index);
+    }
+    grid.blades.clear();
     visited
 }
 
-fn relax(grid: &mut Grid, index: usize, slopes: &[f32]) {
+fn relax(grid: &mut Grid, index: usize, slopes: &[f32], retained: &mut Vec<usize>) {
     let c = &grid.columns[index];
     let Some(top) = c.layers().last().copied() else {
         return;
@@ -2064,6 +2105,12 @@ fn relax(grid: &mut Grid, index: usize, slopes: &[f32]) {
         } * grid.cell;
         let e = c.height - grid.columns[n].height - slope * distance;
         if e > 1e-4 {
+            if grid.blades.iter().any(|blade| blade.blocks(grid, index, n)) {
+                if retained.last() != Some(&index) {
+                    retained.push(index);
+                }
+                continue;
+            }
             excess[count] = (n, e);
             count += 1;
             total += e;

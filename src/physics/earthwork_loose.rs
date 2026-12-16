@@ -79,6 +79,12 @@ fn v3(v: &Vector<f32>) -> Vec3 {
     Vec3::new(v.x, v.y, v.z)
 }
 
+pub(super) struct Drop {
+    p: Vec3,
+    v: Vec3,
+    age: f32,
+}
+
 impl Simulation {
     /// Moves the grains one tick, pushes the bodies that hold them and
     /// settles the ones at rest back into the ground or the water.
@@ -86,6 +92,18 @@ impl Simulation {
         let Some(settings) = self.earthwork.document.loose else {
             return;
         };
+        let dt = crate::physics::FIXED_DT;
+        let grids = &self.earthwork.grids;
+        self.earthwork.spray.retain_mut(|drop| {
+            drop.age += dt;
+            drop.v.y -= 9.81 * dt;
+            drop.p += drop.v * dt;
+            drop.age < 0.55
+                && grids.iter().any(|grid| {
+                    grid.column_at(drop.p.x, drop.p.z)
+                        .is_some_and(|i| grid.column_top(i) + grid.water_depth(i) < drop.p.y)
+                })
+        });
         // Ground moisture, twice a second.
         const SOAK_TICKS: u64 = 30;
         if self.tick.is_multiple_of(SOAK_TICKS) {
@@ -100,6 +118,9 @@ impl Simulation {
         if self.earthwork.grains.is_empty() {
             self.earthwork.loose_reactions = 0;
             return;
+        }
+        for offset in &mut self.earthwork.grains.entry {
+            *offset *= 0.79;
         }
         let r = settings.radius;
         let grains = &self.earthwork.grains;
@@ -158,12 +179,14 @@ impl Simulation {
             .iter()
             .map(|m| Kind {
                 density: m.density,
+                cohesion: m.cohesion.unwrap_or(0.),
                 friction: m.repose_degrees.min(89.).to_radians().tan(),
             })
             .collect();
         let medium = document.water.as_ref().map(|w| w.medium.density);
         let water = Kind {
             density: medium.unwrap_or(1000.),
+            cohesion: 0.,
             friction: 0.,
         };
         let world = World {
@@ -171,6 +194,13 @@ impl Simulation {
             grids: &self.earthwork.grids,
         };
         let gravity = Vec3::new(0., -9.81, 0.);
+        // Use the incoming speed, before contact removes the normal component.
+        let incoming = self
+            .earthwork
+            .grains
+            .kind
+            .contains(&l::WATER)
+            .then(|| self.earthwork.grains.v.clone());
         let reactions = l::step(
             &mut self.earthwork.grains,
             &settings,
@@ -219,13 +249,13 @@ impl Simulation {
                 }
             }
         }
-        self.settle_grains(&settings);
+        self.settle_grains(&settings, incoming.as_deref());
     }
 
     /// Grains back into the sites: water as soon as it reaches the ground or
     /// the water, soil after resting on the ground (not in a body) long
     /// enough. Grains that leave every site are lost.
-    fn settle_grains(&mut self, settings: &l::Loose) {
+    fn settle_grains(&mut self, settings: &l::Loose, incoming: Option<&[Vec3]>) {
         let settle_ticks = (settings.settle_seconds * 60.).round() as u16;
         let volume = settings.grain_volume();
         let has_water = self.earthwork.document.water.is_some();
@@ -245,7 +275,27 @@ impl Simulation {
             let held = f & l::HELD != 0;
             if g.kind[i] == l::WATER {
                 if !held && f & (l::TOUCHED_GROUND | l::IN_WATER) != 0 {
-                    water_back += e::water::pour(&mut grids[site], p.x, p.z, 0., volume);
+                    let velocity = incoming.map_or(g.v[i], |v| v[i]);
+                    let grid = &mut grids[site];
+                    let amount = e::water::pour(grid, p.x, p.z, 0., volume);
+                    water_back += amount;
+                    if let Some(c) = grid.column_at(p.x, p.z) {
+                        e::water::impact(grid, c, velocity, amount);
+                        let speed = (-velocity.y).clamp(0., 9.);
+                        if speed > 1.6 && self.earthwork.spray.len() < 192 {
+                            for j in 0..3 {
+                                let (x, z) = ((i * 3 + j) as f32 * 2.39996).sin_cos();
+                                let v = Vec3::new(x, 1. + 0.3 * z, z) * speed * 0.24
+                                    + Vec3::new(velocity.x, 0., velocity.z) * 0.25;
+                                let p = Vec3::new(
+                                    p.x,
+                                    grid.column_top(c) + grid.water_depth(c) + 0.04,
+                                    p.z,
+                                );
+                                self.earthwork.spray.push(Drop { p, v, age: 0. });
+                            }
+                        }
+                    }
                     *gone = true;
                 }
                 continue;
@@ -408,7 +458,11 @@ impl Simulation {
             for place in &mut lip {
                 place.0 = distance(place.1);
             }
+            // Don't fill a distant, isolated pocket through packed soil.
+            lip.retain(|p| p.0 <= 7. * r);
             lip.sort_by(|a, b| a.0.total_cmp(&b.0));
+            // Admit at most one row per step, even in an empty hollow.
+            lip.truncate((span.length() / (2. * r)).ceil() as usize);
         }
         // The ground the body presses into: per column, its underside.
         let colliders: Vec<(Isometry<f32>, SharedShape)> = body
@@ -581,6 +635,10 @@ impl Simulation {
                         None => Vec3::ZERO,
                     };
                     self.earthwork.grains.push(p, v, m as u16, moisture, pore);
+                    if let Some((a, b, _, _)) = edge {
+                        let t = ((p - a).dot(b - a) / (b - a).length_squared()).clamp(0., 1.);
+                        *self.earthwork.grains.entry.last_mut().unwrap() = a.lerp(b, t) - p;
+                    }
                     spawned += 1;
                 }
             }
@@ -683,52 +741,20 @@ impl Simulation {
         }
     }
 
-    /// Grains drawn as small spheres: soil in its material's colour, water
-    /// in the water's.
-    pub(crate) fn loose_meshes(
-        &self,
-        base: &crate::meshes::Document,
-    ) -> Option<crate::meshes::Document> {
-        let settings = self.earthwork.document.loose?;
-        let g = &self.earthwork.grains;
-        if g.is_empty() {
-            return None;
+    /// The local load is a continuous surface over the solver samples.
+    pub(super) fn draw_loose(&self, out: &mut Vec<crate::render_earthwork::Chunk>) {
+        let runtime = &self.earthwork;
+        if let Some(settings) = runtime.document.loose
+            && (!runtime.grains.is_empty() || !runtime.spray.is_empty())
+        {
+            surface::append(
+                out,
+                &runtime.document,
+                &runtime.grains,
+                settings.radius,
+                &runtime.spray,
+            );
         }
-        let document = &self.earthwork.document;
-        let water_color = document
-            .water
-            .as_ref()
-            .map_or([0.12, 0.3, 0.45], |w| w.shallow_color);
-        let mut out = base.clone();
-        out.assets.push(crate::meshes::Asset {
-            id: "earthwork/grain".into(),
-            geometry: Arc::new(grain_geometry(settings.radius)),
-            shading: crate::meshes::Shading::Smooth,
-            material: Default::default(),
-            rig: None,
-            clips: vec![],
-        });
-        out.instances.reserve(g.len());
-        for i in 0..g.len() {
-            let color = if g.kind[i] == l::WATER {
-                water_color
-            } else {
-                let c = document.materials[g.kind[i] as usize].color;
-                // Wet soil darkens.
-                c.map(|v| v * (1. - 0.45 * g.moisture[i]))
-            };
-            out.instances.push(crate::meshes::Instance {
-                id: format!("grain:{i}"),
-                asset: "earthwork/grain".into(),
-                position: g.x[i].to_array(),
-                rotation: [0., 0., 0., 1.],
-                scale: 1.,
-                color,
-                playback: None,
-                attachment: None,
-            });
-        }
-        Some(out)
     }
 
     /// Loose grains as remote views draw them: the first `max`, and how
@@ -858,44 +884,5 @@ fn hollow(shape: &e::Shape) -> Option<(Vec3, Vec3, f32)> {
     })
 }
 
-/// A low sphere for grains.
-fn grain_geometry(radius: f32) -> crate::meshes::Geometry {
-    const RINGS: u32 = 4;
-    const SEGMENTS: u32 = 6;
-    let mut positions = vec![[0., radius, 0.]];
-    for ring in 1..RINGS {
-        let a = std::f32::consts::PI * ring as f32 / RINGS as f32;
-        for s in 0..SEGMENTS {
-            let b = std::f32::consts::TAU * s as f32 / SEGMENTS as f32;
-            positions.push([
-                radius * a.sin() * b.cos(),
-                radius * a.cos(),
-                radius * a.sin() * b.sin(),
-            ]);
-        }
-    }
-    positions.push([0., -radius, 0.]);
-    let bottom = positions.len() as u32 - 1;
-    let mut triangles = Vec::new();
-    for s in 0..SEGMENTS {
-        let n = (s + 1) % SEGMENTS;
-        triangles.push([0, 1 + n, 1 + s]);
-        let last = 1 + (RINGS - 2) * SEGMENTS;
-        triangles.push([bottom, last + s, last + n]);
-    }
-    for ring in 0..RINGS - 2 {
-        for s in 0..SEGMENTS {
-            let n = (s + 1) % SEGMENTS;
-            let (a, b) = (1 + ring * SEGMENTS + s, 1 + ring * SEGMENTS + n);
-            let (c, d) = (a + SEGMENTS, b + SEGMENTS);
-            triangles.push([a, b, d]);
-            triangles.push([a, d, c]);
-        }
-    }
-    crate::meshes::Geometry {
-        positions,
-        triangles,
-        material_coordinates: None,
-        material_edge: None,
-    }
-}
+#[path = "earthwork_surface.rs"]
+mod surface;

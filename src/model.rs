@@ -3,7 +3,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
-pub const SCENE_VERSION: u32 = 159;
+pub const SCENE_VERSION: u32 = 160;
 /// Scene version that adds entity density.
 pub const DENSITY_VERSION: u32 = 150;
 pub const DIRECT_COLOR_SCENE_VERSION: u32 = 120;

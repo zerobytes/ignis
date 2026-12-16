@@ -124,6 +124,7 @@ pub struct Kind {
     pub density: f32,
     /// Friction coefficient of its contacts.
     pub friction: f32,
+    pub cohesion: f32,
 }
 
 /// What a grain touched during the last tick.
@@ -143,6 +144,9 @@ const MAX_PUSH_SPEED: f32 = 0.5;
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct Grains {
     pub x: Vec<Vec3>,
+    /// Render-only displacement from the hollow back to the cutting lip.
+    #[serde(skip)]
+    pub entry: Vec<Vec3>,
     pub v: Vec<Vec3>,
     /// Material index, or [`WATER`].
     pub kind: Vec<u16>,
@@ -169,6 +173,7 @@ impl Grains {
     }
     pub fn push(&mut self, x: Vec3, v: Vec3, kind: u16, moisture: f32, pore: f32) {
         self.x.push(x);
+        self.entry.push(Vec3::ZERO);
         self.v.push(v);
         self.kind.push(kind);
         self.moisture.push(moisture);
@@ -181,6 +186,7 @@ impl Grains {
     /// from before `pore` gets none carried).
     pub fn fit(&mut self) -> bool {
         let n = self.x.len();
+        self.entry.resize(n, Vec3::ZERO);
         if self.pore.is_empty() {
             self.pore.resize(n, 0.);
         }
@@ -213,6 +219,7 @@ impl Grains {
                 continue;
             }
             self.x[k] = self.x[i];
+            self.entry[k] = self.entry[i];
             self.v[k] = self.v[i];
             self.kind[k] = self.kind[i];
             self.moisture[k] = self.moisture[i];
@@ -221,7 +228,7 @@ impl Grains {
             self.flags[k] = self.flags[i];
             k += 1;
         }
-        for v in [&mut self.x, &mut self.v] {
+        for v in [&mut self.x, &mut self.v, &mut self.entry] {
             v.truncate(k);
         }
         self.kind.truncate(k);
@@ -490,7 +497,27 @@ pub fn step(
                         }
                         let e = pi - p[j];
                         let dist2 = e.length_squared();
-                        if dist2 >= 4. * r * r || dist2 < 1e-12 {
+                        if dist2 >= 4. * r * r {
+                            // Short tensile bonds. Damp grains bind more
+                            // strongly until saturated. A fast separation
+                            // or a gap over 0.4 radii breaks the clod.
+                            if dist2 < 5.76 * r * r && g.kind[i] == g.kind[j] && g.kind[i] != WATER
+                            {
+                                let strength = kinds[g.kind[i] as usize].cohesion;
+                                let wet = (g.moisture[i] + g.moisture[j]) * 0.5;
+                                let bond = strength * (1. + 4. * wet) * (1. - wet);
+                                let dist = dist2.sqrt();
+                                let gap = dist - 2. * r;
+                                let speed = (g.v[i] - g.v[j]).dot(e) / dist;
+                                if bond > 0. && speed < (bond * 0.8 * r).sqrt() {
+                                    let pull = gap.min(bond * h * h / s.iterations as f32);
+                                    d -= e * (pull / dist * wi / (wi + 1. / mass[j]));
+                                    count += 1;
+                                }
+                            }
+                            return;
+                        }
+                        if dist2 < 1e-12 {
                             return;
                         }
                         let dist = dist2.sqrt();

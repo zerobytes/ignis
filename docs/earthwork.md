@@ -212,7 +212,7 @@ ground of a whole site; grains exist only for what is moving.
 
 | Field | Default | Meaning |
 | --- | --- | --- |
-| `radius` | 0.08 | Grain radius, m (0.03..0.5). A grain stands for a cube of loose material 2·radius on a side (4.1 litres at the default) |
+| `radius` | 0.08 | Grain radius, m (0.03..0.5). A grain stands for a cube of loose material 2·radius on a side (4.096 litres at the default) |
 | `capacity` | 20,000 | Most grains alive (up to 100,000) |
 | `substeps`, `iterations` | 4, 2 | Solver substeps per tick and contact passes per substep |
 | `water_viscosity` | 0.08 | How much neighbouring water grains share velocity per substep, 0..1 |
@@ -220,6 +220,24 @@ ground of a whole site; grains exist only for what is moving.
 | `rest_speed` | 0.25 | Slower than this, m/s, a grain rests |
 | `pore_water` | 0.3 | Water a soaked soil grain holds in its pores, as a share of its volume (0..0.6) |
 | `drying_hours` | 6 | Hours for soaked ground away from water to dry out |
+
+The local renderer reconstructs separate surfaces for each material and
+water from overlapping density kernels. Surface nets sample occupied
+tiles only. Soil uses irregular lobes, water uses a smooth surface, and
+airborne samples stretch along their velocity. Large loads use coarser
+sampling and scattered debris can fall back to faceted fragments. Local
+loads use the terrain and transparent water passes. Remote snapshots
+retain their existing grain representation. The
+surface approximates the load. The inventory uses the volume per solver
+sample and the tool's carried fractions. A visual fragment has no separate
+mass. Water impacts feed horizontal flux into the shallow field. Small
+ballistic drops and soil fines are visual effects.
+
+In scene 160 a material may specify `cohesion` in m/s² (0–100, default 0).
+It scales the short-range attraction of grains of the same material.
+Damp soil holds together more strongly, saturated mud loses this bond,
+and grains separate when the relative speed or gap exceeds the bond limit.
+This is a reduced clump model with no permanent fracture history.
 
 How grains behave:
 
@@ -313,7 +331,9 @@ counts by its bounding box).
 - Everything the tool cuts enters through the edge: soil grains appear in
   the hollow's free places nearest the edge, moving with the edge plus
   inward at its advance speed (at least 0.5 m/s), and the grain solver
-  carries them in. The hollow fills from the mouth back.
+  carries them in. The hollow fills from the mouth back. Admission is limited
+  to one row per step within seven radii of the lip. A short render interpolation
+  starts the new surface at the nearest point on the cutting edge.
 - Upside down (the hollow's up pointing below the horizon), the tool cuts
   nothing.
 - Cost: a full demo bucket (about 70 grains) adds about 0.7 ms per tick in
@@ -348,6 +368,32 @@ vehicle) or a mechanics body by ID. Each tick its body moved at least
 | `contact` | Scene 153: the tool works by force instead of by reach (below) |
 | `grains` | Scene 158, dig mode, needs `loose`: the tool digs with its body's own shape and fills its hollow with grains (see [Grain tools](#grain-tools)) |
 | `edge` | Scene 159, grain tools: the cutting edge, `start` and `end` in the body's frame and `inward` (from the edge into the hollow); see [Grain tools](#grain-tools) |
+| `blade` | Scene 160, body-facing contact push box. Sets drawbar limit and optional grade stop |
+
+### Grading a road
+
+Use a dedicated moving blade body and a `push` tool with `contact: true`.
+The lower front edge of its working box faces local +Z after the box yaw.
+For a vehicle driving along +X, set the yaw to 90 degrees. In
+[the quarry example](../examples/earthwork/README.md) the blade has
+`"blade": {"grade_y": 2.30, "max_force_n": 150000}`. Omit `grade_y` for
+a free edge that follows the lift joint. This option only affects the blade
+body. Put tracks and load-bearing chassis colliders on separate bodies.
+
+Forward travel cuts a strip of columns across the projected span. Each
+layer retains its material and volume during transfer. The pile stays in the terrain in
+front of the edge. Height above the stable slope to each end drives
+lateral overflow. The blade blocks slumping through the working face.
+When it lifts, the slope can settle again. The impulse opposes travel,
+using cutting resistance for estimated fresh soil and sliding friction for
+the pile. Available effort limits penetration. Hard ground and separate
+stones retain rigid contacts. Ordinary push tools use the existing rules.
+
+The model estimates the fresh surface one blade height ahead. Accuracy
+depends on cell size, pose and speed. It resolves one column vertically,
+allows slumping over the rim and under a lifted edge, and skips jumps
+over eight cells in a tick. It approximates soil pressure and side flow.
+It has no calibrated soil stress model or compaction.
 
 ### Contact tools
 

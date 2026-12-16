@@ -336,6 +336,15 @@ pub fn pour(grid: &mut Grid, x: f32, z: f32, radius: f32, volume: f32) -> f32 {
     moved
 }
 
+/// Convert horizontal momentum and a fraction of vertical impact into
+/// outward pipe flux. The normal water pass limits it to available depth.
+pub(crate) fn impact(grid: &mut Grid, c: usize, v: glam::Vec3, volume: f32) {
+    let outward = (-v.y).clamp(0., 15.) * 0.1;
+    for (f, speed) in grid.water.flux[c].iter_mut().zip([v.x, -v.x, v.z, -v.z]) {
+        *f += (speed + outward).max(0.) * volume / grid.cell;
+    }
+}
+
 /// Removes the water inside `shape` (horizontal footprint, below its top).
 pub fn drain(grid: &mut Grid, shape: &Shape) -> f32 {
     let (i0, i1, k0, k1) = grid.window(shape.centre(), shape.reach());

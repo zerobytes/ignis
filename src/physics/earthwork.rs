@@ -18,6 +18,9 @@ mod loose;
 pub(crate) struct Runtime {
     pub document: Arc<Document>,
     pub grids: Vec<Grid>,
+    pub blades: Vec<(RigidBodyHandle, f32)>,
+    /// Short-lived visual spray from water entering the height field.
+    spray: Vec<loose::Drop>,
     slopes: Vec<f32>,
     meshes: Vec<Vec<ChunkMesh>>,
     colliders: Vec<Vec<Option<ColliderHandle>>>,
@@ -142,7 +145,7 @@ impl Runtime {
     /// What the contact hook needs for friction by material: the ground
     /// body, the grids and the materials, when any material sets friction.
     pub(crate) fn ground_friction(&self) -> Option<(RigidBodyHandle, &[Grid], &[e::Material])> {
-        if !self.document.materials.iter().any(|m| m.friction.is_some()) {
+        if self.blades.is_empty() && !self.document.materials.iter().any(|m| m.friction.is_some()) {
             return None;
         }
         Some((
@@ -539,6 +542,7 @@ impl Simulation {
             t.resisting_n = s.resisting_n;
         }
         self.earthwork.resting_since = saved.resting.into_iter().collect();
+        self.earthwork.spray.clear();
         self.earthwork.grains = saved.grains;
         self.earthwork.loose_water_returned = saved.loose_water_returned;
         self.rebuild_earthwork(usize::MAX);
@@ -614,6 +618,7 @@ impl Simulation {
             t.resisting_n = s.resisting_n;
         }
         self.earthwork.resting_since = saved.resting.into_iter().collect();
+        self.earthwork.spray.clear();
         self.earthwork.grains = saved.grains;
         self.earthwork.loose_water_returned = saved.loose_water_returned;
         // Drawn meshes are not saved: start every chunk's again. Stale chunks
@@ -731,6 +736,7 @@ impl Simulation {
     /// Tools on moving bodies dig, push or level where their shapes reach.
     fn work_tools(&mut self) {
         self.earthwork.tools_worked = 0;
+        self.earthwork.blades.clear();
         let document = self.earthwork.document.clone();
         for (t, def) in document.tools.iter().enumerate() {
             let pose = self.tool_pose(&def.body);
@@ -739,7 +745,7 @@ impl Simulation {
                 .get(&def.body)
                 .copied()
                 .or_else(|| self.mechanics_body_handle(&def.body));
-            let force = match (def.contact || def.grains, handle) {
+            let force = match ((def.contact && def.blade.is_none()) || def.grains, handle) {
                 (true, Some(h)) => self.ground_force(h),
                 _ => 0.,
             };
@@ -754,6 +760,40 @@ impl Simulation {
             };
             let moved = state.last.map_or(glam::Vec3::ZERO, |l| position - l);
             state.last = Some(position);
+            if let Some(blade) = def.blade {
+                let Some(h) = handle else { continue };
+                let centre = def.shape.placed(position, rotation).0.centre();
+                let Some(grid) = self.earthwork.grids.iter_mut().find(|g| g.contains(centre))
+                else {
+                    continue;
+                };
+                self.earthwork.blades.push((h, def.strength));
+                let dt = super::FIXED_DT;
+                let work = grid.grade(
+                    def,
+                    blade,
+                    &document.materials,
+                    position,
+                    rotation,
+                    moved,
+                    dt,
+                );
+                state.carried = (work.volume, work.mass);
+                state.pressure_kpa = work.pressure;
+                if work.volume > 0. {
+                    self.earthwork.tools_worked += 1;
+                }
+                if let Some(body) = self.bodies.get_mut(h) {
+                    let force = work
+                        .force
+                        .clamp_length_max(body.mass() * moved.length() / (dt * dt));
+                    if force.length_squared() > 0. {
+                        body.apply_impulse(vector![force.x, 0., force.z] * dt, true);
+                        state.resisting_n += 0.1 * force.length();
+                    }
+                }
+                continue;
+            }
             if def.grains {
                 if let Some(h) = handle {
                     self.work_grain_tool(t, h, force, position, rotation);
@@ -1047,6 +1087,12 @@ impl Simulation {
                         .materials
                         .iter()
                         .any(|m| m.friction.is_some())
+                        || self
+                            .earthwork
+                            .document
+                            .tools
+                            .iter()
+                            .any(|t| t.blade.is_some())
                     {
                         // Friction from the material under each contact.
                         b = b.active_hooks(ActiveHooks::MODIFY_SOLVER_CONTACTS);
@@ -1086,6 +1132,7 @@ impl Simulation {
     ) {
         let r = &self.earthwork;
         e::drawn::draw(&r.document, &r.grids, &r.meshes, &r.water_meshes, eye, out);
+        self.draw_loose(out);
     }
 
     /// Chunks that differ from the document, as remote views receive them.

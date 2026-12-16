@@ -2066,9 +2066,6 @@ impl Engine {
         // Live stones are instances of shared template assets, rebuilt per frame.
         let granular_document = self.simulation.granular_meshes(meshes);
         let meshes = granular_document.as_ref().unwrap_or(meshes);
-        // Loose earthwork grains.
-        let loose_document = self.simulation.loose_meshes(meshes);
-        let meshes = loose_document.as_ref().unwrap_or(meshes);
         // Rigid mechanics bodies turn with their bodies.
         let mechanics_document = self.simulation.mechanics_meshes(meshes);
         let meshes = mechanics_document.as_ref().unwrap_or(meshes);

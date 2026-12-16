@@ -2047,6 +2047,7 @@ impl Simulation {
                     filter: &self.mechanics.contact_filter,
                     belts: &self.mechanics.belts,
                     ground: self.earthwork.ground_friction(),
+                    blades: &self.earthwork.blades,
                 },
                 &(),
             );
