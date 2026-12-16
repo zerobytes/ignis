@@ -307,6 +307,10 @@ pub enum Action {
         ticks: Option<u32>,
         limit: u8,
     },
+    /// NPC targets attack the caster for `ticks`.
+    Taunt {
+        ticks: u32,
+    },
 }
 /// A displacement with its numbers evaluated.
 #[derive(Clone, Debug)]
@@ -455,7 +459,8 @@ impl Registry {
             .effect_kind("wind", Arc::new(WindKind))
             .effect_kind("steal", Arc::new(StealKind))
             .effect_kind("cooldown", Arc::new(CooldownKind))
-            .effect_kind("tame", Arc::new(TameKind));
+            .effect_kind("tame", Arc::new(TameKind))
+            .effect_kind("taunt", Arc::new(TauntKind));
         super::aim::native(&mut r);
         r
     }
@@ -1596,6 +1601,28 @@ impl EffectOp for Tame {
             ticks: self.0,
             limit: self.1,
         });
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TauntParams {
+    ticks: u32,
+}
+struct TauntKind;
+struct Taunt(u32);
+impl EffectKind for TauntKind {
+    fn compile(&self, params: &serde_json::Value, _: &Scene) -> Result<Arc<dyn EffectOp>> {
+        let p: TauntParams = parse(params, "Taunt effect")?;
+        if !(1..=super::TICKS).contains(&p.ticks) {
+            return Err(invalid("Taunt effect: ticks1..3600000"));
+        }
+        Ok(Arc::new(Taunt(p.ticks)))
+    }
+}
+impl EffectOp for Taunt {
+    fn actions(&self, _: &EmitContext<'_>, out: &mut Vec<Action>) {
+        out.push(Action::Taunt { ticks: self.0 });
     }
 }
 

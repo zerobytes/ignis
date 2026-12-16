@@ -837,6 +837,32 @@ def control(show):
     print("vida", life())
 
 
+def threat(show):
+    scene = "examples/program-combat-threat.scene.json"
+    show.scene(scene, "ameaça: o chefe ataca quem gerou mais ameaça; o tanque provoca", [0, 14, -12], [0, 0.9, 4])
+    a = lambda actor, program, **o: show.program(op="activate", actor=actor, program=program, **o)
+    def table():
+        t = show.program(op="threat", npc="chefe")
+        print("  ameaça", {e["actor"]: round(e["threat"]) for e in t["entries"]}, "provocação", t["taunt"])
+    show.wait(1)
+    a("tanque", "postura")
+    show.wait(0.2)
+    a("tanque", "golpe", target="chefe")  # 100 x 6 = 600
+    show.wait(0.7)
+    table()
+    a("dps", "golpe_forte", target="chefe")
+    a("dps", "golpe", target="chefe")  # 400: ainda abaixo de 110% de 600
+    show.wait(0.7)
+    a("dps", "golpe_forte", target="chefe")  # 700: o chefe vira para o dps
+    show.wait(0.7)
+    table()
+    a("cura", "curar", target="dps")  # a cura também gera ameaça
+    a("tanque", "provocar", target="chefe")  # o chefe volta para o tanque
+    show.wait(1)
+    table()
+    show.wait(3)
+
+
 def ice(show):
     show.scene("examples/influence-ice-cube.scene.json", "cubos de gelo: humano, homem das neves e cavaleiro",
                [4, 3, -9], [4, 0.9, 0])
@@ -849,14 +875,14 @@ def ice(show):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("demo", choices=["links", "programs", "ice", "sources", "controls", "flight", "reactions", "values", "melee", "shooting", "summons", "fields", "movement", "items", "cues", "scale", "forms", "npc", "senses", "mind", "life", "aim", "components", "smoke", "breakable", "lod", "stress", "boss", "readings", "control"])
+    parser.add_argument("demo", choices=["links", "programs", "ice", "sources", "controls", "flight", "reactions", "values", "melee", "shooting", "summons", "fields", "movement", "items", "cues", "scale", "forms", "npc", "senses", "mind", "life", "aim", "components", "smoke", "breakable", "lod", "stress", "boss", "readings", "control", "threat"])
     parser.add_argument("--binary", type=Path, default=ROOT / "target/debug/ignis")
     parser.add_argument("--pace", type=float, default=1.0)
     parser.add_argument("--check", action="store_true", help="no window; step the clock instead")
     args = parser.parse_args()
     show = Show(args.binary.resolve(), not args.check, args.pace)
     try:
-        {"links": links, "programs": programs, "ice": ice, "sources": sources, "controls": controls, "flight": flight, "reactions": reactions, "values": values, "melee": melee, "shooting": shooting, "summons": summons, "fields": fields, "movement": movement, "items": items, "cues": cues, "scale": scale, "forms": forms, "npc": npc, "senses": senses, "mind": mind, "life": life, "aim": aim, "components": components, "smoke": smoke, "breakable": breakable, "lod": lod, "stress": stress, "boss": boss, "readings": readings, "control": control}[args.demo](show)
+        {"links": links, "programs": programs, "ice": ice, "sources": sources, "controls": controls, "flight": flight, "reactions": reactions, "values": values, "melee": melee, "shooting": shooting, "summons": summons, "fields": fields, "movement": movement, "items": items, "cues": cues, "scale": scale, "forms": forms, "npc": npc, "senses": senses, "mind": mind, "life": life, "aim": aim, "components": components, "smoke": smoke, "breakable": breakable, "lod": lod, "stress": stress, "boss": boss, "readings": readings, "control": control, "threat": threat}[args.demo](show)
         print("fim", flush=True)
         if not args.check:
             time.sleep(3 * args.pace)
