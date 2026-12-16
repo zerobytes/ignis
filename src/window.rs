@@ -219,6 +219,9 @@ impl App {
         }
         if let (Some(pilot), Some(frame)) = (&self.pilot, &mut self.frame) {
             pilot.camera(&service, frame);
+            service.engine.simulation.earthwork_chunks(
+                glam::Vec3::from(frame.camera.position), &mut frame.earthwork,
+            );
         }
         let status = if service.engine.playing {
             "PLAY"
@@ -418,6 +421,9 @@ impl ApplicationHandler for App {
             let mut config = surface
                 .get_default_config(&renderer.adapter, size.width.max(1), size.height.max(1))
                 .ok_or_else(|| anyhow::anyhow!("Unsupported window surface"))?;
+            if let Some(pilot) = &self.pilot {
+                (config.width, config.height) = pilot.render_size(config.width, config.height);
+            }
             config.format = renderer.format;
             config.present_mode = wgpu::PresentMode::AutoVsync;
             surface.configure(&renderer.device, &config);
@@ -534,8 +540,9 @@ impl ApplicationHandler for App {
                     && let (Some(surface), Some(renderer), Some(config)) =
                         (&self.surface, &self.renderer, &mut self.config)
                 {
-                    config.width = size.width;
-                    config.height = size.height;
+                    (config.width, config.height) = self.pilot.as_ref().map_or(
+                        (size.width, size.height), |p| p.render_size(size.width, size.height),
+                    );
                     surface.configure(&renderer.device, config);
                 }
             }

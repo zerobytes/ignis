@@ -21,6 +21,10 @@ struct Axis {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Profile {
+    #[serde(default)]
+    cab: Option<[f32; 3]>,
+    #[serde(default)]
+    render_width: Option<u32>,
     assembly: String,
     spawn: [f32; 3],
     tracks: [String; 2],
@@ -65,6 +69,12 @@ impl Pilot {
         for profile in std::iter::once(&primary).chain(parked.iter().map(|p| &p.0)) {
             anyhow::ensure!(
                 matches!(profile.axes.len(), 1 | 4)
+                    && profile
+                        .cab
+                        .is_none_or(|p| p.iter().all(|v| v.abs() <= 100.))
+                    && profile
+                        .render_width
+                        .is_none_or(|w| (640..=8192).contains(&w))
                     && profile.alternate.is_none()
                     && profile.poses.len() <= 9
                     && (0.01..=50.).contains(&profile.speed)
@@ -188,8 +198,12 @@ impl Pilot {
                 keys.clear();
                 self.cancel();
             }
+            KeyF if self.profile.cab.is_some() => {
+                self.view = if self.view == 4 { 0 } else { 4 };
+                self.reset_camera();
+            }
             Tab => {
-                self.view = (self.view + 1) % 4;
+                self.view = (self.view + 1) % if self.profile.cab.is_some() { 5 } else { 4 };
                 self.reset_camera();
             }
             _ => {
@@ -280,6 +294,13 @@ impl Pilot {
     pub fn zoom(&mut self, amount: f32) {
         self.zoom = (self.zoom * (-0.09 * amount).exp()).clamp(0.35, 2.2);
     }
+    pub fn render_size(&self, width: u32, height: u32) -> (u32, u32) {
+        let w = self.profile.render_width.unwrap_or(width).min(width);
+        (
+            w,
+            ((height as u64 * w as u64 / width.max(1) as u64) as u32).max(1),
+        )
+    }
     pub fn camera(&self, service: &Service, frame: &mut RenderFrame) {
         let sim = &service.engine.simulation;
         let (Some((base, rot)), Some((tip, _))) = (
@@ -289,8 +310,26 @@ impl Pilot {
             return;
         };
         let forward = rot * Vec3::X;
+        if self.view == 4
+            && let Some(cab) = self.profile.cab
+        {
+            let eye = base + rot * Vec3::from(cab);
+            let aim = (tip - eye).normalize_or_zero();
+            let yaw = aim.z.atan2(aim.x) + self.orbit;
+            let pitch = (aim.y.asin() - self.pitch).clamp(-1.48, 1.48);
+            let dir = Vec3::new(
+                yaw.cos() * pitch.cos(),
+                pitch.sin(),
+                yaw.sin() * pitch.cos(),
+            );
+            frame.camera.position = eye.to_array();
+            frame.camera.target = (eye + dir).to_array();
+            frame.camera.fov_degrees = 67.;
+            return;
+        }
         let (weight, angle, elevation, radius) = match self.view {
             0 if self.profile.axes.len() == 1 => (0.85, 2.34, 0.68, 12.),
+            0 if self.profile.cab.is_some() => (0.49, 2.10, 0.43, 18.0),
             0 => (0.47, 1.95, 0.56, 15.5),
             1 if self.profile.axes.len() == 1 => (1., 0.96, 0.48, 7.8),
             1 => (1., 1.94, 0.73, 4.7),
