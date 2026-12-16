@@ -138,6 +138,7 @@ Author body proportions, posture and local face controls, then regenerate the na
 
 | Capability | What you can do | Technical contracts |
 | --- | --- | --- |
+| Procedural anatomy | Original humanoid and canid skeletal studies, articulated wings and tail, editable templates and a two-cycle walk on a plane or sampled fixed ground. | [Anatomy tools](anatomy.md) |
 | Parametric human body | A native source combines proportions, body mass, musculature, posture and local adjustments. Regeneration preserves recipe/bake and rig under explicit preservation policies. | [Character base](character-base.md) · [Character nose](character-nose.md) |
 | Face, ears and 3D handles | Local XYZ fields adjust anatomical regions with optional symmetry while preserving defined neighborhoods. Lips, Cupid’s bow, nose and ears have dedicated controls and bounds. | [Character controls](character-controls.md) · [Character cupid](character-cupid.md) · [Character nose](character-nose.md) · [Character smoothing](character-smoothing.md) |
 
