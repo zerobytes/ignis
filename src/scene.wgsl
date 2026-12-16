@@ -20,8 +20,7 @@ struct Globals {
     planet_axis0:vec4<f32>,planet_axis1:vec4<f32>,planet_axis2:vec4<f32>,
     direct_light:vec4<f32>,
     grass_far:array<vec4<f32>,4>,
-    // World wind for plants: [wind x, wind z at the anchor (m/s), seconds,
-    // on], [gust direction x, z, travelled metres, 1 / gust wavelength],
+    // World wind for plants: [mean wind x, z (m/s), seconds, on], [gust direction x, z, travelled metres, 1 / gust wavelength],
     // [grid corner x, z, spacing, cells per side]; then per grid cell the
     // world wind's drag now and through two springs (see plant_air_at).
     plant_wind:array<vec4<f32>,3>,
@@ -1827,7 +1826,9 @@ fn plant_gust_back(root:vec2<f32>,back:f32)->f32{
     let tree=plant_hash1(dot(root,vec2<f32>(3.1,7.7)));
     let x=along+band*7.31+tree*0.35;
     let c=floor(x);let f=fract(x);let u=f*f*(3.0-2.0*f);
-    let n=mix(plant_hash1(c+band*57.0),plant_hash1(c+1.0+band*57.0),u);
+    // The travelled distance wraps every 64 fronts: so does the noise.
+    let k=c-64.0*floor(c/64.0);
+    let n=mix(plant_hash1(k+band*57.0),plant_hash1(k+1.0-64.0*floor((k+1.0)/64.0)+band*57.0),u);
     return 0.45+1.15*smoothstep(0.15,0.85,n);
 }
 // Wind pressure a stem feels through its springiness: the gust history at
@@ -1890,6 +1891,9 @@ fn plant_drag(root:vec2<f32>,hz:f32)->PlantDrag{
     out.spring=mix(far_spring,mix(air.slow,air.fast,blend),air.inside);
     return out;
 }
+// tanh, safe for any push: the GPU's tanh overflows to NaN past about 40,
+// which a storm's push over a short stem reaches, and the plant vanishes.
+fn plant_saturate(x:f32)->f32{return tanh(min(x,9.0));}
 // Most a stem point leaves its rest, as a share of its height plus reach.
 const PLANT_MAX_BEND:f32=0.12;
 // Wind speed (m/s) past which leaves flutter no wider.
@@ -1918,10 +1922,13 @@ fn plant_sway(i: StaticInstance, p: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
     // Individuals differ: a softer tree sways lower and further.
     let soft=0.75+0.5*tree;
     let drag=plant_drag(root,w1.w/sqrt(soft));
-    let force=length(drag.now);
+    // Limbs ride the same air through their own, quicker spring, so the
+    // crown bends as one curve with the trunk instead of against it.
+    let limbs=plant_drag(root,w0.w/sqrt(soft)).spring;
+    let force=length(limbs);
     if force<1e-4 && length(drag.spring)<1e-4 {return world;}
-    let speed=sqrt(force);
-    let dir=select(vec2<f32>(1.0,0.0),drag.now/max(force,1e-6),force>1e-6);
+    let speed=sqrt(length(drag.now));
+    let dir=select(vec2<f32>(1.0,0.0),limbs/max(force,1e-6),force>1e-6);
     let phase=dot(root,vec2<f32>(0.37,0.61));
     let trunk=drag.spring*(w1.x*soft*pow(h,powers.x));
     let limb=w0.w*t*6.2831853+phase+dot(world.xz,vec2<f32>(0.9,0.5));
@@ -1931,7 +1938,7 @@ fn plant_sway(i: StaticInstance, p: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
     // stem's length, so a storm leans a crown hard without melting it.
     let limit=PLANT_MAX_BEND*(h+r)+1e-4;
     let amount=length(push);
-    var off=push*(limit*tanh(amount/limit)/max(amount,1e-6));
+    var off=push*(limit*plant_saturate(amount/limit)/max(amount,1e-6));
     // Leaves quiver a little faster, not wider, once the wind is strong.
     let flutter=w1.z*min(speed,PLANT_FLUTTER_SPEED)*min(r,1.5)*sin(t*(3.5+0.08*speed)+dot(world,vec3<f32>(7.1,5.3,6.7)));
     off+=vec2<f32>(-dir.y,dir.x)*flutter;

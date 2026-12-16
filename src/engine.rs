@@ -1277,6 +1277,9 @@ pub struct Engine {
     runtime_inputs: Vec<RuntimeInput>,
     /// True while a replay re-runs a recorded runtime command.
     replaying_runtime: bool,
+    /// The plants' springs around the camera, carried from frame to frame
+    /// whichever frame (editor, game, capture) is drawn.
+    plant_air: std::sync::Mutex<crate::planet::environment::PlantAirState>,
 }
 
 impl Engine {
@@ -1326,6 +1329,7 @@ impl Engine {
             consumed_population_inputs: 0,
             runtime_inputs: Vec::new(),
             replaying_runtime: false,
+            plant_air: Default::default(),
         };
         for error in crate::massif::refresh_lods(&engine.scene, &mut engine.mesh_lods) {
             eprintln!("Massif LOD unavailable, drawing full detail: {error}");
@@ -2098,11 +2102,12 @@ impl Engine {
         );
         // The mesh update resets the per-frame plant inputs: derive the plant
         // wind uniform from the world wind only after it.
-        frame.meshes.plant_wind = frame
-            .meshes
-            .wind
-            .as_ref()
-            .and_then(|w| crate::planet::environment::plant_wind(w, glam::Vec3::from(lod_camera.position)));
+        frame.meshes.plant_wind = frame.meshes.wind.as_ref().and_then(|w| {
+            self.plant_air
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .step(w, glam::Vec3::from(lod_camera.position))
+        });
         if let Some(world) = &self.simulation.planet {
             frame
                 .meshes
