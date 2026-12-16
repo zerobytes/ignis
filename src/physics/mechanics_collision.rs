@@ -181,6 +181,10 @@ impl Simulation {
     }
 
     /// Colliders of a mechanics body or a scene entity by name.
+    /// A mechanics body and everything linked to it.
+    pub(crate) fn mechanics_connected(&self, body: &str) -> Vec<String> {
+        self.connected(body, "")
+    }
     fn named_colliders(&self, name: &str) -> Vec<ColliderHandle> {
         let handle = self
             .mechanics
@@ -227,6 +231,12 @@ impl Simulation {
                 .flat_map(|n| self.named_colliders(n))
                 .collect();
             sets.push((parts.clone(), parts));
+        }
+        for (occupants, parts) in self.seat_contact_sets() {
+            sets.push((
+                occupants.iter().flat_map(|n| self.named_colliders(n)).collect(),
+                parts.iter().flat_map(|n| self.named_colliders(n)).collect(),
+            ));
         }
         let mut pairs = HashSet::new();
         for (a, b) in &sets {

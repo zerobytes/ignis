@@ -1338,7 +1338,9 @@ impl Simulation {
                 json!({"id":l.id,"template":t.id,"tags":t.tags,
                     "solver": if l.joint.is_some() {"joint"} else {"chain"},
                     "start":label(&l.start),"end":label(&l.end),"length":length,"distance":distance,
-                    "reel_speed":l.reel,"force_n":l.force,"broken":l.broken,"holder":l.holder})
+                    "reel_speed":l.reel,"force_n":l.force,"broken":l.broken,"holder":l.holder,
+                    "joint_position":l.joint.and_then(|h| self.joint_position(h, t.hinge_axis.is_some())),
+                    "commanded":l.commanded})
             })
             .collect();
         json!(links)
