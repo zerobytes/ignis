@@ -1,7 +1,9 @@
 //! Continuous envelope study in the unposed anatomical frame. The field
 //! unites compartment sections, skeletal landmarks and cavity volumes.
 mod contour;
+mod extremities;
 pub(super) mod measure;
+mod pelvic;
 use super::*;
 use crate::materials::dermis::Dermis;
 use glam::{Mat3, UVec3};
@@ -23,6 +25,11 @@ pub(crate) struct Envelope {
     slide: f32,
     /// Strength of the inner elbow and knee compression fold.
     folds: f32,
+    /// Local muscular landmarks, from soft (0) to pronounced (1).
+    #[schemars(range(min = 0., max = 1.))]
+    definition: f32,
+    /// Optional stylized external anatomy of an adult in the pelvic frame.
+    adult_pelvis: Option<pelvic::Pelvis>,
     /// Omit for a pearl-coloured connective tissue surface.
     skin: Option<Dermis>,
 }
@@ -37,6 +44,8 @@ impl Default for Envelope {
             coupling: 0.72,
             slide: 0.32,
             folds: 0.62,
+            definition: 0.43,
+            adult_pelvis: None,
             skin: None,
         }
     }
@@ -44,10 +53,13 @@ impl Default for Envelope {
 
 impl Envelope {
     pub(in crate::anatomy::muscle) fn validate(&self, bundles: &[Bundle]) -> Result<()> {
+        if let Some(p) = &self.adult_pelvis {
+            p.validate()?;
+        }
         if !(0.5..=5.).contains(&self.fascia_mm)
             || !(0.0..=22.).contains(&self.fat_mm)
             || !(0.0..=1.).contains(&self.smoothing)
-            || [self.coupling, self.slide, self.folds]
+            || [self.coupling, self.slide, self.folds, self.definition]
                 .iter()
                 .any(|v| !(0.0..=1.).contains(v))
             || self
@@ -156,10 +168,10 @@ impl Grid {
 
     // Recover the web spaces after smoothing the coarse hand and foot.
     // Keep each distal capsule attached to its own articulated phalanx.
-    fn digits(&mut self, body: &Body, base: Joint, hand: bool, env: &Envelope) {
+    fn digits(&mut self, body: &Body, base: Joint, hand: bool, env: &Envelope, size: f32) {
         let root = body.at(base);
         let bounds = if hand {
-            vec3(0.061, 0.128, 0.073)
+            vec3(0.052, 0.118, 0.076) * size
         } else {
             vec3(0.051, 0.068, 0.124)
         };
@@ -177,17 +189,17 @@ impl Grid {
             for y in low.y..high.y {
                 for x in low.x..high.x {
                     let point = LO + vec3(x as f32, y as f32, z as f32) * DX;
-                    let local = point - root;
+                    let local = (point - root) / size;
                     let lateral = local.x * root.x.signum();
                     let along = if hand { -local.y } else { -local.z };
                     let web = if hand {
-                        0.061
-                            - 0.022 * sections::smooth((-lateral - 0.011) / 0.014)
-                            - 0.004 * sections::smooth((lateral - 0.012) / 0.016)
+                        0.059
+                            - 0.022 * sections::smooth((-lateral - 0.007) / 0.012)
+                            - 0.006 * sections::smooth((lateral - 0.010) / 0.016)
                     } else {
                         0.076
                     };
-                    let transition = if hand { 0.022 } else { 0.025 };
+                    let transition = if hand { 0.018 } else { 0.025 };
                     // Only carve across the distal foot. A box ending above the
                     // ankle used to cut a horizontal ledge into the shin.
                     let foot = if hand {
@@ -212,7 +224,7 @@ impl Grid {
                         // Continue the proximal axis into the palm, with
                         // increasing thickness at the knuckle or ball.
                         let limit = if seg.segment == 1 {
-                            -transition / axis.length()
+                            -transition * size / axis.length()
                         } else {
                             0.
                         };
@@ -225,14 +237,17 @@ impl Grid {
                         } else {
                             0.00485
                         };
-                        let radius = (width + cushion) * (1. - 0.05 * tip.max(0.))
-                            + fade * if hand { 0.004 } else { 0.007 };
+                        let radius = if hand {
+                            size * (extremities::radius(seg.finger, tip) + cushion + fade * 0.0025)
+                        } else {
+                            (width + cushion) * (1. - 0.05 * tip.max(0.)) + fade * 0.007
+                        };
                         let delta = point - (a + axis * t);
                         let d = radius
                             - vec3(
                                 delta.x,
                                 delta.y * if hand { 1. } else { 0.76 },
-                                delta.z * if hand { 0.83 } else { 1. },
+                                delta.z * if hand { 0.98 } else { 1. },
                             )
                             .length();
                         nearest[seg.finger] = nearest[seg.finger].max(d);
@@ -268,7 +283,13 @@ impl Grid {
             }
         }
     }
-    fn mesh(&self, softness: f32, scale: f32) -> Result<(Geometry, Vec<Weight>)> {
+    fn mesh(
+        &self,
+        softness: f32,
+        scale: f32,
+        body: &Body,
+        hand_scale: f32,
+    ) -> Result<(Geometry, Vec<Weight>)> {
         // One dual vertex at the mean crossing of each non-uniform cell.
         // Edges from the low corner own their quad. Reverse winding on entry.
         let mut ids = vec![u32::MAX; LEN];
@@ -332,6 +353,8 @@ impl Grid {
             }
         }
         drop(ids);
+        let mut hand =
+            extremities::refine(&mut vertices, &mut triangles, &mut owners, body, hand_scale);
         let mut links = vec![vec![]; vertices.len()];
         for &[a, b, c] in &triangles {
             for (i, j) in [(a, b), (b, c), (c, a)] {
@@ -371,6 +394,7 @@ impl Grid {
             if keep[i] {
                 vertices[compact(i)] = vertices[i];
                 owners[compact(i)] = owners[i];
+                hand[compact(i)] = hand[i];
                 let mut adjacent = std::mem::take(&mut links[i]);
                 for k in &mut adjacent {
                     *k = compact(*k);
@@ -413,12 +437,13 @@ impl Grid {
                     }
                 }
                 if iter < rounds {
-                    let amount =
-                        if (prev[i].x.abs() > 0.155 && prev[i].y < 0.46) || prev[i].y < 0.04 {
-                            0.075
-                        } else {
-                            0.45
-                        };
+                    let amount = if hand[i] {
+                        0.32
+                    } else if (prev[i].x.abs() > 0.155 && prev[i].y < 0.46) || prev[i].y < 0.04 {
+                        0.075
+                    } else {
+                        0.45
+                    };
                     vertices[i] = prev[i]
                         .lerp(centre / (neighbours.len() + 1) as f32, amount)
                         .lerp(original[i], 0.008);
@@ -556,8 +581,8 @@ fn foundation(grid: &mut Grid, body: &Body, env: &Envelope, recipe: &Recipe) {
             }
         }
         grid.oval(
-            body.at(arm.wrist) + vec3(arm.side * 0.006, -0.029, -0.008),
-            vec3(0.025, 0.031, 0.012),
+            body.at(arm.wrist) + vec3(arm.side * 0.006, -0.029, -0.008) * recipe.hand_scale,
+            vec3(0.025, 0.031, 0.012) * recipe.hand_scale,
             arm.wrist,
         );
         // Connect the ankle to the ball along the arch and extensor tendons.
@@ -673,13 +698,18 @@ pub(super) fn compile(
         }
     }
     grid.contour(body, input, env);
+    if let Some(p) = &env.adult_pelvis {
+        p.apply(&mut grid, input);
+    }
     grid.soften(0.46 + 0.47 * env.smoothing);
     for (arm, leg) in body.arms.iter().zip(&body.supports) {
-        grid.digits(body, arm.wrist, true, env);
-        grid.digits(body, leg.end, false, env);
+        grid.digits(body, arm.wrist, true, env, input.recipe.hand_scale);
+        grid.digits(body, leg.end, false, env, 1.);
     }
-    let (mut geometry, mut weights) = grid.mesh(env.smoothing, scale)?;
+    let (mut geometry, mut weights) =
+        grid.mesh(env.smoothing, scale, body, input.recipe.hand_scale)?;
     contour::landmarks(&mut geometry, body, input, env);
+    extremities::finish(&mut geometry, body, input, env);
     let skull = body.pivots.iter().find(|p| p.name == "skull").unwrap().p;
     for v in &mut geometry.positions {
         let p = (Vec3::from(*v) / scale - skull) / input.recipe.skull_scale;

@@ -81,12 +81,7 @@ impl Body {
             .expect("humanoid landmark")
     }
 
-    pub(super) fn extend_atlas(
-        &self,
-        all: &mut Vec<Bundle>,
-        settings: &Settings,
-        skull_scale: f32,
-    ) {
+    pub(super) fn extend_atlas(&self, all: &mut Vec<Bundle>, settings: &Settings, recipe: &Recipe) {
         let side = settings.side;
         for (leg, arm) in self.supports.iter().zip(&self.arms) {
             let s = arm.side;
@@ -101,8 +96,8 @@ impl Body {
             };
             self.core(&mut atlas, leg, arm, settings);
             self.leg(&mut atlas, leg);
-            self.hand(&mut atlas, arm);
-            self.face(&mut atlas, skull_scale);
+            self.hand(&mut atlas, arm, recipe.hand_scale);
+            self.face(&mut atlas, recipe.skull_scale);
         }
     }
 
@@ -580,18 +575,20 @@ impl Body {
 }
 
 impl Body {
-    fn hand(&self, a: &mut Atlas, arm: &Arm) {
+    fn hand(&self, a: &mut Atlas, arm: &Arm, scale: f32) {
+        let begin = a.out.len();
         a.zone = "hand";
         let x = Vec3::X * a.side;
         let z = Vec3::Z;
         let h = arm.wrist;
         let w = self.at(h);
-        let palm = |dx, dy, dz| anchor(h, w + x * dx + Vec3::Y * dy + z * dz);
+        let palm = |dx, dy, dz| anchor(h, w + (x * dx + Vec3::Y * dy + z * dz) * scale);
         for i in 1..=5 {
             let first = self.landmark(&format!("fore_{}_digit_{i}_1", a.suffix));
             let tip = first + if i == 1 { 2 } else { 3 };
             let dx = (i as f32 - 3.) * 0.0105 + 0.006;
             let base = self.at(first + 1);
+            let (x, z) = (x * scale, z * scale);
             if i == 1 || i == 5 {
                 let d = if i == 1 { -1. } else { 1. };
                 a.add(
@@ -616,7 +613,7 @@ impl Body {
                     [
                         palm(dx * 0.58, -0.015, -0.006),
                         palm(dx - 0.004, -0.025, -0.011),
-                        anchor(first, base + x * (-0.005) + Vec3::Y * 0.011),
+                        anchor(first, base + x * (-0.005) + Vec3::Y * (0.011 * scale)),
                         anchor(first + 1, base - x * 0.003),
                     ],
                     x,
@@ -631,7 +628,7 @@ impl Body {
                     Tendon,
                     [
                         palm(dx * 0.45, -0.003, -0.004 + 0.010 * d),
-                        anchor(first, base + Vec3::Y * 0.014 + z * 0.009 * d),
+                        anchor(first, base + Vec3::Y * (0.014 * scale) + z * 0.009 * d),
                         anchor(first + 1, self.at(first + 2) + z * 0.006 * d),
                         anchor(tip, self.at(tip) + z * 0.003 * d),
                     ],
@@ -641,6 +638,9 @@ impl Body {
                     [0.22, 0.32],
                 );
             }
+        }
+        for bundle in &mut a.out[begin..] {
+            bundle.radii = bundle.radii.map(|radius| radius * scale);
         }
     }
 

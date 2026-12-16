@@ -26,7 +26,7 @@ struct Empty {}
 
 impl CommandKind for Templates {
     fn description(&self) -> &str {
-        "List editable anatomy recipes, plan-specific limits and scene revision."
+        "List editable anatomy recipes, full humanoid physiques for anatomy.muscles, plan limits and scene revision."
     }
     fn schema(&self) -> Value {
         extensions::schema_of::<Empty>()
@@ -34,9 +34,14 @@ impl CommandKind for Templates {
     fn execute(&self, engine: &mut Engine, params: &Value) -> Result<Value> {
         let _: Empty = extensions::parse(params, "anatomy.templates")?;
         let recipes: std::collections::BTreeMap<_, _> = templates().into_iter().collect();
-        Ok(json!({"revision":engine.revision,"templates":recipes,
+        let physiques: Value =
+            serde_json::from_str(include_str!("../../examples/anatomy-physiques.json"))
+                .map_err(|e| invalid(format!("Invalid physique library: {e}")))?;
+        Ok(
+            json!({"revision":engine.revision,"templates":recipes,"physiques":physiques,
         "limits":{"humanoid":Plan::Humanoid.limits(),"quadruped":Plan::Quadruped.limits()},
-        "usage":"Pass a recipe to anatomy.compile. Omit publish for inspection. Wings require span_m >= 1.2 * scale_m. Set wings or tail to null to omit."}))
+        "usage":"Pass a template recipe to anatomy.compile or a complete physiques entry to anatomy.muscles. Omit publish for inspection. Wings require span_m >= 1.2 * scale_m. Set wings or tail to null to omit."}),
+        )
     }
 }
 

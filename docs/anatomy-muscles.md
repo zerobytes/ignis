@@ -30,6 +30,36 @@ The same tool is available via the general command dispatcher as
 `{"command":{"op":"extension","name":"anatomy.muscles","params":{...}}}`.
 The standalone tool schema is the source for accepted field names.
 
+## Body types
+
+The `physiques` map in `anatomy.templates` contains complete,
+editable [muscle inputs](../examples/anatomy-physiques.json).
+Pass one entry directly to `anatomy.muscles`. Change any field before
+passing the result back. No physique name enters the compiler.
+The original `templates` map still contains skeleton recipes.
+
+| Entry | Design |
+| --- | --- |
+| `gaunt` | Narrow skeleton, low muscle volume and very little subcutaneous padding |
+| `bodybuilder` | Heavy arms and thighs, broad shoulders, low padding and strong definition |
+| `orc` | Broad and deep torso, low hips, heavy forearms, large hands and a forward stance |
+| `elf` | Long legs, a light frame and a smaller skull |
+
+These are artistic silhouette studies. They use the same humanoid topology
+and face controls. The fantasy recipes cover body proportions only.
+Omit `envelope` to inspect the underlying compartments. The recipes start
+without a contact pass. Add the contact controls explicitly to study
+interaction at a given pose. Extreme combinations can intersect, especially
+with low arm clearance or very narrow hip spacing.
+
+Choose proportions in `recipe` first. Use `settings.build`, `volume`,
+`regions` and `edits` for mass distribution. Adjust fat, smoothing and
+`envelope.definition` (0…1, default 0.43) separately. Definition changes
+the surface relief of the chest, abdomen, clavicles, arms and thighs. It leaves the muscle
+volume estimates unchanged. In the full atlas `regions.neck` now includes
+the upper trapezius, splenius capitis, levator scapulae and sternocleidomastoid.
+In the upper-only atlas those groups retain the thorax control.
+
 ## Controls
 
 Every setting below is optional. Angles are in degrees. A positive
@@ -292,6 +322,28 @@ compartments. The output also reports the number of animation keys.
   and `vein_height_mm` (0…2) separately. Zero height leaves pigment only.
   Height controls lighting relief. It does not displace silhouette vertices.
 
+### Adult garment fitting
+
+An omitted `envelope.adult_pelvis` retains the neutral surface for every
+physique. To add simplified adult external geometry for clothing studies,
+choose one of the following objects inside `envelope`:
+
+```json
+{"adult_pelvis":{"anatomy":"penile","scale":1.0}}
+```
+
+```json
+{"adult_pelvis":{"anatomy":"vulvar","scale":1.0}}
+```
+
+The optional linear scale ranges from 0.75 to 1.25. The compiler finds
+the front of the padded pelvic surface, adds the pubic and external
+volumes in its local frame and binds them with the rest of the mesh.
+Choose this independently of body type. A garment can use the resulting
+outer mesh as a fit reference. This is a first shape approximation with
+no internal anatomy, separate dynamics, cloth solver or gameplay logic.
+Choose it before fitting garments. Recompilation can change vertex indices.
+
 ### Proportions and cross sections
 
 For a neutral study remove `envelope.skin` from the example and keep
@@ -323,8 +375,12 @@ even diagonal neighbours can share a surface vertex. A height mask confines
 toe carving to the forefoot.
 The surface component connected to the crown is retained. Shallow brow,
 eyelid, nose and lip details are applied in the skull frame. Dual cell
-vertices share indexed quads. Diffusion smooths positions and spreads
-ownership over four controls per vertex. Skeletal motion, belly offsets
+vertices share indexed quads. Near the wrists, a local subdivision splits
+edges shared by the hand triangles before diffusion. Diffusion smooths
+positions and spreads ownership over four controls per vertex. The palm
+arch and metacarpal heads follow the wrist frame. Each finger uses its
+phalanges to place tapered tips, pads and creases. These surface details
+do not add new joints or change the resolution of the underlying field. Skeletal motion, belly offsets
 and crease controls are baked in asset space. The finite grid limits fine
 detail, particularly between digits. Contact is computed in the muscle
 study. The outer mesh approximates the response with skinning and a subset

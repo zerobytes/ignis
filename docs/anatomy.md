@@ -64,6 +64,13 @@ vertical reach between thigh and shin. Girth scales selected bone radii.
 Templates are editable starting points. There is no sex switch or inferred
 ancestry, and any parameter can be changed independently of template name.
 
+For humanoids, `hand_scale` (0.90…1.45, default 1) scales palm, joints,
+digits and their supporting anatomy about the wrist. `arm_clearance`
+(0…0.045, default 0) moves the elbow and wrist laterally by a fraction
+of reference height, changing upper arm length and resting direction.
+Quadrupeds use the defaults. For complete body recipes see
+[body types](anatomy-muscles.md#body-types).
+
 ## Ownership
 
 The new generator lives in `src/anatomy.rs` and `src/anatomy/`. It consumes

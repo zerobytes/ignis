@@ -64,8 +64,20 @@ pub struct Recipe {
     pub bone_girth: f32,
     #[schemars(range(min = 0.8, max = 1.2))]
     pub skull_scale: f32,
+    /// Humanoid hand lengths, girth and spacing relative to the wrist.
+    #[serde(default = "unit_scale")]
+    #[schemars(range(min = 0.9, max = 1.45))]
+    pub hand_scale: f32,
+    /// Additional lateral elbow and wrist clearance, in units of stature.
+    #[serde(default)]
+    #[schemars(range(min = 0., max = 0.045))]
+    pub arm_clearance: f32,
     pub wings: Option<Wings>,
     pub tail: Option<Tail>,
+}
+
+fn unit_scale() -> f32 {
+    1.
 }
 
 pub fn templates() -> [(&'static str, Recipe); 6] {
@@ -79,6 +91,8 @@ pub fn templates() -> [(&'static str, Recipe); 6] {
         thigh_share: 0.51,
         bone_girth: 0.95,
         skull_scale: 1.,
+        hand_scale: 1.,
+        arm_clearance: 0.,
         wings: None,
         tail: None,
     };
@@ -99,6 +113,8 @@ pub fn templates() -> [(&'static str, Recipe); 6] {
         thigh_share: 0.48,
         bone_girth: 1.,
         skull_scale: 1.,
+        hand_scale: 1.,
+        arm_clearance: 0.,
         wings: None,
         tail: Some(Tail {
             length_m: 0.57,
@@ -179,6 +195,8 @@ impl Recipe {
             ("thigh_share", self.thigh_share, (0.42, 0.58)),
             ("bone_girth", self.bone_girth, (0.7, 1.4)),
             ("skull_scale", self.skull_scale, (0.8, 1.2)),
+            ("hand_scale", self.hand_scale, (0.9, 1.45)),
+            ("arm_clearance", self.arm_clearance, (0., 0.045)),
         ] {
             if !(lo..=hi).contains(&v) {
                 return Err(invalid(format!(
@@ -186,6 +204,9 @@ impl Recipe {
                     self.plan
                 )));
             }
+        }
+        if self.plan != Plan::Humanoid && (self.hand_scale != 1. || self.arm_clearance != 0.) {
+            return Err(invalid("Hand scale and arm clearance require a humanoid"));
         }
         if let Some(w) = self.wings {
             let min = (1.2 * self.scale_m).max(0.4);

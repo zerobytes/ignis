@@ -68,7 +68,20 @@ impl CommandKind for Tool {
         let scale = input.recipe.scale_m;
         let mut atlas = body.atlas(settings.side, input.recipe.skull_scale);
         if settings.full_body {
-            body.extend_atlas(&mut atlas, settings, input.recipe.skull_scale);
+            body.extend_atlas(&mut atlas, settings, &input.recipe);
+            for bundle in &mut atlas {
+                if matches!(
+                    bundle.id.rsplit_once('_').map(|v| v.0),
+                    Some(
+                        "sternocleidomastoid"
+                            | "splenius_capitis"
+                            | "levator_scapulae"
+                            | "trap_upper"
+                    )
+                ) {
+                    bundle.zone = "neck";
+                }
+            }
         }
         settings.validate(&atlas)?;
         if let Some(env) = &input.envelope {

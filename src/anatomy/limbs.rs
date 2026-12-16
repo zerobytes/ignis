@@ -93,7 +93,7 @@ impl Body {
             );
         }
         let elbow = if h {
-            shoulder + vec3(s * 0.049, -0.177, 0.024)
+            shoulder + vec3(s * (0.049 + r.arm_clearance), -0.177, 0.024)
         } else {
             vec3(x, 0.498, -0.387)
         };
@@ -131,7 +131,23 @@ impl Body {
                 phase: (phase + 0.25) % 1.,
             });
         }
+        let vertices = self.shape.positions.len();
+        let joints = self.pivots.len();
+        let spans = self.digits.len();
         self.digits(end, side, s, h, true, g);
+        // Scale the complete articulated hand in the same bind frame.
+        if h && r.hand_scale != 1. {
+            let map = |p: Vec3| wrist + (p - wrist) * r.hand_scale;
+            for v in &mut self.shape.positions[vertices..] {
+                *v = map((*v).into()).into();
+            }
+            for pivot in &mut self.pivots[joints..] {
+                pivot.p = map(pivot.p);
+            }
+            for span in &mut self.digits[spans..] {
+                span.end = map(span.end);
+            }
+        }
     }
 
     fn digits(&mut self, base: Joint, side: &str, s: f32, h: bool, front: bool, g: f32) {
@@ -174,7 +190,7 @@ impl Body {
                     -if thumb {
                         0.019
                     } else {
-                        0.043 - 0.005 * (spread.max(0.) * 0.5).powi(2)
+                        [0., 0.041, 0.043, 0.041, 0.036][f]
                     },
                     -0.008 + spread * 0.003,
                 )
@@ -188,7 +204,7 @@ impl Body {
             let mut prev = base;
             let mut start = palm + Vec3::X * lateral * w * 1.9;
             let length = if hand {
-                [0.037, 0.049, 0.054, 0.049, 0.039][f]
+                [0.034, 0.044, 0.048, 0.045, 0.035][f]
             } else if h {
                 0.035 - 0.003 * f as f32
             } else {
@@ -228,7 +244,11 @@ impl Body {
                     vec3(
                         if thumb { -0.54 * s } else { lateral * 0.078 },
                         -1.,
-                        -0.24 - i as f32 * 0.18,
+                        if thumb {
+                            -0.45 - i as f32 * 0.11
+                        } else {
+                            -0.16 - i as f32 * (0.19 + 0.05 * spread)
+                        },
                     )
                 } else {
                     vec3(lateral * 0.07, -0.11, -1.)

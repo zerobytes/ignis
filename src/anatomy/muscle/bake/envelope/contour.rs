@@ -31,7 +31,7 @@ fn profile(rows: &[Row], y: f32) -> Vec4 {
     value(i).lerp(value(j), smooth(t))
         + span * t * (1. - t) * ((1. - t) * tangent(i) - t * tangent(j))
 }
-fn union(a: f32, b: f32, r: f32) -> f32 {
+pub(super) fn union(a: f32, b: f32, r: f32) -> f32 {
     a.max(b) + (r - (a - b).abs()).max(0.).powi(2) / (4. * r)
 }
 pub(super) fn waist_level(hip: f32) -> f32 {
@@ -69,12 +69,13 @@ impl Grid {
         let bulk =
             |zone: &str| (volume * settings.regions.get(zone).copied().unwrap_or(1.)).sqrt() - 1.;
         let pad = |zone: &str| 1000. * env.thickness(zone);
-        let hip = half + 37. + bulk("pelvis") * 15. + pad("pelvis");
+        let neck = (bulk("neck") * 19. + pad("neck") * 0.55).clamp(-10., 32.);
+        let hip = half + 37. + bulk("pelvis") * 19. + pad("pelvis");
         let waist = settings.wall_span(half, shoulder) + bulk("abdomen") * 8. + pad("abdomen");
-        let chest = shoulder * 0.856 + bulk("thorax") * 17. + pad("thorax");
+        let chest = shoulder * 0.856 + bulk("thorax") * 21. + pad("thorax");
         let belt = waist_level(recipe.hip_ratio) * 1000.;
         let abdomen = pad("abdomen") + bulk("abdomen") * 9.;
-        let thorax = pad("thorax") + bulk("thorax") * 14.;
+        let thorax = pad("thorax") + bulk("thorax") * 22.;
         let seat = pad("pelvis") + bulk("pelvis") * 13.;
         let trunk = [
             [h - 73., 12., 13., 0., 4.],
@@ -89,31 +90,38 @@ impl Grid {
             [773., chest * 1.023, 74. + thorax, 0., 1.],
             [802., chest * 0.99, 65. + thorax, 0., 3.],
             [822., chest * 0.918, 51. + thorax, 0., 5.],
-            [839., chest * 0.674, 40. + 0.72 * thorax, 0., 6.],
-            [859., 35. + 0.56 * thorax, 40. + 0.43 * thorax, 0., 4.],
-            [883., 34. + 0.56 * thorax, 38. + 0.43 * thorax, 0., 0.],
-            [916., 36., 38., 0., -5.],
+            [
+                839.,
+                chest * 0.64 + neck * 0.56,
+                42. + 0.64 * thorax,
+                0.,
+                6.,
+            ],
+            [857., 39. + neck * 1.11, 39. + neck * 0.87, 0., 4.],
+            [875., 33.5 + neck, 37. + neck * 0.75, 0., 2.],
+            [896., 32. + neck * 0.86, 36. + neck * 0.60, 0., -1.],
+            [921., 31. + neck * 0.34, 34. + neck * 0.38, 0., -6.],
         ];
-        let thigh = pad("thigh") + bulk("thigh") * 18.;
-        let calf = pad("leg") + bulk("leg") * 13.;
+        let thigh = pad("thigh") + bulk("thigh") * 22.;
+        let calf = pad("leg") + bulk("leg") * 16.;
         let femur = h - knee;
         let tibia = knee - 45.;
         // X is measured from the hip-knee-ankle line. The posterior
         // calf peaks higher than the anterior crest of the shin.
         let leg = [
             [29., 17., 23., 0., 0.],
-            [46., 17.5 + calf * 0.25, 21. + calf * 0.33, 0., 0.],
+            [46., 17. + calf * 0.27, 21. + calf * 0.36, 0., 0.],
             [
                 45. + tibia * 0.12,
-                15. + calf * 0.34,
-                22. + calf * 0.46,
+                15.6 + calf * 0.34,
+                21.4 + calf * 0.45,
                 0.,
                 2.,
             ],
             [
                 45. + tibia * 0.32,
                 19. + calf * 0.65,
-                26. + calf * 0.82,
+                25. + calf * 0.74,
                 0.,
                 6.,
             ],
@@ -141,33 +149,46 @@ impl Grid {
             [h + 21., 28. + thigh, 34. + thigh, 0., 5.],
             [h + 45., 8., 14., 0., 7.],
         ];
-        let deltoid = pad("shoulder") + bulk("shoulder") * 15.;
-        let biceps = pad("arm") + bulk("arm") * 13.;
-        let forearm = pad("forearm") + bulk("forearm") * 12.;
+        let deltoid = pad("shoulder") + bulk("shoulder") * 26.;
+        let biceps = pad("arm") + bulk("arm") * 23.;
+        let forearm = pad("forearm") + bulk("forearm") * 19.;
+        let wrist = recipe.hand_scale;
         let arm = [
             [431., 21., 8., 10., -11.],
             [450., 25., 10., 8., -10.],
             [469., 24., 13., 5., -6.],
-            [493., 17. + forearm * 0.24, 13. + forearm * 0.33, 0., 0.],
-            [519., 17. + forearm * 0.52, 15. + forearm * 0.68, 0., 0.],
+            [
+                493.,
+                17. * wrist + forearm * 0.15,
+                13. * wrist + forearm * 0.23,
+                0.,
+                0.,
+            ],
+            [
+                519.,
+                17. + (wrist - 1.) * 12. + forearm * 0.52,
+                15. + (wrist - 1.) * 9. + forearm * 0.68,
+                0.,
+                0.,
+            ],
             [562., 21. + forearm, 21. + forearm, 0., -2.],
             [593., 24. + forearm, 25. + forearm, 0., -2.],
             [614., 23. + forearm, 24. + forearm, 0., -2.],
             [638., 21. + forearm * 0.65, 21. + forearm * 0.64, 0., 0.],
-            [666., 20. + biceps * 0.78, 24. + biceps * 0.76, 0., 1.],
+            [666., 21. + biceps * 0.78, 24. + biceps * 0.76, 0., 1.],
             [714., 23. + biceps, 33. + biceps, 0., 0.],
             [749., 25. + biceps, 34. + biceps, 0., 0.],
             [783., 32. + deltoid, 38. + deltoid, 1., 1.],
             [806., 34. + deltoid, 36. + deltoid, 0., 3.],
             [824., 29. + deltoid * 0.82, 28. + deltoid, -4., 3.],
-            [831., 21. + deltoid * 0.52, 18. + deltoid * 0.68, -10., 4.],
+            [831., 21. + deltoid * 0.72, 18. + deltoid * 0.68, -10., 4.],
             [836., 8., 9., -16., 4.],
             [839., 1., 1., -19., 4.],
         ];
 
         for iy in 0..NY {
             let y = 1000. * (LO.y + iy as f32 * DX);
-            if !(4.0..886.).contains(&y) {
+            if !(4.0..924.).contains(&y) {
                 continue;
             }
             let spine = if y < h {
@@ -198,7 +219,8 @@ impl Grid {
                 } else {
                     line(l.lower, l.end)
                 };
-            let upper = profile(&arm, y)
+            let shoulder_lift = (deltoid - 6.).max(0.) * 0.67 * smooth((y - 730.) / 85.);
+            let upper = profile(&arm, y - shoulder_lift)
                 + if y > body.at(a.lower).y * 1000. {
                     line(a.upper, a.lower)
                 } else {
@@ -207,18 +229,24 @@ impl Grid {
             let leg_cap = (h + 45. - y).min(150.);
             let torso_cap = y - h + 73.;
             let arm_cap = 839. - y;
-            // End on the cervical spine below the lowest jaw landmark.
-            let mix = smooth((912. - 46. * recipe.skull_scale - y) / 24.);
+            let hand_t = (495. - y) / wrist;
+            let spread = recipe.arm_clearance * 1000.;
+
             let gap = smooth((h - 58. - y) / 22.);
             let relief = (0.63 - 0.30 * env.smoothing) * (1. - 0.32 * (env.fat_mm / 22.));
             for iz in 0..NZ {
                 let z = 1000. * (LO.z + iz as f32 * DX);
+                // Preserve the chin anteriorly. Follow the nape to the skull
+                // instead of ending all neck support in one transverse plane.
+                let jaw = smooth((-z - 20.) / 35.);
+                let mix =
+                    smooth((920. - jaw * (8. + 46. * recipe.skull_scale) - y) / (29. - jaw * 13.));
                 if z.abs() > 155. {
                     continue;
                 }
                 for ix in 0..NX {
                     let x = 1000. * (LO.x + ix as f32 * DX).abs();
-                    if x > shoulder + 166. {
+                    if x > shoulder + spread + 166. {
                         continue;
                     }
                     let i = index(ix, iy, iz);
@@ -267,7 +295,7 @@ impl Grid {
                         d = union(d.min(y - 20.), sole, 17.);
                         influence *= smooth((y - 4.) / 13.);
                     }
-                    if arm_cap > -15. && y > 429. {
+                    if arm_cap + shoulder_lift > -15. && hand_t < 67. {
                         let a = &body.arms[side];
                         let limb = Section {
                             p: upper,
@@ -280,23 +308,49 @@ impl Grid {
                             },
                             round: 0.25,
                         };
-                        let f = limb.field(x, z);
-                        let blend = smooth((y - 429.) / 34.);
+                        let mut f = limb.field(x, z);
+                        if hand_t > -8. {
+                            let root = body.at(a.wrist) * 1000.;
+                            let palm = super::extremities::palm(
+                                (x - root.x.abs()) / wrist,
+                                hand_t,
+                                (z - root.z) / wrist,
+                            ) * wrist;
+                            f += (palm - f) * smooth((hand_t + 8.) / 21.);
+                        }
+                        let blend = smooth((67. - hand_t) / 14.);
                         if f > d {
                             owner = limb.joint
                         }
-                        influence *= 1. - (1. - blend) * smooth((x - shoulder - 35.) / 20.);
-                        d = union(d, f.min(arm_cap), 4. + 24. * smooth((y - 719.) / 67.));
+                        influence *=
+                            1. - (1. - blend) * smooth((x - shoulder - spread - 35.) / 20.);
+                        d = union(
+                            d,
+                            f.min(arm_cap + shoulder_lift),
+                            4. + 24. * smooth((y - 719.) / 67.),
+                        );
                     }
-                    if y <= 429. && x > shoulder + 55. {
+                    if hand_t >= 67. && x > shoulder + spread + 55. {
                         continue;
                     }
                     // Retain a bounded fraction of the measured support.
                     // Saturation keeps isolated attachment tips from breaking
                     // the long contour or punching holes through thin regions.
                     let detail = old.clamp(-6., 8.);
-                    let relief = relief * (0.23 + 0.77 * smooth((y - 50.) / 34.));
+                    let shin = 0.08 + 0.92 * smooth((y - 89.) / 95.);
+                    let neck_detail = 1. - 0.86 * smooth((y - 817.) / 39.);
+                    let palm_detail = 1.
+                        - 0.84
+                            * smooth((hand_t + 3.) / 24.)
+                            * smooth((x - shoulder - spread - 37.) / 23.);
+                    let relief = relief * shin * neck_detail * palm_detail;
                     let mut target = d * (1. - relief) + detail * relief;
+                    // Maintain a channel below the axilla even for heavy builds.
+                    if (571.0..735.).contains(&y) {
+                        let seam = (torso.p.x + upper.z - upper.x) * 0.5;
+                        let open = smooth((735. - y) / 21.) * smooth((y - 571.) / 31.);
+                        target = target.min((x - seam).abs() - 2.65 + (1. - open) * 19.);
+                    }
                     if y < h - 58. && x < 12. {
                         target = target.min(x - 2.3 + (1. - gap) * 20.);
                     }
@@ -317,18 +371,66 @@ pub(super) fn landmarks(mesh: &mut Geometry, body: &Body, input: &Input, env: &E
     let h = r.hip_ratio * 1000.;
     let waist = waist_level(r.hip_ratio) * 1000.;
     let half = r.shoulder_ratio * 500.;
-    let definition = 1. / (1. + env.thickness("abdomen") * 60.);
+    let definition = (0.12 + 2.05 * env.definition) / (1. + env.thickness("abdomen") * 60.);
+    let mass = (input.settings.build.mass() * input.settings.volume.unwrap_or(1.)).sqrt();
+    let pec_lift = (mass
+        * input
+            .settings
+            .regions
+            .get("thorax")
+            .copied()
+            .unwrap_or(1.)
+            .sqrt()
+        - 1.)
+        .max(0.);
     let s = r.scale_m * 0.001;
     let knee = body.at(body.supports[0].lower) * 1000.;
+    let hip = body.at(body.supports[0].upper) * 1000.;
+    let elbow = body.at(body.arms[0].lower) * 1000.;
+    let shoulder = body.at(body.arms[0].upper) * 1000.;
     let (kx, ky) = (knee.x.abs(), knee.y);
     for v in &mut mesh.positions {
         let x = v[0].abs() / s;
         let y = v[1] / s;
         let z = v[2] / s;
+        if (y - 45.).abs() < 34. {
+            let lateral = x - 1000. * body.at(body.supports[0].end).x.abs();
+            let level = if lateral > 0. { 40. } else { 49. };
+            let ankle =
+                bell((y - level) / 10.) * bell((z - 11.) / 10.) * smooth((lateral.abs() - 7.) / 9.);
+            v[0] += s * v[0].signum() * lateral.signum() * 2.2 * ankle;
+        }
         if (y - ky).abs() < 68. && z < -27. {
             let patella = bell((x - kx) / 14.) * bell((y - ky) / 18.);
             let medial = bell((x - kx + 14.) / 14.) * bell((y - ky - 32.) / 20.);
             v[2] -= s * smooth((-z - 27.) / 18.) * (5.2 * patella + 3.3 * medial);
+        }
+        // Follow the limb centre lines as the hips and arm span change.
+        if (ky..h).contains(&y) && x < half + 18. && z < -15. {
+            let t = (y - ky) / (h - ky);
+            let dx = x - knee.lerp(hip, t).x.abs();
+            let sweep = bell((dx - 17. * t) / 14.) * bell((t - 0.50) / 0.29);
+            let outer = bell((dx - 32.) / 15.) * bell((t - 0.42) / 0.28);
+            let mask = smooth((-z - 15.) / 24.) * smooth((h - y) / 40.) * smooth((y - ky) / 35.);
+            v[2] -= s * definition * mask * (4.3 * sweep + 3.2 * outer);
+        }
+        if y > elbow.y && y < shoulder.y + 35. && x > half * 0.75 {
+            let t = ((y - elbow.y) / (shoulder.y - elbow.y)).clamp(0., 1.);
+            let centre = elbow.lerp(shoulder, t);
+            let dx = x - centre.x.abs();
+            let dz = z - centre.z;
+            let mask = smooth((x - half * 0.75) / 26.)
+                * smooth((y - elbow.y) / 28.)
+                * smooth((shoulder.y + 35. - y) / 36.);
+            let belly = bell((dx + 3.) / 21.) * bell((t - 0.42) / 0.25);
+            let cap = bell((dx - 15.) / 28.) * bell((t - 0.88) / 0.20);
+            v[2] -= s * definition * mask * smooth((-dz - 10.) / 18.) * (6.3 * belly + 4.8 * cap);
+            v[0] += s
+                * definition
+                * mask
+                * v[0].signum()
+                * smooth((dx - 10.) / 19.)
+                * (3.6 * bell((t - 0.42) / 0.23) + 4.7 * bell((t - 0.9) / 0.19));
         }
         if y < h - 98. || y > 862. || x > half * 1.12 {
             continue;
@@ -345,11 +447,16 @@ pub(super) fn landmarks(mesh: &mut Geometry, body: &Body, input: &Input, env: &E
             let sternum = bell(x / 9.) * bell((y - 765.) / 44.);
             let clavicle =
                 bell((y - 817. + 5. * (width * 4.).sin()) / 5.) * bell((width - 0.40) / 0.42);
+            let ab = bell((x - 20.) / 19.)
+                * (bell((y - 684.) / 16.) + bell((y - 649.) / 16.) + bell((y - 613.) / 16.));
             let groin = bell((y - h + 2. - x * 0.69) / 7.) * bell((x - 48.) / 21.);
             v[2] += s
                 * mask
                 * (definition
-                    * (1.7 * midline + 3.2 * lower + 3.1 * sternum - 5.8 * pec - 2.1 * clavicle
+                    * (1.7 * midline + 3.2 * lower + 3.1 * sternum
+                        - (4.3 + 8. * pec_lift) * pec
+                        - 2.1 * clavicle
+                        - 3.6 * env.definition * ab
                         + 2.2 * groin)
                     + 4.1 * dimple);
         } else if z > 25. {
