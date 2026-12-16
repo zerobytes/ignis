@@ -3133,7 +3133,14 @@ impl Renderer {
         // A still capture has no earlier frames: draw the view a few times so
         // the temporal antialiasing history converges before the readback.
         if self.quality.as_ref().is_some_and(|q| q.temporal()) {
-            for _ in 1..crate::render_quality::CAPTURE_CONVERGENCE_DRAWS {
+            // IGNIS_CAPTURE_DRAWS=1 keeps the history of the previous capture,
+            // so a series of captures along a path shows the image in motion.
+            let draws = std::env::var("IGNIS_CAPTURE_DRAWS")
+                .ok()
+                .and_then(|v| v.parse::<u32>().ok())
+                .unwrap_or(crate::render_quality::CAPTURE_CONVERGENCE_DRAWS)
+                .clamp(1, 64);
+            for _ in 1..draws {
                 self.draw(scene, &view, width, height)?;
             }
         }

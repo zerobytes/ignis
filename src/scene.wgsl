@@ -35,13 +35,20 @@ fn meadow_hash(value:u32)->u32{var x=value;x^=x>>16u;x*=0x7feb352du;x^=x>>15u;x*
 fn meadow_corner(c:vec2<i32>,seed:u32)->f32{
     return f32(meadow_hash(bitcast<u32>(c.x)*0x27d4eb2fu^bitcast<u32>(c.y)*0x165667b1u^seed)&65535u)/65535.0;
 }
-fn meadow_patch(xz:vec2<f32>)->f32{
+// How much of a noise with this cell size a pixel of this footprint (metres)
+// can show: lattice noise finer than about a pixel aliases into checkers,
+// stripes and moire far away, so it fades to its mean there.
+fn meadow_fade(cell:f32,footprint:f32)->f32{
+    return 1.0-smoothstep(0.25*cell,0.7*cell,footprint);
+}
+fn meadow_patch(xz:vec2<f32>,footprint:f32)->f32{
     let seed=bitcast<u32>(globals.grass_far[1].y);
-    var sum=0.0;var amp=0.5;var q=xz/globals.grass_far[1].x;
+    var sum=0.0;var amp=0.5;var q=xz/globals.grass_far[1].x;var cell=globals.grass_far[1].x;
     for(var o=0;o<3;o+=1){
         let c=vec2<i32>(floor(q));let t=fract(q);let u=t*t*(3.0-2.0*t);
-        sum+=amp*mix(mix(meadow_corner(c,seed),meadow_corner(c+vec2<i32>(1,0),seed),u.x),mix(meadow_corner(c+vec2<i32>(0,1),seed),meadow_corner(c+vec2<i32>(1,1),seed),u.x),u.y);
-        q=q*2.03+vec2<f32>(17.1,9.3);amp*=0.5;
+        let v=mix(mix(meadow_corner(c,seed),meadow_corner(c+vec2<i32>(1,0),seed),u.x),mix(meadow_corner(c+vec2<i32>(0,1),seed),meadow_corner(c+vec2<i32>(1,1),seed),u.x),u.y);
+        sum+=amp*mix(0.5,v,meadow_fade(cell,footprint));
+        q=q*2.03+vec2<f32>(17.1,9.3);amp*=0.5;cell/=2.03;
     }
     return sum/0.875;
 }
@@ -51,12 +58,15 @@ fn meadow_wave_noise(q:vec2<f32>)->f32{
     let w=vec2<i32>(((c.x%64)+64)%64,c.y);let w1=vec2<i32>((((c.x+1)%64)+64)%64,c.y);
     return mix(mix(meadow_corner(w,seed),meadow_corner(w1,seed),u.x),mix(meadow_corner(w+vec2<i32>(0,1),seed),meadow_corner(w1+vec2<i32>(0,1),seed),u.x),u.y);
 }
-fn meadow_wave(xz:vec2<f32>)->f32{
+fn meadow_wave(xz:vec2<f32>,footprint:f32)->f32{
     let d=globals.grass_far[2].xy;
+    // The finer octave runs at twice the frequency along the wind.
+    let cell=0.5/max(globals.grass_far[3].x,1e-6);
     let along=(dot(xz,d)-globals.grass_far[2].z)*globals.grass_far[3].x;
     let across=(d.x*xz.y-d.y*xz.x)*globals.grass_far[3].x;
-    let n=0.65*meadow_wave_noise(vec2<f32>(along,across*0.5))+0.35*meadow_wave_noise(vec2<f32>(along*2.0+17.0,across*1.3));
-    return smoothstep(0.38,0.78,n);
+    let fine=mix(0.5,meadow_wave_noise(vec2<f32>(along*2.0+17.0,across*1.3)),meadow_fade(cell,footprint));
+    let coarse=mix(0.5,meadow_wave_noise(vec2<f32>(along,across*0.5)),meadow_fade(2.0*cell,footprint));
+    return smoothstep(0.38,0.78,0.65*coarse+0.35*fine);
 }
 
 struct DetailSegment { start: vec4<f32>, end: vec4<f32>, };
@@ -1307,12 +1317,13 @@ fn shade_surface(in: VertexOut, front: bool) -> ShadedSurface {
         // Distant meadow coverage uses the same regional mask as the root field.
         // Individual leaves remain geometry near the player; no opaque grass wall.
         var meadow=globals.planet_space.xyz;
+        let ground_footprint=max(length(px),length(py));
         if globals.grass_far[0].w>0.0 {
-            let n=meadow_patch(p.xz);let share=globals.grass_far[0].w;
+            let n=meadow_patch(p.xz,ground_footprint);let share=globals.grass_far[0].w;
             meadow=mix(meadow,globals.grass_far[0].xyz*0.9,smoothstep(1.0-share-0.12,1.0-share+0.12,n)*0.75);
         }
         if globals.grass_far[3].w>0.0 {
-            let crest=meadow_wave(p.xz)*globals.grass_far[3].w;
+            let crest=meadow_wave(p.xz,ground_footprint)*globals.grass_far[3].w;
             meadow=mix(meadow*(1.0+0.7*crest),vec3<f32>(dot(meadow,vec3<f32>(0.3,0.5,0.2))),crest*0.25);
         }
         // Blade cover: a dense field shades its own soil and reads darker
@@ -1326,8 +1337,8 @@ fn shade_surface(in: VertexOut, front: bool) -> ShadedSurface {
             // the tuft scale stays.
             let grain=meadow_wave_noise(p.xz/0.14+vec2<f32>(3.0,11.0));
             let d=length(rel);
-            let fine=mix(0.5,grain,smoothstep(6.0,14.0,d)*(1.0-smoothstep(25.0,60.0,d)));
-            let tuft=meadow_wave_noise(p.xz/1.6+vec2<f32>(31.0,7.0));
+            let fine=mix(0.5,grain,smoothstep(6.0,14.0,d)*(1.0-smoothstep(25.0,60.0,d))*meadow_fade(0.14,ground_footprint));
+            let tuft=mix(0.5,meadow_wave_noise(p.xz/1.6+vec2<f32>(31.0,7.0)),meadow_fade(1.6,ground_footprint));
             meadow*=mix(1.0,(0.42+0.36*fine)*(0.75+0.5*tuft),cover);
         }
         base=mix(base,meadow,slope*region*height);
