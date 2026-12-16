@@ -1675,7 +1675,7 @@ pub struct Frame {
     /// The world wind this frame samples into the shared GPU grid.
     pub(crate) wind: Option<crate::wind::grid::Source>,
     /// World wind for plants that opt in, as the scene shader takes it.
-    pub(crate) plant_wind: Option<[[f32; 4]; 2]>,
+    pub(crate) plant_wind: Option<std::sync::Arc<crate::planet::environment::PlantAir>>,
     wind_residency: Vec<String>,
     wind_draws: Vec<usize>,
     // Aerodynamic draw indices are checked against their instance IDs.
@@ -3004,7 +3004,7 @@ impl Frame {
     /// frame even when the placements do not.
     pub(crate) fn follow_frame(&mut self,input:&Frame) {
         self.planet_grass.clone_from(&input.planet_grass);
-        self.plant_wind = input.plant_wind;
+        self.plant_wind.clone_from(&input.plant_wind);
         self.wind.clone_from(&input.wind);
         self.hair_wind.clone_from(&input.hair_wind);
         self.horizon_distance=input.horizon_distance;
