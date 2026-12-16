@@ -101,6 +101,7 @@ pub struct BodyState {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Operation {
+    SetMist { document: Arc<crate::mist::Document> },
     Inspect,
     Open {
         open: bool,

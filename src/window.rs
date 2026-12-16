@@ -219,6 +219,7 @@ impl App {
         }
         if let (Some(pilot), Some(frame)) = (&self.pilot, &mut self.frame) {
             pilot.camera(&service, frame);
+            service.engine.update_mist(frame);
             service.engine.simulation.earthwork_chunks(
                 glam::Vec3::from(frame.camera.position), &mut frame.earthwork,
             );
@@ -344,6 +345,7 @@ impl App {
             config.height,
         )?;
         frame.present();
+        renderer.mist.presented();
         if settings.enabled && !self.occluded {
             let mut s = self.service.lock().unwrap();
             let optimized = self

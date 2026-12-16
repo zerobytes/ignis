@@ -3,7 +3,11 @@
 use super::*;
 use crate::wind::{Document, Field, Gust, Jet, Operation as Op, Preset, Turbulence, Vortex};
 
+#[path = "editor_mist_ui.rs"]
+mod mist_ui;
+
 pub(super) struct State {
+    mist: crate::mist::Document,
     revision: Option<u64>,
     draft: String,
     error: String,
@@ -15,6 +19,7 @@ pub(super) struct State {
 impl Default for State {
     fn default() -> Self {
         Self {
+            mist: Default::default(),
             revision: None,
             draft: String::new(),
             error: String::new(),
@@ -297,7 +302,9 @@ pub(super) fn properties(
                 serde_json::to_string_pretty(&service.engine.scene.wind).unwrap_or_default();
             state.error.clear();
             state.hair.clear();
+            state.mist = (*service.engine.scene.mist).clone();
         }
+        mist_ui::panel(ui, service, state, commands, paused);
         ui.horizontal_wrapped(|ui| {
             for preset in Preset::ALL {
                 if ui

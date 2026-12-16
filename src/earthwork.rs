@@ -1307,7 +1307,7 @@ impl Column {
 /// One site's columns at run time.
 #[derive(Clone)]
 pub struct Grid {
-    backdrop: std::sync::OnceLock<crate::render_earthwork::Chunk>,
+    pub(crate) backdrop: std::sync::OnceLock<(crate::render_earthwork::Chunk, Vec<Vec3>)>,
     sod: Option<(usize, usize)>,
     pub origin: Vec3,
     pub cell: f32,

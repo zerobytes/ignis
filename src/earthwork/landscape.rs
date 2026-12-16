@@ -105,7 +105,8 @@ impl Landscape {
         v
     }
 
-    pub(super) fn backdrop(&self, g: &Grid, site: usize) -> Chunk {
+    pub(super) fn backdrop(&self, g: &Grid, site: usize) -> (Chunk, Vec<Vec3>) {
+        let mut roots = Vec::new();
         let frame = self.pose.frame().unwrap();
         let up = DVec3::from(frame.up);
         let right = DVec3::from(frame.right);
@@ -165,6 +166,7 @@ impl Landscape {
                     triangle(a, c, b, tint);
                     if distance > 3. && distance < 310. && rng.next() < self.tree_density {
                         let foot = a.lerp(c, rng.next()) - Vec3::Y;
+                        roots.push(foot + Vec3::Y);
                         let height = 8. + rng.next() * 18.;
                         let width = height * (0.09 + 0.06 * rng.next());
                         let axis = Vec3::new(-ray.y, 0., ray.x).normalize();
@@ -185,12 +187,13 @@ impl Landscape {
                 last = row;
             }
         }
-        Chunk {
+        let chunk = Chunk {
             key: (1 << 60) | site as u64,
             level: 0,
             centre: g.origin,
             revision: drawn::next_revision(),
             vertices: std::sync::Arc::new(vertices),
-        }
+        };
+        (chunk, roots)
     }
 }

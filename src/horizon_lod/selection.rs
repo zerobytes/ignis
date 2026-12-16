@@ -154,6 +154,8 @@ impl State {
         });
         frame.camera = source.camera.clone();
         frame.earthwork.clone_from(&source.earthwork);
+        frame.meshes.mist.inherit(&source.meshes.mist);
+        frame.meshes.wind.clone_from(&source.meshes.wind);
         frame.clip = source.clip;
         frame.light = source.light.clone();
         frame.suppress_diagnostic_grid = source.suppress_diagnostic_grid;

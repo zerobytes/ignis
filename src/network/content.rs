@@ -7,7 +7,8 @@ use crate::{
 use serde::{Deserialize, Serialize};
 /// Version 18 adds the earthwork document; 19 the world wind field; 20 the
 /// collision meshes, which clients predict their own movement on.
-pub const VERSION: u16 = 21;
+/// Version 22 adds cosmetic atmospheric sources, never a grid per tick.
+pub const VERSION: u16 = 22;
 pub const MAX_BYTES: usize = 8 * 1024 * 1024;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -33,6 +34,8 @@ pub struct Content {
     /// evaluate it on the replicated clock instead of receiving samples.
     #[serde(default, skip_serializing_if = "crate::wind::Field::is_calm")]
     pub wind: crate::wind::Field,
+    #[serde(default, skip_serializing_if = "crate::mist::empty")]
+    pub mist: std::sync::Arc<crate::mist::Document>,
     /// Version 20: the mesh instances that are physical surfaces.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub collision_meshes: Vec<String>,
@@ -74,6 +77,7 @@ impl Content {
             cues: engine.simulation.cue_looks(),
             earthwork: engine.simulation.earthwork.document.clone(),
             wind: engine.scene.wind.field.clone(),
+            mist: engine.scene.mist.clone(),
             collision_meshes: engine.scene.collision_meshes.clone(),
             faction_relations: engine.scene.faction_relations.clone(),
         }
@@ -96,6 +100,7 @@ impl Content {
         }
         self.light.validate()?;
         self.wind.validate()?;
+        self.mist.validate()?;
         self.meshes.validate()?;
         self.particles.validate()?;
         if !self.earthwork.is_empty() {

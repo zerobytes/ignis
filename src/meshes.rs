@@ -1557,6 +1557,7 @@ pub struct Frame {
     pub(crate) planet_grass: Option<crate::planet::grass::Frame>,
     /// The world wind this frame samples into the shared GPU grid.
     pub(crate) wind: Option<crate::wind::grid::Source>,
+    pub(crate) mist: crate::mist::Frame,
     wind_residency: Vec<String>,
     wind_draws: Vec<usize>,
     // Aerodynamic draw indices are checked against their instance IDs.

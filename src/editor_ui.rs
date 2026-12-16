@@ -329,7 +329,9 @@ impl Graphics {
         service.mark_dynamic_materials(self.frame.as_mut().unwrap());
         if !service.engine.planet_active() {
             if let Some(camera) = &service.editor.current().camera {
-                self.frame.as_mut().unwrap().camera = camera.clone();
+                let frame = self.frame.as_mut().unwrap();
+                frame.camera = camera.clone();
+                service.engine.update_mist(frame);
             }
             if let Some(light) = &service.editor.work_light {
                 // Atmosphere belongs to the scene even while inspecting with a work light.

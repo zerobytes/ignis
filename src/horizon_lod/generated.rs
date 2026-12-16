@@ -292,6 +292,8 @@ impl Selector {
         });
         frame.camera = input.camera.clone();
         frame.earthwork.clone_from(&input.earthwork);
+        frame.meshes.mist.inherit(&input.meshes.mist);
+        frame.meshes.wind.clone_from(&input.meshes.wind);
         frame.light = input.light.clone();
         frame.clip = input.clip;
         frame.suppress_diagnostic_grid = input.suppress_diagnostic_grid;

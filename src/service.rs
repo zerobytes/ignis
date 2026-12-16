@@ -2016,6 +2016,9 @@ impl Service {
                 if let Some(c)=clip {frame.clip=Some(*c);}
                 if let Some(c) = camera {
                     frame.camera = c.clone();
+                    if !self.remote_client() {
+                        self.engine.update_mist(&mut frame);
+                    }
                 }
                 let mut reply = if *profile {
                     let reply = self.profiled_capture(&frame, path, *width, *height);

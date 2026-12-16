@@ -648,6 +648,7 @@ pub struct Renderer {
     distant_indices: Vec<u32>,
     guides: GuideCache,
     outline: crate::render_outline::Outline,
+    pub(crate) mist: crate::mist::gpu::Mist,
     atmosphere_edges: crate::atmosphere_edges::Edges,
     screen_occlusion: crate::screen_occlusion::Occlusion,
     world_ambient: crate::world_ambient::Field,
@@ -1162,6 +1163,7 @@ impl Renderer {
             occlusion_enabled: !std::env::var("IGNIS_HORIZON_OCCLUSION").is_ok_and(|v| v == "0"),
             guides: GuideCache::default(),
             outline,
+            mist: Default::default(),
             atmosphere_edges: Default::default(),
             screen_occlusion: Default::default(),
             world_ambient,
@@ -1412,7 +1414,7 @@ impl Renderer {
     }
     pub fn info(&self) -> serde_json::Value {
         let info = self.adapter.get_info();
-        serde_json::json!({"camera_depth":self.camera_depth,"name":info.name,"backend":format!("{:?}",info.backend),"device_type":format!("{:?}",info.device_type),"environment_preparation":self.environment.stats(),"distant_selection":self.distant.stats,"mesh_lods":self.distant.lods.stats,"plant_representations":self.plant_representations.as_ref().map(|p|&p.stats),"generated_lods":self.generated_lods.as_ref().map(|g|&g.stats),"generic_lod":self.generic_lod.as_ref().map(|g|&g.stats),"instancing":self.instanced.stats,"collective_lod":self.collective.as_ref().map(|g|&g.stats),"object_impostor":self.object_impostor_info(),"planet_grass":self.planet_grass.as_ref().map(|(_,_,g)|&g.stats),"world_wind":&self.wind.stats,"visibility":self.visibility.stats,"occlusion":self.instanced.occlusion.stats,"regional_visibility":self.instanced.regions.stats,"device_limits":{"max_buffer_bytes":self.device.limits().max_buffer_size,"max_material_binding_bytes":self.device.limits().max_storage_buffer_binding_size},"selection_outline":self.outline.info(),"atmospheric_edges":self.atmosphere_edges.info(),"screen_occlusion":self.screen_occlusion.info(),"world_ambient":self.world_ambient.stats,"transparency":self.transparency.info(),"particles":self.particles.inspect(),"pipelines":self.pipelines.report(),"effects":self.effects.info(),"earthwork":self.earthwork.stats,"shadow_cache":{"enabled":self.shadow_cache_enabled,"eligible":self.shadow_cache_eligible,"renders":self.shadow_renders,"hits":self.shadow_cache_hits,"dynamic_passes":self.shadow_dynamic_passes,"extra_depth_bytes":self.shadow_static.as_ref().map_or(0,|(size,_)|u64::from(*size)*u64::from(*size)*4)},"procedural_materials":{"storage_bytes":self.procedural_buffer.size(),"texture_bytes":self.fixed_materials.bytes,"texture_uploads":self.fixed_materials.uploads,"uploads":self.procedural_uploads,"materials":self.material_source.iter().filter(|m|m.procedural.is_some()).count()}})
+        serde_json::json!({"camera_depth":self.camera_depth,"name":info.name,"backend":format!("{:?}",info.backend),"device_type":format!("{:?}",info.device_type),"environment_preparation":self.environment.stats(),"distant_selection":self.distant.stats,"mesh_lods":self.distant.lods.stats,"plant_representations":self.plant_representations.as_ref().map(|p|&p.stats),"generated_lods":self.generated_lods.as_ref().map(|g|&g.stats),"generic_lod":self.generic_lod.as_ref().map(|g|&g.stats),"instancing":self.instanced.stats,"collective_lod":self.collective.as_ref().map(|g|&g.stats),"object_impostor":self.object_impostor_info(),"planet_grass":self.planet_grass.as_ref().map(|(_,_,g)|&g.stats),"world_wind":&self.wind.stats,"mist":self.mist.info(),"visibility":self.visibility.stats,"occlusion":self.instanced.occlusion.stats,"regional_visibility":self.instanced.regions.stats,"device_limits":{"max_buffer_bytes":self.device.limits().max_buffer_size,"max_material_binding_bytes":self.device.limits().max_storage_buffer_binding_size},"selection_outline":self.outline.info(),"atmospheric_edges":self.atmosphere_edges.info(),"screen_occlusion":self.screen_occlusion.info(),"world_ambient":self.world_ambient.stats,"transparency":self.transparency.info(),"particles":self.particles.inspect(),"pipelines":self.pipelines.report(),"effects":self.effects.info(),"earthwork":self.earthwork.stats,"shadow_cache":{"enabled":self.shadow_cache_enabled,"eligible":self.shadow_cache_eligible,"renders":self.shadow_renders,"hits":self.shadow_cache_hits,"dynamic_passes":self.shadow_dynamic_passes,"extra_depth_bytes":self.shadow_static.as_ref().map_or(0,|(size,_)|u64::from(*size)*u64::from(*size)*4)},"procedural_materials":{"storage_bytes":self.procedural_buffer.size(),"texture_bytes":self.fixed_materials.bytes,"texture_uploads":self.fixed_materials.uploads,"uploads":self.procedural_uploads,"materials":self.material_source.iter().filter(|m|m.procedural.is_some()).count()}})
     }
     pub fn draw(
         &mut self,
@@ -2242,9 +2244,15 @@ impl Renderer {
             );
             field.prepare(&self.queue, &scene.camera, width, height, &scene.light);
         }
+        let mist = self.mist.prepare(
+            &self.device, &self.queue, self.scene_format, &self.depth.as_ref().unwrap().2,
+            scene, width, height, [right, up, forward],
+        );
+        // Particles, hair and atmospheric media sample the analytic field directly.
+        let grid_needed = self.surface_field.is_some() || scene.meshes.planet_grass.is_some();
         self.wind.update(
             &self.queue,
-            scene.meshes.wind.as_ref(),
+            scene.meshes.wind.as_ref().filter(|_| grid_needed),
             glam::Vec3::from(scene.camera.position),
         );
         if let Some(grass) = &scene.meshes.planet_grass {
@@ -2393,7 +2401,8 @@ impl Renderer {
                 scene.camera.fov_degrees,
                 (width, height),
             );
-        let scene_depth_store = if soft
+        let scene_depth_store = if mist
+            || soft
             || hair
             || screen_obscurance
             || transparent_draw_units > 0
@@ -2405,7 +2414,7 @@ impl Renderer {
             wgpu::StoreOp::Discard
         };
         let scene_guides =
-            guide_count > 0 && !soft && !screen_obscurance && transparent_draw_units == 0;
+            guide_count > 0 && !mist && !soft && !screen_obscurance && transparent_draw_units == 0;
         // One scene pass; the benchmark breakdown splits it into one pass per
         // non-empty part so each part gets its own timestamps.
         let segments: Vec<(u16, &'static str)> = if self.scene_breakdown {
@@ -2605,7 +2614,8 @@ impl Renderer {
         }
         self.transparency
             .composite(&mut encoder, view, self.gpu_timing.as_mut());
-        if (soft || screen_obscurance || transparent_draw_units > 0) && guide_count > 0 {
+        self.mist.draw(&mut encoder, view, self.gpu_timing.as_mut());
+        if (mist || soft || screen_obscurance || transparent_draw_units > 0) && guide_count > 0 {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("sharp diagnostic overlays"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {

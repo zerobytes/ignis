@@ -172,6 +172,7 @@ impl App {
             size.height,
         )?;
         frame.present();
+        graphics.renderer.mist.presented();
         if !self.occluded {
             let mut s = self.service.lock().unwrap();
             let optimized = s

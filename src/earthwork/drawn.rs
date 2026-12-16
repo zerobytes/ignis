@@ -99,7 +99,7 @@ pub fn draw(
         let walls = document.sites[s].walls;
         let landscape = document.sites[s].landscape.as_ref();
         if let Some(l) = landscape {
-            out.push(grid.backdrop.get_or_init(|| l.backdrop(grid, s)).clone());
+            out.push(grid.backdrop.get_or_init(|| l.backdrop(grid, s)).0.clone());
         }
         let near = grid.cell * DETAIL_COLUMNS;
         for (c, chunk) in chunks.iter().enumerate() {

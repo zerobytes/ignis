@@ -66,6 +66,10 @@ pub fn update(
         None => frame.earthwork.clear(),
     }
     frame.meshes.wind = wind;
+    frame.meshes.mist.update(
+        &content.mist, tick, content.world,
+        state.ground.as_ref().map_or(&[], |g| g.grids.as_slice()), &content.meshes, &[], frame.camera.position,
+    );
     // Protocol 13: free aerodynamic bodies at the host's rigid poses.
     let poses: Vec<_> = state
         .replica

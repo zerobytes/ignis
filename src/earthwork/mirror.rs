@@ -134,7 +134,7 @@ impl Feed {
 /// A remote client's drawn copy of the host's earthwork.
 pub struct Mirror {
     document: Arc<Document>,
-    grids: Vec<Grid>,
+    pub(crate) grids: Vec<Grid>,
     /// Host revisions held per chunk: ground, water.
     held: Vec<Vec<(u64, u64)>>,
     meshes: Vec<Vec<ChunkMesh>>,

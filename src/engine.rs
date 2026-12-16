@@ -61,6 +61,9 @@ pub enum SceneEdit {
     RemoveCreature {
         id: String,
     },
+    SetMist {
+        document: std::sync::Arc<crate::mist::Document>,
+    },
     SetWind {
         document: std::sync::Arc<crate::wind::Document>,
     },
@@ -1133,7 +1136,7 @@ impl From<Command> for Request {
 }
 
 /// 150 records mechanics actions, program requests and influence packets.
-pub const REPLAY_VERSION: u32 = 151;
+pub const REPLAY_VERSION: u32 = 152;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1505,6 +1508,10 @@ impl Engine {
                     if scene.creatures.len() == before {
                         return Err(invalid(format!("Unknown creature {id}")));
                     }
+                }
+                SceneEdit::SetMist { document } => {
+                    scene.version = scene.version.max(crate::mist::SCENE_VERSION);
+                    scene.mist = document;
                 }
                 SceneEdit::SetWind { document } => {
                     document.validate()?;
@@ -2027,6 +2034,9 @@ impl Engine {
         frame.meshes.horizon_distance = None;
         frame.meshes.planet_grass = None;
         frame.meshes.wind = None;
+        if self.planet_active() {
+            frame.meshes.mist = Default::default();
+        }
         frame.suppress_diagnostic_grid = self.planet_active() || self.scene.earthwork.sites.iter().any(|s| s.landscape.is_some());
         if let Some(view) = self.planet_view.as_ref().filter(|v| v.render_ready()) {
             frame.light = self.scene.light.clone();
@@ -2358,6 +2368,7 @@ impl Engine {
         }
         crate::debug_routes::fill(self, frame);
         self.wind_guides(frame);
+        self.update_mist(frame);
         frame.noise_guides.clear();
         if self.debug_view.noise_events {
             let mut manual = self

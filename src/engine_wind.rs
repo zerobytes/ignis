@@ -1,6 +1,19 @@
 use super::*;
 use crate::wind::Operation as Op;
 impl Engine {
+    pub(crate) fn update_mist(&self, frame: &mut crate::render::RenderFrame) {
+        if !self.planet_active() {
+            frame.meshes.mist.update(
+                &self.scene.mist,
+                self.simulation.tick,
+                self.revision,
+                &self.simulation.earthwork.grids,
+                &self.scene.meshes,
+                &self.scene.botany,
+                frame.camera.position,
+            );
+        }
+    }
     /// Wind arrows over the ground around the camera's target (debug view).
     pub(crate) fn wind_guides(&self, frame: &mut crate::render::RenderFrame) {
         if !self.debug_view.wind {
@@ -81,6 +94,10 @@ impl Engine {
         let mut report = self.simulation.inspect_wind();
         let source = self.wind_source();
         report["clock_seconds"] = json!(self.simulation.tick as f64 * f64::from(FIXED_DT));
+        report["mist"] = json!({"document":self.scene.mist,
+            "enabled_for_view":self.scene.mist.active() && !self.planet_active(),
+            "space":"local world metres", "max_zones":crate::mist::MAX_ZONES,
+            "max_plumes":crate::mist::MAX_PLUMES});
         report["gpu_grid"] = json!({
             "active": source.is_some(),
             "shape": crate::wind::grid::describe(self.simulation.wind.field.sample_work()),
@@ -94,6 +111,16 @@ impl Engine {
     }
     pub(crate) fn wind_command(&mut self, operation: &Op) -> Result<Value> {
         match operation {
+            Op::SetMist { document } => {
+                if self.playing || self.planet_active() {
+                    return Err(invalid("Pause a local scene before editing mist"));
+                }
+                let scene = self.staged_edits(std::iter::once(SceneEdit::SetMist {
+                    document: document.clone(),
+                }))?;
+                self.commit_scene(scene)?;
+                Ok(self.inspect_world_wind())
+            }
             Op::Inspect => Ok(self.inspect_world_wind()),
             Op::Sample {
                 positions,
