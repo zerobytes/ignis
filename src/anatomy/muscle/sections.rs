@@ -2,6 +2,7 @@
 use super::*;
 use std::f32::consts::PI;
 
+pub(super) const INSCRIPTIONS: [f32; 3] = [0.41, 0.612, 0.813];
 pub(super) const N: usize = 17;
 
 #[derive(Clone, Copy, Default)]
@@ -101,8 +102,20 @@ impl Bundle {
         let mut rings = [Ring::default(); N];
         let mut free = [0.; N];
         let peak = self.peak;
+        let segmented = matches!(self.form, Form::Segmented);
+        let [lo, mid, hi] = edit.intersections.unwrap_or(INSCRIPTIONS);
+        let borders = [0., lo, mid, hi, 1.];
+        let bellies = edit.bellies.unwrap_or([0.84, 1., 1., 0.88]);
         for (i, ring) in rings.iter_mut().enumerate() {
-            let s = i as f32 / (N - 1) as f32;
+            // Reserve a full four intervals per belly. Moving a tendon also
+            // moves the adjoining masses in the same material coordinate.
+            let s = if segmented {
+                let k = (i / 4).min(3);
+                let u = [0., 0.22, 0.5, 0.78, 1.][i - k * 4];
+                borders[k] + u * (borders[k + 1] - borders[k])
+            } else {
+                i as f32 / (N - 1) as f32
+            };
             let q = ((s - supported) / span).clamp(0., 1.);
             let dist = base * s + (path_length - base) * smooth(q);
             let k = arc.partition_point(|v| *v < dist).clamp(1, SUB);
@@ -176,14 +189,27 @@ impl Bundle {
                 Form::Pennate => profile * (1.13 - 0.30 * t),
                 _ => profile,
             };
-            // Three tendinous intersections on a continuous abdominal strip.
-            let groove = match (self.form, i) {
-                (Form::Segmented, 6 | 9 | 12) => 0.48,
-                _ => 1.,
+            let mut wide = self.sheet.map_or(wide, |sheet| sheet.width(t));
+            let mut depth = profile * (1. + drive * 0.20 * free[i] * taper);
+            if segmented {
+                let k = (i / 4).min(3);
+                let station = i - 4 * k;
+                // Retain a posterior bridge across each tendon. Tilt the
+                // upper borders down towards the ribs on the lateral edge.
+                let junction = i != 0 && i != N - 1 && station == 0;
+                wide *= [0.82, 0.93, 1., 0.93, 0.82][station];
+                let crest = [0.25, 0.67, 1., 0.67, 0.25][station];
+                depth *= if junction { crest } else { crest * bellies[k] };
+                if junction {
+                    rings[i].centre -= tangent.cross(width) * self.side * self.radii[1] * 0.26;
+                }
+            }
+            let tilt = if segmented {
+                -0.32 * smooth((t - 0.34) / 0.56)
+            } else {
+                0.
             };
-            let wide = self.sheet.map_or(wide, |sheet| sheet.width(t)) * (0.83 + 0.17 * groove);
-            let depth = profile * (1. + drive * 0.20 * free[i] * taper) * groove;
-            rings[i].u = width * (self.radii[0] * wide);
+            rings[i].u = (width + tangent * tilt) * (self.radii[0] * wide);
             rings[i].v = tangent.cross(width) * (self.radii[1] * depth);
             self.medial_fit(&mut rings[i]);
             let area = PI * rings[i].u.cross(rings[i].v).length();

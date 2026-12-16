@@ -2,7 +2,7 @@
 //! in the bind frame give the broad contour while the sampled anatomy
 //! supplies the local relief and its deformation controls.
 use super::*;
-use glam::{Vec4, vec4};
+use glam::{Vec2, Vec4, vec4};
 use sections::smooth;
 
 // Rows specify height, half breadth, half depth and lateral / sagittal
@@ -54,6 +54,65 @@ impl Section {
         // Slightly flatter than an ellipse over broad muscle groups.
         let r = (i + j - self.round * i * j / (i + j + 0.0001)).sqrt();
         (1. - r) * a.min(b)
+    }
+}
+
+// Front and rear zero crossings of the padded anatomy, in thousandths
+// of stature. Unlike the raw ellipsoid field these depths are independent
+// of the thinnest radius of the muscle supporting a given section.
+struct Support(Vec<Vec2>);
+impl Support {
+    fn sample(grid: &Grid, hip: f32) -> Self {
+        let mut surface = vec![Vec2::ZERO; NX * NY];
+        for iy in 0..NY {
+            let y = 1000. * (LO.y + iy as f32 * DX);
+            if y < hip - 25. || y > 855. {
+                continue;
+            }
+            for ix in 0..NX {
+                if (LO.x + ix as f32 * DX).abs() > 0.18 {
+                    continue;
+                }
+                let depth = |k: usize| grid.field[index(ix, iy, k)];
+                let crossing = |a: usize, b: usize| {
+                    let t = depth(a) / (depth(a) - depth(b));
+                    1000. * (LO.z + DX * (a as f32 + t * (b as f32 - a as f32)))
+                };
+                if let Some(first) = (1..NZ - 1).find(|&k| depth(k) > 0.) {
+                    let last = (first..NZ - 1).rev().find(|&k| depth(k) > 0.).unwrap();
+                    if depth(first - 1) <= 0. && depth(last + 1) <= 0. {
+                        surface[iy * NX + ix] =
+                            Vec2::new(-crossing(first, first - 1), crossing(last, last + 1));
+                    }
+                }
+            }
+        }
+        Self(surface)
+    }
+
+    // Spread the local support with increasing fat thickness. Average
+    // positions, not distance to a generic waist, preserving broad masses.
+    fn filtered(&self, ix: usize, iy: usize, fat_mm: f32) -> Vec2 {
+        let here = self.0[iy * NX + ix];
+        if here == Vec2::ZERO {
+            return here;
+        }
+        let radius = (1. + fat_mm / (DX * 1800.)).min(10.);
+        let n = radius.ceil() as usize;
+        let mut sum = Vec2::ZERO;
+        let mut weight = 0.;
+        for j in iy.saturating_sub(n)..=(iy + n).min(NY - 1) {
+            for i in ix.saturating_sub(n)..=(ix + n).min(NX - 1) {
+                let r2 = i.abs_diff(ix).pow(2) + j.abs_diff(iy).pow(2);
+                let w = (1. - r2 as f32 / radius.powi(2)).max(0.);
+                let p = self.0[j * NX + i];
+                if p != Vec2::ZERO {
+                    sum += p * w;
+                    weight += w;
+                }
+            }
+        }
+        sum / weight
     }
 }
 
@@ -193,6 +252,7 @@ impl Grid {
             [839., 1., 1., -19., 4.],
         ];
 
+        let support = Support::sample(self, h);
         for iy in 0..NY {
             let y = 1000. * (LO.y + iy as f32 * DX);
             if !(4.0..924.).contains(&y) {
@@ -240,7 +300,24 @@ impl Grid {
             let spread = recipe.arm_clearance * 1000.;
 
             let gap = smooth((h - 58. - y) / 22.);
-            let relief = (0.63 - 0.30 * env.smoothing) * (1. - 0.32 * (env.fat_mm / 22.));
+            let fat = |zone| env.adipose_mm(zone);
+            let blend = |a: f32, b: f32, t: f32| a + (b - a) * smooth(t);
+            let front = blend(
+                blend(fat("pelvis"), fat("abdomen"), (y - h - 10.) / 50.),
+                fat("thorax"),
+                (y - 661.) / 57.,
+            );
+            let rear = blend(fat("pelvis"), fat("lumbar"), (y - h - 10.) / 50.);
+            let along = smooth((y - h) / 38.) * smooth((834. - y) / 31.);
+            let mut wall = [Vec2::ZERO; NX];
+            if along > 0. {
+                for (ix, p) in wall.iter_mut().enumerate() {
+                    *p = support.filtered(ix, iy, front);
+                    if front != rear {
+                        p.y = support.filtered(ix, iy, rear).y;
+                    }
+                }
+            }
             for iz in 0..NZ {
                 let z = 1000. * (LO.z + iz as f32 * DX);
                 // Preserve the chin anteriorly. Follow the nape to the skull
@@ -251,7 +328,7 @@ impl Grid {
                 if z.abs() > 155. {
                     continue;
                 }
-                for ix in 0..NX {
+                for (ix, surface) in wall.iter().enumerate() {
                     let x = 1000. * (LO.x + ix as f32 * DX).abs();
                     if x > shoulder + spread + 166. {
                         continue;
@@ -340,10 +417,7 @@ impl Grid {
                     if hand_t >= 67. && x > shoulder + spread + 55. {
                         continue;
                     }
-                    // Retain a bounded fraction of the measured support.
-                    // Saturation keeps isolated attachment tips from breaking
-                    // the long contour or punching holes through thin regions.
-                    let detail = old.clamp(-6., 8.);
+                    let relief = 0.66 + 0.30 * env.definition - 0.10 * env.smoothing;
                     let shin = 0.08 + 0.92 * smooth((y - 89.) / 95.);
                     let neck_detail = 1. - 0.86 * smooth((y - 817.) / 39.);
                     let palm_detail = 1.
@@ -351,7 +425,17 @@ impl Grid {
                             * smooth((hand_t + 3.) / 24.)
                             * smooth((x - shoulder - spread - 37.) / 23.);
                     let relief = relief * shin * neck_detail * palm_detail;
-                    let mut target = d * (1. - relief) + detail * relief;
+                    // Interpolate towards the actual padded support. Limit
+                    // recession in deep voids and keep the contour as a
+                    // guard against isolated insertions, especially at joints.
+                    let depth = if z < 0. { surface.x } else { surface.y };
+                    let coverage = along
+                        * smooth((torso.p.x - x) / 32.)
+                        * smooth((depth - 25.) / 25.)
+                        * smooth((z.abs() - 20.) / 22.);
+                    let support = old + coverage * (depth - z.abs() - old);
+                    let travel = (support - d).clamp(-10., 24. + 20. * coverage);
+                    let mut target = d + travel * relief;
                     // Maintain a channel below the axilla even for heavy builds.
                     if (571.0..735.).contains(&y) {
                         let seam = (torso.p.x + upper.z - upper.x) * 0.5;
@@ -373,28 +457,14 @@ impl Grid {
 
 // Small depressions and crests crossing several muscle groups. Move the
 // finished surface rather than filling the intermuscular gaps a second time.
-pub(super) fn landmarks(mesh: &mut Geometry, body: &Body, input: &Input, env: &Envelope) {
+pub(super) fn landmarks(mesh: &mut Geometry, body: &Body, input: &Input) {
     let r = &input.recipe;
     let h = r.hip_ratio * 1000.;
     let waist = waist_level(r.hip_ratio) * 1000.;
     let half = r.shoulder_ratio * 500.;
-    let definition = (0.12 + 2.05 * env.definition) / (1. + env.thickness("abdomen") * 60.);
-    let mass = (input.settings.build.mass() * input.settings.volume.unwrap_or(1.)).sqrt();
-    let pec_lift = (mass
-        * input
-            .settings
-            .regions
-            .get("thorax")
-            .copied()
-            .unwrap_or(1.)
-            .sqrt()
-        - 1.)
-        .max(0.);
     let s = r.scale_m * 0.001;
     let knee = body.at(body.supports[0].lower) * 1000.;
-    let hip = body.at(body.supports[0].upper) * 1000.;
-    let elbow = body.at(body.arms[0].lower) * 1000.;
-    let shoulder = body.at(body.arms[0].upper) * 1000.;
+
     let (kx, ky) = (knee.x.abs(), knee.y);
     for v in &mut mesh.positions {
         let x = v[0].abs() / s;
@@ -412,67 +482,19 @@ pub(super) fn landmarks(mesh: &mut Geometry, body: &Body, input: &Input, env: &E
             let medial = bell((x - kx + 14.) / 14.) * bell((y - ky - 32.) / 20.);
             v[2] -= s * smooth((-z - 27.) / 18.) * (5.2 * patella + 3.3 * medial);
         }
-        // Follow the limb centre lines as the hips and arm span change.
-        if (ky..h).contains(&y) && x < half + 18. && z < -15. {
-            let t = (y - ky) / (h - ky);
-            let dx = x - knee.lerp(hip, t).x.abs();
-            let sweep = bell((dx - 17. * t) / 14.) * bell((t - 0.50) / 0.29);
-            let outer = bell((dx - 32.) / 15.) * bell((t - 0.42) / 0.28);
-            let mask = smooth((-z - 15.) / 24.) * smooth((h - y) / 40.) * smooth((y - ky) / 35.);
-            v[2] -= s * definition * mask * (4.3 * sweep + 3.2 * outer);
-        }
-        if y > elbow.y && y < shoulder.y + 35. && x > half * 0.75 {
-            let t = ((y - elbow.y) / (shoulder.y - elbow.y)).clamp(0., 1.);
-            let centre = elbow.lerp(shoulder, t);
-            let dx = x - centre.x.abs();
-            let dz = z - centre.z;
-            let mask = smooth((x - half * 0.75) / 26.)
-                * smooth((y - elbow.y) / 28.)
-                * smooth((shoulder.y + 35. - y) / 36.);
-            let belly = bell((dx + 3.) / 21.) * bell((t - 0.42) / 0.25);
-            let cap = bell((dx - 15.) / 28.) * bell((t - 0.88) / 0.20);
-            v[2] -= s * definition * mask * smooth((-dz - 10.) / 18.) * (6.3 * belly + 4.8 * cap);
-            v[0] += s
-                * definition
-                * mask
-                * v[0].signum()
-                * smooth((dx - 10.) / 19.)
-                * (3.6 * bell((t - 0.42) / 0.23) + 4.7 * bell((t - 0.9) / 0.19));
-        }
         if y < h - 98. || y > 862. || x > half * 1.12 {
             continue;
         }
-        let width = x / half;
         if z < -28. {
-            let mask = smooth((-z - 28.) / 28.) * smooth((1.05 - width) / 0.33);
-            // Linea alba, umbilicus and the lower borders of the pectorals.
-            let midline = bell(x / 5.5) * bell((y - 692.) / 99.);
             let dimple = bell(x / 4.4) * bell((y - waist + 13.) / 6.4);
-            let arc = 718. + 55. * (width - 0.36).powi(2);
-            let lower = bell((y - arc) / 7.) * bell((width - 0.45) / 0.43);
-            let pec = bell((y - 753.) / 34.) * bell((width - 0.43) / 0.40);
-            let sternum = bell(x / 9.) * bell((y - 765.) / 44.);
-            let clavicle =
-                bell((y - 817. + 5. * (width * 4.).sin()) / 5.) * bell((width - 0.40) / 0.42);
-            let ab = bell((x - 20.) / 19.)
-                * (bell((y - 684.) / 16.) + bell((y - 649.) / 16.) + bell((y - 613.) / 16.));
-            let groin = bell((y - h + 2. - x * 0.69) / 7.) * bell((x - 48.) / 21.);
-            v[2] += s
-                * mask
-                * (definition
-                    * (1.7 * midline + 3.2 * lower + 3.1 * sternum
-                        - (4.3 + 8. * pec_lift) * pec
-                        - 2.1 * clavicle
-                        - 3.6 * env.definition * ab
-                        + 2.2 * groin)
-                    + 4.1 * dimple);
+            v[2] += s * smooth((-z - 28.) / 28.) * 4.1 * dimple;
         } else if z > 25. {
             let mask = smooth((z - 25.) / 27.);
             let spine = bell(x / 8.) * bell((y - 701.) / 126.);
             let seat = bell((y - h + 14.) / 43.);
             let cleft = bell(x / 8.) * seat;
-            let cheek = bell((x - r.pelvis_ratio * 365.) / 33.) * seat;
-            v[2] += s * mask * (8.2 * cheek - 12. * cleft - 4.1 * spine);
+
+            v[2] += s * mask * (-12. * cleft - 4.1 * spine);
         }
     }
 }

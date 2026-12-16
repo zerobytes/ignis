@@ -259,7 +259,7 @@ Some pair scores may rise as pressure transfers to adjacent bundles.
 Each ring gets three control points enclosing its ellipse. Barycentric
 weights express any ring vertex using those points. Their translations
 reproduce section rotation, motion and expansion at the sampled keys using
-ordinary Ignis skinning. The bake groups at most five bundles per rig
+ordinary Ignis skinning. The upper atlas groups at most five bundles per rig
 (255 controls). Controls are distinct from anatomical joints. In upper-body mode, skeleton
 and attachment keys follow every tick. Interior sections use five-tick
 spacing with independent paths. Contact uses six-tick spacing to keep a
@@ -333,7 +333,11 @@ fixed, so a knee bend can lift the feet. Poses do not solve ground contact,
 balance, or skeletal self-collision. Extreme combined poses may be rejected.
 Use `anatomy.compile` for the separate terrain-aware skeleton walk.
 
-In full-body mode, four bundles share each rig. Joint carriers transmit
+In full-body mode, four primary bundles share each rig. Auxiliary strips
+fit the remaining carrier budget by drawing alternate rings (9 of 17,
+including both attachments). Contact, tissue compilation and the section
+report use all 17. This leaves the 256 bone limit per rig and 64 clip
+limit per scene unchanged. Joint carriers transmit
 the rigid motion, and the three section controls store residual motion in
 their local frame. Submicrometre numerical noise may collapse to one key.
 Full-body clips keep the start, peak and return controls. The report shows
@@ -344,9 +348,50 @@ six times these values. Each candidate uses the original samples. These bounds a
 to the sampled keys only. Broad compound motion can still exceed the
 scene's key limit. Isolate a side or request a smaller motion in that case.
 
+### Rectus abdominis and regional layers
+
+On each side, the rectus follows a single continuous path. Three tendinous
+intersections delimit four contractile spans, from the pubis upwards.
+Each span has its own material interval, a pair of shoulders and a crest.
+The upper intersections slope towards the lateral margin. The posterior
+bridge and the underlying sheath remain in place between spans. This is
+an authored four-span variant. The natural number and extent of the
+intersections [can vary](https://pmc.ncbi.nlm.nih.gov/articles/PMC6173272/).
+
+For example, use these entries in `settings.edits` to shift one tendon
+and adjust belly depth independently on each side.
+
+```json
+{
+  "rectus_abdominis_left": {
+    "intersections": [0.38, 0.59, 0.81],
+    "bellies": [0.8, 1.25, 0.85, 0.9]
+  },
+  "rectus_abdominis_right": {
+    "intersections": [0.41, 0.612, 0.813],
+    "bellies": [0.84, 1.0, 1.0, 0.88]
+  }
+}
+```
+
+Intersections are fractions of the material path, with each interval
+including the end spans in 0.12–0.52. Depth multipliers are in 0.5–1.5.
+The right side above shows the defaults on both sides. Use `volume` to
+scale the whole bundle. The fibre chart follows the same stations as the
+geometry. Contact and volume compensation still act on the full chain.
+
+The full atlas also exposes `rectus_sheath`, `oblique_costal_07`,
+`oblique_costal_09`, `inguinal_band`, `thoracolumbar_fascia`,
+`triceps_aponeurosis`, `palmaris_longus`, `extensor_pollicis`,
+`flexor_pollicis`, `patellar_ligament`, `biceps_femoris_short`,
+`fibularis_brevis` and `extensor_hallucis` with the usual side suffixes.
+These include grouped paths and connective tissues. Recompiling an older
+recipe will update its attachment routes and may change the geometry,
+weights and asset membership.
+
 ### Thoracic and cranial studies
 
-The complete bilateral atlas has 252 geometric bundles. This includes
+The complete bilateral atlas has 278 geometric bundles. This includes
 11 intercostal strips per side. Each follows the space between two
 consecutive rib curves, with shorter coverage near the floating ends.
 The long direction of a strip is the gap it fills. Oblique material grain
@@ -468,7 +513,20 @@ The envelope compiler merges elliptical samples of the bind sections,
 rigid bone samples and cavity fills on a 0.0024 body-unit grid. Interpolated
 cross sections follow the live trunk, upper and lower limbs. Independent
 lateral and sagittal radii moderate the support sampled from individual
-muscles. Their residual relief varies with smoothing and padding. This
+muscles. The contour moves toward the support field, with bounded travel at
+voids and isolated protrusions. At the trunk the grid samples the front
+and rear zero crossings of the padded anatomy before contouring. Increasing
+fat widens a local average of those depths independently on the two faces,
+preserving broad volumes while softening small valleys. The weighting
+fades near the sides, hip and neck. Limb support uses the local field
+directly. The `definition` control increases the contribution of anatomy
+to the contour independently of the amount of padding. For a direct
+comparison use `physiques.warrior` with `envelope.fat_mm` set to 1, 5.5
+and 17 and keep `fat_regions` unchanged. The compiler no longer stamps
+separate pectoral, abdominal, upper-arm or quadriceps bulges onto the mesh.
+Subcutaneous fat remains a regional thickness and smoothing model with
+no independently simulated mass. The umbilicus, spine, gluteal cleft,
+patella and ankle retain local landmark corrections. This
 is an artistic approximation and local geometry can intersect the separate
 dissection. The compiler smooths the field and rebuilds distal digits as
 tapered capsules. The interdigital clearance uses the grid diagonal since

@@ -75,13 +75,19 @@ impl Bundle {
             "infraspinatus" | "subscapularis" | "supraspinatus" => {
                 ([0.82, 1., 0.85, 0.56, 0.13], rib.sqrt())
             }
-            "pec_clavicular" | "pec_sternal" | "pec_costal" => ([0.76, 1., 0.99, 0.67, 0.12], 1.),
-            "rectus_abdominis" => ([0.27, 0.85, 1., 1., 0.83], rib.sqrt()),
+            "pec_clavicular" | "pec_costal" => ([0.75, 1., 0.80, 0.40, 0.11], 1.),
+            "pec_sternal" => ([0.82, 1., 0.98, 0.54, 0.15], 1.),
+            "rectus_abdominis" => ([0.30, 0.93, 1.04, 1.05, 0.99], rib.sqrt()),
+            "rectus_sheath" => ([0.38, 0.99, 1., 1., 1.], 1.),
+            "triceps_aponeurosis" => ([0.07, 0.75, 1., 0.64, 0.18], 1.),
+            "thoracolumbar_fascia" => ([0.26, 0.75, 0.72, 0.38, 0.11], 1.),
             "transversus_abdominis" => ([0.69, 0.95, 1., 0.90, 0.57], height),
             "oblique_internal" => ([0.39, 0.97, 1., 0.71, 0.18], rib.sqrt()),
-            "oblique_external_lower" | "oblique_external_middle" | "oblique_external_upper" => {
-                ([0.25, 0.93, 1., 0.84, 0.26], rib.sqrt())
-            }
+            "oblique_costal_09"
+            | "oblique_costal_07"
+            | "oblique_external_lower"
+            | "oblique_external_middle"
+            | "oblique_external_upper" => ([0.50, 0.98, 1., 1., 1.], rib.sqrt()),
             "longissimus" | "iliocostalis" => ([0.35, 0.95, 1., 0.81, 0.21], hip.sqrt()),
             "gluteus_maximus_superior" | "gluteus_maximus_middle" | "gluteus_maximus_inferior" => {
                 ([0.49, 0.94, 1., 0.84, 0.25], hip.sqrt())

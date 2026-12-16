@@ -87,7 +87,7 @@ impl Envelope {
         }
         Ok(())
     }
-    fn thickness(&self, region: &str) -> f32 {
+    fn adipose_mm(&self, region: &str) -> f32 {
         let pad = self
             .fat_regions
             .get(region)
@@ -99,7 +99,11 @@ impl Envelope {
                 "pelvis" => 1.35,
                 _ => 1.,
             });
-        (self.fascia_mm + self.fat_mm * pad + if self.skin.is_some() { 1.5 } else { 0. }) / 1800.
+        self.fat_mm * pad
+    }
+    fn thickness(&self, region: &str) -> f32 {
+        (self.fascia_mm + self.adipose_mm(region) + if self.skin.is_some() { 1.5 } else { 0. })
+            / 1800.
     }
 }
 
@@ -681,12 +685,21 @@ pub(super) fn compile(
         if body.pivots.len() + drivers.len() > MAX_BONES {
             return Err(invalid("Envelope control capacity exceeded"));
         }
+        // Long ellipsoids spanning a tendon would bridge the relief of
+        // adjacent bellies. The intermediate supports already fill each span.
+        let reach = |l: f32| {
+            if matches!(bundle.form, Form::Segmented) {
+                l.min(1.5 * DX)
+            } else {
+                l
+            }
+        };
         for (k, r) in bind.rings.iter().enumerate() {
             let n = r.u.cross(r.v).normalize();
             let grow = |v: Vec3| v + v.normalize() * pad;
             let along = |l: usize| bind.rings[l].centre.distance(r.centre);
             let length = along(k.saturating_sub(1)).max(along((k + 1).min(N - 1)));
-            let axes = Mat3::from_cols(grow(r.u), grow(r.v), n * (pad + 0.97 * length));
+            let axes = Mat3::from_cols(grow(r.u), grow(r.v), n * (pad + reach(0.97 * length)));
             let owner = if let Some(h) = helper.filter(|_| k.abs_diff(bind.belly) <= 3) {
                 h
             } else {
@@ -704,7 +717,8 @@ pub(super) fn compile(
                     let u = prev.u.lerp(r.u, t);
                     let v = prev.v.lerp(r.v, t);
                     if let Some(axis) = u.cross(v).try_normalize() {
-                        let section = Mat3::from_cols(grow(u), grow(v), axis * (pad + 0.72 * span));
+                        let section =
+                            Mat3::from_cols(grow(u), grow(v), axis * (pad + reach(0.72 * span)));
                         grid.ellipsoid(prev.centre.lerp(r.centre, t), section, owner);
                     }
                 }
@@ -728,7 +742,7 @@ pub(super) fn compile(
     }
     let (mut geometry, mut weights) =
         grid.mesh(env.smoothing, scale, body, input.recipe.hand_scale)?;
-    contour::landmarks(&mut geometry, body, input, env);
+    contour::landmarks(&mut geometry, body, input);
     extremities::finish(&mut geometry, body, input, env);
     let skull = body.pivots.iter().find(|p| p.name == "skull").unwrap().p;
     for v in &mut geometry.positions {

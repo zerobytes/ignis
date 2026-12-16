@@ -156,6 +156,10 @@ impl Pose {
 #[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, default)]
 struct Edit {
+    /// Rectus only. Three ordered fractions from pubis to costal attachment.
+    intersections: Option<[f32; 3]>,
+    /// Rectus only. Depth multipliers for the four bellies, inferior first.
+    bellies: Option<[f32; 4]>,
     /// Contact mobility. Zero makes this bundle a fixed obstacle.
     #[schemars(range(min = 0, max = 1))]
     mobility: Option<f32>,
@@ -286,7 +290,25 @@ impl Settings {
                 return Err(invalid(format!("Unknown or excluded muscle bundle {id}")));
             }
         }
-        for e in self.edits.values() {
+        for (id, e) in &self.edits {
+            if e.intersections.is_some() || e.bellies.is_some() {
+                if !id.starts_with("rectus_abdominis_") {
+                    return Err(invalid(
+                        "Intersections and bellies require a rectus abdominis bundle",
+                    ));
+                }
+                let [a, b, c] = e.intersections.unwrap_or(sections::INSCRIPTIONS);
+                if [a, b - a, c - b, 1. - c]
+                    .iter()
+                    .any(|d| !(0.12..=0.52).contains(d))
+                    || e.bellies
+                        .is_some_and(|v| v.iter().any(|x| !(0.5..=1.5).contains(x)))
+                {
+                    return Err(invalid(
+                        "Each rectus interval must span 0.12..0.52 and each belly must be 0.5..1.5",
+                    ));
+                }
+            }
             e.validate()?;
         }
         Ok(())
@@ -321,6 +343,8 @@ struct Bundle {
     form: Form,
     path: [Anchor; 4],
     across: Vec3,
+    // Short auxiliary slips share a rig with four primary bundles.
+    auxiliary: bool,
     sheet: Option<architecture::Sheet>,
     interspace: Option<[ribs::Rib; 2]>,
     radii: [f32; 2],

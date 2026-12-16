@@ -169,7 +169,22 @@ impl CommandKind for Tool {
         let material = tissue()?;
         // Four extra carrier slots per bundle in the full-body case.
         let batch_size = MAX_BONES / (3 * N + if settings.full_body { 4 } else { 0 });
-        for (batch, group) in atlas.chunks(batch_size).enumerate() {
+        // Fit short auxiliary bands into the spare space in a primary
+        // rig. Keep the full sampling for contact, reports and tissue.
+        let mut primary = (0..atlas.len()).filter(|&i| !atlas[i].auxiliary);
+        let mut slips = (0..atlas.len()).filter(|&i| atlas[i].auxiliary);
+        let mut groups = vec![];
+        loop {
+            let mut group = primary.by_ref().take(batch_size).collect::<Vec<_>>();
+            let carriers = if settings.full_body { 4 } else { 0 };
+            let spare = MAX_BONES - group.len() * (N * 3 + carriers);
+            group.extend(slips.by_ref().take(spare / (3 * N.div_ceil(2) + carriers)));
+            if group.is_empty() {
+                break;
+            }
+            groups.push(group);
+        }
+        for (batch, group) in groups.iter().enumerate() {
             let name = if batch == 0 && input.muscles_only {
                 id.to_owned()
             } else {
@@ -179,8 +194,9 @@ impl CommandKind for Tool {
                 compact: settings.full_body,
                 ..Default::default()
             };
-            for (offset, bundle) in group.iter().enumerate() {
-                let (edit, bind, poses) = &studies[batch * batch_size + offset];
+            for &index in group {
+                let bundle = &atlas[index];
+                let (edit, bind, poses) = &studies[index];
                 let peak = if duration == 1 { 0 } else { duration / 2 };
                 if input.section_bundles.contains(&bundle.id) {
                     let data = |shape: &Shape| {
@@ -352,7 +368,8 @@ impl Batch {
             .to_radians()
             .tan()
             * b.side;
-        for i in 0..N {
+        let stride = if b.auxiliary { 2 } else { 1 };
+        for i in (0..N).step_by(stride) {
             let r = bind.rings[i];
             let t = i as f32 / (N - 1) as f32;
             let joint = b.path[match i {
@@ -405,7 +422,10 @@ impl Batch {
                 self.tracks.push(Track { bone, keys });
             }
             let [a, d] = b.tendons;
-            let v = if matches!(b.form, Form::Tendon) {
+            let v = if matches!(b.form, Form::Segmented) {
+                // Map each contractile span to a complete tendon-to-tendon chart.
+                [0.035, 0.245, 0.5, 0.755, 0.965, 0.755, 0.5, 0.245][i % 8]
+            } else if matches!(b.form, Form::Tendon) {
                 0.04 + 0.065 * t
             } else if t < a {
                 0.13 * t / a
@@ -418,7 +438,11 @@ impl Batch {
                 let angle = TAU * j as f32 / SIDES as f32;
                 let (sin, cos) = angle.sin_cos();
                 let p = r.centre + r.u * cos + r.v * sin;
-                let fibre = angle + slope * (t - 0.5) * bind.length / (b.radii[0] + b.radii[1]);
+                // Allocate more of the periodic chart to the broad face of
+                // a flat sheet. The derivative stays positive around the ring.
+                let flatness = ((r.u.length() / r.v.length() - 1.) * 0.16).clamp(0., 0.40);
+                let phase = angle - flatness * 2. * sin * cos;
+                let fibre = phase + slope * (t - 0.5) * bind.length / (b.radii[0] + b.radii[1]);
                 let (s, c) = fibre.sin_cos();
                 let idx = self.vertices.len() as u32;
                 self.vertices.push((p * scale).into());
@@ -432,13 +456,13 @@ impl Batch {
                     extra: None,
                 });
                 if i != 0 {
-                    let next = start + i as u32 * sides + (j as u32 + 1) % sides;
+                    let next = start + (i / stride) as u32 * sides + (j as u32 + 1) % sides;
                     self.triangles
                         .extend([[idx - sides, next - sides, idx], [idx, next - sides, next]]);
                 }
             }
         }
-        let end = start + (N - 1) as u32 * sides;
+        let end = start + ((N - 1) / stride) as u32 * sides;
         for j in 1..sides - 1 {
             self.triangles.extend([
                 [start, start + j + 1, start + j],
@@ -485,21 +509,21 @@ fn tissue() -> Result<Material> {
     let recipe = Recipe {
         mapping: Mapping::Fiber { repeats: 1 },
         height_m: 0.00048,
-        base: sample([0.29, 0.026, 0.029, 0.51], 0.27),
+        base: sample([0.32, 0.046, 0.036, 0.51], 0.27),
         layers: vec![
             Layer {
                 field: Field::Noise,
-                frequency: [26, 2],
+                frequency: [30, 3],
                 octaves: 2,
                 seed: 49,
-                target: sample([0.72, 0.123, 0.072, 0.43], 0.76),
+                target: sample([0.76, 0.156, 0.101, 0.43], 0.76),
                 ..Default::default()
             },
             Layer {
                 field: Field::Waves,
                 frequency: [30, 1],
                 octaves: 1,
-                strength: 0.36,
+                strength: 0.24,
                 seed: 19,
                 target: sample([0.19, 0.016, 0.018, 0.54], 0.12),
                 ..Default::default()

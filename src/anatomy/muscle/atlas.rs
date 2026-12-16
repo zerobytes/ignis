@@ -48,6 +48,7 @@ impl Body {
                     form,
                     path,
                     across,
+                    auxiliary: false,
                     sheet: None,
                     interspace: None,
                     radii,
@@ -61,30 +62,46 @@ impl Body {
             // Three broad overlapping sheets from clavicle, sternum and ribs.
             // The fan has a common prominence over the sternal head. The
             // costal fibres turn upwards behind it towards the humerus.
-            for (id, level, offset, bow, radii) in [
-                ("pec_clavicular", 0.8, 0.00, 0.001, [0.019, 0.009]),
-                ("pec_sternal", 0.765, 0.014, 0.009, [0.029, 0.014]),
-                ("pec_costal", 0.733, 0.024, 0.004, [0.019, 0.010]),
+            for (id, origin, crest, outer, radii, insertion) in [
+                (
+                    "pec_clavicular",
+                    point(blade, vec3(s * 0.013, 0.807, -0.064)),
+                    (0.807, -0.095),
+                    (0.787, -0.068),
+                    [0.016, 0.009],
+                    0.27,
+                ),
+                (
+                    "pec_sternal",
+                    trunk(0.049, 0.763, -0.075),
+                    (0.752, -0.100),
+                    (0.756, -0.083),
+                    [0.048, 0.015],
+                    0.237,
+                ),
+                (
+                    "pec_costal",
+                    trunk(0.072, 0.721, -0.073),
+                    (0.708, -0.095),
+                    (0.726, -0.074),
+                    [0.014, 0.010],
+                    0.21,
+                ),
             ] {
-                let origin = if offset == 0. {
-                    point(blade, vec3(s * 0.016, level, -0.063))
-                } else {
-                    trunk(0.045, level, -0.072)
-                };
                 add(
                     id,
                     "thorax",
                     Convergent,
                     [
                         origin,
-                        trunk(0.35, level - 0.005, -0.083 - bow),
-                        trunk(0.77, level - 0.017 + offset * 0.86, -0.068 - bow),
-                        a(0.232 - offset * 1.3, -0.003, 0.012),
+                        trunk(0.32, crest.0, crest.1),
+                        trunk(0.76, outer.0, outer.1),
+                        a(insertion, -0.007, 0.018),
                     ],
                     y,
                     radii,
-                    0.38,
-                    [0.035, 0.105],
+                    0.41,
+                    [0.043, 0.13],
                     0.15,
                 );
             }
@@ -210,12 +227,12 @@ impl Body {
                 Pennate,
                 [
                     head(0.009, 0.008, 0.034),
-                    trunk(0.075, 0.837, 0.067),
-                    trunk(0.45, 0.833, 0.073),
+                    trunk(0.148, 0.851, 0.069),
+                    trunk(0.52, 0.838, 0.066),
                     scap(-0.009, 0.010, -0.029),
                 ],
                 out,
-                [0.018, 0.009],
+                [0.027, 0.011],
                 0.40,
                 [0.06, 0.05],
                 0.,
@@ -225,13 +242,13 @@ impl Body {
                 "thorax",
                 Convergent,
                 [
-                    trunk(0.036, 0.792, 0.076),
-                    trunk(0.22, 0.800, 0.093),
+                    trunk(0.018, 0.788, 0.087),
+                    trunk(0.22, 0.798, 0.091),
                     trunk(0.58, 0.814, 0.077),
                     scap(-0.013, -0.006, -0.039),
                 ],
                 y,
-                [0.030, 0.008],
+                [0.042, 0.008],
                 0.45,
                 [0.04, 0.05],
                 0.,
@@ -242,12 +259,12 @@ impl Body {
                 Pennate,
                 [
                     point(low, vec3(s * 0.004, 0.659, 0.064)),
-                    trunk(0.102, 0.721, 0.087),
-                    trunk(0.245, 0.768, 0.101),
+                    trunk(0.105, 0.713, 0.099),
+                    trunk(0.19, 0.749, 0.103),
                     scap(-breadth * 0.39, -0.016, -0.077),
                 ],
                 out,
-                [0.026, 0.008],
+                [0.035, 0.009],
                 0.56,
                 [0.13, 0.08],
                 0.,
@@ -259,16 +276,16 @@ impl Body {
                 [
                     point(
                         lumbar,
-                        vec3(s * pelvis.x.abs() * 0.57, pelvis.y + 0.054, 0.046),
+                        vec3(s * pelvis.x.abs() * 0.52, pelvis.y + 0.042, 0.056),
                     ),
-                    point(low, vec3(s * breadth * 0.38, 0.653, 0.074)),
-                    trunk(0.59, 0.737, 0.089),
+                    point(low, vec3(s * breadth * 0.34, 0.640, 0.083)),
+                    trunk(0.66, 0.763, 0.095),
                     a(0.215, -0.012, 0.001),
                 ],
                 out,
-                [0.042, 0.011],
+                [0.044, 0.012],
                 0.43,
-                [0.12, 0.13],
+                [0.20, 0.115],
                 0.,
             );
             // Cuff and deltoid share a moving scapula and insert on the humerus.
@@ -417,21 +434,27 @@ impl Body {
                 } else {
                     a(t, x * 0.7, -0.007)
                 };
-                let depth = if t > 0.3 { 0.013 } else { 0.023 };
+                let (depth, peak, run) = if t > 0.3 {
+                    (0.016, 0.52, 0.21)
+                } else if t > 0. {
+                    (0.028, 0.39, 0.29)
+                } else {
+                    (0.033, 0.49, 0.26)
+                };
                 add(
                     id,
                     "arm",
                     Pennate,
                     [
                         origin,
-                        a(0.47, x, -depth),
-                        a(0.73, x, -depth * 1.18),
-                        b(0., x * 0.32, -0.013),
+                        a(0.44 + t * 0.4, x * 1.33, -depth),
+                        a(0.71 + t * 0.23, x * 1.18, -depth),
+                        b(0., x * 0.47, -0.016),
                     ],
                     out,
-                    [0.014, 0.014],
-                    0.48,
-                    [0.07, 0.17],
+                    [0.014, 0.012],
+                    peak,
+                    [0.07, run],
                     0.6,
                 );
             }
@@ -458,14 +481,14 @@ impl Body {
                 Fusiform,
                 [
                     a(0.77, 0.011, 0.006),
-                    b(0.11, 0.026, 0.021),
-                    b(0.47, 0.022, 0.019),
+                    b(0.09, 0.033, 0.023),
+                    b(0.48, 0.019, 0.032),
                     wrist(0.011, 0.002),
                 ],
                 f,
-                [0.012, 0.011],
-                0.39,
-                [0.06, 0.24],
+                [0.011, 0.010],
+                0.35,
+                [0.08, 0.31],
                 0.52,
             );
             add(
@@ -474,8 +497,8 @@ impl Body {
                 Parallel,
                 [
                     a(0.97, -0.012, 0.003),
-                    b(0.19, -0.009, 0.023),
-                    b(0.27, 0.01, 0.018),
+                    b(0.15, -0.014, 0.037),
+                    b(0.31, 0.008, 0.029),
                     b(0.47, 0.009, 0.002),
                 ],
                 out,
@@ -484,29 +507,31 @@ impl Body {
                 [0.08, 0.11],
                 0.15,
             );
-            for (id, x, z) in [
-                ("flexor_radial", 0.008, 0.018),
-                ("flexor_digits", -0.004, 0.019),
-                ("flexor_ulnar", -0.017, 0.007),
-                ("extensor_radial", 0.013, -0.012),
-                ("extensor_digits", 0., -0.019),
-                ("extensor_ulnar", -0.013, -0.012),
+            // Cross the proximal flexors from the medial epicondyle.
+            // The dorsal extensors follow a flatter arc round the radius.
+            for (id, x, z, distal, peak, radius) in [
+                ("flexor_radial", 0.006, 0.022, 0.008, 0.31, 0.008),
+                ("flexor_digits", -0.006, 0.018, -0.002, 0.46, 0.010),
+                ("flexor_ulnar", -0.019, 0.009, -0.013, 0.36, 0.009),
+                ("extensor_radial", 0.020, -0.009, 0.011, 0.25, 0.009),
+                ("extensor_digits", 0.003, -0.021, 0.002, 0.38, 0.011),
+                ("extensor_ulnar", -0.014, -0.016, -0.010, 0.34, 0.008),
             ] {
-                let start = if z > 0. { -0.011 } else { 0.012 };
+                let start = if z > 0. { -0.014 } else { 0.014 };
                 add(
                     id,
                     "forearm",
                     Fusiform,
                     [
-                        a(0.967, start, z * 0.22),
-                        b(0.12, x * 1.6, z * 1.5),
-                        b(0.44, x, z),
-                        wrist(x * 0.69, z * 0.49),
+                        a(0.967, start, z * 0.24),
+                        b(0.11, x * 1.45 + start * 0.36, z * 1.48),
+                        b(0.54, x, z * 1.19),
+                        wrist(distal, z * 0.5),
                     ],
                     out,
-                    [0.0096, 0.010],
-                    0.37,
-                    [0.07, 0.285],
+                    [radius, radius * 0.95],
+                    peak,
+                    [0.065, 0.32],
                     0.12,
                 );
             }

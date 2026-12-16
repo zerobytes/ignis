@@ -12,6 +12,20 @@ struct Atlas<'a> {
 
 impl Atlas<'_> {
     #[allow(clippy::too_many_arguments)]
+    fn slip(
+        &mut self,
+        id: &str,
+        form: Form,
+        path: [Anchor; 4],
+        across: Vec3,
+        radii: [f32; 2],
+        peak: f32,
+        tendons: [f32; 2],
+    ) {
+        self.add(id, form, path, across, radii, peak, tendons);
+        self.out.last_mut().unwrap().auxiliary = true;
+    }
+    #[allow(clippy::too_many_arguments)]
     fn add(
         &mut self,
         id: &str,
@@ -28,6 +42,7 @@ impl Atlas<'_> {
             form,
             path,
             across,
+            auxiliary: false,
             sheet: None,
             interspace: None,
             radii,
@@ -98,6 +113,7 @@ impl Body {
             };
             self.core(&mut atlas, leg, arm, settings, recipe);
             self.intercostals(&mut atlas);
+            self.limb_slips(&mut atlas, arm, leg);
             self.leg(&mut atlas, leg);
             self.hand(&mut atlas, arm, recipe.hand_scale);
             self.face(&mut atlas, recipe);
@@ -141,81 +157,146 @@ impl Body {
         let h = hip.y;
         let mid = h + (0.69 - h) * 0.45;
         let t = [0.075, 0.08];
+        let rectus = wide * 0.34;
+        let insertion = rib * 0.23;
         a.add(
             "rectus_abdominis",
             Segmented,
             [
-                p(sac, 0.010, h - 0.022, -0.044),
-                p(lumbar, 0.022, mid - 0.02, -0.074),
-                p(low, 0.023, 0.664, -0.083),
-                p(high, 0.024, 0.72, -0.074),
+                p(sac, 0.010, h - 0.018, -0.046),
+                p(lumbar, rectus, mid - 0.024, -0.085),
+                p(low, rectus, 0.665, -0.087),
+                p(high, insertion, 0.722, -0.077),
             ],
             x,
-            [0.020, 0.011],
-            0.62,
-            t,
+            [0.023, 0.009],
+            0.64,
+            [0.051, 0.048],
+        );
+        // The sheath runs beneath both sides of each inscription and
+        // reaches the linea alba. Keep the anterior bellies free to shorten.
+        a.slip(
+            "rectus_sheath",
+            Tendon,
+            [
+                p(sac, 0.012, h - 0.025, -0.045),
+                p(lumbar, rectus, mid - 0.02, -0.081),
+                p(low, rectus, 0.666, -0.081),
+                p(high, insertion, 0.722, -0.074),
+            ],
+            x,
+            [rectus * 1.04, 0.002],
+            0.57,
+            [0.12, 0.12],
         );
         a.add(
             "transversus_abdominis",
             Parallel,
             [
-                p(lumbar, wide * 0.77, mid + 0.013, 0.025),
-                p(low, wide * 1.09, 0.658, -0.039),
-                p(lumbar, wide * 0.64, mid + 0.025, -0.062),
-                p(lumbar, 0.016, mid, -0.048),
+                p(lumbar, wide * 0.84, mid + 0.005, 0.027),
+                p(low, wide * 1.21, 0.658, -0.039),
+                p(lumbar, wide * 0.74, mid + 0.025, -0.060),
+                p(lumbar, 0.014, mid, -0.049),
             ],
             y,
-            [0.043, 0.005],
+            [0.049, 0.006],
             0.56,
             [0.025, 0.06],
         );
-        for (id, u) in [
-            ("oblique_external_lower", 0.),
-            ("oblique_external_middle", 0.5),
-            ("oblique_external_upper", 1.),
-        ] {
-            let origin = cage[9 - (u * 4.) as usize];
-            let start = origin.at(0.59 + 0.125 * u) + x * 0.003 - z * 0.003;
+        // Rib slips spread over the flank. Upper fibres run towards the
+        // sheath, lower fibres descend to the crest above the hip.
+        for (i, id) in [
+            "oblique_external_lower",
+            "oblique_costal_09",
+            "oblique_external_middle",
+            "oblique_costal_07",
+            "oblique_external_upper",
+        ]
+        .iter()
+        .enumerate()
+        {
+            let u = i as f32 * 0.25;
+            let origin = cage[9 - i];
+            let start = origin.at(0.49 + 0.105 * u) + x * 0.004 - z * 0.002;
+            // The lower aponeurosis turns back under the sheath towards
+            // the inguinal band. Keep upper slips on the costal margin.
+            let lower = (1. - 2. * u).max(0.);
+            let end_y = h + 0.018 + u * (0.675 - h - 0.018) - 0.012 * lower;
+            let edge = (1. - u) * iliac * (0.66 + 0.18 * u) + u * rectus * 1.38;
             a.add(
                 id,
                 Pennate,
                 [
                     anchor(origin.joint, start),
-                    anchor(low, start + vec3(a.side * 0.001, -0.024, -0.017)),
+                    p(
+                        low,
+                        wide * (1.22 - 0.10 * u),
+                        start.y - 0.022,
+                        -0.038 - 0.022 * u,
+                    ),
                     p(
                         lumbar,
-                        wide * (1.04 - 0.36 * u),
-                        mid - 0.025,
-                        -0.037 - 0.028 * u,
+                        wide * (0.99 - 0.24 * u),
+                        end_y + 0.022,
+                        -0.057 - 0.018 * u,
                     ),
                     p(
-                        sac,
-                        iliac * (1.22 - 0.56 * u),
-                        h + 0.043 - 0.048 * u,
-                        -0.005 - 0.053 * u,
+                        if i == 0 { sac } else { lumbar },
+                        edge,
+                        end_y,
+                        -0.065 - 0.014 * u + 0.016 * (1. - u).powi(2),
                     ),
                 ],
-                x + z * 0.8,
-                [0.014, 0.005],
-                0.47,
-                t,
+                y - x * 0.65 - z * 0.4,
+                [0.020, 0.0055],
+                0.53,
+                [0.08, 0.12],
             );
+            a.out.last_mut().unwrap().auxiliary = i % 2 == 1;
         }
         a.add(
             "oblique_internal",
             Convergent,
             [
-                p(sac, iliac * 1.4, h + 0.044, 0.006),
-                p(lumbar, wide * 0.91, mid, -0.032),
-                p(low, wide * 0.7, 0.637, -0.066),
-                p(high, 0.039, 0.695, -0.058),
+                p(sac, iliac * 1.28, h + 0.038, 0.012),
+                p(lumbar, wide * 1.09, mid, -0.034),
+                p(low, wide * 0.77, 0.636, -0.060),
+                p(high, rectus * 1.6, 0.697, -0.062),
             ],
-            x,
-            [0.019, 0.006],
+            y + x * 0.5,
+            [0.034, 0.007],
             0.45,
             t,
         );
+        a.slip(
+            "inguinal_band",
+            Tendon,
+            [
+                p(sac, iliac * 1.28, h + 0.043, -0.015),
+                p(sac, half * 1.25, h + 0.012, -0.048),
+                p(sac, half * 0.6, h - 0.018, -0.054),
+                p(sac, 0.009, h - 0.033, -0.041),
+            ],
+            y,
+            [0.005, 0.002],
+            0.46,
+            t,
+        );
         a.zone = "lumbar";
+        a.slip(
+            "thoracolumbar_fascia",
+            Tendon,
+            [
+                p(sac, 0.014, h + 0.009, 0.061),
+                p(lumbar, half * 0.27, mid - 0.018, 0.079),
+                p(low, 0.015, 0.655, 0.084),
+                p(high, 0.006, 0.717, 0.080),
+            ],
+            x,
+            [half * 0.54, 0.003],
+            0.39,
+            [0.16, 0.30],
+        );
         for (id, u) in [("longissimus", 0.), ("iliocostalis", 1.)] {
             a.add(
                 id,
@@ -318,6 +399,143 @@ impl Body {
 }
 
 impl Body {
+    fn limb_slips(&self, a: &mut Atlas, arm: &Arm, leg: &Support) {
+        let x = Vec3::X * a.side;
+        let z = Vec3::Z;
+        let e = self.at(arm.lower);
+        let w = self.at(arm.wrist);
+        let elbow = |dx, dz| anchor(arm.upper, e + x * dx + z * dz);
+        let fore = |u, dx, dz| anchor(arm.lower, e.lerp(w, u) + x * dx + z * dz);
+        let hand = |dx, dz| anchor(arm.wrist, w + x * dx + z * dz);
+        a.zone = "arm";
+        let posterior =
+            |t, dx, dz| anchor(arm.upper, self.at(arm.upper).lerp(e, t) + x * dx + z * dz);
+        a.slip(
+            "triceps_aponeurosis",
+            Tendon,
+            [
+                posterior(0.55, -0.005, 0.039),
+                posterior(0.73, -0.003, 0.043),
+                posterior(0.88, 0., 0.024),
+                elbow(0., 0.017),
+            ],
+            x,
+            [0.010, 0.0023],
+            0.41,
+            [0.10, 0.14],
+        );
+        a.zone = "forearm";
+        a.slip(
+            "palmaris_longus",
+            Fusiform,
+            [
+                elbow(-0.015, -0.008),
+                fore(0.18, -0.018, -0.032),
+                fore(0.5, -0.006, -0.029),
+                hand(-0.002, -0.014),
+            ],
+            x,
+            [0.004, 0.0038],
+            0.30,
+            [0.06, 0.32],
+        );
+        a.slip(
+            "extensor_pollicis",
+            Pennate,
+            [
+                fore(0.3, -0.008, 0.016),
+                fore(0.49, 0.002, 0.031),
+                fore(0.73, 0.019, 0.019),
+                hand(0.014, 0.008),
+            ],
+            x,
+            [0.005, 0.004],
+            0.45,
+            [0.10, 0.32],
+        );
+        a.slip(
+            "flexor_pollicis",
+            Pennate,
+            [
+                fore(0.23, 0.012, -0.012),
+                fore(0.42, 0.022, -0.017),
+                fore(0.69, 0.014, -0.019),
+                hand(0.008, -0.012),
+            ],
+            x,
+            [0.006, 0.005],
+            0.42,
+            [0.10, 0.29],
+        );
+        let knee = self.at(leg.lower);
+        let ankle = self.at(leg.end);
+        let shin = |u, dx, dz| anchor(leg.lower, knee.lerp(ankle, u) + x * dx + z * dz);
+        let thigh = |u, dx, dz| {
+            anchor(
+                leg.upper,
+                self.at(leg.upper).lerp(knee, u) + x * dx + z * dz,
+            )
+        };
+        a.zone = "thigh";
+        a.slip(
+            "patellar_ligament",
+            Tendon,
+            [
+                thigh(0.963, 0., -0.022),
+                shin(0., 0., -0.026),
+                shin(0.036, 0., -0.024),
+                shin(0.105, 0., -0.014),
+            ],
+            x,
+            [0.011, 0.003],
+            0.41,
+            [0.14, 0.14],
+        );
+        a.slip(
+            "biceps_femoris_short",
+            Pennate,
+            [
+                thigh(0.43, 0.012, 0.008),
+                thigh(0.61, 0.031, 0.017),
+                thigh(0.77, 0.027, 0.021),
+                shin(0.062, 0.016, 0.010),
+            ],
+            x,
+            [0.011, 0.009],
+            0.5,
+            [0.10, 0.19],
+        );
+        a.zone = "leg";
+        a.slip(
+            "fibularis_brevis",
+            Pennate,
+            [
+                shin(0.36, 0.017, 0.001),
+                shin(0.56, 0.025, 0.007),
+                shin(0.85, 0.016, 0.012),
+                anchor(leg.end, ankle + x * 0.018 - z * 0.026 - Vec3::Y * 0.025),
+            ],
+            z,
+            [0.007, 0.005],
+            0.39,
+            [0.08, 0.27],
+        );
+        a.slip(
+            "extensor_hallucis",
+            Fusiform,
+            [
+                shin(0.28, 0.014, -0.008),
+                shin(0.53, 0.013, -0.026),
+                shin(0.87, 0.006, -0.018),
+                anchor(leg.end, ankle - x * 0.010 - z * 0.065 - Vec3::Y * 0.027),
+            ],
+            x,
+            [0.0048, 0.005],
+            0.35,
+            [0.09, 0.32],
+        );
+    }
+
     fn leg(&self, a: &mut Atlas, leg: &Support) {
         a.zone = "thigh";
         let (f, k, h) = (leg.upper, leg.lower, leg.end);
@@ -338,8 +556,8 @@ impl Body {
             Fusiform,
             [
                 pelvis(0.021, 0.037, -0.023),
-                thigh(0.29, 0.014, -0.053),
-                thigh(0.71, 0.002, -0.047),
+                thigh(0.29, 0.014, -0.049),
+                thigh(0.71, 0.003, -0.050),
                 shin(0.055, 0., -0.019),
             ],
             x,
@@ -363,19 +581,19 @@ impl Body {
         );
         for (id, d, peak) in [
             ("vastus_lateralis", 1., 0.43),
-            ("vastus_medialis", -1., 0.66),
+            ("vastus_medialis", -1., 0.745),
         ] {
             a.add(
                 id,
                 Pennate,
                 [
                     thigh(0.09, 0.016 + d * 0.008, -0.007),
-                    thigh(0.30, 0.012 + d * 0.036, -0.027),
-                    thigh(0.78, d * 0.024, -0.025),
+                    thigh(0.30, 0.013 + d * 0.038, -0.031),
+                    thigh(0.8, d * 0.030, if d < 0. { -0.042 } else { -0.031 }),
                     shin(0.049, d * 0.006, -0.018),
                 ],
                 z,
-                [0.021, 0.015],
+                [0.018, 0.013],
                 peak,
                 [0.075, 0.12],
             );
@@ -413,12 +631,12 @@ impl Body {
             Parallel,
             [
                 pelvis(0.024, 0.045, -0.016),
-                thigh(0.18, 0.009, -0.056),
-                thigh(0.54, -0.041, -0.036),
+                thigh(0.19, 0.014, -0.086),
+                thigh(0.66, -0.048, -0.077),
                 shin(0.1, -0.012, -0.006),
             ],
             x,
-            [0.009, 0.006],
+            [0.008, 0.004],
             0.41,
             t,
         );
@@ -488,20 +706,20 @@ impl Body {
             t,
         );
         for (id, d, peak) in [
-            ("gastrocnemius_medial", -1., 0.33),
-            ("gastrocnemius_lateral", 1., 0.29),
+            ("gastrocnemius_medial", -1., 0.42),
+            ("gastrocnemius_lateral", 1., 0.35),
         ] {
             a.add(
                 id,
                 Pennate,
                 [
                     thigh(0.95, d * 0.011, 0.012),
-                    shin(0.19, d * 0.023, 0.052),
-                    shin(0.49, d * 0.015, 0.041),
-                    shin(0.72, d * 0.003, 0.019),
+                    shin(0.19, d * 0.021, 0.059),
+                    shin(0.44, d * 0.018, 0.046),
+                    shin(if d < 0. { 0.69 } else { 0.62 }, d * 0.003, 0.024),
                 ],
                 x,
-                [0.015, 0.016],
+                [if d < 0. { 0.015 } else { 0.013 }, 0.014],
                 peak,
                 [0.09, 0.24],
             );
@@ -516,7 +734,7 @@ impl Body {
                 shin(0.79, 0., 0.018),
             ],
             x,
-            [0.028, 0.013],
+            [0.023, 0.011],
             0.42,
             t,
         );
@@ -530,7 +748,7 @@ impl Body {
                 foot(0., -0.027, 0.023),
             ],
             x,
-            [0.006, 0.004],
+            [0.008, 0.004],
             0.34,
             [0.32, 0.32],
         );
@@ -545,13 +763,13 @@ impl Body {
                 Fusiform,
                 [
                     shin(0.065, dx * 0.65, 0.),
-                    shin(0.31, dx * 1.31, dz * 1.22),
-                    shin(1.02, dx, dz * 0.66),
+                    shin(0.26, dx * 1.26, dz * 1.49),
+                    shin(0.81, dx * 0.80, dz * 0.68),
                     foot(tx, -0.024, tz),
                 ],
                 x,
-                [0.010, 0.012],
-                0.35,
+                [0.0075, 0.009],
+                0.285,
                 [0.07, 0.32],
             );
         }
