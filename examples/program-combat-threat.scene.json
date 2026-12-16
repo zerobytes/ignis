@@ -1,0 +1,589 @@
+{
+ "version": 142,
+ "name": "program-combat-threat",
+ "npc_capacity": 12,
+ "camera": {
+  "position": [
+   0,
+   18,
+   -10
+  ],
+  "target": [
+   2,
+   0,
+   8
+  ],
+  "fov_degrees": 60.0
+ },
+ "light": {
+  "direction": [
+   -0.5,
+   -1.0,
+   -0.3
+  ],
+  "ambient": 0.32
+ },
+ "entities": [
+  {
+   "id": "floor",
+   "name": "floor",
+   "transform": {
+    "position": [
+     0,
+     -0.25,
+     10
+    ],
+    "size": [
+     40,
+     0.5,
+     50
+    ]
+   },
+   "color": [
+    0.13,
+    0.19,
+    0.25
+   ],
+   "body": "fixed"
+  },
+  {
+   "id": "chefe",
+   "name": "chefe",
+   "transform": {
+    "position": [
+     0,
+     1.6,
+     0
+    ],
+    "size": [
+     1.6,
+     3.2,
+     1.6
+    ]
+   },
+   "color": [
+    0.7,
+    0.1,
+    0.1
+   ],
+   "body": "npc",
+   "npc": {
+    "objectives": [
+     {
+      "priority": 1,
+      "when": "always",
+      "action": {
+       "kind": "use_program",
+       "slot": 1,
+       "retry_ticks": 10,
+       "policy": {
+        "relation": "hostile"
+       }
+      }
+     },
+     {
+      "priority": 0,
+      "when": "always",
+      "action": {
+       "kind": "wait"
+      }
+     }
+    ],
+    "surface": "floor",
+    "speed": 0.1,
+    "stop_distance": 1.0,
+    "enabled": true,
+    "awareness": {
+     "mode": "perceptive",
+     "vision_range": 40.0,
+     "fov_degrees": 360.0,
+     "initial_facing_degrees": 180.0,
+     "memory_ticks": 120,
+     "search_ticks": 30,
+     "search_turn_degrees_per_second": 0.0
+    },
+    "targeting": {
+     "kind": "hostile_nearest",
+     "switch_margin": 0.25
+    }
+   },
+   "vitality": {
+    "initial": 100000,
+    "maximum": 100000,
+    "scale": 1
+   },
+   "faction": "monstros"
+  },
+  {
+   "id": "dps",
+   "name": "dps",
+   "transform": {
+    "position": [
+     0,
+     0.9,
+     3
+    ],
+    "size": [
+     0.6,
+     1.8,
+     0.6
+    ]
+   },
+   "color": [
+    0.9,
+    0.4,
+    0.1
+   ],
+   "body": "npc",
+   "npc": {
+    "objectives": [
+     {
+      "priority": 0,
+      "when": "always",
+      "action": {
+       "kind": "wait"
+      }
+     }
+    ],
+    "surface": "floor",
+    "speed": 2.0,
+    "stop_distance": 1.0,
+    "enabled": true,
+    "awareness": {
+     "mode": "perceptive",
+     "vision_range": 0.1,
+     "fov_degrees": 10.0,
+     "initial_facing_degrees": 180.0,
+     "memory_ticks": 120,
+     "search_ticks": 30,
+     "search_turn_degrees_per_second": 0.0
+    }
+   },
+   "vitality": {
+    "initial": 3000,
+    "maximum": 5000,
+    "scale": 1
+   },
+   "faction": "herois"
+  },
+  {
+   "id": "tanque",
+   "name": "tanque",
+   "transform": {
+    "position": [
+     -4,
+     0.9,
+     5
+    ],
+    "size": [
+     0.6,
+     1.8,
+     0.6
+    ]
+   },
+   "color": [
+    0.55,
+    0.55,
+    0.6
+   ],
+   "body": "npc",
+   "npc": {
+    "objectives": [
+     {
+      "priority": 0,
+      "when": "always",
+      "action": {
+       "kind": "wait"
+      }
+     }
+    ],
+    "surface": "floor",
+    "speed": 2.0,
+    "stop_distance": 1.0,
+    "enabled": true,
+    "awareness": {
+     "mode": "perceptive",
+     "vision_range": 0.1,
+     "fov_degrees": 10.0,
+     "initial_facing_degrees": 180.0,
+     "memory_ticks": 120,
+     "search_ticks": 30,
+     "search_turn_degrees_per_second": 0.0
+    }
+   },
+   "vitality": {
+    "initial": 5000,
+    "maximum": 5000,
+    "scale": 1
+   },
+   "faction": "herois"
+  },
+  {
+   "id": "cura",
+   "name": "cura",
+   "transform": {
+    "position": [
+     5,
+     0.9,
+     7
+    ],
+    "size": [
+     0.6,
+     1.8,
+     0.6
+    ]
+   },
+   "color": [
+    0.95,
+    0.92,
+    0.55
+   ],
+   "body": "npc",
+   "npc": {
+    "objectives": [
+     {
+      "priority": 0,
+      "when": "always",
+      "action": {
+       "kind": "wait"
+      }
+     }
+    ],
+    "surface": "floor",
+    "speed": 2.0,
+    "stop_distance": 1.0,
+    "enabled": true,
+    "awareness": {
+     "mode": "perceptive",
+     "vision_range": 0.1,
+     "fov_degrees": 10.0,
+     "initial_facing_degrees": 180.0,
+     "memory_ticks": 120,
+     "search_ticks": 30,
+     "search_turn_degrees_per_second": 0.0
+    }
+   },
+   "vitality": {
+    "initial": 5000,
+    "maximum": 5000,
+    "scale": 1
+   },
+   "faction": "herois"
+  }
+ ],
+ "faction_relations": [
+  {
+   "from": "herois",
+   "to": "monstros",
+   "attitude": "hostile"
+  },
+  {
+   "from": "monstros",
+   "to": "herois",
+   "attitude": "hostile"
+  }
+ ],
+ "spatial_network": {
+  "nodes": [],
+  "links": []
+ },
+ "mechanics": {
+  "version": 2,
+  "body_templates": [
+   {
+    "id": "bala",
+    "tags": [
+     "projetil"
+    ],
+    "representation": "point",
+    "shape": {
+     "kind": "sphere",
+     "radius": 0.03
+    },
+    "mass_kg": 0.01,
+    "gravity_scale": 0.0,
+    "remove_on_impact": true,
+    "lifetime_ticks": 120,
+    "color": [
+     1,
+     0.9,
+     0.4
+    ]
+   }
+  ]
+ },
+ "influence": {
+  "version": 2,
+  "natures": [
+   "dano",
+   "cura"
+  ],
+  "bars": [
+   {
+    "id": "vida",
+    "storage": {
+     "kind": "vitality"
+    }
+   }
+  ],
+  "profiles": [
+   {
+    "id": "ser",
+    "bars": [
+     "vida"
+    ],
+    "default_bar": "vida"
+   }
+  ],
+  "holders": [
+   {
+    "subject": {
+     "kind": "entity",
+     "id": "chefe"
+    },
+    "profile": "ser"
+   },
+   {
+    "subject": {
+     "kind": "entity",
+     "id": "dps"
+    },
+    "profile": "ser"
+   },
+   {
+    "subject": {
+     "kind": "entity",
+     "id": "tanque"
+    },
+    "profile": "ser"
+   },
+   {
+    "subject": {
+     "kind": "entity",
+     "id": "cura"
+    },
+    "profile": "ser"
+   }
+  ]
+ },
+ "programs": {
+  "version": 26,
+  "programs": [
+   {
+    "id": "golpe_chefe",
+    "range": 30,
+    "cooldown": {
+     "ticks": 30
+    },
+    "decision": {
+     "roles": [
+      "offense"
+     ],
+     "expects": [
+      "dano"
+     ],
+     "evidence": "vision_current"
+    },
+    "stages": [
+     {
+      "id": "s",
+      "select": {
+       "kind": "target"
+      },
+      "effects": [
+       {
+        "kind": "influence",
+        "components": [
+         {
+          "natures": [
+           "dano"
+          ],
+          "polarity": "subtract",
+          "amount": {
+           "kind": "literal",
+           "value": 10
+          }
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "golpe",
+    "range": 30,
+    "stages": [
+     {
+      "id": "s",
+      "select": {
+       "kind": "target"
+      },
+      "effects": [
+       {
+        "kind": "influence",
+        "components": [
+         {
+          "natures": [
+           "dano"
+          ],
+          "polarity": "subtract",
+          "amount": {
+           "kind": "literal",
+           "value": 100
+          }
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "golpe_forte",
+    "range": 30,
+    "stages": [
+     {
+      "id": "s",
+      "select": {
+       "kind": "target"
+      },
+      "effects": [
+       {
+        "kind": "influence",
+        "components": [
+         {
+          "natures": [
+           "dano"
+          ],
+          "polarity": "subtract",
+          "amount": {
+           "kind": "literal",
+           "value": 300
+          }
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "postura",
+    "stages": [
+     {
+      "id": "s",
+      "select": {
+       "kind": "caster"
+      },
+      "effects": [
+       {
+        "kind": "status",
+        "status": "postura_defensiva"
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "provocar",
+    "range": 30,
+    "stages": [
+     {
+      "id": "s",
+      "select": {
+       "kind": "target"
+      },
+      "effects": [
+       {
+        "kind": "taunt",
+        "ticks": 180
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "curar",
+    "range": 30,
+    "stages": [
+     {
+      "id": "s",
+      "select": {
+       "kind": "target"
+      },
+      "effects": [
+       {
+        "kind": "influence",
+        "components": [
+         {
+          "natures": [
+           "cura"
+          ],
+          "polarity": "add",
+          "amount": {
+           "kind": "literal",
+           "value": 400
+          }
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  ],
+  "grants": [
+   {
+    "entity": "chefe",
+    "programs": [
+     "golpe_chefe"
+    ]
+   },
+   {
+    "entity": "dps",
+    "programs": [
+     "golpe",
+     "golpe_forte"
+    ]
+   },
+   {
+    "entity": "tanque",
+    "programs": [
+     "golpe",
+     "postura",
+     "provocar"
+    ]
+   },
+   {
+    "entity": "cura",
+    "programs": [
+     "curar"
+    ]
+   }
+  ],
+  "statuses": [
+   {
+    "id": "postura_defensiva",
+    "tags": [
+     "postura"
+    ],
+    "duration_ticks": 36000,
+    "modifiers": [
+     {
+      "attribute": "ameaca",
+      "add": 6
+     }
+    ]
+   }
+  ],
+  "threat": {
+   "npcs": [
+    "chefe"
+   ],
+   "healing": 0.5,
+   "switch_margin": 0.1,
+   "attribute": "ameaca"
+  }
+ }
+}

@@ -44,7 +44,7 @@ pub use sources::{
 /// requirements and the status, dispel and displace effects. Version 3 adds
 /// stimuli, decision fields, cast movement, interruption, perception
 /// modifiers and player control slots.
-pub const VERSION: u16 = 25;
+pub const VERSION: u16 = 26;
 pub const SCENE_VERSION: u32 = 142;
 pub const MAX_PROGRAMS: usize = 64;
 pub const MAX_STAGES: usize = 16;
@@ -144,6 +144,38 @@ pub struct Document {
     /// Version 13: presentation played on program events.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cues: Vec<cues::Cue>,
+    /// Version 26: threat tables: NPCs with automatic targeting pick the
+    /// actor that built the most threat on them (damage, and healing on
+    /// whoever they fight), and taunts force them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub threat: Option<ThreatRules>,
+}
+/// How threat is built and read.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ThreatRules {
+    /// NPC entities or NPC templates that pick by threat; every NPC with
+    /// automatic targeting when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub npcs: Vec<String>,
+    /// Threat per unit healed on an actor an NPC fights, split among those
+    /// NPCs (0..10).
+    #[serde(default = "half")]
+    pub healing: f64,
+    /// A new target needs this share more threat than the current one
+    /// (0.1: 110%), 0..10.
+    #[serde(default = "threat_margin")]
+    pub switch_margin: f32,
+    /// Influence attribute of the actor that multiplies the threat it
+    /// builds (a tank stance); 1 when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attribute: Option<String>,
+}
+fn half() -> f64 {
+    0.5
+}
+fn threat_margin() -> f32 {
+    0.1
 }
 impl Default for Document {
     fn default() -> Self {
@@ -165,6 +197,7 @@ impl Default for Document {
             inventories: vec![],
             structures: vec![],
             cues: vec![],
+            threat: None,
         }
     }
 }
@@ -1021,6 +1054,9 @@ pub enum Effect {
         #[serde(default)]
         limit: u8,
     },
+    /// Version 26: NPC targets must attack the caster for `ticks`, and the
+    /// caster's threat on them rises to the top of their table.
+    Taunt { ticks: u32 },
     Custom {
         name: String,
         #[serde(default)]
@@ -1112,6 +1148,7 @@ impl Effect {
             Self::Steal { .. } => "steal",
             Self::Cooldown { .. } => "cooldown",
             Self::Tame { .. } => "tame",
+            Self::Taunt { .. } => "taunt",
             Self::Custom { name, .. } => name,
         }
     }
@@ -1271,6 +1308,8 @@ pub enum Operation {
     /// An actor's loadout now: granted programs with their source and origin,
     /// statuses and the patches in effect.
     Loadout { actor: String },
+    /// Version 26: an NPC's threat table, highest first, and who taunts it.
+    Threat { npc: String },
     /// A player control slot (1..10): press activates the slot's program, with
     /// the selection as target and the cursor (or the camera) as point and
     /// direction; `release` releases a held one. Recorded as the resolved
@@ -1795,11 +1834,18 @@ impl Document {
                     .any(|s| s.effects.iter().any(|e| matches!(e, Effect::Wind(_)))))
             || (self.version < 24 && self.uses_v24())
             || (self.version < 25 && self.uses_v25())
+            || (self.version < 26
+                && (self.threat.is_some()
+                    || self
+                        .programs
+                        .iter()
+                        .flat_map(|p| &p.stages)
+                        .any(|s| s.effects.iter().any(|e| matches!(e, Effect::Taunt { .. })))))
             || self.programs.len() > MAX_PROGRAMS
             || self.grants.len() > MAX_GRANTS
         {
             return Err(invalid(
-                "Programs version1..4 (sources, patches, statuses and their effects need 2; stimuli, decision, cast movement, interruption, perception and controls need 3; sweeps, multiple bodies, guidance and flight stimuli need 4; passives, reactions, marks, status filters and listeners need 5; curves, random, chance, distance and hit height values and body scatter need 6; combos, defenses and bar-zeroed reactions need 7; transfers and scatter values need 8; summons, traps and fixed bodies need 9; fields need 10; pull, swing, ride, release and gravity need 11; items, inventories, structures, consumes, give and build need 12; cues need 13; form colliders need 14; NPC use_program objectives need 15; aim sources and follow need 17; component filters and effects need 18; vision-blocking fields need 19; items with a world body need 20; steered rides need 21; view kicks need 22; wind effects need 23; facing, health and speed readings, angle and health filters, more than 32 targets, kill and death reactions, defense arcs and cast pushback need 24; fear, faction statuses, steal, cooldown and tame effects and the own-summons filter need 25), programs<=64, grants<=1024",
+                "Programs version1..4 (sources, patches, statuses and their effects need 2; stimuli, decision, cast movement, interruption, perception and controls need 3; sweeps, multiple bodies, guidance and flight stimuli need 4; passives, reactions, marks, status filters and listeners need 5; curves, random, chance, distance and hit height values and body scatter need 6; combos, defenses and bar-zeroed reactions need 7; transfers and scatter values need 8; summons, traps and fixed bodies need 9; fields need 10; pull, swing, ride, release and gravity need 11; items, inventories, structures, consumes, give and build need 12; cues need 13; form colliders need 14; NPC use_program objectives need 15; aim sources and follow need 17; component filters and effects need 18; vision-blocking fields need 19; items with a world body need 20; steered rides need 21; view kicks need 22; wind effects need 23; facing, health and speed readings, angle and health filters, more than 32 targets, kill and death reactions, defense arcs and cast pushback need 24; fear, faction statuses, steal, cooldown and tame effects and the own-summons filter need 25; threat rules and taunts need 26), programs<=64, grants<=1024",
             ));
         }
         let mut ids = BTreeSet::new();
@@ -1822,6 +1868,23 @@ impl Document {
                     g.entity
                 )));
             }
+        }
+        if let Some(t) = &self.threat
+            && (t.npcs.len() > 64
+                || t.npcs.iter().any(|n| {
+                    !scene
+                        .entities
+                        .iter()
+                        .chain(&scene.npc_templates)
+                        .any(|e| e.id == *n && e.npc.is_some())
+                })
+                || !(t.healing.is_finite() && (0. ..=10.).contains(&t.healing))
+                || !(t.switch_margin.is_finite() && (0. ..=10.).contains(&t.switch_margin))
+                || t.attribute.as_ref().is_some_and(|a| !label(a)))
+        {
+            return Err(invalid(
+                "Threat: at most 64 known NPC entities or templates, healing0..10, switch_margin0..10, a label attribute",
+            ));
         }
         sources::validate(self, scene)?;
         senses::validate(self, scene)?;

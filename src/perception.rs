@@ -724,6 +724,18 @@ pub(crate) struct ProgramSense {
     pub flashes: Vec<Flash>,
     /// Actors each NPC sees through marks: slot and position.
     pub marks: BTreeMap<String, Vec<(u16, [f32; 3])>>,
+    /// Programs version 26: per NPC that picks by threat, who taunts it and
+    /// the threat of each actor slot.
+    pub threat: BTreeMap<String, ThreatView>,
+}
+/// What an NPC that picks by threat knows of its table.
+#[derive(Debug, Default)]
+pub(crate) struct ThreatView {
+    pub taunt: Option<u16>,
+    pub table: BTreeMap<u16, f64>,
+    /// A new target needs this much more threat than the current one (0.1:
+    /// 110%).
+    pub margin: f32,
 }
 /// A program sight stimulus a sensor may notice when it has a line of sight
 /// to the point.
@@ -1837,8 +1849,11 @@ fn select_observation(
         return None;
     };
     let prior = state.memory.as_ref().and_then(|m| m.current_actor(actors));
+    let threat = programs.and_then(|p| p.threat.get(&npc.id));
+    let threat_of = |slot: u16| threat.and_then(|t| t.table.get(&slot)).copied().unwrap_or(0.);
     let mut best: Option<(Observation, f32)> = None;
     let mut incumbent: Option<(Observation, f32)> = None;
+    let mut taunter: Option<(Observation, f32)> = None;
     let own = actors.slot(npc_index);
     let own_position = Vec3::from(positions[&npc.id]);
     // Only the actors sight can reach; the hostile count stays the full one.
@@ -1904,8 +1919,19 @@ fn select_observation(
         if Some(slot) == prior {
             incumbent = Some((observation, distance));
         }
+        if threat.is_some_and(|t| t.taunt == Some(slot)) {
+            taunter = Some((observation, distance));
+        }
         // Logical instance order is independent of recycled slots, so equality keeps the first candidate.
-        if best.as_ref().is_none_or(|(_, d)| distance < *d) {
+        // By threat, the most threat first and then the nearest.
+        let better = best.as_ref().is_none_or(|(o, d)| match threat {
+            Some(_) => {
+                let (mine, theirs) = (threat_of(slot), o.actor_index.map_or(0., threat_of));
+                mine > theirs || (mine == theirs && distance < *d)
+            }
+            None => distance < *d,
+        });
+        if better {
             best = Some((observation, distance));
         }
     }
@@ -1928,7 +1954,26 @@ fn select_observation(
     };
     state.targeting.nearest_distance_squared = Some(distance);
     state.targeting.observed_distance_squared = Some(distance);
-    if let Some((previous, prior_distance)) = incumbent {
+    if let Some((forced, forced_distance)) = taunter {
+        state.targeting.reason = Reason::Taunted;
+        state.targeting.observed_distance_squared = Some(forced_distance);
+        state.targeting.observed_actor = forced.actor_index;
+        return Some(forced);
+    }
+    if let (Some(t), Some((previous, prior_distance))) = (threat, incumbent) {
+        state.targeting.incumbent_distance_squared = Some(prior_distance);
+        let theirs = previous.actor_index.map_or(0., threat_of);
+        let mine = chosen.actor_index.map_or(0., threat_of);
+        if chosen.actor_index != previous.actor_index
+            && mine > theirs * (1. + f64::from(t.margin))
+        {
+            state.targeting.reason = Reason::SwitchedThreat;
+        } else {
+            chosen = previous;
+            state.targeting.observed_distance_squared = Some(prior_distance);
+            state.targeting.reason = Reason::Retained;
+        }
+    } else if let Some((previous, prior_distance)) = incumbent {
         state.targeting.incumbent_distance_squared = Some(prior_distance);
         let ratio = 1. - targeting.margin();
         if chosen.actor_index != previous.actor_index && distance < prior_distance * ratio * ratio {

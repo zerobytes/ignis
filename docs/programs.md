@@ -1,4 +1,4 @@
-# Programas de habilidade — Marcos 2, 5 a 29 (cena 147, programas versão 25)
+# Programas de habilidade — Marcos 2, 5 a 30 (cena 147, programas versão 26)
 
 Este é o contrato implementado da camada L4 do [design de habilidades](design/abilities-architecture.md).
 Uma habilidade, um uso de item, um perigo ou uma interação são o mesmo objeto: um **programa**,
@@ -1716,6 +1716,51 @@ mais novo. Quando o último acaba, o ator volta à facção que tinha. A facçã
 | Guarda varre hostis: sem / com uniforme | 25 no jogador / ninguém |
 
 O replay das provas de leitura e de controle, com as ativações, bate entre 1 e 8 threads.
+
+## Ameaça e provocação — Marco 30 (versão 26)
+
+O documento ganha `threat`. Com ele, NPCs de mira automática (`targeting`) atacam quem gerou mais
+ameaça neles, não o mais perto.
+
+| Campo | Padrão | Conteúdo |
+|---|---|---|
+| `npcs` | todos | Entidades ou modelos de NPC que escolhem por ameaça (até 64). Vazio: todo NPC com `targeting` |
+| `healing` | 0,5 | Ameaça por unidade curada num ator que esses NPCs enfrentam, dividida entre eles |
+| `switch_margin` | 0,1 | O novo alvo precisa de tanto a mais que o atual (0,1 = 110%) |
+| `attribute` | — | Atributo de influência do ator que multiplica a ameaça que ele gera (a postura do tanque); 1 quando ausente |
+
+### Como a tabela anda
+
+- Cada pacote de influência resolvido que tira vida de um desses NPCs soma, na tabela dele, as
+  unidades aplicadas × o multiplicador do instigador.
+- Uma cura num ator que está na tabela de algum desses NPCs soma `healing` × as unidades
+  curadas × o multiplicador, dividido entre os NPCs.
+- A tabela vem do pacote resolvido, não da fila de recibos, então não perde golpes num tick
+  cheio.
+- NPC morto esquece a tabela. Ator morto sai de todas as tabelas.
+
+### Escolha do alvo
+
+Entre os hostis que a percepção confirma, a percepção escolhe o de mais ameaça e, no empate, o
+mais perto. Sem ninguém na tabela, vale o mais perto, como antes. O alvo atual só cai quando
+outro passa de `(1 + switch_margin)` vezes a ameaça dele (motivo `switched_threat`).
+
+### Provocação
+
+O efeito `taunt {ticks}` força o NPC a atacar o lançador por `ticks` (motivo `taunted`), se a
+percepção o confirma, e sobe a ameaça do lançador ao topo da tabela. Quando a provocação acaba,
+o tanque continua no topo até alguém passar a margem.
+
+`programs {op: "threat", npc}` mostra a tabela, da maior ameaça para a menor, e quem provoca.
+As tabelas ficam no runtime dos programas (checkpoint e replay).
+
+### Demo
+
+`scripts/make_combat_threat.py` gera `examples/program-combat-threat.scene.json`, e
+`python3 scripts/show_demo.py threat` roda a demo. A raid em combate (`make_raid_combat.py`)
+ganhou a classe tanque (postura com bloqueio de 50% e ameaça ×6, provocação) e as regras de
+ameaça para o chefe e os capitães. Com 600 clientes lutando por 2 minutos, o chefe mirou um tanque
+em todas as 29 amostras, a 47–59 ticks/s.
 
 ## MCP
 

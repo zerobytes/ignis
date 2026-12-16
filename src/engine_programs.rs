@@ -163,6 +163,12 @@ impl Engine {
                 }
                 Ok(self.simulation.inspect_inventory(actor))
             }
+            Op::Threat { npc } => {
+                if self.simulation.actor_slot_by_id(npc).is_none() {
+                    return Err(invalid(format!("{npc} is not an actor")));
+                }
+                Ok(self.simulation.inspect_threat(npc))
+            }
             Op::Loadout { actor } => {
                 if self.simulation.actor_slot_by_id(actor).is_none() {
                     return Err(invalid(format!("{actor} is not an actor")));

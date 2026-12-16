@@ -8546,7 +8546,7 @@
   ]
  },
  "programs": {
-  "version": 16,
+  "version": 26,
   "programs": [
    {
     "id": "golpe",
@@ -8837,6 +8837,87 @@
           }
          }
         ]
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "provocar",
+    "range": 20.0,
+    "cooldown": {
+     "ticks": 480
+    },
+    "decision": {
+     "roles": [
+      "offense"
+     ],
+     "expects": [
+      "dano"
+     ],
+     "evidence": "vision_current"
+    },
+    "stages": [
+     {
+      "id": "alvo",
+      "select": {
+       "kind": "target"
+      },
+      "effects": [
+       {
+        "kind": "taunt",
+        "ticks": 240
+       },
+       {
+        "kind": "influence",
+        "components": [
+         {
+          "natures": [
+           "dano"
+          ],
+          "polarity": "subtract",
+          "amount": {
+           "kind": "literal",
+           "value": 40
+          }
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "postura",
+    "activation": {
+     "kind": "passive",
+     "pulse_ticks": 300
+    },
+    "stages": [
+     {
+      "id": "s",
+      "when": {
+       "kind": "pulse"
+      },
+      "select": {
+       "kind": "caster"
+      },
+      "effects": [
+       {
+        "kind": "status",
+        "status": "postura_defensiva"
+       }
+      ]
+     },
+     {
+      "id": "inicio",
+      "select": {
+       "kind": "caster"
+      },
+      "effects": [
+       {
+        "kind": "status",
+        "status": "postura_defensiva"
        }
       ]
      }
@@ -9252,6 +9333,14 @@
     ]
    },
    {
+    "id": "tanque",
+    "kind": "class",
+    "programs": [
+     "provocar",
+     "postura"
+    ]
+   },
+   {
     "id": "mago",
     "kind": "class",
     "programs": [
@@ -9272,7 +9361,7 @@
     "entity": "p000",
     "slots": {
      "arma": "espada_longa",
-     "classe": "guerreiro"
+     "classe": "tanque"
     }
    },
    {
@@ -9412,7 +9501,7 @@
     "entity": "p020",
     "slots": {
      "arma": "espada_longa",
-     "classe": "guerreiro"
+     "classe": "tanque"
     }
    },
    {
@@ -9552,7 +9641,7 @@
     "entity": "p040",
     "slots": {
      "arma": "espada_longa",
-     "classe": "guerreiro"
+     "classe": "tanque"
     }
    },
    {
@@ -9692,7 +9781,7 @@
     "entity": "p060",
     "slots": {
      "arma": "espada_longa",
-     "classe": "guerreiro"
+     "classe": "tanque"
     }
    },
    {
@@ -9832,7 +9921,7 @@
     "entity": "p080",
     "slots": {
      "arma": "espada_longa",
-     "classe": "guerreiro"
+     "classe": "tanque"
     }
    },
    {
@@ -9972,7 +10061,7 @@
     "entity": "p100",
     "slots": {
      "arma": "espada_longa",
-     "classe": "guerreiro"
+     "classe": "tanque"
     }
    },
    {
@@ -10112,7 +10201,7 @@
     "entity": "p120",
     "slots": {
      "arma": "espada_longa",
-     "classe": "guerreiro"
+     "classe": "tanque"
     }
    },
    {
@@ -10252,7 +10341,7 @@
     "entity": "p140",
     "slots": {
      "arma": "espada_longa",
-     "classe": "guerreiro"
+     "classe": "tanque"
     }
    },
    {
@@ -10392,7 +10481,7 @@
     "entity": "p160",
     "slots": {
      "arma": "espada_longa",
-     "classe": "guerreiro"
+     "classe": "tanque"
     }
    },
    {
@@ -10532,7 +10621,7 @@
     "entity": "p180",
     "slots": {
      "arma": "espada_longa",
-     "classe": "guerreiro"
+     "classe": "tanque"
     }
    },
    {
@@ -10672,7 +10761,7 @@
     "entity": "p200",
     "slots": {
      "arma": "espada_longa",
-     "classe": "guerreiro"
+     "classe": "tanque"
     }
    },
    {
@@ -10812,7 +10901,7 @@
     "entity": "p220",
     "slots": {
      "arma": "espada_longa",
-     "classe": "guerreiro"
+     "classe": "tanque"
     }
    },
    {
@@ -10952,7 +11041,7 @@
     "entity": "p240",
     "slots": {
      "arma": "espada_longa",
-     "classe": "guerreiro"
+     "classe": "tanque"
     }
    },
    {
@@ -11092,7 +11181,7 @@
     "entity": "p260",
     "slots": {
      "arma": "espada_longa",
-     "classe": "guerreiro"
+     "classe": "tanque"
     }
    },
    {
@@ -11232,7 +11321,7 @@
     "entity": "p280",
     "slots": {
      "arma": "espada_longa",
-     "classe": "guerreiro"
+     "classe": "tanque"
     }
    },
    {
@@ -11372,7 +11461,7 @@
     "entity": "p300",
     "slots": {
      "arma": "espada_longa",
-     "classe": "guerreiro"
+     "classe": "tanque"
     }
    },
    {
@@ -11512,7 +11601,7 @@
     "entity": "p320",
     "slots": {
      "arma": "espada_longa",
-     "classe": "guerreiro"
+     "classe": "tanque"
     }
    },
    {
@@ -11652,7 +11741,7 @@
     "entity": "p340",
     "slots": {
      "arma": "espada_longa",
-     "classe": "guerreiro"
+     "classe": "tanque"
     }
    },
    {
@@ -11792,7 +11881,7 @@
     "entity": "p360",
     "slots": {
      "arma": "espada_longa",
-     "classe": "guerreiro"
+     "classe": "tanque"
     }
    },
    {
@@ -11932,7 +12021,7 @@
     "entity": "p380",
     "slots": {
      "arma": "espada_longa",
-     "classe": "guerreiro"
+     "classe": "tanque"
     }
    },
    {
@@ -12072,7 +12161,7 @@
     "entity": "p400",
     "slots": {
      "arma": "espada_longa",
-     "classe": "guerreiro"
+     "classe": "tanque"
     }
    },
    {
@@ -12212,7 +12301,7 @@
     "entity": "p420",
     "slots": {
      "arma": "espada_longa",
-     "classe": "guerreiro"
+     "classe": "tanque"
     }
    },
    {
@@ -12352,7 +12441,7 @@
     "entity": "p440",
     "slots": {
      "arma": "espada_longa",
-     "classe": "guerreiro"
+     "classe": "tanque"
     }
    },
    {
@@ -12492,7 +12581,7 @@
     "entity": "p460",
     "slots": {
      "arma": "espada_longa",
-     "classe": "guerreiro"
+     "classe": "tanque"
     }
    },
    {
@@ -12632,7 +12721,7 @@
     "entity": "p480",
     "slots": {
      "arma": "espada_longa",
-     "classe": "guerreiro"
+     "classe": "tanque"
     }
    },
    {
@@ -12772,7 +12861,7 @@
     "entity": "p500",
     "slots": {
      "arma": "espada_longa",
-     "classe": "guerreiro"
+     "classe": "tanque"
     }
    },
    {
@@ -12912,7 +13001,7 @@
     "entity": "p520",
     "slots": {
      "arma": "espada_longa",
-     "classe": "guerreiro"
+     "classe": "tanque"
     }
    },
    {
@@ -13052,7 +13141,7 @@
     "entity": "p540",
     "slots": {
      "arma": "espada_longa",
-     "classe": "guerreiro"
+     "classe": "tanque"
     }
    },
    {
@@ -13192,7 +13281,7 @@
     "entity": "p560",
     "slots": {
      "arma": "espada_longa",
-     "classe": "guerreiro"
+     "classe": "tanque"
     }
    },
    {
@@ -13332,7 +13421,7 @@
     "entity": "p580",
     "slots": {
      "arma": "espada_longa",
-     "classe": "guerreiro"
+     "classe": "tanque"
     }
    },
    {
@@ -13472,7 +13561,7 @@
     "entity": "h000",
     "slots": {
      "arma": "espada_longa",
-     "classe": "guerreiro"
+     "classe": "tanque"
     }
    },
    {
@@ -13612,7 +13701,7 @@
     "entity": "h020",
     "slots": {
      "arma": "espada_longa",
-     "classe": "guerreiro"
+     "classe": "tanque"
     }
    },
    {
@@ -13752,7 +13841,7 @@
     "entity": "h040",
     "slots": {
      "arma": "espada_longa",
-     "classe": "guerreiro"
+     "classe": "tanque"
     }
    },
    {
@@ -13892,7 +13981,7 @@
     "entity": "h060",
     "slots": {
      "arma": "espada_longa",
-     "classe": "guerreiro"
+     "classe": "tanque"
     }
    },
    {
@@ -14032,7 +14121,7 @@
     "entity": "h080",
     "slots": {
      "arma": "espada_longa",
-     "classe": "guerreiro"
+     "classe": "tanque"
     }
    },
    {
@@ -14172,7 +14261,7 @@
     "entity": "h100",
     "slots": {
      "arma": "espada_longa",
-     "classe": "guerreiro"
+     "classe": "tanque"
     }
    },
    {
@@ -14312,7 +14401,7 @@
     "entity": "h120",
     "slots": {
      "arma": "espada_longa",
-     "classe": "guerreiro"
+     "classe": "tanque"
     }
    },
    {
@@ -14452,7 +14541,7 @@
     "entity": "h140",
     "slots": {
      "arma": "espada_longa",
-     "classe": "guerreiro"
+     "classe": "tanque"
     }
    },
    {
@@ -14592,7 +14681,7 @@
     "entity": "h160",
     "slots": {
      "arma": "espada_longa",
-     "classe": "guerreiro"
+     "classe": "tanque"
     }
    },
    {
@@ -14732,7 +14821,7 @@
     "entity": "h180",
     "slots": {
      "arma": "espada_longa",
-     "classe": "guerreiro"
+     "classe": "tanque"
     }
    },
    {
@@ -14872,7 +14961,7 @@
     "entity": "h200",
     "slots": {
      "arma": "espada_longa",
-     "classe": "guerreiro"
+     "classe": "tanque"
     }
    },
    {
@@ -15012,7 +15101,7 @@
     "entity": "h220",
     "slots": {
      "arma": "espada_longa",
-     "classe": "guerreiro"
+     "classe": "tanque"
     }
    },
    {
@@ -15152,7 +15241,7 @@
     "entity": "h240",
     "slots": {
      "arma": "espada_longa",
-     "classe": "guerreiro"
+     "classe": "tanque"
     }
    },
    {
@@ -15292,7 +15381,7 @@
     "entity": "h260",
     "slots": {
      "arma": "espada_longa",
-     "classe": "guerreiro"
+     "classe": "tanque"
     }
    },
    {
@@ -15432,7 +15521,7 @@
     "entity": "h280",
     "slots": {
      "arma": "espada_longa",
-     "classe": "guerreiro"
+     "classe": "tanque"
     }
    },
    {
@@ -15572,7 +15661,7 @@
     "entity": "h300",
     "slots": {
      "arma": "espada_longa",
-     "classe": "guerreiro"
+     "classe": "tanque"
     }
    },
    {
@@ -15712,7 +15801,7 @@
     "entity": "h320",
     "slots": {
      "arma": "espada_longa",
-     "classe": "guerreiro"
+     "classe": "tanque"
     }
    },
    {
@@ -15852,7 +15941,7 @@
     "entity": "h340",
     "slots": {
      "arma": "espada_longa",
-     "classe": "guerreiro"
+     "classe": "tanque"
     }
    },
    {
@@ -15992,7 +16081,7 @@
     "entity": "h360",
     "slots": {
      "arma": "espada_longa",
-     "classe": "guerreiro"
+     "classe": "tanque"
     }
    },
    {
@@ -16132,7 +16221,7 @@
     "entity": "h380",
     "slots": {
      "arma": "espada_longa",
-     "classe": "guerreiro"
+     "classe": "tanque"
     }
    },
    {
@@ -17669,7 +17758,38 @@
     }
    }
   ],
-  "cues": []
+  "cues": [],
+  "statuses": [
+   {
+    "id": "postura_defensiva",
+    "tags": [
+     "postura"
+    ],
+    "duration_ticks": 400,
+    "stacking": {
+     "kind": "refresh"
+    },
+    "modifiers": [
+     {
+      "attribute": "ameaca",
+      "add": 6
+     }
+    ],
+    "defense": {
+     "kind": "block",
+     "reduce": 0.5
+    }
+   }
+  ],
+  "threat": {
+   "npcs": [
+    "chefe",
+    "capitao"
+   ],
+   "healing": 0.5,
+   "switch_margin": 0.1,
+   "attribute": "ameaca"
+  }
  },
  "entities": [
   {
@@ -17860,14 +17980,14 @@
     ]
    },
    "color": [
-    0.9,
-    0.42,
-    0.1
+    0.55,
+    0.55,
+    0.6
    ],
    "body": "player",
    "vitality": {
-    "initial": 1500,
-    "maximum": 1500,
+    "initial": 5000,
+    "maximum": 5000,
     "scale": 1
    },
    "faction": "players",
@@ -18780,14 +18900,14 @@
     ]
    },
    "color": [
-    0.9,
-    0.42,
-    0.1
+    0.55,
+    0.55,
+    0.6
    ],
    "body": "player",
    "vitality": {
-    "initial": 1500,
-    "maximum": 1500,
+    "initial": 5000,
+    "maximum": 5000,
     "scale": 1
    },
    "faction": "players",
@@ -19700,14 +19820,14 @@
     ]
    },
    "color": [
-    0.9,
-    0.42,
-    0.1
+    0.55,
+    0.55,
+    0.6
    ],
    "body": "player",
    "vitality": {
-    "initial": 1500,
-    "maximum": 1500,
+    "initial": 5000,
+    "maximum": 5000,
     "scale": 1
    },
    "faction": "players",
@@ -20620,14 +20740,14 @@
     ]
    },
    "color": [
-    0.9,
-    0.42,
-    0.1
+    0.55,
+    0.55,
+    0.6
    ],
    "body": "player",
    "vitality": {
-    "initial": 1500,
-    "maximum": 1500,
+    "initial": 5000,
+    "maximum": 5000,
     "scale": 1
    },
    "faction": "players",
@@ -21540,14 +21660,14 @@
     ]
    },
    "color": [
-    0.9,
-    0.42,
-    0.1
+    0.55,
+    0.55,
+    0.6
    ],
    "body": "player",
    "vitality": {
-    "initial": 1500,
-    "maximum": 1500,
+    "initial": 5000,
+    "maximum": 5000,
     "scale": 1
    },
    "faction": "players",
@@ -22460,14 +22580,14 @@
     ]
    },
    "color": [
-    0.9,
-    0.42,
-    0.1
+    0.55,
+    0.55,
+    0.6
    ],
    "body": "player",
    "vitality": {
-    "initial": 1500,
-    "maximum": 1500,
+    "initial": 5000,
+    "maximum": 5000,
     "scale": 1
    },
    "faction": "players",
@@ -23380,14 +23500,14 @@
     ]
    },
    "color": [
-    0.9,
-    0.42,
-    0.1
+    0.55,
+    0.55,
+    0.6
    ],
    "body": "player",
    "vitality": {
-    "initial": 1500,
-    "maximum": 1500,
+    "initial": 5000,
+    "maximum": 5000,
     "scale": 1
    },
    "faction": "players",
@@ -24300,14 +24420,14 @@
     ]
    },
    "color": [
-    0.9,
-    0.42,
-    0.1
+    0.55,
+    0.55,
+    0.6
    ],
    "body": "player",
    "vitality": {
-    "initial": 1500,
-    "maximum": 1500,
+    "initial": 5000,
+    "maximum": 5000,
     "scale": 1
    },
    "faction": "players",
@@ -25220,14 +25340,14 @@
     ]
    },
    "color": [
-    0.9,
-    0.42,
-    0.1
+    0.55,
+    0.55,
+    0.6
    ],
    "body": "player",
    "vitality": {
-    "initial": 1500,
-    "maximum": 1500,
+    "initial": 5000,
+    "maximum": 5000,
     "scale": 1
    },
    "faction": "players",
@@ -26140,14 +26260,14 @@
     ]
    },
    "color": [
-    0.9,
-    0.42,
-    0.1
+    0.55,
+    0.55,
+    0.6
    ],
    "body": "player",
    "vitality": {
-    "initial": 1500,
-    "maximum": 1500,
+    "initial": 5000,
+    "maximum": 5000,
     "scale": 1
    },
    "faction": "players",
@@ -27060,14 +27180,14 @@
     ]
    },
    "color": [
-    0.9,
-    0.42,
-    0.1
+    0.55,
+    0.55,
+    0.6
    ],
    "body": "player",
    "vitality": {
-    "initial": 1500,
-    "maximum": 1500,
+    "initial": 5000,
+    "maximum": 5000,
     "scale": 1
    },
    "faction": "players",
@@ -27980,14 +28100,14 @@
     ]
    },
    "color": [
-    0.9,
-    0.42,
-    0.1
+    0.55,
+    0.55,
+    0.6
    ],
    "body": "player",
    "vitality": {
-    "initial": 1500,
-    "maximum": 1500,
+    "initial": 5000,
+    "maximum": 5000,
     "scale": 1
    },
    "faction": "players",
@@ -28900,14 +29020,14 @@
     ]
    },
    "color": [
-    0.9,
-    0.42,
-    0.1
+    0.55,
+    0.55,
+    0.6
    ],
    "body": "player",
    "vitality": {
-    "initial": 1500,
-    "maximum": 1500,
+    "initial": 5000,
+    "maximum": 5000,
     "scale": 1
    },
    "faction": "players",
@@ -29820,14 +29940,14 @@
     ]
    },
    "color": [
-    0.9,
-    0.42,
-    0.1
+    0.55,
+    0.55,
+    0.6
    ],
    "body": "player",
    "vitality": {
-    "initial": 1500,
-    "maximum": 1500,
+    "initial": 5000,
+    "maximum": 5000,
     "scale": 1
    },
    "faction": "players",
@@ -30740,14 +30860,14 @@
     ]
    },
    "color": [
-    0.9,
-    0.42,
-    0.1
+    0.55,
+    0.55,
+    0.6
    ],
    "body": "player",
    "vitality": {
-    "initial": 1500,
-    "maximum": 1500,
+    "initial": 5000,
+    "maximum": 5000,
     "scale": 1
    },
    "faction": "players",
@@ -31660,14 +31780,14 @@
     ]
    },
    "color": [
-    0.9,
-    0.42,
-    0.1
+    0.55,
+    0.55,
+    0.6
    ],
    "body": "player",
    "vitality": {
-    "initial": 1500,
-    "maximum": 1500,
+    "initial": 5000,
+    "maximum": 5000,
     "scale": 1
    },
    "faction": "players",
@@ -32580,14 +32700,14 @@
     ]
    },
    "color": [
-    0.9,
-    0.42,
-    0.1
+    0.55,
+    0.55,
+    0.6
    ],
    "body": "player",
    "vitality": {
-    "initial": 1500,
-    "maximum": 1500,
+    "initial": 5000,
+    "maximum": 5000,
     "scale": 1
    },
    "faction": "players",
@@ -33500,14 +33620,14 @@
     ]
    },
    "color": [
-    0.9,
-    0.42,
-    0.1
+    0.55,
+    0.55,
+    0.6
    ],
    "body": "player",
    "vitality": {
-    "initial": 1500,
-    "maximum": 1500,
+    "initial": 5000,
+    "maximum": 5000,
     "scale": 1
    },
    "faction": "players",
@@ -34420,14 +34540,14 @@
     ]
    },
    "color": [
-    0.9,
-    0.42,
-    0.1
+    0.55,
+    0.55,
+    0.6
    ],
    "body": "player",
    "vitality": {
-    "initial": 1500,
-    "maximum": 1500,
+    "initial": 5000,
+    "maximum": 5000,
     "scale": 1
    },
    "faction": "players",
@@ -35340,14 +35460,14 @@
     ]
    },
    "color": [
-    0.9,
-    0.42,
-    0.1
+    0.55,
+    0.55,
+    0.6
    ],
    "body": "player",
    "vitality": {
-    "initial": 1500,
-    "maximum": 1500,
+    "initial": 5000,
+    "maximum": 5000,
     "scale": 1
    },
    "faction": "players",
@@ -36260,14 +36380,14 @@
     ]
    },
    "color": [
-    0.9,
-    0.42,
-    0.1
+    0.55,
+    0.55,
+    0.6
    ],
    "body": "player",
    "vitality": {
-    "initial": 1500,
-    "maximum": 1500,
+    "initial": 5000,
+    "maximum": 5000,
     "scale": 1
    },
    "faction": "players",
@@ -37180,14 +37300,14 @@
     ]
    },
    "color": [
-    0.9,
-    0.42,
-    0.1
+    0.55,
+    0.55,
+    0.6
    ],
    "body": "player",
    "vitality": {
-    "initial": 1500,
-    "maximum": 1500,
+    "initial": 5000,
+    "maximum": 5000,
     "scale": 1
    },
    "faction": "players",
@@ -38100,14 +38220,14 @@
     ]
    },
    "color": [
-    0.9,
-    0.42,
-    0.1
+    0.55,
+    0.55,
+    0.6
    ],
    "body": "player",
    "vitality": {
-    "initial": 1500,
-    "maximum": 1500,
+    "initial": 5000,
+    "maximum": 5000,
     "scale": 1
    },
    "faction": "players",
@@ -39020,14 +39140,14 @@
     ]
    },
    "color": [
-    0.9,
-    0.42,
-    0.1
+    0.55,
+    0.55,
+    0.6
    ],
    "body": "player",
    "vitality": {
-    "initial": 1500,
-    "maximum": 1500,
+    "initial": 5000,
+    "maximum": 5000,
     "scale": 1
    },
    "faction": "players",
@@ -39940,14 +40060,14 @@
     ]
    },
    "color": [
-    0.9,
-    0.42,
-    0.1
+    0.55,
+    0.55,
+    0.6
    ],
    "body": "player",
    "vitality": {
-    "initial": 1500,
-    "maximum": 1500,
+    "initial": 5000,
+    "maximum": 5000,
     "scale": 1
    },
    "faction": "players",
@@ -40860,14 +40980,14 @@
     ]
    },
    "color": [
-    0.9,
-    0.42,
-    0.1
+    0.55,
+    0.55,
+    0.6
    ],
    "body": "player",
    "vitality": {
-    "initial": 1500,
-    "maximum": 1500,
+    "initial": 5000,
+    "maximum": 5000,
     "scale": 1
    },
    "faction": "players",
@@ -41780,14 +41900,14 @@
     ]
    },
    "color": [
-    0.9,
-    0.42,
-    0.1
+    0.55,
+    0.55,
+    0.6
    ],
    "body": "player",
    "vitality": {
-    "initial": 1500,
-    "maximum": 1500,
+    "initial": 5000,
+    "maximum": 5000,
     "scale": 1
    },
    "faction": "players",
@@ -42700,14 +42820,14 @@
     ]
    },
    "color": [
-    0.9,
-    0.42,
-    0.1
+    0.55,
+    0.55,
+    0.6
    ],
    "body": "player",
    "vitality": {
-    "initial": 1500,
-    "maximum": 1500,
+    "initial": 5000,
+    "maximum": 5000,
     "scale": 1
    },
    "faction": "players",
@@ -43620,14 +43740,14 @@
     ]
    },
    "color": [
-    0.9,
-    0.42,
-    0.1
+    0.55,
+    0.55,
+    0.6
    ],
    "body": "player",
    "vitality": {
-    "initial": 1500,
-    "maximum": 1500,
+    "initial": 5000,
+    "maximum": 5000,
     "scale": 1
    },
    "faction": "players",
@@ -44540,14 +44660,14 @@
     ]
    },
    "color": [
-    0.9,
-    0.42,
-    0.1
+    0.55,
+    0.55,
+    0.6
    ],
    "body": "player",
    "vitality": {
-    "initial": 1500,
-    "maximum": 1500,
+    "initial": 5000,
+    "maximum": 5000,
     "scale": 1
    },
    "faction": "players",
@@ -45460,9 +45580,9 @@
     ]
    },
    "color": [
-    0.63,
-    0.294,
-    0.07
+    0.385,
+    0.385,
+    0.42
    ],
    "body": "npc",
    "npc": {
@@ -45552,8 +45672,8 @@
     }
    },
    "vitality": {
-    "initial": 1500,
-    "maximum": 1500,
+    "initial": 5000,
+    "maximum": 5000,
     "scale": 1
    },
    "faction": "aliados",
@@ -48135,9 +48255,9 @@
     ]
    },
    "color": [
-    0.63,
-    0.294,
-    0.07
+    0.385,
+    0.385,
+    0.42
    ],
    "body": "npc",
    "npc": {
@@ -48227,8 +48347,8 @@
     }
    },
    "vitality": {
-    "initial": 1500,
-    "maximum": 1500,
+    "initial": 5000,
+    "maximum": 5000,
     "scale": 1
    },
    "faction": "aliados",
@@ -50810,9 +50930,9 @@
     ]
    },
    "color": [
-    0.63,
-    0.294,
-    0.07
+    0.385,
+    0.385,
+    0.42
    ],
    "body": "npc",
    "npc": {
@@ -50902,8 +51022,8 @@
     }
    },
    "vitality": {
-    "initial": 1500,
-    "maximum": 1500,
+    "initial": 5000,
+    "maximum": 5000,
     "scale": 1
    },
    "faction": "aliados",
@@ -53485,9 +53605,9 @@
     ]
    },
    "color": [
-    0.63,
-    0.294,
-    0.07
+    0.385,
+    0.385,
+    0.42
    ],
    "body": "npc",
    "npc": {
@@ -53577,8 +53697,8 @@
     }
    },
    "vitality": {
-    "initial": 1500,
-    "maximum": 1500,
+    "initial": 5000,
+    "maximum": 5000,
     "scale": 1
    },
    "faction": "aliados",
@@ -56160,9 +56280,9 @@
     ]
    },
    "color": [
-    0.63,
-    0.294,
-    0.07
+    0.385,
+    0.385,
+    0.42
    ],
    "body": "npc",
    "npc": {
@@ -56252,8 +56372,8 @@
     }
    },
    "vitality": {
-    "initial": 1500,
-    "maximum": 1500,
+    "initial": 5000,
+    "maximum": 5000,
     "scale": 1
    },
    "faction": "aliados",
@@ -58835,9 +58955,9 @@
     ]
    },
    "color": [
-    0.63,
-    0.294,
-    0.07
+    0.385,
+    0.385,
+    0.42
    ],
    "body": "npc",
    "npc": {
@@ -58927,8 +59047,8 @@
     }
    },
    "vitality": {
-    "initial": 1500,
-    "maximum": 1500,
+    "initial": 5000,
+    "maximum": 5000,
     "scale": 1
    },
    "faction": "aliados",
@@ -61510,9 +61630,9 @@
     ]
    },
    "color": [
-    0.63,
-    0.294,
-    0.07
+    0.385,
+    0.385,
+    0.42
    ],
    "body": "npc",
    "npc": {
@@ -61602,8 +61722,8 @@
     }
    },
    "vitality": {
-    "initial": 1500,
-    "maximum": 1500,
+    "initial": 5000,
+    "maximum": 5000,
     "scale": 1
    },
    "faction": "aliados",
@@ -64185,9 +64305,9 @@
     ]
    },
    "color": [
-    0.63,
-    0.294,
-    0.07
+    0.385,
+    0.385,
+    0.42
    ],
    "body": "npc",
    "npc": {
@@ -64277,8 +64397,8 @@
     }
    },
    "vitality": {
-    "initial": 1500,
-    "maximum": 1500,
+    "initial": 5000,
+    "maximum": 5000,
     "scale": 1
    },
    "faction": "aliados",
@@ -66860,9 +66980,9 @@
     ]
    },
    "color": [
-    0.63,
-    0.294,
-    0.07
+    0.385,
+    0.385,
+    0.42
    ],
    "body": "npc",
    "npc": {
@@ -66952,8 +67072,8 @@
     }
    },
    "vitality": {
-    "initial": 1500,
-    "maximum": 1500,
+    "initial": 5000,
+    "maximum": 5000,
     "scale": 1
    },
    "faction": "aliados",
@@ -69535,9 +69655,9 @@
     ]
    },
    "color": [
-    0.63,
-    0.294,
-    0.07
+    0.385,
+    0.385,
+    0.42
    ],
    "body": "npc",
    "npc": {
@@ -69627,8 +69747,8 @@
     }
    },
    "vitality": {
-    "initial": 1500,
-    "maximum": 1500,
+    "initial": 5000,
+    "maximum": 5000,
     "scale": 1
    },
    "faction": "aliados",
@@ -72210,9 +72330,9 @@
     ]
    },
    "color": [
-    0.63,
-    0.294,
-    0.07
+    0.385,
+    0.385,
+    0.42
    ],
    "body": "npc",
    "npc": {
@@ -72302,8 +72422,8 @@
     }
    },
    "vitality": {
-    "initial": 1500,
-    "maximum": 1500,
+    "initial": 5000,
+    "maximum": 5000,
     "scale": 1
    },
    "faction": "aliados",
@@ -74885,9 +75005,9 @@
     ]
    },
    "color": [
-    0.63,
-    0.294,
-    0.07
+    0.385,
+    0.385,
+    0.42
    ],
    "body": "npc",
    "npc": {
@@ -74977,8 +75097,8 @@
     }
    },
    "vitality": {
-    "initial": 1500,
-    "maximum": 1500,
+    "initial": 5000,
+    "maximum": 5000,
     "scale": 1
    },
    "faction": "aliados",
@@ -77560,9 +77680,9 @@
     ]
    },
    "color": [
-    0.63,
-    0.294,
-    0.07
+    0.385,
+    0.385,
+    0.42
    ],
    "body": "npc",
    "npc": {
@@ -77652,8 +77772,8 @@
     }
    },
    "vitality": {
-    "initial": 1500,
-    "maximum": 1500,
+    "initial": 5000,
+    "maximum": 5000,
     "scale": 1
    },
    "faction": "aliados",
@@ -80235,9 +80355,9 @@
     ]
    },
    "color": [
-    0.63,
-    0.294,
-    0.07
+    0.385,
+    0.385,
+    0.42
    ],
    "body": "npc",
    "npc": {
@@ -80327,8 +80447,8 @@
     }
    },
    "vitality": {
-    "initial": 1500,
-    "maximum": 1500,
+    "initial": 5000,
+    "maximum": 5000,
     "scale": 1
    },
    "faction": "aliados",
@@ -82910,9 +83030,9 @@
     ]
    },
    "color": [
-    0.63,
-    0.294,
-    0.07
+    0.385,
+    0.385,
+    0.42
    ],
    "body": "npc",
    "npc": {
@@ -83002,8 +83122,8 @@
     }
    },
    "vitality": {
-    "initial": 1500,
-    "maximum": 1500,
+    "initial": 5000,
+    "maximum": 5000,
     "scale": 1
    },
    "faction": "aliados",
@@ -85585,9 +85705,9 @@
     ]
    },
    "color": [
-    0.63,
-    0.294,
-    0.07
+    0.385,
+    0.385,
+    0.42
    ],
    "body": "npc",
    "npc": {
@@ -85677,8 +85797,8 @@
     }
    },
    "vitality": {
-    "initial": 1500,
-    "maximum": 1500,
+    "initial": 5000,
+    "maximum": 5000,
     "scale": 1
    },
    "faction": "aliados",
@@ -88260,9 +88380,9 @@
     ]
    },
    "color": [
-    0.63,
-    0.294,
-    0.07
+    0.385,
+    0.385,
+    0.42
    ],
    "body": "npc",
    "npc": {
@@ -88352,8 +88472,8 @@
     }
    },
    "vitality": {
-    "initial": 1500,
-    "maximum": 1500,
+    "initial": 5000,
+    "maximum": 5000,
     "scale": 1
    },
    "faction": "aliados",
@@ -90935,9 +91055,9 @@
     ]
    },
    "color": [
-    0.63,
-    0.294,
-    0.07
+    0.385,
+    0.385,
+    0.42
    ],
    "body": "npc",
    "npc": {
@@ -91027,8 +91147,8 @@
     }
    },
    "vitality": {
-    "initial": 1500,
-    "maximum": 1500,
+    "initial": 5000,
+    "maximum": 5000,
     "scale": 1
    },
    "faction": "aliados",
@@ -93610,9 +93730,9 @@
     ]
    },
    "color": [
-    0.63,
-    0.294,
-    0.07
+    0.385,
+    0.385,
+    0.42
    ],
    "body": "npc",
    "npc": {
@@ -93702,8 +93822,8 @@
     }
    },
    "vitality": {
-    "initial": 1500,
-    "maximum": 1500,
+    "initial": 5000,
+    "maximum": 5000,
     "scale": 1
    },
    "faction": "aliados",
@@ -96285,9 +96405,9 @@
     ]
    },
    "color": [
-    0.63,
-    0.294,
-    0.07
+    0.385,
+    0.385,
+    0.42
    ],
    "body": "npc",
    "npc": {
@@ -96377,8 +96497,8 @@
     }
    },
    "vitality": {
-    "initial": 1500,
-    "maximum": 1500,
+    "initial": 5000,
+    "maximum": 5000,
     "scale": 1
    },
    "faction": "aliados",
@@ -124268,7 +124388,8 @@
     "offset": 0.01,
     "gravity": 9.81,
     "max_fall_speed": 50.0,
-    "push_dynamic_bodies": false
+    "push_dynamic_bodies": false,
+    "pass_through_characters": true
    }
   }
  ],
