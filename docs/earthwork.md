@@ -251,6 +251,21 @@ counts by its bounding box).
   and they slide and pour out at their own friction, water first.
 - The work of cutting slows the body, as for a contact tool.
 
+**With an edge** (a bucket's lip, scene 159) the tool cuts like a blade:
+
+- Moving against `inward` faster than 2 cm/s, the edge also cuts the slice
+  of ground it swept this tick, down to the edge, without needing pressure.
+  An edge drawn through the ground towards the machine scrapes a layer as
+  deep as it went in.
+- Everything the tool cuts enters through the edge: soil grains appear in
+  the hollow's free places nearest the edge, moving with the edge plus
+  inward at its advance speed (at least 0.5 m/s), and the grain solver
+  carries them in. The hollow fills from the mouth back.
+- Upside down (the hollow's up pointing below the horizon), the tool cuts
+  nothing.
+- Cost: a full demo bucket (about 70 grains) adds about 0.7 ms per tick in
+  release; a few hundred grains run on one thread.
+
 ## Surface detail
 
 A material's `surface` draws detail where the material is exposed, computed
@@ -279,6 +294,7 @@ vehicle) or a mechanics body by ID. Each tick its body moved at least
 | `heading` | `body` (turns with the body: machines, vehicles) or `motion` (faces the way the body moves: characters, whose bodies do not turn) |
 | `contact` | Scene 153: the tool works by force instead of by reach (below) |
 | `grains` | Scene 158, dig mode, needs `loose`: the tool digs with its body's own shape and fills its hollow with grains (see [Grain tools](#grain-tools)) |
+| `edge` | Scene 159, grain tools: the cutting edge, `start` and `end` in the body's frame and `inward` (from the edge into the hollow); see [Grain tools](#grain-tools) |
 
 ### Contact tools
 
