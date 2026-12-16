@@ -11,14 +11,19 @@ depois de qualquer movimento, onde estão cada quilo de sólido e cada litro
 de água, e qual esforço permitiu deslocá-los. A dificuldade principal aparece
 quando o material passa de uma representação para outra.
 
+O [adendo de arquitetura](#adendo-de-arquitetura) detalha as regras de
+ocorrência, a independência entre aparência e corte, o custo medido com a
+escavadeira articulada e a meta de 25–30 FPS para o mundo integrado.
+
 ## Evidência direta
 
 Usei o executável release já disponível no checkout, via MCP sem janela, em uma
 sessão descartável. Identificador de build informado por `inspect` terminado em
 `8d92e2d8b1fb3d89`. Não recompilei nem verifiquei a correspondência binária
 com o commit. As ferramentas abaixo foram fixadas a um corpo da cena padrão
-com deslocamento local, para isolar a transferência. Não medi o comportamento
-de uma máquina articulada. Os volumes são os informados pelo motor.
+com deslocamento local, para isolar a transferência. Os volumes são os
+informados pelo motor. A medição posterior com a máquina articulada aparece
+no [orçamento conjunto](#orçamento-conjunto-no-macbook).
 
 | Situação | Observação | Consequência |
 | --- | --- | --- |
@@ -279,3 +284,180 @@ os controles e uma leitura por região. A missão pode exigir declive,
 capacidade de drenagem e passagem do caminhão. Outros jogos podem usar os
 mesmos dados para mineração, agricultura ou construção sem depender de uma
 classe especial de retroescavadeira.
+
+## Adendo de arquitetura
+
+Direção do criador da Ignis, 16/12/2026. A liberdade de configurar materiais
+e ferramentas e a meta de desempenho valem juntas. Os formatos e valores de
+dimensionamento abaixo são propostas para orientar o desenvolvimento.
+
+### Materiais e regras de ocorrência
+
+Um material descreve **do que algo é feito**. Uma regra de ocorrência descreve
+**onde e com que frequência aparece**. Várias regras podem produzir o mesmo
+material. Qualquer mundo pode ter rocha homogênea e nenhuma inclusão.
+O catálogo por jogo deve aceitar IDs, atributos e classificações próprios.
+Os [corpos internos atuais](../src/massif.rs#L222) já aceitam nomes, densidade,
+cor, tags e geometria de veio, bolsão ou nódulos. Hoje há até oito por maciço.
+A proposta acrescenta distribuição espacial condicionada e misturas físicas.
+
+Exemplo fictício de configuração. Os números são ilustrativos. Este formato
+ainda não é aceito pelo parser da Ignis.
+
+```yaml
+material: fakemonita
+exigir:
+  relevo: pico
+  idade_geologica: jovem
+  origem: colisao_de_placas
+  distancia_maxima_m: {material: falsomitita, valor: 5}
+preferir:
+  profundidade_original_m:
+    - {metros: 0, peso: 0.01}
+    - {metros: 100, peso: 0.2}
+    - {metros: 300, peso: 1.0}
+ocorrencia:
+  chance_por_pico_elegivel: 0.02
+  veios_por_pico_sorteado: [1, 3]
+  espessura_m: [0.05, 0.30]
+  fracao_em_massa_no_veio: [0.08, 0.35]
+```
+
+Separar condição obrigatória, preferência, chance, quantidade, forma e teor.
+Sortear uma vez por formação com ID estável, usando a semente do mundo e a
+versão da receita. A chance não deve variar com o número de células, o sentido
+de chegada ou o nível de detalhe. Gerar primeiro a falsomitita, consultar o
+campo de distância até ela e recortar os veios à zona válida, inclusive além
+da fronteira regional. Resolver dependências na preparação e sinalizar ciclos.
+Campos como idade e origem podem ser pintados, importados ou gerados. Um mundo
+alienígena pode usar suas próprias categorias sem simular placas tectônicas.
+
+A regra vale na formação. Escavar a vizinha ou baixar a superfície não apaga o
+depósito. Materializar apenas as regiões necessárias e guardar as alterações.
+Veios estreitos podem ter geometria analítica até o primeiro corte. A massa de
+minério extraída deve acompanhar a mistura mesmo que o veio seja menor que um
+pixel ou que a célula de superfície. Mostrar ao autor a região elegível, a
+incidência realizada e o motivo de exclusão em cada ponto.
+
+### Geometria do trabalho
+
+Separar quatro escolhas componíveis por ferramenta.
+
+| Escolha | Função |
+| --- | --- |
+| Malha visual | Aparência, animação e desgaste aparente |
+| Colisores | Contatos do corpo, paredes, cavidade, apoio e reação |
+| Geometria de trabalho | Dentes independentes, caixa orientada, perfil varrido, superfície de separação ou volume fechado |
+| Regra de execução | Limites de esforço e materiais, ou corte prescrito pelo jogo, incluindo destino do material |
+
+A mesma pá pode deixar sulcos por dente ou produzir um fundo retangular liso.
+A física de contato continua configurável nos dois casos. Uma operação pode
+existir sem um corpo visível. A direção e a trajetória são tridimensionais.
+Uma serra pode retirar a espessura do corte em pó. Uma separação ideal pode
+apenas desfazer ligações entre faces sem retirar massa. Um recorte fechado
+pode preservar a peça inteira. A engine deve expor profundidade atingida,
+materiais, massas, novas superfícies e componentes destacados.
+
+Um corte local invalida as ligações atingidas. Manter componentes e ligações
+entre regiões, conferir caminhos alternativos pelo grafo e detalhar trechos
+ambíguos. Um filete distante pode manter duas partes unidas. Distinguir
+separação, sustentação e movimento. Uma peça já serrada pode permanecer
+apoiada pelo próprio peso. Para cortes da escala de uma montanha, agendar
+trabalho por região com uma revisão comum e publicar o resultado coerente.
+Sem limite espacial pré-definido por tipo de ferramenta, o custo ainda cresce
+com a superfície afetada. Expor progresso, resolução e erro ao jogo.
+
+O [desgaste de rocha existente](rock-edge-wear.md) já cria lascas na geração.
+Estender a ideia ao trabalho em jogo. Marcas finas afetam o material visual.
+Uma quina quebrada que muda silhueta, apoio ou passagem altera a geometria.
+Se sair matéria, conservar sua composição como peça, detrito ou finos. Uma
+marca que canaliza água precisa permanecer na representação hidráulica mesmo
+quando a câmera deixa de enxergá-la.
+
+### Dados físicos pequenos, detalhe local
+
+O evento localiza o que mudou. A simulação continua enquanto houver fluxo,
+instabilidade ou máquina trabalhando. Um estado em repouso pode ser atualizado
+por intervalo decorrido até o próximo evento relevante, como transbordamento.
+
+| Situação | Estado e trabalho necessários |
+| --- | --- |
+| Chuva | Integrar intensidade × área × tempo. Desenhar gotas perto do observador. Manter os volumes recebidos por bacia mesmo longe. |
+| Poça | Pré-calcular como o volume de cada depressão varia com o nível e onde transborda. Rever os caminhos de drenagem afetados quando o chão muda. |
+| Sulco estreito | Refinar apenas a faixa tocada, guardar o perfil e a menor cota de passagem entre células. Um sulco conectado pode drenar uma poça inteira. |
+| Rio ou barragem rompida | Ativar a grade ao longo da frente, com subpassos adequados à velocidade e profundidade. Trocar volumes pelas fronteiras no mesmo intervalo de tempo. |
+| Aspecto do solo | Atualizar regiões alteradas em mapas de umidade, rugosidade e marcas. Refazer malha e colisão apenas onde a forma física mudou. |
+| Vegetação e atores | Reavaliar suporte de raízes, cobertura, navegação e apoios dentro da região afetada. Compartilhar o vento por campo. Reduzir detalhe visual e frequência de decisões distantes conforme influência. |
+| Multiplayer | O host ordena edições concorrentes, confirma saldos e envia alterações por região e revisão. Replicar peças relevantes. Cada cliente reconstrói detalhes cosméticos localmente. |
+
+Exemplo de escala. A 2 cm, um quilômetro quadrado teria 2,5 bilhões de
+células, 10 GB para uma única grandeza de 4 bytes. Uma faixa de 4 × 4 m
+na mesma resolução precisa de 40 mil células, 160 kB por grandeza. Um mapa
+regional a 1 m mais quatro dessas faixas somaria 1,16 milhão de amostras
+antes de bordas, estruturas auxiliares e volumes 3D. Isso dimensiona memória,
+sem prever tempo de execução. Preservar o relevo fino persistente onde
+afeta o jogo, mesmo após liberar os buffers de alta resolução.
+
+#### Prioridades de medição no código atual
+
+1. Preservar os saldos fracionários em vez de reduzir o raio global dos grãos.
+   Reduzir o raio à metade exige oito vezes mais grãos para o mesmo volume.
+2. Reutilizar a grade de lugares da [cavidade](../src/physics/earthwork_loose.rs#L314)
+   e consultar vizinhos por índice espacial. Hoje cada ferramenta percorre a
+   lista global e compara os candidatos com os lugares livres.
+3. Na [água](../src/earthwork/water.rs#L423), manter alturas por região alterada.
+   A fase já restringe fluxos a regiões ativas, mas prepara alturas da área
+   inteira. A [umidade](../src/earthwork/loose.rs#L325) copia e percorre a grade.
+4. Nos [contatos de pedras com a cena](../src/granular/solver.rs#L1155), filtrar
+   por vizinhança antes da consulta convexa, reutilizar contatos com revisão
+   válida e adormecer pilhas estáveis. Reservar os contatos detalhados para
+   situações em que possam mudar o resultado. Medir cada alteração isoladamente.
+
+### Orçamento conjunto no MacBook
+
+Inspeção adicional da escavadeira articulada na cena externa
+`ignis-escavadeira/lago.scene.json` em `27f5605`, grade 128² de 25 cm e 14 m³ de água.
+Apple M4 Pro com 14 núcleos de CPU, 20 de GPU e 48 GiB. Mesmo release
+`8d92e2d8b1fb3d89` da auditoria, MCP sem janela, `inspect_performance`
+reiniciado entre movimentos. Uma passagem em solo seco, a 60 passos/s de
+tempo simulado. Inclui a água da cena. Tempos em ms por passo.
+
+| Movimento | Passos | Terraplenagem média / pico | Simulação inteira média / pico |
+| --- | ---: | ---: | ---: |
+| Alinhar a máquina | 150 | 0,09 / 0,17 | 0,33 / 0,51 |
+| Baixar a lança | 150 | 0,10 / 0,62 | 0,38 / 1,01 |
+| Puxar o braço e fechar a concha | 180 | 0,55 / 1,00 | 0,86 / 3,08 |
+| Reposicionar o braço e levantar | 180 | 1,07 / 2,92 | 1,32 / 3,73 |
+
+Ao final havia 101 grãos, 99 marcados como carga e 0,0375 m³ de saldo
+abstrato na ferramenta. A medição cobre a interação atual da máquina com
+solo e grãos. Faltam calibração física, imagem apresentada e carga integrada.
+O checkout usado antecede as mudanças de vegetação e vento de `origin/main`
+em `75193a13` e `d43ba3c7`. A [linha de base histórica](performance-baseline.md)
+mostra que contatos de pedras com maciços podem dominar a CPU. Não somar
+medições isoladas como se fossem um quadro conjunto.
+
+**Meta solicitada.** 25–30 FPS, ou 40–33,33 ms por quadro apresentado.
+Manter como alvo inicial a simulação fixa atual de 60 Hz, com 16,67 ms por
+passo e em média 2 a 2,4 passos por quadro. Como hipótese de partida, mirar
+10 ms de CPU por passo, dos quais 2 ms para terreno, água e detritos ativos
+em conjunto, e 7 ms de preparação de CPU por quadro. A 30 FPS isso usa 27 ms
+de caminho serial. Mirar 28 ms de GPU em paralelo, medindo esperas e contenção
+de memória. Os picos acima e as medições históricas já indicam riscos.
+
+**Primeira cena de referência proposta.** Medir o Mac como host que também
+joga, inicialmente a 1920 × 1080 internos, e registrar a resolução efetiva
+de apresentação. Começar com 5 mil árvores distribuídas, grama contínua,
+vento, chuva, 50 NPCs, 20 animais e quatro jogadores com humanoides detalhados.
+São parâmetros iniciais de medição, sem impor esses limites aos jogos.
+Comparar os quatro na mesma obra e em frentes separadas, com escavação
+simultânea, ruptura de margem, abertura de um canal e formação de um lago.
+Registrar quantos indivíduos estão visíveis, simulados e em alta resolução.
+Incluir visão panorâmica, câmera junto ao gume e retorno a região alterada.
+
+Medir tempo de quadro apresentado, p50/p95/p99, atrasos da simulação,
+CPU e GPU por fase, memória, tráfego e tempo entre corte e atualização remota.
+Uma primeira meta operacional seria mediana até 33,33 ms e p95 até 40 ms,
+sem acumular passos físicos nem perder alterações. Repetir em jogo offline.
+A comparação com PC e console exige o mesmo cenário, qualidade e resolução
+em cada alvo. O resultado conjunto permanece em aberto.
