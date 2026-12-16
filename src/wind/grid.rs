@@ -58,8 +58,9 @@ impl Source {
         )
     }
     /// Fills `out` with render-frame velocities, X fastest, then Z, then
-    /// layers. Rows are sampled in parallel; the result is deterministic.
-    pub fn sample(&self, corner: Vec3, out: &mut Vec<[f32; 4]>) {
+    /// layers, leaving out the emitters in `skip` (the shader evaluates them).
+    /// Rows are sampled in parallel; the result is deterministic.
+    pub fn sample(&self, corner: Vec3, out: &mut Vec<[f32; 4]>, skip: u32) {
         out.resize(SAMPLES, [0.; 4]);
         let snapshot = self.field.at_time(self.time);
         let inverse = self.rotation.inverse();
@@ -71,7 +72,8 @@ impl Source {
                 let y = (row as u32 / SIDE) as f64 * f64::from(LAYER_METERS);
                 for (x, value) in values.iter_mut().enumerate() {
                     let local = corner + DVec3::new(x as f64 * f64::from(SPACING_METERS), y, z);
-                    let v = inverse * snapshot.sample(self.origin + self.rotation * local);
+                    let v = inverse
+                        * snapshot.sample_except(self.origin + self.rotation * local, skip);
                     *value = [v.x as f32, v.y as f32, v.z as f32, 0.];
                 }
             });
@@ -92,6 +94,17 @@ impl Source {
             *out = (inverse * snapshot.sample(self.origin + self.rotation * p)).as_vec3();
         }
         Lattice { min, size, samples }
+    }
+    /// Emitter rows for the shader around the render-frame `camera`, and
+    /// the mask of emitters they cover.
+    pub fn emitter_rows(&self, camera: Vec3) -> (Vec<super::emitters::ShaderRow>, u32) {
+        let inverse = self.rotation.inverse();
+        self.field.shader_emitters(
+            self.time,
+            self.origin + self.rotation * camera.as_dvec3(),
+            |p| inverse * (p - self.origin),
+            |d| inverse * d,
+        )
     }
     pub fn work(&self) -> usize {
         SAMPLES * self.field.sample_work()

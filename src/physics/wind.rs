@@ -361,7 +361,7 @@ impl Simulation {
     /// Starts (or replaces, by ID) a wind emitter at this tick.
     pub(crate) fn emit_wind(&mut self, emitter: Emitter) -> Result<()> {
         emitter.validate()?;
-        let (origin, direction, exclude) = self.wind_anchor(&emitter.anchor).ok_or_else(|| {
+        let (origin, direction, exclude) = self.wind_pose(&emitter.anchor).ok_or_else(|| {
             invalid(format!(
                 "Wind emitter {}: its anchor entity (or socket) is not in the runtime world",
                 emitter.id
@@ -428,7 +428,7 @@ impl Simulation {
                 continue;
             }
             let anchor = l.emitter.anchor.clone();
-            match self.wind_anchor(&anchor) {
+            match self.wind_pose(&anchor) {
                 Some((origin, direction, exclude)) => {
                     let mut l = self.wind.emitters.live[i].clone();
                     let velocity = (origin - DVec3::from_array(l.origin)) * 60.;
@@ -455,8 +455,23 @@ impl Simulation {
                 .with_emitters(self.wind.emitters.live.clone()),
         );
     }
-    /// Scene position and unit direction of an anchor, and the entity whose
-    /// body a ground probe skips.
+    /// An anchor's pose in field coordinates (the planet environment's wind
+    /// frame on a planet, scene coordinates elsewhere).
+    fn wind_pose(&self, anchor: &Anchor) -> Option<(DVec3, DVec3, Option<String>)> {
+        let (origin, direction, exclude) = self.wind_anchor(anchor)?;
+        Some(match self.wind_frame() {
+            Some((o, r)) => (o + r * origin, r * direction, exclude),
+            None => (origin, direction, exclude),
+        })
+    }
+    /// Field coordinates of the simulation frame on a planet.
+    fn wind_frame(&self) -> Option<(DVec3, DQuat)> {
+        let world = self.planet.as_ref()?;
+        let frame = world.environment.as_ref()?.wind_frame(world.anchor)?;
+        Some((frame.origin, frame.rotation))
+    }
+    /// Simulation position and unit direction of an anchor, and the entity
+    /// whose body a ground probe skips.
     fn wind_anchor(&self, anchor: &Anchor) -> Option<(DVec3, DVec3, Option<String>)> {
         match anchor {
             Anchor::Point {
@@ -534,18 +549,34 @@ impl Simulation {
                 .exclude_sensors()
                 .predicate(&predicate),
         );
-        let [x, y, z] = live.origin.map(|v| v as f32);
-        let [dx, dy, dz] = live.direction.map(|v| v as f32);
+        // The probe runs in the simulation frame; the result is stored in
+        // field coordinates like the emitter.
+        let frame = self.wind_frame();
+        let (from, along) = match frame {
+            Some((o, r)) => {
+                let inverse = r.inverse();
+                (
+                    inverse * (DVec3::from_array(live.origin) - o),
+                    inverse * DVec3::from_array(live.direction),
+                )
+            }
+            None => (DVec3::from_array(live.origin), DVec3::from_array(live.direction)),
+        };
+        let [x, y, z] = from.to_array().map(|v| v as f32);
+        let [dx, dy, dz] = along.to_array().map(|v| v as f32);
         let ray = Ray::new(point![x, y, z], vector![dx, dy, dz]);
         let (_, hit) = query.cast_ray_and_get_normal(&ray, *range as f32, true)?;
-        let point = DVec3::from_array(live.origin)
-            + DVec3::from_array(live.direction) * f64::from(hit.time_of_impact);
+        let point = from + along * f64::from(hit.time_of_impact);
         let n = hit.normal;
+        let normal =
+            DVec3::new(f64::from(n.x), f64::from(n.y), f64::from(n.z)).normalize_or(DVec3::Y);
+        let (point, normal) = match frame {
+            Some((o, r)) => (o + r * point, r * normal),
+            None => (point, normal),
+        };
         Some(Ground {
             point: point.to_array(),
-            normal: DVec3::new(f64::from(n.x), f64::from(n.y), f64::from(n.z))
-                .normalize_or(DVec3::Y)
-                .to_array(),
+            normal: normal.to_array(),
         })
     }
 }
