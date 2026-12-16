@@ -2,9 +2,11 @@ use super::*;
 use crate::wind::Operation as Op;
 impl Service {
     pub(super) fn wind_command(&mut self, operation: &Op) -> Result<Value> {
-        if self.remote_client() || self.network_host.is_some() {
+        // A host runs gameplay wind (emitters replicate, protocol 16) and
+        // can inspect it; authoring the field stays offline.
+        if self.remote_client() || (self.network_host.is_some() && !operation.is_runtime()) {
             return Err(invalid(
-                "Wind authoring and inspection require the offline local world",
+                "Wind authoring requires the offline local world; a host can inspect and emit",
             ));
         }
         match operation {

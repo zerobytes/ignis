@@ -179,11 +179,33 @@ opts into the wind as before.
   The emitter ID is `program.stage.execution` (plus the target), so a stage
   that fires again restarts its emitter. A shock-wave ability is a pulse at
   the point; a blower held as a channel is a jet on the caster.
+- **GPU.** The 6 m grid is too coarse for a one-metre jet. `render_wind`
+  therefore uploads the active emitters nearest the camera, up to 16, as
+  rows in the render frame. `wind_at` in `render_wind.wgsl` evaluates them
+  for every sample, adding them to the grid, and the grid leaves those
+  emitters out. Any shader that calls `wind_at` sees them; planet grass
+  (`field_bend`) does with no change of its own. Emitters past the 16
+  nearest stay in the grid at its resolution. `gpu_grid` stats report
+  `shader_emitters`.
+- **Planets.** Emitter poses are kept in field coordinates. On a planet the
+  simulation frame is mapped through the environment's wind frame, so
+  anchors and ground probes resolve locally and sample correctly.
+- **Network.** Protocol 16 sends the live emitters in each frame, as CBOR,
+  whenever they differ from the baseline; a delta sends one byte when they
+  have not changed. Clients add them to the content's field for particles,
+  hair and the GPU grid. A host can run `wind emit`, `wind stop` and
+  `wind inspect`; authoring the field stays offline.
+  `inspect_multiplayer_client` lists the emitter IDs and probes the
+  client's composed field two metres along the first emitter.
 - **Editor.** The Vento panel's "Fontes de vento (gameplay)" section emits
   sample emitters on the selected entity: blower, downwash, wake, pulse and
   smoke ring. It lists the live emitters and stops them, through the same
   commands.
 - **Demo.** `scripts/demo_wind_emitters.py` checks:
+  - a downwash finds the floor and spreads the leaves outward along it
+    (capture with arrows);
+  - a wake on a walking player moves the leaves beside its path, compared
+    with the same walk without it;
   - a blower anchored to an entity clears the settled leaves of wind-leaves
     in its cone and no others;
   - an exact checkpoint continuation, a portable save and a replay;
