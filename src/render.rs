@@ -47,6 +47,8 @@ pub struct Vertex {
     pub material: u32,
     pub material_projection_weights: [f32; 3],
 }
+const PLANT_AIR_VEC4S: usize =
+    crate::planet::environment::PLANT_AIR_SIDE * crate::planet::environment::PLANT_AIR_SIDE * 2;
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct Globals {
@@ -78,8 +80,11 @@ struct Globals {
     // [patch metres, seed bits, 0, 0], then the two gust wave vectors.
     grass_far: [[f32; 4]; 4],
     // World wind for plants that opt in: [x, z (m/s), seconds, on],
-    // [gust direction x, z, travelled metres, 1 / gust wavelength].
-    plant_wind: [[f32; 4]; 2],
+    // [gust direction x, z, travelled metres, 1 / gust wavelength], [grid
+    // corner x, z, spacing, cells per side]; then the grid's cells (see
+    // planet::environment::PlantAir).
+    plant_wind: [[f32; 4]; 3],
+    plant_air: [[f32; 4]; PLANT_AIR_VEC4S],
 }
 
 #[cfg(test)]
@@ -2181,7 +2186,12 @@ impl Renderer {
                     let cover = 1. - (-0.5 * area).exp();
                     [dry, [patch, f32::from_bits(g.config.seed), cover, 0.], waves[0], waves[1]]
                 }),
-                plant_wind: scene.meshes.plant_wind.unwrap_or_default(),
+                plant_wind: scene.meshes.plant_wind.as_ref().map_or([[0.; 4]; 3], |a| a.head),
+                plant_air: scene.meshes.plant_wind.as_ref().map_or([[0.; 4]; PLANT_AIR_VEC4S], |a| {
+                    let mut out = [[0.; 4]; PLANT_AIR_VEC4S];
+                    out[..a.cells.len().min(PLANT_AIR_VEC4S)].copy_from_slice(&a.cells[..a.cells.len().min(PLANT_AIR_VEC4S)]);
+                    out
+                }),
                 direct_light: [
                     scene.light.direct_color[0] * scene.light.direct_intensity,
                     scene.light.direct_color[1] * scene.light.direct_intensity,

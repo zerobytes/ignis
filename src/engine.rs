@@ -2102,7 +2102,7 @@ impl Engine {
             .meshes
             .wind
             .as_ref()
-            .and_then(crate::planet::environment::plant_wind);
+            .and_then(|w| crate::planet::environment::plant_wind(w, glam::Vec3::from(lod_camera.position)));
         if let Some(world) = &self.simulation.planet {
             frame
                 .meshes

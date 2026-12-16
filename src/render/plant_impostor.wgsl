@@ -2,7 +2,7 @@
 // the 3 nearest captured frames blended, each reprojected through its baked
 // depth. Appended to the scene shader; shades with the same surface light.
 // wind: trunk rate, trunk hertz and trunk base height (PlantWind), on.
-struct PlantKind {center_radius:vec4<f32>,grid:vec4<u32>,frames:vec4<u32>,wind:vec4<f32>};
+struct PlantKind {center_radius:vec4<f32>,grid:vec4<u32>,frames:vec4<u32>,wind:vec4<f32>,limbs:vec4<f32>};
 struct FarPlant {position_scale:vec4<f32>,rotation:vec4<f32>,pack:vec4<u32>};
 struct PlantParams {material:vec4<u32>,view:vec4<f32>};
 @group(1) @binding(0) var plant_albedo:texture_2d_array<f32>;
@@ -128,17 +128,20 @@ fn plant_card(kind:PlantKind,chosen:PlantFrames,v:vec3<f32>)->vec4<f32> {
 fn plant_far_sway(p:FarPlant,kind:PlantKind,world:vec3<f32>)->vec3<f32>{
     let w=kind.wind;
     if globals.plant_wind[0].w<=0.0 || w.w<=0.0 {return world;}
-    let wind=globals.plant_wind[0].xy;let speed=length(wind);
-    if speed<1e-3 {return world;}
     let scale=abs(p.position_scale.w);
     let h=max(world.y-p.position_scale.y-w.z*scale,0.0);
-    // The same spring, softness and saturation as the near wood
-    // (plant_sway), so a storm leans the image as far as it leans the tree.
+    // The same drag, spring, softness and saturation as the near wood
+    // (plant_sway), so the image leans as far, as soon and the same way.
     let root=p.position_scale.xz;
     let soft=0.75+0.5*plant_hash1(dot(root,vec2<f32>(1.7,9.3)));
-    let push=w.x*soft*pow(h,w.w)*plant_spring(root,speed,w.y/sqrt(soft));
-    let limit=PLANT_MAX_BEND*h+1e-4;
-    let off=(wind/speed)*(limit*tanh(push/limit));
+    let drag=plant_drag(root,w.y/sqrt(soft));
+    // The card spans the crown: its points' reach from the trunk axis
+    // stands for the limbs' (the near wood's mean limb bend, no wave).
+    let r=length(world.xz-root);
+    let push=drag.spring*(w.x*soft*pow(h,w.w))+drag.now*(kind.limbs.x*soft*pow(r,max(kind.limbs.y,1.0)));
+    let amount=length(push);
+    let limit=PLANT_MAX_BEND*(h+r)+1e-4;
+    let off=push*(limit*tanh(amount/limit)/max(amount,1e-6));
     return world+vec3<f32>(off.x,0.0,off.y);
 }
 // A card facing the eye through the bounding sphere, pulled half a radius

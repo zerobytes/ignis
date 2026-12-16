@@ -536,9 +536,30 @@ impl State {
 /// Gust fronts across a stand of trees repeat every 64 of these, so the
 /// travelled distance wraps and stays precise in f32.
 const PLANT_GUST_METERS: f64 = 35.;
-/// The world wind as plants read it in the scene shader: the wind at the
-/// anchor now (turbulence and gusts included) and rolling gust fronts.
-pub(crate) fn plant_wind(w: &crate::wind::grid::Source) -> Option<[[f32; 4]; 2]> {
+/// Cells per side of the plants' wind grid around the camera, and their
+/// spacing in metres: the stand the eye can tell apart.
+pub(crate) const PLANT_AIR_SIDE: usize = 16;
+pub(crate) const PLANT_AIR_METERS: f64 = 24.;
+/// Natural frequencies (Hz) the grid's springs are worked out at; a stem
+/// between them blends the two.
+pub(crate) const PLANT_AIR_HZ: [f64; 2] = [0.25, 0.8];
+/// Step response of a lightly damped oscillator (damping 0.18) at quarter
+/// periods, as weights of the drag at each earlier quarter: a push carries
+/// the stem past its new lean and a lull swings it back past rest.
+const PLANT_SPRING: [f64; 6] = [0.8621, 0.7059, -0.4897, -0.4010, 0.2782, 0.0445];
+/// The world wind as plants read it in the scene shader. `head` holds the
+/// wind at the anchor ([x, z m/s, seconds, on]), the gust fronts used past
+/// the grid ([direction x, z, travelled metres, 1 / wavelength]) and the
+/// grid's place ([corner x, z, spacing, cells per side]). `cells` holds, per
+/// grid cell (x fastest), the drag the world wind exerts now, v|v| across
+/// the ground, and that drag through a spring at each of `PLANT_AIR_HZ`:
+/// [now x, z, spring 0 x, z], [spring 1 x, z, 0, 0].
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct PlantAir {
+    pub head: [[f32; 4]; 3],
+    pub cells: Vec<[f32; 4]>,
+}
+pub(crate) fn plant_wind(w: &crate::wind::grid::Source, camera: glam::Vec3) -> Option<std::sync::Arc<PlantAir>> {
     let local = w.rotation.inverse();
     let now = local * w.field.sample(w.origin, w.time);
     let mean = local * w.field.mean();
@@ -546,10 +567,55 @@ pub(crate) fn plant_wind(w: &crate::wind::grid::Source) -> Option<[[f32; 4]; 2]>
     let speed = flat.length();
     let dir = if speed > 1e-3 { flat / speed } else { glam::DVec2::X };
     let travelled = (w.time * speed).rem_euclid(PLANT_GUST_METERS * 64.);
-    Some([
-        [now.x as f32, now.z as f32, w.time.rem_euclid(3600.) as f32, 1.],
-        [dir.x as f32, dir.y as f32, travelled as f32, (1. / PLANT_GUST_METERS) as f32],
-    ])
+    let half = PLANT_AIR_SIDE as f64 * 0.5;
+    let corner = glam::DVec2::new(
+        ((f64::from(camera.x) / PLANT_AIR_METERS).floor() - half) * PLANT_AIR_METERS,
+        ((f64::from(camera.z) / PLANT_AIR_METERS).floor() - half) * PLANT_AIR_METERS,
+    );
+    // The drag at each cell over the last few seconds: every quarter period
+    // of each spring frequency, newest first.
+    let times: Vec<f64> = PLANT_AIR_HZ
+        .iter()
+        .flat_map(|hz| (0..PLANT_SPRING.len()).map(move |k| k as f64 * 0.25 / hz))
+        .collect();
+    let snapshots: Vec<_> = times.iter().map(|t| w.field.at_time(w.time - t)).collect();
+    let drag = |k: usize, p: glam::DVec3| {
+        let v = local * snapshots[k].sample(w.origin + w.rotation * p);
+        let h = glam::DVec2::new(v.x, v.z);
+        h * h.length()
+    };
+    let height = f64::from(camera.y);
+    let mut cells = Vec::with_capacity(PLANT_AIR_SIDE * PLANT_AIR_SIDE * 2);
+    for z in 0..PLANT_AIR_SIDE {
+        for x in 0..PLANT_AIR_SIDE {
+            let p = glam::DVec3::new(
+                corner.x + (x as f64 + 0.5) * PLANT_AIR_METERS,
+                height,
+                corner.y + (z as f64 + 0.5) * PLANT_AIR_METERS,
+            );
+            let mut springs = [glam::DVec2::ZERO; 2];
+            let mut current = glam::DVec2::ZERO;
+            for (f, spring) in springs.iter_mut().enumerate() {
+                for (k, weight) in PLANT_SPRING.iter().enumerate() {
+                    let d = drag(f * PLANT_SPRING.len() + k, p);
+                    if f == 0 && k == 0 {
+                        current = d;
+                    }
+                    *spring += d * *weight;
+                }
+            }
+            cells.push([current.x as f32, current.y as f32, springs[0].x as f32, springs[0].y as f32]);
+            cells.push([springs[1].x as f32, springs[1].y as f32, 0., 0.]);
+        }
+    }
+    Some(std::sync::Arc::new(PlantAir {
+        head: [
+            [now.x as f32, now.z as f32, w.time.rem_euclid(3600.) as f32, 1.],
+            [dir.x as f32, dir.y as f32, travelled as f32, (1. / PLANT_GUST_METERS) as f32],
+            [corner.x as f32, corner.y as f32, PLANT_AIR_METERS as f32, PLANT_AIR_SIDE as f32],
+        ],
+        cells,
+    }))
 }
 /// Offline package preparation shares the exact grounding/renaming path used at
 /// runtime. It does not rebake the source tree or alter its growth/collision.
