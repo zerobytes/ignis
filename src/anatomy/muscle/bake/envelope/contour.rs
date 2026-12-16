@@ -74,6 +74,13 @@ impl Grid {
         let waist = settings.wall_span(half, shoulder) + bulk("abdomen") * 8. + pad("abdomen");
         let chest = shoulder * 0.856 + bulk("thorax") * 21. + pad("thorax");
         let belt = waist_level(recipe.hip_ratio) * 1000.;
+        // The distance from hip to waist varies with leg length. Fit the
+        // transition to the actual interval and iliac spread, instead of
+        // leaving a fixed shelf 51 units above every hip.
+        let flank = |t: f32| {
+            let breadth = hip + (waist - hip) * smooth(t);
+            breadth + half * (recipe.iliac_flare - 1.) * 4. * t * (1. - t)
+        };
         let abdomen = pad("abdomen") + bulk("abdomen") * 9.;
         let thorax = pad("thorax") + bulk("thorax") * 22.;
         let seat = pad("pelvis") + bulk("pelvis") * 13.;
@@ -82,8 +89,8 @@ impl Grid {
             [h - 61., 39., 33., 0., 4.],
             [h - 39., hip * 0.84, 55. + seat, 0., 6.],
             [h - 13., hip, 62. + seat, 0., 6.],
-            [h + 22., hip * 0.98, 62. + seat, 0., 5.],
-            [h + 51., hip * 0.90, 57. + abdomen, 0., -3.],
+            [h + (belt - h) * 0.26, flank(0.26), 62. + seat, 0., 5.],
+            [h + (belt - h) * 0.62, flank(0.62), 57. + abdomen, 0., -3.],
             [belt, waist, 55. + abdomen, 0., -5.],
             [686., waist + (chest - waist) * 0.52, 63. + thorax, 0., -1.],
             [739., chest, 73. + thorax, 0., 0.],

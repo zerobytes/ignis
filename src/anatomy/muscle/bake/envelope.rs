@@ -4,6 +4,7 @@ mod contour;
 mod extremities;
 pub(super) mod measure;
 mod pelvic;
+mod tissue;
 use super::*;
 use crate::materials::dermis::Dermis;
 use glam::{Mat3, UVec3};
@@ -28,6 +29,11 @@ pub(crate) struct Envelope {
     /// Local muscular landmarks, from soft (0) to pronounced (1).
     #[schemars(range(min = 0., max = 1.))]
     definition: f32,
+    /// Paired soft tissue supported by the chest, independent of pectoral mass.
+    bust: Option<tissue::Bust>,
+    /// Additional tapered ear reach in mm at reference stature and unit skull scale.
+    #[schemars(range(min = 0., max = 65.))]
+    ear_tip_mm: f32,
     /// Optional stylized external anatomy of an adult in the pelvic frame.
     adult_pelvis: Option<pelvic::Pelvis>,
     /// Omit for a pearl-coloured connective tissue surface.
@@ -45,6 +51,8 @@ impl Default for Envelope {
             slide: 0.32,
             folds: 0.62,
             definition: 0.43,
+            bust: None,
+            ear_tip_mm: 0.,
             adult_pelvis: None,
             skin: None,
         }
@@ -53,6 +61,12 @@ impl Default for Envelope {
 
 impl Envelope {
     pub(in crate::anatomy::muscle) fn validate(&self, bundles: &[Bundle]) -> Result<()> {
+        if let Some(bust) = &self.bust {
+            bust.validate()?;
+        }
+        if !(0.0..=65.).contains(&self.ear_tip_mm) {
+            return Err(invalid("Ear tip reach must be 0..65 mm"));
+        }
         if let Some(p) = &self.adult_pelvis {
             p.validate()?;
         }
@@ -698,6 +712,12 @@ pub(super) fn compile(
         }
     }
     grid.contour(body, input, env);
+    if let Some(bust) = &env.bust {
+        bust.apply(&mut grid, body, &input.recipe)?;
+    }
+    if env.ear_tip_mm > 0. {
+        grid.ear_tips(body, &input.recipe, env.ear_tip_mm);
+    }
     if let Some(p) = &env.adult_pelvis {
         p.apply(&mut grid, input);
     }

@@ -40,14 +40,19 @@ The original `templates` map still contains skeleton recipes.
 
 | Entry | Design |
 | --- | --- |
+| `high_elf` | 1.75 m adult, light arms, relatively full thighs and hips, tapered pinnae and a separate bust volume |
+| `warrior` | 1.90 m adult, broad rib cage, strong shoulder girdle, thicker neck and substantial limb mass |
 | `female_athletic` | 1.68 m adult, narrower shoulder span, wider hip spacing, long femora and independently adjustable regional mass |
 | `gaunt` | Narrow skeleton, low muscle volume and very little subcutaneous padding |
 | `bodybuilder` | Heavy arms and thighs, broad shoulders, low padding and strong definition |
 | `orc` | Broad and deep torso, low hips, heavy forearms, large hands and a forward stance |
 | `elf` | Long legs, a light frame and a smaller skull |
 
-These are artistic silhouette studies. They use the same humanoid topology
-and face controls. The fantasy recipes cover body proportions only.
+These are authored proportions, sharing the same humanoid skeleton and
+muscle atlas. The optional tissue volumes can change the surface topology.
+The reference heights are design choices. The recipes contain no images,
+clothes, grooming or identity-specific face assets. The original `elf`
+remains a separate long-limbed physique.
 Omit `envelope` to inspect the underlying compartments with the skeleton.
 For just the muscle and tendon geometry, also set `muscles_only` to `true`
 at the top level. It is independent of the `settings.only` list, which
@@ -393,6 +398,28 @@ compartments. The output also reports the number of animation keys.
   and `vein_height_mm` (0…2) separately. Zero height leaves pigment only.
   Height controls lighting relief. It does not displace silhouette vertices.
 
+### Paired tissue and ear controls
+
+The `high_elf` and `warrior` entries illustrate how to vary the surface
+without changing the underlying muscle inventory. To compare successive
+layers, copy a physique from `anatomy.templates`, pass its `recipe` to
+`anatomy.compile`, then pass the physique to `anatomy.muscles` first
+without and then with `envelope`. Use separate fresh scenes for the
+full dissections. The underlying height and pose are shared by both
+muscle calls. The skeleton alone uses the bind pose.
+
+* `envelope.bust` is optional. Specify all three fields together.
+  `projection_mm` (10–105) measures forward reach from each side of
+  the padded chest. `breadth` (0.65–1.15) multiplies the width of
+  each half of the rib cage. `drop_mm` (0–45) lowers the centre from
+  75% of stature. The volumes attach to the thoracic spine and join
+  the tissue field before smoothing. They have no independent dynamics.
+* `envelope.ear_tip_mm` (0–65, default 0) extends both pinnae outward,
+  upward and back in the skull frame. It scales with `skull_scale`.
+  Small extensions can disappear at the current grid resolution.
+* Millimetres above are relative to a 1.8 m body. The inputs describe
+  construction dimensions. The final smoothed mesh can differ.
+
 ### Adult garment fitting
 
 An omitted `envelope.adult_pelvis` retains the neutral surface for every
@@ -421,6 +448,9 @@ For a neutral study remove `envelope.skin` from the example and keep
 the fat layer. Set `settings.waist` to 0.90, 1.00 or 1.15 to compare
 the same frame. The multiplier adjusts the abdominal wall paths and
 the broad fascial contour. The pelvis and shoulder pivots stay fixed.
+Flank sections now follow the interval between the hip and waist and
+the spread of the iliac crests. Recompiling older recipes can therefore
+change their waist-to-hip transition.
 Muscle volume, local padding and smoothing also contribute to the
 result, so a 10% change in this control is not a 10% change in girth.
 
