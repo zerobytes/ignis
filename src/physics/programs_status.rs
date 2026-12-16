@@ -36,6 +36,33 @@ pub(crate) struct MotionState {
     pub path: Option<Path>,
 }
 
+impl MotionState {
+    /// Version 28: carried by someone.
+    pub(crate) fn carried(&self) -> bool {
+        matches!(&self.path, Some(Path { kind: PathKind::Carry { .. }, .. }))
+    }
+    /// Version 28: who carries it.
+    fn holder(&self) -> Option<String> {
+        match &self.path {
+            Some(Path {
+                kind: PathKind::Carry { holder, .. },
+                ..
+            }) => Some(holder.clone()),
+            _ => None,
+        }
+    }
+    /// Version 28: set down on the ground when it ends (carried or thrown).
+    fn dropped(&self) -> bool {
+        matches!(
+            &self.path,
+            Some(Path {
+                kind: PathKind::Carry { .. } | PathKind::Ballistic { .. },
+                ..
+            })
+        )
+    }
+}
+
 /// Where a path motion puts its actor at each tick.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct Path {
@@ -66,6 +93,17 @@ pub(crate) enum PathKind {
         #[serde(default)]
         steer: bool,
     },
+    /// Version 28: carried on top of `holder`, then `offset` in its facing
+    /// frame (x right, y up, z forward).
+    Carry {
+        holder: String,
+        offset: Vec3,
+    },
+    /// Version 28: thrown, under gravity from `from` at `velocity`.
+    Ballistic {
+        from: Vec3,
+        velocity: Vec3,
+    },
 }
 impl Path {
     /// Position at `tick`, eased like a pendulum; None for rides.
@@ -85,7 +123,11 @@ impl Path {
                 let a = from + (to - from) * ease;
                 Some(*anchor + *along * (a.sin() * radius) - Vec3::Y * (a.cos() * radius) + *side)
             }
-            PathKind::Ride { .. } => None,
+            PathKind::Ride { .. } | PathKind::Carry { .. } => None,
+            PathKind::Ballistic { from, velocity } => {
+                let t = (tick.saturating_sub(self.since) + 1) as f32 * FIXED_DT;
+                Some(*from + *velocity * t - Vec3::Y * (4.905 * t * t))
+            }
         }
     }
 }
@@ -477,7 +519,8 @@ impl Simulation {
             self.kick_view(target, k);
         }
         if def.blocks.all {
-            self.programs.motions.retain(|m| m.actor != target);
+            // A stun stops the actor's own motions; being carried goes on.
+            self.programs.motions.retain(|m| m.actor != target || m.carried());
             for i in 0..self.programs.executions.len() {
                 let e = &self.programs.executions[i];
                 if e.actor != target || e.mode == Mode::Done {
@@ -571,7 +614,17 @@ impl Simulation {
             self.programs.statuses[i].next_pulse += u64::from(pulse.every_ticks);
             self.status_pulse(&s, &doc.statuses[s.status].id, &pulse);
         }
+        let dropped: Vec<(String, Option<String>)> = self
+            .programs
+            .motions
+            .iter()
+            .filter(|m| tick >= m.until && m.dropped())
+            .map(|m| (m.actor.clone(), m.holder()))
+            .collect();
         self.programs.motions.retain(|m| tick < m.until);
+        for (actor, holder) in dropped {
+            self.put_down(&actor, holder.as_deref());
+        }
     }
     fn status_pulse(&mut self, s: &StatusInstance, id: &str, pulse: &pg::Pulse) {
         let Some(c) = self.influence.compiled.clone() else {
@@ -765,6 +818,24 @@ impl Simulation {
                 continue;
             };
             let goal = match &path.kind {
+                PathKind::Carry { holder, offset } => {
+                    let alive = self
+                        .actor_slot_by_id(holder)
+                        .is_none_or(|a| !self.vitality.dead(a as usize));
+                    let lift = self.half_height(holder) + self.half_height(&m.actor) + 0.05;
+                    let forward = self
+                        .actor_facing(holder)
+                        .map(|f| Vec3::new(f.x, 0., f.z).normalize_or(Vec3::Z))
+                        .unwrap_or(Vec3::Z);
+                    let right = Vec3::new(-forward.z, 0., forward.x);
+                    self.entity_position(holder).filter(|_| alive).map(|p| {
+                        p + Vec3::Y * (lift + offset.y) + right * offset.x + forward * offset.z
+                    })
+                }
+                // Flies until it would overlap something.
+                PathKind::Ballistic { .. } => path
+                    .at(tick)
+                    .filter(|p| self.free_at(&m.actor, *p)),
                 PathKind::Ride { mount, offset, .. } => {
                     let alive = self
                         .actor_slot_by_id(mount)
@@ -788,7 +859,17 @@ impl Simulation {
             }
         }
         if !ended.is_empty() {
+            let dropped: Vec<(String, Option<String>)> = self
+                .programs
+                .motions
+                .iter()
+                .filter(|m| ended.contains(&m.actor) && m.dropped())
+                .map(|m| (m.actor.clone(), m.holder()))
+                .collect();
             self.programs.motions.retain(|m| !ended.contains(&m.actor));
+            for (actor, holder) in dropped {
+                self.put_down(&actor, holder.as_deref());
+            }
         }
         self.float_bodies();
         let mut slowed: BTreeMap<&str, f32> = BTreeMap::new();
@@ -840,6 +921,49 @@ impl Simulation {
         } else if b.is_kinematic() {
             let p = *b.translation() + vector![v.x, 0., v.z] * FIXED_DT;
             b.set_next_kinematic_translation(p);
+        }
+    }
+
+    /// Version 28: the actors `holder` carries now.
+    pub(crate) fn carried_by(&self, holder: &str) -> Vec<String> {
+        self.programs
+            .motions
+            .iter()
+            .filter(|m| {
+                matches!(&m.path, Some(Path { kind: PathKind::Carry { holder: h, .. }, .. }) if h == holder)
+            })
+            .map(|m| m.actor.clone())
+            .collect()
+    }
+    /// A carried or thrown actor let go: set down on the ground (a body does
+    /// not fall by itself while dead), in front of whoever carried it, else
+    /// beside or behind them, else below where it is.
+    fn put_down(&mut self, actor: &str, holder: Option<&str>) {
+        let Some(at) = self.entity_position(actor) else {
+            return;
+        };
+        let mut spots = Vec::new();
+        if let Some(h) = holder
+            && let Some(p) = self.entity_position(h)
+        {
+            let forward = self
+                .actor_facing(h)
+                .map(|f| Vec3::new(f.x, 0., f.z).normalize_or(Vec3::Z))
+                .unwrap_or(Vec3::Z);
+            let right = Vec3::new(-forward.z, 0., forward.x);
+            let reach = self.actor_size(h).map_or(0.6, |s| s[0].max(s[2])) * 0.5
+                + self.actor_size(actor).map_or(0.6, |s| s[0].max(s[2])) * 0.5
+                + 0.15;
+            for dir in [forward, right, -right, -forward] {
+                spots.push(p + dir * reach);
+            }
+        }
+        spots.push(at);
+        let found = spots.into_iter().find_map(|p| {
+            (0..8).find_map(|k| self.landing(actor, p + Vec3::Y * (0.25 * k as f32), 6.))
+        });
+        if let Some(centre) = found {
+            self.place(actor, centre);
         }
     }
 
@@ -1027,6 +1151,7 @@ impl Simulation {
         let movers: Vec<String> = match who {
             Mover::Caster => vec![caster.to_string()],
             Mover::Targets => targets.to_vec(),
+            Mover::Carried => self.carried_by(caster),
         };
         let mut moved = false;
         match motion {
@@ -1102,6 +1227,77 @@ impl Simulation {
                         n.idle();
                     }
                     self.displaced(&actor, "dash", at, at + dir * distance, caster);
+                    moved = true;
+                }
+            }
+            Move::Carry { ticks, offset } => {
+                for actor in movers {
+                    if self.programs.motions.len() >= pg::sources::MAX_MOTIONS {
+                        break;
+                    }
+                    // Not oneself, nor whoever carries the caster.
+                    if actor == caster || self.carried_by(&actor).iter().any(|a| a == caster) {
+                        continue;
+                    }
+                    let Some(at) = self.entity_position(&actor) else {
+                        continue;
+                    };
+                    self.programs.motions.retain(|m| m.actor != actor);
+                    self.programs.motions.push(MotionState {
+                        actor: actor.clone(),
+                        velocity: Vec3::ZERO,
+                        until: self.tick + u64::from(*ticks),
+                        path: Some(Path {
+                            since: self.tick,
+                            ticks: *ticks,
+                            kind: PathKind::Carry {
+                                holder: caster.to_string(),
+                                offset: Vec3::from(*offset),
+                            },
+                        }),
+                    });
+                    if let Some(n) = self.navigation.get_mut(&actor) {
+                        n.idle();
+                    }
+                    self.displaced(&actor, "carry", at, at, caster);
+                    moved = true;
+                }
+            }
+            Move::Throw {
+                speed,
+                pitch_degrees,
+                ticks,
+            } => {
+                let flat = Vec3::new(direction.x, 0., direction.z).normalize_or(Vec3::Z);
+                let pitch = pitch_degrees.to_radians();
+                let velocity = (flat * pitch.cos() + Vec3::Y * pitch.sin()) * *speed;
+                for actor in movers {
+                    if actor == caster && who != Mover::Caster {
+                        continue;
+                    }
+                    let Some(at) = self.entity_position(&actor) else {
+                        continue;
+                    };
+                    self.programs.motions.retain(|m| m.actor != actor);
+                    if self.programs.motions.len() >= pg::sources::MAX_MOTIONS {
+                        break;
+                    }
+                    let path = Path {
+                        since: self.tick,
+                        ticks: *ticks,
+                        kind: PathKind::Ballistic { from: at, velocity },
+                    };
+                    let end = path.at(self.tick + 30).unwrap_or(at);
+                    self.programs.motions.push(MotionState {
+                        actor: actor.clone(),
+                        velocity: Vec3::ZERO,
+                        until: self.tick + u64::from(*ticks),
+                        path: Some(path),
+                    });
+                    if let Some(n) = self.navigation.get_mut(&actor) {
+                        n.idle();
+                    }
+                    self.displaced(&actor, "throw", at, end, caster);
                     moved = true;
                 }
             }
@@ -1187,7 +1383,16 @@ impl Simulation {
             Move::Release => {
                 for actor in movers {
                     let before = self.programs.motions.len();
+                    let dropped = self
+                        .programs
+                        .motions
+                        .iter()
+                        .find(|m| m.actor == actor && m.dropped())
+                        .map(|m| m.holder());
                     self.programs.motions.retain(|m| m.actor != actor);
+                    if let Some(holder) = dropped {
+                        self.put_down(&actor, holder.as_deref());
+                    }
                     if self.programs.motions.len() < before {
                         let at = self.entity_position(&actor).unwrap_or(point);
                         self.displaced(&actor, "release", at, at, caster);
