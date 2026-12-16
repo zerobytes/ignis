@@ -72,8 +72,16 @@ struct VertexOut {
                   @location(3) rest: vec3<f32>, @location(4) material: u32,
                   @location(5) material_projection_weights: vec3<f32>) -> VertexOut {
     var out: VertexOut;
-    out.clip = globals.view_projection * vec4<f32>(position, 1.0);
-    out.world = position;
+    var world = position;
+    // Negative grain tags local grass. Only the tip carries a nonzero lever arm.
+    if material_projection_weights.x == -2.0 {
+        let wind = vec2<f32>(globals.atmosphere_right.w, globals.atmosphere_forward.w);
+        let phase = dot(position.xz, vec2<f32>(0.68,0.32)) - 2.7*globals.atmosphere_up.w;
+        let lean = wind * (0.30 + 0.13*sin(phase)) / (4.0 + length(wind));
+        world += vec3<f32>(lean.x,-0.5*dot(lean,lean),lean.y)*material_projection_weights.y;
+    }
+    out.clip = globals.view_projection * vec4<f32>(world, 1.0);
+    out.world = world;
     out.normal = normal;
     out.color = color;
     out.rest = rest;
@@ -1481,7 +1489,16 @@ fn transparent_surface(in: VertexOut, front: bool, multiplier:f32, tint:vec3<f32
     var out: TransparentOut;
     out.additive = vec4<f32>(0.0);
     let weight = clamp(1.0/(1.0+0.01*length(in.world-globals.view_position.xyz)), 0.01, 1.0);
-    out.accumulation = vec4<f32>(min(shaded.color*coverage, vec3<f32>(64.0))*weight, coverage*weight);
+    var surface = shaded.color;
+    if globals.atmosphere_up.w > 0.0 {
+        let t = globals.atmosphere_up.w;
+        let p = in.world.xz;
+        let ripple = sin(9.0*p.y - 4.0*t + 2.0*sin(p.x*3.7+t)) * cos(4.0*p.x + 11.0*p.y - 2.5*t);
+        let eye = normalize(globals.view_position.xyz - in.world);
+        let glancing = pow(1.0-abs(eye.y), 3.0);
+        surface = mix(surface, globals.atmosphere.xyz, glancing*0.58) + vec3<f32>(0.13,0.17,0.18)*pow(max(0.0,ripple), 6.0);
+    }
+    out.accumulation = vec4<f32>(min(surface*coverage, vec3<f32>(64.0))*weight, coverage*weight);
     out.transmission = vec4<f32>(vec3<f32>(1.0-coverage), 1.0-coverage);
     return out;
 }

@@ -2027,7 +2027,7 @@ impl Engine {
         frame.meshes.horizon_distance = None;
         frame.meshes.planet_grass = None;
         frame.meshes.wind = None;
-        frame.suppress_diagnostic_grid = self.planet_active();
+        frame.suppress_diagnostic_grid = self.planet_active() || self.scene.earthwork.sites.iter().any(|s| s.landscape.is_some());
         if let Some(view) = self.planet_view.as_ref().filter(|v| v.render_ready()) {
             frame.light = self.scene.light.clone();
             frame.light.direction = self

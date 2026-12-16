@@ -20,6 +20,7 @@ pub fn next_revision() -> u64 {
 /// the revision tells the renderer when to upload again.
 #[derive(Default, Clone)]
 pub struct ChunkMesh {
+    grass: [OnceLock<Arc<Vec<crate::render::Vertex>>>; 2],
     pub revision: u64,
     /// Each level built the first time a view needs it.
     pub levels: [OnceLock<Arc<Vec<crate::render::Vertex>>>; LEVELS],
@@ -50,6 +51,7 @@ impl ChunkMesh {
         Self {
             revision: next_revision(),
             levels: Default::default(),
+            grass: Default::default(),
             centre: (lo + hi) * 0.5,
             radius: (hi - lo).length() * 0.5,
         }
@@ -95,9 +97,28 @@ pub fn draw(
     for (s, chunks) in meshes.iter().enumerate() {
         let grid = &grids[s];
         let walls = document.sites[s].walls;
+        let landscape = document.sites[s].landscape.as_ref();
+        if let Some(l) = landscape {
+            out.push(grid.backdrop.get_or_init(|| l.backdrop(grid, s)).clone());
+        }
         let near = grid.cell * DETAIL_COLUMNS;
         for (c, chunk) in chunks.iter().enumerate() {
             let distance = (chunk.centre.distance(eye) - chunk.radius).max(0.);
+            if let Some(l) = landscape
+                && distance < 32.
+            {
+                let tier = usize::from(distance > 10.);
+                let blades = chunk.grass[tier].get_or_init(|| Arc::new(l.grass(grid, c, tier)));
+                if !blades.is_empty() {
+                    out.push(crate::render_earthwork::Chunk {
+                        key: (1 << 59) | ((s as u64) << 32) | c as u64,
+                        revision: chunk.revision * 2 + tier as u64,
+                        level: tier,
+                        centre: chunk.centre,
+                        vertices: blades.clone(),
+                    });
+                }
+            }
             let level = if distance < near {
                 0
             } else {

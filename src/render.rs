@@ -1850,6 +1850,12 @@ impl Renderer {
             )
         };
         let grass = scene.meshes.planet_grass.as_ref();
+        // Local ground cover shares one wind sample per view. The sky only uses xyz.
+        let mut breeze = Vec3::ZERO;
+        if !scene.earthwork.is_empty() && let Some(source) = &scene.meshes.wind {
+            let velocity = source.field.at_time(source.time).sample(Vec3::from(camera.position).as_dvec3());
+            breeze = Vec3::new(velocity.x as f32, source.time as f32, velocity.z as f32);
+        }
         self.queue.write_buffer(
             &self.uniform,
             0,
@@ -1883,9 +1889,9 @@ impl Renderer {
                         a.sun_strength,
                     ]
                 }),
-                atmosphere_right: right.extend(0.).to_array(),
-                atmosphere_up: up.extend(0.).to_array(),
-                atmosphere_forward: forward.extend(0.).to_array(),
+                atmosphere_right: right.extend(breeze.x).to_array(),
+                atmosphere_up: up.extend(breeze.y).to_array(),
+                atmosphere_forward: forward.extend(breeze.z).to_array(),
                 atmosphere_sky: atmosphere.and_then(|a| a.layers).map_or([0.; 4], |l| {
                     [l.sky_color[0], l.sky_color[1], l.sky_color[2], 1.]
                 }),

@@ -18,6 +18,7 @@ use std::sync::Arc;
 mod blade;
 pub use blade::Blade;
 pub mod drawn;
+pub mod landscape;
 pub mod loose;
 pub mod mirror;
 pub mod water;
@@ -317,6 +318,8 @@ impl Surface {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Site {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub landscape: Option<landscape::Landscape>,
     pub id: String,
     /// Corner of the grid at the floor: columns go +X and +Z from here.
     pub origin: [f32; 3],
@@ -387,6 +390,9 @@ impl Document {
     }
     /// Lowest scene version that holds what this document uses.
     pub fn scene_version(&self) -> u32 {
+        if self.sites.iter().any(|s| s.landscape.is_some()) {
+            return 161;
+        }
         let watered = self.water.is_some() || self.sites.iter().any(|s| !s.water.is_empty());
         if self.tools.iter().any(|t| t.blade.is_some())
             || self.materials.iter().any(|m| m.cohesion.is_some())
@@ -598,6 +604,9 @@ impl Document {
             }
         }
         for (i, s) in self.sites.iter().enumerate() {
+            if let Some(l) = &s.landscape {
+                l.validate(self, version)?;
+            }
             if !valid_id(&s.id) || self.sites[..i].iter().any(|o| o.id == s.id) {
                 return Err(invalid(format!(
                     "Site ID `{}` is invalid or repeated",
@@ -1298,6 +1307,8 @@ impl Column {
 /// One site's columns at run time.
 #[derive(Clone)]
 pub struct Grid {
+    backdrop: std::sync::OnceLock<crate::render_earthwork::Chunk>,
+    sod: Option<(usize, usize)>,
     pub origin: Vec3,
     pub cell: f32,
     pub nx: usize,
@@ -1355,6 +1366,8 @@ impl Grid {
             }
         }
         Ok(Self {
+            backdrop: Default::default(),
+            sod: site.landscape.as_ref().map(|l| (document.material(&l.turf).unwrap(), document.material(&l.soil).unwrap())),
             origin: Vec3::from(site.origin),
             cell: site.cell_size,
             nx,
@@ -1543,6 +1556,16 @@ impl Grid {
             room / area,
         );
         if removed > 0. {
+            // A cut severs the roots. Return bare soil to the tool, and
+            // strip any remaining cap in the worked column only.
+            if let Some((sod, soil)) = self.sod {
+                cut[soil] += cut[sod];
+                cut[sod] = 0.;
+                if let Some(top) = self.columns[index].layers.last_mut()
+                    && top.material as usize == sod {
+                    top.material = soil as u8;
+                }
+            }
             for (o, c) in out.iter_mut().zip(cut) {
                 *o += c * area;
             }
@@ -2138,7 +2161,11 @@ fn relax(grid: &mut Grid, index: usize, slopes: &[f32], retained: &mut Vec<usize
     // They may have already been visited in this batch.
     grid.wake_around(index);
     for &(n, e) in &excess[..count] {
-        grid.columns[n].add(top.material, amount * e / total);
+        let moved = match grid.sod {
+            Some((sod, soil)) if sod == top.material as usize => soil as u8,
+            _ => top.material,
+        };
+        grid.columns[n].add(moved, amount * e / total);
         grid.touch(n);
     }
 }
