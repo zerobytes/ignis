@@ -1,6 +1,6 @@
 # Procedural anatomy
 
-See [upper-body muscle authoring](anatomy-muscles.md) for the additional `anatomy.muscles` tool.
+See [humanoid muscle authoring](anatomy-muscles.md) for the additional `anatomy.muscles` tool.
 
 The core generator builds articulated **skeletal studies**. It covers a
 humanoid and a digitigrade canid, optional paired wings, an optional vertebral
@@ -87,7 +87,7 @@ source and recipes usable.
 - `motion` works in body units with a supplied ground function. It has
   no dependency on engine actor state. General physics supplies the fixed
   collider probe.
-- `muscle` compiles upper-body paths, profiles and section changes around
+- `muscle` compiles humanoid paths, profiles and section changes around
   the humanoid pivots. Its `bake` module and the shared `adapter` convert
   the studies to native mesh, rig, track and instance data. No new scene
   format or external package is needed.

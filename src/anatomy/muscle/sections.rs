@@ -151,7 +151,8 @@ impl Bundle {
             let exponent = match self.form {
                 Form::Fusiform => 0.87,
                 Form::Convergent => 0.54,
-                Form::Parallel => 0.33,
+                Form::Parallel | Form::Segmented => 0.33,
+                Form::Tendon => 0.19,
                 Form::Pennate => 0.62,
             };
             let taper = (1. - x * x).max(0.).powf(exponent);
@@ -162,7 +163,13 @@ impl Bundle {
                 Form::Pennate => profile * (1.13 - 0.30 * t),
                 _ => profile,
             };
-            let depth = profile * (1. + drive * 0.20 * free[i] * taper);
+            // Three tendinous intersections on a continuous abdominal strip.
+            let groove = match (self.form, i) {
+                (Form::Segmented, 5 | 8 | 11) => 0.58,
+                _ => 1.,
+            };
+            let wide = wide * (0.83 + 0.17 * groove);
+            let depth = profile * (1. + drive * 0.20 * free[i] * taper) * groove;
             rings[i].u = width * (self.radii[0] * wide);
             rings[i].v = tangent.cross(width) * (self.radii[1] * depth);
             let area = PI * rings[i].u.cross(rings[i].v).length();

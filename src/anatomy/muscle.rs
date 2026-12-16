@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 mod atlas;
 mod bake;
+mod body;
 mod contact;
 mod sections;
 
@@ -72,16 +73,58 @@ struct Pose {
     /// Rotation of the hand about the forearm, in degrees.
     #[schemars(range(min=-80,max=80))]
     roll: f32,
+    /// Full atlas. Trunk flexion at the lumbar spine.
+    #[schemars(range(min=-12,max=20))]
+    spine: f32,
+    /// Full atlas. Hip flexion.
+    #[schemars(range(min=-15,max=65))]
+    hip: f32,
+    /// Full atlas. Knee flexion.
+    #[schemars(range(min = 0, max = 100))]
+    knee: f32,
+    /// Full atlas. Ankle dorsiflexion.
+    #[schemars(range(min=-30,max=25))]
+    ankle: f32,
+    /// Full atlas. Toe extension.
+    #[schemars(range(min=-10,max=35))]
+    toes: f32,
+    /// Full atlas. Finger flexion.
+    #[schemars(range(min = 0, max = 48))]
+    grip: f32,
+    /// Full atlas. Neck flexion.
+    #[schemars(range(min=-15,max=20))]
+    nod: f32,
+    /// Full atlas. Jaw opening.
+    #[schemars(range(min = 0, max = 20))]
+    jaw: f32,
 }
 
 impl Pose {
-    fn validate(self) -> Result<()> {
+    fn validate(self, full: bool) -> Result<()> {
+        if !full
+            && [
+                self.spine, self.hip, self.knee, self.ankle, self.toes, self.grip, self.nod,
+                self.jaw,
+            ]
+            .iter()
+            .any(|&v| v != 0.)
+        {
+            return Err(invalid("Body pose controls require full_body"));
+        }
         for (name, v, min, max) in [
             ("raise", self.raise, 0., 105.),
             ("forward", self.forward, -20., 90.),
             ("twist", self.twist, -60., 60.),
             ("curl", self.curl, -15., 110.),
             ("roll", self.roll, -80., 80.),
+            ("spine", self.spine, -12., 20.),
+            ("hip", self.hip, -15., 65.),
+            ("knee", self.knee, 0., 100.),
+            ("ankle", self.ankle, -30., 25.),
+            ("toes", self.toes, -10., 35.),
+            ("grip", self.grip, 0., 48.),
+            ("nod", self.nod, -15., 20.),
+            ("jaw", self.jaw, 0., 20.),
         ] {
             if !(min..=max).contains(&v) {
                 return Err(invalid(format!("{name} outside {min}..{max} degrees")));
@@ -97,6 +140,14 @@ impl Pose {
             twist: mix(self.twist, b.twist),
             curl: mix(self.curl, b.curl),
             roll: mix(self.roll, b.roll),
+            spine: mix(self.spine, b.spine),
+            hip: mix(self.hip, b.hip),
+            knee: mix(self.knee, b.knee),
+            ankle: mix(self.ankle, b.ankle),
+            toes: mix(self.toes, b.toes),
+            grip: mix(self.grip, b.grip),
+            nod: mix(self.nod, b.nod),
+            jaw: mix(self.jaw, b.jaw),
         }
     }
 }
@@ -162,6 +213,8 @@ impl Edit {
 #[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, default)]
 struct Settings {
+    /// Extend the upper atlas through the pelvis, legs, feet, hands and face.
+    full_body: bool,
     /// Strength of neighbouring muscle contact. Zero keeps independent paths.
     #[schemars(range(min = 0, max = 1))]
     contact: f32,
@@ -175,7 +228,7 @@ struct Settings {
     side: Side,
     /// Global volume multiplier, 0.5..1.75.
     volume: Option<f32>,
-    /// thorax, shoulder, arm or forearm. Multipliers 0.5..1.75.
+    /// Bundle regions from the measurements report. Multipliers 0.5..1.75.
     regions: BTreeMap<String, f32>,
     /// Values keyed by full bundle id including side, e.g. biceps_long_left.
     edits: BTreeMap<String, Edit>,
@@ -196,9 +249,9 @@ impl Settings {
         {
             return Err(invalid("Contact must be in 0..1"));
         }
-        self.pose.validate()?;
+        self.pose.validate(self.full_body)?;
         if let Some(p) = self.animate_to {
-            p.validate()?;
+            p.validate(self.full_body)?;
         }
         let volume = self.volume.unwrap_or(1.);
         if !(0.5..=1.75).contains(&volume) {
@@ -243,6 +296,8 @@ enum Form {
     Parallel,
     Convergent,
     Pennate,
+    Segmented,
+    Tendon,
 }
 
 struct Bundle {
@@ -266,8 +321,12 @@ struct Sample {
 }
 
 impl Body {
-    fn pose_sample(&self, pose: Pose, side: Side) -> Sample {
+    fn pose_sample(&self, pose: Pose, settings: &Settings) -> Sample {
         let mut rotations = vec![];
+        let side = settings.side;
+        if settings.full_body {
+            self.pose_body(pose, side, &mut rotations);
+        }
         for &Arm {
             upper,
             lower,

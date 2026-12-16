@@ -1,10 +1,11 @@
-# Upper-body muscle authoring
+# Humanoid muscle authoring
 
-[Procedural anatomy](anatomy.md) now exposes an independent upper-body
+[Procedural anatomy](anatomy.md) now exposes an independent muscle
 study through the native MCP tool `anatomy.muscles`. It takes a version 1
-humanoid recipe, including optional wings and tail. The atlas covers the
-neck, upper torso, shoulder, arm and forearm. The appendages and lower body stay
-skeletal. All inputs are local numbers and named controls.
+humanoid recipe, including optional wings and tail. The default atlas covers the
+neck, upper torso, shoulder, arm and forearm. An optional [full humanoid
+atlas](#full-humanoid-atlas) extends through the head, trunk, lower body,
+hands and feet. Wings and tail stay skeletal. All inputs are local numbers and named controls.
 
 ## Agent workflow
 
@@ -44,6 +45,9 @@ These bounded artistic controls are independent of the walking solver.
 | build | reduced, lean, standard (default), athletic, powerful, bodybuilder |
 | volume | Global volume multiplier from 0.5 to 1.75 |
 | regions | Per-region multipliers from 0.5 to 1.75 keyed by thorax (includes the neck), shoulder, arm and forearm |
+| full_body | Include the extended humanoid atlas (default false) |
+| bone_contact | Response to posed skeleton surfaces from 0 (default) to 1 |
+| tendon_glide | Free tendon routing from 0 (default) to 1 |
 | contact | Neighbour contact strength from 0 (default) to 1 |
 | only | List of bundle names to isolate, empty includes all selected bundles |
 | edits | Per-bundle controls keyed by name including the side suffix |
@@ -87,7 +91,7 @@ bind and local anchor coordinates after those edits.
 ## Geometry and motion
 
 The atlas identifies individual heads, subdivisions and grouped compartments
-separately. Each side has 38 bundles including three portions of the
+separately. The upper atlas on each side has 38 bundles including three portions of the
 pectoralis major, three portions of the deltoid, four rotator cuff muscles,
 two heads of the biceps and three heads of the triceps. Bundle counts are not counts of distinct anatomical muscles.
 Each path has an origin, two routing controls and an insertion in bone
@@ -177,7 +181,7 @@ Each ring gets three control points enclosing its ellipse. Barycentric
 weights express any ring vertex using those points. Their translations
 reproduce section rotation, motion and expansion at the sampled keys using
 ordinary Ignis skinning. The bake groups at most five bundles per rig
-(255 controls). Controls are distinct from anatomical joints. Skeleton
+(255 controls). Controls are distinct from anatomical joints. In upper-body mode, skeleton
 and attachment keys follow every tick. Interior sections use five-tick
 spacing with independent paths. Contact uses six-tick spacing to keep a
 bilateral study within the scene key budget even when neighbours begin
@@ -190,7 +194,7 @@ This is an authoring study. The new shoulder and elbow landmarks are
 specific to this tool. The original skeleton and walk remain available
 through `anatomy.compile`. Current limits include approximate insertions,
 possible interpenetration and exposed bone, simplified shoulder motion,
-no exact surface or bone collision, no physical force feedback, and no animation
+no continuous collision guarantee, no physical force feedback, and no animation
 retargeting of arbitrary gameplay poses. This representation has a high
 key and mesh cost. Production character LOD and live deformation need
 separate work.
@@ -221,3 +225,41 @@ already includes any neighbour relaxation. Keep the set of active
 stations fixed when comparing. Pair scores reflect the final pose and may
 increase as bone displaces tissue. Pinned ends, narrow features between
 sections, competing contacts and the shift limit can leave intersections.
+
+### Full humanoid atlas
+
+Use [the full-body recipe](../examples/anatomy-body.json) to opt into
+`settings.full_body`. The default upper atlas and its original names stay
+available. Use `detailed` to discover regions for volume control and named
+bundles for isolation. New regions are abdomen, lumbar, pelvis, thigh, leg,
+foot, hand, neck and face. The original neck columns retain their thorax
+region. The atlas includes grouped structures and tendon bands. Its counts
+describe geometry, with no claim of an exhaustive anatomical inventory.
+
+| Added pose control | Range in degrees |
+| --- | --- |
+| spine | −12…20 lumbar flexion |
+| hip | −15…65 |
+| knee | 0…100 |
+| ankle | −30…25 dorsiflexion |
+| toes | −10…35 extension |
+| grip | 0…48 coupled finger flexion |
+| nod | −15…20 neck flexion |
+| jaw | 0…20 opening |
+
+These controls are shared by the selected sides. Spine, neck and jaw are
+axial. Use a single side to inspect a limb independently. The sacrum stays
+fixed, so a knee bend can lift the feet. Poses do not solve ground contact,
+balance, or skeletal self-collision. Extreme combined poses may be rejected.
+Use `anatomy.compile` for the separate terrain-aware skeleton walk.
+
+In full-body mode, four bundles share each rig. Joint carriers transmit
+the rigid motion, and the three section controls store residual motion in
+their local frame. Submicrometre numerical noise may collapse to one key.
+Full-body clips keep the start, peak and return controls. The report shows
+the total `animation_keys` and applied `control_tolerance_mm`. Linear
+track reduction starts at 0.12 mm for attachment controls and 0.38 mm for
+interior controls. If necessary, both limits rise together to at most
+six times these values. Each candidate uses the original samples. These bounds apply
+to the sampled keys only. Broad compound motion can still exceed the
+scene's key limit. Isolate a side or request a smaller motion in that case.
