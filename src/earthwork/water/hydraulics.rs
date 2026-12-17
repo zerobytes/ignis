@@ -139,7 +139,7 @@ pub fn discharge(g: &Grid, axis: Axis, face: usize, start: usize, end: usize) ->
 #[derive(Clone, Debug, Default, Serialize)]
 pub(crate) struct Balance {
     before_m3: f64,
-    sources_m3: f64,
+    pub(crate) sources_m3: f64,
     drains_m3: f64,
     pub(super) evaporation_m3: f64,
     pub(super) boundary_m3: f64,

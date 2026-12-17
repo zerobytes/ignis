@@ -12,6 +12,13 @@ impl Engine {
                 &self.scene.botany,
                 frame.camera.position,
             );
+            frame.meshes.mist.weather = self.scene.earthwork.weather.as_ref()
+                .filter(|w| w.drive_mist)
+                .map(|w| [
+                    w.humidity as f32,
+                    w.air(self.simulation.tick as f64 / 60., 0.).clamp(-60., 65.) as f32,
+                    w.cooling_c_per_km as f32,
+                ]);
         }
     }
     /// Wind arrows over the ground around the camera's target (debug view).

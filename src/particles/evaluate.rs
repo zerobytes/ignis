@@ -50,6 +50,7 @@ pub struct Frame {
     pub samples: Vec<Sample>,
     pub materials: Vec<Material>,
     pub stats: Stats,
+    pub(crate) weather_start: Option<usize>,
     births: Vec<Birth>,
     compiled: Vec<Coefficients>,
 }
@@ -255,7 +256,14 @@ impl Frame {
     pub(crate) fn cache_key(&self) -> Option<(&Arc<Document>, u64)> {
         Some((self.document.as_ref()?, self.tick?))
     }
+    pub(crate) fn start_weather(&mut self) -> u32 {
+        let slot = self.materials.len() as u32;
+        self.weather_start = Some(self.samples.len());
+        self.materials.push(super::default_material());
+        slot
+    }
     pub fn clear(&mut self) {
+        self.weather_start = None;
         self.document = None;
         self.tick = None;
         self.wind = None;
@@ -274,6 +282,10 @@ impl Frame {
         tick: u64,
         wind: Option<&crate::wind::grid::Source>,
     ) {
+        if let Some(start) = self.weather_start.take() {
+            self.samples.truncate(start);
+            self.materials.pop();
+        }
         let wind_key = wind.map(|w| Arc::as_ptr(&w.field) as usize);
         if self.tick == Some(tick)
             && self.wind == wind_key

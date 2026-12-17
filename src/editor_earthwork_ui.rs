@@ -111,6 +111,13 @@ pub(super) fn show(
                     }
                 }
                 ui.small(line);
+                if let Some(report) = site.get("weather").filter(|v| !v.is_null()) {
+                    let l = |k: &str| report[k].as_f64().unwrap_or_default() * 1000.;
+                    ui.small(format!("Chuva {:.2} L  ·  neve atual {:.2} L equivalentes  ·  degelo {:.2} L",
+                        l("rain_m3"), l("snow_swe_m3"), l("melted_m3")));
+                    ui.small(format!("Copas {:.2} L  ·  solo {:.2} L  ·  entregue à água {:.2} L  ·  saldo {:.6} L",
+                        l("canopy_m3"), l("soil_m3"), l("to_water_m3"), l("residual_m3")));
+                }
                 if !water.is_null() {
                     if let Some(grid) = service.engine.simulation.earthwork.grids.get(index) {
                         ui.push_id(("water_gauge",index), |ui| {
@@ -178,6 +185,42 @@ pub(super) fn show(
                 ));
             }
             ui.separator();
+            if !draft.is_null() {
+                ui.collapsing("Clima · chuva e neve", |ui| {
+                    ui.small("Ajuste o evento e use Aplicar (regenera) abaixo. O relógio começa no início da cena.");
+                    let mut enabled = !draft["weather"].is_null();
+                    if ui.checkbox(&mut enabled, "Ativar precipitação").changed() {
+                        if enabled {
+                            draft["weather"] = json!(crate::earthwork::weather::Weather {
+                                visual_only: draft["water"].is_null() || draft["water"]["visual_only"] == true,
+                                ..Default::default()
+                            });
+                        } else if let Some(obj) = draft.as_object_mut() {
+                            obj.remove("weather");
+                        }
+                    }
+                    if let Some(weather) = draft.get_mut("weather").and_then(Value::as_object_mut) {
+                        for (key, label, default, limits) in [
+                            ("intensity_mm_h", "mm/h", 12., 0.0..=1000.),
+                            ("duration_s", "Duração (s)", 1800., 0.01..=86400.),
+                            ("air_c", "Ar (°C)", 12., -100.0..=100.),
+                            ("surface_offset_c", "Diferença no solo (°C)", 0., -100.0..=100.),
+                            ("humidity", "Umidade relativa", 0.85, 0.0..=1.),
+                        ] {
+                            let mut value = weather.get(key).and_then(Value::as_f64).unwrap_or(default);
+                            if ui.add(egui::Slider::new(&mut value, limits).text(label)).changed() {
+                                weather.insert(key.into(), json!(value));
+                            }
+                        }
+                        for (key, label) in [("visual_only", "Apenas visual"), ("drive_mist", "Usar o clima na neblina")] {
+                            let mut v = weather.get(key).and_then(Value::as_bool).unwrap_or_default();
+                            if ui.checkbox(&mut v, label).changed() {
+                                weather.insert(key.into(), json!(v));
+                            }
+                        }
+                    }
+                });
+            }
             ui.heading("Documento");
             if draft.is_null() {
                 ui.label("A cena não tem terreno escavável.");

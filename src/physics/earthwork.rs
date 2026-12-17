@@ -422,6 +422,11 @@ impl Simulation {
         self.earthwork.settled = settled;
         self.rebuild_earthwork(self.earthwork.document.chunk_budget as usize);
         let document = &self.earthwork.document;
+        if let Some(w) = document.weather.as_ref().filter(|w| w.visual_only) {
+            for grid in &mut self.earthwork.grids {
+                e::weather::step(grid, w, self.tick, &self.wind.field, false);
+            }
+        }
         if let Some(water) = document.simulated_water() {
             if water.metering {
                 for grid in &mut self.earthwork.grids { grid.begin_balance(); }
@@ -440,6 +445,17 @@ impl Simulation {
                 }
             }
             for (i,site) in document.sites.iter().enumerate() {
+                if let Some(w) = document.weather.as_ref().filter(|w| !w.visual_only) {
+                    let grid = &mut self.earthwork.grids[i];
+                    e::weather::step(grid, w, self.tick, &self.wind.field, water.evaporation_mm_h > 0.);
+                    if let Some(state) = &mut grid.weather {
+                        for chunk in state.take_dirty() {
+                            let mesh = &mut self.earthwork.meshes[i][chunk];
+                            mesh.revision = e::drawn::next_revision();
+                            mesh.levels = Default::default();
+                        }
+                    }
+                }
                 if !water.displacers.is_empty() {
                     let shapes: Vec<_> = water.displacers.iter().filter(|d| d.site == site.id)
                         .filter_map(|d| {
@@ -1218,7 +1234,9 @@ impl Simulation {
             .flat_map(|t| &t.wet)
             .map(|w| f64::from(w.pore))
             .sum();
-        let total = surface + water + pore + carried;
+        let weather: f64 = r.grids.iter().filter_map(|g|
+            g.weather.as_ref().map(|w| w.storage(g.cell).iter().sum::<f64>())).sum();
+        let total = surface + water + pore + carried + weather;
         let density = r
             .document
             .water
@@ -1227,7 +1245,7 @@ impl Simulation {
         json!({
             "materials": solids, "dry_mass_kg": dry_mass,
             "water": {"surface_m3": surface, "grains_m3": water, "pore_m3": pore,
-                "tools_pore_m3": carried, "total_m3": total, "mass_kg": total * f64::from(density)}
+                "tools_pore_m3": carried, "weather_m3": weather, "total_m3": total, "mass_kg": total * f64::from(density)}
         })
     }
 
@@ -1266,6 +1284,7 @@ impl Simulation {
                 "water_mode": match &r.document.water {
                     None => "off", Some(w) if w.visual_only => "visual", _ => "simulated",
                 },
+                "weather": g.weather.as_ref().map(|w| w.inspect(g.cell)),
                 "water_field_bytes": g.water.storage_bytes(),
                 "erosion_field_bytes": g.water.erosion_bytes(),
                 "water": r.document.simulated_water().is_some().then(|| json!({
@@ -1344,6 +1363,10 @@ impl Simulation {
                     let at = e::water::at(g, glam::Vec3::new(x,0.,z));
                     out["surface_y_m"] = json!(at.map(|(y,_,_)| y));
                     out["flow_m_s"] = json!(at.map_or([0.;3], |(_,_,v)| v.to_array()));
+                }
+                if let (Some(w), Some(config), Some(c)) =
+                    (&g.weather, &r.document.weather, g.column_at(x, z)) {
+                    out["weather"] = w.sample(config, self.tick, g, c);
                 }
                 if let Some(c) = g.column_at(x, z).filter(|_| r.document.loose.is_some()) {
                     out["moisture"] = json!(g.moisture[c]);

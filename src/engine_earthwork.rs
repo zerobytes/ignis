@@ -8,6 +8,29 @@ impl Engine {
     pub(crate) fn earthwork_command(&mut self, operation: &Op) -> Result<Value> {
         match operation {
             Op::Inspect => Ok(self.inspect_earthwork()),
+            Op::InspectWeather => {
+                let r = &self.simulation.earthwork;
+                Ok(
+                    json!({"tick": self.simulation.tick, "weather": r.document.weather,
+                    "sites": r.grids.iter().zip(&r.document.sites).filter_map(|(g,site)|
+                        g.weather.as_ref().map(|w| json!({"site":site.id, "balance":w.inspect(g.cell),
+                            "surface_m3":e::water::volume(g), "step_ms":g.water.step_ms}))).collect::<Vec<_>>()}),
+                )
+            }
+            Op::SetWeather { weather } => {
+                if self.playing || self.planet_active() || self.simulation.tick != 0 {
+                    return Err(invalid(
+                        "Edit weather in an offline scene paused at tick zero",
+                    ));
+                }
+                let mut document = (*self.scene.earthwork).clone();
+                document.weather = weather.clone();
+                document.validate(self.scene.version.max(document.scene_version()))?;
+                self.apply_edits(std::iter::once(SceneEdit::SetEarthwork {
+                    document: std::sync::Arc::new(document),
+                }))?;
+                self.earthwork_command(&Op::InspectWeather)
+            }
             Op::Replace { document } => {
                 if self.playing || self.planet_active() {
                     return Err(invalid(
@@ -78,6 +101,11 @@ impl Engine {
                 Ok(out)
             }
             Op::Bake => {
+                if self.scene.earthwork.weather.is_some() && self.simulation.tick > 0 {
+                    return Err(invalid(
+                        "Use a portable save to keep running weather and its inventory",
+                    ));
+                }
                 if self.playing || self.planet_active() {
                     return Err(invalid("Pause the ordinary scene before baking earthwork"));
                 }

@@ -22,6 +22,7 @@ pub mod landscape;
 pub mod loose;
 pub mod mirror;
 pub mod water;
+pub mod weather;
 
 pub const SCENE_VERSION: u32 = 145;
 /// Scenes with water on earthwork sites.
@@ -75,6 +76,8 @@ pub struct Document {
     /// Shallow water over the sites; none keeps them dry.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub water: Option<water::Water>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weather: Option<weather::Weather>,
     /// Shapes carried by bodies that work the ground as the bodies move:
     /// buckets, blades, shovels, ploughs.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -396,6 +399,9 @@ impl Document {
     }
     /// Lowest scene version that holds what this document uses.
     pub fn scene_version(&self) -> u32 {
+        if self.weather.is_some() {
+            return weather::VERSION;
+        }
         if self.water.as_ref().is_some_and(water::Water::uses_hydraulics) {
             return water::HYDRAULICS_VERSION;
         }
@@ -431,6 +437,9 @@ impl Document {
     }
 
     pub fn validate(&self, version: u32) -> Result<()> {
+        if let Some(w) = &self.weather {
+            w.validate(self, version)?;
+        }
         if self.is_empty() {
             return Ok(());
         }
@@ -1181,6 +1190,10 @@ pub enum Operation {
     Inspect,
     /// Paused scene: replaces the document and regenerates every site.
     Replace { document: Arc<Document> },
+    /// Set the weather before starting the scene. Null clears it.
+    SetWeather { weather: Option<weather::Weather> },
+    /// Compact live inventory without a copy of the site document.
+    InspectWeather,
     /// Applies tools in order. Before the scene runs (paused at tick 0), the
     /// result is stored in the scene (undoable); once it has run, playing or
     /// paused, it is runtime state until `bake`.
@@ -1352,6 +1365,7 @@ pub struct Grid {
     pub chunks_x: usize,
     pub chunks_z: usize,
     pub water: water::Field,
+    pub(crate) weather: Option<weather::State>,
     /// How wet the ground is per column, 0 (dry) .. 1 (soaked: under
     /// water). Kept with `loose`: see [`loose::soak`].
     pub moisture: Vec<f32>,
@@ -1412,6 +1426,8 @@ impl Grid {
                 Some(w) => water::Field::configured(site, nx, nz, chunks_x * chunks_z, w)?,
                 None => Default::default(),
             },
+            weather: document.weather.as_ref().and_then(|w|
+                weather::State::new(w, document, site, nx * nz, chunks_x * chunks_z)),
             moisture: vec![0.; nx * nz],
         })
     }
@@ -2279,6 +2295,8 @@ pub struct GridState {
     stale: Vec<u32>,
     settling: Vec<u32>,
     water: water::FieldState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    weather: Option<weather::State>,
     /// "cx,cz" → moisture per column (f32, base64), chunks with any.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     moisture: BTreeMap<String, String>,
@@ -2343,6 +2361,7 @@ impl Grid {
             stale: flags(&self.stale),
             settling: self.active.clone(),
             water: water::state(self),
+            weather: self.weather.clone(),
             moisture,
         }
     }
@@ -2399,6 +2418,11 @@ impl Grid {
                     self.moisture[k * self.nx + i] = it.next().unwrap();
                 }
             }
+        }
+        match (&mut self.weather, state.weather) {
+            (Some(w), Some(saved)) => w.restore(saved)?,
+            (None, None) => {}
+            _ => return Err(invalid("Weather state does not match site")),
         }
         water::restore(self, state.water, materials)
     }
@@ -2515,6 +2539,9 @@ pub fn chunk_vertices(
                 // Wet ground is darker.
                 let wet = 1. - 0.45 * grid.moisture[grid.index(i, k)];
                 v.color = v.color.map(|c| c * wet);
+                if let Some(w) = &grid.weather {
+                    w.tint(grid.index(i, k), &mut v.color);
+                }
                 out.push(v);
             }
         }

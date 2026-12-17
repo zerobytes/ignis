@@ -606,6 +606,7 @@ impl Service {
                 || (self.network_host.is_some()
                     && match **operation {
                         crate::earthwork::Operation::Replace { .. }
+                        | crate::earthwork::Operation::SetWeather { .. }
                         | crate::earthwork::Operation::Bake => true,
                         crate::earthwork::Operation::Act { .. } => !self.engine.playing,
                         _ => false,

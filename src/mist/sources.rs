@@ -11,6 +11,7 @@ pub(super) const PATH: usize = 13;
 pub(crate) struct Frame {
     pub(super) doc: Option<Arc<Document>>,
     pub(super) tick: u64,
+    pub(crate) weather: Option<[f32; 3]>,
     revision: u64,
     trees: HashMap<(i32, i32), Vec<Vec3>>,
     pub(super) map: Arc<Vec<[f32; 4]>>,
@@ -24,6 +25,7 @@ impl Frame {
     pub(crate) fn inherit(&mut self, source: &Self) {
         self.doc.clone_from(&source.doc);
         self.tick = source.tick;
+        self.weather = source.weather;
         self.wet = source.wet;
         self.map_id = source.map_id;
         self.placement = source.placement;

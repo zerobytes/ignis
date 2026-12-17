@@ -30,36 +30,39 @@ impl Gpu {
             step_mode: wgpu::VertexStepMode::Instance,
             attributes: &attributes,
         }];
-        let pipeline = crate::render_pipelines::render(device, &wgpu::RenderPipelineDescriptor {
-            label: Some("instanced particle sprites"),
-            layout: Some(layout),
-            vertex: wgpu::VertexState {
-                module: shader,
-                entry_point: Some("vs_particle"),
-                compilation_options: Default::default(),
-                buffers: &buffers,
+        let pipeline = crate::render_pipelines::render(
+            device,
+            &wgpu::RenderPipelineDescriptor {
+                label: Some("instanced particle sprites"),
+                layout: Some(layout),
+                vertex: wgpu::VertexState {
+                    module: shader,
+                    entry_point: Some("vs_particle"),
+                    compilation_options: Default::default(),
+                    buffers: &buffers,
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: shader,
+                    entry_point: Some("fs_particle"),
+                    compilation_options: Default::default(),
+                    targets: &crate::render_transparency::targets(),
+                }),
+                primitive: wgpu::PrimitiveState {
+                    cull_mode: None,
+                    ..Default::default()
+                },
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: wgpu::TextureFormat::Depth32Float,
+                    depth_write_enabled: false,
+                    depth_compare: wgpu::CompareFunction::Less,
+                    stencil: Default::default(),
+                    bias: Default::default(),
+                }),
+                multisample: Default::default(),
+                multiview: None,
+                cache: None,
             },
-            fragment: Some(wgpu::FragmentState {
-                module: shader,
-                entry_point: Some("fs_particle"),
-                compilation_options: Default::default(),
-                targets: &crate::render_transparency::targets(),
-            }),
-            primitive: wgpu::PrimitiveState {
-                cull_mode: None,
-                ..Default::default()
-            },
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: wgpu::TextureFormat::Depth32Float,
-                depth_write_enabled: false,
-                depth_compare: wgpu::CompareFunction::Less,
-                stencil: Default::default(),
-                bias: Default::default(),
-            }),
-            multisample: Default::default(),
-            multiview: None,
-            cache: None,
-        });
+        );
         Self {
             pipeline,
             buffer: None,
@@ -96,10 +99,11 @@ impl Gpu {
             self.key = None;
             return;
         };
-        if self
-            .key
-            .as_ref()
-            .is_some_and(|(d, t, b)| Arc::ptr_eq(d, doc) && *t == tick && *b == base)
+        if frame.weather_start.is_none()
+            && self
+                .key
+                .as_ref()
+                .is_some_and(|(d, t, b)| Arc::ptr_eq(d, doc) && *t == tick && *b == base)
         {
             return;
         }
@@ -128,7 +132,10 @@ impl Gpu {
             );
             self.uploads += 1;
         }
-        self.key = Some((doc.clone(), tick, base));
+        self.key = frame
+            .weather_start
+            .is_none()
+            .then(|| (doc.clone(), tick, base));
     }
     pub fn draw<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>) {
         if !self.staging.is_empty() {

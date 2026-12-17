@@ -29,6 +29,7 @@ and a proposed path to continuous earthmoving.
 | `absorb_budget` | Stones absorbed per tick at most (default 256) |
 | `max_moving_stones` | Moving stones over sites allowed before the slowest near the ground become ground |
 | `water` | Shallow water over the sites (scene version 146); absent keeps them dry. See [Water](#water) |
+| `weather` | Optional local rain, snow, interception, infiltration and meltwater (scene 164). See [Local weather](weather.md). |
 | `tools[]` | Shapes carried by bodies that work the ground as they move. See [Tools](#tools) |
 | `loose` | Loose material (scene 158): what is lifted becomes grains of soil and water. See [Loose material](#loose-material) |
 
@@ -53,7 +54,9 @@ layers. Use matching builds for multiplayer and saves of these sites.
 | `inspect` | Sites, chunk counts, volumes per material, last tick's settle and rebuild counts, absorbed stones, the document |
 | `replace` | New document (paused). Generated ground comes from the layer recipes; edited chunks from `chunks` |
 | `act` | Up to 64 actions, all validated before any is applied |
-| `sample` | Up to 1024 `[x, z]` points: height, top material, slope; water depth with `water`, ground moisture with `loose` |
+| `sample` | Up to 1024 `[x, z]` points with height, top material and slope, plus water depth, ground moisture and weather when configured |
+| `set_weather` | Set the site's event before play or clear it with `weather: null` |
+| `inspect_weather` | Weather settings, current stores, wind, cumulative delivery, balance error and batch time |
 | `bake` | Paused, stores the runtime ground and water (as left by play) into the scene document |
 
 Actions, each with an optional `site` (default: the site under the shape):
@@ -101,9 +104,9 @@ state. The site display still rounds to litres. Expect floating-point drift.
   `total_m3` and `dry_mass_kg`. Compare the combined `inventory.dry_mass_kg`
   across fracture, where both material and volume can change.
 - `water` gives `surface_m3`, `grains_m3`, `pore_m3`, `tools_pore_m3`,
-  `total_m3` and `mass_kg`. Grain mass includes its actual pore water.
-  A held grain counts once. Ground moisture controls appearance and behaviour
-  and has no associated water volume in this model.
+  `weather_m3`, `total_m3` and `mass_kg`. Grain mass includes its actual pore water.
+  A held grain counts once. The loose ground moisture indicator controls
+  appearance and behaviour. Only the separate weather soil store holds volume.
 
 These totals cover the earthwork sites and their tools and grains. Rigid
 stones enter when absorbed. Account separately for authoring actions, open

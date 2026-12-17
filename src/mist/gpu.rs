@@ -331,7 +331,16 @@ impl Mist {
         let time = frame.tick as f64 / 60.;
         let wind = scene.meshes.wind.as_ref();
         let eye = Vec3::from(scene.camera.position);
-        let a = &doc.automatic;
+        let adjusted;
+        let a = if let Some([humidity, temperature_c, lapse_c_km]) = frame.weather {
+            adjusted = super::Climate {
+                humidity, temperature_c, lapse_c_km,
+                ..doc.automatic.clone()
+            };
+            &adjusted
+        } else {
+            &doc.automatic
+        };
         self.scratch.extend(
             doc.zones
                 .iter()
