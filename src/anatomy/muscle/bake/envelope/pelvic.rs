@@ -3,17 +3,10 @@
 use super::*;
 use sections::smooth;
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-enum Anatomy {
-    Penile,
-    Vulvar,
-}
-
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Pelvis {
-    anatomy: Anatomy,
+    anatomy: AdultAnatomy,
     /// External volume scale relative to the template, 0.75..1.25.
     #[schemars(range(min = 0.75, max = 1.25))]
     scale: Option<f32>,
@@ -56,14 +49,14 @@ impl Pelvis {
                     let mound = oval(vec3(0., 4., 5.), vec3(23., 21., 11.));
                     let union = super::contour::union;
                     let shape = match self.anatomy {
-                        Anatomy::Penile => {
+                        AdultAnatomy::Penile => {
                             let sac = oval(vec3(0., -28., 6.), vec3(14., 19., 14.));
                             let t = ((-p.y - 1.) / 42.).clamp(0., 1.);
                             let axis = vec3(0., -1. - t * 42., -5. - smooth(t) * 12.);
                             let shaft = 9.4 - (p - axis).length();
                             union(mound, union(sac, shaft, 3.), 4.)
                         }
-                        Anatomy::Vulvar => {
+                        AdultAnatomy::Vulvar => {
                             let mut q = p;
                             q.x = q.x.abs();
                             let t = ((-q.y - 5.) / 28.).clamp(0., 1.);

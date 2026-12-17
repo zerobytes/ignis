@@ -9,7 +9,13 @@ pub(super) struct Contact {
 }
 
 impl Contact {
-    pub fn new(grid: &Grid, body: &Body, sample: &Sample) -> Self {
+    pub fn new(
+        grid: &Grid,
+        body: &Body,
+        sample: &Sample,
+        pelvis: Option<&pelvic::Frame>,
+        field: &mut [f32],
+    ) -> Self {
         // Both thighs have the same hip flexion in this atlas. The plane
         // rotates with them. Keep the bony pubic arch on the pelvic side.
         let leg = &body.supports[0];
@@ -38,12 +44,16 @@ impl Contact {
                     .min(0.14 - lower.z.abs());
                 let gap = upper_gap.max(lower_gap);
                 let front = smooth((-row.z - 0.031) / 0.03);
-                if gap < -0.015 && (front == 0. || (hip.y - row.y).abs() > 0.085) {
+                let pelvic_row = pelvis.filter(|p| p.contains_row(row));
+                if pelvic_row.is_none()
+                    && gap < -0.015
+                    && (front == 0. || (hip.y - row.y).abs() > 0.085)
+                {
                     continue;
                 }
                 for x in 0..nx {
                     let lateral = (row.x + x as f32 * pitch).abs();
-                    if lateral > half * 1.65 {
+                    if lateral > half * 1.65 && pelvic_row.is_none() {
                         continue;
                     }
                     let limit = (1.12 * pitch - lateral).min(gap);
@@ -60,8 +70,23 @@ impl Contact {
                     } else {
                         1. - (0.31 * inguinal).max(0.60 * medial)
                     };
+                    let i = x + nx * (y + ny * z);
+                    if let Some(frame) = pelvic_row {
+                        let point = row + Vec3::X * (x as f32 * pitch);
+                        if let Some((d, bound, factor)) = frame.compose(
+                            point,
+                            pitch,
+                            field[i].max(limit / pitch),
+                            limit / pitch,
+                            gain,
+                        ) {
+                            field[i] = d;
+                            samples.push((i, bound, factor));
+                            continue;
+                        }
+                    }
                     if gain < 1. || limit > -2. * pitch {
-                        samples.push((x + nx * (y + ny * z), limit / pitch, gain));
+                        samples.push((i, limit / pitch, gain));
                     }
                 }
             }

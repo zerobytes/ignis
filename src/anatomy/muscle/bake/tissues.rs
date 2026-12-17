@@ -3,6 +3,7 @@
 mod composition;
 mod contact;
 mod grid;
+mod pelvic;
 mod surface;
 use self::grid::Grid;
 use super::*;
@@ -23,6 +24,8 @@ enum Layer {
 pub(super) struct Tissues {
     /// Outermost compartment to publish. All boundaries are cumulative.
     layer: Layer,
+    /// Adult external anatomy in the pelvic frame. Omit for a neutral study.
+    adult_pelvis: Option<pelvic::AdultPelvis>,
     /// Maximum local bridging of grooves. Millimetres at 1.8 m stature.
     #[schemars(range(min = 0, max = 14))]
     fill_mm: f32,
@@ -54,6 +57,7 @@ impl Default for Tissues {
     fn default() -> Self {
         Self {
             layer: Layer::default(),
+            adult_pelvis: None,
             fill_mm: 7.,
             fascia_mm: 1.6,
             deep_mm: None,
@@ -69,6 +73,9 @@ impl Default for Tissues {
 
 impl Tissues {
     pub(super) fn validate(&self, atlas: &[Bundle]) -> Result<()> {
+        if let Some(pelvis) = &self.adult_pelvis {
+            pelvis.validate()?;
+        }
         if let Some(p) = self.body_fat_percent {
             if !(0.0..=45.).contains(&p) || self.deep_mm.is_some() || self.superficial_mm.is_some()
             {
@@ -296,8 +303,14 @@ impl Tissues {
             let hip = body.at(leg.upper);
             let knee = body.at(leg.lower);
             let width = hip.x.abs();
+            // Carry the deep inguinal wall behind the band all the
+            // way to the iliac spine. These stations stay on the pelvis.
+            let flare = recipe.iliac_flare;
             let stations = [
-                (0., 0.80, 0.031, 0.32, 0.009),
+                (-0.22, 1.14 * flare, 0.026, 0.18, 0.011),
+                (-0.16, 1.02 * flare, 0.033, 0.34, 0.017),
+                (-0.08, 0.91, 0.037, 0.42, 0.018),
+                (0., 0.80, 0.034, 0.43, 0.014),
                 (0.09, 0.69, 0.035, 0.53, 0.014),
                 (0.19, 0.69, 0.034, 0.52, 0.014),
                 (0.31, 0.68, 0.029, 0.39, 0.012),
@@ -306,7 +319,11 @@ impl Tissues {
             sources.sweep(
                 stations.into_iter().map(|(t, x, z, w, depth)| {
                     let xf = sample.xf[leg.upper];
-                    let point = hip.lerp(knee, t) + vec3(hip.x * (x - 1.), 0., -z);
+                    let point = if t < 0. {
+                        hip + vec3(hip.x * (x - 1.), -0.24 * t, -z)
+                    } else {
+                        hip.lerp(knee, t) + vec3(hip.x * (x - 1.), 0., -z)
+                    };
                     let follow = sections::smooth(t / 0.19);
                     Ring {
                         centre: sample.xf[0]
@@ -322,7 +339,8 @@ impl Tissues {
 
         let grid = Grid::new(&sources)?;
         let (mut field, deposits) = grid.distance(sources);
-        let mut contact = contact::Contact::new(&grid, body, sample);
+        let pelvis = self.adult_pelvis.as_ref().map(|p| p.frame(input, sample));
+        let mut contact = contact::Contact::new(&grid, body, sample, pelvis.as_ref(), &mut field);
         contact.arms(&grid, body, sample, &field, &deposits);
         contact.limit(&mut field);
         let mm = grid.pitch * 1800.;

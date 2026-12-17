@@ -14,6 +14,49 @@ or a bundle filter. Each publication evaluates one pose. Change
 `animate_to` and `muscles_only` when `tissues` is present. The existing
 dissection and envelope modes retain their separate animation paths.
 
+## Optional adult pelvic support
+
+For an adult garment fitting study, select `adult_penile` or
+`adult_vulvar` in `anatomy.templates.tissue_presets`. Both start at
+20 percent with the same distribution. Alternatively, set
+`tissues.adult_pelvis` on any full-body study. Omission keeps the neutral
+surface, regardless of the physique, proportions or adipose distribution.
+
+```json
+{
+  "tissues": {
+    "body_fat_percent": 24,
+    "adult_pelvis": {
+      "anatomy": "vulvar",
+      "scale": 1.0,
+      "length": 1.0,
+      "width": 1.0,
+      "pubic_fullness": 1.0
+    }
+  }
+}
+```
+
+| Property | Range | Effect |
+| --- | --- | --- |
+| anatomy | `penile`, `vulvar` | Required within the optional object. Selects the external support. |
+| scale | 0.75–1.25 | Overall linear size relative to stature. |
+| length | 0.8–1.2 | Extent along the local downward axis. |
+| width | 0.8–1.2 | Transverse extent. |
+| pubic_fullness | 0.7–1.3 | Depth of the pubic pad before regional fat allocation. |
+
+All optional multipliers default to 1. The pelvic frame follows the
+sacrum and uses the anterior pelvic arches' shared midline landmark.
+The pubic pad also scales with pelvic width. The penile profile has a
+curved resting shaft and paired scrotal volumes. The vulvar profile has
+paired folds on a shared perineal support. The external volume is part
+of the support count before fascia or adipose allocation. The pad can
+receive regional fat while the free surfaces have limited growth.
+Compare `layer: "fascia"` with the final study using the same placement
+and controls. The mesh is a stylized external fitting reference. Internal
+organs, fine surface detail, independent dynamics and cloth simulation
+are outside this model.
+
 ## Percentage and regional distribution
 
 Try the [20% study](../examples/anatomy-composition.json) in
@@ -146,6 +189,9 @@ and follow the corresponding lumbar and thoracic joints. A central
 pubic support ends above the free adductors. Their proximal spread
 follows the pelvis width. A paired deep support bridges from each
 pelvic attachment into the femoral triangle beneath sartorius.
+The upper stations follow the iliac flare and remain fixed to the
+sacrum behind the inguinal band. The lower stations follow the thigh.
+This deep support also applies to neutral studies.
 
 ## Contact between surfaces
 
@@ -156,8 +202,15 @@ The constraint applies to the support and each subsequent layer. It
 reduces growth at the inguinal fold and excludes reserved cells from
 percentage allocation.
 This is a geometric separation at grid resolution. It can partition
-overlapping supports and does not solve soft-body contact. The external
-genital geometry of `envelope.adult_pelvis` is absent from `tissues`.
+overlapping supports and does not solve soft-body contact. With adult
+anatomy enabled the compiler partitions the thighs before adding the
+central support. It reserves space beside the free scrotal and penile
+volumes and excludes blocked cells from the adipose budget. Hip flexion
+lifts those volumes heuristically. Extreme contact can deform the inner
+thigh contour. Grid resolution limits narrow clefts and small folds.
+The [envelope path](anatomy-muscles.md#adult-garment-fitting) remains
+independent.
+
 Arm bones, deltoids, arm, forearm and hand bundles carry an ownership
 label along the nearest-surface distance front. Two box passes estimate
 the local share of arm samples. The transition indicates competing

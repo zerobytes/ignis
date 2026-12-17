@@ -1,6 +1,13 @@
 //! Axial scaffold, rib arcs, pelvic girdle and cranial landmarks.
 use super::*;
 
+impl Recipe {
+    /// Midline attachment shared by the anterior arches and pelvic tissue.
+    pub(super) fn pubic_symphysis(&self) -> Vec3 {
+        vec3(0., self.hip_ratio, 0.032) + vec3(0., -0.022, -0.072)
+    }
+}
+
 impl Body {
     pub(super) fn axial(&mut self, r: &Recipe) -> (Joint, Joint) {
         let h = r.plan == Plan::Humanoid;
@@ -52,12 +59,11 @@ impl Body {
                 width * 0.23,
                 0.9,
             );
-            let front = pelvis
-                + if h {
-                    vec3(0., -0.022, -0.072)
-                } else {
-                    vec3(0., -0.065, 0.02)
-                };
+            let front = if h {
+                r.pubic_symphysis()
+            } else {
+                pelvis + vec3(0., -0.065, 0.02)
+            };
             self.shape.arch(
                 root,
                 [
