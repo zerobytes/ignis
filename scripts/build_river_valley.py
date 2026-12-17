@@ -731,6 +731,24 @@ def configure_water(scene, controls, mode):
         displacers=[dict(site=site["id"], body="boia_rio", radius=radius)],
     )
 
+    if mode == "weather":
+        scene.update(name="Vale do Clima", version=164)
+        earth["weather"] = dict(
+            site=site["id"],
+            intensity_mm_h=144,
+            duration_s=90,
+            air_c=11,
+            humidity=0.95,
+            particles=7500,
+            canopies=[
+                dict(centre=[body["position"][0], body["position"][2]],
+                     radius_m=2.15, interception=0.72, capacity_mm=0.7, drip_mm_h=24)
+                for body in mechanics["bodies"] if body["template"].startswith("pinheiro")
+            ],
+            soils=[dict(material="relva", capacity_mm=1.2,
+                        infiltration_mm_h=96, seepage_mm_h=8)],
+        )
+
     # Adjacent transverse sections in the meadow, downstream of the fork.
     def cell(x):
         return round((x + HALF) / STEP)
@@ -770,8 +788,17 @@ def build(output, source, water_mode="river"):
     configure_water(scene, controls, water_mode)
     entry = "scenes/vale.scene.json"
     project = dict(version=1, name=scene["name"], entry_scene=entry, scenes=[entry])
+    if water_mode == "weather":
+        project["scenes"].append("scenes/neve.scene.json")
     (output / "scenes").mkdir(parents=True, exist_ok=True)
     (output / entry).write_text(json.dumps(scene, separators=(",", ":")) + "\n")
+    if water_mode == "weather":
+        scene["name"] = "Vale do Clima · Neve e degelo"
+        scene["earthwork"]["weather"].update(
+            intensity_mm_h=180, duration_s=45, air_c=-6,
+            after_c=10, transition_s=10, melt_mm_h_per_c=24,
+        )
+        (output / project["scenes"][1]).write_text(json.dumps(scene, separators=(",", ":")) + "\n")
     (output / "controles.json").write_text(json.dumps(controls, indent=2) + "\n")
     (output / "ignis.project.json").write_text(json.dumps(project, indent=2) + "\n")
     if sys.platform == "darwin":
@@ -782,6 +809,10 @@ def build(output, source, water_mode="river"):
             "--scene scenes/vale.scene.json --machine-controls controles.json\n"
         )
         launcher.chmod(0o755)
+        if water_mode == "weather":
+            snow = output / "Neve e degelo.command"
+            snow.write_text(launcher.read_text().replace(entry, project["scenes"][1]))
+            snow.chmod(0o755)
 
 
 if __name__ == "__main__":
@@ -793,15 +824,16 @@ if __name__ == "__main__":
     )
     parser.add_argument(
         "--water",
-        choices=["river", "lab", "visual", "off"],
+        choices=["river", "lab", "weather", "visual", "off"],
         default="river",
-        help="River simulation, instrumented river, fixed surface or dry site",
+        help="River simulation, instrumented river, weather valley, fixed surface or dry site",
     )
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
     names = {
         "river": "ignis-vale-dos-rios",
         "lab": "ignis-vale-das-aguas",
+        "weather": "ignis-vale-clima",
         "visual": "ignis-vale-visual",
         "off": "ignis-vale-seco",
     }
