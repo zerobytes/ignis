@@ -31,3 +31,12 @@ in `artifacts/marketing/`. Running it again replaces the current artwork.
 
 The sunrise and pine silhouettes are brand illustrations. Keep them separate
 from gameplay captures and renderer demonstrations.
+
+## First Light
+
+Run `swift -O website/brand/score.swift` on macOS from the repository root.
+The script synthesizes the entire cue, including the wind texture and bell
+motif, and writes `artifacts/marketing/first-light.wav` (16 s, stereo, 48 kHz,
+24-bit PCM). The swell leads into the downbeat at 8 s. The opening notes
+return at 13 s for the wordmark. Keep the score separate from native game
+audio when describing a capture. Adjust the final mix against the footage.
