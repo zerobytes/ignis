@@ -674,6 +674,9 @@ clips. Isolate a subset or use a fresh scene when publishing another study.
 
 ### Surface study
 
+See the [shoulder and axillary surface study](anatomy-envelope-diagnosis.md)
+for observed intersections, posed sections and limits of the current fit.
+
 Use [the tissue example](../examples/anatomy-envelope.json). Top-level
 `envelope` changes the output to a single rigged outer surface driven by
 the atlas. The dissection and the envelope are alternate presentations.
