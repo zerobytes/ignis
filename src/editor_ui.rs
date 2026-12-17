@@ -297,11 +297,18 @@ impl Graphics {
             }
         }
         let output = self.context.end_pass();
-        if service.film_preview() {
+        if service.director.open && service.film_available() {
             let frame = self.frame.get_or_insert_with(|| crate::network::presentation::empty(
                 service.engine.scene.camera.clone(), service.engine.scene.light.clone(),
             ));
-            service.film_frame(frame, self.ui.director_frame);
+            if service.film_preview() {
+                service.film_frame(frame, self.ui.director_frame);
+            } else {
+                frame.meshes.dynamic_material_assets.clear();
+                service.engine.update_view_frame(
+                    frame, &service.engine.scene.meshes, Some(&service.film_camera()),
+                );
+            }
             return (output, commands);
         }
         if let Some(frame) = &mut self.frame {

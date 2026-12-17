@@ -188,6 +188,9 @@ pub struct Sequence {
     pub cuts: Vec<Cut>,
     #[serde(default)]
     pub light: Lighting,
+    /// Advance only the rendered wind field from the paused tick.
+    #[serde(default)]
+    pub animate_wind: bool,
 }
 
 fn check<T: Channel>(keys: &[Key<T>], frames: u32, required: bool) -> Result<()> {
@@ -215,6 +218,7 @@ impl Sequence {
                 camera: "A".into(),
             }],
             light: Lighting::default(),
+            animate_wind: false,
         }
     }
     pub fn validate(&self, base: &Light) -> Result<()> {
@@ -282,6 +286,13 @@ impl Sequence {
         }
         Ok(())
     }
+    pub(crate) fn wind_offset(&self, frame: u32) -> f64 {
+        if self.animate_wind {
+            frame as f64 / self.fps as f64
+        } else {
+            0.
+        }
+    }
     pub(crate) fn active(&self, frame: u32) -> &Rig {
         let cut = &self.cuts[self.cuts.partition_point(|c| c.frame <= frame) - 1];
         self.cameras
@@ -304,6 +315,10 @@ pub enum Operation {
     Inspect,
     Open {
         open: bool,
+    },
+    /// Move the independent trajectory view. Null follows the current scene view.
+    Stage {
+        camera: Option<Camera>,
     },
     New,
     Replace {
@@ -365,6 +380,7 @@ pub(crate) struct State {
     pub revision: u64,
     pub frame: u32,
     pub preview: bool,
+    pub stage: Option<Camera>,
     pub play: Option<std::time::Instant>,
     pub open: bool,
     pub undo: std::collections::VecDeque<Sequence>,

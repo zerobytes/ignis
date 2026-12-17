@@ -54,13 +54,6 @@ pub(super) fn shortcuts(ctx: &egui::Context, s: &Service, state: &State, out: &m
         send(s, out, Op::Undo);
     }
 }
-fn editor_camera(s: &Service) -> &crate::model::Camera {
-    s.editor
-        .current()
-        .camera
-        .as_ref()
-        .unwrap_or(&s.engine.scene.camera)
-}
 #[allow(clippy::too_many_arguments)]
 fn channel<T: Copy>(
     ui: &mut egui::Ui,
@@ -153,6 +146,12 @@ fn inspector(ui: &mut egui::Ui, s: &Service, st: &mut State, out: &mut Vec<Comma
         }
         st.last_saved = d.saved.clone();
     }
+    if !s.film_available() {
+        ui.label("Pause a cena offline e saia da vista orbital para filmar.");
+    }
+    if s.director.stage.is_some() && ui.button("Voltar à vista da cena").clicked() {
+        send(s, out, Op::Stage { camera: None });
+    }
     ui.text_edit_singleline(&mut st.path);
     ui.horizontal(|ui| {
         if ui.button("Nova").clicked() {
@@ -208,6 +207,10 @@ fn inspector(ui: &mut egui::Ui, s: &Service, st: &mut State, out: &mut Vec<Comma
             )
             .changed();
     });
+    changed |= ui
+        .checkbox(&mut next.animate_wind, "Animar vento na filmagem")
+        .on_hover_text("Usa o tempo da sequência para o vento visual. A física continua pausada.")
+        .changed();
     ui.separator();
     ui.horizontal(|ui| {
         ui.strong("Câmeras");
@@ -221,7 +224,7 @@ fn inspector(ui: &mut egui::Ui, s: &Service, st: &mut State, out: &mut Vec<Comma
                 s,
                 out,
                 Op::PutCamera {
-                    camera: Rig::new(id, editor_camera(s)),
+                    camera: Rig::new(id, &s.film_camera()),
                 },
             );
         }
@@ -284,7 +287,7 @@ fn inspector(ui: &mut egui::Ui, s: &Service, st: &mut State, out: &mut Vec<Comma
         )
         .clicked()
     {
-        rig.record(frame, editor_camera(s), st.curve);
+        rig.record(frame, &s.film_camera(), st.curve);
         changed = true;
     }
     let cam = rig.at(frame);
@@ -324,7 +327,7 @@ fn inspector(ui: &mut egui::Ui, s: &Service, st: &mut State, out: &mut Vec<Comma
     ui.separator();
     ui.collapsing("Iluminação da sequência", |ui| {
         let l = &mut next.light;
-        let light = l.at(frame, &s.engine.scene.light);
+        let light = l.at(frame, &s.engine.surface_light());
         changed |= channel(
             ui,
             "Direção",
@@ -643,7 +646,7 @@ pub(super) fn studio(
             if preview {
                 return;
             }
-            let camera = editor_camera(s);
+            let camera = &s.film_camera();
             let response = ui.interact(
                 rect,
                 egui::Id::new("director_stage"),
@@ -662,9 +665,10 @@ pub(super) fn studio(
                 } else {
                     Vec2::ZERO
                 };
-                edit(
+                send(
+                    s,
                     out,
-                    Action::Camera {
+                    Op::Stage {
                         camera: Some(navigate_camera(camera, delta, scroll, pan)),
                     },
                 );
@@ -680,10 +684,11 @@ pub(super) fn studio(
             let Ok(seq) = s.director.sequence() else {
                 return;
             };
-            let Ok(projection) = crate::mesh_screen::Projection::new(
+            let Ok(projection) = crate::mesh_screen::Projection::with_clip(
                 camera,
                 rect.width() as u32,
                 rect.height() as u32,
+                s.engine.surface_clip(),
             ) else {
                 return;
             };

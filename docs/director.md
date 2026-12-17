@@ -1,8 +1,8 @@
 # Ignis Director
 
 Film the active, paused 3D scene from an editor or an MCP client. Director v1
-animates cameras and lighting while the world stays at the chosen simulation
-tick. A sequence is a separate JSON document with the extension
+animates cameras, lighting and optionally the visual wind field while the
+world stays at the chosen simulation tick. A sequence is a separate JSON document with the extension
 `.ignis-director`. Keep the scene and the sequence together. The sequence
 stores the camera work, cuts and lighting overrides. It does not embed a world
 snapshot. One sequence is active per project session and can be reused on a
@@ -25,6 +25,8 @@ target/release/ignis --root . --scene examples/elven-cottage.scene.json --editor
    camera and the global light. You can select a camera for editing independently
    of the one on air.
 3. In **Trajetórias**, drag to orbit, Shift-drag to pan and scroll to zoom.
+   This moves an independent stage camera. Choose **Voltar à vista da cena**
+   to reset it to the editor view or to the player camera on a planet.
    Pull back to see the cameras. Drag a camera key to move it in the plane
    parallel to the view, or edit the XYZ fields for precise depth. Click a key
    to jump to it. Choose **+ Da vista** to create a camera from the editor view.
@@ -34,6 +36,7 @@ target/release/ignis --root . --scene examples/elven-cottage.scene.json --editor
    records its current value and outgoing curve. The minus removes a key.
 5. Expand **Iluminação da sequência** to key light direction, linear color,
    intensity and ambient illumination. An unkeyed channel inherits the scene.
+   Enable **Animar vento na filmagem** to advance the rendered wind field.
 6. Enter a new sequence filename and choose **Salvar** to keep the original.
    Director has independent undo and redo. While the tab is open, the save
    and undo shortcuts apply to the film. Save scene edits separately.
@@ -61,7 +64,8 @@ The command schema is available via `tools/list`.
 
 | Action | Effect |
 | --- | --- |
-| `new`, `load`, `save` | Start with the current editor camera, open or save a sequence. Paths are relative to the project root. |
+| `stage` | Set a temporary trajectory view with `camera`. Pass `null` to reset it. This leaves the sequence, editor camera, player and undo history unchanged. |
+| `new`, `load`, `save` | Start with the current stage camera, open or save a sequence. Paths are relative to the project root. |
 | `inspect`, `sample` | Read the document, revision and cursor or resolve one frame without seeking. |
 | `replace` | Submit a complete `sequence` taken from the sample file or inspector. Use this for coordinated edits across tracks. |
 | `put_camera`, `cut` | Insert or replace a complete `camera` by ID, or set the camera ID at a particular `frame`. |
@@ -76,11 +80,46 @@ separately. Invalid edits leave the prior sequence and history intact. Saving a
 document or capturing an individual PNG can replace the named file. Export
 requires a new destination and stages the result before publication.
 
+## Filming on a planet
+
+Open a compatible planet project, enter surface view and pause. Work in metres
+relative to the current local anchor. The stage view starts at the player
+camera if present. Both stage navigation and actual film cameras move freely
+within the 125 m camera allowance of the resident terrain. They do not use
+the player boom, sweep for collisions, stream new tiles or move the actor.
+Check framing after walking to a different location. A sequence stores local
+positions, so opening it elsewhere changes which landscape it films.
+
+The monitor, `compose`, PNG and MP4 use the surface projection, including an
+optional finite horizon. Unkeyed lighting inherits the local sun direction
+and horizon atmosphere. A shot that would require terrain beyond the current
+atmospheric coverage is rejected. Use `inspect` to read `available`,
+`planet_surface`, `stage_camera`, `clip` and the current sample. While the panel
+is open on a paused surface, `capture_editor` also supports the offscreen
+Director layout. Orbital cameras and networking remain outside this mode.
+
+To start a sequence from a specific angle, send the following commands with
+the simulation paused. The last command restores the stage view. The camera
+recorded by `new` stays in the sequence.
+
+```jsonl
+{"command":{"op":"director","operation":{"action":"stage","camera":{"position":[8,4,15],"target":[0,2,0],"fov_degrees":34}}}}
+{"command":{"op":"director","operation":{"action":"new"}}}
+{"command":{"op":"director","operation":{"action":"stage","camera":null}}}
+```
+
 ## Timing and output
 
 - Frames run from zero through `frames - 1`. An integer rate of 1–120 fps
   defines output time independently of viewport speed and physics. Preview
   follows elapsed time and may skip frames. Export samples every frame.
+- Set `animate_wind` on the sequence with `replace` or the editor. It defaults
+  to false, including for earlier files. When enabled, the render grid samples
+  the paused wind time plus `frame / fps` seconds. `sample.wind_seconds` is
+  null when the scene has no active render wind source. Seeking, looping and
+  exporting a subrange all use absolute sequence frames. This affects materials
+  that read the wind grid, including surface grass. Physics, actor animation,
+  particles and the live simulation clock stay at the paused tick.
 - Independent scalar and XYZ tracks hold their first and last values beyond
   the keyed interval. Each key selects `hold`, `linear` (default), `smooth`
   (smoothstep) or `cubic` (Hermite with time-weighted neighboring tangents).
@@ -96,8 +135,8 @@ requires a new destination and stages the result before publication.
   PNG output works independently of FFmpeg. V1 leaves video color metadata
   to the encoder. For color-critical work use the native sRGB PNG sequence
   and configure color management in the finishing tool.
-- Use a local ordinary scene. Planetary and network sessions are outside this
-  version. The shot uses the authored world at the paused tick, without editor
+- Use an offline scene or a supported planetary surface. The shot uses the
+  authored world at the paused tick, without editor
   work lights, grid, selection or debug guides. Simulation recording, audio
   tracks, physical lens effects, independent studio lights and in-game
   cutscene playback remain future work.

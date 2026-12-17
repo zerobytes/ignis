@@ -1978,6 +1978,25 @@ impl Engine {
         });
         json!({"tick":self.simulation.tick,"selection":selected})
     }
+    /// Surface illumination and projection expressed in the resident anchor.
+    pub(crate) fn surface_light(&self) -> Light {
+        let mut light = self.scene.light.clone();
+        if let Some(world) = &self.simulation.planet {
+            light.direction = world.local_light();
+            if let Some(horizon) = world.horizon {
+                horizon.apply(&mut light);
+            }
+        }
+        light
+    }
+    pub(crate) fn surface_clip(&self) -> Option<crate::render::Clip> {
+        let horizon = self.simulation.planet.as_ref()?.horizon?;
+        Some(crate::render::Clip {
+            near: 0.05,
+            far: horizon.distance_meters,
+            reverse_z: false,
+        })
+    }
     pub fn render_frame(&self) -> crate::render::RenderFrame {
         let mut frame = crate::render::RenderFrame {
             clip: None,
@@ -2145,23 +2164,17 @@ impl Engine {
         frame.mesh_lods = self.mesh_lods.clone();
         frame.mesh_lod_settings = self.mesh_lod_settings;
         frame.camera = lod_camera.clone();
-        frame.light = self.scene.light.clone();
+        frame.light = self.surface_light();
         if let Some(world) = &self.simulation.planet {
-            frame.light.direction = world.local_light();
             frame.meshes.planet_grass = world
                 .grass
                 .as_ref()
                 .map(|g| g.frame(world.anchor, world.terrain_material_count(),
                     world.environment.as_ref().and_then(|e| e.wind_frame(world.anchor))
                         .map(|w| w.response as f32)));
-            if let Some(horizon) = world.horizon {
-                horizon.apply(&mut frame.light);
-                frame.meshes.horizon_distance = Some(horizon.distance_meters);
-                frame.clip = Some(crate::render::Clip {
-                    near: 0.05,
-                    far: horizon.distance_meters,
-                    reverse_z: false,
-                });
+            if let Some(clip) = self.surface_clip() {
+                frame.meshes.horizon_distance = Some(clip.far);
+                frame.clip = Some(clip);
             }
         }
         frame.boxes.clear();

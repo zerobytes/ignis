@@ -25,12 +25,26 @@ fn sequence_path(path: &str) -> Result<()> {
 }
 
 impl Service {
+    pub(crate) fn film_available(&self) -> bool {
+        !self.engine.playing && !self.network_active() && !self.engine.planet_view_active()
+    }
+
+    pub(crate) fn film_camera(&self) -> crate::model::Camera {
+        self.director
+            .stage
+            .clone()
+            .or_else(|| {
+                if self.engine.planet_active() {
+                    self.engine.player_camera()
+                } else {
+                    self.editor.current().camera.clone()
+                }
+            })
+            .unwrap_or_else(|| self.engine.scene.camera.clone())
+    }
+
     pub(crate) fn film_preview(&self) -> bool {
-        self.director.preview
-            && self.director.sequence.is_some()
-            && !self.engine.playing
-            && !self.network_active()
-            && !self.engine.planet_active()
+        self.director.preview && self.director.sequence.is_some() && self.film_available()
     }
 
     pub(crate) fn film_frame(&self, frame: &mut RenderFrame, index: u32) {
@@ -39,7 +53,24 @@ impl Service {
         frame.meshes.dynamic_material_assets.clear();
         self.engine
             .update_view_frame(frame, &self.engine.scene.meshes, Some(&camera));
-        frame.light = s.light.at(index, &self.engine.scene.light);
+        frame.light = s.light.at(index, &frame.light);
+        if let Some(wind) = &mut frame.meshes.wind {
+            wind.time += s.wind_offset(index);
+        }
+    }
+
+    // A sequence can be reused across scene tabs. Check the current residence
+    // again on playback and export, including sequences from local undo history.
+    fn check_shots(&self, seq: &Sequence, frames: std::ops::Range<u32>) -> Result<()> {
+        if let Some(world) = &self.engine.simulation.planet {
+            let base = self.engine.surface_light();
+            for i in frames {
+                world
+                    .validate_shot(&seq.active(i).at(i), &seq.light.at(i, &base))
+                    .map_err(|e| invalid(format!("Director frame {i}: {e}")))?;
+            }
+        }
+        Ok(())
     }
 
     fn film_sample(&self, index: u32) -> Result<Value> {
@@ -47,10 +78,16 @@ impl Service {
         if index >= s.frames {
             return Err(invalid("Frame outside sequence"));
         }
+        self.check_shots(s, index..index + 1)?;
         let rig = s.active(index);
+        let seconds = index as f64 / s.fps as f64;
+        let wind_seconds = self
+            .engine
+            .wind_source()
+            .map(|w| w.time + s.wind_offset(index));
         Ok(
-            json!({"frame":index,"seconds":index as f64/s.fps as f64,"camera_id":rig.id,
-            "camera":rig.at(index),"light":s.light.at(index,&self.engine.scene.light),
+            json!({"frame":index,"seconds":seconds, "wind_seconds":wind_seconds,"camera_id":rig.id,
+            "camera":rig.at(index),"light":s.light.at(index,&self.engine.surface_light()),
             "world_tick":self.engine.simulation.tick,"director_revision":self.director.revision}),
         )
     }
@@ -61,7 +98,7 @@ impl Service {
                 "Director revision changed. Inspect the sequence before editing",
             ));
         }
-        if (self.engine.playing || self.network_active() || self.engine.planet_active())
+        if !self.film_available()
             && !matches!(
                 op,
                 Op::Inspect
@@ -71,7 +108,7 @@ impl Service {
             )
         {
             return Err(invalid(
-                "Director requires a paused offline scene without planet runtime",
+                "Pause the offline scene and leave orbital view before filming",
             ));
         }
         let mut data = json!({});
@@ -82,6 +119,8 @@ impl Service {
                 let d = &self.director;
                 data = json!({"sequence":d.sequence,"saved":d.saved,"undo":d.undo.len(),"redo":d.redo.len(),
                    "scene":self.scene_path,"world_tick":self.engine.simulation.tick,"scene_revision":self.engine.revision,
+                   "available":self.film_available(),"planet_surface":self.engine.planet_active() && !self.engine.planet_view_active(),
+                   "stage_camera":self.film_camera(),"clip":self.engine.surface_clip(),
                    "sample":self.film_sample(d.cursor()).ok()});
                 None
             }
@@ -94,15 +133,20 @@ impl Service {
                 }
                 None
             }
+            Op::Stage { camera } => {
+                if let Some(c) = camera {
+                    c.validate()?;
+                    if let Some(world) = &self.engine.simulation.planet {
+                        world.validate_shot(c, &self.engine.surface_light())?;
+                    }
+                }
+                self.director.stage = camera.clone();
+                data["stage_camera"] = json!(self.film_camera());
+                None
+            }
             Op::New => {
                 reset = true;
-                Some(Sequence::new(
-                    self.editor
-                        .current()
-                        .camera
-                        .as_ref()
-                        .unwrap_or(&self.engine.scene.camera),
-                ))
+                Some(Sequence::new(&self.film_camera()))
             }
             Op::Replace { sequence } => Some((**sequence).clone()),
             Op::Cut { frame, camera } => {
@@ -138,12 +182,7 @@ impl Service {
                     self.engine.scene.light.clone(),
                 );
                 self.film_frame(&mut view, *frame);
-                if view.clip.is_some() {
-                    return Err(invalid(
-                        "Director composition requires the standard local projection",
-                    ));
-                }
-                let projection = Projection::new(&view.camera, *width, *height)?;
+                let projection = Projection::with_clip(&view.camera, *width, *height, view.clip)?;
                 let mut visibility = Visibility::default();
                 if *occlusion {
                     if view
@@ -179,7 +218,10 @@ impl Service {
                 None
             }
             Op::Play { playing } => {
-                self.director.sequence()?;
+                let seq = self.director.sequence()?;
+                if *playing {
+                    self.check_shots(seq, 0..seq.frames)?;
+                }
                 self.director.frame = self.director.cursor();
                 self.director.play = playing.then(std::time::Instant::now);
                 self.director.preview |= playing;
@@ -187,6 +229,14 @@ impl Service {
                 None
             }
             Op::Undo | Op::Redo => {
+                let candidate = if matches!(op, Op::Undo) {
+                    self.director.undo.back()
+                } else {
+                    self.director.redo.last()
+                };
+                if let Some(seq) = candidate {
+                    self.check_shots(seq, 0..seq.frames)?;
+                }
                 let d = &mut self.director;
                 if matches!(op, Op::Undo) {
                     let previous = d
@@ -259,7 +309,8 @@ impl Service {
             if serde_json::to_vec(&next).map_err(io_error)?.len() > 1024 * 1024 {
                 return Err(invalid("Director sequence exceeds 1 MiB"));
             }
-            next.validate(&self.engine.scene.light)?;
+            next.validate(&self.engine.surface_light())?;
+            self.check_shots(&next, 0..next.frames)?;
             let d = &mut self.director;
             d.frame = d.cursor();
             if let Some(previous) = d.sequence.replace(next) {
@@ -306,6 +357,7 @@ impl Service {
                 "Export needs a nonempty frame range inside the sequence",
             ));
         }
+        self.check_shots(s, range.clone())?;
         let fps = s.fps;
         let mp4 = path.ends_with(".mp4");
         if !mp4 && Path::new(path).extension().is_some() {
@@ -328,7 +380,7 @@ impl Service {
         std::fs::create_dir_all(parent).map_err(io_error)?;
         self.resolve(path)?;
         let mut metadata = json!({"path":path,"width":width,"height":height,"fps":fps,"start":range.start,"end":range.end,
-            "frames":range.len(),"world_tick":self.engine.simulation.tick,"scene":self.scene_path,
+            "frames":range.len(),"animate_wind":s.animate_wind,"planet_surface":self.engine.planet_active(),"world_tick":self.engine.simulation.tick,"scene":self.scene_path,
             "scene_revision":self.engine.revision,"build":env!("IGNIS_BUILD_ID"),"format":if mp4{"h264"}else{"png"}});
         let mut view = crate::network::presentation::empty(
             self.engine.scene.camera.clone(),

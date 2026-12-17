@@ -667,7 +667,6 @@ impl Service {
                     | Command::ConnectMultiplayer { .. }
                     | Command::LoadCheckpoint { .. }
                     | Command::LoadPortableSave { .. }
-                    | Command::CaptureEditor { .. }
                     | Command::LoadEditor { .. }
                     | Command::SaveEditor { .. }
                     | Command::CreateProject { .. }
@@ -703,6 +702,11 @@ impl Service {
         ) {
             self.programs_panel_open = false;
         }
+        let film_document = self.active_scene_document();
+        let change_planet = matches!(
+            &request.command,
+            Command::LoadPlanetRuntime { .. } | Command::SetPlanetRuntime { .. }
+        );
         let clear_botany = (clear_mesh
             && !matches!(&request.command, Command::SelectEntity { .. }))
             || matches!(
@@ -1665,6 +1669,9 @@ impl Service {
                 height,
             } => {
                 self.validate_capture(path, *width, *height)?;
+                if self.engine.planet_active() && !(self.director.open && self.film_available()) {
+                    return Err(invalid("Planet editor capture requires the offline Director on a paused surface"));
+                }
                 if *width < 640 || *height < 480 {
                     return Err(invalid("Editor capture requires at least640x480"));
                 }
@@ -2050,7 +2057,10 @@ impl Service {
             self.botany.basis = None;
             self.botany.revision = None;
         }
-        if clear_botany || self.engine.playing || self.engine.planet_active() || self.network_active() {
+        if clear_botany || change_planet || film_document != self.active_scene_document()
+            || !self.film_available()
+        {
+            self.director.stage = None;
             self.director.preview = false;
             self.director.play = None;
         }
