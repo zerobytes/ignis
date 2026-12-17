@@ -1,0 +1,260 @@
+//! Pose-local tissue volumes. All fields use the same lattice and are grown
+//! outwards from the posed dissection. There is no dependency on the skin rig.
+mod grid;
+mod surface;
+use self::grid::Grid;
+use super::*;
+
+#[derive(Clone, Copy, Default, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+enum Layer {
+    Interstitial,
+    Fascia,
+    DeepAdipose,
+    #[default]
+    SuperficialAdipose,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub(super) struct Tissues {
+    /// Outermost compartment to publish. All boundaries are cumulative.
+    layer: Layer,
+    /// Maximum local bridging of grooves. Millimetres at 1.8 m stature.
+    #[schemars(range(min = 0, max = 14))]
+    fill_mm: f32,
+    /// Deep fascia, in reference mm.
+    #[schemars(range(min = 0.5, max = 4))]
+    fascia_mm: f32,
+    /// Deep adipose compartment, in reference mm.
+    #[schemars(range(min = 0, max = 12))]
+    deep_mm: f32,
+    /// Superficial adipose compartment, in reference mm.
+    #[schemars(range(min = 0, max = 18))]
+    superficial_mm: f32,
+    /// Override adipose multipliers by atlas region, 0..2.
+    regions: BTreeMap<String, f32>,
+}
+impl Default for Tissues {
+    fn default() -> Self {
+        Self {
+            layer: Layer::default(),
+            fill_mm: 7.,
+            fascia_mm: 1.6,
+            deep_mm: 3.,
+            superficial_mm: 5.,
+            regions: BTreeMap::new(),
+        }
+    }
+}
+
+impl Tissues {
+    pub(super) fn validate(&self, atlas: &[Bundle]) -> Result<()> {
+        if !(0.0..=14.).contains(&self.fill_mm)
+            || !(0.5..=4.).contains(&self.fascia_mm)
+            || !(0.0..=12.).contains(&self.deep_mm)
+            || !(0.0..=18.).contains(&self.superficial_mm)
+            || self
+                .regions
+                .iter()
+                .any(|(k, v)| !atlas.iter().any(|b| b.zone == k) || !(0.0..=2.).contains(v))
+        {
+            return Err(invalid(
+                "Invalid tissue thickness or adipose region multiplier",
+            ));
+        }
+        Ok(())
+    }
+    pub(super) fn color(&self) -> [f32; 3] {
+        match self.layer {
+            Layer::Interstitial => [0.64, 0.29, 0.19],
+            Layer::Fascia => [0.63, 0.74, 0.78],
+            Layer::DeepAdipose => [0.82, 0.40, 0.11],
+            Layer::SuperficialAdipose => [0.96, 0.66, 0.26],
+        }
+    }
+    fn gain(&self, zone: &str) -> f32 {
+        self.regions.get(zone).copied().unwrap_or(match zone {
+            "hand" | "foot" => 0.23,
+            "face" | "neck" => 0.55,
+            "leg" | "forearm" => 0.65,
+            "pelvis" => 1.25,
+            "abdomen" => 1.15,
+            _ => 1.,
+        })
+    }
+
+    pub(super) fn compile(
+        &self,
+        body: &Body,
+        recipe: &Recipe,
+        atlas: &[Bundle],
+        studies: &[(Edit, Shape, Vec<Shape>)],
+        sample: &Sample,
+        id: &str,
+    ) -> Result<(Asset, Value)> {
+        let mut sources = Sources::default();
+        let bones: Vec<_> = body
+            .shape
+            .positions
+            .iter()
+            .zip(&body.shape.owners)
+            .map(|(&p, &j)| sample.xf[j].transform_point3(p.into()))
+            .collect();
+        for &tri in &body.shape.triangles {
+            sources.push(tri.map(|i| bones[i as usize]), 0.38);
+        }
+        for (b, (_, _, poses)) in atlas.iter().zip(studies) {
+            sources.sweep(
+                poses[0]
+                    .rings
+                    .iter()
+                    .copied()
+                    .step_by(if b.auxiliary { 2 } else { 1 }),
+                self.gain(b.zone),
+            );
+        }
+        // The thoracoabdominal cavity is occupied before connective fill.
+        // Stay inside the ribs and move each station with its own vertebra.
+        sources.sweep(
+            (0..=17).map(|j| {
+                let (width, depth) = if j <= 5 {
+                    (recipe.pelvis_ratio * 0.46, 0.045)
+                } else {
+                    let rib = body.ribs[0][17 - j];
+                    (
+                        rib.at(0.5).x.abs() * 0.86,
+                        if j > 15 { 0.031 } else { 0.048 },
+                    )
+                };
+                let xf = sample.xf[j];
+                Ring {
+                    centre: xf.transform_point3(vec3(0., body.at(j).y, -0.003)),
+                    u: xf.transform_vector3(Vec3::X * width),
+                    v: xf.transform_vector3(Vec3::Z * depth),
+                }
+            }),
+            self.gain("abdomen"),
+        );
+
+        // Reserve the central neck between the anterior straps and spine.
+        // These stations overlap the thoracic inlet and end under the jaw.
+        let neck_scale = (recipe.bone_girth * recipe.skull_scale).sqrt();
+        sources.sweep(
+            (15..=24).map(|j| {
+                let xf = sample.xf[j];
+                let t = (j - 15) as f32 / 9.;
+                let centre = vec3(0., body.at(j).y, -0.013 - 0.013 * t);
+                let radius = (0.023 + 0.006 * (1. - t).powi(2)) * neck_scale;
+                Ring {
+                    centre: xf.transform_point3(centre),
+                    u: xf.transform_vector3(Vec3::X * radius),
+                    v: xf.transform_vector3(Vec3::Z * (radius * 1.18)),
+                }
+            }),
+            self.gain("neck"),
+        );
+
+        let grid = Grid::new(&sources)?;
+        let (mut field, mut gain) = grid.distance(sources);
+        let mm = grid.pitch * 1800.;
+        let mut volumes = BTreeMap::new();
+        let mut last = 0.;
+        let mut measure = |name: &str, values: &[f32]| {
+            let volume = values.iter().filter(|&&v| v <= 0.).count() as f64
+                * (grid.pitch as f64 * recipe.scale_m as f64 * 100.).powi(3);
+            volumes.insert(name.to_owned(), (volume - last).round());
+            last = volume;
+        };
+        measure("support", &field);
+        // A wider neighbourhood pulls recessed samples towards nearby
+        // tissue. Clamp independently at every sample, preserving peaks.
+        let fill = self.fill_mm / mm;
+        if fill > 0. {
+            let mut relaxed = field.clone();
+            grid.filter(&mut relaxed, (fill * 1.8).ceil() as usize);
+            for (d, smoothed) in field.iter_mut().zip(relaxed) {
+                *d = smoothed.clamp(*d - fill, *d);
+            }
+        }
+        measure("interstitial", &field);
+        if !matches!(self.layer, Layer::Interstitial) {
+            for v in &mut field {
+                *v -= self.fascia_mm / mm;
+            }
+            measure("fascia", &field);
+        }
+        if matches!(self.layer, Layer::DeepAdipose | Layer::SuperficialAdipose) {
+            // Remove Voronoi boundaries between adjacent regional deposits.
+            let radius = (17. / mm).ceil() as usize;
+            grid.filter(&mut gain, radius);
+            grid.filter(&mut gain, radius);
+            for (name, thickness) in [
+                ("deep_adipose", self.deep_mm),
+                ("superficial_adipose", self.superficial_mm),
+            ] {
+                if thickness > 0. {
+                    let mut relaxed = field.clone();
+                    grid.filter(&mut relaxed, ((thickness * 1.4 + 4.) / mm).ceil() as usize);
+                    for ((d, &weight), mean) in field.iter_mut().zip(&gain).zip(relaxed) {
+                        let pad = thickness / mm * weight.clamp(0., 2.);
+                        *d -= pad + (*d - mean).clamp(0., pad * 0.65);
+                    }
+                }
+                measure(name, &field);
+                if matches!(self.layer, Layer::DeepAdipose) {
+                    break;
+                }
+            }
+        }
+        drop(gain);
+        let geometry = grid.extract(field, recipe.scale_m)?;
+        let report = json!({"settings":self,"cell_mm":grid.pitch*recipe.scale_m*1000.,
+            "dimensions":grid.dims,"estimated_increment_cm3":volumes,"static_pose":true,
+            "regions":atlas.iter().map(|b|(b.zone,self.gain(b.zone))).collect::<BTreeMap<_,_>>()});
+        let asset = Asset {
+            id: id.to_owned(),
+            geometry: Arc::new(geometry),
+            material: Material::default(),
+            shading: Shading::Smooth,
+            rig: None,
+            clips: vec![],
+        };
+        asset.validate()?;
+        Ok((asset, report))
+    }
+}
+
+#[derive(Default)]
+struct Sources(Vec<([Vec3; 3], f32)>);
+impl Sources {
+    fn push(&mut self, tri: [Vec3; 3], gain: f32) {
+        self.0.push((tri, gain));
+    }
+    fn sweep(&mut self, rings: impl Iterator<Item = Ring>, gain: f32) {
+        let mut prev: Option<[Vec3; SIDES]> = None;
+        for r in rings {
+            let row = std::array::from_fn(|j| {
+                let (s, c) = (TAU * j as f32 / SIDES as f32).sin_cos();
+                r.centre + r.u * c + r.v * s
+            });
+            if let Some(p) = prev {
+                for j in 0..SIDES {
+                    let k = (j + 1) % SIDES;
+                    self.push([p[j], p[k], row[j]], gain);
+                    self.push([row[j], p[k], row[k]], gain);
+                }
+            } else {
+                for j in 1..SIDES - 1 {
+                    self.push([row[0], row[j + 1], row[j]], gain);
+                }
+            }
+            prev = Some(row);
+        }
+        if let Some(row) = prev {
+            for j in 1..SIDES - 1 {
+                self.push([row[0], row[j], row[j + 1]], gain);
+            }
+        }
+    }
+}

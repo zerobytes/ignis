@@ -37,10 +37,13 @@ impl CommandKind for Templates {
         let physiques: Value =
             serde_json::from_str(include_str!("../../examples/anatomy-physiques.json"))
                 .map_err(|e| invalid(format!("Invalid physique library: {e}")))?;
+        let tissue_presets: Value =
+            serde_json::from_str(include_str!("../../examples/anatomy-tissues.json"))
+                .map_err(|e| invalid(format!("Invalid tissue library: {e}")))?;
         Ok(
-            json!({"revision":engine.revision,"templates":recipes,"physiques":physiques,
+            json!({"revision":engine.revision,"templates":recipes,"tissue_presets":tissue_presets,"physiques":physiques,
         "limits":{"humanoid":Plan::Humanoid.limits(),"quadruped":Plan::Quadruped.limits()},
-        "usage":"Pass a template recipe to anatomy.compile or a complete physiques entry to anatomy.muscles. Omit publish for inspection. Wings require span_m >= 1.2 * scale_m. Set wings or tail to null to omit."}),
+        "usage":"Pass a template recipe to anatomy.compile or a complete physiques entry to anatomy.muscles. For a static study without skin, replace envelope with tissues from tissue_presets. Omit publish for inspection. Wings require span_m >= 1.2 * scale_m. Set wings or tail to null to omit."}),
         )
     }
 }
@@ -170,6 +173,15 @@ pub(super) fn publish_assets(
     assets: Vec<Asset>,
     position: [f32; 3],
 ) -> Result<()> {
+    publish_tinted(engine, assets, position, [0.89, 0.76, 0.57])
+}
+
+pub(super) fn publish_tinted(
+    engine: &mut Engine,
+    assets: Vec<Asset>,
+    position: [f32; 3],
+    tint: [f32; 3],
+) -> Result<()> {
     let mut edits = Vec::new();
     let parent = assets[0].id.clone();
     for (index, asset) in assets.into_iter().enumerate() {
@@ -189,7 +201,7 @@ pub(super) fn publish_assets(
             rotation: Quat::IDENTITY.into(),
             scale: 1.,
             color: if index == 0 && asset.material.procedural.is_none() {
-                [0.89, 0.76, 0.57]
+                tint
             } else {
                 [1.; 3]
             },

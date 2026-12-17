@@ -2,6 +2,7 @@
 //! span every position on that section, including simultaneous translation,
 //! rotation and non-uniform radial change.
 mod envelope;
+mod tissues;
 use super::sections::{N, Ring, Shape};
 use super::*;
 use crate::{
@@ -24,6 +25,8 @@ struct Input {
     settings: Settings,
     /// Replace the dissection with a continuous full-body tissue study.
     envelope: Option<envelope::Envelope>,
+    /// Evaluate a posed volume up to the selected tissue layer, without skin.
+    tissues: Option<tissues::Tissues>,
     /// Publish just the muscle rigs, without visible skeletal geometry.
     #[serde(default)]
     muscles_only: bool,
@@ -51,7 +54,7 @@ const CLIP: &str = "muscle_pose";
 
 impl CommandKind for Tool {
     fn description(&self) -> &str {
-        "Compile upper-body or full_body muscles from a humanoid anatomy.templates recipe. Omit publish to discover ids. Set settings.pose and optionally animate_to. Use pose.hand for pinch, opposition, finger_curl, spread, wrist_flex and deviation. Set muscles_only to omit bones or envelope for a continuous bilateral surface. Use detailed for measurements, settings.contact for neighbouring tissues, bone_contact for skeletal support, tendon_glide for routing and section_bundles for cross sections."
+        "Compile upper-body or full_body muscles from a humanoid anatomy.templates recipe. Omit publish to discover ids. Set settings.pose and optionally animate_to. Use pose.hand for pinch, opposition, finger_curl, spread, wrist_flex and deviation. Use tissues for a static posed interstitial, fascia or adipose study (replace envelope with a tissue_presets entry from anatomy.templates). Set muscles_only to omit bones or envelope for a continuous bilateral surface. Use detailed for measurements, settings.contact for neighbouring tissues, bone_contact for skeletal support, tendon_glide for routing and section_bundles for cross sections."
     }
     fn schema(&self) -> Value {
         extensions::schema_of::<Input>()
@@ -87,9 +90,12 @@ impl CommandKind for Tool {
             }
         }
         settings.validate(&atlas)?;
-        if let Some(env) = &input.envelope {
-            if input.muscles_only {
-                return Err(invalid("muscles_only cannot include an envelope"));
+        let dissection = input.envelope.is_none() && input.tissues.is_none();
+        if !dissection {
+            if input.muscles_only || (input.envelope.is_some() && input.tissues.is_some()) {
+                return Err(invalid(
+                    "Choose only one of muscles_only, envelope or tissues",
+                ));
             }
             if !settings.full_body
                 || !matches!(settings.side, Side::Both)
@@ -101,7 +107,17 @@ impl CommandKind for Tool {
                     "Tissue requires the complete bilateral full_body atlas without appendages",
                 ));
             }
-            env.validate(&atlas)?;
+            if let Some(env) = &input.envelope {
+                env.validate(&atlas)?;
+            }
+            if let Some(t) = &input.tissues {
+                if settings.animate_to.is_some() {
+                    return Err(invalid(
+                        "Tissue studies are static. Rebuild for each settings.pose",
+                    ));
+                }
+                t.validate(&atlas)?;
+            }
         }
         atlas.retain(|b| settings.only.is_empty() || settings.only.contains(&b.id));
         if input
@@ -246,21 +262,27 @@ impl CommandKind for Tool {
                         "volume_cm3":shape.volume*scale.powi(3)*1e6})
                     };
                     stats.push(json!({"id":bundle.id,"region":bundle.zone,"form":bundle.form,
-                        "asset":if input.envelope.is_some(){id}else{name.as_str()},"origin":anchor(bundle.path[0]),"insertion":anchor(bundle.path[3]),
+                        "asset":if !dissection{id}else{name.as_str()},"origin":anchor(bundle.path[0]),"insertion":anchor(bundle.path[3]),
                         "bind":measures(bind),"start":measures(&poses[0]),
                         "peak":measures(&poses[peak])}));
                 }
-                if input.envelope.is_none() {
+                if dissection {
                     mesh.add(bundle, edit, bind, poses, scale, step, &samples);
                 }
             }
-            if input.envelope.is_none() {
+            if dissection {
                 rigid_radii.push(std::mem::take(&mut mesh.rigid_radii));
                 parts.push(mesh.asset(name, material.clone(), duration as u32)?);
             }
         }
         let joints = body.pivots.len();
-        if let Some(env) = &input.envelope {
+        let mut tissue_report = None;
+        if let Some(t) = &input.tissues {
+            let (asset, info) =
+                t.compile(&body, &input.recipe, &atlas, &studies, &samples[0], id)?;
+            tissue_report = Some(info);
+            parts.push(asset);
+        } else if let Some(env) = &input.envelope {
             parts.push(envelope::compile(
                 &body, &input, &atlas, &studies, &samples, step, env, id,
             )?);
@@ -291,6 +313,10 @@ impl CommandKind for Tool {
             report["bind_outlines_m"] =
                 envelope::measure::outlines(&parts[0].geometry, &input.recipe);
         }
+        if let Some(info) = tissue_report {
+            report["tissues"] = info;
+            report["duration_ticks"] = json!(0);
+        }
         if settings.full_body && parts.len() > 1 && duration > 1 {
             report["control_tolerance_mm"] = json!(compact_clips(
                 &mut parts,
@@ -309,7 +335,11 @@ impl CommandKind for Tool {
             report["measurements"] = Value::Array(stats);
         }
         if input.publish.is_some() {
-            adapter::publish_assets(engine, parts, input.position)?;
+            if let Some(t) = &input.tissues {
+                adapter::publish_tinted(engine, parts, input.position, t.color())?;
+            } else {
+                adapter::publish_assets(engine, parts, input.position)?;
+            }
             report["id"] = json!(id);
         }
         report["revision"] = json!(engine.revision);

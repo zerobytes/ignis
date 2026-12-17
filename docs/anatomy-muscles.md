@@ -30,6 +30,9 @@ The same tool is available via the general command dispatcher as
 `{"command":{"op":"extension","name":"anatomy.muscles","params":{...}}}`.
 The standalone tool schema is the source for accepted field names.
 
+For a static study of the posed dissection with connective fill, fascia
+and two adipose layers, see [Posed tissue studies](anatomy-tissues.md).
+
 ## Body types
 
 The `physiques` map in `anatomy.templates` contains complete,
