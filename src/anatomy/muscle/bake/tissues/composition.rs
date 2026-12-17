@@ -16,14 +16,17 @@ pub(super) enum Distribution {
 pub(super) struct Deposit {
     pub weight: f32,
     relief: f32,
-    local: f32,
+    // Hundredths keep the ownership label within the original cell stride.
+    local: u8,
+    pub arm: bool,
 }
 
 impl Deposit {
     pub const BONE: Self = Self {
         weight: 0.38,
         relief: 0.26,
-        local: 1.,
+        local: 100,
+        arm: false,
     };
 }
 
@@ -35,11 +38,13 @@ const FAT: f64 = 0.9007;
 impl Tissues {
     pub(super) fn deposit(&self, zone: &str, id: &str) -> Deposit {
         let base = self.gain(zone);
+        let arm = matches!(zone, "arm" | "forearm" | "hand") || id.starts_with("deltoid_");
         let Some(percent) = self.body_fat_percent else {
             return Deposit {
                 weight: base,
                 relief: 0.,
-                local: 0.,
+                local: 0,
+                arm,
             };
         };
         // Early depots still receive a larger share as the total decreases.
@@ -62,21 +67,22 @@ impl Tissues {
         // Blend two physical neighbourhoods at joints. On a thin limb
         // a trunk-sized filter sees mostly air, even in a deep groove.
         let (relief, local) = match zone {
-            "thorax" if posterior => (0.94, 0.),
+            "thorax" if posterior => (0.94, 0),
             // Preserve the broad lower margin of the pectoral fan.
-            "thorax" if id.starts_with("pec_") => (0.52, 0.88),
-            "abdomen" | "lumbar" => (0.94, 0.16),
-            "thorax" | "intercostal" => (0.88, 0.55),
-            "pelvis" | "thigh" => (0.96, 0.34),
-            "shoulder" | "arm" | "leg" => (0.85, 0.83),
-            "forearm" => (0.86, 1.),
-            "neck" => (0.72, 1.),
-            _ => (0.18, 1.),
+            "thorax" if id.starts_with("pec_") => (0.52, 88),
+            "abdomen" | "lumbar" => (0.94, 16),
+            "thorax" | "intercostal" => (0.88, 55),
+            "pelvis" | "thigh" => (0.96, 34),
+            "shoulder" | "arm" | "leg" => (0.85, 83),
+            "forearm" => (0.86, 100),
+            "neck" => (0.72, 100),
+            _ => (0.18, 100),
         };
         Deposit {
             weight: base * (1. + early * bias),
             relief,
             local,
+            arm,
         }
     }
 
@@ -97,7 +103,10 @@ impl Tissues {
         let mm = grid.pitch * 1800.;
         let mut weights: Vec<_> = deposits.iter().map(|g| g.weight).collect();
         let mut relief: Vec<_> = deposits.iter().map(|g| g.relief).collect();
-        let mut local: Vec<_> = deposits.into_iter().map(|g| g.local).collect();
+        let mut local: Vec<_> = deposits
+            .into_iter()
+            .map(|g| f32::from(g.local) * 0.01)
+            .collect();
         let radius = (30. / mm).round() as usize;
         for _ in 0..2 {
             grid.filter(&mut weights, radius);

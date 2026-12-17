@@ -252,16 +252,16 @@ impl Body {
                 10,
                 0.54,
                 0.235 + 0.055 * flare,
-                0.023 + 0.002 * flare,
-                0.0082,
+                0.021 + 0.002 * flare,
+                0.0067,
             ),
             (
                 "oblique_iliac",
                 11,
                 0.48,
                 0.265 - 0.035 * flare,
-                0.019 + 0.004 * flare,
-                0.0060,
+                0.017 + 0.004 * flare,
+                0.0050,
             ),
         ] {
             let origin = cage[n - 1];
@@ -291,7 +291,7 @@ impl Body {
             // the lower control follow the actual spread of the pelvis.
             let (side, flank) = match n {
                 11 => (wide * 1.08, iliac * (1.16 - 0.08 * flare) + wide * 0.40),
-                10 => (wide * 1.03, iliac * (0.72 + 0.10 * flare) + wide * 0.50),
+                10 => (wide * 1.03, iliac * (0.69 + 0.10 * flare) + wide * 0.48),
                 9 => (start.x.abs() * 0.54 + wide * 0.51, wide * 0.89),
                 _ => (start.x.abs() + wide * 0.015, wide * (0.80 + 0.24 * lower)),
             };
@@ -310,7 +310,7 @@ impl Body {
                         lumbar,
                         flank,
                         end + 0.009 + 0.022 * lower,
-                        -0.082 + 0.017 * lower.powi(2),
+                        -0.082 + 0.026 * lower.powi(2),
                     ),
                     p(if n >= 10 { sac } else { lumbar }, edge, end, -front),
                 ],
@@ -331,17 +331,20 @@ impl Body {
                     _ => 0.,
                 };
         }
+        // The outer margin of the internal sheet must stay deep to the
+        // costal slips even as the abdomen grows. Fan anteriorly around
+        // the waist rather than pushing the free edge out laterally.
         a.slip(
             "oblique_internal",
             Convergent,
             [
-                p(sac, iliac * 1.28, h + 0.038, 0.012),
-                p(lumbar, wide * (1.04 - 0.12 * taper), mid, -0.021),
-                p(low, wide * (0.73 - 0.11 * taper), 0.636, -0.047),
+                p(sac, iliac * 1.16, h + 0.034, 0.012),
+                p(lumbar, wide * (0.92 - 0.09 * taper), mid, -0.015),
+                p(low, wide * (0.82 - 0.08 * taper), 0.636, -0.039),
                 p(high, rectus * 1.6, 0.697, -0.056),
             ],
-            y + x * 0.5,
-            [0.034, 0.007],
+            y + z * 0.45,
+            [0.028, 0.006],
             0.45,
             t,
         );
@@ -464,8 +467,8 @@ impl Body {
         // portions lie deeper and rotate towards the lateral femur.
         for (id, u, reach, radii) in [
             ("gluteus_maximus_superior", 0., 0.066, [0.021, 0.013]),
-            ("gluteus_maximus_middle", 0.5, 0.083, [0.033, 0.020]),
-            ("gluteus_maximus_inferior", 1., 0.073, [0.019, 0.014]),
+            ("gluteus_maximus_middle", 0.5, 0.077, [0.030, 0.018]),
+            ("gluteus_maximus_inferior", 1., 0.067, [0.019, 0.014]),
         ] {
             a.add(
                 id,
@@ -747,8 +750,8 @@ impl Body {
                 id,
                 Convergent,
                 [
-                    pelvis(-hip.x.abs() * 0.70, -0.024, -0.035 + u * 0.045),
-                    thigh(0.23, -0.045, -0.034 + 0.063 * u),
+                    pelvis(-hip.x.abs() * 0.66, -0.021, -0.030 + u * 0.040),
+                    thigh(0.23, -hip.x.abs() * 0.69, -0.022 + 0.051 * u),
                     thigh(0.43 + u * 0.22, -0.019, -0.012 + u * 0.031),
                     thigh(0.54 + u * 0.37, -0.008, 0.004),
                 ],
@@ -763,7 +766,7 @@ impl Body {
             Parallel,
             [
                 pelvis(-hip.x.abs() * 0.76, -0.03, -0.023),
-                thigh(0.37, -0.044, -0.005),
+                thigh(0.37, -hip.x.abs() * 0.76, -0.005),
                 thigh(0.79, -0.029, 0.019),
                 shin(0.085, -0.016, -0.002),
             ],

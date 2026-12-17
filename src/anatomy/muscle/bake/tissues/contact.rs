@@ -1,10 +1,10 @@
-//! Medial contact in posed, bilateral studies. Resolve the common plane
+//! Contact in posed, bilateral studies. Resolve adjoining surfaces
 //! before allocating tissue, so a blocked cell never consumes the budget.
 use super::*;
 use sections::smooth;
 
 pub(super) struct Contact {
-    // Sparse near the inner leg and inguinal fold, in lattice units.
+    // Cell index, lower distance bound (cells), relative adipose gain.
     samples: Vec<(usize, f32, f32)>,
 }
 
@@ -68,6 +68,73 @@ impl Contact {
         }
         Self { samples }
     }
+    /// Find competing fronts from the actual posed surfaces. A groove
+    /// between two muscles of the arm may fill. Air between arm and trunk
+    /// must stay connected below the insertions of pec and latissimus.
+    pub fn arms(
+        &mut self,
+        grid: &Grid,
+        body: &Body,
+        sample: &Sample,
+        support: &[f32],
+        deposits: &[Deposit],
+    ) {
+        let [nx, ny, _] = grid.dims;
+        let pitch = grid.pitch;
+        let mut share: Vec<_> = deposits
+            .iter()
+            .map(|d| if d.arm { 1. } else { 0. })
+            .collect();
+        // Smooth the ownership boundary, not the geometry. Near a plane
+        // the two box passes have a triangular response across the divide.
+        let r = (0.013 / pitch).ceil() as usize;
+        grid.filter(&mut share, r);
+        grid.filter(&mut share, r);
+        let axes: Vec<_> = body
+            .arms
+            .iter()
+            .map(|a| {
+                let xf = sample.xf[a.upper];
+                let shoulder = xf.transform_point3(body.at(a.upper));
+                let along = xf.transform_point3(body.at(a.lower)) - shoulder;
+                (shoulder, along.normalize(), along.length())
+            })
+            .collect();
+        for (i, fraction) in share.into_iter().enumerate() {
+            let d = support[i];
+            if d * pitch < -0.012 || d * pitch > 0.070 || !(0.001..0.999).contains(&fraction) {
+                continue;
+            }
+            let p = grid.origin
+                + vec3(
+                    (i % nx) as f32,
+                    (i / nx % ny) as f32,
+                    (i / (nx * ny)) as f32,
+                ) * pitch;
+            let &(root, axis, length) = axes
+                .iter()
+                .min_by(|a, b| p.distance_squared(a.0).total_cmp(&p.distance_squared(b.0)))
+                .expect("bilateral arm study");
+            // Fade in along the nearer arm. The far humerus points
+            // across the torso in some poses and must not open this fold.
+            let free = (p - root).dot(axis) - length * 0.49;
+            if free < -0.028 {
+                continue;
+            }
+            let distance = (r as f32 + 0.5) * (1. - (2. * fraction.min(1. - fraction)).sqrt());
+            let limit = (1.18 - distance).min(free / pitch).min(d);
+            // Ease into contact instead of accumulating a flat wall of
+            // material on the last free voxel. Never cut posed muscle.
+            let fade = smooth((free + 0.028) / 0.028);
+            let gain = if limit >= 0. {
+                0.
+            } else {
+                1. - fade * smooth(1. - (distance - 1.18).max(0.) * pitch / 0.015)
+            };
+            self.samples.push((i, limit, gain));
+        }
+    }
+
     pub fn limit(&self, d: &mut [f32]) {
         for &(i, bound, _) in &self.samples {
             d[i] = d[i].max(bound);

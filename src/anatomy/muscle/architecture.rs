@@ -71,7 +71,7 @@ impl Bundle {
             "orbicularis_oculi_superior" | "orbicularis_oculi_inferior" => {
                 ([0.70, 1., 1., 1., 0.74], recipe.head.height)
             }
-            "latissimus" => ([0.60, 0.76, 1., 0.78, 0.10], (rib * height).sqrt()),
+            "latissimus" => ([0.55, 0.70, 0.92, 0.64, 0.10], (rib * height).sqrt()),
             "trap_upper" => ([0.20, 0.77, 1., 0.82, 0.23], 1.),
             "trap_middle" => ([0.96, 1., 0.80, 0.52, 0.18], 1.),
             "trap_lower" => ([0.14, 0.49, 0.93, 1., 0.15], rib),

@@ -128,12 +128,13 @@ impl Tissues {
     pub(super) fn compile(
         &self,
         body: &Body,
-        recipe: &Recipe,
+        input: &Input,
         atlas: &[Bundle],
         studies: &[(Edit, Shape, Vec<Shape>)],
         sample: &Sample,
         id: &str,
     ) -> Result<(Asset, Value)> {
+        let recipe = &input.recipe;
         let mut sources = Sources::default();
         let bones: Vec<_> = body
             .shape
@@ -142,8 +143,17 @@ impl Tissues {
             .zip(&body.shape.owners)
             .map(|(&p, &j)| sample.xf[j].transform_point3(p.into()))
             .collect();
+        // Keep ownership across the distance front, including bare
+        // bone. The scapula belongs to the trunk, the humerus to the arm.
+        let mut arm_joint = vec![false; body.pivots.len()];
+        for (j, pivot) in body.pivots.iter().enumerate() {
+            arm_joint[j] = body.arms.iter().any(|a| a.upper == j)
+                || pivot.parent.is_some_and(|parent| arm_joint[parent]);
+        }
         for &tri in &body.shape.triangles {
-            sources.push(tri.map(|i| bones[i as usize]), Deposit::BONE);
+            let mut bone = Deposit::BONE;
+            bone.arm = arm_joint[body.shape.owners[tri[0] as usize]];
+            sources.push(tri.map(|i| bones[i as usize]), bone);
         }
         for (b, (_, _, poses)) in atlas.iter().zip(studies) {
             sources.sweep(
@@ -177,6 +187,38 @@ impl Tissues {
             }),
             self.deposit("abdomen", ""),
         );
+
+        // Continue the deep abdominal wall under the floating ribs.
+        // The anterior oblique and the dorsal sheet border this interval
+        // but neither muscle by itself occupies its full depth.
+        for (side, ribs) in [1., -1.].into_iter().zip(&body.ribs) {
+            let waist = input
+                .settings
+                .wall_span(recipe.pelvis_ratio * 0.5, recipe.shoulder_ratio * 0.5);
+            let costal = ribs[9].at(0.5).x.abs();
+            let crest = recipe.pelvis_ratio * 0.5 * recipe.iliac_flare;
+            let stations = [
+                (1, crest, 0.027),
+                (2, waist, 0.043),
+                (3, waist * 1.08, 0.054),
+                (4, waist * 0.64 + costal * 0.52, 0.060),
+                (5, waist * 0.34 + costal * 0.86, 0.062),
+                (7, costal * 1.13, 0.058),
+                (9, costal * 0.90, 0.042),
+                (10, costal * 0.64, 0.031),
+            ];
+            sources.sweep(
+                stations.into_iter().map(|(j, edge, depth)| {
+                    let xf = sample.xf[j];
+                    Ring {
+                        centre: xf.transform_point3(vec3(side * edge * 0.57, body.at(j).y, -0.006)),
+                        u: xf.transform_vector3(Vec3::X * (edge * 0.43)),
+                        v: xf.transform_vector3(Vec3::Z * depth),
+                    }
+                }),
+                self.deposit("abdomen", ""),
+            );
+        }
 
         // The paired trapezius sheets leave a midline channel above
         // the spinous processes. Seat their common deep connective bed
@@ -225,6 +267,28 @@ impl Tissues {
             self.deposit("neck", ""),
         );
 
+        // A common pubic attachment under both rectus sheaths. End
+        // above the free medial thighs instead of extending the two
+        // adductor origins up to the surface as paired prominences.
+        let sacrum = sample.xf[0];
+        sources.sweep(
+            [
+                (-0.054, 0.12, 0.033, 0.004),
+                (-0.045, 0.31, 0.038, 0.010),
+                (-0.031, 0.50, 0.042, 0.013),
+                (-0.015, 0.68, 0.044, 0.014),
+                (0.008, 0.79, 0.043, 0.013),
+                (0.026, 0.65, 0.036, 0.009),
+            ]
+            .into_iter()
+            .map(|(y, w, z, depth)| Ring {
+                centre: sacrum.transform_point3(vec3(0., recipe.hip_ratio + y, -z)),
+                u: sacrum.transform_vector3(Vec3::X * (w * recipe.pelvis_ratio * 0.5)),
+                v: sacrum.transform_vector3(Vec3::Z * depth),
+            }),
+            self.deposit("pelvis", ""),
+        );
+
         // Deep bed of the femoral triangle, between the proximal
         // adductors and sartorius. Transition from pelvis to femur
         // before reaching the quadriceps. Each side has its own bed.
@@ -234,8 +298,8 @@ impl Tissues {
             let width = hip.x.abs();
             let stations = [
                 (0., 0.80, 0.031, 0.32, 0.009),
-                (0.09, 0.71, 0.036, 0.47, 0.014),
-                (0.19, 0.65, 0.036, 0.53, 0.016),
+                (0.09, 0.69, 0.035, 0.53, 0.014),
+                (0.19, 0.69, 0.034, 0.52, 0.014),
                 (0.31, 0.68, 0.029, 0.39, 0.012),
                 (0.40, 0.76, 0.022, 0.20, 0.008),
             ];
@@ -258,7 +322,8 @@ impl Tissues {
 
         let grid = Grid::new(&sources)?;
         let (mut field, deposits) = grid.distance(sources);
-        let contact = contact::Contact::new(&grid, body, sample);
+        let mut contact = contact::Contact::new(&grid, body, sample);
+        contact.arms(&grid, body, sample, &field, &deposits);
         contact.limit(&mut field);
         let mm = grid.pitch * 1800.;
         let mut volumes = BTreeMap::new();

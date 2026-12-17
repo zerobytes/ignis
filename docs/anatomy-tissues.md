@@ -140,8 +140,16 @@ the cavity proxy, enclosed spaces and the sampling allowance. These are
 model volumes. Subcell thicknesses are nominal field offsets. Independent
 mesh extraction and smoothing can affect separation locally.
 
-A paired deep support bridges from each pelvic attachment into the
-femoral triangle beneath sartorius. For this bilateral pose model, a
+Short lateral sweeps continue the deep abdominal wall from the iliac
+crest to the lower ribs. They use the same waist width as the obliques
+and follow the corresponding lumbar and thoracic joints. A central
+pubic support ends above the free adductors. Their proximal spread
+follows the pelvis width. A paired deep support bridges from each
+pelvic attachment into the femoral triangle beneath sartorius.
+
+## Contact between surfaces
+
+For this bilateral pose model, a
 narrow clearance follows the shared medial plane from below the pubic
 arch to the ankles. The thigh and calf regions meet at the moving knee.
 The constraint applies to the support and each subsequent layer. It
@@ -150,8 +158,19 @@ percentage allocation.
 This is a geometric separation at grid resolution. It can partition
 overlapping supports and does not solve soft-body contact. The external
 genital geometry of `envelope.adult_pelvis` is absent from `tissues`.
-Other nearby surfaces can join at contact or below grid resolution,
-particularly at the fingers.
+Arm bones, deltoids, arm, forearm and hand bundles carry an ownership
+label along the nearest-surface distance front. Two box passes estimate
+the local share of arm samples. The transition indicates competing
+surfaces. Away from the shoulder attachments, the compiler reserves
+air at this interface and reduces growth nearby. The shoulder cut-off
+is relative to the posed humerus. A crease between two muscles with
+the same label can still receive adipose. Both manual and percentage
+allocation respect the clearance. The percentage model distributes
+the remaining volume among eligible cells.
+
+This cannot reopen a gap already occupied by the arm or torso support.
+Subcell gaps can disappear during extraction. Contacts within a single
+label, such as fingers against one another, remain unresolved.
 
 The fascia is a common boundary over the filled support. Individual
 fascial septa, sliding, compression, volume redistribution in motion and

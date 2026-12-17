@@ -152,18 +152,18 @@ impl Body {
                     [
                         point(
                             rib.joint,
-                            rib.at(t) + out * (0.002 + wrap * 0.003) + f * (0.002 + wrap * 0.009),
+                            rib.at(t) + out * (0.002 + wrap * 0.003) + f * (0.002 + wrap * 0.006),
                         ),
                         point(
                             rib.joint,
                             rib.at(0.53)
-                                + out * (0.018 - 0.005 * wrap)
-                                + f * (0.006 + 0.039 * wrap)
+                                + out * (0.012 - 0.007 * wrap)
+                                + f * (0.006 + 0.029 * wrap)
                                 - y * (0.022 * wrap),
                         ),
                         point(
                             rib.joint,
-                            rib.at(0.39) + out * 0.017 + Vec3::Z * 0.018 - y * (0.022 * wrap),
+                            rib.at(0.39) + out * 0.011 + Vec3::Z * 0.012 - y * (0.022 * wrap),
                         ),
                         point(blade, vec3(s * breadth * 0.54, end, 0.061)),
                     ],
@@ -304,8 +304,8 @@ impl Body {
                         lumbar,
                         vec3(s * pelvis.x.abs() * 0.52, pelvis.y + 0.042, 0.056),
                     ),
-                    point(low, vec3(s * breadth * 0.39, 0.640, 0.077)),
-                    trunk(0.71, 0.763, 0.092),
+                    point(low, vec3(s * breadth * 0.37, 0.640, 0.067)),
+                    trunk(0.69, 0.763, 0.085),
                     a(0.215, -0.012, 0.001),
                 ],
                 out,

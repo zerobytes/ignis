@@ -278,8 +278,7 @@ impl CommandKind for Tool {
         let joints = body.pivots.len();
         let mut tissue_report = None;
         if let Some(t) = &input.tissues {
-            let (asset, info) =
-                t.compile(&body, &input.recipe, &atlas, &studies, &samples[0], id)?;
+            let (asset, info) = t.compile(&body, &input, &atlas, &studies, &samples[0], id)?;
             tissue_report = Some(info);
             parts.push(asset);
         } else if let Some(env) = &input.envelope {
