@@ -1285,7 +1285,7 @@ impl Document {
             &mut Vec<crate::render::Vertex>,
             &mut Vec<crate::distant::selection::Draw>,
         ),
-        (consumed, unique_static_residency, rigid_residency): (&[String], bool, &[String]),
+        (consumed, static_threshold, rigid_residency): (&[String], usize, &[String]),
     ) {
         let (out, shared_vertices, draws) = streams;
         let prepared = Prepared::new(self, hierarchy, tick);
@@ -1309,7 +1309,7 @@ impl Document {
             // used only once. Small unique draws retain the inexpensive legacy
             // path; this is a preparation heuristic, never an authoring limit.
             let shared = (counts[slot] > 1
-                || (unique_static_residency && asset.geometry.triangles.len() >= 1024)
+                || asset.geometry.triangles.len() >= static_threshold
                 || rigid_residency.contains(&i.id))
                 && asset.rig.is_none()
                 && asset.clips.is_empty()
@@ -1588,6 +1588,8 @@ pub struct Frame {
     skin_cache: Vec<SkinFields>,
     consumed: Vec<String>,
     legacy_unique_static: bool,
+    /// Planet surface normals are supplied per asset, including small landmarks.
+    require_shared_normals: bool,
 }
 impl Frame {
     pub(crate) fn proxy_compatible(&self) -> bool {
@@ -2169,7 +2171,13 @@ impl Frame {
             ),
             (
                 &self.consumed,
-                !self.legacy_unique_static,
+                if self.require_shared_normals {
+                    0
+                } else if self.legacy_unique_static {
+                    usize::MAX
+                } else {
+                    1024
+                },
                 &self.wind_residency,
             ),
         );

@@ -7,6 +7,12 @@ impl Frame {
         simulation: &crate::physics::Simulation,
         consumed: impl Iterator<Item = &'a str> + Clone,
     ) {
+        let planetary = simulation.planet.is_some();
+        if self.require_shared_normals != planetary {
+            self.require_shared_normals = planetary;
+            self.tick = None;
+            self.static_generation = next_frame_generation();
+        }
         let poses: Vec<RigidPose> = simulation
             .wind
             .bodies
