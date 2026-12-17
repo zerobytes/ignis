@@ -49,9 +49,9 @@ pub fn update(
         .ok_or_else(|| invalid("Remote baseline is not ready"))?;
     frame.camera = camera.unwrap_or(&content.camera).clone();
     frame.light = content.light.clone();
-    // Protocol 16: the host's emitters ride on the content's field.
+    // The host's world wind and local emitters share the replica clock.
     let emitters = state.replica.emitters();
-    let wind = state.wind.clone().map(|field| {
+    let wind = state.wind.clone().filter(|f| !f.is_calm() || !emitters.is_empty()).map(|field| {
         let field = if emitters.is_empty() {
             field
         } else {
@@ -59,7 +59,7 @@ pub fn update(
         };
         crate::wind::grid::Source::local(
             field,
-            tick as f64 * f64::from(crate::model::FIXED_DT),
+            tick as f64 / 60.,
         )
     });
     frame.particles.update(
@@ -111,6 +111,10 @@ pub fn update(
                 .get(&id)
                 .map(|a| (place(a.id, a.position()), a.appearance.color))
         })?;
+    frame.meshes.plant_wind = frame.meshes.wind.as_ref().and_then(|w| {
+        state.plant_air.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+            .step(w, frame.camera.position.into())
+    });
     frame.boxes.clear();
     frame.player_primitives.clear();
     frame

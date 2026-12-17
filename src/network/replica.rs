@@ -142,6 +142,7 @@ pub struct Frame {
     /// Live wind emitters (protocol 16), sent whole when they differ from
     /// the baseline.
     pub emitters: Arc<Vec<crate::wind::emitters::Live>>,
+    pub(crate) wind_history: Arc<crate::wind::History>,
     /// Earthwork chunks that differ from the content's document; sent on
     /// their own reliable stream, not in the snapshot bytes.
     pub ground: Arc<crate::earthwork::mirror::Shared>,
@@ -305,6 +306,7 @@ impl Frame {
             world,
             wind,
             emitters,
+            wind_history: engine.simulation.wind.base.history().clone(),
             grains,
             omitted_grains,
             tick: engine.simulation.tick,
@@ -601,6 +603,25 @@ impl Frame {
             var(&mut out, bytes.len() as u64);
             out.extend(bytes);
         }
+        // World changes are independent of moving emitters. Keep the common
+        // prefix of the acknowledged history and transmit only the new tail.
+        let kept = baseline.map_or(0, |b| {
+            if Arc::ptr_eq(&b.wind_history, &self.wind_history) {
+                self.wind_history.0.len()
+            } else {
+                b.wind_history.0.iter().zip(&self.wind_history.0).take_while(|(a,b)| a == b).count()
+            }
+        });
+        out.push(kept as u8);
+        if kept == self.wind_history.0.len() {
+            var(&mut out, 0);
+        } else {
+            let mut bytes = Vec::new();
+            ciborium::ser::into_writer(&self.wind_history.0[kept..], &mut bytes)
+                .map_err(|e| invalid(format!("Wind history encode: {e}")))?;
+            var(&mut out, bytes.len() as u64);
+            out.extend(bytes);
+        }
         if out.len() > MAX_FRAME_BYTES {
             return Err(invalid("Replica frame exceeds capacity"));
         }
@@ -741,6 +762,7 @@ pub struct Replica {
     grains: Vec<Grain>,
     omitted_grains: u32,
     emitters: Arc<Vec<crate::wind::emitters::Live>>,
+    pub(crate) wind_history: Arc<crate::wind::History>,
 }
 impl Replica {
     pub fn new(world: u64) -> Self {
@@ -756,6 +778,7 @@ impl Replica {
             grains: Vec::new(),
             omitted_grains: 0,
             emitters: Arc::default(),
+            wind_history: Arc::default(),
         }
     }
     /// Protocol 16: the host's live wind emitters (a new `Arc` when they
@@ -1258,6 +1281,27 @@ impl Replica {
             }
             _ => return Err(invalid("Wind emitter flag")),
         };
+        let kept = usize::from(r.byte()?);
+        if kept > self.wind_history.0.len() || (full && kept != 0) {
+            return Err(invalid("Invalid wind history baseline"));
+        }
+        let length = usize::try_from(r.var()?).map_err(|_| invalid("Wind history length"))?;
+        let wind_history = if length == 0 && kept == self.wind_history.0.len() {
+            self.wind_history.clone()
+        } else {
+            let mut history = crate::wind::History(self.wind_history.0[..kept].to_vec());
+            if length != 0 {
+                let mut data = r.bytes(length)?;
+                let tail: crate::wind::History = ciborium::de::from_reader(&mut data)
+                    .map_err(|e| invalid(format!("Wind history decode: {e}")))?;
+                if !data.is_empty() {
+                    return Err(invalid("Trailing wind history bytes"));
+                }
+                history.0.extend(tail.0);
+            }
+            history.validate(tick)?;
+            Arc::new(history)
+        };
         if r.at != bytes.len()
             || resulting > MAX_OBJECTS
             || actor_count > crate::targeting::MAX_ACTORS
@@ -1282,6 +1326,7 @@ impl Replica {
         if let Some(live) = emitters {
             self.emitters = Arc::new(live);
         }
+        self.wind_history = wind_history;
         self.grains = grains;
         self.omitted_grains = omitted_grains;
         self.avatars = avatars;

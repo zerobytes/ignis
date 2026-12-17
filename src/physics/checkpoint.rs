@@ -56,6 +56,8 @@ pub(crate) struct Saved {
     /// Runtime wind emitters (checkpoint 10).
     #[serde(default, skip_serializing_if = "crate::wind::emitters::State::is_empty")]
     wind_emitters: crate::wind::emitters::State,
+    #[serde(default, skip_serializing_if = "crate::wind::History::is_empty")]
+    wind_history: crate::wind::History,
     world: crate::runtime_world::RuntimeWorld,
     actors: crate::targeting::Catalog,
     vitality: crate::vitality::State,
@@ -146,6 +148,7 @@ impl Simulation {
             layers: self.save_layers(),
             earthwork: self.save_earthwork(),
             wind_emitters: self.wind.emitters.clone(),
+            wind_history: self.wind.base.history().as_ref().clone(),
         }
     }
     pub(crate) fn from_checkpoint(author: &Scene, data: Saved) -> Result<Self> {
@@ -203,6 +206,7 @@ impl Simulation {
         out.events = data.events;
         out.dropped_events = data.dropped_events;
         out.tick = data.tick;
+        out.set_wind_history(std::sync::Arc::new(data.wind_history), 0)?;
         out.restore_wind_emitters(data.wind_emitters)?;
         out.restore_layers(data.layers)?;
         out.restore_earthwork(data.earthwork)?;

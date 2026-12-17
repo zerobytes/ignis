@@ -611,7 +611,7 @@ impl PlantAirState {
 
     pub(crate) fn step(&mut self, w: &crate::wind::grid::Source, camera: glam::Vec3) -> Option<std::sync::Arc<PlantAir>> {
         let local = w.rotation.inverse();
-        let mean = local * w.field.mean();
+        let mean = local * w.field.mean_at(w.time);
         let flat = glam::DVec2::new(mean.x, mean.z);
         let speed = flat.length();
         let dir = if speed > 1e-3 { flat / speed } else { glam::DVec2::X };

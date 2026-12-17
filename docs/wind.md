@@ -7,11 +7,12 @@ paths, random per-frame pushes or sinusoidal replacement of rigid motion.
 
 ## One world wind
 
-Each world has exactly one wind: the scene's `wind` document (`Scene::wind`,
-`Wind1`). Its field and the clock `tick * FIXED_DT` serve every consumer:
+The scene's `wind` document (`Scene::wind`, `Wind1`) supplies the original
+field. Gameplay can change the world field and add local emitters. Consumers
+share the resulting velocity field and simulation clock (`tick / 60` seconds).
 
 - **Simulation**: free aerodynamic bodies and the botanical XPBD opt-in sample
-  `Simulation::wind.field` (an `Arc<CompiledField>` compiled at reset).
+  `Simulation::wind.field` (an immutable `Arc<CompiledField>`).
 - **Planet**: the planet environment no longer carries a field. Since
   environment version 3, `environment.wind` holds only `origin` (the tangent
   frame whose local coordinates the world field uses on that planet) and
@@ -24,9 +25,9 @@ Each world has exactly one wind: the scene's `wind` document (`Scene::wind`,
   blade height), so later wind edits never stale a prepared mask. A planet
   without `environment.wind` has no frame for the field: its grass stays
   still and `inspect` says so.
-- **Network**: the field replicates inside the visual content (content
-  version 19); clients evaluate it on the replicated tick, so no samples go on
-  the wire. Free aerodynamic bodies run on the host only; since protocol 13
+- **Network**: the original field travels with visual content (since content
+  version 19). Protocol 18 carries gameplay changes. Clients evaluate the
+  field on the replicated tick. Free aerodynamic bodies run on the host only; since protocol 13
   each replicated frame carries their rigid poses (mesh instance index,
   millimetre position, quaternion in 1/32767 steps; a delta sends only bodies
   that moved since the client's baseline), and clients draw the content's
@@ -72,7 +73,7 @@ with the module.
 
 `Groom.wind_response` (per second, `0..=120`, default 0; scene 154) opts a
 groom's swinging strands into the world wind. Each drawn frame the field is
-sampled on a 3 x 3 x 3 lattice over the hair's box at `tick * FIXED_DT` and
+sampled on a 3 x 3 x 3 lattice over the hair's box at `tick / 60` and
 interpolated per simulated point; the point's velocity is dragged toward the
 air relative to its own motion, implicitly, `v' = (v + c w dt) / (1 + c)` with
 `c = response dt`, so no response can blow up. The existing pull toward the
@@ -84,6 +85,143 @@ attachment's mean tip and `hair_wind_samples`. The editor Vento panel has a
 Cabelo section that regrows a groom with a new response through
 `creature groom`. `scripts/demo_wind_hair.py` publishes the female base,
 binds a standing creature, grows long hair and checks the tips under a gale.
+
+### Gameplay control
+
+In an authoritative Rust game, read the current destination, edit any field
+parameters and submit one new target. The duration is in simulation seconds.
+The following calls illustrate separate gameplay events.
+
+```rust
+use ignis::wind::{Preset, Target};
+
+engine.control_wind(Target::Preset {
+    preset: Preset::Breeze, heading_degrees: 90.0,
+}, 2.0)?;
+
+let mut field = engine.wind_target().clone();
+field.mean = [6.0, 0.0, -2.0];
+engine.control_wind(Target::Field { field }, 1.0)?;
+
+let (wind, now) = engine.world_wind();
+let air = wind.sample(glam::DVec3::new(2.0, 1.0, 0.0), now);
+engine.control_wind(Target::Scene, 3.0)?;
+```
+
+`world_wind()` returns an immutable evaluator and its current time. Keep it for
+repeatable queries at explicit seconds or acquire it again after a command
+or a tick to include new changes and live emitter poses. `mean_at(seconds)`
+gives the blended mean before gusts and spatial terms. `at_time(seconds)`
+prepares a batch for many positions. `sample_field` on that batch excludes
+local emitters. `sample` includes them once.
+
+Use `Command::Wind` with `Operation::Control` through the service in an editor
+or network session. The MCP tool `engine_command` accepts the same request.
+
+```json
+{"command":{"op":"wind","operation":{
+  "op":"control","duration_seconds":2.0,
+  "target":{"kind":"preset","preset":"gale","heading_degrees":90}
+}}}
+```
+
+A field destination replaces the complete field. Omitted channels use calm
+defaults. To adjust just one channel, copy `runtime.target` from `wind inspect`
+and edit that field. The vector length is speed in m/s, with positive Y up.
+For a horizontal heading θ from +X toward +Z, use `[speed cos θ, 0, speed sin θ]`.
+
+```json
+{"command":{"op":"wind","operation":{
+  "op":"control","duration_seconds":1.5,
+  "target":{"kind":"field","field":{
+    "mean":[4,0,0],
+    "gusts":[{"amplitude":[2,0,0],"period_seconds":6,"phase_radians":0}],
+    "turbulence":{"seed":7,"modes":8,"rms_speed":0.5,
+      "min_wavelength":4,"max_wavelength":30,"advection":[4,0,0]},
+    "jets":[{"origin":[0,1,0],"direction":[1,0,0],"transverse":[0,0,1],
+      "speed":3,"width":2}],
+    "vortices":[{"center":[5,0,0],"axis":[0,1,0],"velocity":[0,0,0],
+      "radius":4,"half_height":6,"peak_swirl_speed":5,"updraft_speed":1,
+      "start_seconds":0,"fade_seconds":1}]
+  }}
+}}}
+```
+
+Return to the original scene field with the same operation.
+
+```json
+{"command":{"op":"wind","operation":{"op":"control","target":{"kind":"scene"},"duration_seconds":2}}}
+```
+
+- The Vento panel selects gameplay controls during Play. In pause, use
+  **Controlar durante o jogo** to choose between runtime and authoring.
+  A nonzero duration starts one transition when a drag ends. The advanced
+  document editor remains authoring-only. Scene files, undo history, density,
+  substeps, body poses and local emitters are independent of `control`.
+- `wind inspect` keeps the original `document` and reports `playing`,
+  `clock_seconds`, `runtime.mean_mps`, destination, transition weight, start
+  tick, remaining time and retained history. Use `wind sample` with
+  `positions` and `time_seconds` for actual velocities at a particular time.
+  Presets are `calm`, `breeze`, `gale`, `storm` and `whirlwind`.
+- Zero or omitted duration takes effect immediately. Positive durations up
+  to 1e9 seconds use `u²(3−2u)` for clamped elapsed fraction u. Each complete
+  velocity field evolves at the queried world time, including seeded modes,
+  gust phases and absolute vortex start times. The spatially uniform weights
+  preserve the divergence-free world field and its speed bound. Opposing
+  means can pass through zero. Interrupting a ramp fixes its weights at the
+  command tick and blends that mixture toward the next target. Velocity is
+  continuous at a smooth retarget. Its time derivative may change.
+- The simulation retains up to 32 changes for recent lookback, including
+  particle motion. When full it can compact through a completed transition.
+  Earlier samples may then differ. If all changes are still needed, finish
+  the transition or make an instant switch. Replay from an earlier tick for
+  older history. Queries use the current local emitter set and resolved
+  anchors. They do not reconstruct removed emitters or earlier anchor poses.
+- Every field must pass ordinary validation. Aerodynamic admission reserves
+  the sum of participating field terms during a fade against the 4M budget.
+  Local emitters keep their own quota. The editor checks the active opt-in
+  botanical point budget including emitters. Rendering costs grow with the
+  number of overlapping fields. Grid resolution, frame-dependent hair and
+  plant springs remain presentation approximations.
+- Recorded execution stores each admitted command in tick order and includes
+  the change history in the runtime digest. Checkpoint 10 and portable save 7
+  carry optional `wind_history`. Absence means the original scene wind.
+  Replay 152 retains its existing command envelope. Older binaries cannot
+  consume the new commands or populated history. Reset discards the changes.
+  Ordinary pause, size and planet persistence restrictions still apply.
+- Protocol 18 requires matching peers. Only the host changes world wind.
+  Full frames carry the history, deltas reuse the acknowledged prefix and
+  transmit the changed suffix separately from local emitters. The 1 MiB
+  replica frame limit still applies. `inspect_multiplayer_client.world_wind`
+  reports the replicated mean, time and changes. The visual content retains
+  its original field even when the scene started calm.
+
+#### Direct gameplay demonstration
+
+On macOS arm64 release `7b189f275c5a9549`, MCP opened
+`examples/wind-leaves.scene.json` with its 64 aerodynamic bodies. While
+playing, a local jet named `fan` and a mean of [4, 1.5, 0] m/s started at
+tick 0. A 30-second transition toward `gale` at 90° began at tick 392.
+At tick 612 the return to the scene started with a 15-second duration.
+
+| Tick | Mean velocity (m/s) | Observation |
+|---:|---|---|
+| 612 | [3.835347, 1.438255, 0.493959] | Same before and after the interruption, Play active, scene revision 1 |
+| 875 | [3.044216, 1.450991, 0.392068] | Paused for persistence. Both save formats restored the same 20.6274% weight and jet |
+| 1512 | [0, 1.5, 0] | Original mean, no pending transition, jet still live |
+
+The recorded replay reported `matched`, `wind_matched` and `runtime_matched`
+at tick 1512. The first body's position and load also matched after resuming
+the native checkpoint and stepping 637 ticks. The local replay and saves
+are under `artifacts/wind/control/`.
+
+A separate loopback host with relevance enabled started calm. The client
+could not submit a change. It received a gale, a full field with all channels,
+and the local jet. At replica tick 1303 the client's probe and the host's
+sample at [0, 0, −2] m both gave [3.683319, −0.161396, −5.205995] m/s.
+Restoring calm left the jet's [0, 0, −5.76] m/s at that point. This exercise
+covered the typed commands and replication. Visual and artistic acceptance
+of the editor and vegetation remains separate.
 
 ### Authoring tools
 
@@ -194,8 +332,8 @@ opts into the wind as before.
 - **Network.** Protocol 16 sends the live emitters in each frame, as CBOR,
   whenever they differ from the baseline; a delta sends one byte when they
   have not changed. Clients add them to the content's field for particles,
-  hair and the GPU grid. A host can run `wind emit`, `wind stop` and
-  `wind inspect`; authoring the field stays offline.
+  hair and the GPU grid. A host can run `wind emit`, `wind stop`, `wind control`
+  and `wind inspect`. Scene edits stay offline.
   `inspect_multiplayer_client` lists the emitter IDs and probes the
   client's composed field two metres along the first emitter.
 - **Editor.** The Vento panel's "Fontes de vento (gameplay)" section emits
@@ -266,8 +404,9 @@ normalization uses its analytic speed maximum at `s=1/sqrt(3)` in the central
 plane. Updraft is the curl of `.5 U×r f`, including the necessary return flow.
 Finite lifetimes use `exp(4-1/(q(1-q)))`, `0<q<1`; persistent onset uses the
 normalized exponential smooth step. Their endpoint derivatives also vanish.
-Time-only phases, event centers and envelopes are prepared once on the stack
-per substep/query batch, shared by all spatial samples. Reproducibility is
+Time-only phases, event centers and envelopes are prepared once per
+substep/query batch. A single field fits inline. A blend allocates temporary
+storage per batch, shared by all spatial samples. Reproducibility is
 validated within the same build/platform; transcendental evaluation is not a
 bitwise cross-architecture contract.
 
@@ -315,7 +454,7 @@ this backend; numerically unrepresentable extruded collision hulls are rejected.
   Contact cost still scales with active bodies; no forest-scale physics claim.
 - Persist authoring in a versioned scene component, reset it through ordinary
   edits/undo, replay from initial primaries, and preserve live body primaries in
-  native/portable saves. The network authority still refuses free bodies.
+  native/portable saves. The network authority simulates free bodies.
 - All controls leave through the shared typed dispatcher/MCP, including the
   editor. Automated numerical/integration evidence and human acceptance differ.
 
@@ -451,9 +590,8 @@ python3 scripts/open_wind.py
 python3 scripts/verify_wind_vortex.py
 ```
 
-On macOS, the launcher uses a separate **Ignis Wind** application identity,
-with a symlink to the current executable, so other editor/demo windows can
-remain open. It creates no binary copy. P starts the simulation.
+On macOS, the single **Ignis** app points to the current release executable.
+P starts the simulation.
 
 This separate recipe uses a stationary vertical curl vortex, with 40 m support
 radius, 30 m half-height and 12 m/s peak tangential speed. A mean upward flow

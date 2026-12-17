@@ -23,7 +23,7 @@ pub(crate) struct Runtime {
     /// The world wind with this tick's emitters; render frames share it
     /// with the GPU grid.
     pub field: std::sync::Arc<w::CompiledField>,
-    /// The authored field alone.
+    /// World field and changes, without local emitters.
     pub base: std::sync::Arc<w::CompiledField>,
     /// Runtime emitters (saved, replayed and replicated).
     pub emitters: w::emitters::State,
@@ -264,7 +264,7 @@ impl Simulation {
         let loads:Vec<_>=self.wind.bodies.iter().map(|b|serde_json::json!({"instance":b.id,"force_newtons":b.force.to_array(),"torque_newton_meters":b.torque.to_array()})).collect();
         serde_json::json!({"tick":self.tick,"document":self.scene.wind,"bodies":self.wind_primaries(),
             "aerodynamic_loads_last_tick":(self.wind.load_tick==Some(self.tick)).then_some(loads),
-            "samples_per_substep":self.wind.samples_per_substep,"emitters":self.wind.emitters.live,"max_emitters":w::emitters::MAX_EMITTERS,"sample_work_per_tick":self.scene.wind.work(),
+            "samples_per_substep":self.wind.samples_per_substep,"emitters":self.wind.emitters.live,"max_emitters":w::emitters::MAX_EMITTERS,"sample_work_per_tick":self.wind.samples_per_substep * usize::from(self.scene.wind.substeps) * self.wind.field.sample_work_at(self.tick as f64 / 60.),
             "aerodynamics":"passive_quasi_steady_thin_surfaces","fluid_feedback":false,"physics_precision":"f32","field_precision":"f64"})
     }
 }
@@ -358,6 +358,19 @@ pub(crate) fn validate_saved_handles(
 
 use w::emitters::{Anchor, Emitter, Ground, Live, MAX_EMITTERS, Shape};
 impl Simulation {
+    pub(crate) fn set_wind_history(&mut self, history: std::sync::Arc<w::History>, botanical_points: usize) -> Result<()> {
+        let base = self.wind.base.with_history(history, self.tick)?;
+        let terms = base.sample_work_at(self.tick as f64 / 60.);
+        if terms * self.wind.samples_per_substep * usize::from(self.scene.wind.substeps) > w::MAX_WORK {
+            return Err(invalid("Wind transition exceeds the aerodynamic sample budget"));
+        }
+        if botanical_points * (terms + self.wind.emitters.live.len()) > w::MAX_WORK {
+            return Err(invalid("Wind transition exceeds the active botanical sample budget"));
+        }
+        self.wind.base = std::sync::Arc::new(base);
+        self.refresh_wind_field();
+        Ok(())
+    }
     /// Starts (or replaces, by ID) a wind emitter at this tick.
     pub(crate) fn emit_wind(&mut self, emitter: Emitter) -> Result<()> {
         emitter.validate()?;
