@@ -177,15 +177,6 @@ pub(super) fn properties(
             for r in &service.engine.scene.botany{if ui.selectable_label(selected==Some(&r.prefix),format!("{} · {}",r.source.name,r.prefix)).clicked(){send(commands,Op::Open{open:true,prefix:Some(r.prefix.clone())});}}
         });
         ui.collapsing("Carregar exemplar / fonte",|ui|{
-            for (id,name) in [("palmeirinha","Palmeirinha"),("platano","Plátano"),("eucalipto","Eucalipto"),("figueira","Figueira ornamental"),("figueira_rs","Figueira campestre · RS")] {
-                if ui.button(name).clicked(){send(commands,Op::Load{path:format!("assets/botany/{id}.ignis-botany"),publish:true});}
-            }
-            if ui.button("Sequoia-gigante realista").clicked(){
-                send(commands,Op::Load{path:"assets/botany/sequoia-realistic.ignis-botany".into(),publish:true});
-                for (part,name) in [("wood","bark"),("leaves","foliage")] {
-                    commands.push(Command::Material{operation:Box::new(crate::materials::library::Operation::Load{path:format!("assets/materials/sequoia/{name}.ignis-material"),asset:Some(format!("sequoia_real_{part}"))})});
-                }
-            }
             if ui.button("Sequoia-gigante viva").clicked(){send(commands,Op::CreateLiving{definition:crate::botany::growth::sequoia::definition("sequoia".into(),83),born:0});}
             ui.text_edit_singleline(&mut state.path);
             if ui.button("Carregar fonte").clicked(){send(commands,Op::Load{path:state.path.clone(),publish:true});}

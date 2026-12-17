@@ -153,8 +153,8 @@ upload/evaluation on camera-only updates. A regression guards material slot zero
 for legacy boxes in scenes without mesh assets.
 
 `python3 scripts/demo_particles.py` passed eight MCP groups and regenerates the
-editable [scene](../examples/particles.scene.json), [sparks](../assets/particles/sparks.ignis-vfx)
-and [smoke](../assets/particles/smoke.ignis-vfx) sources. Local outputs are
+editable [scene](../examples/particles.scene.json), `assets/particles/sparks.ignis-vfx`
+and `assets/particles/smoke.ignis-vfx` sources. Local outputs are
 `artifacts/particles/review.html` and `verification.json`. Same-time, seek-return
 and portable-restore native PNGs match exactly. The native editor panel renders;
 this does not establish human mouse/keyboard acceptance or artistic approval.

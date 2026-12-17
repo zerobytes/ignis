@@ -12,3 +12,7 @@ __pycache__/
 /docs/references/image-to-3d/
 
 website/.hosting-stage/
+
+# Content library (plants, characters, materials): kept outside the engine
+# repository. See docs/development.md.
+/assets/
