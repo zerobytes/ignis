@@ -1,4 +1,5 @@
-//! Hardware profiles used by the prediction model (`assets/perf/hardware.json`).
+//! Hardware profiles used by the prediction model (`hardware.json` beside this
+//! file; a project may own a calibrated copy).
 use crate::model::{Result, invalid};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -6,7 +7,7 @@ use std::collections::BTreeMap;
 pub const FORMAT: &str = "ignis-hardware";
 pub const VERSION: u32 = 1;
 /// The engine's copy; a project may keep its own at [`PATH`].
-pub const EMBEDDED: &str = include_str!("../../assets/perf/hardware.json");
+pub const EMBEDDED: &str = include_str!("hardware.json");
 /// Project-relative path of the database a project owns and calibrates.
 pub const PATH: &str = "assets/perf/hardware.json";
 

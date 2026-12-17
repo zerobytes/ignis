@@ -91,6 +91,18 @@ current release executable and incremental compiler state; do not retain old
 bundles, versioned installers, or duplicate binaries. Deliveries involving the
 engine must leave this installation pointing to their current successful build.
 
+## Content library
+
+The repository holds the engine, not content: whoever clones it to develop should
+not download plants, characters or demos. `assets/` is ignored by Git. Ready-made
+plants and materials are published in
+[ignis-catalog](https://github.com/zerobytes/ignis-catalog); data the engine
+itself embeds lives beside its code in `src/`.
+
+Some authoring scripts, examples and older documents read or write files under
+`assets/` (for example `assets/botany/`). To run them, put a copy of the library
+at `assets/` in the checkout. Earlier versions of the files stay in Git history.
+
 ## Playable demo packages
 
 A demo is an ordinary project outside this repository. To hand one out:

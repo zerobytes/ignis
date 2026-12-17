@@ -115,7 +115,7 @@ e a folga contra 16,6 ms e 33,3 ms. `output` salva a previsão em JSON
 
 ### Base de hardware
 
-`assets/perf/hardware.json` (`"format": "ignis-hardware"`, `"version": 1`) tem
+`src/performance/hardware.json` (`"format": "ignis-hardware"`, `"version": 1`) tem
 perfis de GPU (TFLOPS FP32, banda de memória, taxa de preenchimento, taxa de
 textura, taxa de triângulos, unidades, clock, se é TBDR), perfis de CPU
 (núcleos, clock, desempenho single-thread na escala do Geekbench 6) e
@@ -219,15 +219,15 @@ perto de um console atual; uma RTX 4090 mostra o teto do PC.
 Depois, traga o relatório de volta e compare com a previsão salva:
 
 ```bash
-scp <usuário>@<máquina>:<relatório> assets/perf/baselines/
+scp <usuário>@<máquina>:<relatório> docs/perf/baselines/
 ./target/release/ignis calibrate \
-  --report assets/perf/baselines/house-e02-apple-m4-pro-20c-2026-12-14.json \
-  --measured assets/perf/baselines/<relatório da nuvem>.json
+  --report docs/perf/baselines/house-e02-apple-m4-pro-20c-2026-12-14.json \
+  --measured docs/perf/baselines/<relatório da nuvem>.json
 ```
 
 ### Linhas de base
 
-`assets/perf/baselines/` guarda os relatórios medidos no Mac M4 Pro (20
+`docs/perf/baselines/` guarda os relatórios medidos no Mac M4 Pro (20
 núcleos de GPU, build release) e as previsões feitas a partir deles para RTX
 4090, RTX 3070, RTX 4060 Ti, PS5 e Xbox Series X em 1080p e 1440p, para
 comparar com a primeira medição real:
