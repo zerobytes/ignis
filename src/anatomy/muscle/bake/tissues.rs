@@ -1,9 +1,11 @@
 //! Pose-local tissue volumes. All fields use the same lattice and are grown
 //! outwards from the posed dissection. There is no dependency on the skin rig.
+mod composition;
 mod grid;
 mod surface;
 use self::grid::Grid;
 use super::*;
+use composition::{Deposit, Distribution};
 
 #[derive(Clone, Copy, Default, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -26,12 +28,24 @@ pub(super) struct Tissues {
     /// Deep fascia, in reference mm.
     #[schemars(range(min = 0.5, max = 4))]
     fascia_mm: f32,
-    /// Deep adipose compartment, in reference mm.
+    /// Body fat mass percentage in the two-component authoring model.
+    /// Replaces deep_mm and superficial_mm. Omit to use manual thicknesses.
+    #[schemars(range(min = 0, max = 45))]
+    body_fat_percent: Option<f32>,
+    /// Regional preference independent of physique. Requires body_fat_percent.
+    distribution: Option<Distribution>,
+    /// Preferential filling of local depressions, 0..1. Default 1 in percentage mode.
+    #[schemars(range(min = 0, max = 1))]
+    groove_fill: Option<f32>,
+    /// Share of the adipose volume in the deep layer. Default 0.4 in percentage mode.
+    #[schemars(range(min = 0, max = 1))]
+    deep_fraction: Option<f32>,
+    /// Deep adipose compartment, in reference mm. Default 3 in manual mode.
     #[schemars(range(min = 0, max = 12))]
-    deep_mm: f32,
-    /// Superficial adipose compartment, in reference mm.
+    deep_mm: Option<f32>,
+    /// Superficial adipose compartment, in reference mm. Default 5 in manual mode.
     #[schemars(range(min = 0, max = 18))]
-    superficial_mm: f32,
+    superficial_mm: Option<f32>,
     /// Override adipose multipliers by atlas region, 0..2.
     regions: BTreeMap<String, f32>,
 }
@@ -41,8 +55,12 @@ impl Default for Tissues {
             layer: Layer::default(),
             fill_mm: 7.,
             fascia_mm: 1.6,
-            deep_mm: 3.,
-            superficial_mm: 5.,
+            deep_mm: None,
+            superficial_mm: None,
+            body_fat_percent: None,
+            distribution: None,
+            groove_fill: None,
+            deep_fraction: None,
             regions: BTreeMap::new(),
         }
     }
@@ -50,10 +68,32 @@ impl Default for Tissues {
 
 impl Tissues {
     pub(super) fn validate(&self, atlas: &[Bundle]) -> Result<()> {
+        if let Some(p) = self.body_fat_percent {
+            if !(0.0..=45.).contains(&p) || self.deep_mm.is_some() || self.superficial_mm.is_some()
+            {
+                return Err(invalid(
+                    "Use body_fat_percent in 0..45 without manual adipose thicknesses",
+                ));
+            }
+            if [self.deep_fraction, self.groove_fill]
+                .into_iter()
+                .flatten()
+                .any(|v| !(0.0..=1.).contains(&v))
+            {
+                return Err(invalid("deep_fraction and groove_fill must be in 0..1"));
+            }
+        } else if self.distribution.is_some()
+            || self.deep_fraction.is_some()
+            || self.groove_fill.is_some()
+        {
+            return Err(invalid(
+                "distribution, deep_fraction and groove_fill require body_fat_percent",
+            ));
+        }
         if !(0.0..=14.).contains(&self.fill_mm)
             || !(0.5..=4.).contains(&self.fascia_mm)
-            || !(0.0..=12.).contains(&self.deep_mm)
-            || !(0.0..=18.).contains(&self.superficial_mm)
+            || !(0.0..=12.).contains(&self.deep_mm.unwrap_or_default())
+            || !(0.0..=18.).contains(&self.superficial_mm.unwrap_or_default())
             || self
                 .regions
                 .iter()
@@ -102,7 +142,7 @@ impl Tissues {
             .map(|(&p, &j)| sample.xf[j].transform_point3(p.into()))
             .collect();
         for &tri in &body.shape.triangles {
-            sources.push(tri.map(|i| bones[i as usize]), 0.38);
+            sources.push(tri.map(|i| bones[i as usize]), Deposit::BONE);
         }
         for (b, (_, _, poses)) in atlas.iter().zip(studies) {
             sources.sweep(
@@ -111,7 +151,7 @@ impl Tissues {
                     .iter()
                     .copied()
                     .step_by(if b.auxiliary { 2 } else { 1 }),
-                self.gain(b.zone),
+                self.deposit(b.zone, &b.id),
             );
         }
         // The thoracoabdominal cavity is occupied before connective fill.
@@ -134,7 +174,7 @@ impl Tissues {
                     v: xf.transform_vector3(Vec3::Z * depth),
                 }
             }),
-            self.gain("abdomen"),
+            self.deposit("abdomen", ""),
         );
 
         // Reserve the central neck between the anterior straps and spine.
@@ -152,11 +192,11 @@ impl Tissues {
                     v: xf.transform_vector3(Vec3::Z * (radius * 1.18)),
                 }
             }),
-            self.gain("neck"),
+            self.deposit("neck", ""),
         );
 
         let grid = Grid::new(&sources)?;
-        let (mut field, mut gain) = grid.distance(sources);
+        let (mut field, deposits) = grid.distance(sources);
         let mm = grid.pitch * 1800.;
         let mut volumes = BTreeMap::new();
         let mut last = 0.;
@@ -182,36 +222,57 @@ impl Tissues {
             for v in &mut field {
                 *v -= self.fascia_mm / mm;
             }
+            if self.body_fat_percent.is_some() {
+                grid.seal(&mut field, 0.);
+            }
             measure("fascia", &field);
         }
+        let mut composition = None;
         if matches!(self.layer, Layer::DeepAdipose | Layer::SuperficialAdipose) {
-            // Remove Voronoi boundaries between adjacent regional deposits.
-            let radius = (17. / mm).ceil() as usize;
-            grid.filter(&mut gain, radius);
-            grid.filter(&mut gain, radius);
-            for (name, thickness) in [
-                ("deep_adipose", self.deep_mm),
-                ("superficial_adipose", self.superficial_mm),
-            ] {
-                if thickness > 0. {
-                    let mut relaxed = field.clone();
-                    grid.filter(&mut relaxed, ((thickness * 1.4 + 4.) / mm).ceil() as usize);
-                    for ((d, &weight), mean) in field.iter_mut().zip(&gain).zip(relaxed) {
-                        let pad = thickness / mm * weight.clamp(0., 2.);
-                        *d -= pad + (*d - mean).clamp(0., pad * 0.65);
+            if let Some(percent) = self.body_fat_percent {
+                composition =
+                    Some(self.allocate(percent, &grid, &mut field, deposits, &mut measure)?);
+            } else {
+                let mut gain: Vec<_> = deposits.into_iter().map(|g| g.weight).collect();
+                // Remove Voronoi boundaries between adjacent regional deposits.
+                let radius = (17. / mm).ceil() as usize;
+                grid.filter(&mut gain, radius);
+                grid.filter(&mut gain, radius);
+                for (name, thickness) in [
+                    ("deep_adipose", self.deep_mm.unwrap_or(3.)),
+                    ("superficial_adipose", self.superficial_mm.unwrap_or(5.)),
+                ] {
+                    if thickness > 0. {
+                        let mut relaxed = field.clone();
+                        grid.filter(&mut relaxed, ((thickness * 1.4 + 4.) / mm).ceil() as usize);
+                        for ((d, &weight), mean) in field.iter_mut().zip(&gain).zip(relaxed) {
+                            let pad = thickness / mm * weight.clamp(0., 2.);
+                            *d -= pad + (*d - mean).clamp(0., pad * 0.65);
+                        }
                     }
-                }
-                measure(name, &field);
-                if matches!(self.layer, Layer::DeepAdipose) {
-                    break;
+                    measure(name, &field);
+                    if matches!(self.layer, Layer::DeepAdipose) {
+                        break;
+                    }
                 }
             }
         }
-        drop(gain);
         let geometry = grid.extract(field, recipe.scale_m)?;
-        let report = json!({"settings":self,"cell_mm":grid.pitch*recipe.scale_m*1000.,
+        let mut settings = json!(self);
+        if self.body_fat_percent.is_none() {
+            settings["deep_mm"] = json!(self.deep_mm.unwrap_or(3.));
+            settings["superficial_mm"] = json!(self.superficial_mm.unwrap_or(5.));
+        }
+        settings
+            .as_object_mut()
+            .unwrap()
+            .retain(|_, value| !value.is_null());
+        let mut report = json!({"settings":settings,"cell_mm":grid.pitch*recipe.scale_m*1000.,
             "dimensions":grid.dims,"estimated_increment_cm3":volumes,"static_pose":true,
-            "regions":atlas.iter().map(|b|(b.zone,self.gain(b.zone))).collect::<BTreeMap<_,_>>()});
+            "regions":atlas.iter().map(|b|(b.zone,self.deposit(b.zone,"").weight)).collect::<BTreeMap<_,_>>()});
+        if let Some(summary) = composition {
+            report["composition"] = summary;
+        }
         let asset = Asset {
             id: id.to_owned(),
             geometry: Arc::new(geometry),
@@ -226,12 +287,12 @@ impl Tissues {
 }
 
 #[derive(Default)]
-struct Sources(Vec<([Vec3; 3], f32)>);
+struct Sources(Vec<([Vec3; 3], Deposit)>);
 impl Sources {
-    fn push(&mut self, tri: [Vec3; 3], gain: f32) {
+    fn push(&mut self, tri: [Vec3; 3], gain: Deposit) {
         self.0.push((tri, gain));
     }
-    fn sweep(&mut self, rings: impl Iterator<Item = Ring>, gain: f32) {
+    fn sweep(&mut self, rings: impl Iterator<Item = Ring>, gain: Deposit) {
         let mut prev: Option<[Vec3; SIDES]> = None;
         for r in rings {
             let row = std::array::from_fn(|j| {

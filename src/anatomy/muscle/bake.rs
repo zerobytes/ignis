@@ -54,7 +54,7 @@ const CLIP: &str = "muscle_pose";
 
 impl CommandKind for Tool {
     fn description(&self) -> &str {
-        "Compile upper-body or full_body muscles from a humanoid anatomy.templates recipe. Omit publish to discover ids. Set settings.pose and optionally animate_to. Use pose.hand for pinch, opposition, finger_curl, spread, wrist_flex and deviation. Use tissues for a static posed interstitial, fascia or adipose study (replace envelope with a tissue_presets entry from anatomy.templates). Set muscles_only to omit bones or envelope for a continuous bilateral surface. Use detailed for measurements, settings.contact for neighbouring tissues, bone_contact for skeletal support, tendon_glide for routing and section_bundles for cross sections."
+        "Compile upper-body or full_body muscles from a humanoid anatomy.templates recipe. Omit publish to discover ids. Set settings.pose and optionally animate_to. Use pose.hand for pinch, opposition, finger_curl, spread, wrist_flex and deviation. Use tissues for a static posed interstitial, fascia or adipose study (replace envelope with a tissue_presets entry from anatomy.templates). Use tissues.body_fat_percent for mass-based distribution instead of deep_mm and superficial_mm. Set muscles_only to omit bones or envelope for a continuous bilateral surface. Use detailed for measurements, settings.contact for neighbouring tissues, bone_contact for skeletal support, tendon_glide for routing and section_bundles for cross sections."
     }
     fn schema(&self) -> Value {
         extensions::schema_of::<Input>()

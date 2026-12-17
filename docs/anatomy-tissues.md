@@ -14,6 +14,72 @@ or a bundle filter. Each publication evaluates one pose. Change
 `animate_to` and `muscles_only` when `tissues` is present. The existing
 dissection and envelope modes retain their separate animation paths.
 
+## Percentage and regional distribution
+
+Try the [20% study](../examples/anatomy-composition.json) in
+`anatomy.muscles`. To use another physique, keep its recipe and settings,
+remove `envelope` and add this top-level property.
+
+```json
+{
+  "tissues": {
+    "body_fat_percent": 20,
+    "distribution": "balanced",
+    "deep_fraction": 0.4,
+    "groove_fill": 1
+  }
+}
+```
+
+The `balanced_20`, `central_20` and `gluteofemoral_20` presets also work
+directly. A percentage and manual fat thicknesses are mutually exclusive.
+The same anatomy can take any distribution, independent of the template.
+
+| Control | Meaning |
+| --- | --- |
+| body_fat_percent | 0–45 in the authoring model. Zero shows the fascial contour. |
+| distribution | Balanced by default. Central prioritizes the abdominal and lumbar regions. Gluteofemoral prioritizes the pelvis and thighs. |
+| regions | Optional base weights by zone. The profile modifies those weights. The report gives the combined values before spatial interpolation. |
+| deep_fraction | Fraction of added volume in the deep compartment, 0–1. The default is 0.4. |
+| groove_fill | Strength of preferential deposition in recesses, 0–1. Default 1. At 0, only regional allocation and the ordinary expansion of the contour remain. |
+
+The compiler seals the fascia and counts occupied cells as proxy lean
+volume. With mass fraction p, the target number of additional cells is
+`lean_cells × (1.10 / 0.9007) × p / (1 − p)`, rounded to the nearest
+cell. The density assumptions come from a conventional
+[two-component model](https://pmc.ncbi.nlm.nih.gov/articles/PMC6366261/).
+All added volume goes into the two visible deposits. The model does not
+separately simulate visceral or essential fat, water content or organ
+masses. Percentages are authoring values with no clinical calibration.
+
+The nearest posed structures carry a deposition weight and a local
+response to grooves. Regional preferences have their largest relative
+effect at low total volume and gradually diminish as more areas fill.
+The broad contour is estimated from local fascial occupancy. Recessed
+sites reach their deposition threshold earlier, especially around the
+trapezius and latissimus. The effect increases from 5 to 21 percent,
+with a weaker response over distal and bony landmarks. The neighbourhood
+widens further from 19 to 34 percent. Convex ridges can carry thinner
+deposits while the underlying fascia stays intact. These curves and
+their transition points are art controls. Changing any preference
+redistributes a fixed budget across the grid. The deep and final
+boundaries use two thresholds in the same ordered set of exterior cells.
+The maximum local advance is 70 reference mm. Requests beyond the
+available regional capacity return an error.
+
+The report under `tissues.composition` includes the target, distribution,
+split, groove control and the percentage represented by the selected
+adipose boundary before contour extraction. The deep boundary includes
+only its share. Exact ties and discretization can shift the included value.
+Grid resolution, pose and the proxy lean volume can change the resulting
+geometry. The selected percentage refers to the field before final air
+sealing, contour extraction and vertex smoothing.
+
+The profiles reflect broad [population tendencies](https://pmc.ncbi.nlm.nih.gov/articles/PMC6795075/).
+[Regional gain and loss](https://pmc.ncbi.nlm.nih.gov/articles/PMC3396439/)
+can differ in timing. This static model has no weight history and imposes
+no universal sequence of gain and loss.
+
 ## Inspecting the volumes
 
 Each layer includes the previous volumes and publishes its outer boundary.
@@ -31,7 +97,7 @@ The colours distinguish compartments in the studio.
 zone. The report lists the effective multipliers. These are separate from
 `settings.regions`, which changes muscle mass. The two deposits have
 independent thicknesses and a shared distribution. Both can be zero.
-The presets are authoring choices without a body fat percentage calibration.
+Manual thickness presets have no implied percentage.
 
 To examine the [shoulder issue](anatomy-envelope-diagnosis.md), publish
 the recipe with `tissues.layer` set to `fascia`, then publish the same
@@ -72,3 +138,16 @@ The fascia is a common boundary over the filled support. Individual
 fascial septa, sliding, compression, volume redistribution in motion and
 persistent vertex correspondence remain open. A new pose may have a
 different lattice, connectivity and volume.
+
+## Shoulder comparison
+
+For the 1.77 m example in the studio, use the rear camera from
+[the shoulder study](anatomy-envelope-diagnosis.md) adjusted to position
+[0, 1.2961, 2.5148], target [0, 1.2961, 0], vertical FOV 14.5°, and
+920 × 720. Use light direction [−0.65, −0.55, −0.8], ambient 0.31
+and direct intensity 0.94. With all pose angles zero and a 20% target,
+compare groove_fill 0, 0.78 and 1. All three gave the same grid
+increments rounded to 10,129 cm³ deep and 15,194 cm³ superficial.
+The intermediate setting retained more of the scapular landmark.
+A small focal depression between the shoulder blades at 8% and the
+nape contour still need review against the underlying anatomy.

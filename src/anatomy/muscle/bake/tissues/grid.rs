@@ -49,11 +49,11 @@ impl Grid {
 
     /// Exact point/triangle distances in a narrow band, in cell units.
     /// Carry a deposit multiplier along the closest source's distance front.
-    pub fn distance(&self, src: Sources) -> (Vec<f32>, Vec<f32>) {
+    pub fn distance(&self, src: Sources) -> (Vec<f32>, Vec<Deposit>) {
         let [nx, ny, nz] = self.dims;
         let plane = nx * ny;
         let mut d = vec![128f32; plane * nz];
-        let mut gain = vec![0.; d.len()];
+        let mut gain = vec![Deposit::default(); d.len()];
         for (tri, weight) in src.0 {
             let [a, b, c] = tri.map(|v| (v - self.origin) / self.pitch);
             let lo = (a.min(b).min(c) - Vec3::splat(BAND)).ceil().as_uvec3();
