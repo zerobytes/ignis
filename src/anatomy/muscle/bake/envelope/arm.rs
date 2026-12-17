@@ -1,4 +1,4 @@
-//! Transverse supports of each arm, independent of the neighbouring trunk.
+//! Independent transverse supports for adjacent muscle groups.
 //! Work in the same bind grid as the padded compartment field.
 use super::*;
 use glam::Vec2;
@@ -46,14 +46,18 @@ impl Mantle {
 
     // Smooth along the limb in proportion to the subcutaneous layer.
     // Preserve peaks when the moving average would cut into a belly.
-    pub(super) fn finish(&mut self, env: &Envelope) {
+    pub(super) fn finish(&mut self, env: &Envelope, zone: &str) {
         let raw = self.rows.clone();
         for (k, row) in self.rows.iter_mut().enumerate() {
             if !row[0].is_finite() {
                 continue;
             }
             let y = LO.y + k as f32 * DX;
-            let fat = env.adipose_mm(if y > 0.638 { "arm" } else { "forearm" });
+            let fat = env.adipose_mm(if zone == "arm" && y <= 0.638 {
+                "forearm"
+            } else {
+                zone
+            });
             let radius = 3. + fat / (DX * 1800.);
             let n = radius.ceil() as usize;
             let mut sum = [0.; PLANES];
@@ -77,6 +81,11 @@ impl Mantle {
                 *d = (s / weight).max(*d - 0.55);
             }
         }
+    }
+
+    pub(super) fn lateral(&self, iy: usize, side: f32) -> Option<f32> {
+        let x = self.rows[iy][if side > 0. { 0 } else { PLANES / 2 }];
+        x.is_finite().then_some(x)
     }
 
     pub(super) fn field(&self, iy: usize, x: f32, z: f32) -> Option<f32> {

@@ -5,6 +5,7 @@ mod contour;
 mod extremities;
 pub(super) mod measure;
 mod pelvic;
+mod shoulder;
 mod tissue;
 use super::*;
 use crate::materials::dermis::Dermis;
@@ -678,6 +679,8 @@ pub(super) fn compile(
     };
     foundation(&mut grid, body, env, &input.recipe);
     let mut arms = [arm::Mantle::new(), arm::Mantle::new()];
+    let mut back = [arm::Mantle::new(), arm::Mantle::new()];
+    let mut deltoids = [Vec::new(), Vec::new()];
     // Keep bony prominences even when the surrounding muscles are small.
     for (arm, mantle) in body.arms.iter().zip(&mut arms) {
         let pad = 0.0038 + 0.45 * env.thickness("forearm");
@@ -692,9 +695,19 @@ pub(super) fn compile(
         let pad = env.thickness(bundle.zone);
         // The cuff reaches across the back. Including its scapular origins
         // in a transverse arm section would bridge the armpit to the torso.
-        let mut arm = (matches!(bundle.zone, "arm" | "forearm")
-            || bundle.id.starts_with("deltoid_"))
-        .then(|| &mut arms[usize::from(bundle.side != body.arms[0].side)]);
+        let side = usize::from(bundle.side != body.arms[0].side);
+        if bundle.id.starts_with("deltoid_") {
+            deltoids[side].push(&studies[i]);
+        }
+        let mut mantle = if matches!(bundle.zone, "arm" | "forearm")
+            || bundle.id.starts_with("deltoid_")
+        {
+            Some(&mut arms[side])
+        } else if bundle.id.starts_with("latissimus_") || bundle.id.starts_with("teres_major_") {
+            Some(&mut back[side])
+        } else {
+            None
+        };
         let j = bundle.path[1].joint;
         let name = bundle.id.rsplit_once('_').unwrap().0;
         let outward = match name {
@@ -770,7 +783,7 @@ pub(super) fn compile(
                 bundle.path[((k * 3 + 8) / 16).min(3)].joint
             };
             grid.ellipsoid(r.centre, axes, owner);
-            if let Some(mantle) = &mut arm {
+            if let Some(mantle) = &mut mantle {
                 mantle.include(r.centre, axes);
             }
             // Fill the scallop between longitudinal stations. Interpolate
@@ -788,7 +801,7 @@ pub(super) fn compile(
                             Mat3::from_cols(grow(u), grow(v), axis * (pad + reach(0.72 * span)));
                         let centre = prev.centre.lerp(r.centre, t);
                         grid.ellipsoid(centre, section, owner);
-                        if let Some(mantle) = &mut arm {
+                        if let Some(mantle) = &mut mantle {
                             mantle.include(centre, section);
                         }
                     }
@@ -797,9 +810,19 @@ pub(super) fn compile(
         }
     }
     for arm in &mut arms {
-        arm.finish(env);
+        arm.finish(env, "arm");
     }
-    grid.contour(body, input, env, &arms);
+    for (arm, side) in body.arms.iter().zip(&mut back) {
+        // Anchor the inside of the dorsal support to the rib cage. In
+        // thin builds the free edge can stand clear of the trunk profile.
+        let half = body.at(arm.upper).x;
+        side.include(
+            vec3(0.55 * half, 0.706, 0.018),
+            Mat3::from_diagonal(vec3(0.22 * half.abs(), 0.115, 0.022)),
+        );
+        side.finish(env, "thorax");
+    }
+    let axillae = grid.contour(body, input, env, &arms, &back);
     if let Some(bust) = &env.bust {
         bust.apply(&mut grid, body, &input.recipe)?;
     }
@@ -954,6 +977,19 @@ pub(super) fn compile(
             }
         }
     }
+    shoulder::bind(
+        body,
+        samples,
+        &axillae,
+        &drivers,
+        deltoids,
+        env.coupling,
+        &geometry,
+        scale,
+        &mut weights,
+        &mut bones,
+        &mut tracks,
+    )?;
     arm::bind_elbows(body, &drivers, &geometry, &mut weights, scale)?;
     let asset = Asset {
         id: id.to_owned(),

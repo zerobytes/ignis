@@ -162,7 +162,9 @@ impl Grid {
         input: &Input,
         env: &Envelope,
         arms: &[arm::Mantle; 2],
-    ) {
+        back: &[arm::Mantle; 2],
+    ) -> shoulder::Axillae {
+        let mut axillae = shoulder::Axillae::default();
         let recipe = &input.recipe;
         let settings = &input.settings;
         let h = recipe.hip_ratio * 1000.;
@@ -383,6 +385,7 @@ impl Grid {
                 } else {
                     line(a.lower, a.wrist)
                 };
+            axillae.section(iy, torso.p.x, upper.z - upper.x, back, body);
             // Hand and shoulder keep their own transition surfaces.
             let arm_fit = smooth((y - 495.) / 27.) * smooth((779. - y) / 54.);
             let leg_cap = (h + 45. - y).min(150.);
@@ -583,11 +586,24 @@ impl Grid {
                     let travel = (support - d).clamp(-10., 24. + 20. * coverage);
                     // Arm relief is already measured from its padded field.
                     let mut target = d + travel * relief * (1. - fitted);
-                    // Maintain a channel below the axilla even for heavy builds.
+                    // Carry the free edge of the latissimus around the ribs.
+                    // Its lateral projection can exceed the thoracic profile
+                    // even where the front/back depth samples fade to zero.
+                    if (636.0..782.).contains(&y)
+                        && x > shoulder * 0.42
+                        && z > 0.
+                        && let Some(wing) = back[side].field(iy, x * body.arms[side].side, z)
+                    {
+                        let follow = smooth((y - 636.) / 64.)
+                            * (0.30 + 0.70 * posterior)
+                            * smooth((782. - y) / 42.)
+                            * smooth((x - shoulder * 0.42) / 35.)
+                            * smooth(z / 32.);
+                        target += follow * (union(target, wing, 14.) - target);
+                    }
+                    // Leave the inner arm free below the posterior fold.
                     if (571.0..735.).contains(&y) {
-                        let seam = (torso.p.x + upper.z - upper.x) * 0.5;
-                        let open = smooth((735. - y) / 21.) * smooth((y - 571.) / 31.);
-                        target = target.min((x - seam).abs() - 2.65 + (1. - open) * 19.);
+                        target = axillae.separate(iy, side, x, y, z, target);
                     }
                     if y < h - 58. && x < 12. {
                         target = target.min(x - 2.3 + (1. - gap) * 20.);
@@ -599,6 +615,7 @@ impl Grid {
                 }
             }
         }
+        axillae
     }
 }
 

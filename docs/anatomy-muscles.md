@@ -787,9 +787,23 @@ support along the arm. The result blends into the shoulder and palm.
 The forearm also carries surface controls for the brachioradialis,
 pronator, radial and digital flexors and extensors. At the elbow the
 arm influences blend across the bisector of the two bone axes. The
-existing fold control retains its weight. The surface is built in the
-bind pose and deformed with the rig. Motion
-can still cause local intersections, especially around flexed joints.
+existing fold control retains its weight.
+
+Each side measures a separate set of transverse supports for the
+latissimus and teres major. Their padded outer edge guides the rear
+of the armpit channel independently of the front. The same boundary
+separates arm and trunk motion below the fold. Towards the shoulder
+the transition widens across the deltoid. One extra control per side
+rotates halfway between the scapula and humerus around the moving
+shoulder centre. It also follows the rise of the highest support
+among the three deltoid heads in the scapula frame. The excursion is
+limited to 0.032 of stature before applying `envelope.coupling` and
+vertex weights. The chest and upper arm retain local muscle drivers
+within their respective shares of the blend.
+
+The surface is built in the bind pose and deformed with the rig.
+It does not refit each posed section or resolve tissue contact.
+Motion can still cause local intersections, especially around flexed joints.
 
 At lower definition, each thigh also takes the broad inner
 contour from the padded adductors. A strip across the medial surface
