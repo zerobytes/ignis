@@ -279,7 +279,7 @@ impl Simulation {
             .collect();
         // Earthwork water: the column each awake stone is in.
         world.stone_media.clear();
-        if self.earthwork.document.water.is_some() {
+        if self.earthwork.document.simulated_water().is_some() {
             let unit = world.unit_m;
             world.stone_media.extend(world.stones.iter().map(|s| {
                 if !s.alive || s.sleeping() {

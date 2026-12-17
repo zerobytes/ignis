@@ -183,7 +183,7 @@ impl Simulation {
                 friction: m.repose_degrees.min(89.).to_radians().tan(),
             })
             .collect();
-        let medium = document.water.as_ref().map(|w| w.medium.density);
+        let medium = document.simulated_water().map(|w| w.medium.density);
         let water = Kind {
             density: medium.unwrap_or(1000.),
             cohesion: 0.,
@@ -258,7 +258,7 @@ impl Simulation {
     fn settle_grains(&mut self, settings: &l::Loose, incoming: Option<&[Vec3]>) {
         let settle_ticks = (settings.settle_seconds * 60.).round() as u16;
         let volume = settings.grain_volume();
-        let has_water = self.earthwork.document.water.is_some();
+        let has_water = self.earthwork.document.simulated_water().is_some();
         let g = &mut self.earthwork.grains;
         let grids = &mut self.earthwork.grids;
         let mut gone = vec![false; g.len()];
@@ -729,7 +729,7 @@ impl Simulation {
             None => l::WATER,
         };
         // Spilled mud brings the water in its pores (sites with water only).
-        let pore = if kind != l::WATER && self.earthwork.document.water.is_some() {
+        let pore = if kind != l::WATER && self.earthwork.document.simulated_water().is_some() {
             moisture.clamp(0., 1.) * settings.pore_water * settings.grain_volume()
         } else {
             0.

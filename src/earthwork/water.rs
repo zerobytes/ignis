@@ -5,6 +5,7 @@
 use super::{CHUNK, Grid, Shape, Site, chunk_range, invalid};
 use crate::model::Result;
 use base64::Engine as _;
+use rayon::prelude::*;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -13,10 +14,26 @@ pub const WET: f32 = 1e-3;
 /// A mesh is rebuilt when the depth somewhere in its chunk moved this much.
 const MESH_STEP: f32 = 4e-3;
 pub const MAX_SOURCES: usize = 16;
+pub const HYDRAULICS_VERSION: u32 = 163;
+mod hydraulics;
+pub(crate) use hydraulics::displace;
+pub use hydraulics::{Axis, Displacer, discharge, rates};
+fn disabled(b: &bool) -> bool {
+    !*b
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Water {
+    /// Draw the authored water surface once, without a simulated medium.
+    #[serde(default, skip_serializing_if = "disabled")]
+    pub visual_only: bool,
+    /// Report a surface water balance for the last flow step.
+    #[serde(default, skip_serializing_if = "disabled")]
+    pub metering: bool,
+    /// Local sphere proxies that exclude volume without adding water.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub displacers: Vec<Displacer>,
     /// Linear colour of shallow water and of deep water.
     #[serde(default = "shallow")]
     pub shallow_color: [f32; 3],
@@ -154,7 +171,27 @@ fn mesh_budget() -> u32 {
 }
 
 impl Water {
+    pub fn uses_hydraulics(&self) -> bool {
+        self.visual_only || self.metering || !self.displacers.is_empty()
+    }
     pub fn validate(&self, sites: &[Site]) -> Result<()> {
+        if self.visual_only
+            && (self.metering
+                || self.erosion.is_some()
+                || !self.sources.is_empty()
+                || !self.displacers.is_empty()
+                || self.open_edges
+                || self.evaporation_mm_h != 0.)
+        {
+            return Err(invalid(
+                "Visual water needs authored depths only. Remove sources, drains, evaporation, open edges, erosion, meters and displacers",
+            ));
+        }
+        if self.displacers.len() > 32 || self.displacers.iter().any(|d| !d.valid(sites)) {
+            return Err(invalid(
+                "Water displacement needs up to 32 body spheres, valid site, finite offset and radius 0.05..10 m",
+            ));
+        }
         let colour = |c: &[f32; 3]| c.iter().all(|v| (0. ..=1.).contains(v));
         if !colour(&self.shallow_color)
             || !colour(&self.deep_color)
@@ -219,6 +256,8 @@ impl Water {
 #[derive(Debug, Clone, Default)]
 pub struct Field {
     pub depth: Vec<f32>,
+    pub(crate) excluded: Vec<f32>,
+    pub(crate) balance: Option<hydraulics::Balance>,
     /// Outflow through +X, -X, +Z, -Z faces, m³/s.
     flux: Vec<[f32; 4]>,
     /// Depth the current mesh was built from.
@@ -252,18 +291,52 @@ pub struct Field {
 
 impl Field {
     pub fn new(site: &Site, nx: usize, nz: usize, chunks: usize) -> Result<Self> {
+        Self::allocate(site, nx, nz, chunks, true, true, false)
+    }
+
+    pub(super) fn configured(
+        site: &Site,
+        nx: usize,
+        nz: usize,
+        chunks: usize,
+        w: &Water,
+    ) -> Result<Self> {
+        Self::allocate(
+            site,
+            nx,
+            nz,
+            chunks,
+            !w.visual_only,
+            w.erosion.is_some(),
+            !w.displacers.is_empty(),
+        )
+    }
+
+    fn allocate(
+        site: &Site,
+        nx: usize,
+        nz: usize,
+        chunks: usize,
+        flow: bool,
+        erosion: bool,
+        displacement: bool,
+    ) -> Result<Self> {
+        let cells = if flow { nx * nz } else { 0 };
+        let chunks = if flow { chunks } else { 0 };
+        let sediment = if erosion { cells } else { 0 };
         let mut f = Field {
             depth: vec![0.; nx * nz],
-            flux: vec![[0.; 4]; nx * nz],
-            meshed: vec![0.; nx * nz],
+            excluded: vec![0.; if displacement { cells } else { 0 }],
+            flux: vec![[0.; 4]; cells],
+            meshed: vec![0.; cells],
             wet: vec![false; chunks],
             stale: vec![false; chunks],
             changed: vec![false; chunks],
-            sediment: vec![0.; nx * nz],
-            sediment_material: vec![0; nx * nz],
-            worn: vec![0.; nx * nz],
-            carry: vec![0.; nx * nz],
-            carry_material: vec![0; nx * nz],
+            sediment: vec![0.; sediment],
+            sediment_material: vec![0; sediment],
+            worn: vec![0.; sediment],
+            carry: vec![0.; sediment],
+            carry_material: vec![0; sediment],
             ..Default::default()
         };
         for (key, data) in &site.water {
@@ -276,6 +349,9 @@ impl Field {
                 for i in x0..x1 {
                     f.depth[k * nx + i] = it.next().unwrap();
                 }
+            }
+            if !flow {
+                continue;
             }
             let chunks_x = nx.div_ceil(CHUNK);
             f.wet[cz * chunks_x + cx] = true;
@@ -302,6 +378,9 @@ pub(super) fn touch(grid: &mut Grid, index: usize) {
 /// Adds `volume` m³ evenly over the columns within `radius` of (x, z);
 /// a negative volume drains up to what is there. Returns the volume moved.
 pub fn pour(grid: &mut Grid, x: f32, z: f32, radius: f32, volume: f32) -> f32 {
+    if grid.water.flux.is_empty() {
+        return 0.;
+    }
     let (i0, i1, k0, k1) = grid.window(glam::Vec3::new(x, 0., z), radius);
     let mut cells = Vec::new();
     for k in k0..k1 {
@@ -347,6 +426,9 @@ pub(crate) fn impact(grid: &mut Grid, c: usize, v: glam::Vec3, volume: f32) {
 
 /// Removes the water inside `shape` (horizontal footprint, below its top).
 pub fn drain(grid: &mut Grid, shape: &Shape) -> f32 {
+    if grid.water.flux.is_empty() {
+        return 0.;
+    }
     let (i0, i1, k0, k1) = grid.window(shape.centre(), shape.reach());
     let area = grid.cell * grid.cell;
     let mut removed = 0.;
@@ -424,12 +506,15 @@ pub fn step(grid: &mut Grid, params: &Water, materials: &[super::Material], dt: 
         }
     }
     let threads = if grid.water.cells > 20_000 {
-        std::thread::available_parallelism().map_or(1, |n| n.get().min(8))
+        rayon::current_num_threads().min(8)
     } else {
         1
     };
     let band = nz.div_ceil(threads);
-    let heights: Vec<f32> = grid.columns.iter().map(|c| c.height).collect();
+    let mut heights: Vec<f32> = grid.columns.iter().map(|c| c.height).collect();
+    for (height, solid) in heights.iter_mut().zip(&grid.water.excluded) {
+        *height += solid;
+    }
     let open = params.open_edges;
     let damping = params.damping;
     let solving = std::time::Instant::now();
@@ -484,11 +569,11 @@ pub fn step(grid: &mut Grid, params: &Water, materials: &[super::Material], dt: 
                 }
             };
             if threads > 1 {
-                std::thread::scope(|scope| {
-                    for (b, rows) in grid.water.flux.chunks_mut(band * nx).enumerate() {
-                        scope.spawn(move || flux_pass(b * band, rows));
-                    }
-                });
+                grid.water
+                    .flux
+                    .par_chunks_mut(band * nx)
+                    .enumerate()
+                    .for_each(|(b, rows)| flux_pass(b * band, rows));
             } else {
                 flux_pass(0, &mut grid.water.flux);
             }
@@ -496,8 +581,9 @@ pub fn step(grid: &mut Grid, params: &Water, materials: &[super::Material], dt: 
         // Depth: what flows in minus what flows out.
         let flux = &grid.water.flux;
         let spans = &spans;
-        let depth_pass = |k0: usize, rows: &mut [f32]| -> usize {
-            let mut cells = 0;
+        let depth_pass = |k0: usize, rows: &mut [f32]| {
+            let mut cells = 0usize;
+            let mut evaporated = 0_f64;
             for (r, row) in rows.chunks_mut(nx).enumerate() {
                 let k = k0 + r;
                 for &(x0, x1) in &spans[k] {
@@ -512,27 +598,40 @@ pub fn step(grid: &mut Grid, params: &Water, materials: &[super::Material], dt: 
                         if inflow == 0. && outflow == 0. && *slot <= 0. {
                             continue;
                         }
-                        *slot = (*slot + h * (inflow - outflow) / area - evaporate).max(0.);
+                        let available = *slot + h * (inflow - outflow) / area;
+                        *slot = (available - evaporate).max(0.);
+                        if evaporate > 0. && params.metering {
+                            evaporated += f64::from(available.max(0.) - *slot) * f64::from(area);
+                        }
                         cells += 1;
                     }
                 }
             }
-            cells
+            (cells, evaporated)
         };
-        let cells = if threads > 1 {
-            std::thread::scope(|scope| {
-                let jobs: Vec<_> = grid
-                    .water
-                    .depth
-                    .chunks_mut(band * nx)
-                    .enumerate()
-                    .map(|(b, rows)| scope.spawn(move || depth_pass(b * band, rows)))
-                    .collect();
-                jobs.into_iter().map(|j| j.join().unwrap()).sum()
-            })
+        let (cells, evaporated) = if threads > 1 {
+            grid.water
+                .depth
+                .par_chunks_mut(band * nx)
+                .enumerate()
+                .map(|(b, rows)| depth_pass(b * band, rows))
+                .reduce(|| (0, 0.), |(a, b), (c, d)| (a + c, b + d))
         } else {
             depth_pass(0, &mut grid.water.depth)
         };
+        if let Some(balance) = grid.water.balance.as_mut() {
+            balance.evaporation_m3 += evaporated;
+            if open {
+                let mut rate = 0_f64;
+                for z in 0..nz {
+                    rate += f64::from(flux[z * nx][1]) + f64::from(flux[z * nx + nx - 1][0]);
+                }
+                for x in 0..nx {
+                    rate += f64::from(flux[x][3]) + f64::from(flux[(nz - 1) * nx + x][2]);
+                }
+                balance.boundary_m3 += rate * f64::from(h);
+            }
+        }
         grid.water.cells = cells;
     }
     grid.water.substeps = substeps;
@@ -546,12 +645,21 @@ pub fn step(grid: &mut Grid, params: &Water, materials: &[super::Material], dt: 
     for (c, &(x0, x1, z0, z1)) in (0..cxn * czn).filter(|&c| active[c]).zip(&ranges) {
         let mut wet = false;
         let mut moved = false;
+        let mut changed = false;
         for k in z0..z1 {
             for i in x0..x1 {
                 let n = k * nx + i;
                 let d = grid.water.depth[n];
-                wet |= d > WET || grid.water.flux[n].iter().any(|f| *f > 0.);
-                moved |= (d - grid.water.meshed[n]).abs() > MESH_STEP;
+                wet |= d > WET
+                    || (evaporate > 0. && d > 0.)
+                    || grid.water.flux[n].iter().any(|f| *f > 0.);
+                let last = grid.water.meshed[n];
+                if d <= WET && !grid.water.excluded.is_empty() {
+                    grid.water.excluded[n] = 0.;
+                }
+                let head = d + grid.water.exclusion(n);
+                changed |= head != last;
+                moved |= (head - last).abs() > MESH_STEP || (d > WET) != (last > WET);
             }
         }
         let w = &mut grid.water;
@@ -560,10 +668,9 @@ pub fn step(grid: &mut Grid, params: &Water, materials: &[super::Material], dt: 
             w.stale[c] = true;
         }
         w.wet[c] = wet;
-        if moved {
-            w.stale[c] = true;
-            w.changed[c] = true;
-        }
+        w.stale[c] |= moved;
+        // Baking must also keep changes below the visual threshold.
+        w.changed[c] |= changed;
     }
     grid.water.step_ms = started.elapsed().as_secs_f32() * 1000.;
 }
@@ -757,6 +864,8 @@ pub struct FieldState {
     /// "cx,cz" → depth, flux (4 per column), sediment, sediment material
     /// and wear, each base64.
     chunks: std::collections::BTreeMap<String, [String; 5]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    excluded: Option<String>,
     wet: Vec<u32>,
     changed: Vec<u32>,
     eroded_m3: f64,
@@ -765,6 +874,9 @@ pub struct FieldState {
 
 pub fn state(grid: &Grid) -> FieldState {
     let w = &grid.water;
+    if w.flux.is_empty() {
+        return FieldState::default();
+    }
     let mut chunks = std::collections::BTreeMap::new();
     for cz in 0..grid.chunks_z {
         for cx in 0..grid.chunks_x {
@@ -807,6 +919,7 @@ pub fn state(grid: &Grid) -> FieldState {
     };
     FieldState {
         chunks,
+        excluded: (!w.excluded.is_empty()).then(|| super::pack(w.excluded.iter().copied())),
         wet: flags(&w.wet),
         changed: flags(&w.changed),
         eroded_m3: w.eroded_m3,
@@ -829,11 +942,28 @@ pub fn restore(grid: &mut Grid, state: FieldState, materials: usize) -> Result<(
     let (nx, nz, chunks_x, chunks_z) = (grid.nx, grid.nz, grid.chunks_x, grid.chunks_z);
     let n = nx * nz;
     let w = &mut grid.water;
+    if w.flux.is_empty() {
+        return if state == FieldState::default() {
+            Ok(())
+        } else {
+            Err(invalid("Unexpected hydraulic state for inactive water"))
+        };
+    }
+    if state.excluded.is_some() == w.excluded.is_empty() {
+        return Err(invalid("Incompatible water displacement checkpoint"));
+    }
+    if let Some(encoded) = &state.excluded {
+        w.excluded = super::unpack(encoded, n)?;
+        if w.excluded.iter().any(|v| !(0. ..=20.).contains(v)) {
+            return Err(invalid("Invalid excluded water height"));
+        }
+    }
+    w.balance = None;
     w.depth = vec![0.; n];
     w.flux = vec![[0.; 4]; n];
-    w.sediment = vec![0.; n];
-    w.sediment_material = vec![0; n];
-    w.worn = vec![0.; n];
+    w.sediment.fill(0.);
+    w.sediment_material.fill(0);
+    w.worn.fill(0.);
     for (key, data) in &state.chunks {
         let (cx, cz) = super::parse_key(key)
             .filter(|(x, z)| *x < chunks_x && *z < chunks_z)
@@ -865,9 +995,13 @@ pub fn restore(grid: &mut Grid, state: FieldState, materials: usize) -> Result<(
                 flux[4 * j + 2],
                 flux[4 * j + 3],
             ];
-            w.sediment[c] = sediment[j];
-            w.sediment_material[c] = material[j] as u8;
-            w.worn[c] = worn[j];
+            if !w.sediment.is_empty() {
+                w.sediment[c] = sediment[j];
+                w.sediment_material[c] = material[j] as u8;
+                w.worn[c] = worn[j];
+            } else if sediment[j] != 0. || worn[j] != 0. {
+                return Err(invalid("Sediment requires erosion"));
+            }
         }
     }
     w.wet.fill(false);
@@ -891,7 +1025,7 @@ pub fn restore(grid: &mut Grid, state: FieldState, materials: usize) -> Result<(
 
 /// Drops all carried material where it is.
 pub fn drop_sediment(grid: &mut Grid) {
-    for c in 0..grid.columns.len() {
+    for c in 0..grid.water.sediment.len() {
         let s = grid.water.sediment[c];
         if s > 0. {
             let m = grid.water.sediment_material[c];
@@ -920,7 +1054,7 @@ pub fn mark_meshed(grid: &mut Grid, cx: usize, cz: usize) {
     for k in z0..z1 {
         for i in x0..x1 {
             let c = k * grid.nx + i;
-            grid.water.meshed[c] = grid.water.depth[c];
+            grid.water.meshed[c] = grid.water.depth[c] + grid.water.exclusion(c);
         }
     }
     grid.water.stale[cz * grid.chunks_x + cx] = false;
@@ -937,7 +1071,7 @@ pub fn chunk_vertices(
     let (x0, x1, z0, z1) = chunk_range([grid.nx as u32, grid.nz as u32], cx, cz);
     let (nx, nz) = (grid.nx, grid.nz);
     let w = &grid.water;
-    let surface = |c: usize| grid.origin.y + grid.columns[c].height + w.depth[c];
+    let surface = |c: usize| grid.origin.y + grid.columns[c].height + w.depth[c] + w.exclusion(c);
     // Corner (a, b) is shared by columns (a-1..a, b-1..b).
     let corner = |a: usize, b: usize| {
         let (mut sum, mut n) = (0., 0.);
@@ -993,7 +1127,7 @@ pub fn chunk_vertices(
 /// Water at a point: surface and ground height (world Y) and the flow
 /// velocity of the column, when the column is wet.
 pub fn at(grid: &Grid, p: glam::Vec3) -> Option<(f32, f32, glam::Vec3)> {
-    if !grid.contains(p) {
+    if grid.water.flux.is_empty() || !grid.contains(p) {
         return None;
     }
     let i = (((p.x - grid.origin.x) / grid.cell) as usize).min(grid.nx - 1);
@@ -1013,7 +1147,7 @@ pub fn at(grid: &Grid, p: glam::Vec3) -> Option<(f32, f32, glam::Vec3)> {
     let north = if k > 0 { f[c - nx][2] } else { 0. } - f[c][3];
     let section = d * grid.cell;
     let flow = glam::Vec3::new((east + west) * 0.5, 0., (south + north) * 0.5) / section;
-    Some((ground + d, ground, flow))
+    Some((ground + d + w.exclusion(c), ground, flow))
 }
 
 /// Total water over a grid, m³.
@@ -1023,6 +1157,9 @@ pub fn volume(grid: &Grid) -> f64 {
 }
 
 pub fn encode(grid: &Grid, cx: usize, cz: usize) -> Option<String> {
+    if grid.water.flux.is_empty() {
+        return None;
+    }
     let (x0, x1, z0, z1) = chunk_range([grid.nx as u32, grid.nz as u32], cx, cz);
     let mut bytes = Vec::with_capacity((x1 - x0) * (z1 - z0) * 4);
     let mut any = false;

@@ -20,6 +20,21 @@ impl Engine {
                 }))?;
                 Ok(self.inspect_earthwork())
             }
+            Op::Discharge {
+                site,
+                axis,
+                face,
+                start,
+                end,
+            } => {
+                let r = &self.simulation.earthwork;
+                let grid = r
+                    .document
+                    .site(site)
+                    .and_then(|s| r.grids.get(s))
+                    .ok_or_else(|| invalid("Unknown earthwork site"))?;
+                e::water::discharge(grid, *axis, *face, *start, *end)
+            }
             Op::Sample { points, site } => {
                 if points.is_empty() || points.len() > e::MAX_SAMPLES {
                     return Err(invalid("Earthwork sample takes 1..1024 points"));

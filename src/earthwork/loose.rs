@@ -351,7 +351,7 @@ pub fn soak(grid: &mut super::Grid, s: &Loose, dt: f32) {
     for k in 0..nz {
         for i in 0..nx {
             let c = k * nx + i;
-            let mut m = if grid.water.depth[c] > 0.005 {
+            let mut m = if grid.water_depth(c) > 0.005 {
                 1.
             } else {
                 let mut near: f32 = 0.;

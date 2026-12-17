@@ -165,7 +165,7 @@ impl Runtime {
         &self,
         p: glam::Vec3,
     ) -> Option<(f32, f32, glam::Vec3, &e::water::Medium)> {
-        let water = self.document.water.as_ref()?;
+        let water = self.document.simulated_water()?;
         if self.halted.is_some() {
             return None;
         }
@@ -231,7 +231,7 @@ impl Simulation {
             .map(|s| Grid::new(s, &document))
             .collect();
         match grids {
-            Ok(grids) => {
+            Ok(mut grids) => {
                 self.earthwork.meshes = grids
                     .iter()
                     .map(|g| vec![ChunkMesh::default(); g.chunks_x * g.chunks_z])
@@ -241,8 +241,8 @@ impl Simulation {
                     .map(|g| vec![None; g.chunks_x * g.chunks_z])
                     .collect();
                 self.earthwork.water_meshes = grids
-                    .iter()
-                    .map(|g| vec![WaterMesh::default(); g.chunks_x * g.chunks_z])
+                    .iter_mut()
+                    .map(|g| WaterMesh::initial(g, &document, false))
                     .collect();
                 self.earthwork.grids = grids;
                 self.earthwork.body = Some(self.bodies.insert(RigidBodyBuilder::fixed()));
@@ -421,7 +421,11 @@ impl Simulation {
         }
         self.earthwork.settled = settled;
         self.rebuild_earthwork(self.earthwork.document.chunk_budget as usize);
-        if let Some(water) = self.earthwork.document.water.clone() {
+        let document = &self.earthwork.document;
+        if let Some(water) = document.simulated_water() {
+            if water.metering {
+                for grid in &mut self.earthwork.grids { grid.begin_balance(); }
+            }
             let dt = super::FIXED_DT;
             for s in &water.sources {
                 let p = glam::Vec3::new(s.centre[0], 0., s.centre[1]);
@@ -431,12 +435,22 @@ impl Simulation {
                 };
                 if let Some(site) = site {
                     let grid = &mut self.earthwork.grids[site];
-                    e::water::pour(grid, s.centre[0], s.centre[1], s.radius, s.rate * dt);
+                    let moved = e::water::pour(grid, s.centre[0], s.centre[1], s.radius, s.rate * dt);
+                    grid.record_source(moved);
                 }
             }
-            let materials = &self.earthwork.document.materials;
-            for grid in &mut self.earthwork.grids {
-                e::water::step(grid, &water, materials, dt);
+            for (i,site) in document.sites.iter().enumerate() {
+                if !water.displacers.is_empty() {
+                    let shapes: Vec<_> = water.displacers.iter().filter(|d| d.site == site.id)
+                        .filter_map(|d| {
+                            let (p,rotation) = self.tool_pose(&d.body)?;
+                            Some((p+rotation * glam::Vec3::from(d.offset), d.radius))
+                        }).collect();
+                    e::water::displace(&mut self.earthwork.grids[i], &shapes);
+                }
+                let grid = &mut self.earthwork.grids[i];
+                e::water::step(grid, water, &document.materials, dt);
+                if water.metering { grid.finish_balance(); }
             }
             self.rebuild_water(water.mesh_budget as usize);
         }
@@ -637,7 +651,7 @@ impl Simulation {
     /// mechanics bodies do: buoyancy for the submerged fraction of their
     /// height, quadratic drag against the current and angular damping.
     pub(crate) fn float_in_earthwork_water(&mut self) {
-        if self.earthwork.document.water.is_none() {
+        if self.earthwork.document.simulated_water().is_none() {
             return;
         }
         let dt = super::FIXED_DT;
@@ -937,7 +951,7 @@ impl Simulation {
 
     /// Rebuilds up to `limit` stale water meshes.
     fn rebuild_water(&mut self, limit: usize) {
-        let Some(params) = self.earthwork.document.water.clone() else {
+        let Some(params) = self.earthwork.document.simulated_water() else {
             return;
         };
         let started = std::time::Instant::now();
@@ -951,7 +965,7 @@ impl Simulation {
                 if !grid.water.stale[c] {
                     continue;
                 }
-                self.earthwork.water_meshes[s][c] = WaterMesh::new(grid, c, &params);
+                self.earthwork.water_meshes[s][c] = WaterMesh::new(grid, c, params);
                 e::water::mark_meshed(grid, c % grid.chunks_x, c / grid.chunks_x);
                 rebuilt += 1;
             }
@@ -1249,7 +1263,14 @@ impl Simulation {
                 "settling_columns": g.active(),
                 "volumes_m3": materials.iter().zip(&ground[i]).map(|(m, v)|
                      (m.id.clone(), json!((v * 1000.).round() / 1000.))).collect::<serde_json::Map<_, _>>(),
-                "water": r.document.water.is_some().then(|| json!({
+                "water_mode": match &r.document.water {
+                    None => "off", Some(w) if w.visual_only => "visual", _ => "simulated",
+                },
+                "water_field_bytes": g.water.storage_bytes(),
+                "erosion_field_bytes": g.water.erosion_bytes(),
+                "water": r.document.simulated_water().is_some().then(|| json!({
+                    "last_balance": g.water.balance,
+                    "displaced_m3": g.water.displaced_volume(g.cell),
                     "volume_m3": (surface[i] * 1000.).round() / 1000.,
                     "wet_chunks": g.water.wet.iter().filter(|w| **w).count(),
                     "stored_chunks": s.water.len(),
@@ -1314,10 +1335,15 @@ impl Simulation {
             Some(s) => {
                 let g = &r.grids[s];
                 let mut out = json!({"site": r.document.sites[s].id, "ground": e::sample(g, &r.document.materials, x, z)});
-                if r.document.water.is_some() && g.contains(glam::Vec3::new(x, 0., z)) {
+                if r.document.simulated_water().is_some() && g.contains(glam::Vec3::new(x, 0., z)) {
                     let i = (((x - g.origin.x) / g.cell) as usize).min(g.nx - 1);
                     let k = (((z - g.origin.z) / g.cell) as usize).min(g.nz - 1);
-                    out["water_depth"] = json!(g.water.depth[k * g.nx + i]);
+                    let c = k * g.nx + i;
+                    out["water_depth"] = json!(g.water.depth[c]);
+                    out["excluded_height_m"] = json!(g.water.exclusion(c));
+                    let at = e::water::at(g, glam::Vec3::new(x,0.,z));
+                    out["surface_y_m"] = json!(at.map(|(y,_,_)| y));
+                    out["flow_m_s"] = json!(at.map_or([0.;3], |(_,_,v)| v.to_array()));
                 }
                 if let Some(c) = g.column_at(x, z).filter(|_| r.document.loose.is_some()) {
                     out["moisture"] = json!(g.moisture[c]);

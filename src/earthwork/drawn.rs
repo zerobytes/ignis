@@ -67,6 +67,23 @@ pub struct WaterMesh {
 }
 
 impl WaterMesh {
+    /// Static water is built once against the authored bed. Discard its
+    /// temporary depth raster before handing the grid to the simulation.
+    pub(crate) fn initial(grid: &mut Grid, document: &Document, mirror: bool) -> Vec<Self> {
+        let Some(params) = &document.water else {
+            return Vec::new();
+        };
+        let chunks = grid.chunks_x * grid.chunks_z;
+        if !params.visual_only && !mirror {
+            return vec![Self::default(); chunks];
+        }
+        let meshes = (0..chunks).map(|c| Self::new(grid, c, params)).collect();
+        if params.visual_only {
+            grid.water = Default::default();
+        }
+        meshes
+    }
+
     pub fn new(grid: &Grid, c: usize, params: &super::water::Water) -> Self {
         let (cx, cz) = (c % grid.chunks_x, c / grid.chunks_x);
         let vertices = super::water::chunk_vertices(grid, cx, cz, params);

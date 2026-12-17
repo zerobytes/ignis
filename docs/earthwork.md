@@ -133,6 +133,79 @@ terrain and surface water and does not preserve live loads or grains.
 
 ## Water
 
+### Choosing what runs
+
+Omit `earthwork.water` and the site's water map for a dry site. Existing
+water documents continue to simulate by default. Scene 163 adds independent
+controls. The editor's **Terreno escavável** document form and the
+`earthwork.replace` command use the same options.
+
+| Choice | Runtime cost and behaviour |
+| --- | --- |
+| No water | No site depth, flux, displacement, sediment or water mesh buffers. |
+| `"water": {"visual_only": true}` | Build a surface once from the authored depth chunks and terrain. Discard the temporary depth raster. No physical medium, wetting, per-step water work or water feed updates. |
+| `"water": {}` | Shallow flow, buoyancy and drag. Use authored depths, sources or pour actions to supply water. |
+| `water.erosion` | Add sediment transport and its buffers only when present. |
+| `water.displacers` | Enable solid displacement for listed spheres only. |
+| `water.metering` | Scan surface inventory before and after each flow step. Off by default. |
+
+Visual water keeps its original shape during play, even if the player cuts
+underneath it. Rebuilding the scene (including baking terrain changes)
+reconstructs it from the authored depths over the new ground. Use simulated
+water for editable channels. Visual mode rejects springs, drains, evaporation,
+open boundaries, erosion, displacement and metering. Pour and drain require
+simulated water. Independent loose grains stay under the loose material settings.
+
+### Measuring a channel
+
+`earthwork.inspect` reports `water_mode` and the resident scalar/vector buffer
+capacities in `water_field_bytes`, including the `erosion_field_bytes` subset.
+These exclude mesh storage, solver scratch space, document data and loose soil.
+For simulated sites `earthwork.sample` also reports `surface_y_m` (null on dry
+land), `flow_m_s` in world XYZ, and `excluded_height_m`. The existing
+`water_depth` is the volume of liquid per square metre. The free surface includes
+any additional submerged solid thickness.
+
+Read a section through the **Medir vazão** control or a command like this one
+for the new channel in the water lab.
+
+```json
+{"op":"earthwork","operation":{"op":"discharge","site":"vale","axis":"z","face":163,"start":123,"end":160}}
+```
+
+Face indices start at zero on the low boundary of the axis and end at the
+cell count on the high boundary. For Z, face 163 lies between rows 162 and
+163. The section spans X columns 123 through 159 inclusive. The result sums
+the last substep's directional face rates in m³/s. Net flow is positive
+toward increasing coordinates. In transient conditions the discharge at
+successive sections can differ as the intervening channel fills or drains.
+
+With metering on, `water.last_balance` covers a single hydraulic step. It
+starts after tools have moved material and water, before sources run. The
+residual is final volume minus initial volume minus actual inputs plus
+actual withdrawals, boundary losses and evaporation. The signal resets on
+load and excludes transfers by tools before the step. Check the separate
+inventory for water carried in grains and soil.
+
+### Displacing water with rigid bodies
+
+Each `water.displacers` entry specifies `site`, entity or mechanics `body`,
+`radius` in metres and optional body-local `offset` in metres. For example,
+`{"site":"vale","body":"boia_rio","radius":0.5}`. Missing or despawned bodies
+have no effect. Up to 32 spheres can be configured. The surface and flow
+use extra head from a sampled submerged sphere. The volume inventory
+includes only liquid. Checkpoints and portable saves keep this offset.
+The remote mirror receives an additional field only for displaced chunks.
+
+This is a shallow-water approximation for isolated bodies. A 4×4 sample
+pattern per covered cell estimates the sphere thickness inside the water
+column at the beginning of the flow step. Very small bodies can fall between
+samples. Overlapping projections use the largest thickness per cell, so a
+stack of objects can be undercounted. The existing body buoyancy model is
+independent. This does not solve sealed cavities, pressure pipes or jets.
+
+### Shallow flow
+
 Each column holds a water depth over its ground. Water moves by the
 virtual-pipe model: every column keeps an outflow through its four faces,
 accelerated by the difference in surface height (ground plus water) and
@@ -155,7 +228,7 @@ stays where water passed and does not flow, so a puddle stops spreading.
 | `medium` | How the water acts on what is in it: `id`, `tags` (default `["water"]`), `density` (1000), `drag_coefficient`, `angular_damping`, `character_float` (fraction of a character's height under water when floating, 0.8), `character_slow` (walking speed lost fully submerged, 0.5) |
 
 Only chunks with water and their neighbours are stepped; a water mesh is
-rebuilt when the depth in its chunk moved more than 4 mm. Water is drawn in the
+rebuilt when the surface changes by more than 4 mm, when the wet footprint changes or when edits invalidate the chunk. Water is drawn in the
 transparency pass, coloured and covering more with depth, so the ground and
 whatever is in the water show through shallow water.
 

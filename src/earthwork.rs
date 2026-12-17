@@ -382,6 +382,9 @@ fn valid_id(id: &str) -> bool {
 }
 
 impl Document {
+    pub fn simulated_water(&self) -> Option<&water::Water> {
+        self.water.as_ref().filter(|w| !w.visual_only)
+    }
     pub fn is_empty(&self) -> bool {
         self.sites.is_empty() && self.materials.is_empty()
     }
@@ -393,6 +396,9 @@ impl Document {
     }
     /// Lowest scene version that holds what this document uses.
     pub fn scene_version(&self) -> u32 {
+        if self.water.as_ref().is_some_and(water::Water::uses_hydraulics) {
+            return water::HYDRAULICS_VERSION;
+        }
         if self.sites.iter().any(|s| s.landscape.is_some())
             || self.tools.iter().any(|t| t.power_assist)
         {
@@ -480,6 +486,9 @@ impl Document {
             )));
         }
         if let Some(w) = &self.water {
+            if w.uses_hydraulics() && version < water::HYDRAULICS_VERSION {
+                return Err(invalid("Water options require scene 163"));
+            }
             if w.erosion.is_some() && version < EROSION_VERSION {
                 return Err(invalid(format!(
                     "Earthwork erosion requires scene{EROSION_VERSION}"
@@ -1112,15 +1121,15 @@ impl Action {
                 volume,
                 ..
             } => {
-                if d.water.is_none() {
-                    return Err(invalid("Pour needs `water` in the earthwork document"));
+                if d.simulated_water().is_none() {
+                    return Err(invalid("Pour needs simulated water in the earthwork document"));
                 }
                 finite(centre) && (0.05..=60.).contains(radius) && (0. ..=100_000.).contains(volume)
             }
             Action::Drain { shape, .. } => {
                 shape.validate()?;
-                if d.water.is_none() {
-                    return Err(invalid("Drain needs `water` in the earthwork document"));
+                if d.simulated_water().is_none() {
+                    return Err(invalid("Drain needs simulated water in the earthwork document"));
                 }
                 true
             }
@@ -1181,6 +1190,15 @@ pub enum Operation {
         points: Vec<[f32; 2]>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         site: Option<String>,
+    },
+    /// Signed flux through a grid-aligned section. X faces count eastward
+    /// and Z faces southward. The transverse cell interval excludes end.
+    Discharge {
+        site: String,
+        axis: water::Axis,
+        face: usize,
+        start: usize,
+        end: usize,
     },
     /// Paused scene: stores the current ground of every site in the scene.
     Bake,
@@ -1390,7 +1408,10 @@ impl Grid {
             changed: vec![false; chunks_x * chunks_z],
             chunks_x,
             chunks_z,
-            water: water::Field::new(site, nx, nz, chunks_x * chunks_z)?,
+            water: match document.water.as_ref() {
+                Some(w) => water::Field::configured(site, nx, nz, chunks_x * chunks_z, w)?,
+                None => Default::default(),
+            },
             moisture: vec![0.; nx * nz],
         })
     }
@@ -1433,7 +1454,7 @@ impl Grid {
         self.stale[chunk] = true;
         self.changed[chunk] = true;
         // Water rests on the ground: its surface moves with it.
-        if self.water.wet[chunk] {
+        if self.water.wet.get(chunk) == Some(&true) {
             self.water.stale[chunk] = true;
         }
         // A border column also shapes the neighbouring chunk's mesh.
@@ -1586,12 +1607,12 @@ impl Grid {
     }
     /// Water depth of a column, m.
     pub fn water_depth(&self, index: usize) -> f32 {
-        self.water.depth[index]
+        self.water.depth.get(index).copied().unwrap_or(0.)
     }
     /// Takes up to `volume` m³ of water from a column; returns what it took.
     pub fn take_water(&mut self, index: usize, volume: f32) -> f32 {
         let area = self.cell * self.cell;
-        let before = self.water.depth[index];
+        let before = self.water_depth(index);
         let after = (before - volume / area).max(0.);
         if after >= before {
             return 0.;
@@ -1604,7 +1625,7 @@ impl Grid {
     /// A discrete water grain must be funded in full before any debit.
     pub(crate) fn take_water_grain(&mut self, index: usize, volume: f32) -> bool {
         let area = self.cell * self.cell;
-        let before = self.water.depth[index];
+        let before = self.water_depth(index);
         if before * area < volume {
             return false;
         }
@@ -2393,7 +2414,7 @@ pub fn baked(document: &Document, grids: &[Grid]) -> Document {
                     site.chunks
                         .insert(format!("{cx},{cz}"), encode_chunk(grid, cx, cz));
                 }
-                if grid.water.changed[cz * grid.chunks_x + cx] {
+                if grid.water.changed.get(cz * grid.chunks_x + cx) == Some(&true) {
                     let key = format!("{cx},{cz}");
                     match water::encode(grid, cx, cz) {
                         Some(data) => site.water.insert(key, data),
