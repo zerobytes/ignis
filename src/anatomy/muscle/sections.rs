@@ -320,6 +320,16 @@ impl Bundle {
                 }
             }
             depth *= 1. + drive * 0.20 * free[i] * taper;
+            if self.flexor {
+                // Narrow the contractile end before the radial/ulnar
+                // attachment. Keep material stations and both anchors fixed.
+                let junction = 1. - end;
+                let blend = smooth((t - (junction - 0.12)) / (0.12 + end.min(0.12)));
+                let tendon = 0.14 + 0.08 * (1. - t);
+                wide += (tendon - wide) * blend;
+                depth += (tendon - depth) * blend;
+                free[i] *= 1. - blend;
+            }
             if let Some(run) = self.wrist {
                 let mix = WristRun::blend(t, end);
                 wide += (run.calibre[0] / self.radii[0] - wide) * mix;

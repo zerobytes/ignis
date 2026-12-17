@@ -416,6 +416,12 @@ and the palmaris continuation widens into a thin fan. These are grouped
 [compartments](https://pmc.ncbi.nlm.nih.gov/articles/PMC8678645/).
 The retinacula are approximated by path constraints.
 
+At the [front of the elbow](https://www.ncbi.nlm.nih.gov/books/NBK551674/),
+the two biceps heads taper into the radial attachment between the
+pronator and the brachioradialis. The brachialis follows a separate
+deeper path to the ulna. Their tapers use the individual distal tendon
+fractions. Only the free belly takes up changes in volume.
+
 The distal tendon calibre follows `hand_scale` while the muscle belly
 responds to build and regional volume. Explicit volume and aspect
 overrides can still shape individual hand tendons. The
@@ -772,8 +778,20 @@ voids and isolated protrusions. At the trunk the grid samples the front
 and rear zero crossings of the padded anatomy before contouring. Increasing
 fat widens a local average of those depths independently on the two faces,
 preserving broad volumes while softening small valleys. The weighting
-fades near the sides, hip and neck. Limb support uses the local field
-directly. At lower definition, each thigh also takes the broad inner
+fades near the sides, hip and neck. Between the shoulder and wrist, the
+compiler slices the padded muscle ellipsoids and bony landmarks of
+each arm separately. It measures their outer extent along 32 directions
+per grid row. The resulting contour bridges gaps between bundles and
+retains bounded grooves from the underlying field. Fat spreads the
+support along the arm. The result blends into the shoulder and palm.
+The forearm also carries surface controls for the brachioradialis,
+pronator, radial and digital flexors and extensors. At the elbow the
+arm influences blend across the bisector of the two bone axes. The
+existing fold control retains its weight. The surface is built in the
+bind pose and deformed with the rig. Motion
+can still cause local intersections, especially around flexed joints.
+
+At lower definition, each thigh also takes the broad inner
 contour from the padded adductors. A strip across the medial surface
 is averaged along the leg, keeping the outside edge and knee in place.
 At the ankle, each leg also samples the padded posterior

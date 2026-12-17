@@ -1,5 +1,6 @@
 //! Continuous envelope study in the unposed anatomical frame. The field
 //! unites compartment sections, skeletal landmarks and cavity volumes.
+mod arm;
 mod contour;
 mod extremities;
 pub(super) mod measure;
@@ -676,9 +677,24 @@ pub(super) fn compile(
         None => Material::default(),
     };
     foundation(&mut grid, body, env, &input.recipe);
+    let mut arms = [arm::Mantle::new(), arm::Mantle::new()];
+    // Keep bony prominences even when the surrounding muscles are small.
+    for (arm, mantle) in body.arms.iter().zip(&mut arms) {
+        let pad = 0.0038 + 0.45 * env.thickness("forearm");
+        for (&v, &joint) in body.shape.positions.iter().zip(&body.shape.owners) {
+            if joint == arm.upper || joint == arm.lower {
+                mantle.include(v.into(), Mat3::from_diagonal(Vec3::splat(pad)));
+            }
+        }
+    }
     let mut drivers = vec![];
     for (i, (bundle, (edit, bind, _))) in atlas.iter().zip(studies).enumerate() {
         let pad = env.thickness(bundle.zone);
+        // The cuff reaches across the back. Including its scapular origins
+        // in a transverse arm section would bridge the armpit to the torso.
+        let mut arm = (matches!(bundle.zone, "arm" | "forearm")
+            || bundle.id.starts_with("deltoid_"))
+        .then(|| &mut arms[usize::from(bundle.side != body.arms[0].side)]);
         let j = bundle.path[1].joint;
         let name = bundle.id.rsplit_once('_').unwrap().0;
         let outward = match name {
@@ -692,6 +708,9 @@ pub(super) fn compile(
             | "gastrocnemius_medial"
             | "biceps_femoris"
             | "gluteus_maximus_superior" => Some(Vec3::Z),
+            "brachioradialis" => Some((Vec3::X * bundle.side - Vec3::Z).normalize()),
+            "flexor_digits" | "flexor_radial" | "pronator" => Some(Vec3::NEG_Z),
+            "extensor_digits" | "extensor_radial" => Some(Vec3::Z),
             "deltoid_middle" | "vastus_lateralis" => Some(Vec3::X * bundle.side),
             _ => None,
         };
@@ -751,6 +770,9 @@ pub(super) fn compile(
                 bundle.path[((k * 3 + 8) / 16).min(3)].joint
             };
             grid.ellipsoid(r.centre, axes, owner);
+            if let Some(mantle) = &mut arm {
+                mantle.include(r.centre, axes);
+            }
             // Fill the scallop between longitudinal stations. Interpolate
             // transported axes and make intermediate supports shorter at tips.
             if k > 0 {
@@ -764,13 +786,20 @@ pub(super) fn compile(
                     if let Some(axis) = u.cross(v).try_normalize() {
                         let section =
                             Mat3::from_cols(grow(u), grow(v), axis * (pad + reach(0.72 * span)));
-                        grid.ellipsoid(prev.centre.lerp(r.centre, t), section, owner);
+                        let centre = prev.centre.lerp(r.centre, t);
+                        grid.ellipsoid(centre, section, owner);
+                        if let Some(mantle) = &mut arm {
+                            mantle.include(centre, section);
+                        }
                     }
                 }
             }
         }
     }
-    grid.contour(body, input, env);
+    for arm in &mut arms {
+        arm.finish(env);
+    }
+    grid.contour(body, input, env, &arms);
     if let Some(bust) = &env.bust {
         bust.apply(&mut grid, body, &input.recipe)?;
     }
@@ -925,6 +954,7 @@ pub(super) fn compile(
             }
         }
     }
+    arm::bind_elbows(body, &drivers, &geometry, &mut weights, scale)?;
     let asset = Asset {
         id: id.to_owned(),
         geometry: Arc::new(geometry),
