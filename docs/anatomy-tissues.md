@@ -55,13 +55,17 @@ masses. Percentages are authoring values with no clinical calibration.
 The nearest posed structures carry a deposition weight and a local
 response to grooves. Regional preferences have their largest relative
 effect at low total volume and gradually diminish as more areas fill.
-The broad contour is estimated from local fascial occupancy. Recessed
-sites reach their deposition threshold earlier, especially around the
-trapezius and latissimus. The effect increases from 5 to 21 percent,
-with a weaker response over distal and bony landmarks. The neighbourhood
-widens further from 19 to 34 percent. Convex ridges can carry thinner
-deposits while the underlying fascia stays intact. These curves and
-their transition points are art controls. Changing any preference
+The compiler samples occupancy near the expected advancing surface at
+two different scales. A forearm-sized neighbourhood (18–27 reference mm
+filter radius) responds to narrower grooves. A broader one (31–44 mm)
+spans the larger sheets of the trunk. Both widen between 10 and 32
+percent. The nearest posed regions set the blend, diffused across their
+boundaries. Preferential filling increases from 5 to 22 percent, with
+less response near bony landmarks, fingers and toes. Convex ridges can
+carry thinner deposits while the fascial support stays intact.
+[Regional ultrasound measurements](https://pubmed.ncbi.nlm.nih.gov/12674836/)
+motivate including both upper arms and forearms. The radii, relative
+weights and percentage curves are artistic choices. Changing any preference
 redistributes a fixed budget across the grid. The deep and final
 boundaries use two thresholds in the same ordered set of exterior cells.
 The maximum local advance is 70 reference mm. Requests beyond the
@@ -112,6 +116,10 @@ each bundle after contact resolution. The atlas supplies the same ring
 count, auxiliary stride and angular sampling as the dissection. A central
 volume follows the spine inside the trunk to reserve visceral space.
 A second core fills the neck between the anterior straps and vertebrae.
+A posterior connective support follows the vertebrae between the trapezius
+sheets, tapering towards the base of the skull. The latissimus sections
+turn around the rib cage in the atlas itself. The rectus and its sheath
+sit further back under the chest and the lumbar sheet follows the waist.
 The support field uses point-to-triangle distances close to these sources,
 an upwind extension beyond the narrow band, and exterior air connectivity.
 A subcell safety margin protects thin structures. Each pose uses an adaptive
@@ -132,22 +140,41 @@ the cavity proxy, enclosed spaces and the sampling allowance. These are
 model volumes. Subcell thicknesses are nominal field offsets. Independent
 mesh extraction and smoothing can affect separation locally.
 
-This first pass targets the shoulder, axilla and trunk. Nearby surfaces
-can join at contact or below grid resolution, particularly at the fingers.
+A paired deep support bridges from each pelvic attachment into the
+femoral triangle beneath sartorius. For this bilateral pose model, a
+narrow clearance follows the shared medial plane from below the pubic
+arch to the ankles. The thigh and calf regions meet at the moving knee.
+The constraint applies to the support and each subsequent layer. It
+reduces growth at the inguinal fold and excludes reserved cells from
+percentage allocation.
+This is a geometric separation at grid resolution. It can partition
+overlapping supports and does not solve soft-body contact. The external
+genital geometry of `envelope.adult_pelvis` is absent from `tissues`.
+Other nearby surfaces can join at contact or below grid resolution,
+particularly at the fingers.
+
 The fascia is a common boundary over the filled support. Individual
 fascial septa, sliding, compression, volume redistribution in motion and
 persistent vertex correspondence remain open. A new pose may have a
 different lattice, connectivity and volume.
 
-## Shoulder comparison
+## Comparing the contours
 
 For the 1.77 m example in the studio, use the rear camera from
 [the shoulder study](anatomy-envelope-diagnosis.md) adjusted to position
 [0, 1.2961, 2.5148], target [0, 1.2961, 0], vertical FOV 14.5°, and
 920 × 720. Use light direction [−0.65, −0.55, −0.8], ambient 0.31
-and direct intensity 0.94. With all pose angles zero and a 20% target,
-compare groove_fill 0, 0.78 and 1. All three gave the same grid
-increments rounded to 10,129 cm³ deep and 15,194 cm³ superficial.
-The intermediate setting retained more of the scapular landmark.
-A small focal depression between the shoulder blades at 8% and the
-nape contour still need review against the underlying anatomy.
+and direct intensity 0.94. With all pose angles zero, compare 8, 14,
+20, 26 and 32 percent on the same `male_standard` template. For an
+isolated comparison of groove filling, keep the target at 24 percent and change only
+`groove_fill` from 0 to 1. To inspect the profile with the arms clear
+of the lower ribs, set `settings.pose.forward` to 85 degrees and use the
+central distribution. Position the camera at [2.9028, 1.1682, −0.0354]
+with target [0, 1.1682, 0], vertical FOV 17.6° and 600 × 900.
+
+For a second build with hypertrophy, use the `bodybuilder` template at
+8 and 24 percent in the balanced profile. Keep all pose angles at zero.
+View both legs along the Z axis to distinguish contact from occlusion.
+The two medial surfaces may be separated by as little as two cells.
+A closed mesh alone cannot distinguish a fused bridge from a clean
+separation between the limbs.

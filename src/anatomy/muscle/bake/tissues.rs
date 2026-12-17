@@ -1,6 +1,7 @@
 //! Pose-local tissue volumes. All fields use the same lattice and are grown
 //! outwards from the posed dissection. There is no dependency on the skin rig.
 mod composition;
+mod contact;
 mod grid;
 mod surface;
 use self::grid::Grid;
@@ -177,6 +178,35 @@ impl Tissues {
             self.deposit("abdomen", ""),
         );
 
+        // The paired trapezius sheets leave a midline channel above
+        // the spinous processes. Seat their common deep connective bed
+        // on the moving thoracic spine and taper into the nuchal region.
+        sources.sweep(
+            [
+                (6, 0.022, 0.063),
+                (9, 0.029, 0.087),
+                (12, 0.030, 0.094),
+                (14, 0.029, 0.089),
+                (16, 0.026, 0.079),
+                (17, 0.024, 0.073),
+                (19, 0.018, 0.058),
+                (22, 0.013, 0.031),
+                (24, 0.010, 0.014),
+            ]
+            .into_iter()
+            .map(|(j, width, back)| {
+                let xf = sample.xf[j];
+                let pivot = body.at(j);
+                let depth = (back - pivot.z) * 0.5;
+                Ring {
+                    centre: xf.transform_point3(pivot + Vec3::Z * depth),
+                    u: xf.transform_vector3(Vec3::X * width * recipe.bone_girth.sqrt()),
+                    v: xf.transform_vector3(Vec3::Z * depth),
+                }
+            }),
+            self.deposit("thorax", "trap_bed"),
+        );
+
         // Reserve the central neck between the anterior straps and spine.
         // These stations overlap the thoracic inlet and end under the jaw.
         let neck_scale = (recipe.bone_girth * recipe.skull_scale).sqrt();
@@ -195,8 +225,41 @@ impl Tissues {
             self.deposit("neck", ""),
         );
 
+        // Deep bed of the femoral triangle, between the proximal
+        // adductors and sartorius. Transition from pelvis to femur
+        // before reaching the quadriceps. Each side has its own bed.
+        for leg in &body.supports {
+            let hip = body.at(leg.upper);
+            let knee = body.at(leg.lower);
+            let width = hip.x.abs();
+            let stations = [
+                (0., 0.80, 0.031, 0.32, 0.009),
+                (0.09, 0.71, 0.036, 0.47, 0.014),
+                (0.19, 0.65, 0.036, 0.53, 0.016),
+                (0.31, 0.68, 0.029, 0.39, 0.012),
+                (0.40, 0.76, 0.022, 0.20, 0.008),
+            ];
+            sources.sweep(
+                stations.into_iter().map(|(t, x, z, w, depth)| {
+                    let xf = sample.xf[leg.upper];
+                    let point = hip.lerp(knee, t) + vec3(hip.x * (x - 1.), 0., -z);
+                    let follow = sections::smooth(t / 0.19);
+                    Ring {
+                        centre: sample.xf[0]
+                            .transform_point3(point)
+                            .lerp(xf.transform_point3(point), follow),
+                        u: Vec3::X * (width * w),
+                        v: Vec3::Z.lerp(xf.transform_vector3(Vec3::Z), follow) * depth,
+                    }
+                }),
+                self.deposit("thigh", ""),
+            );
+        }
+
         let grid = Grid::new(&sources)?;
         let (mut field, deposits) = grid.distance(sources);
+        let contact = contact::Contact::new(&grid, body, sample);
+        contact.limit(&mut field);
         let mm = grid.pitch * 1800.;
         let mut volumes = BTreeMap::new();
         let mut last = 0.;
@@ -217,11 +280,13 @@ impl Tissues {
                 *d = smoothed.clamp(*d - fill, *d);
             }
         }
+        contact.limit(&mut field);
         measure("interstitial", &field);
         if !matches!(self.layer, Layer::Interstitial) {
             for v in &mut field {
                 *v -= self.fascia_mm / mm;
             }
+            contact.limit(&mut field);
             if self.body_fat_percent.is_some() {
                 grid.seal(&mut field, 0.);
             }
@@ -230,14 +295,21 @@ impl Tissues {
         let mut composition = None;
         if matches!(self.layer, Layer::DeepAdipose | Layer::SuperficialAdipose) {
             if let Some(percent) = self.body_fat_percent {
-                composition =
-                    Some(self.allocate(percent, &grid, &mut field, deposits, &mut measure)?);
+                composition = Some(self.allocate(
+                    percent,
+                    &grid,
+                    &mut field,
+                    deposits,
+                    &contact,
+                    &mut measure,
+                )?);
             } else {
                 let mut gain: Vec<_> = deposits.into_iter().map(|g| g.weight).collect();
                 // Remove Voronoi boundaries between adjacent regional deposits.
                 let radius = (17. / mm).ceil() as usize;
                 grid.filter(&mut gain, radius);
                 grid.filter(&mut gain, radius);
+                contact.attenuate(&mut gain);
                 for (name, thickness) in [
                     ("deep_adipose", self.deep_mm.unwrap_or(3.)),
                     ("superficial_adipose", self.superficial_mm.unwrap_or(5.)),
@@ -250,6 +322,7 @@ impl Tissues {
                             *d -= pad + (*d - mean).clamp(0., pad * 0.65);
                         }
                     }
+                    contact.limit(&mut field);
                     measure(name, &field);
                     if matches!(self.layer, Layer::DeepAdipose) {
                         break;

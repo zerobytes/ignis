@@ -16,12 +16,14 @@ pub(super) enum Distribution {
 pub(super) struct Deposit {
     pub weight: f32,
     relief: f32,
+    local: f32,
 }
 
 impl Deposit {
     pub const BONE: Self = Self {
         weight: 0.38,
-        relief: 0.18,
+        relief: 0.26,
+        local: 1.,
     };
 }
 
@@ -37,14 +39,15 @@ impl Tissues {
             return Deposit {
                 weight: base,
                 relief: 0.,
+                local: 0.,
             };
         };
         // Early depots still receive a larger share as the total decreases.
         // Their relative advantage tapers once other depots start filling.
         let early = 1. - 0.72 * smooth((percent - 10.) / 32.);
         let bias = match (self.distribution.unwrap_or_default(), zone) {
-            (Distribution::Central, "abdomen") => 1.25,
-            (Distribution::Central, "lumbar") => 0.65,
+            (Distribution::Central, "abdomen") => 0.84,
+            (Distribution::Central, "lumbar") => 0.42,
             (Distribution::Central, "pelvis" | "thigh") => -0.27,
             (Distribution::Gluteofemoral, "pelvis") => 0.92,
             (Distribution::Gluteofemoral, "thigh") => 0.77,
@@ -56,18 +59,24 @@ impl Tissues {
             || id.starts_with("latissimus_")
             || id.starts_with("infraspinatus_")
             || id.starts_with("teres_");
-        let relief = match zone {
-            "thorax" if posterior => 1.,
-            "abdomen" | "lumbar" => 1.,
-            "thorax" | "intercostal" => 0.91,
-            "pelvis" | "thigh" => 0.85,
-            "shoulder" | "arm" | "leg" => 0.68,
-            "forearm" | "neck" => 0.36,
-            _ => 0.12,
+        // Blend two physical neighbourhoods at joints. On a thin limb
+        // a trunk-sized filter sees mostly air, even in a deep groove.
+        let (relief, local) = match zone {
+            "thorax" if posterior => (0.94, 0.),
+            // Preserve the broad lower margin of the pectoral fan.
+            "thorax" if id.starts_with("pec_") => (0.52, 0.88),
+            "abdomen" | "lumbar" => (0.94, 0.16),
+            "thorax" | "intercostal" => (0.88, 0.55),
+            "pelvis" | "thigh" => (0.96, 0.34),
+            "shoulder" | "arm" | "leg" => (0.85, 0.83),
+            "forearm" => (0.86, 1.),
+            "neck" => (0.72, 1.),
+            _ => (0.18, 1.),
         };
         Deposit {
             weight: base * (1. + early * bias),
             relief,
+            local,
         }
     }
 
@@ -77,6 +86,7 @@ impl Tissues {
         grid: &Grid,
         field: &mut [f32],
         deposits: Vec<Deposit>,
+        contact: &contact::Contact,
         measure: &mut impl FnMut(&str, &[f32]),
     ) -> Result<Value> {
         let lean = field.iter().filter(|&&d| d <= 0.).count();
@@ -86,45 +96,50 @@ impl Tissues {
         let deep = (total as f64 * split as f64).round() as usize;
         let mm = grid.pitch * 1800.;
         let mut weights: Vec<_> = deposits.iter().map(|g| g.weight).collect();
-        let mut relief: Vec<_> = deposits.into_iter().map(|g| g.relief).collect();
-        let radius = (31. / mm).round() as usize;
+        let mut relief: Vec<_> = deposits.iter().map(|g| g.relief).collect();
+        let mut local: Vec<_> = deposits.into_iter().map(|g| g.local).collect();
+        let radius = (30. / mm).round() as usize;
         for _ in 0..2 {
             grid.filter(&mut weights, radius);
             grid.filter(&mut relief, radius);
+            grid.filter(&mut local, radius);
         }
 
-        // Estimate a broad local contour from occupied volume. Averaging
-        // the raw distance would see buried muscle surfaces as extra valleys.
-        // Two box convolutions approximate a Gaussian. Invert its smoothed
-        // step response with a logistic near the surface.
-        let fill = self.groove_fill.unwrap_or(1.) * smooth((percent - 5.) / 16.);
+        let fill = self.groove_fill.unwrap_or(1.) * smooth((percent - 5.) / 17.);
         if fill > 0. {
-            let broadening = smooth((percent - 19.) / 15.);
-            let r = ((26. + (14. + 9. * broadening) * fill) / mm).round() as usize;
-            let sigma = (2. * (r * (r + 1)) as f32 / 3.).sqrt();
-            let mut occupancy: Vec<_> = field.iter().map(|&d| (0.5 - d).clamp(0., 1.)).collect();
-            grid.filter(&mut occupancy, r);
-            grid.filter(&mut occupancy, r);
-            for (((a, &d), occ), &weight) in relief
-                .iter_mut()
-                .zip(field.iter())
-                .zip(occupancy)
-                .zip(&weights)
-            {
-                let p = occ.clamp(0.001, 0.999);
-                let broad = 0.61 * sigma * ((1. - p) / p).ln();
-                // Allow for the average curvature of the trunk. Limit the
-                // credit near open spaces and fade it on low-gain landmarks.
-                // On local peaks a thinner deposit keeps the outer contour
-                // from reproducing every muscle ridge. Only the adipose
-                // offset can decrease, the fascial support remains intact.
-                let recess = (d - broad + 0.19 * sigma)
-                    .clamp(-(0.19 + 0.13 * broadening) * sigma, 0.64 * sigma);
-                *a *= fill * recess * smooth(weight / 0.70);
+            // Centre the occupancy estimate near the advancing surface.
+            // Otherwise the inverse step saturates on the air side of
+            // the fascia and higher percentages restore the same grooves.
+            let advance = percent * 0.46 / mm;
+            let wide = smooth((percent - 10.) / 22.);
+            let contour = |radius_mm: f32, curvature: f32| {
+                let r = (radius_mm / mm).round().max(1.) as usize;
+                let sigma = (2. * (r * (r + 1)) as f32 / 3.).sqrt();
+                let mut occ: Vec<_> = field
+                    .iter()
+                    .map(|&d| (0.5 + advance - d).clamp(0., 1.))
+                    .collect();
+                grid.filter(&mut occ, r);
+                grid.filter(&mut occ, r);
+                for (v, &d) in occ.iter_mut().zip(field.iter()) {
+                    let p = v.clamp(0.001, 0.999);
+                    let distance = advance + 0.61 * sigma * ((1. - p) / p).ln();
+                    *v = (d - distance + curvature * sigma).clamp(-0.31 * sigma, 0.60 * sigma);
+                }
+                occ
+            };
+            let small = contour(18. + 9. * wide, 0.19);
+            let large = contour(31. + 13. * wide, 0.17);
+            for i in 0..field.len() {
+                relief[i] *= fill
+                    * (small[i] * local[i] + large[i] * (1. - local[i]))
+                    * smooth(weights[i] / 0.53);
             }
         } else {
             relief.fill(0.);
         }
+        contact.attenuate(&mut weights);
+        contact.attenuate(&mut relief);
 
         // Every exterior cell has an arrival threshold. Order statistics
         // preserve the budget even when groove filling or the profile changes.
@@ -153,6 +168,7 @@ impl Tissues {
                 }
                 previous = Some(cut);
             }
+            contact.limit(field);
             measure(name, field);
             if matches!(self.layer, Layer::DeepAdipose) {
                 break;

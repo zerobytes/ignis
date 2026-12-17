@@ -372,6 +372,18 @@ impl Bundle {
                 rings[i].u += extension;
                 rings[i].centre += extension;
             }
+            if self.id.starts_with("latissimus_") {
+                // Turn the free edge around the rib cage instead of leaving
+                // a flat blade suspended behind the flank. Keep both ends
+                // fixed and rotate the entire section to preserve its area.
+                let wrap = smooth(t / 0.36) * smooth((1. - t) / 0.32);
+                let turn = Quat::from_axis_angle(tangent, self.side * 0.45 * wrap);
+                let ring = &mut rings[i];
+                let u = turn * ring.u;
+                ring.centre += (u - ring.u) * 0.42;
+                ring.u = u;
+                ring.v = turn * ring.v;
+            }
             self.medial_fit(&mut rings[i]);
             let area = PI * rings[i].u.cross(rings[i].v).length();
             areas[i] = area;
