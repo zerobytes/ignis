@@ -68,6 +68,7 @@ impl Simulation {
         let mut sense = ProgramSense::default();
         self.sense_stimuli(&mut sense);
         self.summon_marks(&mut sense);
+        self.sense_threat(&mut sense);
         sense.veils = self
             .programs
             .fields
@@ -406,7 +407,7 @@ impl Simulation {
             None,
             None,
             params,
-            [0., 0., 0.5],
+            self.caster_geometry(actor),
             None,
         );
         let mut spent: Vec<(&str, i64)> = Vec::new();

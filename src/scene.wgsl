@@ -19,11 +19,57 @@ struct Globals {
     planet_eye_high:vec4<f32>,planet_eye_low:vec4<f32>,
     planet_axis0:vec4<f32>,planet_axis1:vec4<f32>,planet_axis2:vec4<f32>,
     direct_light:vec4<f32>,
+    grass_far:array<vec4<f32>,4>,
+    // World wind for plants: [mean wind x, z (m/s), seconds, on], [gust direction x, z, travelled metres, 1 / gust wavelength],
+    // [grid corner x, z, spacing, cells per side]; then per grid cell the
+    // world wind's drag now and through two springs (see plant_air_at).
+    plant_wind:array<vec4<f32>,4>,
+    plant_air:array<vec4<f32>,512>,
 };
 @group(0) @binding(0) var<uniform> globals: Globals;
 @group(0) @binding(1) var shadow_map: texture_depth_2d;
 @group(0) @binding(2) var shadow_sampler: sampler_comparison;
 fn world_ambient_visibility(world:vec3<f32>,normal:vec3<f32>)->f32 {return 1.;}
+// Far meadow: continues planet grass past its blades. Same hashes as the
+// patch and gust noise in surface_field.wgsl, so dry patches and wave crests
+// line up across the fade.
+fn meadow_hash(value:u32)->u32{var x=value;x^=x>>16u;x*=0x7feb352du;x^=x>>15u;x*=0x846ca68bu;return x^(x>>16u);}
+fn meadow_corner(c:vec2<i32>,seed:u32)->f32{
+    return f32(meadow_hash(bitcast<u32>(c.x)*0x27d4eb2fu^bitcast<u32>(c.y)*0x165667b1u^seed)&65535u)/65535.0;
+}
+// How much of a noise with this cell size a pixel of this footprint (metres)
+// can show: lattice noise finer than about a pixel aliases into checkers,
+// stripes and moire far away, so it fades to its mean there.
+fn meadow_fade(cell:f32,footprint:f32)->f32{
+    return 1.0-smoothstep(0.25*cell,0.7*cell,footprint);
+}
+fn meadow_patch(xz:vec2<f32>,footprint:f32)->f32{
+    let seed=bitcast<u32>(globals.grass_far[1].y);
+    var sum=0.0;var amp=0.5;var q=xz/globals.grass_far[1].x;var cell=globals.grass_far[1].x;
+    for(var o=0;o<3;o+=1){
+        let c=vec2<i32>(floor(q));let t=fract(q);let u=t*t*(3.0-2.0*t);
+        let v=mix(mix(meadow_corner(c,seed),meadow_corner(c+vec2<i32>(1,0),seed),u.x),mix(meadow_corner(c+vec2<i32>(0,1),seed),meadow_corner(c+vec2<i32>(1,1),seed),u.x),u.y);
+        sum+=amp*mix(0.5,v,meadow_fade(cell,footprint));
+        q=q*2.03+vec2<f32>(17.1,9.3);amp*=0.5;cell/=2.03;
+    }
+    return sum/0.875;
+}
+fn meadow_wave_noise(q:vec2<f32>)->f32{
+    let seed=bitcast<u32>(globals.grass_far[1].y)^0x9e3779b9u;
+    let c=vec2<i32>(floor(q));let t=fract(q);let u=t*t*(3.0-2.0*t);
+    let w=vec2<i32>(((c.x%64)+64)%64,c.y);let w1=vec2<i32>((((c.x+1)%64)+64)%64,c.y);
+    return mix(mix(meadow_corner(w,seed),meadow_corner(w1,seed),u.x),mix(meadow_corner(w+vec2<i32>(0,1),seed),meadow_corner(w1+vec2<i32>(0,1),seed),u.x),u.y);
+}
+fn meadow_wave(xz:vec2<f32>,footprint:f32)->f32{
+    let d=globals.grass_far[2].xy;
+    // The finer octave runs at twice the frequency along the wind.
+    let cell=0.5/max(globals.grass_far[3].x,1e-6);
+    let along=(dot(xz,d)-globals.grass_far[2].z)*globals.grass_far[3].x;
+    let across=(d.x*xz.y-d.y*xz.x)*globals.grass_far[3].x;
+    let fine=mix(0.5,meadow_wave_noise(vec2<f32>(along*2.0+17.0,across*1.3)),meadow_fade(cell,footprint));
+    let coarse=mix(0.5,meadow_wave_noise(vec2<f32>(along,across*0.5)),meadow_fade(2.0*cell,footprint));
+    return smoothstep(0.38,0.78,0.65*coarse+0.35*fine);
+}
 
 struct DetailSegment { start: vec4<f32>, end: vec4<f32>, };
 struct SurfacePattern {
@@ -46,7 +92,24 @@ struct SurfaceMaterial {
     attenuation: vec4<f32>,
     coverage: SurfacePattern,
     procedural: vec4<u32>,
+    shade_center: vec4<f32>,
+    shade_radii: vec4<f32>,
+    wind0: vec4<f32>,
+    wind1: vec4<f32>,
+    wind2: vec4<f32>,
 };
+// Sky light within a material's foliage volume at asset-local `p`; matches
+// materials::FoliageShade::light.
+fn foliage_light(p: vec3<f32>, index: u32) -> f32 {
+    let radii = materials.items[index].shade_radii;
+    if radii.w < 0.5 { return 1.0; }
+    let center = materials.items[index].shade_center;
+    let q = (p - center.xyz) / max(radii.xyz, vec3<f32>(1e-6));
+    let depth = clamp(length(q), 0.0, 1.0);
+    let height = clamp(q.y * 0.5 + 0.5, 0.0, 1.0);
+    let open = clamp(0.7 * depth * depth + 0.3 * height, 0.0, 1.0);
+    return center.w + (1.0 - center.w) * open;
+}
 struct MaterialTable { items: array<SurfaceMaterial>, };
 @group(0) @binding(3) var<storage, read> materials: MaterialTable;
 @group(0) @binding(4) var environment_specular: texture_cube<f32>;
@@ -147,6 +210,41 @@ fn visibility(world: vec3<f32>) -> f32 {
         }
     }
     return sum / weights;
+}
+// Sky light without an environment map. Outdoors (atmosphere, no IBL) the
+// flat ambient becomes sky from above and darker, warmer bounce from below,
+// and dims under cover: points straight above the surface that the sun's
+// shadow map sees as occluded mean a canopy or roof overhead. The average
+// over a sphere stays near the authored ambient.
+fn ambient_up()->vec3<f32>{
+    return select(vec3<f32>(0.0,1.0,0.0),normalize(globals.planet_axis1.xyz),dot(globals.planet_axis1.xyz,globals.planet_axis1.xyz)>0.25);
+}
+fn sky_openness(world:vec3<f32>,up:vec3<f32>)->f32{
+    if globals.shadow_settings.x<0.5 {return 1.0;}
+    let side=normalize(cross(up,select(vec3<f32>(1.0,0.0,0.0),vec3<f32>(0.0,0.0,1.0),abs(up.x)>0.9)));
+    let other=cross(up,side);
+    var lit=0.0;
+    let heights=array<f32,6>(1.5,3.0,5.0,7.5,10.0,14.0);
+    let angles=array<f32,6>(0.0,2.1,4.2,1.05,3.15,5.25);
+    for(var i=0;i<6;i+=1){
+        let q=world+up*heights[i]+(side*cos(angles[i])+other*sin(angles[i]))*heights[i]*0.35;
+        let c=globals.shadow_projection*vec4<f32>(q,1.0);let ndc=c.xyz/c.w;
+        let uv=vec2<f32>(ndc.x*0.5+0.5,0.5-ndc.y*0.5);
+        if any(uv<vec2<f32>(0.0)) || any(uv>vec2<f32>(1.0)) || ndc.z<0.0 || ndc.z>1.0 {lit+=1.0;continue;}
+        lit+=textureSampleCompareLevel(shadow_map,shadow_sampler,uv,ndc.z-globals.shadow_settings.y*4.0);
+    }
+    return lit/6.0;
+}
+fn outdoor_ambient(world:vec3<f32>,normal:vec3<f32>)->vec3<f32>{
+    if globals.atmosphere.w<=0.0 || globals.environment.x>0.0 {return vec3<f32>(1.0);}
+    let up=ambient_up();
+    let sky=globals.atmosphere.xyz/max(dot(globals.atmosphere.xyz,vec3<f32>(0.2126,0.7152,0.0722)),0.05);
+    let ground=vec3<f32>(1.12,1.0,0.78);
+    let facing=dot(normal,up)*0.5+0.5;
+    let open=sky_openness(world,up);
+    // Under cover the sky term fades more than the bounce.
+    let light=mix(ground*0.5,sky*1.2,facing);
+    return light*mix(vec3<f32>(0.42,0.46,0.44),vec3<f32>(1.0),open);
 }
 fn selected_visibility(world: vec3<f32>, needed: bool) -> f32 {
     if globals.shadow_settings.x < 0.5 { return 1.0; }
@@ -258,6 +356,10 @@ fn cellular_noise(p: vec3<f32>, seed: u32) -> f32 {
 }
 fn pattern_field(p: vec3<f32>, footprint: f32, control: vec4<f32>, response: vec4<f32>) -> f32 {
     let seed = u32(control.w);
+    // Every octave is wider than the footprint fades out: the field is its mean.
+    if footprint * (1.0 + control.y) >= 0.75 && control.z >= 1.0 {
+        return clamp(0.0 * response.z + 0.5, 0.0, 1.0);
+    }
     var coordinate = p;
     if control.y > 0.0 {
         let low = p * 0.08;
@@ -292,15 +394,21 @@ fn detail_coordinate(rest: vec3<f32>, plane: f32) -> vec2<f32> {
     if plane < 1.5 { return rest.xz; }
     return rest.yz;
 }
-fn surface_detail(q: vec2<f32>, footprint: f32, material: SurfaceMaterial) -> f32 {
+// Reads the segments from the table: a local copy of the whole material,
+// segments included, would not fit in registers.
+fn surface_detail(q: vec2<f32>, footprint: f32, index: u32) -> f32 {
+    let domain = materials.items[index].detail_domain;
+    let count = u32(materials.items[index].detail_control.z);
     var local = q;
-    if material.detail_domain.x > 0.0 {
-        local = fract(q / material.detail_domain.xy) * material.detail_domain.xy;
+    if domain.x > 0.0 {
+        local = fract(q / domain.xy) * domain.xy;
     }
     var field = 0.0;
     for (var i = 0u; i < 32u; i++) {
-        if i >= u32(material.detail_control.z) { break; }
-        let s = material.segments[i];
+        if i >= count || field >= 1.0 { break; }
+        let s = materials.items[index].segments[i];
+        // Zero coverage along the whole segment leaves the maximum unchanged.
+        if 1.5 * max(s.start.z, s.end.z) <= footprint { continue; }
         let delta = s.end.xy - s.start.xy;
         let t = clamp(dot(local - s.start.xy, delta) / max(dot(delta, delta), 0.000000000001), 0.0, 1.0);
         let radius = mix(s.start.z, s.end.z, t);
@@ -308,7 +416,7 @@ fn surface_detail(q: vec2<f32>, footprint: f32, material: SurfaceMaterial) -> f3
         let aa = max(footprint * 0.5, 0.0000001);
         let coverage = 1.0 - smoothstep(0.25, 0.75, footprint / max(2.0 * radius, 0.0000001));
         var cross_section = 1.0 - smoothstep(radius-aa, radius+aa, distance);
-        if material.detail_domain.z > 0.5 {
+        if domain.z > 0.5 {
             cross_section = 1.0 - smoothstep(0.0, radius, distance);
         }
         field = max(field, cross_section * coverage);
@@ -650,6 +758,12 @@ fn recipe_tile_sample(info:vec4<u32>,uv:vec2<f32>,footprint:f32)->SurfaceSample 
         let at=info.y+6u+words+6u*layer;let f=procedural_data.items[at];let settings=procedural_data.items[at+1u];let mask=procedural_data.items[at+2u];
         let seed=(u32(metadata.x)|(u32(metadata.z)<<16u))+(u32(f.w)|(u32(settings.z)<<16u));var q=uv0;
         let packed_warp=u32(settings.w);let warp_n=vec2<i32>(i32(packed_warp>>8u),i32(packed_warp&255u));
+        // The first octave is the widest: once it fades out the layer is its mean.
+        let widest=footprint*f32(max(i32(f.y),i32(f.z)))*(1.0+settings.y*2.0*f32(max(warp_n.x,warp_n.y)));
+        if widest>=0.75 && settings.x>=1.0 {
+            var t=smoothstep(mask.x,mask.y,0.5);if mask.w>0.5 {t=1.0-t;}
+            sample=sample_mix(sample,sample_load(at+3u),t*mask.z);continue;
+        }
         if settings.y>0.0 {q+=settings.y*(vec2<f32>(periodic_noise(uv0,warp_n,seed+11u),periodic_noise(uv0,warp_n,seed+23u))-0.5);}
         var value=0.0;var total=0.0;var weight=0.5;var n=vec2<i32>(f.yz);
         for(var octave=0u;octave<4u;octave++) {
@@ -883,10 +997,13 @@ fn recipe_delta(rest:vec3<f32>,delta:vec3<f32>,domain:vec4<f32>)->vec2<f32> {
     return recipe_uv(delta,domain);
 }
 fn triplanar_sample(info:vec4<u32>,p:vec3<f32>,w:vec3<f32>,footprint:f32)->SurfaceSample {
-    let tile=procedural_data.items[info.y].xy;let planes=array<vec2<f32>,3>(p.yz,p.xz,p.xy);
-    var r=SurfaceSample(vec4<f32>(0.0),vec4<f32>(0.0),vec4<f32>(0.0));
-    for(var i=0u;i<3u;i++) {let s=recipe_sample(info,planes[i]/tile,footprint);r.color+=s.color*w[i];r.response+=s.response*w[i];r.emission+=s.emission*w[i];}
-    return r;
+    let tile=procedural_data.items[info.y].xy;let none=SurfaceSample(vec4<f32>(0.0),vec4<f32>(0.0),vec4<f32>(0.0));
+    // A projection with no weight contributes nothing.
+    var a=none;var b=none;var c=none;
+    if w.x!=0.0 {a=recipe_sample(info,p.yz/tile,footprint);}
+    if w.y!=0.0 {b=recipe_sample(info,p.xz/tile,footprint);}
+    if w.z!=0.0 {c=recipe_sample(info,p.xy/tile,footprint);}
+    return SurfaceSample(a.color*w.x+b.color*w.y+c.color*w.z,a.response*w.x+b.response*w.y+c.response*w.z,a.emission*w.x+b.emission*w.y+c.emission*w.z);
 }
 struct ReliefSample { sample:SurfaceSample, shadow:f32, uv:vec2<f32>, };
 fn recipe_relief(info:vec4<u32>,uv:vec2<f32>,footprint:f32,du:vec3<f32>,dv:vec3<f32>,normal:vec3<f32>,world:vec3<f32>,geometric_pixel:f32)->ReliefSample {
@@ -984,10 +1101,22 @@ fn shade_surface(in: VertexOut, front: bool) -> ShadedSurface {
     let px = dpdx(in.world);
     let py = dpdy(in.world);
     let geometric_normal = normalize(in.normal)*select(-1.0,1.0,front);
+    // Specular antialiasing: where the normal turns within a pixel (needles,
+    // blades, twigs smaller than a pixel) widen the highlight to what the
+    // pixel averages, instead of a single bright texel that sparkles.
+    let normal_dx=dpdx(geometric_normal);let normal_dy=dpdy(geometric_normal);
+    let normal_variance=0.25*(dot(normal_dx,normal_dx)+dot(normal_dy,normal_dy));
+    let alpha_rough=material.low.w*material.low.w;
+    material.low.w=sqrt(sqrt(alpha_rough*alpha_rough+min(2.0*normal_variance,0.18)));
+    let air = air_transmission(in.world,in.material);
+    if air < AIR_SURFACE && material.surface.w <= 0.5 {
+        return ShadedSurface(air_only(in.world), geometric_normal, vec3<f32>(0.0));
+    }
+    let detailed = !uniform_material && air >= AIR_DETAIL;
     var recipe_color=vec3<f32>(1.0);var recipe_height=0.0;var recipe_shadow=1.0;var recipe_ao=1.0;
     var pixel_gradient=vec2<f32>(0.0);var pixel_normals=false;
     let rest_dx=dpdx(in.rest);let rest_dy=dpdy(in.rest);
-    if !uniform_material && material.procedural.x>0u {
+    if detailed && material.procedural.x>0u {
         let info=material.procedural;let domain=procedural_data.items[info.y];
         let uv=recipe_uv(in.rest,domain);let dx=recipe_delta(in.rest,rest_dx,domain);let dy=recipe_delta(in.rest,rest_dy,domain);
         let r1=cross(py,geometric_normal);let r2=cross(geometric_normal,px);let determinant=dot(px,r1);
@@ -1056,7 +1185,7 @@ fn shade_surface(in: VertexOut, front: bool) -> ShadedSurface {
     var tint = vec3<f32>(1.0);
     var hx = 0.0;
     var hy = 0.0;
-    if !uniform_material && !fixed_recipe && !prepared_anatomy {
+    if detailed && !fixed_recipe && !prepared_anatomy {
         let p = in.rest * material.frequency.xyz;
         // Derivatives remain in uniform control flow; neutral materials skip noise.
         let footprint = max(length(dpdx(p)), length(dpdy(p)));
@@ -1085,15 +1214,15 @@ fn shade_surface(in: VertexOut, front: bool) -> ShadedSurface {
         if material.detail_control.z > 0.0 {
             if material.detail_control.w <= 0.0 {
                 // Keep the planar path's arithmetic and authored coordinates intact.
-                let detail = surface_detail(detail_q, detail_footprint, material);
+                let detail = surface_detail(detail_q, detail_footprint, in.material);
                 tint *= mix(vec3<f32>(1.0), material.detail_tint.xyz, detail * material.detail_tint.w);
                 height += detail * material.detail_control.x;
             } else {
                 // Weights order is the material normal axis: X->ZY, Y->XZ, Z->XY.
                 projected = vec3<f32>(
-                    surface_detail(in.rest.zy, footprint_zy, material),
-                    surface_detail(in.rest.xz, footprint_xz, material),
-                    surface_detail(in.rest.xy, footprint_xy, material));
+                    surface_detail(in.rest.zy, footprint_zy, in.material),
+                    surface_detail(in.rest.xz, footprint_xz, in.material),
+                    surface_detail(in.rest.xy, footprint_xy, in.material));
                 projection_weights = projection_blend(in.material_projection_weights, material.detail_control.w);
                 let detail = dot(projection_weights, projected);
                 tint *= mix(vec3<f32>(1.0), material.detail_tint.xyz, detail * material.detail_tint.w);
@@ -1198,9 +1327,34 @@ fn shade_surface(in: VertexOut, front: bool) -> ShadedSurface {
         let height=1.0-smoothstep(globals.planet_radial.y-200.0,globals.planet_radial.y,altitude);
         // Distant meadow coverage uses the same regional mask as the root field.
         // Individual leaves remain geometry near the player; no opaque grass wall.
-        base=mix(base,globals.planet_space.xyz,slope*region*height);
+        var meadow=globals.planet_space.xyz;
+        let ground_footprint=max(length(px),length(py));
+        if globals.grass_far[0].w>0.0 {
+            let n=meadow_patch(p.xz,ground_footprint);let share=globals.grass_far[0].w;
+            meadow=mix(meadow,globals.grass_far[0].xyz*0.9,smoothstep(1.0-share-0.12,1.0-share+0.12,n)*0.75);
+        }
+        if globals.grass_far[3].w>0.0 {
+            let crest=meadow_wave(p.xz,ground_footprint)*globals.grass_far[3].w;
+            meadow=mix(meadow*(1.0+0.7*crest),vec3<f32>(dot(meadow,vec3<f32>(0.3,0.5,0.2))),crest*0.25);
+        }
+        // Blade cover: a dense field shades its own soil and reads darker
+        // and grainier than lit ground. The ground keeps that look under and
+        // past the blades, so the field does not end where they thin out.
+        let cover=globals.grass_far[1].z;
+        if cover>0.0 {
+            // Smooth grain at about a blade's spacing. Near the eye the real
+            // blades stand in front of it, and its cells would read as
+            // squares; far away single blades fade before they alias, and
+            // the tuft scale stays.
+            let grain=meadow_wave_noise(p.xz/0.14+vec2<f32>(3.0,11.0));
+            let d=length(rel);
+            let fine=mix(0.5,grain,smoothstep(6.0,14.0,d)*(1.0-smoothstep(25.0,60.0,d))*meadow_fade(0.14,ground_footprint));
+            let tuft=mix(0.5,meadow_wave_noise(p.xz/1.6+vec2<f32>(31.0,7.0)),meadow_fade(1.6,ground_footprint));
+            meadow*=mix(1.0,(0.42+0.36*fine)*(0.75+0.5*tuft),cover);
+        }
+        base=mix(base,meadow,slope*region*height);
     }
-    let ambient_visibility=world_ambient_visibility(in.world,normalize(in.normal));
+    let ambient_visibility=world_ambient_visibility(in.world,normalize(in.normal))*outdoor_ambient(in.world,normal);
     var color = base * (globals.light.w * ambient_visibility + (1.0 - globals.light.w) * diffuse_rgb * visible);
     if hair_on {
         let view=normalize(globals.view_position.xyz-in.world);let h=normalize(light+view);
@@ -1250,7 +1404,7 @@ fn shade_surface(in: VertexOut, front: bool) -> ShadedSurface {
         let response = dielectric(normal, light, in.world, material.low.w, material.response.w);
         color += (1.0 - globals.light.w) * visible * (vec3<f32>(response.y) - base * response.x);
     }
-    if !uniform_material && material.procedural.x>0u {color-=base*globals.light.w*ambient_visibility*(1.0-recipe_ao);}
+    if detailed && material.procedural.x>0u {color-=base*globals.light.w*ambient_visibility*(1.0-recipe_ao);}
     if any(globals.direct_light.xyz != vec3<f32>(1.0)) {
         let ambient_color = base * globals.light.w * recipe_ao * ambient_visibility;
         color = ambient_color + (color-ambient_color) * globals.direct_light.xyz;
@@ -1285,9 +1439,9 @@ fn shade_surface(in: VertexOut, front: bool) -> ShadedSurface {
             color=planet_terrain_air(color,in.world,in.rest);
         }else if material.surface.w > 0.5 {
             let alpha = 1.0-dot(glass_transmission(base,normal,in.world,material),vec3<f32>(1.0/3.0));
-            color = atmosphere_surface(color/max(alpha,0.000001), in.world)*alpha;
+            color = atmosphere_through(color/max(alpha,0.000001), in.world, air)*alpha;
         } else {
-            color = atmosphere_surface(color, in.world);
+            color = atmosphere_through(color, in.world, air);
         }
     }
     return ShadedSurface(color, normal, base);
@@ -1616,11 +1770,39 @@ fn outside_horizon(world:vec3<f32>) -> bool {
     let limit=globals.atmosphere_detail.z;
     return limit>0.0 && distance(world,globals.view_position.xyz)>limit;
 }
-fn atmosphere_surface(surface: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
+// Share of a surface's own colour that reaches the eye through the air.
+// Planet terrain has its own air (planet_terrain_air) and keeps full detail.
+fn air_transmission(world: vec3<f32>, material: u32) -> f32 {
+    if globals.atmosphere.w <= 0.0 && globals.atmosphere_sky.w <= 0.0 { return 1.0; }
+    if globals.planet_optics.x > 0.0 && material>0u && material<=u32(globals.planet_space.w) { return 1.0; }
+    return air_path_transmission(world);
+}
+fn air_path_transmission(world: vec3<f32>) -> f32 {
     let ray = world - globals.view_position.xyz;
     let distance = length(ray);
     if globals.planet_optics.x > 0.0 {
-        let transmission=exp(-planet_air_path(ray/max(distance,0.000001),distance/globals.planet_radial.w)*globals.planet_optics.w);
+        return exp(-planet_air_path(ray/max(distance,0.000001),distance/globals.planet_radial.w)*globals.planet_optics.w);
+    }
+    return exp(-globals.atmosphere.w * distance);
+}
+// Atmospheric fade of colour computation: where the air leaves under 1/64 of
+// a surface, its material detail (recipes, patterns, cavities) is below a
+// display step and is skipped; under 1/512, the surface itself is, and the
+// pixel is the air alone.
+const AIR_DETAIL: f32 = 1.0 / 64.0;
+const AIR_SURFACE: f32 = 1.0 / 512.0;
+fn air_only(world: vec3<f32>) -> vec3<f32> {
+    let ray = world - globals.view_position.xyz;
+    return atmosphere_color(ray / max(length(ray), 0.000001));
+}
+fn atmosphere_surface(surface: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
+    return atmosphere_through(surface, world, air_path_transmission(world));
+}
+// The air over a surface, with its transmission already known.
+fn atmosphere_through(surface: vec3<f32>, world: vec3<f32>, transmission: f32) -> vec3<f32> {
+    let ray = world - globals.view_position.xyz;
+    let distance = length(ray);
+    if globals.planet_optics.x > 0.0 {
         return mix(atmosphere_color(ray/max(distance,0.000001)),surface,transmission);
     }
     var color = surface;
@@ -1628,7 +1810,6 @@ fn atmosphere_surface(surface: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
         let fade = smoothstep(globals.atmosphere_detail.x, globals.atmosphere_detail.y, distance) * globals.atmosphere_base.w;
         color = mix(color, globals.atmosphere_base.xyz, fade);
     }
-    let transmission = exp(-globals.atmosphere.w * distance);
     return mix(atmosphere_color(ray / max(distance,0.000001)),color,transmission);
 }
 
@@ -1637,8 +1818,197 @@ struct StaticInstance {
     @location(8) z: vec4<f32>, @location(9) translation: vec4<f32>,
     @location(10) tint: vec3<f32>, @location(11) material: u32,
 };
+fn plant_gust_hash(c:vec2<i32>)->f32{
+    let x=bitcast<u32>(((c.x%64)+64)%64);
+    return f32(meadow_hash(x*0x27d4eb2fu^bitcast<u32>(c.y)*0x165667b1u^0x5bd1e995u)&65535u)/65535.0;
+}
+fn plant_gust(q:vec2<f32>)->f32{
+    let c=vec2<i32>(floor(q));let t=fract(q);let u=t*t*(3.0-2.0*t);
+    return mix(mix(plant_gust_hash(c),plant_gust_hash(c+vec2<i32>(1,0)),u.x),mix(plant_gust_hash(c+vec2<i32>(0,1)),plant_gust_hash(c+vec2<i32>(1,1)),u.x),u.y);
+}
+// Gust factor at a plant's root: fronts roll along the mean wind.
+fn plant_gust_at(root:vec2<f32>)->f32{
+    return plant_gust_back(root,0.0);
+}
+fn plant_hash1(x:f32)->f32{
+    return f32(meadow_hash(bitcast<u32>(i32(floor(x)))*0x27d4eb2fu^0x9e3779b9u)&65535u)/65535.0;
+}
+// Gust factor at a plant's root `back` metres of travel ago. Fronts roll
+// along the mean wind in bands across it, each band at its own place in the
+// noise and each tree a little apart in it, so neighbours share a gust but
+// not its instant. Lulls drop well under the mean, gusts rise over it.
+fn plant_gust_back(root:vec2<f32>,back:f32)->f32{
+    let g=globals.plant_wind[1];
+    let along=(dot(root,g.xy)-g.z+back)*g.w;
+    let across=(g.x*root.y-g.y*root.x)*g.w;
+    let band=floor(across*0.4);
+    let tree=plant_hash1(dot(root,vec2<f32>(3.1,7.7)));
+    let x=along+band*7.31+tree*0.35;
+    let c=floor(x);let f=fract(x);let u=f*f*(3.0-2.0*f);
+    // The travelled distance wraps every 64 fronts: so does the noise.
+    let k=c-64.0*floor(c/64.0);
+    let n=mix(plant_hash1(k+band*57.0),plant_hash1(k+1.0-64.0*floor((k+1.0)/64.0)+band*57.0),u);
+    return 0.45+1.15*smoothstep(0.15,0.85,n);
+}
+// Wind pressure a stem feels through its springiness: the gust history at
+// the root, taken at quarter periods of the stem's natural frequency and
+// weighted by the step response of a lightly damped oscillator (damping
+// 0.18). A gust pushes the crown over and past its new lean; when the gust
+// stops the crown swings back past rest and rings down, like a spring.
+fn plant_spring(root:vec2<f32>,speed:f32,hz:f32)->f32{
+    let quarter=0.25/max(hz,0.02)*speed;
+    let w=array<f32,6>(0.8621,0.7059,-0.4897,-0.4010,0.2782,0.0445);
+    var sum=0.0;
+    for(var k=0;k<6;k+=1){
+        let g=plant_gust_back(root,f32(k)*quarter);
+        sum+=w[k]*plant_yield(speed*speed*g*g);
+    }
+    return sum;
+}
+// Wind drag as a crown takes it: leaves fold and branches streamline as the
+// wind rises, so the force grows like v|v| in a breeze and ever more slowly
+// in a gale (planet::environment::PLANT_DRAG_KNEE). A storm's gusts then
+// sway a leaning crown around its lean, not from side to side.
+const PLANT_DRAG_KNEE:f32=400.0;
+fn plant_yield(drag:f32)->f32{return drag*PLANT_DRAG_KNEE/(PLANT_DRAG_KNEE+abs(drag));}
+// A render point's place in the world, along the render axes: a render
+// frame that travels with the eye moves every render point each step, but
+// a plant's place, its hashes and its air stay put.
+fn plant_place(p:vec3<f32>)->vec3<f32>{return p+globals.plant_wind[3].xyz;}
+// The world wind at a plant's root, from the grid the engine samples around
+// the camera from its wind system: the drag v|v| across the ground now, and
+// that drag through a spring at 0.25 Hz and at 0.8 Hz (planet::environment::
+// PlantAir). `inside` fades to 0 at the grid's edge, past which callers use
+// the mean wind and its gust fronts.
+struct PlantAir {now:vec2<f32>,slow:vec2<f32>,fast:vec2<f32>,inside:f32};
+fn plant_air_cell(x:i32,z:i32,n:i32)->array<vec4<f32>,2>{
+    let k=2*(clamp(z,0,n-1)*n+clamp(x,0,n-1));
+    return array<vec4<f32>,2>(globals.plant_air[k],globals.plant_air[k+1]);
+}
+fn plant_air_at(root:vec2<f32>)->PlantAir{
+    var out:PlantAir;
+    let g=globals.plant_wind[2];
+    if g.w<1.0 {out.inside=0.0;return out;}
+    let n=i32(g.w);
+    let uv=(root-g.xy)/g.z-0.5;
+    let edge=min(min(uv.x,uv.y),min(g.w-1.0-uv.x,g.w-1.0-uv.y));
+    out.inside=smoothstep(-0.5,1.5,edge);
+    if out.inside<=0.0 {return out;}
+    let c=vec2<i32>(floor(uv));let f=fract(uv);
+    let a=plant_air_cell(c.x,c.y,n);let b=plant_air_cell(c.x+1,c.y,n);
+    let d=plant_air_cell(c.x,c.y+1,n);let e=plant_air_cell(c.x+1,c.y+1,n);
+    let v0=mix(mix(a[0],b[0],f.x),mix(d[0],e[0],f.x),f.y);
+    let v1=mix(mix(a[1],b[1],f.x),mix(d[1],e[1],f.x),f.y);
+    out.now=v0.xy;out.slow=v0.zw;out.fast=v1.xy;
+    return out;
+}
+// Drag on a stem at `root`: now, through a spring at its natural frequency
+// `hz`, and through one at its limbs' `limb_hz`. In the grid it is the world
+// wind's own; past it, the mean wind with rolling gust fronts (worked out
+// only there: it costs a dozen noise reads per vertex).
+struct PlantDrag {now:vec2<f32>,spring:vec2<f32>,limbs:vec2<f32>,inside:f32};
+fn plant_drag(root:vec2<f32>,hz:f32,limb_hz:f32)->PlantDrag{
+    var out:PlantDrag;
+    let air=plant_air_at(root);
+    out.inside=air.inside;
+    let mix_hz=clamp((vec2<f32>(hz,limb_hz)-0.25)/0.55,vec2<f32>(0.0),vec2<f32>(1.0));
+    out.now=air.now;
+    out.spring=mix(air.slow,air.fast,mix_hz.x);
+    out.limbs=mix(air.slow,air.fast,mix_hz.y);
+    if air.inside<1.0 {
+        let mean=globals.plant_wind[0].xy;let speed=length(mean);
+        let dir=select(vec2<f32>(1.0,0.0),mean/max(speed,1e-4),speed>1e-4);
+        let gust=plant_gust_at(root);
+        var far_spring=vec2<f32>(0.0);var far_limbs=vec2<f32>(0.0);
+        if speed>1e-3 {far_spring=dir*plant_spring(root,speed,hz);far_limbs=dir*plant_spring(root,speed,limb_hz);}
+        out.now=mix(dir*plant_yield(speed*speed*gust*gust),air.now,air.inside);
+        out.spring=mix(far_spring,out.spring,air.inside);
+        out.limbs=mix(far_limbs,out.limbs,air.inside);
+    }
+    return out;
+}
+// Far off a sway reads larger than it is: a whole crown swings across
+// pixels that up close would be one limb's travel. Plants bend less with
+// distance, to a third by 400 m, the same for wood and image so the swap
+// between them does not jump.
+fn plant_far_calm(root:vec3<f32>)->f32{
+    return mix(1.0,0.35,smoothstep(60.0,400.0,distance(root,globals.view_position.xyz)));
+}
+// tanh, safe for any push: the GPU's tanh overflows to NaN past about 40,
+// which a storm's push over a short stem reaches, and the plant vanishes.
+fn plant_saturate(x:f32)->f32{return tanh(min(x,9.0));}
+// Most a stem point leaves its rest, as a share of its height plus reach.
+const PLANT_MAX_BEND:f32=0.12;
+// Wind speed (m/s) past which leaves flutter no wider.
+const PLANT_FLUTTER_SPEED:f32=8.0;
+// World wind on a plant that opts in through its material (PlantWind, set
+// by the generator from each stem's taper and wood). The trunk bends as a
+// cantilever whose offset grows with a power of height the generator took
+// from its taper, so the thick base barely moves and a thin top whips like a
+// fishing rod; limbs add a power of their reach from the trunk, so thin
+// outer shoots move most. The trunk answers gusts through a spring at its
+// own frequency; each tree is a little stiffer or softer than its
+// neighbours. Outer shoots and leaves add chaotic motion from the small
+// eddies the world wind does not resolve, as much as their limb bends.
+fn plant_sway(i: StaticInstance, p: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
+    let w1=materials.items[i.material].wind1;
+    if globals.plant_wind[0].w<=0.0 || (w1.x<=0.0 && w1.y<=0.0 && w1.z<=0.0) {return world;}
+    let w0=materials.items[i.material].wind0;
+    let w2=materials.items[i.material].wind2;
+    let powers=select(vec2<f32>(2.0),w2.xy,w2.x>0.0);
+    let scale=length(i.y.xyz);
+    let h=max(p.y-w0.y,0.0)*scale;
+    let r=length(p.xz-w0.xz)*scale;
+    let t=globals.plant_wind[0].z;
+    let placed=plant_place(world);
+    let root=plant_place(i.translation.xyz).xz;
+    let tree=plant_hash1(dot(root,vec2<f32>(1.7,9.3)));
+    // Individuals differ: a softer tree sways lower and further.
+    let soft=0.75+0.5*tree;
+    // Limbs ride the same air through their own, quicker spring, so the
+    // crown bends as one curve with the trunk instead of against it.
+    let drag=plant_drag(root,w1.w/sqrt(soft),w0.w/sqrt(soft));
+    let limbs=drag.limbs;
+    let force=length(limbs);
+    if force<1e-4 && length(drag.spring)<1e-4 {return world;}
+    let speed=sqrt(length(drag.now));
+    let dir=select(vec2<f32>(1.0,0.0),limbs/max(force,1e-6),force>1e-6);
+    let phase=dot(root,vec2<f32>(0.37,0.61));
+    let trunk=drag.spring*(w1.x*soft*pow(h,powers.x));
+    let limb=w0.w*t*6.2831853+phase+dot(placed.xz,vec2<f32>(0.9,0.5));
+    let bend=w1.y*soft*pow(r,powers.y)*force;
+    let push=trunk+dir*bend*(1.0+0.6*sin(limb));
+    // Wood stiffens as it bends: the deflection saturates at a share of the
+    // stem's length, so a storm leans a crown hard without melting it.
+    let limit=PLANT_MAX_BEND*(h+r)+1e-4;
+    let amount=length(push);
+    var off=push*(limit*plant_saturate(amount/limit)/max(amount,1e-6)*plant_far_calm(i.translation.xyz));
+    // Leaves quiver a little faster, not wider, once the wind is strong.
+    let flutter=w1.z*min(speed,PLANT_FLUTTER_SPEED)*min(r,1.5)*sin(t*(3.5+0.08*speed)+dot(placed,vec3<f32>(7.1,5.3,6.7)));
+    off+=vec2<f32>(-dir.y,dir.x)*flutter;
+    // Bending keeps stem length: what moves sideways drops a little.
+    let drop=0.5*dot(off,off)/max(h+r,0.5);
+    var moved=world+vec3<f32>(off.x,-drop,off.y);
+    // Eddies: pockets of faster and slower air through the crown, smaller
+    // than the world wind resolves, each tree at its own phase. A thin
+    // shoot has too little spring to push back against the wind: pockets
+    // press it further downstream, and it eases back only a little in the
+    // slower air between them; across the wind and up and down it wanders
+    // less. As wide as a share of its limb's bend, slow, and only a little
+    // quicker in stronger wind.
+    if w2.z>0.0 {
+        let q=p*scale;let tt=t*(0.55+0.025*speed)+tree*40.0;
+        let pocket=0.5+0.3*sin(dot(q,vec3<f32>(1.7,0.9,-1.3))+tt*2.3)+0.2*sin(dot(q,vec3<f32>(-2.9,1.3,2.1))+tt*3.7);
+        let across=sin(dot(q,vec3<f32>(1.2,-1.4,0.7))+tt*1.9);
+        let up=sin(dot(q,vec3<f32>(-0.8,1.9,1.1))+tt*2.1);
+        let wide=w2.z*min(bend,PLANT_MAX_BEND*r+0.02);
+        moved+=wide*vec3<f32>(dir.x*pocket-dir.y*0.3*across,0.2*up,dir.y*pocket+dir.x*0.3*across);
+    }
+    return moved;
+}
 fn shared_world(i: StaticInstance, p: vec3<f32>) -> vec3<f32> {
-    return (mat4x4<f32>(i.x, i.y, i.z, i.translation) * vec4<f32>(p,1.0)).xyz;
+    let world=(mat4x4<f32>(i.x, i.y, i.z, i.translation) * vec4<f32>(p,1.0)).xyz;
+    return plant_sway(i,p,world);
 }
 @vertex fn vs_shared(@location(0) position: vec3<f32>, @location(1) normal: vec3<f32>, @location(2) color: vec3<f32>,
     @location(3) rest: vec3<f32>, @location(4) material: u32, @location(5) weights: vec3<f32>, i: StaticInstance) -> VertexOut {
@@ -1646,7 +2016,7 @@ fn shared_world(i: StaticInstance, p: vec3<f32>) -> vec3<f32> {
     out.world = shared_world(i,position);
     out.clip = globals.view_projection * vec4<f32>(out.world,1.0);
     out.normal = normalize(mat3x3<f32>(i.x.xyz,i.y.xyz,i.z.xyz) * normal);
-    out.color = color*i.tint.xyz; out.rest = rest; out.material = i.material; out.material_projection_weights = weights;
+    out.color = color*i.tint.xyz*foliage_light(position,i.material); out.rest = rest; out.material = i.material; out.material_projection_weights = weights;
     return out;
 }
 fn shared_shadow(position: vec3<f32>, rest: vec3<f32>, material: u32, i: StaticInstance) -> ShadowOut {
@@ -1672,13 +2042,13 @@ fn shared_shadow(position: vec3<f32>, rest: vec3<f32>, material: u32, i: StaticI
     out.world = shared_world(i,position);
     out.clip = globals.view_projection * vec4<f32>(out.world,1.0);
     out.normal = normalize(mat3x3<f32>(i.x.xyz,i.y.xyz,i.z.xyz) * normal);
-    out.color = i.tint; out.rest = rest; out.material = i.material; out.material_projection_weights = weights;
+    out.color = i.tint*foliage_light(position,i.material); out.rest = rest; out.material = i.material; out.material_projection_weights = weights;
     return out;
 }
 @vertex fn vs_shared_distant(@location(0) position: vec3<f32>, i: StaticInstance) -> DistantOut {
     var out: DistantOut;
     out.world = shared_world(i,position); out.clip = globals.view_projection*vec4<f32>(out.world,1.0);
-    out.color = i.tint.xyz; return out;
+    out.color = i.tint.xyz*foliage_light(position,i.material); return out;
 }
 
 @vertex fn vs_shared_anatomy(@location(0) position:vec3<f32>,@location(1) normal:vec3<f32>,
@@ -1688,7 +2058,7 @@ fn shared_shadow(position: vec3<f32>, rest: vec3<f32>, material: u32, i: StaticI
     var out:VertexOut;
     out.world=shared_world(i,position);out.clip=globals.view_projection*vec4<f32>(out.world,1.);
     out.normal=normalize(mat3x3<f32>(i.x.xyz,i.y.xyz,i.z.xyz)*normal);
-    out.color=i.tint;out.material=i.material;out.rest=rest;out.material_projection_weights=weights;
+    out.color=i.tint*foliage_light(position,i.material);out.material=i.material;out.rest=rest;out.material_projection_weights=weights;
     out.chart0=chart0;out.chart1=chart1;out.chart2=chart2;out.chart_weights=blend;out.chart_last=last;out.chart_evolution=evolution;
     return out;
 }
@@ -1754,7 +2124,7 @@ fn coverage_depth(position:vec3<f32>,rest:vec3<f32>,i:StaticInstance)->CoverageD
     out.world=shared_world(i,position);
     out.clip=globals.view_projection * vec4<f32>(out.world,1.0);
     out.normal=normalize(mat3x3<f32>(i.x.xyz,i.y.xyz,i.z.xyz)*normal);
-    out.color=i.tint; out.material=i.material;
+    out.color=i.tint*foliage_light(position,i.material); out.material=i.material;
     out.rest=vec3<f32>(0.0); out.material_projection_weights=vec3<f32>(0.0);
     return out;
 }
@@ -1765,7 +2135,7 @@ fn coverage_depth(position:vec3<f32>,rest:vec3<f32>,i:StaticInstance)->CoverageD
     out.world=shared_world(i,position);
     out.clip=globals.view_projection * vec4<f32>(out.world,1.0);
     out.normal=normalize(mat3x3<f32>(i.x.xyz,i.y.xyz,i.z.xyz)*normal);
-    out.color=i.tint; out.material=i.material;
+    out.color=i.tint*foliage_light(position,i.material); out.material=i.material;
     out.rest=position; out.material_projection_weights=abs(normal);
     return out;
 }

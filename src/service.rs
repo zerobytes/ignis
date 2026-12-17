@@ -57,6 +57,9 @@ pub struct Service {
     /// Actor whose HUD the game UI draws over the view (session-only).
     pub hud_actor: Option<String>,
     pub wind_panel_open: bool,
+    /// Frame kept between captures, so a capture pays what a window frame
+    /// pays: only what changed since the last one.
+    kept_capture_frame: Option<Box<RenderFrame>>,
     /// The editor's programs panel (abilities, sources, statuses, cues).
     pub programs_panel_open: bool,
     /// Set by `OpenWindow`; the host process opens the native window on its main thread.
@@ -85,8 +88,6 @@ pub struct Service {
     profiled_renderer: Option<Renderer>,
     /// Last benchmark report path and prediction, shown by the editor panel.
     pub(crate) performance: crate::performance::Recent,
-    /// Frame kept between profiled captures, updated like the window's.
-    profile_frame: Option<RenderFrame>,
     volume_gpu: Option<crate::volume_terrain::gpu::Gpu>,
     planet_capture: Option<crate::planet::view::Gpu>,
     network_host: Option<crate::network::host::Host>,
@@ -355,6 +356,7 @@ impl Service {
             content_revision: 0,
             documents: Default::default(),
             wind_panel_open: false,
+            kept_capture_frame: None,
             programs_panel_open: false,
             window_request: None,
             window_used: false,
@@ -368,7 +370,6 @@ impl Service {
             capture_renderer: None,
             profiled_renderer: None,
             performance: Default::default(),
-            profile_frame: None,
             volume_gpu: None,
             planet_capture: None,
             editor: crate::editor::State::default(),
@@ -693,13 +694,19 @@ impl Service {
         ) {
             self.wind_panel_open = false;
         }
+        // Gameplay wind (emitters, inspection) leaves panels and sessions alone.
+        let runtime_wind = matches!(
+            &request.command,
+            Command::Wind { operation } if operation.is_runtime()
+        );
         if matches!(
             &request.command,
             Command::Botany { .. }
                 | Command::OpenCharacterPanel { .. }
                 | Command::Particles { .. }
                 | Command::Wind { .. }
-        ) {
+        ) && !runtime_wind
+        {
             self.programs_panel_open = false;
         }
         let film_document = self.active_scene_document();
@@ -733,7 +740,7 @@ impl Service {
                 | Command::LoadScene { .. }
                 | Command::LoadCheckpoint { .. }
                 | Command::LoadPortableSave { .. }
-        );
+        ) && !runtime_wind;
         if matches!(
             &request.command,
             Command::OpenCharacterPanel { open: true, .. }
@@ -1055,6 +1062,11 @@ impl Service {
                         view,
                         pointer,
                         steer: *steer,
+                        // The tick drawn now: what the player aimed at.
+                        seen: state
+                            .interpolation
+                            .render_tick(std::time::Instant::now())
+                            .map(|t| t.max(0.).round() as u64),
                     },
                 )?;
                 drop(state);
@@ -2005,8 +2017,12 @@ impl Service {
                 clip,
                 camera,
                 profile,
+                measure_frames,
             } => {
                 self.validate_capture(path, *width, *height)?;
+                if measure_frames.is_some_and(|n| n > 240) {
+                    return Err(invalid("Frame measurement takes 0..=240 frames"));
+                }
                 if let Some(c)=clip {c.validate()?;if self.engine.planet_active(){return Err(invalid("Explicit capture clipping is for local scenes; preserve the planetary projection"));}}
                 if let Some(c) = camera {
                     c.validate()?;
@@ -2015,17 +2031,18 @@ impl Service {
                     }
                 }
                 self.engine.prepare_planet_viewport(*width,*height)?;
-                // Profiled captures keep one frame and update it, as the window
-                // does, so the build time is the per-frame cost.
+                // Captures keep one frame and update it, as the window does,
+                // so the build time is the per-frame cost.
                 let building = std::time::Instant::now();
-                let mut frame = if *profile {
-                    let mut kept = self.profile_frame.take().unwrap_or_else(|| self.game_frame());
-                    self.update_game_frame(&mut kept);
-                    kept
-                } else {
-                    self.game_frame()
+                let mut frame = match self.kept_capture_frame.take() {
+                    Some(mut frame) => {
+                        self.update_game_frame(&mut frame);
+                        frame
+                    }
+                    None => Box::new(self.game_frame()),
                 };
                 let frame_build_ms = building.elapsed().as_secs_f64() * 1000.;
+                let kept = (frame.clip, frame.camera.clone());
                 if let Some(c)=clip {frame.clip=Some(*c);}
                 if let Some(c) = camera {
                     frame.camera = c.clone();
@@ -2034,12 +2051,33 @@ impl Service {
                     }
                 }
                 let mut reply = if *profile {
-                    let reply = self.profiled_capture(&frame, path, *width, *height);
-                    self.profile_frame = Some(frame);
-                    reply?
+                    self.profiled_capture(&frame, path, *width, *height)
                 } else {
-                    self.capture_frame(&frame, path, *width, *height)?
+                    self.capture_frame(&frame, path, *width, *height)
                 };
+                if let (Ok(r), Some(n)) = (&mut reply, measure_frames.filter(|n| *n > 0))
+                    && let Some(renderer) = self.capture_renderer.as_mut()
+                {
+                    let measured = renderer
+                        .measure_frames(&frame, *width, *height, n)
+                        .map_err(|e| Error {
+                            code: "capture_failed",
+                            message: e.to_string(),
+                        })?;
+                    let mut times: Vec<f64> = measured.iter().map(|t| t.0).collect();
+                    let mut cpu: Vec<f64> = measured.iter().map(|t| t.1).collect();
+                    let mean = times.iter().sum::<f64>() / times.len() as f64;
+                    times.sort_by(f64::total_cmp);
+                    cpu.sort_by(f64::total_cmp);
+                    let at = |v: &[f64], q: f64| v[((v.len() - 1) as f64 * q).round() as usize];
+                    r.data["frame_timing"] = json!({"frames":n,"mean_ms":mean,"median_ms":at(&times,0.5),
+                        "p95_ms":at(&times,0.95),"fps_from_median":1000./at(&times,0.5),
+                        "cpu_encode_median_ms":at(&cpu,0.5),
+                        "method":"Same view redrawn offscreen and waited to GPU completion each frame; simulation does not advance, caches stay warm"});
+                }
+                (frame.clip, frame.camera) = kept;
+                self.kept_capture_frame = Some(frame);
+                let mut reply = reply?;
                 if clip.is_some(){reply.data["clip"]=json!(clip);}
                 reply.data["frame_build_ms"] = json!(frame_build_ms);
                 reply.data["tick"] = json!(self.engine.simulation.tick);

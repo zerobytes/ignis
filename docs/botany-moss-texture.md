@@ -24,7 +24,7 @@ coating-mask and cushion generation are unchanged.
 
 The `Moss` material preset is the starting point for newly authored coatings.
 Existing explicit species/material recipes are not silently replaced. The
-editable triplanar candidate is `assets/materials/moss/forest.recipe.json`.
+editable triplanar candidate is `src/materials/forest-moss.recipe.json`.
 The material remains independent of the bark and can be baked through the
 ordinary material library API.
 

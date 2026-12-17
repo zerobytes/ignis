@@ -102,6 +102,19 @@ fn valid_label(s: &str) -> bool {
 fn actor(e: &Entity) -> bool {
     matches!(e.body, Some(BodyKind::Player | BodyKind::Npc))
 }
+/// Whether a faction label is one the scene's catalog will know (an entity's,
+/// an NPC template's or a relation's).
+pub fn known_faction(scene: &Scene, faction: &str) -> bool {
+    scene
+        .entities
+        .iter()
+        .chain(&scene.npc_templates)
+        .any(|e| e.faction.as_deref() == Some(faction))
+        || scene
+            .faction_relations
+            .iter()
+            .any(|r| r.from == faction || r.to == faction)
+}
 pub fn validate(scene: &Scene) -> Result<()> {
     if scene.version < 12
         && (!scene.faction_relations.is_empty()
@@ -235,6 +248,25 @@ impl Catalog {
     }
     pub fn faction(&self, actor: u16) -> Option<u8> {
         self.factions[actor as usize]
+    }
+    /// The faction label an actor counts as now.
+    pub fn faction_label(&self, actor: u16) -> Option<&str> {
+        self.faction(actor)
+            .and_then(|f| self.labels.get(f as usize))
+            .map(String::as_str)
+    }
+    /// Make an actor count as another faction (a disguise, a charm, a tamed
+    /// beast); false when the label is unknown.
+    pub(crate) fn set_faction(&mut self, actor: u16, faction: Option<&str>) -> bool {
+        let index = match faction {
+            Some(f) => match self.labels.iter().position(|x| x == f) {
+                Some(i) => Some(i as u8),
+                None => return false,
+            },
+            None => None,
+        };
+        self.factions[actor as usize] = index;
+        true
     }
     pub fn faction_attitude(&self, from: u8, to: u8) -> Attitude {
         self.faction_attitudes[from as usize][to as usize]
@@ -487,6 +519,10 @@ pub enum Reason {
     Retained,
     SwitchedCloser,
     PreviousNotObserved,
+    /// Programs version 26: someone else built more threat than the target.
+    SwitchedThreat,
+    /// Programs version 26: a taunt forces the target.
+    Taunted,
 }
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq)]
 pub struct Selection {

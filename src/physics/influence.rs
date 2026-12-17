@@ -294,6 +294,9 @@ impl Simulation {
             };
             let (receipt, reflected) =
                 self.influence.resolve(&p, &mut store, self.tick, dry_run)?;
+            if !dry_run && self.programs.document.threat.is_some() {
+                self.record_threat(&receipt);
+            }
             receipts.push(receipt);
             queue.extend(reflected.into_iter().rev());
         }
@@ -328,7 +331,7 @@ impl Simulation {
             target: self.influence.attributes_of(&f.target, &lookup),
             program: [0.; 3],
             params: None,
-            geometry: [0.; 3],
+            geometry: [0., 0., 0., 0., 1., 1., 0., 1.],
             rng: None,
         };
         let mut components: Vec<RawComponent> = Vec::new();

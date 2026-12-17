@@ -1084,6 +1084,10 @@ pub enum Command {
         /// drawn twice and the second, warmed-up draw is reported.
         #[serde(default)]
         profile: bool,
+        /// After the capture, draw this many more frames of the same view
+        /// (0..=240), each waited to GPU completion, and report frame times.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        measure_frames: Option<u32>,
     },
     /// Measure the open (or given) scene on this machine: GPU time per pass
     /// at several resolutions, CPU time of frame building, render encoding
@@ -1282,6 +1286,11 @@ pub struct Engine {
     runtime_inputs: Vec<RuntimeInput>,
     /// True while a replay re-runs a recorded runtime command.
     replaying_runtime: bool,
+    /// The plants' springs around the camera, carried from frame to frame
+    /// whichever frame (editor, game, capture) is drawn.
+    plant_air: std::sync::Mutex<crate::planet::environment::PlantAirState>,
+    /// The planet anchor render placements are measured from.
+    render_reference: std::sync::Mutex<Option<crate::planet::residency::Anchor>>,
 }
 
 impl Engine {
@@ -1331,9 +1340,14 @@ impl Engine {
             consumed_population_inputs: 0,
             runtime_inputs: Vec::new(),
             replaying_runtime: false,
+            plant_air: Default::default(),
+            render_reference: Default::default(),
         };
         for error in crate::massif::refresh_lods(&engine.scene, &mut engine.mesh_lods) {
             eprintln!("Massif LOD unavailable, drawing full detail: {error}");
+        }
+        for error in crate::horizon_lod::clusters::refresh_packs(&engine.scene, &mut engine.mesh_lods) {
+            eprintln!("Horizon clusters unavailable, drawing full detail: {error}");
         }
         Ok(engine)
     }
@@ -1795,6 +1809,9 @@ impl Engine {
         for error in crate::massif::refresh_lods(&self.scene, &mut self.mesh_lods) {
             eprintln!("Massif LOD unavailable, drawing full detail: {error}");
         }
+        for error in crate::horizon_lod::clusters::refresh_packs(&self.scene, &mut self.mesh_lods) {
+            eprintln!("Horizon clusters unavailable, drawing full detail: {error}");
+        }
         self.player_view = None;
         self.baseline = None;
         self.baseline_tick = 0;
@@ -2047,8 +2064,10 @@ impl Engine {
         &self,
         frame: &mut crate::render::RenderFrame,
         meshes: &crate::meshes::Document,
-        film: Option<&Camera>,
+        film: Option<(&Camera, f64)>,
     ) {
+        let wind_offset = film.map_or(0., |(_, offset)| offset);
+        let film = film.map(|(camera, _)| camera);
         frame.player_primitives.clear();
         frame
             .particles
@@ -2067,6 +2086,7 @@ impl Engine {
         frame.meshes.horizon_distance = None;
         frame.meshes.planet_grass = None;
         frame.meshes.wind = None;
+        frame.meshes.plant_wind = None;
         if self.planet_active() {
             frame.meshes.mist = Default::default();
         }
@@ -2083,6 +2103,9 @@ impl Engine {
             return;
         }
         frame.meshes.wind = self.wind_source();
+        if let Some(wind) = &mut frame.meshes.wind {
+            wind.time += wind_offset;
+        }
         frame.meshes.hair_wind = self
             .scene
             .grooms
@@ -2129,6 +2152,31 @@ impl Engine {
                 .iter()
                 .map(|c| c.child_instance.as_str()),
         );
+        // The mesh update resets the per-frame plant inputs: derive the plant
+        // wind uniform from the world wind only after it.
+        frame.meshes.placement = self.simulation.planet.as_ref().map(|world| {
+            let mut reference = self.render_reference.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut origin = world.anchor.origin_in(*reference.get_or_insert(world.anchor));
+            // Far from the reference, f64 metres still hold but a fresh one keeps
+            // the travel matrices small.
+            if origin.length() > 20_000. {
+                *reference = Some(world.anchor);
+                origin = world.anchor.origin_in(world.anchor);
+            }
+            let r = reference.expect("set above");
+            (origin, world.anchor.rotation_to(r))
+        });
+        frame.meshes.plant_wind = frame.meshes.wind.as_ref().and_then(|w| {
+            if film.is_some() {
+                return crate::planet::environment::PlantAirState::for_shot(
+                    w, lod_camera.position.into(), wind_offset,
+                );
+            }
+            self.plant_air
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .step(w, glam::Vec3::from(lod_camera.position))
+        });
         if let Some(world) = &self.simulation.planet {
             frame
                 .meshes

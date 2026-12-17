@@ -163,6 +163,13 @@ impl Engine {
                 }
                 Ok(self.simulation.inspect_inventory(actor))
             }
+            Op::Vehicles => Ok(self.simulation.inspect_vehicles()),
+            Op::Threat { npc } => {
+                if self.simulation.actor_slot_by_id(npc).is_none() {
+                    return Err(invalid(format!("{npc} is not an actor")));
+                }
+                Ok(self.simulation.inspect_threat(npc))
+            }
             Op::Loadout { actor } => {
                 if self.simulation.actor_slot_by_id(actor).is_none() {
                     return Err(invalid(format!("{actor} is not an actor")));
@@ -180,7 +187,9 @@ impl Engine {
             | Op::Pick { .. }
             | Op::EquipItem { .. }
             | Op::ApplyStatus { .. }
-            | Op::RemoveStatus { .. } => {
+            | Op::RemoveStatus { .. }
+            | Op::Board { .. }
+            | Op::Alight { .. } => {
                 if self.planet_active() {
                     return Err(invalid("Programs run in the ordinary scene"));
                 }
@@ -249,6 +258,7 @@ impl Engine {
             view: Some(crate::programs::aim::Ray::from_camera(&self.scene.camera)),
             pointer,
             direction,
+            seen_tick: None,
         };
         self.resolve_slot(actor, slot, release, target, point, inputs)
     }
@@ -369,6 +379,7 @@ impl Engine {
             aim,
             view: inputs.view,
             pointer: inputs.pointer,
+            seen_tick: inputs.seen_tick,
         }))
     }
 }

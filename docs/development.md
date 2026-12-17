@@ -91,6 +91,38 @@ current release executable and incremental compiler state; do not retain old
 bundles, versioned installers, or duplicate binaries. Deliveries involving the
 engine must leave this installation pointing to their current successful build.
 
+## Content library
+
+The repository holds the engine, not content: whoever clones it to develop should
+not download plants, characters or demos. `assets/` is ignored by Git. Ready-made
+plants and materials are published in
+[ignis-catalog](https://github.com/zerobytes/ignis-catalog); data the engine
+itself embeds lives beside its code in `src/`.
+
+Some authoring scripts, examples and older documents read or write files under
+`assets/` (for example `assets/botany/`). To run them, put a copy of the library
+at `assets/` in the checkout. Earlier versions of the files stay in Git history.
+
+## Playable demo packages
+
+A demo is an ordinary project outside this repository. To hand one out:
+
+1. Get the executable: on macOS build `cargo build --release --bin ignis`;
+   for Windows run the manual **Windows build** workflow on GitHub Actions and
+   download `ignis.exe` from the run's artifacts.
+2. Package the project:
+   `scripts/package_demo.py ../my-demo --out ../my-demo-pack --exe ignis.exe --zip`.
+   It copies only what the entry scene reaches (runtime companions, every JSON
+   path, sidecars named after kept files) into `project/` and writes `Play.bat`,
+   `play.command` and `play.sh`.
+3. Check the package opens before sending it:
+   `ignis --project ../my-demo-pack/project --play`.
+
+`--project DIR` opens a project's entry scene the way the editor does
+(planet runtime, grass and views included); `--play` starts it running.
+Captures, artifacts and other scenes stay behind unless a kept file names
+them; `--all-scenes` keeps every scene the project lists.
+
 ## Website publication
 
 Website source and generated `website/dist` files use this same Git history.

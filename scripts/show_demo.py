@@ -786,6 +786,148 @@ def components(show):
     print("  no fim:", comp(op="inspect")["entities"], flush=True)
 
 
+def readings(show):
+    scene = "examples/program-combat-readings.scene.json"
+    show.scene(scene, "costas, execução, velocidade, abates, morte, escudo frontal e empurrão", [0, 12, -12], [0, 0.9, 2])
+    a = lambda program, actor="jogador", **o: show.program(op="activate", actor=actor, program=program, **o)
+    life = lambda: {k: v["units"] for k, v in show.call("inspect_vitality")["actors"].items()}
+    a("apunhalar", target="frente")  # 50: está de frente
+    a("apunhalar", target="costas")  # 500: está de costas
+    a("executar", target="ferido")  # abaixo de 20%: morre
+    show.wait(0.1)
+    a("golpe_pelas_costas")  # só quem está de costas
+    a("ceifar_feridos")  # só quem tem até metade da vida
+    a("soco", target="barril")  # o barril explode ao morrer
+    show.wait(0.1)
+    a("golpe_da_sequencia", target="frente")  # 10 x (1 + abates)
+    a("erguer_escudo", actor="escudeiro")
+    show.wait(0.05)
+    a("soco", target="escudeiro")  # bloqueado pela frente
+    a("soco", actor="aliado", target="escudeiro")  # pelas costas passa
+    a("bola_de_fogo", target="costas")
+    for _ in range(3):
+        show.wait(0.15)
+        a("soco", actor="frente", target="jogador")  # cada golpe atrasa 20 ticks
+    show.wait(1.5)
+    print("vida", life())
+
+
+def control(show):
+    scene = "examples/program-combat-control.scene.json"
+    show.scene(scene, "medo, roubar bônus, recarga, disfarce e domar", [0, 12, -10], [0, 0.9, 2])
+    a = lambda program, actor="jogador", **o: show.program(op="activate", actor=actor, program=program, **o)
+    life = lambda: {k: v["units"] for k, v in show.call("inspect_vitality")["actors"].items()}
+    a("furia_prog", actor="orc")
+    show.wait(0.1)
+    a("roubar", target="orc")  # a fúria passa para o jogador
+    a("medo", target="orc")  # o orc foge por um segundo
+    show.wait(1.2)
+    a("golpe_lento", target="orc")
+    show.wait(0.1)
+    a("renovar")  # zera a recarga do golpe lento
+    a("golpe_lento", target="orc")
+    a("domar", target="lobo")  # o lobo passa para o lado do jogador
+    show.wait(0.1)
+    a("varrer_inimigos", actor="lobo")  # agora morde o orc e o guarda
+    a("cuidar_dos_bichos")  # cura só o lobo domado
+    a("disfarce")  # o jogador conta como guarda
+    show.wait(0.1)
+    a("varrer_inimigos", actor="guarda")  # o guarda não o reconhece como inimigo
+    show.wait(0.5)
+    print("vida", life())
+
+
+def threat(show):
+    scene = "examples/program-combat-threat.scene.json"
+    show.scene(scene, "ameaça: o chefe ataca quem gerou mais ameaça; o tanque provoca", [0, 14, -12], [0, 0.9, 4])
+    a = lambda actor, program, **o: show.program(op="activate", actor=actor, program=program, **o)
+    def table():
+        t = show.program(op="threat", npc="chefe")
+        print("  ameaça", {e["actor"]: round(e["threat"]) for e in t["entries"]}, "provocação", t["taunt"])
+    show.wait(1)
+    a("tanque", "postura")
+    show.wait(0.2)
+    a("tanque", "golpe", target="chefe")  # 100 x 6 = 600
+    show.wait(0.7)
+    table()
+    a("dps", "golpe_forte", target="chefe")
+    a("dps", "golpe", target="chefe")  # 400: ainda abaixo de 110% de 600
+    show.wait(0.7)
+    a("dps", "golpe_forte", target="chefe")  # 700: o chefe vira para o dps
+    show.wait(0.7)
+    table()
+    a("cura", "curar", target="dps")  # a cura também gera ameaça
+    a("tanque", "provocar", target="chefe")  # o chefe volta para o tanque
+    show.wait(1)
+    table()
+    show.wait(3)
+
+
+def netshot(show):
+    scene = "examples/program-combat-netshot.scene.json"
+    show.scene(scene, "tiro em rede: penetração por densidade e recuo dos atores", [6, 9, 6], [0, 0.9, 0])
+    a = lambda program, d, **o: show.program(op="activate", actor="jogador", program=program, direction=d, **o)
+    show.wait(1)
+    a("fuzil", [0, 0, -1])  # tábua e dois bonecos
+    show.wait(0.7)
+    a("pistola", [0, 0, -1])  # para no primeiro boneco
+    show.wait(0.7)
+    a("pistola", [1, 0, 0])  # a chapa de aço segura
+    show.wait(0.7)
+    a("fuzil", [1, 0, 0])  # passa com metade da força
+    show.wait(2)
+
+
+def bodies(show):
+    scene = "examples/program-combat-bodies.scene.json"
+    show.scene(scene, "corpos: carregar e esconder, agarrar vivo e arremessar", [6, 8, 8], [0.5, 0.9, 0])
+    a = lambda program, **o: show.program(op="activate", actor="jogador", program=program, **o)
+    show.wait(1)
+    a("matar", target="vitima")
+    a("carregar", target="vitima")  # some de vista do guarda
+    show.wait(1.5)
+    a("largar")  # atrás do muro
+    show.wait(1)
+    a("agarrar", target="refem")
+    show.wait(1)
+    a("arremessar", direction=[1, 0, 0])
+    show.wait(1.5)
+    a("lancar", target="boneco", direction=[0, 0, 1])
+    show.wait(2)
+
+
+def vehicles(show):
+    scene = "examples/program-vehicles.scene.json"
+    show.scene(scene, "veículos: cavalo montado, carro com rodas e carroça com rota", [0, 18, -14], [2, 0, 10])
+    p = lambda **o: show.program(**o)
+    p(op="board", actor="cocheiro", vehicle="carroca", seat="boleia")  # a carroça sai na rota
+    p(op="board", actor="passageiro", vehicle="carroca")
+    p(op="activate", actor="jogador", program="montar")  # o cavalo é o mais perto
+    show.wait(0.5)
+    show.call("set_input", input={"x": 0, "z": -1})
+    show.wait(1)
+    show.call("set_input", input={"x": 1, "z": 0})
+    show.wait(1.3)
+    show.call("set_input", input={"x": 0, "z": 1})  # volta para o lado do carro
+    show.wait(1)
+    show.call("set_input", input={"x": 0, "z": 0})
+    show.wait(0.3)
+    p(op="activate", actor="jogador", program="descer")
+    show.wait(0.5)
+    p(op="board", actor="jogador", vehicle="carro")
+    show.wait(0.3)
+    show.call("set_input", input={"x": 0, "z": 1})
+    show.wait(2.5)
+    show.call("set_input", input={"x": 1, "z": 0})  # vira
+    show.wait(2.5)
+    show.call("set_input", input={"x": 0, "z": 0})  # freia
+    show.wait(2)
+    p(op="activate", actor="jogador", program="descer")
+    show.wait(1)
+    print("  ", json.dumps([(v["id"], v["position"], [s["occupant"] for s in v["seats"]])
+                            for v in p(op="vehicles")["vehicles"]]))
+
+
 def ice(show):
     show.scene("examples/influence-ice-cube.scene.json", "cubos de gelo: humano, homem das neves e cavaleiro",
                [4, 3, -9], [4, 0.9, 0])
@@ -798,14 +940,14 @@ def ice(show):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("demo", choices=["links", "programs", "ice", "sources", "controls", "flight", "reactions", "values", "melee", "shooting", "summons", "fields", "movement", "items", "cues", "scale", "forms", "npc", "senses", "mind", "life", "aim", "components", "smoke", "breakable", "lod", "stress", "boss"])
+    parser.add_argument("demo", choices=["links", "programs", "ice", "sources", "controls", "flight", "reactions", "values", "melee", "shooting", "summons", "fields", "movement", "items", "cues", "scale", "forms", "npc", "senses", "mind", "life", "aim", "components", "smoke", "breakable", "lod", "stress", "boss", "readings", "control", "threat", "netshot", "bodies", "vehicles"])
     parser.add_argument("--binary", type=Path, default=ROOT / "target/debug/ignis")
     parser.add_argument("--pace", type=float, default=1.0)
     parser.add_argument("--check", action="store_true", help="no window; step the clock instead")
     args = parser.parse_args()
     show = Show(args.binary.resolve(), not args.check, args.pace)
     try:
-        {"links": links, "programs": programs, "ice": ice, "sources": sources, "controls": controls, "flight": flight, "reactions": reactions, "values": values, "melee": melee, "shooting": shooting, "summons": summons, "fields": fields, "movement": movement, "items": items, "cues": cues, "scale": scale, "forms": forms, "npc": npc, "senses": senses, "mind": mind, "life": life, "aim": aim, "components": components, "smoke": smoke, "breakable": breakable, "lod": lod, "stress": stress, "boss": boss}[args.demo](show)
+        {"links": links, "programs": programs, "ice": ice, "sources": sources, "controls": controls, "flight": flight, "reactions": reactions, "values": values, "melee": melee, "shooting": shooting, "summons": summons, "fields": fields, "movement": movement, "items": items, "cues": cues, "scale": scale, "forms": forms, "npc": npc, "senses": senses, "mind": mind, "life": life, "aim": aim, "components": components, "smoke": smoke, "breakable": breakable, "lod": lod, "stress": stress, "boss": boss, "readings": readings, "control": control, "threat": threat, "netshot": netshot, "bodies": bodies, "vehicles": vehicles}[args.demo](show)
         print("fim", flush=True)
         if not args.check:
             time.sleep(3 * args.pace)

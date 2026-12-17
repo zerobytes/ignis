@@ -37,7 +37,8 @@ human second. The native editor and MCP clients drive the same typed command API
 - **Validate before mutating**, preserve IDs, and version every persisted format.
 - **Offline first.** Single player must work without network, account or server.
 - **Games live outside this repository** (for example `../land-of-survivors`).
-  Never add game projects, game assets or game-specific code here.
+  Never add demos, game projects, ready-made assets or game-specific code here;
+  `assets/` is ignored by Git (see docs/development.md).
 - **No automated tests until the engine is far more complete.** Breaking
   decisions happen all the time, so tests would be rewritten constantly. Do not
   write, port or fix tests; delete a suite that stops compiling. Validate each

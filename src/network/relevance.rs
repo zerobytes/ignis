@@ -330,6 +330,8 @@ impl Interest {
             wind: Arc::new(wind),
             grains: frame.grains.clone(),
             omitted_grains: frame.omitted_grains,
+            // Emitters are few and shape the air everywhere near them.
+            emitters: frame.emitters.clone(),
             // Earthwork goes on its own stream, not in the encoded frame.
             ground: frame.ground.clone(),
         });

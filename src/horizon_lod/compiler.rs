@@ -297,8 +297,12 @@ impl Raster {
                     continue;
                 }
                 let mut s = sample(a, rest[0] * u + rest[1] * v + rest[2] * w, fp);
+                let shade = a
+                    .material
+                    .foliage_shade
+                    .map_or(1., |f| f.light((p[0] * u + p[1] * v + p[2] * w).to_array()));
                 for (c, t) in s.color_roughness[..3].iter_mut().zip(self.tint) {
-                    *c *= t;
+                    *c *= t * shade;
                 }
                 s.response[2] *= a.material.surface.as_ref().map_or(1., |s| s.opacity);
                 if s.response[2] < a.material.surface.as_ref().map_or(0.5, |s| s.cutoff) {
@@ -565,249 +569,139 @@ pub(crate) fn plant_cards(
 
 /// Native fixed-atlas views. Alpha, surface response, normal and depth all come
 /// from source triangles. Eight-pixel atlas gutters are excluded from UV domains.
-/// One entry of [`plant_images`].
-type PlantImage = (Asset, Vec<[f32; 3]>, Asset, Vec<[f32; 3]>, f32, f32);
-pub(crate) fn plant_images(doc: &meshes::Document, prefix: &str) -> Result<Vec<PlantImage>> {
-    let mut lo = Vec3::splat(f32::INFINITY);
-    let mut hi = -lo;
-    for a in &doc.assets {
-        for p in &a.geometry.positions {
-            lo = lo.min(Vec3::from(*p));
-            hi = hi.max(Vec3::from(*p));
-        }
-    }
-    let center = (lo + hi) * 0.5;
-    let radius = (hi - lo).length() * 0.505;
-    if !radius.is_finite() || radius <= 0. {
-        return Err(invalid("Invalid botanical image bounds"));
-    }
-    let side = 64usize;
-    let tile = side + 16;
-    let resolution = 512usize;
-    let mut empty = Sample::default();
-    empty.response[2] = 0.;
-    let mut atlas = vec![empty; resolution * resolution];
-    let mut captures = vec![];
-    for (ei, elevation) in [-0.35f32, 0.2, 0.75].into_iter().enumerate() {
-        for az in 0..8 {
-            let angle = az as f32 * std::f32::consts::TAU / 8.;
-            let outward = Vec3::new(
-                angle.sin() * elevation.cos(),
-                elevation.sin(),
-                angle.cos() * elevation.cos(),
-            );
-            let right = Vec3::Y.cross(outward).normalize();
-            let up = outward.cross(right);
-            let capture = Capture {
-                center,
-                right,
-                up,
-                forward: outward,
-                extent: [2. * radius; 2],
-            };
-            let mut raster = Raster::new(side);
-            for instance in &doc.instances {
-                let a = doc.asset(&instance.asset)?;
-                raster.tint = instance.color;
-                for t in &a.geometry.triangles {
-                    raster.triangle(a, *t, &capture);
-                }
-                // Tint belongs to the captured source part, not a globally lit photograph.
-                // A part-local raster is necessary when different tints overlap.
-            }
-            // Extend surface color into transparent pixels without expanding
-            // coverage. Bilinear filtering must not create white outlines.
-            let mut known = raster
-                .samples
-                .iter()
-                .map(|s| s.response[2] > 0.)
-                .collect::<Vec<_>>();
-            for _ in 0..4 {
-                let old = known.clone();
-                let pixels = raster.samples.clone();
-                for y in 0..side {
-                    for x in 0..side {
-                        let at = y * side + x;
-                        if old[at] {
-                            continue;
-                        }
-                        let near = [
-                            x.checked_sub(1).map(|q| y * side + q),
-                            (x + 1 < side).then_some(y * side + x + 1),
-                            y.checked_sub(1).map(|q| q * side + x),
-                            (y + 1 < side).then_some((y + 1) * side + x),
-                        ];
-                        if let Some(n) = near.into_iter().flatten().find(|n| old[*n]) {
-                            raster.samples[at] = pixels[n];
-                            raster.samples[at].response[2] = 0.;
-                            known[at] = true;
-                        }
-                    }
-                }
-            }
-            let slot = ei * 8 + az;
-            let ox = slot % 6 * tile;
-            let oy = slot / 6 * tile;
-            for y in 0..side {
-                for x in 0..side {
-                    atlas[(oy + y + 8) * resolution + ox + x + 8] = raster.samples[y * side + x];
-                }
-            }
-            captures.push((raster, angle, elevation, right, up, outward, ox, oy));
-        }
-    }
-    // Filter surface channels by coverage, then store straight color expected by
-    // the native material sampler. Transparent texels must not bleach foliage.
-    let mut size = resolution;
-    let mut start = 0;
-    while size > 1 {
-        let next = size / 2;
-        for y in 0..next {
-            for x in 0..next {
-                let at = start + y * 2 * size + x * 2;
-                let samples = [
-                    atlas[at],
-                    atlas[at + 1],
-                    atlas[at + size],
-                    atlas[at + size + 1],
-                ];
-                let weight = samples.iter().map(|s| s.response[2]).sum::<f32>();
-                let mut out = Sample::default();
-                if weight > 0.000001 {
-                    for channel in 0..4 {
-                        out.color_roughness[channel] = samples
-                            .iter()
-                            .map(|s| s.color_roughness[channel] * s.response[2])
-                            .sum::<f32>()
-                            / weight;
-                        out.response[channel] = samples
-                            .iter()
-                            .map(|s| s.response[channel] * s.response[2])
-                            .sum::<f32>()
-                            / weight;
-                        out.emission[channel] = samples
-                            .iter()
-                            .map(|s| s.emission[channel] * s.response[2])
-                            .sum::<f32>()
-                            / weight;
-                    }
-                }
-                out.response[2] = weight * 0.25;
-                atlas.push(out);
-            }
-        }
-        start += size * size;
-        dilate_capture_colors(&mut atlas[start..start + next * next], next);
-        size = next;
-    }
-    let mut procedural = Procedural {
-        version: 1,
-        recipe: Recipe {
-            plane: materials::Plane::Xy,
-            ..Default::default()
-        },
-        fixed: Some(Fixed {
-            resolution: resolution as u16,
-            samples: Arc::new(atlas),
-        }),
-    };
-    // Captures contain the actual PBR surface; no per-frame procedural sampling.
-    procedural.recipe.unique_instances = false;
-    let shadows = doc
-        .assets
-        .first()
-        .map_or_else(Default::default, |a| a.material.shadows);
-    let material = materials::Material {
-        procedural: Some(Arc::new(procedural)),
-        shadows,
-        surface: Some(materials::Surface {
-            mode: materials::BlendMode::Mask,
-            cutoff: 0.3,
-            ..Default::default()
-        }),
-        ..Default::default()
-    };
-    let mut views = vec![];
-    for (view, (raster, angle, elevation, right, up, outward, ox, oy)) in
-        captures.into_iter().enumerate()
-    {
-        let make = |grid: usize, name: &str| {
-            let mut positions = vec![];
-            let mut uv = vec![];
-            let mut normals = vec![];
-            let mut triangles = vec![];
-            for y in 0..=grid {
-                for x in 0..=grid {
-                    let u = x as f32 / grid as f32;
-                    let v = y as f32 / grid as f32;
-                    let px = (u * (side - 1) as f32).round() as usize;
-                    let py = (v * (side - 1) as f32).round() as usize;
-                    let at = py * side + px;
-                    let z = if grid > 1 && raster.z[at].is_finite() {
-                        raster.z[at]
-                    } else {
-                        0.
-                    };
-                    positions.push(
-                        (center
-                            + right * ((u - 0.5) * 2. * radius)
-                            + up * ((0.5 - v) * 2. * radius)
-                            + outward * z)
-                            .to_array(),
-                    );
-                    uv.push([
-                        (ox as f32 + 8.5 + u * (side - 1) as f32) / resolution as f32,
-                        (oy as f32 + 8.5 + v * (side - 1) as f32) / resolution as f32,
-                        0.,
-                    ]);
-                    normals.push(if grid > 1 {
-                        raster.normals[at]
-                    } else {
-                        outward.to_array()
-                    });
-                }
-            }
-            for y in 0..grid {
-                for x in 0..grid {
-                    let a = (y * (grid + 1) + x) as u32;
-                    let b = a + 1;
-                    let c = a + (grid + 1) as u32;
-                    triangles.extend([[a, c, b], [b, c, c + 1]]);
-                }
-            }
-            (
-                Asset {
-                    id: format!("{prefix}_{name}_{view}"),
-                    geometry: Arc::new(Geometry {
-                        positions,
-                        triangles,
-                        material_edge: None,
-                        material_coordinates: Some(uv),
-                    }),
-                    material: material.clone(),
-                    shading: Shading::Smooth,
-                    rig: None,
-                    clips: vec![],
-                },
-                normals,
-            )
-        };
-        let (image, n) = make(8, "impostor");
-        let (billboard, bn) = make(1, "billboard");
-        views.push((image, n, billboard, bn, angle, elevation));
-    }
-    Ok(views)
+/// Frames per side of the hemi-octahedral plant image.
+pub(crate) const IMPOSTOR_GRID: usize = 8;
+/// Pixels per frame side at the finest mip. Frames are cropped to the
+/// plant's silhouette, so all of them hold plant.
+pub(crate) const IMPOSTOR_FRAME: usize = 256;
+/// Mips kept per frame; the coarsest frame is still 8 pixels across.
+pub(crate) const IMPOSTOR_MIPS: usize = 6;
+
+/// Direction toward the viewer of hemi-octahedral frame `(i, j)` of an `n`×`n`
+/// grid, in the plant's frame (Y up). The grid's border is the horizon.
+pub(crate) fn hemi_octahedral(i: usize, j: usize, n: usize) -> Vec3 {
+    let u = i as f32 / (n - 1) as f32 * 2. - 1.;
+    let v = j as f32 / (n - 1) as f32 * 2. - 1.;
+    let (x, z) = ((u + v) * 0.5, (u - v) * 0.5);
+    Vec3::new(x, 1. - x.abs() - z.abs(), z).normalize()
 }
 
-// Transparent RGB padding at every mip prevents bilinear white fringes.
-// Coverage and all opaque samples are unchanged.
-fn dilate_capture_colors(samples: &mut [Sample], side: usize) {
-    for _ in 0..2 {
-        let prior = samples.to_vec();
+/// Image axes of a frame looking along `-forward`; the renderer uses the same.
+pub(crate) fn frame_basis(forward: Vec3) -> (Vec3, Vec3) {
+    let reference = if forward.y.abs() > 0.999 { Vec3::Z } else { Vec3::Y };
+    let right = reference.cross(forward).normalize();
+    (right, forward.cross(right))
+}
+
+/// Full-sphere octahedral encoding of a unit vector into [0, 1]².
+fn octahedral(n: Vec3) -> [f32; 2] {
+    let p = n / (n.x.abs() + n.y.abs() + n.z.abs()).max(1e-12);
+    let sign = |v: f32| if v >= 0. { 1. } else { -1. };
+    let (x, z) = if p.y < 0. {
+        ((1. - p.z.abs()) * sign(p.x), (1. - p.x.abs()) * sign(p.z))
+    } else {
+        (p.x, p.z)
+    };
+    [x * 0.5 + 0.5, z * 0.5 + 0.5]
+}
+
+#[derive(Clone, Copy, Default)]
+struct Texel {
+    color: Vec3,
+    alpha: f32,
+    normal: Vec3,
+    depth: f32,
+    transmission: f32,
+}
+
+/// One frame, supersampled 2×2: coverage is the covered fraction, the other
+/// channels are means over covered samples. Empty texels take their nearest
+/// covered neighbour's surface so filtering never pulls in a void.
+/// The rectangle `[centre right, centre up, half width, half height]` that
+/// the plant's vertices cover seen along `-forward`, padded by a texel.
+fn frame_rect(doc: &meshes::Document, center: Vec3, radius: f32, forward: Vec3) -> Result<[f32; 4]> {
+    let (right, up) = frame_basis(forward);
+    let (mut lo, mut hi) = (glam::Vec2::splat(f32::INFINITY), glam::Vec2::splat(f32::NEG_INFINITY));
+    for instance in &doc.instances {
+        for p in &doc.asset(&instance.asset)?.geometry.positions {
+            let q = Vec3::from(*p) - center;
+            let v = glam::Vec2::new(q.dot(right), q.dot(up));
+            lo = lo.min(v);
+            hi = hi.max(v);
+        }
+    }
+    if !lo.is_finite() || !hi.is_finite() {
+        return Ok([0., 0., radius, radius]);
+    }
+    let pad = (hi - lo) / (IMPOSTOR_FRAME as f32 - 2.) + glam::Vec2::splat(radius * 1e-3);
+    let (lo, hi) = (lo - pad, hi + pad);
+    let (c, h) = ((lo + hi) * 0.5, (hi - lo) * 0.5);
+    Ok([c.x, c.y, h.x, h.y])
+}
+
+fn impostor_frame(
+    doc: &meshes::Document,
+    center: Vec3,
+    rect: [f32; 4],
+    forward: Vec3,
+) -> Result<Vec<Texel>> {
+    let side = IMPOSTOR_FRAME;
+    let (right, up) = frame_basis(forward);
+    let capture = Capture {
+        center: center + right * rect[0] + up * rect[1],
+        right,
+        up,
+        forward,
+        extent: [2. * rect[2], 2. * rect[3]],
+    };
+    let mut raster = Raster::new(side * 2);
+    for instance in &doc.instances {
+        let a = doc.asset(&instance.asset)?;
+        raster.tint = instance.color;
+        for t in &a.geometry.triangles {
+            raster.triangle(a, *t, &capture);
+        }
+    }
+    let mut out = vec![Texel::default(); side * side];
+    let mut known = vec![false; side * side];
+    for y in 0..side {
+        for x in 0..side {
+            let mut t = Texel::default();
+            let mut n = 0.;
+            for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                let at = (y * 2 + dy) * side * 2 + x * 2 + dx;
+                if !raster.z[at].is_finite() {
+                    continue;
+                }
+                let s = &raster.samples[at];
+                let mut normal = Vec3::from(raster.normals[at]);
+                if normal.dot(forward) < 0. {
+                    normal = -normal;
+                }
+                t.color += Vec3::new(s.color_roughness[0], s.color_roughness[1], s.color_roughness[2]);
+                t.normal += normal;
+                t.depth += raster.z[at];
+                t.transmission += s.emission[3];
+                n += 1.;
+            }
+            if n > 0. {
+                t.color /= n;
+                t.normal = t.normal.normalize_or(forward);
+                t.depth /= n;
+                t.transmission /= n;
+                t.alpha = n / 4.;
+                known[y * side + x] = true;
+            }
+            out[y * side + x] = t;
+        }
+    }
+    for _ in 0..side / 2 {
+        let prior = known.clone();
+        let mut grew = false;
         for y in 0..side {
             for x in 0..side {
                 let at = y * side + x;
-                if prior[at].response[2] > 0. {
+                if prior[at] {
                     continue;
                 }
                 let near = [
@@ -816,15 +710,231 @@ fn dilate_capture_colors(samples: &mut [Sample], side: usize) {
                     y.checked_sub(1).map(|q| q * side + x),
                     (y + 1 < side).then_some((y + 1) * side + x),
                 ];
-                if let Some(n) = near
-                    .into_iter()
-                    .flatten()
-                    .find(|n| prior[*n].response[2] > 0.)
-                {
-                    samples[at] = prior[n];
-                    samples[at].response[2] = 0.;
+                if let Some(n) = near.into_iter().flatten().find(|n| prior[*n]) {
+                    out[at] = Texel {
+                        alpha: 0.,
+                        ..out[n]
+                    };
+                    known[at] = true;
+                    grew = true;
+                }
+            }
+        }
+        if !grew {
+            break;
+        }
+    }
+    for (t, k) in out.iter_mut().zip(&known) {
+        if !k {
+            t.normal = forward;
+        }
+    }
+    Ok(out)
+}
+
+/// Darkest an image texel gets when no frame sees it: the crown's own shade.
+const CROWN_SHADE: f32 = 0.55;
+/// How far behind a frame's nearest surface a point still counts as on it
+/// (share of the plant's radius): a needle tuft's thickness.
+const CROWN_SURFACE: f32 = 0.04;
+
+/// Darken what lies inside the crown. A plant up close shows its depth
+/// through gaps: the shoots seen there are shaded by the shoots around them.
+/// An image keeps only the nearest surface and its albedo, so without this it
+/// reads as a flat, pale block. Each texel's point is tested against every
+/// other frame's depth: the share of views (sky weighted) that see it is its
+/// light, as a crude ambient occlusion from the frames themselves.
+fn crown_light(frames: &mut [Vec<Texel>], rects: &[[f32; 4]], n: usize, side: usize) {
+    let views: Vec<(Vec3, Vec3, Vec3, [f32; 4], f32)> = (0..n * n)
+        .map(|k| {
+            let forward = hemi_octahedral(k % n, k / n, n);
+            let (right, up) = frame_basis(forward);
+            (forward, right, up, rects[k], 0.5 + forward.y.max(0.))
+        })
+        .collect();
+    let radius = rects.iter().map(|r| r[2].max(r[3])).fold(0f32, f32::max);
+    let slack = radius * CROWN_SURFACE;
+    let total: f32 = views.iter().map(|v| v.4).sum();
+    let read: &[Vec<Texel>] = frames;
+    let light: Vec<Vec<f32>> = std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..n * n)
+            .map(|k| {
+                let views = &views;
+                scope.spawn(move || {
+                    let (_, right, up, rect, _) = views[k];
+                    let forward = views[k].0;
+                    (0..side * side)
+                        .map(|at| {
+                            // Gutter texels carry a neighbour's surface: shade
+                            // them alike so filtering pulls in no brighter rim.
+                            let t = &read[k][at];
+                            let (x, y) = ((at % side) as f32 + 0.5, (at / side) as f32 + 0.5);
+                            let point = right * (rect[0] + (x / side as f32 - 0.5) * 2. * rect[2])
+                                + up * (rect[1] + (0.5 - y / side as f32) * 2. * rect[3])
+                                + forward * t.depth;
+                            let mut seen = 0.;
+                            for (j, &(f, r, u, q, w)) in views.iter().enumerate() {
+                                let sx = ((point.dot(r) - q[0]) / (2. * q[2]) + 0.5) * side as f32;
+                                let sy = (0.5 - (point.dot(u) - q[1]) / (2. * q[3])) * side as f32;
+                                let open = if sx < 0. || sy < 0. || sx >= side as f32 || sy >= side as f32 {
+                                    true
+                                } else {
+                                    let other = &read[j][sy as usize * side + sx as usize];
+                                    other.alpha <= 0. || point.dot(f) >= other.depth - slack
+                                };
+                                if open {
+                                    seen += w;
+                                }
+                            }
+                            seen / total
+                        })
+                        .collect()
+                })
+            })
+            .collect();
+        workers.into_iter().map(|w| w.join().unwrap_or_default()).collect()
+    });
+    for (frame, light) in frames.iter_mut().zip(light) {
+        for (t, l) in frame.iter_mut().zip(light) {
+            t.color *= CROWN_SHADE + (1. - CROWN_SHADE) * l;
+        }
+    }
+}
+
+/// Bake the plant as a hemi-octahedral impostor: `IMPOSTOR_GRID`² frames of
+/// albedo/coverage and normal/depth/transmission, framed by the bounding
+/// sphere. Each mip keeps the finest mip's covered share, so distant trees
+/// neither thin out nor vanish.
+pub(crate) fn plant_octahedral(
+    doc: &meshes::Document,
+    center: Vec3,
+    radius: f32,
+) -> Result<crate::botany::representations::Impostor> {
+    if !radius.is_finite() || radius <= 0. || !center.is_finite() {
+        return Err(invalid("Invalid botanical image bounds"));
+    }
+    let (n, f) = (IMPOSTOR_GRID, IMPOSTOR_FRAME);
+    let threads = std::thread::available_parallelism().map_or(4, |c| c.get()).min(n * n);
+    let frames = std::thread::scope(|scope| {
+        let workers = (0..threads)
+            .map(|w| {
+                scope.spawn(move || {
+                    (w..n * n)
+                        .step_by(threads)
+                        .map(|k| {
+                            let forward = hemi_octahedral(k % n, k / n, n);
+                            let rect = frame_rect(doc, center, radius, forward)?;
+                            impostor_frame(doc, center, rect, forward).map(|t| (k, t, rect))
+                        })
+                        .collect::<Result<Vec<_>>>()
+                })
+            })
+            .collect::<Vec<_>>();
+        let mut frames = vec![vec![]; n * n];
+        let mut rects = vec![[0f32; 4]; n * n];
+        for w in workers {
+            for (k, t, rect) in w.join().map_err(|_| invalid("Impostor bake worker failed"))?? {
+                frames[k] = t;
+                rects[k] = rect;
+            }
+        }
+        Ok::<_, crate::model::Error>((frames, rects))
+    })?;
+    let (mut frames, rects) = frames;
+    crown_light(&mut frames, &rects, n, f);
+    let mut albedo = vec![];
+    let mut surface = vec![];
+    let mut level = frames;
+    for mip in 0..IMPOSTOR_MIPS {
+        let side = f >> mip;
+        if mip > 0 {
+            for (k, frame) in level.iter_mut().enumerate() {
+                let mut next = vec![Texel::default(); side * side];
+                for y in 0..side {
+                    for x in 0..side {
+                        let c = [(0, 0), (1, 0), (0, 1), (1, 1)]
+                            .map(|(dx, dy)| frame[(y * 2 + dy) * side * 2 + x * 2 + dx]);
+                        let weight = c.iter().map(|t| t.alpha).sum::<f32>();
+                        let w = |t: &Texel| if weight > 1e-6 { t.alpha / weight } else { 0.25 };
+                        let mut t = Texel {
+                            alpha: weight * 0.25,
+                            ..Default::default()
+                        };
+                        for child in &c {
+                            t.color += child.color * w(child);
+                            t.normal += child.normal * w(child);
+                            t.depth += child.depth * w(child);
+                            t.transmission += child.transmission * w(child);
+                        }
+                        t.normal = t.normal.normalize_or(hemi_octahedral(k % n, k / n, n));
+                        next[y * side + x] = t;
+                    }
+                }
+                // Coverage-preserving alpha: the share of texels passing the
+                // renderer's 0.5 test matches the finest mip's share.
+                let covered = |texels: &[Texel], s: f32| {
+                    texels.iter().filter(|t| t.alpha * s >= 0.5).count() as f32 / texels.len() as f32
+                };
+                let target = covered(frame, 1.);
+                let (mut lo, mut hi) = (0.25f32, 8f32);
+                for _ in 0..16 {
+                    let mid = (lo * hi).sqrt();
+                    if covered(&next, mid) < target {
+                        lo = mid;
+                    } else {
+                        hi = mid;
+                    }
+                }
+                let s = if (covered(&next, lo) - target).abs() <= (covered(&next, hi) - target).abs() {
+                    lo
+                } else {
+                    hi
+                };
+                for t in &mut next {
+                    t.alpha = (t.alpha * s).min(1.);
+                }
+                *frame = next;
+            }
+        }
+        let atlas = n * side;
+        let start = albedo.len();
+        albedo.resize(start + atlas * atlas * 4, 0u8);
+        surface.resize(start + atlas * atlas * 4, 0u8);
+        let byte = |v: f32| (v.clamp(0., 1.) * 255. + 0.5) as u8;
+        let srgb = |v: f32| {
+            let v = v.clamp(0., 1.);
+            if v <= 0.0031308 { v * 12.92 } else { 1.055 * v.powf(1. / 2.4) - 0.055 }
+        };
+        for (k, frame) in level.iter().enumerate() {
+            let (ox, oy) = (k % n * side, k / n * side);
+            for y in 0..side {
+                for x in 0..side {
+                    let t = &frame[y * side + x];
+                    let at = start + ((oy + y) * atlas + ox + x) * 4;
+                    let e = octahedral(t.normal);
+                    albedo[at..at + 4].copy_from_slice(&[
+                        byte(srgb(t.color.x)),
+                        byte(srgb(t.color.y)),
+                        byte(srgb(t.color.z)),
+                        byte(t.alpha),
+                    ]);
+                    surface[at..at + 4].copy_from_slice(&[
+                        byte(e[0]),
+                        byte(e[1]),
+                        byte(t.depth / radius * 0.5 + 0.5),
+                        byte(t.transmission),
+                    ]);
                 }
             }
         }
     }
+    Ok(crate::botany::representations::Impostor {
+        grid: n as u8,
+        frame_px: f as u16,
+        mips: IMPOSTOR_MIPS as u8,
+        albedo: Arc::new(albedo),
+        surface: Arc::new(surface),
+        rects,
+    })
 }
+

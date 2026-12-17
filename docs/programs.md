@@ -1,4 +1,4 @@
-# Programas de habilidade — Marcos 2, 5 a 27 (cena 147, programas versão 22)
+# Programas de habilidade — Marcos 2, 5 a 33 (cena 147, programas versão 29)
 
 Este é o contrato implementado da camada L4 do [design de habilidades](design/abilities-architecture.md).
 Uma habilidade, um uso de item, um perigo ou uma interação são o mesmo objeto: um **programa**,
@@ -195,6 +195,9 @@ Quando a entrega vem de um corpo, o contexto também traz `mass`, `relative_spee
 
 O roubo de vida, por exemplo, é um estágio `after` que cura o ator em `previous × 0,5`: ele
 devolve metade do dano que de fato entrou, não do dano pedido.
+
+A versão 6 acrescenta distância e altura do acerto, e a versão 24 acrescenta ângulo, vida e
+velocidade (ver [Leituras de combate](#leituras-de-combate--marco-28-versão-24)).
 
 ## Execução e tick
 
@@ -1566,6 +1569,351 @@ o mundo só lê (posição, velocidade, frente, socket, memória e raycast). `na
 O filtro de consulta `component` seleciona só quem tem o componente, e o efeito
 `component {component, value?}` põe ou tira um componente em cada alvo. Contrato em
 [components.md](components.md).
+
+## Vento (versão 23)
+
+O efeito `wind {shape, attach, offset, direction, duration_seconds, fade_seconds}` cria um emissor
+de vento do mundo: um jato (de cilindro a cone, com espalhamento no chão), um pulso, um anel de
+fumaça ou uma esteira (formas em [wind.md](wind.md#emitters-gameplay-wind)).
+
+- `attach: point` coloca o emissor no ponto da entrega, apontando na direção da entrega: uma onda de
+  choque no impacto.
+- `attach: caster` prende o emissor no lançador, que ele acompanha a cada tick: um soprador ou o
+  downwash de uma nave.
+- `attach: targets` prende um emissor em cada alvo, até 8.
+
+`offset` e `direction` ficam no referencial da entidade (frente em -Z). O emissor se chama
+`programa.estágio.execução`, mais o alvo quando houver; um estágio que dispara de novo reinicia o
+seu emissor. O emissor é estado da simulação: entra no checkpoint, no save portátil e no replay, e
+folhas, partículas, cabelo e grama que usam o vento reagem a ele.
+
+## Leituras de combate — Marco 28 (versão 24)
+
+Leituras e reações que jogos de MMO, furtividade e ação pedem: saber se o golpe veio pelas
+costas, ler a vida do alvo, reagir ao abate e à própria morte, um bloqueio só de frente e o
+empurrão de conjuração.
+
+### Valores novos
+
+Quatro nomes de `context`, avaliados por alvo em cada entrega:
+
+| Nome | Valor |
+|---|---|
+| `facing_angle` | Graus entre para onde o alvo olha e onde o lançador está: 0 de frente, 180 pelas costas. 0 quando o alvo não olha para lugar nenhum |
+| `target_health` | Vitalidade do alvo sobre o máximo, 0..1 (1 sem vitalidade) |
+| `caster_health` | A mesma fração para o lançador |
+| `caster_speed` | Velocidade horizontal do lançador, m/s |
+
+Para onde um ator olha: o NPC usa a direção que já tem (`facing_degrees`). O jogador usa o último
+rumo, que é o do último movimento ou o da última ativação com direção, e começa olhando para
+−Z. Os outros atores usam a velocidade horizontal. O rumo do jogador fica no runtime dos
+programas, então vai no checkpoint e no replay.
+
+Com isso, uma punhalada pelas costas é uma `curve` de `facing_angle` (50 de frente, 500 acima
+de 120°). Uma execução é uma `curve` de `target_health` que vira 9999 abaixo de 20%. Uma
+investida soma `20 × caster_speed`. Fora de programas, as leituras valem 0, 0, 0,5, 0, 1, 1 e 0,
+e o documento de influência continua recusando todas elas.
+
+### Filtros novos
+
+| Campo do `filter` | O que exige |
+|---|---|
+| `facing_degrees: [min, max]` | Ângulo do candidato para o lançador dentro do intervalo (0..180). `[120, 180]` só pega costas |
+| `health: [min, max]` | Fração de vitalidade dentro do intervalo (0..1). `[0, 0.2]` acha quem pode ser executado |
+
+O limite de `max_targets` sobe de 32 para 255 em consultas, volumes e varreduras. Acima de 32 é
+versão 24.
+
+### Reações ao abate e à morte
+
+| `on` | Quando | Alvo da reação |
+|---|---|---|
+| `killed {relation?}` | O dono deu o golpe que matou (último golpe). `relation` filtra a atitude do dono pela vítima | A vítima |
+| `died {}` | O dono morreu | Quem matou |
+
+As duas leem a fila de mortes da vitalidade com um cursor próprio. O programa de `died` roda a
+partir do corpo, mesmo com o dono morto, para uma explosão ou uma maldição final. Qualquer outra
+ativação de ator morto continua recusada.
+
+Uma sequência de abates é um `killed` que aplica um status empilhável com o modificador
+`abates +1`. O golpe da sequência lê `attribute abates` do lançador. A recompensa pelo último
+golpe é um `give` ou uma cura no mesmo `killed`.
+
+### Arco da defesa
+
+`defense.arc_degrees` (1..360) limita bloqueio, aparo ou esquiva a atacantes dentro desse arco
+na frente do dono. Com `180`, a metade da frente: o escudo segura o golpe de frente e deixa
+passar o que vem pelas costas.
+
+### Empurrão de conjuração
+
+`pushback {ticks, max_ticks}` no programa (só com `hold` ou `cast`): cada pacote que tira vida
+do lançador enquanto ele carrega soma `ticks` ao tempo que falta, até `max_ticks` por
+ativação. No `hold`, o mesmo empurrão tira carga.
+
+### Demo
+
+`scripts/make_combat_readings.py` gera `examples/program-combat-readings.scene.json`, e
+`python3 scripts/show_demo.py readings` roda a demo (`--check` sem janela). Resultados medidos
+pelo MCP:
+
+| Prova | Resultado |
+|---|---|
+| Punhalada de frente / pelas costas | 50 / 500 |
+| Execução com 95% / 15% de vida | 30 / 150 (morre) |
+| Investida parado / correndo a 5 m/s | 10 / 109 |
+| Golpe só nas costas, raio 6 m | só `costas` levou 77 |
+| Ceifar quem tem até 50% | só `costas` (42%) levou 11 |
+| Abate do barril | o barril explode ao morrer: 200 no vizinho |
+| Golpe da sequência depois de 2 abates | 10 × (1 + 2) = 30 |
+| Escudo frontal: soco de frente / pelas costas | 0 / 40 |
+| Bola de fogo de 60 ticks com 3 golpes (20 cada, máximo 40) | soltou em 100 ticks |
+
+O replay dessa cena, da raid em combate e de `program-values` bate entre 1 e 8 threads.
+
+## Efeitos de controle — Marco 29 (versão 25)
+
+Medo, roubo de bônus, recarga mexida por efeito, disfarce, encanto e domar.
+
+### Status novos
+
+| Campo do status | Efeito |
+|---|---|
+| `flee {speed}` | Medo: o dono corre para longe de quem aplicou, a `speed` m/s, sem andar por conta própria. Junto com `blocks.all`, também não age |
+| `faction` | O dono conta como outra facção enquanto o status dura: `{kind: named, faction}` (um uniforme de guarda) ou `{kind: instigator}` (a facção de quem aplicou: encanto, controle mental) |
+
+A facção mexe no catálogo de atores. Atitudes, filtros `relation`, hostilidade dos NPCs e a
+aparência replicada para os clientes leem dali. Quando há mais de um status de facção, vale o
+mais novo. Quando o último acaba, o ator volta à facção que tinha. A facção original fica em
+`faction_base`, no runtime dos programas, e entra no checkpoint e no replay.
+
+### Efeitos novos
+
+| Efeito | O que faz |
+|---|---|
+| `steal {tags, max?}` | Tira dos alvos os status com uma dessas tags, os mais novos primeiro, e os aplica ao lançador com o tempo que faltava e as mesmas pilhas |
+| `cooldown {programs?, change_ticks}` | Soma `change_ticks` ao tempo que falta nas recargas dos alvos, só desses programas ou de todos quando vazio. Negativo encurta e um negativo grande zera (reiniciar recarga). Positivo atrasa |
+| `tame {ticks?, limit}` | NPCs alvo viram invocações do lançador: ganham a facção dele e aceitam suas ordens (`summons`). Quando o tempo acaba, quando o dono morre ou quando passa do `limit`, voltam à própria facção sem sumir. Sem `ticks`, é para sempre |
+
+### Filtro novo
+
+`summoned_by_caster: true` aceita só as invocações e os bichos domados do próprio lançador
+(curar os bichos, sacrificar um lacaio).
+
+### Demo
+
+`scripts/make_combat_control.py` gera `examples/program-combat-control.scene.json`, e
+`python3 scripts/show_demo.py control` roda a demo. Resultados medidos pelo MCP:
+
+| Prova | Resultado |
+|---|---|
+| Medo de 60 ticks a 4 m/s | o orc foi de 3,0 m para 6,96 m do jogador; a fúria dele foi recusada (`blocked:apavorado`) |
+| Roubar o bônus | a `furia` saiu do orc e foi para o jogador com o tempo que faltava |
+| Reiniciar a própria recarga | o golpe recusado por recarga voltou a sair |
+| Atrasar a recarga do orc em 600 | a fúria continuou em recarga 300 ticks depois |
+| Lobo selvagem / domado / 300 ticks depois | acerta jogador e orc / acerta guarda e orc / jogador e orc de novo |
+| Cuidar dos bichos (raio 10) | só o lobo domado curou 50 |
+| Guarda varre hostis: sem / com uniforme | 25 no jogador / ninguém |
+
+O replay das provas de leitura e de controle, com as ativações, bate entre 1 e 8 threads.
+
+## Ameaça e provocação — Marco 30 (versão 26)
+
+O documento ganha `threat`. Com ele, NPCs de mira automática (`targeting`) atacam quem gerou mais
+ameaça neles, não o mais perto.
+
+| Campo | Padrão | Conteúdo |
+|---|---|---|
+| `npcs` | todos | Entidades ou modelos de NPC que escolhem por ameaça (até 64). Vazio: todo NPC com `targeting` |
+| `healing` | 0,5 | Ameaça por unidade curada num ator que esses NPCs enfrentam, dividida entre eles |
+| `switch_margin` | 0,1 | O novo alvo precisa de tanto a mais que o atual (0,1 = 110%) |
+| `attribute` | — | Atributo de influência do ator que multiplica a ameaça que ele gera (a postura do tanque); 1 quando ausente |
+
+### Como a tabela anda
+
+- Cada pacote de influência resolvido que tira vida de um desses NPCs soma, na tabela dele, as
+  unidades aplicadas × o multiplicador do instigador.
+- Uma cura num ator que está na tabela de algum desses NPCs soma `healing` × as unidades
+  curadas × o multiplicador, dividido entre os NPCs.
+- A tabela vem do pacote resolvido, não da fila de recibos, então não perde golpes num tick
+  cheio.
+- NPC morto esquece a tabela. Ator morto sai de todas as tabelas.
+
+### Escolha do alvo
+
+Entre os hostis que a percepção confirma, a percepção escolhe o de mais ameaça e, no empate, o
+mais perto. Sem ninguém na tabela, vale o mais perto, como antes. O alvo atual só cai quando
+outro passa de `(1 + switch_margin)` vezes a ameaça dele (motivo `switched_threat`).
+
+### Provocação
+
+O efeito `taunt {ticks}` força o NPC a atacar o lançador por `ticks` (motivo `taunted`), se a
+percepção o confirma, e sobe a ameaça do lançador ao topo da tabela. Quando a provocação acaba,
+o tanque continua no topo até alguém passar a margem.
+
+`programs {op: "threat", npc}` mostra a tabela, da maior ameaça para a menor, e quem provoca.
+As tabelas ficam no runtime dos programas (checkpoint e replay).
+
+### Demo
+
+`scripts/make_combat_threat.py` gera `examples/program-combat-threat.scene.json`, e
+`python3 scripts/show_demo.py threat` roda a demo. A raid em combate (`make_raid_combat.py`)
+ganhou a classe tanque (postura com bloqueio de 50% e ameaça ×6, provocação) e as regras de
+ameaça para o chefe e os capitães. Com 600 clientes lutando por 2 minutos, o chefe mirou um tanque
+em todas as 29 amostras, a 47–59 ticks/s.
+
+## Tiro em rede — Marco 31 (versão 27)
+
+### Compensação de atraso
+
+O cliente desenha os outros alguns ticks atrás do quadro mais novo, e o host está ainda mais à
+frente. Sem compensação, quem mira no corredor que vê na tela erra. Com ela, o host faz o raio
+acertar os atores onde o atirador os via.
+
+- O documento ganha `lag_compensation {max_ticks}` (1..60). Com ele, o host guarda, a cada tick,
+  onde cada ator vivo está, pelos últimos `max_ticks`. As posições vão no runtime, então
+  checkpoint e replay veem o mesmo.
+- A ativação diz que tick o cliente mostrava: `seen_tick` em `programs {op:"activate"}` e
+  `seen` na operação de programa (protocolo 17). O cliente de rede preenche esse campo
+  sozinho, com o tick que está desenhando.
+- O host limita o tick à janela. Um raio dessa ativação acerta os atores pela caixa (o
+  `size`) onde estavam naquele tick, e o resto do mundo onde está agora. Um ator que morreu
+  desde então não é acertado.
+- A leitura de altura do acerto usa o centro do alvo naquele tick, então o tiro na cabeça
+  continua valendo.
+
+### Penetração
+
+O carregador `ray` ganha `penetration {power, default_density, max_hits}`. O raio atravessa o
+que acerta enquanto tem força e entrega uma vez por acerto.
+
+| Campo | Padrão | Conteúdo |
+|---|---|---|
+| `power` | — | Densidade de área que o raio atravessa, kg/m² (0..100000) |
+| `default_density` | 1000 | kg/m³ do que não tem `density` (personagens, paredes sem material) |
+| `max_hits` | 8 | Acertos entregues no máximo (1..16) |
+
+- Cada acerto custa a `density` da entidade × a espessura atravessada: 10 cm de madeira a
+  600 kg/m³ custam 60.
+- A espessura vem da forma real do colisor, até 20 m. A `density` de entidade agora vale também
+  em corpos fixos, onde é só o material.
+- A leitura `penetration` dá a fração da força que sobrou ao chegar no alvo (1 no primeiro
+  acerto e fora disso). O dano escala com ela, por exemplo `100 × penetration`.
+
+### Demo
+
+`scripts/make_combat_netshot.py` gera `examples/program-combat-netshot.scene.json` (um estande),
+e `python3 scripts/show_demo.py netshot` roda a demo.
+
+- O fuzil (800 kg/m²) atravessa a tábua e o primeiro boneco: 93 e 18 de dano.
+- A pistola (100 kg/m²) para no primeiro boneco (40) e não passa da chapa de aço. O fuzil passa
+  da chapa com metade da força (51).
+- Um cliente de rede real atirou quando desenhava o corredor (4 m/s) no meio da raia. Com a
+  compensação, acertou 8 de 8. Sem ela, errou 8 de 8: o host já tinha o corredor cerca de 0,46 m
+  à frente.
+
+## Agarrar, carregar e arremessar — Marco 32 (versão 28)
+
+O efeito `displace` ganha dois movimentos e um tipo de quem se move. Valem para atores vivos ou
+mortos.
+
+| Peça | Conteúdo |
+|---|---|
+| `carry {ticks, offset}` | Os alvos (`who: targets`) vão sobre o lançador. Depois aplica-se o `offset` no referencial dele: x à direita, y para cima, z à frente. Dura `ticks` ou até um `release`, um arremesso ou a morte de quem carrega |
+| `throw {speed, pitch_degrees, ticks}` | Lança na direção da mira, erguida por `pitch_degrees` (−45..85), a `speed` m/s (um valor). Voa sob gravidade até bater em algo ou passar `ticks` (até 600) |
+| `who: carried` | Os atores que o lançador carrega: para soltar (`release`) ou arremessar sem mirar neles |
+
+Regras do movimento:
+- Quem é carregado não se move por conta própria. Um status que trava tudo (`blocks.all`) não o
+  solta: ser carregado não é movimento do próprio ator.
+- Ao soltar, ou quando o arremesso bate ou acaba, o ator é posto no chão. No caso do carregado,
+  na frente de quem carregava, senão ao lado ou atrás. Um corpo morto não cai sozinho.
+- O `throw` com `who: targets` arremessa os alvos sem carregá-los antes.
+
+### Corpos que chamam atenção
+
+`corpses {sight, every_ticks}` no documento faz o corpo de cada ator morto emitir um estímulo de
+visão onde está, a cada `every_ticks`. Um NPC que o vê, com linha de visão, investiga o ponto.
+Carregado para trás de uma parede, ninguém o vê.
+
+### Demo
+
+`scripts/make_combat_bodies.py` gera `examples/program-combat-bodies.scene.json`, e
+`python3 scripts/show_demo.py bodies` roda a demo.
+
+- Deixado à vista, o corpo leva o guarda a investigar o ponto (memória `flash` na posição do corpo).
+- Carregado logo e largado atrás do muro, o guarda continua sem saber de nada.
+- O refém agarrado vivo vai sobre o jogador, atordoado, e é arremessado a 8 m.
+- O boneco é lançado 5 m sem ser carregado.
+
+## Veículos — Marco 33 (versão 29)
+
+Um veículo é qualquer meio de locomoção que não seja o próprio ator: montaria, carruagem, carro,
+barco, máquina de esteiras. Não existe um tipo por meio. É sempre um corpo com assentos, um jeito
+de ser guiado e, se quiser, uma rota.
+
+| Campo de `vehicles[]` | Conteúdo |
+|---|---|
+| `id` | Rótulo único |
+| `body` | `actor {entity}`: um ator (cavalo, criatura, carroça feita de ator), cujo referencial é a direção para onde olha (x à direita, y para cima, z à frente). `mechanics {body, forward}`: um corpo da mecânica (a parte de uma Assembly, como `carro.chassi`), cujo referencial é o do próprio corpo, e `forward` é o eixo em que anda |
+| `seats` | 1..16 assentos `{id, offset, driver, exit}`. O ocupante vai no `offset`, no referencial do veículo. `driver` guia o veículo. `exit` é onde sai (sem ele, sai 1,5 m para o lado do assento) |
+| `enter_range` | Distância para entrar, 0,5..20 m (padrão 3) |
+| `drive` | `steer {speed}` para atores: o corpo anda para onde o motorista pede, a até `speed` m/s, e olha para onde vai. `wheels {motors, steering, belts}` para a mecânica: veja abaixo |
+| `route` | `{points, throttle, arrive, loop, stop_distance, driverless}`: 2..64 pontos seguidos em ordem quando um NPC guia o veículo, ou ninguém, se `driverless` |
+
+Em `wheels`:
+- os `motors` (`{link, degrees_per_second}`) giram com o acelerador, pela ação `drive` dos Links
+  com motor;
+- as dobradiças de `steering` (`{link, max_degrees}`, o ângulo de giro máximo para a direita) viram
+  para a direção pedida;
+- as `belts` (`{body, speed, side}`) correm, e virar acelera o lado de fora (tanque, escavadeira).
+
+A entrada do motorista é uma direção no chão:
+- à frente (até 107° do eixo): acelera e vira as rodas para ela, até 45° de erro dando giro máximo;
+- atrás: dá ré, virando a traseira para ela.
+
+Sem ninguém guiando, as rodas freiam uma vez e seguram: o carro estacionado não desliza.
+
+### Entrar e sair
+
+| Forma | Efeito |
+|---|---|
+| Efeito `board {vehicle, seat}` | Cada alvo entra no veículo mais perto dentro do alcance que tenha assento livre. `vehicle` e `seat` restringem a escolha; sem eles, vale o primeiro assento livre na ordem |
+| Efeito `alight {}` | Cada alvo sai do veículo |
+| Operações `board {actor, vehicle, seat}` e `alight {actor}` | O mesmo pelo MCP, aplicado no tick seguinte e gravado no replay |
+| Operação `vehicles` | Veículos, posição, frente, velocidade, se alguém guia, próximo ponto da rota e ocupantes |
+
+Regras:
+- O ocupante não anda por conta própria. A cada tick ele vai até o assento, já descontando o
+  movimento do veículo naquele tick. Os colisores dele não tocam o veículo, nem as partes ligadas
+  a ele.
+- O motorista jogador guia com a própria entrada, a mesma do controle local ou do cliente em rede.
+- Um NPC na boleia segue a rota. Uma rota `driverless` anda vazia.
+- A rota freia enquanto um ator, que não seja do próprio veículo, ou outro veículo estiver a menos
+  de `stop_distance` à frente (num cone de 45°).
+- Quem morre sai do assento. Se o veículo morre ou some, todos saem.
+- Em rede, o dono sentado não é previsto pelo cliente: a velocidade enviada vira zero e o
+  movimento vem dos snapshots do veículo. Montaria, carroça e ocupantes viajam nos snapshots como
+  qualquer ator, e o carro viaja como corpo da mecânica.
+
+### Demo
+
+`scripts/make_vehicles.py` gera `examples/program-vehicles.scene.json`, e
+`python3 scripts/show_demo.py vehicles` roda a demo. Medido pelo MCP (release):
+
+| Teste | Resultado |
+|---|---|
+| Montar o cavalo (`montar` pega o veículo mais perto), 2 s para +z e 1 s para +x | 7 m/s, com o jogador na sela o tempo todo; ao descer, o jogador vai ao chão no `exit` |
+| Entrar no carro de longe | Recusado (fora do alcance) |
+| Carro: 3 s acelerando, depois virando para +x | 8,2 m/s; a direção chega a 30° e o carro vira de 0° para 87° em 4 s |
+| Carro: soltar o volante | Para em 2 s e fica parado |
+| Carroça: cocheiro e passageiro embarcam | Segue a rota de 4 pontos a 3 m/s e dá a volta |
+| Carroça: pedestre cruzando a pista | Para a 4 m dele e segue quando ele sai da frente |
+| Cliente em rede monta o cavalo pelo slot e anda 2 s | O host e o cliente desenham o cavalo no mesmo lugar, com o jogador a −0,1 m dele (o offset da sela) em todas as amostras |
+| Checkpoint com o carro andando e a carroça na rota | Continuar do checkpoint é idêntico |
+
+Para virar a roda, o motor de aceleração de uma junta precisa de inércia: com uma manga de 15 kg e
+10 cm, o giro não saía do lugar. Com 60 kg e 24 cm, a direção segue o comando com menos de 2° de erro.
 
 ## MCP
 

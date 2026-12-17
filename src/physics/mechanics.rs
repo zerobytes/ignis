@@ -254,6 +254,14 @@ impl Runtime {
 }
 
 impl Simulation {
+    /// The Rapier body of a live rigid mechanics body.
+    pub(crate) fn mechanics_handle(&self, id: &str) -> Option<RigidBodyHandle> {
+        self.mechanics
+            .bodies
+            .iter()
+            .find(|b| b.id == id && !b.remove)?
+            .handle
+    }
     /// Position, template tags and mass of a live mechanics body.
     pub(crate) fn mechanics_body(&self, id: &str) -> Option<(Vec3, Vec<String>, f32)> {
         let b = self.mechanics.bodies.iter().find(|b| b.id == id)?;
@@ -820,6 +828,10 @@ impl Simulation {
     /// Before the Rapier step.
     pub(crate) fn mechanics_before_step(&mut self) {
         if !self.mechanics.is_active() {
+            // Vehicle occupants never touch their vehicle.
+            if !self.programs.seats.is_empty() || self.mechanics.contact_filter.len() > 0 {
+                self.update_contact_filter();
+            }
             return;
         }
         self.apply_mechanics_actions();

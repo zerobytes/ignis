@@ -61,7 +61,7 @@ impl Preset {
                 return FOREST
                     .get_or_init(|| {
                         serde_json::from_str(include_str!(
-                            "../../assets/materials/moss/forest.recipe.json"
+                            "forest-moss.recipe.json"
                         ))
                         .expect("embedded forest moss recipe must be valid")
                     })

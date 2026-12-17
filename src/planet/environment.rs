@@ -23,12 +23,18 @@ pub struct Config {
     pub wind: Option<Wind>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prepared_groundcover: Option<String>,
+    /// Version 2: ecological populations grown from template props.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub populations: Vec<super::population::Population>,
 }
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Prop {
     #[serde(default,skip_serializing_if="Option::is_none")]
     pub render_package:Option<PlantPackage>,
+    /// A template is not placed itself; populations grow copies of it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub template: bool,
     pub scene: String,
     pub pose: Pose,
     pub clear_radius_meters: f64,
@@ -82,6 +88,8 @@ pub struct Wind {
 pub(super) struct Landmark {
     pub(super) anchor: Anchor,
     pub(super) meshes: meshes::Document,
+    /// The botanical recipe the resource was grown from, kept for preparation.
+    recipe: Option<crate::botany::Recipe>,
     normals: Vec<Arc<Vec<[f32; 3]>>>,
     grounding: Option<Grounding>,
 }
@@ -90,6 +98,7 @@ pub(crate) struct State {
     pub(super) landmarks: Vec<Landmark>,
     pub(super) groundcover: Option<Arc<super::groundcover::Baked>>,
     pub packages:Vec<Arc<crate::botany::representations::Pack>>,
+    populations: Vec<(super::residency::Anchor, super::population::Grown)>,
     wind: Option<Anchor>,
 }
 /// The world wind's field frame seen from one anchor.
@@ -236,12 +245,22 @@ impl State {
             ));
         }
         let config: Config = serde_json::from_value(raw).map_err(|e| invalid(e.to_string()))?;
-        if !(config.version == 1 && config.wind.is_none() || config.version == VERSION)
-            || config.props.len() > 16
+        if !(config.version == 1 && config.wind.is_none() && config.populations.is_empty()
+            || config.version == VERSION)
+            || config.props.iter().filter(|p| !p.template).count() > 16
+            || config.props.iter().filter(|p| p.template).count() > 64
+            || config.populations.len() > super::population::MAX_POPULATIONS
         {
             return Err(invalid(
-                "Environment requires version 3 (version 1 without wind) and at most16 landmark resources",
+                "Environment requires version 3 (version 1 without wind or populations), at most 8 populations, 16 landmark resources and 64 population templates",
             ));
+        }
+        let templates: Vec<bool> = config.props.iter().map(|p| p.template).collect();
+        for population in &config.populations {
+            population.validate(&templates)?;
+        }
+        if config.props.iter().any(|p| p.template && (p.ground_fit.is_some() || !p.groundcover_blockers.is_empty())) {
+            return Err(invalid("Template props cannot be ground-fitted or block groundcover"));
         }
         let wind = config
             .wind
@@ -255,6 +274,7 @@ impl State {
             .transpose()?;
         let mut landmarks = Vec::new();
         let mut packages=vec![];
+        let mut stale=vec![];
         for (index, prop) in config.props.iter().enumerate() {
             // Ground the authored local zero on the same triangles as the KCC,
             // not on the analytically sampled, potentially finer heightfield.
@@ -269,6 +289,8 @@ impl State {
             struct Resource {
                 version: u32,
                 meshes: meshes::Document,
+                #[serde(default)]
+                botany: Vec<crate::botany::Recipe>,
             }
             let resource: Resource = serde_json::from_reader(BufReader::with_capacity(
                 1024 * 1024,
@@ -279,6 +301,11 @@ impl State {
                 return Err(invalid("Unsupported landmark scene version"));
             }
             let mut meshes = resource.meshes;
+            // The recipe regrows levels: always offline, and at runtime only for
+            // a plant whose package is missing or no longer matches it.
+            let recipe = (resource.botany.len() == 1)
+                .then(|| resource.botany.into_iter().next())
+                .flatten();
             meshes.validate()?;
             if meshes
                 .assets
@@ -312,8 +339,27 @@ impl State {
                 .transpose()?;
             if require_cache && let Some(package)=&prop.render_package {
                 let mut bytes=vec![];
-                file(&root,&package.path,(crate::botany::representations::MAX_BYTES+32) as u64)?.take((crate::botany::representations::MAX_BYTES+33) as u64).read_to_end(&mut bytes).map_err(|e|invalid(e.to_string()))?;
-                packages.push(Arc::new(crate::botany::representations::Pack::decode(&bytes,&meshes)?));
+                let cached = file(&root,&package.path,(crate::botany::representations::MAX_BYTES+32) as u64)
+                    .and_then(|f| {
+                        f.take((crate::botany::representations::MAX_BYTES+33) as u64)
+                            .read_to_end(&mut bytes)
+                            .map_err(|e| invalid(e.to_string()))?;
+                        crate::botany::representations::Pack::decode(&bytes,&meshes)
+                    })
+                    // A package grown by an older generator no longer matches
+                    // its recipe.
+                    .and_then(|pack| match &recipe {
+                        Some(r) if pack.recipe_hash != crate::botany::representations::recipe_hash(r)? => {
+                            Err(invalid("Plant package grown by an older generator"))
+                        }
+                        _ => Ok(pack),
+                    });
+                match cached {
+                    Ok(pack)=>packages.push(Arc::new(pack)),
+                    // A plant carries its own images: a missing, older or
+                    // mismatched package is regrown from it below.
+                    Err(e)=>stale.push((index,e.message)),
+                }
             }
             let normals = meshes
                 .assets
@@ -335,9 +381,17 @@ impl State {
             landmarks.push(Landmark {
                 anchor,
                 meshes,
+                recipe,
                 normals,
                 grounding,
             });
+        }
+        if !stale.is_empty() {
+            packages.extend(regrow_packages(&root,&config,&landmarks,&stale,runtime)?);
+        }
+        if require_cache {
+            // Runtime keeps no recipe once its package exists.
+            for l in &mut landmarks {l.recipe=None;}
         }
         let blocked = config
             .props
@@ -356,12 +410,23 @@ impl State {
         } else {
             None
         };
+        // Offline package preparation does not need the grown plants.
+        let populations = if require_cache {
+            config
+                .populations
+                .iter()
+                .map(|p| super::population::grow(p, runtime))
+                .collect::<Result<Vec<_>>>()?
+        } else {
+            vec![]
+        };
         Ok(Arc::new(Self {
             config,
             landmarks,
             wind,
             groundcover,
             packages,
+            populations,
         }))
     }
     /// Largest grass bend the renderer can apply. The world wind may change
@@ -372,6 +437,18 @@ impl State {
             Some(w) if w.grass_response > 0. => crate::wind::grid::GRASS_BEND_LIMIT,
             _ => 0.,
         }
+    }
+    pub fn populations(&self) -> serde_json::Value {
+        serde_json::json!(
+            self.populations
+                .iter()
+                .map(|(_, g)| serde_json::json!({
+                    "plants": g.plants.len(),
+                    "candidate_sites": g.candidates,
+                    "per_species": g.per_species,
+                }))
+                .collect::<Vec<_>>()
+        )
     }
     pub fn grounding(&self) -> serde_json::Value {
         serde_json::json!(
@@ -396,6 +473,13 @@ impl State {
                 }
             })
             .fold(1., f32::min)
+            * self
+                .config
+                .populations
+                .iter()
+                .zip(&self.populations)
+                .map(|(p, (anchor, _))| super::population::grass_light(p, *anchor, unit) as f32)
+                .product::<f32>()
     }
     pub fn append_assets(
         &self,
@@ -408,7 +492,10 @@ impl State {
         }
     }
     pub fn append_instances(&self, current: Anchor, distance: f64, meshes: &mut meshes::Document) {
-        for p in &self.landmarks {
+        for (p, c) in self.landmarks.iter().zip(&self.config.props) {
+            if c.template {
+                continue;
+            }
             let origin = p.anchor.origin_in(current);
             // Resources remain resident; only finite-horizon instances are emitted.
             if origin.length() > distance + 512. {
@@ -424,6 +511,17 @@ impl State {
                     i
                 }));
         }
+        for (index, (population, (_, grown))) in
+            self.config.populations.iter().zip(&self.populations).enumerate()
+        {
+            let templates: Vec<&meshes::Document> = population
+                .species
+                .iter()
+                .flat_map(|s| std::iter::once(s.prop).chain(s.variants.iter().copied()))
+                .map(|prop| &self.landmarks[prop].meshes)
+                .collect();
+            super::population::append(index, population, grown, current, distance, &templates, meshes);
+        }
     }
     pub fn wind_frame(&self, anchor: Anchor) -> Option<WindFrame> {
         let origin = self.wind.as_ref()?;
@@ -435,17 +533,265 @@ impl State {
     }
 }
 
+/// Gust fronts across a stand of trees repeat every 64 of these, so the
+/// travelled distance wraps and stays precise in f32.
+const PLANT_GUST_METERS: f64 = 35.;
+/// Drag (m²/s², v|v|) past which a crown streamlines: the force a plant
+/// takes is d·k/(k+|d|), nearly v|v| in a breeze and levelling off in a
+/// gale (`PLANT_DRAG_KNEE` in scene.wgsl).
+const PLANT_DRAG_KNEE: f64 = 400.;
+/// Plant places wrap at this many metres: f32 keeps millimetres there.
+const PLANT_PLACE_METERS: f64 = 16384.;
+/// Cells per side of the plants' wind grid around the camera, and their
+/// spacing in metres: the stand the eye can tell apart.
+pub(crate) const PLANT_AIR_SIDE: usize = 16;
+pub(crate) const PLANT_AIR_METERS: f64 = 24.;
+/// Natural frequencies (Hz) the grid's springs are worked out at; a stem
+/// between them blends the two.
+pub(crate) const PLANT_AIR_HZ: [f64; 2] = [0.25, 0.8];
+/// Damping ratio of the springs: a push carries a stem a little past its
+/// new lean and a lull swings it back past rest.
+const PLANT_DAMPING: f64 = 0.18;
+/// Seconds the drag on the thin wood is smoothed over: shoots follow a
+/// gust, not each eddy too small to move a limb.
+const PLANT_DRAG_SECONDS: f64 = 0.3;
+/// Longest step the springs integrate in one go, and the gap after which
+/// they restart from the wind as it stands (a seek or a new scene).
+const PLANT_STEP_SECONDS: f64 = 1. / 120.;
+const PLANT_RESTART_SECONDS: f64 = 2.;
+/// The world wind as plants read it in the scene shader. `head` holds the
+/// mean wind ([x, z m/s, seconds, on]), steady: past the grid it drives
+/// every plant at once, so the eddies at one point must not shake them all, the gust fronts used past
+/// the grid ([direction x, z, travelled metres, 1 / wavelength]) and the
+/// grid's place ([corner x, z, spacing, cells per side]) and the render
+/// origin's place ([x, y, z, 0], wrapped every `PLANT_PLACE_METERS`). `cells` holds, per
+/// grid cell (x fastest), the drag the world wind exerts across the ground,
+/// v|v| smoothed a little, and that drag through a damped spring at each of
+/// `PLANT_AIR_HZ`: [drag x, z, spring 0 x, z], [spring 1 x, z, 0, 0].
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct PlantAir {
+    pub head: [[f32; 4]; 4],
+    pub cells: Vec<[f32; 4]>,
+}
+/// One ground cell's springs, kept from frame to frame while the cell is
+/// near the camera: real springs integrate the drag over time, so eddies
+/// faster than a stem's period barely move it.
+#[derive(Clone, Copy, Debug)]
+struct PlantCell {
+    drag: glam::DVec2,
+    springs: [(glam::DVec2, glam::DVec2); 2],
+    seen: f64,
+}
+/// The plants' springs around the camera, carried across frames.
+#[derive(Default, Debug)]
+pub(crate) struct PlantAirState {
+    time: Option<f64>,
+    cells: std::collections::HashMap<(i64, i64), PlantCell>,
+}
+impl PlantAirState {
+    /// Reconstruct the camera-local springs from the wind clock. An offline
+    /// frame must not inherit the previous seek, camera or game viewport.
+    /// Integrate only the recent restart interval, anchored to the shot time.
+    pub(crate) fn for_shot(
+        wind: &crate::wind::grid::Source,
+        camera: glam::Vec3,
+        elapsed: f64,
+    ) -> Option<Arc<PlantAir>> {
+        let mut state = Self::default();
+        let history = elapsed.min(PLANT_RESTART_SECONDS);
+        let mut source = wind.clone();
+        let steps = (history * 60.).ceil() as u32;
+        for i in (1..=steps).rev() {
+            source.time = wind.time - history * f64::from(i) / f64::from(steps);
+            state.step(&source, camera);
+        }
+        state.step(wind, camera)
+    }
+
+
+    pub(crate) fn step(&mut self, w: &crate::wind::grid::Source, camera: glam::Vec3) -> Option<std::sync::Arc<PlantAir>> {
+        let local = w.rotation.inverse();
+        let mean = local * w.field.mean();
+        let flat = glam::DVec2::new(mean.x, mean.z);
+        let speed = flat.length();
+        let dir = if speed > 1e-3 { flat / speed } else { glam::DVec2::X };
+        let travelled = (w.time * speed).rem_euclid(PLANT_GUST_METERS * 64.);
+        let dt = self.time.map_or(f64::INFINITY, |t| w.time - t);
+        if !(0. ..=PLANT_RESTART_SECONDS).contains(&dt) {
+            self.cells.clear();
+        }
+        self.time = Some(w.time);
+        // Plants are placed in world coordinates along the render axes: the
+        // render point plus where the render origin sits in the field. A
+        // render frame that travels with the eye then leaves every plant's
+        // place, phase and air cell where they are. Wrapped for f32.
+        let offset = local * w.origin;
+        let wrapped = offset - (offset / PLANT_PLACE_METERS).floor() * PLANT_PLACE_METERS;
+        let shift = offset - wrapped;
+        let eye = camera.as_dvec3() + offset;
+        let half = PLANT_AIR_SIDE as f64 * 0.5;
+        let first = glam::DVec2::new(
+            (eye.x / PLANT_AIR_METERS).floor() - half,
+            (eye.z / PLANT_AIR_METERS).floor() - half,
+        );
+        let snapshot = w.field.at_time(w.time);
+        let height = eye.y;
+        let steps = if dt.is_finite() { (dt / PLANT_STEP_SECONDS).ceil().max(1.) } else { 1. };
+        let h = if dt.is_finite() { dt / steps } else { 0. };
+        let smooth = if dt.is_finite() { 1. - (-dt / PLANT_DRAG_SECONDS).exp() } else { 1. };
+        let mut cells = Vec::with_capacity(PLANT_AIR_SIDE * PLANT_AIR_SIDE * 2);
+        for z in 0..PLANT_AIR_SIDE {
+            for x in 0..PLANT_AIR_SIDE {
+                let key = (first.x as i64 + x as i64, first.y as i64 + z as i64);
+                let p = glam::DVec3::new((key.0 as f64 + 0.5) * PLANT_AIR_METERS, height, (key.1 as f64 + 0.5) * PLANT_AIR_METERS);
+                let v = local * snapshot.sample(w.rotation * p);
+                let flat = glam::DVec2::new(v.x, v.z);
+                let drag = flat * flat.length();
+                let drag = drag * (PLANT_DRAG_KNEE / (PLANT_DRAG_KNEE + drag.length()));
+                let cell = self.cells.entry(key).or_insert(PlantCell { drag, springs: [(drag, glam::DVec2::ZERO); 2], seen: w.time });
+                cell.seen = w.time;
+                cell.drag += (drag - cell.drag) * smooth;
+                for (hz, (x, v)) in PLANT_AIR_HZ.iter().zip(cell.springs.iter_mut()) {
+                    let omega = std::f64::consts::TAU * hz;
+                    for _ in 0..steps as u32 {
+                        let a = (drag - *x) * (omega * omega) - *v * (2. * PLANT_DAMPING * omega);
+                        *v += a * h;
+                        *x += *v * h;
+                    }
+                }
+                let [(slow, _), (fast, _)] = cell.springs;
+                cells.push([cell.drag.x as f32, cell.drag.y as f32, slow.x as f32, slow.y as f32]);
+                cells.push([fast.x as f32, fast.y as f32, 0., 0.]);
+            }
+        }
+        let time = w.time;
+        self.cells.retain(|_, c| time - c.seen < PLANT_RESTART_SECONDS);
+        let corner = first * PLANT_AIR_METERS - glam::DVec2::new(shift.x, shift.z);
+        Some(std::sync::Arc::new(PlantAir {
+            head: [
+                [mean.x as f32, mean.z as f32, w.time.rem_euclid(3600.) as f32, 1.],
+                [dir.x as f32, dir.y as f32, travelled as f32, (1. / PLANT_GUST_METERS) as f32],
+                [corner.x as f32, corner.y as f32, PLANT_AIR_METERS as f32, PLANT_AIR_SIDE as f32],
+                [wrapped.x as f32, wrapped.y as f32, wrapped.z as f32, 0.],
+            ],
+            cells,
+        }))
+    }
+}
 /// Offline package preparation shares the exact grounding/renaming path used at
 /// runtime. It does not rebake the source tree or alter its growth/collision.
 pub(crate) fn prepare_plant_packages(root:&Path,path:&str,runtime:&runtime::Config)->Result<Vec<(String,crate::botany::representations::Pack)>> {
     let state=State::load_for_bake(root,path,runtime)?;let mut result=vec![];
-    for (index,(landmark,prop)) in state.landmarks.iter().zip(&state.config.props).enumerate(){
+    for (index,prop) in state.config.props.iter().enumerate(){
         if let Some(spec)=&prop.render_package {
-            let foliage=spec.foliage_assets.iter().map(|id|format!("prop{index}_{id}")).collect::<Vec<_>>();
-            for id in &foliage {landmark.meshes.asset(id)?;}
-            let pack=crate::botany::representations::compile_landmark(&format!("planet_prop{index}"),&landmark.meshes,&foliage)?;
-            result.push((spec.path.clone(),pack));
+            result.push((spec.path.clone(),landmark_package(&state.config,&state.landmarks,index,runtime)?));
         }
     }
     Ok(result)
+}
+
+/// Compile, in parallel, the packages that were missing or stale at load and
+/// store them where the environment names them, so the next load reads them.
+fn regrow_packages(
+    root: &Path,
+    config: &Config,
+    landmarks: &[Landmark],
+    stale: &[(usize, String)],
+    runtime: &runtime::Config,
+) -> Result<Vec<Arc<crate::botany::representations::Pack>>> {
+    let started = std::time::Instant::now();
+    let built = std::thread::scope(|scope| {
+        let jobs = stale
+            .iter()
+            .map(|(index, _)| {
+                scope.spawn(move || -> Result<(usize, crate::botany::representations::Pack)> {
+                    Ok((*index, landmark_package(config, landmarks, *index, runtime)?))
+                })
+            })
+            .collect::<Vec<_>>();
+        jobs.into_iter()
+            .map(|j| j.join().unwrap_or_else(|_| Err(invalid("Plant package build panicked"))))
+            .collect::<Result<Vec<_>>>()
+    })?;
+    let mut packs = vec![];
+    for (index, pack) in built {
+        let path = &config.props[index].render_package.as_ref().unwrap().path;
+        let relative = Path::new(path);
+        if !relative.components().all(|c| matches!(c, Component::Normal(_))) {
+            return Err(invalid("Environment resources require relative project paths"));
+        }
+        let destination = root.join(relative);
+        if let Some(parent) = destination.parent() {
+            fs::create_dir_all(parent).map_err(|e| invalid(e.to_string()))?;
+        }
+        fs::write(&destination, pack.encode()?).map_err(|e| invalid(e.to_string()))?;
+        packs.push(Arc::new(pack));
+    }
+    eprintln!(
+        "Plant packages regrown: {} in {:.1} s ({})",
+        stale.len(),
+        started.elapsed().as_secs_f64(),
+        stale.iter().map(|(i, why)| format!("prop{i}: {why}")).collect::<Vec<_>>().join("; ")
+    );
+    Ok(packs)
+}
+
+fn landmark_package(
+    config: &Config,
+    landmarks: &[Landmark],
+    index: usize,
+    runtime: &runtime::Config,
+) -> Result<crate::botany::representations::Pack> {
+    let (landmark, prop) = (&landmarks[index], &config.props[index]);
+    let spec = prop.render_package.as_ref().ok_or_else(|| invalid("Prop has no render package"))?;
+    let foliage = spec.foliage_assets.iter().map(|id| format!("prop{index}_{id}")).collect::<Vec<_>>();
+    for id in &foliage {
+        landmark.meshes.asset(id)?;
+    }
+    let prefix = format!("planet_prop{index}");
+    match &landmark.recipe {
+        Some(recipe) => generated_landmark(recipe, landmark, prop, runtime, &format!("prop{index}_"), &prefix),
+        None => crate::botany::representations::compile_landmark(&prefix, &landmark.meshes, &foliage),
+    }
+}
+
+/// A landmark grown from a botanical recipe gets the generator's own levels,
+/// renamed and ground-fitted exactly like the resource it stands for.
+fn generated_landmark(
+    recipe: &crate::botany::Recipe,
+    landmark: &Landmark,
+    prop: &Prop,
+    runtime: &runtime::Config,
+    rename: &str,
+    prefix: &str,
+) -> Result<crate::botany::representations::Pack> {
+    use crate::botany::{bake, moss_world, representations};
+    let place = |doc: &mut meshes::Document| -> Result<()> {
+        for a in &mut doc.assets {
+            a.id = format!("{rename}{}", a.id);
+        }
+        for i in &mut doc.instances {
+            i.id = format!("{rename}{}", i.id);
+            i.asset = format!("{rename}{}", i.asset);
+            i.position = [0.; 3];
+            i.rotation = [0., 0., 0., 1.];
+            i.scale = 1.;
+        }
+        doc.objects = Default::default();
+        if let Some(fit) = &prop.ground_fit {
+            fit_ground(doc, fit, runtime, landmark.anchor)?;
+        }
+        Ok(())
+    };
+    let mut full = bake::compile(recipe)?;
+    place(&mut full.document)?;
+    let moss = moss_world::prepared_layer(recipe).and_then(|(layer, placement)| {
+        let id = format!("{rename}{}_moss_layer", recipe.prefix);
+        let coat = landmark.meshes.asset(&id).ok()?;
+        (!coat.geometry.triangles.is_empty()).then(|| (coat.clone(), layer, placement.scale))
+    });
+    let mut pack =
+        representations::compile_placed(recipe, &landmark.meshes, &full, &place, Ok(moss))?;
+    pack.reprefix(prefix);
+    Ok(pack)
 }

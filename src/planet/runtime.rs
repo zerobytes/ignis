@@ -235,12 +235,13 @@ impl World {
         }
         // This first adapter only omits opaque terrain once it is indistinguishable
         // from the ACTUAL background, not merely once its material can be simplified.
+        // Directional shadows only darken terrain, which stays inside the
+        // certificate's [0, upper] radiance range, so they are admitted.
         let air=light.atmosphere.ok_or_else(||invalid("Planet residency needs an atmosphere/background coverage certificate; clear-air fallback is not integrated"))?;
         if air.density <= 0.
             || air.color_error <= 0.
             || air.edge_softness.is_some_and(|e| e.active())
             || air.layers.is_some()
-            || light.shadow.is_some()
             || light.environment.is_some_and(|e| e.intensity > 0.)
             || config.material.transmission > 0.
             || config
@@ -249,7 +250,7 @@ impl World {
                 .is_some_and(|r| r.f0 > 0. || r.metallic > 0.)
         {
             return Err(invalid(
-                "First planet residency adapter requires matching atmosphere/background (no layers), opaque diffuse terrain, no shadow or IBL; unsupported visibility is never silently clipped",
+                "First planet residency adapter requires matching atmosphere/background (no layers), opaque diffuse terrain, no IBL; unsupported visibility is never silently clipped",
             ));
         }
         let visual_radius = Self::atmospheric_radius(&config, light, air);
@@ -794,8 +795,8 @@ impl World {
         serde_json::json!({"active":true,"session_only":true,"pose":self.actor_pose,"position":position,"actor":self.config.actor,
             "diameter_meters":self.config.document.diameter_meters,"source_id":self.config.document.id,"source_revision":self.config.document.revision,
             "visual_radius_meters":self.visual_radius,"visual_tiles":self.visual.len(),"physical_tiles":self.physical.len(),
-            "environment":self.environment.as_ref().map(|e|&e.config),"landmark_grounding":self.environment.as_ref().map(|e|e.grounding()),"horizon":self.horizon,"coverage_mode":if self.horizon.is_some(){"finite_horizon"}else{"atmospheric_omission"},
-            "grass":self.grass.as_ref().map(|g|serde_json::json!({"config":g.config,"prepared_templates":g.prepared_templates,"exclusion":g.exclusion.as_ref().map(|b|b.inspect()),"resident_sites":g.pack.heights.len(),"root_cells":g.origin_cells,"native_botanical_sources":g.sources.len(),"template_triangles":g.templates.levels.iter().map(|l|l.vertices.len()/3).collect::<Vec<_>>(),"geometry_fade_meters":[super::grass::FADE_START,super::grass::FADE_END]})),
+            "environment":self.environment.as_ref().map(|e|&e.config),"landmark_grounding":self.environment.as_ref().map(|e|e.grounding()),"populations":self.environment.as_ref().map(|e|e.populations()),"horizon":self.horizon,"coverage_mode":if self.horizon.is_some(){"finite_horizon"}else{"atmospheric_omission"},
+            "grass":self.grass.as_ref().map(|g|serde_json::json!({"config":g.config,"prepared_templates":g.prepared_templates,"exclusion":g.exclusion.as_ref().map(|b|b.inspect()),"resident_sites":g.pack.heights.len(),"root_cells":g.origin_cells,"native_botanical_sources":g.sources.len(),"template_triangles":g.templates.levels.iter().map(|l|l.vertices.len()/3).collect::<Vec<_>>(),"geometry_fade_meters":g.config.fade()})),
             "last_prepare_ms":self.last_prepare_ms,
             "rebases":self.rebases,"tile_births":self.births,"tile_retirements":self.retirements,"actual_path_meters":self.distance,
             "angular_path_radians":self.angular_path,"distance_from_spawn_meters":self.config.document.radius()*unit.cross(self.initial_up).length().atan2(unit.dot(self.initial_up)),

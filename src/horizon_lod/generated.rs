@@ -41,6 +41,10 @@ pub struct Pack {
     /// choice, so a camera at a boundary does not flicker.
     pub hysteresis: f32,
     pub levels: Vec<Level>,
+    /// The single source asset as a Horizon cluster hierarchy: from the
+    /// first level on, the object is drawn by clusters each picking its own
+    /// detail on screen, instead of the level's assets.
+    pub clusters: Option<Arc<super::clusters::Dag>>,
 }
 
 impl Pack {
@@ -56,6 +60,15 @@ impl Pack {
             return Err(invalid(
                 "Generated LOD pack needs an owner, sources, 1..4 levels and hysteresis 0..0.5",
             ));
+        }
+        if let Some(d) = &self.clusters {
+            let vertices = self.source.first().map_or(0, |(_, g)| g.positions.len());
+            if self.source.len() != 1
+                || d.triangles.iter().flatten().any(|v| *v as usize >= vertices)
+                || d.clusters.iter().any(|c| (c.first as usize + c.count as usize) > d.triangles.len())
+            {
+                return Err(invalid("Generated LOD clusters need one source and valid triangles"));
+            }
         }
         let mut previous = 0.;
         for l in &self.levels {
@@ -90,6 +103,11 @@ impl Pack {
             "owner": self.owner,
             "source_assets": self.source.len(),
             "source_triangles": self.source_triangles,
+            "clusters": self.clusters.as_ref().map(|d| serde_json::json!({
+                "clusters": d.clusters.len(),
+                "levels": d.levels(),
+                "stored_triangles": d.triangles.len(),
+            })),
             "levels": self.levels.iter().map(|l| serde_json::json!({
                 "distance_m": l.distance_m,
                 "assets": l.assets.len(),
@@ -125,9 +143,25 @@ pub(crate) struct Selector {
     /// Catalog slot of each level asset, per pack and level.
     slots: Vec<Vec<Vec<usize>>>,
     groups: Vec<Group>,
+    /// Per group: world centre and inverse instance scale, so the per-frame
+    /// level choice reads one compact array.
+    centers: Vec<[f32; 4]>,
+    /// Per pack: switching distances and triangles per level.
+    ladders: Vec<(Vec<f32>, Vec<usize>, f32)>,
     prior: Vec<usize>,
+    /// Levels the current substituted frame was built with.
+    built: Vec<usize>,
+    /// Per source instance: its asset is a part some pack replaces.
+    owned: Vec<bool>,
+    /// Input draw count the groups were made over.
+    drawn: usize,
+    /// Input generation whose instances `source` holds.
+    seen_generation: Option<u64>,
     templates: Vec<crate::distant::selection::Draw>,
     pub frame: Option<Box<RenderFrame>>,
+    /// Objects drawn as their pack's cluster hierarchy this frame, with
+    /// `pack[0]` the pack index (`pack[1]` is 0).
+    pub clustered: Vec<crate::botany::representations::NearPlant>,
     pub stats: Stats,
 }
 
@@ -136,6 +170,7 @@ impl Selector {
     pub fn prepare(&mut self, input: &RenderFrame) -> Result<bool> {
         let started = std::time::Instant::now();
         self.stats = Stats::default();
+        self.clustered.clear();
         let packs = &input.mesh_lods.generated;
         if packs.is_empty()
             || input.selection.is_some()
@@ -156,7 +191,16 @@ impl Selector {
             || self.source.assets.iter().zip(&source.assets).any(|(a, b)| {
                 a.id != b.id || !Arc::ptr_eq(&a.geometry, &b.geometry) || a.material != b.material
             });
-        if catalog_changed || self.source.instances != source.instances {
+        let regroup = catalog_changed
+            || self.drawn != input.meshes.draws.len()
+            || (self.seen_generation != Some(input.meshes.generation)
+                && !meshes::follow_unowned(
+                    &mut self.source.instances,
+                    &source.instances,
+                    &self.owned,
+                ));
+        self.seen_generation = Some(input.meshes.generation);
+        if regroup {
             if catalog_changed {
                 self.packs = packs.clone();
                 self.doc = source.clone();
@@ -192,36 +236,57 @@ impl Selector {
         }
         let eye = Vec3::from(input.camera.position);
         let mut levels = vec![0usize; self.groups.len()];
-        for (gi, g) in self.groups.iter().enumerate() {
-            let p = &self.packs[g.pack];
-            let root = &source.instances[g.members[0]];
-            let center = Quat::from_array(root.rotation) * (Vec3::from(p.center) * root.scale)
-                + Vec3::from(root.position);
-            let d = center.distance(eye) / root.scale.abs().max(1e-6);
+        for (gi, (g, c)) in self.groups.iter().zip(&self.centers).enumerate() {
+            let (distances, triangles, hysteresis) = &self.ladders[g.pack];
+            let d = Vec3::new(c[0], c[1], c[2]).distance(eye) * c[3];
             let old = self.prior[gi];
-            let mut level = p.levels.iter().filter(|l| d >= l.distance_m).count();
+            let mut level = distances.iter().filter(|l| d >= **l).count();
             // Stay at the previous level until the camera is clearly past it.
-            let rising = level > old && d < p.levels[level - 1].distance_m * (1. + p.hysteresis);
-            let falling = level < old && d > p.levels[old - 1].distance_m * (1. - p.hysteresis);
+            let rising = level > old && d < distances[level - 1] * (1. + hysteresis);
+            let falling = level < old && d > distances[old - 1] * (1. - hysteresis);
             if rising || falling {
                 level = old;
             }
             self.prior[gi] = level;
             levels[gi] = level;
-            self.stats.objects += 1;
             if level > 0 {
                 self.stats.replaced += 1;
                 self.stats.per_level[level - 1] += 1;
-                self.stats.source_triangles += p.source_triangles;
-                self.stats.selected_triangles += p.levels[level - 1]
-                    .assets
-                    .iter()
-                    .map(|(a, _)| a.geometry.triangles.len())
-                    .sum::<usize>();
+                self.stats.source_triangles += triangles[0];
+                self.stats.selected_triangles += triangles[level];
             }
         }
+        self.stats.objects = self.groups.len();
+        for (g, &level) in self.groups.iter().zip(&levels) {
+            if level == 0 || self.packs[g.pack].clusters.is_none() {
+                continue;
+            }
+            let root = &source.instances[g.members[0]];
+            self.clustered.push(crate::botany::representations::NearPlant {
+                position_scale: [root.position[0], root.position[1], root.position[2], root.scale],
+                rotation: root.rotation,
+                tint: [root.color[0], root.color[1], root.color[2], 1.],
+                pack: [g.pack as u32, 0, 0, 0],
+            });
+        }
         if self.stats.replaced == 0 {
+            self.built.clear();
             return Ok(false);
+        }
+        // Same choices as the frame already built: only the view changes.
+        if !regroup
+            && levels == self.built
+            && let Some(frame) = self.frame.as_mut()
+        {
+            refresh(frame, input);
+            if frame.meshes.botanical_input_generation() != Some(input.meshes.generation) {
+                frame
+                    .meshes
+                    .set_botanical_instances(&self.doc, &self.templates, &input.meshes)?;
+                collapse_hidden(frame, &self.groups, &levels);
+            }
+            self.stats.cpu_ms = started.elapsed().as_secs_f64() * 1000.;
+            return Ok(true);
         }
         // Drop replaced members, then place each group's level at its pose.
         let mut hidden = vec![false; source.instances.len()];
@@ -290,52 +355,16 @@ impl Selector {
                 selection_mesh: None,
             })
         });
-        frame.camera = input.camera.clone();
-        frame.earthwork.clone_from(&input.earthwork);
-        frame.meshes.mist.inherit(&input.meshes.mist);
-        frame.meshes.wind.clone_from(&input.meshes.wind);
-        frame.light = input.light.clone();
-        frame.clip = input.clip;
-        frame.suppress_diagnostic_grid = input.suppress_diagnostic_grid;
-        frame.mesh_lods = input.mesh_lods.clone();
-        frame.mesh_lod_settings = input.mesh_lod_settings;
-        frame.distant_meshes = input.distant_meshes.clone();
-        frame.particles.samples.clone_from(&input.particles.samples);
-        frame
-            .particles
-            .materials
-            .clone_from(&input.particles.materials);
-        frame.particles.stats.clone_from(&input.particles.stats);
-        frame.boxes.clone_from(&input.boxes);
-        frame.player_primitives.clone_from(&input.player_primitives);
-        frame.vision_guides.clone_from(&input.vision_guides);
-        frame.hearing_guides.clone_from(&input.hearing_guides);
-        frame.noise_guides.clone_from(&input.noise_guides);
-        frame.route_guides.clone_from(&input.route_guides);
-        frame.truncated_navigation_paths = input.truncated_navigation_paths;
+        refresh(frame, input);
         if self.templates.is_empty() {
             self.templates = frame.meshes.prepare_botanical_catalog(&self.doc)?;
         }
         frame
             .meshes
             .set_botanical_instances(&self.doc, &self.templates, &input.meshes)?;
-        // Hidden members drawn from the unique stream keep their vertices
-        // there; collapse them so no trailing range is drawn by position.
-        for (g, &level) in self.groups.iter().zip(&levels) {
-            if level == 0 {
-                continue;
-            }
-            for r in &g.unique {
-                if let Some(vertices) = frame.meshes.vertices.get_mut(r.clone())
-                    && let Some(first) = vertices.first().map(|v| v.position)
-                {
-                    for v in vertices {
-                        v.position = first;
-                    }
-                }
-            }
-        }
+        collapse_hidden(frame, &self.groups, &levels);
         frame.resolve_automatic_depth();
+        self.built = levels;
         self.stats.cpu_ms = started.elapsed().as_secs_f64() * 1000.;
         Ok(true)
     }
@@ -346,7 +375,12 @@ impl Selector {
         let source = &self.source;
         let mut owners = BTreeMap::new();
         for (pi, p) in self.packs.iter().enumerate() {
-            if self.slots[pi].iter().all(Vec::is_empty) {
+            let empty = if p.clusters.is_some() {
+                !p.matches(source)
+            } else {
+                self.slots[pi].iter().all(Vec::is_empty)
+            };
+            if empty {
                 continue;
             }
             for (part, (id, _)) in p.source.iter().enumerate() {
@@ -360,6 +394,12 @@ impl Selector {
             .enumerate()
             .map(|(n, d)| (d.instance.as_str(), n))
             .collect();
+        self.owned = source
+            .instances
+            .iter()
+            .map(|i| owners.contains_key(i.asset.as_str()))
+            .collect();
+        self.drawn = input.meshes.draws.len();
         let mut found = BTreeMap::<(usize, [u32; 8]), (Vec<usize>, Vec<bool>)>::new();
         let mut excluded = std::collections::BTreeSet::new();
         for (n, i) in source.instances.iter().enumerate() {
@@ -418,5 +458,86 @@ impl Selector {
             self.prior = vec![0; groups.len()];
         }
         self.groups = groups;
+        self.ladders = self
+            .packs
+            .iter()
+            .map(|p| {
+                let mut triangles = vec![p.source_triangles];
+                triangles.extend(p.levels.iter().map(|l| {
+                    l.assets
+                        .iter()
+                        .map(|(a, _)| a.geometry.triangles.len())
+                        .sum::<usize>()
+                }));
+                (
+                    p.levels.iter().map(|l| l.distance_m).collect(),
+                    triangles,
+                    p.hysteresis,
+                )
+            })
+            .collect();
+        self.centers = self
+            .groups
+            .iter()
+            .map(|g| {
+                let p = &self.packs[g.pack];
+                let root = &source.instances[g.members[0]];
+                let center = Quat::from_array(root.rotation) * (Vec3::from(p.center) * root.scale)
+                    + Vec3::from(root.position);
+                [
+                    center.x,
+                    center.y,
+                    center.z,
+                    1. / root.scale.abs().max(1e-6),
+                ]
+            })
+            .collect();
+    }
+}
+
+/// Copies everything but the meshes from the scene's frame, plus the
+/// per-frame mesh inputs (wind, grass, horizon).
+fn refresh(frame: &mut RenderFrame, input: &RenderFrame) {
+    frame.meshes.follow_frame(&input.meshes);
+    frame.meshes.mist.inherit(&input.meshes.mist);
+    frame.camera = input.camera.clone();
+    frame.earthwork.clone_from(&input.earthwork);
+    frame.light = input.light.clone();
+    frame.clip = input.clip;
+    frame.suppress_diagnostic_grid = input.suppress_diagnostic_grid;
+    frame.mesh_lods = input.mesh_lods.clone();
+    frame.mesh_lod_settings = input.mesh_lod_settings;
+    frame.distant_meshes = input.distant_meshes.clone();
+    frame.particles.samples.clone_from(&input.particles.samples);
+    frame
+        .particles
+        .materials
+        .clone_from(&input.particles.materials);
+    frame.particles.stats.clone_from(&input.particles.stats);
+    frame.boxes.clone_from(&input.boxes);
+    frame.player_primitives.clone_from(&input.player_primitives);
+    frame.vision_guides.clone_from(&input.vision_guides);
+    frame.hearing_guides.clone_from(&input.hearing_guides);
+    frame.noise_guides.clone_from(&input.noise_guides);
+    frame.route_guides.clone_from(&input.route_guides);
+    frame.truncated_navigation_paths = input.truncated_navigation_paths;
+}
+
+/// Hidden members drawn from the unique stream keep their vertices there;
+/// collapse them so no trailing range is drawn by position.
+fn collapse_hidden(frame: &mut RenderFrame, groups: &[Group], levels: &[usize]) {
+    for (g, &level) in groups.iter().zip(levels) {
+        if level == 0 {
+            continue;
+        }
+        for r in &g.unique {
+            if let Some(vertices) = frame.meshes.vertices.get_mut(r.clone())
+                && let Some(first) = vertices.first().map(|v| v.position)
+            {
+                for v in vertices {
+                    v.position = first;
+                }
+            }
+        }
     }
 }

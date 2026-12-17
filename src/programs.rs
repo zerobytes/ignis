@@ -26,6 +26,7 @@ pub mod items;
 pub mod registry;
 pub mod senses;
 pub mod sources;
+pub mod vehicles;
 pub use automatic::{
     DataListener, ListenerActor, Mark, MarkShare, Reaction, ReactionOn, StatusRole,
 };
@@ -34,7 +35,8 @@ pub use senses::{
     Sound, Stimulus,
 };
 pub use sources::{
-    BarRequirement, Blocks, Defense, DefenseKind, Form, Heading, Loadout, Modifier, Motion, Mover,
+    BarRequirement, Blocks, Defense, DefenseKind, FactionChange, Flee, Form, Heading, Loadout,
+    Modifier, Motion, Mover,
     ObjectRef, ObjectSource, ParameterSet, Patch, PatchKind, PatchOp, PostureCost, Pulse, Requires,
     Source, Stacking, Status,
 };
@@ -43,7 +45,7 @@ pub use sources::{
 /// requirements and the status, dispel and displace effects. Version 3 adds
 /// stimuli, decision fields, cast movement, interruption, perception
 /// modifiers and player control slots.
-pub const VERSION: u16 = 22;
+pub const VERSION: u16 = 29;
 pub const SCENE_VERSION: u32 = 142;
 pub const MAX_PROGRAMS: usize = 64;
 pub const MAX_STAGES: usize = 16;
@@ -59,7 +61,9 @@ pub const MAX_RUNS: usize = 8192;
 pub const MAX_LIVE_PER_PROGRAM: usize = 2048;
 /// Stage firings per tick in the world; extra firings are dropped and counted.
 pub const MAX_FIRINGS_PER_TICK: usize = 4096;
-pub const MAX_TARGETS: usize = 32;
+/// Targets a query may pick (32 before version 24).
+pub const MAX_TARGETS: usize = 255;
+pub const MAX_TARGETS_V23: usize = 32;
 pub const EVENTS: usize = 1024;
 pub const MAX_PENDING: usize = 1024;
 pub const MAX_RANGE: f32 = 2000.;
@@ -141,6 +145,84 @@ pub struct Document {
     /// Version 13: presentation played on program events.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cues: Vec<cues::Cue>,
+    /// Version 26: threat tables: NPCs with automatic targeting pick the
+    /// actor that built the most threat on them (damage, and healing on
+    /// whoever they fight), and taunts force them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub threat: Option<ThreatRules>,
+    /// Version 27: rays of activations that say which tick their client was
+    /// showing hit the actors where they stood then, up to this far back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lag_compensation: Option<LagCompensation>,
+    /// Version 28: dead actors' bodies draw a look every `every_ticks`
+    /// (NPCs that see one investigate it); carried away, they stop.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub corpses: Option<CorpseRules>,
+    /// Version 29: vehicles, with seats, a drive and an optional route.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub vehicles: Vec<vehicles::Vehicle>,
+}
+/// How dead bodies are noticed.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct CorpseRules {
+    pub sight: senses::Sight,
+    /// 1..600 ticks between looks.
+    pub every_ticks: u32,
+}
+/// How far back the host rewinds actors for a client's shot.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct LagCompensation {
+    /// Ticks kept and rewound at most, 1..60 (12 at 60 Hz is 200 ms).
+    pub max_ticks: u16,
+}
+/// A ray that goes through what it hits while it has power left.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Penetration {
+    /// Areal density the ray goes through, kg/m² (density × thickness:
+    /// 10 cm of wood at 600 kg/m³ costs 60), 0..100000.
+    pub power: f32,
+    /// kg/m³ of what has no `density` (characters, static walls); 1000.
+    #[serde(default = "water_density")]
+    pub default_density: f32,
+    /// Hits delivered at most, 1..16.
+    #[serde(default = "eight")]
+    pub max_hits: u8,
+}
+fn water_density() -> f32 {
+    1000.
+}
+fn eight() -> u8 {
+    8
+}
+/// How threat is built and read.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ThreatRules {
+    /// NPC entities or NPC templates that pick by threat; every NPC with
+    /// automatic targeting when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub npcs: Vec<String>,
+    /// Threat per unit healed on an actor an NPC fights, split among those
+    /// NPCs (0..10).
+    #[serde(default = "half")]
+    pub healing: f64,
+    /// A new target needs this share more threat than the current one
+    /// (0.1: 110%), 0..10.
+    #[serde(default = "threat_margin")]
+    pub switch_margin: f32,
+    /// Influence attribute of the actor that multiplies the threat it
+    /// builds (a tank stance); 1 when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attribute: Option<String>,
+}
+fn half() -> f64 {
+    0.5
+}
+fn threat_margin() -> f32 {
+    0.1
 }
 impl Default for Document {
     fn default() -> Self {
@@ -162,6 +244,10 @@ impl Default for Document {
             inventories: vec![],
             structures: vec![],
             cues: vec![],
+            threat: None,
+            lag_compensation: None,
+            corpses: None,
+            vehicles: Vec::new(),
         }
     }
 }
@@ -216,9 +302,22 @@ pub struct Program {
     /// The event a `reaction` program answers (version 5).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reaction: Option<Reaction>,
+    /// Version 24: damage taken while charging or casting delays the release.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pushback: Option<Pushback>,
     /// Stages. Roots are the stages no other stage names in `next`; they fire on
     /// activation phases (`start`, `release`, `pulse`, `recast`).
     pub stages: Vec<Stage>,
+}
+
+/// Cast pushback: each damaging packet the caster takes while charging adds
+/// `ticks` to the time left (a hold loses that much charge), at most
+/// `max_ticks` per activation.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Pushback {
+    pub ticks: u32,
+    pub max_ticks: u32,
 }
 
 /// How the caster drives the program.
@@ -541,6 +640,18 @@ pub struct Filter {
     /// Version 18: only candidates carrying this entity component.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub component: Option<String>,
+    /// Version 24: only candidates whose facing angle to the caster is in
+    /// `[min, max]` degrees (0 the caster is in front of them, 180 behind:
+    /// `[120, 180]` reaches only backs).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub facing_degrees: Option<[f32; 2]>,
+    /// Version 24: only candidates whose vitality share is in `[min, max]`
+    /// (0..1; `[0, 0.2]` finds who can be executed).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub health: Option<[f32; 2]>,
+    /// Version 25: only the caster's own summons and tamed beasts.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub summoned_by_caster: bool,
 }
 impl Default for Filter {
     fn default() -> Self {
@@ -553,6 +664,9 @@ impl Default for Filter {
             dead: false,
             line_of_sight: false,
             component: None,
+            facing_degrees: None,
+            health: None,
+            summoned_by_caster: false,
         }
     }
 }
@@ -623,6 +737,9 @@ pub enum Carrier {
         /// Origin offset from the caster's centre (eyes, muzzle).
         #[serde(default)]
         offset: [f32; 3],
+        /// Version 27: goes through what it hits, one delivery per hit.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        penetration: Option<Penetration>,
     },
     /// A mechanics thrown body (point or rigid template), optionally on a rope.
     /// Its impacts are deliveries; its other events fire armed stages.
@@ -961,11 +1078,116 @@ pub enum Effect {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         value: Option<serde_json::Value>,
     },
+    /// Version 23: a wind emitter on the caster, on each target or at the
+    /// delivery point (a blower, a downwash, a shock wave, a smoke ring).
+    Wind(WindEffect),
+    /// Version 25: takes the targets' statuses carrying any of `tags` (at
+    /// most `max` per target, newest first) and gives them to the caster
+    /// with the time they had left (steal a buff).
+    Steal {
+        tags: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        max: Option<u8>,
+    },
+    /// Version 25: adds `change_ticks` to the time left on the targets'
+    /// cooldowns (negative shortens; a large negative resets) of these
+    /// programs, or of all of them when empty.
+    Cooldown {
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        programs: Vec<String>,
+        change_ticks: Value,
+    },
+    /// Version 25: NPC targets join the caster's side as its summons (they
+    /// take its faction and its orders); after `ticks`, or when the caster
+    /// dies, they go back to their own faction. Forever when absent; past
+    /// `limit` tamed by this program, the oldest go back first.
+    Tame {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ticks: Option<u32>,
+        #[serde(default)]
+        limit: u8,
+    },
+    /// Version 26: NPC targets must attack the caster for `ticks`, and the
+    /// caster's threat on them rises to the top of their table.
+    Taunt { ticks: u32 },
+    /// Version 29: each target gets into the nearest vehicle within its
+    /// enter range that has a free seat: `vehicle` and `seat` narrow it
+    /// down, else the first free seat in order.
+    Board {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        vehicle: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        seat: Option<String>,
+    },
+    /// Version 29: each target gets out of its vehicle.
+    Alight {},
     Custom {
         name: String,
         #[serde(default)]
         params: serde_json::Value,
     },
+}
+/// Where a wind effect's emitter sits.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum WindAttach {
+    /// At the delivery point, pointing along the delivery direction.
+    #[default]
+    Point,
+    /// On the caster, following it.
+    Caster,
+    /// On each target, following it.
+    Targets,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct WindEffect {
+    pub shape: crate::wind::emitters::Shape,
+    #[serde(default)]
+    pub attach: WindAttach,
+    /// Entity frame (caster or target): offset and direction (forward -Z).
+    #[serde(default)]
+    pub offset: [f64; 3],
+    #[serde(default = "wind_forward")]
+    pub direction: [f64; 3],
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration_seconds: Option<f64>,
+    #[serde(default = "wind_fade")]
+    pub fade_seconds: f64,
+}
+fn wind_forward() -> [f64; 3] {
+    [0., 0., -1.]
+}
+fn wind_fade() -> f64 {
+    0.25
+}
+impl WindEffect {
+    /// The emitter this effect starts, with `id` and `anchor`.
+    pub fn emitter(
+        &self,
+        id: String,
+        anchor: crate::wind::emitters::Anchor,
+    ) -> crate::wind::emitters::Emitter {
+        crate::wind::emitters::Emitter {
+            id,
+            shape: self.shape.clone(),
+            anchor,
+            duration_seconds: self.duration_seconds,
+            fade_seconds: self.fade_seconds,
+        }
+    }
+    pub fn validate(&self) -> Result<()> {
+        let anchor = match self.attach {
+            WindAttach::Point => crate::wind::emitters::Anchor::default(),
+            _ => crate::wind::emitters::Anchor::Entity {
+                entity: "check".into(),
+                socket: None,
+                offset: self.offset,
+                direction: self.direction,
+            },
+        };
+        self.emitter("check".into(), anchor).validate()
+    }
 }
 impl Effect {
     pub fn registered_name(&self) -> &str {
@@ -986,6 +1208,13 @@ impl Effect {
             Self::Give { .. } => "give",
             Self::Build { .. } => "build",
             Self::Component { .. } => "component",
+            Self::Wind(_) => "wind",
+            Self::Steal { .. } => "steal",
+            Self::Cooldown { .. } => "cooldown",
+            Self::Tame { .. } => "tame",
+            Self::Taunt { .. } => "taunt",
+            Self::Board { .. } => "board",
+            Self::Alight {} => "alight",
             Self::Custom { name, .. } => name,
         }
     }
@@ -1050,6 +1279,10 @@ pub enum Operation {
         /// The pointer ray (through the cursor) for `cursor` aims.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pointer: Option<aim::Ray>,
+        /// Version 27: the host tick the client was showing (lag
+        /// compensation rewinds the actors its rays hit to it).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        seen_tick: Option<u64>,
     },
     /// Update the aim inputs of an actor's live execution of a program (a held
     /// beam steered by the camera, a channel following the cursor). Stages
@@ -1145,6 +1378,21 @@ pub enum Operation {
     /// An actor's loadout now: granted programs with their source and origin,
     /// statuses and the patches in effect.
     Loadout { actor: String },
+    /// Version 26: an NPC's threat table, highest first, and who taunts it.
+    Threat { npc: String },
+    /// Version 29: an actor gets into a vehicle (the nearest in range when
+    /// absent) at a seat (the first free when absent); applied next tick.
+    Board {
+        actor: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        vehicle: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        seat: Option<String>,
+    },
+    /// Version 29: an actor gets out of its vehicle; applied next tick.
+    Alight { actor: String },
+    /// Version 29: vehicles, their seats and who sits in them.
+    Vehicles,
     /// A player control slot (1..10): press activates the slot's program, with
     /// the selection as target and the cursor (or the camera) as point and
     /// direction; `release` releases a held one. Recorded as the resolved
@@ -1471,6 +1719,94 @@ impl Document {
                 })
         })
     }
+    /// Version-24 combat readings: facing, health and speed values, angle
+    /// and health filters, over 32 targets, kill and death reactions,
+    /// defense arcs and cast pushback.
+    pub fn uses_v24(&self) -> bool {
+        let programs = serde_json::to_value(&self.programs).unwrap_or_default();
+        let statuses = serde_json::to_value(&self.statuses).unwrap_or_default();
+        crate::influence::value::json_uses_state(&programs)
+            || crate::influence::value::json_uses_state(&statuses)
+            || self
+                .statuses
+                .iter()
+                .any(|s| s.defense.as_ref().is_some_and(|d| d.arc_degrees.is_some()))
+            || self.programs.iter().any(|p| {
+                p.pushback.is_some()
+                    || matches!(
+                        p.reaction.as_ref().map(|r| &r.on),
+                        Some(ReactionOn::Killed { .. } | ReactionOn::Died { .. })
+                    )
+            })
+            || json_filters_v24(&programs)
+    }
+    /// Version-27 networked shooting: lag compensation, penetrating rays and
+    /// the penetration reading.
+    pub fn uses_v27(&self) -> bool {
+        let programs = serde_json::to_value(&self.programs).unwrap_or_default();
+        self.lag_compensation.is_some()
+            || crate::influence::value::json_uses_penetration(&programs)
+            || crate::influence::value::json_uses_penetration(
+                &serde_json::to_value(&self.statuses).unwrap_or_default(),
+            )
+            || self.programs.iter().flat_map(|p| &p.stages).any(|s| {
+                matches!(
+                    &s.carrier,
+                    Carrier::Ray {
+                        penetration: Some(_),
+                        ..
+                    }
+                )
+            })
+    }
+    /// Version-29 vehicles: vehicles, board and alight effects.
+    pub fn uses_v29(&self) -> bool {
+        vehicles::uses(self)
+            || self
+                .programs
+                .iter()
+                .flat_map(|p| &p.stages)
+                .flat_map(|s| &s.effects)
+                .any(|e| matches!(e, Effect::Board { .. } | Effect::Alight {}))
+    }
+    /// Version-28 bodies: carry and throw motions, the carried mover, corpse
+    /// rules.
+    pub fn uses_v28(&self) -> bool {
+        self.corpses.is_some()
+            || self
+                .programs
+                .iter()
+                .flat_map(|p| &p.stages)
+                .flat_map(|s| &s.effects)
+                .any(|e| {
+                    matches!(
+                        e,
+                        Effect::Displace {
+                            motion: Motion::Carry { .. } | Motion::Throw { .. },
+                            ..
+                        } | Effect::Displace {
+                            who: Mover::Carried,
+                            ..
+                        }
+                    )
+                })
+    }
+    /// Version-25 control: fear and faction statuses, steal, cooldown and
+    /// tame effects, the own-summons filter.
+    pub fn uses_v25(&self) -> bool {
+        self.statuses
+            .iter()
+            .any(|s| s.flee.is_some() || s.faction.is_some())
+            || self.programs.iter().flat_map(|p| &p.stages).any(|s| {
+                s.effects.iter().any(|e| {
+                    matches!(
+                        e,
+                        Effect::Steal { .. } | Effect::Cooldown { .. } | Effect::Tame { .. }
+                    )
+                })
+            })
+            || json_summoned_filter(&serde_json::to_value(&self.programs).unwrap_or_default())
+    }
     /// Version-18 entity components: query filters and the `component` effect.
     pub fn uses_components(&self) -> bool {
         self.programs.iter().flat_map(|p| &p.stages).any(|s| {
@@ -1624,11 +1960,42 @@ impl Document {
             || (self.version < 20 && self.items.iter().any(|i| i.world.is_some()))
             || (self.version < 21 && self.steers())
             || (self.version < 22 && self.statuses.iter().any(|s| s.kick.is_some()))
+            || (self.version < 23
+                && self
+                    .programs
+                    .iter()
+                    .flat_map(|p| &p.stages)
+                    .any(|s| s.effects.iter().any(|e| matches!(e, Effect::Wind(_)))))
+            || (self.version < 24 && self.uses_v24())
+            || (self.version < 25 && self.uses_v25())
+            || (self.version < 27 && self.uses_v27())
+            || (self.version < 28 && self.uses_v28())
+            || (self.version < 29 && self.uses_v29())
+            || self.corpses.as_ref().is_some_and(|c| {
+                !(1..=600).contains(&c.every_ticks)
+                    || Stimulus {
+                        sound: None,
+                        sight: Some(c.sight),
+                    }
+                    .validate()
+                    .is_err()
+            })
+            || self
+                .lag_compensation
+                .as_ref()
+                .is_some_and(|l| !(1..=60).contains(&l.max_ticks))
+            || (self.version < 26
+                && (self.threat.is_some()
+                    || self
+                        .programs
+                        .iter()
+                        .flat_map(|p| &p.stages)
+                        .any(|s| s.effects.iter().any(|e| matches!(e, Effect::Taunt { .. })))))
             || self.programs.len() > MAX_PROGRAMS
             || self.grants.len() > MAX_GRANTS
         {
             return Err(invalid(
-                "Programs version1..4 (sources, patches, statuses and their effects need 2; stimuli, decision, cast movement, interruption, perception and controls need 3; sweeps, multiple bodies, guidance and flight stimuli need 4; passives, reactions, marks, status filters and listeners need 5; curves, random, chance, distance and hit height values and body scatter need 6; combos, defenses and bar-zeroed reactions need 7; transfers and scatter values need 8; summons, traps and fixed bodies need 9; fields need 10; pull, swing, ride, release and gravity need 11; items, inventories, structures, consumes, give and build need 12; cues need 13; form colliders need 14; NPC use_program objectives need 15; aim sources and follow need 17; component filters and effects need 18; vision-blocking fields need 19; items with a world body need 20; steered rides need 21; view kicks need 22), programs<=64, grants<=1024",
+                "Programs version1..4 (sources, patches, statuses and their effects need 2; stimuli, decision, cast movement, interruption, perception and controls need 3; sweeps, multiple bodies, guidance and flight stimuli need 4; passives, reactions, marks, status filters and listeners need 5; curves, random, chance, distance and hit height values and body scatter need 6; combos, defenses and bar-zeroed reactions need 7; transfers and scatter values need 8; summons, traps and fixed bodies need 9; fields need 10; pull, swing, ride, release and gravity need 11; items, inventories, structures, consumes, give and build need 12; cues need 13; form colliders need 14; NPC use_program objectives need 15; aim sources and follow need 17; component filters and effects need 18; vision-blocking fields need 19; items with a world body need 20; steered rides need 21; view kicks need 22; wind effects need 23; facing, health and speed readings, angle and health filters, more than 32 targets, kill and death reactions, defense arcs and cast pushback need 24; fear, faction statuses, steal, cooldown and tame effects and the own-summons filter need 25; threat rules and taunts need 26; lag compensation, ray penetration and the penetration reading need 27; lag compensation keeps 1..60 ticks; carry and throw motions, the carried mover and corpse rules need 28; corpses look every 1..600 ticks; vehicles and the board and alight effects need 29), programs<=64, grants<=1024",
             ));
         }
         let mut ids = BTreeSet::new();
@@ -1652,10 +2019,28 @@ impl Document {
                 )));
             }
         }
+        if let Some(t) = &self.threat
+            && (t.npcs.len() > 64
+                || t.npcs.iter().any(|n| {
+                    !scene
+                        .entities
+                        .iter()
+                        .chain(&scene.npc_templates)
+                        .any(|e| e.id == *n && e.npc.is_some())
+                })
+                || !(t.healing.is_finite() && (0. ..=10.).contains(&t.healing))
+                || !(t.switch_margin.is_finite() && (0. ..=10.).contains(&t.switch_margin))
+                || t.attribute.as_ref().is_some_and(|a| !label(a)))
+        {
+            return Err(invalid(
+                "Threat: at most 64 known NPC entities or templates, healing0..10, switch_margin0..10, a label attribute",
+            ));
+        }
         sources::validate(self, scene)?;
         senses::validate(self, scene)?;
         fields::validate(self, scene)?;
         items::validate(self, scene)?;
+        vehicles::validate(self, scene)?;
         cues::validate(self, scene)?;
         automatic::validate(self)
     }
@@ -1735,6 +2120,13 @@ impl Program {
             return err(
                 "label ID, tags<=16, valid activation ticks, costs<=8, cooldowns<=3600000 ticks, charges1..32, depth1..32, live1..256, runs1..1024, range0..2000m, 1..16 stages",
             );
+        }
+        if let Some(pb) = self.pushback
+            && (!matches!(self.activation, Activation::Hold { .. } | Activation::Cast { .. })
+                || !(1..=TICKS).contains(&pb.ticks)
+                || !(pb.ticks..=TICKS).contains(&pb.max_ticks))
+        {
+            return err("pushback needs a hold or cast activation, ticks1.., max_ticks>=ticks");
         }
         if self.requires.bars.len() > 8
             || self.requires.bars.iter().any(|b| {
@@ -1838,7 +2230,13 @@ impl Program {
             if let Selector::Query { shape, filter, .. } = &s.select {
                 reg.shape(shape)?;
                 if !(1..=MAX_TARGETS as u8).contains(&filter.max_targets) {
-                    return err("query max_targets1..32");
+                    return err("query max_targets1..255");
+                }
+                let range_ok = |r: Option<[f32; 2]>, hi: f32| {
+                    r.is_none_or(|[a, b]| a.is_finite() && b.is_finite() && 0. <= a && a <= b && b <= hi)
+                };
+                if !range_ok(filter.facing_degrees, 180.) || !range_ok(filter.health, 1.) {
+                    return err("query facing_degrees within 0..180 and health within 0..1, min<=max");
                 }
             }
             reg.carrier(&s.carrier, scene)?;
@@ -1871,6 +2269,38 @@ impl Program {
             }
         }
         Ok(())
+    }
+}
+
+/// Whether a filter anywhere asks for the caster's own summons (version 25).
+fn json_summoned_filter(v: &serde_json::Value) -> bool {
+    match v {
+        serde_json::Value::Object(m) => {
+            m.get("filter")
+                .and_then(|f| f.get("summoned_by_caster"))
+                .is_some_and(|b| b == true)
+                || m.values().any(json_summoned_filter)
+        }
+        serde_json::Value::Array(a) => a.iter().any(json_summoned_filter),
+        _ => false,
+    }
+}
+
+/// Whether a filter anywhere (queries, volumes, sweeps) uses version 24.
+fn json_filters_v24(v: &serde_json::Value) -> bool {
+    match v {
+        serde_json::Value::Object(m) => {
+            m.get("filter").and_then(|f| f.as_object()).is_some_and(|f| {
+                f.contains_key("facing_degrees")
+                    || f.contains_key("health")
+                    || f
+                        .get("max_targets")
+                        .and_then(|n| n.as_u64())
+                        .is_some_and(|n| n as usize > MAX_TARGETS_V23)
+            }) || m.values().any(json_filters_v24)
+        }
+        serde_json::Value::Array(a) => a.iter().any(json_filters_v24),
+        _ => false,
     }
 }
 

@@ -20,8 +20,13 @@ pub(crate) struct AeroBody {
 }
 #[derive(Default)]
 pub(crate) struct Runtime {
-    /// The world wind; render frames share it with the GPU grid.
+    /// The world wind with this tick's emitters; render frames share it
+    /// with the GPU grid.
     pub field: std::sync::Arc<w::CompiledField>,
+    /// The authored field alone.
+    pub base: std::sync::Arc<w::CompiledField>,
+    /// Runtime emitters (saved, replayed and replicated).
+    pub emitters: w::emitters::State,
     pub bodies: Vec<AeroBody>,
     pub samples_per_substep: usize,
     kinematics: Vec<(RigidBodyHandle, Isometry<f32>, Isometry<f32>)>,
@@ -63,10 +68,11 @@ impl Simulation {
     }
     pub(crate) fn insert_aerodynamics(&mut self) {
         let document = &self.scene.wind;
+        let field =
+            std::sync::Arc::new(w::CompiledField::new(&document.field).expect("validated wind"));
         self.wind = Runtime {
-            field: std::sync::Arc::new(
-                w::CompiledField::new(&document.field).expect("validated wind"),
-            ),
+            base: field.clone(),
+            field,
             ..Default::default()
         };
         for config in &document.bodies {
@@ -258,7 +264,7 @@ impl Simulation {
         let loads:Vec<_>=self.wind.bodies.iter().map(|b|serde_json::json!({"instance":b.id,"force_newtons":b.force.to_array(),"torque_newton_meters":b.torque.to_array()})).collect();
         serde_json::json!({"tick":self.tick,"document":self.scene.wind,"bodies":self.wind_primaries(),
             "aerodynamic_loads_last_tick":(self.wind.load_tick==Some(self.tick)).then_some(loads),
-            "samples_per_substep":self.wind.samples_per_substep,"sample_work_per_tick":self.scene.wind.work(),
+            "samples_per_substep":self.wind.samples_per_substep,"emitters":self.wind.emitters.live,"max_emitters":w::emitters::MAX_EMITTERS,"sample_work_per_tick":self.scene.wind.work(),
             "aerodynamics":"passive_quasi_steady_thin_surfaces","fluid_feedback":false,"physics_precision":"f32","field_precision":"f64"})
     }
 }
@@ -348,4 +354,229 @@ pub(crate) fn validate_saved_handles(
         }
     }
     Ok(seen)
+}
+
+use w::emitters::{Anchor, Emitter, Ground, Live, MAX_EMITTERS, Shape};
+impl Simulation {
+    /// Starts (or replaces, by ID) a wind emitter at this tick.
+    pub(crate) fn emit_wind(&mut self, emitter: Emitter) -> Result<()> {
+        emitter.validate()?;
+        let (origin, direction, exclude) = self.wind_pose(&emitter.anchor).ok_or_else(|| {
+            invalid(format!(
+                "Wind emitter {}: its anchor entity (or socket) is not in the runtime world",
+                emitter.id
+            ))
+        })?;
+        let replace = self
+            .wind
+            .emitters
+            .live
+            .iter()
+            .position(|l| l.emitter.id == emitter.id);
+        if replace.is_none() && self.wind.emitters.live.len() >= MAX_EMITTERS {
+            return Err(invalid("A world holds at most 32 wind emitters"));
+        }
+        let mut live = Live {
+            emitter,
+            start_tick: self.tick,
+            stop_tick: None,
+            origin: origin.to_array(),
+            direction: direction.to_array(),
+            velocity: [0.; 3],
+            ground: None,
+        };
+        live.ground = self.wind_ground(&live, exclude.as_deref());
+        match replace {
+            Some(i) => self.wind.emitters.live[i] = live,
+            None => self.wind.emitters.live.push(live),
+        }
+        self.refresh_wind_field();
+        Ok(())
+    }
+    /// Fades out the emitter `id` (all of them for None); returns how many.
+    pub(crate) fn stop_wind(&mut self, id: Option<&str>) -> usize {
+        let mut count = 0;
+        for l in &mut self.wind.emitters.live {
+            if l.stop_tick.is_none() && id.is_none_or(|id| l.emitter.id == id) {
+                l.stop_tick = Some(self.tick);
+                count += 1;
+            }
+        }
+        if count > 0 {
+            self.refresh_wind_field();
+        }
+        count
+    }
+    /// Takes saved emitters over a simulation built from the same scene.
+    pub(crate) fn restore_wind_emitters(&mut self, state: w::emitters::State) -> Result<()> {
+        state.validate()?;
+        self.wind.emitters = state;
+        self.refresh_wind_field();
+        Ok(())
+    }
+    /// Once a tick, before the bodies feel the air: drops finished emitters
+    /// and moves the ones that follow their anchor.
+    pub(crate) fn update_wind_emitters(&mut self) {
+        if self.wind.emitters.live.is_empty() {
+            return;
+        }
+        let seconds = self.tick as f64 / 60.;
+        self.wind.emitters.live.retain(|l| !l.finished(seconds));
+        for i in 0..self.wind.emitters.live.len() {
+            let l = &self.wind.emitters.live[i];
+            if !l.follows() {
+                continue;
+            }
+            let anchor = l.emitter.anchor.clone();
+            match self.wind_pose(&anchor) {
+                Some((origin, direction, exclude)) => {
+                    let mut l = self.wind.emitters.live[i].clone();
+                    let velocity = (origin - DVec3::from_array(l.origin)) * 60.;
+                    l.velocity = velocity.to_array();
+                    l.origin = origin.to_array();
+                    l.direction = direction.to_array();
+                    l.ground = self.wind_ground(&l, exclude.as_deref());
+                    self.wind.emitters.live[i] = l;
+                }
+                // The anchor left the world: the emitter fades out in place.
+                None => {
+                    let l = &mut self.wind.emitters.live[i];
+                    l.velocity = [0.; 3];
+                    l.stop_tick.get_or_insert(self.tick);
+                }
+            }
+        }
+        self.refresh_wind_field();
+    }
+    fn refresh_wind_field(&mut self) {
+        self.wind.field = std::sync::Arc::new(
+            self.wind
+                .base
+                .with_emitters(self.wind.emitters.live.clone()),
+        );
+    }
+    /// An anchor's pose in field coordinates (the planet environment's wind
+    /// frame on a planet, scene coordinates elsewhere).
+    fn wind_pose(&self, anchor: &Anchor) -> Option<(DVec3, DVec3, Option<String>)> {
+        let (origin, direction, exclude) = self.wind_anchor(anchor)?;
+        Some(match self.wind_frame() {
+            Some((o, r)) => (o + r * origin, r * direction, exclude),
+            None => (origin, direction, exclude),
+        })
+    }
+    /// Field coordinates of the simulation frame on a planet.
+    fn wind_frame(&self) -> Option<(DVec3, DQuat)> {
+        let world = self.planet.as_ref()?;
+        let frame = world.environment.as_ref()?.wind_frame(world.anchor)?;
+        Some((frame.origin, frame.rotation))
+    }
+    /// Simulation position and unit direction of an anchor, and the entity
+    /// whose body a ground probe skips.
+    fn wind_anchor(&self, anchor: &Anchor) -> Option<(DVec3, DVec3, Option<String>)> {
+        match anchor {
+            Anchor::Point {
+                position,
+                direction,
+            } => Some((
+                DVec3::from_array(*position),
+                DVec3::from_array(*direction).normalize(),
+                None,
+            )),
+            Anchor::Entity {
+                entity,
+                socket,
+                offset,
+                direction,
+            } => {
+                let index = self.entity_index(entity)?;
+                if self
+                    .vitality
+                    .dead(self.actors.slot(index) as usize)
+                {
+                    return None;
+                }
+                let position = self.entity_position(entity)?.as_dvec3();
+                let rotation = match (self.npcs.get(entity), self.handles.get(entity)) {
+                    (Some(n), _) => DQuat::from_rotation_y(-f64::from(n.facing_degrees).to_radians()),
+                    (None, Some(h)) => {
+                        let q = self.bodies[*h].rotation().coords;
+                        DQuat::from_xyzw(
+                            f64::from(q[0]),
+                            f64::from(q[1]),
+                            f64::from(q[2]),
+                            f64::from(q[3]),
+                        )
+                        .normalize()
+                    }
+                    _ => DQuat::IDENTITY,
+                };
+                let mut local = DVec3::from_array(*offset);
+                if let Some(name) = socket {
+                    local += DVec3::from_array(
+                        self.mechanics.document.socket(entity, name)?.offset.map(f64::from),
+                    );
+                }
+                Some((
+                    position + rotation * local,
+                    (rotation * DVec3::from_array(*direction)).normalize(),
+                    Some(entity.clone()),
+                ))
+            }
+        }
+    }
+    /// Where a jet that spreads on surfaces meets fixed or kinematic ground.
+    fn wind_ground(&self, live: &Live, exclude: Option<&str>) -> Option<Ground> {
+        let Shape::Jet {
+            range,
+            ground: Some(_),
+            ..
+        } = &live.emitter.shape
+        else {
+            return None;
+        };
+        let skip = exclude.and_then(|e| self.handles.get(e).copied());
+        let bodies = &self.bodies;
+        let predicate = |_: ColliderHandle, c: &Collider| {
+            c.parent().is_none_or(|p| {
+                Some(p) != skip && bodies.get(p).is_none_or(|b| !b.is_dynamic())
+            })
+        };
+        let query = self.broad.as_query_pipeline(
+            self.narrow.query_dispatcher(),
+            &self.bodies,
+            &self.colliders,
+            QueryFilter::default()
+                .exclude_sensors()
+                .predicate(&predicate),
+        );
+        // The probe runs in the simulation frame; the result is stored in
+        // field coordinates like the emitter.
+        let frame = self.wind_frame();
+        let (from, along) = match frame {
+            Some((o, r)) => {
+                let inverse = r.inverse();
+                (
+                    inverse * (DVec3::from_array(live.origin) - o),
+                    inverse * DVec3::from_array(live.direction),
+                )
+            }
+            None => (DVec3::from_array(live.origin), DVec3::from_array(live.direction)),
+        };
+        let [x, y, z] = from.to_array().map(|v| v as f32);
+        let [dx, dy, dz] = along.to_array().map(|v| v as f32);
+        let ray = Ray::new(point![x, y, z], vector![dx, dy, dz]);
+        let (_, hit) = query.cast_ray_and_get_normal(&ray, *range as f32, true)?;
+        let point = from + along * f64::from(hit.time_of_impact);
+        let n = hit.normal;
+        let normal =
+            DVec3::new(f64::from(n.x), f64::from(n.y), f64::from(n.z)).normalize_or(DVec3::Y);
+        let (point, normal) = match frame {
+            Some((o, r)) => (o + r * point, r * normal),
+            None => (point, normal),
+        };
+        Some(Ground {
+            point: point.to_array(),
+            normal: normal.to_array(),
+        })
+    }
 }

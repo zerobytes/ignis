@@ -152,6 +152,7 @@ impl State {
                 selection_mesh: None,
             })
         });
+        frame.meshes.follow_frame(&source.meshes);
         frame.camera = source.camera.clone();
         frame.earthwork.clone_from(&source.earthwork);
         frame.meshes.mist.inherit(&source.meshes.mist);

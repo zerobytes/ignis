@@ -51,12 +51,12 @@ impl Service {
         let s = self.director.sequence.as_ref().unwrap();
         let camera = s.active(index).at(index);
         frame.meshes.dynamic_material_assets.clear();
-        self.engine
-            .update_view_frame(frame, &self.engine.scene.meshes, Some(&camera));
+        self.engine.update_view_frame(
+            frame,
+            &self.engine.scene.meshes,
+            Some((&camera, s.wind_offset(index))),
+        );
         frame.light = s.light.at(index, &frame.light);
-        if let Some(wind) = &mut frame.meshes.wind {
-            wind.time += s.wind_offset(index);
-        }
     }
 
     // A sequence can be reused across scene tabs. Check the current residence

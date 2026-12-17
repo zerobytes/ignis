@@ -46,6 +46,17 @@ impl Warm<'_> {
                 ))
             }),
         ];
+        // Plant representations: octahedral images, leaf copies and cluster
+        // hierarchies (also used by big static meshes).
+        jobs.push(Box::new(move || {
+            drop(super::plant_impostor::State::new(device, scene_format, scene_layout, depth_layout))
+        }));
+        jobs.push(Box::new(move || {
+            drop(super::plant_foliage::State::new(device, scene_format, scene_layout, depth_layout))
+        }));
+        jobs.push(Box::new(move || {
+            drop(super::plant_clusters::State::new(device, scene_format, scene_layout, depth_layout))
+        }));
         for variant in crate::surface_field::Variant::ALL {
             jobs.push(Box::new(move || {
                 drop(crate::surface_field::pipelines(

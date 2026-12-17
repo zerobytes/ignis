@@ -651,6 +651,8 @@ fn blade_point(
             (v * 0.5 * u.powf(*a) * (1. - u).powf(*c) / maximum, u)
         }
         Outline::Palmate { .. } => contour.unwrap().point(u, v),
+        // A needle shoot's outline is its silhouette band, for bounds only.
+        Outline::Needles { .. } => (v * 0.5, u),
     };
     let along = y.clamp(0., 1.);
     let f = pose.at(along);
@@ -1299,9 +1301,44 @@ fn tube(
     index: usize,
     recipe: &Recipe,
     joints: &[Joint],
+    detail: Option<Detail>,
 ) -> Result<()> {
     let source = &recipe.source;
-    let sides = super::root_sections::sides(pose, recipe);
+    // A plain round section within the tolerance needs only enough sides for
+    // its polygon to stay within it; shaped and surfaced wood keeps its own.
+    let plain = pose.wood_surface.is_none() && !super::root_sections::shaped(pose);
+    // Tubes meeting a junction keep the ring the junction stitches to.
+    let joined = joints.iter().any(|j| {
+        j.parent == index
+            || j.child == index
+            || j.incoming(index).is_some()
+            || j.peer.is_some_and(|(p, _)| p == index)
+            || j.root_ports.iter().any(|(p, _)| *p == index)
+    });
+    // A twig thinner than the tolerance with nothing growing from it is
+    // left out; the opening it leaves in its parent is smaller still.
+    if detail.is_some_and(|d| 2. * pose.radius <= d.tolerance)
+        && !joints.iter().any(|j| j.parent == index)
+        && pose.width == 0.
+    {
+        return Ok(());
+    }
+    // Rings along the axis may thin out either way: the junction rings are
+    // kept below.
+    let axial = detail.map(|d| d.tolerance).filter(|_| plain);
+    let tolerance = axial.filter(|_| !joined);
+    let sides = match tolerance {
+        Some(e) => {
+            let radius = pose.radius.max(1e-9);
+            let needed = if e >= radius {
+                3.
+            } else {
+                (std::f64::consts::PI / (1. - e / radius).acos()).ceil()
+            };
+            (needed as usize).clamp(3, super::root_sections::sides(pose, recipe))
+        }
+        None => super::root_sections::sides(pose, recipe),
+    };
     let steps = pose
         .wood_surface
         .as_ref()
@@ -1383,6 +1420,34 @@ fn tube(
     }
     coordinates.sort_by(f64::total_cmp);
     coordinates.dedup();
+    if let Some(e) = axial {
+        let required: Vec<bool> = coordinates
+            .iter()
+            .map(|u| {
+                *u == start
+                    || *u == end
+                    || windows.iter().any(|(a, c)| u == a || u == c)
+            })
+            .collect();
+        let axis: Vec<_> = coordinates
+            .iter()
+            .map(|&u| (pose.at(u).p, pose.radius_at(source, u)))
+            .collect();
+        let kept = within_tolerance(coordinates.len() - 1, |a, c, k| {
+            if required[k] {
+                return false;
+            }
+            let t = (coordinates[k] - coordinates[a]) / (coordinates[c] - coordinates[a]);
+            let (p, (ra, rb)) = axis[k];
+            let lerp = |x: f64, y: f64| x + (y - x) * t;
+            p.distance(axis[a].0.lerp(axis[c].0, t))
+                + (ra - lerp(axis[a].1.0, axis[c].1.0))
+                    .abs()
+                    .max((rb - lerp(axis[a].1.1, axis[c].1.1)).abs())
+                <= e
+        });
+        coordinates = kept.into_iter().map(|i| coordinates[i]).collect();
+    }
     let mut rings = vec![];
     for &u in &coordinates {
         let mut ring = vec![];
@@ -1698,11 +1763,20 @@ fn wood_coordinate(v: &Vertex, poses: &[Pose], recipe: &Recipe) -> [f32; 3] {
         ]
     }
 }
-fn lamina(b: &mut Builder, pose: &Pose, index: usize, recipe: &Recipe) -> Result<()> {
+fn lamina(
+    b: &mut Builder,
+    pose: &Pose,
+    index: usize,
+    recipe: &Recipe,
+    detail: Option<Detail>,
+) -> Result<()> {
     let organ = &recipe.source.organs[pose.source];
     let Shape::Blade { outline, .. } = &organ.shape else {
         unreachable!()
     };
+    if matches!(outline, Outline::Needles { .. }) {
+        return needles(b, pose, index, recipe, detail);
+    }
     let (nu, nv) = if matches!(outline, Outline::Palmate { .. }) {
         (4, 48)
     } else {
@@ -1716,32 +1790,126 @@ fn lamina(b: &mut Builder, pose: &Pose, index: usize, recipe: &Recipe) -> Result
         .edits
         .get(&organ.id)
         .and_then(|e| e.blade_surface.as_ref());
-    let mut layers = vec![];
-    for side in 0..2 {
-        let mut grid = vec![];
-        for i in 0..=nu {
-            let raw = i as f64 / nu as f64;
-            // A rounded beta tip has high curvature near its endpoints. Spend
-            // the existing sample budget there instead of leaving a long spike.
-            let u = if recipe.version >= 13
-                && matches!(outline, Outline::Strip { tip_power, .. } if *tip_power <= 0.5)
-            {
-                (1. - (std::f64::consts::PI * raw).cos()) * 0.5
-            } else {
-                raw
+    let u_at = |i: usize| {
+        let raw = i as f64 / nu as f64;
+        // A rounded beta tip has high curvature near its endpoints. Spend
+        // the existing sample budget there instead of leaving a long spike.
+        if recipe.version >= 13
+            && matches!(outline, Outline::Strip { tip_power, .. } if *tip_power <= 0.5)
+        {
+            (1. - (std::f64::consts::PI * raw).cos()) * 0.5
+        } else {
+            raw
+        }
+    };
+    let v_at = |i: usize, j: usize| {
+        if i == 0 || (i == nu && !matches!(outline, Outline::Palmate { .. })) {
+            0.
+        } else if j == nv && matches!(outline, Outline::Palmate { .. }) {
+            -1.
+        } else {
+            -1. + 2. * j as f64 / nv as f64
+        }
+    };
+    // At a requested tolerance the generator keeps only the authored rows and
+    // columns needed to stay within it, and a lamina thinner than the
+    // tolerance becomes one two-sided sheet on its mid-surface.
+    let tolerance = detail.map(|d| d.tolerance);
+    let sheet = tolerance.is_some_and(|e| 2. * pose.radius <= e);
+    // A leaf within a few tolerances of a point is drawn as one flat rhombus
+    // from base to tip through its widest row.
+    if let Some(e) = tolerance.filter(|_| sheet) {
+        let point = |i: usize, j: usize| {
+            blade_point(pose, organ, u_at(i), v_at(i, j), contour.as_ref(), surface)
+        };
+        let base = point(0, nv / 2).0;
+        let tip = point(nu, nv / 2).0;
+        let (widest, width) = (1..nu)
+            .map(|i| (i, point(i, 0).0.distance(point(i, nv).0)))
+            .fold((nu / 2, -1.), |a, b| if b.1 > a.1 { b } else { a });
+        let size = base.distance(tip).max(width);
+        if size <= RHOMBUS_LEAF * e {
+            // Far from the eye a crown reads by coverage, not by leaf count:
+            // keep a deterministic share of the small leaves and enlarge each
+            // kept one so the crown's leaf area is preserved.
+            let keep = (LEAF_KEEP * (size / e).powi(2)).clamp(1. / 16., 1.);
+            let draw = organ.id.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, c| {
+                (h ^ u64::from(c)).wrapping_mul(0x0100_0000_01b3)
+            });
+            let draw = ((draw >> 11) as f64) / ((1u64 << 53) as f64);
+            if draw >= keep {
+                return Ok(());
+            }
+            let grow = keep.sqrt().recip();
+            let middle = point(widest, nv / 2).0;
+            let mut corner = |i: usize, j: usize, name: &str| {
+                let (p, along) = point(i, j);
+                let p = middle + (p - middle) * grow;
+                b.vertex(
+                    index,
+                    pose,
+                    along,
+                    p,
+                    format!("{}:leaf:rhombus:{name}", organ.id),
+                    recipe,
+                )
             };
+            let a = corner(0, nv / 2, "base")?;
+            let l = corner(widest, 0, "left")?;
+            let t = corner(nu, nv / 2, "tip")?;
+            let r = corner(widest, nv, "right")?;
+            b.face(a, l, t, index)?;
+            b.face(a, t, r, index)?;
+            return Ok(());
+        }
+    }
+    let (rows, columns): (Vec<usize>, Vec<usize>) = if let Some(e) = tolerance {
+        let mid: Vec<Vec<DVec3>> = (0..=nu)
+            .map(|i| {
+                (0..=nv)
+                    .map(|j| {
+                        blade_point(pose, organ, u_at(i), v_at(i, j), contour.as_ref(), surface).0
+                    })
+                    .collect()
+            })
+            .collect();
+        // Both ends of a strip close to a point: keep a row with width.
+        let span = match detail.map_or(0, |d| d.flexible_segments) {
+            0 => nu,
+            n => nu.div_ceil(n).max(1),
+        };
+        let rows = within_tolerance(nu, |a, c, k| {
+            if (a == 0 && c == nu) || c - a > span {
+                return false;
+            }
+            let t = (u_at(k) - u_at(a)) / (u_at(c) - u_at(a));
+            (0..=nv).all(|j| mid[k][j].distance(mid[a][j].lerp(mid[c][j], t)) <= e)
+        });
+        let columns = within_tolerance(nv, |a, c, k| {
+            let t = (k - a) as f64 / (c - a) as f64;
+            (0..=nu).all(|i| mid[i][k].distance(mid[i][a].lerp(mid[i][c], t)) <= e)
+        });
+        (rows, columns)
+    } else {
+        ((0..=nu).collect(), (0..=nv).collect())
+    };
+    let mut layers = vec![];
+    for side in 0..if sheet { 1 } else { 2 } {
+        let mut grid = vec![];
+        for &i in &rows {
+            let u = u_at(i);
             let mut row = vec![];
-            for j in 0..=nv {
-                let v = if i == 0 || (i == nu && !matches!(outline, Outline::Palmate { .. })) {
-                    0.
-                } else if j == nv && matches!(outline, Outline::Palmate { .. }) {
-                    -1.
-                } else {
-                    -1. + 2. * j as f64 / nv as f64
-                };
+            for &j in &columns {
+                let v = v_at(i, j);
                 let (p, along) = blade_point(pose, organ, u, v, contour.as_ref(), surface);
                 let f = pose.at(along);
-                let offset = if side == 0 { 0.5 } else { -0.5 };
+                let offset = if sheet {
+                    0.
+                } else if side == 0 {
+                    0.5
+                } else {
+                    -0.5
+                };
                 let key = format!(
                     "{}:leaf:{side}:{:016x}:{:016x}",
                     organ.id,
@@ -1759,6 +1927,7 @@ fn lamina(b: &mut Builder, pose: &Pose, index: usize, recipe: &Recipe) -> Result
             }
             grid.push(row);
         }
+        let (nu, nv) = (rows.len() - 1, columns.len() - 1);
         for i in 0..nu {
             for j in 0..nv {
                 let [a, c, d, e] = [
@@ -1778,6 +1947,10 @@ fn lamina(b: &mut Builder, pose: &Pose, index: usize, recipe: &Recipe) -> Result
         }
         layers.push(grid);
     }
+    if sheet {
+        return Ok(());
+    }
+    let (nu, nv) = (rows.len() - 1, columns.len() - 1);
     let mut edge = |a: u32, c: u32, d: u32, e: u32| -> Result<()> {
         b.face(a, c, d, index)?;
         b.face(a, d, e, index)
@@ -1809,6 +1982,315 @@ fn lamina(b: &mut Builder, pose: &Pose, index: usize, recipe: &Recipe) -> Result
     }
     Ok(())
 }
+/// Kept needles per area-equivalent one: needles of a shoot overlap and
+/// a lone strip reads thinner than its area, so a coarse shoot keeps more.
+const NEEDLE_COVER: f64 = 1.5;
+/// Tufts tried for a cored needle shoot, sparsest first: needles per needle
+/// of its geometry (over the needles per fascicle, at least 1) and needle
+/// width in texels of its card.
+const NEEDLE_TUFTS: [(f64, f64); 6] = [(4., 1.5), (6., 2.), (8., 2.5), (12., 3.), (16., 3.5), (24., 4.5)];
+/// Needle shoots draw their card up to this many times the usual length on
+/// screen (see `FoliageCard::reach`).
+const NEEDLE_CARD_REACH: f32 = 4.;
+/// Fascicles of `pose`'s shoot, as (shoot fraction, needle index, direction).
+fn needle_directions(pose: &Pose, outline: &Outline) -> Vec<(f64, u32, DVec3)> {
+    let Outline::Needles {
+        per_fascicle,
+        spacing_m,
+        start,
+        angle_radians,
+        spread_radians,
+        ..
+    } = *outline
+    else {
+        return vec![];
+    };
+    let span = pose.length * (1. - start);
+    let count = ((span / spacing_m).floor() as usize).clamp(1, 4096);
+    let mut out = Vec::with_capacity(count * per_fascicle as usize);
+    for k in 0..count {
+        let u = start + (1. - start) * (k as f64 + 0.5) / count as f64;
+        let f = pose.at(u);
+        // Golden-angle phyllotaxis of fascicles around the shoot.
+        let around = k as f64 * 2.399_963_229_728_653;
+        // Needles near the tip stand closer to the shoot, as in a new candle.
+        let lean = angle_radians * (1. - 0.45 * ((u - start) / (1. - start)).powi(3));
+        for j in 0..per_fascicle {
+            let a = around
+                + if per_fascicle > 1 {
+                    spread_radians * (f64::from(j) / f64::from(per_fascicle - 1) - 0.5) * 2.
+                } else {
+                    0.
+                };
+            let side = f.n * a.cos() + f.b() * a.sin();
+            out.push((u, u32::from(j) + k as u32 * u32::from(per_fascicle), (f.t * lean.cos() + side * lean.sin()).normalize()));
+        }
+    }
+    out
+}
+
+/// Needles of a conifer shoot, each a thin two-sided tapered strip. Once
+/// thinner than the tolerance a strip is widened to it, and once short against
+/// it a deterministic share is kept, widened so the shoot's covered area is
+/// preserved.
+fn needles(
+    b: &mut Builder,
+    pose: &Pose,
+    index: usize,
+    recipe: &Recipe,
+    detail: Option<Detail>,
+) -> Result<()> {
+    let organ = &recipe.source.organs[pose.source];
+    let Shape::Blade { outline, .. } = &organ.shape else {
+        unreachable!()
+    };
+    let Outline::Needles { droop, core, start, angle_radians, .. } = *outline else {
+        unreachable!()
+    };
+    let length = pose.width;
+    let radius = pose.radius.max(1e-5);
+    let tolerance = detail.map(|d| d.tolerance);
+    let flat = tolerance.is_some_and(|e| 2. * radius <= e);
+    // A strip as wide as the tolerance stands for the needles it replaces:
+    // keep the share whose widened strips cover the same area.
+    let reach = length * angle_radians.sin() * core;
+    let cored = core > 0.;
+    // Up close every needle is its own blade, like a grass leaf: a toothed
+    // core there reads as a saw. Generated levels are seen from metres away,
+    // where a 2 mm needle is far under a pixel and vanishes, so they (and
+    // the far leaf cards built from them) keep the core, or the crown reads
+    // as bare branches.
+    let core = if tolerance.is_some() { core } else { 0. };
+    // A solid core already carries the shoot's mass; flat needles then
+    // only fringe it.
+    let fringe = if core > 0. { (1. - core).max(0.25) } else { 1. };
+    let keep = tolerance
+        .filter(|_| flat)
+        .map_or(1., |e| (NEEDLE_COVER * 2. * radius / e * fringe).clamp(1. / 32., 1.));
+    let widen = match tolerance.filter(|_| flat) {
+        Some(e) => (e / (2. * radius)).min(NEEDLE_COVER * fringe / keep),
+        None => 1.,
+    }
+    // In a cored species, widened needles read as broad leaves up close.
+    .min(if cored { 2. } else { f64::INFINITY });
+    if core > 0. {
+        needle_core(b, pose, index, recipe, tolerance, (length, start, angle_radians, droop, core))?;
+        // A smooth core is already as fine as the tolerance sees: its
+        // needles would only cost triangles.
+        if core_stations(pose, length, start, reach, tolerance) == 2 {
+            return Ok(());
+        }
+    }
+    for (u, j, dir) in needle_directions(pose, outline) {
+        if keep < 1. {
+            let draw = organ.id.bytes().chain(j.to_le_bytes()).fold(0xcbf2_9ce4_8422_2325u64, |h, c| {
+                (h ^ u64::from(c)).wrapping_mul(0x0100_0000_01b3)
+            });
+            if ((draw >> 11) as f64) / ((1u64 << 53) as f64) >= keep {
+                continue;
+            }
+        }
+        let base = pose.at(u).p;
+        // Sag toward the ground, strongest at the tip.
+        let sag = DVec3::NEG_Y * (droop * length);
+        let point = |s: f64| base + dir * (length * s) + sag * (s * s);
+        let tangent = |s: f64| (dir * length + sag * (2. * s)).normalize();
+        // A needle is a two-sided tapered strip. Strips turn by fascicle
+        // around their own axis so a shoot reads full from every side.
+        let t = tangent(0.5);
+        let (s0, s1) = (bake_side(t), t.cross(bake_side(t)));
+        let turn = f64::from(j) * 2.399_963_229_728_653;
+        let side = s0 * turn.cos() + s1 * turn.sin();
+        let key = |ring: usize, k: usize| format!("{}:needle:{j}:{ring}:{k}", organ.id);
+        let w = radius * widen;
+        let tip = b.vertex(index, pose, u, point(1.), key(9, 0), recipe)?;
+        let mut v = [0u32; 4];
+        for (n, (s, sign)) in [(0., -1.), (0., 1.), (0.55, 1.), (0.55, -1.)].into_iter().enumerate() {
+            let taper = 1. - 0.4 * s;
+            v[n] = b.vertex(index, pose, u, point(s) + side * (sign * w * taper), key(n, 1), recipe)?;
+        }
+        b.face(v[0], v[1], v[2], index)?;
+        b.face(v[0], v[2], v[3], index)?;
+        b.face(v[3], v[2], tip, index)?;
+    }
+    Ok(())
+}
+/// Stations of a needle core along its shoot: teeth one needle long, or
+/// coarser once the tolerance passes them.
+fn core_stations(pose: &Pose, length: f64, start: f64, reach: f64, tolerance: Option<f64>) -> usize {
+    // Teeth deeper than the tolerance only; a coarser core is one smooth strip.
+    if tolerance.is_some_and(|e| e >= 0.55 * reach) {
+        return 2;
+    }
+    // Teeth overlap like the needles of a real shoot (several per length).
+    let period = tolerance.map_or(0.8 * length, |e| (0.8 * length).max(2. * e));
+    let teeth = ((pose.length * (1. - start) / period).ceil() as usize).clamp(1, 512);
+    2 * teeth + 1
+}
+/// Solid toothed foliage along a needle shoot: two crossed strips whose
+/// edges sweep forward like the needles and alternate full and inner reach.
+fn needle_core(
+    b: &mut Builder,
+    pose: &Pose,
+    index: usize,
+    recipe: &Recipe,
+    tolerance: Option<f64>,
+    (length, start, angle, droop, core): (f64, f64, f64, f64, f64),
+) -> Result<()> {
+    let organ = &recipe.source.organs[pose.source];
+    let reach = length * angle.sin() * core;
+    let stations = core_stations(pose, length, start, reach, tolerance);
+    let ahead = length * angle.cos() * 0.5;
+    let frame = |i: usize| {
+        let s = i as f64 / (stations - 1) as f64;
+        let u = start + (1. - start) * s;
+        (s, u, pose.at(u))
+    };
+    let sides = |f: &Frame| [f.n, -f.n, f.b(), -f.b()];
+    if stations == 2 {
+        // Coarse: two crossed smooth strips, tapering to the tip. Once the
+        // tolerance passes the core's reach, a deterministic share of shoots
+        // stays, widened to keep the covered area.
+        let keep = tolerance.map_or(1., |e| (0.4 * reach / e).clamp(1. / 16., 1.));
+        if keep < 1. {
+            let draw = organ.id.bytes().fold(0x9e37_79b9_7f4a_7c15u64, |h, c| {
+                (h ^ u64::from(c)).wrapping_mul(0x0100_0000_01b3)
+            });
+            if ((draw >> 11) as f64) / ((1u64 << 53) as f64) >= keep {
+                return Ok(());
+            }
+        }
+        let reach = reach / keep;
+        let mut rings = [[0u32; 4]; 2];
+        for (i, ring) in rings.iter_mut().enumerate() {
+            let (s, u, f) = frame(i);
+            let h = reach * 0.75 * (1. - 0.7 * s);
+            let at = f.p + f.t * ahead * 0.75 * (1. - s) + DVec3::NEG_Y * (droop * length * 0.75);
+            for (k, side) in sides(&f).into_iter().enumerate() {
+                ring[k] = b.vertex(index, pose, u, at + side * h, format!("{}:core:{i}:{k}", organ.id), recipe)?;
+            }
+        }
+        for (a, c) in [(0, 1), (2, 3)] {
+            b.face(rings[0][a], rings[0][c], rings[1][c], index)?;
+            b.face(rings[0][a], rings[1][c], rings[1][a], index)?;
+        }
+        return Ok(());
+    }
+    // Fine: serrated crossed strips. A solid band along the shoot carries its
+    // mass (a real shoot is an opaque bottle brush), and each tooth is one
+    // triangle from the band's edge to a forward-swept tip.
+    let mut valley: Option<(u32, [u32; 4])> = None;
+    let mut tips: Option<[u32; 4]> = None;
+    for i in 0..stations {
+        let (s, u, f) = frame(i);
+        if i % 2 == 0 {
+            let at = b.vertex(index, pose, u, f.p, format!("{}:core:{i}:c", organ.id), recipe)?;
+            let band = reach * 0.5 * (1. - 0.7 * s.powi(3));
+            let mut edge = [0u32; 4];
+            for (k, side) in sides(&f).into_iter().enumerate() {
+                edge[k] = b.vertex(index, pose, u, f.p + side * band, format!("{}:core:{i}:e{k}", organ.id), recipe)?;
+            }
+            if let (Some((prev, prev_edge)), Some(tip)) = (valley, tips.take()) {
+                for k in 0..4 {
+                    b.face(prev, prev_edge[k], edge[k], index)?;
+                    b.face(prev, edge[k], at, index)?;
+                    b.face(prev_edge[k], tip[k], edge[k], index)?;
+                }
+            }
+            valley = Some((at, edge));
+        } else {
+            let h = reach * (1. - 0.7 * s.powi(3));
+            let at = f.p + f.t * ahead * (1. - s) + DVec3::NEG_Y * (droop * length);
+            let mut tip = [0u32; 4];
+            for (k, side) in sides(&f).into_iter().enumerate() {
+                tip[k] = b.vertex(index, pose, u, at + side * h, format!("{}:core:{i}:{k}", organ.id), recipe)?;
+            }
+            tips = Some(tip);
+        }
+    }
+    Ok(())
+}
+/// Coarse foliage masses: once cored shoots are smooth strips, the shoots
+/// of one branch also share a solid puff filling their spread, so the crown
+/// reads as clumped masses instead of scattered dots.
+fn foliage_puffs(b: &mut Builder, poses: &[Pose], recipe: &Recipe, tolerance: f64) -> Result<()> {
+    let mut groups: std::collections::BTreeMap<usize, (usize, DVec3, DVec3)> = Default::default();
+    for (i, p) in poses.iter().enumerate() {
+        let Some(parent) = p.parent else { continue };
+        let Shape::Blade { outline: Outline::Needles { core, angle_radians, .. }, .. } =
+            &recipe.source.organs[p.source].shape
+        else {
+            continue;
+        };
+        let reach = p.width * angle_radians.sin() * core;
+        if *core <= 0. {
+            continue;
+        }
+        let g = groups.entry(parent).or_insert((i, DVec3::splat(f64::MAX), DVec3::splat(f64::MIN)));
+        for f in &p.samples {
+            g.1 = g.1.min(f.p - DVec3::splat(reach));
+            g.2 = g.2.max(f.p + DVec3::splat(reach));
+        }
+    }
+    // A jittered octahedron: eight faces, smooth normals pointing outward.
+    const AXES: [DVec3; 6] = [DVec3::X, DVec3::NEG_X, DVec3::Y, DVec3::NEG_Y, DVec3::Z, DVec3::NEG_Z];
+    const FACES: [[usize; 3]; 8] =
+        [[0, 2, 4], [2, 1, 4], [1, 3, 4], [3, 0, 4], [2, 0, 5], [1, 2, 5], [3, 1, 5], [0, 3, 5]];
+    for (_, (i, lo, hi)) in groups {
+        let pose = &poses[i];
+        let organ = &recipe.source.organs[pose.source];
+        let center = (lo + hi) * 0.5;
+        // Shoots fill their box loosely; the puff sits inside it. Where the
+        // shoots still show their teeth it stays deeper inside, a dark core
+        // the eye does not see through.
+        let reach = match &organ.shape {
+            Shape::Blade { outline: Outline::Needles { core, angle_radians, .. }, .. } => {
+                pose.width * angle_radians.sin() * core
+            }
+            _ => 0.,
+        };
+        // Where the shoots still show their teeth (near levels) the needles
+        // themselves carry the mass: a solid puff would read as a faceted
+        // stone among them.
+        if tolerance < 0.55 * reach {
+            continue;
+        }
+        let share = 0.7;
+        let half = ((hi - lo) * 0.5 * share).max(DVec3::splat(tolerance * 0.5));
+        let seed = organ.id.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, c| {
+            (h ^ u64::from(c)).wrapping_mul(0x0100_0000_01b3)
+        });
+        let mut v = [0u32; 6];
+        for (k, axis) in AXES.iter().enumerate() {
+            let jitter = 0.8 + 0.4 * (((seed >> (k * 8)) & 0xff) as f64 / 255.);
+            let point = center + *axis * half * jitter;
+            v[k] = b.vertex(i, pose, 0.5, point, format!("{}:puff:{k}", organ.id), recipe)?;
+        }
+        for [a, c, d] in FACES {
+            b.face(v[a], v[c], v[d], i)?;
+        }
+    }
+    Ok(())
+}
+fn bake_side(t: DVec3) -> DVec3 {
+    let reference = if t.y.abs() < 0.9 { DVec3::Y } else { DVec3::X };
+    t.cross(reference).normalize()
+}
+/// Greedy subset of the samples `0..=last`: from each kept sample, reach the
+/// farthest one such that every skipped sample `k` passes `fits(a, c, k)`.
+fn within_tolerance(last: usize, fits: impl Fn(usize, usize, usize) -> bool) -> Vec<usize> {
+    let mut kept = vec![0];
+    let mut a = 0;
+    while a < last {
+        let mut c = a + 1;
+        while c < last && (a + 1..c + 1).all(|k| fits(a, c + 1, k)) {
+            c += 1;
+        }
+        kept.push(c);
+        a = c;
+    }
+    kept
+}
 fn bundle_skin(
     b: &mut Builder,
     skin: &super::wood_bundle::Skin,
@@ -1837,7 +2319,60 @@ fn bundle_skin(
     Ok(())
 }
 
+/// Share of leaves kept when a leaf is as large as the tolerance; smaller
+/// leaves keep fewer, in proportion to their area.
+const LEAF_KEEP: f64 = 2.;
+/// Junctions of branches thinner than this many tolerances are not stitched
+/// in a coarse level.
+const LOOSE_JOINT: f64 = 2.;
+/// A leaf no longer than this many tolerances is drawn as one rhombus.
+const RHOMBUS_LEAF: f64 = 6.;
+/// A geometric tolerance for a coarser representation baked by the same
+/// generator from the same curves: every surface stays within `tolerance`
+/// metres of the authored one, sampled from the authored grid.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Detail {
+    pub tolerance: f64,
+    /// Segments a blade keeps along its length whatever its rest shape:
+    /// grass bends at draw time (wind, gusts), so a nearly straight blade
+    /// simplified to two segments would show its joints. 0 for none.
+    pub flexible_segments: usize,
+}
+impl Detail {
+    /// The recipe's own resolution controls raised to this tolerance: the
+    /// wood skin's meshing error and cell, and the moss cushions' mesh edge.
+    /// Pair it with `compile_with(.., Some(self))` for blades and plain axes,
+    /// and with `compile_static_moss` for world moss on the coarser wood.
+    pub fn recipe(&self, recipe: &Recipe) -> Recipe {
+        let mut r = recipe.clone();
+        let e = self.tolerance;
+        if let Some(c) = r.settings.cable_network.as_mut() {
+            c.error_m = c.error_m.max(e);
+            c.cell_m = c.cell_m.max(8. * e);
+            // Section structure finer than the level resolves is smoothed out,
+            // so the cords still coarsen instead of refusing the level.
+            c.wavelength_m = c.wavelength_m.max(4. * c.cell_m);
+        }
+        if let Some(relief) = r
+            .settings
+            .moss_layer
+            .as_mut()
+            .and_then(|m| m.relief.as_mut())
+        {
+            relief.mesh_edge_m = relief.mesh_edge_m.max(8. * e);
+        }
+        r
+    }
+}
 pub fn compile(recipe: &Recipe) -> Result<Compiled> {
+    compile_with(recipe, None)
+}
+pub fn compile_with(recipe: &Recipe, detail: Option<Detail>) -> Result<Compiled> {
+    if detail.is_some_and(|d| !d.tolerance.is_finite() || d.tolerance < 0.) {
+        return Err(invalid(
+            "Botanical detail tolerance must be finite and non-negative",
+        ));
+    }
     let poses = poses(recipe)?;
     let age = super::development::state(recipe)?;
     let estimated = poses
@@ -1862,6 +2397,13 @@ pub fn compile(recipe: &Recipe) -> Result<Compiled> {
                     }
                 ) {
                     386
+                } else if let Shape::Blade {
+                    outline: outline @ Outline::Needles { .. },
+                    ..
+                } = &recipe.source.organs[p.source].shape
+                {
+                    // No needle core at full detail: each needle is its own blade.
+                    needle_directions(p, outline).len() * 5
                 } else {
                     (recipe.settings.blade_samples as usize - 1)
                         * (recipe.settings.blade_columns as usize + 1)
@@ -1876,20 +2418,31 @@ pub fn compile(recipe: &Recipe) -> Result<Compiled> {
     }
     let skin = super::wood_bundle::Skin::new(&poses, recipe)?;
     let surface = super::surface::build(recipe, &poses, skin.as_ref())?;
-    let joints = if skin.is_some() && !recipe.settings.cable_network.as_ref().is_some_and(|cfg|cfg.analytic_crown) {
+    let mut joints = if skin.is_some() && !recipe.settings.cable_network.as_ref().is_some_and(|cfg|cfg.analytic_crown) {
         vec![]
     } else {
         junctions(&poses, recipe, skin.as_ref())?
     };
+    // At a coarse tolerance a thin branch's junction is smaller than the error
+    // allowed: draw it as a plain tube entering its parent, so both tubes can
+    // coarsen instead of keeping every ring the junction stitched to.
+    if let Some(d) = detail {
+        joints.retain(|j| {
+            j.basal || !j.root_ports.is_empty() || poses[j.child].radius > LOOSE_JOINT * d.tolerance
+        });
+    }
     let mut builders = [Builder::new(), Builder::new()];
     for (i, p) in poses.iter().enumerate() {
         if p.width == 0. {
             if skin.as_ref().is_none_or(|s| !s.axes[i]) {
-                tube(&mut builders[0], p, i, recipe, &joints)?;
+                tube(&mut builders[0], p, i, recipe, &joints, detail)?;
             }
         } else {
-            lamina(&mut builders[1], p, i, recipe)?;
+            lamina(&mut builders[1], p, i, recipe, detail)?;
         }
+    }
+    if let Some(d) = detail {
+        foliage_puffs(&mut builders[1], &poses, recipe, d.tolerance)?;
     }
     for joint in &joints {
         stitch(&mut builders[0], joint, &poses, recipe)?;
@@ -1932,6 +2485,7 @@ pub fn compile(recipe: &Recipe) -> Result<Compiled> {
         moss_recipe,
         skin.as_ref(),
         &mut layer_document,
+        detail,
     )?;
     let mut anatomical_coordinates = surface.as_ref().map(|_| builders[0].positions.clone());
     if let Some(moss) = recipe
@@ -2051,6 +2605,8 @@ pub fn compile(recipe: &Recipe) -> Result<Compiled> {
                     f0: 0.03,
                     metallic: 0.,
                 }),
+                // Leaf blades are thin: sun behind them shows through.
+                transmission: if i == 0 { 0. } else { LEAF_TRANSMISSION },
                 ..Default::default()
             },
             rig: None,
@@ -2098,6 +2654,18 @@ pub fn compile(recipe: &Recipe) -> Result<Compiled> {
         };
     }
     document.assets[1].material.season_color = recipe.settings.phenology.as_ref().and_then(|b|b.color());
+    // Wood and leaves inside the crown see less sky than its open surface.
+    // The crown is measured on the poses, so every level shares it.
+    if let Some(shade) = crown_shade(&poses) {
+        document.assets[0].material.foliage_shade = Some(shade);
+        document.assets[1].material.foliage_shade = Some(shade);
+    }
+    // How the stems bend in the wind, from their thickness; worked out once
+    // here so every level and the runtime only apply it.
+    if let Some(wind) = plant_wind(&poses, recipe) {
+        document.assets[0].material.plant_wind = Some(wind);
+        document.assets[1].material.plant_wind = Some(wind);
+    }
     super::reproduction::append(recipe, &poses, &mut document)?;
     if let Some(layer) = &mut moss_layer {
         layer.asset = document.assets.len();
@@ -2118,15 +2686,153 @@ pub fn compile(recipe: &Recipe) -> Result<Compiled> {
     })
 }
 
+/// Share of the light on a leaf's far side that passes through the blade.
+const LEAF_TRANSMISSION: f32 = 0.35;
+/// Fraction of open-sky light at the centre of a plant's foliage.
+const CROWN_CORE_LIGHT: f32 = 0.4;
+/// The ellipsoid holding a plant's leaf blades, from their posed axes.
+fn crown_shade(poses: &[Pose]) -> Option<crate::materials::FoliageShade> {
+    let mut lo = DVec3::splat(f64::INFINITY);
+    let mut hi = -lo;
+    for pose in poses.iter().filter(|p| p.width > 0.) {
+        for f in &pose.samples {
+            lo = lo.min(f.p);
+            hi = hi.max(f.p);
+        }
+    }
+    let half = (hi - lo) * 0.5;
+    // A plant whose leaves lie in a sheet has no volume to shade.
+    if !(half.min_element() > 1e-3 && half.is_finite()) {
+        return None;
+    }
+    let center = (lo + hi) * 0.5;
+    Some(crate::materials::FoliageShade {
+        center: center.as_vec3().to_array(),
+        // Leaves reach a little past their axes: the open shell is the hull.
+        radii: (half * 1.1).as_vec3().to_array(),
+        core: CROWN_CORE_LIGHT,
+    })
+}
+/// Green wood with sap, kg/m³ (the modulus is each organ's own).
+const WOOD_DENSITY: f64 = 750.;
+/// Air density times drag coefficient of porous foliage, over two (kg/m³).
+const FOLIAGE_DRAG: f64 = 0.5 * 1.2 * 0.35;
+/// A tapered stem bends this much more than a cylinder as thick as its base.
+const TAPER_COMPLIANCE: f64 = 4.;
+/// Plant wind from the stems: the trunk as a cantilever loaded by the
+/// crown's drag at the crown's centre, limbs as cantilevers loaded along
+/// their length by their foliage. Thicker stems bend less, as r⁴.
+fn plant_wind(poses: &[Pose], recipe: &Recipe) -> Option<crate::materials::PlantWind> {
+    let axis = |p: &Pose| matches!(recipe.source.organs[p.source].shape, Shape::Axis { .. });
+    let (trunk_index, trunk) = poses.iter().enumerate().find(|(_, p)| p.parent.is_none() && axis(p))?;
+    let base = trunk.samples.first()?.p;
+    let height = trunk.length.max(0.1);
+    let inertia = |r: f64| std::f64::consts::PI * r.powi(4) / 4.;
+    // Crown: frontal area and the height its drag acts at.
+    let mut lo = DVec3::splat(f64::INFINITY);
+    let mut hi = -lo;
+    for f in poses.iter().filter(|p| p.width > 0.).flat_map(|p| &p.samples) {
+        lo = lo.min(f.p);
+        hi = hi.max(f.p);
+    }
+    let (area, load_at) = if lo.x.is_finite() {
+        let size = hi - lo;
+        (std::f64::consts::FRAC_PI_4 * size.x.max(size.z) * size.y, ((lo.y + hi.y) * 0.5 - base.y).clamp(0.1, height))
+    } else {
+        (0.1 * height * height, 0.6 * height)
+    };
+    // Each stem's own wood: the species sets its modulus per organ, so a
+    // fig's trunk can be stiff while its outer shoots still bend.
+    let modulus = |p: &Pose| (recipe.source.organs[p.source].young * p.stiffness).clamp(1e6, 1e14);
+    let ei = modulus(trunk) * inertia(trunk.radius.max(1e-3));
+    let force = FOLIAGE_DRAG * area;
+    // Deflection at the top under a point load at `load_at`, per (m/s)².
+    let top = TAPER_COMPLIANCE * force * load_at * load_at * (3. * height - load_at) / (6. * ei);
+    let crown = ((lo.y - base.y) / height).clamp(0., 0.95);
+    let trunk_power = bend_power(trunk, recipe, crown);
+    let trunk_rate = top / height.powf(trunk_power);
+    // First bending mode of a cantilever, with the mean radius of a taper.
+    let mode = |l: f64, r: f64, extra: f64, e: f64| {
+        let mass = WOOD_DENSITY * std::f64::consts::PI * r * r + extra;
+        0.56 * (e * inertia(r) / (mass * l.powi(4))).sqrt()
+    };
+    let trunk_hz = mode(height, 0.6 * trunk.radius, 0., modulus(trunk));
+    // Limbs on the trunk: tip deflection over their horizontal reach².
+    let mut limbs: Vec<(f64, f64, f64)> = poses
+        .iter()
+        .filter(|p| p.parent == Some(trunk_index) && axis(p) && p.length > 0.05)
+        .filter_map(|p| {
+            let (a, b) = (p.samples.first()?.p, p.samples.last()?.p);
+            // A limb hanging straight down still swings out to its length.
+            let reach = DVec3::new(b.x - a.x, 0., b.z - a.z).length().max(0.2 * (b - a).length()).max(0.05);
+            let l = p.length;
+            // Foliage along the limb: a band about a third of its length deep.
+            let load = FOLIAGE_DRAG * 0.35 * l;
+            let e = modulus(p);
+            let tip = TAPER_COMPLIANCE * load * l.powi(3) / (8. * e * inertia(p.radius.max(1e-4)));
+            let power = bend_power(p, recipe, 0.3);
+            Some((tip / reach.powf(power), mode(l, 0.6 * p.radius.max(1e-4), 1.5, e), power))
+        })
+        .collect();
+    limbs.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let (limb_rate, limb_hz, limb_power) = limbs.get(limbs.len() / 2).copied().unwrap_or((0., 1., 2.));
+    // Shoots and leaves quiver a few millimetres per m/s.
+    let flutter = if poses.iter().any(|p| p.width > 0.) { 0.004 } else { 0. };
+    Some(crate::materials::PlantWind {
+        base: base.as_vec3().to_array(),
+        trunk: trunk_rate.min(1.) as f32,
+        limb: limb_rate.min(1.) as f32,
+        flutter,
+        trunk_hz: trunk_hz.clamp(0.02, 20.) as f32,
+        limb_hz: limb_hz.clamp(0.05, 50.) as f32,
+        trunk_power: trunk_power as f32,
+        limb_power: limb_power as f32,
+        tips: if flutter > 0. { PLANT_TIPS } else { 0. },
+    })
+}
+/// Outer shoots' chaotic motion as a share of their limb's bend.
+const PLANT_TIPS: f32 = 0.15;
+/// How a stem's bend grows along it, as the power of distance from its base:
+/// the stem as a cantilever with its own taper and wood under a uniform load
+/// on its outer part (from `loaded`, a share of its length). A uniform rod
+/// gives about 2; a stem tapering to a thin tip bends more toward it, like a
+/// fishing rod, and gives more.
+fn bend_power(p: &Pose, recipe: &Recipe, loaded: f64) -> f64 {
+    const STEPS: usize = 32;
+    let l = p.length.max(1e-3);
+    let a = loaded.clamp(0., 0.95) * l;
+    let (mut theta, mut y, mut half) = (0., 0., 0.);
+    let ds = l / STEPS as f64;
+    for k in 0..STEPS {
+        let s = (k as f64 + 0.5) * ds;
+        let m = s.max(a);
+        // Moment of the load beyond s about s.
+        let moment = ((l - s).powi(2) - (m - s).powi(2)) * 0.5;
+        let r = p.radius_at(&recipe.source, s / l).0.max(1e-5);
+        theta += moment / r.powi(4) * ds;
+        y += theta * ds;
+        if k + 1 == STEPS / 2 {
+            half = y;
+        }
+    }
+    if half <= 0. || y <= 0. {
+        return 2.;
+    }
+    (y / half).log2().clamp(1.5, 4.5)
+}
 /// Derive only a static coating from already placed source-local surfaces.
 /// No trunk/branch/leaf regeneration or synthetic skeletal bindings are used.
 pub fn compile_static_moss(recipe:&Recipe, wood:&meshes::Geometry, foliage:Option<&meshes::Geometry>, scale:f32) -> Result<meshes::Asset> {
+    compile_static_moss_with(recipe, wood, foliage, scale, None)
+}
+/// World moss on a level's wood, resolved only as finely as `detail`.
+pub fn compile_static_moss_with(recipe:&Recipe, wood:&meshes::Geometry, foliage:Option<&meshes::Geometry>, scale:f32, detail:Option<Detail>) -> Result<meshes::Asset> {
     recipe.validate()?;wood.validate()?;
     let builder=|g:Option<&meshes::Geometry>| {let mut b=Builder::new();
         if let Some(g)=g {b.positions=g.positions.iter().map(|p|p.map(|v|v*scale)).collect();b.triangles=g.triangles.clone();} b};
     let wood=builder(Some(wood));let foliage=builder(foliage);
     let mut document=meshes::Document::default();
-    moss_layer::append(&wood,&foliage,&[],recipe,None,&mut document)?;
+    moss_layer::append(&wood,&foliage,&[],recipe,None,&mut document,detail)?;
     let mut asset=document.assets.pop().ok_or_else(||invalid("A moss layer is required for static coating preparation"))?;
     // Material coordinates stay in metric local space for fixed world texel size.
     let geometry=Arc::make_mut(&mut asset.geometry);
@@ -2145,4 +2851,131 @@ pub fn compile_static_moss(recipe:&Recipe, wood:&meshes::Geometry, foliage:Optio
     }
     asset.validate()?;
     Ok(asset)
+}
+
+/// One leaf-bearing organ of a species, drawn from a single geometry: every
+/// leaf or shoot of that organ, on every individual, is a copy of it placed
+/// by position, rotation and scale.
+#[derive(Clone)]
+pub struct FoliageTemplate {
+    /// Leaf or shoot of unit length along +x, its first frame's normal on +y.
+    pub geometry: meshes::Geometry,
+    /// The same leaf as seen from metres away, in the same frame: shoots of
+    /// needles add the solid core that carries their mass once each needle
+    /// is under a pixel. Plant images are taken from it.
+    pub distant: meshes::Geometry,
+    /// Needle shoots only: the shoot as loose needles with no core (a toothed
+    /// core reads as a saw), denser and wider from one to the next. Empty
+    /// for other leaves, whose card is taken from `geometry`.
+    pub tufts: Vec<meshes::Geometry>,
+    /// How much longer on screen copies keep drawing the card (see
+    /// `FoliageCard::reach`).
+    pub card_reach: f32,
+    /// Per copy: position and scale, then rotation (quaternion xyzw), in the
+    /// plant's frame.
+    pub placements: Vec<[f32; 8]>,
+}
+/// The species' leaf geometries and where each copy goes on this individual.
+/// The copy of median length is the model; every other copy keeps only its
+/// base frame and length, so its own curvature and needle count give way to
+/// the model's.
+pub fn foliage_templates(recipe: &Recipe, poses: &[Pose]) -> Result<Vec<FoliageTemplate>> {
+    // Organs are per instance; leaves of one kind share the blade's form
+    // (fold, cup, outline) and differ only in size, which the copy's scale
+    // carries.
+    let mut organs = BTreeMap::<String, Vec<usize>>::new();
+    for (i, p) in poses.iter().enumerate() {
+        if p.width > 0. && p.length > 0.
+            && let Shape::Blade { fold, cup, outline, .. } = &recipe.source.organs[p.source].shape
+        {
+            let key = serde_json::to_string(&(fold, cup, outline)).map_err(|e| invalid(e.to_string()))?;
+            organs.entry(key).or_default().push(i);
+        }
+    }
+    let mut out = vec![];
+    for members in organs.values() {
+        let mut by_length = members.clone();
+        by_length.sort_by(|a, b| poses[*a].length.total_cmp(&poses[*b].length));
+        let model = by_length[by_length.len() / 2];
+        let pose = &poses[model];
+        let base = pose.at(0.);
+            let leaf = |detail: Option<Detail>| -> Result<meshes::Geometry> {
+            let mut b = Builder::new();
+            lamina(&mut b, pose, model, recipe, detail)?;
+            Ok(meshes::Geometry {
+                positions: b
+                    .positions
+                    .iter()
+                    .map(|p| (base.local(DVec3::from_array(p.map(f64::from)) - base.p) / pose.length).as_vec3().to_array())
+                    .collect(),
+                triangles: b.triangles,
+                material_coordinates: None,
+                material_edge: None,
+            })
+        };
+        let geometry = leaf(None)?;
+        if geometry.triangles.is_empty() {
+            continue;
+        }
+        // A tolerance far under a needle's width keeps every needle and
+        // adds the core generated levels draw.
+        let distant = leaf(Some(Detail { tolerance: 1e-4, flexible_segments: 0 }))?;
+        // Needle shoots: tufts of needles of growing density and width, for
+        // the caller to pick the first that covers as much as the distant
+        // shoot. Copies draw the chosen tuft as their geometry up close and
+        // as their card farther out, so a shoot is as full near as far.
+        let mut card_reach = 1.;
+        let mut tufts = vec![];
+        if let Shape::Blade { outline: Outline::Needles { core, per_fascicle, .. }, .. } =
+            recipe.source.organs[pose.source].shape
+            && core > 0.
+        {
+            card_reach = NEEDLE_CARD_REACH;
+            let fascicle = f64::from(per_fascicle);
+            for (density, width) in NEEDLE_TUFTS {
+                let mut bare = recipe.clone();
+                if let Shape::Blade { outline: Outline::Needles { core, spacing_m, .. }, .. } =
+                    &mut Arc::make_mut(&mut bare.source).organs[pose.source].shape
+                {
+                    *core = 0.;
+                    *spacing_m /= (density / fascicle).max(1.);
+                }
+                // Width in texels of the card's image, 128 along the shoot.
+                let mut wide = pose.clone();
+                wide.radius = pose.radius.max(0.5 * width * pose.length / 128.);
+                let mut b = Builder::new();
+                lamina(&mut b, &wide, model, &bare, None)?;
+                tufts.push(meshes::Geometry {
+                    positions: b
+                        .positions
+                        .iter()
+                        .map(|p| (base.local(DVec3::from_array(p.map(f64::from)) - base.p) / pose.length).as_vec3().to_array())
+                        .collect(),
+                    triangles: b.triangles,
+                    material_coordinates: None,
+                    material_edge: None,
+                });
+            }
+        }
+        let placements = members
+            .iter()
+            .map(|&i| {
+                let q = &poses[i];
+                let f = q.at(0.);
+                let rotation = DQuat::from_mat3(&DMat3::from_cols(f.t, f.n, f.b())).normalize();
+                [
+                    f.p.x as f32,
+                    f.p.y as f32,
+                    f.p.z as f32,
+                    q.length as f32,
+                    rotation.x as f32,
+                    rotation.y as f32,
+                    rotation.z as f32,
+                    rotation.w as f32,
+                ]
+            })
+            .collect();
+        out.push(FoliageTemplate { geometry, distant, tufts, card_reach, placements });
+    }
+    Ok(out)
 }

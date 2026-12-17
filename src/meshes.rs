@@ -1286,8 +1286,12 @@ impl Document {
             &mut Vec<crate::distant::selection::Draw>,
         ),
         (consumed, static_threshold, rigid_residency): (&[String], usize, &[String]),
+        // Draw-to-instance map, and the shared streams already resident for
+        // these same assets.
+        (instance_of, mut ranges): (&mut Vec<(usize, usize)>, ResidentRanges),
     ) {
         let (out, shared_vertices, draws) = streams;
+        instance_of.clear();
         let prepared = Prepared::new(self, hierarchy, tick);
         let mut positions = Vec::new();
         let mut normals = Vec::new();
@@ -1298,7 +1302,7 @@ impl Document {
                 counts[hierarchy.assets[index]] += 1;
             }
         }
-        let mut ranges: Vec<Option<std::ops::Range<usize>>> = vec![None; self.assets.len()];
+        ranges.resize(self.assets.len(), None);
         for (index, i) in self.instances.iter().enumerate() {
             if consumed.contains(i.id.as_str()) {
                 continue;
@@ -1316,6 +1320,7 @@ impl Document {
                 && i.playback.is_none()
                 && i.attachment.is_none();
             if shared && let Some(range) = &ranges[slot] {
+                instance_of.push((draws.len(), index));
                 draws.push(crate::distant::selection::Draw {
                     instance: i.id.clone(),
                     range: range.clone(),
@@ -1345,35 +1350,16 @@ impl Document {
                 },
                 &mut positions,
             );
-            let smooth = asset.shading == Shading::Smooth;
-            let projection_weights = projection_cache.get(&asset.geometry);
-            normals.resize(asset.geometry.positions.len(), Vec3::ZERO);
-            if smooth {
-                crate::mesh_normals::accumulate(
-                    &asset.geometry.triangles,
-                    &positions[..asset.geometry.positions.len()],
-                    &mut normals[..asset.geometry.positions.len()],
-                );
-            }
-            for triangle in &asset.geometry.triangles {
-                let [a, b, c] = triangle.map(|index| Vec3::from(positions[index as usize]));
-                let face = crate::mesh_normals::face([a, b, c]).0;
-                for (&index, p) in triangle.iter().zip([a, b, c]) {
-                    let normal = crate::mesh_normals::corner(smooth, normals[index as usize], face);
-                    out.push(crate::render::Vertex {
-                        position: p.to_array(),
-                        normal: normal.to_array(),
-                        color: if shared { [1.; 3] } else { i.color },
-                        rest_position: asset
-                            .geometry
-                            .material_coordinates
-                            .as_ref()
-                            .unwrap_or(&asset.geometry.positions)[index as usize],
-                        material: (slot + 1) as u32,
-                        material_projection_weights: projection_weights[index as usize],
-                    });
-                }
-            }
+            push_vertices(
+                asset,
+                &positions,
+                &mut normals,
+                projection_cache,
+                if shared { [1.; 3] } else { i.color },
+                (slot + 1) as u32,
+                out,
+            );
+            instance_of.push((draws.len(), index));
             draws.push(crate::distant::selection::Draw {
                 instance: i.id.clone(),
                 range: start..out.len(),
@@ -1393,6 +1379,133 @@ impl Document {
             }
         }
     }
+}
+/// Per asset, the range of its resident shared vertices, if any.
+type ResidentRanges = Vec<Option<std::ops::Range<usize>>>;
+impl Document {
+    /// Re-evaluates world-space draws whose source instance moved, recoloured
+    /// or animates, in place. Shared draws only take the new transform.
+    /// Returns whether a static (eligible) draw moved, or None, changing
+    /// nothing, when a draw's vertex count would differ.
+    fn refresh_unique(
+        &self,
+        previous: &[Instance],
+        tick: u64,
+        hierarchy: &Hierarchy,
+        projection_cache: &crate::mesh_projection::Cache,
+        (vertices, draws): (
+            &mut [crate::render::Vertex],
+            &mut [crate::distant::selection::Draw],
+        ),
+        instance_of: &[(usize, usize)],
+    ) -> Option<bool> {
+        let redo: Vec<(usize, usize)> = instance_of
+            .iter()
+            .copied()
+            .filter(|&(d, i)| {
+                !draws[d].shared && (!draws[d].eligible || previous[i] != self.instances[i])
+            })
+            .collect();
+        if redo
+            .iter()
+            .any(|&(d, i)| draws[d].range.len() != self.assets[hierarchy.assets[i]].geometry.triangles.len() * 3)
+        {
+            return None;
+        }
+        let mut moved = false;
+        for &(d, i) in instance_of {
+            let new = &self.instances[i];
+            moved |= draws[d].eligible && previous[i] != *new;
+            if draws[d].shared && previous[i] != *new {
+                draws[d].world =
+                    transform(new.position, new.rotation) * Mat4::from_scale(Vec3::splat(new.scale));
+                draws[d].color = new.color;
+            }
+        }
+        let sparse = attachments::Sparse::new(self, hierarchy, tick, redo.iter().map(|&(_, i)| i));
+        let mut positions = Vec::new();
+        let mut normals = Vec::new();
+        let mut out = Vec::new();
+        for (d, i) in redo {
+            let asset = &self.assets[hierarchy.assets[i]];
+            let world = sparse.world(i);
+            evaluate(asset, sparse.skeleton(i), world, &mut positions);
+            out.clear();
+            let draw = &mut draws[d];
+            push_vertices(
+                asset,
+                &positions,
+                &mut normals,
+                projection_cache,
+                self.instances[i].color,
+                draw.material,
+                &mut out,
+            );
+            vertices[draw.range.clone()].copy_from_slice(&out);
+            draw.world = world;
+            draw.color = self.instances[i].color;
+        }
+        Some(moved)
+    }
+}
+fn push_vertices(
+    asset: &Asset,
+    positions: &[[f32; 3]],
+    normals: &mut Vec<Vec3>,
+    projection_cache: &crate::mesh_projection::Cache,
+    color: [f32; 3],
+    material: u32,
+    out: &mut Vec<crate::render::Vertex>,
+) {
+    let smooth = asset.shading == Shading::Smooth;
+    let projection_weights = projection_cache.get(&asset.geometry);
+    normals.resize(asset.geometry.positions.len(), Vec3::ZERO);
+    if smooth {
+        crate::mesh_normals::accumulate(
+            &asset.geometry.triangles,
+            &positions[..asset.geometry.positions.len()],
+            &mut normals[..asset.geometry.positions.len()],
+        );
+    }
+    for triangle in &asset.geometry.triangles {
+        let [a, b, c] = triangle.map(|index| Vec3::from(positions[index as usize]));
+        let face = crate::mesh_normals::face([a, b, c]).0;
+        for (&index, p) in triangle.iter().zip([a, b, c]) {
+            let normal = crate::mesh_normals::corner(smooth, normals[index as usize], face);
+            out.push(crate::render::Vertex {
+                position: p.to_array(),
+                normal: normal.to_array(),
+                color,
+                rest_position: asset
+                    .geometry
+                    .material_coordinates
+                    .as_ref()
+                    .unwrap_or(&asset.geometry.positions)[index as usize],
+                material,
+                material_projection_weights: projection_weights[index as usize],
+            });
+        }
+    }
+}
+/// Brings `held` up to `now` when they differ only at instances not marked
+/// in `owned`; returns false, changing nothing, otherwise.
+pub(crate) fn follow_unowned(held: &mut [Instance], now: &[Instance], owned: &[bool]) -> bool {
+    if held.len() != now.len() || owned.len() != now.len() {
+        return false;
+    }
+    let mut differ = vec![];
+    for (n, (a, b)) in held.iter().zip(now).enumerate() {
+        if a != b {
+            if owned[n] {
+                return false;
+            }
+            differ.push(n);
+        }
+    }
+    for n in differ {
+        held[n].clone_from(&now[n]);
+    }
+    true
 }
 pub(crate) fn sample(track: &Track, tick: u32) -> Mat4 {
     let upper = track.keys.partition_point(|k| k.tick <= tick);
@@ -1552,6 +1665,10 @@ pub struct Frame {
     hair_layout: Vec<(Arc<Geometry>, Arc<HairStrands>)>,
     hair_actor: Option<u64>,
     botanical_input_generation: Option<u64>,
+    /// Input draw and vertex counts the placements were built over.
+    botanical_static: Option<(usize, usize)>,
+    /// Draws that follow an input draw: `(draw, input draw)`.
+    botanical_followers: Vec<(usize, usize)>,
     /// Session overlays can replace geometry each mechanical step even without
     /// a rig. Never compile static material charts for those active assets.
     pub(crate) dynamic_material_assets: std::collections::BTreeSet<String>,
@@ -1561,6 +1678,11 @@ pub struct Frame {
     /// The world wind this frame samples into the shared GPU grid.
     pub(crate) wind: Option<crate::wind::grid::Source>,
     pub(crate) mist: crate::mist::Frame,
+    /// Where the render origin sits in a fixed world frame (origin,
+    /// rotation) when the render frame travels with the eye, as on a planet.
+    pub(crate) placement: Option<(glam::DVec3, glam::DQuat)>,
+    /// World wind for plants that opt in, as the scene shader takes it.
+    pub(crate) plant_wind: Option<std::sync::Arc<crate::planet::environment::PlantAir>>,
     wind_residency: Vec<String>,
     wind_draws: Vec<usize>,
     // Aerodynamic draw indices are checked against their instance IDs.
@@ -1586,6 +1708,8 @@ pub struct Frame {
     projection_cache: crate::mesh_projection::Cache,
     /// Per-vertex skin fields (regions, creases) by geometry, rig and skin.
     skin_cache: Vec<SkinFields>,
+    /// Source instance of each draw, as `(draw, instance)`.
+    instance_of: Vec<(usize, usize)>,
     consumed: Vec<String>,
     legacy_unique_static: bool,
     /// Planet surface normals are supplied per asset, including small landmarks.
@@ -2056,6 +2180,7 @@ impl Frame {
     ) {
         self.horizon_distance = None;
         self.planet_grass = None;
+        self.plant_wind = None;
         let leaving_canonical = self.canonical_planet;
         if leaving_canonical {
             self.canonical_planet = false;
@@ -2142,19 +2267,87 @@ impl Frame {
         if self.tick == Some(effective_tick) && !changed && !mask_changed {
             return;
         }
+        // Same assets and membership: only poses, colours or animation moved.
+        // Shared draws take new transforms; world-space draws are redone in place.
+        if self.tick.is_some()
+            && !leaving_canonical
+            && !mask_changed
+            && self.source.objects == document.objects
+            && self.source.assets.len() == document.assets.len()
+            && self.source.assets.iter().zip(&document.assets).all(|(a, b)| {
+                a.id == b.id
+                    && Arc::ptr_eq(&a.geometry, &b.geometry)
+                    && a.shading == b.shading
+                    && a.material.resources_match(&b.material)
+                    && a.material == b.material
+                    && a.rig == b.rig
+                    && a.clips == b.clips
+            })
+            && self.source.instances.len() == document.instances.len()
+            && self
+                .source
+                .instances
+                .iter()
+                .zip(&document.instances)
+                .all(|(a, b)| a.id == b.id && a.asset == b.asset && a.attachment == b.attachment)
+            && let Some(moved) = document.refresh_unique(
+                &self.source.instances,
+                effective_tick,
+                &self.hierarchy,
+                &self.projection_cache,
+                (&mut self.vertices, &mut self.draws),
+                &self.instance_of,
+            )
+        {
+            self.source.instances.clone_from(&document.instances);
+            self.generation = next_frame_generation();
+            self.geometry_generation = self.generation;
+            if moved {
+                self.static_generation = self.generation;
+            }
+            self.tick = Some(effective_tick);
+            return;
+        }
         if mask_changed {
             self.consumed.clear();
             self.consumed.extend(consumed.map(str::to_owned));
         }
+        // Streaming changes which instances exist (trees entering or leaving
+        // the area around the player) but not the immutable assets: keep the
+        // resident shared streams and only list the draws again, instead of
+        // evaluating every shared asset's vertices (tens of millions).
+        let resident = !leaving_canonical
+            && self.tick.is_some()
+            && self.source.objects == document.objects
+            && self.source.assets.len() == document.assets.len()
+            && self.source.assets.iter().zip(&document.assets).all(|(a, b)| {
+                a.id == b.id
+                    && Arc::ptr_eq(&a.geometry, &b.geometry)
+                    && a.shading == b.shading
+                    && a.material.resources_match(&b.material)
+                    && a.material == b.material
+                    && a.rig.is_none()
+                    && b.rig.is_none()
+                    && a.clips.is_empty()
+                    && b.clips.is_empty()
+            });
+        let mut resident_ranges = vec![None; document.assets.len()];
+        if resident {
+            for d in self.draws.iter().filter(|d| d.shared) {
+                resident_ranges[d.asset] = Some(d.range.clone());
+            }
+        }
         self.generation = next_frame_generation();
-        self.geometry_generation = self.generation;
-        self.normal_overrides.clear();
-        self.planet_coordinates.clear();
+        if !resident {
+            self.geometry_generation = self.generation;
+            self.normal_overrides.clear();
+            self.planet_coordinates.clear();
+            self.shared_vertices.clear();
+        }
         if changed || mask_changed {
             self.static_generation = self.generation;
         }
         self.vertices.clear();
-        self.shared_vertices.clear();
         self.draws.clear();
         self.projection_cache.prepare(&document.assets);
         if changed {
@@ -2180,6 +2373,7 @@ impl Frame {
                 },
                 &self.wind_residency,
             ),
+            (&mut self.instance_of, resident_ranges),
         );
         if changed {
             self.source.clone_from(document);
@@ -2804,6 +2998,9 @@ fn avatar_skeleton(asset: &Asset, p: &crate::npc_presentation::Pose) -> Skeleton
 impl Frame {
     /// The botanical selector changes static plants only. Unrelated rigs,
     /// attachments, avatars and aerodynamic geometry keep their posed draw data.
+    pub(crate) fn botanical_input_generation(&self) -> Option<u64> {
+        self.botanical_input_generation
+    }
     pub(crate) fn botanical_static_draw(&self,index:usize)->bool {
         let Some(draw)=self.draws.get(index) else{return false;};
         let asset=&self.source.assets[draw.asset];
@@ -2816,10 +3013,45 @@ impl Frame {
         for a in &mut static_catalog.assets {a.rig=None;a.clips.clear();}
         self.prepare_proxy_catalog(&static_catalog)
     }
-    pub(crate) fn set_botanical_instances(&mut self,document:&Document,templates:&[crate::distant::selection::Draw],input:&Frame)->Result<()> {
+    /// Per-frame inputs a derived frame (plant, Horizon and proxy paths)
+    /// shares with the frame it was built from: the world wind, the plant
+    /// wind uniform, the regional grass and the horizon. They change every
+    /// frame even when the placements do not.
+    pub(crate) fn follow_frame(&mut self,input:&Frame) {
         self.planet_grass.clone_from(&input.planet_grass);
+        self.plant_wind.clone_from(&input.plant_wind);
+        self.placement = input.placement;
+        self.wind.clone_from(&input.wind);
+        self.hair_wind.clone_from(&input.hair_wind);
         self.horizon_distance=input.horizon_distance;
+    }
+    pub(crate) fn set_botanical_instances(&mut self,document:&Document,templates:&[crate::distant::selection::Draw],input:&Frame)->Result<()> {
+        self.follow_frame(input);
         if self.botanical_input_generation==Some(input.generation) && self.source.instances==document.instances && Arc::ptr_eq(&self.source.objects,&document.objects) {return Ok(());}
+        // Same placements over an input whose static part held still: only
+        // animated or unique-stream draws and their vertices follow it.
+        if self.botanical_input_generation.is_some()
+            && self.botanical_static==Some((input.draws.len(),input.vertices.len()))
+            && Arc::ptr_eq(&self.source.objects,&document.objects)
+            && self.source.instances==document.instances
+            && self.botanical_followers.iter().all(|&(_,n)|input.draws.get(n).is_some())
+        {
+            let original_assets=input.source.assets.len();let added=(document.assets.len()-original_assets) as u32;
+            self.vertices.clone_from(&input.vertices);
+            for v in &mut self.vertices {if v.material as usize>original_assets {v.material+=added;}}
+            for &(t,n) in &self.botanical_followers {
+                let from=&input.draws[n];let target=&mut self.draws[t];
+                target.world=from.world;target.color=from.color;target.range=from.range.clone();
+            }
+            self.wind_draws=input.wind_draws.iter().filter_map(|n|input.draws.get(*n)).filter_map(|d|self.draws.iter().position(|p|p.instance==d.instance)).collect();
+            self.drawn_avatars.clone_from(&input.drawn_avatars);self.omitted_avatars=input.omitted_avatars;
+            self.base_vertices=input.base_vertices;
+            for (target,normal) in self.normal_overrides.iter_mut().zip(&input.normal_overrides){target.clone_from(normal);}
+            self.generation=next_frame_generation();self.static_generation=input.static_generation;self.botanical_input_generation=Some(input.generation);
+            return Ok(());
+        }
+        self.botanical_followers.clear();
+        let input_index:std::collections::HashMap<_,_>=input.draws.iter().enumerate().map(|(n,d)|(d.instance.as_str(),n)).collect();
         let lookup:std::collections::HashMap<_,_>=document.assets.iter().enumerate().map(|(n,a)|(a.id.as_str(),n)).collect();
         let originals:std::collections::HashMap<_,_>=input.draws.iter().map(|d|(d.instance.as_str(),d)).collect();
         let original_assets=input.source.assets.len();let added=document.assets.len()-original_assets;
@@ -2842,6 +3074,7 @@ impl Frame {
             target.world=if original.is_some(){from.world}else{transform(i.position,i.rotation)*Mat4::from_scale(Vec3::splat(i.scale))};
             target.color=if original.is_some(){from.color}else{i.color};target.eligible=from.eligible;target.shared=from.shared;target.repeated=true;
             if original.is_some() && target.material as usize>original_assets{target.material+=added as u32;}
+            if original.is_some() {self.botanical_followers.push((drawn,input_index[i.id.as_str()]));}
             drawn+=1;
         }
         self.draws.truncate(drawn);
@@ -2854,6 +3087,7 @@ impl Frame {
         for (target,normal) in self.normal_overrides.iter_mut().zip(&input.normal_overrides){target.clone_from(normal);}
         self.source.clone_from(document);
         self.generation=next_frame_generation();self.static_generation=input.static_generation;self.botanical_input_generation=Some(input.generation);
+        self.botanical_static=Some((input.draws.len(),input.vertices.len()));
         Ok(())
     }
 }

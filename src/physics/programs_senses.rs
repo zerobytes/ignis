@@ -111,6 +111,35 @@ impl Simulation {
         true
     }
 
+    /// Version 28: every `every_ticks`, each dead actor's body draws a look
+    /// where it lies now (carried away out of sight, nobody sees it).
+    pub(super) fn corpse_looks(&mut self) {
+        let Some(rules) = self.programs.document.corpses.clone() else {
+            return;
+        };
+        if !self.tick.is_multiple_of(u64::from(rules.every_ticks)) {
+            return;
+        }
+        let stimulus = Stimulus {
+            sound: None,
+            sight: Some(rules.sight),
+        };
+        let dead: Vec<(String, Vec3)> = self
+            .actors
+            .actors
+            .iter()
+            .enumerate()
+            .filter(|(a, _)| self.vitality.dead(*a))
+            .filter_map(|(_, &index)| {
+                let id = &self.scene.entities[index as usize].id;
+                Some((id.clone(), self.entity_position(id)?))
+            })
+            .collect();
+        for (id, at) in dead {
+            self.emit_stimulus(&stimulus, at, &id, "corpse".to_string());
+        }
+    }
+
     /// Actors locked by their own charge or channel.
     pub(crate) fn cast_locks(&self) -> Vec<&str> {
         self.programs
@@ -123,7 +152,7 @@ impl Simulation {
     }
 
     /// Horizontal speed an actor is moving at, m/s.
-    fn actor_speed(&self, actor: &str) -> f32 {
+    pub(crate) fn actor_speed(&self, actor: &str) -> f32 {
         if let Some(c) = self.character_controllers.get(actor) {
             return glam::Vec2::from(c.requested_velocity).length();
         }
@@ -252,7 +281,7 @@ impl Simulation {
             None,
             None,
             &params,
-            [0., 0., 0.5],
+            self.caster_geometry(actor),
             None,
         );
         // Costs by phase, each option with whether it can be paid now.

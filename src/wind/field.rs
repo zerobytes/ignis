@@ -165,13 +165,20 @@ struct Mode {
 pub struct CompiledField {
     source: Field,
     modes: Vec<Mode>,
+    /// Runtime emitters of the simulation, added wherever the field is sampled.
+    emitters: super::emitters::Compiled,
 }
 impl CompiledField {
+    /// The steady mean wind, before gusts, turbulence and events.
+    pub fn mean(&self) -> DVec3 {
+        DVec3::from_array(self.source.mean)
+    }
     pub fn new(source: &Field) -> Result<Self> {
         source.validate()?;
         let mut out = Self {
             source: source.clone(),
             modes: vec![],
+            emitters: Default::default(),
         };
         // Admission accepts decimal unit vectors within tolerance; compile an
         // orthonormal basis so that input rounding cannot add jet divergence.
@@ -228,13 +235,38 @@ impl CompiledField {
         }
         Ok(out)
     }
+    /// The same field with these live emitters (the simulation's, this tick).
+    pub fn with_emitters(&self, live: Vec<super::emitters::Live>) -> Self {
+        let mut out = self.clone();
+        out.emitters.live = live;
+        out.emitters.live.truncate(super::emitters::MAX_EMITTERS);
+        out
+    }
+    /// The live emitters this field carries.
+    pub fn emitters(&self) -> &[super::emitters::Live] {
+        &self.emitters.live
+    }
     /// Terms evaluated per spatial sample.
     pub fn sample_work(&self) -> usize {
-        self.source.sample_work()
+        self.source.sample_work() + self.emitters.live.len()
     }
-    /// No air moves anywhere, at any time.
+    /// No air moves anywhere, at any time (no field and no emitters).
     pub fn is_calm(&self) -> bool {
-        self.source.is_calm()
+        self.source.is_calm() && self.emitters.live.is_empty()
+    }
+    /// Emitter rows for the shared GPU wind (see `emitters::Compiled::shader_rows`).
+    pub fn shader_emitters(
+        &self,
+        seconds: f64,
+        camera: DVec3,
+        place: impl Fn(DVec3) -> DVec3,
+        turn: impl Fn(DVec3) -> DVec3,
+    ) -> (Vec<super::emitters::ShaderRow>, u32) {
+        self.emitters.shader_rows(seconds, camera, place, turn)
+    }
+    /// Upper bound of the emitters' added speed, m/s.
+    pub fn emitter_peak(&self) -> f64 {
+        self.emitters.peak()
     }
     /// Prepare time-only terms once for a batch of spatial queries. Stack-only.
     pub fn at_time(&self, seconds: f64) -> FieldSnapshot<'_> {
@@ -243,7 +275,9 @@ impl CompiledField {
             mean: DVec3::from_array(self.source.mean),
             phases: [0.; 64],
             events: [None; 32],
+            emitters: [Default::default(); super::emitters::MAX_EMITTERS],
         };
+        self.emitters.now(seconds, &mut snapshot.emitters);
         for g in &self.source.gusts {
             let phase = TAU * (seconds % g.period_seconds) / g.period_seconds + g.phase_radians;
             snapshot.mean += DVec3::from_array(g.amplitude) * phase.sin();
@@ -311,9 +345,19 @@ pub struct FieldSnapshot<'a> {
     mean: DVec3,
     phases: [f64; 64],
     events: [Option<PreparedVortex>; 32],
+    emitters: [super::emitters::Now; super::emitters::MAX_EMITTERS],
 }
 impl FieldSnapshot<'_> {
     pub fn sample(&self, x: DVec3) -> DVec3 {
+        self.sample_field(x) + self.field.emitters.sample(&self.emitters, x)
+    }
+    /// Without the emitters whose bit is set in `skip` (a consumer that
+    /// evaluates those itself at finer detail, like the GPU grid).
+    pub fn sample_except(&self, x: DVec3, skip: u32) -> DVec3 {
+        self.sample_field(x) + self.field.emitters.sample_except(&self.emitters, x, skip)
+    }
+    /// The authored field alone, without runtime emitters.
+    pub fn sample_field(&self, x: DVec3) -> DVec3 {
         let mut flow = self.mean;
         for (m, phase) in self.field.modes.iter().zip(&self.phases) {
             flow += m.b * (m.k.dot(x) + phase).sin();

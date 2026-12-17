@@ -60,7 +60,8 @@ pub struct Entity {
     pub body: Option<BodyKind>,
     /// Scene 150: kg/m³ of a dynamic body, which sets its mass and whether it
     /// floats in water (1000 kg/m³). Absent keeps the unit density of older
-    /// scenes.
+    /// scenes. On a fixed body it is only its material: what penetrating
+    /// program rays spend to cross it (programs version 27).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub density: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1272,10 +1273,11 @@ impl Scene {
         let mut players = 0;
         for e in &self.entities {
             if let Some(d) = e.density
-                && (!(1. ..=20_000.).contains(&d) || e.body != Some(BodyKind::Dynamic))
+                && (!(1. ..=20_000.).contains(&d)
+                    || !matches!(e.body, Some(BodyKind::Dynamic | BodyKind::Fixed)))
             {
                 return Err(invalid(format!(
-                    "Entity {}: density is 1..20000 kg/m³ on dynamic bodies only",
+                    "Entity {}: density is 1..20000 kg/m³ on dynamic and fixed bodies",
                     e.id
                 )));
             }

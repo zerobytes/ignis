@@ -105,6 +105,115 @@ the planet with the new world wind. Botanical LODs stay on while free bodies
 fly: aerodynamic overlays find their draws by instance id, and free bodies
 cannot be botanical parts.
 
+### Emitters (gameplay wind)
+
+Emitters are local air sources that live in the simulation, not in the
+authored field. They are added to the world field everywhere it is sampled,
+so free bodies, particles (`wind` module), hair, the GPU grid and the debug
+arrows react to them with no change in the consumers. Each consumer still
+opts into the wind as before.
+
+- **Shapes** (`src/wind/emitters.rs`):
+  - `jet` blows from a nozzle along the anchor direction, from a cylinder
+    (`spread_degrees` 0) to a cone. It takes `speed`, `nozzle_radius`, `range`,
+    a radial profile `(1 - (r/R)^2)^radial_falloff` and an axial profile
+    `(1 - (a/range)^2)^axial_falloff`. A cone also slows as it widens, by the
+    factor `nozzle / radius`. Negative speed draws air in.
+  - A jet with `ground {reach, thickness}` spreads over the first fixed or
+    kinematic surface its axis meets within `range`, found by a ray each
+    tick. Above the surface the free jet fades out over `thickness`. Along
+    the surface the air flows outward as a wall jet: it grows from the
+    impact out to the jet radius, falls as `radius / r`, thickens with
+    distance and ends at `reach`. This is the downwash of a landing craft.
+  - `pulse` is a front that leaves the anchor at `front_speed`. Its shell is
+    `thickness` wide and pushes air outward at `peak_speed`, which falls to
+    nothing at `reach`; the emitter ends there. With `form: sphere` it is an
+    explosion; with `form: ring` it expands in the plane across the anchor
+    direction. Negative speed pulls air in.
+  - `ring` is a smoke ring: a toroidal vortex of `ring_radius` whose core
+    (`core_radius`, at most 0.9 of the ring radius) swirls at `peak_speed`. It
+    travels along the anchor direction at `travel_speed`, and air flows
+    forward through its hole. Its velocity is the curl of `psi e_phi`, with
+    `psi = C (rho/R) w(q)` and `q` the distance to the core circle, so it is
+    divergence-free. Inside the core `w` is smooth; outside it falls like
+    `ln(L/q)`, so speed falls like `1/q` as around a thin vortex; a taper takes
+    it to zero at `L = 2R`, which covers the hole.
+  - `wake` drags air behind a moving anchor (`drag`, a fraction of the anchor
+    speed) and pushes it out of the path (`push`), within `radius` and
+    `length`; nothing moves while the anchor stands still. The anchor speed
+    is the pose change over the last tick, clamped to 100 m/s.
+- **Divergence.** Only the ring is divergence-free. Jets, ground spreads,
+  pulses and wakes push air with no return flow. Consumers read velocities
+  only, so the missing return flow does not show. `wind sample` measures
+  it.
+- **Anchors.**
+  - `point {position, direction}` is fixed in scene coordinates.
+  - `entity {entity, socket?, offset, direction}` follows an entity's pose
+    every tick: NPCs turn with their facing, bodies with their rotation,
+    forward is -Z, and a mechanics socket adds its offset.
+  - Jets and wakes follow their anchor. Pulses and rings start from it and
+    travel freely.
+  - When an anchor entity dies or leaves the world, its emitter fades out
+    where it was.
+- **Life.** `duration_seconds` (absent means until stopped) and
+  `fade_seconds` give a smooth onset, end and stop.
+- **Budget.** A world holds at most 32 emitters, each one term of
+  `sample_work`, and speeds stay within 200 m/s.
+- **Commands.**
+  - `wind emit {emitter}` starts an emitter, or replaces the live one with the
+    same ID. `wind stop {id?}` fades out one emitter, or all of them.
+  - Both work while playing, are recorded for replays
+    (`RuntimeCommand::Wind`) and refuse invalid input before changing
+    anything.
+  - `wind inspect` lists the live emitters with their resolved pose, anchor
+    velocity and ground hit.
+- **State.** Live emitters are simulation state: native checkpoints
+  (version 10) and portable saves (version 7) carry them, and a replay
+  re-admits each recorded emit and stop at its tick.
+- **Programs.** Programs version 23 add the `wind` effect: `{kind: wind,
+  shape, attach, offset, direction, duration_seconds, fade_seconds}`, with
+  `attach` one of:
+  - `point`: at the delivery point, along the delivery direction;
+  - `caster`: on the caster, following it;
+  - `targets`: on each target, up to 8, following them.
+
+  The emitter ID is `program.stage.execution` (plus the target), so a stage
+  that fires again restarts its emitter. A shock-wave ability is a pulse at
+  the point; a blower held as a channel is a jet on the caster.
+- **GPU.** The 6 m grid is too coarse for a one-metre jet. `render_wind`
+  therefore uploads the active emitters nearest the camera, up to 16, as
+  rows in the render frame. `wind_at` in `render_wind.wgsl` evaluates them
+  for every sample, adding them to the grid, and the grid leaves those
+  emitters out. Any shader that calls `wind_at` sees them; planet grass
+  (`field_bend`) does with no change of its own. Emitters past the 16
+  nearest stay in the grid at its resolution. `gpu_grid` stats report
+  `shader_emitters`.
+- **Planets.** Emitter poses are kept in field coordinates. On a planet the
+  simulation frame is mapped through the environment's wind frame, so
+  anchors and ground probes resolve locally and sample correctly.
+- **Network.** Protocol 16 sends the live emitters in each frame, as CBOR,
+  whenever they differ from the baseline; a delta sends one byte when they
+  have not changed. Clients add them to the content's field for particles,
+  hair and the GPU grid. A host can run `wind emit`, `wind stop` and
+  `wind inspect`; authoring the field stays offline.
+  `inspect_multiplayer_client` lists the emitter IDs and probes the
+  client's composed field two metres along the first emitter.
+- **Editor.** The Vento panel's "Fontes de vento (gameplay)" section emits
+  sample emitters on the selected entity: blower, downwash, wake, pulse and
+  smoke ring. It lists the live emitters and stops them, through the same
+  commands.
+- **Demo.** `scripts/demo_wind_emitters.py` checks:
+  - a downwash finds the floor and spreads the leaves outward along it
+    (capture with arrows);
+  - a wake on a walking player moves the leaves beside its path, compared
+    with the same walk without it;
+  - a blower anchored to an entity clears the settled leaves of wind-leaves
+    in its cone and no others;
+  - an exact checkpoint continuation, a portable save and a replay;
+  - a program pulse pushes leaves outward;
+  - a smoke ring has no divergence, blows through its hole and moves only the
+    plume that opted into the wind.
+
 ### GPU wind grid
 
 When a surface field or planetary grass needs it, the renderer samples the world wind on a fixed grid around the
@@ -274,9 +383,12 @@ Remove static collision, attachments, animation, object grouping, plant
 connections or botany ownership before binding the instance as a free body.
 
 Botanical XPBD sessions can opt into `settings.use_scene_wind=true` at start.
-The field is sampled at each material point and at the scene/session clock,
-with a 4M point-field-work admission budget. The experimental botanical session
-captures the field at start; restart it after editing the scene wind. Existing constant-vector sessions
+The session samples the simulation's live field (world wind plus gameplay
+emitters) at each material point. The field is handed over before every step,
+so emitters that start, move or stop reach a running session. (Editing the
+scene wind changes the scene revision, which still ends the session.) The admission budget is 4M point-field work.
+`scripts/demo_wind_botany.py` bends a session's plant with a leaf blower.
+Existing constant-vector sessions
 retain their legacy behavior. The botanical session retains its existing
 effective area/mass drag proxy; it does not acquire the free-body surface model.
 This does not enable whole-forest gameplay

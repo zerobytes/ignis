@@ -322,6 +322,7 @@ fn try_out(ui: &mut egui::Ui, service: &Service, state: &mut State, commands: &m
                         aim: None,
                         view: None,
                         pointer: None,
+                        seen_tick: None,
                     },
                 );
             }

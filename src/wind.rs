@@ -5,6 +5,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, sync::Arc};
 mod aero;
+pub mod emitters;
 mod field;
 pub mod grid;
 mod presets;
@@ -124,12 +125,31 @@ pub enum Operation {
         positions: Vec<[f64; 3]>,
         time_seconds: f64,
     },
+    /// Start a runtime emitter (or replace the live one with its ID) at this
+    /// tick; works while playing and is recorded for replays.
+    Emit {
+        emitter: emitters::Emitter,
+    },
+    /// Fade out the emitter `id`, or every emitter without one.
+    Stop {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<String>,
+    },
     Save {
         path: String,
     },
     Load {
         path: String,
     },
+}
+impl Operation {
+    /// Gameplay operations: inspection and emitters, allowed while playing.
+    pub fn is_runtime(&self) -> bool {
+        matches!(
+            self,
+            Self::Inspect | Self::Sample { .. } | Self::Emit { .. } | Self::Stop { .. }
+        )
+    }
 }
 pub fn document_empty(d: &Arc<Document>) -> bool {
     d.is_empty()

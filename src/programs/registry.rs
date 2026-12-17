@@ -66,6 +66,24 @@ pub struct Delivery {
     /// Impacts: surface normal and the body's travel direction.
     pub normal: Option<Vec3>,
     pub incoming: Option<Vec3>,
+    /// Version 27: where the first target's centre was when it was hit (a
+    /// rewound actor), for the hit-height and distance readings.
+    pub center: Option<Vec3>,
+    /// Version 27: share of a penetrating ray's power left at this hit.
+    pub power: Option<f64>,
+}
+
+/// One surface a ray crosses.
+#[derive(Clone, Debug)]
+pub struct RayHit {
+    pub point: Vec3,
+    /// Metres of it the ray crosses (to the far side, bounded).
+    pub thickness: f32,
+    pub entity: Option<String>,
+    /// kg/m³ when the entity has a density.
+    pub density: Option<f32>,
+    /// The entity's centre when hit (rewound for lag compensation).
+    pub center: Option<Vec3>,
 }
 
 /// What carriers may ask of the world.
@@ -84,6 +102,29 @@ pub trait World {
         range: f32,
         exclude: &str,
     ) -> Option<(Vec3, Option<String>)>;
+    /// The surfaces a ray crosses, nearest first: the first only unless
+    /// `all`. Hosts with lag compensation hit actors where the shooter saw
+    /// them.
+    fn ray_hits(
+        &self,
+        from: Vec3,
+        direction: Vec3,
+        range: f32,
+        exclude: &str,
+        all: bool,
+    ) -> Vec<RayHit> {
+        let _ = all;
+        self.raycast(from, direction, range, exclude)
+            .map(|(point, entity)| RayHit {
+                point,
+                thickness: 0.,
+                entity,
+                density: None,
+                center: None,
+            })
+            .into_iter()
+            .collect()
+    }
     fn throw(&mut self, spec: ThrowSpec<'_>) -> Result<()>;
     /// Spawn an assembly instance `id` and optionally tether one part to the
     /// caster; returns the part body IDs, the tethered one first.
@@ -279,6 +320,8 @@ pub enum Action {
         ticks: u32,
         limit: u8,
     },
+    /// A wind emitter on the caster, the targets or the delivery point.
+    Wind(super::WindEffect),
     /// Sets (`Some`) or removes (`None`) an entity component on each target.
     Component {
         component: String,
@@ -290,6 +333,32 @@ pub enum Action {
         to: String,
         amount: Option<i64>,
     },
+    /// The targets' statuses with these tags move to the caster.
+    Steal {
+        tags: Vec<String>,
+        max: Option<u8>,
+    },
+    /// Ticks added to the targets' cooldowns of these programs (all when empty).
+    Cooldown {
+        programs: Vec<String>,
+        change_ticks: i64,
+    },
+    /// NPC targets become the caster's summons for `ticks` (forever when None).
+    Tame {
+        ticks: Option<u32>,
+        limit: u8,
+    },
+    /// NPC targets attack the caster for `ticks`.
+    Taunt {
+        ticks: u32,
+    },
+    /// The targets get into a vehicle.
+    Board {
+        vehicle: Option<String>,
+        seat: Option<String>,
+    },
+    /// The targets get out of their vehicle.
+    Alight,
 }
 /// A displacement with its numbers evaluated.
 #[derive(Clone, Debug)]
@@ -317,6 +386,15 @@ pub enum Move {
         steer: bool,
     },
     Release,
+    Carry {
+        ticks: u32,
+        offset: [f32; 3],
+    },
+    Throw {
+        speed: f32,
+        pitch_degrees: f32,
+        ticks: u32,
+    },
 }
 pub trait EffectOp: Send + Sync {
     fn actions(&self, cx: &EmitContext<'_>, out: &mut Vec<Action>);
@@ -434,7 +512,14 @@ impl Registry {
             .effect_kind("give", Arc::new(GiveKind))
             .effect_kind("component", Arc::new(ComponentKind))
             .effect_kind("build", Arc::new(BuildKind))
-            .effect_kind("field", Arc::new(FieldKind));
+            .effect_kind("field", Arc::new(FieldKind))
+            .effect_kind("wind", Arc::new(WindKind))
+            .effect_kind("steal", Arc::new(StealKind))
+            .effect_kind("cooldown", Arc::new(CooldownKind))
+            .effect_kind("tame", Arc::new(TameKind))
+            .effect_kind("taunt", Arc::new(TauntKind))
+            .effect_kind("board", Arc::new(BoardKind))
+            .effect_kind("alight", Arc::new(AlightKind));
         super::aim::native(&mut r);
         r
     }
@@ -583,6 +668,8 @@ struct RayParams {
     range: f32,
     #[serde(default)]
     offset: [f32; 3],
+    #[serde(default)]
+    penetration: Option<super::Penetration>,
 }
 struct RayKind;
 struct Ray(RayParams);
@@ -591,8 +678,15 @@ impl CarrierKind for RayKind {
         let p: RayParams = parse(params, "Ray carrier")?;
         if !bounded(p.range, 0.01, super::MAX_RANGE)
             || !p.offset.iter().all(|v| bounded(*v, -10., 10.))
+            || p.penetration.as_ref().is_some_and(|n| {
+                !bounded(n.power, 0., 100_000.)
+                    || !bounded(n.default_density, 1., 30_000.)
+                    || !(1..=16).contains(&n.max_hits)
+            })
         {
-            return Err(invalid("Ray carrier: range0.01..2000m, offset ±10m"));
+            return Err(invalid(
+                "Ray carrier: range0.01..2000m, offset ±10m; penetration power0..100000 kg/m², default_density1..30000 kg/m³, max_hits1..16",
+            ));
         }
         Ok(Arc::new(Ray(p)))
     }
@@ -603,16 +697,35 @@ impl CarrierOp for Ray {
             world.position(cx.caster).unwrap_or(cx.selection.point) + Vec3::from(self.0.offset)
         });
         let dir = cx.selection.direction;
-        let deliveries = match world.raycast(from, dir, self.0.range, cx.caster) {
-            Some((point, hit)) => vec![Delivery {
-                point,
+        let pen = self.0.penetration.as_ref();
+        let hits = world.ray_hits(from, dir, self.0.range, cx.caster, pen.is_some());
+        let mut deliveries = Vec::new();
+        // Power left, kg/m²: each hit costs its density times the thickness
+        // crossed; the ray stops in what drains it.
+        let mut left = pen.map_or(0., |n| n.power);
+        for hit in hits {
+            let share = pen.map(|n| {
+                if n.power > 0. {
+                    f64::from(left / n.power)
+                } else {
+                    1.
+                }
+            });
+            deliveries.push(Delivery {
+                point: hit.point,
                 direction: dir,
-                targets: hit.into_iter().collect(),
-                magnitude: f64::from(point.distance(from)),
+                targets: hit.entity.into_iter().collect(),
+                magnitude: f64::from(hit.point.distance(from)),
+                center: hit.center,
+                power: share,
                 ..Default::default()
-            }],
-            None => vec![],
-        };
+            });
+            let Some(n) = pen else { break };
+            left -= hit.density.unwrap_or(n.default_density) * hit.thickness;
+            if left <= 0. || deliveries.len() >= usize::from(n.max_hits) {
+                break;
+            }
+        }
         Ok(Launched {
             deliveries,
             bodies: vec![],
@@ -860,7 +973,7 @@ impl CarrierKind for SweepKind {
             || !(1..=super::MAX_TARGETS as u8).contains(&p.filter.max_targets)
         {
             return Err(invalid(
-                "Sweep carrier: arc yaw ±360°, reach0..20m, height ±5m; a declared socket name; or a body ID; radius0.05..10m; start<=end<=600 ticks; max_targets1..32",
+                "Sweep carrier: arc yaw ±360°, reach0..20m, height ±5m; a declared socket name; or a body ID; radius0.05..10m; start<=end<=600 ticks; max_targets1..255",
             ));
         }
         Ok(Arc::new(Sweep(p)))
@@ -998,7 +1111,7 @@ impl CarrierKind for VolumeKind {
                 .is_some_and(|t| self.aura || !(1..=32).contains(&t.uses) || t.arm_checks > 36_000)
         {
             return Err(invalid(
-                "Volume/aura carrier: every1..36000 ticks, pulses1..3600, max_targets1..32; on_target only for auras; traps only for volumes, uses1..32, arm_checks<=36000",
+                "Volume/aura carrier: every1..36000 ticks, pulses1..3600, max_targets1..255; on_target only for auras; traps only for volumes, uses1..32, arm_checks<=36000",
             ));
         }
         let shape = registry().shape(&p.shape)?;
@@ -1219,6 +1332,21 @@ impl EffectOp for FieldEffect {
             field: self.0.field.clone(),
             ticks: self.0.ticks,
         });
+    }
+}
+
+struct WindKind;
+struct WindOp(super::WindEffect);
+impl EffectKind for WindKind {
+    fn compile(&self, params: &serde_json::Value, _: &Scene) -> Result<Arc<dyn EffectOp>> {
+        let p: super::WindEffect = parse(params, "Wind effect")?;
+        p.validate()?;
+        Ok(Arc::new(WindOp(p)))
+    }
+}
+impl EffectOp for WindOp {
+    fn actions(&self, _: &EmitContext<'_>, out: &mut Vec<Action>) {
+        out.push(Action::Wind(self.0.clone()));
     }
 }
 
@@ -1472,6 +1600,166 @@ impl EffectOp for Dispel {
     }
 }
 
+struct StealKind;
+struct Steal(Vec<String>, Option<u8>);
+impl EffectKind for StealKind {
+    fn compile(&self, params: &serde_json::Value, _: &Scene) -> Result<Arc<dyn EffectOp>> {
+        let p: DispelParams = parse(params, "Steal effect")?;
+        if p.tags.is_empty()
+            || p.tags.len() > 16
+            || !p.tags.iter().all(|t| super::label(t))
+            || p.max == Some(0)
+        {
+            return Err(invalid("Steal effect: 1..16 label tags, max >= 1"));
+        }
+        Ok(Arc::new(Steal(p.tags, p.max)))
+    }
+}
+impl EffectOp for Steal {
+    fn actions(&self, _: &EmitContext<'_>, out: &mut Vec<Action>) {
+        out.push(Action::Steal {
+            tags: self.0.clone(),
+            max: self.1,
+        });
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CooldownParams {
+    #[serde(default)]
+    programs: Vec<String>,
+    change_ticks: Value,
+}
+struct CooldownKind;
+struct CooldownChange(Vec<String>, Value);
+impl EffectKind for CooldownKind {
+    fn compile(&self, params: &serde_json::Value, scene: &Scene) -> Result<Arc<dyn EffectOp>> {
+        let p: CooldownParams = parse(params, "Cooldown effect")?;
+        p.change_ticks.validate(0)?;
+        if p.programs.len() > 16
+            || p
+                .programs
+                .iter()
+                .any(|id| scene.programs.program(id).is_none())
+        {
+            return Err(invalid("Cooldown effect: at most 16 known programs"));
+        }
+        Ok(Arc::new(CooldownChange(p.programs, p.change_ticks)))
+    }
+}
+impl EffectOp for CooldownChange {
+    fn actions(&self, cx: &EmitContext<'_>, out: &mut Vec<Action>) {
+        let v = self.1.eval(cx);
+        let ticks = if v.is_finite() {
+            v.round().clamp(-(super::TICKS as f64), super::TICKS as f64) as i64
+        } else {
+            0
+        };
+        out.push(Action::Cooldown {
+            programs: self.0.clone(),
+            change_ticks: ticks,
+        });
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TameParams {
+    #[serde(default)]
+    ticks: Option<u32>,
+    #[serde(default)]
+    limit: u8,
+}
+struct TameKind;
+struct Tame(Option<u32>, u8);
+impl EffectKind for TameKind {
+    fn compile(&self, params: &serde_json::Value, _: &Scene) -> Result<Arc<dyn EffectOp>> {
+        let p: TameParams = parse(params, "Tame effect")?;
+        if p.ticks.is_some_and(|t| !(1..=super::TICKS).contains(&t)) {
+            return Err(invalid("Tame effect: ticks1..3600000"));
+        }
+        Ok(Arc::new(Tame(p.ticks, p.limit)))
+    }
+}
+impl EffectOp for Tame {
+    fn actions(&self, _: &EmitContext<'_>, out: &mut Vec<Action>) {
+        out.push(Action::Tame {
+            ticks: self.0,
+            limit: self.1,
+        });
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TauntParams {
+    ticks: u32,
+}
+struct TauntKind;
+struct Taunt(u32);
+impl EffectKind for TauntKind {
+    fn compile(&self, params: &serde_json::Value, _: &Scene) -> Result<Arc<dyn EffectOp>> {
+        let p: TauntParams = parse(params, "Taunt effect")?;
+        if !(1..=super::TICKS).contains(&p.ticks) {
+            return Err(invalid("Taunt effect: ticks1..3600000"));
+        }
+        Ok(Arc::new(Taunt(p.ticks)))
+    }
+}
+impl EffectOp for Taunt {
+    fn actions(&self, _: &EmitContext<'_>, out: &mut Vec<Action>) {
+        out.push(Action::Taunt { ticks: self.0 });
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BoardParams {
+    #[serde(default)]
+    vehicle: Option<String>,
+    #[serde(default)]
+    seat: Option<String>,
+}
+struct BoardKind;
+struct Board(Option<String>, Option<String>);
+impl EffectKind for BoardKind {
+    fn compile(&self, params: &serde_json::Value, _: &Scene) -> Result<Arc<dyn EffectOp>> {
+        let p: BoardParams = parse(params, "Board effect")?;
+        if [&p.vehicle, &p.seat]
+            .iter()
+            .any(|s| s.as_deref().is_some_and(|s| !super::label(s)))
+        {
+            return Err(invalid("Board effect: vehicle and seat are labels"));
+        }
+        Ok(Arc::new(Board(p.vehicle, p.seat)))
+    }
+}
+impl EffectOp for Board {
+    fn actions(&self, _: &EmitContext<'_>, out: &mut Vec<Action>) {
+        out.push(Action::Board {
+            vehicle: self.0.clone(),
+            seat: self.1.clone(),
+        });
+    }
+}
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AlightParams {}
+struct AlightKind;
+struct Alight;
+impl EffectKind for AlightKind {
+    fn compile(&self, params: &serde_json::Value, _: &Scene) -> Result<Arc<dyn EffectOp>> {
+        let _: AlightParams = parse(params, "Alight effect")?;
+        Ok(Arc::new(Alight))
+    }
+}
+impl EffectOp for Alight {
+    fn actions(&self, _: &EmitContext<'_>, out: &mut Vec<Action>) {
+        out.push(Action::Alight);
+    }
+}
+
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ReviveParams {
@@ -1535,10 +1823,23 @@ impl EffectKind for DisplaceKind {
                 (1..=360_000).contains(ticks) && offset.iter().all(|v| bounded(*v, -5., 5.))
             }
             super::Motion::Release {} => true,
+            super::Motion::Carry { ticks, offset } => {
+                (1..=360_000).contains(ticks)
+                    && offset.iter().all(|v| bounded(*v, -5., 5.))
+                    && p.who == super::Mover::Targets
+            }
+            super::Motion::Throw {
+                speed,
+                pitch_degrees,
+                ticks,
+            } => {
+                speed.validate(0)?;
+                bounded(*pitch_degrees, -45., 85.) && (1..=600).contains(ticks)
+            }
         };
         if !ok {
             return Err(invalid(
-                "Displace effect: teleport max_drop0..100m, dash, pull and swing 1..600 ticks, pull stop -3..10m, ride 1..360000 ticks with offset ±5m, swap moves the caster",
+                "Displace effect: teleport max_drop0..100m, dash, pull and swing 1..600 ticks, pull stop -3..10m, ride 1..360000 ticks with offset ±5m, swap moves the caster, carry 1..360000 ticks with offset ±5m moves targets, throw pitch -45..85° over 1..600 ticks",
             ));
         }
         Ok(Arc::new(Displace(p)))
@@ -1581,6 +1882,19 @@ impl EffectOp for Displace {
                 steer: *steer,
             },
             super::Motion::Release {} => Move::Release,
+            super::Motion::Carry { ticks, offset } => Move::Carry {
+                ticks: *ticks,
+                offset: *offset,
+            },
+            super::Motion::Throw {
+                speed,
+                pitch_degrees,
+                ticks,
+            } => Move::Throw {
+                speed: speed.eval(cx).clamp(0., 100.) as f32,
+                pitch_degrees: *pitch_degrees,
+                ticks: *ticks,
+            },
         };
         out.push(Action::Displace {
             who: self.0.who,

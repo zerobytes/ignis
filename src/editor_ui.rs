@@ -306,7 +306,7 @@ impl Graphics {
             } else {
                 frame.meshes.dynamic_material_assets.clear();
                 service.engine.update_view_frame(
-                    frame, &service.engine.scene.meshes, Some(&service.film_camera()),
+                    frame, &service.engine.scene.meshes, Some((&service.film_camera(), 0.)),
                 );
             }
             return (output, commands);

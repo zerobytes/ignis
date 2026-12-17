@@ -143,6 +143,27 @@ impl Engine {
                     .collect();
                 Ok(json!({"positions":positions,"time_seconds":time_seconds,"velocity_mps":values}))
             }
+            Op::Emit { emitter } => {
+                self.runtime_input_open()?;
+                self.simulation.emit_wind(emitter.clone())?;
+                self.record_runtime(RuntimeCommand::Wind {
+                    operation: operation.clone(),
+                });
+                Ok(self.inspect_world_wind())
+            }
+            Op::Stop { id } => {
+                self.runtime_input_open()?;
+                let stopped = self.simulation.stop_wind(id.as_deref());
+                if id.is_some() && stopped == 0 {
+                    return Err(invalid("No live wind emitter with that ID"));
+                }
+                self.record_runtime(RuntimeCommand::Wind {
+                    operation: operation.clone(),
+                });
+                let mut report = self.inspect_world_wind();
+                report["stopped"] = json!(stopped);
+                Ok(report)
+            }
             Op::SetField { .. } | Op::Preset { .. } if !self.playing => {
                 let field = match operation {
                     Op::Preset {

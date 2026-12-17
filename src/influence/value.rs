@@ -95,6 +95,20 @@ pub enum ContextName {
     /// Programs version 6: where on the target's height the delivery point is,
     /// 0 at the feet and 1 at the top (a headshot zone; 0.5 elsewhere).
     HitHeight,
+    /// Programs version 24: degrees between where the target faces and where
+    /// the caster stands, 0 (in front of it) to 180 (behind it); 0 elsewhere
+    /// or when the target faces nowhere.
+    FacingAngle,
+    /// Programs version 24: the target's vitality as a share of its maximum,
+    /// 0..1 (1 elsewhere or without vitality).
+    TargetHealth,
+    /// Programs version 24: the caster's vitality share, 0..1.
+    CasterHealth,
+    /// Programs version 24: the caster's speed, m/s (0 elsewhere).
+    CasterSpeed,
+    /// Programs version 27: the share of a penetrating ray's power left when
+    /// it reached the target, 0..1 (1 for the first hit and elsewhere).
+    Penetration,
 }
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
@@ -118,10 +132,46 @@ pub struct EmitContext<'a> {
     pub program: [f64; 3],
     /// Parameter set of the source that granted the program.
     pub params: Option<&'a BTreeMap<String, f64>>,
-    /// Programs: caster distance, point distance and hit height (see `ContextName`).
-    pub geometry: [f64; 3],
+    /// Programs: caster distance, point distance, hit height, facing angle,
+    /// target health, caster health, caster speed and penetration (see
+    /// `ContextName`).
+    pub geometry: Geometry,
     /// Programs: the execution's random stream.
     pub rng: Option<&'a std::cell::Cell<u64>>,
+}
+
+/// Readings of a program delivery, in `ContextName` order from caster distance.
+pub type Geometry = [f64; 8];
+/// The readings when there is no delivery (outside programs).
+pub const NO_GEOMETRY: Geometry = [0., 0., 0.5, 0., 1., 1., 0., 1.];
+
+/// Whether a serialized document reads the version-27 penetration share.
+pub fn json_uses_penetration(v: &serde_json::Value) -> bool {
+    match v {
+        serde_json::Value::Object(m) => {
+            (m.get("kind").and_then(|k| k.as_str()) == Some("context")
+                && m.get("name").and_then(|k| k.as_str()) == Some("penetration"))
+                || m.values().any(json_uses_penetration)
+        }
+        serde_json::Value::Array(a) => a.iter().any(json_uses_penetration),
+        _ => false,
+    }
+}
+
+/// Whether a serialized document holds a version-24 reading anywhere.
+pub fn json_uses_state(v: &serde_json::Value) -> bool {
+    match v {
+        serde_json::Value::Object(m) => {
+            (m.get("kind").and_then(|k| k.as_str()) == Some("context")
+                && matches!(
+                    m.get("name").and_then(|k| k.as_str()),
+                    Some("facing_angle" | "target_health" | "caster_health" | "caster_speed")
+                ))
+                || m.values().any(json_uses_state)
+        }
+        serde_json::Value::Array(a) => a.iter().any(json_uses_state),
+        _ => false,
+    }
 }
 
 /// Whether a serialized document holds a version-6 value anywhere.
@@ -137,6 +187,8 @@ pub fn json_uses_rich(v: &serde_json::Value) -> bool {
                         Some("caster_distance" | "point_distance" | "hit_height")
                     ))
                 || m.values().any(json_uses_rich)
+                || json_uses_state(v)
+                || json_uses_penetration(v)
         }
         serde_json::Value::Array(a) => a.iter().any(json_uses_rich),
         _ => false,
@@ -254,6 +306,11 @@ impl Value {
                     ContextName::CasterDistance => cx.geometry[0],
                     ContextName::PointDistance => cx.geometry[1],
                     ContextName::HitHeight => cx.geometry[2],
+                    ContextName::FacingAngle => cx.geometry[3],
+                    ContextName::TargetHealth => cx.geometry[4],
+                    ContextName::CasterHealth => cx.geometry[5],
+                    ContextName::CasterSpeed => cx.geometry[6],
+                    ContextName::Penetration => cx.geometry[7],
                 }
             }
             Self::Attribute { name, of, default } => {

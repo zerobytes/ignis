@@ -191,6 +191,29 @@ pub struct Status {
     /// Version 22: each application kicks the target's view (recoil).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kick: Option<Kick>,
+    /// Version 25: the holder runs away from whoever applied it (fear), its
+    /// own movement and orders taken away.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flee: Option<Flee>,
+    /// Version 25: the holder counts as another faction while it lasts
+    /// (a disguise, a charm); attitudes, targeting and NPC hostility follow.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub faction: Option<FactionChange>,
+}
+/// Fear: run from the instigator at `speed` m/s.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Flee {
+    pub speed: f32,
+}
+/// Which faction a status gives its holder.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum FactionChange {
+    /// The faction of whoever applied it (charm, mind control).
+    Instigator,
+    /// A faction label of the scene (a guard's uniform).
+    Named { faction: String },
 }
 /// A view kick: degrees added to the player camera's pitch (up) and yaw
 /// (right), plus a yaw drawn in ±`yaw_spread` from the tick and actor, coming
@@ -293,6 +316,10 @@ pub struct Defense {
     /// Removed after it defends once.
     #[serde(default)]
     pub consume: bool,
+    /// Version 24: only attackers within this arc in front of the holder,
+    /// degrees (180: the front half; a shield wall); any direction when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arc_degrees: Option<f32>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
@@ -378,6 +405,8 @@ pub enum Mover {
     #[default]
     Caster,
     Targets,
+    /// Version 28: the actors the caster carries (to throw or drop them).
+    Carried,
 }
 
 /// Direction of a dash, push or pull.
@@ -447,6 +476,28 @@ pub enum Motion {
     },
     /// Version 11: ends the movers' program motions (dismount, let go).
     Release {},
+    /// Version 28: carried by the caster (an actor or a body, alive or
+    /// dead): on top of it, then `offset` in its facing frame (x right, y up,
+    /// z forward), for `ticks` or until a `release`, a throw or the
+    /// carrier's death.
+    Carry {
+        ticks: u32,
+        #[serde(default)]
+        offset: [f32; 3],
+    },
+    /// Version 28: thrown along the aim raised by `pitch_degrees` at
+    /// `speed` m/s, flying under gravity until it hits something or `ticks`
+    /// pass.
+    Throw {
+        speed: crate::influence::Value,
+        #[serde(default)]
+        pitch_degrees: f32,
+        #[serde(default = "throw_ticks")]
+        ticks: u32,
+    },
+}
+fn throw_ticks() -> u32 {
+    180
 }
 fn one_f32() -> f32 {
     1.
@@ -559,10 +610,15 @@ pub(super) fn validate(d: &super::Document, scene: &Scene) -> Result<()> {
                         || f.size
                             .is_some_and(|v| v.iter().all(|x| (0.1..=4.).contains(x))))
             })
-            && s.tint.is_none_or(colour);
+            && s.tint.is_none_or(colour)
+            && s.flee.is_none_or(|f| f.speed.is_finite() && (0. ..=50.).contains(&f.speed))
+            && s.faction.as_ref().is_none_or(|f| match f {
+                FactionChange::Instigator => true,
+                FactionChange::Named { faction } => crate::targeting::known_faction(scene, faction),
+            });
         if !ok {
             return Err(invalid(format!(
-                "Status {}: unique label, tags<=16, duration1..3600000 ticks, stack max1..32, modifiers<=16 with multiply0..1000, speed0..10, known sources<=8, size0.05..50m (a form collider needs a size of 0.1..4m), colours0..1",
+                "Status {}: unique label, tags<=16, duration1..3600000 ticks, stack max1..32, modifiers<=16 with multiply0..1000, speed0..10, known sources<=8, size0.05..50m (a form collider needs a size of 0.1..4m), colours0..1, flee speed0..50, a faction of the scene",
                 s.id
             )));
         }
@@ -588,10 +644,12 @@ pub(super) fn validate(d: &super::Document, scene: &Scene) -> Result<()> {
                 })
                 && f.riposte_status
                     .as_ref()
-                    .is_none_or(|r| r != &s.id && d.statuses.iter().any(|x| &x.id == r));
+                    .is_none_or(|r| r != &s.id && d.statuses.iter().any(|x| &x.id == r))
+                && f.arc_degrees
+                    .is_none_or(|a| a.is_finite() && (1. ..=360.).contains(&a));
             if !ok {
                 return Err(invalid(format!(
-                    "Status {}: defense natures and posture nature/bar registered in influence, reduce0..1, posture factor0..100, against_tags<=16, riposte_status another known status",
+                    "Status {}: defense natures and posture nature/bar registered in influence, reduce0..1, posture factor0..100, against_tags<=16, riposte_status another known status, arc_degrees1..360",
                     s.id
                 )));
             }

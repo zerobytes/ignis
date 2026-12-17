@@ -117,8 +117,11 @@ recorded by `new` stays in the sequence.
   to false, including for earlier files. When enabled, the render grid samples
   the paused wind time plus `frame / fps` seconds. `sample.wind_seconds` is
   null when the scene has no active render wind source. Seeking, looping and
-  exporting a subrange all use absolute sequence frames. This affects materials
-  that read the wind grid, including surface grass. Physics, actor animation,
+  exporting a subrange all use absolute sequence frames. Grass and wind-enabled
+  trees share this clock. For each shot the renderer reconstructs plant springs
+  at the current camera from up to two seconds of recent wind, starting no
+  earlier than frame zero. This keeps the result independent of seek order
+  and leaves the live viewport's spring history intact. Physics, actor animation,
   particles and the live simulation clock stay at the paused tick.
 - Independent scalar and XYZ tracks hold their first and last values beyond
   the keyed interval. Each key selects `hold`, `linear` (default), `smooth`

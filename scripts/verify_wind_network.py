@@ -4,7 +4,9 @@
 Hosts examples/wind-leaves.scene.json (plus a player body to join with),
 connects a second process as client and checks that it receives every
 body's rigid pose (protocol 13) and draws them moving: the first leaf's pose
-and the client captures differ between two replica ticks.
+and the client captures differ between two replica ticks. A wind emitter
+started on the host reaches the client (protocol 16) and blows in its
+composed field until the host stops it.
 
 Usage: python3 scripts/verify_wind_network.py [--binary CLIENT] [--host-binary HOST]
 Writes artifacts/wind/net/{client-a,client-b}.png.
@@ -76,6 +78,25 @@ try:
     assert shots[0]['wind_bodies'] == report['bodies'] and shots[1]['tick'] > shots[0]['tick']
     assert shots[0]['first']['position'] != shots[1]['first']['position']
     assert a != b
+    # Protocol 16: an emitter started on the host reaches the client, whose
+    # composed field blows along it; a stop removes it there too.
+    h.call('wind', operation={'op': 'emit', 'emitter': {
+        'id': 'downwash', 'anchor': {'kind': 'entity', 'entity': 'player', 'offset': [0., 3., 0.],
+                                     'direction': [0., -1., 0.]},
+        'shape': {'kind': 'jet', 'speed': 20., 'nozzle_radius': 1., 'spread_degrees': 10., 'range': 10.,
+                  'ground': {'reach': 8., 'thickness': 0.6}}}})
+    for _ in range(50):
+        e = k.call('inspect_multiplayer_client')['wind_emitters']
+        if e['ids'] and e['probe'] and e['probe']['velocity_mps'][1] < -1.: break
+        time.sleep(0.1)
+    report['client_emitters'] = e
+    assert e['ids'] == ['downwash'] and e['probe']['velocity_mps'][1] < -1., e
+    h.call('wind', operation={'op': 'stop'})
+    for _ in range(50):
+        e = k.call('inspect_multiplayer_client')['wind_emitters']
+        if not e['ids']: break
+        time.sleep(0.1)
+    assert not e['ids'], e
     report['passed'] = True
 finally:
     k.close(); h.close()

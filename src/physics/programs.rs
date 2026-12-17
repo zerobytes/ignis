@@ -21,6 +21,8 @@ use std::sync::Arc;
 
 #[path = "programs_aim.rs"]
 mod aim;
+#[path = "programs_control.rs"]
+mod control;
 #[path = "programs_cues.rs"]
 mod cues;
 #[path = "programs_fields.rs"]
@@ -39,6 +41,10 @@ mod senses;
 mod status;
 #[path = "programs_summons.rs"]
 mod summons;
+#[path = "programs_threat.rs"]
+mod threat;
+#[path = "programs_vehicles.rs"]
+mod vehicles;
 
 #[derive(Clone)]
 struct CompiledProgram {
@@ -49,8 +55,19 @@ struct CompiledProgram {
     aims: Vec<Option<Arc<dyn pg::aim::AimOp>>>,
 }
 
+/// Version 27: a tick and where each live actor (slot) stood at its start.
+pub(crate) type RewindFrame = (u64, Vec<(u16, [f32; 3])>);
+
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 enum Request {
+    Board {
+        actor: String,
+        vehicle: Option<String>,
+        seat: Option<String>,
+    },
+    Alight {
+        actor: String,
+    },
     Activate {
         actor: String,
         program: usize,
@@ -203,6 +220,9 @@ struct Execution {
     /// Version 17: root stages' frozen aims.
     #[serde(default)]
     frozen: Vec<aim::FrozenAim>,
+    /// Version 24: ticks damage has pushed this cast back so far.
+    #[serde(default)]
+    pushed: u32,
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -334,10 +354,50 @@ pub(crate) struct Runtime {
     /// rebuilt from the input every tick).
     #[serde(skip)]
     pub(crate) steered: Vec<(String, Vec3)>,
+    /// Version 24: where each player last moved or aimed, on the ground
+    /// plane ([x, z], unit); the facing that angles read.
+    #[serde(default)]
+    pub(crate) headings: BTreeMap<String, [f32; 2]>,
+    /// Version 24: deaths read by the kill and death reactions (the total
+    /// seen, dropped ones included).
+    #[serde(default)]
+    death_cursor: u64,
+    /// Version 25: actors a status or a taming made count as another
+    /// faction, with the faction they go back to.
+    #[serde(default)]
+    pub(crate) faction_base: BTreeMap<String, Option<String>>,
+    /// Version 26: threat tables of the NPCs that pick by threat.
+    #[serde(default)]
+    pub(crate) threat: BTreeMap<String, threat::ThreatTable>,
+    /// Deaths seen when the threat tables were last cleaned.
+    #[serde(default)]
+    pub(crate) threat_deaths: u64,
+    /// Version 27: where each live actor stood at the start of recent ticks
+    /// (lag compensation), oldest first.
+    #[serde(default)]
+    pub(crate) rewind: std::collections::VecDeque<RewindFrame>,
     /// Version 22: view kick per actor, [pitch, yaw] in degrees, and the
     /// share kept each tick.
     #[serde(default)]
     pub(crate) kicks: BTreeMap<String, ([f32; 2], f32)>,
+    /// Version 29: occupant → (vehicle, seat).
+    #[serde(default)]
+    pub(crate) seats: BTreeMap<String, (String, String)>,
+    /// Version 29: next waypoint of each vehicle on its route.
+    #[serde(default)]
+    pub(crate) routes: BTreeMap<String, usize>,
+    /// Version 29: vehicles steered last tick (true) or parked with their
+    /// wheels braked (false).
+    #[serde(default)]
+    pub(crate) vehicles_driven: BTreeMap<String, bool>,
+    /// Version 29: player drivers' input this tick, by vehicle (not saved:
+    /// rebuilt from the input every tick).
+    #[serde(skip)]
+    pub(crate) vehicle_inputs: Vec<(usize, Vec3)>,
+    /// Velocity asked of actor vehicles this tick, to seat occupants where
+    /// the vehicle will be.
+    #[serde(skip)]
+    pub(crate) vehicle_velocity: BTreeMap<String, Vec3>,
     /// Version 20: items lying in the world, by body: item and count.
     #[serde(default)]
     pub(crate) loose: BTreeMap<String, (String, u32)>,
@@ -481,7 +541,10 @@ impl Runtime {
             Request::Give { item, .. } | Request::Drop { item, .. } => {
                 !saved.document.items.iter().any(|i| i.id == *item)
             }
-            Request::Pick { .. } | Request::Order { .. } => false,
+            Request::Pick { .. } | Request::Order { .. } | Request::Alight { .. } => false,
+            Request::Board { vehicle, .. } => vehicle
+                .as_ref()
+                .is_some_and(|v| !saved.document.vehicles.iter().any(|x| x.id == *v)),
             Request::EquipItem { item, .. } => item
                 .as_ref()
                 .is_some_and(|i| !saved.document.items.iter().any(|x| x.id == *i)),
@@ -504,6 +567,8 @@ impl Runtime {
 /// The simulation as carriers see it.
 struct SimWorld<'a> {
     sim: &'a mut Simulation,
+    /// Version 27: the tick the shooter's client was showing, for rays.
+    rewind: Option<u64>,
 }
 impl World for SimWorld<'_> {
     fn tick(&self) -> u64 {
@@ -562,6 +627,17 @@ impl World for SimWorld<'_> {
             .map(|&slot| s.contact_names[slot].clone())
             .filter(|id| s.scene.entities.iter().any(|e| e.id == *id));
         Some((point, entity))
+    }
+    fn ray_hits(
+        &self,
+        from: Vec3,
+        direction: Vec3,
+        range: f32,
+        exclude: &str,
+        all: bool,
+    ) -> Vec<pg::registry::RayHit> {
+        self.sim
+            .program_ray_hits(from, direction, range, exclude, all, self.rewind)
     }
     fn throw(&mut self, spec: ThrowSpec<'_>) -> crate::model::Result<()> {
         use crate::mechanics::{Action, Anchor, Origin, ThrowRope};
@@ -858,12 +934,14 @@ impl Simulation {
                 aim,
                 view,
                 pointer,
+                seen_tick,
             } => {
                 let p = program_index(actor, program)?;
                 let inputs = pg::aim::Inputs {
                     view: *view,
                     pointer: *pointer,
                     direction: *direction,
+                    seen_tick: *seen_tick,
                 };
                 inputs.validate()?;
                 if self.actor_slot_by_id(actor).is_none() {
@@ -914,6 +992,7 @@ impl Simulation {
                     view: *view,
                     pointer: *pointer,
                     direction: *direction,
+                    seen_tick: None,
                 };
                 inputs.validate()?;
                 if target
@@ -1054,6 +1133,29 @@ impl Simulation {
                     ticks: *ticks,
                 }
             }
+            pg::Operation::Board {
+                actor,
+                vehicle,
+                seat,
+            } => {
+                actor_known(actor)?;
+                if let Some(v) = vehicle
+                    && !r.document.vehicles.iter().any(|x| x.id == *v)
+                {
+                    return Err(invalid(format!("Unknown vehicle {v}")));
+                }
+                Request::Board {
+                    actor: actor.clone(),
+                    vehicle: vehicle.clone(),
+                    seat: seat.clone(),
+                }
+            }
+            pg::Operation::Alight { actor } => {
+                actor_known(actor)?;
+                Request::Alight {
+                    actor: actor.clone(),
+                }
+            }
             pg::Operation::RemoveStatus { target, status } => {
                 actor_known(target)?;
                 Request::RemoveStatus {
@@ -1105,7 +1207,7 @@ impl Simulation {
         mass: Option<f32>,
         speed: Option<f32>,
         params: &'a pg::ParameterSet,
-        geometry: [f64; 3],
+        geometry: value::Geometry,
         rng: Option<&'a std::cell::Cell<u64>>,
     ) -> value::EmitContext<'a> {
         value::EmitContext {
@@ -1120,10 +1222,64 @@ impl Simulation {
             rng,
         }
     }
-    /// Caster distance, point distance and hit height of a delivery on `target`.
-    fn delivery_geometry(&self, caster: &str, point: Vec3, target: Option<&str>) -> [f64; 3] {
-        let Some(t) = target.and_then(|t| self.entity_position(t)) else {
-            return [0., 0., 0.5];
+    /// The readings of a program with no delivery: the caster's own health
+    /// and speed.
+    pub(crate) fn caster_geometry(&self, caster: &str) -> value::Geometry {
+        let mut g = value::NO_GEOMETRY;
+        g[5] = self.health_share(caster);
+        g[6] = f64::from(self.actor_speed(caster));
+        g
+    }
+    /// Vitality as a share of its maximum, 0..1; 1 without vitality.
+    pub(crate) fn health_share(&self, actor: &str) -> f64 {
+        self.actor_slot_by_id(actor)
+            .and_then(|a| self.vitality.state.actors.get(a as usize).copied().flatten())
+            .map_or(1., |h| h.units as f64 / h.maximum.max(1) as f64)
+    }
+    /// Where an actor faces on the ground plane: an NPC's facing, a player's
+    /// last heading (movement or aim), else its horizontal velocity.
+    pub(crate) fn actor_facing(&self, actor: &str) -> Option<Vec3> {
+        if let Some(n) = self.npcs.get(actor) {
+            let yaw = n.facing_degrees.to_radians();
+            return Some(Vec3::new(yaw.sin(), 0., -yaw.cos()));
+        }
+        if let Some(h) = self.programs.headings.get(actor) {
+            return Some(Vec3::new(h[0], 0., h[1]));
+        }
+        let h = self.handles.get(actor)?;
+        let v = self.bodies[*h].linvel();
+        let flat = Vec3::new(v.x, 0., v.z);
+        (flat.length_squared() > 0.0025).then(|| flat.normalize())
+    }
+    /// Degrees between where `target` faces and where `from` stands, 0 (in
+    /// front) to 180 (behind); 0 when it faces nowhere.
+    pub(crate) fn facing_angle(&self, target: &str, from: Vec3) -> f64 {
+        let (Some(f), Some(t)) = (self.actor_facing(target), self.entity_position(target)) else {
+            return 0.;
+        };
+        let to = Vec3::new(from.x - t.x, 0., from.z - t.z);
+        if to.length_squared() < 1e-6 {
+            return 0.;
+        }
+        f64::from(f.angle_between(to.normalize()).to_degrees())
+    }
+    /// Distances, hit height, facing angle, health and speed of a delivery
+    /// on `target`.
+    fn delivery_geometry(
+        &self,
+        caster: &str,
+        delivery: &Delivery,
+        target: Option<&str>,
+    ) -> value::Geometry {
+        let point = delivery.point;
+        let mut g = self.caster_geometry(caster);
+        g[7] = delivery.power.unwrap_or(1.);
+        // A rewound hit reads the target where the shooter saw it.
+        let seen = delivery
+            .center
+            .filter(|_| target.is_some() && target == delivery.targets.first().map(String::as_str));
+        let Some(t) = seen.or_else(|| target.and_then(|t| self.entity_position(t))) else {
+            return g;
         };
         let from = self.entity_position(caster).unwrap_or(point);
         let height = target
@@ -1131,11 +1287,13 @@ impl Simulation {
             .map(|i| &self.scene.entities[i])
             .map_or(1.8, |e| e.transform.size[1].max(0.01));
         let hit = ((point.y - (t.y - height * 0.5)) / height).clamp(0., 1.);
-        [
-            f64::from(from.distance(t)),
-            f64::from(point.distance(t)),
-            f64::from(hit),
-        ]
+        let target = target.unwrap_or_default();
+        g[0] = f64::from(from.distance(t));
+        g[1] = f64::from(point.distance(t));
+        g[2] = f64::from(hit);
+        g[3] = self.facing_angle(target, from);
+        g[4] = self.health_share(target);
+        g
     }
 
     /// Per-tick program step.
@@ -1147,11 +1305,15 @@ impl Simulation {
         self.programs.stimulus_counts.clear();
         let tick = self.tick;
         let mut at = std::time::Instant::now();
+        self.record_rewind();
+        self.corpse_looks();
         self.step_statuses();
         self.step_kicks();
         self.step_forms();
         at = self.programs.profile.record(0, at);
         self.step_summons();
+        self.refresh_factions();
+        self.step_threat();
         at = self.programs.profile.record(1, at);
         self.step_fields();
         at = self.programs.profile.record(2, at);
@@ -1182,6 +1344,7 @@ impl Simulation {
         self.program_timers();
         self.cast_movement();
         self.program_runs();
+        self.refresh_factions();
         // Drop finished runs and executions.
         // One pass keeps the survivors in order; the events only record, so
         // emitting them after the pass is the same as removing one by one.
@@ -1254,6 +1417,7 @@ impl Simulation {
                     mass: (e.mass > 0.).then_some(e.mass),
                     normal: e.normal.map(Vec3::from),
                     incoming: e.incoming.map(Vec3::from),
+                    ..Default::default()
                 };
                 self.deliver(run_id, delivery, true);
                 continue;
@@ -1322,6 +1486,7 @@ impl Simulation {
             rng: 0,
             inputs: Default::default(),
             frozen: vec![],
+            pushed: 0,
         };
         self.program_event(EventKind::Rejected, &e, |ev| {
             ev.reason = Some(reason.to_string())
@@ -1375,7 +1540,7 @@ impl Simulation {
             None,
             None,
             &ex.params,
-            [0., 0., 0.5],
+            self.caster_geometry(&ex.actor),
             None,
         );
         let mut chosen: Vec<(String, i64)> = Vec::new();
@@ -1419,9 +1584,17 @@ impl Simulation {
                 chain,
                 inputs,
             } => {
+                let on_death = aim.as_ref().is_some_and(|a| a.kind == pg::AimKind::Reaction)
+                    && matches!(
+                        self.programs.document.programs[program]
+                            .reaction
+                            .as_ref()
+                            .map(|r| &r.on),
+                        Some(pg::automatic::ReactionOn::Died {})
+                    );
                 if self
                     .actor_slot_by_id(&actor)
-                    .is_none_or(|a| self.vitality.dead(a as usize))
+                    .is_none_or(|a| self.vitality.dead(a as usize) && !on_death)
                 {
                     return self.reject(&actor, program, "actor_unavailable");
                 }
@@ -1575,6 +1748,13 @@ impl Simulation {
                     .or_else(|| aim_point.map(|p| (p - caster).normalize_or_zero()))
                     .filter(|d| *d != Vec3::ZERO)
                     .unwrap_or(Vec3::Z);
+                if self.programs.headings.contains_key(&actor) {
+                    let flat = Vec3::new(direction.x, 0., direction.z);
+                    if flat.length_squared() > 1e-6 {
+                        let f = flat.normalize();
+                        self.programs.headings.insert(actor.clone(), [f.x, f.z]);
+                    }
+                }
                 self.programs.next_execution += 1;
                 let id = self.programs.next_execution;
                 // Recorded with the execution; replays and saves draw the same.
@@ -1633,6 +1813,7 @@ impl Simulation {
                     rng: seed,
                     inputs,
                     frozen: vec![],
+                    pushed: 0,
                 });
                 let i = self.programs.executions.len() - 1;
                 if let Err(reason) = self.pay_phase(i, Phase::Start) {
@@ -1752,6 +1933,16 @@ impl Simulation {
                 let id = self.programs.document.statuses[status].id.clone();
                 self.remove_statuses(&target, "removed", |s| s.id == id);
             }
+            Request::Board {
+                actor,
+                vehicle,
+                seat,
+            } => {
+                self.board(&actor, vehicle.as_deref(), seat.as_deref());
+            }
+            Request::Alight { actor } => {
+                self.alight(&actor);
+            }
         }
     }
 
@@ -1848,7 +2039,7 @@ impl Simulation {
                             None,
                             None,
                             &e.params,
-                            [0., 0., 0.5],
+                            self.caster_geometry(&e.actor),
                             None,
                         );
                         if value.eval(&cx) >= *at_least {
@@ -1957,11 +2148,15 @@ impl Simulation {
                     || (0..c.natures.names.len())
                         .any(|k| r.natures & 1u128 << k != 0 && c.natures.lineage[k] & want != 0))
         };
+        let attacker = self.entity_position(&e.actor);
         let Some((index, f)) = instances.iter().find_map(|s| {
             let f = doc.statuses[s.status].defense.as_ref()?;
             let against =
                 f.against_tags.is_empty() || f.against_tags.iter().any(|t| tags.contains(t));
-            (against && raw.iter().any(|r| hits(f, r))).then_some((s.status, f))
+            let facing = f.arc_degrees.is_none_or(|arc| {
+                attacker.is_some_and(|p| self.facing_angle(target, p) as f32 <= arc * 0.5)
+            });
+            (against && facing && raw.iter().any(|r| hits(f, r))).then_some((s.status, f))
         }) else {
             return;
         };
@@ -2226,6 +2421,21 @@ impl Simulation {
                         .component
                         .as_ref()
                         .is_none_or(|c| self.component(id, c).is_some())
+                    && (!filter.summoned_by_caster
+                        || self
+                            .programs
+                            .summons
+                            .iter()
+                            .any(|s| s.entity == *id && s.owner == caster))
+                    && filter.health.is_none_or(|[lo, hi]| {
+                        let h = self.health_share(id) as f32;
+                        lo <= h && h <= hi
+                    })
+                    && filter.facing_degrees.is_none_or(|[lo, hi]| {
+                        let from = self.entity_position(caster).unwrap_or(center);
+                        let a = self.facing_angle(id, from) as f32;
+                        lo <= a && a <= hi
+                    })
                     && filter.relation.is_none_or(|r| {
                         caster_slot
                             .zip(self.actor_slot_by_id(id))
@@ -2303,11 +2513,12 @@ impl Simulation {
                 target: None,
                 program,
                 params: Some(&e.params.values),
-                geometry: [0., 0., 0.5],
+                geometry: self.caster_geometry(&e.actor),
                 rng: Some(&rng),
             };
             let actor = e.actor.clone();
-            let mut world = SimWorld { sim: self };
+            let rewind = e.inputs.seen_tick;
+            let mut world = SimWorld { sim: self, rewind };
             carrier.launch(
                 &mut world,
                 &LaunchCx {
@@ -2426,7 +2637,7 @@ impl Simulation {
             let attributes = (caster_attributes.clone(), None::<BTreeMap<String, f64>>);
             let geometry = self.delivery_geometry(
                 &e.actor,
-                delivery.point,
+                &delivery,
                 delivery.targets.first().map(String::as_str),
             );
             let cx = self.value_context(
@@ -2456,8 +2667,7 @@ impl Simulation {
                             caster_attributes.clone(),
                             self.influence_attributes(&holder),
                         );
-                        let geometry =
-                            self.delivery_geometry(&e.actor, delivery.point, Some(target));
+                        let geometry = self.delivery_geometry(&e.actor, &delivery, Some(target));
                         let cx = self.value_context(
                             &attributes,
                             program_values,
@@ -2596,6 +2806,39 @@ impl Simulation {
                         applied += self.remove_status_instances(target, "dispelled", &ids) as f64;
                     }
                 }
+                Action::Steal { tags, max } => {
+                    for target in &delivery.targets {
+                        applied += self.steal_statuses(&e.actor, target, &tags, max) as f64;
+                    }
+                }
+                Action::Cooldown {
+                    programs,
+                    change_ticks,
+                } => {
+                    for target in &delivery.targets {
+                        applied += self.change_cooldowns(target, &programs, change_ticks) as f64;
+                    }
+                }
+                Action::Board { vehicle, seat } => {
+                    for target in &delivery.targets {
+                        applied += f64::from(u8::from(self.board(
+                            target,
+                            vehicle.as_deref(),
+                            seat.as_deref(),
+                        )));
+                    }
+                }
+                Action::Alight => {
+                    for target in &delivery.targets {
+                        applied += f64::from(u8::from(self.alight(target)));
+                    }
+                }
+                Action::Taunt { ticks } => {
+                    applied += self.taunt(&e.actor, &delivery.targets, ticks) as f64;
+                }
+                Action::Tame { ticks, limit } => {
+                    applied += self.tame(&e, &delivery.targets, ticks, limit) as f64;
+                }
                 Action::Revive { units } => {
                     let source = self.actor_slot_by_id(&e.actor);
                     for target in &delivery.targets {
@@ -2651,6 +2894,40 @@ impl Simulation {
                             "effect",
                         );
                         applied += f64::from(u8::from(made.is_some()));
+                    }
+                }
+                Action::Wind(wind) => {
+                    use crate::wind::emitters::Anchor;
+                    let base = format!("{program_id}.{stage_id}.{}", e.id);
+                    let entity = |entity: &str| Anchor::Entity {
+                        entity: entity.into(),
+                        socket: None,
+                        offset: wind.offset,
+                        direction: wind.direction,
+                    };
+                    let placed: Vec<(String, Anchor)> = match wind.attach {
+                        pg::WindAttach::Point => {
+                            let d = delivery.direction.as_dvec3().normalize_or(glam::DVec3::NEG_Z);
+                            vec![(
+                                base,
+                                Anchor::Point {
+                                    position: delivery.point.as_dvec3().to_array(),
+                                    direction: d.to_array(),
+                                },
+                            )]
+                        }
+                        pg::WindAttach::Caster => vec![(base, entity(&e.actor))],
+                        pg::WindAttach::Targets => delivery
+                            .targets
+                            .iter()
+                            .take(8)
+                            .map(|t| (format!("{base}.{t}"), entity(t)))
+                            .collect(),
+                    };
+                    for (id, anchor) in placed {
+                        if self.emit_wind(wind.emitter(id, anchor)).is_ok() {
+                            applied += 1.;
+                        }
                     }
                 }
                 Action::Give { item, count } => {
@@ -2816,7 +3093,10 @@ impl Simulation {
             };
             let actor = self.programs.executions[ei].actor.clone();
             let candidates: Vec<(String, Vec3)> = {
-                let world = SimWorld { sim: self };
+                let world = SimWorld {
+                    sim: self,
+                    rewind: None,
+                };
                 world.actors()
             };
             let r = &self.programs.runs[ri];
@@ -3075,6 +3355,7 @@ fn e_clone(e: &Execution) -> Box<Execution> {
         rng: e.rng,
         inputs: e.inputs.clone(),
         frozen: vec![],
+        pushed: e.pushed,
     })
 }
 impl Execution {

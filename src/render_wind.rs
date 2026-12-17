@@ -22,6 +22,15 @@ struct Params {
     spacing: [f32; 4],
 }
 
+use crate::wind::emitters::{SHADER_EMITTERS, ShaderRow};
+/// The emitters `wind_at` evaluates per sample (`WindEmitters`).
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct Emitters {
+    count: [u32; 4],
+    items: [ShaderRow; SHADER_EMITTERS],
+}
+
 #[derive(Clone, Debug, Default, serde::Serialize)]
 pub struct Stats {
     pub active: bool,
@@ -32,6 +41,8 @@ pub struct Stats {
     /// Field terms evaluated by the last refresh.
     pub field_terms: usize,
     pub last_sample_ms: f64,
+    /// Emitters evaluated per sample in the shader (left out of the grid).
+    pub shader_emitters: usize,
     pub refreshes: u64,
     /// Frames that reused the uploaded grid: same field, time and corner.
     pub reuses: u64,
@@ -55,6 +66,7 @@ pub(crate) fn layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
             entries: &[
                 entry(0, wgpu::BufferBindingType::Uniform),
                 entry(1, wgpu::BufferBindingType::Storage { read_only: true }),
+                entry(2, wgpu::BufferBindingType::Uniform),
             ],
         },
     )
@@ -63,6 +75,7 @@ pub(crate) fn layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
 pub(crate) struct Gpu {
     params: wgpu::Buffer,
     velocities: wgpu::Buffer,
+    emitters: wgpu::Buffer,
     pub bind_group: wgpu::BindGroup,
     uploaded: Params,
     /// Field identity, time, placement and corner of the uploaded samples.
@@ -85,6 +98,12 @@ impl Gpu {
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let emitters = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("world wind emitters"),
+            size: std::mem::size_of::<Emitters>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("world wind grid"),
             layout: &layout(device),
@@ -97,11 +116,16 @@ impl Gpu {
                     binding: 1,
                     resource: velocities.as_entire_binding(),
                 },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: emitters.as_entire_binding(),
+                },
             ],
         });
         Self {
             params,
             velocities,
+            emitters,
             bind_group,
             // Buffers start zeroed: an inactive grid.
             uploaded: Params::zeroed(),
@@ -110,7 +134,9 @@ impl Gpu {
             stats: Stats {
                 cells: [grid::SIDE, grid::LAYERS, grid::SIDE],
                 spacing_meters: [grid::SPACING_METERS, grid::LAYER_METERS],
-                gpu_bytes: (grid::BYTES + std::mem::size_of::<Params>()) as u64,
+                gpu_bytes: (grid::BYTES
+                    + std::mem::size_of::<Params>()
+                    + std::mem::size_of::<Emitters>()) as u64,
                 ..Default::default()
             },
         }
@@ -127,6 +153,10 @@ impl Gpu {
             self.stamp = None;
             self.stats.active = false;
             self.write_params(queue, Params::zeroed());
+            if self.stats.shader_emitters > 0 {
+                queue.write_buffer(&self.emitters, 0, bytemuck::bytes_of(&Emitters::zeroed()));
+                self.stats.shader_emitters = 0;
+            }
             return;
         };
         let corner = grid::Source::corner(camera);
@@ -151,7 +181,17 @@ impl Gpu {
             return;
         }
         let start = Instant::now();
-        source.sample(corner, &mut self.scratch);
+        // Emitters near the camera are evaluated per sample in the shader
+        // (a blower is far finer than a grid cell); the grid leaves them out.
+        let (rows, skip) = source.emitter_rows(camera);
+        if !rows.is_empty() || self.stats.shader_emitters > 0 {
+            let mut block = Emitters::zeroed();
+            block.count[0] = rows.len() as u32;
+            block.items[..rows.len()].copy_from_slice(&rows);
+            queue.write_buffer(&self.emitters, 0, bytemuck::bytes_of(&block));
+            self.stats.shader_emitters = rows.len();
+        }
+        source.sample(corner, &mut self.scratch, skip);
         queue.write_buffer(&self.velocities, 0, bytemuck::cast_slice(&self.scratch));
         self.write_params(
             queue,
