@@ -175,6 +175,7 @@ pub mod mesh_objects;
 
 pub mod collective_lod;
 
+pub mod director;
 pub mod particles;
 
 pub mod mesh_proxy;

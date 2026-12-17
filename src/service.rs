@@ -14,6 +14,7 @@ mod moss_world;
 mod characters;
 mod materials;
 mod particles;
+mod director;
 mod ui;
 mod scene_documents;
 pub use scene_documents::SceneDocument;
@@ -50,6 +51,7 @@ pub struct Reply {
 pub struct Service {
     pub(crate) content_revision: u64,
     pub(crate) documents: scene_documents::Documents,
+    pub(crate) director: crate::director::State,
     pub animation_library: crate::animation::State,
     pub game_ui: crate::game_ui::State,
     /// Actor whose HUD the game UI draws over the view (session-only).
@@ -359,6 +361,7 @@ impl Service {
             listeners: Default::default(),
             character_editor: Default::default(),
             botany: Default::default(),
+            director: Default::default(),
             particle_panel_open: false,
             engine: Engine::new(scene)?,
             root,
@@ -551,6 +554,9 @@ impl Service {
     }
     fn execute_inner(&mut self, request: Request) -> Result<Reply> {
         self.engine.guard(request.expected_revision)?;
+        if let Command::Director { operation, expected_director_revision } = &request.command {
+            return self.director_command(operation, *expected_director_revision);
+        }
         if self.engine.inspection_flight_active()
             && matches!(
                 &request.command,
@@ -1371,7 +1377,7 @@ impl Service {
             Command::CloseSceneDocument { id, discard_changes } => self.close_scene_document(*id, *discard_changes)?,
             Command::SaveSceneDocument { id, path } => self.save_scene_document(*id, path.as_deref())?,
             Command::ExitEditor { discard_changes } => {
-                if self.any_scene_dirty() && !discard_changes { return Err(invalid("Open scenes have unsaved changes")); }
+                if (self.any_scene_dirty() || self.director.dirty()) && !discard_changes { return Err(invalid("An open scene or Director sequence has unsaved changes")); }
                 self.engine.exit_requested = true;
                 self.engine.playing = false;
                 json!({"exit":true})
@@ -2044,6 +2050,10 @@ impl Service {
             self.botany.basis = None;
             self.botany.revision = None;
         }
+        if clear_botany || self.engine.playing || self.engine.planet_active() || self.network_active() {
+            self.director.preview = false;
+            self.director.play = None;
+        }
         self.refresh_botany()?;
         let invalidate = clear_mesh
             || self.selected_mesh.as_ref().is_some_and(|id| {
@@ -2126,13 +2136,7 @@ impl Service {
             png: Some(bytes),
         })
     }
-    fn capture_frame(
-        &mut self,
-        frame: &RenderFrame,
-        path: &str,
-        width: u32,
-        height: u32,
-    ) -> Result<Reply> {
+    fn capture_device(&mut self) -> Result<&mut Renderer> {
         if self.capture_renderer.is_none() {
             let instance = crate::render::instance();
             self.capture_renderer = Some(
@@ -2149,7 +2153,16 @@ impl Service {
                 })?,
             );
         }
-        let renderer = self.capture_renderer.as_mut().unwrap();
+        Ok(self.capture_renderer.as_mut().unwrap())
+    }
+    fn capture_frame(
+        &mut self,
+        frame: &RenderFrame,
+        path: &str,
+        width: u32,
+        height: u32,
+    ) -> Result<Reply> {
+        let renderer = self.capture_device()?;
         let started = std::time::Instant::now();
         let bytes = renderer.capture(frame, width, height).map_err(|e| Error {
             code: "capture_failed",

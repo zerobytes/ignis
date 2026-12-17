@@ -153,6 +153,12 @@ fn default_session_capacity() -> usize {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
+    /// Cinematic authoring has its own revision and history.
+    Director {
+        operation: Box<crate::director::Operation>,
+        #[serde(default)]
+        expected_director_revision: Option<u64>,
+    },
     Animation {
         operation: Box<crate::animation::Operation>,
         #[serde(default)]
@@ -2016,6 +2022,14 @@ impl Engine {
         frame: &mut crate::render::RenderFrame,
         meshes: &crate::meshes::Document,
     ) {
+        self.update_view_frame(frame, meshes, None);
+    }
+    pub(crate) fn update_view_frame(
+        &self,
+        frame: &mut crate::render::RenderFrame,
+        meshes: &crate::meshes::Document,
+        film: Option<&Camera>,
+    ) {
         frame.player_primitives.clear();
         frame
             .particles
@@ -2029,7 +2043,7 @@ impl Engine {
                 self.wind_source().as_ref(),
             );
         }
-        frame.clip = self.inspection_clip();
+        frame.clip = if film.is_some() { None } else { self.inspection_clip() };
         frame.planet_air = None;
         frame.meshes.horizon_distance = None;
         frame.meshes.planet_grass = None;
@@ -2062,10 +2076,14 @@ impl Engine {
             .planet
             .as_ref()
             .map_or(meshes, |w| &w.meshes);
-        let resolved_view = self.resolved_player_view();
-        let lod_camera = resolved_view
-            .as_ref()
-            .map_or(&self.scene.camera, |v| &v.camera);
+        let resolved_view = if film.is_some() {
+            None
+        } else {
+            self.resolved_player_view()
+        };
+        let lod_camera = film.unwrap_or_else(|| {
+            resolved_view.as_ref().map_or(&self.scene.camera, |v| &v.camera)
+        });
         let lod_document = if self.planet_active() || self.mesh_selection.is_some() {
             None
         } else {
@@ -2126,9 +2144,7 @@ impl Engine {
         }
         frame.mesh_lods = self.mesh_lods.clone();
         frame.mesh_lod_settings = self.mesh_lod_settings;
-        frame.camera = resolved_view
-            .map(|v| v.camera)
-            .unwrap_or_else(|| self.scene.camera.clone());
+        frame.camera = lod_camera.clone();
         frame.light = self.scene.light.clone();
         if let Some(world) = &self.simulation.planet {
             frame.light.direction = world.local_light();
@@ -2212,7 +2228,7 @@ impl Engine {
         self.simulation.mechanics_boxes(&mut frame.boxes);
         self.simulation.granular_boxes(&mut frame.boxes);
         self.simulation.program_field_boxes(&mut frame.boxes);
-        if self.debug_view.npc_routes {
+        if film.is_none() && self.debug_view.npc_routes {
             for (a, &index) in self.simulation.actors.actors.iter().enumerate() {
                 let e = &scene.entities[index as usize];
                 if e.visible == Some(false) || e.vitality.is_none() {
@@ -2260,7 +2276,7 @@ impl Engine {
                 }
             });
         frame.vision_guides.clear();
-        if self.debug_view.npc_vision {
+        if film.is_none() && self.debug_view.npc_vision {
             for entity in &scene.entities {
                 let Some(config) = &entity.npc else { continue };
                 if self.simulation.position(&entity.id).is_none() {
@@ -2326,7 +2342,7 @@ impl Engine {
             }
         }
         frame.hearing_guides.clear();
-        if self.debug_view.npc_hearing {
+        if film.is_none() && self.debug_view.npc_hearing {
             for entity in &scene.entities {
                 let Some(config) = &entity.npc else { continue };
                 if self.simulation.position(&entity.id).is_none() {
@@ -2366,11 +2382,18 @@ impl Engine {
                 });
             }
         }
-        crate::debug_routes::fill(self, frame);
-        self.wind_guides(frame);
+        if film.is_some() {
+            frame.selection = None;
+            frame.route_guides.clear();
+            frame.truncated_navigation_paths = 0;
+            frame.suppress_diagnostic_grid = true;
+        } else {
+            crate::debug_routes::fill(self, frame);
+            self.wind_guides(frame);
+        }
         self.update_mist(frame);
         frame.noise_guides.clear();
-        if self.debug_view.noise_events {
+        if film.is_none() && self.debug_view.noise_events {
             let mut manual = self
                 .recent_manual_noises
                 .iter()
@@ -4752,6 +4775,7 @@ impl Engine {
             Command::OpenWindow { .. } => {
                 return Err(invalid("Opening a window requires the host service"));
             }
+            Command::Director { .. } => return Err(invalid("Director requires the editor service")),
             Command::Particles { .. } => unreachable!("particle command handled before dispatch"),
             Command::SetLight { light } => {
                 self.apply_edits(std::iter::once(SceneEdit::SetLight { light }))?

@@ -103,12 +103,19 @@ pub(super) fn request(
     } else {
         command
     };
-    if !affected_documents(service, &command).is_empty() {
+    if !affected_documents(service, &command).is_empty() || discards_film(service, &command) {
         state.error.clear();
         state.pending = Some(command);
     } else {
         commands.push(command);
     }
+}
+fn discards_film(service: &Service, command: &Command) -> bool {
+    service.director.dirty()
+        && matches!(
+            command,
+            Command::OpenProject { .. } | Command::CreateProject { .. } | Command::ExitEditor { .. }
+        )
 }
 fn affected_documents<'a>(
     service: &'a Service,
@@ -383,6 +390,7 @@ pub(super) fn draw(
     commands: &mut Vec<Command>,
 ) {
     if !state.dismissed
+        && !service.director.open
         && service.project.is_none()
         && service.scene_path.is_none()
         && !service.scene_dirty()
@@ -553,9 +561,12 @@ pub(super) fn draw(
     }
     if let Some(pending) = &state.pending {
         let dirty = affected_documents(service, pending);
+        let film = discards_film(service, pending);
         egui::Modal::new(egui::Id::new("project_unsaved_dialog")).show(ctx, |ui| {
-            ui.heading("Salvar alterações nas cenas?");
-            ui.label("As cenas abaixo têm alterações não salvas:");
+            ui.heading("Alterações não salvas");
+            if film {
+                ui.colored_label(EMBER, "A sequência do Director não foi salva. Cancele para salvar na aba Director.");
+            }
             for doc in &dirty {
                 ui.label(format!("• {}", doc.name()));
                 if doc.path.is_none() {
@@ -577,7 +588,7 @@ pub(super) fn draw(
             ui.add_space(8.);
             ui.horizontal(|ui| {
                 if ui
-                    .add_enabled(!dirty.is_empty(), egui::Button::new("Salvar e continuar"))
+                    .add_enabled(!film && !dirty.is_empty(), egui::Button::new("Salvar e continuar"))
                     .clicked()
                 {
                     for doc in &dirty {
