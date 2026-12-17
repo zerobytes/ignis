@@ -19,6 +19,25 @@ pub(super) struct Profile {
     route: Vec<[f32; 2]>,
     #[serde(default)]
     cutaway: BTreeSet<String>,
+    #[serde(default)]
+    gauges: Vec<Gauge>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Gauge {
+    name: String,
+    axis: e::water::Axis,
+    face: usize,
+    start: usize,
+    end: usize,
+}
+
+impl Gauge {
+    fn rate(&self, grid: &Grid) -> Result<f64> {
+        let (forward, reverse) = e::water::rates(grid, self.axis, self.face, self.start, self.end)?;
+        Ok(forward - reverse)
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -39,11 +58,12 @@ pub(super) struct Iris {
     waypoint: Option<usize>,
     last_stamp: Option<(Vec2, f32, f32, Beam)>,
     elapsed: f32,
+    measuring: bool,
 }
 
 fn surface(grid: &Grid, p: Vec2) -> f32 {
     grid.column_at(p.x, p.y)
-        .map_or(grid.origin.y, |i| grid.column_top(i) + grid.water.depth[i])
+        .map_or(grid.origin.y, |i| grid.column_top(i) + grid.water_depth(i))
 }
 
 impl Iris {
@@ -69,7 +89,16 @@ impl Iris {
                     .all(|&[x, z]| g.contains(Vec3::new(x, 0., z))),
             "Invalid flight path, material or beam dimensions"
         );
+        anyhow::ensure!(
+            profile.gauges.len() <= 4
+                && profile
+                    .gauges
+                    .iter()
+                    .all(|v| v.name.len() <= 24 && v.rate(g).is_ok()),
+            "Invalid water gauge"
+        );
         Ok(Self {
+            measuring: false,
             site,
             position: profile.spawn.into(),
             radius: profile.radius,
@@ -106,6 +135,7 @@ impl Iris {
                 self.waypoint = Some(0);
             }
             KeyQ => self.home(),
+            KeyH if !self.profile.gauges.is_empty() => self.measuring = !self.measuring,
             _ => {}
         }
     }
@@ -242,7 +272,34 @@ impl Iris {
         }
     }
 
-    pub(super) fn title(&self, status: &str, metrics: &str) -> String {
+    pub(super) fn title(&self, service: &Service, status: &str, metrics: &str) -> String {
+        if self.measuring {
+            let g = &service.engine.simulation.earthwork.grids[self.site];
+            let p = Vec3::new(self.position.x, 0., self.position.y);
+            let local = e::water::at(g, p).map_or_else(
+                || "seco".to_string(),
+                |(top, bed, flow)| {
+                    format!(
+                        "prof. {:.2} m   nível {top:.2} m   corrente {:.2} m/s",
+                        top - bed,
+                        flow.length()
+                    )
+                },
+            );
+            let mut gauges = String::new();
+            for gauge in &self.profile.gauges {
+                if let Ok(rate) = gauge.rate(g) {
+                    use std::fmt::Write;
+                    let _ = write!(gauges, "   {} {rate:+.2} m³/s", gauge.name);
+                }
+            }
+            return format!("Íris  ·  {status}   H controles   {local}  | {gauges}  |  {metrics}");
+        }
+        let hint = if self.profile.gauges.is_empty() {
+            ""
+        } else {
+            "H água   "
+        };
         let mode = if self.waypoint.is_some() {
             "B cancelar desvio"
         } else if self.profile.route.is_empty() {
@@ -251,7 +308,7 @@ impl Iris {
             "B desvio"
         };
         format!(
-            "Íris  ·  {status}   WASD voar   Espaço cavar   E aterrar   {mode}   ↑↓ fundo {:.2} m   ←→ largura {:.1} m   Q origem   V trocar   Tab câmera   |  {metrics}",
+            "Íris  ·  {status}   WASD voar   Espaço cavar   E aterrar   {mode}   {hint}↑↓ fundo {:.2} m   ←→ largura {:.1} m   Q origem   V trocar   Tab câmera   |  {metrics}",
             self.bed,
             self.radius * 2.
         )

@@ -272,7 +272,7 @@ impl App {
         let title = if self.title_state != Some(title_state) {
             self.title_state = Some(title_state);
             if let Some(pilot) = &self.pilot {
-                Some(pilot.title(status, &metrics))
+                Some(pilot.title(&service, status, &metrics))
             } else if remote.is_some() {
                 Some(format!(
                     "Ignis Multiplayer | {metrics}{} | tick {} | clique alvo | WASD | Shift correr | Ctrl furtivo |1-6 habilidade | X cancelar | R reconectar | Esc fechar",

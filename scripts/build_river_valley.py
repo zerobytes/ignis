@@ -695,7 +695,53 @@ def forest(m, assets, source):
             break
 
 
-def build(output, source):
+def configure_water(scene, controls, mode):
+    earth = scene["earthwork"]
+    site = earth["sites"][0]
+    if mode == "river":
+        return
+    if mode == "off":
+        earth.pop("water")
+        site.pop("water")
+        return
+    scene["version"] = 163
+    water = earth["water"]
+    if mode == "visual":
+        water.pop("sources")
+        water.update(visual_only=True)
+        return
+    scene["name"] = "Vale das Águas"
+    # An orange float makes the current visible and occupies a small part of
+    # the water column. Its displacement geometry is independent of the mesh.
+    radius = 0.50
+    mechanics = scene["mechanics"]
+    mechanics["body_templates"].append(
+        dict(
+            id="boia",
+            shape=dict(kind="sphere", radius=radius),
+            mass_kg=215,
+            color=[1, 0.205, 0.022],
+        )
+    )
+    mechanics["bodies"].append(
+        dict(id="boia_rio", template="boia", position=[river(2.0), 2.25, 2])
+    )
+    water.update(
+        metering=True,
+        displacers=[dict(site=site["id"], body="boia_rio", radius=radius)],
+    )
+
+    # Adjacent transverse sections in the meadow, downstream of the fork.
+    def cell(x):
+        return round((x + HALF) / STEP)
+
+    controls["iris"]["gauges"] = [
+        dict(name=name, axis="z", face=cell(13), start=cell(left), end=cell(right))
+        for name, left, right in [("Canal", -2, 12), ("Rio", 12, 29)]
+    ]
+
+
+def build(output, source, water_mode="river"):
     scene = read(QUARRY / "quarry.scene.json")
     scene.update(
         name="Vale dos Rios", version=161, wind=source["wind"], meshes=dict(assets=[])
@@ -721,6 +767,7 @@ def build(output, source):
     controls["iris"]["cutaway"] = [
         a["id"] for a in assets if a["id"].startswith("pinheiro")
     ]
+    configure_water(scene, controls, water_mode)
     entry = "scenes/vale.scene.json"
     project = dict(version=1, name=scene["name"], entry_scene=entry, scenes=[entry])
     (output / "scenes").mkdir(parents=True, exist_ok=True)
@@ -745,7 +792,21 @@ if __name__ == "__main__":
         help="Read profiles from a live Vitrine instead of the bundled subset",
     )
     parser.add_argument(
-        "--output", type=Path, default=ROOT.parent / "ignis-vale-dos-rios"
+        "--water",
+        choices=["river", "lab", "visual", "off"],
+        default="river",
+        help="River simulation, instrumented river, fixed surface or dry site",
     )
+    parser.add_argument("--output", type=Path)
     args = parser.parse_args()
-    build(args.output, vitrine(args.vitrine) if args.vitrine else read(SOURCE))
+    names = {
+        "river": "ignis-vale-dos-rios",
+        "lab": "ignis-vale-das-aguas",
+        "visual": "ignis-vale-visual",
+        "off": "ignis-vale-seco",
+    }
+    build(
+        args.output or ROOT.parent / names[args.water],
+        vitrine(args.vitrine) if args.vitrine else read(SOURCE),
+        args.water,
+    )

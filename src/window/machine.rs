@@ -407,11 +407,11 @@ impl Pilot {
         frame.camera.position = (center + dir * radius * self.zoom).to_array();
         frame.camera.fov_degrees = 49.;
     }
-    pub fn title(&self, status: &str, metrics: &str) -> String {
+    pub fn title(&self, service: &Service, status: &str, metrics: &str) -> String {
         if self.flying
             && let Some(iris) = &self.iris
         {
-            return iris.title(status, metrics);
+            return iris.title(service, status, metrics);
         }
         let [a, b, c, d] = self.targets;
         let swap = if self.parked.is_some() {
