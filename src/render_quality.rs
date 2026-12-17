@@ -176,6 +176,13 @@ impl Quality {
             previous_placement: None,
         }
     }
+    /// Start the same subpixel sequence with no contribution from earlier views.
+    pub(crate) fn reset_history(&mut self) {
+        self.frame = 0;
+        self.previous = None;
+        self.previous_placement = None;
+    }
+
     /// Whether temporal antialiasing is enabled at all.
     pub fn temporal(&self) -> bool {
         self.temporal

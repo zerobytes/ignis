@@ -131,6 +131,11 @@ recorded by `new` stays in the sequence.
 - V1 accepts up to 32 cameras, 21,600 frames and 1 MiB of compact sequence
   JSON. All sampled poses and lights must satisfy the native camera and light
   constraints, including the 10–120 degree vertical field of view.
+- Offline Director captures start each frame with fresh temporal antialiasing,
+  plant and generated LOD selection, and a fresh shadow map. A cut or a seek
+  should not reuse the previous shot's image or its wind-blown shadows.
+  The interactive viewport retains temporal history. GPU rendering can still
+  produce small pixel differences between captures.
 - Export dimensions are 64–2048 pixels per axis. PNG output includes a
   manifest and six-digit frame numbers in original sequence time. MP4 requires
   even dimensions and local FFmpeg with libx264. The engine checks

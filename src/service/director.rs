@@ -284,6 +284,7 @@ impl Service {
                     self.engine.scene.light.clone(),
                 );
                 self.film_frame(&mut view, *frame);
+                self.capture_device()?.begin_film_frame();
                 let mut reply = self.capture_frame(&view, path, *width, *height)?;
                 reply.data["director"] = sample;
                 return Ok(reply);
@@ -388,12 +389,12 @@ impl Service {
         );
         let mut render = |index| -> Result<Vec<u8>> {
             self.film_frame(&mut view, index);
-            self.capture_device()?
-                .capture(&view, width, height)
-                .map_err(|e| Error {
-                    code: "capture_failed",
-                    message: format!("Director frame {index}: {e}"),
-                })
+            let renderer = self.capture_device()?;
+            renderer.begin_film_frame();
+            renderer.capture(&view, width, height).map_err(|e| Error {
+                code: "capture_failed",
+                message: format!("Director frame {index}: {e}"),
+            })
         };
         if mp4 {
             let tmp = tempfile::NamedTempFile::new_in(parent).map_err(io_error)?;

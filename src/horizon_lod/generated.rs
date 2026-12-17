@@ -166,6 +166,10 @@ pub(crate) struct Selector {
 }
 
 impl Selector {
+    pub(crate) fn reset_history(&mut self) {
+        self.prior.fill(0);
+    }
+
     /// Returns true when `frame` holds a substituted frame to draw instead.
     pub fn prepare(&mut self, input: &RenderFrame) -> Result<bool> {
         let started = std::time::Instant::now();

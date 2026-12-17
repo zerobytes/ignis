@@ -110,6 +110,10 @@ pub(crate) struct Selector {
     pub stats: Stats,
 }
 impl Selector {
+    pub(crate) fn reset_history(&mut self) {
+        self.prior.fill(0);
+    }
+
     /// Packages `FarPlant::pack` indexes.
     pub fn packs(&self) -> &[Arc<Pack>] {
         &self.packs

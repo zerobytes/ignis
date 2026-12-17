@@ -3131,6 +3131,23 @@ impl Renderer {
             .map(|t| t.read(&self.device, &self.queue))
             .transpose()
     }
+    /// An offline frame can follow a cut, a seek or an unrelated capture.
+    /// Keep resident resources but converge TAA and LOD from a fresh view.
+    pub(crate) fn begin_film_frame(&mut self) {
+        // Trees share static geometry across poses, but their shadow depends
+        // on the current shot's wind and LOD. Reuse it only within this frame.
+        self.shadow_cache = None;
+        if let Some(quality) = &mut self.quality {
+            quality.reset_history();
+        }
+        if let Some(plants) = &mut self.plant_representations {
+            plants.reset_history();
+        }
+        if let Some(generated) = &mut self.generated_lods {
+            generated.reset_history();
+        }
+    }
+
     pub fn capture(&mut self, scene: &RenderFrame, width: u32, height: u32) -> Result<Vec<u8>> {
         anyhow::ensure!(
             (64..=2048).contains(&width) && (64..=2048).contains(&height),
