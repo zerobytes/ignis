@@ -1,5 +1,31 @@
 # Local soft tissue dynamics
 
+## Optional simulation and cost
+
+Every game must be able to disable soft tissue simulation entirely.
+Static anatomy, ordinary skeletal animation and baked clips must remain
+usable independently. Today only an explicit `anatomy.soft_tissue` call
+constructs and advances a sample. Its solver state ends with the call.
+Published meshes and clips retain their usual storage and playback costs.
+
+The following requirements apply when live gameplay support is added.
+
+- Default to off. A game-wide off setting takes precedence over local
+  requests. With simulation enabled, allow selection by character and
+  region so that one active muscle does not activate the entire cast.
+- Allow elastic motion without object contact, self-contact, plasticity,
+  rupture or cutting. Enable expensive features explicitly and expose
+  their dependencies and effective state through MCP.
+- When off, skip construction of simulation meshes, constraints, contact
+  structures and dynamic GPU buffers. Leave no tissue jobs, per-character
+  scans or simulation uploads running. Disabling live simulation must
+  release its transient resources and preserve authored assets.
+- Before accepting gameplay integration, compare the same scene with
+  simulation absent, disabled and enabled. Report solver work, allocations,
+  CPU time and GPU uploads separately from ordinary animation costs.
+
+## Running a local study
+
 `anatomy.soft_tissue` simulates one sample on request, offline. Start with a
 paused scene and call the tool directly over MCP. For example, to measure
 transverse deflection and recovery at a fixed pose, use
