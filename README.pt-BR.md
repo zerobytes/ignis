@@ -34,6 +34,7 @@ O código público reúne os sistemas abaixo.
 | **[Navegação, tática e interação](docs/features.md#navigation-tactics-and-interaction)** | Rotas geradas, circulação terrestre/aérea, caminhada/salto/planagem/voo, cobertura/flanco, ordens/formações, agendas, necessidades, objetos e diálogo estruturado. |
 | **[Habilidades e combate](docs/features.md#abilities-and-combat)** | Recursos/cooldowns, casts/canalização/interrupções, projéteis, dano/cura, buffs, dissipação, áreas, auras, morte e ressurreição. |
 | **[Populações e nascimento](docs/features.md#populations-and-spawning)** | Templates, identidade individual persistente, regiões seeded/ponderadas, geradores de população e ondas finitas. |
+| **[Neblina, vapor e fumaça](docs/mist.md)** | Bancos de neblina com luz e sombras, plumas ao vento, gás pesado junto ao solo, esteiras de corpos e eventos de contato. |
 | **[Ignis Director](docs/director.md)** | Filme uma cena pausada com múltiplas câmeras, trajetórias, iluminação e cortes. Exporte quadros PNG ou vídeo H.264 sem áudio pelo editor ou MCP. |
 | **[Animação e áudio](docs/features.md#animation-and-audio)** | Rigs/clipes, retarget, IK visual e root motion opcional; mixagem PCM espacial, eventos e saída opcional em dispositivo. |
 | **[Multiplayer e runtime de atores](docs/features.md#multiplayer-and-actor-runtime)** | Sessões QUIC/TLS autoritativas opcionais, controles escopados, réplica/reconexão e ensaios documentados de 1.000 jogadores locais/loopback. |

@@ -2089,9 +2089,6 @@ impl Engine {
         frame.meshes.planet_grass = None;
         frame.meshes.wind = None;
         frame.meshes.plant_wind = None;
-        if self.planet_active() {
-            frame.meshes.mist = Default::default();
-        }
         frame.suppress_diagnostic_grid = self.planet_active() || self.scene.earthwork.sites.iter().any(|s| s.landscape.is_some());
         if let Some(view) = self.planet_view.as_ref().filter(|v| v.render_ready()) {
             frame.light = self.scene.light.clone();
@@ -2101,6 +2098,7 @@ impl Engine {
                 .as_ref()
                 .expect("planet view source")
                 .local_light();
+            frame.meshes.mist = Default::default();
             view.apply(frame);
             return;
         }

@@ -56,7 +56,9 @@ fn player_input(legacy: Input, controls: &[Option<Input>], actor: usize, players
     })
 }
 
+mod fluid_contacts;
 pub struct Simulation {
+    pub(crate) fluids: crate::mist::interaction::State,
     pub(crate) wind: wind::Runtime,
     pub(crate) mechanics: mechanics::Runtime,
     pub(crate) granular: granular::Runtime,
@@ -145,6 +147,7 @@ impl Simulation {
         let interactions = crate::interactions::Runtime::new(scene, &actors);
         let routines = crate::npc_routines::Runtime::new(scene, &interactions);
         let mut s = Self {
+            fluids: Default::default(),
             wind: Default::default(),
             mechanics: Default::default(),
             granular: Default::default(),
@@ -2107,6 +2110,7 @@ impl Simulation {
         self.tick += 1;
         let at = self.tick_profile.record(3, at);
         self.mechanics_after_step();
+        self.step_fluids();
         let at = self.tick_profile.record(4, at);
         self.granular_after_step();
         let at = self.tick_profile.record(5, at);

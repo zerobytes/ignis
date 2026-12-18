@@ -106,6 +106,17 @@ pub struct BodyState {
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Operation {
     SetMist { document: Arc<crate::mist::Document> },
+    /// Append editable atmospheric sources to the paused local scene.
+    AddMistPreset {
+        preset: crate::mist::Preset,
+        origin: [f32; 3],
+    },
+    InspectFluids {
+        #[serde(default)]
+        after: u64,
+        #[serde(default)]
+        points: Vec<[f32; 3]>,
+    },
     Inspect,
     Open {
         open: bool,
@@ -157,7 +168,7 @@ impl Operation {
     pub fn is_runtime(&self) -> bool {
         matches!(
             self,
-            Self::Control { .. } | Self::Inspect | Self::Sample { .. } | Self::Emit { .. } | Self::Stop { .. }
+            Self::Control { .. } | Self::InspectFluids { .. } | Self::Inspect | Self::Sample { .. } | Self::Emit { .. } | Self::Stop { .. }
         )
     }
 }

@@ -2447,7 +2447,7 @@ impl Renderer {
         }
         let mist = self.mist.prepare(
             &self.device, &self.queue, self.scene_format, &self.depth.as_ref().unwrap().2,
-            scene, width, height, [right, up, forward],
+            &self.shadow_map.1.view, scene, width, height, [right, up, forward],
         );
         // Particles, hair and atmospheric media sample the analytic field directly.
         let grid_needed = self.surface_field.is_some() || scene.meshes.planet_grass.is_some();

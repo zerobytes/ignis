@@ -78,6 +78,23 @@ fn climate(ui: &mut egui::Ui, a: &mut Climate) {
 fn zone(ui: &mut egui::Ui, z: &mut Zone) {
     ui.checkbox(&mut z.enabled, "Ativo");
     ui.text_edit_singleline(&mut z.id);
+    ui.collapsing("Tags de contato", |ui| {
+        let mut remove = None;
+        for (i, tag) in z.tags.iter_mut().enumerate() {
+            ui.horizontal(|ui| {
+                if ui.small_button("−").clicked() {
+                    remove = Some(i);
+                }
+                ui.text_edit_singleline(tag);
+            });
+        }
+        if let Some(i) = remove {
+            z.tags.remove(i);
+        }
+        if z.tags.len() < 16 && ui.small_button("+ Tag").clicked() {
+            z.tags.push(String::new());
+        }
+    });
     if z.environmental() {
         ui.label("Depende da formação automática e do clima.");
     }
@@ -108,6 +125,8 @@ fn zone(ui: &mut egui::Ui, z: &mut Zone) {
     let emit = matches!(z.mode, Mode::Add | Mode::Replace);
     if !emit {
         z.release = false;
+        z.bank = None;
+        z.dense = None;
     }
     if !matches!(z.mode, Mode::Exclude | Mode::Tint) {
         ui.add(
@@ -133,7 +152,79 @@ fn zone(ui: &mut egui::Ui, z: &mut Zone) {
                 .text("Escala (m)"),
         );
         scalar(ui, "Influência do vento", &mut z.wind, 4.);
-        ui.checkbox(&mut z.release, "Deixar a pluma sair da região");
+        let mut moving = z.bank.is_some();
+        if ui
+            .checkbox(&mut moving, "Banco transportado pelo vento")
+            .changed()
+        {
+            z.bank = moving.then(crate::mist::Bank::default);
+            z.release = false;
+            if !moving {
+                z.dense = None;
+            }
+        }
+        let environmental = z.environmental();
+        if let Some(b) = z.bank.as_mut() {
+            ui.checkbox(&mut b.follow_ground, "Altura relativa ao terreno");
+            if z.mode == Mode::Add && !environmental {
+                let mut dense = z.dense.is_some();
+                if ui
+                    .checkbox(&mut dense, "Gás pesado em escoamento")
+                    .changed()
+                {
+                    z.dense = dense.then(Default::default);
+                }
+                if let Some(d) = &mut z.dense {
+                    z.size[2] = z.size[0];
+                    z.yaw_degrees = 0.;
+                    ui.label("Fonte circular. A margem define até onde o gás pode escoar.");
+                    ui.add(
+                        egui::Slider::new(&mut d.initial_m, 0.0..=z.size[1])
+                            .text("Camada inicial (m)"),
+                    );
+                    ui.add(
+                        egui::Slider::new(&mut d.rate_m3_s, 0.0..=1000.)
+                            .logarithmic(true)
+                            .text("Vazão (m³/s)"),
+                    );
+                    ui.add(
+                        egui::Slider::new(&mut d.relative_density, 1.001..=100.)
+                            .logarithmic(true)
+                            .text("Densidade relativa ao ar"),
+                    );
+                    ui.add(
+                        egui::Slider::new(&mut d.recovery_s, 0.0..=86400.)
+                            .logarithmic(true)
+                            .text("Reposição da camada (s, 0 desliga)"),
+                    );
+                    scalar(ui, "Atrito", &mut d.friction, 50.);
+                    scalar(ui, "Difusão", &mut d.diffusion, 2.);
+                    let mut id = d.feed_from.clone().unwrap_or_default();
+                    ui.label("Pluma de origem (ID opcional)");
+                    if ui.text_edit_singleline(&mut id).changed() {
+                        d.feed_from = (!id.trim().is_empty()).then_some(id);
+                    }
+                }
+            } else {
+                z.dense = None;
+            }
+
+            ui.collapsing("Formação e movimento", |ui| {
+                for (name, x, max) in [
+                    ("Reposição (s)", &mut b.refill_s, 300.),
+                    ("Dissipação (s)", &mut b.decay_s, 300.),
+                    ("Margem para deslocamento (m)", &mut b.margin_m, 512.),
+                ] {
+                    ui.add(egui::Slider::new(x, 0.1..=max).logarithmic(true).text(name));
+                }
+                scalar(ui, "Coesão", &mut b.cohesion, 1.);
+                scalar(ui, "Turbulência", &mut b.turbulence, 1.);
+                scalar(ui, "Assentamento (m/s)", &mut b.settling_mps, 10.);
+                ui.add(egui::Slider::new(&mut z.rise_mps, -50. ..=50.).text("Subida (m/s)"));
+            });
+        } else {
+            ui.checkbox(&mut z.release, "Deixar a pluma sair da região");
+        }
         ui.collapsing("Transporte", |ui| {
             xyz(ui, "Velocidade extra (m/s)", &mut z.drift, -100. ..=100.);
             if z.release {
@@ -174,6 +265,7 @@ pub(super) fn panel(
     ui.collapsing("Neblina, vapor e fumaça", |ui| {
         let doc = &mut state.mist;
         ui.checkbox(&mut doc.enabled, "Volumes atmosféricos");
+        ui.checkbox(&mut doc.interactions, "Interação com corpos e esteiras");
         ui.horizontal_wrapped(|ui| {
             ui.selectable_value(&mut doc.quality, Quality::Low, "Leve");
             ui.selectable_value(&mut doc.quality, Quality::Balanced, "Equilibrada");
@@ -198,6 +290,63 @@ pub(super) fn panel(
             }
         });
         climate(ui, &mut doc.automatic);
+        let mut clouds = doc.clouds.is_some();
+        if ui
+            .checkbox(&mut clouds, "Detalhes de nuvem nos bancos")
+            .changed()
+        {
+            doc.clouds = clouds.then(crate::mist::Clouds::default);
+        }
+        if let Some(c) = &mut doc.clouds {
+            ui.collapsing("Estrutura das nuvens", |ui| {
+                scalar(ui, "Agrupamento", &mut c.grouping, 1.);
+                scalar(ui, "Porosidade", &mut c.porosity, 1.);
+                scalar(ui, "Erosão", &mut c.erosion, 1.);
+                scalar(ui, "Filamentos", &mut c.filaments, 1.);
+                scalar(ui, "Contraste", &mut c.contrast, 1.);
+            });
+        }
+        let mut lit = doc.sunlight.is_some();
+        if ui.checkbox(&mut lit, "Luz solar na neblina").changed() {
+            doc.sunlight = lit.then(crate::mist::Sunlight::default);
+        }
+        if let Some(s) = &mut doc.sunlight {
+            ui.collapsing("Iluminação da neblina", |ui| {
+                scalar(ui, "Sombras da cena", &mut s.shadows, 1.);
+                scalar(ui, "Autossombreamento dos bancos", &mut s.self_shadow, 1.);
+                scalar(ui, "Luz indireta", &mut s.indirect, 1.);
+                scalar(ui, "Contraluz", &mut s.forward, 1.);
+            });
+        }
+        ui.collapsing("Obstáculos para bancos de neblina", |ui| {
+            let mut remove = None;
+            for (i, b) in doc.barriers.iter_mut().enumerate() {
+                ui.push_id(i, |ui| {
+                    xyz(
+                        ui,
+                        "Centro no espaço do vento (m)",
+                        &mut b.center,
+                        -1e6..=1e6,
+                    );
+                    xyz(ui, "Dimensões (m)", &mut b.size, 0.05..=1e5);
+                    scalar(ui, "Resistência", &mut b.resistance, 1.);
+                    if ui.small_button("Remover obstáculo").clicked() {
+                        remove = Some(i);
+                    }
+                    ui.separator();
+                });
+            }
+            if let Some(i) = remove {
+                doc.barriers.remove(i);
+            }
+            if doc.barriers.len() < 128 && ui.small_button("+ Obstáculo").clicked() {
+                doc.barriers.push(crate::mist::Barrier {
+                    center: [0., 1., 0.],
+                    size: [2.; 3],
+                    resistance: 1.,
+                });
+            }
+        });
         ui.separator();
         ui.label("Regiões em ordem de aplicação");
         let mut action = None;
@@ -229,6 +378,44 @@ pub(super) fn panel(
             }
         }
         if doc.zones.len() < MAX_ZONES {
+            let origin = service
+                .editor
+                .current()
+                .camera
+                .as_ref()
+                .unwrap_or(&service.engine.scene.camera)
+                .target;
+            ui.menu_button("+ Modelo de gás no alvo", |ui| {
+                use crate::mist::Preset::*;
+                ui.label(
+                    "Bancos ativam nuvens e luz. Gases pesados também ativam interação com corpos.",
+                );
+                for (kind, name) in [
+                    (ForestMist, "Neblina de floresta (clima)"),
+                    (MorningMist, "Neblina matinal"),
+                    (DenseFog, "Nevoeiro denso"),
+                    (WaterMist, "Névoa sobre água (clima)"),
+                    (HeavyGas, "Gás pesado"),
+                    (FallingSmoke, "Fumaça descendente"),
+                    (Smoke, "Fumaça"),
+                    (Steam, "Vapor"),
+                    (Dust, "Poeira"),
+                ] {
+                    match doc.with_preset(kind, origin) {
+                        Ok(next) => {
+                            if ui.button(name).clicked() {
+                                *doc = next;
+                                ui.close();
+                                break;
+                            }
+                        }
+                        Err(e) => {
+                            ui.add_enabled(false, egui::Button::new(name))
+                                .on_disabled_hover_text(e.message);
+                        }
+                    }
+                }
+            });
             ui.menu_button("+ Região no alvo da câmera", |ui| {
                 for (kind, name) in [
                     (Kind::Fog, "Neblina"),
@@ -242,13 +429,7 @@ pub(super) fn panel(
                 ] {
                     if ui.button(name).clicked() {
                         let mut z = Zone::preset(kind);
-                        z.center = service
-                            .editor
-                            .current()
-                            .camera
-                            .as_ref()
-                            .unwrap_or(&service.engine.scene.camera)
-                            .target;
+                        z.center = origin;
                         z.id = (1..)
                             .map(|n| format!("{name} {n}"))
                             .find(|id| !doc.zones.iter().any(|v| v.id == *id))

@@ -20,6 +20,31 @@ The area near the camera excludes fog. The scene is independent of any
 installed game project. Re-running the authoring command replaces the
 generated example, so save variations under another name.
 
+## Editable presets
+
+Use **+ Modelo de gás no alvo** in the same panel, or send an
+`engine_command` while paused. This appends ordinary editable regions.
+For example, a descending plume can feed a terrain-following gas current.
+
+```json
+{"command":{"op":"wind","operation":{"op":"add_mist_preset","preset":"falling_smoke","origin":[0,2,0]}}}
+```
+
+| Preset | Placement and behaviour |
+|---|---|
+| `morning_mist`, `dense_fog` | XZ centres the ground-following bank. Its height is relative to the sampled floor. |
+| `forest_mist` | A canopy-scale bank with automatic formation enabled. |
+| `water_mist` | An environmental bank above the supplied surface Y. |
+| `heavy_gas` | A replenished source with an initial 0.8 m layer over the bank. |
+| `falling_smoke` | Emission at XYZ. The first part of the plume to reach the floor inside the bank feeds an initially empty current. |
+| `steam`, `smoke`, `dust` | Rising releases at XYZ. |
+
+Bank presets enable cloud detail and directional lighting if absent, preserving
+existing settings. The two dense presets also enable body interactions. These
+switches apply to the whole document. Inspect the result with `wind.inspect`
+and tune the expanded sources with `wind.set_mist`. See [bank transport and
+light](mist-banks.md) and [gas contacts and probes](fluid-contacts.md).
+
 ## MCP authoring
 
 Read `wind` with `operation: {"op":"inspect"}` and retain `mist.document`
@@ -103,11 +128,14 @@ altitude, cooling and solar drying. Wind dispersal reduces opacity. This is
 a visual approximation. It does not remove liquid mass, simulate pressure,
 produce precipitation or divert wind around obstacles. The existing
 evaporation and infiltration setting remains independent. The sun follows
-scene lighting. Animated temperature and an automatic day cycle are outside
-this model.
+scene lighting. With [local weather](weather.md) and `drive_mist`, the weather event
+supplies air temperature, humidity and lapse rate. The visual and simulation
+paths use the same conditions for steam condensation. Inspect the active
+override in `wind.inspect` under `mist.weather`.
 
 ## Rendering and limits
 
+Transport and self-shadowing can run at 10 Hz for [moving banks](mist-banks.md).
 One compute dispatch integrates ambient and directional single scattering
 along each view ray. A second pass samples accumulated light and opacity at
 the opaque surface depth with forward or reversed local depth. It blends
@@ -131,9 +159,13 @@ With `capture` and `profile: true`, inspect `renderer.mist`,
 `profiling.gpu.passes` and `frame_build_ms`. GPU timing covers the warmed
 draw. CPU source preparation and wall-clock presentation are distinct.
 
-Scene 162, replay 152 and visual content 22 carry the source definitions.
-Older scenes without mist remain readable. The renderer reconstructs
-cosmetic fields from the clock. Only available public terrain and tree data
-can drive client humidity, so client flow, moisture and canopy estimates may
-differ. Atmospheric density is never an authoritative gameplay input.
-Planet runtime and orbital views omit these local volumes.
+The base atmospheric document requires scene 162 or later. Existing
+scenes without mist stay clear. On a planet, author before enabling runtime.
+The local surface uses the planet environment's fixed wind frame, in metres.
+Moving the player does not move the sources. Orbital views and planet
+environments without a wind frame omit local gas volumes.
+
+The optical transport history is renderer-local. Network content includes
+authored sources and clients sample the replicated wind. Their available
+terrain and canopy inputs can differ. Use the simulation's contact events
+for gameplay. Camera-dependent optical detail never triggers these events.

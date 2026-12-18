@@ -272,6 +272,26 @@ impl Simulation {
         };
         Some((position, t.tags.clone(), t.mass_kg))
     }
+    pub(super) fn sample_mechanics(&self, out: &mut Vec<crate::fluids::BodySample>) {
+        for b in self.mechanics.bodies.iter().filter(|b| !b.remove) {
+            let t = &self.mechanics.document.body_templates[b.template];
+            let (center, velocity) = b.handle.map_or((b.position, b.velocity), |h| {
+                (
+                    v3(self.bodies[h].translation()),
+                    v3(self.bodies[h].linvel()),
+                )
+            });
+            out.push(crate::fluids::BodySample {
+                id: b.id.clone(),
+                instance: None,
+                center,
+                velocity,
+                half: t.half_extents().into(),
+                walker: false,
+                player: false,
+            });
+        }
+    }
     /// Live bodies as replica visuals: position and largest half extent.
     pub(crate) fn mechanics_visuals(&self) -> Vec<(Vec3, f32)> {
         self.mechanics

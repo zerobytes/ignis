@@ -53,6 +53,7 @@ pub mod targeting;
 mod transaction;
 pub mod trigger;
 pub mod vitality;
+pub mod fluids;
 pub mod mist;
 pub mod wind;
 pub mod window;

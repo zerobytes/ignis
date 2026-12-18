@@ -557,6 +557,17 @@ impl State {
         }
         meshes.instances.truncate(next);
     }
+    pub(crate) fn mist_anchor(&self) -> Option<Anchor> {
+        self.wind
+    }
+    /// Only called while baking the coarse wind resistance of a mist bank.
+    pub(crate) fn mist_trees(&self, origin: Anchor) -> impl Iterator<Item = (Vec3, f32)> + '_ {
+        self.populations.iter().flat_map(move |(_, grown)| {
+            grown.plants.iter().map(move |tree| {
+                (origin.project(tree.unit, tree.height).as_vec3(), tree.scale)
+            })
+        })
+    }
     pub fn wind_frame(&self, anchor: Anchor) -> Option<WindFrame> {
         let origin = self.wind.as_ref()?;
         Some(WindFrame {

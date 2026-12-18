@@ -9,10 +9,14 @@ pub(super) const PATH: usize = 13;
 
 #[derive(Default)]
 pub(crate) struct Frame {
+    pub(crate) fluids: super::interaction::Picture,
     pub(super) doc: Option<Arc<Document>>,
     pub(super) tick: u64,
     pub(crate) weather: Option<[f32; 3]>,
-    revision: u64,
+    pub(crate) tangent: Option<(glam::DVec3, glam::DQuat)>,
+    pub(super) revision: u64,
+    pub(super) banks: Arc<Vec<[f32; 4]>>,
+    pub(super) environment: std::sync::Weak<crate::planet::environment::State>,
     trees: HashMap<(i32, i32), Vec<Vec3>>,
     pub(super) map: Arc<Vec<[f32; 4]>>,
     pub(super) map_id: u64,
@@ -23,9 +27,14 @@ pub(crate) struct Frame {
 impl Frame {
     /// LOD adapters keep the same environmental inputs without copying the tree index.
     pub(crate) fn inherit(&mut self, source: &Self) {
+        self.fluids.clone_from(&source.fluids);
         self.doc.clone_from(&source.doc);
         self.tick = source.tick;
         self.weather = source.weather;
+        self.revision = source.revision;
+        self.environment.clone_from(&source.environment);
+        self.banks.clone_from(&source.banks);
+        self.tangent = source.tangent;
         self.wet = source.wet;
         self.map_id = source.map_id;
         self.placement = source.placement;
@@ -42,7 +51,10 @@ impl Frame {
         meshes: &meshes::Document,
         botany: &[crate::botany::Recipe],
         eye: [f32; 3],
+        planet: Option<&crate::planet::runtime::World>,
     ) {
+        self.tangent = None;
+        self.weather = None;
         if !doc.active() {
             if self.doc.is_some() {
                 *self = Self::default();
@@ -50,7 +62,16 @@ impl Frame {
             return;
         }
         let a = &doc.automatic;
-        if self.revision != revision || self.doc.as_ref().is_none_or(|p| !Arc::ptr_eq(p, doc)) {
+        let environment = planet
+            .and_then(|w| w.environment.as_ref())
+            .map(Arc::downgrade)
+            .unwrap_or_default();
+        if self.revision != revision
+            || !self.environment.ptr_eq(&environment)
+            || self.doc.as_ref().is_none_or(|p| !Arc::ptr_eq(p, doc))
+        {
+            self.environment = environment;
+            self.banks = Arc::new(transport::surfaces(doc, grids, planet, meshes, botany));
             self.doc = Some(doc.clone());
             self.revision = revision;
             self.trees.clear();
@@ -65,15 +86,20 @@ impl Frame {
                     .iter()
                     .filter(|i| assets.contains(&i.asset))
                     .map(|i| Vec3::from(i.position));
-                let backdrop = grids
-                    .iter()
-                    .filter_map(|g| g.backdrop.get())
-                    .flat_map(|(_, r)| r.iter().copied());
                 // Co-located crowns share one source. Keeping one root per
                 // quarter-radius bin also bounds work under very dense forests.
                 let spacing = (a.canopy_radius_m * 0.25).max(doc.distance_m / (SIDE - 10) as f32);
                 let mut occupied = HashSet::new();
-                for p in roots.chain(backdrop) {
+                let backdrop = grids
+                    .iter()
+                    .filter_map(|g| g.backdrop.get())
+                    .flat_map(|(_, roots)| roots.iter().copied());
+                let planetary = planet
+                    .and_then(|w| w.environment.as_ref())
+                    .and_then(|e| Some((e, e.mist_anchor()?)))
+                    .into_iter()
+                    .flat_map(|(e, anchor)| e.mist_trees(anchor).map(|(root, _)| root));
+                for p in roots.chain(backdrop).chain(planetary) {
                     if !occupied.insert((
                         (p.x / spacing).floor() as i32,
                         (p.z / spacing).floor() as i32,
@@ -170,7 +196,7 @@ impl Frame {
 
 #[repr(C)]
 #[derive(Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
-pub(super) struct Medium {
+pub(crate) struct Medium {
     center: [f32; 4],
     radius: [f32; 4],
     color: [f32; 4],
@@ -178,11 +204,13 @@ pub(super) struct Medium {
     motion: [f32; 4],
     low: [f32; 4],
     high: [f32; 4],
-    path: [[f32; 4]; PATH],
+    pub(crate) path: [[f32; 4]; PATH],
     flow: [[f32; 4]; 27],
+    pub(super) bank: [f32; 4],
+    pub(super) detail: [f32; 4],
 }
 
-fn activity(z: &Zone, a: &Climate) -> f32 {
+pub(crate) fn activity(z: &Zone, a: &Climate) -> f32 {
     if !z.environmental() {
         return 1.;
     }
@@ -197,7 +225,13 @@ fn activity(z: &Zone, a: &Climate) -> f32 {
 }
 
 impl Medium {
-    pub(super) fn prepare(
+    pub(super) fn scale(&self) -> f32 {
+        self.optics[2]
+    }
+    pub(super) fn speed(&self) -> Vec2 {
+        Vec2::new(self.flow[13][0], self.flow[13][2])
+    }
+    pub(crate) fn prepare(
         z: &Zone,
         a: &Climate,
         time: f64,
@@ -207,10 +241,10 @@ impl Medium {
     ) -> Option<Self> {
         let weight = z.weight(time);
         if !z.enabled
-            || (!z.release && weight == 0.)
+            || (z.bank.is_none() && !z.release && weight == 0.)
             || (z.environmental() && activity(z, a) == 0.)
-            || time < f64::from(z.start_s)
-            || (z.mode == Mode::Add && z.density == 0.)
+            || (z.bank.is_none() && time < f64::from(z.start_s))
+            || (z.bank.is_none() && z.mode == Mode::Add && z.density == 0.)
         {
             return None;
         }
@@ -277,7 +311,11 @@ impl Medium {
                 return None;
             }
         }
-        if eye.distance_squared(eye.clamp(low, high)) > far * far {
+        if let Some(b) = &z.bank {
+            let margin = Vec3::new(b.margin_m, 0., b.margin_m);
+            low -= margin;
+            high += margin;
+        } else if eye.distance_squared(eye.clamp(low, high)) > far * far {
             return None;
         }
         let mut flow = [[0.; 4]; 27];
@@ -292,6 +330,9 @@ impl Medium {
                 .as_ref()
                 .map_or(Vec3::ZERO, |w| w.sample(p.as_dvec3()).as_vec3());
             *f = (drift + z.wind * v).extend(0.).to_array();
+        }
+        if let Some(d) = &z.dense {
+            path[0] = [d.initial_m, 0., 0., -1.];
         }
         Some(Self {
             center: center.extend(z.mode as u32 as f32).to_array(),
@@ -313,9 +354,17 @@ impl Medium {
                 },
             ],
             low: low.extend(if z.release { 1. } else { weight }).to_array(),
-            high: high.extend(0.).to_array(),
+            high: high.extend(z.rise_mps).to_array(),
             path,
             flow,
+            bank: z
+                .bank
+                .as_ref()
+                .map_or([0.; 4], |b| [0., b.refill_s, b.decay_s, b.settling_mps]),
+            detail: z
+                .bank
+                .as_ref()
+                .map_or([0.; 4], |b| [b.turbulence, b.cohesion, 0., 0.]),
         })
     }
 }

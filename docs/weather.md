@@ -83,7 +83,8 @@ The second query samples a column. The last query reads flux in m³/s.
   It is separate from loose-grain pore water and the legacy moisture indicator.
   Disable combined legacy evaporation/soaking when configuring this store.
 - `drive_mist` optionally supplies humidity, temperature and lapse rate
-  to the local Mist renderer. The existing zones and automatic settings
+  to local [atmospheric media](mist.md), including steam feeding a dense
+  current. The existing zones and automatic settings
   still control formation. Vapour is not a physical water inventory.
 - `visual_only` permits a dry or decorative site without changing inventories.
   `particles: 0` instead suppresses sprites while retaining simulation.

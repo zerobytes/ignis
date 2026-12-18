@@ -50,6 +50,8 @@ pub(crate) struct Saved {
     /// Runtime overrides of entity components (portable save 3).
     #[serde(default, skip_serializing_if = "crate::components::State::is_empty")]
     components: crate::components::State,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    fluids: Option<crate::mist::interaction::Saved>,
     /// Earthwork ground, water and tools; colliders are rebuilt (portable
     /// save 4).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -173,6 +175,7 @@ impl Simulation {
             influence: self.influence.is_active().then(|| self.influence.clone()),
             programs: self.programs.is_active().then(|| self.programs.clone()),
             components: self.components.clone(),
+            fluids: self.fluids.save(),
             earthwork: self.portable_earthwork(),
         })
     }
@@ -289,6 +292,7 @@ impl Saved {
             _ => return Err(invalid("Portable save programs do not match the scene")),
         }
         out.components = self.components;
+        out.fluids.restore(self.fluids, &author.mist)?;
         out.restore_portable_earthwork(self.earthwork)
             .map_err(|e| invalid(format!("Portable save earthwork: {e}")))?;
         // Queries (including IK at prefix zero) must work before the first tick.

@@ -1,8 +1,9 @@
 //! One bounded volume for the whole view. All rays integrate once, then
 //! a single trilinear lookup at the opaque depth composites the result.
 use super::{
-    MAX_ZONES, Quality,
+    MAX_BANKS, MAX_ZONES, Quality,
     sources::{Medium, SIDE},
+    transport::N,
 };
 use crate::{
     render::{RenderFrame, gpu_timing::Timing},
@@ -11,7 +12,8 @@ use crate::{
 use glam::Vec3;
 use wgpu::*;
 type V = [f32; 4];
-const UNIFORMS: usize = 12;
+const UNIFORMS: usize = 28;
+const SOLAR: [u32; 3] = [96, 56, 48];
 const FLOW_SIDE: usize = 25;
 #[derive(Default)]
 struct Pacing {
@@ -40,20 +42,44 @@ pub(crate) struct Mist {
     quality: Option<Quality>,
     pacing: Pacing,
     flow: Vec<V>,
+    noise: Option<(bool, TextureView)>,
 }
 struct Pipelines {
+    illuminate: ComputePipeline,
+    solar_layout: BindGroupLayout,
     integrate: ComputePipeline,
+    advance: ComputePipeline,
+    transport: BindGroupLayout,
     mix: RenderPipeline,
     input: BindGroupLayout,
     output: BindGroupLayout,
 }
 struct Targets {
+    wake: Texture,
+    wake_tick: Option<u64>,
+    shadow: TextureView,
+    clouds: bool,
+    solar: bool,
+    centers: [Vec3; 2],
+    illuminate: [BindGroup; 2],
     dims: [u32; 3],
     params: Buffer,
     media: Buffer,
     ground: Buffer,
     map_id: u64,
-    input: BindGroup,
+    input: [BindGroup; 2],
+    advance: [BindGroup; 2],
+    surface: Buffer,
+    count: usize,
+    current: usize,
+    last: Option<u64>,
+    step: bool,
+    fresh: bool,
+    phase: [glam::Vec2; MAX_BANKS],
+    phase_tick: u64,
+    doc: std::sync::Weak<super::Document>,
+    environment: std::sync::Weak<crate::planet::environment::State>,
+    revision: u64,
     output: BindGroup,
     depth: TextureView,
 }
@@ -93,6 +119,64 @@ impl Pipelines {
         };
         let uniform = buffer(BufferBindingType::Uniform);
         let storage = buffer(BufferBindingType::Storage { read_only: true });
+        let layers = BindingType::Texture {
+            sample_type: TextureSampleType::Float { filterable: true },
+            view_dimension: TextureViewDimension::D2Array,
+            multisampled: false,
+        };
+        let linear = BindingType::Sampler(SamplerBindingType::Filtering);
+        let transport = layout(
+            "mist transport",
+            ShaderStages::COMPUTE,
+            &[
+                (0, uniform),
+                (1, storage),
+                (5, linear),
+                (7, layers),
+                (9, storage),
+                (
+                    10,
+                    BindingType::StorageTexture {
+                        access: StorageTextureAccess::WriteOnly,
+                        format: TextureFormat::Rgba16Float,
+                        view_dimension: TextureViewDimension::D2Array,
+                    },
+                ),
+            ],
+        );
+        let sampled_3d = BindingType::Texture {
+            sample_type: TextureSampleType::Float { filterable: true },
+            view_dimension: TextureViewDimension::D3,
+            multisampled: false,
+        };
+        let wake_input = BindingType::Texture {
+            sample_type: TextureSampleType::Float { filterable: true },
+            view_dimension: TextureViewDimension::D2,
+            multisampled: false,
+        };
+        let solar_layout = layout(
+            "mist light march",
+            ShaderStages::COMPUTE,
+            &[
+                (0, uniform),
+                (1, storage),
+                (2, storage),
+                (5, linear),
+                (7, layers),
+                (8, layers),
+                (18, wake_input),
+                (11, sampled_3d),
+                (12, linear),
+                (
+                    17,
+                    BindingType::StorageTexture {
+                        access: StorageTextureAccess::WriteOnly,
+                        format: TextureFormat::Rgba8Unorm,
+                        view_dimension: TextureViewDimension::D3,
+                    },
+                ),
+            ],
+        );
         let input = layout(
             "mist sources",
             ShaderStages::COMPUTE,
@@ -100,6 +184,23 @@ impl Pipelines {
                 (0, uniform),
                 (1, storage),
                 (2, storage),
+                (5, linear),
+                (7, layers),
+                (8, layers),
+                (11, sampled_3d),
+                (12, linear),
+                (
+                    13,
+                    BindingType::Texture {
+                        sample_type: TextureSampleType::Depth,
+                        view_dimension: TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                ),
+                (18, wake_input),
+                (14, BindingType::Sampler(SamplerBindingType::Comparison)),
+                (15, sampled_3d),
+                (16, sampled_3d),
                 (
                     3,
                     BindingType::StorageTexture {
@@ -144,6 +245,28 @@ impl Pipelines {
                 },
             )
         };
+        let advance = pipelines::compute(
+            device,
+            &ComputePipelineDescriptor {
+                label: Some("mist bank transport"),
+                layout: Some(&pipe(&transport)),
+                module: &shader,
+                entry_point: Some("advance"),
+                compilation_options: Default::default(),
+                cache: None,
+            },
+        );
+        let illuminate = pipelines::compute(
+            device,
+            &ComputePipelineDescriptor {
+                label: Some("mist solar attenuation"),
+                layout: Some(&pipe(&solar_layout)),
+                module: &shader,
+                entry_point: Some("illuminate"),
+                compilation_options: Default::default(),
+                cache: None,
+            },
+        );
         let integrate = pipelines::compute(
             device,
             &ComputePipelineDescriptor {
@@ -185,12 +308,27 @@ impl Pipelines {
         );
         Self {
             integrate,
+            illuminate,
+            solar_layout,
+            advance,
+            transport,
             mix,
             input,
             output,
         }
     }
-    fn targets(&self, d: &Device, depth: &TextureView, dims: [u32; 3]) -> Targets {
+    #[allow(clippy::too_many_arguments)]
+    fn targets(
+        &self,
+        d: &Device,
+        depth: &TextureView,
+        shadow: &TextureView,
+        dims: [u32; 3],
+        count: usize,
+        noise: &(bool, TextureView),
+        solar: bool,
+        local: bool,
+    ) -> Targets {
         let buffer = |size: usize, usage| {
             d.create_buffer(&BufferDescriptor {
                 label: Some("mist inputs"),
@@ -227,16 +365,119 @@ impl Pipelines {
             ..Default::default()
         });
         let entry = |binding, resource| BindGroupEntry { binding, resource };
-        let input = d.create_bind_group(&BindGroupDescriptor {
-            label: Some("mist inputs"),
-            layout: &self.input,
-            entries: &[
-                entry(0, params.as_entire_binding()),
-                entry(1, media.as_entire_binding()),
-                entry(2, ground.as_entire_binding()),
-                entry(3, BindingResource::TextureView(&volume)),
-            ],
+        let side = if count == 0 { 1 } else { N as u32 };
+        let surface = buffer((count * N * N).max(1) * 16, BufferUsages::STORAGE);
+        let history: [TextureView; 2] = std::array::from_fn(|_| {
+            d.create_texture(&TextureDescriptor {
+                label: Some("transported mist density and terrain"),
+                size: Extent3d {
+                    width: side,
+                    height: side,
+                    depth_or_array_layers: count.max(1) as u32,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: TextureDimension::D2,
+                format: TextureFormat::Rgba16Float,
+                usage: TextureUsages::STORAGE_BINDING | TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            })
+            .create_view(&TextureViewDescriptor {
+                dimension: Some(TextureViewDimension::D2Array),
+                ..Default::default()
+            })
         });
+        let [width, height, layers] = if solar { SOLAR } else { [1; 3] };
+        let sunlight: [TextureView; 2] = std::array::from_fn(|_| {
+            d.create_texture(&TextureDescriptor {
+                label: Some("mist transmission along sunlight"),
+                size: Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: layers,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: TextureDimension::D3,
+                format: TextureFormat::Rgba8Unorm,
+                usage: TextureUsages::STORAGE_BINDING | TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            })
+            .create_view(&Default::default())
+        });
+        let wrap = d.create_sampler(&SamplerDescriptor {
+            address_mode_u: AddressMode::Repeat,
+            address_mode_v: AddressMode::Repeat,
+            address_mode_w: AddressMode::Repeat,
+            mag_filter: FilterMode::Linear,
+            min_filter: FilterMode::Linear,
+            ..Default::default()
+        });
+        let compare = d.create_sampler(&SamplerDescriptor {
+            mag_filter: FilterMode::Linear,
+            min_filter: FilterMode::Linear,
+            compare: Some(CompareFunction::LessEqual),
+            ..Default::default()
+        });
+        let side = if local { N as u32 } else { 1 };
+        let wake = d.create_texture(&TextureDescriptor {
+            label: Some("local body wake"),
+            size: Extent3d {
+                width: side,
+                height: side,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: TextureDimension::D2,
+            format: TextureFormat::Rgba8Unorm,
+            usage: TextureUsages::COPY_DST | TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let wake_view = wake.create_view(&Default::default());
+        let groups = |layout: &BindGroupLayout, sim: bool, lighting: bool| {
+            std::array::from_fn(|index| {
+                let mut entries = vec![
+                    entry(0, params.as_entire_binding()),
+                    entry(1, media.as_entire_binding()),
+                    entry(5, BindingResource::Sampler(&sampler)),
+                    entry(7, BindingResource::TextureView(&history[1 - index])),
+                ];
+                if sim {
+                    entries.extend([
+                        entry(9, surface.as_entire_binding()),
+                        entry(10, BindingResource::TextureView(&history[index])),
+                    ]);
+                } else {
+                    entries.extend([
+                        entry(2, ground.as_entire_binding()),
+                        entry(18, BindingResource::TextureView(&wake_view)),
+                        entry(11, BindingResource::TextureView(&noise.1)),
+                        entry(12, BindingResource::Sampler(&wrap)),
+                        entry(8, BindingResource::TextureView(&history[index])),
+                    ]);
+                    if lighting {
+                        entries.push(entry(17, BindingResource::TextureView(&sunlight[index])));
+                    } else {
+                        entries.extend([
+                            entry(3, BindingResource::TextureView(&volume)),
+                            entry(13, BindingResource::TextureView(shadow)),
+                            entry(14, BindingResource::Sampler(&compare)),
+                            entry(15, BindingResource::TextureView(&sunlight[index])),
+                            entry(16, BindingResource::TextureView(&sunlight[1 - index])),
+                        ]);
+                    }
+                }
+                d.create_bind_group(&BindGroupDescriptor {
+                    label: Some("mist inputs"),
+                    layout,
+                    entries: &entries,
+                })
+            })
+        };
+        let input = groups(&self.input, false, false);
+        let advance = groups(&self.transport, true, false);
+        let illuminate = groups(&self.solar_layout, false, true);
         let output = d.create_bind_group(&BindGroupDescriptor {
             label: Some("mist composition"),
             layout: &self.output,
@@ -248,11 +489,30 @@ impl Pipelines {
             ],
         });
         Targets {
+            wake,
+            wake_tick: None,
+            shadow: shadow.clone(),
+            clouds: noise.0,
+            solar,
+            centers: [Vec3::ZERO; 2],
+            illuminate,
             dims,
             params,
             media,
             ground,
             map_id: 0,
+            surface,
+            advance,
+            count,
+            current: 0,
+            last: None,
+            step: false,
+            fresh: true,
+            phase: [glam::Vec2::ZERO; MAX_BANKS],
+            phase_tick: 0,
+            doc: Default::default(),
+            environment: Default::default(),
+            revision: 0,
             input,
             output,
             depth: depth.clone(),
@@ -314,6 +574,7 @@ impl Mist {
         q: &Queue,
         format: TextureFormat,
         depth: &TextureView,
+        shadow: &TextureView,
         scene: &RenderFrame,
         width: u32,
         height: u32,
@@ -323,6 +584,7 @@ impl Mist {
         self.wet = frame.wet;
         self.scratch.clear();
         let Some(doc) = &frame.doc else {
+            self.noise = None;
             self.targets = None;
             self.quality = None;
             self.pacing = Pacing::default();
@@ -331,16 +593,14 @@ impl Mist {
         let time = frame.tick as f64 / 60.;
         let wind = scene.meshes.wind.as_ref();
         let eye = Vec3::from(scene.camera.position);
-        let adjusted;
-        let a = if let Some([humidity, temperature_c, lapse_c_km]) = frame.weather {
-            adjusted = super::Climate {
-                humidity, temperature_c, lapse_c_km,
-                ..doc.automatic.clone()
-            };
-            &adjusted
-        } else {
-            &doc.automatic
+        let (eye, rotation) = match frame.tangent {
+            Some((origin, rotation)) => (
+                (origin + rotation * eye.as_dvec3()).as_vec3(),
+                rotation.as_quat(),
+            ),
+            None => (eye, glam::Quat::IDENTITY),
         };
+        let a = &*doc.automatic.adjusted(frame.weather);
         self.scratch.extend(
             doc.zones
                 .iter()
@@ -368,16 +628,129 @@ impl Mist {
         let pipes = self
             .pipeline
             .get_or_insert_with(|| Pipelines::new(d, format));
-        if self
-            .targets
-            .as_ref()
-            .is_none_or(|t| t.dims != dims || t.depth != *depth)
-        {
-            self.targets = Some(pipes.targets(d, depth, dims));
+        let count = frame.banks.len() / (N * N);
+        let clouds = count > 0 && doc.clouds.is_some();
+        let solar = count > 0 && doc.sunlight.as_ref().is_some_and(|s| s.self_shadow > 0.);
+        if self.noise.as_ref().is_none_or(|(on, _)| *on != clouds) {
+            self.noise = Some((clouds, super::clouds::bake(d, q, clouds)));
+        }
+        if self.targets.as_ref().is_none_or(|t| {
+            t.dims != dims
+                || t.depth != *depth
+                || t.count != count
+                || t.shadow != *shadow
+                || t.clouds != clouds
+                || (t.wake.width() > 1) != doc.interactions
+                || t.solar != solar
+        }) {
+            self.targets = Some(pipes.targets(
+                d,
+                depth,
+                shadow,
+                dims,
+                count,
+                self.noise.as_ref().unwrap(),
+                solar,
+                doc.interactions,
+            ));
         }
         let t = self.targets.as_mut().unwrap();
+        let reset = t.doc.as_ptr() != std::sync::Arc::as_ptr(doc)
+            || t.revision != frame.revision
+            || !t.environment.ptr_eq(&frame.environment);
+        if reset {
+            t.doc = std::sync::Arc::downgrade(doc);
+            t.environment.clone_from(&frame.environment);
+            t.revision = frame.revision;
+            t.wake_tick = None;
+        }
+        let local = &frame.fluids;
+        let active_wake = doc.interactions && local.wake.len() == N * N;
+        if active_wake && t.wake_tick != Some(local.tick) {
+            q.write_texture(
+                t.wake.as_image_copy(),
+                bytemuck::cast_slice(local.wake.as_slice()),
+                TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(4 * N as u32),
+                    rows_per_image: Some(N as u32),
+                },
+                t.wake.size(),
+            );
+            t.wake_tick = Some(local.tick);
+        }
         self.quality = Some(doc.quality);
-        let [right, up, forward] = basis;
+        // 60 Hz simulation clock, one history update per six ticks. Redrawing
+        // a paused frame must neither advect nor consume an interpolation step.
+        let mut indices = [[0.; 4]; 2];
+        let mut clock = [0.; 4];
+        if count > 0 {
+            let tick = frame.tick / 6;
+            if reset || t.last.is_none() {
+                q.write_buffer(&t.surface, 0, bytemuck::cast_slice(frame.banks.as_slice()));
+            }
+            t.step = reset || t.last != Some(tick);
+            let elapsed = tick.saturating_sub(t.last.unwrap_or(tick));
+            if t.step {
+                t.fresh = reset || t.last.is_none() || elapsed == 0 || elapsed > 10;
+                t.current = 1 - t.current;
+                t.last = Some(tick);
+            }
+            let blend = if t.fresh {
+                1.
+            } else {
+                (frame.tick % 6) as f32 / 6.
+            };
+            let dt = elapsed as f32 * 0.1;
+            clock = [blend, if t.fresh { 0. } else { dt }, (tick % 2) as f32, 0.];
+            for (slot, (i, m)) in self
+                .scratch
+                .iter_mut()
+                .enumerate()
+                .filter(|(_, m)| m.bank[1] > 0.)
+                .enumerate()
+            {
+                indices[slot / 4][slot % 4] = i as f32;
+                m.bank[0] = (slot + 1) as f32;
+                if m.path[0][3] < 0. && local.layers.len() != frame.banks.len() {
+                    m.path[0][1] = 1.;
+                }
+                if m.path[0][3] < 0. && t.step && local.layers.len() == frame.banks.len() {
+                    let start = slot * N * N;
+                    q.write_buffer(
+                        &t.surface,
+                        (start * 16) as u64,
+                        bytemuck::cast_slice(&local.layers[start..start + N * N]),
+                    );
+                }
+                let shift = m.speed() / m.scale();
+                if m.path[0][3] < 0. {
+                    // Integrate a changing wind once per rendered interval. Recomputing
+                    // the whole fractional step with each new gust causes a sawtooth.
+                    let elapsed = frame.tick.saturating_sub(t.phase_tick);
+                    let v = if t.step && t.fresh || frame.tick < t.phase_tick {
+                        shift * ((time % 256.) as f32)
+                    } else {
+                        t.phase[slot] + shift * (elapsed as f32 / 60.)
+                    };
+                    t.phase[slot] = v.rem_euclid(glam::Vec2::splat(256.));
+                    m.detail[2..].copy_from_slice(&t.phase[slot].to_array());
+                    continue;
+                }
+                if t.step {
+                    let v = if t.fresh {
+                        shift * ((tick as f64 * 0.1) % 256.) as f32
+                    } else {
+                        t.phase[slot] + shift * dt
+                    };
+                    t.phase[slot] = v.rem_euclid(glam::Vec2::splat(256.));
+                }
+                let offset = t.phase[slot] + shift * ((frame.tick % 6) as f32 / 60.);
+                m.detail[2..].copy_from_slice(&offset.to_array());
+            }
+            t.phase_tick = frame.tick;
+        }
+        let [right, up, forward] = basis.map(|v| rotation * v);
         let (n, f) = scene
             .clip
             .map_or((crate::picking::NEAR, crate::picking::FAR), |c| {
@@ -388,9 +761,35 @@ impl Mist {
                 }
             });
         let light = &scene.light;
-        let sun = -Vec3::from(light.direction).normalize_or_zero();
+        let sun = rotation * -Vec3::from(light.direction).normalize_or_zero();
         let direct = Vec3::from(light.direct_color) * light.direct_intensity;
-        let solar = sun.y.max(0.) * light.direct_intensity.min(1.);
+        let insolation = sun.y.max(0.) * light.direct_intensity.min(1.);
+        // Project relative to the eye so planet anchor changes cancel out.
+        let projection = crate::render::shadow_view_projection(light)
+            .unwrap_or(glam::Mat4::IDENTITY)
+            * glam::Mat4::from_rotation_translation(
+                rotation.inverse(),
+                Vec3::from(scene.camera.position),
+            );
+        let [mx, my, mz, mw] = projection.to_cols_array_2d();
+        let sky = doc.sunlight.as_ref();
+        let shape = doc.clouds.as_ref().filter(|_| clouds);
+        let cross = sun
+            .cross(if sun.y.abs() > 0.95 { Vec3::Z } else { Vec3::Y })
+            .normalize_or_zero();
+        let vertical = cross.cross(sun);
+        // Snap the sun-space volume in whole voxels. The previous origin
+        // remains available when the camera crosses a grid boundary.
+        let span = (doc.distance_m * 1.65).clamp(48., 256.);
+        let spans = Vec3::new(span, span * 0.62, span);
+        if solar && t.step {
+            let basis = glam::Mat3::from_cols(cross, vertical, sun);
+            let spacing = spans / Vec3::from_array(SOLAR.map(|x| x as f32));
+            t.centers[t.current] = basis * ((basis.transpose() * eye / spacing).round() * spacing);
+            if t.fresh {
+                t.centers[1 - t.current] = t.centers[t.current];
+            }
+        }
         let data: [V; UNIFORMS] = [
             eye.extend(doc.distance_m).to_array(),
             right.extend(width as f32).to_array(),
@@ -413,7 +812,7 @@ impl Mist {
             [
                 a.humidity,
                 a.temperature_c,
-                a.cooling_c - 8. * a.solar_drying * solar,
+                a.cooling_c - 8. * a.solar_drying * insolation,
                 a.lapse_c_km,
             ],
             [a.height_m, a.variation, a.scale_m, a.wind],
@@ -423,6 +822,31 @@ impl Mist {
                 (SIDE * SIDE) as f32,
                 if wind.is_some() { 1. } else { 0. },
             ],
+            clock,
+            indices[0],
+            indices[1],
+            shape.map_or([0.; 4], |c| {
+                [c.grouping, c.porosity, c.erosion, c.filaments]
+            }),
+            [
+                shape.map_or(-1., |c| c.contrast),
+                light.shadow.as_ref().map_or(-1., |s| s.bias),
+                f32::from(sky.is_some()),
+                f32::from(solar),
+            ],
+            sky.map_or([0.; 4], |s| {
+                [s.shadows, s.self_shadow, s.indirect, s.forward]
+            }),
+            mx,
+            my,
+            mz,
+            mw,
+            cross.extend(spans.x).to_array(),
+            vertical.extend(spans.y).to_array(),
+            sun.extend(spans.z).to_array(),
+            t.centers[t.current].extend(0.).to_array(),
+            t.centers[1 - t.current].extend(0.).to_array(),
+            if active_wake { local.origin } else { [0.; 4] },
         ];
         q.write_buffer(&t.params, 0, bytemuck::cast_slice(&data));
         if !self.scratch.is_empty() {
@@ -468,13 +892,31 @@ impl Mist {
         let (Some(p), Some(t)) = (&self.pipeline, &self.targets) else {
             return;
         };
+        if t.step {
+            let mut pass = encoder.begin_compute_pass(&ComputePassDescriptor {
+                label: Some("mist bank transport"),
+                timestamp_writes: timer.as_deref_mut().map(|t| t.compute("mist_transport")),
+            });
+            pass.set_pipeline(&p.advance);
+            pass.set_bind_group(0, &t.advance[t.current], &[]);
+            pass.dispatch_workgroups(N as u32 / 8, N as u32 / 8, t.count as u32);
+        }
+        if t.solar && t.step {
+            let mut pass = encoder.begin_compute_pass(&ComputePassDescriptor {
+                label: Some("mist sunlight"),
+                timestamp_writes: timer.as_deref_mut().map(|t| t.compute("mist_sunlight")),
+            });
+            pass.set_pipeline(&p.illuminate);
+            pass.set_bind_group(0, &t.illuminate[t.current], &[]);
+            pass.dispatch_workgroups(SOLAR[0].div_ceil(8), SOLAR[1].div_ceil(8), 1);
+        }
         {
             let mut pass = encoder.begin_compute_pass(&ComputePassDescriptor {
                 label: Some("atmospheric integration"),
                 timestamp_writes: timer.as_deref_mut().map(|t| t.compute("mist_integrate")),
             });
             pass.set_pipeline(&p.integrate);
-            pass.set_bind_group(0, &t.input, &[]);
+            pass.set_bind_group(0, &t.input[t.current], &[]);
             pass.dispatch_workgroups(t.dims[0].div_ceil(8), t.dims[1].div_ceil(8), 1);
         }
         let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
@@ -498,7 +940,12 @@ impl Mist {
     }
     pub fn info(&self) -> serde_json::Value {
         serde_json::json!({"active":self.targets.is_some(),"quality":self.quality.map(|q|self.pacing.effective(q)),"requested_quality":self.quality,"target_fps":self.pacing.target,"zones":self.scratch.len(),"environment_samples":self.wet,
-        "froxel_grid":self.targets.as_ref().map(|t|t.dims),"passes":if self.targets.is_some(){2}else{0},
-        "gpu_bytes":self.targets.as_ref().map_or(0,|t|t.params.size()+t.media.size()+t.ground.size()+8*t.dims.iter().copied().map(u64::from).product::<u64>())})
+        "froxel_grid":self.targets.as_ref().map(|t|t.dims),"passes":self.targets.as_ref().map_or(0, |t|2+u32::from(t.step)+u32::from(t.step && t.solar)),
+        "transported_banks":self.targets.as_ref().map_or(0,|t| t.count),
+        "sun_grid":self.targets.as_ref().filter(|t|t.solar).map(|_|SOLAR),
+        "cloud_texture":self.targets.as_ref().filter(|t|t.clouds).map(|_|super::clouds::SIDE),
+        "transport_grid":self.targets.as_ref().filter(|t|t.count>0).map(|_|[N,N,3]),
+        "body_wake":self.targets.as_ref().filter(|t|t.wake.width()>1).map(|t|t.wake.width()),
+        "gpu_bytes":self.targets.as_ref().map_or(0,|t|4*u64::from(t.wake.width()).pow(2)+t.params.size()+t.media.size()+t.ground.size()+2*t.surface.size()+if t.solar {8*SOLAR.iter().copied().map(u64::from).product::<u64>()}else{8}+if t.clouds {4*u64::from(super::clouds::SIDE).pow(3)}else{4}+8*t.dims.iter().copied().map(u64::from).product::<u64>())})
     }
 }

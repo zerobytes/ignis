@@ -2,24 +2,41 @@ use super::*;
 use crate::wind::{CompiledField, Field, Operation as Op, Target};
 impl Engine {
     pub(crate) fn update_mist(&self, frame: &mut crate::render::RenderFrame) {
-        if !self.planet_active() {
-            frame.meshes.mist.update(
-                &self.scene.mist,
-                self.simulation.tick,
-                self.revision,
-                &self.simulation.earthwork.grids,
-                &self.scene.meshes,
-                &self.scene.botany,
-                frame.camera.position,
-            );
-            frame.meshes.mist.weather = self.scene.earthwork.weather.as_ref()
-                .filter(|w| w.drive_mist)
-                .map(|w| [
-                    w.humidity as f32,
-                    w.air(self.simulation.tick as f64 / 60., 0.).clamp(-60., 65.) as f32,
-                    w.cooling_c_per_km as f32,
-                ]);
+        // Planetary regions stay in the environment wind tangent frame as
+        // the player moves. Orbital cameras have a different depth domain.
+        let tangent = if let Some(world) = &self.simulation.planet {
+            let placed = world.environment.as_ref().and_then(|e| e.wind_frame(world.anchor));
+            let Some(air) = placed.filter(|_| self.scene.mist.active() && !self.planet_view_active()) else {
+                frame.meshes.mist = Default::default();
+                return;
+            };
+            Some((air.origin, air.rotation))
+        } else {
+            None
+        };
+        let mut eye = glam::Vec3::from(frame.camera.position);
+        if let Some((origin, rotation)) = tangent {
+            eye = (origin + rotation * eye.as_dvec3()).as_vec3();
         }
+        frame.meshes.mist.update(
+            &self.scene.mist,
+            self.simulation.tick,
+            self.revision,
+            &self.simulation.earthwork.grids,
+            &self.scene.meshes,
+            &self.scene.botany,
+            eye.to_array(),
+            self.simulation.planet.as_deref(),
+        );
+        frame.meshes.mist.tangent = tangent;
+        frame.meshes.mist.weather = crate::mist::conditions(
+            self.scene.earthwork.weather.as_ref(), self.simulation.tick,
+        );
+        frame
+            .meshes
+            .mist
+            .fluids
+            .clone_from(&self.simulation.fluids.picture);
     }
     /// Wind arrows over the ground around the camera's target (debug view).
     pub(crate) fn wind_guides(&self, frame: &mut crate::render::RenderFrame) {
@@ -161,9 +178,11 @@ impl Engine {
             "history":history, "max_changes":crate::wind::MAX_CHANGES,
         });
         report["mist"] = json!({"document":self.scene.mist,
-            "enabled_for_view":self.scene.mist.active() && !self.planet_active(),
-            "space":"local world metres", "max_zones":crate::mist::MAX_ZONES,
-            "max_plumes":crate::mist::MAX_PLUMES});
+            "enabled_for_view":self.scene.mist.active() && !self.planet_view_active() && self.simulation.planet.as_ref().is_none_or(|w| w.environment.as_ref().is_some_and(|e| e.wind_frame(w.anchor).is_some())),
+            "space":if self.planet_active() {"planet environment wind frame metres"} else {"local world metres"}, "max_zones":crate::mist::MAX_ZONES,
+            "max_plumes":crate::mist::MAX_PLUMES, "max_banks":crate::mist::MAX_BANKS,
+            "weather":crate::mist::conditions(self.scene.earthwork.weather.as_ref(), self.simulation.tick)
+                .map(|[humidity,temperature_c,lapse_c_km]|json!({ "humidity":humidity, "temperature_c":temperature_c,"lapse_c_km":lapse_c_km }))});
         report["gpu_grid"] = json!({
             "active": source.is_some(),
             "shape": crate::wind::grid::describe(field.sample_work_at(now)),
@@ -177,6 +196,10 @@ impl Engine {
     }
     pub(crate) fn wind_command(&mut self, operation: &Op) -> Result<Value> {
         match operation {
+            Op::AddMistPreset { preset, origin } => {
+                let doc = self.scene.mist.with_preset(*preset, *origin)?;
+                self.wind_command(&Op::SetMist { document: std::sync::Arc::new(doc) })
+            }
             Op::SetMist { document } => {
                 if self.playing || self.planet_active() {
                     return Err(invalid("Pause a local scene before editing mist"));
@@ -186,6 +209,12 @@ impl Engine {
                 }))?;
                 self.commit_scene(scene)?;
                 Ok(self.inspect_world_wind())
+            }
+            Op::InspectFluids { after, points } => {
+                if points.len() > 128 || !points.iter().flatten().all(|v| v.is_finite()) {
+                    return Err(invalid("Up to 128 finite fluid probes"));
+                }
+                Ok(self.simulation.fluids.inspect(*after, points))
             }
             Op::Inspect => Ok(self.inspect_world_wind()),
             Op::Sample {
