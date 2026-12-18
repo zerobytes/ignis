@@ -196,7 +196,7 @@ fn plant_far_sway(p:FarPlant,kind:PlantKind,world:vec3<f32>)->vec3<f32>{
     v.normal=plant_rotate(p.rotation,b.normal);v.color=b.color;v.rest=b.point;
     v.material=plant_params.material.x+select(0u,1u,b.transmission>0.07);
     v.material_projection_weights=vec3<f32>(0.0);
-    let shaded=shade_surface(v,true);
+    let shaded=shade_surface_with_map(v,true,-1.,true);
     return vec4<f32>(shaded.color,1.0);
 }
 

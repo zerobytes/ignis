@@ -115,6 +115,18 @@ contains the full mesh. Cold source loading is not magically eliminated.
 In the renderer report, `transitioning` is a subset of `near`. The
 `shadow_only` count tracks geometry submissions skipped outside the view.
 Atlas submissions may include both overlapping trees and shadow-only images.
+For depth-writing plant images, the camera draws nearby geometry and surface
+fields first, then the images in broad distance bands, nearest first. This
+preserves authoring order within a band. Equal-depth fragments in different
+bands or draw groups can resolve in a different order. Blended surfaces keep
+their own order.
+
+The plant image and field sheet fragment shaders use the default diffuse
+material with optional transmission. They share the ordinary lighting path
+and skip unused material features. If either path gains additional material
+properties, update its shader specialization too. Each lit blade reuses
+the filtered sun visibility for both diffuse light and transmission.
+
 Native window presentation includes simulation and scheduling. Repeated
 offscreen captures measure a fixed view with GPU completion waits.
 

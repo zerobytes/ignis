@@ -39,6 +39,8 @@ or complete directional shadowing. Screen-space depth sees the nearest layer,
 so thin foliage, silhouettes, hidden geometry and camera changes can reveal
 limitations. A second pass reconstructs the mask using four bilinear neighbors weighted by
 world-space depth proximity. Missing support keeps the original color.
+When all four mask samples are fully visible, the compositor returns the
+source color immediately and skips the four neighbor depth reconstructions.
 The source color is never spatially filtered. There is no temporal accumulation
 or new anti-aliasing; thin foliage can still shimmer during movement. Unsupported planetary/reverse-depth paths fall
 back; transparent surfaces are composed afterward, unaffected by this effect.

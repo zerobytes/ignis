@@ -9,7 +9,7 @@ use serde::Serialize;
 use std::sync::Arc;
 
 /// Bands a card is drawn in (`PLANT_CARD_ROWS` in plant_impostor.wgsl).
-const CARD_ROWS: u32 = 4;
+pub(super) const CARD_ROWS: u32 = 4;
 
 #[derive(Clone, Copy, Pod, Zeroable)]
 #[repr(C)]

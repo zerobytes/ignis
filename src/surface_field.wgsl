@@ -254,11 +254,14 @@ fn field_surface(block:vec4<u32>,vertex:u32,shadow:bool)->VertexOut{
 // on whichever side faces the camera.
 @fragment fn fs_field_sheet(in:VertexOut,@builtin(front_facing)front:bool)->@location(0)vec4<f32>{
     var v=in;if !front {v.normal=-v.normal;}
-    var color=shade_surface(v,true).color;
-    if field.blade_light.x>0.0 || field.blade_light.y>0.0 {
+    let blade_light=field.blade_light.x>0.0 || field.blade_light.y>0.0;
+    var sun_map=-1.;
+    if blade_light {sun_map=visibility(in.world);}
+    var color=shade_surface_with_map(v,true,sun_map,true).color;
+    if blade_light {
         // Thin blades: sun seen through them, and a waxy sheen off them.
         let l=-normalize(globals.light.xyz);let e=normalize(globals.view_position.xyz-in.world);
-        let lit=visibility(in.world)*(1.0-globals.light.w);
+        let lit=sun_map*(1.0-globals.light.w);
         let through=pow(clamp(dot(-e,l),0.0,1.0),3.0)*(0.4+0.6*clamp(dot(-normalize(v.normal),l)*0.5+0.5,0.0,1.0));
         let h=normalize(l+e);
         let sheen=pow(max(dot(normalize(v.normal),h),0.0),28.0)*max(dot(normalize(v.normal),l),0.0);

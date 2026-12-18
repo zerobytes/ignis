@@ -151,6 +151,13 @@ fn visibility_at(at:vec2<i32>)->f32 {
     let mask_size=vec2<i32>(textureDimensions(mask));
     let coordinate=(vec2<f32>(at)+vec2<f32>(0.5))/p.size_focal_strength.xy*vec2<f32>(mask_size)-vec2<f32>(0.5);
     let base=vec2<i32>(floor(coordinate));let fraction=fract(coordinate);
+    // If all four values are clear, every valid weighted average is one.
+    // Invalid neighbours still contribute zero weight at the image edges.
+    let lo=max(base,vec2<i32>(0));
+    let hi=min(base+vec2<i32>(1),mask_size-vec2<i32>(1));
+    let taps=vec4<f32>(textureLoad(mask,lo,0).r,textureLoad(mask,vec2<i32>(hi.x,lo.y),0).r,
+        textureLoad(mask,vec2<i32>(lo.x,hi.y),0).r,textureLoad(mask,hi,0).r);
+    if all(taps==vec4<f32>(1.)) {return color;}
     let tolerance=max(0.025,length(center.xyz-p.eye_radius.xyz)/p.size_focal_strength.z*3.);
     var sum=0.;var weights=0.;
     for(var y=0;y<=1;y+=1) { for(var x=0;x<=1;x+=1) {
@@ -161,7 +168,7 @@ fn visibility_at(at:vec2<i32>)->f32 {
         if q.w==0. {continue;}
         let spatial=select(1.-fraction.x,fraction.x,x==1)*select(1.-fraction.y,fraction.y,y==1);
         let weight=spatial*exp(-length(q.xyz-center.xyz)/tolerance);
-        sum+=textureLoad(mask,index,0).r*weight;weights+=weight;
+        sum+=taps[y*2+x]*weight;weights+=weight;
     }}
     let visibility=select(1.,sum/max(weights,0.0001),weights>0.0001);
     return vec4<f32>(color.rgb*visibility,color.a);

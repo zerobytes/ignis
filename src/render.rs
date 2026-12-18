@@ -562,6 +562,7 @@ const SCENE_COLLECTIVE: u16 = 16;
 const SCENE_ATMOSPHERE: u16 = 32;
 const SCENE_IMPOSTORS: u16 = 64;
 const SCENE_GUIDES: u16 = 128;
+const SCENE_PLANT_IMAGES: u16 = 256;
 const SCENE_ALL: u16 = u16::MAX;
 /// Timestamp label of one part of the split scene pass.
 fn scene_part_label(part: u16) -> &'static str {
@@ -570,6 +571,7 @@ fn scene_part_label(part: u16) -> &'static str {
         SCENE_EARTHWORK => "scene_earthwork",
         SCENE_INSTANCES => "scene_instances",
         SCENE_SURFACES => "scene_surface_fields",
+        SCENE_PLANT_IMAGES => "scene_plant_images",
         SCENE_COLLECTIVE => "scene_collective_lod",
         SCENE_ATMOSPHERE => "scene_atmosphere",
         SCENE_IMPOSTORS => "scene_impostors",
@@ -2643,6 +2645,10 @@ impl Renderer {
                     SCENE_SURFACES,
                     self.surface_field.is_some() || self.planet_grass.is_some(),
                 ),
+                (
+                    SCENE_PLANT_IMAGES,
+                    self.plant_impostors.as_ref().is_some_and(|p| p.active()),
+                ),
                 (SCENE_COLLECTIVE, self.collective.is_some() && !reverse),
                 (SCENE_ATMOSPHERE, atmosphere.is_some()),
                 (SCENE_IMPOSTORS, self.object_impostor.is_some()),
@@ -2726,9 +2732,6 @@ impl Renderer {
                     &self.distant_buffer,
                     &self.distant_index_buffer,
                 );
-                if let Some(images) = &self.plant_impostors {
-                    images.draw(&mut pass, &self.bind_group, reverse);
-                }
                 if let Some(leaves) = &self.plant_foliage {
                     leaves.draw(&mut pass, &self.bind_group, reverse);
                 }
@@ -2746,6 +2749,14 @@ impl Renderer {
                 if let Some((_, _, field)) = &self.planet_grass {
                     field.draw(&mut pass, &self.bind_group, &self.wind.bind_group, false);
                 }
+            }
+            // Let nearby foliage, wood and grass populate depth before the
+            // expensive three-view atlas lookup. The cutouts still write depth
+            // and use the same coverage and material as the shadow casters.
+            if parts & SCENE_PLANT_IMAGES != 0
+                && let Some(images) = &self.plant_impostors
+            {
+                images.draw(&mut pass, &self.bind_group, reverse);
             }
             if parts & SCENE_COLLECTIVE != 0
                 && let Some(gpu) = &self.collective
@@ -3069,6 +3080,13 @@ impl Renderer {
             .chain(self.planet_grass.iter().map(|(_, _, f)| f))
             .map(|f| f.stats.triangles as u64)
             .sum::<u64>();
+        let images = self
+            .plant_impostors
+            .as_ref()
+            .filter(|p| p.active())
+            .map_or(0, |p| u64::from(p.stats.instances));
+        let image_triangles = images * 2 * u64::from(plant_impostor::CARD_ROWS);
+        let image_draws = u64::from(images > 0);
         let collective_triangles = self
             .collective
             .as_ref()
@@ -3085,13 +3103,14 @@ impl Renderer {
             "triangles":mesh_triangles + self.visibility.stats.shadow_boxes as u64 * 12 + earthwork_triangles,
             "instances":self.visibility.stats.shadow_mesh_instances,"draws":stats.draw_calls});
         let compute = |items: u64| json!({"kind":"compute","work_items":items});
-        let all = mesh_triangles + box_triangles + earthwork_triangles + surface_triangles + collective_triangles;
+        let all = mesh_triangles + box_triangles + earthwork_triangles + surface_triangles + collective_triangles + image_triangles;
         json!({
-            "scene": raster(all, stats.instances as u64, stats.draw_calls as u64 + self.visibility.box_camera.len() as u64),
+            "scene": raster(all, stats.instances as u64 + images, stats.draw_calls as u64 + image_draws + self.visibility.box_camera.len() as u64),
             "scene_boxes": raster(box_triangles, self.visibility.stats.camera_boxes as u64, self.visibility.box_camera.len() as u64),
             "scene_earthwork": raster(earthwork_triangles, 0, self.earthwork.stats.drawn_by_level.iter().sum::<usize>() as u64),
             "scene_instances": raster(mesh_triangles, stats.instances as u64, stats.draw_calls as u64),
             "scene_surface_fields": raster(surface_triangles, 0, 1),
+            "scene_plant_images": raster(image_triangles, images, image_draws),
             "scene_collective_lod": raster(collective_triangles, self.collective.as_ref().map_or(0, |c| c.stats.selected_objects as u64), 1),
             "scene_atmosphere": fullscreen(pixels, color, 4),
             "scene_impostors": raster(0, 0, 1),

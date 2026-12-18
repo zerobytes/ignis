@@ -1099,7 +1099,20 @@ fn skin_sample(p: vec3<f32>, footprint: f32, material: SurfaceMaterial, region: 
 }
 struct ShadedSurface { color: vec3<f32>, normal: vec3<f32>, base: vec3<f32>, };
 fn shade_surface(in: VertexOut, front: bool) -> ShadedSurface {
-    var material = materials.items[in.material];
+    return shade_surface_with_map(in,front,-1.,false);
+}
+// The surface field uses the default material at slot zero. Plant images
+// use the same material with optional transmission. Specialize those two
+// entry points without fetching the full detail, hair and skin tables.
+// Sheets also use the same filtered sun lookup for lighting and transmission.
+fn shade_surface_with_map(in: VertexOut, front: bool, sun_map: f32, plain_diffuse: bool) -> ShadedSurface {
+    var material:SurfaceMaterial;
+    if plain_diffuse {
+        material.response.x=materials.items[in.material].response.x;
+        material.low.w=1.;
+    } else {
+        material=materials.items[in.material];
+    }
     let px = dpdx(in.world);
     let py = dpdy(in.world);
     let geometric_normal = normalize(in.normal)*select(-1.0,1.0,front);
@@ -1114,7 +1127,7 @@ fn shade_surface(in: VertexOut, front: bool) -> ShadedSurface {
     if air < AIR_SURFACE && material.surface.w <= 0.5 {
         return ShadedSurface(air_only(in.world), geometric_normal, vec3<f32>(0.0));
     }
-    let detailed = !uniform_material && air >= AIR_DETAIL;
+    let detailed = !plain_diffuse && !uniform_material && air >= AIR_DETAIL;
     var recipe_color=vec3<f32>(1.0);var recipe_height=0.0;var recipe_shadow=1.0;var recipe_ao=1.0;
     var pixel_gradient=vec2<f32>(0.0);var pixel_normals=false;
     let rest_dx=dpdx(in.rest);let rest_dy=dpdy(in.rest);
@@ -1259,7 +1272,9 @@ fn shade_surface(in: VertexOut, front: bool) -> ShadedSurface {
         visible = hair_transmittance(in.world);
     } else if (u32(material.attenuation.w) & 4u) != 0u {
         visible = recipe_shadow;
-    } else if cull_zero_light_shadow {
+    } else if plain_diffuse && sun_map>=0. {
+        visible = sun_map;
+    } else if cull_zero_light_shadow || plain_diffuse {
         // Test the bumped/flipped normal and retain thin-sheet backlighting.
         let needed = dot(normal, light)>0.0 || (material.response.x>0.0 && dot(-normal,light)>0.0);
         visible = selected_visibility(in.world, needed)*recipe_shadow;
@@ -1318,7 +1333,7 @@ fn shade_surface(in: VertexOut, front: bool) -> ShadedSurface {
     if material.glass.w < 0.0 {
         base = material.glass.xyz * clamp(0.55 + dot(base, vec3<f32>(0.2126, 0.7152, 0.0722)) * 3.0, 0.55, 1.4);
     }
-    if globals.atmosphere_detail.w>0.0 && globals.planet_optics.x==0.0 && in.material>0u && in.material<=u32(globals.planet_space.w) {
+    if !plain_diffuse && globals.atmosphere_detail.w>0.0 && globals.planet_optics.x==0.0 && in.material>0u && in.material<=u32(globals.planet_space.w) {
         let rel=in.world-globals.planet_eye_high.xyz;
         let p=vec3<f32>(dot(rel,globals.planet_axis0.xyz),dot(rel,globals.planet_axis1.xyz),dot(rel,globals.planet_axis2.xyz));
         let radius=globals.planet_radial.w;

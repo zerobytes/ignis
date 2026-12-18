@@ -605,6 +605,14 @@ impl Selector {
         if self.stats.instances == 0 && self.near.is_empty() && self.clustered.is_empty() {
             return Ok(false);
         }
+        // Only opaque depth-writing cutouts are in this list. Keep authoring
+        // order within broad radial bands, but draw nearer bands first so
+        // hidden crowns can fail depth before sampling the atlas. Using the
+        // exponent and first mantissa bit avoids reordering on camera turns.
+        self.far.sort_by_key(|plant| {
+            let [x, y, z, _] = plant.position_scale;
+            Vec3::new(x, y, z).distance_squared(eye).to_bits() >> 22
+        });
         // Same choices as the frame already holds. Images turn to the camera
         // on the GPU, so a moving view rebuilds nothing here.
         let reuse = !changed && !moved && self.frame.is_some() && *plan == self.built;
