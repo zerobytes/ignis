@@ -28,6 +28,7 @@ pub mod source_levels;
 pub mod moss_layer;
 pub mod moss_habitat;
 pub mod moss_world;
+pub(crate) use moss_world::mark_mesh_changes;
 pub mod production;
 mod reproduction;
 pub mod root_crown;

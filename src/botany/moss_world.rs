@@ -489,6 +489,16 @@ pub(crate) fn mark_mesh_changes(
     document: &meshes::Document,
     changed: &[String],
 ) {
+    // Instance-only edits can move a prepared coating without changing
+    // any asset. Only the absence of a world layer makes this check redundant.
+    if !recipes.iter().any(|r| {
+        r.settings
+            .moss_layer
+            .as_ref()
+            .is_some_and(|m| m.world.is_some())
+    }) {
+        return;
+    }
     let instances: BTreeMap<_, _> = document
         .instances
         .iter()

@@ -1596,57 +1596,14 @@ impl Engine {
                     }
                 }
                 SceneEdit::Mesh { edit } => {
-                    if self.playing && matches!(&edit, crate::meshes::Edit::ModelSelection { .. }) {
-                        return Err(invalid("Pause simulation before component modeling"));
-                    }
-                    if let Some((asset, reference)) = edit.component_reference() {
-                        self.guard_mesh_reference(reference)?;
-                        if changed_meshes.contains(asset) {
-                            return Err(invalid(
-                                "Mesh source changed earlier in batch; inspect before component editing",
-                            ));
-                        }
-                    }
-                    for asset in edit.changed_assets().into_iter().flatten() {
-                        changed_meshes.insert(asset.to_owned());
-                    }
-                    if matches!(&edit, crate::meshes::Edit::SetMaterial { material, .. } if !material.shadows.is_default())
-                        || matches!(&edit, crate::meshes::Edit::PutAsset { asset } if !asset.material.shadows.is_default())
+                    if let Some(asset) = self.guard_mesh_edit(&edit)?
+                        && changed_meshes.contains(asset)
                     {
-                        scene.version = scene.version.max(crate::materials::SHADOW_SCENE_VERSION);
+                        return Err(invalid(
+                            "Mesh source changed earlier in batch; inspect before component editing",
+                        ));
                     }
-                    if matches!(&edit, crate::meshes::Edit::SetMaterial { material, .. } if material.surface.is_some())
-                        || matches!(&edit, crate::meshes::Edit::PutAsset { asset } if asset.material.surface.is_some())
-                    {
-                        scene.version = scene.version.max(110);
-                    }
-                    if matches!(&edit, crate::meshes::Edit::SetMaterial { material, .. } if material.procedural.is_some())
-                        || matches!(&edit, crate::meshes::Edit::PutAsset { asset } if asset.material.procedural.is_some())
-                    {
-                        scene.version = scene.version.max(112);
-                    }
-                    let surface = match &edit {
-                        crate::meshes::Edit::SetMaterial { material, .. } => {
-                            material.procedural.as_ref()
-                        }
-                        crate::meshes::Edit::PutAsset { asset } => {
-                            asset.material.procedural.as_ref()
-                        }
-                        _ => None,
-                    };
-                    if let Some(p) = surface {
-                        scene.version = scene.version.max(p.recipe.required_scene_version());
-                    }
-                    if matches!(&edit,crate::meshes::Edit::SetMaterial {material,..} if material.procedural.as_ref().is_some_and(|p|p.recipe.marble.is_some()))
-                        || matches!(&edit,crate::meshes::Edit::PutAsset {asset} if asset.material.procedural.as_ref().is_some_and(|p|p.recipe.marble.is_some()))
-                    {
-                        scene.version = scene.version.max(crate::materials::marble::SCENE_VERSION);
-                    }
-                    let moss_changed:Vec<_>=edit.changed_assets().into_iter().flatten().map(str::to_owned).collect();
-                    scene.plants.apply_mesh(edit, &mut scene.meshes)?;
-                    if scene.botany.iter().any(|r|r.settings.moss_layer.as_ref().is_some_and(|m|m.world.is_some())) {
-                        crate::botany::moss_world::mark_mesh_changes(&mut scene.botany,&scene.meshes,&moss_changed);
-                    }
+                    changed_meshes.extend(scene.stage_mesh_edit(edit)?);
                 }
                 SceneEdit::Plant { edit } => {
                     scene
@@ -1726,16 +1683,22 @@ impl Engine {
         scene.plants.rebuild_connections(&mut scene.meshes)?;
         Ok(scene)
     }
+    fn guard_mesh_edit<'a>(&self, edit: &'a crate::meshes::Edit) -> Result<Option<&'a str>> {
+        if self.playing && matches!(edit, crate::meshes::Edit::ModelSelection { .. }) {
+            return Err(invalid("Pause simulation before component modeling"));
+        }
+        let Some((asset, reference)) = edit.component_reference() else {
+            return Ok(None);
+        };
+        self.guard_mesh_reference(reference)?;
+        Ok(Some(asset))
+    }
+
     pub(crate) fn prepare_mesh_edit(
         &self,
         edit: &crate::meshes::Edit,
     ) -> Result<(Scene, Option<crate::mesh_modeling::Report>)> {
-        if self.playing && matches!(edit, crate::meshes::Edit::ModelSelection { .. }) {
-            return Err(invalid("Pause simulation before component modeling"));
-        }
-        if let Some((_, reference)) = edit.component_reference() {
-            self.guard_mesh_reference(reference)?;
-        }
+        self.guard_mesh_edit(edit)?;
         let mut scene = self.scene.clone();
         let report = scene
             .plants

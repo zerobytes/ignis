@@ -38,6 +38,8 @@ impl Shadows {
         self.cast && self.receive
     }
 }
+pub(crate) const SURFACE_SCENE_VERSION: u32 = 110;
+pub(crate) const PROCEDURAL_SCENE_VERSION: u32 = 112;
 pub const SHADOW_SCENE_VERSION: u32 = 122;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
@@ -361,6 +363,26 @@ impl Detail {
 }
 
 impl Material {
+    /// Version upgrades allowed when authoring a mesh. Loading an existing
+    /// scene still checks the declared version before normalization.
+    pub(crate) fn scene_version_after_edit(&self, mut version: u32) -> u32 {
+        if !self.shadows.is_default() {
+            version = version.max(SHADOW_SCENE_VERSION);
+        }
+        if self.surface.is_some() {
+            version = version.max(SURFACE_SCENE_VERSION);
+        }
+        if let Some(program) = &self.procedural {
+            version = version
+                .max(PROCEDURAL_SCENE_VERSION)
+                .max(program.recipe.required_scene_version());
+            if program.recipe.marble.is_some() {
+                version = version.max(marble::SCENE_VERSION);
+            }
+        }
+        version
+    }
+
     /// Resource identity changes invalidate derived caches once, even when a
     /// newly loaded file happens to contain equal sample values.
     pub(crate) fn resources_match(&self, other: &Self) -> bool {

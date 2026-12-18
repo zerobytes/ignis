@@ -468,6 +468,14 @@ impl Edit {
             _ => None,
         }
     }
+    pub(crate) fn authored_material(&self) -> Option<&crate::materials::Material> {
+        match self {
+            Self::SetMaterial { material, .. } => Some(material),
+            Self::PutAsset { asset } => Some(&asset.material),
+            _ => None,
+        }
+    }
+
     pub(crate) fn changed_assets(&self) -> [Option<&str>; 2] {
         let changed: Option<&str> = match self {
             Self::ExtractIslands {

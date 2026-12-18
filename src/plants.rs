@@ -247,6 +247,17 @@ impl Entry {
 }
 
 impl Document {
+    /// Authored meshes can carry material features absent from the current bake.
+    pub(crate) fn source_assets(&self) -> impl Iterator<Item = &meshes::Asset> {
+        self.entries.iter().flat_map(|entry| {
+            let context = entry.assembly.iter().flat_map(|assembly| {
+                std::iter::once(assembly.context.as_ref())
+                    .chain(assembly.context_grafts.iter().map(|g| g.source.as_ref()))
+            });
+            std::iter::once(entry.source.as_ref()).chain(context)
+        })
+    }
+
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty() && self.connections.is_empty()
     }
