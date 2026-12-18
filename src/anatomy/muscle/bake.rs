@@ -2,6 +2,7 @@
 //! span every position on that section, including simultaneous translation,
 //! rotation and non-uniform radial change.
 mod envelope;
+mod pelvis;
 mod tissues;
 use super::sections::{N, Ring, Shape};
 use super::*;
@@ -11,6 +12,7 @@ use crate::{
     materials::{Material, recipe as surface},
     meshes::{Asset, Bone, Clip, Geometry, Keyframe, MAX_BONES, Rig, Shading, Track, Weight},
 };
+use pelvis::AdultPelvis;
 use serde_json::{Value, json};
 use std::{f32::consts::TAU, sync::Arc};
 
@@ -19,6 +21,39 @@ use std::{f32::consts::TAU, sync::Arc};
 enum AdultAnatomy {
     Penile,
     Vulvar,
+}
+
+// Alternating signs on a lattice face would give one dual edge four
+// incident triangles. Move the nearer positive corner across zero.
+// This fills subcell gaps in tissues and releases subcell contacts in
+// the positive-inside envelope. Each pass can only remove positive nodes.
+fn resolve_checkerboards(d: &mut [f32], nx: usize, ny: usize, cell: f32) -> Result<()> {
+    let plane = nx * ny;
+    let mut changed = true;
+    for _ in 0..12 {
+        changed = false;
+        for i in plane + nx + 1..d.len() - plane - nx - 1 {
+            if d[i] > 0. {
+                continue;
+            }
+            for (a, b) in [(1, nx), (nx, plane), (plane, 1)] {
+                for step in [i + a, i - a] {
+                    if d[step] > 0. && d[i + b] > 0. && d[step + b] <= 0. {
+                        let k = if d[step] < d[i + b] { step } else { i + b };
+                        d[k] = -0.05 * cell;
+                        changed = true;
+                    }
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    if changed {
+        return Err(invalid("Ambiguous anatomy lattice"));
+    }
+    Ok(())
 }
 
 pub(crate) struct Tool;
@@ -61,7 +96,7 @@ const CLIP: &str = "muscle_pose";
 
 impl CommandKind for Tool {
     fn description(&self) -> &str {
-        "Compile upper-body or full_body muscles from a humanoid anatomy.templates recipe. Omit publish to discover ids. Set settings.pose and optionally animate_to. Use pose.hand for pinch, opposition, finger_curl, spread, wrist_flex and deviation. Use tissues for a static posed interstitial, fascia or adipose study (replace envelope with a tissue_presets entry from anatomy.templates). Use tissues.body_fat_percent for mass-based distribution instead of deep_mm and superficial_mm. For adult fitting studies opt in with tissues.adult_pelvis.anatomy (penile or vulvar) independently of physique. Set muscles_only to omit bones or envelope for a continuous bilateral surface. Use detailed for measurements, settings.contact for neighbouring tissues, bone_contact for skeletal support, tendon_glide for routing and section_bundles for cross sections."
+        "Compile upper-body or full_body muscles from a humanoid anatomy.templates recipe. Omit publish to discover ids. Set settings.pose and optionally animate_to. Use pose.hand for pinch, opposition, finger_curl, spread, wrist_flex and deviation. Use tissues for a static posed interstitial, fascia or adipose study (replace envelope with a tissue_presets entry from anatomy.templates). Use tissues.body_fat_percent for mass-based distribution instead of deep_mm and superficial_mm. For adult fitting studies opt in with tissues.adult_pelvis.anatomy (penile or vulvar) independently of physique. Both tissues and envelope accept adult_pelvis with an optional matching penile or vulvar shape object. Omit adult_pelvis for a neutral surface. Set muscles_only to omit bones or envelope for a continuous bilateral surface. Use detailed for measurements, settings.contact for neighbouring tissues, bone_contact for skeletal support, tendon_glide for routing and section_bundles for cross sections."
     }
     fn schema(&self) -> Value {
         extensions::schema_of::<Input>()

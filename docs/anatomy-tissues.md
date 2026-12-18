@@ -33,7 +33,13 @@ surface, regardless of the physique, proportions or adipose distribution.
       "scale": 1.0,
       "length": 1.0,
       "width": 1.0,
-      "pubic_fullness": 1.0
+      "pubic_fullness": 1.0,
+      "vulvar": {
+        "labial_thickness": 1.0,
+        "labial_spacing": 1.0,
+        "left_projection": 1.1,
+        "right_projection": 0.9
+      }
     }
   }
 }
@@ -46,6 +52,27 @@ surface, regardless of the physique, proportions or adipose distribution.
 | length | 0.8–1.2 | Extent along the local downward axis. |
 | width | 0.8–1.2 | Transverse extent. |
 | pubic_fullness | 0.7–1.3 | Depth of the pubic pad before regional fat allocation. |
+| penile.shaft_length | 0.6–1.5 | Downward reach of the shaft from its fixed root. |
+| penile.shaft_diameter | 0.7–1.3 | Cross-sectional diameter of the shaft. |
+| penile.scrotal_scale | 0.7–1.3 | Linear size of the paired lobes around their attachment. |
+| vulvar.labial_thickness | 0.7–1.3 | Transverse thickness of both outer folds. |
+| vulvar.labial_spacing | 0.8–1.2 | Distance between the fold axes. |
+| vulvar.left_projection | 0.6–1.4 | Anterior prominence of the anatomical left fold. |
+| vulvar.right_projection | 0.6–1.4 | Anterior prominence of the anatomical right fold. |
+
+Only the block matching `anatomy` is accepted. Both blocks are optional.
+For example, to change shaft length while keeping the other local settings
+at their defaults, use the following value of `adult_pelvis`.
+
+```json
+{"anatomy":"penile","penile":{"shaft_length":1.15}}
+```
+
+Omit `adult_pelvis` or set it to `null` to disable the entire feature.
+The same object works in `envelope.adult_pelvis`. Each path places the
+shared shape relative to its own support. Surface filtering, contact
+and grid resolution affect the final dimensions. These ranges are
+authoring limits. They carry no clinical interpretation.
 
 All optional multipliers default to 1. The pelvic frame follows the
 sacrum and uses the anterior pelvic arches' shared midline landmark.
@@ -219,8 +246,16 @@ profile retains its common support without a mobile patch.
 
 Extreme contact can deform the inner thigh contour. Grid resolution
 limits narrow clefts and small folds.
-The [envelope path](anatomy-muscles.md#adult-garment-fitting) remains
-independent.
+The [envelope path](anatomy-muscles.md#adult-garment-fitting) uses the
+same external shape in the bind pose with its own surface blend.
+
+Both paths resolve alternating signs on a lattice face before extracting
+the mesh. Four crossings on a single face would otherwise generate four
+triangles sharing one edge. The tissue path fills a subcell gap, while
+the positive-inside envelope releases a subcell contact. This can change
+vertex indices even on a neutral envelope. Local smoothing of the paired
+folds leaves skeletal weight diffusion unchanged. A closed mesh still
+does not establish contact behavior or independent movement.
 
 Arm bones, deltoids, arm, forearm and hand bundles carry an ownership
 label along the nearest-surface distance front. Two box passes estimate

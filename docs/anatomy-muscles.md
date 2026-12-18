@@ -756,7 +756,10 @@ choose one of the following objects inside `envelope`:
 {"adult_pelvis":{"anatomy":"vulvar","scale":1.0}}
 ```
 
-The optional linear scale ranges from 0.75 to 1.25. The compiler finds
+The optional linear scale ranges from 0.75 to 1.25. Use the shared
+[pelvic shape controls](anatomy-tissues.md#optional-adult-pelvic-support)
+for local dimensions and left or right prominence. Set the entire
+`adult_pelvis` value to `null` to return to neutral. The compiler finds
 the front of the padded pelvic surface, adds the pubic and external
 volumes in its local frame and binds them with the rest of the mesh.
 Choose this independently of body type. A garment can use the resulting

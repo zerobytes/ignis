@@ -25,7 +25,7 @@ pub(super) struct Tissues {
     /// Outermost compartment to publish. All boundaries are cumulative.
     layer: Layer,
     /// Adult external anatomy in the pelvic frame. Omit for a neutral study.
-    adult_pelvis: Option<pelvic::AdultPelvis>,
+    adult_pelvis: Option<AdultPelvis>,
     /// Maximum local bridging of grooves. Millimetres at 1.8 m stature.
     #[schemars(range(min = 0, max = 14))]
     fill_mm: f32,
@@ -413,7 +413,7 @@ impl Tissues {
                 }
             }
         }
-        let geometry = grid.extract(field, recipe.scale_m)?;
+        let geometry = grid.extract(field, recipe.scale_m, pelvis.as_ref())?;
         let mut settings = json!(self);
         if self.body_fat_percent.is_none() {
             settings["deep_mm"] = json!(self.deep_mm.unwrap_or(3.));
