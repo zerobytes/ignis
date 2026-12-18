@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 pub mod environment;
 pub mod grass;
 pub mod groundcover;
+pub mod habitat;
 mod ground;
 pub mod horizon;
 pub mod mesh;

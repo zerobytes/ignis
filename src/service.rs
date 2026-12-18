@@ -1852,6 +1852,19 @@ impl Service {
                 let destination = self.write(path, &bytes)?;
                 json!({"path":destination,"bytes":bytes.len(),"format":crate::portable_save::VERSION,"world_changed":false,"validated":true})
             }
+            Command::ExportPlantHabitat { site, path } => {
+                if self.engine.playing || self.remote_client() || self.network_host.is_some() {
+                    return Err(invalid("Plant habitat export requires a paused offline scene"));
+                }
+                if !path.ends_with(".ignis-habitat") {
+                    return Err(invalid("Plant habitat path requires .ignis-habitat suffix"));
+                }
+                self.resolve(path)?;
+                let bytes = crate::planet::habitat::export(&self.engine.simulation, site)?;
+                let destination = self.write(path, &bytes)?;
+                json!({"path":destination,"site":site,"tick":self.engine.simulation.tick,
+                    "bytes":bytes.len(),"world_changed":false})
+            }
             Command::PreparePlanetGroundcover {runtime_path,environment_path,grass_config_path,grass_sources_path,path}=>{
                 if self.engine.playing || self.remote_client() {return Err(invalid("Groundcover preparation requires a paused local authoring session"));}
                 self.resolve(path)?;

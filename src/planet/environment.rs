@@ -19,6 +19,8 @@ use std::{
 #[serde(deny_unknown_fields)]
 pub struct Config {
     pub version: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub habitat: Option<super::habitat::Region>,
     pub props: Vec<Prop>,
     pub wind: Option<Wind>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -95,6 +97,7 @@ pub(super) struct Landmark {
 }
 pub(crate) struct State {
     pub config: Config,
+    pub(super) habitat: Option<super::habitat::Field>,
     pub(super) landmarks: Vec<Landmark>,
     pub(super) groundcover: Option<Arc<super::groundcover::Baked>>,
     pub packages:Vec<Arc<crate::botany::representations::Pack>>,
@@ -110,7 +113,7 @@ pub(crate) struct WindFrame {
     pub rotation: DQuat,
     pub response: f64,
 }
-fn file(root: &Path, relative: &str, limit: u64) -> Result<fs::File> {
+pub(super) fn file(root: &Path, relative: &str, limit: u64) -> Result<fs::File> {
     let path = Path::new(relative);
     if relative.is_empty()
         || relative.len() > 512
@@ -219,22 +222,28 @@ fn fit_ground(
     })
 }
 impl State {
-    pub fn load(root: &Path, path: &str, runtime: &runtime::Config) -> Result<Arc<Self>> {
-        Self::load_inner(root, path, runtime, true)
+    pub fn load(
+        root: &Path,
+        path: &str,
+        world: &runtime::World,
+        light: &crate::model::Light,
+    ) -> Result<Arc<Self>> {
+        Self::load_inner(root, path, &world.config, Some((world, light)))
     }
     pub(super) fn load_for_bake(
         root: &Path,
         path: &str,
         runtime: &runtime::Config,
     ) -> Result<Arc<Self>> {
-        Self::load_inner(root, path, runtime, false)
+        Self::load_inner(root, path, runtime, None)
     }
     fn load_inner(
         root: &Path,
         path: &str,
         runtime: &runtime::Config,
-        require_cache: bool,
+        inputs: Option<(&runtime::World, &crate::model::Light)>,
     ) -> Result<Arc<Self>> {
+        let require_cache = inputs.is_some();
         let root = root.canonicalize().map_err(|e| invalid(e.to_string()))?;
         let raw: serde_json::Value =
             serde_json::from_reader(BufReader::new(file(&root, path, 65536)?))
@@ -245,7 +254,7 @@ impl State {
             ));
         }
         let config: Config = serde_json::from_value(raw).map_err(|e| invalid(e.to_string()))?;
-        if !(config.version == 1 && config.wind.is_none() && config.populations.is_empty()
+        if !(config.version == 1 && config.habitat.is_none() && config.wind.is_none() && config.populations.is_empty()
             || config.version == VERSION)
             || config.props.iter().filter(|p| !p.template).count() > 16
             || config.props.iter().filter(|p| p.template).count() > 64
@@ -262,6 +271,12 @@ impl State {
         if config.props.iter().any(|p| p.template && (p.ground_fit.is_some() || !p.groundcover_blockers.is_empty())) {
             return Err(invalid("Template props cannot be ground-fitted or block groundcover"));
         }
+        let habitat = if let Some(region) = &config.habitat {
+            let anchor = region.validate(&runtime.document)?;
+            inputs.map(|(world, light)| region.prepare(&root, anchor, world, light)).transpose()?
+        } else {
+            None
+        };
         let wind = config
             .wind
             .as_ref()
@@ -415,13 +430,14 @@ impl State {
             config
                 .populations
                 .iter()
-                .map(|p| super::population::grow(p, runtime))
+                .map(|p| super::population::grow(p, runtime, habitat.as_ref()))
                 .collect::<Result<Vec<_>>>()?
         } else {
             vec![]
         };
         Ok(Arc::new(Self {
             config,
+            habitat,
             landmarks,
             wind,
             groundcover,
@@ -459,7 +475,11 @@ impl State {
         )
     }
     pub fn grass_coverage(&self, unit: DVec3) -> f32 {
-        self.landmarks
+        let suitability = match (&self.habitat, self.config.habitat.as_ref().and_then(|h| h.grass.as_ref())) {
+            (Some(field), Some(profile)) => profile.fit(&field.sample(unit)) as f32,
+            _ => 1.,
+        };
+        suitability * self.landmarks
             .iter()
             .zip(&self.config.props)
             .map(|(p, c)| {

@@ -293,6 +293,12 @@ impl State {
             "to_water_m3":self.supplied_m3,"residual_m3":self.rain_m3+self.snowfall_m3-snow-canopy-pending-soil-self.supplied_m3,
             "wind_m_s":self.wind,"last_batch_ms":self.last_ms})
     }
+    /// Only a permeable top layer with a real reservoir has a saturation.
+    pub(crate) fn soil_saturation(&self, w: &Weather, c: usize, material: u8) -> Option<f64> {
+        let profile = self.profiles.get(usize::from(material))?.as_ref()?;
+        Some((self.soil.get(c)? * 1000. / w.soils[*profile].capacity_mm).clamp(0., 1.))
+    }
+
     pub(crate) fn sample(&self, w: &Weather, t: u64, g: &Grid, c: usize) -> Value {
         let seconds = t as f64 / 60.;
         let air = w.air(seconds, (g.origin.y + g.columns[c].height) as f64);

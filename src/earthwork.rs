@@ -376,7 +376,7 @@ fn octaves() -> u32 {
 fn finite(v: &[f32]) -> bool {
     v.iter().all(|x| x.is_finite() && x.abs() <= 100_000.)
 }
-fn valid_id(id: &str) -> bool {
+pub(crate) fn valid_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= 48
         && id

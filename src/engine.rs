@@ -836,6 +836,8 @@ pub enum Command {
         #[serde(default)]
         sources: Vec<crate::planet::grass::Source>,
     },
+    /// Save one live Earthwork site's plant habitat for a planetary environment.
+    ExportPlantHabitat { site: String, path: String },
     PreparePlanetGroundcover {
         runtime_path: String,
         environment_path: String,
@@ -3346,7 +3348,7 @@ impl Engine {
         let world = self.simulation.planet.as_mut()
             .ok_or_else(|| invalid("Planet runtime required for environment"))?;
         if world.grass.is_some() {return Err(invalid("Load environment before publishing grass"));}
-        let environment = crate::planet::environment::State::load(root,path,&world.config)?;
+        let environment = crate::planet::environment::State::load(root, path, world, &self.scene.light)?;
         let packages=environment.packages.clone();
         world.set_environment(environment)?;
         std::sync::Arc::make_mut(&mut self.mesh_lods).botanical=packages;
@@ -3526,6 +3528,7 @@ impl Engine {
                     "surface":"resident_triangles","world_changed":false}));
             }
             Command::LoadPlanetEnvironment {..} => return Err(invalid("Use project service to load environment")),
+            Command::ExportPlantHabitat {..} => return Err(invalid("Use the project service to export plant habitat")),
             Command::PreparePlanetGroundcover {..} => return Err(invalid("Use the project service to prepare groundcover")),
             Command::PreparePlanetGrass { .. } => {
                 return Err(invalid(

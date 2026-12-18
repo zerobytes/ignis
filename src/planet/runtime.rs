@@ -153,7 +153,7 @@ pub(crate) struct World {
     initial_forward: DVec3,
     principal_angle: f64,
     pub meridian_progress: f64,
-    global_light: DVec3,
+    pub(super) global_light: DVec3,
     pub rebases: u64,
     pub births: u64,
     pub retirements: u64,
@@ -792,11 +792,15 @@ impl World {
                     .to_array(),
             )
             .expect("validated planet position");
+        let planted_sites = self.grass.as_ref()
+            .and_then(|g| g.pack.continuous.as_ref()?.plant_mask.as_ref())
+            .map(|mask| mask.iter().map(|word| word.count_ones() as usize).sum::<usize>());
         serde_json::json!({"active":true,"session_only":true,"pose":self.actor_pose,"position":position,"actor":self.config.actor,
             "diameter_meters":self.config.document.diameter_meters,"source_id":self.config.document.id,"source_revision":self.config.document.revision,
             "visual_radius_meters":self.visual_radius,"visual_tiles":self.visual.len(),"physical_tiles":self.physical.len(),
+            "habitat":self.environment.as_ref().and_then(|e|e.habitat.as_ref().map(|h|h.inspect(unit,&e.config))),
             "environment":self.environment.as_ref().map(|e|&e.config),"landmark_grounding":self.environment.as_ref().map(|e|e.grounding()),"populations":self.environment.as_ref().map(|e|e.populations()),"horizon":self.horizon,"coverage_mode":if self.horizon.is_some(){"finite_horizon"}else{"atmospheric_omission"},
-            "grass":self.grass.as_ref().map(|g|serde_json::json!({"config":g.config,"prepared_templates":g.prepared_templates,"exclusion":g.exclusion.as_ref().map(|b|b.inspect()),"resident_sites":g.pack.heights.len(),"root_cells":g.origin_cells,"native_botanical_sources":g.sources.len(),"template_triangles":g.templates.levels.iter().map(|l|l.vertices.len()/3).collect::<Vec<_>>(),"geometry_fade_meters":g.config.fade()})),
+            "grass":self.grass.as_ref().map(|g|serde_json::json!({"config":g.config,"prepared_templates":g.prepared_templates,"exclusion":g.exclusion.as_ref().map(|b|b.inspect()),"resident_sites":g.pack.heights.len(),"planted_sites":planted_sites,"root_cells":g.origin_cells,"native_botanical_sources":g.sources.len(),"template_triangles":g.templates.levels.iter().map(|l|l.vertices.len()/3).collect::<Vec<_>>(),"geometry_fade_meters":g.config.fade()})),
             "last_prepare_ms":self.last_prepare_ms,
             "rebases":self.rebases,"tile_births":self.births,"tile_retirements":self.retirements,"actual_path_meters":self.distance,
             "angular_path_radians":self.angular_path,"distance_from_spawn_meters":self.config.document.radius()*unit.cross(self.initial_up).length().atan2(unit.dot(self.initial_up)),
