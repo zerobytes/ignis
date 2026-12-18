@@ -1,4 +1,7 @@
 //! Opt-in, deterministic local mechanics with optional native clip publication.
+mod contact;
+mod pelvis;
+mod regions;
 mod solid;
 use super::*;
 use crate::{
@@ -16,9 +19,16 @@ pub(in crate::anatomy) struct SoftTissue;
 #[derive(Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 enum Source {
+    /// Independent local fat/fascia or ear cartilage sample.
+    Regional { region: regions::Region },
+    /// Explicit adult local study. Vaginal and anal targets include both walls.
+    AdultPelvis {
+        target: pelvis::Target,
+        scale: Option<f64>,
+    },
     /// Posed native atlas. Defaults to human_male and biceps_long_left.
     Muscle {
-        recipe: Option<Recipe>,
+        recipe: Option<Box<Recipe>>,
         bundle: Option<String>,
         #[serde(default)]
         pose: Pose,
@@ -41,6 +51,12 @@ struct Phase {
     #[serde(default)]
     #[schemars(range(min = 0, max = 1))]
     activation: f64,
+    /// Prescribed material pressure in kPa, adult samples only.
+    #[serde(default)]
+    #[schemars(range(min = 0, max = 20))]
+    pressure_kpa: f64,
+    /// Optional frictionless kinematic contact in local coordinates.
+    sphere: Option<contact::Sphere>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -135,6 +151,8 @@ impl CommandKind for SoftTissue {
                 "Expected 1..32 phases, gravity <=30 m/s², damping 0..100",
             ));
         }
+        let adult = matches!(input.source, Source::AdultPelvis { .. });
+        let muscle_sample = matches!(input.source, Source::Muscle { .. });
         let mut duration = 0;
         for p in &input.phases {
             if p.ticks == 0
@@ -147,44 +165,73 @@ impl CommandKind for SoftTissue {
                     "Expected <=480 total ticks, activation 0..1, force <=10 N and support acceleration <=50 m/s²",
                 ));
             }
+            if !(0.0..=20.).contains(&p.pressure_kpa)
+                || (!adult && p.pressure_kpa != 0.)
+                || (!muscle_sample && p.activation != 0.)
+            {
+                return Err(invalid(
+                    "Activation requires muscle. Pressure 0..20 kPa requires adult_pelvis",
+                ));
+            }
+            if let Some(o) = &p.sphere {
+                o.validate(p.ticks)?;
+            }
             duration += p.ticks;
         }
-        let (mut solid, name) = match input.source {
+        let (mut solid, name, base, lumens) = match input.source {
+            Source::Regional { region } => {
+                let (s, k) = region.sample()?;
+                (s, json!(region), k, vec![])
+            }
+            Source::AdultPelvis { target, scale } => {
+                let (s, k, l) = pelvis::sample(target, scale.unwrap_or(1.))?;
+                (s, json!(target), k, l)
+            }
             Source::Muscle {
                 recipe,
                 bundle,
                 pose,
                 build,
-            } => muscle(recipe, bundle, pose, build)?,
+            } => {
+                let (s, id) = muscle(recipe.map(|r| *r), bundle, pose, build)?;
+                (s, json!(id), 280., vec![])
+            }
+        };
+        solid.support = if muscle_sample {
+            1600.
+        } else if adult {
+            800.
+        } else {
+            400.
         };
         let mut frames = Vec::new();
         if input.publish.is_some() {
+            frames.reserve_exact(duration as usize + 1);
             frames.push(solid.x.clone());
         }
         let mut tick = 0;
         let mut results = Vec::new();
         let i = solid.probe;
         for p in input.phases {
-            let mut peak = 0_f64;
-            let stiffness = 280. * (1. + 9. * p.activation);
-            for _ in 0..p.ticks {
-                solid.tick(
-                    gravity - V::from(p.support_m_s2),
-                    p.force_n.into(),
-                    stiffness,
-                    damping,
-                )?;
-                tick += 1;
-                peak = peak.max(solid.x[i].distance(solid.rest[i]));
-                if input.publish.is_some() {
-                    frames.push(solid.x.clone());
-                }
-            }
+            let stiffness = base * (1. + 9. * p.activation + 0.4 * p.pressure_kpa);
+            let response = solid.advance(
+                &p,
+                gravity,
+                stiffness,
+                damping,
+                input.publish.as_ref().map(|_| &mut frames),
+            )?;
+            let contacts = response.contacts;
+            tick += p.ticks;
+            let channels = lumens.iter().map(|l| l.report(&solid)).collect::<Vec<_>>();
             let (volume, min) = solid.volumes();
             let delta = solid.x[i] - solid.rest[i];
             results.push(
                 json!({"tick":tick,"stiffness_n_m":stiffness,"probe_delta_m":delta,
-                "displacement_mm":delta.length()*1000.,"peak_mm":peak*1000.,
+                "displacement_mm":delta.length()*1000.,"peak_mm":response.peak*1000.,
+                "peak_volume_error":response.worst_volume_error, "lowest_cell_ratio":response.minimum_cell,
+                "channels":channels,"object_projections":contacts.object,"wall_projections":contacts.walls,
+                "worst_residual_mm":1000.*contacts.residual,
                 "volume_ratio":volume/solid.volume,"minimum_cell_ratio":min}),
             );
         }
@@ -194,7 +241,7 @@ impl CommandKind for SoftTissue {
         }
         Ok(
             json!({"sample":name,"nodes":solid.x.len(),"mass_kg":solid.mass,"rest_volume_m3":solid.volume,
-            "probe_m":solid.rest[i],"phases":results,"revision":engine.revision,"published":input.publish.is_some()}),
+            "probe_m":solid.rest[i],"base_support_s2":solid.support,"phases":results,"revision":engine.revision,"published":input.publish.is_some()}),
         )
     }
 }

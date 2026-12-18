@@ -1,5 +1,9 @@
 //! Small posed solids. Coordinates are metres in the moving support frame.
 //! Positive rest tetrahedra supply lumped mass, bulk energy and the render boundary.
+use super::{
+    Phase,
+    contact::{Contact, Contacts},
+};
 use crate::model::{Result, invalid};
 use glam::DVec3 as V;
 use std::collections::{BTreeMap, BTreeSet};
@@ -13,6 +17,9 @@ pub(super) struct Domain {
     pub fixed: BTreeSet<usize>,
     pub cells: Vec<[usize; 4]>,
     pub probe: usize,
+    pub fascia: BTreeSet<usize>,
+    pub reinforced: BTreeSet<usize>,
+    pub opposing: Vec<(usize, [usize; 3])>,
 }
 
 impl Domain {
@@ -31,6 +38,7 @@ struct Edge {
     i: usize,
     j: usize,
     length: f64,
+    compliance_scale: f64,
     lambda: f64,
 }
 struct Cell {
@@ -44,6 +52,8 @@ pub(super) struct Solid {
     pub rest: Vec<V>,
     pub probe: usize,
     pub faces: Vec<[u32; 3]>,
+    /// Effective support stiffness per unit mass in the posed frame (s^-2).
+    pub support: f64,
     pub mass: f64,
     pub volume: f64,
     cells: Vec<Cell>,
@@ -51,10 +61,18 @@ pub(super) struct Solid {
     w: Vec<f64>,
     velocity: Vec<V>,
     old: Vec<V>,
+    opposing: Vec<(usize, [usize; 3])>,
 }
 
 fn volume([a, b, c, d]: [V; 4]) -> f64 {
     (b - a).cross(c - a).dot(d - a) / 6.
+}
+
+pub(super) struct Response {
+    pub contacts: Contacts,
+    pub peak: f64,
+    pub worst_volume_error: f64,
+    pub minimum_cell: f64,
 }
 
 impl Solid {
@@ -64,6 +82,9 @@ impl Solid {
             fixed,
             cells: indices,
             probe,
+            fascia,
+            reinforced,
+            opposing,
         } = domain;
         let n = x.len();
         if n > 256 || probe >= n || fixed.contains(&probe) {
@@ -124,12 +145,20 @@ impl Solid {
                 i,
                 j,
                 length: x[i].distance(x[j]),
+                compliance_scale: if fascia.contains(&i) && fascia.contains(&j) {
+                    0.12
+                } else if reinforced.contains(&i) && reinforced.contains(&j) {
+                    0.6
+                } else {
+                    1.
+                },
                 lambda: 0.,
             })
             .collect();
         Ok(Self {
             rest: x.clone(),
             old: x.clone(),
+            opposing,
             x,
             velocity: vec![V::ZERO; n],
             w,
@@ -140,6 +169,7 @@ impl Solid {
                 .into_values()
                 .map(|face| face.map(|i| i as u32))
                 .collect(),
+            support: 0.,
             mass: total * density,
             volume: total,
         })
@@ -152,10 +182,50 @@ impl Solid {
         })
     }
 
-    pub fn tick(&mut self, accel: V, force: V, stiffness: f64, damping: f64) -> Result<()> {
+    pub fn advance(
+        &mut self,
+        phase: &Phase,
+        gravity: V,
+        stiffness: f64,
+        damping: f64,
+        frames: Option<&mut Vec<Vec<V>>>,
+    ) -> Result<Response> {
+        let mut worst_volume_error = 0_f64;
+        let mut minimum_cell = 1_f64;
+        if let Some(o) = &phase.sphere {
+            let center = V::from(o.from_m);
+            for c in &self.cells {
+                let tetra = c.ids.map(|i| self.x[i]);
+                // All original tetrahedra have positive orientation. Replacing
+                // one point at a time yields the four signed subvolumes.
+                if (0..4).all(|i| {
+                    let mut part = tetra;
+                    part[i] = center;
+                    volume(part) >= 0.
+                }) {
+                    return Err(invalid("Sphere centre starts inside tissue"));
+                }
+            }
+        }
+        let mut frames = frames;
+        let mut contacts = Contacts::default();
+        let mut peak = 0_f64;
+        let force = V::from(phase.force_n);
+        let accel = gravity - V::from(phase.support_m_s2);
         let drag = (-damping * H).exp();
         let alpha = 1. / (stiffness * H * H);
-        for _ in 0..SUBSTEPS {
+        // Implicit elastic foundation represents support from the surrounding
+        // tissue omitted from an isolated sample. No cross-surface attachments.
+        let support = self.support * (1. + 5. * phase.activation + 0.2 * phase.pressure_kpa);
+        let retain = 1. / (1. + support * H * H);
+        let steps = phase.ticks as usize * SUBSTEPS;
+        for step in 1..=steps {
+            let sphere = phase.sphere.as_ref().map(|o| {
+                (
+                    V::from(o.from_m).lerp(V::from(o.to_m), step as f64 / steps as f64),
+                    o.radius_m,
+                )
+            });
             self.old.copy_from_slice(&self.x);
             for (i, p) in self.x.iter_mut().enumerate() {
                 if self.w[i] == 0. {
@@ -166,7 +236,8 @@ impl Solid {
                 } else {
                     V::ZERO
                 };
-                *p += self.velocity[i] * (drag * H) + (accel + external) * (H * H);
+                let predicted = *p + self.velocity[i] * (drag * H) + (accel + external) * (H * H);
+                *p = self.rest[i] + (predicted - self.rest[i]) * retain;
             }
             for e in &mut self.edges {
                 e.lambda = 0.;
@@ -182,6 +253,7 @@ impl Solid {
                     if l < 1e-12 {
                         continue;
                     }
+                    let alpha = alpha * e.compliance_scale;
                     let dl = (e.length - l - alpha * e.lambda) / (self.w[i] + self.w[j] + alpha);
                     e.lambda += dl;
                     let correction = delta * (dl / l);
@@ -207,7 +279,9 @@ impl Solid {
                         self.x[i] += g * (dl * self.w[i]);
                     }
                 }
+                self.contact(sphere, false, &mut contacts)?;
             }
+            self.contact(sphere, true, &mut contacts)?;
             for (i, p) in self.x.iter().enumerate() {
                 self.velocity[i] = (*p - self.old[i]) / H;
                 if !p.is_finite() || p.distance(self.rest[i]) > 0.25 {
@@ -216,8 +290,53 @@ impl Solid {
                     ));
                 }
             }
-            if self.volumes().1 < 0.05 {
+            let (v, min) = self.volumes();
+            worst_volume_error = worst_volume_error.max((v / self.volume - 1.).abs());
+            minimum_cell = minimum_cell.min(min);
+            if min < 0.05 {
                 return Err(invalid("Tissue element collapsed. Reduce loading"));
+            }
+            peak = peak.max(self.x[self.probe].distance(self.rest[self.probe]));
+            if step % SUBSTEPS == 0
+                && let Some(out) = frames.as_deref_mut()
+            {
+                out.push(self.x.clone());
+            }
+        }
+        Ok(Response {
+            peak,
+            contacts,
+            worst_volume_error,
+            minimum_cell,
+        })
+    }
+
+    fn contact(
+        &mut self,
+        sphere: Option<(V, f64)>,
+        measure: bool,
+        stats: &mut Contacts,
+    ) -> Result<()> {
+        let mut pass = Contact {
+            x: &mut self.x,
+            w: &self.w,
+        };
+        if let Some((p, r)) = sphere {
+            for face in &self.faces {
+                let depth = pass.project(None, p, r, face.map(|i| i as usize), measure)?;
+                if measure {
+                    stats.residual = stats.residual.max(depth);
+                } else if depth > 1e-9 {
+                    stats.object += 1;
+                }
+            }
+        }
+        for &(i, face) in &self.opposing {
+            let depth = pass.project(Some(i), pass.x[i], 0.0015, face, measure)?;
+            if measure {
+                stats.residual = stats.residual.max(depth);
+            } else if depth > 1e-9 {
+                stats.walls += 1;
             }
         }
         Ok(())
