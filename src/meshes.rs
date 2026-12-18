@@ -1285,7 +1285,7 @@ impl Document {
             &mut Vec<crate::render::Vertex>,
             &mut Vec<crate::distant::selection::Draw>,
         ),
-        (consumed, unique_static_residency, rigid_residency): (&[String], bool, &[String]),
+        (consumed, static_threshold, rigid_residency): (&[String], usize, &[String]),
         // Draw-to-instance map, and the shared streams already resident for
         // these same assets.
         (instance_of, mut ranges): (&mut Vec<(usize, usize)>, ResidentRanges),
@@ -1313,7 +1313,7 @@ impl Document {
             // used only once. Small unique draws retain the inexpensive legacy
             // path; this is a preparation heuristic, never an authoring limit.
             let shared = (counts[slot] > 1
-                || (unique_static_residency && asset.geometry.triangles.len() >= 1024)
+                || asset.geometry.triangles.len() >= static_threshold
                 || rigid_residency.contains(&i.id))
                 && asset.rig.is_none()
                 && asset.clips.is_empty()
@@ -1655,6 +1655,9 @@ impl HairMotions {
 }
 #[derive(Default)]
 pub struct Frame {
+    /// Optional per-asset camera cutaway. Only the view pass can hide
+    /// obstructing instances. Shadow casters and transforms are untouched.
+    pub(crate) camera_cutaway: Vec<bool>,
     pub(crate) hair_motion: HairMotions,
     /// Groom assets that opted into the world wind, with their response per
     /// second (`Groom::wind_response`); filled from the scene's recipes.
@@ -1674,6 +1677,7 @@ pub struct Frame {
     pub(crate) planet_grass: Option<crate::planet::grass::Frame>,
     /// The world wind this frame samples into the shared GPU grid.
     pub(crate) wind: Option<crate::wind::grid::Source>,
+    pub(crate) mist: crate::mist::Frame,
     /// Where the render origin sits in a fixed world frame (origin,
     /// rotation) when the render frame travels with the eye, as on a planet.
     pub(crate) placement: Option<(glam::DVec3, glam::DQuat)>,
@@ -1708,6 +1712,8 @@ pub struct Frame {
     instance_of: Vec<(usize, usize)>,
     consumed: Vec<String>,
     legacy_unique_static: bool,
+    /// Planet surface normals are supplied per asset, including small landmarks.
+    require_shared_normals: bool,
 }
 impl Frame {
     pub(crate) fn proxy_compatible(&self) -> bool {
@@ -2358,7 +2364,13 @@ impl Frame {
             ),
             (
                 &self.consumed,
-                !self.legacy_unique_static,
+                if self.require_shared_normals {
+                    0
+                } else if self.legacy_unique_static {
+                    usize::MAX
+                } else {
+                    1024
+                },
                 &self.wind_residency,
             ),
             (&mut self.instance_of, resident_ranges),

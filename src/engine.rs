@@ -61,6 +61,9 @@ pub enum SceneEdit {
     RemoveCreature {
         id: String,
     },
+    SetMist {
+        document: std::sync::Arc<crate::mist::Document>,
+    },
     SetWind {
         document: std::sync::Arc<crate::wind::Document>,
     },
@@ -150,6 +153,12 @@ fn default_session_capacity() -> usize {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
+    /// Cinematic authoring has its own revision and history.
+    Director {
+        operation: Box<crate::director::Operation>,
+        #[serde(default)]
+        expected_director_revision: Option<u64>,
+    },
     Animation {
         operation: Box<crate::animation::Operation>,
         #[serde(default)]
@@ -827,6 +836,8 @@ pub enum Command {
         #[serde(default)]
         sources: Vec<crate::planet::grass::Source>,
     },
+    /// Save one live Earthwork site's plant habitat for a planetary environment.
+    ExportPlantHabitat { site: String, path: String },
     PreparePlanetGroundcover {
         runtime_path: String,
         environment_path: String,
@@ -1137,7 +1148,7 @@ impl From<Command> for Request {
 }
 
 /// 150 records mechanics actions, program requests and influence packets.
-pub const REPLAY_VERSION: u32 = 151;
+pub const REPLAY_VERSION: u32 = 152;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1519,6 +1530,10 @@ impl Engine {
                     if scene.creatures.len() == before {
                         return Err(invalid(format!("Unknown creature {id}")));
                     }
+                }
+                SceneEdit::SetMist { document } => {
+                    scene.version = scene.version.max(crate::mist::SCENE_VERSION);
+                    scene.mist = document;
                 }
                 SceneEdit::SetWind { document } => {
                     document.validate()?;
@@ -1982,6 +1997,25 @@ impl Engine {
         });
         json!({"tick":self.simulation.tick,"selection":selected})
     }
+    /// Surface illumination and projection expressed in the resident anchor.
+    pub(crate) fn surface_light(&self) -> Light {
+        let mut light = self.scene.light.clone();
+        if let Some(world) = &self.simulation.planet {
+            light.direction = world.local_light();
+            if let Some(horizon) = world.horizon {
+                horizon.apply(&mut light);
+            }
+        }
+        light
+    }
+    pub(crate) fn surface_clip(&self) -> Option<crate::render::Clip> {
+        let horizon = self.simulation.planet.as_ref()?.horizon?;
+        Some(crate::render::Clip {
+            near: 0.05,
+            far: horizon.distance_meters,
+            reverse_z: false,
+        })
+    }
     pub fn render_frame(&self) -> crate::render::RenderFrame {
         let mut frame = crate::render::RenderFrame {
             clip: None,
@@ -2026,6 +2060,16 @@ impl Engine {
         frame: &mut crate::render::RenderFrame,
         meshes: &crate::meshes::Document,
     ) {
+        self.update_view_frame(frame, meshes, None);
+    }
+    pub(crate) fn update_view_frame(
+        &self,
+        frame: &mut crate::render::RenderFrame,
+        meshes: &crate::meshes::Document,
+        film: Option<(&Camera, f64)>,
+    ) {
+        let wind_offset = film.map_or(0., |(_, offset)| offset);
+        let film = film.map(|(camera, _)| camera);
         frame.player_primitives.clear();
         frame
             .particles
@@ -2039,13 +2083,13 @@ impl Engine {
                 self.wind_source().as_ref(),
             );
         }
-        frame.clip = self.inspection_clip();
+        frame.clip = if film.is_some() { None } else { self.inspection_clip() };
         frame.planet_air = None;
         frame.meshes.horizon_distance = None;
         frame.meshes.planet_grass = None;
         frame.meshes.wind = None;
         frame.meshes.plant_wind = None;
-        frame.suppress_diagnostic_grid = self.planet_active();
+        frame.suppress_diagnostic_grid = self.planet_active() || self.scene.earthwork.sites.iter().any(|s| s.landscape.is_some());
         if let Some(view) = self.planet_view.as_ref().filter(|v| v.render_ready()) {
             frame.light = self.scene.light.clone();
             frame.light.direction = self
@@ -2054,10 +2098,14 @@ impl Engine {
                 .as_ref()
                 .expect("planet view source")
                 .local_light();
+            frame.meshes.mist = Default::default();
             view.apply(frame);
             return;
         }
         frame.meshes.wind = self.wind_source();
+        if let Some(wind) = &mut frame.meshes.wind {
+            wind.time += wind_offset;
+        }
         frame.meshes.hair_wind = self
             .scene
             .grooms
@@ -2070,10 +2118,14 @@ impl Engine {
             .planet
             .as_ref()
             .map_or(meshes, |w| &w.meshes);
-        let resolved_view = self.resolved_player_view();
-        let lod_camera = resolved_view
-            .as_ref()
-            .map_or(&self.scene.camera, |v| &v.camera);
+        let resolved_view = if film.is_some() {
+            None
+        } else {
+            self.resolved_player_view()
+        };
+        let lod_camera = film.unwrap_or_else(|| {
+            resolved_view.as_ref().map_or(&self.scene.camera, |v| &v.camera)
+        });
         let lod_document = if self.planet_active() || self.mesh_selection.is_some() {
             None
         } else {
@@ -2084,12 +2136,16 @@ impl Engine {
         // Live stones are instances of shared template assets, rebuilt per frame.
         let granular_document = self.simulation.granular_meshes(meshes);
         let meshes = granular_document.as_ref().unwrap_or(meshes);
-        // Loose earthwork grains.
-        let loose_document = self.simulation.loose_meshes(meshes);
-        let meshes = loose_document.as_ref().unwrap_or(meshes);
         // Rigid mechanics bodies turn with their bodies.
         let mechanics_document = self.simulation.mechanics_meshes(meshes);
         let meshes = mechanics_document.as_ref().unwrap_or(meshes);
+        if let Some(w) = &self.scene.earthwork.weather {
+            for grid in &self.simulation.earthwork.grids {
+                crate::earthwork::weather::draw(
+                    grid, w, self.simulation.tick, lod_camera.position, &mut frame.particles,
+                );
+            }
+        }
         // Earthwork chunks keep their buffers until their ground changes.
         self.simulation
             .earthwork_chunks(glam::Vec3::from(lod_camera.position), &mut frame.earthwork);
@@ -2118,6 +2174,11 @@ impl Engine {
             (origin, world.anchor.rotation_to(r))
         });
         frame.meshes.plant_wind = frame.meshes.wind.as_ref().and_then(|w| {
+            if film.is_some() {
+                return crate::planet::environment::PlantAirState::for_shot(
+                    w, lod_camera.position.into(), wind_offset,
+                );
+            }
             self.plant_air
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -2157,26 +2218,18 @@ impl Engine {
         }
         frame.mesh_lods = self.mesh_lods.clone();
         frame.mesh_lod_settings = self.mesh_lod_settings;
-        frame.camera = resolved_view
-            .map(|v| v.camera)
-            .unwrap_or_else(|| self.scene.camera.clone());
-        frame.light = self.scene.light.clone();
+        frame.camera = lod_camera.clone();
+        frame.light = self.surface_light();
         if let Some(world) = &self.simulation.planet {
-            frame.light.direction = world.local_light();
             frame.meshes.planet_grass = world
                 .grass
                 .as_ref()
                 .map(|g| g.frame(world.anchor, world.terrain_material_count(),
                     world.environment.as_ref().and_then(|e| e.wind_frame(world.anchor))
                         .map(|w| w.response as f32)));
-            if let Some(horizon) = world.horizon {
-                horizon.apply(&mut frame.light);
-                frame.meshes.horizon_distance = Some(horizon.distance_meters);
-                frame.clip = Some(crate::render::Clip {
-                    near: 0.05,
-                    far: horizon.distance_meters,
-                    reverse_z: false,
-                });
+            if let Some(clip) = self.surface_clip() {
+                frame.meshes.horizon_distance = Some(clip.far);
+                frame.clip = Some(clip);
             }
         }
         frame.boxes.clear();
@@ -2243,7 +2296,7 @@ impl Engine {
         self.simulation.mechanics_boxes(&mut frame.boxes);
         self.simulation.granular_boxes(&mut frame.boxes);
         self.simulation.program_field_boxes(&mut frame.boxes);
-        if self.debug_view.npc_routes {
+        if film.is_none() && self.debug_view.npc_routes {
             for (a, &index) in self.simulation.actors.actors.iter().enumerate() {
                 let e = &scene.entities[index as usize];
                 if e.visible == Some(false) || e.vitality.is_none() {
@@ -2291,7 +2344,7 @@ impl Engine {
                 }
             });
         frame.vision_guides.clear();
-        if self.debug_view.npc_vision {
+        if film.is_none() && self.debug_view.npc_vision {
             for entity in &scene.entities {
                 let Some(config) = &entity.npc else { continue };
                 if self.simulation.position(&entity.id).is_none() {
@@ -2357,7 +2410,7 @@ impl Engine {
             }
         }
         frame.hearing_guides.clear();
-        if self.debug_view.npc_hearing {
+        if film.is_none() && self.debug_view.npc_hearing {
             for entity in &scene.entities {
                 let Some(config) = &entity.npc else { continue };
                 if self.simulation.position(&entity.id).is_none() {
@@ -2397,10 +2450,18 @@ impl Engine {
                 });
             }
         }
-        crate::debug_routes::fill(self, frame);
-        self.wind_guides(frame);
+        if film.is_some() {
+            frame.selection = None;
+            frame.route_guides.clear();
+            frame.truncated_navigation_paths = 0;
+            frame.suppress_diagnostic_grid = true;
+        } else {
+            crate::debug_routes::fill(self, frame);
+            self.wind_guides(frame);
+        }
+        self.update_mist(frame);
         frame.noise_guides.clear();
-        if self.debug_view.noise_events {
+        if film.is_none() && self.debug_view.noise_events {
             let mut manual = self
                 .recent_manual_noises
                 .iter()
@@ -3285,7 +3346,7 @@ impl Engine {
         let world = self.simulation.planet.as_mut()
             .ok_or_else(|| invalid("Planet runtime required for environment"))?;
         if world.grass.is_some() {return Err(invalid("Load environment before publishing grass"));}
-        let environment = crate::planet::environment::State::load(root,path,&world.config)?;
+        let environment = crate::planet::environment::State::load(root, path, world, &self.scene.light)?;
         let packages=environment.packages.clone();
         world.set_environment(environment)?;
         std::sync::Arc::make_mut(&mut self.mesh_lods).botanical=packages;
@@ -3465,6 +3526,7 @@ impl Engine {
                     "surface":"resident_triangles","world_changed":false}));
             }
             Command::LoadPlanetEnvironment {..} => return Err(invalid("Use project service to load environment")),
+            Command::ExportPlantHabitat {..} => return Err(invalid("Use the project service to export plant habitat")),
             Command::PreparePlanetGroundcover {..} => return Err(invalid("Use the project service to prepare groundcover")),
             Command::PreparePlanetGrass { .. } => {
                 return Err(invalid(
@@ -4782,6 +4844,7 @@ impl Engine {
             Command::OpenWindow { .. } => {
                 return Err(invalid("Opening a window requires the host service"));
             }
+            Command::Director { .. } => return Err(invalid("Director requires the editor service")),
             Command::Particles { .. } => unreachable!("particle command handled before dispatch"),
             Command::SetLight { light } => {
                 self.apply_edits(std::iter::once(SceneEdit::SetLight { light }))?

@@ -56,7 +56,9 @@ fn player_input(legacy: Input, controls: &[Option<Input>], actor: usize, players
     })
 }
 
+mod fluid_contacts;
 pub struct Simulation {
+    pub(crate) fluids: crate::mist::interaction::State,
     pub(crate) wind: wind::Runtime,
     pub(crate) mechanics: mechanics::Runtime,
     pub(crate) granular: granular::Runtime,
@@ -145,6 +147,7 @@ impl Simulation {
         let interactions = crate::interactions::Runtime::new(scene, &actors);
         let routines = crate::npc_routines::Runtime::new(scene, &interactions);
         let mut s = Self {
+            fluids: Default::default(),
             wind: Default::default(),
             mechanics: Default::default(),
             granular: Default::default(),
@@ -2072,6 +2075,7 @@ impl Simulation {
                     filter: &self.mechanics.contact_filter,
                     belts: &self.mechanics.belts,
                     ground: self.earthwork.ground_friction(),
+                    blades: &self.earthwork.blades,
                 },
                 &(),
             );
@@ -2106,6 +2110,7 @@ impl Simulation {
         self.tick += 1;
         let at = self.tick_profile.record(3, at);
         self.mechanics_after_step();
+        self.step_fluids();
         let at = self.tick_profile.record(4, at);
         self.granular_after_step();
         let at = self.tick_profile.record(5, at);
@@ -2370,5 +2375,20 @@ impl Simulation {
             .iter()
             .map(|&(a, b)| (self.contact_names[a].clone(), self.contact_names[b].clone()))
             .collect()
+    }
+}
+
+impl Simulation {
+    /// Downward authoring probe. Only enabled, fixed, solid surfaces can
+    /// support a precomputed trajectory after the simulation resets.
+    pub(crate) fn fixed_floor(&self, from: glam::Vec3, distance: f32) -> Option<f32> {
+        let enabled = |_: ColliderHandle, c: &Collider| c.is_enabled();
+        let filter = QueryFilter::only_fixed().exclude_sensors().predicate(&enabled);
+        let query = self.broad.as_query_pipeline(
+            self.narrow.query_dispatcher(), &self.bodies, &self.colliders, filter,
+        );
+        let ray = Ray::new(point![from.x, from.y, from.z], vector![0., -1., 0.]);
+        let (_, hit) = query.cast_ray_and_get_normal(&ray, distance, false)?;
+        (hit.normal.y >= 0.707).then_some(from.y - hit.time_of_impact)
     }
 }

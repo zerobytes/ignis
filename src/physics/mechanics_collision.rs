@@ -40,6 +40,7 @@ pub(crate) struct Hooks<'a> {
     pub filter: &'a ContactFilter,
     /// Belt colliders: axis in the body's frame and surface speed, m/s.
     pub belts: &'a HashMap<ColliderHandle, (Vec3, f32)>,
+    pub blades: &'a [(RigidBodyHandle, f32)],
     pub ground: Option<(
         RigidBodyHandle,
         &'a [crate::earthwork::Grid],
@@ -62,6 +63,19 @@ impl PhysicsHooks for Hooks<'_> {
                 None
             };
             if let Some(other) = other.and_then(|h| c.colliders.get(h)) {
+                // A cutting edge bears against yielding soil through its
+                // drawbar force. Keep rigid contacts on bedrock and stones.
+                if let Some((_, strength)) =
+                    self.blades.iter().find(|(h, _)| Some(*h) == other.parent())
+                {
+                    c.solver_contacts.retain(|contact| {
+                        let p = contact.point;
+                        !grids
+                            .iter()
+                            .find_map(|g| g.top_material(p.x, p.z))
+                            .is_some_and(|k| materials[k as usize].hardness <= *strength)
+                    });
+                }
                 let own = other.friction();
                 for contact in c.solver_contacts.iter_mut() {
                     let p = contact.point;

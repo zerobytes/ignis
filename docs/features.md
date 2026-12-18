@@ -78,6 +78,14 @@ sprite approximation. GPU simulation, collisions, soft depth intersections,
 ribbons, subemitters, fluid volumes and a Niagara-scale graph remain later work.
 The planetary adapter is explicitly unsupported. Mirrors are deferred.
 
+## Volumetric atmospheric media
+
+Use the [wind panel or MCP](mist.md) to place editable fog, steam, smoke and
+dust sources. [Transported banks](mist-banks.md) follow wind and terrain,
+with porous barriers, cloud detail and directional shadows. [Dense gas](fluid-contacts.md)
+adds gravity currents, wakes, tagged contact reactions and local probes.
+Planetary surface regions require an environment wind frame.
+
 ## Spatial wind and free aerodynamic meshes
 
 **Opt-in, ordinary offline scenes.** A deterministic spatial velocity field combines mean flow, temporal gusts, transverse seeded turbulence, shear currents and compact curl vortices/updrafts. Free mesh instances have explicit triangular aerodynamic surfaces, integrated mass/inertia, passive implicit drag, torque, rigid rotation and convex CCD contacts. The editor and MCP share authoring, sampling, inspection and source save/load; scene undo, replay and native/portable saves include the bodies. Botanical physics can opt into the same field. This is a quasi-steady thin-surface model with one-way coupling, not CFD, emergent weather, cloth or a planetary/network integration. [Contract and demo](wind.md).
@@ -115,6 +123,7 @@ Plants retain native construction data: organs, oriented curves, sections, conto
 | Plant age, vigor and development | Age in years coordinates height, canopy, thickening, organ birth and current foliage. Vigor modifies development; palms do not automatically inherit the woody growth law. | [Botany age](botany-age.md) |
 | Canopies and branching architecture | Subcanopy partitions, direction, load-based radii, interior buds and additional orders generate branching architecture. Terminal forks join three collars; lateral grafts and sheaths have distinct roles. | [Botany architecture](botany-architecture.md) · [Botany branching](botany-branching.md) · [Botany rs](botany-rs.md) |
 | Roots, buttresses and collars | Radial, taproot and fibrous systems produce editable axes. Buttresses add walls, ridges, meanders and ribs; the collar connects roots and trunk through closed native skin. | [Botany roots](botany-roots.md) · [Botany buttress](botany-buttress.md) · [Botany collar](botany-collar.md) |
+| Planetary plant habitat | Adjust species occupancy and grass density using terrain lighting, regional climate estimates and optional Earthwork soil and water snapshots. | [Plant habitat](plant-habitat.md) |
 | Groundcover and tall grass | Authored libraries combine blades, stems, spikes, panicles, plumes and flowers. Real source/distribution variations replace merely scaling one tuft. | [Groundcover assets](groundcover-assets.md) · [Tallgrass assets](tallgrass-assets.md) |
 | Procedural shrub libraries | Generate seeded woody shrubs with editable stems, branches, leaves and flowers. Collections include compact/open silhouettes, colored foliage, desert forms and dense topiary profiles alongside the existing grass libraries. | [Shrub assets](shrub-assets.md) · [Colored shrub assets](colored-shrub-assets.md) · [Reference shrub assets](reference-shrub-assets.md) |
 | Botanical dynamics laboratory — **Laboratory** | An XPBD laboratory keyed by identity, mass and momentum supports deformation, growth/pruning and contact proxies. Rest curves are the same source used by native authoring. | [Botany integration](botany-integration.md) · [Botany collar](botany-collar.md) |
@@ -138,6 +147,7 @@ Author body proportions, posture and local face controls, then regenerate the na
 
 | Capability | What you can do | Technical contracts |
 | --- | --- | --- |
+| Procedural anatomy | Original humanoid and canid skeletal studies, articulated wings and tail, editable templates and a two-cycle walk on a plane or sampled fixed ground. Humanoid upper-body muscle controls and pose clips. | [Anatomy tools](anatomy.md) · [Upper-body muscles](anatomy-muscles.md) |
 | Parametric human body | A native source combines proportions, body mass, musculature, posture and local adjustments. Regeneration preserves recipe/bake and rig under explicit preservation policies. | [Character base](character-base.md) · [Character nose](character-nose.md) |
 | Face, ears and 3D handles | Local XYZ fields adjust anatomical regions with optional symmetry while preserving defined neighborhoods. Lips, Cupid’s bow, nose and ears have dedicated controls and bounds. | [Character controls](character-controls.md) · [Character cupid](character-cupid.md) · [Character nose](character-nose.md) · [Character smoothing](character-smoothing.md) |
 

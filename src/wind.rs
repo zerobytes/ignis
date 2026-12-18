@@ -5,6 +5,9 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, sync::Arc};
 mod aero;
+mod control;
+pub use control::{Target, MAX_CHANGES};
+pub(crate) use control::History;
 pub mod emitters;
 mod field;
 pub mod grid;
@@ -102,6 +105,18 @@ pub struct BodyState {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Operation {
+    SetMist { document: Arc<crate::mist::Document> },
+    /// Append editable atmospheric sources to the paused local scene.
+    AddMistPreset {
+        preset: crate::mist::Preset,
+        origin: [f32; 3],
+    },
+    InspectFluids {
+        #[serde(default)]
+        after: u64,
+        #[serde(default)]
+        points: Vec<[f32; 3]>,
+    },
     Inspect,
     Open {
         open: bool,
@@ -124,6 +139,13 @@ pub enum Operation {
         positions: Vec<[f64; 3]>,
         time_seconds: f64,
     },
+    /// Set the gameplay wind at the current tick. Zero duration switches
+    /// immediately. A scene target restores the authored field.
+    Control {
+        target: Target,
+        #[serde(default)]
+        duration_seconds: f64,
+    },
     /// Start a runtime emitter (or replace the live one with its ID) at this
     /// tick; works while playing and is recorded for replays.
     Emit {
@@ -142,11 +164,11 @@ pub enum Operation {
     },
 }
 impl Operation {
-    /// Gameplay operations: inspection and emitters, allowed while playing.
+    /// Gameplay operations: inspection, world control and emitters, allowed while playing.
     pub fn is_runtime(&self) -> bool {
         matches!(
             self,
-            Self::Inspect | Self::Sample { .. } | Self::Emit { .. } | Self::Stop { .. }
+            Self::Control { .. } | Self::InspectFluids { .. } | Self::Inspect | Self::Sample { .. } | Self::Emit { .. } | Self::Stop { .. }
         )
     }
 }

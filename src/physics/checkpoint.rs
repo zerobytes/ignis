@@ -56,6 +56,8 @@ pub(crate) struct Saved {
     /// Runtime wind emitters (checkpoint 10).
     #[serde(default, skip_serializing_if = "crate::wind::emitters::State::is_empty")]
     wind_emitters: crate::wind::emitters::State,
+    #[serde(default, skip_serializing_if = "crate::wind::History::is_empty")]
+    wind_history: crate::wind::History,
     world: crate::runtime_world::RuntimeWorld,
     actors: crate::targeting::Catalog,
     vitality: crate::vitality::State,
@@ -96,6 +98,8 @@ pub(crate) struct Saved {
     tick: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     layers: Option<Layers>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    fluids: Option<crate::mist::interaction::Saved>,
     /// Checkpoint 7: earthwork ground, water and tools.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     earthwork: Option<super::earthwork::Saved>,
@@ -144,8 +148,10 @@ impl Simulation {
             dropped_events: self.dropped_events,
             tick: self.tick,
             layers: self.save_layers(),
+            fluids: self.fluids.save(),
             earthwork: self.save_earthwork(),
             wind_emitters: self.wind.emitters.clone(),
+            wind_history: self.wind.base.history().as_ref().clone(),
         }
     }
     pub(crate) fn from_checkpoint(author: &Scene, data: Saved) -> Result<Self> {
@@ -203,8 +209,10 @@ impl Simulation {
         out.events = data.events;
         out.dropped_events = data.dropped_events;
         out.tick = data.tick;
+        out.set_wind_history(std::sync::Arc::new(data.wind_history), 0)?;
         out.restore_wind_emitters(data.wind_emitters)?;
         out.restore_layers(data.layers)?;
+        out.fluids.restore(data.fluids, author, out.tick)?;
         out.restore_earthwork(data.earthwork)?;
         out.ground_motors.clear();
         for (i, e) in out.scene.entities.iter().enumerate() {

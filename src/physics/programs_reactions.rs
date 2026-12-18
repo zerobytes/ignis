@@ -386,14 +386,15 @@ impl Simulation {
         };
         // Media entered and left by holders of medium reactions.
         let media = self.mechanics.document.media.clone();
-        // Earthwork water counts as one more medium, after the boxes.
+        // A mixture already has contacts for the carrier and each component.
+        // Keep the original single water slot for plain simulated water.
         let water_tags = self
             .earthwork
             .document
-            .water
-            .as_ref()
+            .simulated_water()
+            .filter(|w| w.liquids.is_empty())
             .map(|w| w.medium.tags.clone());
-        if !media.is_empty() || water_tags.is_some() {
+        if !media.is_empty() || water_tags.is_some() || !self.fluids.tags.is_empty() {
             let mut inside_now: BTreeMap<String, Vec<usize>> = BTreeMap::new();
             for actor in self.actors_with_programs() {
                 let wants = reactions_of(self, &actor).into_iter().any(|p| {
@@ -417,6 +418,9 @@ impl Simulation {
                 if water_tags.is_some() && self.earthwork.water_medium(at, 0.).is_some() {
                     now.push(media.len());
                 }
+                if let Some(ids) = self.fluids.inside.get(&actor) {
+                    now.extend(ids.iter().map(|i| media.len() + 1 + *i));
+                }
                 let before = self
                     .programs
                     .media_inside
@@ -428,6 +432,12 @@ impl Simulation {
                     for &m in list.iter().filter(|m| !other.contains(m)) {
                         let tags = match media.get(m) {
                             Some(medium) => medium.tags.clone(),
+                            None if m > media.len() => self
+                                .fluids
+                                .tags
+                                .get(m - media.len() - 1)
+                                .cloned()
+                                .unwrap_or_default(),
                             None => water_tags.clone().unwrap_or_default(),
                         };
                         triggers.push(Trigger {

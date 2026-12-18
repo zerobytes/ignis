@@ -1,11 +1,8 @@
 //! Ecological plant populations on the planet surface.
 //!
-//! A population is a deterministic function of its parameters and the planet
-//! source: the same seed always grows the same plants, and nothing is stored per
-//! plant in the project. Each candidate site on a jittered tangent-plane grid
-//! is judged by species niches (altitude, slope, topographic position and a
-//! smooth cover field), so forests, edges and clearings come from rules rather
-//! than from uniform scattering.
+//! Placement is deterministic for fixed parameters, planet and habitat inputs.
+//! The project stores the rules. On a jittered tangent grid each species
+//! competes for a cell according to its niche and local conditions.
 use super::{Pose, Sampler, residency::Anchor, runtime};
 use crate::{
     meshes,
@@ -22,7 +19,7 @@ const MAX_CELLS: f64 = 64_000_000.;
 
 /// A trapezoid: zero below `[0]`, rising to one at `[1]`, one until `[2]`,
 /// falling to zero at `[3]`.
-type Band = [f64; 4];
+pub(super) type Band = [f64; 4];
 const EVERYWHERE: Band = [f64::MIN, f64::MIN, f64::MAX, f64::MAX];
 
 #[derive(Clone, Serialize, Deserialize, PartialEq)]
@@ -89,6 +86,8 @@ fn default_tint() -> [f64; 2] {
 #[derive(Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Niche {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub habitat: Option<super::habitat::Response>,
     #[serde(default = "everywhere")]
     pub altitude_meters: Band,
     /// Full at or below `[0]` degrees, zero at or above `[1]`.
@@ -110,6 +109,7 @@ fn flat_to_cliff() -> [f64; 2] {
 impl Default for Niche {
     fn default() -> Self {
         Self {
+            habitat: None,
             altitude_meters: EVERYWHERE,
             slope_degrees: flat_to_cliff(),
             relief_meters: EVERYWHERE,
@@ -117,7 +117,7 @@ impl Default for Niche {
         }
     }
 }
-fn band(b: Band, v: f64) -> f64 {
+pub(super) fn band(b: Band, v: f64) -> f64 {
     if v < b[0] || v > b[3] {
         0.
     } else if v < b[1] {
@@ -132,7 +132,7 @@ fn smooth(t: f64) -> f64 {
     let t = t.clamp(0., 1.);
     t * t * (3. - 2. * t)
 }
-fn valid_band(b: Band) -> bool {
+pub(super) fn valid_band(b: Band) -> bool {
     b.iter().all(|v| !v.is_nan()) && b[0] <= b[1] && b[1] <= b[2] && b[2] <= b[3]
 }
 
@@ -170,6 +170,9 @@ impl Population {
         }
         for s in &self.species {
             let n = &s.niche;
+            if let Some(response) = &n.habitat {
+                response.validate()?;
+            }
             if templates.get(s.prop) != Some(&true)
                 || s.variants.len() > MAX_VARIANTS
                 || s.variants.iter().any(|v| templates.get(*v) != Some(&true))
@@ -297,7 +300,12 @@ impl Site<'_> {
     }
 }
 
-pub(super) fn grow(population: &Population, runtime: &runtime::Config) -> Result<(Anchor, Grown)> {
+pub(super) fn grow(
+    population: &Population,
+    runtime: &runtime::Config,
+    habitat: Option<&super::habitat::Field>,
+) -> Result<(Anchor, Grown)> {
+    let habitat = habitat.filter(|_| population.species.iter().any(|s| s.niche.habitat.is_some()));
     let anchor = Anchor::new(&runtime.document, population.center)?;
     let sampler = Sampler::new(&runtime.document)?;
     let p = population;
@@ -368,6 +376,7 @@ pub(super) fn grow(population: &Population, runtime: &runtime::Config) -> Result
                                 + site.at(x, z - r).1)
                                 * 0.25;
                             let relief = h - ring;
+                            let sample = habitat.map(|field| field.sample(u));
                             let mut total = 0.;
                             for (s, out) in p.species.iter().zip(&mut suit) {
                                 let ni = &s.niche;
@@ -380,6 +389,9 @@ pub(super) fn grow(population: &Population, runtime: &runtime::Config) -> Result
                                     * band(ni.altitude_meters, h)
                                     * band(ni.relief_meters, relief)
                                     * slope_fit;
+                                if let (Some(profile), Some(sample)) = (&ni.habitat, &sample) {
+                                    v *= profile.fit(sample);
+                                }
                                 if s.patch_meters > 0. && v > 0. {
                                     let salt = 100 + s.prop as u64 * 31;
                                     v *= 0.15
@@ -474,7 +486,9 @@ pub(super) fn append(
     distance: f64,
     templates: &[&meshes::Document],
     out: &mut meshes::Document,
+    next: &mut usize,
 ) {
+    use std::fmt::Write;
     let limit = distance.min(population.view_distance_meters);
     let limit2 = limit * limit;
     let to_local = current.basis.transpose();
@@ -497,18 +511,20 @@ pub(super) fn append(
         let template = templates[usize::from(plant.template)];
         for (k, source) in template.instances.iter().enumerate() {
             let s = plant.scale;
-            out.instances.push(meshes::Instance {
-                id: format!("pop{index}_{n}_{k}"),
-                asset: source.asset.clone(),
-                position: (origin + q * (Vec3::from(source.position) * s)).to_array(),
-                rotation: (q * Quat::from_array(source.rotation))
-                    .normalize()
-                    .to_array(),
-                scale: source.scale * s,
-                color: source.color.map(|c| (c * plant.tint).min(1.)),
-                playback: None,
-                attachment: None,
-            });
+            if *next == out.instances.len() {
+                out.instances.push(source.clone());
+            }
+            let i = &mut out.instances[*next];
+            *next += 1;
+            i.id.clear();
+            write!(i.id, "pop{index}_{n}_{k}").expect("writing to a String");
+            i.asset.clone_from(&source.asset);
+            i.position = (origin + q * (Vec3::from(source.position) * s)).to_array();
+            i.rotation = (q * Quat::from_array(source.rotation)).normalize().to_array();
+            i.scale = source.scale * s;
+            i.color = source.color.map(|c| (c * plant.tint).min(1.));
+            i.playback = None;
+            i.attachment = None;
         }
     }
 }

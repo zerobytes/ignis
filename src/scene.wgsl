@@ -130,13 +130,22 @@ struct VertexOut {
     @location(9) chart_weights: vec4<f32>,
     @location(10) chart_last: vec4<f32>,
     @location(11) chart_evolution: vec4<f32>,
+    @location(12) @interpolate(flat) image_share: f32,
 };
 @vertex fn vs_main(@location(0) position: vec3<f32>, @location(1) normal: vec3<f32>, @location(2) color: vec3<f32>,
                   @location(3) rest: vec3<f32>, @location(4) material: u32,
                   @location(5) material_projection_weights: vec3<f32>) -> VertexOut {
     var out: VertexOut;
-    out.clip = globals.view_projection * vec4<f32>(position, 1.0);
-    out.world = position;
+    var world = position;
+    // Negative grain tags local grass. Only the tip carries a nonzero lever arm.
+    if material_projection_weights.x == -2.0 {
+        let wind = vec2<f32>(globals.atmosphere_right.w, globals.atmosphere_forward.w);
+        let phase = dot(position.xz, vec2<f32>(0.68,0.32)) - 2.7*globals.atmosphere_up.w;
+        let lean = wind * (0.30 + 0.13*sin(phase)) / (4.0 + length(wind));
+        world += vec3<f32>(lean.x,-0.5*dot(lean,lean),lean.y)*material_projection_weights.y;
+    }
+    out.clip = globals.view_projection * vec4<f32>(world, 1.0);
+    out.world = world;
     out.normal = normal;
     out.color = color;
     out.rest = rest;
@@ -148,6 +157,7 @@ struct ShadowOut {
     @builtin(position) clip: vec4<f32>,
     @location(0) rest: vec3<f32>,
     @location(1) @interpolate(flat) material: u32,
+    @location(2) @interpolate(flat) image_share: f32,
 };
 @vertex fn vs_shadow(@location(0) position: vec3<f32>, @location(3) rest: vec3<f32>, @location(4) material: u32) -> ShadowOut {
     var out: ShadowOut;
@@ -1480,11 +1490,20 @@ fn hair_coverage(rest: vec3<f32>, footprint: f32) -> f32 {
     let root = smoothstep(0.0, 0.05, rest.x);
     return clamp(stripe * tip * root * 0.97, 0.0, 1.0);
 }
+// Interleaved gradient noise on integer pixel centres. Both draws use
+// exactly the same threshold, including in the light's raster. No frame
+// jitter, blended depth or additional texture. Non-plant vertices default
+// to zero image share.
+fn plant_image_pixel(pixel:vec2<f32>,share:f32)->bool {
+    let noise=fract(52.9829189*fract(dot(floor(pixel),vec2<f32>(0.06711056,0.00583715))));
+    return noise<share;
+}
 @fragment fn fs_main(in: VertexOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
     let shaded = shade_surface(in, front);
     let material = materials.items[in.material];
     let opacity = surface_opacity(in.rest, material);
     let hair_fw = fwidth(in.rest.z);
+    if in.image_share>0.0 && plant_image_pixel(in.clip.xy,in.image_share) { discard; }
     if outside_horizon(in.world) { discard; }
     if (u32(material.attenuation.w) & 16u) != 0u && hair_coverage(in.rest, hair_fw) < HAIR_SOLID { discard; }
     if material.surface.x == 1.0 && opacity < material.surface.z { discard; }
@@ -1524,6 +1543,8 @@ fn earthwork_stones(p: vec2<f32>, layer: i32, share: f32) -> vec3<f32> {
 // vertex colour, faded where the features shrink under a pixel.
 @fragment fn fs_earthwork(vertex_in: VertexOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
     if outside_horizon(vertex_in.world) { discard; }
+    // Emissive guidance geometry in the dynamic earthwork stream.
+    if vertex_in.material_projection_weights.x < -2.5 { return vec4<f32>(vertex_in.color, 1.0); }
     var in = vertex_in;
     let grain = clamp(in.material_projection_weights.x, 0.0, 1.0);
     let size = max(in.material_projection_weights.y, 0.02);
@@ -1576,6 +1597,7 @@ fn earthwork_stones(p: vec2<f32>, layer: i32, share: f32) -> vec3<f32> {
     return vec4<f32>(shade_surface(in,front).color,1.0);
 }
 @fragment fn fs_shadow(in: ShadowOut) {
+    if in.image_share>0.0 && plant_image_pixel(in.clip.xy,in.image_share) { discard; }
     let material = materials.items[in.material];
     if (u32(material.attenuation.w) & 2u) != 0u { discard; }
     let hair_fw = fwidth(in.rest.z);
@@ -1635,7 +1657,16 @@ fn transparent_surface(in: VertexOut, front: bool, multiplier:f32, tint:vec3<f32
     var out: TransparentOut;
     out.additive = vec4<f32>(0.0);
     let weight = clamp(1.0/(1.0+0.01*length(in.world-globals.view_position.xyz)), 0.01, 1.0);
-    out.accumulation = vec4<f32>(min(shaded.color*coverage, vec3<f32>(64.0))*weight, coverage*weight);
+    var surface = shaded.color;
+    if globals.atmosphere_up.w > 0.0 {
+        let t = globals.atmosphere_up.w;
+        let p = in.world.xz;
+        let ripple = sin(9.0*p.y - 4.0*t + 2.0*sin(p.x*3.7+t)) * cos(4.0*p.x + 11.0*p.y - 2.5*t);
+        let eye = normalize(globals.view_position.xyz - in.world);
+        let glancing = pow(1.0-abs(eye.y), 3.0);
+        surface = mix(surface, globals.atmosphere.xyz, glancing*0.58) + vec3<f32>(0.13,0.17,0.18)*pow(max(0.0,ripple), 6.0);
+    }
+    out.accumulation = vec4<f32>(min(surface*coverage, vec3<f32>(64.0))*weight, coverage*weight);
     out.transmission = vec4<f32>(vec3<f32>(1.0-coverage), 1.0-coverage);
     return out;
 }
@@ -1941,6 +1972,11 @@ fn plant_sway(i: StaticInstance, p: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
     let h=max(p.y-w0.y,0.0)*scale;
     let r=length(p.xz-w0.xz)*scale;
     let t=globals.plant_wind[0].z;
+    // Fixed frequencies: a change of wind speed affects amplitude, never
+    // elapsed time. Suppress fine motion before it becomes subpixel noise.
+    let distance_m=distance(i.translation.xyz,globals.view_position.xyz);
+    let fine=1.0-smoothstep(18.0,65.0,distance_m);
+    let branch=1.0-smoothstep(30.0,115.0,distance_m);
     let placed=plant_place(world);
     let root=plant_place(i.translation.xyz).xz;
     let tree=plant_hash1(dot(root,vec2<f32>(1.7,9.3)));
@@ -1958,14 +1994,14 @@ fn plant_sway(i: StaticInstance, p: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
     let trunk=drag.spring*(w1.x*soft*pow(h,powers.x));
     let limb=w0.w*t*6.2831853+phase+dot(placed.xz,vec2<f32>(0.9,0.5));
     let bend=w1.y*soft*pow(r,powers.y)*force;
-    let push=trunk+dir*bend*(1.0+0.6*sin(limb));
+    let push=trunk+dir*bend*(1.0+0.35*branch*sin(limb));
     // Wood stiffens as it bends: the deflection saturates at a share of the
     // stem's length, so a storm leans a crown hard without melting it.
     let limit=PLANT_MAX_BEND*(h+r)+1e-4;
     let amount=length(push);
     var off=push*(limit*plant_saturate(amount/limit)/max(amount,1e-6)*plant_far_calm(i.translation.xyz));
-    // Leaves quiver a little faster, not wider, once the wind is strong.
-    let flutter=w1.z*min(speed,PLANT_FLUTTER_SPEED)*min(r,1.5)*sin(t*(3.5+0.08*speed)+dot(placed,vec3<f32>(7.1,5.3,6.7)));
+    // Wind drives the amplitude of the fine leaf motion.
+    let flutter=fine*w1.z*min(speed,PLANT_FLUTTER_SPEED)*min(r,1.5)*sin(t*4.0+dot(placed,vec3<f32>(7.1,5.3,6.7)));
     off+=vec2<f32>(-dir.y,dir.x)*flutter;
     // Bending keeps stem length: what moves sideways drops a little.
     let drop=0.5*dot(off,off)/max(h+r,0.5);
@@ -1975,14 +2011,13 @@ fn plant_sway(i: StaticInstance, p: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
     // shoot has too little spring to push back against the wind: pockets
     // press it further downstream, and it eases back only a little in the
     // slower air between them; across the wind and up and down it wanders
-    // less. As wide as a share of its limb's bend, slow, and only a little
-    // quicker in stronger wind.
-    if w2.z>0.0 {
-        let q=p*scale;let tt=t*(0.55+0.025*speed)+tree*40.0;
+    // less. Their reach follows limb bend and fades with distance.
+    if w2.z>0.0 && branch>0.0 {
+        let q=p*scale;let tt=t*0.72+tree*40.0;
         let pocket=0.5+0.3*sin(dot(q,vec3<f32>(1.7,0.9,-1.3))+tt*2.3)+0.2*sin(dot(q,vec3<f32>(-2.9,1.3,2.1))+tt*3.7);
         let across=sin(dot(q,vec3<f32>(1.2,-1.4,0.7))+tt*1.9);
         let up=sin(dot(q,vec3<f32>(-0.8,1.9,1.1))+tt*2.1);
-        let wide=w2.z*min(bend,PLANT_MAX_BEND*r+0.02);
+        let wide=branch*w2.z*min(bend,PLANT_MAX_BEND*r+0.02);
         moved+=wide*vec3<f32>(dir.x*pocket-dir.y*0.3*across,0.2*up,dir.y*pocket+dir.x*0.3*across);
     }
     return moved;

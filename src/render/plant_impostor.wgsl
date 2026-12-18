@@ -146,11 +146,10 @@ fn plant_far_sway(p:FarPlant,kind:PlantKind,world:vec3<f32>)->vec3<f32>{
     // (plant_sway), so the image leans as far, as soon and the same way.
     let root=plant_place(p.position_scale.xyz).xz;
     let soft=0.75+0.5*plant_hash1(dot(root,vec2<f32>(1.7,9.3)));
-    let drag=plant_drag(root,w.y/sqrt(soft),2.0*w.y/sqrt(soft));
-    // The card spans the crown: its points' reach from the trunk axis
-    // stands for the limbs' (the near wood's mean limb bend, no wave).
-    // Limbs bend in the crown, not at the card's foot by the roots.
-    let r=length(world.xz-p.position_scale.xz)*clamp(h/max(kind.center_radius.w*scale,1e-3),0.0,1.0);
+    let drag=plant_drag(root,w.y/sqrt(soft),kind.limbs.z/sqrt(soft));
+    // One coherent bend per row. The cropped card changes shape with
+    // azimuth, but the actual mean reach of this tree does not.
+    let r=kind.limbs.w*scale*clamp(h/max(kind.center_radius.w*scale,1e-3),0.0,1.0);
     let push=drag.spring*(w.x*soft*pow(h,w.w))+drag.limbs*(kind.limbs.x*soft*pow(r,max(kind.limbs.y,1.0)));
     let amount=length(push);
     let limit=PLANT_MAX_BEND*(h+r)+1e-4;
@@ -161,6 +160,8 @@ fn plant_far_sway(p:FarPlant,kind:PlantKind,world:vec3<f32>)->vec3<f32>{
 // toward the viewer so seen from above its lower half stays out of the ground.
 @vertex fn vs_plant_impostor(@builtin(vertex_index) vertex:u32,@builtin(instance_index) instance:u32)->PlantOut {
     let p=far_plants[instance];let kind=plant_kinds[p.pack.x];
+    // Some near trees need the image for the shadow pass only.
+    if bitcast<f32>(p.pack.z)>=1.0 {var skip:PlantOut;skip.clip=vec4<f32>(0.0,0.0,-2.0,1.0);return skip;}
     let center=plant_center(p,kind);let radius=kind.center_radius.w*abs(p.position_scale.w);
     let toward=globals.view_position.xyz-center;let distance=max(length(toward),1e-3);let v=toward/distance;
     let right=plant_basis_right(v);let up=cross(v,right);let q=plant_corner(vertex);
@@ -171,7 +172,8 @@ fn plant_far_sway(p:FarPlant,kind:PlantKind,world:vec3<f32>)->vec3<f32>{
     // The card moves only across the view: moving it along the view would
     // change its flat depth, and neighbouring cards would swap in front of
     // one another as the wind comes and goes.
-    let sway=plant_far_sway(p,kind,world)-world;
+    let stem=world-v*radius*0.5;
+    let sway=plant_far_sway(p,kind,stem)-stem;
     var out:PlantOut;out.clip=globals.view_projection*vec4<f32>(world+sway-v*dot(sway,v),1.0);out.world=world;out.sway=sway;out.instance=instance;
     out.frames=chosen.frames;out.weights=chosen.weights;
     let pixels=2.0*radius*plant_params.view.x/distance;
@@ -180,9 +182,14 @@ fn plant_far_sway(p:FarPlant,kind:PlantKind,world:vec3<f32>)->vec3<f32>{
 }
 @fragment fn fs_plant_impostor(in:PlantOut)->@location(0) vec4<f32> {
     let p=far_plants[in.instance];let kind=plant_kinds[p.pack.x];let scale=p.position_scale.w;
+    // All atlas reads have explicit LOD. Skip pixels owned by geometry
+    // before fetching the three frames, and light only the covered crown.
+    let geometry=bitcast<f32>(p.pack.z);
+    if geometry>0.0 && !plant_image_pixel(in.clip.xy,1.0-geometry) {discard;}
     let origin=plant_unrotate(p.rotation,globals.view_position.xyz-p.position_scale.xyz)/scale;
     let at=plant_unrotate(p.rotation,in.world-p.position_scale.xyz)/scale;
     let b=plant_blend(kind,in.frames,in.weights,origin,normalize(at-origin),in.lod);
+    if b.coverage<0.5 {discard;}
     var v:VertexOut;
     v.world=p.position_scale.xyz+plant_rotate(p.rotation,b.point*scale)+in.sway;
     v.clip=globals.view_projection*vec4<f32>(v.world,1.0);
@@ -190,9 +197,6 @@ fn plant_far_sway(p:FarPlant,kind:PlantKind,world:vec3<f32>)->vec3<f32>{
     v.material=plant_params.material.x+select(0u,1u,b.transmission>0.07);
     v.material_projection_weights=vec3<f32>(0.0);
     let shaded=shade_surface(v,true);
-    // The same 0.5 test the bake's mips keep coverage for: a lower one fills
-    // the crown's gaps where frames disagree and turns it into a block.
-    if b.coverage<0.5 {discard;}
     return vec4<f32>(shaded.color,1.0);
 }
 
@@ -207,6 +211,7 @@ struct PlantShadowOut {
 @vertex fn vs_plant_shadow(@builtin(vertex_index) vertex:u32,@builtin(instance_index) instance:u32)->PlantShadowOut {
     let p=far_plants[instance];let kind=plant_kinds[p.pack.x];
     let center=plant_center(p,kind);let radius=kind.center_radius.w*abs(p.position_scale.w);
+    if p.pack.w==0u {var skip:PlantShadowOut;skip.clip=vec4<f32>(0.0,0.0,-2.0,1.0);return skip;}
     let v=-normalize(globals.light.xyz);let right=plant_basis_right(v);let up=cross(v,right);let q=plant_corner(vertex);
     // A quarter radius away from the sun: the crown's sunlit half never
     // compares against its own flat caster.
@@ -214,12 +219,16 @@ struct PlantShadowOut {
     let chosen=plant_frames(local,kind.grid.x);
     let e=plant_card(kind,chosen,local)*abs(p.position_scale.w);
     let world=center-v*radius*0.25+right*select(e.x,e.y,q.x>0.0)+up*mix(e.z,e.w,0.5*(q.y+1.0));
-    var out:PlantShadowOut;out.clip=globals.shadow_projection*vec4<f32>(plant_far_sway(p,kind,world),1.0);out.world=world;out.instance=instance;
+    let stem=world+v*radius*0.25;
+    let sway=plant_far_sway(p,kind,stem)-stem;
+    var out:PlantShadowOut;out.clip=globals.shadow_projection*vec4<f32>(world+sway,1.0);out.world=world;out.instance=instance;
     out.frames=chosen.frames;out.weights=chosen.weights;
     return out;
 }
 @fragment fn fs_plant_shadow(in:PlantShadowOut) {
     let p=far_plants[in.instance];let kind=plant_kinds[p.pack.x];let scale=p.position_scale.w;
+    let share=bitcast<f32>(p.pack.w);
+    if share<1.0 && !plant_image_pixel(in.clip.xy,share) {discard;}
     let direction=plant_unrotate(p.rotation,normalize(globals.light.xyz));
     let at=plant_unrotate(p.rotation,in.world-p.position_scale.xyz)/scale;
     let b=plant_blend(kind,in.frames,in.weights,at-direction*kind.center_radius.w*4.0,direction,1.0);

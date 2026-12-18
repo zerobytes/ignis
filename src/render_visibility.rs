@@ -652,6 +652,18 @@ impl Visibility {
                 } else {
                     !enabled || b.visible(vp, world)
                 };
+                // Keep a clear sight line for cameras that explicitly opt in
+                // individual assets, even if the eye is inside a large canopy.
+                let camera = camera
+                    && !(frame.meshes.camera_cutaway.get(draw.asset) == Some(&true)
+                        && b.world(world).is_some_and(|bounds| {
+                            crate::perception::segment_intersects_box(
+                                frame.camera.position.into(),
+                                frame.camera.target.into(),
+                                (bounds.lo + bounds.hi) * 0.5,
+                                (bounds.hi - bounds.lo) * 0.5 + Vec3::splat(1.8),
+                            )
+                        }));
                 let casts = frame
                     .meshes
                     .materials

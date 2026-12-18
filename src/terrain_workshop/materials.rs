@@ -44,7 +44,7 @@ pub struct Climate {
     pub climate_period_meters: f64,
 }
 impl Climate {
-    pub(super) fn validate(&self) -> Result<()> {
+    pub(crate) fn validate(&self) -> Result<()> {
         if !self.sea_level_meters.is_finite()
             || self.sea_level_meters.abs() > 1e6
             || !self.sea_temperature_celsius.is_finite()
@@ -175,6 +175,29 @@ fn blend3(a: Sample, b: Sample, c: Sample, w: [f32; 3]) -> Sample {
     }
 }
 
+impl Climate {
+    /// Regional estimate from routed catchment and depression storage potential.
+    pub(crate) fn conditions(
+        &self,
+        global: DVec3,
+        altitude: f64,
+        area: f64,
+        water: f64,
+        spacing: f64,
+    ) -> (f64, f64) {
+        let variation = noise(global / self.climate_period_meters, self.seed)
+            * self.humidity_variation;
+        let wetness = (self.humidity
+            + variation
+            + 0.12 * (area / (spacing * spacing)).ln_1p()
+            + water.min(1.) * 0.3)
+            .clamp(0., 1.);
+        let temperature = self.sea_temperature_celsius
+            - (altitude - self.sea_level_meters) * self.cooling_celsius_per_km / 1000.;
+        (wetness, temperature)
+    }
+}
+
 pub(super) fn attributes(
     p: DVec3,
     n: DVec3,
@@ -185,15 +208,7 @@ pub(super) fn attributes(
     let global = p + origin;
     let area = g.scalar(p.x, p.z, &g.drain.area);
     let water = (g.scalar(p.x, p.z, &g.drain.filled) - g.sample(p.x, p.z).0).max(0.);
-    let variation = noise(global / r.climate.climate_period_meters, r.climate.seed)
-        * r.climate.humidity_variation;
-    let wetness = (r.climate.humidity
-        + variation
-        + 0.12 * (area / (g.patch.spacing_meters * g.patch.spacing_meters)).ln_1p()
-        + water.min(1.) * 0.3)
-        .clamp(0., 1.);
-    let temperature = r.climate.sea_temperature_celsius
-        - (p.y - r.climate.sea_level_meters) * r.climate.cooling_celsius_per_km / 1000.;
+    let (wetness, temperature) = r.climate.conditions(global, p.y, area, water, g.patch.spacing_meters);
     let slope = n.y.clamp(-1., 1.).acos().to_degrees();
     let mut weights = [0.; 8];
     for (i, l) in r.materials.layers.iter().enumerate() {

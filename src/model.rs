@@ -3,7 +3,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
-pub const SCENE_VERSION: u32 = 159;
+pub const SCENE_VERSION: u32 = 165;
 /// Scene version that adds entity density.
 pub const DENSITY_VERSION: u32 = 150;
 pub const DIRECT_COLOR_SCENE_VERSION: u32 = 120;
@@ -476,6 +476,8 @@ pub struct Scene {
     pub botany_calendar: Option<crate::botany::seasons::World>,
     #[serde(default, skip_serializing_if = "crate::wind::document_empty")]
     pub wind: std::sync::Arc<crate::wind::Document>,
+    #[serde(default, skip_serializing_if = "crate::mist::empty")]
+    pub mist: std::sync::Arc<crate::mist::Document>,
     /// Creature body plans, bindings, behaviours and gaits.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub creatures: Vec<std::sync::Arc<crate::creature::Document>>,
@@ -644,6 +646,12 @@ impl Scene {
         crate::botany::seasons::validate_scene(self)?;
         crate::botany::validate_scene(self)?;
         self.wind.validate_scene(self)?;
+        if !crate::mist::empty(&self.mist) {
+            if self.version < crate::mist::SCENE_VERSION {
+                return Err(invalid("Atmospheric media require scene 162"));
+            }
+            self.mist.validate()?;
+        }
         crate::creature::validate_scene(self)?;
         self.mechanics.validate(self)?;
         self.granular.validate(self.version)?;
@@ -1715,6 +1723,7 @@ impl RoomRecipe {
             botany_calendar: None,
             botany: Vec::new(),
             wind: Default::default(),
+            mist: Default::default(),
             creatures: Vec::new(),
             mechanics: Default::default(),
             granular: Default::default(),

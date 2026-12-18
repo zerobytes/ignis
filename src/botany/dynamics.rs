@@ -666,6 +666,9 @@ impl Session {
         *self = candidate;
         Ok(())
     }
+    pub(crate) fn wind_points(&self) -> usize {
+        if self.settings.use_scene_wind { self.nodes.len() } else { 0 }
+    }
     /// The simulation's live wind (world field plus gameplay emitters) at
     /// `seconds` on the scene clock. Hand it over before every step: the
     /// session then follows edits to the field and emitters as they start,
@@ -675,11 +678,11 @@ impl Session {
         field: Arc<crate::wind::CompiledField>,
         seconds: f64,
     ) -> Result<()> {
-        if self.nodes.len() * field.sample_work() > crate::wind::MAX_WORK || !seconds.is_finite()
+        if self.nodes.len() * field.sample_work_at(seconds) > crate::wind::MAX_WORK || !seconds.is_finite()
         {
             return Err(invalid("Botanical spatial wind sample budget/time"));
         }
-        self.wind_sample_work = field.sample_work();
+        self.wind_sample_work = field.sample_work_at(seconds);
         // Session substeps run at 120 Hz from `seconds`.
         self.wind_field = Some((field, seconds - self.tick as f64 / 120.));
         Ok(())
@@ -738,6 +741,7 @@ impl Session {
             }
             n.position += n.velocity * dt;
         }
+        drop(spatial_wind);
         let predicted_momentum = self
             .nodes
             .iter()

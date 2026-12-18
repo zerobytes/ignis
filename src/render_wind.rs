@@ -79,7 +79,9 @@ pub(crate) struct Gpu {
     pub bind_group: wgpu::BindGroup,
     uploaded: Params,
     /// Field identity, time, placement and corner of the uploaded samples.
-    stamp: Option<(usize, u64, [u64; 7], [u32; 3])>,
+    stamp: Option<(u64, [u64; 7], [u32; 3])>,
+    // Prevent address reuse across several field replacements at one tick.
+    field: std::sync::Weak<crate::wind::CompiledField>,
     scratch: Vec<[f32; 4]>,
     pub stats: Stats,
 }
@@ -130,6 +132,7 @@ impl Gpu {
             // Buffers start zeroed: an inactive grid.
             uploaded: Params::zeroed(),
             stamp: None,
+            field: Default::default(),
             scratch: Vec::new(),
             stats: Stats {
                 cells: [grid::SIDE, grid::LAYERS, grid::SIDE],
@@ -161,7 +164,6 @@ impl Gpu {
         };
         let corner = grid::Source::corner(camera);
         let stamp = (
-            std::sync::Arc::as_ptr(&source.field) as usize,
             source.time.to_bits(),
             [
                 source.origin.x,
@@ -176,7 +178,8 @@ impl Gpu {
             corner.to_array().map(f32::to_bits),
         );
         self.stats.active = true;
-        if self.stamp == Some(stamp) {
+        let field = std::sync::Arc::downgrade(&source.field);
+        if self.stamp == Some(stamp) && self.field.ptr_eq(&field) {
             self.stats.reuses += 1;
             return;
         }
@@ -202,6 +205,7 @@ impl Gpu {
             },
         );
         self.stamp = Some(stamp);
+        self.field = field;
         self.stats.corner = corner.to_array();
         self.stats.field_terms = source.work();
         self.stats.last_sample_ms = start.elapsed().as_secs_f64() * 1e3;

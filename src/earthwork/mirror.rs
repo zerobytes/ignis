@@ -31,12 +31,18 @@ pub struct ChunkState {
     /// Encoded water depths; none with a water revision means dry.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub water: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub components: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub excluded: Option<String>,
 }
 
 impl ChunkState {
     pub fn bytes(&self) -> usize {
         64 + self.ground.as_ref().map_or(0, String::len)
             + self.water.as_ref().map_or(0, String::len)
+            + self.components.iter().map(String::len).sum::<usize>()
+            + self.excluded.as_ref().map_or(0, String::len)
     }
 }
 
@@ -84,6 +90,31 @@ pub fn capture(
                     ground_revision,
                     water_revision,
                     ground: (ground_revision > 0).then(|| encode_chunk(grid, cx, cz)),
+                    components: if water_revision > 0 && !grid.water.parts.is_empty() {
+                        let (x0, x1, z0, z1) =
+                            chunk_range([grid.nx as u32, grid.nz as u32], cx, cz);
+                        grid.water
+                            .parts
+                            .iter()
+                            .map(|v| {
+                                super::pack((z0..z1).flat_map(|z| {
+                                    v[z * grid.nx + x0..z * grid.nx + x1].iter().copied()
+                                }))
+                            })
+                            .collect()
+                    } else {
+                        Vec::new()
+                    },
+                    excluded: if water_revision > 0 && !grid.water.excluded.is_empty() {
+                        let (x0, x1, z0, z1) =
+                            chunk_range([grid.nx as u32, grid.nz as u32], cx, cz);
+                        let values = (z0..z1).flat_map(|z| {
+                            (x0..x1).map(move |x| grid.water.excluded[z * grid.nx + x])
+                        });
+                        values.clone().any(|v| v != 0.).then(|| super::pack(values))
+                    } else {
+                        None
+                    },
                     water: if water_revision > 0 {
                         super::water::encode(grid, cx, cz)
                     } else {
@@ -134,7 +165,7 @@ impl Feed {
 /// A remote client's drawn copy of the host's earthwork.
 pub struct Mirror {
     document: Arc<Document>,
-    grids: Vec<Grid>,
+    pub(crate) grids: Vec<Grid>,
     /// Host revisions held per chunk: ground, water.
     held: Vec<Vec<(u64, u64)>>,
     meshes: Vec<Vec<ChunkMesh>>,
@@ -145,7 +176,7 @@ pub struct Mirror {
 
 impl Mirror {
     pub fn new(document: Arc<Document>) -> Result<Self> {
-        let grids = document
+        let mut grids = document
             .sites
             .iter()
             .map(|s| Grid::new(s, &document))
@@ -159,13 +190,8 @@ impl Mirror {
             })
             .collect();
         let water = grids
-            .iter()
-            .map(|g| match &document.water {
-                Some(p) => (0..g.chunks_x * g.chunks_z)
-                    .map(|c| WaterMesh::new(g, c, p))
-                    .collect(),
-                None => vec![WaterMesh::default(); g.chunks_x * g.chunks_z],
-            })
+            .iter_mut()
+            .map(|g| WaterMesh::initial(g, &document, true))
             .collect();
         let held = grids
             .iter()
@@ -214,11 +240,44 @@ impl Mirror {
                 redraw.push((s, cx, cz));
                 self.applied += 1;
             }
-            if state.water_revision > held.1 && self.document.water.is_some() {
+            if state.water_revision > held.1 && self.document.simulated_water().is_some() {
                 let depths = match &state.water {
                     Some(data) => super::water::decode(site, cx, cz, data)?,
                     None => vec![0.; (x1 - x0) * (z1 - z0)],
                 };
+                if state.components.len() != grid.water.parts.len() {
+                    return Err(invalid("Unexpected water component count"));
+                }
+                let components = state
+                    .components
+                    .iter()
+                    .map(|s| super::unpack(s, depths.len()))
+                    .collect::<Result<Vec<_>>>()?;
+                if !super::water::mix::valid_columns(&components, &depths) {
+                    return Err(invalid("Invalid water components in replica"));
+                }
+                if let Some(data) = &state.excluded {
+                    if grid.water.excluded.is_empty() {
+                        return Err(invalid("Unexpected water displacement"));
+                    }
+                    let values = super::unpack(data, depths.len())?;
+                    if values.iter().any(|v| !(0. ..=20.).contains(v)) {
+                        return Err(invalid("Invalid water displacement"));
+                    }
+                    for (k, row) in (z0..z1).zip(values.chunks_exact(x1 - x0)) {
+                        grid.water.excluded[k * grid.nx + x0..k * grid.nx + x1]
+                            .copy_from_slice(row);
+                    }
+                } else if !grid.water.excluded.is_empty() {
+                    for k in z0..z1 {
+                        grid.water.excluded[k * grid.nx + x0..k * grid.nx + x1].fill(0.);
+                    }
+                }
+                for (layer, values) in grid.water.parts.iter_mut().zip(components) {
+                    for (k, row) in (z0..z1).zip(values.chunks_exact(x1 - x0)) {
+                        layer[k * grid.nx + x0..k * grid.nx + x1].copy_from_slice(row);
+                    }
+                }
                 let mut it = depths.into_iter();
                 for k in z0..z1 {
                     for i in x0..x1 {
@@ -248,7 +307,7 @@ impl Mirror {
         for (s, c) in cells {
             let g = &self.grids[s];
             self.meshes[s][c] = ChunkMesh::new(g, c);
-            if let Some(p) = &self.document.water {
+            if let Some(p) = self.document.simulated_water() {
                 self.water[s][c] = WaterMesh::new(g, c, p);
             }
         }

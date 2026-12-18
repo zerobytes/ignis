@@ -44,13 +44,38 @@ avoids coupling a renderer to filesystem paths or a particular species.
 
 ## Horizon selection
 
-Default maximum diameters are 600, 140, 40 and 10 pixels for semantic geometry,
-cards, depth impostor and billboard. The estimate is a conservative projected
-bounding sphere and accounts for scale, field of view and viewport height.
-Ten-percent hysteresis avoids oscillating at a boundary. Selection is shared by
-co-transforming wood/leaf parts, including copied instances with different IDs.
-A candidate that does not save triangles is skipped. There is no distance-based
-disappearance or hard cap on the number of plants.
+The selector uses the on-axis angular diameter of a bounding sphere at the
+eye's radial distance. Vertical FOV, physical viewport height and atmospheric
+contrast affect the result. Panning in place does not promote a tree at the edge
+of the screen. The view cone can skip geometry outside the picture when the
+image already covers its entire shadow.
+
+For complete trees with instanced foliage, clustered wood and a compatible
+image atlas, both representations share a continuous transition. The upper end
+is twice the baked frame resolution through 1080 px of viewport height.
+Between 1080 and 1440 px the band keeps its angular size at constant FOV.
+Above 1440 px magnification stays capped at 8/3. A separate limit near the
+crown keeps the eye out of the image. The lower end is 66% of that diameter.
+A cubic smoothstep assigns the geometry share between these limits. A 256 px
+frame normally blends over 338–512 effective pixels at 1080p and 451–683 at
+1440p. Walking back through the band follows the
+same curve. No extra levels are baked. A fixed interleaved gradient mask assigns
+each pixel to one side of the transition. Gaps where the silhouettes differ
+can still show stippling. The shadow pass uses the same principle in light
+space and transitions to the image between two and three and a half bounding
+radii, or earlier when camera geometry is already fading.
+
+The discrete selector retains a ten-percent hysteresis band. Forced previews,
+partial plants and packages missing the required GPU paths stay discrete.
+Plant parts retain their grouping across planet rebases when every group is
+complete and the identities, draw mapping and joint placement still agree.
+The selector reads current transforms every frame.
+
+The continuous path shares the stem and limb frequencies. An image derives
+its branch reach from the RMS horizontal distance of leaf placements from the
+stem, independent of card padding or depth bias. Wind changes the amplitude
+of fine motion without rescaling elapsed time. Individual flutter fades from
+18 to 65 metres, branch ripples from 30 to 115 metres. Coherent sway remains.
 
 Source geometry/material hashes and recipe hashes invalidate changed growth,
 pruning and materials. Authoring publication rebuilds the package. Manual mesh
@@ -87,10 +112,11 @@ is not disk streaming, eviction, or an automatic physics simulation LOD. The
 resident render catalog can include full and derived geometry. Scene JSON still
 contains the full mesh. Cold source loading is not magically eliminated.
 
-Shadow rendering currently follows the selected representation and its preserved
-cast/receive setting; it is not a separate shadow LOD system. Transitions use
-hysteresis, without temporal cross-fade or view interpolation. Triangle reduction
-is not an FPS guarantee, and headless capture timing is not gameplay acceptance.
+In the renderer report, `transitioning` is a subset of `near`. The
+`shadow_only` count tracks geometry submissions skipped outside the view.
+Atlas submissions may include both overlapping trees and shadow-only images.
+Native window presentation includes simulation and scheduling. Repeated
+offscreen captures measure a fixed view with GPU completion waits.
 
 ## Native inspection, 8 November 2026
 

@@ -630,7 +630,7 @@ pub(crate) fn gust_wave_params(
     let (Some(g), Some(wind)) = (frame.config.gust_waves, wind) else {
         return [[0.; 4]; 2];
     };
-    let mean = wind.rotation.inverse() * wind.field.mean();
+    let mean = wind.rotation.inverse() * wind.field.mean_at(wind.time);
     let flat = glam::DVec2::new(mean.x, mean.z);
     let speed = flat.length();
     if speed <= 1e-3 {

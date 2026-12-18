@@ -272,6 +272,26 @@ impl Simulation {
         };
         Some((position, t.tags.clone(), t.mass_kg))
     }
+    pub(super) fn sample_mechanics(&self, out: &mut Vec<crate::fluids::BodySample>) {
+        for b in self.mechanics.bodies.iter().filter(|b| !b.remove) {
+            let t = &self.mechanics.document.body_templates[b.template];
+            let (center, velocity) = b.handle.map_or((b.position, b.velocity), |h| {
+                (
+                    v3(self.bodies[h].translation()),
+                    v3(self.bodies[h].linvel()),
+                )
+            });
+            out.push(crate::fluids::BodySample {
+                id: b.id.clone(),
+                instance: None,
+                center,
+                velocity,
+                half: t.half_extents().into(),
+                walker: false,
+                player: false,
+            });
+        }
+    }
     /// Live bodies as replica visuals: position and largest half extent.
     pub(crate) fn mechanics_visuals(&self) -> Vec<(Vec3, f32)> {
         self.mechanics
@@ -1711,6 +1731,9 @@ impl Simulation {
         let mut out = base.clone();
         let asset = |t: usize| format!("mechanics/{t}");
         for (t, template) in document.body_templates.iter().enumerate() {
+            if !template.visuals.is_empty() {
+                continue;
+            }
             let (geometry, shading) = template_geometry(template);
             out.assets.push(crate::meshes::Asset {
                 id: asset(t),
@@ -1726,16 +1749,24 @@ impl Simulation {
                 continue;
             };
             let r = body.rotation();
-            out.instances.push(crate::meshes::Instance {
-                id: format!("mechanics:{}", b.id),
-                asset: asset(b.template),
+            let template = &document.body_templates[b.template];
+            let mut push = |id, asset, color| out.instances.push(crate::meshes::Instance {
+                id,
+                asset,
                 position: v3(body.translation()).to_array(),
                 rotation: [r.i, r.j, r.k, r.w],
                 scale: 1.,
-                color: document.body_templates[b.template].color,
+                color,
                 playback: None,
                 attachment: None,
             });
+            if template.visuals.is_empty() {
+                push(format!("mechanics:{}", b.id), asset(b.template), template.color);
+            } else {
+                for (i, part) in template.visuals.iter().enumerate() {
+                    push(format!("mechanics/{i}:{}", b.id), part.asset.clone(), part.color);
+                }
+            }
         }
         Some(out)
     }
@@ -2025,7 +2056,10 @@ fn shape_geometry(shape: m::Shape) -> (crate::meshes::Geometry, crate::meshes::S
         m::Shape::Sphere { radius } => {
             const RINGS: u32 = 8;
             const SEGMENTS: u32 = 16;
-            for r in 0..=RINGS {
+            // The poles are single vertices. A full ring at either pole
+            // produces zero-area faces when the projection cache validates it.
+            positions.push([0., radius, 0.]);
+            for r in 1..RINGS {
                 let phi = r as f32 / RINGS as f32 * std::f32::consts::PI;
                 for s in 0..SEGMENTS {
                     let theta = s as f32 / SEGMENTS as f32 * TAU;
@@ -2036,10 +2070,18 @@ fn shape_geometry(shape: m::Shape) -> (crate::meshes::Geometry, crate::meshes::S
                     ]);
                 }
             }
-            for r in 0..RINGS {
+            let bottom = positions.len() as u32;
+            positions.push([0., -radius, 0.]);
+            let last = bottom - SEGMENTS;
+            for s in 0..SEGMENTS {
+                let next = (s + 1) % SEGMENTS;
+                triangles.push([0, 1 + next, 1 + s]);
+                triangles.push([last + s, last + next, bottom]);
+            }
+            for r in 0..RINGS - 2 {
                 for s in 0..SEGMENTS {
-                    let a = r * SEGMENTS + s;
-                    let b = r * SEGMENTS + (s + 1) % SEGMENTS;
+                    let a = 1 + r * SEGMENTS + s;
+                    let b = 1 + r * SEGMENTS + (s + 1) % SEGMENTS;
                     let (c, d) = (a + SEGMENTS, b + SEGMENTS);
                     triangles.push([a, b, d]);
                     triangles.push([a, d, c]);

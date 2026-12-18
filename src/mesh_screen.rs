@@ -43,12 +43,20 @@ pub struct Projection {
 }
 impl Projection {
     pub fn new(camera: &Camera, width: u32, height: u32) -> Result<Self> {
+        Self::with_clip(camera, width, height, None)
+    }
+    pub(crate) fn with_clip(
+        camera: &Camera,
+        width: u32,
+        height: u32,
+        clip: Option<crate::render::Clip>,
+    ) -> Result<Self> {
         if !(1..=16384).contains(&width) || !(1..=16384).contains(&height) {
             return Err(invalid("Selection viewport requires1..16384 pixels"));
         }
         camera.validate()?;
         Ok(Self {
-            matrix: crate::picking::view_projection(camera, width, height),
+            matrix: crate::picking::view_projection_clip(camera, width, height, clip),
             width: width as f32,
             height: height as f32,
             eye: camera.position.into(),

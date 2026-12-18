@@ -170,6 +170,7 @@ impl Registry {
     }
     fn native() -> Self {
         let mut r = Self::default();
+        crate::anatomy::register(&mut r).expect("valid anatomy tool names");
         r.command("ignis.registries", Arc::new(Registries))
             .expect("native command names are valid");
         r.command("ignis.extensions", Arc::new(Extensions))

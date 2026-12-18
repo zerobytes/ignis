@@ -153,7 +153,7 @@ pub(crate) struct World {
     initial_forward: DVec3,
     principal_angle: f64,
     pub meridian_progress: f64,
-    global_light: DVec3,
+    pub(super) global_light: DVec3,
     pub rebases: u64,
     pub births: u64,
     pub retirements: u64,
@@ -184,6 +184,37 @@ fn surface(id: String, resource: &Resource, anchor: Anchor) -> Surface {
     }
 }
 impl World {
+    fn atmospheric_radius(
+        config: &Config,
+        light: &Light,
+        air: crate::atmosphere::Atmosphere,
+    ) -> f64 {
+        // Same diffuse kernel as the shader (no dielectric/metal/transmission/IBL).
+        // A=B for this background. Both this terrain and any terrain behind it
+        // obey the same upper bound: missing-surface error <= 2*C*T(d).
+        let upper =
+            crate::distant::selection::bound(&config.material, glam::Vec3::from(config.color));
+        let illumination = light.ambient + (1. - light.ambient) * light.direct_intensity;
+        let contrast = f64::from((upper.max_element() * illumination).max(1.)) * 1.001;
+        let epsilon = f64::from(air.color_error) * 0.1;
+        (2. * contrast / epsilon).ln() / f64::from(air.density)
+    }
+
+    /// Use the same camera allowance as the resident terrain plan. The camera
+    /// may leave the player, but filming never moves the anchor or loads tiles.
+    pub(crate) fn validate_shot(&self, camera: &crate::model::Camera, light: &Light) -> Result<()> {
+        if glam::Vec3::from(camera.position).length() > 125. {
+            return Err(invalid("Keep the surface camera within 125 m of the local anchor"));
+        }
+        if self.horizon.is_none()
+            && let Some(air) = light.atmosphere
+            && Self::atmospheric_radius(&self.config, light, air) > self.atmosphere_radius
+        {
+            return Err(invalid("Shot illumination exceeds the resident terrain coverage"));
+        }
+        Ok(())
+    }
+
     pub fn new(config: Config, light: &Light, half_height: f32) -> Result<Self> {
         config.document.validate()?;
         config.material.validate()?;
@@ -222,15 +253,7 @@ impl World {
                 "First planet residency adapter requires matching atmosphere/background (no layers), opaque diffuse terrain, no IBL; unsupported visibility is never silently clipped",
             ));
         }
-        // Same diffuse kernel as the shader (no dielectric/metal/transmission/IBL).
-        // A=B for this background. Both this terrain and any terrain behind it
-        // obey the same upper bound: missing-surface error <= 2*C*T(d).
-        let upper =
-            crate::distant::selection::bound(&config.material, glam::Vec3::from(config.color));
-        let illumination = light.ambient + (1. - light.ambient) * light.direct_intensity;
-        let contrast = f64::from((upper.max_element() * illumination).max(1.)) * 1.001;
-        let epsilon = f64::from(air.color_error) * 0.1;
-        let visual_radius = (2. * contrast / epsilon).ln() / f64::from(air.density);
+        let visual_radius = Self::atmospheric_radius(&config, light, air);
         if visual_radius > 27000. || visual_radius < config.physical_radius_meters + 128. {
             return Err(invalid(
                 "Atmospheric coverage must fit the current30km projection and include physical prefetch; no finite clear-air cutoff is inferred",
@@ -310,9 +333,12 @@ impl World {
         Ok(())
     }
     fn refresh_props(&mut self) {
-        self.meshes.instances.truncate(self.visual.len());
         if let Some(e) = &self.environment {
-            e.append_instances(self.anchor,self.visual_radius,&mut self.meshes);
+            e.refresh_instances(
+                self.anchor, self.visual_radius, &mut self.meshes, self.visual.len(),
+            );
+        } else {
+            self.meshes.instances.truncate(self.visual.len());
         }
     }
     pub fn set_horizon(&mut self, horizon: Option<super::horizon::Horizon>) -> Result<()> {
@@ -769,11 +795,15 @@ impl World {
                     .to_array(),
             )
             .expect("validated planet position");
+        let planted_sites = self.grass.as_ref()
+            .and_then(|g| g.pack.continuous.as_ref()?.plant_mask.as_ref())
+            .map(|mask| mask.iter().map(|word| word.count_ones() as usize).sum::<usize>());
         serde_json::json!({"active":true,"session_only":true,"pose":self.actor_pose,"position":position,"actor":self.config.actor,
             "diameter_meters":self.config.document.diameter_meters,"source_id":self.config.document.id,"source_revision":self.config.document.revision,
             "visual_radius_meters":self.visual_radius,"visual_tiles":self.visual.len(),"physical_tiles":self.physical.len(),
+            "habitat":self.environment.as_ref().and_then(|e|e.habitat.as_ref().map(|h|h.inspect(unit,&e.config))),
             "environment":self.environment.as_ref().map(|e|&e.config),"landmark_grounding":self.environment.as_ref().map(|e|e.grounding()),"populations":self.environment.as_ref().map(|e|e.populations()),"horizon":self.horizon,"coverage_mode":if self.horizon.is_some(){"finite_horizon"}else{"atmospheric_omission"},
-            "grass":self.grass.as_ref().map(|g|serde_json::json!({"config":g.config,"prepared_templates":g.prepared_templates,"exclusion":g.exclusion.as_ref().map(|b|b.inspect()),"resident_sites":g.pack.heights.len(),"root_cells":g.origin_cells,"native_botanical_sources":g.sources.len(),"template_triangles":g.templates.levels.iter().map(|l|l.vertices.len()/3).collect::<Vec<_>>(),"geometry_fade_meters":g.config.fade()})),
+            "grass":self.grass.as_ref().map(|g|serde_json::json!({"config":g.config,"prepared_templates":g.prepared_templates,"exclusion":g.exclusion.as_ref().map(|b|b.inspect()),"resident_sites":g.pack.heights.len(),"planted_sites":planted_sites,"root_cells":g.origin_cells,"native_botanical_sources":g.sources.len(),"template_triangles":g.templates.levels.iter().map(|l|l.vertices.len()/3).collect::<Vec<_>>(),"geometry_fade_meters":g.config.fade()})),
             "last_prepare_ms":self.last_prepare_ms,
             "rebases":self.rebases,"tile_births":self.births,"tile_retirements":self.retirements,"actual_path_meters":self.distance,
             "angular_path_radians":self.angular_path,"distance_from_spawn_meters":self.config.document.radius()*unit.cross(self.initial_up).length().atan2(unit.dot(self.initial_up)),

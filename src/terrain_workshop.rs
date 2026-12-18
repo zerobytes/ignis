@@ -14,6 +14,10 @@ mod reference_walls;
 mod surface_distance;
 mod volume;
 pub use erosion::Settings as Erosion;
+pub(crate) fn drainage_potential(heights: &[f64], width: usize, step: f64) -> (Vec<f64>, Vec<f64>) {
+    let drain = erosion::drainage(heights, width, step);
+    (drain.area, drain.filled)
+}
 pub use materials::{Climate, Layer, MaterialSet, Window};
 pub use volume::{RockSurface, TileWindow};
 

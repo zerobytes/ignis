@@ -1,6 +1,7 @@
 pub mod program_policy;
 pub mod actor_set;
 pub mod animation;
+pub mod anatomy;
 pub mod botany;
 mod character_cast;
 pub mod combat_spatial;
@@ -53,6 +54,8 @@ pub mod targeting;
 mod transaction;
 pub mod trigger;
 pub mod vitality;
+pub mod fluids;
+pub mod mist;
 pub mod wind;
 pub mod window;
 
@@ -175,6 +178,7 @@ pub mod mesh_objects;
 
 pub mod collective_lod;
 
+pub mod director;
 pub mod particles;
 
 pub mod mesh_proxy;

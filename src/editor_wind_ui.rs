@@ -1,25 +1,36 @@
 //! Vento panel. Every change leaves through `Command::Wind` (presets and
 //! `set_field` keep the bodies), so MCP clients can do all of it too.
 use super::*;
-use crate::wind::{Document, Field, Gust, Jet, Operation as Op, Preset, Turbulence, Vortex};
+use crate::wind::{Document, Field, Gust, Jet, Operation as Op, Preset, Target, Turbulence, Vortex};
+
+#[path = "editor_mist_ui.rs"]
+mod mist_ui;
 
 pub(super) struct State {
+    mist: crate::mist::Document,
     revision: Option<u64>,
     draft: String,
     error: String,
     path: String,
     heading_degrees: f64,
+    duration: f64,
+    gameplay: bool,
+    dragging: Option<Field>,
     /// Hair wind response being edited, per groom asset.
     hair: std::collections::BTreeMap<String, f32>,
 }
 impl Default for State {
     fn default() -> Self {
         Self {
+            mist: Default::default(),
             revision: None,
             draft: String::new(),
             error: String::new(),
             path: "assets/wind/environment.ignis-wind".into(),
             heading_degrees: 0.,
+            duration: 1.,
+            gameplay: false,
+            dragging: None,
             hair: Default::default(),
         }
     }
@@ -76,6 +87,14 @@ fn ground(degrees: f64) -> ([f64; 3], [f64; 3]) {
 fn field_controls(ui: &mut egui::Ui, f: &mut Field) -> bool {
     let mut changed = false;
     ui.collapsing("Corrente média (m/s)", |ui| {
+        let mut speed = f.mean[0].hypot(f.mean[2]);
+        let mut degrees = heading(f.mean);
+        let magnitude = number(ui, "Horizontal (m/s)", &mut speed, 0.1, 0.0..=200.);
+        if number(ui, "Direção (°)", &mut degrees, 1., -180.0..=180.) || magnitude {
+            let ([x, _, z], _) = ground(degrees);
+            f.mean = [x * speed, f.mean[1], z * speed];
+            changed = true;
+        }
         changed |= vector(ui, "XYZ", &mut f.mean, 0.1, 200.);
     });
     ui.collapsing(format!("Rajadas ({})", f.gusts.len()), |ui| {
@@ -444,32 +463,70 @@ pub(super) fn properties(
                 serde_json::to_string_pretty(&service.engine.scene.wind).unwrap_or_default();
             state.error.clear();
             state.hair.clear();
+            state.dragging = None;
+            state.mist = (*service.engine.scene.mist).clone();
         }
+        mist_ui::panel(ui, service, state, commands, paused);
+        if !paused || service.network_active() {
+            state.gameplay = true;
+        } else if ui.checkbox(&mut state.gameplay, "Controlar durante o jogo").changed() {
+            state.dragging = None;
+        }
+        let live = state.gameplay;
+        let duration_seconds = if live {
+            ui.label("Vento de gameplay · a cena permanece salva como está");
+            number(ui, "Transição (s)", &mut state.duration, 0.05, 0.0..=1e9);
+            let (wind, now) = service.engine.world_wind();
+            let mean = wind.mean_at(now);
+            ui.label(format!("Média atual · {:.2}, {:.2}, {:.2} m/s", mean.x, mean.y, mean.z));
+            if let Some(last) = wind.history().0.last()
+                && now < last.start() + last.duration_seconds
+            {
+                ui.add(egui::ProgressBar::new(last.weight(now) as f32).show_percentage());
+            }
+            if ui.button("Voltar ao vento da cena").clicked() {
+                send(commands, Op::Control { target: Target::Scene, duration_seconds: state.duration });
+            }
+            state.duration
+        } else {
+            ui.label("Editando o vento da cena");
+            0.
+        };
         ui.horizontal_wrapped(|ui| {
             for preset in Preset::ALL {
-                if ui
-                    .add_enabled(paused, egui::Button::new(preset_label(preset)))
-                    .clicked()
-                {
-                    send(
-                        commands,
-                        Op::Preset {
-                            preset,
-                            heading_degrees: state.heading_degrees,
-                        },
-                    );
+                if ui.button(preset_label(preset)).clicked() {
+                    let heading_degrees = state.heading_degrees;
+                    send(commands, if live {
+                        Op::Control { target: Target::Preset { preset, heading_degrees }, duration_seconds }
+                    } else {
+                        Op::Preset { preset, heading_degrees }
+                    });
                 }
             }
         });
         number(ui, "Direção do preset (°)", &mut state.heading_degrees, 1., -180.0..=180.);
-        let mut field = service.engine.scene.wind.field.clone();
-        if field_controls(ui, &mut field) && paused {
-            match field.validate() {
-                Ok(()) => {
-                    state.error.clear();
-                    send(commands, Op::SetField { field });
+        let pending = state.dragging.take();
+        let mut field = pending.clone().unwrap_or_else(|| if live {
+            service.engine.wind_target().clone()
+        } else {
+            service.engine.scene.wind.field.clone()
+        });
+        if field_controls(ui, &mut field) || pending.is_some() {
+            // One ramp per gesture, even when the slider spans many frames.
+            if live && duration_seconds > 0. && ui.input(|i| i.pointer.primary_down()) {
+                state.dragging = Some(field);
+            } else {
+                match field.validate() {
+                    Ok(()) => {
+                        state.error.clear();
+                        send(commands, if live {
+                            Op::Control { target: Target::Field { field }, duration_seconds }
+                        } else {
+                            Op::SetField { field }
+                        });
+                    }
+                    Err(e) => state.error = e.message,
                 }
-                Err(e) => state.error = e.message,
             }
         }
         hair_controls(ui, service, state, commands, paused);
@@ -485,11 +542,13 @@ pub(super) fn properties(
             });
         }
         let wind = &service.engine.scene.wind;
+        let (active, seconds) = service.engine.world_wind();
+        let terms = active.sample_work_at(seconds);
         ui.label(format!(
             "{} termos por amostra · {} corpos · {} avaliações ponderadas/tick",
-            wind.field.sample_work(),
+            terms,
             wind.bodies.len(),
-            wind.work()
+            service.engine.simulation.wind.samples_per_substep * usize::from(wind.substeps) * terms
         ));
         ui.horizontal_wrapped(|ui| {
             if ui.button("Reiniciar").clicked() {

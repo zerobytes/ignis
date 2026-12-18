@@ -9,6 +9,8 @@ use crate::{
 use egui::{Color32, Pos2, Rect, Vec2};
 use std::collections::VecDeque;
 
+#[path = "editor_director_ui.rs"]
+mod director_ui;
 #[path = "editor_area_ui.rs"]
 mod area_ui;
 
@@ -57,6 +59,8 @@ struct DragTab {
 #[derive(Default)]
 struct UiState {
     document_id: Option<u64>,
+    director: director_ui::State,
+    director_frame: u32,
     wind: wind_ui::State,
     character: character_ui::State,
     botany: botany_ui::State,
@@ -150,7 +154,7 @@ impl Graphics {
     }
     pub fn request_close(&mut self, service: &Service) {
         self.cancel_sculpt();
-        if service.any_scene_dirty() {
+        if service.any_scene_dirty() || service.director.dirty() {
             self.ui.project.pending = Some(Command::ExitEditor {
                 discard_changes: false,
             });
@@ -239,6 +243,10 @@ impl Graphics {
         self.ui.mesh.modeling.validate(service);
         self.ui.character_gizmo.validate(service);
         self.context.begin_pass(input);
+        self.ui.director_frame = service.director.cursor();
+        if service.director.play.is_some() && service.film_preview() {
+            self.context.request_repaint();
+        }
         draw_editor(
             &self.context,
             service,
@@ -289,6 +297,20 @@ impl Graphics {
             }
         }
         let output = self.context.end_pass();
+        if service.director.open && service.film_available() {
+            let frame = self.frame.get_or_insert_with(|| crate::network::presentation::empty(
+                service.engine.scene.camera.clone(), service.engine.scene.light.clone(),
+            ));
+            if service.film_preview() {
+                service.film_frame(frame, self.ui.director_frame);
+            } else {
+                frame.meshes.dynamic_material_assets.clear();
+                service.engine.update_view_frame(
+                    frame, &service.engine.scene.meshes, Some((&service.film_camera(), 0.)),
+                );
+            }
+            return (output, commands);
+        }
         if let Some(frame) = &mut self.frame {
             if let Some(scene) = self.ui.character_gizmo.preview() {
                 service
@@ -329,7 +351,9 @@ impl Graphics {
         service.mark_dynamic_materials(self.frame.as_mut().unwrap());
         if !service.engine.planet_active() {
             if let Some(camera) = &service.editor.current().camera {
-                self.frame.as_mut().unwrap().camera = camera.clone();
+                let frame = self.frame.as_mut().unwrap();
+                frame.camera = camera.clone();
+                service.engine.update_mist(frame);
             }
             if let Some(light) = &service.editor.work_light {
                 // Atmosphere belongs to the scene even while inspecting with a work light.
@@ -568,22 +592,26 @@ fn draw_editor(
         && (!ctx.wants_keyboard_input()
             || ctx.memory(|m| m.focused() == Some(egui::Id::new("viewport_image"))))
     {
-        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::S)) {
-            if let Some(path) = &service.scene_path {
-                commands.push(Command::SaveScene { path: path.clone() });
-            } else {
-                state.file_action = Some("save");
+        if service.director.open {
+            director_ui::shortcuts(ctx, service, &state.director, commands);
+        } else {
+            if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::S)) {
+                if let Some(path) = &service.scene_path {
+                    commands.push(Command::SaveScene { path: path.clone() });
+                } else {
+                    state.file_action = Some("save");
+                }
             }
-        }
-        if ctx.input_mut(|i| {
-            i.consume_key(
-                egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
-                egui::Key::Z,
-            )
-        }) {
-            commands.push(Command::Redo);
-        } else if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Z)) {
-            commands.push(Command::Undo);
+            if ctx.input_mut(|i| {
+                i.consume_key(
+                    egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+                    egui::Key::Z,
+                )
+            }) {
+                commands.push(Command::Redo);
+            } else if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Z)) {
+                commands.push(Command::Undo);
+            }
         }
     }
     if ctx.input(|i| {
@@ -623,7 +651,7 @@ fn draw_editor(
                     if ui
                         .add_enabled(
                             service.scene_path.is_some(),
-                            egui::Button::new("Salvar cena    ⌘S"),
+                            egui::Button::new(if service.director.open { "Salvar cena" } else { "Salvar cena    ⌘S" }),
                         )
                         .clicked()
                     {
@@ -663,7 +691,13 @@ fn draw_editor(
                         ("Refazer    ⇧⌘Z", Command::Redo),
                     ] {
                         if ui.button(label).clicked() {
-                            commands.push(command);
+                            if service.director.open {
+                                use crate::director::Operation;
+                                let action = if matches!(command, Command::Undo) { Operation::Undo } else { Operation::Redo };
+                                director_ui::send(service, commands, action);
+                            } else {
+                                commands.push(command);
+                            }
                             ui.close();
                         }
                     }
@@ -871,6 +905,15 @@ fn draw_editor(
                 design_ui::divider(ui);
                 project_ui::context(ui, service, &mut state.project, commands);
                 design_ui::divider(ui);
+                if design_ui::tab(ui, "Director", service.director.open, false).clicked() {
+                    director_ui::send(service, commands, crate::director::Operation::Open {
+                        open: !service.director.open,
+                    });
+                }
+                if service.director.open {
+                    ui.small("Câmeras e iluminação  /  Cena pausada");
+                    return;
+                }
                 if design_ui::tab(ui, "Personagem", service.character_editor.open, false).clicked()
                 {
                     open_panel(service, commands, Panel::Properties);
@@ -963,7 +1006,9 @@ fn draw_editor(
                         .unwrap_or("Pronto"),
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.small(if service.scene_dirty() {
+                    ui.small(if service.director.dirty() {
+                        "Director não salvo"
+                    } else if service.scene_dirty() {
                         "Alterações não salvas"
                     } else {
                         "Sem alterações"
@@ -994,25 +1039,29 @@ fn draw_editor(
                 if ui.checkbox(&mut settings.enabled,"Contínuo").on_hover_text("Atualizar mesmo sem interação. Desligado: redesenho sob demanda, telemetria continua visível.").changed(){commands.push(Command::SetViewportPerformance{settings});}
             });
         });
-    egui::CentralPanel::default()
-        .frame(egui::Frame::NONE)
-        .show(ctx, |ui| {
-            let workspace = service.editor.current();
-            let area = workspace
-                .maximized
-                .and_then(|id| workspace.layout.find(id))
-                .unwrap_or(&workspace.layout);
-            draw_area(
-                ui,
-                ui.max_rect(),
-                area,
-                service,
-                state,
-                commands,
-                texture,
-                viewport,
-            );
-        });
+    if service.director.open {
+        director_ui::studio(ctx, service, &mut state.director, commands, texture, viewport, state.director_frame);
+    } else {
+        egui::CentralPanel::default()
+            .frame(egui::Frame::NONE)
+            .show(ctx, |ui| {
+                let workspace = service.editor.current();
+                let area = workspace
+                    .maximized
+                    .and_then(|id| workspace.layout.find(id))
+                    .unwrap_or(&workspace.layout);
+                draw_area(
+                    ui,
+                    ui.max_rect(),
+                    area,
+                    service,
+                    state,
+                    commands,
+                    texture,
+                    viewport,
+                );
+            });
+    }
     project_ui::draw(ctx, service, &mut state.project, commands);
     if let Some(action) = state.file_action {
         egui::Window::new(match action {
@@ -1374,9 +1423,14 @@ fn draw_area(
                                     tilt_delta_degrees: f64::from(delta.y) * 0.2,
                                 });
                             }
-                            if orbital && response.hovered() {
+                            if response.hovered() {
                                 let scroll = ui.input(|i| i.raw_scroll_delta.y);
-                                if scroll != 0. {
+                                if scroll.is_finite() && scroll != 0. && !orbital {
+                                    if let Some(mut view) = service.engine.player_view_config() {
+                                        view.zoom_local(scroll / 40.);
+                                        commands.push(Command::SetPlayerView { view: Some(view) });
+                                    }
+                                } else if scroll.is_finite() && scroll != 0. {
                                     commands.push(Command::ZoomPlanetView {
                                         factor: f64::from((-scroll * 0.002).exp()),
                                     });

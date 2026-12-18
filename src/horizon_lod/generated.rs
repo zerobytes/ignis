@@ -166,6 +166,10 @@ pub(crate) struct Selector {
 }
 
 impl Selector {
+    pub(crate) fn reset_history(&mut self) {
+        self.prior.fill(0);
+    }
+
     /// Returns true when `frame` holds a substituted frame to draw instead.
     pub fn prepare(&mut self, input: &RenderFrame) -> Result<bool> {
         let started = std::time::Instant::now();
@@ -499,6 +503,7 @@ impl Selector {
 /// per-frame mesh inputs (wind, grass, horizon).
 fn refresh(frame: &mut RenderFrame, input: &RenderFrame) {
     frame.meshes.follow_frame(&input.meshes);
+    frame.meshes.mist.inherit(&input.meshes.mist);
     frame.camera = input.camera.clone();
     frame.earthwork.clone_from(&input.earthwork);
     frame.light = input.light.clone();

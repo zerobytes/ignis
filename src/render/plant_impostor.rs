@@ -22,8 +22,7 @@ struct Kind {
     /// Trunk wind rate, trunk hertz, trunk base height and bend power (0:
     /// it does not sway).
     wind: [f32; 4],
-    /// Limb wind rate and bend power, so the image leans as far as the
-    /// geometry it stands for and does not jump when one replaces the other.
+    /// Limb rate, bend power, frequency and RMS foliage reach in plant units.
     limbs: [f32; 4],
 }
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -501,7 +500,20 @@ impl State {
                 }
                 let plant_wind = p.materials.iter().find_map(|m| m.plant_wind);
                 let wind = plant_wind.map_or([0.; 4], |w| [w.trunk, w.trunk_hz, w.base[1], w.trunk_power]);
-                let limbs = plant_wind.map_or([0.; 4], |w| [w.limb, w.limb_power, 0., 0.]);
+                // Card padding and depth bias are raster choices. Neither
+                // should lengthen the branches or change their response.
+                let limbs = plant_wind.map_or([0.; 4], |w| {
+                    let mut sum = 0.0_f64;
+                    let mut count = 0;
+                    for site in p.foliage.iter().flat_map(|f| f.placements.iter()) {
+                        let dx = f64::from(site[0] - w.base[0]);
+                        let dz = f64::from(site[2] - w.base[2]);
+                        sum += dx * dx + dz * dz;
+                        count += 1;
+                    }
+                    let reach = (sum / f64::from(count.max(1))).sqrt() as f32;
+                    [w.limb, w.limb_power, w.limb_hz, reach]
+                });
                 Kind {
                     wind,
                     limbs,

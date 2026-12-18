@@ -1,0 +1,12 @@
+{
+  "adult_penile": {"body_fat_percent":20,"adult_pelvis":{"anatomy":"penile","scale":1}},
+  "adult_vulvar": {"body_fat_percent":20,"adult_pelvis":{"anatomy":"vulvar","scale":1}},
+  "balanced_20": {"body_fat_percent":20,"distribution":"balanced"},
+  "central_20": {"body_fat_percent":20,"distribution":"central"},
+  "gluteofemoral_20": {"body_fat_percent":20,"distribution":"gluteofemoral"},
+  "fascia": {"layer":"fascia"},
+  "lean": {"deep_mm":1.2,"superficial_mm":2.2,"regions":{"abdomen":1.1,"shoulder":0.78,"arm":0.8}},
+  "standard": {"deep_mm":3,"superficial_mm":5},
+  "central": {"deep_mm":5,"superficial_mm":7,"regions":{"abdomen":1.7,"thorax":1.2,"pelvis":1.1,"thigh":0.9}},
+  "lower_body": {"deep_mm":4,"superficial_mm":7,"regions":{"pelvis":1.7,"thigh":1.45,"abdomen":0.95,"shoulder":0.75,"arm":0.8}}
+}

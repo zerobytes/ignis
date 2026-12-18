@@ -9,7 +9,8 @@ use subtle::ConstantTimeEq;
 /// Version 14 adds loose earthwork grains to frames. Version 15 adds actor
 /// factions. Version 16 adds the live wind emitters. Version 17 adds the
 /// tick a client was showing to its program operations (lag compensation).
-pub const VERSION: u16 = 17;
+/// Version 18 replicates authoritative world wind changes.
+pub const VERSION: u16 = 18;
 pub const OPERATIONS: usize = 16;
 pub const RESULTS: usize = 64;
 pub const INPUT_TTL_MS: u64 = 250;

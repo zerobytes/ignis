@@ -19,6 +19,8 @@ use std::{
 #[serde(deny_unknown_fields)]
 pub struct Config {
     pub version: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub habitat: Option<super::habitat::Region>,
     pub props: Vec<Prop>,
     pub wind: Option<Wind>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -95,6 +97,7 @@ pub(super) struct Landmark {
 }
 pub(crate) struct State {
     pub config: Config,
+    pub(super) habitat: Option<super::habitat::Field>,
     pub(super) landmarks: Vec<Landmark>,
     pub(super) groundcover: Option<Arc<super::groundcover::Baked>>,
     pub packages:Vec<Arc<crate::botany::representations::Pack>>,
@@ -110,7 +113,7 @@ pub(crate) struct WindFrame {
     pub rotation: DQuat,
     pub response: f64,
 }
-fn file(root: &Path, relative: &str, limit: u64) -> Result<fs::File> {
+pub(super) fn file(root: &Path, relative: &str, limit: u64) -> Result<fs::File> {
     let path = Path::new(relative);
     if relative.is_empty()
         || relative.len() > 512
@@ -219,22 +222,28 @@ fn fit_ground(
     })
 }
 impl State {
-    pub fn load(root: &Path, path: &str, runtime: &runtime::Config) -> Result<Arc<Self>> {
-        Self::load_inner(root, path, runtime, true)
+    pub fn load(
+        root: &Path,
+        path: &str,
+        world: &runtime::World,
+        light: &crate::model::Light,
+    ) -> Result<Arc<Self>> {
+        Self::load_inner(root, path, &world.config, Some((world, light)))
     }
     pub(super) fn load_for_bake(
         root: &Path,
         path: &str,
         runtime: &runtime::Config,
     ) -> Result<Arc<Self>> {
-        Self::load_inner(root, path, runtime, false)
+        Self::load_inner(root, path, runtime, None)
     }
     fn load_inner(
         root: &Path,
         path: &str,
         runtime: &runtime::Config,
-        require_cache: bool,
+        inputs: Option<(&runtime::World, &crate::model::Light)>,
     ) -> Result<Arc<Self>> {
+        let require_cache = inputs.is_some();
         let root = root.canonicalize().map_err(|e| invalid(e.to_string()))?;
         let raw: serde_json::Value =
             serde_json::from_reader(BufReader::new(file(&root, path, 65536)?))
@@ -245,7 +254,7 @@ impl State {
             ));
         }
         let config: Config = serde_json::from_value(raw).map_err(|e| invalid(e.to_string()))?;
-        if !(config.version == 1 && config.wind.is_none() && config.populations.is_empty()
+        if !(config.version == 1 && config.habitat.is_none() && config.wind.is_none() && config.populations.is_empty()
             || config.version == VERSION)
             || config.props.iter().filter(|p| !p.template).count() > 16
             || config.props.iter().filter(|p| p.template).count() > 64
@@ -262,6 +271,12 @@ impl State {
         if config.props.iter().any(|p| p.template && (p.ground_fit.is_some() || !p.groundcover_blockers.is_empty())) {
             return Err(invalid("Template props cannot be ground-fitted or block groundcover"));
         }
+        let habitat = if let Some(region) = &config.habitat {
+            let anchor = region.validate(&runtime.document)?;
+            inputs.map(|(world, light)| region.prepare(&root, anchor, world, light)).transpose()?
+        } else {
+            None
+        };
         let wind = config
             .wind
             .as_ref()
@@ -415,13 +430,14 @@ impl State {
             config
                 .populations
                 .iter()
-                .map(|p| super::population::grow(p, runtime))
+                .map(|p| super::population::grow(p, runtime, habitat.as_ref()))
                 .collect::<Result<Vec<_>>>()?
         } else {
             vec![]
         };
         Ok(Arc::new(Self {
             config,
+            habitat,
             landmarks,
             wind,
             groundcover,
@@ -459,7 +475,11 @@ impl State {
         )
     }
     pub fn grass_coverage(&self, unit: DVec3) -> f32 {
-        self.landmarks
+        let suitability = match (&self.habitat, self.config.habitat.as_ref().and_then(|h| h.grass.as_ref())) {
+            (Some(field), Some(profile)) => profile.fit(&field.sample(unit)) as f32,
+            _ => 1.,
+        };
+        suitability * self.landmarks
             .iter()
             .zip(&self.config.props)
             .map(|(p, c)| {
@@ -491,7 +511,15 @@ impl State {
             normals.extend(p.normals.iter().cloned());
         }
     }
-    pub fn append_instances(&self, current: Anchor, distance: f64, meshes: &mut meshes::Document) {
+    // Refill the suffix after resident terrain. A rebase often changes
+    // every transform while retaining thousands of instance strings.
+    pub(super) fn refresh_instances(
+        &self,
+        current: Anchor,
+        distance: f64,
+        meshes: &mut meshes::Document,
+        mut next: usize,
+    ) {
         for (p, c) in self.landmarks.iter().zip(&self.config.props) {
             if c.template {
                 continue;
@@ -502,14 +530,17 @@ impl State {
                 continue;
             }
             let q = p.anchor.rotation_to(current).as_quat();
-            meshes
-                .instances
-                .extend(p.meshes.instances.iter().map(|source| {
-                    let mut i = source.clone();
-                    i.position = (origin.as_vec3() + q * Vec3::from(source.position)).to_array();
-                    i.rotation = (q * glam::Quat::from_array(source.rotation)).to_array();
-                    i
-                }));
+            for source in &p.meshes.instances {
+                if next == meshes.instances.len() {
+                    meshes.instances.push(source.clone());
+                } else {
+                    meshes.instances[next].clone_from(source);
+                }
+                let i = &mut meshes.instances[next];
+                i.position = (origin.as_vec3() + q * Vec3::from(source.position)).to_array();
+                i.rotation = (q * glam::Quat::from_array(source.rotation)).to_array();
+                next += 1;
+            }
         }
         for (index, (population, (_, grown))) in
             self.config.populations.iter().zip(&self.populations).enumerate()
@@ -520,8 +551,22 @@ impl State {
                 .flat_map(|s| std::iter::once(s.prop).chain(s.variants.iter().copied()))
                 .map(|prop| &self.landmarks[prop].meshes)
                 .collect();
-            super::population::append(index, population, grown, current, distance, &templates, meshes);
+            super::population::append(
+                index, population, grown, current, distance, &templates, meshes, &mut next,
+            );
         }
+        meshes.instances.truncate(next);
+    }
+    pub(crate) fn mist_anchor(&self) -> Option<Anchor> {
+        self.wind
+    }
+    /// Only called while baking the coarse wind resistance of a mist bank.
+    pub(crate) fn mist_trees(&self, origin: Anchor) -> impl Iterator<Item = (Vec3, f32)> + '_ {
+        self.populations.iter().flat_map(move |(_, grown)| {
+            grown.plants.iter().map(move |tree| {
+                (origin.project(tree.unit, tree.height).as_vec3(), tree.scale)
+            })
+        })
     }
     pub fn wind_frame(&self, anchor: Anchor) -> Option<WindFrame> {
         let origin = self.wind.as_ref()?;
@@ -589,9 +634,29 @@ pub(crate) struct PlantAirState {
     cells: std::collections::HashMap<(i64, i64), PlantCell>,
 }
 impl PlantAirState {
+    /// Reconstruct the camera-local springs from the wind clock. An offline
+    /// frame must not inherit the previous seek, camera or game viewport.
+    /// Integrate only the recent restart interval, anchored to the shot time.
+    pub(crate) fn for_shot(
+        wind: &crate::wind::grid::Source,
+        camera: glam::Vec3,
+        elapsed: f64,
+    ) -> Option<Arc<PlantAir>> {
+        let mut state = Self::default();
+        let history = elapsed.min(PLANT_RESTART_SECONDS);
+        let mut source = wind.clone();
+        let steps = (history * 60.).ceil() as u32;
+        for i in (1..=steps).rev() {
+            source.time = wind.time - history * f64::from(i) / f64::from(steps);
+            state.step(&source, camera);
+        }
+        state.step(wind, camera)
+    }
+
+
     pub(crate) fn step(&mut self, w: &crate::wind::grid::Source, camera: glam::Vec3) -> Option<std::sync::Arc<PlantAir>> {
         let local = w.rotation.inverse();
-        let mean = local * w.field.mean();
+        let mean = local * w.field.mean_at(w.time);
         let flat = glam::DVec2::new(mean.x, mean.z);
         let speed = flat.length();
         let dir = if speed > 1e-3 { flat / speed } else { glam::DVec2::X };
@@ -606,7 +671,7 @@ impl PlantAirState {
         // render frame that travels with the eye then leaves every plant's
         // place, phase and air cell where they are. Wrapped for f32.
         let offset = local * w.origin;
-        let wrapped = offset - (offset / PLANT_PLACE_METERS).floor() * PLANT_PLACE_METERS;
+        let wrapped = offset - (offset / PLANT_PLACE_METERS).round() * PLANT_PLACE_METERS;
         let shift = offset - wrapped;
         let eye = camera.as_dvec3() + offset;
         let half = PLANT_AIR_SIDE as f64 * 0.5;

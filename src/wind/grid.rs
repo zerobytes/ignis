@@ -107,7 +107,7 @@ impl Source {
         )
     }
     pub fn work(&self) -> usize {
-        SAMPLES * self.field.sample_work()
+        SAMPLES * self.field.sample_work_at(self.time)
     }
 }
 

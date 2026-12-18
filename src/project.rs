@@ -160,9 +160,9 @@ impl Service {
         if self.engine.revision == u64::MAX {
             return Err(invalid("Revision exhausted"));
         }
-        if self.any_scene_dirty() && !discard {
+        if (self.any_scene_dirty() || self.director.dirty()) && !discard {
             return Err(invalid(
-                "A cena tem alterações não salvas. Salve ou confirme descartar antes de continuar.",
+                "Há alterações não salvas na cena ou no Director. Salve ou confirme descartar antes de continuar.",
             ));
         }
         Ok(())
@@ -182,6 +182,10 @@ impl Service {
             .ok_or_else(|| invalid("Revision exhausted"))?;
         self.engine = engine;
         self.reset_scene_documents();
+        self.director = crate::director::State {
+            revision: self.director.revision.wrapping_add(1),
+            ..Default::default()
+        };
         self.botany = Default::default();
         self.character_editor = Default::default();
         self.scene_path = Some(path);

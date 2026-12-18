@@ -332,6 +332,7 @@ impl Interest {
             omitted_grains: frame.omitted_grains,
             // Emitters are few and shape the air everywhere near them.
             emitters: frame.emitters.clone(),
+            wind_history: frame.wind_history.clone(),
             // Earthwork goes on its own stream, not in the encoded frame.
             ground: frame.ground.clone(),
         });

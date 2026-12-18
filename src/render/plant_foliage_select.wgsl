@@ -30,7 +30,9 @@ fn select_rotate(q:vec4<f32>,v:vec3<f32>)->vec3<f32> {let t=2.0*cross(q.xyz,v);r
     let job=select_jobs[id.y];
     if id.x>=job.count {return;}
     let placement=job.first+id.x;
-    let plant=select_plants[job.plant];let c=select_placements[placement];
+    let plant=select_plants[job.plant];
+    if select_params.lod.y<0.5 && bitcast<f32>(plant.material.z)>=1.0 {return;}
+    let c=select_placements[placement];
     let s=plant.position_scale.w;
     let local=c.position_scale.xyz+select_rotate(c.rotation,vec3<f32>(0.5*c.position_scale.w,0.0,0.0));
     let center=plant.position_scale.xyz+select_rotate(plant.rotation,local*s);

@@ -131,7 +131,8 @@ pub struct State {
     pub owner: Option<OwnerView>,
     pub replica: Replica,
     pub content: Option<Arc<super::content::Content>>,
-    /// The content's world wind, compiled once (content version 19).
+    pub(crate) plant_air: Mutex<crate::planet::environment::PlantAirState>,
+    /// The content field plus the latest authoritative change history.
     pub wind: Option<Arc<crate::wind::CompiledField>>,
     pub results: VecDeque<OperationResult>,
     pub dropped_results: u64,
@@ -182,6 +183,7 @@ impl State {
             replica: Replica::new(w.world),
             content: None,
             wind: None,
+            plant_air: Default::default(),
             results: w
                 .results
                 .iter()
@@ -325,14 +327,19 @@ impl State {
                 let at = glam::DVec3::from_array(first.origin)
                     + glam::DVec3::from_array(first.direction) * 2.;
                 serde_json::json!({"position": at.to_array(), "velocity_mps": field
-                    .sample(at, tick as f64 * f64::from(crate::model::FIXED_DT))
+                    .sample(at, tick as f64 / 60.)
                     .to_array()})
             },
         );
         serde_json::json!({"ids": emitters.iter().map(|l| &l.emitter.id).collect::<Vec<_>>(), "probe": probe})
     }
+    fn inspect_world_wind(&self) -> Option<serde_json::Value> {
+        let field = self.wind.as_ref()?;
+        let time = self.replica.tick()? as f64 / 60.;
+        Some(serde_json::json!({"clock_seconds":time, "mean_mps":field.mean_at(time).to_array(), "history":field.history()}))
+    }
     pub fn inspect(&self, actors: bool) -> serde_json::Value {
-        serde_json::json!({"handshake_attempts":self.handshake_attempts,"state":if self.connected{"connected"}else{"disconnected"},"error":self.error,"world":self.world,"session":self.session,"connection":self.connection,"actor":self.actor,"last_operation":self.last_operation,"owner":self.owner,"replica_tick":self.replica.tick(),"actor_count":self.replica.actor_count(),"entity_count":self.replica.actors().len(),"projectile_count":self.replica.projectiles().len(),"wind_bodies":self.replica.wind().len(),"wind_emitters":self.inspect_emitters(),"grains":self.replica.grains().0.len(),"omitted_grains":self.replica.grains().1,"wind_first":self.replica.wind().values().next().map(|w|{let drawn=self.interpolation.pose(w.instance,self.interpolation.render_tick(std::time::Instant::now()),(w.position(),w.rotation()));serde_json::json!({"instance":w.instance,"position":w.position(),"rotation":w.rotation(),"drawn_position":drawn.0,"drawn_rotation":drawn.1})}),"omitted_projectiles":self.replica.omitted_projectiles(),"content":self.content.as_ref().map(|c|serde_json::json!({"version":c.version,"world":c.world,"camera":c.camera,"assets":c.meshes.assets.len(),"instances":c.meshes.instances.len(),"wind":!c.wind.is_calm()})),"actors":actors.then(||self.replica.actors()),"results":self.results,"dropped_results":self.dropped_results,"full_frames":self.full_frames,"delta_frames":self.delta_frames,"need_baseline":self.need_baseline,"older_baselines":self.older_baselines,"cues":self.inspect_cues(),"cue_particles":self.cue_particles.as_ref().map(|d|d.instances.len()),"earthwork":self.ground.as_ref().map(|g|g.summary())})
+        serde_json::json!({"handshake_attempts":self.handshake_attempts,"state":if self.connected{"connected"}else{"disconnected"},"error":self.error,"world":self.world,"session":self.session,"connection":self.connection,"actor":self.actor,"last_operation":self.last_operation,"owner":self.owner,"replica_tick":self.replica.tick(),"actor_count":self.replica.actor_count(),"entity_count":self.replica.actors().len(),"projectile_count":self.replica.projectiles().len(),"wind_bodies":self.replica.wind().len(),"world_wind":self.inspect_world_wind(),"wind_emitters":self.inspect_emitters(),"grains":self.replica.grains().0.len(),"omitted_grains":self.replica.grains().1,"wind_first":self.replica.wind().values().next().map(|w|{let drawn=self.interpolation.pose(w.instance,self.interpolation.render_tick(std::time::Instant::now()),(w.position(),w.rotation()));serde_json::json!({"instance":w.instance,"position":w.position(),"rotation":w.rotation(),"drawn_position":drawn.0,"drawn_rotation":drawn.1})}),"omitted_projectiles":self.replica.omitted_projectiles(),"content":self.content.as_ref().map(|c|serde_json::json!({"version":c.version,"world":c.world,"camera":c.camera,"assets":c.meshes.assets.len(),"instances":c.meshes.instances.len(),"wind":!c.wind.is_calm()})),"actors":actors.then(||self.replica.actors()),"results":self.results,"dropped_results":self.dropped_results,"full_frames":self.full_frames,"delta_frames":self.delta_frames,"need_baseline":self.need_baseline,"older_baselines":self.older_baselines,"cues":self.inspect_cues(),"cue_particles":self.cue_particles.as_ref().map(|d|d.instances.len()),"earthwork":self.ground.as_ref().map(|g|g.summary())})
     }
 }
 pub struct Client {
@@ -419,6 +426,13 @@ fn apply(
         }
         match applied {
             Applied::Current => {
+                if let Some(wind) = &state.wind
+                    && !Arc::ptr_eq(wind.history(), &state.replica.wind_history)
+                {
+                    state.wind = Some(Arc::new(wind.with_history(
+                        state.replica.wind_history.clone(), state.replica.tick().unwrap(),
+                    )?));
+                }
                 if state.baselines.len() == BASELINES {
                     state.baselines.pop_front();
                 }
@@ -527,9 +541,10 @@ async fn run(
                     }
                     state.ground = Some(mirror);
                 }
-                if !content.wind.is_calm() {
-                    state.wind = Some(Arc::new(crate::wind::CompiledField::new(&content.wind)?));
-                }
+                let wind = crate::wind::CompiledField::new(&content.wind)?;
+                state.wind = Some(Arc::new(wind.with_history(
+                    state.replica.wind_history.clone(), state.replica.tick().unwrap_or(0),
+                )?));
                 state.surfaces =
                     crate::surfaces::prepare_meshes(&content.meshes, &content.collision_meshes)?;
                 state.content = Some(Arc::new(content));

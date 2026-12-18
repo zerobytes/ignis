@@ -78,7 +78,7 @@ impl Session {
                 ));
             }
             "tools/list" => {
-                let mut tools = vec![json!({"name":"engine_command","description":"Inspect, edit, generate, save, play, pause, step, capture and replay the same 3D world used by the native window. All commands use the shared typed engine API. Scene edits reset the runtime; UI edits preserve it and use expected_ui_revision. Scene saves use the authoring scene. Invoke inspect to obtain revision, then provide expected_revision for guarded edits.","inputSchema":schemars::schema_for!(Request),"annotations":{"readOnlyHint":false,"destructiveHint":true,"idempotentHint":false,"openWorldHint":true}})];
+                let mut tools = vec![json!({"name":"engine_command","description":"Inspect, edit, generate, save, play, pause, step, capture and replay the same 3D world used by the native window. All commands use the shared typed engine API. Scene edits reset the runtime; UI edits preserve it and use expected_ui_revision. For filming use director with operation.action inspect, replace, compose, seek, capture or export and expected_director_revision. Scene saves use the authoring scene. Invoke inspect to obtain revision, then provide expected_revision for guarded edits.","inputSchema":schemars::schema_for!(Request),"annotations":{"readOnlyHint":false,"destructiveHint":true,"idempotentHint":false,"openWorldHint":true}})];
                 // Registered commands, each as a tool of its own.
                 tools.extend(crate::extensions::registry().tools());
                 json!({"tools": tools})

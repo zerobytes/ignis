@@ -23,10 +23,8 @@ pub enum RuntimeCommand {
     Components {
         operation: crate::components::Operation,
     },
-    /// Wind emitters started or stopped.
-    Wind {
-        operation: crate::wind::Operation,
-    },
+    /// World wind changes and local emitter commands.
+    Wind { operation: crate::wind::Operation },
     /// A registered command that declares itself recorded.
     Extension {
         name: String,
@@ -93,7 +91,12 @@ impl Engine {
             RuntimeCommand::Programs { operation } => self.programs_command(operation),
             RuntimeCommand::Influence { operation } => self.influence_command(operation),
             RuntimeCommand::Components { operation } => self.components_command(operation),
-            RuntimeCommand::Wind { operation } => self.wind_command(operation),
+            RuntimeCommand::Wind { operation } => match operation {
+                crate::wind::Operation::Control { .. }
+                | crate::wind::Operation::Emit { .. }
+                | crate::wind::Operation::Stop { .. } => self.wind_command(operation),
+                _ => Err(invalid("Replay requires a gameplay wind command")),
+            },
             RuntimeCommand::Extension { name, params } => self.extension_command(name, params),
         };
         self.replaying_runtime = false;
@@ -101,9 +104,18 @@ impl Engine {
     }
     /// Digest of mechanics, influence and program state, for replay checks.
     pub(crate) fn runtime_digest(&self) -> Option<String> {
-        let layers = self.simulation.save_layers()?;
+        let layers = self.simulation.save_layers();
+        let history = self.simulation.wind.base.history();
         let mut bytes = Vec::new();
-        ciborium::ser::into_writer(&layers, &mut bytes).ok()?;
+        if history.is_empty() {
+            ciborium::ser::into_writer(&layers?, &mut bytes).ok()?;
+        } else {
+            ciborium::ser::into_writer(
+                &(layers, history, &self.simulation.wind.emitters),
+                &mut bytes,
+            )
+            .ok()?;
+        }
         let hash = ring::digest::digest(&ring::digest::SHA256, &bytes);
         Some(hash.as_ref().iter().map(|b| format!("{b:02x}")).collect())
     }

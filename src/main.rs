@@ -34,6 +34,7 @@ fn main() -> anyhow::Result<()> {
     let mut server = None;
     let mut command = None;
     let mut continuous = false;
+    let mut machine_controls = None;
     let mut planet_runtime = None;
     let mut planet_view_distance = None;
     let mut first_person = None;
@@ -78,6 +79,13 @@ fn main() -> anyhow::Result<()> {
             }
             "--window" => window = true,
             "--continuous" => continuous = true,
+            "--machine-controls" => {
+                machine_controls = Some(args.next().ok_or_else(|| {
+                    anyhow::anyhow!("--machine-controls requires a profile path")
+                })?);
+                continuous = true;
+                window = true;
+            }
             "--planet-runtime" => {
                 planet_runtime = Some(args.next().ok_or_else(|| {
                     anyhow::anyhow!(
@@ -115,8 +123,9 @@ fn main() -> anyhow::Result<()> {
                 )
             }
             "--help" | "-h" => {
+                println!("--machine-controls PROFILE.json: play a local tracked assembly with keyboard and orbit camera.");
                 println!(
-                    "ignis [--root DIRECTORY] [--scene RELATIVE_JSON] [--window | --editor] [--mcp]\nignis [--root DIRECTORY] [--scene RELATIVE_JSON] --command '{{\"command\":{{\"op\":\"inspect\"}}}}'\n\n--server IP:port: authoritative headless QUIC host; default roster comes from --scene.\n--mcp: newline-delimited MCP stdio. Combine with --window to see the same world.\n--editor: native editor with menus, workspaces and dockable areas.\n--mesh-lods PATH: load and enable a compiled .ignis-lod package before the first frame.\n--continuous: unbounded offline runtime without recording input history.\n--planet-runtime CONFIG: offline single-player transported surface runtime (requires --continuous).\n--planet-view-distance METRES: surface-to-globe session camera (requires planet runtime).\n--project DIRECTORY: open a project (its ignis.project.json entry scene) as the editor would; sets --root.\n--play: start the simulation instead of waiting paused.\n--first-person PLAYER: session camera at the player eyes; click to look, Esc releases mouse.\n--third-person PLAYER: orbital player camera with physical obstruction handling.\nNative planet: wheel continuous zoom; G globe/surface; mouse look.\nNative: F toggles player view; Tab first/third; wheel zooms third; C execution mode at paused tick0.\nDefault: native playable window, paused. WASD/arrows move; P play/pause; R reset; Esc close.\nAll game controls use the same command API exposed by MCP.\n\nignis benchmark --help: measure a scene on this machine (versioned report under artifacts/benchmarks/).\nignis predict --help: predict a benchmarked scene on consoles, PC GPUs, Steam Deck and Macs.\nignis loadtest --help: many windowless multiplayer clients in one process against a host.\nFile paths are confined to --root. Closing stdin does not close an open window."
+                    "ignis [--root DIRECTORY] [--scene RELATIVE_JSON] [--window | --editor] [--mcp]\nignis [--root DIRECTORY] [--scene RELATIVE_JSON] --command '{{\"command\":{{\"op\":\"inspect\"}}}}'\n\n--server IP:port: authoritative headless QUIC host; default roster comes from --scene.\n--mcp: newline-delimited MCP stdio. Combine with --window to see the same world.\n--editor: native editor with menus, workspaces and dockable areas.\n--mesh-lods PATH: load and enable a compiled .ignis-lod package before the first frame.\n--continuous: unbounded offline runtime without recording input history.\n--planet-runtime CONFIG: offline single-player transported surface runtime (requires --continuous).\n--planet-view-distance METRES: surface-to-globe session camera (requires planet runtime).\n--project DIRECTORY: open a project (its ignis.project.json entry scene) as the editor would; sets --root.\n--play: start the simulation instead of waiting paused.\n--first-person PLAYER: session camera at the player eyes; click to look, Esc releases mouse.\n--third-person PLAYER: orbital player camera with physical obstruction handling.\nNative planet: wheel zooms the active view, G toggles globe, F returns to the player.\nNative: F toggles player view; Tab first/third; wheel zooms third; C execution mode at paused tick0.\nDefault: native playable window, paused. WASD/arrows move; P play/pause; R reset; Esc close.\nAll game controls use the same command API exposed by MCP.\n\nignis benchmark --help: measure a scene on this machine (versioned report under artifacts/benchmarks/).\nignis predict --help: predict a benchmarked scene on consoles, PC GPUs, Steam Deck and Macs.\nignis loadtest --help: many windowless multiplayer clients in one process against a host.\nFile paths are confined to --root. Closing stdin does not close an open window."
                 );
                 return Ok(());
             }
@@ -126,6 +135,17 @@ fn main() -> anyhow::Result<()> {
     anyhow::ensure!(
         command.is_none() || (!mcp && !window && server.is_none()),
         "--command cannot be combined with --mcp or --window"
+    );
+    anyhow::ensure!(
+        machine_controls.is_none()
+            || (!mcp
+                && !editor
+                && server.is_none()
+                && planet_runtime.is_none()
+                && first_person.is_none()
+                && third_person.is_none()
+                && scene.is_some()),
+        "Machine controls require a standalone local --scene"
     );
     let mut service = Service::new(&root, RoomRecipe::default().generate()?)?;
     if editor && let Some(path) = ignis::project_browser::default_file() {
@@ -270,6 +290,8 @@ fn main() -> anyhow::Result<()> {
         }
         if editor {
             ignis::editor_window::run(service)?;
+        } else if let Some(profile) = machine_controls {
+            ignis::window::run_machine(service, &profile)?;
         } else {
             ignis::window::run(service)?;
         }

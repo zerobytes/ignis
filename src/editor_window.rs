@@ -172,6 +172,7 @@ impl App {
             size.height,
         )?;
         frame.present();
+        graphics.renderer.mist.presented();
         if !self.occluded {
             let mut s = self.service.lock().unwrap();
             let optimized = s
@@ -317,7 +318,7 @@ impl ApplicationHandler for App {
             WindowEvent::CloseRequested => {
                 self.release();
                 let service = self.service.lock().unwrap();
-                if service.any_scene_dirty() {
+                if service.any_scene_dirty() || service.director.dirty() {
                     self.graphics.as_mut().unwrap().request_close(&service);
                     self.dirty = true;
                 } else {

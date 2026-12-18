@@ -124,6 +124,7 @@ pub struct Kind {
     pub density: f32,
     /// Friction coefficient of its contacts.
     pub friction: f32,
+    pub cohesion: f32,
 }
 
 /// What a grain touched during the last tick.
@@ -143,6 +144,9 @@ const MAX_PUSH_SPEED: f32 = 0.5;
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct Grains {
     pub x: Vec<Vec3>,
+    /// Render-only displacement from the hollow back to the cutting lip.
+    #[serde(skip)]
+    pub entry: Vec<Vec3>,
     pub v: Vec<Vec3>,
     /// Material index, or [`WATER`].
     pub kind: Vec<u16>,
@@ -152,6 +156,10 @@ pub struct Grains {
     /// when the grain was cut; given back when it settles).
     #[serde(default)]
     pub pore: Vec<f32>,
+    /// Cubic metres of each liquid carried by water grains and wet soil.
+    /// Absent until the first grain carrying an additive is picked up.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) liquids: Vec<[f32; super::water::mix::MAX_LIQUIDS]>,
     /// Ticks spent resting on the ground.
     pub rest: Vec<u16>,
     /// What each touched last tick (`TOUCHED_*`, `IN_WATER`).
@@ -169,20 +177,40 @@ impl Grains {
     }
     pub fn push(&mut self, x: Vec3, v: Vec3, kind: u16, moisture: f32, pore: f32) {
         self.x.push(x);
+        self.entry.push(Vec3::ZERO);
         self.v.push(v);
         self.kind.push(kind);
         self.moisture.push(moisture);
         self.pore.push(pore);
+        if !self.liquids.is_empty() {
+            self.liquids.push(Default::default());
+        }
         self.rest.push(0);
         self.flags.push(0);
         self.spawned_total += 1;
     }
+    pub(crate) fn carry_liquids(&mut self, contents: [f32; super::water::mix::MAX_LIQUIDS]) {
+        if contents.iter().any(|v| *v > 0.) {
+            self.liquids.resize(self.x.len(), Default::default());
+            *self.liquids.last_mut().unwrap() = contents;
+        }
+    }
+
+    pub(crate) fn parcel(&self, i: usize) -> &[f32] {
+        self.liquids.get(i).map_or(&[], |v| v.as_slice())
+    }
+
     /// Whether every per-grain list has one entry per grain (a saved set
     /// from before `pore` gets none carried).
     pub fn fit(&mut self) -> bool {
         let n = self.x.len();
-        self.pore.resize(n, 0.);
-        self.pore.iter().all(|p| p.is_finite() && *p >= 0.)
+        self.entry.resize(n, Vec3::ZERO);
+        if self.pore.is_empty() {
+            self.pore.resize(n, 0.);
+        }
+        (self.liquids.is_empty() || self.liquids.len() == n)
+            && self.pore.len() == n
+            && self.pore.iter().all(|p| p.is_finite() && *p >= 0.)
             && [
                 self.v.len(),
                 self.kind.len(),
@@ -193,6 +221,23 @@ impl Grains {
             .iter()
             .all(|&l| l == n)
     }
+
+    pub(crate) fn fits_document(&mut self, document: &super::Document) -> bool {
+        self.len() <= document.loose.map_or(0, |s| s.capacity as usize)
+            && self.fit()
+            && self.liquids.iter().enumerate().all(|(i, parts)| {
+                let volume = if self.kind[i] == WATER {
+                    document.loose.map_or(0., |s| s.grain_volume())
+                } else {
+                    self.pore[i]
+                };
+                super::water::mix::valid_parcel(parts, volume, document)
+            })
+            && self
+                .kind
+                .iter()
+                .all(|&k| k == WATER || (k as usize) < document.materials.len())
+    }
     /// Removes the grains marked, keeping the order of the rest.
     pub fn remove(&mut self, gone: &[bool]) {
         let mut k = 0;
@@ -201,20 +246,25 @@ impl Grains {
                 continue;
             }
             self.x[k] = self.x[i];
+            self.entry[k] = self.entry[i];
             self.v[k] = self.v[i];
             self.kind[k] = self.kind[i];
             self.moisture[k] = self.moisture[i];
             self.pore[k] = self.pore[i];
+            if !self.liquids.is_empty() {
+                self.liquids[k] = self.liquids[i];
+            }
             self.rest[k] = self.rest[i];
             self.flags[k] = self.flags[i];
             k += 1;
         }
-        for v in [&mut self.x, &mut self.v] {
+        for v in [&mut self.x, &mut self.v, &mut self.entry] {
             v.truncate(k);
         }
         self.kind.truncate(k);
         self.moisture.truncate(k);
         self.pore.truncate(k);
+        self.liquids.truncate(k);
         self.rest.truncate(k);
         self.flags.truncate(k);
     }
@@ -332,7 +382,7 @@ pub fn soak(grid: &mut super::Grid, s: &Loose, dt: f32) {
     for k in 0..nz {
         for i in 0..nx {
             let c = k * nx + i;
-            let mut m = if grid.water.depth[c] > 0.005 {
+            let mut m = if grid.water_depth(c) > 0.005 {
                 1.
             } else {
                 let mut near: f32 = 0.;
@@ -391,10 +441,13 @@ pub fn step(
     let r = s.radius;
     let h = dt / s.substeps as f32;
     let kind = |k: u16| if k == WATER { water } else { kinds[k as usize] };
+    let volume = s.grain_volume();
+    let displaced_mass = water.density * volume;
     let mass: Vec<f32> = g
         .kind
         .iter()
-        .map(|&k| kind(k).density * s.grain_volume())
+        .zip(&g.pore)
+        .map(|(&k, &pore)| kind(k).density * volume + pore * water.density)
         .collect();
     // Soil friction at each grain's moisture; mud flows like water.
     let mu: Vec<f32> = (0..n)
@@ -447,13 +500,12 @@ pub fn step(
             .into_par_iter()
             .with_min_len(PAR_MIN)
             .map(|i| {
-                let k = kind(g.kind[i]);
                 let v = g.v[i];
                 let wet = env
                     .ground(g.x[i].x, g.x[i].z)
                     .is_some_and(|(ground, top)| top > ground && g.x[i].y < top);
                 if wet {
-                    (v + gravity * (1. - water.density / k.density) * h) * (1. - 4. * h).max(0.)
+                    (v + gravity * (1. - displaced_mass / mass[i]) * h) * (1. - 4. * h).max(0.)
                 } else {
                     v + gravity * h
                 }
@@ -476,7 +528,27 @@ pub fn step(
                         }
                         let e = pi - p[j];
                         let dist2 = e.length_squared();
-                        if dist2 >= 4. * r * r || dist2 < 1e-12 {
+                        if dist2 >= 4. * r * r {
+                            // Short tensile bonds. Damp grains bind more
+                            // strongly until saturated. A fast separation
+                            // or a gap over 0.4 radii breaks the clod.
+                            if dist2 < 5.76 * r * r && g.kind[i] == g.kind[j] && g.kind[i] != WATER
+                            {
+                                let strength = kinds[g.kind[i] as usize].cohesion;
+                                let wet = (g.moisture[i] + g.moisture[j]) * 0.5;
+                                let bond = strength * (1. + 4. * wet) * (1. - wet);
+                                let dist = dist2.sqrt();
+                                let gap = dist - 2. * r;
+                                let speed = (g.v[i] - g.v[j]).dot(e) / dist;
+                                if bond > 0. && speed < (bond * 0.8 * r).sqrt() {
+                                    let pull = gap.min(bond * h * h / s.iterations as f32);
+                                    d -= e * (pull / dist * wi / (wi + 1. / mass[j]));
+                                    count += 1;
+                                }
+                            }
+                            return;
+                        }
+                        if dist2 < 1e-12 {
                             return;
                         }
                         let dist = dist2.sqrt();

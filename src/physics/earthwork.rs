@@ -18,6 +18,9 @@ mod loose;
 pub(crate) struct Runtime {
     pub document: Arc<Document>,
     pub grids: Vec<Grid>,
+    pub blades: Vec<(RigidBodyHandle, f32)>,
+    /// Short-lived visual spray from water entering the height field.
+    spray: Vec<loose::Drop>,
     slopes: Vec<f32>,
     meshes: Vec<Vec<ChunkMesh>>,
     colliders: Vec<Vec<Option<ColliderHandle>>>,
@@ -90,6 +93,8 @@ impl Saved {
 #[serde(deny_unknown_fields)]
 struct SavedTool {
     load: Vec<f32>,
+    #[serde(default)]
+    wet: Vec<WetLoad>,
     last: Option<[f32; 3]>,
     attached: bool,
     /// Push contact tools: volume and mass piled ahead last tick.
@@ -99,9 +104,35 @@ struct SavedTool {
     resisting_n: f32,
 }
 
+/// Carried fractions awaiting a complete soil grain, per material.
+/// Moisture is weighted by soil volume. Pore is actual liquid in m³.
+#[derive(Default, Clone, Copy, Serialize, Deserialize)]
+struct WetLoad {
+    moisture_volume: f32,
+    pore: f32,
+    #[serde(default, skip_serializing_if = "e::water::mix::empty_parcel")]
+    liquids: [f32; e::water::mix::MAX_LIQUIDS],
+}
+
+impl SavedTool {
+    fn valid_load(&self, document: &e::Document) -> bool {
+        let materials = document.materials.len();
+        self.load.len() == materials
+            && self.load.iter().all(|v| v.is_finite() && *v >= 0.)
+            && (self.wet.is_empty() || self.wet.len() == materials)
+            && self.wet.iter().zip(&self.load).all(|(w, &v)| {
+                e::water::mix::valid_parcel(&w.liquids, w.pore, document)
+                    && [w.pore, w.moisture_volume]
+                        .iter()
+                        .all(|&x| x.is_finite() && x >= 0. && x <= v + 1e-5)
+            })
+    }
+}
+
 #[derive(Default, Clone)]
 struct ToolState {
     load: Vec<f32>,
+    wet: Vec<WetLoad>,
     last: Option<glam::Vec3>,
     attached: bool,
     /// Contact tools: the pressure the body pressed the ground with last
@@ -118,10 +149,14 @@ impl Runtime {
     /// What the contact hook needs for friction by material: the ground
     /// body, the grids and the materials, when any material sets friction.
     pub(crate) fn ground_friction(&self) -> Option<(RigidBodyHandle, &[Grid], &[e::Material])> {
-        if !self.document.materials.iter().any(|m| m.friction.is_some()) {
+        if self.blades.is_empty() && !self.document.materials.iter().any(|m| m.friction.is_some()) {
             return None;
         }
-        Some((self.body?, self.grids.as_slice(), self.document.materials.as_slice()))
+        Some((
+            self.body?,
+            self.grids.as_slice(),
+            self.document.materials.as_slice(),
+        ))
     }
 
     pub fn is_active(&self) -> bool {
@@ -134,7 +169,7 @@ impl Runtime {
         &self,
         p: glam::Vec3,
     ) -> Option<(f32, f32, glam::Vec3, &e::water::Medium)> {
-        let water = self.document.water.as_ref()?;
+        let water = self.document.simulated_water()?;
         if self.halted.is_some() {
             return None;
         }
@@ -160,13 +195,17 @@ impl Runtime {
         let k = ((p.z - grid.origin.z) / grid.cell).floor();
         let x0 = grid.origin.x + i * grid.cell;
         let z0 = grid.origin.z + k * grid.cell;
+        let (density, viscosity) = grid.water.properties(
+            k as usize * grid.nx + i as usize,
+            self.document.simulated_water()?,
+        );
         Some(crate::mechanics::Medium {
             id: m.id.clone(),
             tags: m.tags.clone(),
             min: [x0, ground, z0],
             max: [x0 + grid.cell, top, z0 + grid.cell],
-            density: m.density,
-            drag_coefficient: m.drag_coefficient,
+            density,
+            drag_coefficient: m.drag_coefficient * viscosity,
             angular_damping: m.angular_damping,
             flow: flow.to_array(),
             visible: false,
@@ -184,6 +223,7 @@ impl Simulation {
             tools: vec![
                 ToolState {
                     load: vec![0.; document.materials.len()],
+                    wet: vec![WetLoad::default(); document.materials.len()],
                     ..Default::default()
                 };
                 document.tools.len()
@@ -199,7 +239,7 @@ impl Simulation {
             .map(|s| Grid::new(s, &document))
             .collect();
         match grids {
-            Ok(grids) => {
+            Ok(mut grids) => {
                 self.earthwork.meshes = grids
                     .iter()
                     .map(|g| vec![ChunkMesh::default(); g.chunks_x * g.chunks_z])
@@ -209,8 +249,8 @@ impl Simulation {
                     .map(|g| vec![None; g.chunks_x * g.chunks_z])
                     .collect();
                 self.earthwork.water_meshes = grids
-                    .iter()
-                    .map(|g| vec![WaterMesh::default(); g.chunks_x * g.chunks_z])
+                    .iter_mut()
+                    .map(|g| WaterMesh::initial(g, &document, false))
                     .collect();
                 self.earthwork.grids = grids;
                 self.earthwork.body = Some(self.bodies.insert(RigidBodyBuilder::fixed()));
@@ -229,15 +269,39 @@ impl Simulation {
         actions: &[e::Action],
     ) -> crate::model::Result<Vec<Value>> {
         let document = self.earthwork.document.clone();
-        // Validate everything before changing anything. A tool's unload
-        // becomes a dump of what it carries.
+        // Reserve spill slots and each tool load once. All fallible work
+        // precedes the first mutation, without cloning an entire site.
+        enum Prepared {
+            Spill(Vec<glam::Vec3>, Option<String>, f32),
+            Ground {
+                site: usize,
+                bounds: (usize, usize, usize, usize),
+                action: e::Action,
+                tool: Option<usize>,
+            },
+        }
+        let mut reserved = vec![false; document.tools.len()];
+        let mut grains = self.earthwork.grains.len();
         let mut resolved = Vec::with_capacity(actions.len());
         for a in actions {
             a.validate(&document)?;
-            if matches!(a, e::Action::Spill { .. }) && self.tick == 0 {
-                return Err(crate::model::invalid(
-                    "Spill makes runtime grains: step the scene once first",
-                ));
+            if let e::Action::Spill {
+                shape,
+                material,
+                moisture,
+            } = a
+            {
+                if self.tick == 0 {
+                    return Err(crate::model::invalid(
+                        "Spill makes runtime grains: step the scene once first",
+                    ));
+                }
+                let settings = document.loose.expect("validated spill");
+                let room = (settings.capacity as usize).saturating_sub(grains);
+                let points = shape.lattice_with_limit(2. * settings.radius, room)?;
+                grains += points.len();
+                resolved.push(Prepared::Spill(points, material.clone(), *moisture));
+                continue;
             }
             let (action, tool) = match a {
                 e::Action::Unload {
@@ -257,18 +321,18 @@ impl Simulation {
                                 ))
                             })?,
                     };
+                    let already_empty = std::mem::replace(&mut reserved[t], true);
                     let mut load: Vec<e::Load> = self.earthwork.tools[t]
                         .load
                         .iter()
                         .enumerate()
-                        .filter(|(_, v)| **v > 0.)
+                        .filter(|(_, v)| !already_empty && **v > 0.)
                         .map(|(m, v)| e::Load {
                             material: document.materials[m].id.clone(),
                             volume: *v,
                         })
                         .collect();
                     load.sort_by(|a, b| b.volume.total_cmp(&a.volume));
-                    load.truncate(8);
                     let dump = e::Action::Dump {
                         site: None,
                         centre: centre.to_array(),
@@ -279,33 +343,64 @@ impl Simulation {
                 }
                 other => (other.clone(), None),
             };
-            let site = if matches!(action, e::Action::Spill { .. }) {
-                0
-            } else {
-                e::site_for(&document, &self.earthwork.grids, &action)?
-            };
-            resolved.push((action, tool, site));
+            let site = e::site_for(&document, &self.earthwork.grids, &action)?;
+            let bounds = e::action_window(&self.earthwork.grids[site], &action, false)?;
+            resolved.push(Prepared::Ground {
+                site,
+                bounds,
+                action,
+                tool,
+            });
         }
         if self.tick > 0 {
             self.earthwork.actions_total += resolved.len() as u64;
         }
         let mut out = Vec::with_capacity(actions.len());
-        for (a, tool, site) in &resolved {
-            if let Some(t) = tool {
-                self.earthwork.tools[*t].load.fill(0.);
+        for item in resolved {
+            match item {
+                Prepared::Spill(points, material, moisture) => {
+                    self.spill_grains(&points, material.as_deref(), moisture);
+                    out.push(json!({"grains": points.len()}));
+                }
+                Prepared::Ground {
+                    site,
+                    bounds,
+                    action,
+                    tool,
+                } => {
+                    let outcome = e::apply_window(
+                        &mut self.earthwork.grids[site],
+                        &document.materials,
+                        &action,
+                        bounds,
+                        None,
+                    );
+                    if let Some(t) = tool {
+                        let state = &mut self.earthwork.tools[t];
+                        let water: f32 = state.wet.iter().map(|w| w.pore).sum();
+                        if water > 0.
+                            && let e::Action::Dump { centre, radius, .. } = action
+                        {
+                            let parcel: [f32; e::water::mix::MAX_LIQUIDS] =
+                                std::array::from_fn(|i| {
+                                    state.wet.iter().map(|w| w.liquids[i]).sum()
+                                });
+                            e::water::pour_mix(
+                                &mut self.earthwork.grids[site],
+                                centre[0],
+                                centre[2],
+                                radius,
+                                water,
+                                &parcel,
+                            );
+                            self.earthwork.loose_water_returned += f64::from(water);
+                        }
+                        state.wet.fill(WetLoad::default());
+                        state.load.fill(0.);
+                    }
+                    out.push(json!({"site": document.sites[site].id, "outcome": outcome}));
+                }
             }
-            if let e::Action::Spill {
-                shape,
-                material,
-                moisture,
-            } = a
-            {
-                let grains = self.spill_grains(shape, material.as_deref(), *moisture)?;
-                out.push(json!({"grains": grains}));
-                continue;
-            }
-            let outcome = e::apply(&mut self.earthwork.grids[*site], &document.materials, a)?;
-            out.push(json!({"site": document.sites[*site].id, "outcome": outcome}));
         }
         Ok(out)
     }
@@ -339,7 +434,16 @@ impl Simulation {
         }
         self.earthwork.settled = settled;
         self.rebuild_earthwork(self.earthwork.document.chunk_budget as usize);
-        if let Some(water) = self.earthwork.document.water.clone() {
+        let document = &self.earthwork.document;
+        if let Some(w) = document.weather.as_ref().filter(|w| w.visual_only) {
+            for grid in &mut self.earthwork.grids {
+                e::weather::step(grid, w, self.tick, &self.wind.field, false);
+            }
+        }
+        if let Some(water) = document.simulated_water() {
+            if water.metering {
+                for grid in &mut self.earthwork.grids { grid.begin_balance(); }
+            }
             let dt = super::FIXED_DT;
             for s in &water.sources {
                 let p = glam::Vec3::new(s.centre[0], 0., s.centre[1]);
@@ -349,12 +453,40 @@ impl Simulation {
                 };
                 if let Some(site) = site {
                     let grid = &mut self.earthwork.grids[site];
-                    e::water::pour(grid, s.centre[0], s.centre[1], s.radius, s.rate * dt);
+                    let moved = e::water::pour_named(
+                        grid,
+                        s.centre[0],
+                        s.centre[1],
+                        s.radius,
+                        s.rate * dt,
+                        s.liquid.as_deref(),
+                    );
+                    grid.record_source(moved);
                 }
             }
-            let materials = &self.earthwork.document.materials;
-            for grid in &mut self.earthwork.grids {
-                e::water::step(grid, &water, materials, dt);
+            for (i,site) in document.sites.iter().enumerate() {
+                if let Some(w) = document.weather.as_ref().filter(|w| !w.visual_only) {
+                    let grid = &mut self.earthwork.grids[i];
+                    e::weather::step(grid, w, self.tick, &self.wind.field, water.evaporation_mm_h > 0.);
+                    if let Some(state) = &mut grid.weather {
+                        for chunk in state.take_dirty() {
+                            let mesh = &mut self.earthwork.meshes[i][chunk];
+                            mesh.revision = e::drawn::next_revision();
+                            mesh.levels = Default::default();
+                        }
+                    }
+                }
+                if !water.displacers.is_empty() {
+                    let shapes: Vec<_> = water.displacers.iter().filter(|d| d.site == site.id)
+                        .filter_map(|d| {
+                            let (p,rotation) = self.tool_pose(&d.body)?;
+                            Some((p+rotation * glam::Vec3::from(d.offset), d.radius))
+                        }).collect();
+                    e::water::displace(&mut self.earthwork.grids[i], &shapes);
+                }
+                let grid = &mut self.earthwork.grids[i];
+                e::water::step(grid, water, &document.materials, dt);
+                if water.metering { grid.finish_balance(); }
             }
             self.rebuild_water(water.mesh_budget as usize);
         }
@@ -376,6 +508,7 @@ impl Simulation {
                 .iter()
                 .map(|t| SavedTool {
                     load: t.load.clone(),
+                    wet: t.wet.clone(),
                     last: t.last.map(|v| v.to_array()),
                     attached: t.attached,
                     carried: t.carried,
@@ -419,17 +552,14 @@ impl Simulation {
             };
         };
         let mut saved = saved;
-        if !saved.grains.fit() {
+        if !saved.grains.fits_document(&self.earthwork.document) {
             return Err(invalid("Earthwork save: loose grains are inconsistent"));
         }
         let r = &self.earthwork;
         if !active
             || saved.grids.len() != r.grids.len()
             || saved.tools.len() != r.tools.len()
-            || saved
-                .tools
-                .iter()
-                .any(|t| t.load.len() != r.document.materials.len())
+            || saved.tools.iter().any(|t| !t.valid_load(&r.document))
         {
             return Err(invalid("Earthwork in the save does not match the scene"));
         }
@@ -450,12 +580,16 @@ impl Simulation {
         self.earthwork.body = Some(self.bodies.insert(RigidBodyBuilder::fixed()));
         for (t, s) in self.earthwork.tools.iter_mut().zip(saved.tools) {
             t.load = s.load;
+            if !s.wet.is_empty() {
+                t.wet = s.wet;
+            }
             t.last = s.last.map(glam::Vec3::from);
             t.attached = s.attached;
             t.carried = s.carried;
             t.resisting_n = s.resisting_n;
         }
         self.earthwork.resting_since = saved.resting.into_iter().collect();
+        self.earthwork.spray.clear();
         self.earthwork.grains = saved.grains;
         self.earthwork.loose_water_returned = saved.loose_water_returned;
         self.rebuild_earthwork(usize::MAX);
@@ -476,7 +610,7 @@ impl Simulation {
             };
         };
         let mut saved = saved;
-        if !saved.grains.fit() {
+        if !saved.grains.fits_document(&self.earthwork.document) {
             return Err(invalid("Earthwork save: loose grains are inconsistent"));
         }
         let r = &self.earthwork;
@@ -489,10 +623,7 @@ impl Simulation {
                 .iter()
                 .zip(&r.colliders)
                 .any(|(a, b)| a.len() != b.len())
-            || saved
-                .tools
-                .iter()
-                .any(|t| t.load.len() != r.document.materials.len())
+            || saved.tools.iter().any(|t| !t.valid_load(&r.document))
         {
             return Err(invalid("Earthwork checkpoint does not match the scene"));
         }
@@ -522,12 +653,16 @@ impl Simulation {
         self.earthwork.colliders = saved.colliders;
         for (t, s) in self.earthwork.tools.iter_mut().zip(saved.tools) {
             t.load = s.load;
+            if !s.wet.is_empty() {
+                t.wet = s.wet;
+            }
             t.last = s.last.map(glam::Vec3::from);
             t.attached = s.attached;
             t.carried = s.carried;
             t.resisting_n = s.resisting_n;
         }
         self.earthwork.resting_since = saved.resting.into_iter().collect();
+        self.earthwork.spray.clear();
         self.earthwork.grains = saved.grains;
         self.earthwork.loose_water_returned = saved.loose_water_returned;
         // Drawn meshes are not saved: start every chunk's again. Stale chunks
@@ -546,7 +681,7 @@ impl Simulation {
     /// mechanics bodies do: buoyancy for the submerged fraction of their
     /// height, quadratic drag against the current and angular damping.
     pub(crate) fn float_in_earthwork_water(&mut self) {
-        if self.earthwork.document.water.is_none() {
+        if self.earthwork.document.simulated_water().is_none() {
             return;
         }
         let dt = super::FIXED_DT;
@@ -604,7 +739,7 @@ impl Simulation {
     }
 
     /// Pose of a scene entity or mechanics body by ID.
-    fn tool_pose(&self, body: &str) -> Option<(glam::Vec3, glam::Quat)> {
+    pub(crate) fn tool_pose(&self, body: &str) -> Option<(glam::Vec3, glam::Quat)> {
         let handle = self
             .handles
             .get(body)
@@ -626,7 +761,11 @@ impl Simulation {
         let mut impulse = 0.;
         for &c in body.colliders() {
             for pair in self.narrow.contact_pairs_with(c) {
-                let other = if pair.collider1 == c { pair.collider2 } else { pair.collider1 };
+                let other = if pair.collider1 == c {
+                    pair.collider2
+                } else {
+                    pair.collider1
+                };
                 if self.colliders.get(other).and_then(|o| o.parent()) != Some(ground) {
                     continue;
                 }
@@ -641,6 +780,7 @@ impl Simulation {
     /// Tools on moving bodies dig, push or level where their shapes reach.
     fn work_tools(&mut self) {
         self.earthwork.tools_worked = 0;
+        self.earthwork.blades.clear();
         let document = self.earthwork.document.clone();
         for (t, def) in document.tools.iter().enumerate() {
             let pose = self.tool_pose(&def.body);
@@ -649,7 +789,7 @@ impl Simulation {
                 .get(&def.body)
                 .copied()
                 .or_else(|| self.mechanics_body_handle(&def.body));
-            let force = match (def.contact || def.grains, handle) {
+            let force = match ((def.contact && def.blade.is_none()) || def.grains, handle) {
                 (true, Some(h)) => self.ground_force(h),
                 _ => 0.,
             };
@@ -662,8 +802,49 @@ impl Simulation {
                 state.last = None;
                 continue;
             };
-            let moved = state.last.map_or(glam::Vec3::ZERO, |l| position - l);
-            state.last = Some(position);
+            // Rotation about a lift joint can lower the cutting edge
+            // while the body's origin barely moves.
+            let point = if def.blade.is_some() {
+                e::Blade::lip(def, position, rotation)
+            } else {
+                position
+            };
+            let moved = state.last.map_or(glam::Vec3::ZERO, |l| point - l);
+            state.last = Some(point);
+            if let Some(blade) = def.blade {
+                let Some(h) = handle else { continue };
+                let centre = def.shape.placed(position, rotation).0.centre();
+                let Some(grid) = self.earthwork.grids.iter_mut().find(|g| g.contains(centre))
+                else {
+                    continue;
+                };
+                self.earthwork.blades.push((h, def.strength));
+                let dt = super::FIXED_DT;
+                let work = grid.grade(
+                    def,
+                    blade,
+                    &document.materials,
+                    position,
+                    rotation,
+                    moved,
+                    dt,
+                );
+                state.carried = (work.volume, work.mass);
+                state.pressure_kpa = work.pressure;
+                if work.volume > 0. {
+                    self.earthwork.tools_worked += 1;
+                }
+                if let Some(body) = self.bodies.get_mut(h) {
+                    let force = work
+                        .force
+                        .clamp_length_max(body.mass() * moved.length() / (dt * dt));
+                    if force.length_squared() > 0. {
+                        body.apply_impulse(vector![force.x, 0., force.z] * dt, true);
+                        state.resisting_n += 0.1 * force.length();
+                    }
+                }
+                continue;
+            }
             if def.grains {
                 if let Some(h) = handle {
                     self.work_grain_tool(t, h, force, position, rotation);
@@ -745,9 +926,11 @@ impl Simulation {
                 None
             };
             let grid = &mut self.earthwork.grids[site];
-            let Ok(outcome) = e::apply(grid, &document.materials, &action) else {
+            let Ok(bounds) = e::action_window(grid, &action, true) else {
                 continue;
             };
+            let room = (def.capacity_m3 - self.earthwork.tools[t].load.iter().sum::<f32>()).max(0.);
+            let outcome = e::apply_window(grid, &document.materials, &action, bounds, Some(room));
             // The work of cutting (resistance × volume) comes out of the
             // body's motion: a force against it, never more than stops it.
             if resistance.is_some()
@@ -773,7 +956,8 @@ impl Simulation {
                     if cut > 0. {
                         work *= (cut - again) / cut;
                     }
-                    work += mass * (again / volume.max(1e-6)) * 9.81 * 0.6 * speed * super::FIXED_DT;
+                    work +=
+                        mass * (again / volume.max(1e-6)) * 9.81 * 0.6 * speed * super::FIXED_DT;
                     state.carried = (outcome.added.values().sum(), outcome.mass_kg);
                 }
                 if work > 0. && speed > 1e-4 {
@@ -797,7 +981,7 @@ impl Simulation {
 
     /// Rebuilds up to `limit` stale water meshes.
     fn rebuild_water(&mut self, limit: usize) {
-        let Some(params) = self.earthwork.document.water.clone() else {
+        let Some(params) = self.earthwork.document.simulated_water() else {
             return;
         };
         let started = std::time::Instant::now();
@@ -811,7 +995,7 @@ impl Simulation {
                 if !grid.water.stale[c] {
                     continue;
                 }
-                self.earthwork.water_meshes[s][c] = WaterMesh::new(grid, c, &params);
+                self.earthwork.water_meshes[s][c] = WaterMesh::new(grid, c, params);
                 e::water::mark_meshed(grid, c % grid.chunks_x, c / grid.chunks_x);
                 rebuilt += 1;
             }
@@ -886,7 +1070,8 @@ impl Simulation {
             let s = &world.stones[i];
             let template = &world.templates[s.template as usize];
             let into = &document.materials[document.material(&rules[rule].material).unwrap()];
-            let volume = template.volume_m3 * into.swell;
+            let volume =
+                template.volume_m3 * world.materials[s.material as usize].density / into.density;
             let p = s.position * unit;
             let grid = &mut self.earthwork.grids[site];
             let radius = (volume.cbrt() * 0.9).max(grid.cell * 0.75);
@@ -899,13 +1084,15 @@ impl Simulation {
                     volume,
                 }],
             };
-            if e::apply(grid, &document.materials, &dump).is_ok() {
+            if e::apply(grid, &document.materials, &dump)
+                .is_ok_and(|o| o.spilled == 0. && o.columns > 0)
+            {
+                self.earthwork.absorbed += 1;
                 world.remove_quietly(i, "absorbed");
                 self.earthwork.resting_since.remove(&world.stones[i].id);
             }
         }
-        self.earthwork.absorbed = chosen.len();
-        self.earthwork.absorbed_total += chosen.len() as u64;
+        self.earthwork.absorbed_total += self.earthwork.absorbed as u64;
     }
 
     /// Rebuilds up to `limit` stale chunks: mesh and height-field collider.
@@ -945,7 +1132,19 @@ impl Simulation {
                     let mut b = ColliderBuilder::heightfield(matrix, vector![width, 1., depth])
                         .translation(centre)
                         .friction(0.8);
-                    if self.earthwork.document.materials.iter().any(|m| m.friction.is_some()) {
+                    if self
+                        .earthwork
+                        .document
+                        .materials
+                        .iter()
+                        .any(|m| m.friction.is_some())
+                        || self
+                            .earthwork
+                            .document
+                            .tools
+                            .iter()
+                            .any(|t| t.blade.is_some())
+                    {
                         // Friction from the material under each contact.
                         b = b.active_hooks(ActiveHooks::MODIFY_SOLVER_CONTACTS);
                     }
@@ -984,13 +1183,11 @@ impl Simulation {
     ) {
         let r = &self.earthwork;
         e::drawn::draw(&r.document, &r.grids, &r.meshes, &r.water_meshes, eye, out);
+        self.draw_loose(out);
     }
 
     /// Chunks that differ from the document, as remote views receive them.
-    pub(crate) fn earthwork_feed(
-        &self,
-        previous: Option<&e::mirror::Shared>,
-    ) -> e::mirror::Shared {
+    pub(crate) fn earthwork_feed(&self, previous: Option<&e::mirror::Shared>) -> e::mirror::Shared {
         let r = &self.earthwork;
         let empty = e::mirror::Shared::new();
         e::mirror::capture(
@@ -1001,10 +1198,126 @@ impl Simulation {
         )
     }
 
+    /// Sum the authoritative stores once, before rounding for display.
+    /// HELD is a flag on a live grain, never another copy of its mass.
+    fn earthwork_inventory(&self, ground: &[Vec<f64>], surface: f64) -> Value {
+        let r = &self.earthwork;
+        let materials = &r.document.materials;
+        let mut suspended = vec![0.; materials.len()];
+        if r.document
+            .water
+            .as_ref()
+            .is_some_and(|w| w.erosion.is_some())
+        {
+            for grid in &r.grids {
+                e::suspended_volumes(grid, &mut suspended);
+            }
+        }
+        let mut loose = vec![0.; materials.len()];
+        let mut water = 0.;
+        if let Some(settings) = r.document.loose {
+            let volume = f64::from(settings.grain_volume());
+            for &kind in &r.grains.kind {
+                if kind == e::loose::WATER {
+                    water += volume;
+                } else {
+                    loose[kind as usize] += volume;
+                }
+            }
+        }
+        let mut dry_mass = 0.;
+        let mut solids = serde_json::Map::new();
+        for (m, material) in materials.iter().enumerate() {
+            let soil: f64 = ground.iter().map(|site| site[m]).sum();
+            let tools: f64 = r.tools.iter().map(|t| f64::from(t.load[m])).sum();
+            let total = soil + tools + loose[m] + suspended[m];
+            let mass = total * f64::from(material.density);
+            dry_mass += mass;
+            solids.insert(
+                material.id.clone(),
+                json!({
+                    "ground_m3": soil, "tools_m3": tools, "grains_m3": loose[m],
+                    "suspended_m3": suspended[m], "total_m3": total, "dry_mass_kg": mass,
+                }),
+            );
+        }
+        let pore: f64 = r.grains.pore.iter().copied().map(f64::from).sum();
+        let carried: f64 = r
+            .tools
+            .iter()
+            .flat_map(|t| &t.wet)
+            .map(|w| f64::from(w.pore))
+            .sum();
+        let weather: f64 = r.grids.iter().filter_map(|g|
+            g.weather.as_ref().map(|w| w.storage(g.cell).iter().sum::<f64>())).sum();
+        let total = surface + water + pore + carried + weather;
+        let density = r
+            .document
+            .water
+            .as_ref()
+            .map_or(1000., |w| w.medium.density);
+        let mut mass = total * f64::from(density);
+        let mut components = serde_json::Map::new();
+        if let Some(w) = r.document.simulated_water() {
+            for (i, l) in w.liquids.iter().enumerate() {
+                let surface = r
+                    .grids
+                    .iter()
+                    .map(|g| {
+                        g.water.parts[i].iter().copied().map(f64::from).sum::<f64>()
+                            * f64::from(g.cell * g.cell)
+                    })
+                    .sum::<f64>();
+                let grains = r
+                    .grains
+                    .liquids
+                    .iter()
+                    .map(|v| f64::from(v[i]))
+                    .sum::<f64>();
+                let tools = r
+                    .tools
+                    .iter()
+                    .flat_map(|t| &t.wet)
+                    .map(|v| f64::from(v.liquids[i]))
+                    .sum::<f64>();
+                let amount = surface + grains + tools;
+                mass += amount * (f64::from(l.density) - f64::from(density));
+                components.insert(
+                    l.id.clone(),
+                    json!({"surface_m3":surface, "grains_m3":grains,
+                    "tools_pore_m3":tools, "total_m3":amount}),
+                );
+            }
+        }
+        json!({
+            "materials": solids, "dry_mass_kg": dry_mass,
+            "water": {"surface_m3": surface, "grains_m3": water, "pore_m3": pore,
+                "tools_pore_m3": carried, "weather_m3": weather, "total_m3": total, "mass_kg": mass, "components": components}
+        })
+    }
+
     pub fn inspect_earthwork(&self) -> Value {
         let r = &self.earthwork;
+        let materials = &r.document.materials;
+        let ground: Vec<_> = r
+            .grids
+            .iter()
+            .map(|g| e::ground_volumes(g, materials.len()))
+            .collect();
+        let surface: Vec<_> = r
+            .grids
+            .iter()
+            .map(|g| {
+                if r.document.water.is_some() {
+                    e::water::volume(g)
+                } else {
+                    0.
+                }
+            })
+            .collect();
         json!({
-            "sites": r.document.sites.iter().zip(&r.grids).map(|(s, g)| json!({
+            "inventory": self.earthwork_inventory(&ground, surface.iter().sum()),
+            "sites": r.document.sites.iter().zip(&r.grids).enumerate().map(|(i, (s, g))| json!({
                 "id": s.id,
                 "cells": s.cells,
                 "cell_size": s.cell_size,
@@ -1013,9 +1326,20 @@ impl Simulation {
                 "changed_chunks": g.changed.iter().filter(|c| **c).count(),
                 "stale_chunks": g.stale.iter().filter(|c| **c).count(),
                 "settling_columns": g.active(),
-                "volumes_m3": e::volumes(g, &r.document.materials),
-                "water": r.document.water.is_some().then(|| json!({
-                    "volume_m3": (e::water::volume(g) * 1000.).round() / 1000.,
+                "volumes_m3": materials.iter().zip(&ground[i]).map(|(m, v)|
+                     (m.id.clone(), json!((v * 1000.).round() / 1000.))).collect::<serde_json::Map<_, _>>(),
+                "water_mode": match &r.document.water {
+                    None => "off", Some(w) if w.visual_only => "visual", _ => "simulated",
+                },
+                "weather": g.weather.as_ref().map(|w| w.inspect(g.cell)),
+                "water_field_bytes": g.water.storage_bytes(),
+                "mixture_field_bytes": g.water.mixture_bytes(),
+                "liquid_volumes_m3": g.water.volumes(g.cell * g.cell),
+                "erosion_field_bytes": g.water.erosion_bytes(),
+                "water": r.document.simulated_water().is_some().then(|| json!({
+                    "last_balance": g.water.balance,
+                    "displaced_m3": g.water.displaced_volume(g.cell),
+                    "volume_m3": (surface[i] * 1000.).round() / 1000.,
                     "wet_chunks": g.water.wet.iter().filter(|w| **w).count(),
                     "stored_chunks": s.water.len(),
                     "last_substeps": g.water.substeps,
@@ -1037,6 +1361,7 @@ impl Simulation {
                 "attached": s.attached,
                 "pressure_kpa": (t.contact || t.grains).then_some(s.pressure_kpa),
                 "resisting_n": (t.contact || t.grains).then_some(s.resisting_n),
+                "load_pore_water_m3": s.wet.iter().map(|w| f64::from(w.pore)).sum::<f64>(),
                 "load_m3": r.document.materials.iter().zip(&s.load)
                     .filter(|(_, v)| **v > 0.)
                     .map(|(m, v)| (m.id.clone(), json!(v)))
@@ -1078,10 +1403,22 @@ impl Simulation {
             Some(s) => {
                 let g = &r.grids[s];
                 let mut out = json!({"site": r.document.sites[s].id, "ground": e::sample(g, &r.document.materials, x, z)});
-                if r.document.water.is_some() && g.contains(glam::Vec3::new(x, 0., z)) {
+                if r.document.simulated_water().is_some() && g.contains(glam::Vec3::new(x, 0., z)) {
                     let i = (((x - g.origin.x) / g.cell) as usize).min(g.nx - 1);
                     let k = (((z - g.origin.z) / g.cell) as usize).min(g.nz - 1);
-                    out["water_depth"] = json!(g.water.depth[k * g.nx + i]);
+                    let c = k * g.nx + i;
+                    out["water_depth"] = json!(g.water.depth[c]);
+                    if let Some(w) = r.document.simulated_water().filter(|_| !g.water.parts.is_empty()) {
+                        out["mixture"] = g.water.sample(c, w);
+                    }
+                    out["excluded_height_m"] = json!(g.water.exclusion(c));
+                    let at = e::water::at(g, glam::Vec3::new(x,0.,z));
+                    out["surface_y_m"] = json!(at.map(|(y,_,_)| y));
+                    out["flow_m_s"] = json!(at.map_or([0.;3], |(_,_,v)| v.to_array()));
+                }
+                if let (Some(w), Some(config), Some(c)) =
+                    (&g.weather, &r.document.weather, g.column_at(x, z)) {
+                    out["weather"] = w.sample(config, self.tick, g, c);
                 }
                 if let Some(c) = g.column_at(x, z).filter(|_| r.document.loose.is_some()) {
                     out["moisture"] = json!(g.moisture[c]);
