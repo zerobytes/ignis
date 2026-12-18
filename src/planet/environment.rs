@@ -511,7 +511,15 @@ impl State {
             normals.extend(p.normals.iter().cloned());
         }
     }
-    pub fn append_instances(&self, current: Anchor, distance: f64, meshes: &mut meshes::Document) {
+    // Refill the suffix after resident terrain. A rebase often changes
+    // every transform while retaining thousands of instance strings.
+    pub(super) fn refresh_instances(
+        &self,
+        current: Anchor,
+        distance: f64,
+        meshes: &mut meshes::Document,
+        mut next: usize,
+    ) {
         for (p, c) in self.landmarks.iter().zip(&self.config.props) {
             if c.template {
                 continue;
@@ -522,14 +530,17 @@ impl State {
                 continue;
             }
             let q = p.anchor.rotation_to(current).as_quat();
-            meshes
-                .instances
-                .extend(p.meshes.instances.iter().map(|source| {
-                    let mut i = source.clone();
-                    i.position = (origin.as_vec3() + q * Vec3::from(source.position)).to_array();
-                    i.rotation = (q * glam::Quat::from_array(source.rotation)).to_array();
-                    i
-                }));
+            for source in &p.meshes.instances {
+                if next == meshes.instances.len() {
+                    meshes.instances.push(source.clone());
+                } else {
+                    meshes.instances[next].clone_from(source);
+                }
+                let i = &mut meshes.instances[next];
+                i.position = (origin.as_vec3() + q * Vec3::from(source.position)).to_array();
+                i.rotation = (q * glam::Quat::from_array(source.rotation)).to_array();
+                next += 1;
+            }
         }
         for (index, (population, (_, grown))) in
             self.config.populations.iter().zip(&self.populations).enumerate()
@@ -540,8 +551,11 @@ impl State {
                 .flat_map(|s| std::iter::once(s.prop).chain(s.variants.iter().copied()))
                 .map(|prop| &self.landmarks[prop].meshes)
                 .collect();
-            super::population::append(index, population, grown, current, distance, &templates, meshes);
+            super::population::append(
+                index, population, grown, current, distance, &templates, meshes, &mut next,
+            );
         }
+        meshes.instances.truncate(next);
     }
     pub fn wind_frame(&self, anchor: Anchor) -> Option<WindFrame> {
         let origin = self.wind.as_ref()?;

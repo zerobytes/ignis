@@ -333,9 +333,12 @@ impl World {
         Ok(())
     }
     fn refresh_props(&mut self) {
-        self.meshes.instances.truncate(self.visual.len());
         if let Some(e) = &self.environment {
-            e.append_instances(self.anchor,self.visual_radius,&mut self.meshes);
+            e.refresh_instances(
+                self.anchor, self.visual_radius, &mut self.meshes, self.visual.len(),
+            );
+        } else {
+            self.meshes.instances.truncate(self.visual.len());
         }
     }
     pub fn set_horizon(&mut self, horizon: Option<super::horizon::Horizon>) -> Result<()> {

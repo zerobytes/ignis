@@ -52,10 +52,13 @@ image already covers its entire shadow.
 
 For complete trees with instanced foliage, clustered wood and a compatible
 image atlas, both representations share a continuous transition. The upper end
-is twice the baked frame resolution, limited near the crown for low-resolution
-views. The lower end is 66% of that diameter. A cubic smoothstep assigns the
-geometry share between these limits. For a 256 px frame the usual band is
-about 338–512 effective pixels. Walking back through the band follows the
+is twice the baked frame resolution through 1080 px of viewport height.
+Between 1080 and 1440 px the band keeps its angular size at constant FOV.
+Above 1440 px magnification stays capped at 8/3. A separate limit near the
+crown keeps the eye out of the image. The lower end is 66% of that diameter.
+A cubic smoothstep assigns the geometry share between these limits. A 256 px
+frame normally blends over 338–512 effective pixels at 1080p and 451–683 at
+1440p. Walking back through the band follows the
 same curve. No extra levels are baked. A fixed interleaved gradient mask assigns
 each pixel to one side of the transition. Gaps where the silhouettes differ
 can still show stippling. The shadow pass uses the same principle in light

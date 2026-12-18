@@ -51,8 +51,7 @@ pub(crate) struct FarPlant {
     /// Package index, group index, geometry fraction and shadow image fraction (f32 bits).
     pub pack: [u32; 4],
 }
-/// An image may cover at most this many times its frame's pixels on screen;
-/// larger, its views smear, and the plant keeps geometry whatever the budget.
+/// Maximum image magnification for discrete swaps and base for the blended path.
 const IMAGE_MAGNIFICATION: f32 = 2.;
 /// Cards may cover this many times their level's largest diameter.
 const CARD_MAGNIFICATION: f32 = 4.;
@@ -87,6 +86,8 @@ struct Grouped {
 #[derive(Default)]
 pub(crate) struct Selector {
     packs: Vec<Arc<Pack>>,
+    // Sphere enclosing the cropped card and its maximum wind displacement.
+    image_bounds: Vec<f32>,
     lod_source: Option<Arc<crate::mesh_lods::Document>>,
     source: meshes::Document,
     doc: meshes::Document,
@@ -111,6 +112,59 @@ pub(crate) struct Selector {
     pub clustered: Vec<NearPlant>,
     pub stats: Stats,
 }
+fn ordered_groups(
+    input: &RenderFrame,
+    owners: &BTreeMap<&str, (usize, usize)>,
+    packs: &[Arc<Pack>],
+    groups: &mut Vec<Grouped>,
+) -> bool {
+    let instances = &input.meshes.source.instances;
+    let mut cursor = 0;
+    let mut draw = 0;
+    while cursor < instances.len() {
+        let root = &instances[cursor];
+        let Some(&(pack, _)) = owners.get(root.asset.as_str()) else {
+            cursor += 1;
+            continue;
+        };
+        let parts = &packs[pack].source;
+        let end = cursor + parts.len();
+        let Some(copy) = instances.get(cursor..end) else { return false };
+        if copy.is_empty() {
+            return false;
+        }
+        let mut group = Grouped {
+            pack,
+            members: Vec::with_capacity(parts.len()),
+            draws: Vec::with_capacity(parts.len()),
+        };
+        for (offset, part) in copy.iter().enumerate() {
+            if part.playback.is_some() || part.attachment.is_some()
+                || part.position != root.position || part.rotation != root.rotation
+                || part.scale != root.scale
+            {
+                return false;
+            }
+            let Some(&(owner, slot)) = owners.get(part.asset.as_str()) else { return false };
+            if owner != pack || group.members.iter().any(|&(_, k)| k == slot) {
+                return false;
+            }
+            while draw < input.meshes.draws.len() && input.meshes.draws[draw].instance != part.id {
+                draw += 1;
+            }
+            if draw == input.meshes.draws.len() {
+                return false;
+            }
+            group.members.push((cursor + offset, slot));
+            group.draws.push(draw);
+            draw += 1;
+        }
+        groups.push(group);
+        cursor = end;
+    }
+    true
+}
+
 impl Selector {
     pub(crate) fn reset_history(&mut self) {
         self.prior.fill(0);
@@ -186,6 +240,20 @@ impl Selector {
             self.packs = input.mesh_lods.botanical.clone();
             self.source.clone_from(source);
             if catalog_changed {
+                self.image_bounds = self.packs.iter().map(|p| {
+                    // Corners are within 1.5R (two planar axes and 0.5R bias).
+                    // Displacement is bounded by PLANT_MAX_BEND * (h + reach).
+                    let wind = p.materials.iter().find_map(|m| m.plant_wind);
+                    let bend = wind.map_or(0., |w| {
+                        let arm = p.foliage.iter().flat_map(|f| f.placements.iter())
+                            .map(|v| (v[0] - w.base[0]).hypot(v[2] - w.base[2]))
+                            .fold(0.0_f32, f32::max);
+                        // The local center can tilt into the world Y axis.
+                        let height = Vec3::from(p.center).length() + w.base[1].abs() + 1.5 * p.radius;
+                        0.12 * (height + arm)
+                    });
+                    1.5 * p.radius + bend
+                }).collect();
                 self.doc = source.clone();
                 self.slots.clear();
                 self.templates.clear();
@@ -215,64 +283,73 @@ impl Selector {
             // Keep unrelated composite/region membership. Only plant-containing
             // objects lose membership because image tiers can hide their parts.
             self.drawn = input.meshes.draws.len();
-            let plant_ids = source
-                .instances
-                .iter()
-                .filter(|i| owners.contains_key(i.asset.as_str()))
-                .map(|i| i.id.as_str())
-                .collect::<std::collections::BTreeSet<_>>();
-            self.doc.objects = Arc::new(
-                source
-                    .objects
+            if source.objects.is_empty() {
+                self.doc.objects = source.objects.clone();
+            } else {
+                let plant_ids = source
+                    .instances
                     .iter()
-                    .filter(|o| !o.members.iter().any(|id| plant_ids.contains(id.as_str())))
-                    .cloned()
-                    .collect(),
-            );
+                    .filter(|i| owners.contains_key(i.asset.as_str()))
+                    .map(|i| i.id.as_str())
+                    .collect::<std::collections::BTreeSet<_>>();
+                self.doc.objects = Arc::new(
+                    source
+                        .objects
+                        .iter()
+                        .filter(|o| !o.members.iter().any(|id| plant_ids.contains(id.as_str())))
+                        .cloned()
+                        .collect(),
+                );
+            }
             // Co-transforming parts share a tree decision. Explicit source ownership, not
             // spelling of instance names, discovers copied plants. Ambiguous same-pose
             // duplicates remain separate via per-part occurrence rank.
-            let draw_indices = input
-                .meshes
-                .draws
-                .iter()
-                .enumerate()
-                .map(|(n, d)| (d.instance.as_str(), n))
-                .collect::<BTreeMap<_, _>>();
-            let mut groups = BTreeMap::<(usize, [u32; 8], usize), usize>::new();
-            let mut occurrences = BTreeMap::<(usize, [u32; 8], usize), usize>::new();
-            for (n, i) in source.instances.iter().enumerate() {
-                if i.attachment.is_some() || i.playback.is_some() {
-                    continue;
-                }
-                let Some(&(pi, part)) = owners.get(i.asset.as_str()) else {
-                    continue;
-                };
-                let key = [
-                    i.position[0].to_bits(),
-                    i.position[1].to_bits(),
-                    i.position[2].to_bits(),
-                    i.rotation[0].to_bits(),
-                    i.rotation[1].to_bits(),
-                    i.rotation[2].to_bits(),
-                    i.rotation[3].to_bits(),
-                    i.scale.to_bits(),
-                ];
-                let occurrence = occurrences.entry((pi, key, part)).or_default();
-                let rank = *occurrence;
-                *occurrence += 1;
-                let group = *groups.entry((pi, key, rank)).or_insert_with(|| {
-                    let n = self.groups.len();
-                    self.groups.push(Grouped {
-                        pack: pi,
-                        members: vec![],
-                        draws: vec![],
+            // Population templates normally emit consecutive complete
+            // copies. Prove the ordering before avoiding the general join.
+            if !ordered_groups(input, &owners, &self.packs, &mut self.groups) {
+                self.groups.clear();
+                let draw_indices = input
+                    .meshes
+                    .draws
+                    .iter()
+                    .enumerate()
+                    .map(|(n, d)| (d.instance.as_str(), n))
+                    .collect::<BTreeMap<_, _>>();
+                let mut groups = BTreeMap::<(usize, [u32; 8], usize), usize>::new();
+                let mut occurrences = BTreeMap::<(usize, [u32; 8], usize), usize>::new();
+                for (n, i) in source.instances.iter().enumerate() {
+                    if i.attachment.is_some() || i.playback.is_some() {
+                        continue;
+                    }
+                    let Some(&(pi, part)) = owners.get(i.asset.as_str()) else {
+                        continue;
+                    };
+                    let key = [
+                        i.position[0].to_bits(),
+                        i.position[1].to_bits(),
+                        i.position[2].to_bits(),
+                        i.rotation[0].to_bits(),
+                        i.rotation[1].to_bits(),
+                        i.rotation[2].to_bits(),
+                        i.rotation[3].to_bits(),
+                        i.scale.to_bits(),
+                    ];
+                    let occurrence = occurrences.entry((pi, key, part)).or_default();
+                    let rank = *occurrence;
+                    *occurrence += 1;
+                    let group = *groups.entry((pi, key, rank)).or_insert_with(|| {
+                        let n = self.groups.len();
+                        self.groups.push(Grouped {
+                            pack: pi,
+                            members: vec![],
+                            draws: vec![],
+                        });
+                        n
                     });
-                    n
-                });
-                self.groups[group].members.push((n, part));
-                if let Some(draw) = draw_indices.get(i.id.as_str()) {
-                    self.groups[group].draws.push(*draw);
+                    self.groups[group].members.push((n, part));
+                    if let Some(draw) = draw_indices.get(i.id.as_str()) {
+                        self.groups[group].draws.push(*draw);
+                    }
                 }
             }
             self.prior.clear();
@@ -280,6 +357,10 @@ impl Selector {
         }
         let eye = Vec3::from(input.camera.position);
         let focal = height as f32 / (2. * (input.camera.fov_degrees.to_radians() * 0.5).tan());
+        // At high pixel densities, keep the blend band at the same angular
+        // size as 1080p up to 1440p. Bound any additional magnification so
+        // larger views still resolve the full wood and leaf geometry.
+        let blend_zoom = IMAGE_MAGNIFICATION * (height as f32 / 1080.).clamp(1., 4. / 3.);
         let forward = (Vec3::from(input.camera.target) - eye).normalize();
         let cone = (width as f32).hypot(height as f32) / (2. * focal);
         let plane_length = (1. + cone * cone).sqrt();
@@ -368,7 +449,7 @@ impl Selector {
                 // A continuous function of apparent size, with no timer or
                 // history: reversing a step retraces exactly the same blend.
                 // End before the camera can enter the crown, even at low resolution.
-                let upper = (f32::from(image.frame_px) * IMAGE_MAGNIFICATION)
+                let upper = (f32::from(image.frame_px) * blend_zoom)
                     .min(1.6 * focal * air.contrast(radius * 0.5));
                 let t = ((px / upper.max(1e-6) - 0.66) / 0.34).clamp(0., 1.);
                 geometry = t * t * (3. - 2. * t);
@@ -485,11 +566,28 @@ impl Selector {
                 self.stats.image_max_px = self.stats.image_max_px.max(px);
             }
             if geometry < 1. || shadow_image > 0. {
-                self.far.push(FarPlant {
-                    position_scale: [root.position[0], root.position[1], root.position[2], root.scale],
-                    rotation: root.rotation,
-                    pack: [g.pack as u32, gi as u32, geometry.to_bits(), shadow_image.to_bits()],
+                let bound = self.image_bounds[g.pack] * root.scale.abs() + 0.01;
+                let delta = center - eye;
+                let z = delta.dot(forward);
+                let camera = geometry < 1. && z >= -bound
+                    && delta.cross(forward).length() <= z * cone + bound * plane_length;
+                // The light volume is an orthographic box of half-sizes
+                // (extent, extent, 2*extent). Its sphere is camera independent.
+                let caster = shadow_image > 0. && input.light.shadow.as_ref().is_some_and(|s| {
+                    center.distance_squared(Vec3::from(s.center)) <= (2.45 * s.extent + bound).powi(2)
                 });
+                if camera || caster {
+                    self.far.push(FarPlant {
+                        position_scale: [root.position[0], root.position[1], root.position[2], root.scale],
+                        rotation: root.rotation,
+                        pack: [
+                            g.pack as u32,
+                            gi as u32,
+                            if camera { geometry } else { 1. }.to_bits(),
+                            if caster { shadow_image } else { 0. }.to_bits(),
+                        ],
+                    });
+                }
             }
             self.prior[gi] = rank;
             self.stats.instances += 1;

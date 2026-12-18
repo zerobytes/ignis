@@ -486,7 +486,9 @@ pub(super) fn append(
     distance: f64,
     templates: &[&meshes::Document],
     out: &mut meshes::Document,
+    next: &mut usize,
 ) {
+    use std::fmt::Write;
     let limit = distance.min(population.view_distance_meters);
     let limit2 = limit * limit;
     let to_local = current.basis.transpose();
@@ -509,18 +511,20 @@ pub(super) fn append(
         let template = templates[usize::from(plant.template)];
         for (k, source) in template.instances.iter().enumerate() {
             let s = plant.scale;
-            out.instances.push(meshes::Instance {
-                id: format!("pop{index}_{n}_{k}"),
-                asset: source.asset.clone(),
-                position: (origin + q * (Vec3::from(source.position) * s)).to_array(),
-                rotation: (q * Quat::from_array(source.rotation))
-                    .normalize()
-                    .to_array(),
-                scale: source.scale * s,
-                color: source.color.map(|c| (c * plant.tint).min(1.)),
-                playback: None,
-                attachment: None,
-            });
+            if *next == out.instances.len() {
+                out.instances.push(source.clone());
+            }
+            let i = &mut out.instances[*next];
+            *next += 1;
+            i.id.clear();
+            write!(i.id, "pop{index}_{n}_{k}").expect("writing to a String");
+            i.asset.clone_from(&source.asset);
+            i.position = (origin + q * (Vec3::from(source.position) * s)).to_array();
+            i.rotation = (q * Quat::from_array(source.rotation)).normalize().to_array();
+            i.scale = source.scale * s;
+            i.color = source.color.map(|c| (c * plant.tint).min(1.));
+            i.playback = None;
+            i.attachment = None;
         }
     }
 }
