@@ -53,6 +53,7 @@ fn run_window(service: Arc<Mutex<Service>>, pilot: Option<machine::Pilot>) -> an
         keyboard: KeyboardControl::default(),
         input_context: None,
         local_context,
+        default_fov: None,
         looking: false,
         last: Instant::now(),
         accumulator: 0.,
@@ -81,6 +82,7 @@ struct App {
     keyboard: KeyboardControl,
     input_context: Option<Option<crate::network::controls::Context>>,
     local_context: Option<(u64, u64, u64, u64)>,
+    default_fov: Option<f32>,
     looking: bool,
     last: Instant,
     accumulator: f32,
@@ -286,8 +288,10 @@ impl App {
             } else {
                 let help = if service.engine.inspection_flight_active() {
                     "VOO · V caminhar · WASD mover · Espaço subir · C descer · Shift rápido · Ctrl devagar · clique olhar · Tab 1ª/3ª · Esc soltar"
+                } else if service.engine.planet_view_active() {
+                    "Roda zoom orbital · G globo/voltar · F voltar ao jogador · clique olhar · Esc soltar"
                 } else if service.engine.planet_active() {
-                    "WASD mover · Shift correr · roda: superfície/globo · G globo/voltar · F superfície · Tab 1ª/3ª · clique olhar · Esc soltar · P pausa"
+                    "WASD mover · Shift correr · roda zoom · F restaurar câmera · Tab 1ª/3ª · G globo · clique olhar · Esc soltar · P pausa"
                 } else if guides.npc_routes {
                     "J: rotas | branco: caminho/destino | lilas: patrulha | vermelho: inacessivel"
                 } else if guides.npc_hearing || guides.noise_events {
@@ -528,9 +532,12 @@ impl ApplicationHandler for App {
                     MouseScrollDelta::LineDelta(_, y) => f64::from(y),
                     MouseScrollDelta::PixelDelta(p) => p.y / 40.,
                 };
+                if !amount.is_finite() || amount == 0. {
+                    return;
+                }
                 if let Some(pilot) = &mut self.pilot {
                     pilot.zoom(amount as f32);
-                } else if service.engine.planet_active() {
+                } else if service.engine.planet_view_active() {
                     if let Err(e) = service.execute(
                         Command::ZoomPlanetView {
                             factor: (-amount.clamp(-20., 20.) * 0.35).exp(),
@@ -541,10 +548,15 @@ impl ApplicationHandler for App {
                     }
                 } else if !service.remote_client()
                     && let Some(mut view) = service.engine.player_view_config()
-                    && view.mode == crate::player_view::Mode::ThirdPerson
+                    && (service.engine.planet_active() || view.mode == crate::player_view::Mode::ThirdPerson)
                 {
-                    view.third_person.distance_meters =
-                        (view.third_person.distance_meters - amount as f32 * 0.5).clamp(0.25, 100.);
+                    if service.engine.planet_active() {
+                        self.default_fov.get_or_insert(view.fov_degrees);
+                        view.zoom_local(amount as f32);
+                    } else {
+                        view.third_person.distance_meters =
+                            (view.third_person.distance_meters - amount as f32 * 0.5).clamp(0.25, 100.);
+                    }
                     if let Err(e) =
                         service.execute(Command::SetPlayerView { view: Some(view) }.into())
                     {
@@ -649,6 +661,7 @@ impl ApplicationHandler for App {
                     self.keys.clear();
                     let _ = self.keyboard.release(&mut self.service.lock().unwrap());
                     self.local_context = local_context;
+                    self.default_fov = None;
                     self.look_capture(false);
                     return;
                 }
@@ -799,7 +812,7 @@ impl ApplicationHandler for App {
                                 if self.service.lock().unwrap().engine.planet_active() =>
                             {
                                 let mut s = self.service.lock().unwrap();
-                                if let Ok(mut view) = s.engine.planet_view_settings() {
+                                if let Ok(view) = s.engine.planet_view_settings() {
                                     let radius = s
                                         .engine
                                         .simulation
@@ -810,9 +823,7 @@ impl ApplicationHandler for App {
                                         .document
                                         .radius();
                                     let command = if view.distance_meters > radius {
-                                        view.distance_meters = 0.;
-                                        view.tilt_degrees = 0.;
-                                        Command::SetPlanetView { view: Some(view) }
+                                        Command::SetPlanetView { view: None }
                                     } else {
                                         Command::FramePlanetView
                                     };
@@ -825,12 +836,15 @@ impl ApplicationHandler for App {
                                 if self.service.lock().unwrap().engine.planet_active() =>
                             {
                                 let mut s = self.service.lock().unwrap();
-                                if let Ok(mut view) = s.engine.planet_view_settings() {
-                                    view.distance_meters = 0.;
-                                    view.tilt_degrees = 0.;
-                                    let _ = s.execute(
-                                        Command::SetPlanetView { view: Some(view) }.into(),
-                                    );
+                                if s.engine.planet_view_active() {
+                                    let _ = s.execute(Command::SetPlanetView { view: None }.into());
+                                }
+                                if let Some(mut view) = s.engine.player_view_config() {
+                                    view.mode = crate::player_view::Mode::FirstPerson;
+                                    if let Some(fov) = self.default_fov.take() {
+                                        view.fov_degrees = fov;
+                                    }
+                                    let _ = s.execute(Command::SetPlayerView { view: Some(view) }.into());
                                 }
                             }
                             KeyCode::KeyF => {
@@ -868,7 +882,7 @@ impl ApplicationHandler for App {
                                 let _ = self.keyboard.release(&mut self.service.lock().unwrap());
                                 self.command(Command::SetPlayerView { view });
                             }
-                            KeyCode::Tab if self.service.lock().unwrap().engine.planet_active() => {
+                            KeyCode::Tab if self.service.lock().unwrap().engine.planet_view_active() => {
                                 let mut s = self.service.lock().unwrap();
                                 if let Ok(mut view) = s.engine.planet_view_settings() {
                                     view.distance_meters =
@@ -1037,6 +1051,7 @@ impl ApplicationHandler for App {
             self.keys.clear();
             let _ = self.keyboard.release(&mut service);
             self.local_context = local_context;
+            self.default_fov = None;
         }
         let input_context = service
             .remote_client()

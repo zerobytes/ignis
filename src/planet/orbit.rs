@@ -1146,7 +1146,11 @@ impl Atlas {
             * DVec3::from(frame.light.direction.map(f64::from)))
         .as_vec3()
         .to_array();
+        // Local shadow coordinates and depth filters use metre-space depth.
+        // Drop them only from this orbital frame. The authored light is intact.
+        frame.light.shadow = None;
         if let Some(a) = frame.light.atmosphere.as_mut() {
+            a.edge_softness = None;
             a.reduce_details = false;
         }
         frame.distant_meshes = Default::default();

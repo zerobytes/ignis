@@ -7,11 +7,21 @@ do mundo e não transporta a física para a câmera.
 
 ## Controles e API
 
-Na janela de gameplay planetário, roda aproxima/afasta, G alterna globo/superfície,
-F retorna à superfície e Tab alterna distância zero/quatro metros. Clique e mouse
-continuam controlando orientação; WASD/Shift continuam movendo o jogador. A
-rotação da entrada usa o yaw da câmera ativa. G também está disponível como uma
-operação FramePlanetView na API, que considera FOV e proporção do viewport; nenhum controle existe só na janela.
+Na superfície, a roda ajusta o campo de visão em primeira pessoa ou a distância
+da câmera em terceira pessoa. Esse zoom mantém a iluminação, a vegetação e os
+gases locais. Tab alterna primeira e terceira pessoa. F retorna à primeira
+pessoa e restaura o campo de visão anterior ao zoom. No editor, a roda sobre
+o viewport também respeita a câmera ativa.
+
+G enquadra o globo e, a partir do globo, retorna ao jogador. Em órbita a roda
+controla a distância planetária. F sai da órbita e restaura a primeira pessoa.
+A projeção orbital usa a atmosfera planetária e dispensa as sombras e o filtro
+de profundidade locais apenas durante esse enquadramento. O documento da
+cena preserva esses parâmetros para a volta à superfície.
+
+Clique e mouse controlam a orientação. WASD/Shift movem o jogador conforme
+o yaw da câmera ativa. A API oferece SetPlayerView para o zoom local e
+FramePlanetView para enquadrar o globo com o FOV e a proporção do viewport.
 
 ```json
 {"command":{"op":"set_planet_view","view":{"distance_meters":19113000}}}
@@ -28,7 +38,7 @@ orçamento de tiles, altura/profundidade óptica atmosférica e cor do espaço.
 Campos omitidos usam defaults documentados pelo schema MCP. O helper Rust
 `Engine::planet_view_settings` adapta defaults ao raio do planeta atual. Distância
 zero significa olhos do jogador; null desliga o novo modo e restaura a câmera
-anterior. A roda multiplica distância+1 para atravessar escalas sem passos fixos
+anterior. Em órbita, a roda multiplica distância+1 para atravessar escalas sem passos fixos
 em metros. Existe uma partida de 0,5m ao sair da distância zero.
 
 CLI: `--continuous --planet-runtime CONFIG --planet-view-distance METROS`.

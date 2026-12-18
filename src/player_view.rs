@@ -69,6 +69,21 @@ pub struct Config {
     pub third_person: ThirdPerson,
 }
 impl Config {
+    /// Local lens zoom keeps the eye on the player. In third person, move
+    /// the boom instead so the existing camera sweep still limits travel.
+    pub(crate) fn zoom_local(&mut self, steps: f32) {
+        let ratio = (-0.12 * steps.clamp(-20., 20.)).exp();
+        match self.mode {
+            Mode::FirstPerson => {
+                let half = self.fov_degrees.to_radians() * 0.5;
+                self.fov_degrees = (2. * (half.tan() * ratio).atan()).to_degrees().clamp(10., 120.);
+            }
+            Mode::ThirdPerson => {
+                self.third_person.distance_meters =
+                    (self.third_person.distance_meters * ratio).clamp(0.25, 100.);
+            }
+        }
+    }
     /// Project a third-person view from received public placement when no local
     /// authoritative physics snapshot is available. This does not sweep obstacles.
     /// Offline callers should use Engine::player_camera for physical obstruction.

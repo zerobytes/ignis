@@ -1423,9 +1423,14 @@ fn draw_area(
                                     tilt_delta_degrees: f64::from(delta.y) * 0.2,
                                 });
                             }
-                            if orbital && response.hovered() {
+                            if response.hovered() {
                                 let scroll = ui.input(|i| i.raw_scroll_delta.y);
-                                if scroll != 0. {
+                                if scroll.is_finite() && scroll != 0. && !orbital {
+                                    if let Some(mut view) = service.engine.player_view_config() {
+                                        view.zoom_local(scroll / 40.);
+                                        commands.push(Command::SetPlayerView { view: Some(view) });
+                                    }
+                                } else if scroll.is_finite() && scroll != 0. {
                                     commands.push(Command::ZoomPlanetView {
                                         factor: f64::from((-scroll * 0.002).exp()),
                                     });
