@@ -4,11 +4,18 @@ The canonical source and Git history are maintained at
 **https://github.com/zerobytes/ignis**. All new engine, documentation, asset and
 website development belongs to this repository.
 
-## Central working scene
+## Exclusive working scene
 
-Aurora dos Pinheiros is the central scene for current Ignis development.
-Keep its project, sources and captures outside Git. See
-[player contact with vegetation](plant-contact.md) for the surface controls.
+Use **Aurora dos Pinheiros** for all system development, integration and
+visual evaluation. Open the project's entry scene, `scenes/aurora-chuva.scene.json`.
+Keep the dry variant as a reference. Do not switch to a separate demo for
+individual systems without an explicit request. Keep the private project,
+sources and captures outside Git.
+
+The rain appearance is awaiting art direction. The target is at least 25 FPS
+on the reference Mac at unchanged resolution and visual quality. See
+[live gameplay controls](live-controls.md) and
+[player contact with vegetation](plant-contact.md).
 
 ## Working with Git
 
