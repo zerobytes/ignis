@@ -292,7 +292,7 @@ impl Saved {
             _ => return Err(invalid("Portable save programs do not match the scene")),
         }
         out.components = self.components;
-        out.fluids.restore(self.fluids, &author.mist)?;
+        out.fluids.restore(self.fluids, author, out.tick)?;
         out.restore_portable_earthwork(self.earthwork)
             .map_err(|e| invalid(format!("Portable save earthwork: {e}")))?;
         // Queries (including IK at prefix zero) must work before the first tick.

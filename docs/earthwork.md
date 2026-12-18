@@ -69,7 +69,7 @@ Actions, each with an optional `site` (default: the site under the shape):
 | `push` | `centre`, `half_extents` [x, z], `yaw_degrees`, `height`, `strength` | A blade: cuts above `height` and deposits the cut ahead of the blade |
 | `level` | same as push | Cuts above and fills below `height` |
 | `fracture` | `shape`, `strength` | Turns material inside into the same mass of its `broken` material |
-| `pour` | `centre`, `radius`, `volume` m³ | Adds water evenly over the disc (needs `water`) |
+| `pour` | `centre`, `radius`, `volume` m³, optional `liquid` | Adds water or a declared component evenly over the disc |
 | `drain` | `shape` | Removes the water inside the shape (a pump; needs `water`) |
 | `unload` | `tool`, `centre` (default under the tool's body), `radius` | Dumps what a tool carries |
 | `spill` | `shape`, `material` (none: water), `moisture` 0..1 | Fills the shape with loose grains, which fall from there (needs `loose` and a scene that has run) |
@@ -150,6 +150,7 @@ controls. The editor's **Terreno escavável** document form and the
 | `"water": {}` | Shallow flow, buoyancy and drag. Use authored depths, sources or pour actions to supply water. |
 | `water.erosion` | Add sediment transport and its buffers only when present. |
 | `water.displacers` | Enable solid displacement for listed spheres only. |
+| `water.liquids` | Track up to eight liquid components in simulated water. Each adds a partial depth field. Transport reuses two scratch fields across all components. |
 | `water.metering` | Scan surface inventory before and after each flow step. Off by default. |
 
 Visual water keeps its original shape during play, even if the player cuts
@@ -158,6 +159,58 @@ reconstructs it from the authored depths over the new ground. Use simulated
 water for editable channels. Visual mode rejects springs, drains, evaporation,
 open boundaries, erosion, displacement and metering. Pour and drain require
 simulated water. Independent loose grains stay under the loose material settings.
+
+### Liquid mixtures
+
+Scene 165 adds optional components to the existing shallow-water solver.
+Use this `water` value in a site's Earthwork document.
+
+```json
+{
+  "metering": true,
+  "liquids": [
+    {"id":"dye","color":[0.06,0.20,0.85],"density":1050,"viscosity":1.2,"diffusion":0.04},
+    {"id":"oil","color":[0.45,0.23,0.03],"density":850,"viscosity":6,"film":true,"tags":["slick"]}
+  ]
+}
+```
+
+On a wet site covering the origin, the following MCP command adds 20 litres of dye
+and 5 litres of oil. Omit `liquid` to pour plain water. A positive entry in
+`water.sources` can specify the same liquid ID. Drains remove the local mixture
+proportionally. Rain and meltwater dilute it.
+
+```json
+{"op":"earthwork","operation":{"op":"act","actions":[
+  {"action":"pour","centre":[0,0,0],"radius":0.4,"volume":0.020,"liquid":"dye"},
+  {"action":"pour","centre":[0,0,0],"radius":0.4,"volume":0.005,"liquid":"oil"}
+]}}
+```
+
+Each component occupies part of the total water depth. The rest is the carrier.
+Outgoing flux transports the donor column's fractions. Diffusion exchanges a
+component with available carrier in adjacent wet cells. Increasing relative
+viscosity damps flow and slows diffusion. Mechanics uses the volume-weighted
+density in kg/m³ and scales drag by local relative viscosity. The character
+controller keeps its authored float and slowdown settings. Evaporation takes
+carrier first and limits the remaining components to the available depth.
+
+Use unique IDs and linear RGB colours. `tint` controls colour strength per metre
+of component depth. A film must be lighter than the carrier. Films contribute
+colour above bulk components, spread by thickness gradient and use the upper
+interval of the column for contacts. All components share one velocity field.
+This approximation cannot model independent vertical currents or phase separation.
+Each component's `threshold` sets its minimum volume fraction for contact events
+(default 0.001). See [fluid contacts](fluid-contacts.md).
+
+Use `earthwork.sample` at an [x, z] point to read `mixture.components`,
+`density_kg_m3` and `relative_viscosity`. `earthwork.inspect` reports
+`liquid_volumes_m3` and `mixture_field_bytes` per site. The combined
+`inventory.water.components` includes water grains, wet soil and tool loads.
+Component volumes are already included in total liquid volume. Baking stores
+surface composition in the engine-managed `columns` map on each liquid. Use a
+portable save to resume live flow and carried loads. Existing scenes without
+components allocate no mixture fields.
 
 ### Measuring a channel
 

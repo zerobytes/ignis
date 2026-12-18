@@ -31,6 +31,8 @@ pub struct ChunkState {
     /// Encoded water depths; none with a water revision means dry.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub water: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub components: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub excluded: Option<String>,
 }
@@ -39,6 +41,7 @@ impl ChunkState {
     pub fn bytes(&self) -> usize {
         64 + self.ground.as_ref().map_or(0, String::len)
             + self.water.as_ref().map_or(0, String::len)
+            + self.components.iter().map(String::len).sum::<usize>()
             + self.excluded.as_ref().map_or(0, String::len)
     }
 }
@@ -87,6 +90,21 @@ pub fn capture(
                     ground_revision,
                     water_revision,
                     ground: (ground_revision > 0).then(|| encode_chunk(grid, cx, cz)),
+                    components: if water_revision > 0 && !grid.water.parts.is_empty() {
+                        let (x0, x1, z0, z1) =
+                            chunk_range([grid.nx as u32, grid.nz as u32], cx, cz);
+                        grid.water
+                            .parts
+                            .iter()
+                            .map(|v| {
+                                super::pack((z0..z1).flat_map(|z| {
+                                    v[z * grid.nx + x0..z * grid.nx + x1].iter().copied()
+                                }))
+                            })
+                            .collect()
+                    } else {
+                        Vec::new()
+                    },
                     excluded: if water_revision > 0 && !grid.water.excluded.is_empty() {
                         let (x0, x1, z0, z1) =
                             chunk_range([grid.nx as u32, grid.nz as u32], cx, cz);
@@ -227,6 +245,17 @@ impl Mirror {
                     Some(data) => super::water::decode(site, cx, cz, data)?,
                     None => vec![0.; (x1 - x0) * (z1 - z0)],
                 };
+                if state.components.len() != grid.water.parts.len() {
+                    return Err(invalid("Unexpected water component count"));
+                }
+                let components = state
+                    .components
+                    .iter()
+                    .map(|s| super::unpack(s, depths.len()))
+                    .collect::<Result<Vec<_>>>()?;
+                if !super::water::mix::valid_columns(&components, &depths) {
+                    return Err(invalid("Invalid water components in replica"));
+                }
                 if let Some(data) = &state.excluded {
                     if grid.water.excluded.is_empty() {
                         return Err(invalid("Unexpected water displacement"));
@@ -242,6 +271,11 @@ impl Mirror {
                 } else if !grid.water.excluded.is_empty() {
                     for k in z0..z1 {
                         grid.water.excluded[k * grid.nx + x0..k * grid.nx + x1].fill(0.);
+                    }
+                }
+                for (layer, values) in grid.water.parts.iter_mut().zip(components) {
+                    for (k, row) in (z0..z1).zip(values.chunks_exact(x1 - x0)) {
+                        layer[k * grid.nx + x0..k * grid.nx + x1].copy_from_slice(row);
                     }
                 }
                 let mut it = depths.into_iter();

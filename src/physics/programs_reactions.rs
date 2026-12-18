@@ -386,12 +386,13 @@ impl Simulation {
         };
         // Media entered and left by holders of medium reactions.
         let media = self.mechanics.document.media.clone();
-        // Earthwork water counts as one more medium, after the boxes.
+        // A mixture already has contacts for the carrier and each component.
+        // Keep the original single water slot for plain simulated water.
         let water_tags = self
             .earthwork
             .document
-            .water
-            .as_ref()
+            .simulated_water()
+            .filter(|w| w.liquids.is_empty())
             .map(|w| w.medium.tags.clone());
         if !media.is_empty() || water_tags.is_some() || !self.fluids.tags.is_empty() {
             let mut inside_now: BTreeMap<String, Vec<usize>> = BTreeMap::new();

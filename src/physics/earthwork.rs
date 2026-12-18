@@ -110,17 +110,21 @@ struct SavedTool {
 struct WetLoad {
     moisture_volume: f32,
     pore: f32,
+    #[serde(default, skip_serializing_if = "e::water::mix::empty_parcel")]
+    liquids: [f32; e::water::mix::MAX_LIQUIDS],
 }
 
 impl SavedTool {
-    fn valid_load(&self, materials: usize) -> bool {
+    fn valid_load(&self, document: &e::Document) -> bool {
+        let materials = document.materials.len();
         self.load.len() == materials
             && self.load.iter().all(|v| v.is_finite() && *v >= 0.)
             && (self.wet.is_empty() || self.wet.len() == materials)
             && self.wet.iter().zip(&self.load).all(|(w, &v)| {
-                [w.pore, w.moisture_volume]
-                    .iter()
-                    .all(|&x| x.is_finite() && x >= 0. && x <= v + 1e-5)
+                e::water::mix::valid_parcel(&w.liquids, w.pore, document)
+                    && [w.pore, w.moisture_volume]
+                        .iter()
+                        .all(|&x| x.is_finite() && x >= 0. && x <= v + 1e-5)
             })
     }
 }
@@ -191,13 +195,17 @@ impl Runtime {
         let k = ((p.z - grid.origin.z) / grid.cell).floor();
         let x0 = grid.origin.x + i * grid.cell;
         let z0 = grid.origin.z + k * grid.cell;
+        let (density, viscosity) = grid.water.properties(
+            k as usize * grid.nx + i as usize,
+            self.document.simulated_water()?,
+        );
         Some(crate::mechanics::Medium {
             id: m.id.clone(),
             tags: m.tags.clone(),
             min: [x0, ground, z0],
             max: [x0 + grid.cell, top, z0 + grid.cell],
-            density: m.density,
-            drag_coefficient: m.drag_coefficient,
+            density,
+            drag_coefficient: m.drag_coefficient * viscosity,
             angular_damping: m.angular_damping,
             flow: flow.to_array(),
             visible: false,
@@ -373,12 +381,17 @@ impl Simulation {
                         if water > 0.
                             && let e::Action::Dump { centre, radius, .. } = action
                         {
-                            e::water::pour(
+                            let parcel: [f32; e::water::mix::MAX_LIQUIDS] =
+                                std::array::from_fn(|i| {
+                                    state.wet.iter().map(|w| w.liquids[i]).sum()
+                                });
+                            e::water::pour_mix(
                                 &mut self.earthwork.grids[site],
                                 centre[0],
                                 centre[2],
                                 radius,
                                 water,
+                                &parcel,
                             );
                             self.earthwork.loose_water_returned += f64::from(water);
                         }
@@ -440,7 +453,14 @@ impl Simulation {
                 };
                 if let Some(site) = site {
                     let grid = &mut self.earthwork.grids[site];
-                    let moved = e::water::pour(grid, s.centre[0], s.centre[1], s.radius, s.rate * dt);
+                    let moved = e::water::pour_named(
+                        grid,
+                        s.centre[0],
+                        s.centre[1],
+                        s.radius,
+                        s.rate * dt,
+                        s.liquid.as_deref(),
+                    );
                     grid.record_source(moved);
                 }
             }
@@ -539,10 +559,7 @@ impl Simulation {
         if !active
             || saved.grids.len() != r.grids.len()
             || saved.tools.len() != r.tools.len()
-            || saved
-                .tools
-                .iter()
-                .any(|t| !t.valid_load(r.document.materials.len()))
+            || saved.tools.iter().any(|t| !t.valid_load(&r.document))
         {
             return Err(invalid("Earthwork in the save does not match the scene"));
         }
@@ -606,10 +623,7 @@ impl Simulation {
                 .iter()
                 .zip(&r.colliders)
                 .any(|(a, b)| a.len() != b.len())
-            || saved
-                .tools
-                .iter()
-                .any(|t| !t.valid_load(r.document.materials.len()))
+            || saved.tools.iter().any(|t| !t.valid_load(&r.document))
         {
             return Err(invalid("Earthwork checkpoint does not match the scene"));
         }
@@ -1242,10 +1256,43 @@ impl Simulation {
             .water
             .as_ref()
             .map_or(1000., |w| w.medium.density);
+        let mut mass = total * f64::from(density);
+        let mut components = serde_json::Map::new();
+        if let Some(w) = r.document.simulated_water() {
+            for (i, l) in w.liquids.iter().enumerate() {
+                let surface = r
+                    .grids
+                    .iter()
+                    .map(|g| {
+                        g.water.parts[i].iter().copied().map(f64::from).sum::<f64>()
+                            * f64::from(g.cell * g.cell)
+                    })
+                    .sum::<f64>();
+                let grains = r
+                    .grains
+                    .liquids
+                    .iter()
+                    .map(|v| f64::from(v[i]))
+                    .sum::<f64>();
+                let tools = r
+                    .tools
+                    .iter()
+                    .flat_map(|t| &t.wet)
+                    .map(|v| f64::from(v.liquids[i]))
+                    .sum::<f64>();
+                let amount = surface + grains + tools;
+                mass += amount * (f64::from(l.density) - f64::from(density));
+                components.insert(
+                    l.id.clone(),
+                    json!({"surface_m3":surface, "grains_m3":grains,
+                    "tools_pore_m3":tools, "total_m3":amount}),
+                );
+            }
+        }
         json!({
             "materials": solids, "dry_mass_kg": dry_mass,
             "water": {"surface_m3": surface, "grains_m3": water, "pore_m3": pore,
-                "tools_pore_m3": carried, "weather_m3": weather, "total_m3": total, "mass_kg": total * f64::from(density)}
+                "tools_pore_m3": carried, "weather_m3": weather, "total_m3": total, "mass_kg": mass, "components": components}
         })
     }
 
@@ -1286,6 +1333,8 @@ impl Simulation {
                 },
                 "weather": g.weather.as_ref().map(|w| w.inspect(g.cell)),
                 "water_field_bytes": g.water.storage_bytes(),
+                "mixture_field_bytes": g.water.mixture_bytes(),
+                "liquid_volumes_m3": g.water.volumes(g.cell * g.cell),
                 "erosion_field_bytes": g.water.erosion_bytes(),
                 "water": r.document.simulated_water().is_some().then(|| json!({
                     "last_balance": g.water.balance,
@@ -1359,6 +1408,9 @@ impl Simulation {
                     let k = (((z - g.origin.z) / g.cell) as usize).min(g.nz - 1);
                     let c = k * g.nx + i;
                     out["water_depth"] = json!(g.water.depth[c]);
+                    if let Some(w) = r.document.simulated_water().filter(|_| !g.water.parts.is_empty()) {
+                        out["mixture"] = g.water.sample(c, w);
+                    }
                     out["excluded_height_m"] = json!(g.water.exclusion(c));
                     let at = e::water::at(g, glam::Vec3::new(x,0.,z));
                     out["surface_y_m"] = json!(at.map(|(y,_,_)| y));

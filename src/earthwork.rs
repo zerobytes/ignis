@@ -399,6 +399,9 @@ impl Document {
     }
     /// Lowest scene version that holds what this document uses.
     pub fn scene_version(&self) -> u32 {
+        if self.water.as_ref().is_some_and(|w| !w.liquids.is_empty()) {
+            return water::mix::VERSION;
+        }
         if self.weather.is_some() {
             return weather::VERSION;
         }
@@ -495,6 +498,9 @@ impl Document {
             )));
         }
         if let Some(w) = &self.water {
+            if !w.liquids.is_empty() && version < water::mix::VERSION {
+                return Err(invalid("Liquid mixtures require scene 165"));
+            }
             if w.uses_hydraulics() && version < water::HYDRAULICS_VERSION {
                 return Err(invalid("Water options require scene 163"));
             }
@@ -690,6 +696,12 @@ impl Document {
                 let (x, z) = parse_key(key)
                     .ok_or_else(|| invalid(format!("Site `{}`: bad water key `{key}`", s.id)))?;
                 water::decode(s, x, z, data)?;
+            }
+            if let Some(w) = self.simulated_water()
+                && w.liquids.iter().any(|l| l.columns.contains_key(&s.id))
+            {
+                // Check packed components against the authored depth before publishing a scene.
+                water::mix::validate_site(s, w)?;
             }
         }
         Ok(())
@@ -997,6 +1009,8 @@ pub enum Action {
     /// Adds water on a disc (a bucket, a tank, a burst pipe); it flows from there.
     Pour {
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        liquid: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         site: Option<String>,
         centre: [f32; 3],
         radius: f32,
@@ -1125,13 +1139,22 @@ impl Action {
                 ..
             } => rect(centre, half_extents, *yaw_degrees, *height) && strength_ok(*strength),
             Action::Pour {
+                liquid,
                 centre,
                 radius,
                 volume,
                 ..
             } => {
                 if d.simulated_water().is_none() {
-                    return Err(invalid("Pour needs simulated water in the earthwork document"));
+                    return Err(invalid(
+                        "Pour needs simulated water in the earthwork document",
+                    ));
+                }
+                if liquid.as_ref().is_some_and(|id| {
+                    !d.simulated_water()
+                        .is_some_and(|w| w.liquids.iter().any(|l| &l.id == id))
+                }) {
+                    return Err(invalid("Unknown liquid in pour"));
                 }
                 finite(centre) && (0.05..=60.).contains(radius) && (0. ..=100_000.).contains(volume)
             }
@@ -1633,6 +1656,7 @@ impl Grid {
         if after >= before {
             return 0.;
         }
+        self.water.retain_fraction(index, after / before);
         self.water.depth[index] = after;
         water::touch(self, index);
         (before - after) * area
@@ -1649,6 +1673,7 @@ impl Grid {
         if after >= before {
             return false;
         }
+        self.water.retain_fraction(index, after / before);
         self.water.depth[index] = after;
         water::touch(self, index);
         true
@@ -1785,13 +1810,21 @@ pub(crate) fn apply_window(
     let mut spilled = 0f32;
     match action {
         Action::Pour {
+            liquid,
             centre,
             radius,
             volume,
             ..
         } => {
             let o = Outcome {
-                water: water::pour(grid, centre[0], centre[2], *radius, *volume),
+                water: water::pour_named(
+                    grid,
+                    centre[0],
+                    centre[2],
+                    *radius,
+                    *volume,
+                    liquid.as_deref(),
+                ),
                 ..Default::default()
             };
             return o;
@@ -2432,13 +2465,25 @@ impl Grid {
 pub fn baked(document: &Document, grids: &[Grid]) -> Document {
     let mut out = document.clone();
     for (site, grid) in out.sites.iter_mut().zip(grids) {
+        if let Some(w) = &mut out.water {
+            for (l, v) in w.liquids.iter_mut().zip(&grid.water.parts) {
+                let columns = Arc::make_mut(&mut l.columns);
+                if v.iter().any(|d| *d > 0.) {
+                    columns.insert(site.id.clone(), pack(v.iter().copied()));
+                } else {
+                    columns.remove(&site.id);
+                }
+            }
+        }
         for cz in 0..grid.chunks_z {
             for cx in 0..grid.chunks_x {
                 if grid.changed[cz * grid.chunks_x + cx] {
                     site.chunks
                         .insert(format!("{cx},{cz}"), encode_chunk(grid, cx, cz));
                 }
-                if grid.water.changed.get(cz * grid.chunks_x + cx) == Some(&true) {
+                if !grid.water.parts.is_empty()
+                    || grid.water.changed.get(cz * grid.chunks_x + cx) == Some(&true)
+                {
                     let key = format!("{cx},{cz}");
                     match water::encode(grid, cx, cz) {
                         Some(data) => site.water.insert(key, data),

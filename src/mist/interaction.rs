@@ -70,8 +70,42 @@ impl State {
             sequence: self.sequence,
         })
     }
-    pub fn restore(&mut self, saved: Option<Saved>, doc: &Document) -> Result<()> {
+    /// One index space for live events, restored contacts and program reactions.
+    /// Authored gas slots keep their indices even when the gas is disabled.
+    pub fn prepare_contacts(&mut self, scene: &crate::model::Scene) {
+        self.names.clear();
+        self.tags.clear();
+        let mut register = |id: &str, kind: &str, tags: &[String]| {
+            let mut tags = tags.to_vec();
+            tags.extend([id.to_owned(), kind.to_owned()]);
+            self.names.push(id.to_owned());
+            self.tags.push(tags);
+        };
+        for z in &scene.mist.zones {
+            register(&z.id, "gas", &z.tags);
+        }
+        if let Some(w) = scene
+            .earthwork
+            .simulated_water()
+            .filter(|w| !w.liquids.is_empty())
+        {
+            for l in &w.liquids {
+                register(&l.id, "liquid", &l.tags);
+            }
+            register(&w.medium.id, "liquid", &w.medium.tags);
+        }
+    }
+
+    pub fn restore(
+        &mut self,
+        saved: Option<Saved>,
+        scene: &crate::model::Scene,
+        tick: u64,
+    ) -> Result<()> {
         if let Some(s) = &saved {
+            let doc = &scene.mist;
+            self.prepare_contacts(scene);
+            self.tick = tick;
             let expected = doc
                 .zones
                 .iter()
@@ -79,7 +113,7 @@ impl State {
                 .filter(|(_, z)| doc.enabled && z.enabled && z.dense.is_some())
                 .map(|(i, _)| i);
             if !expected.eq(s.layers.iter().map(|v| v.0))
-                || s.inside.values().flatten().any(|&i| i >= doc.zones.len())
+                || s.inside.values().flatten().any(|&i| i >= self.names.len())
             {
                 return Err(invalid("Fluid save does not match its sources"));
             }

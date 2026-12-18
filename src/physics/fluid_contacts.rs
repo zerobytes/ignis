@@ -39,7 +39,12 @@ impl Simulation {
             && doc.zones.iter().any(|z| {
                 z.enabled && (doc.interactions || z.dense.is_some() || !z.tags.is_empty())
             });
-        if !gas {
+        let water = self
+            .earthwork
+            .document
+            .simulated_water()
+            .filter(|w| !w.liquids.is_empty());
+        if !gas && water.is_none() {
             return;
         }
         let environment = self.planet.as_ref().and_then(|w| w.environment.as_ref());
@@ -66,13 +71,15 @@ impl Simulation {
         let first = !state.initialized;
         if first {
             state.initialized = true;
+            if state.saved.is_none() {
+                state.prepare_contacts(&self.scene);
+            }
             let mut slot = 0;
             for (i, z) in doc.zones.iter().enumerate() {
-                let mut tags = z.tags.clone();
-                tags.extend([z.id.clone(), "gas".into()]);
-                state.tags.push(tags);
-                state.names.push(z.id.clone());
-                if z.enabled && z.bank.is_some() && mist::sources::activity(z, &doc.automatic) > 0.
+                if gas
+                    && z.enabled
+                    && z.bank.is_some()
+                    && mist::sources::activity(z, &doc.automatic) > 0.
                 {
                     if z.dense.is_some() {
                         state.gas.push(Layer::new(i, slot, z, state.saved.as_ref()));
@@ -87,7 +94,7 @@ impl Simulation {
         let environment = environment
             .map(std::sync::Arc::downgrade)
             .unwrap_or_default();
-        if first || !state.environment.ptr_eq(&environment) {
+        if gas && (first || !state.environment.ptr_eq(&environment)) {
             state.environment = environment;
             state.terrain = mist::transport::surfaces(
                 doc,
@@ -106,7 +113,7 @@ impl Simulation {
             self.scene.earthwork.weather.as_ref(),
             self.tick,
         ));
-        if self.tick % 3 == 0 || state.picture.tick == 0 {
+        if gas && (self.tick % 3 == 0 || state.picture.tick == 0) {
             state.picture.tick = self.tick;
             if self.tick % 3 == 0 {
                 Layer::share_pressure(&mut state.gas, doc);
@@ -135,7 +142,7 @@ impl Simulation {
         let mut now = BTreeMap::new();
         let mut instances = BTreeMap::new();
         let mut paths = BTreeMap::new();
-        if !placed.is_empty() {
+        if gas && !placed.is_empty() {
             for (i, z) in doc
                 .zones
                 .iter()
@@ -154,11 +161,11 @@ impl Simulation {
                 }
             }
         }
-        for b in placed.iter() {
+        for (b, local) in placed.iter().zip(&bodies) {
             let mut ids = Vec::new();
             let mut slot = 0;
             for (i, z) in doc.zones.iter().enumerate() {
-                if !z.enabled || mist::sources::activity(z, &doc.automatic) <= 0. {
+                if !gas || !z.enabled || mist::sources::activity(z, &doc.automatic) <= 0. {
                     continue;
                 }
                 let bank_slot = slot;
@@ -225,6 +232,46 @@ impl Simulation {
                         }
                         _ => {}
                     }
+                }
+            }
+            if let Some(w) = water.filter(|_| self.earthwork.halted.is_none()) {
+                for grid in &self.earthwork.grids {
+                    let Some(c) = grid.column_at(local.center.x, local.center.z) else {
+                        continue;
+                    };
+                    let depth = grid.water.depth[c];
+                    let bottom = grid.column_top(c);
+                    let top = bottom + depth + grid.water.exclusion(c);
+                    if depth <= crate::earthwork::water::WET
+                        || local.foot() > top
+                        || local.center.y + local.half.y < bottom
+                    {
+                        continue;
+                    }
+                    let film: f32 = grid
+                        .water
+                        .parts
+                        .iter()
+                        .zip(&w.liquids)
+                        .filter(|(_, l)| l.film)
+                        .map(|(v, _)| v[c])
+                        .sum();
+                    for (j, (part, l)) in grid.water.parts.iter().zip(&w.liquids).enumerate() {
+                        if part[c] / depth >= l.threshold
+                            && (if l.film {
+                                local.center.y + local.half.y > top - film
+                            } else {
+                                local.foot() < top - film
+                            })
+                        {
+                            ids.push(doc.zones.len() + j);
+                        }
+                    }
+                    let carrier = depth - grid.water.parts.iter().map(|p| p[c]).sum::<f32>();
+                    if carrier > 1e-6 && local.foot() < top - film {
+                        ids.push(doc.zones.len() + w.liquids.len());
+                    }
+                    break;
                 }
             }
             if !ids.is_empty() {

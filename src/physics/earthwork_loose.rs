@@ -277,7 +277,7 @@ impl Simulation {
                 if !held && f & (l::TOUCHED_GROUND | l::IN_WATER) != 0 {
                     let velocity = incoming.map_or(g.v[i], |v| v[i]);
                     let grid = &mut grids[site];
-                    let amount = e::water::pour(grid, p.x, p.z, 0., volume);
+                    let amount = e::water::pour_mix(grid, p.x, p.z, 0., volume, g.parcel(i));
                     water_back += amount;
                     if let Some(c) = grid.column_at(p.x, p.z) {
                         e::water::impact(grid, c, velocity, amount);
@@ -311,7 +311,8 @@ impl Simulation {
                 *gone = grids[site].deposit(p.x, p.z, g.kind[i] as u8, volume, g.moisture[i]);
                 // The water in its pores runs out where it lands.
                 if *gone && g.pore[i] > 0. && has_water {
-                    water_back += e::water::pour(&mut grids[site], p.x, p.z, 0., g.pore[i]);
+                    water_back +=
+                        e::water::pour_mix(&mut grids[site], p.x, p.z, 0., g.pore[i], g.parcel(i));
                 }
             }
         }
@@ -595,6 +596,7 @@ impl Simulation {
                 }
                 total += v;
                 let wet = grid.moisture[index];
+                let fractions = grid.water.fractions(index);
                 let water = grid.take_water(index, v * wet * settings.pore_water);
                 for (m, &amount) in cut[..state.load.len()].iter().enumerate() {
                     if amount <= 0. {
@@ -602,7 +604,13 @@ impl Simulation {
                     }
                     state.load[m] += amount;
                     state.wet[m].moisture_volume += wet * amount;
-                    state.wet[m].pore += water * (amount / v);
+                    let pore = water * (amount / v);
+                    state.wet[m].pore += pore;
+                    if pore > 0. {
+                        for (part, f) in state.wet[m].liquids.iter_mut().zip(fractions) {
+                            *part += pore * f;
+                        }
+                    }
                     work += e::resistance_pa(&document.materials[m]) * amount;
                 }
             }
@@ -620,6 +628,10 @@ impl Simulation {
                     let pore = wet.pore * fraction;
                     wet.moisture_volume *= 1. - fraction;
                     wet.pore -= pore;
+                    let parcel = wet.liquids.map(|v| v * fraction);
+                    for (held, taken) in wet.liquids.iter_mut().zip(parcel) {
+                        *held -= taken;
+                    }
                     state.load[m] -= volume;
                     for w in water {
                         if !displaced[w] {
@@ -635,6 +647,7 @@ impl Simulation {
                         None => Vec3::ZERO,
                     };
                     self.earthwork.grains.push(p, v, m as u16, moisture, pore);
+                    self.earthwork.grains.carry_liquids(parcel);
                     if let Some((a, b, _, _)) = edge {
                         let t = ((p - a).dot(b - a) / (b - a).length_squared()).clamp(0., 1.);
                         *self.earthwork.grains.entry.last_mut().unwrap() = a.lerp(b, t) - p;
@@ -671,7 +684,7 @@ impl Simulation {
                 let grid = &mut self.earthwork.grids[site];
                 for (i, _) in displaced.iter().enumerate().filter(|d| *d.1) {
                     let p = self.earthwork.grains.x[i];
-                    e::water::pour(grid, p.x, p.z, 0., volume);
+                    e::water::pour_mix(grid, p.x, p.z, 0., volume, self.earthwork.grains.parcel(i));
                 }
                 self.earthwork.grains.remove(&displaced);
                 self.earthwork.loose_water_returned +=
@@ -714,8 +727,12 @@ impl Simulation {
             let Some(index) = grid.column_at(p.x, p.z) else {
                 continue;
             };
+            let fractions = grid.water.fractions(index);
             if grid.take_water_grain(index, volume) {
                 self.earthwork.grains.push(p, Vec3::ZERO, l::WATER, 1., 0.);
+                self.earthwork
+                    .grains
+                    .carry_liquids(fractions.map(|f| f * volume));
                 spawned += 1;
             }
         }

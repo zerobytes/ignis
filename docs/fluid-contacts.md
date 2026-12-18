@@ -122,8 +122,12 @@ The existing program reactions `entered_medium` and `left_medium` accept
 medium tags. For example, use `{"kind":"entered_medium","tags":["cold"]}`
 when configuring an automatic reaction. A tagged gas zone or a dense layer
 enables contact tracking even without the local wake. A gas carries its ID, `gas` and
-its authored tags. Use unique IDs for unambiguous filtering. Earthwork
-water keeps its own existing medium detection.
+its authored tags. Use unique IDs for unambiguous filtering. Plain Earthwork
+water keeps its own medium detection. With [liquid mixtures](earthwork.md#liquid-mixtures),
+the carrier and each component emit contacts through this stream, even with
+mist disabled. Each has its ID, `liquid` and its own tags. The body centre
+selects a column. Its vertical extent determines contact with the surface
+film and the bulk below it. A component must also reach its fraction threshold.
 
 The MCP command below reads active contacts, the most recent body samples,
 a bounded event history and the partial depths of each current at supplied wind-frame

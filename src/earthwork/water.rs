@@ -16,8 +16,10 @@ const MESH_STEP: f32 = 4e-3;
 pub const MAX_SOURCES: usize = 16;
 pub const HYDRAULICS_VERSION: u32 = 163;
 mod hydraulics;
+pub(crate) mod mix;
 pub(crate) use hydraulics::displace;
 pub use hydraulics::{Axis, Displacer, discharge, rates};
+pub use mix::Liquid;
 fn disabled(b: &bool) -> bool {
     !*b
 }
@@ -25,6 +27,9 @@ fn disabled(b: &bool) -> bool {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Water {
+    /// Transported components of the total simulated depth.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub liquids: Vec<Liquid>,
     /// Draw the authored water surface once, without a simulated medium.
     #[serde(default, skip_serializing_if = "disabled")]
     pub visual_only: bool,
@@ -139,6 +144,9 @@ impl Default for Medium {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Source {
+    /// Positive sources can inject a named component. Drains take the mixture.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub liquid: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub site: Option<String>,
     /// Centre of the disc (x, z) the water falls on.
@@ -175,6 +183,21 @@ impl Water {
         self.visual_only || self.metering || !self.displacers.is_empty()
     }
     pub fn validate(&self, sites: &[Site]) -> Result<()> {
+        if self.liquids.len() > mix::MAX_LIQUIDS
+            || self.liquids.iter().enumerate().any(|(i, l)| {
+                !l.valid(sites)
+                    || l.id == self.medium.id
+                    || self.liquids[..i].iter().any(|a| a.id == l.id)
+                    || (l.film && l.density >= self.medium.density)
+            })
+        {
+            return Err(invalid(
+                "Water supports up to 8 unique liquids. A floating film must be lighter than its carrier",
+            ));
+        }
+        if self.visual_only && !self.liquids.is_empty() {
+            return Err(invalid("Liquid mixtures require simulated water"));
+        }
         if self.visual_only
             && (self.metering
                 || self.erosion.is_some()
@@ -234,6 +257,14 @@ impl Water {
             return Err(invalid("Water holds at most 16 sources"));
         }
         for s in &self.sources {
+            if s.liquid
+                .as_ref()
+                .is_some_and(|id| s.rate <= 0. || !self.liquids.iter().any(|l| l.id == *id))
+            {
+                return Err(invalid(
+                    "A named source requires a declared liquid and a positive rate",
+                ));
+            }
             if !s.centre.iter().all(|v| v.is_finite())
                 || !(0.05..=200.).contains(&s.radius)
                 || !(-1000. ..=1000.).contains(&s.rate)
@@ -255,6 +286,10 @@ impl Water {
 /// Water state of one site.
 #[derive(Debug, Clone, Default)]
 pub struct Field {
+    pub(crate) ids: Vec<String>,
+    pub(crate) parts: Vec<Vec<f32>>,
+    carrier: Vec<f32>,
+    buffer: Vec<f32>,
     pub depth: Vec<f32>,
     pub(crate) excluded: Vec<f32>,
     pub(crate) balance: Option<hydraulics::Balance>,
@@ -301,7 +336,7 @@ impl Field {
         chunks: usize,
         w: &Water,
     ) -> Result<Self> {
-        Self::allocate(
+        let mut f = Self::allocate(
             site,
             nx,
             nz,
@@ -309,7 +344,17 @@ impl Field {
             !w.visual_only,
             w.erosion.is_some(),
             !w.displacers.is_empty(),
-        )
+        )?;
+        if !w.liquids.is_empty() {
+            f.ids = w.liquids.iter().map(|l| l.id.clone()).collect();
+            f.load_liquids(
+                &w.liquids
+                    .iter()
+                    .map(|l| l.columns.get(&site.id).map(String::as_str))
+                    .collect::<Vec<_>>(),
+            )?;
+        }
+        Ok(f)
     }
 
     fn allocate(
@@ -378,6 +423,37 @@ pub(super) fn touch(grid: &mut Grid, index: usize) {
 /// Adds `volume` m³ evenly over the columns within `radius` of (x, z);
 /// a negative volume drains up to what is there. Returns the volume moved.
 pub fn pour(grid: &mut Grid, x: f32, z: f32, radius: f32, volume: f32) -> f32 {
+    pour_mix(grid, x, z, radius, volume, &[])
+}
+
+pub(crate) fn pour_named(
+    grid: &mut Grid,
+    x: f32,
+    z: f32,
+    radius: f32,
+    volume: f32,
+    id: Option<&str>,
+) -> f32 {
+    let Some(id) = id else {
+        return pour(grid, x, z, radius, volume);
+    };
+    let Some(part) = grid.water.ids.iter().position(|v| v == id) else {
+        return 0.;
+    };
+    let mut parcel = [0.; mix::MAX_LIQUIDS];
+    parcel[part] = volume;
+    pour_mix(grid, x, z, radius, volume, &parcel)
+}
+
+/// Component amounts are m³ in the same order as Water::liquids.
+pub(crate) fn pour_mix(
+    grid: &mut Grid,
+    x: f32,
+    z: f32,
+    radius: f32,
+    volume: f32,
+    components: &[f32],
+) -> f32 {
     if grid.water.flux.is_empty() {
         return 0.;
     }
@@ -408,6 +484,13 @@ pub fn pour(grid: &mut Grid, x: f32, z: f32, radius: f32, volume: f32) -> f32 {
     for &c in &cells {
         let before = grid.water.depth[c];
         let after = (before + each).max(0.);
+        if after < before {
+            grid.water.retain_fraction(c, after / before);
+        } else if after > before && !components.is_empty() {
+            for (layer, amount) in grid.water.parts.iter_mut().zip(components) {
+                layer[c] += (after - before) * (amount / volume);
+            }
+        }
         grid.water.depth[c] = after;
         moved += (after - before) * area;
         touch(grid, c);
@@ -446,6 +529,7 @@ pub fn drain(grid: &mut Grid, shape: &Shape) -> f32 {
             let cut = ((high - ground).min(before) - (low - ground).max(0.)).max(0.);
             let after = before - cut;
             if after < before {
+                grid.water.retain_fraction(c, after / before);
                 grid.water.depth[c] = after;
                 removed += (before - after) * area;
                 touch(grid, c);
@@ -523,6 +607,7 @@ pub fn step(grid: &mut Grid, params: &Water, materials: &[super::Material], dt: 
         {
             let depth = &grid.water.depth;
             let (heights, spans) = (&heights, &spans);
+            let parts = &grid.water.parts;
             let flux_pass = |k0: usize, rows: &mut [[f32; 4]]| {
                 for (r, row) in rows.chunks_mut(nx).enumerate() {
                     let k = k0 + r;
@@ -544,6 +629,17 @@ pub fn step(grid: &mut Grid, params: &Water, materials: &[super::Material], dt: 
                                 (k > 0).then(|| c - nx),
                             ];
                             let mut f = *slot;
+                            let damping = if parts.is_empty() {
+                                damping
+                            } else {
+                                let viscosity = 1.
+                                    + parts
+                                        .iter()
+                                        .zip(&params.liquids)
+                                        .map(|(p, l)| p[c] / d * (l.viscosity - 1.))
+                                        .sum::<f32>();
+                                damping.powf(viscosity.max(0.05))
+                            };
                             for (face, n) in around.into_iter().enumerate() {
                                 let other = match n {
                                     Some(n) => Some(heights[n] + depth[n]),
@@ -577,6 +673,9 @@ pub fn step(grid: &mut Grid, params: &Water, materials: &[super::Material], dt: 
             } else {
                 flux_pass(0, &mut grid.water.flux);
             }
+        }
+        if !grid.water.parts.is_empty() {
+            mix::advance(grid, params, h, &ranges);
         }
         // Depth: what flows in minus what flows out.
         let flux = &grid.water.flux;
@@ -630,6 +729,22 @@ pub fn step(grid: &mut Grid, params: &Water, materials: &[super::Material], dt: 
                     rate += f64::from(flux[x][3]) + f64::from(flux[(nz - 1) * nx + x][2]);
                 }
                 balance.boundary_m3 += rate * f64::from(h);
+            }
+        }
+        if !grid.water.parts.is_empty() {
+            for &(x0, x1, z0, z1) in &ranges {
+                for z in z0..z1 {
+                    for x in x0..x1 {
+                        let c = x + z * nx;
+                        let d = grid.water.depth[c];
+                        let total = grid.water.parts.iter().map(|v| v[c]).sum::<f32>();
+                        if total > d {
+                            for v in &mut grid.water.parts {
+                                v[c] *= d / total;
+                            }
+                        }
+                    }
+                }
             }
         }
         grid.water.cells = cells;
@@ -861,6 +976,8 @@ fn erode(
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct FieldState {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    components: Vec<(String, String)>,
     /// "cx,cz" → depth, flux (4 per column), sediment, sediment material
     /// and wear, each base64.
     chunks: std::collections::BTreeMap<String, [String; 5]>,
@@ -918,6 +1035,12 @@ pub fn state(grid: &Grid) -> FieldState {
             .collect()
     };
     FieldState {
+        components: w
+            .ids
+            .iter()
+            .cloned()
+            .zip(w.parts.iter().map(|v| super::pack(v.iter().copied())))
+            .collect(),
         chunks,
         excluded: (!w.excluded.is_empty()).then(|| super::pack(w.excluded.iter().copied())),
         wet: flags(&w.wet),
@@ -1003,6 +1126,18 @@ pub fn restore(grid: &mut Grid, state: FieldState, materials: usize) -> Result<(
                 return Err(invalid("Sediment requires erosion"));
             }
         }
+    }
+    if !state.components.iter().map(|(id, _)| id).eq(w.ids.iter()) {
+        return Err(invalid("Water component identities changed"));
+    }
+    if !w.ids.is_empty() {
+        w.load_liquids(
+            &state
+                .components
+                .iter()
+                .map(|(_, s)| Some(s.as_str()))
+                .collect::<Vec<_>>(),
+        )?;
     }
     w.wet.fill(false);
     w.changed.fill(false);
@@ -1114,6 +1249,11 @@ pub fn chunk_vertices(
             let colour = shallow.lerp(deep, 1. - (-d / params.clarity_m).exp());
             let coverage =
                 params.opacity + (1. - params.opacity) * (1. - (-d / params.clarity_m).exp());
+            let (colour, coverage) = if w.parts.is_empty() {
+                (colour, coverage)
+            } else {
+                w.tint(c, params, colour, coverage)
+            };
             for t in [0, 2, 1, 0, 3, 2] {
                 let mut v = super::vertex(p[t], normal.to_array(), colour.to_array());
                 v.material_projection_weights = [coverage, 0., 0.];

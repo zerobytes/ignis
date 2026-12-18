@@ -212,7 +212,7 @@ impl Simulation {
         out.set_wind_history(std::sync::Arc::new(data.wind_history), 0)?;
         out.restore_wind_emitters(data.wind_emitters)?;
         out.restore_layers(data.layers)?;
-        out.fluids.restore(data.fluids, &author.mist)?;
+        out.fluids.restore(data.fluids, author, out.tick)?;
         out.restore_earthwork(data.earthwork)?;
         out.ground_motors.clear();
         for (i, e) in out.scene.entities.iter().enumerate() {

@@ -156,6 +156,10 @@ pub struct Grains {
     /// when the grain was cut; given back when it settles).
     #[serde(default)]
     pub pore: Vec<f32>,
+    /// Cubic metres of each liquid carried by water grains and wet soil.
+    /// Absent until the first grain carrying an additive is picked up.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) liquids: Vec<[f32; super::water::mix::MAX_LIQUIDS]>,
     /// Ticks spent resting on the ground.
     pub rest: Vec<u16>,
     /// What each touched last tick (`TOUCHED_*`, `IN_WATER`).
@@ -178,10 +182,24 @@ impl Grains {
         self.kind.push(kind);
         self.moisture.push(moisture);
         self.pore.push(pore);
+        if !self.liquids.is_empty() {
+            self.liquids.push(Default::default());
+        }
         self.rest.push(0);
         self.flags.push(0);
         self.spawned_total += 1;
     }
+    pub(crate) fn carry_liquids(&mut self, contents: [f32; super::water::mix::MAX_LIQUIDS]) {
+        if contents.iter().any(|v| *v > 0.) {
+            self.liquids.resize(self.x.len(), Default::default());
+            *self.liquids.last_mut().unwrap() = contents;
+        }
+    }
+
+    pub(crate) fn parcel(&self, i: usize) -> &[f32] {
+        self.liquids.get(i).map_or(&[], |v| v.as_slice())
+    }
+
     /// Whether every per-grain list has one entry per grain (a saved set
     /// from before `pore` gets none carried).
     pub fn fit(&mut self) -> bool {
@@ -190,7 +208,8 @@ impl Grains {
         if self.pore.is_empty() {
             self.pore.resize(n, 0.);
         }
-        self.pore.len() == n
+        (self.liquids.is_empty() || self.liquids.len() == n)
+            && self.pore.len() == n
             && self.pore.iter().all(|p| p.is_finite() && *p >= 0.)
             && [
                 self.v.len(),
@@ -206,6 +225,14 @@ impl Grains {
     pub(crate) fn fits_document(&mut self, document: &super::Document) -> bool {
         self.len() <= document.loose.map_or(0, |s| s.capacity as usize)
             && self.fit()
+            && self.liquids.iter().enumerate().all(|(i, parts)| {
+                let volume = if self.kind[i] == WATER {
+                    document.loose.map_or(0., |s| s.grain_volume())
+                } else {
+                    self.pore[i]
+                };
+                super::water::mix::valid_parcel(parts, volume, document)
+            })
             && self
                 .kind
                 .iter()
@@ -224,6 +251,9 @@ impl Grains {
             self.kind[k] = self.kind[i];
             self.moisture[k] = self.moisture[i];
             self.pore[k] = self.pore[i];
+            if !self.liquids.is_empty() {
+                self.liquids[k] = self.liquids[i];
+            }
             self.rest[k] = self.rest[i];
             self.flags[k] = self.flags[i];
             k += 1;
@@ -234,6 +264,7 @@ impl Grains {
         self.kind.truncate(k);
         self.moisture.truncate(k);
         self.pore.truncate(k);
+        self.liquids.truncate(k);
         self.rest.truncate(k);
         self.flags.truncate(k);
     }
