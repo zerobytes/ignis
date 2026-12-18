@@ -10,6 +10,7 @@ use crate::{
     model::*,
     noise::{MAX_NOISES, MAX_NOISES_PER_TICK, Noise, NoiseOrigin},
     physics::{Input, Simulation},
+    plants::authoring as plant_authoring,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -1648,35 +1649,9 @@ impl Engine {
                     }
                 }
                 SceneEdit::Plant { edit } => {
-                    // A recipe can change both derived assets, including when it
-                    // removes the dependency before a later component edit.
-                    for connection in &scene.plants.connections {
-                        for name in [&connection.parent_instance, &connection.child_instance] {
-                            if let Some(instance) =
-                                scene.meshes.instances.iter().find(|i| &i.id == name)
-                            {
-                                changed_meshes.insert(instance.asset.clone());
-                            }
-                        }
-                    }
-                    if let crate::plants::Edit::PutConnection { connection } = &edit {
-                        for name in [&connection.parent_instance, &connection.child_instance] {
-                            if let Some(instance) =
-                                scene.meshes.instances.iter().find(|i| &i.id == name)
-                            {
-                                changed_meshes.insert(instance.asset.clone());
-                            }
-                        }
-                    }
-                    if let crate::plants::Edit::Put { definition, .. }
-                    | crate::plants::Edit::AdoptTrajectory { definition, .. } = &edit
-                    {
-                        changed_meshes.insert(definition.id.clone());
-                    }
-                    if let crate::plants::Edit::SetAssembly { id, .. } = &edit {
-                        changed_meshes.insert(id.clone());
-                    }
-                    scene.plants.apply(edit, &mut scene.meshes)?;
+                    scene
+                        .plants
+                        .stage_edit(edit, &mut scene.meshes, &mut changed_meshes)?;
                 }
                 SceneEdit::Upsert { entity } => {
                     if entity.density.is_some() {
@@ -3796,31 +3771,16 @@ impl Engine {
             Command::EditPlant { edit } => {
                 self.apply_edits(std::iter::once(SceneEdit::Plant { edit }))?
             }
-            Command::PreviewPlant { edit } => {
-                let mut scene = self.scene.clone();
-                scene.plants.apply(edit, &mut scene.meshes)?;
-                scene.plants.rebuild_connections(&mut scene.meshes)?;
-                scene.validate()?;
-                return Ok(json!({"plants":scene.plants,"assets":scene.meshes.assets}));
-            }
-            Command::InspectPlants => {
-                return Ok(
-                    json!({"plants":self.scene.plants.entries.iter().map(|e|&e.definition).collect::<Vec<_>>()}),
-                );
-            }
+            Command::PreviewPlant { edit } => return plant_authoring::preview(&self.scene, edit),
+            Command::InspectPlants => return Ok(plant_authoring::definitions(&self.scene.plants)),
             Command::InspectPlant { id } => {
-                let entry = self.scene.plants.entry(&id)?;
-                let evaluated = entry.evaluate()?;
-                return Ok(json!({"plant":entry,"report":evaluated.report}));
+                return plant_authoring::inspect(&self.scene.plants, &id);
             }
             Command::InspectPlantSampling { id } => {
-                let entry = self.scene.plants.entry(&id)?;
-                return Ok(json!({"id":id,"revision":self.revision,
-                    "sampling":entry.definition.sample()?}));
+                return plant_authoring::sampling(&self.scene.plants, &id, self.revision);
             }
             Command::InspectPlantConnections => {
-                return Ok(json!({"connections":self.scene.plants.connections,
-                    "reports":self.scene.plants.connection_reports(&self.scene.meshes)?}));
+                return plant_authoring::connections(&self.scene.plants, &self.scene.meshes);
             }
             Command::EditMesh { edit } => {
                 if matches!(&edit, crate::meshes::Edit::ModelSelection { .. }) {

@@ -11,6 +11,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 mod assembly;
+pub(crate) mod authoring;
 mod connection;
 mod graft;
 mod material;
@@ -285,7 +286,40 @@ impl Document {
         }
         Ok(())
     }
-    pub(crate) fn apply(&mut self, edit: Edit, assets: &mut meshes::Document) -> Result<()> {
+    /// Stage one edit on a candidate scene. A later component edit in the same
+    /// batch must not use a topology reference from before this change.
+    pub(crate) fn stage_edit(
+        &mut self,
+        edit: Edit,
+        assets: &mut meshes::Document,
+        changed: &mut std::collections::BTreeSet<String>,
+    ) -> Result<()> {
+        // Capture both ends before replacing or removing a connection. The
+        // batch may also introduce endpoints absent from the old document.
+        let proposed = match &edit {
+            Edit::PutConnection { connection } => Some(connection.as_ref()),
+            _ => None,
+        };
+        for connection in self.connections.iter().chain(proposed) {
+            for name in [&connection.parent_instance, &connection.child_instance] {
+                if let Some(instance) = assets.instances.iter().find(|i| &i.id == name) {
+                    changed.insert(instance.asset.clone());
+                }
+            }
+        }
+        match &edit {
+            Edit::Put { definition, .. } | Edit::AdoptTrajectory { definition, .. } => {
+                changed.insert(definition.id.clone());
+            }
+            Edit::SetAssembly { id, .. } => {
+                changed.insert(id.clone());
+            }
+            Edit::PutConnection { .. } | Edit::RemoveConnection { .. } | Edit::Detach { .. } => {}
+        }
+        self.apply(edit, assets)
+    }
+
+    fn apply(&mut self, edit: Edit, assets: &mut meshes::Document) -> Result<()> {
         match edit {
             Edit::Put {
                 definition,
