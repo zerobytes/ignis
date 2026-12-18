@@ -1,12 +1,9 @@
-//! Sole bridge between the anatomy compiler and the general Ignis mesh API.
+//! Anatomy compilation and publication through the general Ignis mesh API.
 use super::*;
 use crate::{
-    engine::{Engine, SceneEdit},
+    engine::Engine,
     extensions::{self, CommandKind, Registry},
-    meshes::{
-        self, Asset, Bone, Clip, Edit, Geometry, Instance, Keyframe, Playback, Rig, Shading, Track,
-        Weight,
-    },
+    meshes::{self, Asset, Bone, Clip, Geometry, Keyframe, Rig, Shading, Track, Weight},
 };
 use glam::Quat;
 use serde_json::{Value, json};
@@ -49,12 +46,16 @@ impl CommandKind for Templates {
     }
 }
 
-#[derive(Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub(super) struct Publish {
-    /// New asset and instance identifier. Existing names are protected.
-    pub(super) id: String,
-    pub(super) expected_revision: u64,
+pub(super) use crate::meshes::publication::{Publish, publish_tinted};
+pub(super) fn prepare<'a>(
+    engine: &Engine,
+    publish: &'a Option<Publish>,
+    position: [f32; 3],
+) -> Result<&'a str> {
+    crate::meshes::publication::prepare(engine, publish, position)?;
+    Ok(publish
+        .as_ref()
+        .map_or("anatomy_preview", |p| p.id.as_str()))
 }
 
 #[derive(Deserialize, JsonSchema, Clone, Copy)]
@@ -144,86 +145,12 @@ impl CommandKind for Compile {
     }
 }
 
-pub(super) fn prepare<'a>(
-    engine: &Engine,
-    publish: &'a Option<Publish>,
-    position: [f32; 3],
-) -> Result<&'a str> {
-    let id = if let Some(p) = publish {
-        engine.guard(Some(p.expected_revision))?;
-        if engine.playing || engine.planet_active() {
-            return Err(invalid("Pause an ordinary scene to publish anatomy"));
-        }
-        let doc = &engine.scene.meshes;
-        if doc.assets.iter().any(|a| a.id == p.id) || doc.instances.iter().any(|a| a.id == p.id) {
-            return Err(invalid("Choose a new anatomy asset and instance id"));
-        }
-        p.id.as_str()
-    } else {
-        "anatomy_preview"
-    };
-    let origin = Vec3::from(position);
-    if !origin.is_finite() || origin.abs().max_element() > 9990. {
-        return Err(invalid("Invalid anatomy origin"));
-    }
-    Ok(id)
-}
-
 pub(super) fn publish_assets(
     engine: &mut Engine,
     assets: Vec<Asset>,
     position: [f32; 3],
 ) -> Result<()> {
     publish_tinted(engine, assets, position, [0.89, 0.76, 0.57])
-}
-
-pub(super) fn publish_tinted(
-    engine: &mut Engine,
-    assets: Vec<Asset>,
-    position: [f32; 3],
-    tint: [f32; 3],
-) -> Result<()> {
-    let mut edits = Vec::new();
-    let parent = assets[0].id.clone();
-    for (index, asset) in assets.into_iter().enumerate() {
-        let doc = &engine.scene.meshes;
-        if doc.assets.iter().any(|a| a.id == asset.id)
-            || doc.instances.iter().any(|i| i.id == asset.id)
-        {
-            return Err(invalid(format!(
-                "Asset or instance already exists: {}",
-                asset.id
-            )));
-        }
-        let instance = Instance {
-            id: asset.id.clone(),
-            asset: asset.id.clone(),
-            position: if index == 0 { position } else { [0.; 3] },
-            rotation: Quat::IDENTITY.into(),
-            scale: 1.,
-            color: if index == 0 && asset.material.procedural.is_none() {
-                tint
-            } else {
-                [1.; 3]
-            },
-            attachment: (index != 0).then(|| meshes::Attachment {
-                parent: parent.clone(),
-                bone: None,
-            }),
-            playback: asset.clips.first().map(|clip| Playback {
-                clip: clip.id.clone(),
-                offset_ticks: 0,
-                looping: false,
-            }),
-        };
-        edits.push(SceneEdit::Mesh {
-            edit: Edit::PutAsset { asset },
-        });
-        edits.push(SceneEdit::Mesh {
-            edit: Edit::PutInstance { instance },
-        });
-    }
-    engine.apply_edits(edits.into_iter())
 }
 
 impl Body {

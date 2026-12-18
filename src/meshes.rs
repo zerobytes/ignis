@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, sync::Arc};
 mod attachments;
 pub(crate) mod authoring;
+pub(crate) mod publication;
 #[path = "meshes_wind.rs"]
 mod wind;
 pub(crate) use wind::RigidPose;

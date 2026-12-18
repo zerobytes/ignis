@@ -76,12 +76,12 @@ impl Slider {
         Ok(())
     }
     /// Include the projected inverse mass in the same normal solve as the
-    /// face. If a stop is hit, only the remaining gap moves the tissue.
+    /// face. If a stop is hit, only the remaining gap moves the solid.
     pub fn resolve(&mut self, normal: V, depth: f64, face_w: f64) -> Result<f64> {
         let a = normal.dot(self.axis);
         let w = face_w + a * a / self.mass;
         if w < 1e-12 {
-            return Err(invalid("Press blocked against fixed tissue"));
+            return Err(invalid("Press blocked against fixed solid"));
         }
         let lambda = depth / w;
         let target = self.travel - a * lambda / self.mass;
@@ -110,7 +110,7 @@ impl Slider {
 }
 
 /// One rigid track under the same scene edit and playback clock as the sample.
-pub(super) fn asset(parent: &str, radius: f64, centers: &[V]) -> Result<Asset> {
+pub(super) fn asset(parent: &str, clip_id: &str, radius: f64, centers: &[V]) -> Result<Asset> {
     let (vertices, triangles) = crate::rocks::icosphere(3);
     let weights = vec![
         Weight {
@@ -153,7 +153,7 @@ pub(super) fn asset(parent: &str, radius: f64, centers: &[V]) -> Result<Asset> {
             weights,
         })),
         clips: vec![Arc::new(Clip {
-            id: "tissue".into(),
+            id: clip_id.into(),
             duration_ticks: centers.len() as u32 - 1,
             tracks: vec![Track { bone: 0, keys }],
         })],

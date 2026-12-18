@@ -1,7 +1,7 @@
 //! Small posed solids. Coordinates are metres in the moving support frame.
 //! Positive rest tetrahedra supply lumped mass, bulk energy and the render boundary.
 use super::{
-    Phase,
+    Load, Material,
     contact::{Backing, Contact, Contacts},
 };
 use crate::model::{Result, invalid};
@@ -12,13 +12,13 @@ const SUBSTEPS: usize = 4;
 const H: f64 = 1. / (60 * SUBSTEPS) as f64;
 
 #[derive(Default)]
-pub(super) struct Domain {
+pub(crate) struct Domain {
     pub points: Vec<V>,
     pub fixed: BTreeSet<usize>,
     pub cells: Vec<[usize; 4]>,
     pub probe: usize,
-    pub fascia: BTreeSet<usize>,
-    pub reinforced: BTreeSet<usize>,
+    /// Scale compliance on edges whose endpoints both belong to this group.
+    pub layers: Vec<(std::ops::Range<usize>, f64)>,
     pub opposing: Vec<(usize, [usize; 3])>,
 }
 
@@ -47,16 +47,13 @@ struct Cell {
     lambda: f64,
 }
 
-pub(super) struct Solid {
+pub(crate) struct Solid {
     pub x: Vec<V>,
     pub rest: Vec<V>,
     pub probe: usize,
     pub faces: Vec<[u32; 3]>,
-    /// Effective support stiffness per unit mass in the posed frame (s^-2).
-    pub support: f64,
-    pub compression_gain: f64,
-    pub backing: Option<Backing>,
-    pub press: Option<super::press::Slider>,
+    pub(super) backing: Option<Backing>,
+    pub(super) press: Option<super::press::Slider>,
     pub mass: f64,
     pub volume: f64,
     cells: Vec<Cell>,
@@ -91,13 +88,12 @@ impl Solid {
             fixed,
             cells: indices,
             probe,
-            fascia,
-            reinforced,
+            layers,
             opposing,
         } = domain;
         let n = x.len();
-        if n > 256 || probe >= n || fixed.contains(&probe) {
-            return Err(invalid("Invalid tissue sample or probe"));
+        if n > crate::meshes::MAX_BONES || probe >= n || fixed.contains(&probe) {
+            return Err(invalid("Invalid solid sample or probe"));
         }
         let mut cells = Vec::new();
         let mut boundary = BTreeMap::new();
@@ -105,9 +101,12 @@ impl Solid {
         let mut masses = vec![0.; n];
         let mut total = 0.;
         for mut ids in indices {
+            if ids.iter().any(|&i| i >= n) {
+                return Err(invalid("Solid cell references a missing point"));
+            }
             let v = volume(ids.map(|i| x[i]));
             if !v.is_finite() || v.abs() < 1e-14 {
-                return Err(invalid("Degenerate tissue element in this pose"));
+                return Err(invalid("Degenerate solid element in this pose"));
             }
             if v < 0. {
                 ids.swap(1, 2);
@@ -129,9 +128,7 @@ impl Solid {
                 if let Some(other) = boundary.remove(&key) {
                     let [u, v, w]: [usize; 3] = other;
                     if [[u, v, w], [v, w, u], [w, u, v]].contains(&face) {
-                        return Err(invalid(
-                            "Folded tissue section. Choose another pose or bundle",
-                        ));
+                        return Err(invalid("Folded solid section. Check the rest geometry"));
                     }
                 } else {
                     boundary.insert(key, face);
@@ -142,6 +139,9 @@ impl Solid {
                 volume: v,
                 lambda: 0.,
             });
+        }
+        if masses.iter().any(|m| !m.is_finite() || *m <= 0.) {
+            return Err(invalid("Every solid point needs positive mass"));
         }
         let w = masses
             .iter()
@@ -154,13 +154,10 @@ impl Solid {
                 i,
                 j,
                 length: x[i].distance(x[j]),
-                compliance_scale: if fascia.contains(&i) && fascia.contains(&j) {
-                    0.12
-                } else if reinforced.contains(&i) && reinforced.contains(&j) {
-                    0.6
-                } else {
-                    1.
-                },
+                compliance_scale: layers
+                    .iter()
+                    .find(|(nodes, _)| nodes.contains(&i) && nodes.contains(&j))
+                    .map_or(1., |(_, scale)| *scale),
                 lambda: 0.,
             })
             .collect();
@@ -178,8 +175,6 @@ impl Solid {
                 .into_values()
                 .map(|face| face.map(|i| i as u32))
                 .collect(),
-            support: 0.,
-            compression_gain: 0.,
             backing: None,
             press: None,
             mass: total * density,
@@ -198,12 +193,11 @@ impl Solid {
         })
     }
 
-    pub fn advance(
+    pub(super) fn advance(
         &mut self,
-        phase: &Phase,
+        phase: &Load,
         gravity: V,
-        stiffness: f64,
-        damping: f64,
+        material: Material,
         recording: Recording<'_>,
     ) -> Result<Response> {
         let Recording {
@@ -228,7 +222,7 @@ impl Solid {
                     part[i] = center;
                     volume(part) >= 0.
                 }) {
-                    return Err(invalid("Sphere centre starts inside tissue"));
+                    return Err(invalid("Sphere centre starts inside solid"));
                 }
             }
         }
@@ -251,12 +245,10 @@ impl Solid {
         let mut peak = 0_f64;
         let force = V::from(phase.force_n);
         let accel = gravity - V::from(phase.support_m_s2);
-        let drag = (-damping * H).exp();
-        let alpha = 1. / (stiffness * H * H);
-        // Implicit elastic foundation represents support from the surrounding
-        // tissue omitted from an isolated sample. No cross-surface attachments.
-        let support = self.support * (1. + 5. * phase.activation + 0.2 * phase.pressure_kpa);
-        let retain = 1. / (1. + support * H * H);
+        let drag = (-material.damping * H).exp();
+        let alpha = 1. / (material.stiffness_n_m * H * H);
+        let retain = 1. / (1. + material.support_s2 * H * H);
+        let bulk = material.bulk_pa * H * H;
         let steps = phase.ticks as usize * SUBSTEPS;
         for step in 1..=steps {
             let sphere = if let Some(press) = self.press.as_mut() {
@@ -301,9 +293,9 @@ impl Solid {
                     let error = l - e.length;
                     // C = L0 (strain + gain * strain^3) in compression.
                     // Its derivative must scale both the mass term and the update.
-                    let (constraint, slope) = if self.compression_gain > 0. && error < 0. {
+                    let (constraint, slope) = if material.compression_gain > 0. && error < 0. {
                         let strain = error / e.length;
-                        let extra = self.compression_gain * strain * strain;
+                        let extra = material.compression_gain * strain * strain;
                         (error * (1. + extra), 1. + 3. * extra)
                     } else {
                         (error, 1.)
@@ -323,7 +315,7 @@ impl Solid {
                     let d = u.cross(v) / 6.;
                     let gradients = [-b - c_grad - d, b, c_grad, d];
                     // E_bulk = K (V - V0)^2 / (2 V0).
-                    let compliance = c.volume / (350_000. * H * H);
+                    let compliance = c.volume / bulk;
                     let mut denom = compliance;
                     for (i, g) in c.ids.into_iter().zip(gradients) {
                         denom += self.w[i] * g.length_squared();
@@ -367,7 +359,7 @@ impl Solid {
                 self.velocity[i] = (*p - self.old[i]) / H;
                 if !p.is_finite() || p.distance(self.rest[i]) > 0.25 {
                     return Err(invalid(
-                        "Unstable tissue motion. Reduce load or acceleration",
+                        "Unstable solid motion. Reduce load or acceleration",
                     ));
                 }
             }
@@ -375,7 +367,7 @@ impl Solid {
             worst_volume_error = worst_volume_error.max((v / self.volume - 1.).abs());
             minimum_cell = minimum_cell.min(min);
             if min < 0.05 {
-                return Err(invalid("Tissue element collapsed. Reduce loading"));
+                return Err(invalid("Solid element collapsed. Reduce loading"));
             }
             peak = peak.max(self.x[self.probe].distance(self.rest[self.probe]));
             if step % SUBSTEPS == 0

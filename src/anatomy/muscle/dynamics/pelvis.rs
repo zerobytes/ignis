@@ -31,7 +31,7 @@ pub(super) fn sample(
     target: Target,
     scale: f64,
     self_contact: bool,
-) -> Result<(Solid, f64, Vec<Lumen>)> {
+) -> Result<(Domain, f64, Vec<Lumen>)> {
     if !(0.75..=1.25).contains(&scale) {
         return Err(invalid("Adult local scale must be 0.75..1.25"));
     }
@@ -52,7 +52,7 @@ pub(super) fn sample(
         }
         d.fixed.extend(0..9);
         d.probe = 9 * 8 + 1;
-        return Ok((Solid::new(d, 1030.)?, 180., vec![]));
+        return Ok((d, 180., vec![]));
     }
     let mut lumens = Vec::new();
     // +Y inward along the sample, +Z posterior. Separate node sets,
@@ -75,9 +75,6 @@ pub(super) fn sample(
                         .push((center + V::new((rx + h) * cos, 0., (rz + h) * sin)) * scale);
                     if layer == 1 && (row == 0 || row == 6) {
                         d.fixed.insert(i);
-                    }
-                    if name == "anal" {
-                        d.reinforced.insert(i);
                     }
                 }
             }
@@ -113,7 +110,10 @@ pub(super) fn sample(
                 }
             }
         }
+        if name == "anal" {
+            d.layers.push((start..d.points.len(), 0.6));
+        }
         lumens.push(Lumen { name, pairs });
     }
-    Ok((Solid::new(d, 1030.)?, 125., lumens))
+    Ok((d, 125., lumens))
 }

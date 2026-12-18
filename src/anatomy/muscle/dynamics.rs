@@ -1,19 +1,15 @@
-//! Opt-in, deterministic local mechanics with optional native clip publication.
-mod contact;
+//! Anatomy-specific rest shapes, material response and measurements.
 mod pelvis;
-mod press;
 mod regions;
-mod solid;
 use super::*;
 use crate::{
     engine::Engine,
     extensions::{self, CommandKind},
-    meshes::{Asset, Bone, Clip, Geometry, Keyframe, Rig, Shading, Track, Weight},
+    mechanics::deformable::{Domain, Load, Material, Sample, Solid, Spec, Sphere, Step, Study},
+    meshes::Shading,
 };
 use glam::DVec3 as V;
 use serde_json::{Value, json};
-use solid::{Domain, Solid};
-use std::sync::Arc;
 
 pub(in crate::anatomy) struct SoftTissue;
 
@@ -62,36 +58,7 @@ struct Phase {
     #[serde(default)]
     drive_n: f64,
     /// Optional frictionless kinematic contact in local coordinates.
-    sphere: Option<contact::Sphere>,
-}
-
-#[derive(Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-struct Study {
-    source: Source,
-    /// Successive holds, 60 Hz, at most 480 ticks total.
-    phases: Vec<Phase>,
-    /// Default [0,-9.81,0]. Use [0,0,0] for isolated loading.
-    gravity_m_s2: Option<[f64; 3]>,
-    /// One moving sphere across all phases. Mutually exclusive with phase spheres.
-    press: Option<press::Press>,
-    /// Unit inward normal of an optional frictionless plane tangent to the rest sample.
-    backing_normal: Option<[f64; 3]>,
-    /// Extra edge resistance under compression. Zero keeps linear edges.
-    #[serde(default)]
-    #[schemars(range(min = 0, max = 30))]
-    compression_gain: f64,
-    /// Report sphere reaction averaged per playback tick for phases with a sphere.
-    #[serde(default)]
-    reaction_trace: bool,
-    /// Publish the guided sphere as a second rigged asset with suffix _press.
-    #[serde(default)]
-    include_press: bool,
-    /// Exponential velocity decay per second, default 16.
-    damping: Option<f64>,
-    #[serde(default)]
-    position: [f32; 3],
-    publish: Option<adapter::Publish>,
+    sphere: Option<Sphere>,
 }
 
 fn muscle(
@@ -99,7 +66,7 @@ fn muscle(
     bundle: Option<String>,
     pose: Pose,
     build: Build,
-) -> Result<(Solid, String)> {
+) -> Result<(Domain, String)> {
     let recipe = recipe.unwrap_or_else(|| {
         templates()
             .into_iter()
@@ -147,7 +114,7 @@ fn muscle(
         }
     }
     domain.probe = shape.belly.clamp(1, sections::N - 2) * 9 + 1;
-    Ok((Solid::new(domain, 1050.)?, id))
+    Ok((domain, id))
 }
 
 impl CommandKind for SoftTissue {
@@ -155,74 +122,44 @@ impl CommandKind for SoftTissue {
         "Simulate a local tissue sample in a fixed pose. Report each phase and optionally publish a native motion clip. Use sphere for a fixed path or press and drive_n for force control, backing_normal for a support plane and compression_gain for progressive resistance. Use anatomy.muscles for bundle names. No clinical calibration."
     }
     fn schema(&self) -> Value {
-        extensions::schema_of::<Study>()
+        extensions::schema_of::<Study<Source, Phase>>()
     }
     fn execute(&self, engine: &mut Engine, params: &Value) -> Result<Value> {
-        let input: Study = extensions::parse(params, "anatomy.soft_tissue")?;
-        let id = adapter::prepare(engine, &input.publish, input.position)?;
-        let gravity = V::from(input.gravity_m_s2.unwrap_or([0., -9.81, 0.]));
-        let damping = input.damping.unwrap_or(16.);
-        if gravity.length() > 30.
-            || !(0.0..=100.).contains(&damping)
-            || input.phases.is_empty()
-            || input.phases.len() > 32
+        let input: Study<Source, Phase> = extensions::parse(params, "anatomy.soft_tissue")?;
+        input.run(engine)
+    }
+}
+
+impl Spec<Phase> for Source {
+    fn step(&self, p: Phase) -> Result<Step> {
+        if !(0.0..=1.).contains(&p.activation)
+            || !(0.0..=20.).contains(&p.pressure_kpa)
+            || (!matches!(self, Self::AdultPelvis { .. }) && p.pressure_kpa != 0.)
+            || (!matches!(self, Self::Muscle { .. }) && p.activation != 0.)
         {
             return Err(invalid(
-                "Expected 1..32 phases, gravity <=30 m/s², damping 0..100",
+                "Activation 0..1 requires muscle. Pressure 0..20 kPa requires adult_pelvis",
             ));
         }
-        if !(0.0..=30.).contains(&input.compression_gain) {
-            return Err(invalid("compression_gain must be in 0..30"));
-        }
-        let backing = input.backing_normal.map(V::from);
-        if backing.is_some_and(|n| (n.length() - 1.).abs() > 1e-5) {
-            return Err(invalid("backing_normal must have unit length"));
-        }
-        let press = input.press.as_ref().map(press::Press::slider).transpose()?;
-        if input.include_press && (press.is_none() || input.publish.is_none() || id.len() > 58) {
-            return Err(invalid(
-                "include_press requires a press and publication with an id up to 58 bytes",
-            ));
-        }
-        let adult = matches!(input.source, Source::AdultPelvis { .. });
-        let muscle_sample = matches!(input.source, Source::Muscle { .. });
-        let mut duration = 0;
-        for p in &input.phases {
-            if p.ticks == 0
-                || p.ticks > 480 - duration
-                || !(0.0..=1.).contains(&p.activation)
-                || V::from(p.force_n).length() > 10.
-                || V::from(p.support_m_s2).length() > 50.
-            {
-                return Err(invalid(
-                    "Expected <=480 total ticks, activation 0..1, force <=10 N and support acceleration <=50 m/s²",
-                ));
-            }
-            if !(0.0..=20.).contains(&p.pressure_kpa)
-                || (!adult && p.pressure_kpa != 0.)
-                || (!muscle_sample && p.activation != 0.)
-            {
-                return Err(invalid(
-                    "Activation requires muscle. Pressure 0..20 kPa requires adult_pelvis",
-                ));
-            }
-            if p.drive_n.abs() > 100.
-                || (p.drive_n != 0. && press.is_none())
-                || (press.is_some() && p.sphere.is_some())
-            {
-                return Err(invalid(
-                    "drive_n requires a press and must be within ±100 N. Use press or sphere separately",
-                ));
-            }
-            if let Some(o) = &p.sphere {
-                o.validate(p.ticks)?;
-            }
-            duration += p.ticks;
-        }
-        let (mut solid, name, base, lumens) = match input.source {
+        Ok(Step {
+            load: Load {
+                ticks: p.ticks,
+                force_n: p.force_n,
+                support_m_s2: p.support_m_s2,
+                drive_n: p.drive_n,
+                sphere: p.sphere,
+            },
+            stiffness_scale: 1. + 9. * p.activation + 0.4 * p.pressure_kpa,
+            support_scale: 1. + 5. * p.activation + 0.2 * p.pressure_kpa,
+        })
+    }
+
+    fn build(self) -> Result<(Sample, impl Fn(&Solid, &mut Value))> {
+        let muscle_sample = matches!(self, Self::Muscle { .. });
+        let (domain, name, stiffness_n_m, density_kg_m3, support_s2, lumens) = match self {
             Source::Regional { region } => {
-                let (s, k) = region.sample()?;
-                (s, json!(region), k, vec![])
+                let (s, k, density) = region.sample();
+                (s, json!(region), k, density, 400., vec![])
             }
             Source::AdultPelvis {
                 target,
@@ -231,7 +168,7 @@ impl CommandKind for SoftTissue {
             } => {
                 let (s, k, l) =
                     pelvis::sample(target, scale.unwrap_or(1.), self_contact.unwrap_or(true))?;
-                (s, json!(target), k, l)
+                (s, json!(target), k, 1030., 800., l)
             }
             Source::Muscle {
                 recipe,
@@ -240,58 +177,30 @@ impl CommandKind for SoftTissue {
                 build,
             } => {
                 let (s, id) = muscle(recipe.map(|r| *r), bundle, pose, build)?;
-                (s, json!(id), 280., vec![])
+                (s, json!(id), 280., 1050., 1600., vec![])
             }
         };
-        solid.press = press;
-        solid.compression_gain = input.compression_gain;
-        solid.backing = backing.map(|n| contact::Backing::tangent(n.normalize(), &solid.rest));
-        let contact_enabled = solid.press.is_some()
-            || solid.has_wall_contact()
-            || solid.backing.is_some()
-            || input.phases.iter().any(|p| p.sphere.is_some());
-        solid.support = if muscle_sample {
-            1600.
-        } else if adult {
-            800.
-        } else {
-            400.
+
+        let sample = Sample {
+            domain,
+            name,
+            material: Material {
+                density_kg_m3,
+                stiffness_n_m,
+                bulk_pa: 350_000.,
+                support_s2,
+                damping: 16.,
+                compression_gain: 0.,
+            },
+            tint: [0.73, 0.29, 0.22],
+            shading: Shading::Smooth,
+            clip_id: "tissue",
         };
-        let mut frames = Vec::new();
-        if input.publish.is_some() {
-            frames.reserve_exact(duration as usize + 1);
-            frames.push(solid.x.clone());
-        }
-        let mut centers = Vec::new();
-        if input.include_press
-            && let Some(slider) = &solid.press
-        {
-            centers.reserve_exact(duration as usize + 1);
-            centers.push(slider.center());
-        }
-        let mut tick = 0;
-        let mut results = Vec::new();
-        let i = solid.probe;
-        for p in input.phases {
-            let stiffness = base * (1. + 9. * p.activation + 0.4 * p.pressure_kpa);
-            let response = solid.advance(
-                &p,
-                gravity,
-                stiffness,
-                damping,
-                solid::Recording {
-                    reaction_trace: input.reaction_trace,
-                    press_path: input.include_press.then_some(&mut centers),
-                    frames: input.publish.as_ref().map(|_| &mut frames),
-                },
-            )?;
-            let contacts = response.contacts;
-            tick += p.ticks;
-            let channels = lumens.iter().map(|l| l.report(&solid)).collect::<Vec<_>>();
-            let (volume, min) = solid.volumes();
-            let delta = solid.x[i] - solid.rest[i];
+        Ok((sample, move |solid: &Solid, report: &mut Value| {
+            let i = solid.probe;
+            report["channels"] = Value::Array(lumens.iter().map(|l| l.report(solid)).collect());
             // Diameters track the same material points in the probe ring.
-            let section = muscle_sample.then(|| {
+            report["diameters_mm"] = if muscle_sample {
                 let span = |k: usize| {
                     let a = i + k;
                     let b = a + 4;
@@ -299,84 +208,9 @@ impl CommandKind for SoftTissue {
                         "current":1000.*solid.x[a].distance(solid.x[b])})
                 };
                 json!({"probe":span(0),"transverse":span(2)})
-            });
-            results.push(
-                json!({"tick":tick,"stiffness_n_m":stiffness,"probe_delta_m":delta,
-                "displacement_mm":delta.length()*1000.,"peak_mm":response.peak*1000.,
-                "peak_volume_error":response.worst_volume_error, "lowest_cell_ratio":response.minimum_cell,
-                "channels":channels,"diameters_mm":section,
-                "sphere_reaction":(p.sphere.is_some() || solid.press.is_some()).then_some(&contacts.reaction),
-                "press":solid.press.as_ref().map(press::Slider::report),
-                "backing_projections":contacts.backing,
-                "object_projections":contacts.object,"wall_projections":contacts.walls,
-                "worst_residual_mm":1000.*contacts.residual,
-                "volume_ratio":volume/solid.volume,"minimum_cell_ratio":min}),
-            );
-        }
-        if input.publish.is_some() {
-            let mut assets = vec![clip(id, &solid, &frames)?];
-            if input.include_press
-                && let Some(slider) = &solid.press
-            {
-                assets.push(press::asset(id, slider.radius, &centers)?);
-            }
-            adapter::publish_tinted(engine, assets, input.position, [0.73, 0.29, 0.22])?;
-        }
-        Ok(
-            json!({"sample":name,"nodes":solid.x.len(),"mass_kg":solid.mass,"rest_volume_m3":solid.volume,
-            "probe_m":solid.rest[i],"contact_enabled":contact_enabled,
-            "press_published":input.include_press,"self_contact":solid.has_wall_contact(),"backing":solid.backing,"compression_gain":solid.compression_gain,"base_support_s2":solid.support,"phases":results,"revision":engine.revision,"published":input.publish.is_some()}),
-        )
+            } else {
+                Value::Null
+            };
+        }))
     }
-}
-
-fn clip(id: &str, s: &Solid, frames: &[Vec<V>]) -> Result<Asset> {
-    let mut bones = Vec::new();
-    let mut tracks = Vec::new();
-    let mut weights = Vec::new();
-    for (i, p) in s.rest.iter().enumerate() {
-        let rotation = Quat::IDENTITY.into();
-        bones.push(Bone {
-            name: format!("node_{i}"),
-            parent: None,
-            translation: p.as_vec3().into(),
-            rotation,
-        });
-        weights.push(Weight {
-            joints: [i as u8, 0, 0, 0],
-            weights: [1., 0., 0., 0.],
-            extra: None,
-        });
-        tracks.push(Track {
-            bone: i as u8,
-            keys: frames
-                .iter()
-                .enumerate()
-                .map(|(t, x)| Keyframe {
-                    tick: t as u32,
-                    translation: x[i].as_vec3().into(),
-                    rotation,
-                })
-                .collect(),
-        });
-    }
-    let asset = Asset {
-        id: id.into(),
-        geometry: Arc::new(Geometry {
-            positions: s.rest.iter().map(|p| p.as_vec3().into()).collect(),
-            triangles: s.faces.clone(),
-            material_coordinates: None,
-            material_edge: None,
-        }),
-        shading: Shading::Smooth,
-        rig: Some(Arc::new(Rig { bones, weights })),
-        material: Default::default(),
-        clips: vec![Arc::new(Clip {
-            id: "tissue".into(),
-            duration_ticks: frames.len() as u32 - 1,
-            tracks,
-        })],
-    };
-    asset.validate()?;
-    Ok(asset)
 }

@@ -12,7 +12,7 @@ pub(super) enum Region {
 }
 
 impl Region {
-    pub fn sample(self) -> Result<(Solid, f64)> {
+    pub fn sample(self) -> (Domain, f64, f64) {
         // Half extents, maximum depth, edge stiffness and density.
         let (width, height, depth, k, density) = match self {
             Self::Thigh => (0.045, 0.075, 0.022, 170., 930.),
@@ -48,9 +48,6 @@ impl Region {
                             d.fixed.insert(i);
                         }
                         // Deep support, reinforced fascia and superficial fat.
-                        if layer == 1 {
-                            d.fascia.insert(i);
-                        }
                         V::new(
                             width * u,
                             height * v,
@@ -65,6 +62,9 @@ impl Region {
                 }
             }
         }
-        Ok((Solid::new(d, density)?, k))
+        if !ear {
+            d.layers.push((25..50, 0.12));
+        }
+        (d, k, density)
     }
 }

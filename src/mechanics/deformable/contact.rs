@@ -4,7 +4,7 @@ use super::*;
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Sphere {
+pub(crate) struct Sphere {
     /// Kinematic path in sample space over this phase. Start outside the solid.
     pub from_m: [f64; 3],
     pub to_m: [f64; 3],
