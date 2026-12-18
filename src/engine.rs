@@ -3314,13 +3314,18 @@ impl Engine {
         json!({"active":self.player_view_actor().is_some(),"view":self.player_view.as_ref().map(|v|&v.config),
             "camera":resolved.as_ref().map(|v|&v.camera),"resolved":resolved,"tick":self.simulation.tick,"session_only":true})
     }
-    pub fn load_planet_environment(&mut self, root: &std::path::Path, path: &str) -> Result<Value> {
+    pub(crate) fn check_planet_environment_session(&self) -> Result<()> {
         if self.playing || self.recording() || self.planet_view.is_some() {
             return Err(invalid("Pause the local planetary view before changing environment"));
         }
-        let world = self.simulation.planet.as_mut()
+        let world = self.simulation.planet.as_ref()
             .ok_or_else(|| invalid("Planet runtime required for environment"))?;
         if world.grass.is_some() {return Err(invalid("Load environment before publishing grass"));}
+        Ok(())
+    }
+    pub fn load_planet_environment(&mut self, root: &std::path::Path, path: &str) -> Result<Value> {
+        self.check_planet_environment_session()?;
+        let world = self.simulation.planet.as_mut().expect("planet session checked");
         let environment = crate::planet::environment::State::load(root, path, world, &self.scene.light)?;
         let packages=environment.packages.clone();
         world.set_environment(environment)?;
@@ -3328,21 +3333,28 @@ impl Engine {
         self.view_revision += 1;
         Ok(self.inspect_planet_runtime())
     }
+    pub(crate) fn check_planet_grass_session(&self) -> Result<()> {
+        if self.playing || self.recording() || self.planet_view.is_some() {
+            return Err(invalid(
+                "Pause the local planetary view before changing grass",
+            ));
+        }
+        if !self.planet_active() {
+            return Err(invalid("Planet runtime required for grass"));
+        }
+        Ok(())
+    }
     pub fn set_planet_grass_prepared(
         &mut self,
         config: Option<crate::planet::grass::Config>,
         sources: Vec<crate::planet::grass::Source>,
         prepared: Option<&[u8]>,
     ) -> Result<Value> {
-        if self.playing || self.recording() || self.planet_view.is_some() {
-            return Err(invalid(
-                "Pause the local planetary view before changing grass",
-            ));
-        }
+        self.check_planet_grass_session()?;
         self.simulation
             .planet
             .as_mut()
-            .ok_or_else(|| invalid("Planet runtime required for grass"))?
+            .expect("planet session checked")
             .set_grass_prepared(config, sources, prepared)?;
         self.view_revision += 1;
         Ok(self.inspect_planet_runtime())

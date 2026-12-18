@@ -67,7 +67,7 @@ impl Session {
                         PROTOCOL
                     };
                 self.initialized = true;
-                json!({"protocolVersion":negotiated,"capabilities":{"tools":{"listChanged":false}},"serverInfo":{"name":"ignis-engine","version":env!("CARGO_PKG_VERSION")},"instructions":"Use engine_command. Inspect before edits; expected_revision guards stale changes. Scene edits reset/pause the simulation. UI authoring uses independent expected_ui_revision and preserves the world. Pause before deterministic stepping. Scene and artifact paths are relative to the project root. create_project/open_project explicitly select an absolute project folder. Capture returns real PNG pixels plus state metadata."})
+                json!({"protocolVersion":negotiated,"capabilities":{"tools":{"listChanged":false}},"serverInfo":{"name":"ignis-engine","version":env!("CARGO_PKG_VERSION")},"instructions":"Start with guide.discover for capabilities, guide.describe for operation schemas and guide.compatibility for prerequisites. Use guide.analyze and guide.recommend before delivery. Execute via engine_command. Inspect before edits; expected_revision guards stale changes. Scene edits reset/pause the simulation. UI authoring uses independent expected_ui_revision and preserves the world. Pause before deterministic stepping. Scene and artifact paths are relative to the project root. create_project/open_project explicitly select an absolute project folder. Capture returns real PNG pixels plus state metadata."})
             }
             "ping" => json!({}),
             _ if !self.ready => {

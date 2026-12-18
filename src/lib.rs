@@ -17,6 +17,7 @@ pub mod editor_window;
 pub mod earthwork;
 pub mod engine;
 pub mod extensions;
+pub mod guide;
 pub mod parallel;
 pub mod performance;
 pub mod simulation_lod;

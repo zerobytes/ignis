@@ -547,6 +547,19 @@ impl Service {
         Ok(dest)
     }
     pub fn execute(&mut self, request: Request) -> Result<Reply> {
+        // Inspections must not refresh editors, dispatch listeners or alter
+        // film previews. Release the registry lock before invoking a tool.
+        if let Command::Extension { name, params } = &request.command {
+            self.engine.guard(request.expected_revision)?;
+            let tool = crate::extensions::registry().get(name)?;
+            if tool.read_only() && !tool.recorded() {
+                let mut data = tool.execute(&mut self.engine, params)?;
+                if matches!(name.as_str(), "guide.analyze" | "guide.recommend") {
+                    data["last_viewport"] = crate::guide::viewport(&self.viewport_performance);
+                }
+                return Ok(Reply { data, png: None });
+            }
+        }
         let reply = self.execute_inner(request)?;
         if let Err(error) = self.dispatch_listeners() {
             eprintln!("Mechanics listener request failed: {error}");

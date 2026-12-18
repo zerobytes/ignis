@@ -115,6 +115,10 @@ Point any compatible **local stdio MCP client** at your build and project folder
 Add `--editor` to those arguments to share the same process with the visual
 editor. Without it, MCP runs headlessly. The client discovers the
 `engine_command` tool and its generated schema through `tools/list`.
+[Ignis Guide](docs/guide.md) adds six read-only tools. Start with
+`guide.discover` and `{"query":"forest grass wind"}`, then use
+`guide.describe` for a workflow or a single command schema. Before editing,
+check session requirements with `guide.compatibility`.
 
 Try this prompt in your client:
 

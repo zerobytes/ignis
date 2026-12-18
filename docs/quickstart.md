@@ -55,8 +55,10 @@ Use absolute paths, not a literal `$PWD` inside JSON. Add `--editor` for a share
 visual session, or leave it out to run headlessly. Two processes are two
 independent sessions. There is no HTTP MCP endpoint in this setup.
 
-After the MCP handshake, `tools/list` exposes `engine_command` with its generated
-JSON Schema. Send these as the tool's arguments in an expendable scene:
+After the MCP handshake, `tools/list` exposes [Ignis Guide](guide.md) and
+`engine_command` with its generated JSON Schema. To explore a single operation,
+call `guide.describe` with `{"id":"generate"}`. Send the following arguments
+to `engine_command` in an expendable scene:
 
 ```json
 {"command":{"op":"inspect"}}
