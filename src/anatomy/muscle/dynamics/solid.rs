@@ -2,7 +2,7 @@
 //! Positive rest tetrahedra supply lumped mass, bulk energy and the render boundary.
 use super::{
     Phase,
-    contact::{Contact, Contacts},
+    contact::{Backing, Contact, Contacts},
 };
 use crate::model::{Result, invalid};
 use glam::DVec3 as V;
@@ -54,6 +54,9 @@ pub(super) struct Solid {
     pub faces: Vec<[u32; 3]>,
     /// Effective support stiffness per unit mass in the posed frame (s^-2).
     pub support: f64,
+    pub compression_gain: f64,
+    pub backing: Option<Backing>,
+    pub press: Option<super::press::Slider>,
     pub mass: f64,
     pub volume: f64,
     cells: Vec<Cell>,
@@ -66,6 +69,12 @@ pub(super) struct Solid {
 
 fn volume([a, b, c, d]: [V; 4]) -> f64 {
     (b - a).cross(c - a).dot(d - a) / 6.
+}
+
+pub(super) struct Recording<'a> {
+    pub reaction_trace: bool,
+    pub press_path: Option<&'a mut Vec<V>>,
+    pub frames: Option<&'a mut Vec<Vec<V>>>,
 }
 
 pub(super) struct Response {
@@ -170,9 +179,16 @@ impl Solid {
                 .map(|face| face.map(|i| i as u32))
                 .collect(),
             support: 0.,
+            compression_gain: 0.,
+            backing: None,
+            press: None,
             mass: total * density,
             volume: total,
         })
+    }
+
+    pub fn has_wall_contact(&self) -> bool {
+        !self.opposing.is_empty()
     }
 
     pub fn volumes(&self) -> (f64, f64) {
@@ -188,12 +204,21 @@ impl Solid {
         gravity: V,
         stiffness: f64,
         damping: f64,
-        frames: Option<&mut Vec<Vec<V>>>,
+        recording: Recording<'_>,
     ) -> Result<Response> {
+        let Recording {
+            reaction_trace,
+            mut press_path,
+            mut frames,
+        } = recording;
         let mut worst_volume_error = 0_f64;
         let mut minimum_cell = 1_f64;
-        if let Some(o) = &phase.sphere {
-            let center = V::from(o.from_m);
+        let initial = phase
+            .sphere
+            .as_ref()
+            .map(|o| V::from(o.from_m))
+            .or_else(|| self.press.as_ref().map(|s| s.center()));
+        if let Some(center) = initial {
             for c in &self.cells {
                 let tetra = c.ids.map(|i| self.x[i]);
                 // All original tetrahedra have positive orientation. Replacing
@@ -207,8 +232,22 @@ impl Solid {
                 }
             }
         }
-        let mut frames = frames;
+
         let mut contacts = Contacts::default();
+        let contact_enabled =
+            initial.is_some() || self.backing.is_some() || self.has_wall_contact();
+        if initial.is_some() && reaction_trace {
+            if self.press.is_some() {
+                contacts
+                    .reaction
+                    .press_centers_m
+                    .reserve_exact(phase.ticks as usize);
+            }
+            contacts
+                .reaction
+                .ticks_n
+                .reserve_exact(phase.ticks as usize);
+        }
         let mut peak = 0_f64;
         let force = V::from(phase.force_n);
         let accel = gravity - V::from(phase.support_m_s2);
@@ -220,12 +259,17 @@ impl Solid {
         let retain = 1. / (1. + support * H * H);
         let steps = phase.ticks as usize * SUBSTEPS;
         for step in 1..=steps {
-            let sphere = phase.sphere.as_ref().map(|o| {
-                (
-                    V::from(o.from_m).lerp(V::from(o.to_m), step as f64 / steps as f64),
-                    o.radius_m,
-                )
-            });
+            let sphere = if let Some(press) = self.press.as_mut() {
+                press.predict(H, phase.drive_n, accel)?;
+                Some((press.center(), press.radius))
+            } else {
+                phase.sphere.as_ref().map(|o| {
+                    (
+                        V::from(o.from_m).lerp(V::from(o.to_m), step as f64 / steps as f64),
+                        o.radius_m,
+                    )
+                })
+            };
             self.old.copy_from_slice(&self.x);
             for (i, p) in self.x.iter_mut().enumerate() {
                 if self.w[i] == 0. {
@@ -254,9 +298,20 @@ impl Solid {
                         continue;
                     }
                     let alpha = alpha * e.compliance_scale;
-                    let dl = (e.length - l - alpha * e.lambda) / (self.w[i] + self.w[j] + alpha);
+                    let error = l - e.length;
+                    // C = L0 (strain + gain * strain^3) in compression.
+                    // Its derivative must scale both the mass term and the update.
+                    let (constraint, slope) = if self.compression_gain > 0. && error < 0. {
+                        let strain = error / e.length;
+                        let extra = self.compression_gain * strain * strain;
+                        (error * (1. + extra), 1. + 3. * extra)
+                    } else {
+                        (error, 1.)
+                    };
+                    let dl = (-constraint - alpha * e.lambda)
+                        / ((self.w[i] + self.w[j]) * slope * slope + alpha);
                     e.lambda += dl;
-                    let correction = delta * (dl / l);
+                    let correction = delta * (dl * slope / l);
                     self.x[i] += self.w[i] * correction;
                     self.x[j] -= self.w[j] * correction;
                 }
@@ -279,9 +334,35 @@ impl Solid {
                         self.x[i] += g * (dl * self.w[i]);
                     }
                 }
-                self.contact(sphere, false, &mut contacts)?;
+                if contact_enabled {
+                    self.contact(sphere, false, &mut contacts)?;
+                }
             }
-            self.contact(sphere, true, &mut contacts)?;
+            if contact_enabled {
+                self.contact(sphere, true, &mut contacts)?;
+            }
+            if let Some(press) = self.press.as_mut() {
+                press.finish(H);
+            }
+            if sphere.is_some() && step % SUBSTEPS == 0 {
+                // Sum vector impulses over all sweeps and substeps, then
+                // divide by one playback tick, not by the projection count.
+                let force = contacts.sphere_correction / (H * H * SUBSTEPS as f64);
+                contacts.sphere_correction = V::ZERO;
+                contacts.reaction.last_tick_n = force;
+                contacts.reaction.peak_tick_n = contacts.reaction.peak_tick_n.max(force.length());
+                if let Some(press) = &self.press {
+                    if let Some(path) = press_path.as_deref_mut() {
+                        path.push(press.center());
+                    }
+                    if reaction_trace {
+                        contacts.reaction.press_centers_m.push(press.center());
+                    }
+                }
+                if reaction_trace {
+                    contacts.reaction.ticks_n.push(force);
+                }
+            }
             for (i, p) in self.x.iter().enumerate() {
                 self.velocity[i] = (*p - self.old[i]) / H;
                 if !p.is_finite() || p.distance(self.rest[i]) > 0.25 {
@@ -320,6 +401,8 @@ impl Solid {
         let mut pass = Contact {
             x: &mut self.x,
             w: &self.w,
+            sphere_correction: &mut stats.sphere_correction,
+            press: self.press.as_mut(),
         };
         if let Some((p, r)) = sphere {
             for face in &self.faces {
@@ -328,6 +411,21 @@ impl Solid {
                     stats.residual = stats.residual.max(depth);
                 } else if depth > 1e-9 {
                     stats.object += 1;
+                }
+            }
+        }
+        if let Some(plane) = self.backing {
+            for (i, p) in pass.x.iter_mut().enumerate() {
+                let depth = plane.offset_m - plane.normal.dot(*p);
+                if depth > 0. && self.w[i] > 0. {
+                    if measure {
+                        stats.residual = stats.residual.max(depth);
+                    } else {
+                        *p += plane.normal * depth;
+                        if depth > 1e-9 {
+                            stats.backing += 1;
+                        }
+                    }
                 }
             }
         }

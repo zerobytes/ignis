@@ -104,7 +104,7 @@ prescribed `pressure_kpa` from 0 to 20 multiplies the base stiffness by
 or circulation solver. All dimensions and coefficients are for prototyping.
 No clinical interpretation or educational validation is implied.
 
-A phase can move one kinematic sphere in local metres. Supply `sphere` with
+For displacement control, a phase can move one kinematic sphere in local metres. Supply `sphere` with
 `from_m`, `to_m` and `radius_m`. Start clear of material and keep successive
 paths continuous. Omitting the sphere removes it. The object has no feedback
 to a rigid-body world. Surface contact uses the nearest point on each
@@ -115,16 +115,81 @@ attachments. Counts are solver projections, including repeated corrections.
 `worst_residual_mm` reports remaining sampled overlap after sweeps. Discrete
 contact can miss fast crossings, edge intersections or remote folds.
 
+## Compression and guided contact
+
+Choose one loading mode per study. With a prescribed `sphere` path, compare
+reaction forces at the same travel. With a `press`, compare indentation
+under the same applied load. In either case `force_n` is a separate point
+load on the tissue itself. Leave it at zero when using only the indenter.
+
+### Independent controls
+
+- Omit `press`, `backing_normal` and all phase spheres to skip external
+  contact. In an adult channel study, set `source.self_contact` to false
+  to omit opposing-wall pairs as well. Existing channel studies keep
+  self-contact by default. The report indicates which contacts are enabled.
+- `backing_normal` is a unit vector pointing from a fixed plane towards the
+  solid. Its offset is the minimum dot product across rest nodes. Projection
+  is unilateral and leaves tangential movement free. It does not bind a
+  surface to the plane.
+- `compression_gain` defaults to 0. Positive values up to 30 stiffen
+  shortened edges. For rest length L and signed engineering strain e below
+  zero, the constraint is L(e + gain × e³). Its length derivative
+  1 + 3 × gain × e² enters both the effective inverse mass and the XPBD
+  update. Extension keeps the linear law. This reversible model has no
+  plastic strain, fracture threshold or cutting.
+- `reaction_trace` defaults to false. When enabled it adds one mean
+  reaction vector per tick, plus guided sphere centres if applicable.
+
+### Force control
+
+The guide runs from `start_m` to `stop_m`. The positive direction is
+towards the stop. The sphere has one dynamic degree of freedom, with
+mass in kg, viscous drag in N·s/m and a signed drive in N per phase.
+State carries across phases. Zero drive allows free motion along the
+guide, while a negative drive actively retracts it. The two stops are
+inelastic. Gravity and support acceleration act along the guide too.
+
+The solver damps incoming momentum implicitly before applying the new
+force impulse. The drive and contact impulse use the same inverse mass.
+Each normal correction includes the projected inverse mass of the sphere. If a correction
+hits a stop, only the unresolved gap is transferred to the face. The
+sphere is local to the study. It has no Rapier world handle or external
+collision events. A predicted motion above a quarter radius in one
+substep is rejected. Discrete contact remains subject to the limits above.
+
+To include the guided sphere in a published clip, set `include_press` to
+true and use a publish id up to 58 bytes. The additional `_press` asset
+shares the sample clock and edit transaction. The plane is a constraint
+only. A fixed path cannot be combined with a guided sphere.
+
+### Interpreting a reading
+
+`sphere_reaction.last_tick_n` is the estimated contact force **on the
+sphere** in the sample frame. Each normal correction supplies the opposite
+vector multiplier on the sphere. Sum the corresponding impulses over all
+sweeps and substeps and divide by the tick duration. `peak_tick_n` is the
+maximum magnitude of a tick average. Project onto the loading normal to
+compare resistance. Drive and reaction can differ during acceleration,
+drag or stop contact. These estimates depend on resolution and solver
+convergence. Check the residual overlap and cell ratios alongside them.
+
+Travel includes any initial air gap. For a muscle, `diameters_mm` tracks
+the 3D separation of the probe and its opposite node, plus the pair a
+quarter turn away. The same points are followed as they slide and move.
+Neither of these separations is the total travel of the sphere.
+
 ## Cost review
 
 1. Only an explicit command runs the solver. Published clips use normal playback.
 2. Scratch, velocities, edges and multipliers are reused. Only publication
-   retains sampled frames.
+   retains whole frames. Force traces and press tracks allocate on request.
 3. Local f64 mechanics uses dense indices. Clip translation keys are f32.
 4. Rest masses, edges, boundary and opposing candidates are built once per call.
 5. At most 32 phases, 480 ticks total, 256 nodes and one sphere per phase.
    Opposing-wall pairs are restricted by topology. Contact work remains linear
-   in candidate count per sweep.
+   in candidate count per sweep. The optional plane visits nodes. With no
+   contacts the solver skips projection and residual passes entirely.
 6. No solver GPU work, filesystem access or readback. Publishing adds a rig.
 7. Synchronous command execution can occupy the dispatcher for long studies.
 8. No mutable cache survives a call. Scene mesh and animation budgets apply.
@@ -164,8 +229,7 @@ walls, use the first source and replace the phases with
 
 This removes the object for the second phase. A nonzero `wall_projections`
 value indicates a correction between opposing portions of the same wall.
-The sphere is a mechanical input. Only the tissue boundary is baked into
-the scene. `peak_volume_error` is the largest absolute fractional volume
+For these fixed paths, only the tissue boundary is baked into the scene. `peak_volume_error` is the largest absolute fractional volume
 error over substeps in a phase. `lowest_cell_ratio` is its minimum local
 volume fraction, including transient deformation.
 
@@ -243,3 +307,91 @@ tracks in `swing.scene.json`. The external presentation renderer interpolates
 between 60 Hz positions and fits a smooth surface through the eight
 peripheral nodes of each ring. Fibre shading is illustrative. Both lanes
 use the same scale. The slow replay pauses briefly at the end of loading.
+
+## Example of a supported force-controlled study
+
+Use this input with `anatomy.soft_tissue`. The guide starts 4 mm above the
+default left biceps probe, has 20 mm total travel and points opposite the
+plane normal. The sphere radius is 30 mm. The point of first contact depends
+on the sample, so refit the guide when changing the pose or bundle.
+
+```json
+{
+  "source":{"kind":"muscle"},
+  "gravity_m_s2":[0,0,0],
+  "compression_gain":6,
+  "backing_normal":[0.96,0.28,0],
+  "press":{
+    "start_m":[0.31996952,1.3171359,-0.04651608],
+    "stop_m":[0.30076952,1.3115359,-0.04651608],
+    "radius_m":0.03,
+    "mass_kg":0.18,
+    "drag_ns_m":25
+  },
+  "phases":[
+    {"ticks":12},
+    {"ticks":36,"drive_n":3},
+    {"ticks":36,"drive_n":7},
+    {"ticks":42,"drive_n":12},
+    {"ticks":12,"drive_n":-3},
+    {"ticks":42}
+  ]
+}
+```
+
+Repeat with `"activation":1` in every phase, including the initial
+and final holds. For a prescribed 9 mm advance from first contact, omit
+`press` and replace the phases with the following approach and hold.
+
+```json
+[
+  {"ticks":78,"sphere":{"radius_m":0.03,
+   "from_m":[0.31996952,1.3171359,-0.04651608],
+   "to_m":[0.30748952,1.3134959,-0.04651608]}},
+  {"ticks":24,"sphere":{"radius_m":0.03,
+   "from_m":[0.30748952,1.3134959,-0.04651608],
+   "to_m":[0.30748952,1.3134959,-0.04651608]}}
+]
+```
+
+### Compression observations
+
+The local presentation uses the force recipe above and a second pair of
+clips with successive approaches to 3, 6 and 9 mm past first contact and
+24-tick holds. The table records the last tick of each hold. All runs
+used the same pose, tangent plane, zero gravity and compression gain 6.
+
+| Drive | Relaxed sphere advance | Activated sphere advance |
+| --- | ---: | ---: |
+| 3 N | 5.24 mm | 2.67 mm |
+| 7 N | 8.56 mm | 5.56 mm |
+| 12 N | 11.44 mm | 8.15 mm |
+
+These advances exclude the initial 4 mm gap. At 12 N the measured axial
+reactions were 12.003 and 12.000 N. The marked material point moved
+12.8 and 9.5 mm along the pressing axis. The difference from sphere travel
+reflects sliding. The relaxed probe diameter fell from 43.10 to 33.25 mm
+and its transverse diameter rose from 53.87 to 56.77 mm. The activated
+diameters reached 34.09 and 54.24 mm. After retraction both returned
+to their initial values to 0.01 mm.
+
+| Prescribed advance | Relaxed axial reaction | Activated axial reaction |
+| --- | ---: | ---: |
+| 3 mm | 1.63 N | 3.26 N |
+| 6 mm | 3.57 N | 7.25 N |
+| 9 mm | 7.30 N | 12.83 N |
+
+At 9 mm, setting compression gain to zero gave 6.91 N in the relaxed
+study. Across the four filmed runs the peak total volume error was 1.81%,
+the minimum local cell fraction was 0.688 and the worst sampled residual
+contact overlap was below 0.014 mm. The default no-contact biceps study
+retained its earlier readings. Disabling wall contact on the channel
+sample skipped the opposing-pair path.
+
+Local files under `artifacts/soft-tissue/` include `compression-input.json`,
+`compression.jsonl`, `compression.scene.json` and `compression.mp4`.
+A native Metal capture of the reopened guided sample is in
+`press-native.png`. The film uses a separate smooth presentation of the
+recorded nodes, with an illustrative guide and plane. Only the guided
+pair includes sphere tracks in the scene. The fixed-path pair in the
+film draws its spheres from the phase inputs.

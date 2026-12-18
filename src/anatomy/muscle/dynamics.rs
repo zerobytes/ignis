@@ -1,6 +1,7 @@
 //! Opt-in, deterministic local mechanics with optional native clip publication.
 mod contact;
 mod pelvis;
+mod press;
 mod regions;
 mod solid;
 use super::*;
@@ -24,6 +25,8 @@ enum Source {
     /// Explicit adult local study. Vaginal and anal targets include both walls.
     AdultPelvis {
         target: pelvis::Target,
+        /// Opposing wall contact. Defaults to true for channel samples.
+        self_contact: Option<bool>,
         scale: Option<f64>,
     },
     /// Posed native atlas. Defaults to human_male and biceps_long_left.
@@ -55,6 +58,9 @@ struct Phase {
     #[serde(default)]
     #[schemars(range(min = 0, max = 20))]
     pressure_kpa: f64,
+    /// Signed external force along the optional press, in newtons.
+    #[serde(default)]
+    drive_n: f64,
     /// Optional frictionless kinematic contact in local coordinates.
     sphere: Option<contact::Sphere>,
 }
@@ -67,6 +73,20 @@ struct Study {
     phases: Vec<Phase>,
     /// Default [0,-9.81,0]. Use [0,0,0] for isolated loading.
     gravity_m_s2: Option<[f64; 3]>,
+    /// One moving sphere across all phases. Mutually exclusive with phase spheres.
+    press: Option<press::Press>,
+    /// Unit inward normal of an optional frictionless plane tangent to the rest sample.
+    backing_normal: Option<[f64; 3]>,
+    /// Extra edge resistance under compression. Zero keeps linear edges.
+    #[serde(default)]
+    #[schemars(range(min = 0, max = 30))]
+    compression_gain: f64,
+    /// Report sphere reaction averaged per playback tick for phases with a sphere.
+    #[serde(default)]
+    reaction_trace: bool,
+    /// Publish the guided sphere as a second rigged asset with suffix _press.
+    #[serde(default)]
+    include_press: bool,
     /// Exponential velocity decay per second, default 16.
     damping: Option<f64>,
     #[serde(default)]
@@ -132,7 +152,7 @@ fn muscle(
 
 impl CommandKind for SoftTissue {
     fn description(&self) -> &str {
-        "Simulate a local tissue sample in a fixed pose. Report each phase and optionally publish a native motion clip. Use anatomy.muscles for bundle names. No clinical calibration."
+        "Simulate a local tissue sample in a fixed pose. Report each phase and optionally publish a native motion clip. Use sphere for a fixed path or press and drive_n for force control, backing_normal for a support plane and compression_gain for progressive resistance. Use anatomy.muscles for bundle names. No clinical calibration."
     }
     fn schema(&self) -> Value {
         extensions::schema_of::<Study>()
@@ -149,6 +169,19 @@ impl CommandKind for SoftTissue {
         {
             return Err(invalid(
                 "Expected 1..32 phases, gravity <=30 m/s², damping 0..100",
+            ));
+        }
+        if !(0.0..=30.).contains(&input.compression_gain) {
+            return Err(invalid("compression_gain must be in 0..30"));
+        }
+        let backing = input.backing_normal.map(V::from);
+        if backing.is_some_and(|n| (n.length() - 1.).abs() > 1e-5) {
+            return Err(invalid("backing_normal must have unit length"));
+        }
+        let press = input.press.as_ref().map(press::Press::slider).transpose()?;
+        if input.include_press && (press.is_none() || input.publish.is_none() || id.len() > 58) {
+            return Err(invalid(
+                "include_press requires a press and publication with an id up to 58 bytes",
             ));
         }
         let adult = matches!(input.source, Source::AdultPelvis { .. });
@@ -173,6 +206,14 @@ impl CommandKind for SoftTissue {
                     "Activation requires muscle. Pressure 0..20 kPa requires adult_pelvis",
                 ));
             }
+            if p.drive_n.abs() > 100.
+                || (p.drive_n != 0. && press.is_none())
+                || (press.is_some() && p.sphere.is_some())
+            {
+                return Err(invalid(
+                    "drive_n requires a press and must be within ±100 N. Use press or sphere separately",
+                ));
+            }
             if let Some(o) = &p.sphere {
                 o.validate(p.ticks)?;
             }
@@ -183,8 +224,13 @@ impl CommandKind for SoftTissue {
                 let (s, k) = region.sample()?;
                 (s, json!(region), k, vec![])
             }
-            Source::AdultPelvis { target, scale } => {
-                let (s, k, l) = pelvis::sample(target, scale.unwrap_or(1.))?;
+            Source::AdultPelvis {
+                target,
+                scale,
+                self_contact,
+            } => {
+                let (s, k, l) =
+                    pelvis::sample(target, scale.unwrap_or(1.), self_contact.unwrap_or(true))?;
                 (s, json!(target), k, l)
             }
             Source::Muscle {
@@ -197,6 +243,13 @@ impl CommandKind for SoftTissue {
                 (s, json!(id), 280., vec![])
             }
         };
+        solid.press = press;
+        solid.compression_gain = input.compression_gain;
+        solid.backing = backing.map(|n| contact::Backing::tangent(n.normalize(), &solid.rest));
+        let contact_enabled = solid.press.is_some()
+            || solid.has_wall_contact()
+            || solid.backing.is_some()
+            || input.phases.iter().any(|p| p.sphere.is_some());
         solid.support = if muscle_sample {
             1600.
         } else if adult {
@@ -209,6 +262,13 @@ impl CommandKind for SoftTissue {
             frames.reserve_exact(duration as usize + 1);
             frames.push(solid.x.clone());
         }
+        let mut centers = Vec::new();
+        if input.include_press
+            && let Some(slider) = &solid.press
+        {
+            centers.reserve_exact(duration as usize + 1);
+            centers.push(slider.center());
+        }
         let mut tick = 0;
         let mut results = Vec::new();
         let i = solid.probe;
@@ -219,29 +279,53 @@ impl CommandKind for SoftTissue {
                 gravity,
                 stiffness,
                 damping,
-                input.publish.as_ref().map(|_| &mut frames),
+                solid::Recording {
+                    reaction_trace: input.reaction_trace,
+                    press_path: input.include_press.then_some(&mut centers),
+                    frames: input.publish.as_ref().map(|_| &mut frames),
+                },
             )?;
             let contacts = response.contacts;
             tick += p.ticks;
             let channels = lumens.iter().map(|l| l.report(&solid)).collect::<Vec<_>>();
             let (volume, min) = solid.volumes();
             let delta = solid.x[i] - solid.rest[i];
+            // Diameters track the same material points in the probe ring.
+            let section = muscle_sample.then(|| {
+                let span = |k: usize| {
+                    let a = i + k;
+                    let b = a + 4;
+                    json!({"rest":1000.*solid.rest[a].distance(solid.rest[b]),
+                        "current":1000.*solid.x[a].distance(solid.x[b])})
+                };
+                json!({"probe":span(0),"transverse":span(2)})
+            });
             results.push(
                 json!({"tick":tick,"stiffness_n_m":stiffness,"probe_delta_m":delta,
                 "displacement_mm":delta.length()*1000.,"peak_mm":response.peak*1000.,
                 "peak_volume_error":response.worst_volume_error, "lowest_cell_ratio":response.minimum_cell,
-                "channels":channels,"object_projections":contacts.object,"wall_projections":contacts.walls,
+                "channels":channels,"diameters_mm":section,
+                "sphere_reaction":(p.sphere.is_some() || solid.press.is_some()).then_some(&contacts.reaction),
+                "press":solid.press.as_ref().map(press::Slider::report),
+                "backing_projections":contacts.backing,
+                "object_projections":contacts.object,"wall_projections":contacts.walls,
                 "worst_residual_mm":1000.*contacts.residual,
                 "volume_ratio":volume/solid.volume,"minimum_cell_ratio":min}),
             );
         }
         if input.publish.is_some() {
-            let asset = clip(id, &solid, &frames)?;
-            adapter::publish_tinted(engine, vec![asset], input.position, [0.73, 0.29, 0.22])?;
+            let mut assets = vec![clip(id, &solid, &frames)?];
+            if input.include_press
+                && let Some(slider) = &solid.press
+            {
+                assets.push(press::asset(id, slider.radius, &centers)?);
+            }
+            adapter::publish_tinted(engine, assets, input.position, [0.73, 0.29, 0.22])?;
         }
         Ok(
             json!({"sample":name,"nodes":solid.x.len(),"mass_kg":solid.mass,"rest_volume_m3":solid.volume,
-            "probe_m":solid.rest[i],"base_support_s2":solid.support,"phases":results,"revision":engine.revision,"published":input.publish.is_some()}),
+            "probe_m":solid.rest[i],"contact_enabled":contact_enabled,
+            "press_published":input.include_press,"self_contact":solid.has_wall_contact(),"backing":solid.backing,"compression_gain":solid.compression_gain,"base_support_s2":solid.support,"phases":results,"revision":engine.revision,"published":input.publish.is_some()}),
         )
     }
 }

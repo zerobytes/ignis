@@ -515,7 +515,7 @@ impl Builder {
 }
 
 /// Unit icosphere: shared vertices, outward counter-clockwise triangles.
-fn icosphere(detail: u8) -> (Vec<Vec3>, Vec<[u32; 3]>) {
+pub(crate) fn icosphere(detail: u8) -> (Vec<Vec3>, Vec<[u32; 3]>) {
     let t = (1. + 5f32.sqrt()) / 2.;
     let mut vertices: Vec<Vec3> = [
         [-1., t, 0.],

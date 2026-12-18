@@ -27,7 +27,11 @@ impl Lumen {
     }
 }
 
-pub(super) fn sample(target: Target, scale: f64) -> Result<(Solid, f64, Vec<Lumen>)> {
+pub(super) fn sample(
+    target: Target,
+    scale: f64,
+    self_contact: bool,
+) -> Result<(Solid, f64, Vec<Lumen>)> {
     if !(0.75..=1.25).contains(&scale) {
         return Err(invalid("Adult local scale must be 0.75..1.25"));
     }
@@ -92,6 +96,9 @@ pub(super) fn sample(target: Target, scale: f64) -> Result<(Solid, f64, Vec<Lume
                     let b = base + (j + 1) % 8;
                     d.prism([a, b, b + 8], 16);
                     d.prism([a, a + 8, b + 8], 16);
+                    if !self_contact {
+                        continue;
+                    }
                     // Opposed inner wall against both faces of the diagonal
                     // selected by prism(). Include adjacent axial stations.
                     let (lo, hi) = (a.min(b), a.max(b));

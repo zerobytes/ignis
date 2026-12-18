@@ -28,8 +28,39 @@ impl Sphere {
     }
 }
 
+/// Plane through the most distant rest point opposite the inward normal.
+#[derive(Clone, Copy, Serialize)]
+pub(super) struct Backing {
+    pub normal: V,
+    pub offset_m: f64,
+}
+impl Backing {
+    pub fn tangent(normal: V, rest: &[V]) -> Self {
+        Self {
+            normal,
+            offset_m: rest
+                .iter()
+                .map(|x| normal.dot(*x))
+                .fold(f64::INFINITY, f64::min),
+        }
+    }
+}
+
+#[derive(Default, Serialize)]
+pub(super) struct Reaction {
+    pub last_tick_n: V,
+    pub peak_tick_n: f64,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub ticks_n: Vec<V>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub press_centers_m: Vec<V>,
+}
+
 #[derive(Default)]
 pub(super) struct Contacts {
+    pub backing: u32,
+    pub reaction: Reaction,
+    pub sphere_correction: V,
     pub object: u32,
     pub walls: u32,
     pub residual: f64,
@@ -67,6 +98,8 @@ fn closest(p: V, [a, b, c]: [V; 3]) -> ([f64; 3], V) {
 pub(super) struct Contact<'a> {
     pub x: &'a mut [V],
     pub w: &'a [f64],
+    pub sphere_correction: &'a mut V,
+    pub press: Option<&'a mut press::Slider>,
 }
 
 impl Contact<'_> {
@@ -78,6 +111,11 @@ impl Contact<'_> {
         face: [usize; 3],
         measure: bool,
     ) -> Result<f64> {
+        let p = if point.is_none() {
+            self.press.as_ref().map_or(p, |s| s.center())
+        } else {
+            p
+        };
         let tri = face.map(|i| self.x[i]);
         let [a, b, c] = tri;
         if p.cmplt(a.min(b).min(c) - r).any() || p.cmpgt(a.max(b).max(c) + r).any() {
@@ -96,15 +134,28 @@ impl Contact<'_> {
         for (i, t) in face.into_iter().zip(bary) {
             denom += t * t * self.w[i];
         }
-        if denom < 1e-12 || len < 1e-12 {
+        if len < 1e-12 {
             return Err(invalid("Contact intersects a fixed or singular surface"));
         }
-        let correction = (q - p) * ((r - len) / (len * denom));
+        let correction = if let Some(slider) = self.press.as_mut()
+            && point.is_none()
+        {
+            let normal = (q - p) / len;
+            normal * slider.resolve(normal, r - len, denom)?
+        } else {
+            if denom < 1e-12 {
+                return Err(invalid("Contact intersects a fixed surface"));
+            }
+            (q - p) * ((r - len) / (len * denom))
+        };
         for (i, t) in face.into_iter().zip(bary) {
             self.x[i] += correction * (t * self.w[i]);
         }
         if let Some(i) = point {
             self.x[i] -= correction * wp;
+        } else {
+            // The opposite signed multiplier acts on the sphere.
+            *self.sphere_correction -= correction;
         }
         Ok(r - len)
     }
