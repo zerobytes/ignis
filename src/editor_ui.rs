@@ -413,49 +413,9 @@ impl Graphics {
                 h,
             )?;
         }
-        let jobs = self.context.tessellate(output.shapes, ppp);
-        for (id, delta) in &output.textures_delta.set {
-            self.painter
-                .update_texture(&self.renderer.device, &self.renderer.queue, *id, delta);
-        }
-        let screen = egui_wgpu::ScreenDescriptor {
-            size_in_pixels: [width, height],
-            pixels_per_point: ppp,
-        };
-        let mut encoder = self
-            .renderer
-            .device
-            .create_command_encoder(&Default::default());
-        let buffers = self.painter.update_buffers(
-            &self.renderer.device,
-            &self.renderer.queue,
-            &mut encoder,
-            &jobs,
-            &screen,
+        crate::native_ui::paint(
+            &self.renderer, &mut self.painter, &self.context, output, target, [width, height],
         );
-        {
-            let pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("editor composition"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: target,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                ..Default::default()
-            });
-            self.painter
-                .render(&mut pass.forget_lifetime(), &jobs, &screen);
-        }
-        self.renderer
-            .queue
-            .submit(buffers.into_iter().chain([encoder.finish()]));
-        for id in &output.textures_delta.free {
-            self.painter.free_texture(id);
-        }
         Ok(())
     }
     pub fn capture(

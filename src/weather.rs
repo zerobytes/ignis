@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 pub(crate) const STRIDE: u64 = 6;
 pub(crate) const BATCH_SECONDS: f64 = STRIDE as f64 / 60.;
 
-#[derive(Clone, Copy, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct Precipitation {
     pub intensity_mm_h: f64,
@@ -38,17 +38,34 @@ impl Default for Precipitation {
 }
 
 impl Precipitation {
+    pub const AIR_C: std::ops::RangeInclusive<f64> = -100.0..=100.;
+    pub const HUMIDITY: std::ops::RangeInclusive<f64> = 0.0..=1.;
+    pub const INTENSITY_MM_H: std::ops::RangeInclusive<f64> = 0.0..=1000.;
+    pub const START_S: std::ops::RangeInclusive<f64> = 0.0..=86400.;
+    pub const DURATION_S: std::ops::RangeInclusive<f64> = 0.01..=86400.;
+    pub const COOLING_C_PER_KM: std::ops::RangeInclusive<f64> = 0.0..=30.;
+    pub const FALL_HEIGHT_M: std::ops::RangeInclusive<f64> = 0.0..=100.;
+    pub const REFERENCE_Y_M: std::ops::RangeInclusive<f64> = -1e7..=1e7;
+    pub const MAX_PARTICLES: u32 = 20000;
+    pub const FULL_DENSITY_MM_H: f64 = 32.;
+
+    pub(crate) fn sample_count(&self) -> u32 {
+        let fraction = (self.intensity_mm_h / Self::FULL_DENSITY_MM_H)
+            .sqrt()
+            .min(1.);
+        (self.particles as f64 * fraction).ceil() as u32
+    }
+
     pub(crate) fn validate(&self) -> Result<()> {
-        if !(-100.0..=100.).contains(&self.air_c)
-            || !(0.0..=1.).contains(&self.humidity)
-            || !(0.0..=1000.).contains(&self.intensity_mm_h)
-            || !(0.0..=86400.).contains(&self.start_s)
-            || !(0.01..=86400.).contains(&self.duration_s)
-            || !(0.0..=30.).contains(&self.cooling_c_per_km)
-            || !(0.0..=100.).contains(&self.fall_height_m)
-            || self.reference_y_m.abs() > 1e7
-            || !self.reference_y_m.is_finite()
-            || self.particles > 20000
+        if !Self::AIR_C.contains(&self.air_c)
+            || !Self::HUMIDITY.contains(&self.humidity)
+            || !Self::INTENSITY_MM_H.contains(&self.intensity_mm_h)
+            || !Self::START_S.contains(&self.start_s)
+            || !Self::DURATION_S.contains(&self.duration_s)
+            || !Self::COOLING_C_PER_KM.contains(&self.cooling_c_per_km)
+            || !Self::FALL_HEIGHT_M.contains(&self.fall_height_m)
+            || !Self::REFERENCE_Y_M.contains(&self.reference_y_m)
+            || self.particles > Self::MAX_PARTICLES
         {
             return Err(invalid(
                 "Invalid precipitation, temperature or particle budget",
@@ -71,6 +88,35 @@ impl Precipitation {
             && t < self.start_s + self.duration_s
             && self.particles != 0
             && self.intensity_mm_h > 0.
+    }
+}
+
+/// Session settings for a visual surface event. Its schedule uses the same
+/// simulation clock as the environment that supplied the initial event.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Control {
+    pub enabled: bool,
+    pub event: Precipitation,
+}
+
+/// Current surface conditions. The wind is the latest sample used by the
+/// moving precipitation, in the player's local axes.
+#[derive(Clone, Copy, serde::Serialize)]
+pub struct Reading {
+    pub settings: Control,
+    pub active: bool,
+    pub local_air_c: f64,
+    pub snow_fraction: f64,
+    pub wind_m_s: [f64; 3],
+}
+
+impl From<Precipitation> for Control {
+    fn from(event: Precipitation) -> Self {
+        Self {
+            enabled: true,
+            event,
+        }
     }
 }
 
@@ -106,7 +152,7 @@ pub(crate) fn draw(
     let eye = DVec3::from(glam::Vec3::from(eye));
     let wind = motion.wind;
     let dt = (tick % STRIDE) as f64 / 60.;
-    let count = (w.particles as f64 * (w.intensity_mm_h / 32.).sqrt().min(1.)).ceil() as u32;
+    let count = w.sample_count();
     let slot = frame.start_weather();
     let mut seed = 0x7bc391ae_u32;
     let mut random = || {

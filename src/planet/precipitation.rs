@@ -1,32 +1,83 @@
 //! Surface adapter for the shared precipitation sample. The simulation moves
 //! the local frame every tick. Rendering, including paused redraws, is read-only.
 use super::{residency::Anchor, runtime::World};
+use crate::model::{Result, invalid};
 use crate::{particles, weather, wind::CompiledField};
 use glam::DVec3;
 
+pub(super) struct State {
+    settings: weather::Control,
+    motion: weather::Motion,
+}
+
+impl State {
+    pub(super) fn new(settings: weather::Control) -> Self {
+        Self {
+            settings,
+            motion: Default::default(),
+        }
+    }
+}
+
 impl World {
+    pub(crate) fn control_precipitation(
+        &mut self,
+        settings: Option<weather::Control>,
+    ) -> Result<()> {
+        let env = self
+            .environment
+            .as_ref()
+            .filter(|e| e.config.wind.is_some())
+            .ok_or_else(|| invalid("Surface precipitation requires an environment wind frame"))?;
+        let settings = settings.or_else(|| env.config.visual_precipitation.map(Into::into));
+        if let Some(settings) = settings {
+            settings.event.validate()?;
+            // Retarget without discarding wind integration or moving the distribution.
+            if let Some(state) = &mut self.precipitation {
+                state.settings = settings;
+            } else {
+                self.precipitation = Some(State::new(settings));
+            }
+        } else {
+            self.precipitation = None;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn precipitation_at(&self, tick: u64) -> Option<weather::Reading> {
+        let state = self.precipitation.as_ref()?;
+        let settings = state.settings;
+        let event = settings.event;
+        let local_air_c = event.air(self.anchor.pose.altitude_meters);
+        Some(weather::Reading {
+            settings,
+            active: settings.enabled && event.active(tick as f64 / 60.),
+            local_air_c,
+            snow_fraction: event.solid(local_air_c),
+            wind_m_s: state.motion.wind.to_array(),
+        })
+    }
+
     pub(crate) fn advance_precipitation(
         &mut self,
         previous: Anchor,
         tick: u64,
         field: &CompiledField,
     ) {
-        let Some(motion) = &mut self.precipitation else {
+        let Some(state) = &mut self.precipitation else {
             return;
         };
         let Some(env) = &self.environment else { return };
-        let Some(event) = &env.config.visual_precipitation else {
-            return;
-        };
+        let motion = &mut state.motion;
+        let event = &state.settings.event;
         let time = tick as f64 / 60.;
-        if time >= event.start_s + event.duration_s {
-            return;
-        }
         // The player axes are parallel transported. Subtract only the actual
         // horizontal displacement, never camera rotation or intended motion.
         let delta = self.anchor.origin_in(previous);
         motion.drift[0] -= delta.x;
         motion.drift[1] -= delta.z;
+        // Keep transport continuous while the event is muted. It can be
+        // re-enabled at the current tick without replaying skipped steps.
         if tick.is_multiple_of(weather::STRIDE) {
             let Some(air) = env.wind_frame(self.anchor) else {
                 return;
@@ -44,21 +95,19 @@ impl World {
         eye: [f32; 3],
         frame: &mut particles::Frame,
     ) {
-        let Some(mut motion) = self.precipitation else {
+        let Some(state) = &self.precipitation else {
             return;
         };
-        let Some(event) = self
-            .environment
-            .as_ref()
-            .and_then(|env| env.config.visual_precipitation)
-        else {
+        if !state.settings.enabled {
             return;
-        };
+        }
+        let mut motion = state.motion;
+        let event = &state.settings.event;
         motion.altitude = self.anchor.pose.altitude_meters;
         let fraction = event.solid(event.air(motion.altitude));
         // The existing sprite depth test clips against the visible planetary
         // terrain and trees. No per-drop terrain queries or physical deposition.
-        weather::draw(&event, motion, tick, eye, frame, |_, _, p| {
+        weather::draw(event, motion, tick, eye, frame, |_, _, p| {
             Some((p < fraction, None))
         });
     }

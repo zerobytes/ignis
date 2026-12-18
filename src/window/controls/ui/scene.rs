@@ -1,0 +1,83 @@
+use super::*;
+use crate::player_view::Mode;
+
+pub(super) fn show(ui: &mut Ui, game: &crate::engine::Engine, commands: &mut Vec<Command>) {
+    if let Some(world) = &game.simulation.planet {
+        let mut settings = world
+            .contact
+            .as_ref()
+            .map(|c| c.settings)
+            .unwrap_or_default();
+        card(ui, |ui| {
+            section(ui, "Contato com a vegetação");
+            let grass = ui.checkbox(&mut settings.grass, "Dobrar a grama").changed();
+            let branches = ui
+                .checkbox(&mut settings.branches, "Deslocar galhos")
+                .changed();
+            let body = ui
+                .checkbox(&mut settings.articulated, "Usar corpo articulado")
+                .changed();
+            if grass || branches || body {
+                commands.push(Command::SetPlantContact {
+                    grass: settings.grass,
+                    branches: settings.branches,
+                    articulated: settings.articulated,
+                });
+            }
+            hint(
+                ui,
+                "Caminhe com WASD. Em terceira pessoa, observe o contato do corpo com a vegetação.",
+            );
+        });
+    }
+    if let Some(mut view) = game.player_view_config() {
+        card(ui, |ui| {
+            section(ui, "Câmera do jogador");
+            let mut changed = false;
+            ui.horizontal(|ui| {
+                changed |= ui
+                    .selectable_value(&mut view.mode, Mode::FirstPerson, "1ª pessoa")
+                    .changed();
+                changed |= ui
+                    .selectable_value(&mut view.mode, Mode::ThirdPerson, "3ª pessoa")
+                    .changed();
+            });
+            ui.spacing_mut().slider_width = ui.available_width() - 100.;
+            ui.label("Campo de visão");
+            changed |= ui
+                .add(egui::Slider::new(&mut view.fov_degrees, 10.0..=120.).suffix("°"))
+                .changed();
+            ui.label("Inclinação");
+            changed |= ui
+                .add(egui::Slider::new(&mut view.pitch_degrees, -85.0..=85.).suffix("°"))
+                .changed();
+            if view.mode == Mode::ThirdPerson {
+                ui.label("Distância");
+                changed |= ui
+                    .add(
+                        egui::Slider::new(&mut view.third_person.distance_meters, 0.25..=100.)
+                            .logarithmic(true)
+                            .suffix(" m"),
+                    )
+                    .changed();
+            }
+            if changed {
+                commands.push(Command::SetPlayerView { view: Some(view) });
+            }
+        });
+    }
+    card(ui, |ui| {
+        section(ui, "Simulação");
+        ui.label(format!("Tick {}   ·   60 Hz", game.simulation.tick));
+        if ui
+            .add_enabled(!game.playing, Button::new("Avançar um tick"))
+            .clicked()
+        {
+            commands.push(Command::Step { ticks: 1 });
+        }
+        hint(
+            ui,
+            "Pause para examinar um instante. Trocar de janela mantém o jogo em execução.",
+        );
+    });
+}

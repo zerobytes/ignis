@@ -150,7 +150,7 @@ pub(crate) struct World {
     pub horizon: Option<super::horizon::Horizon>,
     pub grass: Option<super::grass::State>,
     pub environment: Option<Arc<super::environment::State>>,
-    pub(super) precipitation: Option<crate::weather::Motion>,
+    pub(super) precipitation: Option<super::precipitation::State>,
     initial_up: DVec3,
     initial_forward: DVec3,
     principal_angle: f64,
@@ -336,7 +336,7 @@ impl World {
         }
         self.precipitation = self.environment.as_ref()
             .and_then(|env| env.config.visual_precipitation)
-            .map(|_| Default::default());
+            .map(|event| super::precipitation::State::new(event.into()));
         Ok(())
     }
     fn refresh_props(&mut self) {

@@ -833,6 +833,8 @@ pub enum Command {
         #[serde(default)]
         articulated: bool,
     },
+    /// Change the current surface event. Null restores the authored environment.
+    SetPlanetPrecipitation { settings: Option<crate::weather::Control> },
     LoadPlanetEnvironment { path: String },
     QueryPlanetPlacement {
         config: Box<crate::planet::runtime::Config>,
@@ -3522,6 +3524,10 @@ impl Engine {
                 return Err(invalid(
                     "Use the project service to prepare grass resources",
                 ));
+            }
+            Command::SetPlanetPrecipitation { settings } => {
+                self.control_planet_precipitation(settings)?;
+                return Ok(json!({"precipitation": self.planet_precipitation()}));
             }
             Command::InspectPlanetRuntime => return Ok(self.inspect_planet_runtime()),
             Command::SetMeshLodSettings { settings } => {

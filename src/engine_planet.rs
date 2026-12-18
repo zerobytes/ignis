@@ -25,6 +25,27 @@ impl Engine {
         world.contact = crate::planet::contact::State::new(settings, size, world.anchor)?;
         Ok(())
     }
+    /// Change precipitation on the current offline surface without resetting gameplay.
+    pub fn control_planet_precipitation(
+        &mut self,
+        settings: Option<crate::weather::Control>,
+    ) -> Result<()> {
+        let world = self
+            .simulation
+            .planet
+            .as_mut()
+            .ok_or_else(|| invalid("Precipitation controls require an active planet"))?;
+        world.control_precipitation(settings)?;
+        self.view_revision += 1;
+        Ok(())
+    }
+    /// Typed snapshot for gameplay and tools. None means there is no surface event.
+    pub fn planet_precipitation(&self) -> Option<crate::weather::Reading> {
+        self.simulation
+            .planet
+            .as_ref()?
+            .precipitation_at(self.simulation.tick)
+    }
     pub fn inspect_planet_runtime(&self) -> Value {
         if let Some(world) = &self.simulation.planet {
             let mut report = world.inspect();
@@ -32,6 +53,7 @@ impl Engine {
                 .contact
                 .as_ref()
                 .map_or(json!({"active":false}), |c| c.inspect(&world.meshes));
+            report["precipitation"] = json!(self.planet_precipitation());
             report["tick"] = json!(self.simulation.tick);
             report["controller"] =
                 json!(self.simulation.character_controllers[&world.config.actor]);
