@@ -57,6 +57,46 @@ fn neighbour_delta(at:vec2<i32>,axis:vec2<i32>,center:vec3<f32>)->vec3<f32> {
     if a.w==0. {return db;} if b.w==0. {return da;}
     return select(db,da,dot(da,da)<dot(db,db));
 }
+// Trace only the contact neighbourhood. A fixed world-space stride used to
+// jump hundreds of pixels at walking height. A single visible blade there
+// could cast a disconnected, full-strength copy of itself on the ground.
+const CONTACT_OFFSETS = array<f32, 6>(2., 4., 7., 11., 16., 22.);
+fn contact_visibility(center:vec3<f32>, normal:vec3<f32>, pixel:f32, uncertainty:f32)->f32 {
+    let facing=dot(normal,p.light.xyz);
+    if facing<=0. {return 1.;}
+    // Scale both the normal bias and the depth tolerance with the receiver.
+    // Keep a metric upper bound at distance; fade before depth quantisation
+    // alone can use up the entire thickness window.
+    let stride=min(pixel,2.*p.eye_radius.w/CONTACT_OFFSETS[5]);
+    let bias=max(uncertainty,min(0.03,stride));
+    let thickness=min(p.light.w,12.*stride);
+    if thickness<=bias*2. {return 1.;}
+    let start=center+normal*bias;
+    let origin_clip=p.vp*vec4<f32>(start,1.);
+    let dir_clip=p.vp*vec4<f32>(p.light.xyz*stride,0.);
+    var previous=0.;
+    var support=0.;
+    for(var i=0u;i<6u;i+=1u) {
+        let t=CONTACT_OFFSETS[i];
+        let clip=origin_clip+dir_clip*t;
+        if clip.w<=0. {break;}
+        let uv=vec2<f32>(0.5,-0.5)*(clip.xy/clip.w)+0.5;
+        if any(uv<vec2<f32>(0.)) || any(uv>=vec2<f32>(1.)) {break;}
+        let q=point(vec2<i32>(uv*p.size_focal_strength.xy));
+        var hit=0.;
+        if q.w>0. {
+            let test=start+p.light.xyz*(stride*t);
+            let gap=dot(test-q.xyz,normalize(test-p.eye_radius.xyz));
+            hit=smoothstep(bias,2.*bias,gap)*(1.-smoothstep(0.65*thickness,thickness,gap));
+        }
+        // Adjacent samples must agree. Missing depth breaks a run. A smooth
+        // peak keeps contact on solid blockers without stacking opacity.
+        let pair=min(previous,hit)*(1.-smoothstep(7.,26.,t));
+        support=max(support,pair);
+        previous=hit;
+    }
+    return 1.-0.65*support*smoothstep(0.,0.18,facing)*smoothstep(2.*bias,4.*bias,thickness);
+}
 fn visibility_at(at:vec2<i32>)->f32 {
     let center=point(at);
     if center.w==0. || (p.size_focal_strength.w<=0. && p.tuning.w<=0.) {return 1.;}
@@ -75,8 +115,6 @@ fn visibility_at(at:vec2<i32>)->f32 {
     if resolved<=0. {return 1.;}
     var sum=0.;var weight=0.;
     if p.size_focal_strength.w>0. {
-    // Half of the fixed disk per pixel, alternating in a 2x2 checker: the
-    // composite's 2x2 bilateral gather sees all 24 directions.
     // Every mask texel takes the whole disk: alternating half disks between
     // neighbouring texels left a checker the upsample could not hide.
     for(var i=0u;i<24u;i+=1u) {
@@ -97,23 +135,8 @@ fn visibility_at(at:vec2<i32>)->f32 {
     let obscurance=clamp(sum/max(weight,4.)*2.5,0.,0.95)*resolved;
     let visibility=max(p.tuning.y,pow(1.-obscurance,p.size_focal_strength.w));
     var contact=1.;
-    if p.tuning.w>0. && projected_pixels>=4. && dot(normal,p.light.xyz)>0. {
-        let start=center.xyz+normal*0.03;
-        for(var i=1u;i<=6u;i+=1u) {
-            let distance=radius*2.*f32(i)/6.;
-            let test=start+p.light.xyz*distance;
-            let clip=p.vp*vec4<f32>(test,1.);
-            if clip.w<=0. {break;}
-            let uv=vec2<f32>(clip.x/clip.w*0.5+0.5,0.5-clip.y/clip.w*0.5);
-            if any(uv<vec2<f32>(0.)) || any(uv>=vec2<f32>(1.)) {break;}
-            let q=point(vec2<i32>(uv*p.size_focal_strength.xy));
-            if q.w==0. {continue;}
-            let gap=dot(test-q.xyz,normalize(test-p.eye_radius.xyz));
-            if gap>0.025 && gap<p.light.w {
-                // Conservative finite thickness reduces silhouette leakage.
-                contact=0.35+0.65*smoothstep(radius,radius*2.,distance);break;
-            }
-        }
+    if p.tuning.w>0. && projected_pixels>=4. {
+        contact=contact_visibility(center.xyz,normal,radius/projected_pixels,step*2.);
     }
     return visibility*mix(1.,contact,p.tuning.w);
 }

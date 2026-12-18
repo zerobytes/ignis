@@ -1,4 +1,4 @@
-//! Opt-in depth-derived contact/ambient obscurance of opaque scene color.
+//! Depth-derived contact/ambient obscurance of opaque scene color.
 //! No scene traversal, species rules, offscreen visibility or light transport.
 use glam::{Mat4, Vec3};
 
@@ -301,7 +301,7 @@ impl Occlusion {
     }
     pub fn info(&self) -> serde_json::Value {
         serde_json::json!({"requested":Self::requested(),"active":self.targets.is_some(),
-            "image_bytes":self.targets.as_ref().map_or(0,|t|t.bytes),"passes":if self.targets.is_some(){2}else{0},"mask_dimensions":self.targets.as_ref().map(|t|[t.width.div_ceil(2),t.height.div_ceil(2)]),"samples":24,"contact_steps":12,"radius_ao_contact_strength":self.settings,
+            "image_bytes":self.targets.as_ref().map_or(0,|t|t.bytes),"passes":if self.targets.is_some(){2}else{0},"mask_dimensions":self.targets.as_ref().map(|t|[t.width.div_ceil(2),t.height.div_ceil(2)]),"samples":24,"contact_steps":6,"radius_ao_contact_strength":self.settings,
             "method":"Screen-space opaque-color obscurance and short sun-directed depth rays; not indirect-light transport or offscreen shadows"})
     }
 }

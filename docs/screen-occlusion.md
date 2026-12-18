@@ -1,6 +1,6 @@
-# Experimental screen-space occlusion
+# Screen-space occlusion
 
-The renderer can optionally derive local obscurance and short directional contact
+The renderer derives local obscurance and short directional contact
 shadows from current opaque depth. It uses geometry visible in the current frame,
 not species rules, global darkening settings, a preauthored cavity mask or object
 names. Existing shadow-map rendering and material preparation remain active.
@@ -15,10 +15,21 @@ reconstructs world positions from inverse view-projection and derives a facing
 normal from the less-discontinuous pair of neighboring depth gradients. A fixed
 24-point disk estimates nearby above-surface occlusion with metric radius,
 angular bias and distance falloff. Missing depth/sky/offscreen samples contribute
-no invented blocker. Projected sample radius is capped96pixels. A second loop
-marches at most12short world-space steps toward the sun, using a finite0.2m
-screen-depth thickness window and normal offset to reduce self-intersections.
-These rays supplement ordinary shadows locally; offscreen blockers are unknown.
+no invented blocker. The projected sample radius is capped at 96 pixels.
+
+The contact pass traces toward the sun from a biased receiver. Six samples
+are spaced at 2, 4, 7, 11, 16 and 22 receiver pixel footprints, with the
+whole ray capped at twice the configured radius. The footprint comes from
+eye distance and the focal length in pixels. This keeps the first step
+close to the surface even when looking down at blades from walking height.
+The earlier fixed half-metre step could project a distant blade onto bare ground.
+
+Two consecutive samples must support a blocker. A sky sample or a gap
+outside the thickness window breaks the pair. The shader takes the strongest
+pair and softens its contribution with depth, grazing angle and ray distance.
+The window is at most 12 strides or 0.2 m, whichever is smaller. When the
+depth buffer cannot resolve a gap reliably, contact fades. The normal bias
+also tracks depth precision. Ordinary shadow maps remain active.
 
 This is a deliberately approximate **opaque-color composition**. It modulates
 the already shaded opaque RGB, so direct/emissive/specular terms are also
@@ -33,19 +44,20 @@ or new anti-aliasing; thin foliage can still shimmer during movement. Unsupporte
 back; transparent surfaces are composed afterward, unaffected by this effect.
 Guides and selection outline follow the effect, retaining their own presentation.
 
-## Opt-in and diagnostics
+## Controls and diagnostics
 
-`IGNIS_SCREEN_OCCLUSION=1` enables the experimental path. Absence/zero allocates
-no source target and adds no pass. `IGNIS_SCREEN_OCCLUSION_RADIUS` defaults1.5m,
-clamped0.02..10; `IGNIS_SCREEN_OCCLUSION_STRENGTH` defaults2, clamped0..4.
-Invalid/nonfinite numbers use defaults. Strength controls local obscurance. `IGNIS_SCREEN_CONTACT_STRENGTH` independently
-controls the directional contact component, default1, clamped0..1; zero disables
-that loop. Both zero retain the input color.
+Eligible views enable the effect by default. `IGNIS_SCREEN_OCCLUSION=0` skips
+both passes and their targets. `IGNIS_SCREEN_OCCLUSION_RADIUS` defaults to
+1.5 m and accepts 0.02–10 m. `IGNIS_SCREEN_OCCLUSION_STRENGTH` controls local
+obscurance and defaults to 2 in the range 0–4. `IGNIS_SCREEN_CONTACT_STRENGTH`
+controls directional contact independently and defaults to 1 in the range 0–1.
+Values are clamped and nonfinite values use defaults. Zero contact strength
+skips just the ray. Both strengths at zero retain the input color.
 These are developer experiment options, not persisted scene/editor settings.
 The human inspection launcher accepts `--screen-occlusion` and records the request.
 
 `adapter.screen_occlusion` reports requested/active, allocated source-color bytes,
-24occlusion samples,12contact steps and effective radius/AO/contact strengths. GPU profiled
+24 occlusion samples, six contact steps and effective radius/AO/contact strengths. GPU profiled
 captures label the extra passes `occlusion_mask` and `occlusion_composite`; timing query capacity grows to
 16named passes without changing ordinary unprofiled windows. Named-pass sums still
 exclude transfers/presentation and are not gameplayFPS. Source/mask target memory is
@@ -64,7 +76,7 @@ opened process keeps its old executable. No existing human process is terminated
 by this experiment. No automated tests/harnesses are introduced; native capture,
 image inspection, static analysis and release compilation are separate gates.
 
-## Delivery observations
+## Historical observations from the original implementation
 
 Release compilation and native GPU validation completed. The initial shared
 checkout build was blocked by the concurrent species/individual botanical unit;
@@ -100,8 +112,5 @@ ended nonzero in the OFF control's shutdown. No failure is attributed to the new
 shader from that control. Those attempts are invalid performance results, retained
 as occlusion-live[-warm]-observations.json, not converted to FPS estimates.
 
-Because the cost/temporal acceptance gate is pending, the feature remains opt-in.
-The previous human window retains its old executable and is not silently updated.
-The current canonical app binary includes this feature for subsequent launches;
-use the inspection launcher's --screen-occlusion option to request it. No source
-geometry/physics/save migration, extra app bundle, new tests/harnesses or push.
+The original experiment required an explicit opt-in. The current default
+and the switches for isolating the two effects are described above.
