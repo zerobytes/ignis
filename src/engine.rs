@@ -2089,7 +2089,9 @@ impl Engine {
         // Rigid mechanics bodies turn with their bodies.
         let mechanics_document = self.simulation.mechanics_meshes(meshes);
         let meshes = mechanics_document.as_ref().unwrap_or(meshes);
-        if let Some(w) = &self.scene.earthwork.weather {
+        if let Some(world) = &self.simulation.planet {
+            world.draw_precipitation(self.simulation.tick, lod_camera.position, &mut frame.particles);
+        } else if let Some(w) = &self.scene.earthwork.weather {
             for grid in &self.simulation.earthwork.grids {
                 crate::earthwork::weather::draw(
                     grid, w, self.simulation.tick, lod_camera.position, &mut frame.particles,

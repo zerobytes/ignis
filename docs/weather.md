@@ -1,4 +1,38 @@
-# Local rain, snow and meltwater
+# Rain, snow and meltwater
+
+## Planetary surface views
+
+Add an optional `visual_precipitation` object to a version 3 planet environment
+that already places the scene's wind field. The field can be calm. Leave the
+object out for a dry view. Existing grass packages remain valid.
+
+```json
+{
+  "visual_precipitation": {
+    "start_s": 0,
+    "duration_s": 1800,
+    "air_c": 13,
+    "humidity": 0.94,
+    "intensity_mm_h": 24,
+    "particles": 6600
+  }
+}
+```
+
+The shared precipitation model chooses rain or snow from the air temperature
+at the local anchor's elevation. `reference_y_m` is altitude above the
+reference sphere. The surface adapter samples the scene wind at
+`fall_height_m` above the anchor every six simulation ticks. It integrates
+horizontal drift and accounts for actual player displacement as the local
+origin moves. Pausing freezes this clock. The view samples the same bounded
+distribution as a local site and uses scene depth to hide occluded drops.
+Orbital views omit the sprites.
+
+This option controls presentation only. It has no water inventory, canopy
+storage, soil response, mist forcing or physical contacts. Local water
+accounting and the Earthwork document remain specific to the site below.
+
+## Local sites
 
 First local implementation of [the weather requirements](weather-requirements.pt-BR.md).
 Scene 164 adds an optional `earthwork.weather` in the ordinary offline world.

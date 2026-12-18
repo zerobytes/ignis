@@ -94,12 +94,10 @@ impl Gpu {
         frame: &Frame,
         base: u32,
     ) {
-        let Some((doc, tick)) = frame.cache_key() else {
-            self.staging.clear();
-            self.key = None;
-            return;
-        };
-        if frame.weather_start.is_none()
+        // View-dependent precipitation may be the only sprite source on
+        // a planetary surface. It has no authored placement cache key.
+        let reusable = frame.cache_key().filter(|_| frame.weather_start.is_none());
+        if let Some((doc, tick)) = reusable
             && self
                 .key
                 .as_ref()
@@ -132,10 +130,7 @@ impl Gpu {
             );
             self.uploads += 1;
         }
-        self.key = frame
-            .weather_start
-            .is_none()
-            .then(|| (doc.clone(), tick, base));
+        self.key = reusable.map(|(doc, tick)| (doc.clone(), tick, base));
     }
     pub fn draw<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>) {
         if !self.staging.is_empty() {

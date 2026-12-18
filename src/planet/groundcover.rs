@@ -161,6 +161,7 @@ pub(super) fn key(
     h.update(&[config.level]);
     h.update(&config.subdivisions.to_le_bytes());
     let mut physical_environment=env.config.clone();
+    physical_environment.visual_precipitation = None;
     for prop in &mut physical_environment.props {prop.render_package=None;}
     for bytes in [
         serde_json::to_vec(&config.document),

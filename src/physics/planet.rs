@@ -127,7 +127,9 @@ impl Simulation {
         let id = &entity.id;
         let half = entity.transform.size[1] * 0.5;
         let body = &mut self.bodies[self.handles[id]];
+        let previous = world.anchor;
         let q = world.transport((*body.translation()).into(), half);
+        world.advance_precipitation(previous, self.tick, &self.wind.field);
         let velocity = (q * glam::DVec3::new(
             f64::from(body.linvel().x),
             f64::from(body.linvel().y),

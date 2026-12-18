@@ -23,6 +23,9 @@ pub struct Config {
     pub habitat: Option<super::habitat::Region>,
     pub props: Vec<Prop>,
     pub wind: Option<Wind>,
+    /// Surface presentation only. Does not create a water or gas source.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub visual_precipitation: Option<crate::weather::Precipitation>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prepared_groundcover: Option<String>,
     /// Version 2: ecological populations grown from template props.
@@ -263,6 +266,12 @@ impl State {
             return Err(invalid(
                 "Environment requires version 3 (version 1 without wind or populations), at most 8 populations, 16 landmark resources and 64 population templates",
             ));
+        }
+        if let Some(event) = &config.visual_precipitation {
+            if config.version != VERSION || config.wind.is_none() {
+                return Err(invalid("Visual precipitation requires a version 3 environment with a wind frame"));
+            }
+            event.validate()?;
         }
         let templates: Vec<bool> = config.props.iter().map(|p| p.template).collect();
         for population in &config.populations {

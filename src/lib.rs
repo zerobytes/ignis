@@ -57,6 +57,7 @@ pub mod trigger;
 pub mod vitality;
 pub mod fluids;
 pub mod mist;
+pub mod weather;
 pub mod wind;
 pub mod window;
 

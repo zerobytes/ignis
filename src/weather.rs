@@ -1,0 +1,159 @@
+//! Prescribed precipitation shared by local sites and planetary surface views.
+//! The receiver supplies elevations and clipping. Only the receiver owns water.
+use crate::model::{Result, invalid};
+use glam::DVec3;
+use serde::{Deserialize, Serialize};
+
+pub(crate) const STRIDE: u64 = 6;
+pub(crate) const BATCH_SECONDS: f64 = STRIDE as f64 / 60.;
+
+#[derive(Clone, Copy, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Precipitation {
+    pub intensity_mm_h: f64,
+    pub duration_s: f64,
+    pub start_s: f64,
+    pub air_c: f64,
+    pub humidity: f64,
+    pub reference_y_m: f64,
+    pub cooling_c_per_km: f64,
+    pub fall_height_m: f64,
+    pub particles: u32,
+}
+
+impl Default for Precipitation {
+    fn default() -> Self {
+        Self {
+            intensity_mm_h: 12.,
+            duration_s: 1800.,
+            start_s: 0.,
+            air_c: 12.,
+            humidity: 0.85,
+            reference_y_m: 0.,
+            cooling_c_per_km: 6.5,
+            fall_height_m: 8.,
+            particles: 3500,
+        }
+    }
+}
+
+impl Precipitation {
+    pub(crate) fn validate(&self) -> Result<()> {
+        if !(-100.0..=100.).contains(&self.air_c)
+            || !(0.0..=1.).contains(&self.humidity)
+            || !(0.0..=1000.).contains(&self.intensity_mm_h)
+            || !(0.0..=86400.).contains(&self.start_s)
+            || !(0.01..=86400.).contains(&self.duration_s)
+            || !(0.0..=30.).contains(&self.cooling_c_per_km)
+            || !(0.0..=100.).contains(&self.fall_height_m)
+            || self.reference_y_m.abs() > 1e7
+            || !self.reference_y_m.is_finite()
+            || self.particles > 20000
+        {
+            return Err(invalid(
+                "Invalid precipitation, temperature or particle budget",
+            ));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn air(&self, elevation: f64) -> f64 {
+        self.air_c - (elevation - self.reference_y_m) * self.cooling_c_per_km * 0.001
+    }
+
+    // Authoring approximation. Dry air widens the range in which snow survives.
+    pub(crate) fn solid(&self, air: f64) -> f64 {
+        ((1. + (1. - self.humidity) * 2. - air) * 0.5).clamp(0., 1.)
+    }
+
+    pub(crate) fn active(&self, t: f64) -> bool {
+        t >= self.start_s
+            && t < self.start_s + self.duration_s
+            && self.particles != 0
+            && self.intensity_mm_h > 0.
+    }
+}
+
+/// The horizontal displacement is integrated on the simulation clock. Multiplying
+/// instantaneous gust velocity by elapsed time would teleport the entire storm.
+pub(crate) fn advect(drift: &mut [f64; 2], wind: DVec3) {
+    drift[0] += wind.x * BATCH_SECONDS;
+    drift[1] += wind.z * BATCH_SECONDS;
+}
+
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Motion {
+    pub wind: DVec3,
+    pub drift: [f64; 2],
+    pub altitude: f64,
+}
+
+/// A bounded, camera-local sample of the storm. Wrapping a world-space
+/// distribution keeps drops stationary relative to the ground when panning.
+pub(crate) fn draw(
+    w: &Precipitation,
+    motion: Motion,
+    tick: u64,
+    eye: [f32; 3],
+    frame: &mut crate::particles::Frame,
+    // Receiver returns phase and optional clipping height in local metres.
+    surface: impl Fn(f64, f64, f64) -> Option<(bool, Option<f64>)>,
+) {
+    let t = tick as f64 / 60.;
+    if !w.active(t) {
+        return;
+    }
+    let eye = DVec3::from(glam::Vec3::from(eye));
+    let wind = motion.wind;
+    let dt = (tick % STRIDE) as f64 / 60.;
+    let count = (w.particles as f64 * (w.intensity_mm_h / 32.).sqrt().min(1.)).ceil() as u32;
+    let slot = frame.start_weather();
+    let mut seed = 0x7bc391ae_u32;
+    let mut random = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        seed as f64 / 4294967296.
+    };
+    let wrap = |v: f64, centre: f64, span: f64| centre + (v - centre).rem_euclid(span) - span * 0.5;
+    for _ in 0..count {
+        let x = wrap(random() * 32. + motion.drift[0] + dt * wind.x, eye.x, 32.);
+        let z = wrap(random() * 32. + motion.drift[1] + dt * wind.z, eye.z, 32.);
+        let (p, phase, r) = (random(), random(), random());
+        let Some((solid, clip)) = surface(x, z, p) else {
+            continue;
+        };
+        let speed = if solid { 1.1 + 0.8 * r } else { 7. + 2. * r };
+        let y = wrap(phase * 24. - t * speed - motion.altitude, eye.y, 24.);
+        if clip.is_some_and(|height| y <= height) {
+            continue;
+        }
+        let pos = DVec3::new(x, y, z);
+        let distance = pos.distance(eye);
+        let fade = ((16. - distance) * 0.25).clamp(0., 1.) as f32
+            * ((distance - 0.25) * 2.).clamp(0., 1.) as f32;
+        if fade == 0. {
+            continue;
+        }
+        frame.samples.push(crate::particles::Sample {
+            position: pos.as_vec3().to_array(),
+            velocity: [wind.x as f32, -speed as f32, wind.z as f32],
+            color: if solid {
+                [1., 1., 1., 0.86 * fade]
+            } else {
+                [0.65, 0.83, 1., 0.38 * fade]
+            },
+            size: if solid {
+                0.032 + 0.033 * r as f32
+            } else {
+                0.17 + 0.1 * r as f32
+            },
+            angle: 0.,
+            aspect: if solid { 1. } else { 0.045 },
+            softness: 0.64,
+            align_velocity: !solid,
+            age: phase as f32,
+            material: slot,
+        });
+    }
+}

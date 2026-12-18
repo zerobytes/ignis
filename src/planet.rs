@@ -17,6 +17,7 @@ pub mod horizon;
 pub mod mesh;
 pub mod orbit;
 pub mod population;
+mod precipitation;
 pub mod residency;
 pub mod runtime;
 pub mod view;
