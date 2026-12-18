@@ -10,6 +10,8 @@ mod bake;
 mod body;
 mod contact;
 mod dexterity;
+mod dynamics;
+pub(super) use dynamics::SoftTissue;
 use dexterity::HandPose;
 mod sections;
 mod wrist;

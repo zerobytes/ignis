@@ -16,6 +16,7 @@ pub(crate) fn register(r: &mut Registry) -> Result<()> {
     r.command("anatomy.templates", Arc::new(Templates))?;
     r.command("anatomy.compile", Arc::new(Compile))?;
     r.command("anatomy.muscles", Arc::new(muscle::Tool))?;
+    r.command("anatomy.soft_tissue", Arc::new(muscle::SoftTissue))?;
     Ok(())
 }
 struct Templates;
