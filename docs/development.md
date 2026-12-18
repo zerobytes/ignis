@@ -6,14 +6,19 @@ website development belongs to this repository.
 
 ## Working with Git
 
+Until further notice, agents working on Ignis must use an existing branch.
+Create a branch only when the user explicitly requests its creation. This
+project rule applies across chats and worktrees, including temporary branches
+and branches created implicitly by tools. A request to implement a feature,
+isolate work, integrate changes or open a pull request grants no such permission.
+
+For an existing checkout, confirm the selected branch before editing.
+
 ```sh
-git clone https://github.com/zerobytes/ignis.git
-cd ignis
-git switch -c my-change
+git status --short --branch
 # Edit and run the checks appropriate to the change.
 git add <changed-files>
 git commit -m "Describe the change"
-git push -u origin my-change
 ```
 
 Open a pull request against `main`. Maintainers with direct push access use the

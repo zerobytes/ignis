@@ -17,7 +17,8 @@ Ignis is early research software; small, reproducible contributions help most.
 ## Development rules
 
 The canonical development repository is **https://github.com/zerobytes/ignis**.
-Clone it directly, create a branch, and submit changes through a pull request.
+Clone it directly and submit changes through a pull request. Agents must work
+on an existing branch unless the user explicitly requests branch creation.
 There is no separate private development tree or snapshot-export step. See the
 [Git workflow](docs/development.md) for maintainer and website publication steps.
 
