@@ -849,7 +849,7 @@ pub(super) fn compile(
         grid.digits(body, arm.wrist, true, env, input.recipe.hand_scale);
         grid.digits(body, leg.end, false, env, 1.);
     }
-    resolve_checkerboards(&mut grid.field, NX, NY, DX)?;
+    resolve_checkerboards(&mut grid.field, NX, NY, DX, |_| false)?;
     let (mut geometry, mut weights) =
         grid.mesh(env.smoothing, scale, body, input.recipe.hand_scale, folds)?;
     contour::landmarks(&mut geometry, body, input);

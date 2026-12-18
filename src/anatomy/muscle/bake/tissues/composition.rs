@@ -108,11 +108,9 @@ impl Tissues {
             .map(|g| f32::from(g.local) * 0.01)
             .collect();
         let radius = (30. / mm).round() as usize;
-        for _ in 0..2 {
-            grid.filter(&mut weights, radius);
-            grid.filter(&mut relief, radius);
-            grid.filter(&mut local, radius);
-        }
+        grid.filter(&mut weights, radius, &contact.split, Boundary::Regional);
+        grid.filter(&mut relief, radius, &contact.split, Boundary::Regional);
+        grid.filter(&mut local, radius, &contact.split, Boundary::Regional);
 
         let fill = self.groove_fill.unwrap_or(1.) * smooth((percent - 5.) / 17.);
         if fill > 0. {
@@ -128,8 +126,15 @@ impl Tissues {
                     .iter()
                     .map(|&d| (0.5 + advance - d).clamp(0., 1.))
                     .collect();
-                grid.filter(&mut occ, r);
-                grid.filter(&mut occ, r);
+                grid.filter(
+                    &mut occ,
+                    r,
+                    &contact.split,
+                    Boundary::Occupancy {
+                        fascia: field,
+                        advance,
+                    },
+                );
                 for (v, &d) in occ.iter_mut().zip(field.iter()) {
                     let p = v.clamp(0.001, 0.999);
                     let distance = advance + 0.61 * sigma * ((1. - p) / p).ln();

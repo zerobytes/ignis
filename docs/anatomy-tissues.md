@@ -224,15 +224,34 @@ This deep support also applies to neutral studies.
 
 ## Contact between surfaces
 
-For this bilateral pose model, a
-narrow clearance follows the shared medial plane from below the pubic
-arch to the ankles. In front of the arch, the separation extends higher
+For this bilateral pose model, the grid places a sample on the shared
+medial plane. A partition follows that plane from below the pubic
+arch to the ankles. Aligning the grid shifts its X origin by at most
+half a cell, which can change the tessellation elsewhere on the body.
+In front of the arch, the separation extends higher
 so that raised thighs can approach the abdomen without joining across
 the midline. The thigh and calf regions meet at the moving knee.
 The constraint applies to the support and each subsequent layer. It
 reduces growth at the inguinal fold and excludes reserved cells from
 percentage allocation.
-This is a geometric separation at grid resolution. It can partition
+On free rows, the transverse filter treats each half as a separate
+domain. Regional preferences use samples on their own side. The
+interstitial and manual thickness filters continue distance into air.
+The percentage model extends the same-side fascial distance through
+the plane, then applies its occupancy advance to the extension. Both
+transverse passes finish independently before filtering in Y and Z.
+This lets the estimated front extend beyond the plane without sampling
+the other leg or creating a false edge in the occupancy estimate.
+The actual deposition still stops at the partition.
+Rows through the common attachment retain a continuous neighbourhood.
+
+At contact the two crossing cells share a positive midline sample.
+Its distance follows the advancing surfaces, with a numerical allowance
+of 0.03 cell per side at full contact. This lets the interpolated
+surfaces approach within one cell without welding the two sides.
+The allowance is a sampling parameter. Actual clearance varies with
+the support, deposition, contour extraction and smoothing. The mass
+estimate still counts whole cells. This static construction can partition
 overlapping supports and does not solve soft-body contact. With adult
 anatomy enabled the compiler partitions the thighs before adding the
 central support. It reserves space beside the free scrotal and penile
@@ -251,7 +270,8 @@ same external shape in the bind pose with its own surface blend.
 
 Both paths resolve alternating signs on a lattice face before extracting
 the mesh. Four crossings on a single face would otherwise generate four
-triangles sharing one edge. The tissue path fills a subcell gap, while
+triangles sharing one edge. Protected midline samples stay exterior
+during this repair. The tissue path fills a subcell gap, while
 the positive-inside envelope releases a subcell contact. This can change
 vertex indices even on a neutral envelope. Local smoothing of the paired
 folds leaves skeletal weight diffusion unchanged. A closed mesh still
@@ -305,6 +325,6 @@ with target [0, 1.1682, 0], vertical FOV 17.6° and 600 × 900.
 For a second build with hypertrophy, use the `bodybuilder` template at
 8 and 24 percent in the balanced profile. Keep all pose angles at zero.
 View both legs along the Z axis to distinguish contact from occlusion.
-The two medial surfaces may be separated by as little as two cells.
+The two medial surfaces can come closer than a single cell.
 A closed mesh alone cannot distinguish a fused bridge from a clean
 separation between the limbs.

@@ -4,6 +4,15 @@ pub(super) struct Grid {
     pub dims: [usize; 3],
     pub pitch: f32,
     pub origin: Vec3,
+    pub mid: usize,
+}
+
+/// Boundary conditions at the free medial surface of each leg.
+#[derive(Clone, Copy)]
+pub(super) enum Boundary<'a> {
+    Regional,
+    Distance,
+    Occupancy { fascia: &'a [f32], advance: f32 },
 }
 const LIMIT: usize = 24_000_000;
 const BAND: f32 = 1.6;
@@ -34,10 +43,17 @@ impl Grid {
                 .to_array()
                 .map(|n| n as usize + 1);
             if dims.iter().all(|&n| n < 2048) && dims.iter().product::<usize>() <= LIMIT {
+                // A single sample on the bilateral plane suffices to give
+                // each medial surface its own crossing cell. Snapping uses
+                // at most half a cell of the exterior padding.
+                let mut origin = lo - margin;
+                let mid = (-origin.x / pitch).round() as usize;
+                origin.x = -(mid as f32) * pitch;
                 return Ok(Self {
                     dims,
                     pitch,
-                    origin: lo - margin,
+                    origin,
+                    mid,
                 });
             }
             pitch *= 1.04;
@@ -196,32 +212,87 @@ impl Grid {
         }
     }
 
-    /// Separable running averages. Each pass transposes the next axis into
-    /// the contiguous dimension. Three rotations restore the original order.
-    pub fn filter(&self, v: &mut [f32], radius: usize) {
+    /// One box pass for distance, two per axis for regional weights
+    /// and occupancy. Complete both X passes inside each half-domain
+    /// before filtering along the other axes.
+    pub fn filter(&self, v: &mut [f32], radius: usize, split: &[bool], boundary: Boundary<'_>) {
         let mut tmp = vec![0.; v.len()];
         let mut src = &mut *v;
         let mut dst = tmp.as_mut_slice();
-        for n in self.dims {
+        let mut padded = Vec::new();
+        let mut first = Vec::new();
+        let mut result = Vec::new();
+        for (axis, n) in self.dims.into_iter().enumerate() {
             let rows = src.len() / n;
             for (row, line) in src.chunks_exact(n).enumerate() {
-                let mut sum = 0f64;
-                let mut lo = 0;
-                let mut hi = 0;
-                for x in 0..n {
-                    while hi < (x + radius + 1).min(n) {
-                        sum += line[hi] as f64;
-                        hi += 1;
+                let mut blur = |values: &[f32], out: &mut [f32], stride| {
+                    if matches!(boundary, Boundary::Distance) {
+                        average(values, out, radius, stride);
+                    } else {
+                        first.resize(values.len(), 0.);
+                        average(values, &mut first, radius, 1);
+                        average(&first, out, radius, stride);
                     }
-                    while lo + radius < x {
-                        sum -= line[lo] as f64;
-                        lo += 1;
+                };
+                if axis != 0 || !split[row] {
+                    blur(line, &mut dst[row..], rows);
+                    continue;
+                }
+
+                // Each side runs from outside towards the midline. A
+                // weight is averaged over its own region only. Distance
+                // continues into empty space beyond the dividing plane.
+                // For occupancy, apply the same advance to this extension
+                // as to the fascia. Zero padding would simulate a second
+                // edge and subtract fat as the surfaces approach.
+                let mid = self.mid;
+                dst[row + mid * rows] = line[mid];
+                for right in [false, true] {
+                    let count = if right { n - mid - 1 } else { mid };
+                    let x = |k: usize| if right { n - 1 - k } else { k };
+                    padded.clear();
+                    padded.extend((0..count).map(|k| line[x(k)]));
+                    match boundary {
+                        Boundary::Regional => {}
+                        Boundary::Distance => {
+                            padded.extend((0..radius).map(|j| line[mid] + j as f32));
+                        }
+                        Boundary::Occupancy { fascia, advance } => {
+                            let d = fascia[row * n + mid];
+                            padded.extend(
+                                (0..2 * radius)
+                                    .map(|j| (0.5 + advance - d - j as f32).clamp(0., 1.)),
+                            );
+                        }
                     }
-                    dst[row + x * rows] = (sum / (hi - lo) as f64) as f32;
+                    result.resize(padded.len(), 0.);
+                    blur(&padded, &mut result, 1);
+                    for (k, &value) in result[..count].iter().enumerate() {
+                        dst[row + x(k) * rows] = value;
+                    }
                 }
             }
             std::mem::swap(&mut src, &mut dst);
         }
         dst.copy_from_slice(src);
+    }
+}
+
+/// A stride of one keeps the intermediate line contiguous. The final
+/// pass transposes the next axis into the contiguous dimension.
+fn average(line: &[f32], out: &mut [f32], radius: usize, stride: usize) {
+    let mut sum = 0f64;
+    let mut lo = 0;
+    let mut hi = 0;
+    for x in 0..line.len() {
+        while hi < (x + radius + 1).min(line.len()) {
+            sum += line[hi] as f64;
+            hi += 1;
+        }
+        while lo + radius < x {
+            sum -= line[lo] as f64;
+            lo += 1;
+        }
+        out[x * stride] = (sum / (hi - lo) as f64) as f32;
     }
 }

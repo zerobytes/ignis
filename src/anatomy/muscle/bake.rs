@@ -27,7 +27,13 @@ enum AdultAnatomy {
 // incident triangles. Move the nearer positive corner across zero.
 // This fills subcell gaps in tissues and releases subcell contacts in
 // the positive-inside envelope. Each pass can only remove positive nodes.
-fn resolve_checkerboards(d: &mut [f32], nx: usize, ny: usize, cell: f32) -> Result<()> {
+fn resolve_checkerboards(
+    d: &mut [f32],
+    nx: usize,
+    ny: usize,
+    cell: f32,
+    protected: impl Fn(usize) -> bool,
+) -> Result<()> {
     let plane = nx * ny;
     let mut changed = true;
     for _ in 0..12 {
@@ -39,7 +45,15 @@ fn resolve_checkerboards(d: &mut [f32], nx: usize, ny: usize, cell: f32) -> Resu
             for (a, b) in [(1, nx), (nx, plane), (plane, 1)] {
                 for step in [i + a, i - a] {
                     if d[step] > 0. && d[i + b] > 0. && d[step + b] <= 0. {
-                        let k = if d[step] < d[i + b] { step } else { i + b };
+                        let (near, far) = if d[step] < d[i + b] {
+                            (step, i + b)
+                        } else {
+                            (i + b, step)
+                        };
+                        let k = if protected(near) { far } else { near };
+                        if protected(k) {
+                            return Err(invalid("Ambiguous medial contact on anatomy lattice"));
+                        }
                         d[k] = -0.05 * cell;
                         changed = true;
                     }

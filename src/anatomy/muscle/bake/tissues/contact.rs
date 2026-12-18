@@ -3,9 +3,16 @@
 use super::*;
 use sections::smooth;
 
+// Positive distance in cell units, above the contour interpolator's
+// minimum crossing fraction. This is only active at actual contact.
+const CONTACT_EPSILON: f32 = 0.03;
+
 pub(super) struct Contact {
     // Cell index, lower distance bound (cells), relative adipose gain.
     samples: Vec<(usize, f32, f32)>,
+    // Rows where left and right leg have independent free surfaces.
+    pub split: Vec<bool>,
+    medial: Vec<usize>,
 }
 
 impl Contact {
@@ -26,6 +33,8 @@ impl Contact {
         let thigh = sample.xf[leg.upper].inverse();
         let [nx, ny, nz] = grid.dims;
         let mut samples = Vec::new();
+        let mut split = vec![false; ny * nz];
+        let mut medial = Vec::new();
         let pitch = grid.pitch;
         let half = hip.x.abs();
         for z in 0..nz {
@@ -61,7 +70,10 @@ impl Contact {
                     if lateral > half * 1.65 && pelvic_row.is_none() {
                         continue;
                     }
-                    let limit = (1.12 * pitch - lateral).min(gap);
+                    // Reserve only the midline sample. The positive sign
+                    // separates the cells, the magnitude controls contact
+                    // within each cell. Keep wider pre-existing gaps.
+                    let limit = (CONTACT_EPSILON * pitch - lateral).min(gap) / pitch;
                     // Follow the pelvic attachment from pubis to iliac crest.
                     let t = lateral / half;
                     let fold = row.y - hip.y + 0.041 - 0.048 * t - 0.005 * t * t;
@@ -69,34 +81,40 @@ impl Contact {
                         * smooth(t / 0.38)
                         * smooth((1.65 - t) / 0.52)
                         * smooth(1. - fold.abs() / 0.026);
-                    let medial = smooth((gap + 0.015) / 0.038) * smooth(1. - lateral / 0.031);
                     let gain = if limit >= 0. {
                         0.
                     } else {
-                        1. - (0.31 * inguinal).max(0.60 * medial)
+                        1. - 0.31 * inguinal
                     };
                     let i = x + nx * (y + ny * z);
-                    if let Some(frame) = pelvic_row {
-                        let point = row + Vec3::X * (x as f32 * pitch);
-                        if let Some((d, bound, factor)) = frame.compose(
-                            point,
+                    let composed = pelvic_row.and_then(|frame| {
+                        frame.compose(
+                            row + Vec3::X * (x as f32 * pitch),
                             pitch,
-                            field[i].max(limit / pitch),
-                            limit / pitch,
+                            field[i].max(limit),
+                            limit,
                             gain,
-                        ) {
-                            field[i] = d;
-                            samples.push((i, bound, factor));
-                            continue;
-                        }
+                        )
+                    });
+                    let (d, bound, factor) = composed.unwrap_or((field[i], limit, gain));
+                    // The optional central structure owns its own surface
+                    // and clearance. Never move either to the leg plane.
+                    if x == grid.mid && gap > 0. && bound == limit {
+                        split[y + ny * z] = true;
+                        medial.push(i);
                     }
-                    if gain < 1. || limit > -2. * pitch {
-                        samples.push((i, limit / pitch, gain));
+                    if composed.is_some() || gain < 1. || limit > -2. {
+                        field[i] = d;
+                        samples.push((i, bound, factor));
                     }
                 }
             }
         }
-        Self { samples }
+        Self {
+            samples,
+            split,
+            medial,
+        }
     }
     /// Find competing fronts from the actual posed surfaces. A groove
     /// between two muscles of the arm may fill. Air between arm and trunk
@@ -118,8 +136,7 @@ impl Contact {
         // Smooth the ownership boundary, not the geometry. Near a plane
         // the two box passes have a triangular response across the divide.
         let r = (0.013 / pitch).ceil() as usize;
-        grid.filter(&mut share, r);
-        grid.filter(&mut share, r);
+        grid.filter(&mut share, r, &self.split, Boundary::Regional);
         let axes: Vec<_> = body
             .arms
             .iter()
@@ -168,6 +185,12 @@ impl Contact {
     pub fn limit(&self, d: &mut [f32]) {
         for &(i, bound, _) in &self.samples {
             d[i] = d[i].max(bound);
+        }
+        // A reserved sample carries no fat. Reconstruct its distance
+        // from the advancing fronts so it doesn't retain the original
+        // (pre-deposition) distance as the legs approach each other.
+        for &i in &self.medial {
+            d[i] = d[i].min((1. + d[i - 1].min(d[i + 1])).max(CONTACT_EPSILON));
         }
     }
     pub fn attenuate(&self, values: &mut [f32]) {

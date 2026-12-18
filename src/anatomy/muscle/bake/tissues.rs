@@ -5,7 +5,7 @@ mod contact;
 mod grid;
 mod pelvic;
 mod surface;
-use self::grid::Grid;
+use self::grid::{Boundary, Grid};
 use super::*;
 use composition::{Deposit, Distribution};
 
@@ -358,7 +358,12 @@ impl Tissues {
         let fill = self.fill_mm / mm;
         if fill > 0. {
             let mut relaxed = field.clone();
-            grid.filter(&mut relaxed, (fill * 1.8).ceil() as usize);
+            grid.filter(
+                &mut relaxed,
+                (fill * 1.8).ceil() as usize,
+                &contact.split,
+                Boundary::Distance,
+            );
             for (d, smoothed) in field.iter_mut().zip(relaxed) {
                 *d = smoothed.clamp(*d - fill, *d);
             }
@@ -390,8 +395,7 @@ impl Tissues {
                 let mut gain: Vec<_> = deposits.into_iter().map(|g| g.weight).collect();
                 // Remove Voronoi boundaries between adjacent regional deposits.
                 let radius = (17. / mm).ceil() as usize;
-                grid.filter(&mut gain, radius);
-                grid.filter(&mut gain, radius);
+                grid.filter(&mut gain, radius, &contact.split, Boundary::Regional);
                 contact.attenuate(&mut gain);
                 for (name, thickness) in [
                     ("deep_adipose", self.deep_mm.unwrap_or(3.)),
@@ -399,7 +403,12 @@ impl Tissues {
                 ] {
                     if thickness > 0. {
                         let mut relaxed = field.clone();
-                        grid.filter(&mut relaxed, ((thickness * 1.4 + 4.) / mm).ceil() as usize);
+                        grid.filter(
+                            &mut relaxed,
+                            ((thickness * 1.4 + 4.) / mm).ceil() as usize,
+                            &contact.split,
+                            Boundary::Distance,
+                        );
                         for ((d, &weight), mean) in field.iter_mut().zip(&gain).zip(relaxed) {
                             let pad = thickness / mm * weight.clamp(0., 2.);
                             *d -= pad + (*d - mean).clamp(0., pad * 0.65);
@@ -413,7 +422,7 @@ impl Tissues {
                 }
             }
         }
-        let geometry = grid.extract(field, recipe.scale_m, pelvis.as_ref())?;
+        let geometry = grid.extract(field, recipe.scale_m, pelvis.as_ref(), &contact)?;
         let mut settings = json!(self);
         if self.body_fat_percent.is_none() {
             settings["deep_mm"] = json!(self.deep_mm.unwrap_or(3.));

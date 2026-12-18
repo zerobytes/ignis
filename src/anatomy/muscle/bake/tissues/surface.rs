@@ -8,12 +8,15 @@ impl Grid {
         mut d: Vec<f32>,
         scale: f32,
         pelvis: Option<&pelvic::Frame>,
+        contact: &contact::Contact,
     ) -> Result<Geometry> {
         let [nx, ny, nz] = self.dims;
         let plane = nx * ny;
         let stride = [1, nx, plane];
         self.seal(&mut d, 0.);
-        resolve_checkerboards(&mut d, nx, ny, 1.)?;
+        resolve_checkerboards(&mut d, nx, ny, 1., |i| {
+            i % nx == self.mid && contact.split[i / nx]
+        })?;
         let mut ids = vec![u32::MAX; 2 * plane];
         let mut points = vec![];
         let mut triangles = vec![];
