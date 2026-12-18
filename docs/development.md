@@ -6,7 +6,21 @@ website development belongs to this repository.
 
 ## Working with Git
 
-Until further notice, agents working on Ignis must use an existing branch.
+`center` is the sole development branch for Ignis. Use it for engine, tooling,
+documentation and website work. Target `center` for contributions. Maintainers
+integrate `center` into the protected `main` branch by pull request.
+
+For a fresh development checkout, run
+
+```sh
+git clone --branch center https://github.com/zerobytes/ignis.git
+```
+
+The previous `bucket-edge` line was integrated before the history rewrite
+that removed `examples/`. Port any outstanding edits onto `center` without
+merging branches based on that earlier history.
+
+Agents must work on the existing `center` branch.
 Create a branch only when the user explicitly requests its creation. This
 project rule applies across chats and worktrees, including temporary branches
 and branches created implicitly by tools. A request to implement a feature,
@@ -21,15 +35,14 @@ git add <changed-files>
 git commit -m "Describe the change"
 ```
 
-Open a pull request against `main`. Maintainers with direct push access use the
-same public `origin`; an ordinary `git push` publishes the current branch to its
-configured upstream. A commit records work locally; a push publishes it.
+Use the public `origin` for maintainer pushes. A commit records work locally.
+When publication is authorized, push `center` to `origin/center`.
 
 Do not send changes to a second repository. A retained private repository is a
 historical archive, not another development branch or a required mirror. The
 earlier snapshot exporter is retained as a historical utility, not the normal
 development or release process. Do not merge the pre-publication private Git
-history into this repository. Port any needed changes onto a public branch.
+history into this repository. Port any needed changes onto `center`.
 
 Local project context and reference inputs excluded by `.gitignore` stay on the
 developer's machine. Do not force-add those files. Preserve upstream licenses
@@ -134,8 +147,8 @@ Website source and generated `website/dist` files use this same Git history.
 When authorized to publish the website:
 
 1. Run `python3 website/deploy.py --prepare` to refresh the release manifest.
-2. Commit the intended website files and push them to public `main` through the
-   normal Git workflow.
+2. Commit the intended website files on `center` and integrate them into
+   public `main` through the normal pull request workflow.
 3. Run `python3 website/deploy.py` to deploy and verify that exact static release
    on both Firebase Hosting and GitHub Pages.
 
