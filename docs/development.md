@@ -63,6 +63,13 @@ Compare deterministic images pixel for pixel and inspect the affected state,
 including rejected operations. Keep MCP commands, units and responses stable
 and understandable without knowledge of internal wiring.
 
+Check how the work scales before implementing a change. Identify what triggers
+it and what sets its cost, such as the number of entities, contacts, vertices,
+samples or commands. Account for allocations, data copies, GPU transfers and
+synchronization. Keep work that only depends on edits out of the frame loop.
+When a change affects a scaling factor, compare representative workloads at
+different sizes. A small scene alone cannot rule out a regression at scale.
+
 Compare repeated measurements on the same hardware after warmup. Keep the
 viewport, presentation mode and workload fixed. Report native presentation FPS
 separately from offscreen frame times and inspect slow frames as well as typical
