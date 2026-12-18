@@ -7,6 +7,7 @@ mod planet_view;
 #[path = "engine_portable.rs"]
 mod portable;
 use crate::{
+    meshes::authoring::PreparedEdit,
     model::*,
     noise::{MAX_NOISES, MAX_NOISES_PER_TICK, Noise, NoiseOrigin},
     physics::{Input, Simulation},
@@ -1694,19 +1695,34 @@ impl Engine {
         Ok(Some(asset))
     }
 
-    pub(crate) fn prepare_mesh_edit(
-        &self,
-        edit: &crate::meshes::Edit,
-    ) -> Result<(Scene, Option<crate::mesh_modeling::Report>)> {
-        self.guard_mesh_edit(edit)?;
-        let mut scene = self.scene.clone();
-        let report = scene
-            .plants
-            .apply_mesh_report(edit.clone(), &mut scene.meshes)?;
-        scene.plants.rebuild_connections(&mut scene.meshes)?;
-        scene.validate()?;
-        Ok((scene, report))
+    fn prepare_mesh_edit(&self, edit: crate::meshes::Edit) -> Result<PreparedEdit> {
+        self.guard_mesh_edit(&edit)?;
+        PreparedEdit::prepare(&self.scene, edit)
     }
+
+    pub(crate) fn prepare_modeling(
+        &self,
+        edit: crate::meshes::Edit,
+    ) -> Result<(Scene, crate::mesh_modeling::Report)> {
+        self.prepare_mesh_edit(edit)?.into_modeling()
+    }
+
+    pub(crate) fn apply_modeling(
+        &mut self,
+        edit: crate::meshes::Edit,
+    ) -> Result<crate::mesh_modeling::Report> {
+        let (scene, report) = self.prepare_modeling(edit)?;
+        self.replace(scene)?;
+        Ok(report)
+    }
+
+    pub(crate) fn modeling_response(&self, report: &crate::mesh_modeling::Report) -> Value {
+        json!({
+            "revision": self.revision, "tick": self.simulation.tick,
+            "playing": self.playing, "modeling_report": report,
+        })
+    }
+
     pub(crate) fn preview_edits(&self, edits: Vec<SceneEdit>) -> Result<Scene> {
         let mut scene = self.staged_edits(edits.into_iter())?;
         scene.validate()?;
@@ -1891,6 +1907,27 @@ impl Engine {
         self.prepare_planet_view()?;
         Ok(())
     }
+    pub(crate) fn select_mesh_components(
+        &mut self,
+        selection: Option<crate::mesh_topology::Selection>,
+    ) -> Result<()> {
+        let selection = selection
+            .map(|selected| {
+                self.guard_mesh_reference(&selected.reference)?;
+                self.scene.meshes.canonicalize_selection(selected)
+            })
+            .transpose()?;
+        if selection != self.mesh_selection {
+            self.mesh_selection = selection;
+            self.view_revision += 1;
+        }
+        Ok(())
+    }
+
+    fn inspect_mesh_selection(&self) -> Value {
+        json!({"selection":self.mesh_selection,"view_revision":self.view_revision})
+    }
+
     pub fn selected_mesh_components(&self) -> Option<&crate::mesh_topology::Selection> {
         self.mesh_selection.as_ref()
     }
@@ -3636,13 +3673,11 @@ impl Engine {
                 faces,
                 options,
             } => {
-                let report = crate::mesh_material_domain::inspect(
-                    &self.scene.meshes.asset(&asset)?.geometry,
+                return self.scene.meshes.inspect_material_domain(
+                    &asset,
+                    self.mesh_reference(),
                     faces.as_deref(),
                     &options,
-                )?;
-                return Ok(
-                    json!({"asset":asset,"reference":self.mesh_reference(),"report":report}),
                 );
             }
             Command::PreviewMeshMaterialDomain {
@@ -3668,17 +3703,13 @@ impl Engine {
                 return Ok(json!(crate::mesh_ring_loft::fit(&source, &lofts)?));
             }
             Command::InspectMeshIslands { asset } => {
-                return Ok(
-                    json!({"asset":asset,"reference":self.mesh_reference(),"topology":self.scene.meshes.islands(&asset)?}),
-                );
+                return self
+                    .scene
+                    .meshes
+                    .inspect_islands(&asset, self.mesh_reference());
             }
             Command::PreviewMeshEdit { edit } => {
-                let (scene, report) = self.prepare_mesh_edit(&edit)?;
-                let mut data = json!({"meshes":scene.meshes,"plants":scene.plants});
-                if let Some(report) = report {
-                    data["modeling_report"] = json!(report);
-                }
-                return Ok(data);
+                return Ok(self.prepare_mesh_edit(edit)?.preview());
             }
             Command::PreviewMeshJunctionUnion {
                 source,
@@ -3694,11 +3725,10 @@ impl Engine {
                 )?));
             }
             Command::InspectMeshBoundaries { asset } => {
-                let boundaries =
-                    crate::mesh_bridge::boundaries(&self.scene.meshes.asset(&asset)?.geometry)?;
-                return Ok(
-                    json!({"asset":asset,"reference":self.mesh_reference(),"boundaries":boundaries}),
-                );
+                return self
+                    .scene
+                    .meshes
+                    .inspect_boundaries(&asset, self.mesh_reference());
             }
             Command::PreviewMeshJunction {
                 collars,
@@ -3712,36 +3742,15 @@ impl Engine {
                 return Ok(json!(result));
             }
             Command::InspectMeshTopology { asset } => {
-                let topology = crate::mesh_topology::Topology::inspect(
-                    &self.scene.meshes.asset(&asset)?.geometry,
-                )?;
-                return Ok(
-                    json!({"asset":asset,"reference":self.mesh_reference(),"topology":topology}),
-                );
+                return self
+                    .scene
+                    .meshes
+                    .inspect_topology(&asset, self.mesh_reference());
             }
-            Command::InspectMeshSelection => {
-                return Ok(
-                    json!({"selection":self.mesh_selection,"view_revision":self.view_revision}),
-                );
-            }
+            Command::InspectMeshSelection => return Ok(self.inspect_mesh_selection()),
             Command::SelectMeshComponents { selection } => {
-                let selection = selection
-                    .map(|mut selected| {
-                        self.guard_mesh_reference(&selected.reference)?;
-                        let topology = crate::mesh_topology::Topology::inspect(
-                            &self.scene.meshes.asset(&selected.asset)?.geometry,
-                        )?;
-                        selected.components = topology.canonicalize(&selected.components)?;
-                        Ok(selected)
-                    })
-                    .transpose()?;
-                if selection != self.mesh_selection {
-                    self.mesh_selection = selection;
-                    self.view_revision += 1;
-                }
-                return Ok(
-                    json!({"selection":self.mesh_selection,"view_revision":self.view_revision}),
-                );
+                self.select_mesh_components(selection)?;
+                return Ok(self.inspect_mesh_selection());
             }
             Command::EditPlant { edit } => {
                 self.apply_edits(std::iter::once(SceneEdit::Plant { edit }))?
@@ -3759,11 +3768,8 @@ impl Engine {
             }
             Command::EditMesh { edit } => {
                 if matches!(&edit, crate::meshes::Edit::ModelSelection { .. }) {
-                    let (scene, report) = self.prepare_mesh_edit(&edit)?;
-                    self.replace(scene)?;
-                    return Ok(
-                        json!({"revision":self.revision,"tick":self.simulation.tick,"playing":self.playing,"modeling_report":report}),
-                    );
+                    let report = self.apply_modeling(edit)?;
+                    return Ok(self.modeling_response(&report));
                 }
                 self.apply_edits(std::iter::once(SceneEdit::Mesh { edit }))?
             }
@@ -3771,9 +3777,7 @@ impl Engine {
                 return crate::mesh_objects::inspect(&self.scene.meshes, object.as_deref());
             }
             Command::InspectMeshes => {
-                return Ok(
-                    serde_json::json!({"tick":self.simulation.tick,"limits":{"assets":null,"instances":null,"asset_vertices":u32::MAX,"asset_triangles":u32::MAX,"total_vertices":null,"total_triangles":null,"draw_triangles":null,"basis":"host memory and active device resource limits; u32 mesh indices"},"assets":self.scene.meshes.assets.iter().map(|a|serde_json::json!({"id":a.id,"vertices":a.geometry.positions.len(),"triangles":a.geometry.triangles.len(),"bones":a.rig.as_ref().map_or(0,|r|r.bones.len()),"clips":a.clips.iter().map(|c|&c.id).collect::<Vec<_>>()})).collect::<Vec<_>>(),"objects":self.scene.meshes.objects,"instances":self.scene.meshes.instances}),
-                );
+                return Ok(self.scene.meshes.inspect_meshes(self.simulation.tick));
             }
             Command::ProjectLandmarks {
                 width,
@@ -3797,26 +3801,20 @@ impl Engine {
                 faces,
                 sample_limit,
             } => {
-                let report = crate::mesh_normals::inspect(
-                    &self.scene.meshes,
+                return self.scene.meshes.inspect_normals(
                     &instance,
+                    self.mesh_reference(),
                     tick.unwrap_or(self.simulation.tick),
                     faces.as_deref(),
                     sample_limit,
-                )?;
-                return Ok(
-                    json!({"instance":instance,"reference":self.mesh_reference(),"report":report}),
                 );
             }
             Command::InspectMeshPose { instance, tick } => {
-                if tick.is_some_and(|t| t > MAX_TICKS as u64) {
-                    return Err(invalid("Mesh pose query tick must be <=36000"));
-                }
-                return Ok(
-                    serde_json::json!({"pose":self.scene.meshes.pose(&instance,tick.unwrap_or(self.simulation.tick))?}),
-                );
+                return self
+                    .scene
+                    .meshes
+                    .inspect_pose(&instance, tick, self.simulation.tick);
             }
-
             Command::InspectMeshCollisions => return Ok(crate::surfaces::inspect(&self.scene)),
             Command::Inspect => return Ok(self.snapshot()),
             Command::PlanWorldRegions { query } => {
