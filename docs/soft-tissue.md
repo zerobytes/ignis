@@ -1,11 +1,15 @@
 # Local soft tissue dynamics
 
+The [deformable material solver](deformable-materials.md) also accepts
+non-anatomical objects through `materials.deform`. Anatomy supplies the
+rest shape, supports, activation and pressure rules described below.
+
 ## Optional simulation and cost
 
 Every game must be able to disable soft tissue simulation entirely.
 Static anatomy, ordinary skeletal animation and baked clips must remain
 usable independently. Today only an explicit `anatomy.soft_tissue` call
-constructs and advances a sample. Its solver state ends with the call.
+constructs and advances an anatomical sample. Its solver state ends with the call.
 Published meshes and clips retain their usual storage and playback costs.
 
 The following requirements apply when live gameplay support is added.

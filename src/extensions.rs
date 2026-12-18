@@ -175,6 +175,8 @@ impl Registry {
     fn native() -> Self {
         let mut r = Self::default();
         crate::guide::register(&mut r).expect("valid Guide tool names");
+        r.command("materials.deform", Arc::new(crate::mechanics::deformable::Deform))
+            .expect("valid material tool name");
         crate::anatomy::register(&mut r).expect("valid anatomy tool names");
         r.command("ignis.registries", Arc::new(Registries))
             .expect("native command names are valid");

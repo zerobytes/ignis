@@ -1,5 +1,7 @@
 //! On-demand local solids. A source supplies geometry and material response.
 //! Taking a snapshot or publishing a clip never installs a gameplay system.
+mod block;
+pub(crate) use block::Deform;
 mod contact;
 mod press;
 mod solid;
