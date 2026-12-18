@@ -2377,3 +2377,18 @@ impl Simulation {
             .collect()
     }
 }
+
+impl Simulation {
+    /// Downward authoring probe. Only enabled, fixed, solid surfaces can
+    /// support a precomputed trajectory after the simulation resets.
+    pub(crate) fn fixed_floor(&self, from: glam::Vec3, distance: f32) -> Option<f32> {
+        let enabled = |_: ColliderHandle, c: &Collider| c.is_enabled();
+        let filter = QueryFilter::only_fixed().exclude_sensors().predicate(&enabled);
+        let query = self.broad.as_query_pipeline(
+            self.narrow.query_dispatcher(), &self.bodies, &self.colliders, filter,
+        );
+        let ray = Ray::new(point![from.x, from.y, from.z], vector![0., -1., 0.]);
+        let (_, hit) = query.cast_ray_and_get_normal(&ray, distance, false)?;
+        (hit.normal.y >= 0.707).then_some(from.y - hit.time_of_impact)
+    }
+}

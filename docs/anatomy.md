@@ -1,0 +1,199 @@
+# Procedural anatomy
+
+See [humanoid muscle authoring](anatomy-muscles.md) for the additional `anatomy.muscles` tool.
+
+The core generator builds articulated **skeletal studies**. It covers a
+humanoid and a digitigrade canid, optional paired wings, an optional vertebral
+tail and a short walk. Dimensions and templates are authored artistic choices.
+They are unsuitable for medical or population inference.
+
+## Use from an agent
+
+For an empty lit stage, run `target/release/ignis --mcp --scene examples/anatomy-studio.scene.json` from the checkout. All three tools appear directly in `tools/list`.
+They are also available as `engine_command` with
+`{"command":{"op":"extension","name":"anatomy.templates","params":{}}}`.
+
+1. Call `anatomy.templates` with `{}`. Keep the revision and copy a recipe.
+   Start with `human_female`, `human_female_long_leg`, `human_male`,
+   `human_male_compact`, `canid` or `winged_canid`.
+2. Call `anatomy.compile` with the edited recipe. Omit `publish` for a
+   read-only evaluation. Set `detailed` to request the parent index and
+   asset-space bind position in metres of every pivot. Indices refer to
+   this compilation only. Use names to find parts across configurations.
+3. To add the result to a paused ordinary scene, include
+   `"publish":{"id":"study","expected_revision":N}` at the top level,
+   replacing N with the current scene revision. Use a fresh identifier.
+   Asset and instance enter the scene together as one undoable edit. This
+   resets the simulation. Keep the returned recipe with the project.
+4. Inspect with the regular `capture`, `step`, `inspect_mesh` and
+   `save_scene` commands. A saved scene contains a standard rigged mesh and
+   any baked clip. Regeneration currently uses the separate JSON recipe.
+   To revise an experiment, undo its publication and compile the new
+   recipe with the updated revision or publish under a fresh name.
+
+Example arguments for `anatomy.compile`:
+
+```json
+{
+  "recipe": {
+    "version": 1,
+    "plan": "humanoid",
+    "scale_m": 1.67,
+    "hip_ratio": 0.527,
+    "shoulder_ratio": 0.205,
+    "pelvis_ratio": 0.119,
+    "thigh_share": 0.51,
+    "bone_girth": 0.95,
+    "skull_scale": 1.0,
+    "wings": {"span_m": 3.5, "rays": 5},
+    "tail": {"segments": 24, "length_m": 1.12, "curl_degrees": 75}
+  },
+  "position": [0, 0, 0],
+  "detailed": true,
+  "walk": "plane"
+}
+```
+
+Use `null` for either appendage to remove its entire branch. Omit `walk`
+for a bind-pose study. World Y is up, forward is negative Z and the origin
+is at floor level. The scale is a reference stature or withers height.
+An altered skull or a raised wing can extend beyond that reference.
+Shoulder and pelvis ratios specify full pivot separation divided by scale.
+The hip ratio locates the hip above the floor. The thigh share divides
+vertical reach between thigh and shin. Girth scales selected bone radii.
+Templates are editable starting points. There is no sex switch or inferred
+ancestry, and any parameter can be changed independently of template name.
+
+For humanoids, `hand_scale` (0.90…1.45, default 1) scales palm, joints,
+digits and their supporting anatomy about the wrist. `arm_clearance`
+(0…0.045, default 0) moves the elbow and wrist laterally by a fraction
+of reference height, changing upper arm length and resting direction.
+For wrist motion, opposition and individual finger controls, see
+[hand motion](anatomy-muscles.md#hand-motion).
+Quadrupeds use the defaults. For complete body recipes see
+[body types](anatomy-muscles.md#body-types).
+
+## Humanoid shape
+
+The controls below are optional for a version 1 humanoid. A value of one
+is neutral except for projection, which defaults to zero. The global
+`skull_scale` acts on the whole head. The smaller shape controls are
+relative to that scaled head. Shoulder and hip ratios refer to the
+distance between joint pivots, independent of the outer contour.
+
+| Recipe field | Range | Effect |
+| --- | --- | --- |
+| `rib_width` | 0.82–1.18 | Width of the rib arcs relative to shoulder span |
+| `costal_flare` | 0.80–1.20 | Lateral spread concentrated on the lower ribs |
+| `iliac_flare` | 0.85–1.18 | Spread of the iliac crests and associated muscle origins |
+| `head.width` | 0.84–1.18 | Skull breadth |
+| `head.height` | 0.84–1.16 | Vault height above the neck pivot |
+| `head.depth` | 0.84–1.18 | Anterior and posterior skull depth |
+| `head.jaw_width` | 0.78–1.30 | Lower face width relative to skull width |
+| `head.jaw_height` | 0.80–1.25 | Lower face length |
+| `head.cheek_width` | 0.90–1.16 | Local cheekbone breadth |
+| `head.projection` | −0.006–0.012 | Forward displacement in stature units before skull scaling |
+
+For a complete example use `anatomy.templates` and select
+`physiques.female_athletic`. Its `recipe` also goes directly into the
+`recipe` field of `anatomy.compile`. The preset is one authored body.
+All proportions and region multipliers remain independent.
+
+## Ownership
+
+The new generator lives in `src/anatomy.rs` and `src/anatomy/`. It consumes
+numbers and plan choices only. It has no imported human geometry, morph
+targets, motion library, naming dependency on an existing rig, or calls to
+the character, avatar or creature subsystems. The old systems remain intact.
+A useful technique from an earlier implementation can be reimplemented here
+under this data model. Removing those systems later must leave anatomy
+source and recipes usable.
+
+- `axial` lays out the sacrum, spine, ribs, sternum, pelvic and cranial
+  landmarks. Axial pivots progress from lumbar to cervical.
+- `limbs` builds paired articulated chains and digits. Each wing has a
+  second girdle, arm, forearm, wrist and independent three-link rays.
+  Tail segments follow an integrated tangent with signed horizontal turn.
+- `shape` sweeps elliptical cross sections in a transported frame. Closed
+  pieces share a rig. A vertex belongs rigidly to its owning pivot. Pieces
+  can overlap or have spaces at joints. This is a skeletal illustration.
+  No continuous outer skin, anatomical collision, clinical joint constraints
+  or full bone inventory is implied.
+- `motion` works in body units with a supplied ground function. It has
+  no dependency on engine actor state. General physics supplies the fixed
+  collider probe.
+- `muscle` compiles humanoid paths, profiles and section changes around
+  the humanoid pivots. Its `bake` module and the shared `adapter` convert
+  the studies to native mesh, rig, track and instance data. No new scene
+  format or external package is needed.
+
+## Motion scope
+
+An optional walk bakes two 60-tick cycles along negative Z. Stance occupies
+62 percent of a cycle. Human feet alternate and the canid offsets forelimbs
+by a quarter cycle. The solver derives a bounding box from the distal
+subtree, holds each stance target in world space and eases the swing toward
+the next anchor. A shared vertical adjustment follows the loaded supports and keeps
+the endpoints within reach. Two-link inverse kinematics preserves segment lengths, with reversed
+forelimb bend and counter-rotation at the ankle or wrist. The humanoid
+adds a phase-driven counter-swing of each arm.
+
+- `plane` uses a virtual level surface at the supplied origin.
+- `fixed_scene` samples the current physics scene. Five vertical rays
+  per footprint cover the centre and two offsets on each horizontal axis.
+  The query spans 0.24 body units above and below the origin and excludes
+  sensors and non-fixed bodies. Missing ground, steep normals, discontinuous
+  stance samples over 0.035 body units and unreachable targets cause a
+  refusal before publication. Use a clear path on supported terrain.
+
+This finite clip ends after 120 ticks. It moves the visible skeleton only.
+Recompile after changing terrain. Foot pitch follows the longitudinal slope. Lateral roll is pending. Sparse sampling
+cannot guarantee clearance between probes. Continuous replanning, turning,
+balance, weight transfer, toe roll, secondary appendage motion
+and physical actor control remain open.
+
+## Direction
+
+Continue with visual review of proportions and motion, anatomical attachments
+and muscle volumes including the roots of wings and tails. Then build
+regional tissue and a continuous deformation surface, facial topology,
+eyes, hands and feet. Design facial and body presets as editable combinations
+of independent features. Expose each capability to agents through typed
+tools as it lands.
+
+Extend the general material generator with regional surface coordinates,
+vascular paths with independent colour, diameter, depth and raised relief,
+pores, freckles and pigmentation. Add hair, fur, feathers and scales with
+distance-aware geometry. Keep motion in this subsystem as gameplay support
+evolves. Review the actual rendered body at rest and in motion at each
+stage before claiming visual acceptance.
+
+## Example inclined stage
+
+For an inclined walk in the studio, add a fixed wedge before compiling.
+Pass this object to `engine_command` in the studio session:
+
+```json
+{
+  "command": {
+    "op": "edit_scene",
+    "edits": [{
+      "op": "upsert",
+      "entity": {
+        "id": "ramp",
+        "name": "Incline",
+        "transform": {"position": [0, 0.065, -0.85], "size": [1.2, 0.13, 2.6]},
+        "geometry": {"kind": "wedge", "rise": "negative_z"},
+        "color": [0.12, 0.26, 0.29],
+        "body": "fixed"
+      }
+    }]
+  }
+}
+```
+
+Read the new revision from `anatomy.templates`. Compile the
+`human_female` recipe at the origin with `"walk":"fixed_scene"` and a
+fresh publish id. The floor rises 5 cm per metre of forward travel.
+Inspect the `walk.root_m` samples, which give root displacement in metres
+every 15 ticks relative to the bind pose, then step through the clip.
