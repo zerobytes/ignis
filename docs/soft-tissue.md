@@ -177,3 +177,43 @@ pressure-sensitive sample, +X 0.05 N for 60 ticks without gravity moved
 the probe 2.748 mm at 0 kPa and 1.156 mm at 10 kPa.
 
 Local captures and numeric output are under `artifacts/soft-tissue/`.
+
+## Watching the biceps oscillate
+
+The short pulse below makes recoil easier to see than a sustained load.
+Use `anatomy.soft_tissue` with the same left long biceps and fixed pose in
+each take. Add a fresh publish id and the current revision to retain each clip.
+
+```json
+{
+  "source": {"kind": "muscle", "bundle": "biceps_long_left"},
+  "gravity_m_s2": [0, 0, 0],
+  "damping": 2,
+  "phases": [
+    {"ticks": 4, "force_n": [0, 0, 3], "activation": 0},
+    {"ticks": 86, "activation": 0}
+  ]
+}
+```
+
+The force acts for 4/60 s, giving a 0.2 N·s impulse. Keep activation fixed
+during release. For the stiffness comparison change both activation values
+to 1 and leave damping at 2 per second. For the damping comparison start
+from the relaxed input and change only damping to 26 per second.
+
+| Activation | Damping per second | Peak probe excursion | Distance along Z at tick 9 |
+| --- | ---: | ---: | ---: |
+| 0% | 2 | 26.8 mm | 14 mm |
+| 100% | 2 | 4.2 mm | under 1 mm |
+| 0% | 26 | 21.0 mm | 4 mm |
+
+Peak excursion is the 3D distance from rest across solver substeps.
+The last column is the absolute displacement from rest
+along local Z, 83 ms after release. Both stiffness and distributed support
+vary with activation. These experimental values illustrate the model.
+
+The local video `artifacts/soft-tissue/biceps.mp4` uses the native clip
+tracks in `swing.scene.json`. The external presentation renderer interpolates
+between 60 Hz positions and fits a smooth surface through the eight
+peripheral nodes of each ring. Fibre shading is illustrative. Both lanes
+use the same scale. The slow replay pauses briefly at the end of loading.
