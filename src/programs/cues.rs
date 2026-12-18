@@ -37,6 +37,29 @@ fn one() -> f32 {
     1.
 }
 
+/// Host and replica supply their own event position and select live cues.
+/// The same event identity determines the particle seed and emission clock.
+pub(crate) fn particle_placement(
+    source: Option<&str>,
+    scale: f32,
+    sequence: u64,
+    tick: u64,
+    position: [f32; 3],
+) -> Option<crate::particles::Placement> {
+    let source = source?;
+    let position = crate::world_space::Position::normalize(crate::world_space::Coordinates {
+        cell: [0; 3],
+        offset: position.map(f64::from),
+    })
+    .ok()?;
+    let mut placement =
+        crate::particles::Placement::new(format!("cue_{sequence}"), source.to_owned(), position);
+    placement.seed = sequence as u32;
+    placement.scale = scale;
+    placement.start_tick = tick;
+    Some(placement)
+}
+
 /// Which events: the kind, and optionally the program, stage, status and
 /// reason they must carry.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]

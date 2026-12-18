@@ -755,15 +755,7 @@ impl Scene {
         crate::npc_presentation::validate(self)?;
         // Visual assets are independent of per-template entity probes: validate once.
         self.meshes.validate()?;
-        self.particles.validate()?;
-        if self.version < crate::particles::FIRE_SCENE_VERSION
-            && self.particles.sources.iter().any(|s| s.version >= 2)
-        {
-            return Err(invalid("Particle source2/fire requires scene118"));
-        }
-        if self.version < crate::particles::SCENE_VERSION && !self.particles.is_empty() {
-            return Err(invalid("Particle effects require scene113"));
-        }
+        self.particles.validate_scene(self.version)?;
         if self.version < 107 && !self.meshes.objects.is_empty() {
             return Err(invalid("Visual object membership requires scene107"));
         }

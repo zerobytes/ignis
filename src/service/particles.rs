@@ -24,9 +24,7 @@ impl Service {
                     .engine
                     .scene
                     .particles
-                    .sources
-                    .iter()
-                    .find(|s| s.id == *id)
+                    .source(id)
                     .ok_or_else(|| invalid("Particle source not found"))?;
                 source.validate()?;
                 let bytes = document_bytes(source)?;

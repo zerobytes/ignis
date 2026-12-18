@@ -240,25 +240,15 @@ impl State {
         let mut doc = (*content.particles).clone();
         for c in playing {
             let look = &content.cues[c.cue as usize];
-            let Ok(position) =
-                crate::world_space::Position::normalize(crate::world_space::Coordinates {
-                    cell: [0; 3],
-                    offset: c.position().map(f64::from),
-                })
-            else {
-                continue;
-            };
-            doc.instances.push(crate::particles::Placement {
-                id: format!("cue_{}", c.sequence),
-                source: look.particles.clone().unwrap_or_default(),
-                seed: c.sequence as u32,
-                position,
-                rotation: [0., 0., 0., 1.],
-                scale: look.scale,
-                tint: [1.; 4],
-                start_tick: c.tick,
-                enabled: true,
-            });
+            if let Some(placement) = crate::programs::cues::particle_placement(
+                look.particles.as_deref(),
+                look.scale,
+                c.sequence,
+                c.tick,
+                c.position(),
+            ) {
+                doc.instances.push(placement);
+            }
         }
         self.cue_particles = Some(Arc::new(doc));
     }

@@ -1651,14 +1651,7 @@ impl Engine {
                 SceneEdit::ClearDistantMeshes => scene.distant_meshes = Default::default(),
                 SceneEdit::SetParticles { document } => {
                     document.validate()?;
-                    scene.version =
-                        scene
-                            .version
-                            .max(if document.sources.iter().any(|s| s.version >= 2) {
-                                crate::particles::FIRE_SCENE_VERSION
-                            } else {
-                                crate::particles::SCENE_VERSION
-                            });
+                    scene.version = scene.version.max(document.scene_version());
                     scene.particles = document;
                 }
                 SceneEdit::SetLight { light } => {
@@ -2017,16 +2010,6 @@ impl Engine {
         self.update_render_frame(&mut frame);
         frame
     }
-    /// The scene's particles, with the playing program cues unless previewing.
-    pub(crate) fn drawn_particles(&self) -> &std::sync::Arc<crate::particles::Document> {
-        match self.particle_preview {
-            Some(_) => &self.scene.particles,
-            None => self
-                .simulation
-                .cue_particles()
-                .unwrap_or(&self.scene.particles),
-        }
-    }
     pub fn update_render_frame(&self, frame: &mut crate::render::RenderFrame) {
         self.update_render_frame_with_meshes(frame, &self.scene.meshes);
     }
@@ -2049,15 +2032,7 @@ impl Engine {
         frame
             .particles
             .declare(&self.scene.programs, &self.scene.particles);
-        if self.planet_active() {
-            frame.particles.clear();
-        } else {
-            frame.particles.update(
-                self.drawn_particles(),
-                self.particle_preview.unwrap_or(self.simulation.tick),
-                self.wind_source().as_ref(),
-            );
-        }
+        self.update_particles(&mut frame.particles);
         frame.clip = if film.is_some() { None } else { self.inspection_clip() };
         frame.planet_air = None;
         frame.meshes.horizon_distance = None;
