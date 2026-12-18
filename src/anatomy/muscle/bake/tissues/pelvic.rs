@@ -3,6 +3,8 @@
 use super::*;
 use sections::smooth;
 
+const CONTACT_BLEND: f32 = 12.;
+
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(super) struct AdultPelvis {
@@ -84,11 +86,11 @@ impl Frame {
 
     // Distance to the external support and how freely it can move
     // relative to the underlying thigh. The upper root remains attached.
-    fn external(&self, p: Vec3) -> (f32, f32) {
+    fn external(&self, local: Vec3) -> (f32, f32) {
         let stretch = vec3(self.width, self.length, 1.);
+        let q = local / stretch;
         match self.anatomy {
             AdultAnatomy::Penile => {
-                let q = (self.lift * p) / stretch;
                 let t = (-q.y / 71.).clamp(0., 1.);
                 let axis = vec3(0., -71. * t, -12. - 31. * (1. - (1. - t).powi(3)));
                 let shaft = (q - axis).length() - (15. - 2. * t + 1.5 * smooth((t - 0.73) / 0.22));
@@ -100,7 +102,6 @@ impl Frame {
                 (join(shaft, sac, 4.), smooth((-q.y - 6.) / 46.))
             }
             AdultAnatomy::Vulvar => {
-                let q = p / stretch;
                 let t = ((-q.y + 2.) / 49.).clamp(0., 1.);
                 let axis = vec3(10.5 - 4. * t, 2. - 49. * t, -10. + 32. * t * t);
                 let delta = vec3(q.x.abs(), q.y, q.z) - axis;
@@ -110,6 +111,27 @@ impl Frame {
                 (join(bed, fold, 4.), 0.)
             }
         }
+    }
+
+    // The medial thigh bears against the combined volume. Following the
+    // distance to each lobe here stamps a negative of each into the leg.
+    // Use a broad transverse contact patch and run it out gradually along
+    // the leg. The finer distance field still defines the free surface.
+    fn clearance(&self, q: Vec3, along: f32, cell: f32, free: f32, external: f32) -> f32 {
+        let gap = 2.25 * cell + 1.5;
+        let span = 25. * self.width + gap;
+        let dz = q.z + 12.;
+        let depth = if dz > 0. { 42. } else { 69. };
+        // Release the posterior side earlier so the patch cannot cut
+        // through the whole depth of a flexed pair of adductors.
+        let axial = smooth((along - 38.) / 88.);
+        let radius = span * (1. - (dz / depth).powi(2)) - (span + CONTACT_BLEND) * axial;
+        // Retain a grid-resolvable gap even at the tip or for a narrow
+        // profile where the fitted patch alone could miss the surface.
+        let patch = -join(q.x.abs() - radius, external - gap, CONTACT_BLEND);
+        // Keep the proximal attachment intact. Negative distances below
+        // the contact patch let the ordinary inter-thigh plane take over.
+        join(patch, (free - 0.55) * 40., CONTACT_BLEND)
     }
 
     /// Apply the inter-thigh partition to the legs only. Compose the
@@ -129,7 +151,6 @@ impl Frame {
         }
         let cell = pitch * self.units;
         let pad = oval(p, vec3(0., 14., 7.), vec3(self.half_pad, 34., self.depth));
-        let (external, free) = self.external(p);
         // Fade across the *projected* footprint. A radial attenuation
         // alone starts depositing fat again in front of the free surface,
         // leaving a second, disconnected rim at higher percentages.
@@ -137,22 +158,24 @@ impl Frame {
             AdultAnatomy::Penile => self.lift * p,
             AdultAnatomy::Vulvar => p,
         };
+        let (external, free) = self.external(q);
         let lateral = q.x.abs() / self.width;
         let along = -q.y / self.length;
+        let space = match self.anatomy {
+            AdultAnatomy::Penile => self.clearance(q, along, cell, free, external),
+            AdultAnatomy::Vulvar => f32::NEG_INFINITY,
+        };
+        // Keep the deposition shadow longer than the pressure patch.
+        // At high flexion its far end lies in front of the moving tip.
         let relief = smooth((72. - lateral) / 55.)
             * smooth((along + 30. - lateral * 0.36) / 60.)
             * smooth((165. - along) / 72.)
             * smooth((95. - q.z) / 68.);
-        if pad.min(external) > 48. && relief == 0. {
+        if pad.min(external) > 48. && relief == 0. && space <= -CONTACT_BLEND {
             return None;
         }
         let trunk = join(base * cell, pad, 13.);
-        // Reserve air beside the mobile portion with a rounded transition
-        // into the anchored root. The fold profile stays on its shared bed.
-        // Both conditions must hold to displace an existing surface:
-        // proximity to the external volume AND distance from the root.
-        let space = join(2.25 * cell + 1.5 - external, (free - 0.55) * 40., 9.);
-        let inside = -join(-trunk, -space, 10.);
+        let inside = -join(-trunk, -space, CONTACT_BLEND);
         let d = join(inside, external, 8. * (1. - free) + 0.5) / cell;
         let allowance = (1.5 + 110. * (1. - relief)) / cell;
         let mut bound = limit.min((external - 1.5) / cell);
@@ -163,7 +186,9 @@ impl Frame {
         let weight = if bound >= 0. {
             0.
         } else {
-            gain * (1. - relief)
+            // Ease the deposition rate down before the hard contact
+            // limit, or the fat builds a lip around the edge of the patch.
+            gain * (1. - relief) * smooth(-space / CONTACT_BLEND)
         };
         Some((d, bound, weight))
     }

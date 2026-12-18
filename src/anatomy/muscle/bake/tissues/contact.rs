@@ -33,12 +33,17 @@ impl Contact {
                 let row = grid.origin + vec3(0., y as f32, z as f32) * pitch;
                 let local = thigh.transform_point3(row);
                 let lower = shin.transform_point3(row);
-                // Union the two moving clearances at the knee. Keep the
-                // upper end below the pubic arch even during hip flexion.
+                // A horizontal stop below the arch alone allows the two
+                // raised thighs to fuse in front of it. Continue the moving
+                // partition anteriorly, clear of the lower abdomen. Both
+                // limits are relative to the hips in body units.
+                let below = hip.y - row.y;
+                let anterior = (hip.z - row.z - 0.092).min(below - 0.025);
+                let arch = (below - 0.061).max(anterior);
                 let upper_gap = (hip.y - local.y - 0.064)
                     .min(local.y - knee.y + 0.05)
                     .min(0.14 - local.z.abs())
-                    .min(hip.y - row.y - 0.061);
+                    .min(arch);
                 let lower_gap = (knee.y + 0.05 - lower.y)
                     .min(lower.y - ankle.y + 0.05)
                     .min(0.14 - lower.z.abs());

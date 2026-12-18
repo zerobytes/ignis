@@ -199,7 +199,9 @@ This deep support also applies to neutral studies.
 
 For this bilateral pose model, a
 narrow clearance follows the shared medial plane from below the pubic
-arch to the ankles. The thigh and calf regions meet at the moving knee.
+arch to the ankles. In front of the arch, the separation extends higher
+so that raised thighs can approach the abdomen without joining across
+the midline. The thigh and calf regions meet at the moving knee.
 The constraint applies to the support and each subsequent layer. It
 reduces growth at the inguinal fold and excludes reserved cells from
 percentage allocation.
@@ -208,8 +210,15 @@ overlapping supports and does not solve soft-body contact. With adult
 anatomy enabled the compiler partitions the thighs before adding the
 central support. It reserves space beside the free scrotal and penile
 volumes and excludes blocked cells from the adipose budget. Hip flexion
-lifts those volumes heuristically. Extreme contact can deform the inner
-thigh contour. Grid resolution limits narrow clefts and small folds.
+lifts those volumes heuristically. The mobile support has a separate
+contact patch for the inner thighs. Its width follows the paired volumes
+plus sampling clearance. It tapers with depth and distance down the thigh.
+The actual central surface keeps its finer shape. Both manual and percentage
+deposits slow near the patch boundary to avoid a raised rim. The vulvar
+profile retains its common support without a mobile patch.
+
+Extreme contact can deform the inner thigh contour. Grid resolution
+limits narrow clefts and small folds.
 The [envelope path](anatomy-muscles.md#adult-garment-fitting) remains
 independent.
 
@@ -233,6 +242,18 @@ persistent vertex correspondence remain open. A new pose may have a
 different lattice, connectivity and volume.
 
 ## Comparing the contours
+
+For the hip study, use `physiques.male_standard` with `envelope` removed
+and `tissues` copied from `tissue_presets.adult_penile`. Set
+`tissues.body_fat_percent` to 26. Keep the arm pose and change only
+`settings.pose.hip` and `settings.pose.knee` together, from 0° to 35°,
+60° and 65°. Set the camera to [0, 0.86, −1.55] looking at [0, 0.86, 0]
+with a vertical FOV of 19° at 820 × 720. For an oblique view use
+[0.84, 0.71, −1.30] looking at [0, 0.855, 0]. To isolate the influence
+of the optional support, compare the medial thigh with a neutral study
+at the same pose and percentage, omitting only `tissues.adult_pelvis`.
+Use `tissues.layer` set to `fascia` to distinguish the support contour
+from a ridge due to deposition. Use the same lighting for both studies.
 
 For the 1.77 m example in the studio, use the rear camera from
 [the shoulder study](anatomy-envelope-diagnosis.md) adjusted to position
