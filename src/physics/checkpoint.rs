@@ -209,7 +209,7 @@ impl Simulation {
         out.events = data.events;
         out.dropped_events = data.dropped_events;
         out.tick = data.tick;
-        out.set_wind_history(std::sync::Arc::new(data.wind_history), 0)?;
+        out.set_wind_history(std::sync::Arc::new(data.wind_history), &[])?;
         out.restore_wind_emitters(data.wind_emitters)?;
         out.restore_layers(data.layers)?;
         out.fluids.restore(data.fluids, author, out.tick)?;

@@ -666,8 +666,13 @@ impl Session {
         *self = candidate;
         Ok(())
     }
-    pub(crate) fn wind_points(&self) -> usize {
-        if self.settings.use_scene_wind { self.nodes.len() } else { 0 }
+    pub(super) fn wind_demand(&self) -> Option<crate::wind::SampleDemand> {
+        self.settings
+            .use_scene_wind
+            .then_some(crate::wind::SampleDemand {
+                samples: self.nodes.len(),
+                exceeded: "Wind transition exceeds the active botanical sample budget",
+            })
     }
     /// The simulation's live wind (world field plus gameplay emitters) at
     /// `seconds` on the scene clock. Hand it over before every step: the

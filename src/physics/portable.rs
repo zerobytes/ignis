@@ -277,7 +277,7 @@ impl Saved {
         out.insert_surfaces();
         out.insert_aerodynamics();
         out.restore_wind_primaries(self.wind)?;
-        out.set_wind_history(std::sync::Arc::new(self.wind_history), 0)?;
+        out.set_wind_history(std::sync::Arc::new(self.wind_history), &[])?;
         out.restore_wind_emitters(self.wind_emitters)?;
         out.restore_portable_mechanics(self.mechanics)
             .map_err(|e| invalid(format!("Portable save mechanics: {e}")))?;

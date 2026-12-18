@@ -1240,3 +1240,12 @@ pub struct State {
     pub basis: Option<(Option<Recipe>, meshes::Document)>,
     pub physics: Option<dynamics::Session>,
 }
+
+impl State {
+    pub(crate) fn wind_demand(&self, revision: u64) -> Option<crate::wind::SampleDemand> {
+        self.physics
+            .as_ref()
+            .filter(|_| self.revision == Some(revision))?
+            .wind_demand()
+    }
+}

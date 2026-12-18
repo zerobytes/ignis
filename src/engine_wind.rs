@@ -133,14 +133,14 @@ impl Engine {
 
     /// Authoritative gameplay input. Does not edit the scene or restart time.
     pub fn control_wind(&mut self, target: Target, duration_seconds: f64) -> Result<()> {
-        self.control_wind_with_botany(target, duration_seconds, 0)
+        self.control_wind_with_demands(target, duration_seconds, &[])
     }
 
-    pub(crate) fn control_wind_with_botany(
+    pub(crate) fn control_wind_with_demands(
         &mut self,
         target: Target,
         duration_seconds: f64,
-        points: usize,
+        demands: &[crate::wind::SampleDemand],
     ) -> Result<()> {
         self.runtime_input_open()?;
         let history = self.simulation.wind.base.history().changed(
@@ -149,7 +149,7 @@ impl Engine {
             duration_seconds,
         )?;
         self.simulation
-            .set_wind_history(std::sync::Arc::new(history), points)?;
+            .set_wind_history(std::sync::Arc::new(history), demands)?;
         self.record_runtime(RuntimeCommand::Wind {
             operation: Op::Control {
                 target,

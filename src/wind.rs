@@ -22,6 +22,23 @@ pub const MAX_BODIES: usize = 256;
 pub const MAX_PANELS: usize = 4096;
 pub const MAX_WORK: usize = 4_000_000;
 pub const MAX_COORDINATE: f64 = 1_000_000.;
+
+/// One consumer's independent budget for a proposed wind transition.
+/// Only the consumer knows how many samples it needs and how to report a refusal.
+pub(crate) struct SampleDemand {
+    pub samples: usize,
+    pub exceeded: &'static str,
+}
+
+impl SampleDemand {
+    pub fn validate(&self, work_per_sample: usize) -> Result<()> {
+        if self.samples.saturating_mul(work_per_sample) > MAX_WORK {
+            return Err(invalid(self.exceeded));
+        }
+        Ok(())
+    }
+}
+
 fn version() -> u16 {
     VERSION
 }
