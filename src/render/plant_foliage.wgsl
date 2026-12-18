@@ -31,14 +31,17 @@ fn foliage_instance(plant:FoliagePlant)->StaticInstance {
     i.tint=plant.tint.xyz;i.material=plant.material.x;
     return i;
 }
-struct FoliageCopy {placement:u32,placed:FoliagePlacement,instance:StaticInstance,scale:f32};
+struct FoliageCopy {image_share:f32,shadow_share:f32,placement:u32,placed:FoliagePlacement,instance:StaticInstance,scale:f32};
 fn foliage_copy(instance:u32)->FoliageCopy {
     let item=foliage_list[instance];let entry=item.x;
     var out:FoliageCopy;
     out.scale=bitcast<f32>(item.y);
     out.placement=entry&((1u<<FOLIAGE_PLACEMENT_BITS)-1u);
     out.placed=foliage_placements[out.placement];
-    out.instance=foliage_instance(foliage_plants[entry>>FOLIAGE_PLACEMENT_BITS]);
+    let plant=foliage_plants[entry>>FOLIAGE_PLACEMENT_BITS];
+    out.instance=foliage_instance(plant);
+    out.image_share=1.0-plant.tint.w;
+    out.shadow_share=bitcast<f32>(plant.material.z);
     return out;
 }
 fn foliage_local(c:FoliageCopy,p:vec3<f32>)->vec3<f32> {
@@ -48,6 +51,7 @@ fn foliage_local(c:FoliageCopy,p:vec3<f32>)->vec3<f32> {
     let c=foliage_copy(instance);let i=c.instance;let v=foliage_vertices[vertex];
     let local=foliage_local(c,v.position.xyz);let n=foliage_rotate(c.placed.rotation,v.normal.xyz);
     var out:VertexOut;
+    out.image_share=c.image_share;
     out.world=shared_world(i,local);
     out.clip=globals.view_projection*vec4<f32>(out.world,1.0);
     out.normal=normalize(mat3x3<f32>(i.x.xyz,i.y.xyz,i.z.xyz)*n);
@@ -57,7 +61,9 @@ fn foliage_local(c:FoliageCopy,p:vec3<f32>)->vec3<f32> {
 }
 @vertex fn vs_plant_foliage_shadow(@builtin(vertex_index) vertex:u32,@builtin(instance_index) instance:u32)->ShadowOut {
     let c=foliage_copy(instance);let local=foliage_local(c,foliage_vertices[vertex].position.xyz);
-    return shared_shadow(local,local,c.instance.material,c.instance);
+    var out=shared_shadow(local,local,c.instance.material,c.instance);
+    out.image_share=c.shadow_share;
+    return out;
 }
 // Two crossed cards, six corners each: the length/normal plane, then the
 // length/side plane.
@@ -87,11 +93,13 @@ struct FoliageCardOut {
     @location(6) axis_x:vec3<f32>,
     @location(7) axis_y:vec3<f32>,
     @location(8) axis_z:vec3<f32>,
+    @location(9) @interpolate(flat) image_share:f32,
 };
 @vertex fn vs_plant_foliage_card(@builtin(vertex_index) vertex:u32,@builtin(instance_index) instance:u32)->FoliageCardOut {
     let c=foliage_copy(instance);let i=c.instance;let k=foliage_card_corner(c,vertex);
     let m=mat3x3<f32>(i.x.xyz,i.y.xyz,i.z.xyz);
     var out:FoliageCardOut;
+    out.image_share=c.image_share;
     out.world=shared_world(i,k.local);
     out.clip=globals.view_projection*vec4<f32>(out.world,1.0);
     out.color=i.tint*foliage_light(k.local,i.material);
@@ -108,7 +116,7 @@ fn foliage_unoctahedral(e:vec2<f32>)->vec3<f32> {
 }
 @fragment fn fs_plant_foliage_card(in:FoliageCardOut,@builtin(front_facing) front:bool)->@location(0) vec4<f32> {
     let texel=textureSample(foliage_card_image,foliage_card_sampler,in.uv,in.layer);
-    if texel.a<0.5 {discard;}
+    if texel.a<0.5 || (in.image_share>0.0 && plant_image_pixel(in.clip.xy,in.image_share)) {discard;}
     let n=foliage_unoctahedral(texel.rg);
     var v:VertexOut;
     v.clip=in.clip;v.world=in.world;v.color=in.color;v.rest=in.rest;v.material=in.material;
@@ -122,14 +130,17 @@ struct FoliageCardShadow {
     @builtin(position) clip:vec4<f32>,
     @location(0) uv:vec2<f32>,
     @location(1) @interpolate(flat) layer:u32,
+    @location(2) @interpolate(flat) image_share:f32,
 };
 @vertex fn vs_plant_foliage_card_shadow(@builtin(vertex_index) vertex:u32,@builtin(instance_index) instance:u32)->FoliageCardShadow {
     let c=foliage_copy(instance);let k=foliage_card_corner(c,vertex);
     var out:FoliageCardShadow;
     out.clip=globals.shadow_projection*vec4<f32>(shared_world(c.instance,k.local),1.0);
+    out.image_share=c.shadow_share;
     out.uv=k.uv;out.layer=k.layer;
     return out;
 }
 @fragment fn fs_plant_foliage_card_shadow(in:FoliageCardShadow) {
+    if in.image_share>0.0 && plant_image_pixel(in.clip.xy,in.image_share) {discard;}
     if textureSampleLevel(foliage_card_image,foliage_card_sampler,in.uv,in.layer,0.0).a<0.5 {discard;}
 }

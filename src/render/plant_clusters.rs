@@ -674,7 +674,7 @@ impl State {
                     [
                         material + part.map_or(0, |part| part.material),
                         u32::from(part.is_some_and(|part| part.flat)),
-                        0,
+                        p.pack[2],
                         0,
                     ]
                 },

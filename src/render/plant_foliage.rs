@@ -502,7 +502,7 @@ impl State {
                 material: [
                     material + self.material_of[p.pack[0] as usize].unwrap_or(0),
                     0,
-                    0,
+                    p.pack[2],
                     0,
                 ],
             })

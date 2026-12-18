@@ -646,7 +646,7 @@ impl PlantAirState {
         // render frame that travels with the eye then leaves every plant's
         // place, phase and air cell where they are. Wrapped for f32.
         let offset = local * w.origin;
-        let wrapped = offset - (offset / PLANT_PLACE_METERS).floor() * PLANT_PLACE_METERS;
+        let wrapped = offset - (offset / PLANT_PLACE_METERS).round() * PLANT_PLACE_METERS;
         let shift = offset - wrapped;
         let eye = camera.as_dvec3() + offset;
         let half = PLANT_AIR_SIDE as f64 * 0.5;

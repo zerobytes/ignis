@@ -31,7 +31,9 @@ fn select_projected(plant:SelectPlant,sphere:vec4<f32>,error:f32)->f32 {
     let job=select_jobs[id.y];
     if id.x>=job.count {return;}
     let index=job.first+id.x;
-    let plant=select_plants[job.plant];let c=select_clusters[index];
+    let plant=select_plants[job.plant];
+    if select_params.lod.y<0.5 && bitcast<f32>(plant.material.z)>=1.0 {return;}
+    let c=select_clusters[index];
     let tolerance=select_params.lod.x;
     if select_projected(plant,c.own,c.errors.x)>tolerance || select_projected(plant,c.parent,c.errors.y)<=tolerance {return;}
     if select_params.lod.y>0.5 {

@@ -1457,7 +1457,7 @@ impl Renderer {
     ) -> Result<()> {
         anyhow::ensure!(width > 0 && height > 0, "Viewport cannot be empty");
         if let Some(mut plants) = self.plant_representations.take() {
-            let prepared = plants.prepare(scene, height).map_err(|e|anyhow::anyhow!(e.message));
+            let prepared = plants.prepare(scene, width, height).map_err(|e|anyhow::anyhow!(e.message));
             if matches!(prepared, Ok(true)) && !plants.far.is_empty() && self.plant_impostors.is_none() {
                 self.plant_impostors = Some(plant_impostor::State::new(
                     &self.device,
