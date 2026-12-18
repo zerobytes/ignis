@@ -50,6 +50,26 @@ and include only assets that may be redistributed.
 
 ## Validation and versions
 
+### Preserving results during refactoring
+
+Preserve the developer's requested visual style and quality, from low poly to
+realistic, and the behavior of existing scenes. Frame rate is the next priority.
+Keep quality settings fixed when measuring performance. Changing resolution,
+LOD, simulation fidelity or effects to recover lost FPS changes the result.
+
+Before changing a subsystem, capture a representative scene in release mode.
+Repeat the same camera, inputs, seed and simulation instants after the change.
+Compare deterministic images pixel for pixel and inspect the affected state,
+including rejected operations. Keep MCP commands, units and responses stable
+and understandable without knowledge of internal wiring.
+
+Compare repeated measurements on the same hardware after warmup. Keep the
+viewport, presentation mode and workload fixed. Report native presentation FPS
+separately from offscreen frame times and inspect slow frames as well as typical
+ones. Investigate discrepancies before accepting a refactor. A reproducible
+loss blocks acceptance. If measurement noise prevents a conclusion, report the
+uncertainty and the coverage of the comparison.
+
 ### Temporary policy: no new automated tests
 
 Effective November 5, 2026, by explicit user decision, do not create any new
