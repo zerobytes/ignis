@@ -3,9 +3,35 @@ impl Engine {
     pub fn planet_active(&self) -> bool {
         self.simulation.planet.is_some()
     }
+    pub(crate) fn set_plant_contact(
+        &mut self,
+        settings: crate::planet::contact::Settings,
+    ) -> Result<()> {
+        let world = self
+            .simulation
+            .planet
+            .as_mut()
+            .ok_or_else(|| invalid("Plant contact requires a surface player"))?;
+        // Switching recipients while paused must preserve the current gait
+        // and the wake, including for same-frame camera comparisons.
+        if let Some(c) = &mut world.contact
+            && c.settings.articulated == settings.articulated
+            && (settings.articulated || settings.grass || settings.branches)
+        {
+            c.configure(settings, world.anchor);
+            return Ok(());
+        }
+        let size = self.scene.entities[0].transform.size;
+        world.contact = crate::planet::contact::State::new(settings, size, world.anchor)?;
+        Ok(())
+    }
     pub fn inspect_planet_runtime(&self) -> Value {
         if let Some(world) = &self.simulation.planet {
             let mut report = world.inspect();
+            report["plant_contact"] = world
+                .contact
+                .as_ref()
+                .map_or(json!({"active":false}), |c| c.inspect(&world.meshes));
             report["tick"] = json!(self.simulation.tick);
             report["controller"] =
                 json!(self.simulation.character_controllers[&world.config.actor]);

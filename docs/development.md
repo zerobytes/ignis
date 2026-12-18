@@ -4,6 +4,12 @@ The canonical source and Git history are maintained at
 **https://github.com/zerobytes/ignis**. All new engine, documentation, asset and
 website development belongs to this repository.
 
+## Central working scene
+
+Aurora dos Pinheiros is the central scene for current Ignis development.
+Keep its project, sources and captures outside Git. See
+[player contact with vegetation](plant-contact.md) for the surface controls.
+
 ## Working with Git
 
 `center` is the sole development branch for Ignis. Use it for engine, tooling,

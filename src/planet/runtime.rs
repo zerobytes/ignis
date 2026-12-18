@@ -133,6 +133,7 @@ struct Resource {
 pub(crate) struct World {
     last_prepare_ms: f64,
     pub config: Config,
+    pub contact: Option<super::contact::State>,
     pub(crate) sampler: Sampler,
     pub anchor: Anchor,
     pub actor_pose: Pose,
@@ -292,6 +293,7 @@ impl World {
         let initial_up = anchor.basis.y_axis;
         let initial_forward = -anchor.basis.z_axis;
         let mut out = Self {
+            contact: None,
             last_prepare_ms: 0.,
             config,
             sampler,

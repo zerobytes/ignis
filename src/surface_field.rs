@@ -1521,6 +1521,7 @@ impl Gpu {
         width: u32,
         height: u32,
         light: &crate::model::Light,
+        player_contact: bool,
     ) {
         let started = std::time::Instant::now();
         let transform = Mat4::from_cols_array_2d(&self.params.transform);
@@ -1549,12 +1550,18 @@ impl Gpu {
             .then(|| crate::render::shadow_view_projection(light))
             .flatten()
             .map(|m| m * transform);
+        let player = transform.inverse().transform_point3(Vec3::ZERO);
+        let tallest = self.params.shape[0].into_iter().fold(0., f32::max);
+        let wind_margin = if self.params.wind[2] > 0 { tallest * 0.5 } else { 0. };
+        let contact_margin = tallest * self.params.clumps[0][2].max(1.) * 1.12;
         for (i, b) in self.bounds.iter().enumerate() {
             let Some((lo, hi)) = b else { continue };
-            let margin = if self.params.wind[2] > 0 {
-                self.params.shape[0].into_iter().fold(0., f32::max) * 0.5
+            // A contacted tip can enter the frustum from a neighbouring block.
+            // Expand only blocks within reach of the moving player volume.
+            let margin = if player_contact && player.distance_squared(player.clamp(*lo, *hi)) < 25. {
+                contact_margin
             } else {
-                0.
+                wind_margin
             };
             let lo = &(*lo - Vec3::splat(margin));
             let hi = &(*hi + Vec3::splat(margin));

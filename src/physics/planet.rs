@@ -130,6 +130,9 @@ impl Simulation {
         let previous = world.anchor;
         let q = world.transport((*body.translation()).into(), half);
         world.advance_precipitation(previous, self.tick, &self.wind.field);
+        if let Some(contact) = &mut world.contact {
+            contact.step(previous, world.anchor);
+        }
         let velocity = (q * glam::DVec3::new(
             f64::from(body.linvel().x),
             f64::from(body.linvel().y),

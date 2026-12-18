@@ -5,6 +5,7 @@ use glam::{Mat4, Vec3};
 
 pub(crate) mod anatomy;
 mod core_pipelines;
+mod plant_contact;
 pub(crate) mod fixed_materials;
 pub(crate) mod gpu_timing;
 pub mod object_impostor;
@@ -86,6 +87,7 @@ struct Globals {
     // planet::environment::PlantAir).
     plant_wind: [[f32; 4]; 4],
     plant_air: [[f32; 4]; PLANT_AIR_VEC4S],
+    contact: [[f32; 4]; 2],
 }
 
 #[cfg(test)]
@@ -188,13 +190,16 @@ fn scene_bindings(
     sampler: &wgpu::Sampler,
     materials: (&wgpu::Buffer, &wgpu::Buffer),
     environment: &crate::environment_gpu::Gpu,
+    contact: &plant_contact::Volume,
     fixed: &fixed_materials::Gpu,
     ambient: &crate::world_ambient::Field,
 ) -> wgpu::BindGroup {
+    let [volume, linear] = contact.entries();
     device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("scene camera light shadow"),
         layout,
         entries: &[
+            volume, linear,
             wgpu::BindGroupEntry {
                 binding: 0,
                 resource: uniform.as_entire_binding(),
@@ -273,12 +278,15 @@ fn depth_bindings(
     uniform: &wgpu::Buffer,
     materials: &wgpu::Buffer,
     procedural: &wgpu::Buffer,
+    contact: &plant_contact::Volume,
     fixed: &fixed_materials::Gpu,
 ) -> wgpu::BindGroup {
+    let [volume, linear] = contact.entries();
     device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("shadow uniforms and surface coverage"),
         layout,
         entries: &[
+            volume, linear,
             wgpu::BindGroupEntry {
                 binding: 0,
                 resource: uniform.as_entire_binding(),
@@ -679,6 +687,7 @@ pub struct Renderer {
     guide_capacity: usize,
     uniform: wgpu::Buffer,
     material_buffer: wgpu::Buffer,
+    contact: plant_contact::Volume,
     procedural_buffer: wgpu::Buffer,
     procedural_uploads: u64,
     shadow_cache: Option<ShadowCache>,
@@ -904,6 +913,7 @@ impl Renderer {
                 fixed_texture_layout(10),
                 fixed_texture_layout(11),
                 fixed_sampler_layout(),
+                plant_contact::LAYOUT[0], plant_contact::LAYOUT[1],
                 crate::world_ambient::texture_layout(13),
                 crate::world_ambient::texture_layout(14),
                 crate::world_ambient::sampler_layout(),
@@ -933,6 +943,7 @@ impl Renderer {
             mapped_at_creation: false,
         });
         let environment = crate::environment_gpu::Gpu::new(&device);
+        let contact = plant_contact::Volume::new(&device);
         let fixed_materials = fixed_materials::Gpu::new(&device);
         let world_ambient = crate::world_ambient::Field::new(&device, &queue);
         let bind_group = scene_bindings(
@@ -943,6 +954,7 @@ impl Renderer {
             &shadow_sampler,
             (&material_buffer, &procedural_buffer),
             &environment,
+            &contact,
             &fixed_materials,
             &world_ambient,
         );
@@ -984,6 +996,7 @@ impl Renderer {
                 fixed_texture_layout(10),
                 fixed_texture_layout(11),
                 fixed_sampler_layout(),
+                plant_contact::LAYOUT[0], plant_contact::LAYOUT[1],
             ],
         });
         let shadow_bind_group = depth_bindings(
@@ -992,6 +1005,7 @@ impl Renderer {
             &uniform,
             &material_buffer,
             &procedural_buffer,
+            &contact,
             &fixed_materials,
         );
         let depth_pipeline_layout =
@@ -1128,6 +1142,7 @@ impl Renderer {
             environment,
             material_buffer,
             procedural_buffer,
+            contact,
             procedural_uploads: 0,
             shadow_cache: None,
             shadow_cache_hits: 0,
@@ -1722,9 +1737,13 @@ impl Renderer {
                 &self.shadow_sampler,
                 (&self.material_buffer, &self.procedural_buffer),
                 &self.environment,
+                &self.contact,
                 &self.fixed_materials,
                 &self.world_ambient,
             );
+        }
+        if let Some(c) = &scene.meshes.contact && !c.pixels.is_empty() {
+            self.contact.upload(&self.queue, c);
         }
         let camera = &scene.camera;
         let plain_vp = crate::picking::view_projection_clip(camera, width, height, scene.clip);
@@ -1749,6 +1768,7 @@ impl Renderer {
                 &self.shadow_sampler,
                 (&self.material_buffer, &self.procedural_buffer),
                 &self.environment,
+                &self.contact,
                 &self.fixed_materials,
                 &self.world_ambient,
             );
@@ -1940,6 +1960,7 @@ impl Renderer {
                     &self.shadow_sampler,
                     (&self.material_buffer, &self.procedural_buffer),
                     &self.environment,
+                    &self.contact,
                     &self.fixed_materials,
                     &self.world_ambient,
                 );
@@ -1949,6 +1970,7 @@ impl Renderer {
                     &self.uniform,
                     &self.material_buffer,
                     &self.procedural_buffer,
+                    &self.contact,
                     &self.fixed_materials,
                 );
             }
@@ -2197,6 +2219,7 @@ impl Renderer {
                     let cover = 1. - (-0.5 * area).exp();
                     [dry, [patch, f32::from_bits(g.config.seed), cover, 0.], waves[0], waves[1]]
                 }),
+                contact: scene.meshes.contact.as_ref().map_or([[0.; 4]; 2], |c| [c.origin, c.params]),
                 plant_wind: scene.meshes.plant_wind.as_ref().map_or([[0.; 4]; 4], |a| a.head),
                 plant_air: scene.meshes.plant_wind.as_ref().map_or([[0.; 4]; PLANT_AIR_VEC4S], |a| {
                     let mut out = [[0.; 4]; PLANT_AIR_VEC4S];
@@ -2224,6 +2247,16 @@ impl Renderer {
             glam::Vec3::from(scene.camera.position),
         );
         let mut dirty = self.geometry.update(&self.visibility.boxes);
+        // Keep this dynamic geometry out of the static forest's bounds cache.
+        if let Some(c) = &scene.meshes.contact && !c.walker.is_empty() {
+            let start = self.geometry.vertices.len();
+            self.geometry.vertices.extend_from_slice(&c.walker);
+            let end = self.geometry.vertices.len();
+            let range = start as u32..end as u32;
+            self.visibility.box_camera.push(range.clone());
+            self.visibility.box_shadow.push(range);
+            dirty = Some(dirty.map_or(start, |span| span.start)..end);
+        }
         let count = self.geometry.vertices.len();
         if count > self.vertex_capacity {
             self.vertex_capacity = count.next_power_of_two();
@@ -2445,7 +2478,7 @@ impl Renderer {
                 !reverse,
                 "Diagnostic surface field does not support planetary reverse depth"
             );
-            field.prepare(&self.queue, &scene.camera, width, height, &scene.light);
+            field.prepare(&self.queue, &scene.camera, width, height, &scene.light, false);
         }
         let mist = self.mist.prepare(
             &self.device, &self.queue, self.scene_format, &self.depth.as_ref().unwrap().2,
@@ -2484,7 +2517,8 @@ impl Renderer {
             let field = &mut self.planet_grass.as_mut().unwrap().2;
             field.set_reverse_depth(reverse);
             field.update_planet(&self.queue, grass, scene.meshes.wind.as_ref())?;
-            field.prepare(&self.queue, &scene.camera, width, height, &scene.light);
+            let contact = scene.meshes.contact.as_ref().is_some_and(|c| c.params[0] > 0.);
+            field.prepare(&self.queue, &scene.camera, width, height, &scene.light, contact);
         } else {
             self.planet_grass = None;
         }
@@ -2547,6 +2581,7 @@ impl Renderer {
         // geometry keeps rendering its shadow until it supplies an invalidation
         // contract. Pose/legacy vertex uploads and material changes invalidate.
         let cache_shadow = self.shadow_cache_enabled
+            && !scene.meshes.contact.as_ref().is_some_and(|c| c.params[1] > 0.)
             && self
                 .distant
                 .plan
@@ -3072,7 +3107,7 @@ impl Renderer {
         let mesh_triangles = (stats.detailed_triangles + stats.cheap_triangles + stats.minimal_triangles) as u64
             + (self.mesh_vertices.len() / 3) as u64
             + (self.distant.indices.len() / 3) as u64;
-        let box_triangles = self.visibility.stats.camera_boxes as u64 * 12;
+        let box_triangles = self.visibility.box_camera.iter().map(|r| r.len() as u64 / 3).sum::<u64>();
         let earthwork_triangles = self.earthwork.stats.drawn_vertices as u64 / 3;
         let surface_triangles = self
             .surface_field

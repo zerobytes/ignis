@@ -176,22 +176,45 @@ fn field_surface(block:vec4<u32>,vertex:u32,shadow:bool)->VertexOut{
             let h=max(position.y-base.y,0.0);let k=field.clumps[0].w*h*h/max(field.shape[0].y,0.05);
             position+=vec3<f32>(out_dir.x*k,-0.35*k*k/max(h,0.05),out_dir.y*k);
         }
-        if field.wind.z>0u && !hidden && !excluded {
-            var bend=field_bend(world_base);let h=max(position.y-base.y,0.0);
-            if field.waves[1].y>0.0 || field.waves[1].z>0.0 {
-                let crest=gust_wave(xz);
-                bend+=field.waves[0].xy*(field.waves[1].y*crest);
-                // Single blades flutter across the wind, harder in a gust.
-                let phase=f32(h2&1023u)/1023.0*6.2831853;
-                let flutter=field.waves[1].z*(0.4+crest)*sin(field.waves[0].w*(7.0+f32((h2>>10u)&7u))+phase)*h;
-                bend+=vec2<f32>(-field.waves[0].y,field.waves[0].x)*flutter;
-                wave_crest=crest;
+        let touch=globals.contact[1].x>0.0 && field.domain.y>0u && all(abs(world_base)<vec3<f32>(2.5));
+        if (field.wind.z>0u || touch) && !hidden && !excluded {
+            var bend=vec2<f32>(0.0);let h=max(position.y-base.y,0.0);
+            if field.wind.z>0u {
+                bend=field_bend(world_base);
+                if field.waves[1].y>0.0 || field.waves[1].z>0.0 {
+                    let crest=gust_wave(xz);
+                    bend+=field.waves[0].xy*(field.waves[1].y*crest);
+                    // Single blades flutter across the wind, harder in a gust.
+                    let phase=f32(h2&1023u)/1023.0*6.2831853;
+                    let flutter=field.waves[1].z*(0.4+crest)*sin(field.waves[0].w*(7.0+f32((h2>>10u)&7u))+phase)*h;
+                    bend+=vec2<f32>(-field.waves[0].y,field.waves[0].x)*flutter;
+                    wave_crest=crest;
+                }
+            }
+            var pressed=0.0;
+            if touch {
+                // All vertices of a blade share its load. Probe near the foot
+                // and partway up the wind-bent stem, then bend about the root.
+                let rotation=mat3x3<f32>(field.transform[0].xyz,field.transform[1].xyz,field.transform[2].xyz);
+                let low=plant_contact(world_base+rotation*vec3<f32>(0.0,0.13,0.0));
+                let mid=plant_contact(world_base+rotation*vec3<f32>(0.19*bend.x,0.43,0.19*bend.y));
+                let load=mix(mid,low,smoothstep(-0.06,0.06,low.w-mid.w));
+                let push=(transpose(rotation)*load.xyz).xz;
+                pressed=smoothstep(0.0,0.39,load.w);
+                let direction=push/max(length(push),0.035);
+                // Prepared exclusion masks only reserve the wind envelope.
+                var amplitude=1.12;
+                if field.exclusion.y>0u {
+                    amplitude=select(0.0,0.45,bitcast<f32>(field.wind.w)>0.0);
+                }
+                bend=mix(bend,direction*amplitude,pressed);
             }
             // A cantilever: the offset grows with the square of height over
             // the field's tallest blade, so a blade bends along one smooth
             // curve, and the normal follows the curve's slope (2 h / H) with
             // no crease where an old clamp used to end.
-            let compliance=h/max(field.shape[0].y,0.05);
+            let ratio=h/max(field.shape[0].y,0.05);
+            let compliance=mix(ratio,min(ratio,0.94),pressed);
             position+=vec3<f32>(bend.x*h*compliance,-0.5*dot(bend,bend)*h*compliance*compliance,bend.y*h*compliance);
             normal.y-=dot(normal.xz,bend)*2.0*compliance;
             normal=normalize(normal);

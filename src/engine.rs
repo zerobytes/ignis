@@ -824,6 +824,15 @@ pub enum Command {
         path: String,
     },
     InspectPlanetRuntime,
+    /// Local player contact with generated plants. Omitted switches are off.
+    SetPlantContact {
+        #[serde(default)]
+        grass: bool,
+        #[serde(default)]
+        branches: bool,
+        #[serde(default)]
+        articulated: bool,
+    },
     LoadPlanetEnvironment { path: String },
     QueryPlanetPlacement {
         config: Box<crate::planet::runtime::Config>,
@@ -1735,6 +1744,7 @@ impl Engine {
         self.particle_preview = None;
         self.planet_view = None;
         let planet = self.simulation.planet.as_ref().map(|w| w.config.clone());
+        let contact = self.simulation.planet.as_ref().and_then(|w| w.contact.as_ref().map(|c| c.settings));
         let horizon = self.simulation.planet.as_ref().and_then(|w| w.horizon);
         let environment = self.simulation.planet.as_ref().and_then(|w|w.environment.clone());
         let grass = self
@@ -1796,6 +1806,9 @@ impl Engine {
         if let Some(config) = planet {
             self.enable_planet_runtime(config)
                 .expect("previously validated planet reset");
+            if let Some(settings) = contact {
+                self.set_plant_contact(settings).expect("validated player shape");
+            }
             if let Some(horizon) = horizon {
                 self.simulation
                     .set_planet_horizon(Some(horizon))
@@ -2039,6 +2052,7 @@ impl Engine {
         frame.meshes.planet_grass = None;
         frame.meshes.wind = None;
         frame.meshes.plant_wind = None;
+        frame.meshes.contact = None;
         frame.suppress_diagnostic_grid = self.planet_active() || self.scene.earthwork.sites.iter().any(|s| s.landscape.is_some());
         if let Some(view) = self.planet_view.as_ref().filter(|v| v.render_ready()) {
             frame.light = self.scene.light.clone();
@@ -2164,6 +2178,12 @@ impl Engine {
             })
             .expect("validated avatar projection");
         let creature_drawn = self.append_creatures(frame, meshes, view_actor);
+        let contact = self.simulation.planet.as_ref().and_then(|w| w.contact.as_ref());
+        if let Some(c) = contact {
+            let player = &scene.entities[0];
+            let visible = c.settings.articulated && view_actor.is_none() && player.visible != Some(false);
+            frame.meshes.contact = Some(c.frame(visible.then_some(player.color)));
+        }
         frame.distant_meshes = self.scene.distant_meshes.clone();
         if let Some(world) = &self.simulation.planet {
             frame.distant_meshes = world.packs.clone();
@@ -2192,6 +2212,7 @@ impl Engine {
                 .enumerate()
                 .filter(|(index, e)| {
                     e.visible != Some(false)
+                        && !contact.is_some_and(|c| c.settings.articulated)
                         && !creature_drawn.contains(index)
                         && view_actor
                             .is_none_or(|a| self.simulation.actors.entity(a as u16) != *index)
@@ -3479,6 +3500,11 @@ impl Engine {
                     ));
                 }
                 self.simulation.set_planet_horizon(horizon)?;
+                self.view_revision += 1;
+                return Ok(self.inspect_planet_runtime());
+            }
+            Command::SetPlantContact { grass, branches, articulated } => {
+                self.set_plant_contact(crate::planet::contact::Settings { grass, branches, articulated })?;
                 self.view_revision += 1;
                 return Ok(self.inspect_planet_runtime());
             }
