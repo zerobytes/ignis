@@ -15,7 +15,7 @@ use glam::{DVec3 as V, Quat};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-pub(crate) use solid::{Domain, Solid};
+pub(crate) use solid::{Domain, Solid, plasticity::Plasticity};
 use std::sync::Arc;
 
 #[derive(Clone, Copy, Serialize)]
@@ -27,6 +27,8 @@ pub(crate) struct Material {
     pub compression_gain: f64,
     /// Distributed foundation stiffness per unit mass.
     pub support_s2: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub plasticity: Option<Plasticity>,
 }
 
 pub(crate) struct Sample {
@@ -168,7 +170,7 @@ impl<S: Spec<P>, P> Study<S, P> {
         ) = self.source.build()?;
         material.damping = self.damping.unwrap_or(material.damping);
         material.compression_gain = self.compression_gain;
-        let mut solid = Solid::new(domain, material.density_kg_m3)?;
+        let mut solid = Solid::new(domain, material.density_kg_m3, material.plasticity)?;
         solid.press = press;
         solid.backing = backing.map(|n| contact::Backing::tangent(n.normalize(), &solid.rest));
         let contact_enabled = solid.press.is_some()
@@ -220,6 +222,9 @@ impl<S: Spec<P>, P> Study<S, P> {
                 "object_projections":contacts.object,"wall_projections":contacts.walls,
                 "worst_residual_mm":1000.*contacts.residual,
                 "volume_ratio":volume/solid.volume,"minimum_cell_ratio":min});
+            if let Some(reading) = solid.plasticity_reading() {
+                report["plasticity"] = json!(reading);
+            }
             inspect(&solid, &mut report);
             results.push(report);
         }

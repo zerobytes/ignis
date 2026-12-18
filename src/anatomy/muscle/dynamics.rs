@@ -191,6 +191,7 @@ impl Spec<Phase> for Source {
                 support_s2,
                 damping: 16.,
                 compression_gain: 0.,
+                plasticity: None,
             },
             tint: [0.73, 0.29, 0.22],
             shading: Shading::Smooth,

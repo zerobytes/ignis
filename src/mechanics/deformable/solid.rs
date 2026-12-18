@@ -1,5 +1,6 @@
 //! Small posed solids. Coordinates are metres in the moving support frame.
 //! Positive rest tetrahedra supply lumped mass, bulk energy and the render boundary.
+pub(super) mod plasticity;
 use super::{
     Load, Material,
     contact::{Backing, Contact, Contacts},
@@ -58,6 +59,7 @@ pub(crate) struct Solid {
     pub volume: f64,
     cells: Vec<Cell>,
     edges: Vec<Edge>,
+    flow: Option<plasticity::Flow>,
     w: Vec<f64>,
     velocity: Vec<V>,
     old: Vec<V>,
@@ -82,7 +84,11 @@ pub(super) struct Response {
 }
 
 impl Solid {
-    pub fn new(domain: Domain, density: f64) -> Result<Self> {
+    pub(super) fn new(
+        domain: Domain,
+        density: f64,
+        plasticity: Option<plasticity::Plasticity>,
+    ) -> Result<Self> {
         let Domain {
             points: x,
             fixed,
@@ -148,7 +154,7 @@ impl Solid {
             .enumerate()
             .map(|(i, m)| if fixed.contains(&i) { 0. } else { 1. / m })
             .collect();
-        let edges = pairs
+        let edges: Vec<_> = pairs
             .into_iter()
             .map(|(i, j)| Edge {
                 i,
@@ -168,6 +174,9 @@ impl Solid {
             x,
             velocity: vec![V::ZERO; n],
             w,
+            flow: plasticity
+                .map(|law| plasticity::Flow::new(law, &edges))
+                .transpose()?,
             edges,
             cells,
             probe,
@@ -180,6 +189,12 @@ impl Solid {
             mass: total * density,
             volume: total,
         })
+    }
+
+    pub(super) fn plasticity_reading(&self) -> Option<plasticity::Reading> {
+        self.flow
+            .as_ref()
+            .map(|flow| flow.reading(&self.edges, &self.velocity))
     }
 
     pub fn has_wall_contact(&self) -> bool {
@@ -368,6 +383,9 @@ impl Solid {
             minimum_cell = minimum_cell.min(min);
             if min < 0.05 {
                 return Err(invalid("Solid element collapsed. Reduce loading"));
+            }
+            if let Some(flow) = &mut self.flow {
+                flow.advance(&self.x, &mut self.edges);
             }
             peak = peak.max(self.x[self.probe].distance(self.rest[self.probe]));
             if step % SUBSTEPS == 0

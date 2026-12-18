@@ -107,6 +107,87 @@ positive X face. For example, to bend a strip and then let it recoil, use
 }
 ```
 
+## Optional plasticity
+
+The following `materials.deform` request gives a foam block a persistent
+dent. Repeat with `source.plasticity` omitted for the default elastic
+response. Only the plasticity setting changes the mechanics in this pair.
+
+```json
+{
+  "source":{
+    "size_m":[0.16,0.08,0.12],
+    "mount":"base",
+    "material":{"profile":"foam"},
+    "plasticity":{
+      "yield_strain":0.035,
+      "flow_per_s":6,
+      "max_set":0.32,
+      "compression_only":true
+    }
+  },
+  "gravity_m_s2":[0,0,0],
+  "compression_gain":3,
+  "press":{"radius_m":0.045,"start_m":[0,0.141,0],"stop_m":[0,0.082,0],"mass_kg":0.25,"drag_ns_m":26},
+  "phases":[
+    {"ticks":10},
+    {"ticks":48,"drive_n":2},
+    {"ticks":48,"drive_n":5},
+    {"ticks":24,"drive_n":-5},
+    {"ticks":60},
+    {"ticks":60}
+  ]
+}
+```
+
+- `yield_strain` (0.001–0.95) is the elastic deformation fraction at which
+  an individual edge begins to yield. It is relative to its current natural
+  length. A value of 0.035 means 3.5% strain in that edge. The applied force
+  at onset depends on shape, mounting, the contact patch and other material
+  parameters.
+- `flow_per_s` (0.01–240) controls how quickly the natural length adapts
+  beyond yield. A longer hold can produce a deeper dent.
+- `max_set` (0.001–0.6) caps each change in natural length relative to that
+  edge's **original** length, across the whole study. At the cap the spring
+  can still deform elastically. The cap is independent of the existing
+  cell collapse guard.
+- `compression_only` defaults to false. When true, permanent changes only
+  shorten edges. When false, sufficient tension can also lengthen them
+  and reverse earlier shortening.
+
+For each accepted substep of duration h, the solver measures edge length
+d after contact and checks elastic strain d/L − 1 using current natural
+length L. Within the yield interval ±y the target remains L. Outside it,
+the target is d/(1−y) in compression or d/(1+y) in tension when enabled.
+The update moves L towards the target by the fraction 1 − exp(−h ×
+flow_per_s), then clamps L to the original length times 1 ± max_set.
+The next substep uses this L for the elastic edge and compression law.
+
+The original reference positions, mass, anchor positions and volume
+constraints stay fixed. A change in natural lengths can leave residual
+internal stress because the edge targets can be incompatible. The model
+is a discrete approximation for authored effects. It has no plastic
+volume law, fracture criterion or clinical calibration.
+
+With plasticity enabled, each phase includes a `plasticity` report.
+
+| Field | Interpretation at phase end |
+| --- | --- |
+| `edges_with_set` | Edges with absolute relative length change above 1e-9 |
+| `edges_at_limit` | Edges within 1e-9 of either cap |
+| `max_abs_set` | Largest absolute relative change of natural length |
+| `last_max_set_rate_per_s` | Largest absolute change of set per second in the final substep |
+| `last_max_speed_m_s` | Largest node speed in the final substep |
+
+Measure residual deformation with `shortening_mm` after withdrawing the
+press. Check that reaction, speed and set rate have settled, then compare
+two unloaded holds. A short-lived elastic oscillation can also produce a
+nonzero reading. Edge set and whole-block shortening are different quantities.
+
+The updated lengths persist across phases in one call. A fresh command
+starts from the original block. A saved clip retains the motion and final
+shape for playback. It cannot resume a physical solve from that shape.
+
 ## Measurements in the local release
 
 With the first recipe, both axial reactions reached 6.000 N at tick 126.
@@ -142,6 +223,40 @@ It follows the original material points, including points moving out of
 the plane. The numeric label uses the full 3D distance between endpoints.
 Playback is slowed to 0.4× with holds at changes in drive.
 
+### Indentation with and without plasticity
+
+Both blocks in the plasticity example above use the same 80 mm starting
+height, mass, stiffness, volume response, damping and guided press. The
+table gives centre shortening at the end of each phase. Drive denotes
+the applied force on the guided sphere. Motion and drag can make the
+contact reaction slightly different.
+
+| Tick | Drive or hold | Elastic | With plasticity |
+| ---: | --- | ---: | ---: |
+| 58 | 2 N | 10.804 mm | 12.681 mm |
+| 106 | 5 N | 19.770 mm | 25.681 mm |
+| 130 | Withdrawal complete | <0.001 mm | 7.102 mm |
+| 190 | One second unloaded | <0.001 mm | 7.102 mm |
+| 250 | Two seconds unloaded | <0.001 mm | 7.102 mm |
+
+At tick 250, 116 edges retained a set and two reached the 32% limit.
+Both unloaded holds ended with zero contact reaction, zero set rate and
+maximum node speed below 1e-12 m/s on the plastic block. The minimum
+local cell volume fraction across both studies was 0.687 and sampled
+residual overlap stayed below 0.001 mm.
+
+In a separate light-load study with the same block and no press, a
+downward point force of 0.05 N for 60 ticks shortened the centre by
+0.479 mm with plasticity both on and off. No edges yielded. After 120
+unloaded ticks both returned within 0.001 mm of their original height.
+The earlier elastic block and anatomical readings were preserved in the
+local release.
+
+Local files under `artifacts/materials/` include `plasticity-input.json`,
+`plasticity.jsonl`, `plasticity.scene.json` and `plasticidade.mp4`. The
+video pairs native captures from the reopened scene with a projection
+of the centre layer drawn from the saved node tracks.
+
 ## Shared model and limits
 
 `mechanics::deformable` takes a rest domain, elastic coefficients and
@@ -154,7 +269,7 @@ sphere or a force-driven guide. See the [compression controls](soft-tissue.md#co
 for force limits, reaction interpretation and contact limitations.
 
 This first object is an authored block. It does not convert arbitrary
-meshes, simulate permanent deformation or separate a surface at rupture.
+meshes or separate a surface at rupture. Plasticity is exposed only for blocks.
 A live gameplay integration would need explicit game and object switches,
 bounded updates, collision coupling and resource release on disable.
 It must preserve the ability to play ordinary clips independently.
@@ -164,17 +279,23 @@ It must preserve the ability to play ordinary clips independently.
 1. Only explicit commands allocate the domain or advance mechanics.
 2. Topology is built once. Positions, velocities and multipliers are reused.
    Full frames, press keys and per-tick reaction traces are optional.
+   Only plastic blocks store a second f64 length per edge. No per-step
+   allocation is needed for flow or measurement.
 3. Mechanics uses f64 and indexed arrays. Mesh keys use f32.
 4. Layer factors are resolved once per edge. Phase multipliers are
-   resolved outside the solver sweeps.
+   resolved outside the solver sweeps. The plastic flow fraction is
+   computed once for the fixed time step.
 5. At most 32 phases and 480 ticks, four substeps and eight sweeps per tick.
    Sphere contact visits boundary triangles. Plane contact visits nodes.
    Absent contacts skip projection. No opposing pairs are built for blocks.
+   Plasticity adds one edge pass per substep and one scan of edges and nodes
+   per phase report. Disabled studies skip both passes.
 6. No GPU, rendering or file access during the solve. Published clips incur
    normal scene storage and playback costs.
 7. Synchronous calls can occupy the dispatcher until the study completes.
 8. No persistent solver cache. The 256-node and 480-tick limits bound clips
    to 123,136 node keys including rest, within the mesh key budget.
+   The optional set history is dropped with the solid.
 9. Publication checks revision and identifiers, then applies validated
    assets and instances together. Existing save and replay formats apply.
 10. The fixed grid keeps costs predictable. Sharp contacts and very soft

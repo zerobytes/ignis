@@ -23,7 +23,7 @@ enum Profile {
 }
 
 impl Profile {
-    fn resolve(self) -> Result<Material> {
+    fn resolve(self, plasticity: Option<Plasticity>) -> Result<Material> {
         let (density_kg_m3, stiffness_n_m, bulk_pa, damping) = match self {
             Self::Foam {} => (120., 60., 4000., 30.),
             Self::Rubber {} => (1050., 540., 350_000., 9.),
@@ -50,6 +50,7 @@ impl Profile {
             damping,
             compression_gain: 0.,
             support_s2: 0.,
+            plasticity,
         })
     }
 }
@@ -72,6 +73,8 @@ struct Block {
     /// Width X, height Y and depth Z in metres. Origin at the centre of the base.
     size_m: [f64; 3],
     material: Profile,
+    /// Optional permanent edge strain. Omit for a reversible block.
+    plasticity: Option<Plasticity>,
     #[serde(default)]
     mount: Mount,
     /// Multiply stiffness of edges in the top face. Default 1.
@@ -111,7 +114,7 @@ impl Spec<Load> for Block {
                 "Block dimensions must be 0.01..1 m with aspect ratio <=12, reinforcement 1..20 and color channels 0..1",
             ));
         }
-        let material = self.material.resolve()?;
+        let material = self.material.resolve(self.plasticity)?;
         let bottom = MID;
         let top = (NY - 1) * LAYER + MID;
         let probe = if matches!(self.mount, Mount::End) {
@@ -172,7 +175,7 @@ impl Spec<Load> for Block {
 
 impl CommandKind for Deform {
     fn description(&self) -> &str {
-        "Simulate an elastic block on demand. Choose foam, rubber or custom properties, dimensions, base/end/free mounting and phase loads. Report deflection, centre shortening, volume and contact reactions. Optionally publish a baked clip. No live world solver."
+        "Simulate a block on demand. Omit source.plasticity for elasticity or set yield_strain, flow_per_s and max_set for permanent deformation. Choose foam, rubber or custom properties, dimensions, base/end/free mounting and phase loads. Report deflection, centre shortening, volume and contact reactions. Optionally publish a baked clip. No live world solver."
     }
     fn schema(&self) -> Value {
         extensions::schema_of::<Study<Block, Load>>()
