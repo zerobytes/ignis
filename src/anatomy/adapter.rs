@@ -35,10 +35,10 @@ impl CommandKind for Templates {
         let _: Empty = extensions::parse(params, "anatomy.templates")?;
         let recipes: std::collections::BTreeMap<_, _> = templates().into_iter().collect();
         let physiques: Value =
-            serde_json::from_str(include_str!("../../examples/anatomy-physiques.json"))
+            serde_json::from_str(include_str!("physiques.json"))
                 .map_err(|e| invalid(format!("Invalid physique library: {e}")))?;
         let tissue_presets: Value =
-            serde_json::from_str(include_str!("../../examples/anatomy-tissues.json"))
+            serde_json::from_str(include_str!("tissues.json"))
                 .map_err(|e| invalid(format!("Invalid tissue library: {e}")))?;
         Ok(
             json!({"revision":engine.revision,"templates":recipes,"tissue_presets":tissue_presets,"physiques":physiques,

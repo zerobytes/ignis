@@ -4,7 +4,7 @@ Use the [shoulder recipe](../examples/anatomy-fascia.json) with
 `anatomy.muscles`. The native tool returns a report by default. Add
 `publish` with a fresh identifier and the current revision for a static
 smooth mesh. Use `anatomy.templates` to obtain both `physiques` and
-[tissue_presets](../examples/anatomy-tissues.json). Copy a physique's
+[tissue_presets](../src/anatomy/tissues.json). Copy a physique's
 `recipe` and `settings` and put the selected preset in `tissues` at the
 top level. Omit `envelope` entirely. Omitting both returns the dissection.
 

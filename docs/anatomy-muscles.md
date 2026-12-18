@@ -36,7 +36,7 @@ and two adipose layers, see [Posed tissue studies](anatomy-tissues.md).
 ## Body types
 
 The `physiques` map in `anatomy.templates` contains complete,
-editable [muscle inputs](../examples/anatomy-physiques.json).
+editable [muscle inputs](../src/anatomy/physiques.json).
 Pass one entry directly to `anatomy.muscles`. Change any field before
 passing the result back. No physique name enters the compiler.
 The original `templates` map still contains skeleton recipes.
