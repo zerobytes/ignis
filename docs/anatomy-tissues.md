@@ -1,7 +1,9 @@
 # Posed tissue studies
 
-Use the [shoulder recipe](../examples/anatomy-fascia.json) with
-`anatomy.muscles`. The native tool returns a report by default. Add
+Call `anatomy.templates` with `{}`. For a first study copy
+`physiques.male_standard`, replace `envelope` with a top-level `tissues`
+set to the value of `tissue_presets.fascia` and pass the resulting
+object to `anatomy.muscles`. The native tool returns a report by default. Add
 `publish` with a fresh identifier and the current revision for a static
 smooth mesh. Use `anatomy.templates` to obtain both `physiques` and
 [tissue_presets](../src/anatomy/tissues.json). Copy a physique's
@@ -59,8 +61,8 @@ are outside this model.
 
 ## Percentage and regional distribution
 
-Try the [20% study](../examples/anatomy-composition.json) in
-`anatomy.muscles`. To use another physique, keep its recipe and settings,
+Try `tissue_presets.balanced_20` in `tissues`.
+To use another physique, keep its recipe and settings,
 remove `envelope` and add this top-level property.
 
 ```json

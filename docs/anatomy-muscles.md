@@ -9,10 +9,20 @@ hands and feet. Wings and tail stay skeletal. All inputs are local numbers and n
 
 ## Agent workflow
 
-1. Open `target/release/ignis --mcp --scene examples/anatomy-studio.scene.json`.
-   Use `anatomy.templates` for a starting humanoid recipe and scene revision.
-2. Send the contents of [the example](../examples/anatomy-arm.json) as
-   arguments to `anatomy.muscles`. Without `publish` the operation only
+1. Start `target/release/ignis --mcp`. Call `anatomy.templates` with
+   `{}` for a starting humanoid recipe and scene revision.
+2. For an arm study, pass `templates.human_male` as `recipe` and the
+   following object as `settings` to `anatomy.muscles`.
+
+   ```json
+   {
+     "side": "left", "build": "athletic",
+     "pose": {"curl": -12},
+     "animate_to": {"raise": 22, "forward": 15, "curl": 88, "twist": -12, "roll": 32}
+   }
+   ```
+
+   Without `publish` the operation only
    returns a report. Its `bundles` field lists the available names for the
    chosen side. Set `detailed` to true for attachments and physical dimensions.
 3. Keep the JSON as the editable source. To materialize the study, add
@@ -235,9 +245,8 @@ are measured separately and the estimates describe authored geometry.
 
 ### Neighbour contact
 
-Use [the elbow example](../examples/anatomy-contact.json) with
-`anatomy.muscles`. It keeps the shoulder fixed and uses `settings.contact`
-of 0.85. To compare the same pose without contact, change this value to
+Use the [isolated elbow](#isolating-the-elbow) with `settings.contact`
+set to 0.85. To compare the same pose without contact, change this value to
 zero. Omission keeps the original deformation. Existing scene clips
 retain the settings they were compiled with.
 
@@ -301,7 +310,7 @@ separate work.
 
 ### Bone support and tendon routing
 
-[Bone study](../examples/anatomy-bone.json) uses two independent settings
+The same elbow study accepts two independent settings
 from 0 (default) to 1. `bone_contact` lets the muscle belly yield to bone.
 `tendon_glide` allows transverse motion along the tendon runs and their
 transition into the belly. Both respect bundle mobility. The first and
@@ -328,8 +337,9 @@ sections, competing contacts and the shift limit can leave intersections.
 
 ### Full humanoid atlas
 
-Use [the full-body recipe](../examples/anatomy-body.json) to opt into
-`settings.full_body`. The default upper atlas and its original names stay
+Start with `physiques.male_standard` from `anatomy.templates`, remove
+`envelope` and keep `settings.full_body` enabled.
+The default upper atlas and its original names stay
 available. Use `detailed` to discover regions for volume control and named
 bundles for isolation. New regions are abdomen, lumbar, pelvis, thigh, leg,
 foot, hand, neck and face. In the extended atlas the upper trapezius, splenius, levator scapulae
@@ -371,8 +381,9 @@ scene's key limit. Isolate a side or request a smaller motion in that case.
 
 ### Hand motion
 
-Send [this pinch](../examples/anatomy-hand.json) to `anatomy.muscles`.
-Set `settings.full_body` and supply `hand` inside `pose` or `animate_to`.
+For a pinch, use the full atlas and set `settings.pose.hand` to
+`{"pinch":1,"finger_curl":[0,0.22,0.34,0.45]}`. For a clip from an open
+hand, move the object to `settings.animate_to.hand` instead.
 The same values mirror across the selected sides. The compiler resolves
 missing controls at each endpoint before interpolating the pose.
 
@@ -680,7 +691,7 @@ clips. Isolate a subset or use a fresh scene when publishing another study.
 See the [shoulder and axillary surface study](anatomy-envelope-diagnosis.md)
 for observed intersections, posed sections and limits of the current fit.
 
-Use [the tissue example](../examples/anatomy-envelope.json). Top-level
+Pass `physiques.male_standard` from `anatomy.templates` unchanged. Top-level
 `envelope` changes the output to a single rigged outer surface driven by
 the atlas. The dissection and the envelope are alternate presentations.
 Use the bilateral full humanoid without an isolation filter or appendages.
@@ -755,7 +766,7 @@ Choose it before fitting garments. Recompilation can change vertex indices.
 
 ### Proportions and cross sections
 
-For a neutral study remove `envelope.skin` from the example and keep
+For a neutral study omit `envelope.skin` and keep
 the fat layer. Set `settings.waist` to 0.90, 1.00 or 1.15 to compare
 the same frame. The multiplier adjusts the abdominal wall paths and
 the broad fascial contour. The pelvis and shoulder pivots stay fixed.
