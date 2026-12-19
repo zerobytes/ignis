@@ -165,10 +165,18 @@ its cube and divides compliance by the scale.
 ### Bending from the graft to the tip
 
 The plant solves the centreline in its own frame before the controller
-moves. A unit emitter can apply up to 180 N. If the available deflection
-covers the controller half-width plus the section radius, that section
-can yield. Otherwise its bent capsule participates in the sweep. The
-requested motion still applies pressure when the sweep stops the player.
+moves. A unit emitter can apply up to 180 N. The plant finds the closest
+points of each nearby wind-bent shaft and the player's articulated
+capsules. The controller skin also supplies pressure so that a stopped
+player can still push. Contact loads act perpendicular to the shaft and
+keep their side during sustained contact. Each tick the plant measures
+the displacement at the application point and adjusts the force to
+reduce the remaining gap, within the emitter's limit.
+
+The bent shaft participates in the controller sweep. The articulated
+player can use the gaps between limbs once both section ends have moved
+over 3.5 cm from pressure and the segment clears all predicted body
+capsules by 1.5 cm. A box player always sweeps against the bent geometry.
 
 For a transverse force `F` at arc length `a`, the bending moment at
 `s` is `F max(a − s, 0)`. A distributed transverse load `q` adds
@@ -187,9 +195,11 @@ therefore behaves approximately as a clamp. The dominant contact on each
 axis transfers to the support at its insertion. This reduction avoids
 counting a hand more times on a more finely sampled branch.
 
-Separate critically damped modes track pressure and wind. Their rates
-derive from compliance and mass. The contact rate includes `recovery`
-and is bounded to 7–90 per second, the wind rate to 1.5–24. Cumulative
+The critically damped contact mode uses compliance, mass and `recovery`.
+Its rate is bounded to 32–90 per second on loading and 7–90 on release.
+The [wind response](wind.md#trees-in-strong-wind) uses the natural
+frequency to interpolate between fast and slow pressure histories.
+Each new turn uses the tangent after the parent rotation. Cumulative
 rotation soft-limits to 1.08 radians per root axis and 1.4 per branch.
 These are gameplay parameters. The model omits fracture, plasticity,
 torsional modes and multiple simultaneous point loads on one axis.
@@ -200,9 +210,10 @@ Inspect the latest step under `inspect_planet_runtime.plant_contact`.
 | --- | --- |
 | `wood_spans` | Resistant candidates submitted to the sweep |
 | `wood_hits` | Sweep contacts, possibly several on the same branch |
-| `yielding_spans` | Candidates flexible enough to clear the controller |
+| `yielding_spans` | Displaced candidates clear of the articulated body |
 | `loaded_spans` | Actual span loads, independent of the generic lattice |
-| `wood_deflection_meters` | Largest tip displacement from pressure relative to the wind-only pose |
+| `wood_deflection_meters` | Largest section displacement from pressure relative to the wind-only pose |
+| `contact_deflection_meters` | Largest displacement at an active point of pressure relative to the wind-only pose |
 | `wind_deflection_meters` | Largest section displacement in the wind-only pose |
 | `bending_axes` | Axes carrying pressure or recovering from it |
 | `posed_trees` | Placements in the local joint buffer |

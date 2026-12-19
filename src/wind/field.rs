@@ -455,6 +455,12 @@ pub struct FieldSnapshot<'a> {
     emitters: [super::emitters::Now; super::emitters::MAX_EMITTERS],
 }
 impl FieldSnapshot<'_> {
+    /// Spatially uniform flow including the authored gusts at this instant.
+    /// Local emitters, turbulence and vortices only affect point samples.
+    pub(crate) fn uniform_flow(&self) -> DVec3 {
+        self.fields.iter().map(|(f, w)| f.mean * *w).sum()
+    }
+
     pub fn sample(&self, x: DVec3) -> DVec3 {
         self.sample_field(x) + self.field.emitters.sample(&self.emitters, x)
     }

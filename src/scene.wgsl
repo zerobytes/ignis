@@ -1847,68 +1847,15 @@ struct StaticInstance {
     @location(8) z: vec4<f32>, @location(9) translation: vec4<f32>,
     @location(10) tint: vec3<f32>, @location(11) material: u32,
 };
-fn plant_gust_hash(c:vec2<i32>)->f32{
-    let x=bitcast<u32>(((c.x%64)+64)%64);
-    return f32(meadow_hash(x*0x27d4eb2fu^bitcast<u32>(c.y)*0x165667b1u^0x5bd1e995u)&65535u)/65535.0;
-}
-fn plant_gust(q:vec2<f32>)->f32{
-    let c=vec2<i32>(floor(q));let t=fract(q);let u=t*t*(3.0-2.0*t);
-    return mix(mix(plant_gust_hash(c),plant_gust_hash(c+vec2<i32>(1,0)),u.x),mix(plant_gust_hash(c+vec2<i32>(0,1)),plant_gust_hash(c+vec2<i32>(1,1)),u.x),u.y);
-}
-// Gust factor at a plant's root: fronts roll along the mean wind.
-fn plant_gust_at(root:vec2<f32>)->f32{
-    return plant_gust_back(root,0.0);
-}
 fn plant_hash1(x:f32)->f32{
     return f32(meadow_hash(bitcast<u32>(i32(floor(x)))*0x27d4eb2fu^0x9e3779b9u)&65535u)/65535.0;
 }
-// Gust factor at a plant's root `back` metres of travel ago. Fronts roll
-// along the mean wind in bands across it, each band at its own place in the
-// noise and each tree a little apart in it, so neighbours share a gust but
-// not its instant. Lulls drop well under the mean, gusts rise over it.
-fn plant_gust_back(root:vec2<f32>,back:f32)->f32{
-    let g=globals.plant_wind[1];
-    let along=(dot(root,g.xy)-g.z+back)*g.w;
-    let across=(g.x*root.y-g.y*root.x)*g.w;
-    let band=floor(across*0.4);
-    let tree=plant_hash1(dot(root,vec2<f32>(3.1,7.7)));
-    let x=along+band*7.31+tree*0.35;
-    let c=floor(x);let f=fract(x);let u=f*f*(3.0-2.0*f);
-    // The travelled distance wraps every 64 fronts: so does the noise.
-    let k=c-64.0*floor(c/64.0);
-    let n=mix(plant_hash1(k+band*57.0),plant_hash1(k+1.0-64.0*floor((k+1.0)/64.0)+band*57.0),u);
-    return 0.45+1.15*smoothstep(0.15,0.85,n);
-}
-// Wind pressure a stem feels through its springiness: the gust history at
-// the root, taken at quarter periods of the stem's natural frequency and
-// weighted by the step response of a lightly damped oscillator (damping
-// 0.18). A gust pushes the crown over and past its new lean; when the gust
-// stops the crown swings back past rest and rings down, like a spring.
-fn plant_spring(root:vec2<f32>,speed:f32,hz:f32)->f32{
-    let quarter=0.25/max(hz,0.02)*speed;
-    let w=array<f32,6>(0.8621,0.7059,-0.4897,-0.4010,0.2782,0.0445);
-    var sum=0.0;
-    for(var k=0;k<6;k+=1){
-        let g=plant_gust_back(root,f32(k)*quarter);
-        sum+=w[k]*plant_yield(speed*speed*g*g);
-    }
-    return sum;
-}
-// Wind drag as a crown takes it: leaves fold and branches streamline as the
-// wind rises, so the force grows like v|v| in a breeze and ever more slowly
-// in a gale (planet::environment::PLANT_DRAG_KNEE). A storm's gusts then
-// sway a leaning crown around its lean, not from side to side.
-const PLANT_DRAG_KNEE:f32=1200.0;
-fn plant_yield(drag:f32)->f32{return drag*PLANT_DRAG_KNEE/(PLANT_DRAG_KNEE+abs(drag));}
 // A render point's place in the world, along the render axes: a render
 // frame that travels with the eye moves every render point each step, but
 // a plant's place, its hashes and its air stay put.
 fn plant_place(p:vec3<f32>)->vec3<f32>{return p+globals.plant_wind[3].xyz;}
-// The world wind at a plant's root, from the grid the engine samples around
-// the camera from its wind system: the drag v|v| across the ground now, and
-// that drag through a spring at 0.25 Hz and at 0.8 Hz (planet::environment::
-// PlantAir). `inside` fades to 0 at the grid's edge, past which callers use
-// the mean wind and its gust fronts.
+// Pressure history at a plant root. Fade into the history of the field
+// mean at the edge of the sampled grid.
 struct PlantAir {now:vec2<f32>,slow:vec2<f32>,fast:vec2<f32>,inside:f32};
 fn plant_air_cell(x:i32,z:i32,n:i32)->array<vec4<f32>,2>{
     let k=2*(clamp(z,0,n-1)*n+clamp(x,0,n-1));
@@ -1931,30 +1878,15 @@ fn plant_air_at(root:vec2<f32>)->PlantAir{
     out.now=v0.xy;out.slow=v0.zw;out.fast=v1.xy;
     return out;
 }
-// Drag on a stem at `root`: now, through a spring at its natural frequency
-// `hz`, and through one at its limbs' `limb_hz`. In the grid it is the world
-// wind's own; past it, the mean wind with rolling gust fronts (worked out
-// only there: it costs a dozen noise reads per vertex).
-struct PlantDrag {now:vec2<f32>,spring:vec2<f32>,limbs:vec2<f32>,inside:f32};
+struct PlantDrag {now:vec2<f32>,spring:vec2<f32>,limbs:vec2<f32>};
 fn plant_drag(root:vec2<f32>,hz:f32,limb_hz:f32)->PlantDrag{
-    var out:PlantDrag;
     let air=plant_air_at(root);
-    out.inside=air.inside;
+    let far=globals.plant_wind[1];
+    let slow=mix(far.xy,air.slow,air.inside);
+    let fast=mix(far.zw,air.fast,air.inside);
     let mix_hz=clamp((vec2<f32>(hz,limb_hz)-0.25)/0.55,vec2<f32>(0.0),vec2<f32>(1.0));
-    out.now=air.now;
-    out.spring=mix(air.slow,air.fast,mix_hz.x);
-    out.limbs=mix(air.slow,air.fast,mix_hz.y);
-    if air.inside<1.0 {
-        let mean=globals.plant_wind[0].xy;let speed=length(mean);
-        let dir=select(vec2<f32>(1.0,0.0),mean/max(speed,1e-4),speed>1e-4);
-        let gust=plant_gust_at(root);
-        var far_spring=vec2<f32>(0.0);var far_limbs=vec2<f32>(0.0);
-        if speed>1e-3 {far_spring=dir*plant_spring(root,speed,hz);far_limbs=dir*plant_spring(root,speed,limb_hz);}
-        out.now=mix(dir*plant_yield(speed*speed*gust*gust),air.now,air.inside);
-        out.spring=mix(far_spring,out.spring,air.inside);
-        out.limbs=mix(far_limbs,out.limbs,air.inside);
-    }
-    return out;
+    return PlantDrag(mix(globals.plant_wind[0].xy,air.now,air.inside),
+        mix(slow,fast,mix_hz.x),mix(slow,fast,mix_hz.y));
 }
 // Far off a sway reads larger than it is: a whole crown swings across
 // pixels that up close would be one limb's travel. Plants bend less with
@@ -1963,15 +1895,27 @@ fn plant_drag(root:vec2<f32>,hz:f32,limb_hz:f32)->PlantDrag{
 fn plant_far_calm(root:vec3<f32>)->f32{
     return mix(1.0,0.35,smoothstep(60.0,400.0,distance(root,globals.view_position.xyz)));
 }
-// tanh, safe for any push: the GPU's tanh overflows to NaN past about 40,
-// which a storm's push over a short stem reaches, and the plant vanishes.
-fn plant_saturate(x:f32)->f32{return tanh(min(x,9.0));}
-// Most a stem point leaves its rest, as a share of its height plus reach.
-const PLANT_MAX_BEND:f32=0.52;
 // The projected area of the upper crown dominates the response in a gale.
 // Keep the original breeze response and retain headroom for stronger gusts.
 fn plant_exposure(pressure:f32)->f32 {
     return 1.0+1.2*smoothstep(60.,470.,pressure);
+}
+// Integrate min(p*k*h^(p-1), limit). The slope grows continuously up to
+// the limit and never falls as the crown narrows. Limiting displacement
+// per vertex instead would turn the top back towards the vertical.
+fn plant_stem(load:vec2<f32>,rate:f32,h:f32,power:f32)->vec2<f32>{
+    let pressure=length(load);
+    let k=pressure*plant_exposure(pressure)*rate;
+    let p=max(power,1.01);
+    let limit=0.52;
+    let raw=k*pow(h,p);
+    if raw*p<=limit*h {return load*(raw/max(pressure,1e-6));}
+    let knee=h*pow(limit*h/(p*raw),1.0/(p-1.0));
+    return load*(limit*(h-knee+knee/p)/max(pressure,1e-6));
+}
+fn plant_limb(bend:f32,r:f32)->f32{
+    let limit=0.26*r+1e-5;
+    return limit*tanh(min(bend/limit,9.0));
 }
 // Wind speed (m/s) past which leaves flutter no wider.
 const PLANT_FLUTTER_SPEED:f32=8.0;
@@ -2012,21 +1956,15 @@ fn plant_sway(i: StaticInstance, p: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
     if force<1e-4 && length(drag.spring)<1e-4 {return world;}
     let speed=sqrt(length(drag.now));
     let dir=select(vec2<f32>(1.0,0.0),limbs/max(force,1e-6),force>1e-6);
-    let phase=dot(root,vec2<f32>(0.37,0.61));
-    let trunk=drag.spring*(w1.x*soft*pow(h,powers.x));
-    let limb=w0.w*t*6.2831853+phase+dot(placed.xz,vec2<f32>(0.9,0.5));
-    let bend=w1.y*soft*pow(r,powers.y)*force;
-    let push=trunk*plant_exposure(length(drag.spring))+dir*bend*(1.0+0.20*branch*sin(limb));
-    // Wood stiffens as it bends: the deflection saturates at a share of the
-    // stem's length, so a storm leans a crown hard without melting it.
-    let limit=PLANT_MAX_BEND*(h+r)+1e-4;
-    let amount=length(push);
-    var off=push*(limit*plant_saturate(amount/limit)/max(amount,1e-6)*plant_far_calm(i.translation.xyz));
+    let trunk=plant_stem(drag.spring,w1.x*soft,h,powers.x);
+    let bend=plant_limb(w1.y*soft*pow(r,powers.y)*force,r);
+    let calm=plant_far_calm(i.translation.xyz);
+    var off=(trunk+dir*bend)*calm;
     // Wind drives the amplitude of the fine leaf motion.
     let flutter=fine*w1.z*min(speed,PLANT_FLUTTER_SPEED)*min(r,1.5)*sin(t*4.0+dot(placed,vec3<f32>(7.1,5.3,6.7)));
     off+=vec2<f32>(-dir.y,dir.x)*flutter;
     // Bending keeps stem length: what moves sideways drops a little.
-    let drop=0.5*dot(off,off)/max(h+r,0.5);
+    let drop=0.5*dot(trunk,trunk)*calm*calm/max(h,0.5);
     var moved=world+vec3<f32>(off.x,-drop,off.y);
     // Eddies: pockets of faster and slower air through the crown, smaller
     // than the world wind resolves, each tree at its own phase. A thin

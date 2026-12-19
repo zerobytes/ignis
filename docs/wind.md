@@ -13,7 +13,24 @@ distributed wind and local contact along its tapered axes. Distant plants
 use the material’s reduced bending powers. Both paths ease the load as the
 crown aligns with strong wind and allow more lean than in a breeze. Use
 the live **Vento** controls or the gameplay `wind` command to vary the field.
-The lean is elastic and disappears when the wind subsides.
+
+The wind system supplies velocity over time. The plant stores the resulting
+load, so it can distinguish a short lull from prolonged calm without a gust
+flag. A constant flow holds the lean. The response time for rising pressure
+is 0.18–0.55 s, depending on the bending mode. Unloading takes 1.5–2.7 s
+per exponential time constant. After one second of calm the slow mode
+retains about 69% of its load and the fast mode about 51%. These are
+pressure fractions. The resulting bend also depends on the wood and taper.
+
+Nearby rods sample the field at their roots. Reduced geometry samples a
+16 × 16 grid at 24 m spacing. Beyond that grid the field snapshot supplies
+the uniform flow, including temporal gusts and transitions. Local vortices
+and turbulence remain spatial effects within the grid. The renderer caps
+the **slope** of the trunk's deflection and integrates it over height.
+Branch reach affects only the additional limb bend. A tapering crown
+therefore cannot lower the cap on the upper trunk. The same curve drives
+distant cards. On a seek backwards or a gap longer than eight seconds,
+the grid starts from the current pressure.
 
 ## One world wind
 

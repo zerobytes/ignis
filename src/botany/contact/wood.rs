@@ -1,6 +1,6 @@
 //! Collision proxies follow the same grown axes as the wood mesh. Store one
 //! index per botanical template, independent of the number of placements.
-use crate::{botany, meshes, model::Result};
+use crate::{botany, contact_force::Shape, meshes, model::Result};
 use glam::{Quat, Vec3};
 use rapier3d::{
     parry::partitioning::{Bvh, BvhBuildStrategy},
@@ -213,23 +213,25 @@ impl Forest {
                 if radius < tree.profile.blocking_radius_m {
                     continue;
                 }
-                let capacity =
-                    body.strength * PUSH_NEWTONS * span.compliance * tree.profile.wood_flex / scale;
-                if pose.is_some() && capacity >= body.half.x.max(body.half.z) + radius {
-                    motion.yielding += 1;
-                    continue;
-                }
                 let (a, b) = pose.map_or((span.a, span.b), |base| {
                     let j = base + span.joint;
                     (motion.at(j, span.a), motion.at(j + 1, span.b))
                 });
+                // The controller's box encloses empty space between limbs.
+                // Only release that space once the shaft actually yielded
+                // and clears every part of the articulated body.
+                let a = point(a);
+                let b = point(b);
+                if let Some(base) = pose
+                    && motion.displaced(base + span.joint, scale)
+                    && body.clear(a, b, radius)
+                {
+                    motion.yielding += 1;
+                    continue;
+                }
                 shapes.push((
                     Isometry::identity(),
-                    SharedShape::capsule(
-                        point(a).to_array().into(),
-                        point(b).to_array().into(),
-                        radius,
-                    ),
+                    SharedShape::capsule(a.to_array().into(), b.to_array().into(), radius),
                 ));
             }
         }
@@ -286,6 +288,7 @@ impl Beam {
 const PUSH_NEWTONS: f32 = 180.;
 pub struct Body {
     pub center: Vec3,
+    pub shapes: Vec<Shape>,
     pub half: Vec3,
     pub margin: f32,
     pub velocity: Vec3,
@@ -293,27 +296,82 @@ pub struct Body {
     pub solid: bool,
     pub flexible: bool,
 }
+// Closest material point on the shaft and its distance vector from
+// the contacted part. Parry handles parallel and zero-length capsules.
+fn separation(a: Vec3, b: Vec3, c: Vec3, d: Vec3) -> (f32, Vec3) {
+    use rapier3d::parry::query::details::closest_points_segment_segment_with_locations_nD;
+    let p = |v: Vec3| Point::from(v.to_array());
+    let (u, v) = closest_points_segment_segment_with_locations_nD((&p(a), &p(b)), (&p(c), &p(d)));
+    let t = u.barycentric_coordinates()[1];
+    (t, a.lerp(b, t) - c.lerp(d, v.barycentric_coordinates()[1]))
+}
+
 impl Body {
-    fn load(&self, a: Vec3, b: Vec3, r: f32, capacity: f32) -> (f32, Vec3) {
+    fn clear(&self, a: Vec3, b: Vec3, r: f32) -> bool {
+        let center = self.center + self.velocity * crate::model::FIXED_DT;
+        self.shapes.iter().all(|part| match *part {
+            Shape::Box { .. } => false,
+            Shape::Capsule { a: c, b: d, radius } => {
+                separation(a, b, center + c, center + d).1.length_squared()
+                    > (r + radius + 0.015).powi(2)
+            }
+        })
+    }
+
+    fn load(&self, a: Vec3, b: Vec3, r: f32, side: Vec3) -> (f32, Vec3) {
         let forward = self.velocity.normalize_or_zero();
-        let target = self.center + forward * 0.06;
-        let axis = b - a;
-        // Closest pair on the beam and the upright controller's spine.
-        let horizontal = axis * Vec3::new(1., 0., 1.);
-        let t = (target - a).dot(horizontal) / horizontal.length_squared().max(1e-10);
-        let y = (a + axis * t.clamp(0., 1.))
-            .y
-            .clamp(target.y - self.half.y, target.y + self.half.y);
-        let spine = Vec3::new(target.x, y, target.z);
-        let u = ((spine - a).dot(axis) / axis.length_squared().max(1e-10)).clamp(0., 1.);
-        let p = a + axis * u;
-        let relative = p - target;
-        let gap = (relative.abs() - self.half).max_element() - r;
-        let weight = (1. - gap / 0.085).clamp(0., 1.);
-        let normal = (relative * Vec3::new(1., 0., 1.)).normalize_or_zero();
-        let pressing = forward.dot(normal).max(0.);
-        let direction = (normal + forward * pressing).normalize_or_zero();
-        let deflection = (0.12 - gap + pressing * 0.18).min(capacity).max(0.);
-        (u, direction * (weight * deflection))
+        let center = self.center + self.velocity * crate::model::FIXED_DT;
+        let axis = (b - a).normalize_or_zero();
+        let transverse = |v: Vec3| v - axis * axis.dot(v);
+        let held = transverse(side).normalize_or_zero();
+        let mut best = (0., Vec3::ZERO);
+        let mut press = |t: f32, delta: Vec3, reach: f32, skin: f32| {
+            let gap = delta.length() - reach;
+            if gap >= skin {
+                return;
+            }
+            // Once caught, keep the branch on its side of the body until
+            // the unloaded shaft clears. An axial approach bends sideways.
+            let lateral = transverse(delta);
+            let mut normal = if lateral.length_squared() > 1e-8 {
+                lateral.normalize()
+            } else {
+                Vec3::ZERO
+            };
+            if held != Vec3::ZERO {
+                normal = held;
+            } else if normal == Vec3::ZERO {
+                normal = if transverse(forward).length_squared() > 0.01 {
+                    transverse(forward).normalize()
+                } else if axis.y.abs() < 0.95 {
+                    axis.cross(Vec3::Y).normalize()
+                } else {
+                    axis.any_orthonormal_vector()
+                };
+            }
+            let depth = (reach + skin - normal.dot(delta)).max(0.);
+            let fade = ((skin - gap) / skin).clamp(0., 1.);
+            let push = normal * depth * fade;
+            if push.length_squared() > best.1.length_squared() {
+                best = (t, push);
+            }
+        };
+        // Preload at the controller skin even when the sweep has already
+        // stopped motion. Use box support in the normal direction.
+        let up = Vec3::Y * self.half.y;
+        let (t, delta) = separation(a, b, center - up, center + up);
+        let n = delta.normalize_or_zero();
+        let support = n.x.abs() * self.half.x + n.z.abs() * self.half.z;
+        let relative = a.lerp(b, t) - center;
+        if (relative.abs() - self.half).max_element() < r + 0.09 {
+            press(t, delta, support + r, 0.09);
+        }
+        for part in &self.shapes {
+            if let Shape::Capsule { a: c, b: d, radius } = *part {
+                let (t, delta) = separation(a, b, center + c, center + d);
+                press(t, delta, r + radius, 0.055);
+            }
+        }
+        best
     }
 }

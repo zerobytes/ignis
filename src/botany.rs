@@ -13,6 +13,7 @@ use std::{
 
 pub mod bake;
 pub mod contact;
+pub(crate) mod wind;
 pub mod blade_surface;
 pub mod cable_network;
 pub mod deformation;

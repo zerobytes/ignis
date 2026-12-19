@@ -600,59 +600,49 @@ impl State {
     }
 }
 
-/// Gust fronts across a stand of trees repeat every 64 of these, so the
-/// travelled distance wraps and stays precise in f32.
-const PLANT_GUST_METERS: f64 = 35.;
-/// Drag (m²/s², v|v|) past which a crown streamlines: the force a plant
-/// takes is d·k/(k+|d|), nearly v|v| in a breeze and levelling off in a
-/// gale (`PLANT_DRAG_KNEE` in scene.wgsl).
-const PLANT_DRAG_KNEE: f64 = 1200.;
 /// Plant places wrap at this many metres: f32 keeps millimetres there.
 const PLANT_PLACE_METERS: f64 = 16384.;
 /// Cells per side of the plants' wind grid around the camera, and their
 /// spacing in metres: the stand the eye can tell apart.
 pub(crate) const PLANT_AIR_SIDE: usize = 16;
 pub(crate) const PLANT_AIR_METERS: f64 = 24.;
-/// Natural frequencies (Hz) the grid's springs are worked out at; a stem
-/// between them blends the two.
-pub(crate) const PLANT_AIR_HZ: [f64; 2] = [0.25, 0.8];
-/// Damping ratio of the springs: a push carries a stem a little past its
-/// new lean and a lull swings it back past rest.
-const PLANT_DAMPING: f64 = 0.18;
-/// Seconds the drag on the thin wood is smoothed over: shoots follow a
-/// gust, not each eddy too small to move a limb.
-const PLANT_DRAG_SECONDS: f64 = 0.3;
-/// Longest step the springs integrate in one go, and the gap after which
-/// they restart from the wind as it stands (a seek or a new scene).
-const PLANT_STEP_SECONDS: f64 = 1. / 120.;
-const PLANT_RESTART_SECONDS: f64 = 2.;
-/// The world wind as plants read it in the scene shader. `head` holds the
-/// mean wind ([x, z m/s, seconds, on]), steady: past the grid it drives
-/// every plant at once, so the eddies at one point must not shake them all, the gust fronts used past
-/// the grid ([direction x, z, travelled metres, 1 / wavelength]) and the
-/// grid's place ([corner x, z, spacing, cells per side]) and the render
-/// origin's place ([x, y, z, 0], wrapped every `PLANT_PLACE_METERS`). `cells` holds, per
-/// grid cell (x fastest), the drag the world wind exerts across the ground,
-/// v|v| smoothed a little, and that drag through a damped spring at each of
-/// `PLANT_AIR_HZ`: [drag x, z, spring 0 x, z], [spring 1 x, z, 0, 0].
+const PLANT_RESTART_SECONDS: f64 = 8.;
+/// Head rows contain far-field drag/time/enabled, slow and fast far loads,
+/// grid corner/spacing/side and wrapped render origin. Each local cell uses
+/// the same two drag/load rows. Frequencies interpolate between .25 and .8 Hz.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct PlantAir {
     pub head: [[f32; 4]; 4],
     pub cells: Vec<[f32; 4]>,
 }
-/// One ground cell's springs, kept from frame to frame while the cell is
-/// near the camera: real springs integrate the drag over time, so eddies
-/// faster than a stem's period barely move it.
 #[derive(Clone, Copy, Debug)]
 struct PlantCell {
-    drag: glam::DVec2,
-    springs: [(glam::DVec2, glam::DVec2); 2],
+    drag: Vec3,
+    slow: Vec3,
+    fast: Vec3,
     seen: f64,
 }
-/// The plants' springs around the camera, carried across frames.
+impl PlantCell {
+    fn new(v: DVec3, time: f64) -> Self {
+        let drag = Self::pressure(v);
+        Self { drag, slow: drag, fast: drag, seen: time }
+    }
+    fn pressure(v: DVec3) -> Vec3 {
+        crate::botany::wind::drag(Vec3::new(v.x as f32, 0., v.z as f32))
+    }
+    fn advance(&mut self, v: DVec3, time: f64) {
+        let dt = (time - self.seen) as f32;
+        let drag = Self::pressure(v);
+        self.drag += (drag - self.drag) * (1. - (-dt / 0.3).exp());
+        crate::botany::wind::follow(&mut self.slow, drag, dt, 0.);
+        crate::botany::wind::follow(&mut self.fast, drag, dt, 1.);
+        self.seen = time;
+    }
+}
 #[derive(Default, Debug)]
 pub(crate) struct PlantAirState {
     time: Option<f64>,
+    far: Option<PlantCell>,
     cells: std::collections::HashMap<(i64, i64), PlantCell>,
 }
 impl PlantAirState {
@@ -667,27 +657,40 @@ impl PlantAirState {
         let mut state = Self::default();
         let history = elapsed.min(PLANT_RESTART_SECONDS);
         let mut source = wind.clone();
-        let steps = (history * 60.).ceil() as u32;
+        let steps = (history * 15.).ceil() as u32;
         for i in (1..=steps).rev() {
             source.time = wind.time - history * f64::from(i) / f64::from(steps);
-            state.step(&source, camera);
+            state.sample(&source, camera);
         }
         state.step(wind, camera)
     }
 
 
     pub(crate) fn step(&mut self, w: &crate::wind::grid::Source, camera: glam::Vec3) -> Option<std::sync::Arc<PlantAir>> {
-        let local = w.rotation.inverse();
-        let mean = local * w.field.mean_at(w.time);
-        let flat = glam::DVec2::new(mean.x, mean.z);
-        let speed = flat.length();
-        let dir = if speed > 1e-3 { flat / speed } else { glam::DVec2::X };
-        let travelled = (w.time * speed).rem_euclid(PLANT_GUST_METERS * 64.);
         let dt = self.time.map_or(f64::INFINITY, |t| w.time - t);
         if !(0. ..=PLANT_RESTART_SECONDS).contains(&dt) {
             self.cells.clear();
+            self.far = None;
+        } else if dt > 0.125 {
+            // A slow frame or manual step may span a whole gust. Sample the
+            // intervening wind history instead of holding the last value.
+            let mut sample = w.clone();
+            let steps = (dt * 8.).ceil() as u32;
+            for i in (1..steps).rev() {
+                sample.time = w.time - dt * f64::from(i) / f64::from(steps);
+                self.sample(&sample, camera);
+            }
         }
+        Some(Arc::new(self.sample(w, camera)))
+    }
+
+    fn sample(&mut self, w: &crate::wind::grid::Source, camera: Vec3) -> PlantAir {
+        let local = w.rotation.inverse();
+        let snapshot = w.field.at_time(w.time);
+        let mean = local * snapshot.uniform_flow();
         self.time = Some(w.time);
+        let far = self.far.get_or_insert_with(|| PlantCell::new(mean, w.time));
+        far.advance(mean, w.time);
         // Plants are placed in world coordinates along the render axes: the
         // render point plus where the render origin sits in the field. A
         // render frame that travels with the eye then leaves every plant's
@@ -701,48 +704,31 @@ impl PlantAirState {
             (eye.x / PLANT_AIR_METERS).floor() - half,
             (eye.z / PLANT_AIR_METERS).floor() - half,
         );
-        let snapshot = w.field.at_time(w.time);
         let height = eye.y;
-        let steps = if dt.is_finite() { (dt / PLANT_STEP_SECONDS).ceil().max(1.) } else { 1. };
-        let h = if dt.is_finite() { dt / steps } else { 0. };
-        let smooth = if dt.is_finite() { 1. - (-dt / PLANT_DRAG_SECONDS).exp() } else { 1. };
         let mut cells = Vec::with_capacity(PLANT_AIR_SIDE * PLANT_AIR_SIDE * 2);
         for z in 0..PLANT_AIR_SIDE {
             for x in 0..PLANT_AIR_SIDE {
                 let key = (first.x as i64 + x as i64, first.y as i64 + z as i64);
                 let p = glam::DVec3::new((key.0 as f64 + 0.5) * PLANT_AIR_METERS, height, (key.1 as f64 + 0.5) * PLANT_AIR_METERS);
                 let v = local * snapshot.sample(w.rotation * p);
-                let flat = glam::DVec2::new(v.x, v.z);
-                let drag = flat * flat.length();
-                let drag = drag * (PLANT_DRAG_KNEE / (PLANT_DRAG_KNEE + drag.length()));
-                let cell = self.cells.entry(key).or_insert(PlantCell { drag, springs: [(drag, glam::DVec2::ZERO); 2], seen: w.time });
-                cell.seen = w.time;
-                cell.drag += (drag - cell.drag) * smooth;
-                for (hz, (x, v)) in PLANT_AIR_HZ.iter().zip(cell.springs.iter_mut()) {
-                    let omega = std::f64::consts::TAU * hz;
-                    for _ in 0..steps as u32 {
-                        let a = (drag - *x) * (omega * omega) - *v * (2. * PLANT_DAMPING * omega);
-                        *v += a * h;
-                        *x += *v * h;
-                    }
-                }
-                let [(slow, _), (fast, _)] = cell.springs;
-                cells.push([cell.drag.x as f32, cell.drag.y as f32, slow.x as f32, slow.y as f32]);
-                cells.push([fast.x as f32, fast.y as f32, 0., 0.]);
+                let cell = self.cells.entry(key).or_insert_with(|| PlantCell::new(v, w.time));
+                cell.advance(v, w.time);
+                cells.push([cell.drag.x, cell.drag.z, cell.slow.x, cell.slow.z]);
+                cells.push([cell.fast.x, cell.fast.z, 0., 0.]);
             }
         }
         let time = w.time;
         self.cells.retain(|_, c| time - c.seen < PLANT_RESTART_SECONDS);
         let corner = first * PLANT_AIR_METERS - glam::DVec2::new(shift.x, shift.z);
-        Some(std::sync::Arc::new(PlantAir {
+        PlantAir {
             head: [
-                [mean.x as f32, mean.z as f32, w.time.rem_euclid(3600.) as f32, 1.],
-                [dir.x as f32, dir.y as f32, travelled as f32, (1. / PLANT_GUST_METERS) as f32],
+                [far.drag.x, far.drag.z, w.time.rem_euclid(3600.) as f32, 1.],
+                [far.slow.x, far.slow.z, far.fast.x, far.fast.z],
                 [corner.x as f32, corner.y as f32, PLANT_AIR_METERS as f32, PLANT_AIR_SIDE as f32],
                 [wrapped.x as f32, wrapped.y as f32, wrapped.z as f32, 0.],
             ],
             cells,
-        }))
+        }
     }
 }
 /// Offline package preparation shares the exact grounding/renaming path used at

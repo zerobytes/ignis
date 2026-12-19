@@ -31,6 +31,7 @@ impl Simulation {
                 &world.meshes.instances[first_prop..],
                 crate::botany::contact::wood::Body {
                     center: glam::Vec3::Y * half.y,
+                    shapes: contact.contact_shapes(),
                     half,
                     margin,
                     // Intent is still available here even when the sweep rejects motion.

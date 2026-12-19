@@ -125,6 +125,7 @@ impl State {
             "yielding_spans": self.wood.yielding,
             "loaded_spans": self.wood.loaded,
             "wood_deflection_meters": self.wood.peak,
+            "contact_deflection_meters": self.wood.contact_peak,
             "wind_deflection_meters": self.wood.wind_peak,
             "bending_axes": self.wood.curved,
             "posed_trees":self.wood.palette.addresses.len(),
@@ -136,6 +137,21 @@ impl State {
             "loaded_cells": self.field.as_ref().map_or(0,|f|f.active),
             "max_deflection_meters": self.field.as_ref().map_or(0.,|f|f.peak),
         })
+    }
+    pub fn contact_shapes(&self) -> Vec<Shape> {
+        let half = self.size * 0.5;
+        if !self.settings.articulated {
+            return vec![Shape::Box { half }];
+        }
+        let center = Vec3::Y * half.y;
+        self.parts
+            .iter()
+            .map(|p| Shape::Capsule {
+                a: p.a - center,
+                b: p.b - center,
+                radius: p.r,
+            })
+            .collect()
     }
     pub fn frame(&self, color: Option<[f32; 3]>, collides: bool) -> Frame {
         let mut walker = Vec::new();
