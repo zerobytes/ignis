@@ -17,6 +17,7 @@ use std::sync::Arc;
 
 mod blade;
 pub use blade::Blade;
+pub(crate) use blade::BladeMotion;
 pub mod drawn;
 pub mod landscape;
 pub mod loose;
@@ -527,18 +528,17 @@ impl Document {
                     "Power assist requires a grading blade or grain bucket and scene161",
                 ));
             }
-            if let Some(blade) = t.blade {
-                if t.mode != ToolMode::Push
+            if let Some(blade) = t.blade
+                && (t.mode != ToolMode::Push
                     || t.heading != ToolHeading::Body
                     || !matches!(t.shape, Shape::Box { .. })
                     || !t.contact
                     || blade.grade_y.is_some_and(|v| !v.is_finite())
-                    || !(1. ..=1e9).contains(&blade.max_force_n)
-                {
-                    return Err(invalid(
-                        "A blade needs a body-facing contact push box, finite grade and 1..1e9 N",
-                    ));
-                }
+                    || !(1. ..=1e9).contains(&blade.max_force_n))
+            {
+                return Err(invalid(
+                    "A blade needs a body-facing contact push box, finite grade and 1..1e9 N",
+                ));
             }
             if t.grains && (self.loose.is_none() || t.mode != ToolMode::Dig) {
                 return Err(invalid(format!(
