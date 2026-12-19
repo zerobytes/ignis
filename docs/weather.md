@@ -71,8 +71,8 @@ event first and preserve unrelated fields. Defaults apply when absent.
       "dry_seconds": 140,
       "capture": 0.82,
       "darkening": 0.25,
-      "roughness": 0.42,
-      "sheen": 0.33
+      "roughness": 0.29,
+      "sheen": 0.72
     }
   }
 }
@@ -88,9 +88,14 @@ to `off` to opt out on a mesh. Unclassified materials receive no change.
 |---|---:|---:|---:|---:|---:|---:|
 | soil | 0.52 | 1150 | 1.00 | 0.45 | 0.86 | 0.07 |
 | bark | 0.35 | 850 | 0.42 | 0.48 | 0.47 | 0.06 |
-| leaf | 0.08 | 140 | 0.82 | 0.25 | 0.42 | 0.33 |
-| grass | 0.14 | 250 | 0.70 | 0.32 | 0.55 | 0.20 |
+| leaf | 0.08 | 140 | 0.82 | 0.25 | 0.29 | 0.72 |
+| grass | 0.14 | 250 | 0.70 | 0.32 | 0.43 | 0.36 |
 | stone | 0.19 | 460 | 0.94 | 0.38 | 0.26 | 0.28 |
+
+Wet leaf and grass surfaces reflect the sky independently of their pigment.
+The dielectric highlight broadens with roughness and unresolved normal
+variation. The sky term increases at grazing angles. Use `sheen` for its
+strength, `roughness` for highlight spread and `darkening` for diffuse colour.
 
 The surface adapter samples liquid rate every six ticks. It uses local air
 temperature, humidity and wind for drying. A running event starting at zero
