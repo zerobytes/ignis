@@ -16,6 +16,16 @@ fn main() -> anyhow::Result<()> {
     if std::env::args().any(|arg| arg == "--stone-world") {
         return ignis::granular::run();
     }
+    if std::env::args().nth(1).as_deref() == Some("account-key") {
+        let path = std::env::args_os()
+            .nth(2)
+            .ok_or_else(|| anyhow::anyhow!("Usage: ignis account-key PRIVATE_KEY_PATH"))?;
+        println!(
+            "{}",
+            ignis::network::accounts::create_key(std::path::Path::new(&path))?
+        );
+        return Ok(());
+    }
     let mut root = default_root()?;
     if std::env::args().nth(1).as_deref() == Some("benchmark") {
         return ignis::performance::cli::benchmark(std::env::args().skip(2), root);
@@ -32,6 +42,7 @@ fn main() -> anyhow::Result<()> {
     let mut window = false;
     let mut editor = false;
     let mut server = None;
+    let mut connect = None;
     let mut command = None;
     let mut continuous = false;
     let mut machine_controls = None;
@@ -75,6 +86,12 @@ fn main() -> anyhow::Result<()> {
                 mesh_lods = Some(args.next().ok_or_else(|| {
                     anyhow::anyhow!("--mesh-lods requires a relative .ignis-lod path")
                 })?)
+            }
+            "--connect" => {
+                connect = Some(
+                    args.next()
+                        .ok_or_else(|| anyhow::anyhow!("--connect requires IP:port"))?,
+                );
             }
             "--server" => {
                 server = Some(
@@ -131,7 +148,7 @@ fn main() -> anyhow::Result<()> {
                 println!("--live-controls opens a companion window for live gameplay settings. F6 toggles it.");
                 println!("--machine-controls PROFILE.json: play a local tracked assembly with keyboard and orbit camera.");
                 println!(
-                    "ignis [--root DIRECTORY] [--scene RELATIVE_JSON] [--window | --editor] [--mcp]\nignis [--root DIRECTORY] [--scene RELATIVE_JSON] --command '{{\"command\":{{\"op\":\"inspect\"}}}}'\n\n--server IP:port: authoritative headless QUIC host; default roster comes from --scene.\n--mcp: newline-delimited MCP stdio. Combine with --window to see the same world.\n--editor: native editor with menus, workspaces and dockable areas.\n--mesh-lods PATH: load and enable a compiled .ignis-lod package before the first frame.\n--continuous: unbounded offline runtime without recording input history.\n--planet-runtime CONFIG: offline single-player transported surface runtime (requires --continuous).\n--planet-view-distance METRES: surface-to-globe session camera (requires planet runtime).\n--project DIRECTORY: open a project (its ignis.project.json entry scene) as the editor would; sets --root.\n--play: start the simulation instead of waiting paused.\n--first-person PLAYER: session camera at the player eyes; click to look, Esc releases mouse.\n--third-person PLAYER: orbital player camera with physical obstruction handling.\nNative planet: wheel zooms the active view, G toggles globe, F returns to the player.\nNative: F toggles player view; Tab first/third; wheel zooms third; C execution mode at paused tick0.\nDefault: native playable window, paused. WASD/arrows move; P play/pause; R reset; Esc close.\nAll game controls use the same command API exposed by MCP.\n\nignis benchmark --help: measure a scene on this machine (versioned report under artifacts/benchmarks/).\nignis predict --help: predict a benchmarked scene on consoles, PC GPUs, Steam Deck and Macs.\nignis loadtest --help: many windowless multiplayer clients in one process against a host.\nFile paths are confined to --root. Closing stdin does not close an open window."
+                    "ignis [--root DIRECTORY] [--scene RELATIVE_JSON] [--window | --editor] [--mcp]\nignis [--root DIRECTORY] [--scene RELATIVE_JSON] --command '{{\"command\":{{\"op\":\"inspect\"}}}}'\n\n--connect IP:port: join using IGNIS_SERVER_CERTIFICATE (Base64 DER), IGNIS_ACCOUNT_KEY and IGNIS_CHARACTER.\n--server IP:port: authoritative headless QUIC host; requires IGNIS_ROSTER with character IDs from the scene.\nignis account-key PATH: create a private key and print the public key. Clients use IGNIS_ACCOUNT_KEY and IGNIS_CHARACTER.\n--mcp: newline-delimited MCP stdio. Combine with --window to see the same world.\n--editor: native editor with menus, workspaces and dockable areas.\n--mesh-lods PATH: load and enable a compiled .ignis-lod package before the first frame.\n--continuous: unbounded offline runtime without recording input history.\n--planet-runtime CONFIG: offline single-player transported surface runtime (requires --continuous).\n--planet-view-distance METRES: surface-to-globe session camera (requires planet runtime).\n--project DIRECTORY: open a project (its ignis.project.json entry scene) as the editor would; sets --root.\n--play: start the simulation instead of waiting paused.\n--first-person PLAYER: session camera at the player eyes; click to look, Esc releases mouse.\n--third-person PLAYER: orbital player camera with physical obstruction handling.\nNative planet: wheel zooms the active view, G toggles globe, F returns to the player.\nNative: F toggles player view; Tab first/third; wheel zooms third; C execution mode at paused tick0.\nDefault: native playable window, paused. WASD/arrows move; P play/pause; R reset; Esc close.\nAll game controls use the same command API exposed by MCP.\n\nignis benchmark --help: measure a scene on this machine (versioned report under artifacts/benchmarks/).\nignis predict --help: predict a benchmarked scene on consoles, PC GPUs, Steam Deck and Macs.\nignis loadtest --help: many windowless multiplayer clients in one process against a host.\nFile paths are confined to --root. Closing stdin does not close an open window."
                 );
                 return Ok(());
             }
@@ -157,6 +174,25 @@ fn main() -> anyhow::Result<()> {
         !live_controls || (!editor && server.is_none() && machine_controls.is_none()),
         "--live-controls requires the local gameplay window"
     );
+    if connect.is_some() {
+        anyhow::ensure!(
+            server.is_none()
+                && !editor
+                && !play
+                && !continuous
+                && !live_controls
+                && planet_runtime.is_none()
+                && planet_view_distance.is_none()
+                && first_person.is_none()
+                && third_person.is_none()
+                && machine_controls.is_none()
+                && command.is_none()
+                && scene.is_none()
+                && project.is_none()
+                && mesh_lods.is_none(),
+            "--connect requires a standalone remote client"
+        );
+    }
     let mut service = Service::new(&root, RoomRecipe::default().generate()?)?;
     if editor && let Some(path) = ignis::project_browser::default_file() {
         if let Err(error) = service.execute(
@@ -262,6 +298,18 @@ fn main() -> anyhow::Result<()> {
         let mut view = service.engine.planet_view_settings()?;
         view.distance_meters = distance_meters;
         service.execute(Command::SetPlanetView { view: Some(view) }.into())?;
+    }
+    if let Some(address) = connect {
+        let certificate_der = std::env::var("IGNIS_SERVER_CERTIFICATE")
+            .map_err(|_| anyhow::anyhow!("Set IGNIS_SERVER_CERTIFICATE from the trusted host"))?;
+        service.execute(
+            Command::ConnectMultiplayer {
+                address,
+                certificate_der,
+                conditions: None,
+            }
+            .into(),
+        )?;
     }
     if let Some(address) = &server {
         anyhow::ensure!(!window, "--server runs headless; use MCP to inspect it");

@@ -324,6 +324,10 @@ async fn session(
     )
     .await??;
     let version = match &hello {
+        Hello::Character { version, proof } => {
+            proof.verify(&connection)?;
+            *version
+        }
         Hello::Join { version } | Hello::Resume { version, .. } => *version,
     };
     ensure!(version == VERSION, "Unsupported multiplayer version");

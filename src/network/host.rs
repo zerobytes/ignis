@@ -37,7 +37,19 @@ impl Host {
         capacity: usize,
         relevance: Option<super::relevance::Relevance>,
     ) -> Result<Self> {
-        let mut authority = Authority::new(engine, capacity)?;
+        let mut authority = match std::env::var_os("IGNIS_ROSTER") {
+            Some(path) => {
+                let roster = super::accounts::Roster::load(std::path::Path::new(&path))
+                    .map_err(|e| invalid(e.to_string()))?;
+                Authority::with_roster(engine, capacity, roster)?
+            }
+            None if address.ip().is_loopback()
+                && std::env::var_os("IGNIS_LOCAL_LOADTEST").as_deref() == Some(std::ffi::OsStr::new("1")) =>
+            {
+                Authority::new(engine, capacity)?
+            }
+            None => return Err(invalid("Set IGNIS_ROSTER to the server character roster (loopback load tests only: IGNIS_LOCAL_LOADTEST=1)")),
+        };
         let content = Arc::new(super::content::Content::capture(engine, authority.world()));
         let backend = match Backend::launch(address, capacity, content, relevance) {
             Ok(b) => b,
@@ -77,6 +89,10 @@ impl Host {
                 continue;
             }
             let welcome = match open.hello {
+                Hello::Character { proof, .. } => self
+                    .authority
+                    .join_character(engine, now, &proof)
+                    .map_err(|_| Rejection::Unavailable),
                 Hello::Join { .. } => self
                     .authority
                     .join(engine, now)

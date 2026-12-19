@@ -24,6 +24,7 @@ pub struct Resume {
 }
 #[derive(Clone)]
 pub struct Connector {
+    identity: Option<Arc<super::accounts::Identity>>,
     endpoint: Endpoint,
     address: SocketAddr,
 }
@@ -36,7 +37,11 @@ impl Connector {
         };
         let mut endpoint = Endpoint::client(bind.parse()?)?;
         endpoint.set_default_client_config(transport::client_config(certificate)?);
-        Ok(Self { endpoint, address })
+        Ok(Self { endpoint, address, identity: None })
+    }
+    pub fn with_identity(mut self, identity: super::accounts::Identity) -> Self {
+        self.identity = Some(Arc::new(identity));
+        self
     }
     pub fn handshakes_started(&self) -> u64 {
         self.endpoint.stats().outgoing_handshakes
@@ -68,7 +73,13 @@ impl Connector {
                 session: r.session,
                 secret: r.secret,
             },
-            None => Hello::Join { version: VERSION },
+            None => match &self.identity {
+                Some(identity) => Hello::Character {
+                    version: VERSION,
+                    proof: identity.prove(&connection)?,
+                },
+                None => Hello::Join { version: VERSION },
+            },
         };
         wire::write_json(&mut send, &hello)
             .await
@@ -605,6 +616,7 @@ impl Native {
             !certificate.is_empty() && certificate.len() <= 16 * 1024,
             "Invalid certificate budget"
         );
+        let identity = super::accounts::Identity::configured()?;
         let (state, error, stop, ticket) = (
             Arc::new(Mutex::new(None)),
             Arc::new(Mutex::new(None)),
@@ -631,7 +643,10 @@ impl Native {
                         Some(shared) => super::conditions::relay(address, shared).await?,
                         None => address,
                     };
-                    let connector = Connector::new(target, &cert)?;
+                    let mut connector = Connector::new(target, &cert)?;
+                    if let Some(identity) = identity {
+                        connector = connector.with_identity(identity);
+                    }
                     let cancelled = async {
                         loop {
                             if tx.load(Ordering::Relaxed) { break; }

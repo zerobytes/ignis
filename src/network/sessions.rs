@@ -9,6 +9,7 @@ use crate::{
 use std::collections::{BTreeMap, VecDeque};
 type NetResult<T> = std::result::Result<T, Rejection>;
 struct Session {
+    account: Option<super::accounts::Account>,
     actor: u16,
     reference: Reference,
     handle: Option<String>,
@@ -64,6 +65,8 @@ pub struct Authority {
     next_session: u64,
     max_sessions: usize,
     sessions: BTreeMap<u64, Session>,
+    roster: Option<super::accounts::Roster>,
+    claimed: std::collections::BTreeSet<u64>,
     owners: BTreeMap<u64, u64>,
     closed: bool,
 }
@@ -81,9 +84,34 @@ impl Authority {
             next_session: 1,
             max_sessions,
             sessions: BTreeMap::new(),
+            roster: None,
+            claimed: Default::default(),
             owners: BTreeMap::new(),
             closed: false,
         })
+    }
+    pub fn with_roster(
+        engine: &mut Engine,
+        capacity: usize,
+        roster: super::accounts::Roster,
+    ) -> Result<Self> {
+        let sim = &engine.simulation;
+        let players: std::collections::BTreeSet<_> = sim
+            .actors
+            .order()
+            .iter()
+            .copied()
+            .filter(|&a| {
+                sim.definitions().entities[sim.actors.entity(a)].body == Some(BodyKind::Player)
+            })
+            .map(|a| sim.actors.id(sim.definitions(), a).to_owned())
+            .collect();
+        if roster.characters().any(|id| !players.contains(id)) {
+            return Err(invalid("Roster contains an unknown Player"));
+        }
+        let mut authority = Self::new(engine, capacity)?;
+        authority.roster = Some(roster);
+        Ok(authority)
     }
     pub fn world(&self) -> u64 {
         self.world
@@ -102,7 +130,9 @@ impl Authority {
     }
     /// The replica ID of a connected session's actor.
     pub fn instance(&self, id: u64, connection: u64) -> Option<u64> {
-        self.session(id, connection).ok().map(|s| s.reference.instance)
+        self.session(id, connection)
+            .ok()
+            .map(|s| s.reference.instance)
     }
     fn session(&self, id: u64, connection: u64) -> NetResult<&Session> {
         let session = self.sessions.get(&id).ok_or(Rejection::UnknownSession)?;
@@ -128,9 +158,36 @@ impl Authority {
         }
     }
     pub fn join(&mut self, engine: &mut Engine, now_ms: u64) -> Result<Welcome> {
+        if self.roster.is_some() {
+            return Err(invalid("Account required"));
+        }
+        self.admit(engine, now_ms, None)
+    }
+    // Called only after transport verified the proof on this QUIC connection.
+    pub(super) fn join_character(
+        &mut self,
+        engine: &mut Engine,
+        now_ms: u64,
+        proof: &super::accounts::Proof,
+    ) -> Result<Welcome> {
+        if self.roster.as_ref().and_then(|r| r.owner(&proof.character)) != Some(proof.key) {
+            return Err(invalid("Character unavailable"));
+        }
+        self.admit(engine, now_ms, Some(proof))
+    }
+    fn admit(
+        &mut self,
+        engine: &mut Engine,
+        now_ms: u64,
+        proof: Option<&super::accounts::Proof>,
+    ) -> Result<Welcome> {
         self.check(engine)
             .map_err(|_| invalid("Session world is not current"))?;
         self.expire(now_ms);
+        let account = proof.map(|p| p.key);
+        if account.is_some() && self.sessions.values().any(|s| s.account == account) {
+            return Err(invalid("Account has an active or resumable session"));
+        }
         if self.sessions.len() >= self.max_sessions {
             return Err(invalid("Session capacity exhausted"));
         }
@@ -149,6 +206,16 @@ impl Authority {
                 let entity = engine.simulation.actors.entity(a);
                 let reference = engine.simulation.actors.entity_reference(entity)?;
                 (engine.simulation.definitions().entities[entity].body == Some(BodyKind::Player)
+                    && match proof {
+                        Some(p) => {
+                            engine
+                                .simulation
+                                .actors
+                                .id(engine.simulation.definitions(), a)
+                                == p.character.as_str()
+                        }
+                        None => !self.claimed.contains(&reference.instance),
+                    }
                     && !self.owners.contains_key(&reference.instance)
                     && !engine.simulation.vitality.dead(a as usize))
                 .then_some((a, reference))
@@ -177,10 +244,14 @@ impl Authority {
             assigned.ok_or_else(|| invalid("No unowned live Player is available"))?;
         let id = self.next_session;
         self.next_session = next;
+        if account.is_none() {
+            self.claimed.insert(reference.instance);
+        }
         self.owners.insert(reference.instance, id);
         self.sessions.insert(
             id,
             Session {
+                account,
                 actor,
                 reference,
                 handle: Some(handle),
@@ -585,7 +656,7 @@ impl Authority {
         self.closed = true;
     }
     pub fn inspect(&self) -> serde_json::Value {
-        serde_json::json!({"world":self.world,"capacity":self.max_sessions,"sessions":self.sessions.iter().map(|(&id,s)|serde_json::json!({
+        serde_json::json!({"access":if self.roster.is_some() {"roster"} else {"local_loadtest"},"world":self.world,"capacity":self.max_sessions,"sessions":self.sessions.iter().map(|(&id,s)|serde_json::json!({
             "session":id,"connection":s.connection,"actor":s.reference.instance,"connected":s.connected,"pending":s.pending.len(),"queued":s.queue.len(),"recent":s.recent.len(),"outgoing":s.outgoing.len(),"input_ack":s.input_ack,"last_operation":s.last_operation,"slow":s.slow
         })).collect::<Vec<_>>()})
     }

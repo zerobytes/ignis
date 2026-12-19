@@ -1,4 +1,5 @@
 //! Optional multiplayer boundary; no endpoint or I/O is created by the local simulation.
+pub mod accounts;
 pub mod client;
 pub mod content;
 pub mod controls;

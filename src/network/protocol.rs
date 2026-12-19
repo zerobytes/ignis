@@ -10,7 +10,8 @@ use subtle::ConstantTimeEq;
 /// factions. Version 16 adds the live wind emitters. Version 17 adds the
 /// tick a client was showing to its program operations (lag compensation).
 /// Version 18 replicates authoritative world wind changes.
-pub const VERSION: u16 = 18;
+/// Version 19 binds character selection to an authenticated account.
+pub const VERSION: u16 = 19;
 pub const OPERATIONS: usize = 16;
 pub const RESULTS: usize = 64;
 pub const INPUT_TTL_MS: u64 = 250;

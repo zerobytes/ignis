@@ -1,3 +1,5 @@
+> **Protocolo 19.** O servidor exige [contas e personagens](multiplayer-accounts.md). O acesso anônimo descrito nos ensaios antigos só existe em loopback com opção explícita.
+
 Atualização EAF-143: protocolo/ALPN2 e apresentação/conteúdo público implementados;
 ver remote-presentation.md. Evidências abaixo registram o recorte EAF-142/v1.
 
@@ -64,7 +66,7 @@ disconnect_multiplayer/inspect_multiplayer_client; send_multiplayer_movement e
 send_multiplayer_operation. Start é assíncrono, inspect retorna listening + IP/porta
 + certificado público; client recebe esse DER em base64. Resume secret fica
 privado no handle nativo. Submit confirma fila local, resultado final é observado
-separadamente. --server IP:port inicia headless, --scene fornece roster autorado;
+separadamente. --server IP:port inicia headless, --scene fornece os atores e IGNIS_ROSTER define os proprietários;
 --mcp pode acompanhar. Sem --server ou start explícito, rede fica ausente.
 
 ## Evidência EAF-142
