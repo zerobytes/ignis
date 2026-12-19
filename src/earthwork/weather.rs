@@ -486,7 +486,8 @@ pub(crate) fn draw(
         drift: s.drift,
         altitude: 0.,
     };
-    weather::draw(&event, lighting, motion, tick, camera, frame, None, |x, z, p| {
+    let view = weather::WeatherView { lighting, tick, camera };
+    weather::draw(&event, view, motion, frame, None, |x, z, p| {
         let c = g.column_at(x as f32, z as f32)?;
         let ground = (g.origin.y + g.columns[c].height) as f64;
         let solid = p < event.solid(event.air(ground));

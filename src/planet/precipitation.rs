@@ -199,10 +199,12 @@ impl World {
             });
         weather::draw(
             event,
-            lighting,
+            weather::WeatherView {
+                lighting,
+                tick,
+                camera,
+            },
             motion,
-            tick,
-            camera,
             frame,
             contacts
                 .as_ref()

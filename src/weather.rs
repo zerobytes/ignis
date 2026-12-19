@@ -175,14 +175,22 @@ pub(crate) struct Motion {
     pub altitude: f64,
 }
 
+pub(crate) struct WeatherView<'a> {
+    pub lighting: &'a LightingReading,
+    pub tick: u64,
+    pub camera: &'a crate::model::Camera,
+}
+
 /// A bounded, camera-local sample of the storm. Wrapping a world-space
 /// distribution keeps drops stationary relative to the ground when panning.
 pub(crate) fn draw(
     w: &Precipitation,
-    lighting: &LightingReading,
+    WeatherView {
+        lighting,
+        tick,
+        camera,
+    }: WeatherView<'_>,
     motion: Motion,
-    tick: u64,
-    camera: &crate::model::Camera,
     frame: &mut crate::particles::Frame,
     contacts: Option<&dyn surface::Receiver>,
     // Receiver returns phase and optional clipping height in local metres.
@@ -251,13 +259,15 @@ pub(crate) fn draw(
             if let Some(receiver) = contacts
                 && surface::strike(
                     receiver,
-                    pos,
-                    DVec3::new(wind.x, -speed, wind.z),
-                    u,
-                    r,
-                    w.surfaces.impacts * seam * (opacity / 0.38).min(1.),
-                    slot,
-                    colors.rain,
+                    surface::RainImpact {
+                        point: pos,
+                        velocity: DVec3::new(wind.x, -speed, wind.z),
+                        seed: u,
+                        phase: r,
+                        strength: w.surfaces.impacts * seam * (opacity / 0.38).min(1.),
+                        slot,
+                        tint: colors.rain,
+                    },
                     frame,
                 )
             {

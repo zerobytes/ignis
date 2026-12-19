@@ -2155,11 +2155,11 @@ impl Engine {
         let meshes = mechanics_document.as_ref().unwrap_or(meshes);
         let (light, lighting) = self.resolve_weather_light();
         if let Some(world) = &self.simulation.planet {
-            world.draw_precipitation(&lighting, self.simulation.tick, &lod_camera, &mut frame.particles);
+            world.draw_precipitation(&lighting, self.simulation.tick, lod_camera, &mut frame.particles);
         } else if let Some(w) = &self.scene.earthwork.weather {
             for grid in &self.simulation.earthwork.grids {
                 crate::earthwork::weather::draw(
-                    grid, w, &lighting, self.simulation.tick, &lod_camera, &mut frame.particles,
+                    grid, w, &lighting, self.simulation.tick, lod_camera, &mut frame.particles,
                 );
             }
         }

@@ -111,17 +111,29 @@ pub(crate) trait Receiver {
     fn at(&self, point: glam::DVec3) -> Option<Contact>;
 }
 
+pub(super) struct RainImpact {
+    pub point: glam::DVec3,
+    pub velocity: glam::DVec3,
+    pub seed: f64,
+    pub phase: f64,
+    pub strength: f32,
+    pub slot: u32,
+    pub tint: [f32; 3],
+}
+
 /// Reuse the particle slot below contact for a short secondary droplet. The
 /// original fall velocity locates the impact even in strong sideways wind.
 pub(super) fn strike(
     field: &dyn Receiver,
-    point: glam::DVec3,
-    velocity: glam::DVec3,
-    seed: f64,
-    phase: f64,
-    strength: f32,
-    slot: u32,
-    tint: [f32; 3],
+    RainImpact {
+        point,
+        velocity,
+        seed,
+        phase,
+        strength,
+        slot,
+        tint,
+    }: RainImpact,
     frame: &mut crate::particles::Frame,
 ) -> bool {
     let Some(site) = field.at(point) else {
