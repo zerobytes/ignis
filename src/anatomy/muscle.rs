@@ -292,12 +292,12 @@ impl Settings {
         {
             return Err(invalid("Contact must be in 0..1"));
         }
-        if let Some(w) = self.waist {
-            if !self.full_body || !(0.85..=1.25).contains(&w) {
-                return Err(invalid(
-                    "Waist requires full_body and a multiplier in 0.85..1.25",
-                ));
-            }
+        if let Some(w) = self.waist
+            && (!self.full_body || !(0.85..=1.25).contains(&w))
+        {
+            return Err(invalid(
+                "Waist requires full_body and a multiplier in 0.85..1.25",
+            ));
         }
         for (name, value, min) in [
             ("flank_taper", self.flank_taper, 0.),

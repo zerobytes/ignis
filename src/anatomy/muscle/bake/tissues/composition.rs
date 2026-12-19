@@ -102,11 +102,10 @@ impl Tissues {
     pub(super) fn allocate(
         &self,
         percent: f32,
-        grid: &Grid,
+        TissueDomain { grid, contact }: TissueDomain<'_>,
         field: &mut [f32],
         deposits: Vec<Deposit>,
         mut superficial: Vec<f32>,
-        contact: &contact::Contact,
         measure: &mut impl FnMut(&str, &[f32]),
     ) -> Result<Value> {
         let lean = field.iter().filter(|&&d| d <= 0.).count();

@@ -74,6 +74,13 @@ fn resolve_checkerboards(
 
 pub(crate) struct Tool;
 
+/// Each bundle corresponds to one edit, bind shape and sequence of posed shapes.
+#[derive(Clone, Copy)]
+struct Dissection<'a> {
+    atlas: &'a [Bundle],
+    studies: &'a [(Edit, Shape, Vec<Shape>)],
+}
+
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct Input {
@@ -334,14 +341,18 @@ impl CommandKind for Tool {
             }
         }
         let joints = body.pivots.len();
+        let dissection = Dissection {
+            atlas: &atlas,
+            studies: &studies,
+        };
         let mut tissue_report = None;
         if let Some(t) = &input.tissues {
-            let (asset, info) = t.compile(&body, &input, &atlas, &studies, &samples[0], id)?;
+            let (asset, info) = t.compile(&body, &input, dissection, &samples[0], id)?;
             tissue_report = Some(info);
             parts.push(asset);
         } else if let Some(env) = &input.envelope {
             parts.push(envelope::compile(
-                &body, &input, &atlas, &studies, &samples, step, env, id,
+                &body, &input, dissection, &samples, step, env, id,
             )?);
         } else if !input.muscles_only {
             let mut frames = samples.into_iter().map(|s| s.frame).collect::<Vec<_>>();

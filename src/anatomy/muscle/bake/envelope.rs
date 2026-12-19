@@ -675,8 +675,7 @@ struct Driver {
 pub(super) fn compile(
     body: &Body,
     input: &Input,
-    atlas: &[Bundle],
-    studies: &[(Edit, Shape, Vec<Shape>)],
+    Dissection { atlas, studies }: Dissection<'_>,
     samples: &[Sample],
     step: usize,
     env: &Envelope,
@@ -997,11 +996,13 @@ pub(super) fn compile(
         &drivers,
         deltoids,
         env.coupling,
-        &geometry,
-        scale,
-        &mut weights,
-        &mut bones,
-        &mut tracks,
+        shoulder::SkinBinding {
+            geometry: &geometry,
+            scale,
+            weights: &mut weights,
+            bones: &mut bones,
+            tracks: &mut tracks,
+        },
     )?;
     arm::bind_elbows(body, &drivers, &geometry, &mut weights, scale)?;
     let asset = Asset {

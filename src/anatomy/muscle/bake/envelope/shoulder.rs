@@ -74,6 +74,14 @@ impl Axillae {
     }
 }
 
+pub(super) struct SkinBinding<'a> {
+    pub geometry: &'a Geometry,
+    pub scale: f32,
+    pub weights: &'a mut [Weight],
+    pub bones: &'a mut Vec<Bone>,
+    pub tracks: &'a mut Vec<Track>,
+}
+
 pub(super) fn bind(
     body: &Body,
     samples: &[Sample],
@@ -81,11 +89,13 @@ pub(super) fn bind(
     drivers: &[Driver],
     deltoids: [Vec<&(Edit, Shape, Vec<Shape>)>; 2],
     coupling: f32,
-    geometry: &Geometry,
-    scale: f32,
-    weights: &mut [Weight],
-    bones: &mut Vec<Bone>,
-    tracks: &mut Vec<Track>,
+    SkinBinding {
+        geometry,
+        scale,
+        weights,
+        bones,
+        tracks,
+    }: SkinBinding<'_>,
 ) -> Result<()> {
     for (side, arm) in body.arms.iter().enumerate() {
         let pivot = body.at(arm.upper);

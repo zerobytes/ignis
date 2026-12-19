@@ -11,6 +11,12 @@ use super::*;
 use composition::{Deposit, Distribution};
 use maps::{Maps, Region};
 
+#[derive(Clone, Copy)]
+struct TissueDomain<'a> {
+    grid: &'a Grid,
+    contact: &'a contact::Contact,
+}
+
 #[derive(Clone, Copy, Default, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 enum Layer {
@@ -148,8 +154,7 @@ impl Tissues {
         &self,
         body: &Body,
         input: &Input,
-        atlas: &[Bundle],
-        studies: &[(Edit, Shape, Vec<Shape>)],
+        Dissection { atlas, studies }: Dissection<'_>,
         sample: &Sample,
         id: &str,
     ) -> Result<(Asset, Value)> {
@@ -348,8 +353,7 @@ impl Tissues {
             bust.support(
                 body,
                 recipe,
-                atlas,
-                studies,
+                Dissection { atlas, studies },
                 sample,
                 &mut sources,
                 self.deposit("thorax", "pec_bust"),
@@ -389,13 +393,16 @@ impl Tissues {
         }
         contact.limit(&mut field);
         measure("interstitial", &field);
+        let domain = TissueDomain {
+            grid: &grid,
+            contact: &contact,
+        };
         let mut superficial = Vec::new();
         if !matches!(self.layer, Layer::Interstitial) {
             superficial = self.apply_maps(
                 body,
                 sample,
-                &grid,
-                &contact,
+                domain,
                 &mut deposits,
                 &mut field,
                 recipe.hand_scale,
@@ -411,11 +418,10 @@ impl Tissues {
             if let Some(percent) = self.body_fat_percent {
                 composition = Some(self.allocate(
                     percent,
-                    &grid,
+                    domain,
                     &mut field,
                     deposits,
                     superficial,
-                    &contact,
                     &mut measure,
                 )?);
             } else {
