@@ -151,12 +151,21 @@ pub const CAPABILITIES: &[Capability] = &[
         ],
         guidance: "Check guide.compatibility first. A surface environment needs a wind frame, even in calm air. Copy precipitation.settings, edit the complete event and send it back. Missing members use defaults. Null restores authored settings. Check local air temperature, snow fraction and schedule. Orbital views omit sprites. For an existing local soil and snow simulation use weather.earthwork.",
         related: &[
+            "weather.snow",
             "weather.lighting",
             "weather.wetness",
             "weather.earthwork",
             "vegetation.wind",
             "player.live",
         ],
+    },
+    Capability {
+        id: "weather.snow",
+        purpose: "Shape falling snow and its response to wind without changing the storm's water inventory.",
+        terms: "neve flocos nevasca vento deriva rotação foco desfoque tamanho snowflakes snowfall flutter tumble",
+        operations: &["inspect_weather_lighting","set_weather_lighting","inspect_planet_runtime","set_planet_precipitation","capture"],
+        guidance: "For planetary snow check weather.precipitation compatibility, schedule and snow_fraction. Copy inspect_weather_lighting.settings and edit snowflakes. Set diameter_mm and terminal_m_s as ascending pairs. Increase size_bias for finer flakes. Lower wind_response for less drift. Compare at the same tick and particle budget. Snow on planetary terrain is airborne only. Local Earthwork storage and melt are independent of these visual controls.",
+        related: &["weather.precipitation","weather.lighting","weather.earthwork"],
     },
     Capability {
         id: "weather.lighting",

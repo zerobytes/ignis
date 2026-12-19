@@ -183,6 +183,7 @@ pub(super) fn strike(
         softness: 0.8,
         align_velocity: true,
         rain_streak: false,
+        snowflake: false,
         age: t as f32,
         material: slot,
     });

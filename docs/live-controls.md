@@ -61,6 +61,12 @@ to game presentations. The controls never change the game's resolution.
   of the dense volume and five relative opacity values. Increasing focus
   also raises the range if needed. **Restaurar profundidade** restores
   just these parameters. The budget stays in **Distribuição**.
+- **Clima → Flocos de neve** controls wind response, flutter and rotation.
+  **Tamanho e queda** adjusts diameter, the proportion of smaller flakes,
+  terminal speed and orientation. **Foco e transparência** controls the
+  distance distribution, near blur and opacity. **Restaurar flocos** restores
+  just the scene's flake settings. Use **Neve** under **Precipitação** and
+  check the local snow fraction. These are [airborne effects](weather.md#falling-snow).
 - **Clima → Superfícies e poças** reports local saturation by material,
   canopy exposure, water depth and distance to the deepest sampled pool.
   **Secar agora** clears the surface film. **Aplicar chuva anterior**

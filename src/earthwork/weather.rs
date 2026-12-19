@@ -484,6 +484,8 @@ pub(crate) fn draw(
     let motion = Motion {
         wind,
         drift: s.drift,
+        wind_travel: s.drift,
+        uniform_snow: None,
         altitude: 0.,
     };
     let view = weather::WeatherView { lighting, tick, camera };

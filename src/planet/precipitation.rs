@@ -105,6 +105,7 @@ impl World {
             motion.wind =
                 air.rotation.inverse() * field.sample(point, time - weather::BATCH_SECONDS * 0.5);
             weather::advect(&mut motion.drift, motion.wind);
+            weather::advect(&mut motion.wind_travel, motion.wind);
             let settings = state.settings;
             let speed = motion.wind.x.hypot(motion.wind.z) as f32;
             if settings.event.surfaces.enabled {
@@ -188,6 +189,7 @@ impl World {
         let event = &state.settings.event;
         motion.altitude = self.anchor.pose.altitude_meters;
         let fraction = event.solid(event.air(motion.altitude));
+        motion.uniform_snow = Some(fraction);
         let contacts = state
             .patch
             .as_deref()

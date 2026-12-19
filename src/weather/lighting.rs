@@ -1,6 +1,6 @@
 //! Weather changes the light incident on a scene. The palette is independent
 //! of relative humidity and all values here are linear RGB.
-use super::{Conditions, RainDepth, Response};
+use super::{Conditions, RainDepth, Response, Snowflakes};
 use crate::model::{Light, Result, invalid};
 use glam::Vec3;
 use schemars::JsonSchema;
@@ -43,6 +43,7 @@ pub struct Lighting {
     pub cloud_color: Option<Color>,
     pub response: Response,
     pub rain_depth: RainDepth,
+    pub snowflakes: Snowflakes,
     pub sunlight_gain: f32,
     pub extra_fade_1km: Option<f32>,
     pub colors: Option<Palette>,
@@ -56,6 +57,7 @@ impl Default for Lighting {
             cloud_color: None,
             response: Default::default(),
             rain_depth: Default::default(),
+            snowflakes: Default::default(),
             sunlight_gain: 1.,
             extra_fade_1km: None,
             colors: None,
@@ -89,6 +91,7 @@ impl Lighting {
             ));
         }
         self.rain_depth.validate()?;
+        self.snowflakes.validate()?;
         if !self.cloud_cover.is_none_or(unit)
             || !self.cloud_opacity.is_none_or(unit)
             || !unit(self.sunlight_gain)

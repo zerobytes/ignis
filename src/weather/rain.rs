@@ -95,13 +95,13 @@ impl RainDepth {
         (0., 0.)
     }
 }
-fn smooth(t: f32) -> f32 {
+pub(super) fn smooth(t: f32) -> f32 {
     t * t * (3. - 2. * t)
 }
 
 pub(super) struct Volume {
-    centre: DVec3,
-    half: f64,
+    pub(super) centre: DVec3,
+    pub(super) half: f64,
 }
 impl Volume {
     pub(super) fn position(&self, seed: DVec3, displacement: DVec3) -> (DVec3, f32) {

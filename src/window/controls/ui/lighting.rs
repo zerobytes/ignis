@@ -184,6 +184,7 @@ pub(super) fn show(ui: &mut Ui, game: &crate::engine::Engine, commands: &mut Vec
             *depth = game.default_weather_lighting().rain_depth;
         }
     });
+    snowflakes(ui,game,&mut settings.snowflakes);
     if restore || settings != reading.settings {
         commands.push(Command::SetWeatherLighting {
             settings: (!restore).then_some(settings),
@@ -237,4 +238,40 @@ fn conditions(ui: &mut Ui, rule: &mut crate::weather::Rule) {
             })
         });
     }
+}
+
+fn snowflakes(ui: &mut Ui, game: &crate::engine::Engine, s: &mut crate::weather::Snowflakes) {
+    fn slider(ui: &mut Ui, label: &str, v: &mut f32, limits: std::ops::RangeInclusive<f32>, unit: &str) {
+        let mut edit = f64::from(*v);
+        if row(ui, label, &mut edit, f64::from(*limits.start())..=f64::from(*limits.end()), unit, 2) {
+            *v = edit as f32;
+        }
+    }
+    card(ui, |ui| {
+        section(ui, "Flocos de neve");
+        ui.push_id("snowflakes", |ui| {
+            percentage(ui, "Resposta ao vento", &mut s.wind_response, 100.);
+            slider(ui, "Oscilação", &mut s.flutter_m, 0. ..=1., " m");
+            slider(ui, "Rotação", &mut s.tumble_turns_s, 0. ..=4., " voltas/s");
+            ui.collapsing("Tamanho e queda", |ui| {
+                let [small, big] = &mut s.diameter_mm;
+                slider(ui, "Diâmetro mínimo", small, 1. ..=*big, " mm");
+                slider(ui, "Diâmetro máximo", big, *small..=80., " mm");
+                slider(ui, "Predomínio de pequenos", &mut s.size_bias, 0.25..=5., "");
+                let [slow, fast] = &mut s.terminal_m_s;
+                slider(ui, "Queda mínima", slow, 0.05..=*fast, " m/s");
+                slider(ui, "Queda máxima", fast, *slow..=6., " m/s");
+                percentage(ui, "Variação de orientação", &mut s.orientation_spread, 100.);
+            });
+            ui.collapsing("Foco e transparência", |ui| {
+                slider(ui, "Distância de foco", &mut s.focus_m, 3. ..=20., " m");
+                percentage(ui, "Desfoque próximo", &mut s.near_blur, 100.);
+                percentage(ui, "Opacidade", &mut s.opacity, 100.);
+            });
+            if ui.button("Restaurar flocos").clicked() {
+                *s = game.default_weather_lighting().snowflakes;
+            }
+            hint(ui, "Chuva e neve compartilham o limite de partículas da distribuição.");
+        });
+    });
 }

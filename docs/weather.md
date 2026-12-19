@@ -225,9 +225,50 @@ The five relative opacities default to 10%, 40%, 85%, 100% and 40% at
 1, 3, 6, 12 and 20 m. The first four distances scale with focus and
 the fifth is two thirds of range. Opacity falls to zero at the range
 limit. The shader spreads nearby streaks with a Gaussian profile and
-reduces their peak intensity. This affects only rain. Snow retains its
-previous spatial distribution and shading. The effect uses a configurable
-distance, independent of scene depth of field and camera autofocus.
+reduces their peak intensity. Rain and snow have separate focus controls,
+independent of scene depth of field and camera autofocus.
+
+### Falling snow
+
+Use the shared `weather_lighting.snowflakes` settings to tune the appearance
+of airborne snow. In the Guide, look up `weather.snow`. For a live change,
+copy `inspect_weather_lighting`'s settings, edit the following member and
+send the complete settings back with `set_weather_lighting`.
+
+```json
+{
+  "snowflakes": {
+    "diameter_mm": [11, 39],
+    "size_bias": 2,
+    "terminal_m_s": [0.55, 1.65],
+    "wind_response": 0.76,
+    "flutter_m": 0.18,
+    "tumble_turns_s": 0.65,
+    "orientation_spread": 1,
+    "focus_m": 7,
+    "near_blur": 0.85,
+    "opacity": 0.91
+  }
+}
+```
+
+Diameters (1–80 mm) and fall speeds (0.05–6 m/s) are ordered pairs. A
+uniform rank mapped through `size_bias` (0.25–5) controls apparent size.
+Values above 1 favour small flakes. Larger flakes fall faster and drift
+less. `wind_response` scales horizontal wind transport from 0 to 1.
+`flutter_m` sets the maximum lateral oscillation (0–1 m). Initial orientation
+spread (0–1) and maximum spin (0–4 turns/s) control tumbling.
+
+The camera selects periodic copies in two world-aligned volumes. About 67%
+of candidates occupy the denser volume. `focus_m` (3–20 m) scales both.
+Motion uses integrated wind travel separately from the planet's moving
+origin. The shader filters an irregular cluster into soft specks at a
+distance and limits motion stretch under high winds. `near_blur` and
+`opacity` range from 0 to 1. The two phases share the particle cap and
+draw pass. A change to focus or flight parameters may reposition samples.
+
+The planet displays falling snow only. These appearance controls leave the
+existing Earthwork snowfall inventory, melt and delivery of water unchanged.
 
 ### Authoring and runtime controls
 
