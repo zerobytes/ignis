@@ -199,6 +199,9 @@ The critically damped contact mode uses compliance, mass and `recovery`.
 Its rate is bounded to 32–90 per second on loading and 7–90 on release.
 The [wind response](wind.md#trees-in-strong-wind) uses the natural
 frequency to interpolate between fast and slow pressure histories.
+As a safeguard for vanishing radii, wind alone can add at most one
+radian per axis per unit of filtered drag (1 m²/s²), distributed by
+section length. This lets fine tips unwind as the airflow dies away.
 Each new turn uses the tangent after the parent rotation. Cumulative
 rotation soft-limits to 1.08 radians per root axis and 1.4 per branch.
 These are gameplay parameters. The model omits fracture, plasticity,

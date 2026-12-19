@@ -329,13 +329,19 @@ impl Tree {
             } else {
                 0.35 * axis.length * axis.length
             };
-            let high = ((mode.wind.length() - 60.) / 410.).clamp(0., 1.);
+            let pressure = mode.wind.length();
+            let high = ((pressure - 60.) / 410.).clamp(0., 1.);
             let exposure = if axis.parent.is_none() {
                 1. + 1.2 * high * high * (3. - 2. * high)
             } else {
                 1.
             };
             let distributed = mode.wind * (0.21 * area * exposure / axis.length.max(1e-5));
+            // A taper may end at nearly zero radius. Limit the curvature
+            // from air per metre of shaft so that vanishing pressure cannot
+            // hold a hair-thin tip at the maximum angle. Body forces retain
+            // the actual section compliance.
+            let wind_curvature = pressure / axis.length.max(1e-5);
             let mut angle = 0.0f32;
             for s in &self.spans[axis.spans.clone()] {
                 let d = s.b - s.a;
@@ -344,6 +350,10 @@ impl Tree {
                 let arm = (axis.length - mid).max(0.);
                 // Integral of lever arm over the load beyond this section.
                 let mut moment = distributed * (0.5 * arm * arm);
+                let curvature = moment.length() * s.inverse_ei;
+                if curvature > wind_curvature {
+                    moment *= wind_curvature / curvature;
+                }
                 if contact && s.start < mode.at {
                     let remaining = mode.at - s.start;
                     let loaded = remaining.min(s.length);
