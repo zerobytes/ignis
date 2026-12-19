@@ -69,6 +69,10 @@ to game presentations. The controls never change the game's resolution.
   **Ativa** under precipitation and keep the simulation running with
   **Molhamento pela chuva** enabled. **Resposta dos materiais** controls
   capture, retention, drying, darkening, roughness and sky reflection.
+  Choose **Visual** or **Fluidos · Earthwork** under **Poças nas depressões**.
+  Apply the same prior rainfall after each switch for a fresh comparison.
+  The experimental option shows local flow, displaced volume and total water
+  in the moving window. It exposes reference evaporation in mm/h.
   See [rain receivers](weather.md#rain-receivers).
 - **Clima → Vento** adjusts the same horizontal mean as the **Vento** tab.
   Both speed sliders cover 0–50 m/s. For higher speeds, edit the number
@@ -92,8 +96,9 @@ to game presentations. The controls never change the game's resolution.
 
 Adjustments are local to the running session. Reopening the project loads
 the authored values. All controls use the same gameplay commands as MCP.
-Planetary rain drives a local visual film and splash response. The adapter
-leaves water accounting, soil infiltration, gas forcing and collision unchanged.
+Planetary rain drives a local film and splash response. The optional Earthwork
+mode meters water in the local window. Soil infiltration, gas forcing and the
+player's movement remain unchanged.
 
 ## Gameplay and MCP
 

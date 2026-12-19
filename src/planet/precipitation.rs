@@ -36,6 +36,9 @@ impl World {
             settings.event.validate()?;
             // Retarget without discarding wind integration or moving the distribution.
             if let Some(state) = &mut self.precipitation {
+                if let Some(patch) = &mut state.patch {
+                    patch.select(&settings.event.surfaces);
+                }
                 state.settings = settings;
             } else {
                 self.precipitation = Some(State::new(settings));
@@ -75,6 +78,7 @@ impl World {
         previous: Anchor,
         tick: u64,
         field: &CompiledField,
+        body_radius: Option<f32>,
     ) {
         let Some(state) = &mut self.precipitation else {
             return;
@@ -109,7 +113,7 @@ impl World {
                 if tick <= weather::STRIDE && settings.event.start_s == 0. && patch.is_new() {
                     elapsed += settings.event.surfaces.pre_rain_s;
                 }
-                patch.step(self, settings, tick, speed, elapsed);
+                patch.step(self, settings, tick, speed, elapsed, body_radius);
                 self.precipitation.as_mut().unwrap().patch = Some(patch);
             }
         }
@@ -131,6 +135,7 @@ impl World {
             tick,
             wind.x.hypot(wind.z) as f32,
             seconds,
+            None,
         );
         self.precipitation.as_mut().unwrap().patch = Some(patch);
         Ok(())

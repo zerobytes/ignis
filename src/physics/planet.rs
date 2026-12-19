@@ -211,7 +211,10 @@ impl Simulation {
                 )),
             ));
         }
-        world.advance_precipitation(previous, self.tick, &self.wind.field);
+        let emitter = crate::contact_force::Emitter::read(&self.components, entity);
+        let size = entity.transform.size;
+        let footprint = emitter.collides().then_some(0.5 * size[0].min(size[2]));
+        world.advance_precipitation(previous, self.tick, &self.wind.field, footprint);
 
         let velocity = (q * glam::DVec3::new(
             f64::from(body.linvel().x),
@@ -223,7 +226,6 @@ impl Simulation {
         body.set_next_kinematic_position(*body.position());
         body.set_linvel(vector![velocity.x, velocity.y, velocity.z], true);
         if let Some(contact) = &mut world.contact {
-            let emitter = crate::contact_force::Emitter::read(&self.components, entity);
             let sample = emitter.sample(glam::Vec3::Y * half, velocity);
             contact.step(previous, world.anchor, sample);
         }

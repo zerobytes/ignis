@@ -178,6 +178,29 @@ fn mesh_budget() -> u32 {
     16
 }
 
+impl Default for Water {
+    fn default() -> Self {
+        Self {
+            liquids: Vec::new(),
+            visual_only: false,
+            metering: false,
+            displacers: Vec::new(),
+            shallow_color: shallow(),
+            deep_color: deep(),
+            opacity: opacity(),
+            clarity_m: clarity(),
+            damping: damping(),
+            evaporation_mm_h: 0.,
+            open_edges: false,
+            max_substeps: substeps(),
+            mesh_budget: mesh_budget(),
+            sources: Vec::new(),
+            medium: Medium::default(),
+            erosion: None,
+        }
+    }
+}
+
 impl Water {
     pub fn uses_hydraulics(&self) -> bool {
         self.visual_only || self.metering || !self.displacers.is_empty()
@@ -325,6 +348,15 @@ pub struct Field {
 }
 
 impl Field {
+    /// Transport a column between aligned moving windows of the same medium.
+    /// Exclusion is rebuilt from current bodies, never transported as liquid.
+    pub(crate) fn copy_flow(&mut self, dst: usize, source: &Self, src: usize) {
+        self.depth[dst] = source.depth[src];
+        self.flux[dst] = source.flux[src];
+        for (to, from) in self.parts.iter_mut().zip(&source.parts) {
+            to[dst] = from[src];
+        }
+    }
     pub fn new(site: &Site, nx: usize, nz: usize, chunks: usize) -> Result<Self> {
         Self::allocate(site, nx, nz, chunks, true, true, false)
     }

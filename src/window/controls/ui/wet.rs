@@ -1,6 +1,9 @@
 //! Edits the event's shared surface settings. Only the simulation advances water.
 use super::*;
-use crate::{materials::wet::Response, weather::surface::Surfaces};
+use crate::{
+    materials::wet::Response,
+    weather::surface::{PuddleModel, Surfaces},
+};
 
 fn number(
     ui: &mut Ui,
@@ -82,30 +85,67 @@ pub(super) fn show(
                 ),
             );
             hint(ui, format!("Lâmina local · {:.2} mm", w.puddle_mm));
+            if let Some(h) = w.hydraulics {
+                hint(ui, format!("Água em 24 × 24 m · {:.1} L", h.volume_l));
+                hint(
+                    ui,
+                    format!(
+                        "Fluxo local · {:.3} m/s   Deslocado · {:.3} L",
+                        glam::Vec3::from(h.velocity_m_s).length(),
+                        h.displaced_l
+                    ),
+                );
+            }
             if let Some([x, _, z]) = w.deepest {
                 hint(ui, format!("Maior acúmulo a {:.1} m daqui", x.hypot(z)));
             }
         }
         ui.checkbox(&mut s.puddles, "Poças nas depressões");
+        if s.puddles {
+            ui.horizontal_wrapped(|ui| {
+                ui.selectable_value(&mut s.puddle_model, PuddleModel::Visual, "Visual");
+                ui.selectable_value(
+                    &mut s.puddle_model,
+                    PuddleModel::Earthwork,
+                    "Fluidos · Earthwork",
+                );
+            });
+            if s.puddle_model == PuddleModel::Earthwork {
+                hint(
+                    ui,
+                    "A água escoa pelo relevo. A primeira camada de 1 mm fica retida.",
+                );
+                number(
+                    ui,
+                    "Evaporação de referência",
+                    &mut s.evaporation_mm_h,
+                    0. ..=1000.,
+                    " mm/h",
+                    1,
+                );
+            }
+        }
         fraction(ui, "Respingos e ondas", &mut s.impacts);
         ui.collapsing("Acúmulo e cobertura", |ui| {
             fraction(ui, "Interceptação das copas", &mut s.interception);
-            number(
-                ui,
-                "Capacidade das poças",
-                &mut s.puddle_capacity_mm,
-                Surfaces::POOL,
-                " mm",
-                1,
-            );
-            number(
-                ui,
-                "Tempo de drenagem",
-                &mut s.drain_seconds,
-                Surfaces::DRAIN,
-                " s",
-                0,
-            );
+            if s.puddle_model == PuddleModel::Visual {
+                number(
+                    ui,
+                    "Capacidade das poças",
+                    &mut s.puddle_capacity_mm,
+                    Surfaces::POOL,
+                    " mm",
+                    1,
+                );
+                number(
+                    ui,
+                    "Tempo de drenagem",
+                    &mut s.drain_seconds,
+                    Surfaces::DRAIN,
+                    " s",
+                    0,
+                );
+            }
             number(
                 ui,
                 "Chuva anterior à cena",

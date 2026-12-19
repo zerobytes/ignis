@@ -1,8 +1,16 @@
 //! Shared response to liquid precipitation. This visual film is independent
-//! of particle samples and does not deposit a second source in Earthwork.
+//! of particle samples. Ground overflow has exactly one destination.
 use crate::materials::wet::Profiles;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PuddleModel {
+    #[default]
+    Visual,
+    Earthwork,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
@@ -10,6 +18,8 @@ pub struct Surfaces {
     pub enabled: bool,
     pub pre_rain_s: f32,
     pub puddles: bool,
+    pub puddle_model: PuddleModel,
+    pub evaporation_mm_h: f32,
     pub puddle_capacity_mm: f32,
     pub drain_seconds: f32,
     pub impacts: f32,
@@ -22,6 +32,8 @@ impl Default for Surfaces {
             enabled: true,
             pre_rain_s: 300.,
             puddles: true,
+            puddle_model: PuddleModel::Visual,
+            evaporation_mm_h: 4.,
             puddle_capacity_mm: 3.,
             drain_seconds: 720.,
             impacts: 1.,
@@ -38,6 +50,7 @@ impl Surfaces {
         Self::LEAD.contains(&self.pre_rain_s)
             && Self::DRAIN.contains(&self.drain_seconds)
             && Self::POOL.contains(&self.puddle_capacity_mm)
+            && (0. ..=1000.).contains(&self.evaporation_mm_h)
             && (0. ..=1.).contains(&self.impacts)
             && (0. ..=1.).contains(&self.interception)
             && self.profiles.entries().into_iter().all(|p| p.valid())
@@ -50,6 +63,8 @@ pub(crate) struct Film {
     pub pool_mm: f32,
 }
 impl Film {
+    /// Returns ground overflow in mm for a hydraulic receiver. Other profiles
+    /// describe alternative materials at this point, not extra water sources.
     pub fn step(
         &mut self,
         settings: &Surfaces,
@@ -57,7 +72,7 @@ impl Film {
         drying_s: f32,
         exposure: f32,
         retention: f32,
-    ) {
+    ) -> f32 {
         let mut overflow = 0.;
         for (i, profile) in settings.profiles.entries().iter().enumerate() {
             let input = if i == 2 { rain_mm } else { rain_mm * exposure };
@@ -66,6 +81,9 @@ impl Film {
                 overflow = excess;
             }
         }
+        if settings.puddles && settings.puddle_model == PuddleModel::Earthwork {
+            return overflow;
+        }
         let capacity = settings.puddle_capacity_mm;
         self.pool_mm = if settings.puddles {
             (self.pool_mm + overflow * retention - drying_s * capacity / settings.drain_seconds)
@@ -73,6 +91,7 @@ impl Film {
         } else {
             0.
         };
+        0.
     }
     pub fn levels(&self, s: &Surfaces) -> [f32; 5] {
         let profiles = s.profiles.entries();

@@ -5,9 +5,11 @@ use crate::weather::{
     Control,
     surface::{Contact, Film, Receiver, Surfaces},
 };
+use crate::{earthwork::water, weather::surface::PuddleModel};
 use bytemuck::{Pod, Zeroable};
 use glam::{DVec3, Vec2, Vec3};
 use serde::Serialize;
+mod flow;
 
 const SIDE: usize = 32;
 const N: usize = SIDE * SIDE;
@@ -35,8 +37,10 @@ impl Default for Site {
         }
     }
 }
-#[derive(Clone, Copy, Serialize)]
+#[derive(Clone, Serialize)]
 pub struct Reading {
+    pub puddle_model: PuddleModel,
+    pub hydraulics: Option<Hydraulics>,
     pub soil: f32,
     pub bark: f32,
     pub leaf: f32,
@@ -47,6 +51,13 @@ pub struct Reading {
     pub puddle_cells: usize,
     pub deepest: Option<[f32; 3]>,
     pub rain_mm_h: f32,
+}
+#[derive(Clone, Serialize)]
+pub struct Hydraulics {
+    pub volume_l: f64,
+    pub displaced_l: f64,
+    pub velocity_m_s: [f32; 3],
+    pub balance: serde_json::Value,
 }
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -65,6 +76,7 @@ pub(super) struct Patch {
     cells: Vec<Site>,
     open: Film,
     rate: f32,
+    flow: Option<flow::Flow>,
 }
 impl Patch {
     pub fn new(anchor: Anchor) -> Self {
@@ -74,6 +86,7 @@ impl Patch {
             cells: Vec::new(),
             open: Default::default(),
             rate: 0.,
+            flow: None,
         }
     }
     pub(super) fn is_new(&self) -> bool {
@@ -167,6 +180,27 @@ impl Patch {
         }
         self.origin = origin;
         self.cells = cells;
+        if let Some(old) = self.flow.take() {
+            self.flow = Some(flow::Flow::new(origin, &self.cells, Some(&old)));
+        }
+    }
+    pub(super) fn select(&mut self, s: &Surfaces) {
+        if !s.enabled {
+            return;
+        }
+        if !s.puddles {
+            self.flow = None;
+            self.open.pool_mm = 0.;
+            for site in &mut self.cells {
+                site.film.pool_mm = 0.;
+            }
+        } else if s.puddle_model == PuddleModel::Earthwork {
+            if self.flow.is_none() && !self.cells.is_empty() {
+                self.flow = Some(flow::Flow::new(self.origin, &self.cells, None));
+            }
+        } else {
+            self.flow = None;
+        }
     }
     fn canopies(&self, world: &World, origin: Vec2) -> Vec<(Vec2, f32, f32, f32)> {
         let mut result = Vec::new();
@@ -215,6 +249,7 @@ impl Patch {
         tick: u64,
         wind: f32,
         elapsed: f32,
+        body_radius: Option<f32>,
     ) {
         let e = control.event;
         let settings = &e.surfaces;
@@ -223,6 +258,7 @@ impl Patch {
         if current.length() > 256. {
             self.anchor = world.anchor;
             self.cells.clear();
+            self.flow = None;
             centre = Vec2::ZERO;
         }
         if self.cells.is_empty()
@@ -241,16 +277,30 @@ impl Patch {
             0.
         };
         let rain = self.rate * elapsed / 3600.;
-        let dry = elapsed
-            * (0.2 + 1.6 * (1. - e.humidity as f32))
+        let drying_factor = (0.2 + 1.6 * (1. - e.humidity as f32))
             * (1. + 0.024 * wind.min(50.))
             * (1. + (air as f32 - 15.) * 0.022).clamp(0.2, 3.);
-        self.open.step(settings, rain, dry, 1., 1.);
-        for site in &mut self.cells {
+        let dry = elapsed * drying_factor;
+        self.select(settings);
+        let loss = (settings.evaporation_mm_h * drying_factor).min(1000.);
+        let excess = self.open.step(settings, rain, dry, 1., 1.);
+        if self.flow.is_some() {
+            // Seed new sites with at most the immobile film, never an
+            // extrapolated basin of moving water at the edge of the window.
+            self.open.pool_mm =
+                (self.open.pool_mm + excess - loss * elapsed / 3600.).clamp(0., water::WET * 1000.);
+        }
+        let mut runoff = [0.; N];
+        for (i, site) in self.cells.iter_mut().enumerate() {
             if site.height.is_finite() {
-                site.film
-                    .step(settings, rain, dry, through(site, settings), site.retention);
+                runoff[i] =
+                    site.film
+                        .step(settings, rain, dry, through(site, settings), site.retention);
             }
+        }
+        if let Some(flow) = &mut self.flow {
+            let foot = body_radius.map(|radius| (current.as_vec3(), radius));
+            flow.advance(&mut self.cells, &runoff, elapsed, loss, foot);
         }
     }
     fn coord(&self, local: Vec2) -> Vec2 {
@@ -271,7 +321,25 @@ impl Patch {
             .as_vec3();
         let cell = self.site(Vec2::new(p.x, p.z))?;
         let [soil, bark, leaf, grass, stone] = cell.film.levels(s);
+        let threshold = if self.flow.is_some() {
+            water::WET * 1000.
+        } else {
+            0.1
+        };
         Some(Reading {
+            puddle_model: s.puddle_model,
+            hydraulics: self.flow.as_ref().map(|flow| {
+                let grid = &flow.grid;
+                let velocity = water::at(grid, p).map_or(Vec3::ZERO, |(_, _, v)| v);
+                Hydraulics {
+                    volume_l: water::volume(grid) * 1000.,
+                    displaced_l: grid.water.displaced_volume(SPACING) * 1000.,
+                    velocity_m_s: (self.anchor.rotation_to(a) * velocity.as_dvec3())
+                        .as_vec3()
+                        .to_array(),
+                    balance: serde_json::json!(grid.water.balance),
+                }
+            }),
             soil,
             bark,
             leaf,
@@ -282,13 +350,13 @@ impl Patch {
             puddle_cells: self
                 .cells
                 .iter()
-                .filter(|c| s.puddles && c.film.pool_mm > 0.1)
+                .filter(|c| s.puddles && c.film.pool_mm > threshold)
                 .count(),
             deepest: self
                 .cells
                 .iter()
                 .enumerate()
-                .filter(|(_, site)| s.puddles && site.film.pool_mm > 0.1)
+                .filter(|(_, site)| s.puddles && site.film.pool_mm > threshold)
                 .max_by(|(_, l), (_, r)| l.film.pool_mm.total_cmp(&r.film.pool_mm))
                 .map(|(i, site)| {
                     let uv = self.origin
@@ -324,11 +392,7 @@ impl Patch {
             let mut bytes = [
                 wet[0],
                 wet[3],
-                if s.puddles {
-                    (c.film.pool_mm / 1.25).min(1.)
-                } else {
-                    0.
-                },
+                if s.puddles { pool_coverage(c, s) } else { 0. },
                 0.,
             ]
             .map(|v| (v * 255.).round() as u8);
@@ -336,6 +400,20 @@ impl Patch {
             gpu.cells[i / 4][i % 4] = u32::from_le_bytes(bytes);
         }
         gpu
+    }
+}
+fn pool_coverage(site: &Site, s: &Surfaces) -> f32 {
+    match s.puddle_model {
+        PuddleModel::Visual => (site.film.pool_mm / 1.25).min(1.),
+        PuddleModel::Earthwork => {
+            // Earthwork leaves a stationary film below the flow threshold.
+            // Show it in the low parts of the sub-cell surface as well as
+            // the mobile sheet. This mapping never feeds back into depth.
+            let limit = water::WET * 1000.;
+            let film = (site.film.pool_mm / limit).min(1.);
+            let mobile = (site.film.pool_mm - limit).max(0.);
+            (film * film * site.retention * 0.85 + mobile / 2.).min(1.)
+        }
     }
 }
 fn through(site: &Site, s: &Surfaces) -> f32 {
@@ -353,10 +431,16 @@ impl Receiver for Contacts<'_> {
         let site = self.patch.site(Vec2::new(p.x, p.z))?;
         let offset = point.y - f64::from(p.y);
         Some(Contact {
-            ground_y: offset + site.height as f64,
+            ground_y: offset
+                + site.height as f64
+                + if self.patch.flow.is_some() {
+                    f64::from(site.film.pool_mm) * 0.001
+                } else {
+                    0.
+                },
             grass_m: site.grass as f64,
             exposure: through(site, self.settings),
-            pool: (site.film.pool_mm / 1.25).min(1.),
+            pool: pool_coverage(site, self.settings),
             canopy_y: offset + site.crown as f64,
         })
     }

@@ -59,6 +59,8 @@ event first and preserve unrelated fields. Defaults apply when absent.
   "enabled": true,
   "pre_rain_s": 300,
   "puddles": true,
+  "puddle_model": "visual",
+  "evaporation_mm_h": 4,
   "puddle_capacity_mm": 3,
   "drain_seconds": 720,
   "interception": 0.76,
@@ -105,20 +107,47 @@ use open-air wetness. The profiles describe how much of each material's
 capacity is filled at a place. Surface orientation and crown position
 modulate the rendered result. The dry materials remain shared and unchanged.
 
-Excess soil film feeds a shallow visual water layer with a slope and
-depression mask. Water reflects the sky and develops procedural rings
+Excess soil film feeds the selected puddle model exactly once.
+Water reflects the sky and develops procedural rings
 while rain falls. A falling sample below a contact can spend the rest of
 its slot on a short ballistic splash. Ground height, grass height and crown
 coverage are approximations. Individual leaves, roofs and overhangs are
-not traced. The layer does not change terrain geometry, plant height,
-friction, water flow or the separate Earthwork reservoirs.
+not traced. Both models shade the terrain without changing its geometry,
+friction or plant height.
+
+### Puddle models
+
+- `visual` (default) retains local overflow according to slope and concavity.
+  `puddle_capacity_mm` and `drain_seconds` control this model only.
+- `earthwork` (experimental) runs Earthwork's shallow-water solver on the
+  sampled terrain with open edges. The first millimetre stays immobile.
+  Shallow film reflects the sky in low parts of the sub-cell detail.
+  This shading consumes the measured depth without changing the inventory.
+  Head differences drive the remaining water between cells. A colliding
+  player's footprint displaces the water via a sphere at the base of the
+  body. This is a one-way approximation. Wind, humidity and temperature
+  scale the reference `evaporation_mm_h` (0–1000), including after rain stops.
+  The grid receives plain water. It does not instantiate editable sites,
+  liquid mixtures, erosion or groundwater on the planet.
+
+Switching carries current depths across and resets flow history. For a
+matched comparison select a model and apply the same rain duration to each.
+The preview deposits an estimated net dose and settles it for up to four
+seconds. It does not replay the entire history. Normal play advances the
+solver every 0.1 s. Recentring preserves depth and flux in the overlap.
+New sites estimate retained film. Water leaving the window is discarded.
+The local balance covers a solver step, excluding changes of window,
+material interception, preview losses before injection and atmosphere.
 
 Read `inspect_planet_runtime.surface_wetness` or call
 `Engine::surface_wetness(point)`. The point uses metres in the active
 surface anchor. The lookup uses its horizontal position. Outside the patch,
 before the first sample or with the feature disabled the result is null.
 The report includes saturation fractions, local exposure, liquid rate,
-pool depth in mm, cell count above 0.1 mm and the deepest cell position.
+pool depth in mm, cell count above 0.1 mm (1 mm for Earthwork) and the
+deepest cell position. `hydraulics` reports window volume and displaced
+volume in litres, local flow velocity in m/s and the last Earthwork balance
+in cubic metres. It is null in visual mode.
 Capture metadata reports rebounding samples in `adapter.particles.rain_impacts`.
 
 ```json

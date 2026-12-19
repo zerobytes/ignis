@@ -639,7 +639,9 @@ Release build, Apple M-series, `inspect_performance` and profiled `capture`
 
 - Height field only: no overhangs or tunnels (massifs and volumetric terrain
   keep those). Massif cuts and terrain do not yet write into sites.
-- Not in the planet runtime. In multiplayer remote clients draw the ground but
+- Editable sites remain separate from the planet runtime. The experimental
+  [puddle adapter](weather.md#puddle-models) uses the water solver on a
+  moving local terrain sample. In multiplayer remote clients draw the ground but
   do not collide with it locally (they do not simulate), and cannot act on it.
 - Replays re-run water, erosion, settling and tools from recorded inputs, but
   `act` on the running ground is not recorded: exporting a replay after one is
