@@ -473,8 +473,8 @@ impl Document {
             if z.tags.len() > 16 || z.tags.iter().any(|t| t.trim().is_empty() || t.len() > 80) {
                 return Err(invalid("Mist needs up to 16 nonempty medium tags"));
             }
-            if let Some(d) = &z.dense {
-                if z.bank.is_none()
+            if let Some(d) = &z.dense
+                && (z.bank.is_none()
                     || z.size[0] != z.size[2]
                     || z.yaw_degrees != 0.
                     || z.environmental()
@@ -490,12 +490,11 @@ impl Document {
                             .zones
                             .iter()
                             .any(|a| a.release && a.id == *id && a.mode == Mode::Add)
-                    })
-                {
-                    return Err(invalid(format!(
-                        "Invalid gravity current {i}. Use a square, unrotated additive bank and an optional additive plume as its feed"
-                    )));
-                }
+                    }))
+            {
+                return Err(invalid(format!(
+                    "Invalid gravity current {i}. Use a square, unrotated additive bank and an optional additive plume as its feed"
+                )));
             }
             if let Some(b) = &z.bank
                 && (z.release
