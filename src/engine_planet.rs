@@ -16,7 +16,7 @@ impl Engine {
         // and the wake, including for same-frame camera comparisons.
         if let Some(c) = &mut world.contact
             && c.settings.articulated == settings.articulated
-            && (settings.articulated || settings.grass || settings.branches)
+            && (settings.articulated || settings.grass || settings.branches || settings.solid_wood)
         {
             c.configure(settings, world.anchor);
             return Ok(());

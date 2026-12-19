@@ -1,4 +1,4 @@
-//! One-way contact in metres. The controller moves the player. A small moving
+//! Flexible contact in metres. The controller moves the player. A small moving
 //! lattice stores the vegetation's deflection and velocity in the tangent frame.
 use super::residency::Anchor;
 use crate::{
@@ -14,6 +14,7 @@ use std::sync::Arc;
 pub(crate) struct Settings {
     pub grass: bool,
     pub branches: bool,
+    pub solid_wood: bool,
     pub articulated: bool,
 }
 
@@ -63,11 +64,13 @@ pub(crate) struct State {
     pixels: Arc<Vec<[i8; 4]>>,
     active: usize,
     peak: f32,
+    pub wood_spans: usize,
+    pub wood_hits: usize,
 }
 
 impl State {
     pub fn new(settings: Settings, size: [f32; 3], anchor: Anchor) -> Result<Option<Self>> {
-        if !settings.grass && !settings.branches && !settings.articulated {
+        if !settings.grass && !settings.branches && !settings.solid_wood && !settings.articulated {
             return Ok(None);
         }
         let size = Vec3::from(size);
@@ -89,6 +92,8 @@ impl State {
             pixels: Arc::default(),
             active: 0,
             peak: 0.,
+            wood_spans: 0,
+            wood_hits: 0,
         };
         if settings.articulated {
             s.pose();
@@ -99,6 +104,10 @@ impl State {
     pub fn configure(&mut self, settings: Settings, anchor: Anchor) {
         let enabled = settings.grass || settings.branches;
         self.settings = settings;
+        if !settings.solid_wood {
+            self.wood_hits = 0;
+            self.wood_spans = 0;
+        }
         let was_enabled = !self.nodes.is_empty();
         if enabled != was_enabled {
             let count = if enabled { COUNT } else { 0 };
@@ -137,7 +146,9 @@ impl State {
             })
             .map(|i| serde_json::json!({"asset":i.asset,"position":i.position}));
         serde_json::json!({
-            "active": !self.nodes.is_empty(),
+            "active": !self.nodes.is_empty() || self.settings.solid_wood,
+            "wood_spans": self.wood_spans,
+            "wood_hits": self.wood_hits,
             "settings": self.settings,
             "capsules": self.parts.len(),
             "nearest_plant": nearest,

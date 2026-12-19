@@ -831,6 +831,8 @@ pub enum Command {
         #[serde(default)]
         branches: bool,
         #[serde(default)]
+        solid_wood: bool,
+        #[serde(default)]
         articulated: bool,
     },
     /// Change the current surface event. Null restores the authored environment.
@@ -3505,8 +3507,8 @@ impl Engine {
                 self.view_revision += 1;
                 return Ok(self.inspect_planet_runtime());
             }
-            Command::SetPlantContact { grass, branches, articulated } => {
-                self.set_plant_contact(crate::planet::contact::Settings { grass, branches, articulated })?;
+            Command::SetPlantContact { grass, branches, solid_wood, articulated } => {
+                self.set_plant_contact(crate::planet::contact::Settings { grass, branches, solid_wood, articulated })?;
                 self.view_revision += 1;
                 return Ok(self.inspect_planet_runtime());
             }

@@ -101,6 +101,7 @@ pub(super) struct Landmark {
 pub(crate) struct State {
     pub config: Config,
     pub(super) habitat: Option<super::habitat::Field>,
+    pub(crate) wood: super::wood::Forest,
     pub(super) landmarks: Vec<Landmark>,
     pub(super) groundcover: Option<Arc<super::groundcover::Baked>>,
     pub packages:Vec<Arc<crate::botany::representations::Pack>>,
@@ -413,9 +414,17 @@ impl State {
         if !stale.is_empty() {
             packages.extend(regrow_packages(&root,&config,&landmarks,&stale,runtime)?);
         }
+        let mut wood = super::wood::Forest::default();
         if require_cache {
-            // Runtime keeps no recipe once its package exists.
-            for l in &mut landmarks {l.recipe=None;}
+            // Keep only the axis index once the render package exists.
+            for (index, landmark) in landmarks.iter_mut().enumerate() {
+                if let Some(recipe) = landmark.recipe.take() {
+                    let asset = format!("prop{index}_{}", recipe.parts()[0]);
+                    if landmark.meshes.assets.iter().any(|a| a.id == asset) {
+                        wood.insert(asset, &recipe)?;
+                    }
+                }
+            }
         }
         let blocked = config
             .props
@@ -447,6 +456,7 @@ impl State {
         Ok(Arc::new(Self {
             config,
             habitat,
+            wood,
             landmarks,
             wind,
             groundcover,

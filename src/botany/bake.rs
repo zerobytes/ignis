@@ -185,7 +185,7 @@ fn hash(seed: u64, id: &str) -> f64 {
 pub fn poses(recipe: &Recipe) -> Result<Vec<Pose>> {
     poses_impl(recipe, true)
 }
-pub(super) fn history_poses(recipe: &Recipe) -> Result<Vec<Pose>> {
+pub(crate) fn history_poses(recipe: &Recipe) -> Result<Vec<Pose>> {
     poses_impl(recipe, false)
 }
 fn poses_impl(recipe: &Recipe, detailed_surfaces: bool) -> Result<Vec<Pose>> {

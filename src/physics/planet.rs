@@ -3,6 +3,50 @@ use super::*;
 use crate::model::{Result, invalid};
 
 impl Simulation {
+    /// The same swept KCC query sees both the terrain and the woody axes.
+    /// Only nearby segments become shapes. Include the entire possible slide
+    /// distance, even if a fast step is redirected by another obstacle.
+    pub(super) fn prepare_wood_collision(&mut self) {
+        let Some(world) = self.planet.as_mut() else {
+            return;
+        };
+        let mut spans = Vec::new();
+        let first_prop = world.terrain_material_count();
+        if let Some(contact) = world.contact.as_mut()
+            && contact.settings.solid_wood
+            && let Some(env) = &world.environment
+        {
+            let state = &self.character_controllers[&world.config.actor];
+            let entity = &self.scene.entities[state.entity_index as usize];
+            let config = entity.character_controller.unwrap();
+            let half = glam::Vec3::from(entity.transform.size) * 0.5;
+            let [x, z] = state.requested_velocity;
+            let distance = glam::Vec3::new(x, state.vertical_velocity, z).length() * FIXED_DT;
+            let margin = distance + config.offset + config.snap_distance + 0.1;
+            spans = env.wood.nearby(
+                &world.meshes.instances[first_prop..],
+                glam::Vec3::Y * half.y,
+                half + glam::Vec3::splat(margin),
+            );
+            contact.wood_hits = 0;
+            contact.wood_spans = spans.len();
+        }
+        if spans.is_empty() {
+            if let Some(h) = self.wood_collider.take() {
+                self.colliders
+                    .remove(h, &mut self.islands, &mut self.bodies, false);
+            }
+            return;
+        }
+        let wood = SharedShape::compound(spans);
+        if let Some(h) = self.wood_collider {
+            self.colliders[h].set_position(Isometry::identity());
+            self.colliders[h].set_shape(wood);
+        } else {
+            self.wood_collider = Some(self.colliders.insert(ColliderBuilder::new(wood)));
+        }
+    }
+
     pub(crate) fn set_planet_horizon(
         &mut self,
         horizon: Option<crate::planet::horizon::Horizon>,
@@ -129,6 +173,15 @@ impl Simulation {
         let body = &mut self.bodies[self.handles[id]];
         let previous = world.anchor;
         let q = world.transport((*body.translation()).into(), half);
+        if let Some(h) = self.wood_collider {
+            let [x, y, z, w] = q.as_quat().to_array();
+            self.colliders[h].set_position(Isometry::from_parts(
+                Translation::from(previous.origin_in(world.anchor).as_vec3().to_array()),
+                rapier3d::na::UnitQuaternion::new_normalize(rapier3d::na::Quaternion::new(
+                    w, x, y, z,
+                )),
+            ));
+        }
         world.advance_precipitation(previous, self.tick, &self.wind.field);
         if let Some(contact) = &mut world.contact {
             contact.step(previous, world.anchor);

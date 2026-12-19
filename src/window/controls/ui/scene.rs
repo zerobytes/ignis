@@ -14,13 +14,17 @@ pub(super) fn show(ui: &mut Ui, game: &crate::engine::Engine, commands: &mut Vec
             let branches = ui
                 .checkbox(&mut settings.branches, "Deslocar galhos")
                 .changed();
+            let wood = ui
+                .checkbox(&mut settings.solid_wood, "Colidir com troncos e galhos")
+                .changed();
             let body = ui
                 .checkbox(&mut settings.articulated, "Usar corpo articulado")
                 .changed();
-            if grass || branches || body {
+            if grass || branches || wood || body {
                 commands.push(Command::SetPlantContact {
                     grass: settings.grass,
                     branches: settings.branches,
+                    solid_wood: settings.solid_wood,
                     articulated: settings.articulated,
                 });
             }
