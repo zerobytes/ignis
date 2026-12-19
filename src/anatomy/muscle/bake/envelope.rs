@@ -32,7 +32,7 @@ pub(crate) struct Envelope {
     #[schemars(range(min = 0., max = 1.))]
     definition: f32,
     /// Paired soft tissue supported by the chest, independent of pectoral mass.
-    bust: Option<tissue::Bust>,
+    bust: Option<Bust>,
     /// Additional tapered ear reach in mm at reference stature and unit skull scale.
     #[schemars(range(min = 0., max = 65.))]
     ear_tip_mm: f32,

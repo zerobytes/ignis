@@ -16,6 +16,67 @@ or a bundle filter. Each publication evaluates one pose. Change
 `animate_to` and `muscles_only` when `tissues` is present. The existing
 dissection and envelope modes retain their separate animation paths.
 
+## Regional coverage
+
+For the standard adult studies, pair each physique with the tissue preset
+of the same name. `male_standard` starts at 20% with balanced deposition.
+`female_standard` starts at 24% with gluteofemoral deposition and a
+paired chest support. These are editable examples. The compiler does
+not infer tissue choices from a name, skeleton, sex or pelvic setting.
+
+For example, the following object can replace the entire `tissues` value
+on either physique.
+
+```json
+{
+  "body_fat_percent": 24,
+  "distribution": "gluteofemoral",
+  "bust": {"projection_mm": 42, "breadth": 1, "drop_mm": 14},
+  "maps": {
+    "fascia": 1, "deep": 1, "superficial": 1,
+    "fingertips": 1, "palm": 1, "heel": 1, "breast": 1
+  }
+}
+```
+
+Each map control defaults to 1. The compiler reports resolved controls
+under `tissues.settings.maps`. Rebuilding older tissue recipes uses
+the new regional profiles. Existing baked assets stay unchanged.
+
+| Control under `maps` | Range | Effect |
+| --- | --- | --- |
+| `fascia` | 0–1 | Blends from constant `fascia_mm` to a regional thickness. |
+| `deep` | 0–1 | Adds the deep profile to the regional base, favoring the lower abdomen and posterior hip over wrists and ankles. |
+| `superficial` | 0–1 | Tunes a separate outer profile, including posterior upper arms, medial thighs and plantar surfaces. |
+| `palm`, `fingertips`, `heel` | 0–2 | Scale local superficial preferences around the carpus, distal phalanges and plantar heel. Zero removes the local preference. |
+| `breast` | 0–2 | Scales extra deep and superficial deposition on the optional chest support. |
+
+The maps follow posed segment frames. The compiler blends weights across
+nearby sources at reference radii of 9 mm for fascia, 26 mm for deep fat
+and 19 mm for superficial fat. It applies the small palm, fingertip and
+heel footprints after this step. The [plantar heel pad](https://link.springer.com/article/10.1007/s12178-026-10063-6)
+is approximated by one footprint. Its internal chambers and compression
+under load remain outside this model. Local preferences draw from the same
+percentage budget. They have no effect on a compartment of zero volume.
+Grid resolution limits fine details, especially individual fingertips.
+
+`bust` anchors each side to the posed pectoral sections and follows the
+thoracic spine. Its non-muscular core participates in the support volume
+before interstitial fill. Omitting `bust` omits both cores. Projection
+(10–105) and inferior displacement (0–45) use reference millimetres.
+Breadth (0.65–1.15) scales the chest footprint. The final contour also
+includes fascia and regional fat. This geometric approximation omits
+internal gland anatomy, gravity response and tissue dynamics.
+
+[Ultrasound fat patterning](https://www.scielo.cl/pdf/ijmorphol/v43n1/0717-9502-ijmorphol-43-01-175.pdf#page=4)
+and [thigh fascia imaging](https://pmc.ncbi.nlm.nih.gov/articles/PMC7930759/)
+inform the regional distinctions. The lateral thigh has extra fascial
+reinforcement. [Digital pulp anatomy](https://pubmed.ncbi.nlm.nih.gov/14758214/)
+and [breast anatomy](https://www.bcrf.org/about-breast-cancer/breast-anatomy-explained/)
+motivate distinct local controls. The continuous gradients and parameter
+values are authored approximations. No population atlas or patient data
+is loaded at runtime.
+
 ## Optional adult pelvic support
 
 For an adult garment fitting study, select `adult_penile` or
@@ -138,8 +199,9 @@ carry thinner deposits while the fascial support stays intact.
 [Regional ultrasound measurements](https://pubmed.ncbi.nlm.nih.gov/12674836/)
 motivate including both upper arms and forearms. The radii, relative
 weights and percentage curves are artistic choices. Changing any preference
-redistributes a fixed budget across the grid. The deep and final
-boundaries use two thresholds in the same ordered set of exterior cells.
+redistributes a fixed budget across the grid. Each stage ranks exterior cells by its own
+weights and share of groove filling. The superficial stage starts at the
+deep boundary and accounts for the cells already occupied after contact.
 The maximum local advance is 70 reference mm. Requests beyond the
 available regional capacity return an error.
 
@@ -170,9 +232,9 @@ The colours distinguish compartments in the studio.
 | superficial_adipose (default) | gold | superficial_mm | 5 | 0–18 |
 
 `regions` overrides local adipose multipliers from 0 to 2 by muscle atlas
-zone. The report lists the effective multipliers. These are separate from
+zone. The report lists base multipliers before map sampling. These are separate from
 `settings.regions`, which changes muscle mass. The two deposits have
-independent thicknesses and a shared distribution. Both can be zero.
+independent thicknesses and profiles over the shared base weights. Both can be zero.
 Manual thickness presets have no implied percentage.
 
 To examine the [shoulder issue](anatomy-envelope-diagnosis.md), publish
@@ -288,8 +350,12 @@ allocation respect the clearance. The percentage model distributes
 the remaining volume among eligible cells.
 
 This cannot reopen a gap already occupied by the arm or torso support.
-Subcell gaps can disappear during extraction. Contacts within a single
-label, such as fingers against one another, remain unresolved.
+Within each hand, a second constraint locates the closest two distinct
+finger rays using posed phalanges. It reserves air near their bisector
+and can release dilation between the shafts. The constraint fades at
+the proximal webs and skips rays closer than 8 thousandths of stature
+times the hand scale. Subcell gaps can still disappear during extraction.
+This static clearance does not solve finger collisions in a grasp.
 
 The fascia is a common boundary over the filled support. Individual
 fascial septa, sliding, compression, volume redistribution in motion and

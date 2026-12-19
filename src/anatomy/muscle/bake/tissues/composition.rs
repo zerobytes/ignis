@@ -19,14 +19,22 @@ pub(super) struct Deposit {
     // Hundredths keep the ownership label within the original cell stride.
     local: u8,
     pub arm: bool,
+    pub region: Region,
+    pub negative: bool,
 }
 
 impl Deposit {
+    pub fn side(mut self, x: f32) -> Self {
+        self.negative = x < 0.;
+        self
+    }
     pub const BONE: Self = Self {
         weight: 0.38,
         relief: 0.26,
         local: 100,
         arm: false,
+        region: Region::Other,
+        negative: false,
     };
 }
 
@@ -38,6 +46,7 @@ const FAT: f64 = 0.9007;
 impl Tissues {
     pub(super) fn deposit(&self, zone: &str, id: &str) -> Deposit {
         let base = self.gain(zone);
+        let region = Region::new(zone, id);
         let arm = matches!(zone, "arm" | "forearm" | "hand") || id.starts_with("deltoid_");
         let Some(percent) = self.body_fat_percent else {
             return Deposit {
@@ -45,6 +54,8 @@ impl Tissues {
                 relief: 0.,
                 local: 0,
                 arm,
+                region,
+                negative: false,
             };
         };
         // Early depots still receive a larger share as the total decreases.
@@ -83,6 +94,8 @@ impl Tissues {
             relief,
             local,
             arm,
+            region,
+            negative: false,
         }
     }
 
@@ -92,6 +105,7 @@ impl Tissues {
         grid: &Grid,
         field: &mut [f32],
         deposits: Vec<Deposit>,
+        mut superficial: Vec<f32>,
         contact: &contact::Contact,
         measure: &mut impl FnMut(&str, &[f32]),
     ) -> Result<Value> {
@@ -108,7 +122,7 @@ impl Tissues {
             .map(|g| f32::from(g.local) * 0.01)
             .collect();
         let radius = (30. / mm).round() as usize;
-        grid.filter(&mut weights, radius, &contact.split, Boundary::Regional);
+
         grid.filter(&mut relief, radius, &contact.split, Boundary::Regional);
         grid.filter(&mut local, radius, &contact.split, Boundary::Regional);
 
@@ -147,40 +161,45 @@ impl Tissues {
             for i in 0..field.len() {
                 relief[i] *= fill
                     * (small[i] * local[i] + large[i] * (1. - local[i]))
-                    * smooth(weights[i] / 0.53);
+                    * smooth((weights[i] * split + superficial[i] * (1. - split)) / 0.53);
             }
         } else {
             relief.fill(0.);
         }
         contact.attenuate(&mut weights);
+        contact.attenuate(&mut superficial);
         contact.attenuate(&mut relief);
 
-        // Every exterior cell has an arrival threshold. Order statistics
-        // preserve the budget even when groove filling or the profile changes.
-        // Keep the same ordering for both compartments to ensure nesting.
+        // Rank each compartment on the remaining exterior. Recount after
+        // contact so the outer layer can use any unspent deep allocation.
+        let fascia = field.to_vec();
         let cap = 70. / mm;
         let mut scores = Vec::new();
-        for ((&d, &w), &credit) in field.iter().zip(&weights).zip(&relief) {
-            if d > 0. && d < cap && w > 1e-5 {
-                scores.push((d - credit) / w);
-            }
-        }
-        if total > scores.len() {
-            return Err(invalid(
-                "Not enough regional capacity for the requested body fat percentage",
-            ));
-        }
-        let mut previous = None;
-        for (name, target) in [("deep_adipose", deep), ("superficial_adipose", total)] {
-            if target > 0 {
-                let cut = *scores.select_nth_unstable_by(target - 1, f32::total_cmp).1;
-                for ((d, &w), &credit) in field.iter_mut().zip(&weights).zip(&relief) {
-                    if w > 1e-5 {
-                        let offset = |threshold: f32| (threshold * w + credit).clamp(0., cap);
-                        *d -= offset(cut) - previous.map_or(0., offset);
+        for (name, target, share, gain) in [
+            ("deep_adipose", deep, split, weights),
+            ("superficial_adipose", total, 1. - split, superficial),
+        ] {
+            let used = field.iter().filter(|&&d| d <= 0.).count() - lean;
+            let count = target.saturating_sub(used);
+            if count > 0 && share > 0. {
+                scores.clear();
+                for i in 0..field.len() {
+                    if field[i] > 0. && fascia[i] < cap && gain[i] > 1e-5 {
+                        scores.push((field[i] - share * relief[i]) / gain[i]);
                     }
                 }
-                previous = Some(cut);
+                if count > scores.len() {
+                    return Err(invalid(
+                        "Not enough regional capacity for the requested body fat percentage",
+                    ));
+                }
+                let cut = *scores.select_nth_unstable_by(count - 1, f32::total_cmp).1;
+                for i in 0..field.len() {
+                    if gain[i] > 1e-5 {
+                        let advance = (cut * gain[i] + share * relief[i]).max(0.);
+                        field[i] = (field[i] - advance).max(fascia[i] - cap);
+                    }
+                }
             }
             contact.limit(field);
             measure(name, field);

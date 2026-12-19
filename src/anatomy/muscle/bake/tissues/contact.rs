@@ -182,6 +182,80 @@ impl Contact {
         }
     }
 
+    // A global fill radius is wider than the space between fingers.
+    // Preserve a channel between the two closest free rays, following
+    // each phalanx in the current pose. Leave the web at the MCP joints.
+    pub fn fingers(
+        &mut self,
+        grid: &Grid,
+        body: &Body,
+        sample: &Sample,
+        support: &[f32],
+        labels: &[Deposit],
+        scale: f32,
+    ) {
+        let [nx, ny, _] = grid.dims;
+        let pitch = grid.pitch;
+        for arm in &body.arms {
+            let rays: Vec<_> = body
+                .digits
+                .iter()
+                .filter(|d| d.base == arm.wrist)
+                .map(|d| {
+                    let xf = sample.xf[d.joint];
+                    let a = xf.transform_point3(body.at(d.joint));
+                    let axis = xf.transform_point3(d.end) - a;
+                    (d.finger, d.segment, a, axis, axis.length_squared().recip())
+                })
+                .collect();
+            for (i, g) in labels.iter().enumerate() {
+                if g.region != Region::Hand
+                    || g.negative != (arm.side < 0.)
+                    || support[i] * pitch > 0.018
+                {
+                    continue;
+                }
+                let p = grid.origin
+                    + pitch
+                        * vec3(
+                            (i % nx) as f32,
+                            (i / nx % ny) as f32,
+                            (i / (nx * ny)) as f32,
+                        );
+                let mut nearest = [(f32::INFINITY, Vec3::ZERO, 0.); 5];
+                for &(finger, segment, a, axis, inv) in &rays {
+                    let t = ((p - a).dot(axis) * inv).clamp(0., 1.);
+                    let q = a + axis * t;
+                    let d = p.distance_squared(q);
+                    if d < nearest[finger].0 {
+                        let free = if segment == 1 {
+                            t * axis.length() - 0.007 * scale
+                        } else {
+                            0.01 * scale
+                        };
+                        nearest[finger] = (d, q, free);
+                    }
+                }
+                nearest.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+                let [(d1, a, web1), (d2, b, web2), ..] = nearest;
+                let free = web1.min(web2);
+                let width = a.distance(b);
+                if free <= 0. || d2 > 0.016f32.powi(2) || width < 0.008 * scale {
+                    continue;
+                }
+                // Signed clearance to the pair bisector. Only release
+                // subcell dilation outside the central phalanx shafts.
+                let gap = (d2 - d1) / (2. * width);
+                let bound = (0.78 - gap / pitch)
+                    .min(free / pitch)
+                    .min((d1.sqrt() - 0.003 * scale) / pitch);
+                if bound > -1. {
+                    self.samples.push((i, bound, smooth(-bound)));
+                }
+            }
+        }
+    }
+
     pub fn limit(&self, d: &mut [f32]) {
         for &(i, bound, _) in &self.samples {
             d[i] = d[i].max(bound);

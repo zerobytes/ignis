@@ -3,11 +3,13 @@
 mod composition;
 mod contact;
 mod grid;
+mod maps;
 mod pelvic;
 mod surface;
 use self::grid::{Boundary, Grid};
 use super::*;
 use composition::{Deposit, Distribution};
+use maps::{Maps, Region};
 
 #[derive(Clone, Copy, Default, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -26,6 +28,10 @@ pub(super) struct Tissues {
     layer: Layer,
     /// Adult external anatomy in the pelvic frame. Omit for a neutral study.
     adult_pelvis: Option<AdultPelvis>,
+    /// Regional contrast and specialized deposition controls.
+    maps: Maps,
+    /// Optional mammary support attached to the posed chest.
+    bust: Option<Bust>,
     /// Maximum local bridging of grooves. Millimetres at 1.8 m stature.
     #[schemars(range(min = 0, max = 14))]
     fill_mm: f32,
@@ -58,6 +64,8 @@ impl Default for Tissues {
         Self {
             layer: Layer::default(),
             adult_pelvis: None,
+            maps: Maps::default(),
+            bust: None,
             fill_mm: 7.,
             fascia_mm: 1.6,
             deep_mm: None,
@@ -73,6 +81,10 @@ impl Default for Tissues {
 
 impl Tissues {
     pub(super) fn validate(&self, atlas: &[Bundle]) -> Result<()> {
+        self.maps.validate()?;
+        if let Some(bust) = &self.bust {
+            bust.validate()?;
+        }
         if let Some(pelvis) = &self.adult_pelvis {
             pelvis.validate()?;
         }
@@ -152,14 +164,9 @@ impl Tissues {
             .collect();
         // Keep ownership across the distance front, including bare
         // bone. The scapula belongs to the trunk, the humerus to the arm.
-        let mut arm_joint = vec![false; body.pivots.len()];
-        for (j, pivot) in body.pivots.iter().enumerate() {
-            arm_joint[j] = body.arms.iter().any(|a| a.upper == j)
-                || pivot.parent.is_some_and(|parent| arm_joint[parent]);
-        }
+        let ownership = maps::bones(body);
         for &tri in &body.shape.triangles {
-            let mut bone = Deposit::BONE;
-            bone.arm = arm_joint[body.shape.owners[tri[0] as usize]];
+            let bone = ownership[body.shape.owners[tri[0] as usize]];
             sources.push(tri.map(|i| bones[i as usize]), bone);
         }
         for (b, (_, _, poses)) in atlas.iter().zip(studies) {
@@ -169,7 +176,7 @@ impl Tissues {
                     .iter()
                     .copied()
                     .step_by(if b.auxiliary { 2 } else { 1 }),
-                self.deposit(b.zone, &b.id),
+                self.deposit(b.zone, &b.id).side(b.side),
             );
         }
         // The thoracoabdominal cavity is occupied before connective fill.
@@ -333,15 +340,27 @@ impl Tissues {
                         v: Vec3::Z.lerp(xf.transform_vector3(Vec3::Z), follow) * depth,
                     }
                 }),
-                self.deposit("thigh", ""),
+                self.deposit("thigh", "").side(hip.x),
             );
         }
 
+        if let Some(bust) = &self.bust {
+            bust.support(
+                body,
+                recipe,
+                atlas,
+                studies,
+                sample,
+                &mut sources,
+                self.deposit("thorax", "pec_bust"),
+            )?;
+        }
         let grid = Grid::new(&sources)?;
-        let (mut field, deposits) = grid.distance(sources);
+        let (mut field, mut deposits) = grid.distance(sources);
         let pelvis = self.adult_pelvis.as_ref().map(|p| p.frame(input, sample));
         let mut contact = contact::Contact::new(&grid, body, sample, pelvis.as_ref(), &mut field);
         contact.arms(&grid, body, sample, &field, &deposits);
+        contact.fingers(&grid, body, sample, &field, &deposits, recipe.hand_scale);
         contact.limit(&mut field);
         let mm = grid.pitch * 1800.;
         let mut volumes = BTreeMap::new();
@@ -370,10 +389,17 @@ impl Tissues {
         }
         contact.limit(&mut field);
         measure("interstitial", &field);
+        let mut superficial = Vec::new();
         if !matches!(self.layer, Layer::Interstitial) {
-            for v in &mut field {
-                *v -= self.fascia_mm / mm;
-            }
+            superficial = self.apply_maps(
+                body,
+                sample,
+                &grid,
+                &contact,
+                &mut deposits,
+                &mut field,
+                recipe.hand_scale,
+            );
             contact.limit(&mut field);
             if self.body_fat_percent.is_some() {
                 grid.seal(&mut field, 0.);
@@ -388,19 +414,21 @@ impl Tissues {
                     &grid,
                     &mut field,
                     deposits,
+                    superficial,
                     &contact,
                     &mut measure,
                 )?);
             } else {
-                let mut gain: Vec<_> = deposits.into_iter().map(|g| g.weight).collect();
-                // Remove Voronoi boundaries between adjacent regional deposits.
-                let radius = (17. / mm).ceil() as usize;
-                grid.filter(&mut gain, radius, &contact.split, Boundary::Regional);
-                contact.attenuate(&mut gain);
-                for (name, thickness) in [
-                    ("deep_adipose", self.deep_mm.unwrap_or(3.)),
-                    ("superficial_adipose", self.superficial_mm.unwrap_or(5.)),
+                let deep: Vec<_> = deposits.into_iter().map(|g| g.weight).collect();
+                for (name, thickness, mut gain) in [
+                    ("deep_adipose", self.deep_mm.unwrap_or(3.), deep),
+                    (
+                        "superficial_adipose",
+                        self.superficial_mm.unwrap_or(5.),
+                        superficial,
+                    ),
                 ] {
+                    contact.attenuate(&mut gain);
                     if thickness > 0. {
                         let mut relaxed = field.clone();
                         grid.filter(

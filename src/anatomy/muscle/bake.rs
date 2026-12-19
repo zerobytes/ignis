@@ -1,6 +1,7 @@
 //! Compact deformation bake. Three control points per elliptical section
 //! span every position on that section, including simultaneous translation,
 //! rotation and non-uniform radial change.
+mod bust;
 mod envelope;
 mod pelvis;
 mod tissues;
@@ -12,6 +13,7 @@ use crate::{
     materials::{Material, recipe as surface},
     meshes::{Asset, Bone, Clip, Geometry, Keyframe, MAX_BONES, Rig, Shading, Track, Weight},
 };
+use bust::Bust;
 use pelvis::AdultPelvis;
 use serde_json::{Value, json};
 use std::{f32::consts::TAU, sync::Arc};
@@ -110,7 +112,7 @@ const CLIP: &str = "muscle_pose";
 
 impl CommandKind for Tool {
     fn description(&self) -> &str {
-        "Compile upper-body or full_body muscles from a humanoid anatomy.templates recipe. Omit publish to discover ids. Set settings.pose and optionally animate_to. Use pose.hand for pinch, opposition, finger_curl, spread, wrist_flex and deviation. Use tissues for a static posed interstitial, fascia or adipose study (replace envelope with a tissue_presets entry from anatomy.templates). Use tissues.body_fat_percent for mass-based distribution instead of deep_mm and superficial_mm. For adult fitting studies opt in with tissues.adult_pelvis.anatomy (penile or vulvar) independently of physique. Both tissues and envelope accept adult_pelvis with an optional matching penile or vulvar shape object. Omit adult_pelvis for a neutral surface. Set muscles_only to omit bones or envelope for a continuous bilateral surface. Use detailed for measurements, settings.contact for neighbouring tissues, bone_contact for skeletal support, tendon_glide for routing and section_bundles for cross sections."
+        "Compile upper-body or full_body muscles from a humanoid anatomy.templates recipe. Omit publish to discover ids. Set settings.pose and optionally animate_to. Use pose.hand for pinch, opposition, finger_curl, spread, wrist_flex and deviation. Use tissues for a static posed interstitial, fascia or adipose study (replace envelope with a tissue_presets entry from anatomy.templates). Use tissues.body_fat_percent for mass-based distribution instead of deep_mm and superficial_mm. Use tissues.maps for regional fascia, deep and superficial deposition and local pads. Optional tissues.bust defines chest projection, breadth and drop. For adult fitting studies opt in with tissues.adult_pelvis.anatomy (penile or vulvar) independently of physique. Both tissues and envelope accept adult_pelvis with an optional matching penile or vulvar shape object. Omit adult_pelvis for a neutral surface. Set muscles_only to omit bones or envelope for a continuous bilateral surface. Use detailed for measurements, settings.contact for neighbouring tissues, bone_contact for skeletal support, tendon_glide for routing and section_bundles for cross sections."
     }
     fn schema(&self) -> Value {
         extensions::schema_of::<Input>()
