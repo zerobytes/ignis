@@ -69,7 +69,8 @@ impl Registry {
     fn native() -> Self {
         let mut r = Self::default();
         r.kind("tags", Arc::new(Tags))
-            .kind("number", Arc::new(Number));
+            .kind("number", Arc::new(Number))
+            .kind(crate::contact_force::NAME, Arc::new(crate::contact_force::Kind));
         r
     }
 }
@@ -102,6 +103,9 @@ pub fn kind_of(name: &str) -> &str {
 
 /// Checks one value of a named component on an entity.
 pub fn check(name: &str, value: &Value, entity: &Entity, scene: &Scene) -> Result<()> {
+    if kind_of(name) == crate::contact_force::NAME && name != crate::contact_force::NAME {
+        return Err(invalid("An entity has one contact_force component"));
+    }
     if !label(name) {
         return Err(invalid(format!(
             "Component names are labels (letters, digits, _ - . :), got {name:?}"

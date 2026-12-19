@@ -43,7 +43,7 @@ impl Engine {
         component: &str,
         value: Option<Value>,
     ) -> Result<Value> {
-        if self.planet_active() {
+        if self.planet_active() && component != crate::contact_force::NAME {
             return Err(invalid("Components change in the ordinary scene"));
         }
         self.runtime_input_open()?;

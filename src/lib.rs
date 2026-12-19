@@ -6,6 +6,7 @@ pub mod botany;
 mod character_cast;
 pub mod combat_spatial;
 pub mod components;
+pub mod contact_force;
 pub mod communication;
 pub mod controls;
 pub mod debug_routes;
