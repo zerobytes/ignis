@@ -149,6 +149,29 @@ impl CharacterProvider for Roster {
             Ok(())
         })
     }
+    fn manage<'a>(
+        &'a self,
+        account: &'a AccountId,
+        operation: super::characters::Operation,
+    ) -> Pending<'a, super::characters::Response> {
+        use super::characters::{Character, Operation, Response};
+        Box::pin(async move {
+            if !matches!(operation, Operation::List) {
+                return Ok(Response::Unavailable);
+            }
+            let characters = self
+                .0
+                .iter()
+                .filter(|(_, key)| key.as_slice() == account.as_bytes())
+                .map(|(id, _)| Character {
+                    id: id.clone(),
+                    name: id.clone(),
+                    retired: false,
+                })
+                .collect();
+            Ok(Response::Listed { characters })
+        })
+    }
     fn validate_players(&self, players: &std::collections::BTreeSet<String>) -> Result<()> {
         ensure!(
             self.0.keys().all(|id| players.contains(id)),

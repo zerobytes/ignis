@@ -37,22 +37,35 @@ impl Host {
         capacity: usize,
         relevance: Option<super::relevance::Relevance>,
     ) -> Result<Self> {
-        let providers = match std::env::var_os("IGNIS_ROSTER") {
-            Some(path) => {
-                let roster = super::accounts::Roster::load(std::path::Path::new(&path))
-                    .map_err(|e| invalid(e.to_string()))?;
-                Some(roster.providers())
-            }
-            None if address.ip().is_loopback()
-                && std::env::var_os("IGNIS_LOCAL_LOADTEST").as_deref()
-                    == Some(std::ffi::OsStr::new("1")) =>
-            {
-                None
-            }
-            None => {
+        let providers = if let Some(path) = std::env::var_os("IGNIS_CHARACTER_STORE") {
+            if std::env::var_os("IGNIS_ROSTER").is_some() {
                 return Err(invalid(
-                    "Set IGNIS_ROSTER to the server character roster (loopback load tests only: IGNIS_LOCAL_LOADTEST=1)",
+                    "Choose either IGNIS_CHARACTER_STORE or IGNIS_ROSTER",
                 ));
+            }
+            Some(
+                super::characters::FileCharacters::open(std::path::Path::new(&path))
+                    .map_err(|e| invalid(e.to_string()))?
+                    .providers(),
+            )
+        } else {
+            match std::env::var_os("IGNIS_ROSTER") {
+                Some(path) => {
+                    let roster = super::accounts::Roster::load(std::path::Path::new(&path))
+                        .map_err(|e| invalid(e.to_string()))?;
+                    Some(roster.providers())
+                }
+                None if address.ip().is_loopback()
+                    && std::env::var_os("IGNIS_LOCAL_LOADTEST").as_deref()
+                        == Some(std::ffi::OsStr::new("1")) =>
+                {
+                    None
+                }
+                None => {
+                    return Err(invalid(
+                        "Set IGNIS_CHARACTER_STORE or IGNIS_ROSTER (loopback load tests only: IGNIS_LOCAL_LOADTEST=1)",
+                    ));
+                }
             }
         };
         Self::start(engine, address, capacity, relevance, providers)
@@ -108,6 +121,7 @@ impl Host {
             return Err(invalid("Multiplayer world changed; host stopped"));
         }
         let now = self.backend.now_ms();
+        self.authority.expire(now);
         for _ in 0..64 {
             let Ok(open) = self.backend.incoming.try_recv() else {
                 break;

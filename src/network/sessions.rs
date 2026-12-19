@@ -9,6 +9,8 @@ use crate::{
 use std::collections::{BTreeMap, VecDeque};
 type NetResult<T> = std::result::Result<T, Rejection>;
 struct Session {
+    _reservation: Option<std::sync::Arc<super::providers::Reservation>>,
+    character: Option<String>,
     account: Option<super::providers::AccountId>,
     actor: u16,
     reference: Reference,
@@ -219,7 +221,7 @@ impl Authority {
                                 .simulation
                                 .actors
                                 .id(engine.simulation.definitions(), a)
-                                == p.character.as_str()
+                                == p.player.as_str()
                         }
                         None => !self.claimed.contains(&reference.instance),
                     }
@@ -258,6 +260,8 @@ impl Authority {
         self.sessions.insert(
             id,
             Session {
+                _reservation: admission.map(|a| a.reservation.clone()),
+                character: admission.map(|a| a.character.clone()),
                 account,
                 actor,
                 reference,
@@ -628,7 +632,7 @@ impl Authority {
             });
         }
     }
-    fn expire(&mut self, now_ms: u64) {
+    pub(super) fn expire(&mut self, now_ms: u64) {
         let expired: Vec<_> = self
             .sessions
             .iter()
@@ -664,7 +668,7 @@ impl Authority {
     }
     pub fn inspect(&self) -> serde_json::Value {
         serde_json::json!({"access":self.access.unwrap_or("local_loadtest"),"world":self.world,"capacity":self.max_sessions,"sessions":self.sessions.iter().map(|(&id,s)|serde_json::json!({
-            "session":id,"connection":s.connection,"actor":s.reference.instance,"connected":s.connected,"pending":s.pending.len(),"queued":s.queue.len(),"recent":s.recent.len(),"outgoing":s.outgoing.len(),"input_ack":s.input_ack,"last_operation":s.last_operation,"slow":s.slow
+            "session":id,"character":s.character,"connection":s.connection,"actor":s.reference.instance,"connected":s.connected,"pending":s.pending.len(),"queued":s.queue.len(),"recent":s.recent.len(),"outgoing":s.outgoing.len(),"input_ack":s.input_ack,"last_operation":s.last_operation,"slow":s.slow
         })).collect::<Vec<_>>()})
     }
 }

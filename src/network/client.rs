@@ -56,7 +56,7 @@ impl Connector {
     pub fn handshakes_started(&self) -> u64 {
         self.endpoint.stats().outgoing_handshakes
     }
-    pub async fn connect(&self, resume: Option<Resume>) -> Result<Client> {
+    async fn dial(&self) -> Result<(Connection, u8)> {
         let mut handshake_attempts = 0u8;
         let connection = loop {
             handshake_attempts += 1;
@@ -76,6 +76,45 @@ impl Connector {
                 }
             }
         };
+        Ok((connection, handshake_attempts))
+    }
+    pub async fn characters(
+        &self,
+        operation: super::characters::Operation,
+    ) -> Result<super::characters::Response> {
+        let identity = self
+            .identity
+            .as_ref()
+            .context("Account credentials required")?;
+        let (connection, _) = self.dial().await?;
+        let binding = operation.binding(&connection, identity.character())?;
+        let proof = tokio::time::timeout(wire::DEADLINE, identity.prove(binding)).await??;
+        ensure!(
+            proof.character == identity.character(),
+            "Account context changed"
+        );
+        let hello = Hello::Directory {
+            version: VERSION,
+            proof,
+            operation,
+        };
+        ensure!(
+            serde_json::to_vec(&hello)?.len() <= wire::CLIENT_BYTES,
+            "Credential exceeds handshake budget"
+        );
+        let (mut send, mut recv) = connection.open_bi().await?;
+        wire::write_json(&mut send, &hello).await?;
+        send.finish()?;
+        let reply = tokio::time::timeout(
+            wire::DEADLINE,
+            wire::read_json(&mut recv, wire::CONTROL_BYTES),
+        )
+        .await??;
+        connection.close(0u32.into(), b"directory complete");
+        Ok(reply)
+    }
+    pub async fn connect(&self, resume: Option<Resume>) -> Result<Client> {
+        let (connection, handshake_attempts) = self.dial().await?;
         let (mut send, mut recv) = connection.open_bi().await?;
         let hello = match resume {
             Some(r) => Hello::Resume {

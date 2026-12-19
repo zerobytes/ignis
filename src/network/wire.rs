@@ -20,6 +20,11 @@ pub const DEADLINE: Duration = Duration::from_secs(3);
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Hello {
+    Directory {
+        version: u16,
+        proof: super::providers::Proof,
+        operation: super::characters::Operation,
+    },
     Character {
         version: u16,
         proof: super::providers::Proof,

@@ -1,5 +1,7 @@
 # Multiplayer accounts and character ownership
 
+For player-created identities see the [character directory](multiplayer-characters.md). This page describes the static roster.
+
 Protocol 19 uses a server-managed roster. A public Ed25519 key identifies one
 account. The server assigns existing Player IDs to that account before launch.
 Use a separate roster per world and keep character IDs stable across releases.

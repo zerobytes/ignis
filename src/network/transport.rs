@@ -339,12 +339,31 @@ async fn session(
     )
     .await??;
     let version = match &hello {
-        Hello::Character { version, .. }
+        Hello::Directory { version, .. }
+        | Hello::Character { version, .. }
         | Hello::Join { version }
         | Hello::Resume { version, .. } => *version,
     };
     ensure!(version == VERSION, "Unsupported multiplayer version");
     let request = match hello {
+        Hello::Directory {
+            operation, proof, ..
+        } => {
+            let providers =
+                providers.ok_or_else(|| anyhow::anyhow!("Character service unavailable"))?;
+            let binding = operation.binding(&connection, &proof.character)?;
+            let reply = {
+                let _permit = admissions.try_acquire()?;
+                tokio::time::timeout(wire::DEADLINE, providers.manage(proof, binding, operation))
+                    .await?
+                    .unwrap_or(super::characters::Response::Unavailable)
+            };
+            wire::write_json(&mut send, &reply).await?;
+            send.finish()?;
+            // Let QUIC deliver the response before closing this short-lived connection.
+            let _ = tokio::time::timeout(wire::DEADLINE, send.stopped()).await;
+            return Ok(());
+        }
         Hello::Character { proof, .. } => {
             let providers =
                 providers.ok_or_else(|| anyhow::anyhow!("Account service unavailable"))?;

@@ -1380,6 +1380,7 @@ dependencies = [
  "rayon",
  "rcgen",
  "ring",
+ "rustix 1.1.5",
  "rustls",
  "schemars",
  "serde",
