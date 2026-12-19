@@ -37,7 +37,9 @@ fn select_rotate(q:vec4<f32>,v:vec3<f32>)->vec3<f32> {let t=2.0*cross(q.xyz,v);r
     let local=c.position_scale.xyz+select_rotate(c.rotation,vec3<f32>(0.5*c.position_scale.w,0.0,0.0));
     let center=plant.position_scale.xyz+select_rotate(plant.rotation,local*s);
     let length=c.position_scale.w*abs(s);
-    let radius=0.75*length;
+    // Account for wind and the loaded rod before rejecting a rest-space leaf.
+    let margin=select(0.58*distance(center,plant.position_scale.xyz),1.2*distance(center,plant.position_scale.xyz)+0.7,plant.material.w>0u);
+    let radius=0.75*length+margin;
     if select_params.lod.y>0.5 {
         for(var k=0u;k<6u;k+=1u) {
             let p=select_params.planes[k];

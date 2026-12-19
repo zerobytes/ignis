@@ -38,7 +38,7 @@ pub(crate) struct NearPlant {
     pub rotation: [f32; 4],
     /// RGB multiplier and fraction of pixels assigned to geometry.
     pub tint: [f32; 4],
-    /// Package index, cluster part, shadow image fraction (f32 bits), reserved.
+    /// Package index, cluster part, shadow image fraction (f32 bits), first posed joint + 1.
     pub pack: [u32; 4],
 }
 /// A whole plant drawn this frame as its package's octahedral image.
@@ -250,7 +250,7 @@ impl Selector {
                             .fold(0.0_f32, f32::max);
                         // The local center can tilt into the world Y axis.
                         let height = Vec3::from(p.center).length() + w.base[1].abs() + 1.5 * p.radius;
-                        0.12 * (height + arm)
+                        0.60 * (height + arm)
                     });
                     1.5 * p.radius + bend
                 }).collect();
@@ -503,6 +503,11 @@ impl Selector {
             // Up close the leaves are copies of the species' leaf geometry,
             // drawn by the plant foliage pass; the plant's own leaves hide.
             let draw_near = rank <= 1 && plan[g.members[0].0].is_none();
+            let joint = if draw_near && p.rig.is_some() {
+                input.meshes.contact.as_ref().and_then(|c| {
+                    g.members.iter().find_map(|(i,_)| c.bends.addresses.get(&source.instances[*i].id).copied())
+                }).unwrap_or(0)
+            } else {0};
             if draw_near
                 && copies
                 && let Some(part) = p.foliage_part
@@ -514,7 +519,7 @@ impl Selector {
                     position_scale: [root.position[0], root.position[1], root.position[2], root.scale],
                     rotation: root.rotation,
                     tint: [c[0], c[1], c[2], geometry],
-                    pack: [g.pack as u32, 0, shadow_image.to_bits(), 0],
+                    pack: [g.pack as u32, 0, shadow_image.to_bits(), joint],
                 });
                 self.stats.foliage_plants += 1;
             }
@@ -527,7 +532,7 @@ impl Selector {
                             position_scale: [root.position[0], root.position[1], root.position[2], root.scale],
                             rotation: root.rotation,
                             tint: [t[0], t[1], t[2], geometry],
-                            pack: [g.pack as u32, k as u32, shadow_image.to_bits(), 0],
+                            pack: [g.pack as u32, k as u32, shadow_image.to_bits(), joint],
                         });
                     }
                 }

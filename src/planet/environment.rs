@@ -421,7 +421,10 @@ impl State {
                 if let Some(recipe) = landmark.recipe.take() {
                     let asset = format!("prop{index}_{}", recipe.parts()[0]);
                     if landmark.meshes.assets.iter().any(|a| a.id == asset) {
-                        wood.insert(asset, &recipe)?;
+                        wood.insert(asset.clone(), &recipe)?;
+                        if let Some(pack) = packages.iter_mut().find(|p| p.owns(&asset)) {
+                            Arc::make_mut(pack).rig = wood.rig(&asset);
+                        }
                     }
                 }
             }
@@ -603,7 +606,7 @@ const PLANT_GUST_METERS: f64 = 35.;
 /// Drag (m²/s², v|v|) past which a crown streamlines: the force a plant
 /// takes is d·k/(k+|d|), nearly v|v| in a breeze and levelling off in a
 /// gale (`PLANT_DRAG_KNEE` in scene.wgsl).
-const PLANT_DRAG_KNEE: f64 = 400.;
+const PLANT_DRAG_KNEE: f64 = 1200.;
 /// Plant places wrap at this many metres: f32 keeps millimetres there.
 const PLANT_PLACE_METERS: f64 = 16384.;
 /// Cells per side of the plants' wind grid around the camera, and their

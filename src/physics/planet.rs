@@ -15,12 +15,9 @@ impl Simulation {
         let state = &self.character_controllers[&world.config.actor];
         let entity = &self.scene.entities[state.entity_index as usize];
         let emitter = crate::contact_force::Emitter::read(&self.components, entity);
-        if let Some(contact) = world.contact.as_mut() {
-            contact.wood.yielding = 0;
-        }
         if let Some(contact) = world.contact.as_mut()
             && ((contact.settings.solid_wood && emitter.collides())
-                || (contact.settings.branches && emitter.active()))
+                || (contact.settings.branches && (emitter.active() || emitter.collides())))
             && let Some(env) = &world.environment
         {
             let config = entity.character_controller.unwrap();
@@ -28,6 +25,8 @@ impl Simulation {
             let [x, z] = state.requested_velocity;
             let distance = glam::Vec3::new(x, state.vertical_velocity, z).length() * FIXED_DT;
             let margin = distance + config.offset + config.snap_distance + 0.1;
+            let frame = env.wind_frame(world.anchor);
+            let wind = self.wind.field.at_time(self.tick as f64 / 60.);
             spans = env.wood.nearby(
                 &world.meshes.instances[first_prop..],
                 crate::botany::contact::wood::Body {
@@ -41,13 +40,22 @@ impl Simulation {
                     } else {
                         0.
                     },
+                    flexible: contact.settings.branches,
                     solid: contact.settings.solid_wood && emitter.collides(),
                 },
                 &mut contact.wood,
+                |pos| {
+                    frame.map_or(glam::Vec3::ZERO, |f| {
+                        let v = wind.sample(f.origin + f.rotation * pos.as_dvec3());
+                        let v = f.rotation.inverse() * v;
+                        glam::Vec3::new(v.x as f32, 0., v.z as f32)
+                    })
+                },
             );
             contact.wood_hits = 0;
             contact.wood_spans = spans.len();
         } else if let Some(contact) = world.contact.as_mut() {
+            contact.wood = Default::default();
             contact.wood_spans = 0;
             contact.wood_hits = 0;
         }

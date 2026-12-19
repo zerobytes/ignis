@@ -89,7 +89,6 @@ struct Globals {
     plant_air: [[f32; 4]; PLANT_AIR_VEC4S],
     contact: [[f32; 4]; 2],
     contact_body: [[f32; 4]; 32],
-    branch_bends: [[f32; 4]; 24],
 }
 
 #[cfg(test)]
@@ -196,12 +195,12 @@ fn scene_bindings(
     fixed: &fixed_materials::Gpu,
     ambient: &crate::world_ambient::Field,
 ) -> wgpu::BindGroup {
-    let [volume, linear] = contact.entries();
+    let [volume, linear, joints] = contact.entries();
     device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("scene camera light shadow"),
         layout,
         entries: &[
-            volume, linear,
+            volume, linear, joints,
             wgpu::BindGroupEntry {
                 binding: 0,
                 resource: uniform.as_entire_binding(),
@@ -283,12 +282,12 @@ fn depth_bindings(
     contact: &plant_contact::Volume,
     fixed: &fixed_materials::Gpu,
 ) -> wgpu::BindGroup {
-    let [volume, linear] = contact.entries();
+    let [volume, linear, joints] = contact.entries();
     device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("shadow uniforms and surface coverage"),
         layout,
         entries: &[
-            volume, linear,
+            volume, linear, joints,
             wgpu::BindGroupEntry {
                 binding: 0,
                 resource: uniform.as_entire_binding(),
@@ -915,7 +914,7 @@ impl Renderer {
                 fixed_texture_layout(10),
                 fixed_texture_layout(11),
                 fixed_sampler_layout(),
-                plant_contact::LAYOUT[0], plant_contact::LAYOUT[1],
+                plant_contact::LAYOUT[0], plant_contact::LAYOUT[1], plant_contact::LAYOUT[2],
                 crate::world_ambient::texture_layout(13),
                 crate::world_ambient::texture_layout(14),
                 crate::world_ambient::sampler_layout(),
@@ -998,7 +997,7 @@ impl Renderer {
                 fixed_texture_layout(10),
                 fixed_texture_layout(11),
                 fixed_sampler_layout(),
-                plant_contact::LAYOUT[0], plant_contact::LAYOUT[1],
+                plant_contact::LAYOUT[0], plant_contact::LAYOUT[1], plant_contact::LAYOUT[2],
             ],
         });
         let shadow_bind_group = depth_bindings(
@@ -1744,7 +1743,7 @@ impl Renderer {
                 &self.world_ambient,
             );
         }
-        if let Some(c) = &scene.meshes.contact && !c.pixels.is_empty() {
+        if let Some(c) = &scene.meshes.contact {
             self.contact.upload(&self.queue, c);
         }
         let camera = &scene.camera;
@@ -2223,7 +2222,6 @@ impl Renderer {
                 }),
                 contact: scene.meshes.contact.as_ref().map_or([[0.; 4]; 2], |c| [c.origin, c.params]),
                 contact_body: scene.meshes.contact.as_ref().map_or([[0.; 4]; 32], |c| c.boundary),
-                branch_bends: scene.meshes.contact.as_ref().map_or([[0.; 4]; 24], |c| c.bends),
                 plant_wind: scene.meshes.plant_wind.as_ref().map_or([[0.; 4]; 4], |a| a.head),
                 plant_air: scene.meshes.plant_wind.as_ref().map_or([[0.; 4]; PLANT_AIR_VEC4S], |a| {
                     let mut out = [[0.; 4]; PLANT_AIR_VEC4S];

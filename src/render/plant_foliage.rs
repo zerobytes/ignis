@@ -503,7 +503,7 @@ impl State {
                     material + self.material_of[p.pack[0] as usize].unwrap_or(0),
                     0,
                     p.pack[2],
-                    0,
+                    p.pack[3],
                 ],
             })
             .collect();
@@ -798,7 +798,11 @@ impl State {
                 indices.extend(g.triangles.iter().flatten());
                 let start = placements.len() as u32;
                 placements.extend(f.placements.iter());
-                template_of.extend(std::iter::repeat_n(t, f.placements.len()));
+                // Each leaf copy rides its insertion, including both cards.
+                for placement in f.placements.iter() {
+                    let binding=p.rig.as_ref().map_or(0, |tree|tree.bind(glam::Vec3::from_slice(placement)));
+                    template_of.extend([t,binding]);
+                }
                 let e = f.card.extent;
                 cards.push(CardInfo {
                     low: [e[0], e[2], e[4], images.len() as f32],

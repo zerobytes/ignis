@@ -39,7 +39,7 @@ fn select_projected(plant:SelectPlant,sphere:vec4<f32>,error:f32)->f32 {
     if select_params.lod.y>0.5 {
         let s=plant.position_scale.w;
         let center=plant.position_scale.xyz+select_rotate(plant.rotation,c.own.xyz*s);
-        let radius=c.own.w*abs(s);
+        let radius=c.own.w*abs(s)+select(0.0,1.2*distance(center,plant.position_scale.xyz)+0.7,plant.material.w>0u);
         for(var k=0u;k<6u;k+=1u) {
             let p=select_params.planes[k];
             if dot(p.xyz,center)+p.w< -radius {return;}

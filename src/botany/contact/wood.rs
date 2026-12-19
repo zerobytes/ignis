@@ -6,17 +6,27 @@ use rapier3d::{
     parry::partitioning::{Bvh, BvhBuildStrategy},
     prelude::*,
 };
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::Arc};
+mod beam;
+use beam::Axis;
+pub use beam::{Motion, Palette, ROW, ROWS};
 
 struct Span {
     a: Vec3,
     b: Vec3,
     radius: f32,
     compliance: f32,
-    mass: f32,
+    joint: usize,
+    axis: usize,
+    start: f32,
+    length: f32,
+    inverse_ei: f32,
 }
 
-struct Tree {
+pub(crate) struct Tree {
+    axes: Vec<Axis>,
+    joints: usize,
+    width: f32,
     profile: super::Response,
     spans: Vec<Span>,
     index: Bvh,
@@ -24,11 +34,14 @@ struct Tree {
 
 #[derive(Default)]
 pub struct Forest {
-    trees: HashMap<String, Tree>,
+    trees: HashMap<String, Arc<Tree>>,
     reach: f32,
 }
 
 impl Forest {
+    pub(crate) fn rig(&self, asset: &str) -> Option<Arc<Tree>> {
+        self.trees.get(asset).cloned()
+    }
     pub fn insert(&mut self, asset: String, recipe: &botany::Recipe) -> Result<()> {
         let profile = recipe.settings.contact;
         profile.validate()?;
@@ -38,9 +51,13 @@ impl Forest {
         }
         let mut spans = vec![];
         let mut bounds = vec![];
+        let mut axes = vec![];
+        let mut joints = 0;
+        let mut width = 0f32;
         let poses = botany::bake::history_poses(recipe)?;
         // Flexibility at an insertion moves the child even if its own lever
         // is short. Retain the parent values only during template generation.
+        let mut ids = vec![None; poses.len()];
         let mut supports: Vec<Vec<f64>> = vec![vec![]; poses.len()];
         for (index, pose) in poses.iter().enumerate() {
             if !matches!(
@@ -69,6 +86,10 @@ impl Forest {
             let support = &mut supports[index];
             support.push(inherited);
             let mut beam = Beam::default();
+            let first = spans.len();
+            let mut arc = 0.;
+            let parent = pose.parent.and_then(|p| ids[p]);
+            let base = pose.samples[0].p.as_vec3();
             for (i, pair) in pose.samples.windows(2).enumerate() {
                 let a = pair[0].p.as_vec3();
                 let b = pair[1].p.as_vec3();
@@ -94,8 +115,28 @@ impl Forest {
                     b,
                     radius,
                     compliance: (inherited + beam.compliance).min(1e8) as f32,
-                    mass: (0.236 * beam.mass) as f32,
+                    axis: axes.len(),
+                    joint: joints,
+                    length: length as f32,
+                    start: arc,
+                    inverse_ei: (1. / ei.max(1e-20)) as f32,
                 });
+                width = width.max(a.x.hypot(a.z)).max(b.x.hypot(b.z));
+                arc += length as f32;
+                joints += 1;
+            }
+            if spans.len() > first {
+                ids[index] = Some(axes.len());
+                axes.push(Axis {
+                    parent,
+                    insertion: pose.insertion as f32,
+                    base,
+                    length: arc,
+                    spans: first..spans.len(),
+                    mass: (beam.mass * 0.236) as f32,
+                    compliance: beam.compliance as f32,
+                });
+                joints += 1;
             }
         }
         if spans.is_empty() {
@@ -104,11 +145,14 @@ impl Forest {
             let index = Bvh::from_leaves(BvhBuildStrategy::Binned, &bounds);
             self.trees.insert(
                 asset,
-                Tree {
+                Arc::new(Tree {
                     spans,
+                    axes,
+                    joints,
+                    width,
                     index,
                     profile,
-                },
+                }),
             );
         }
         Ok(())
@@ -119,90 +163,104 @@ impl Forest {
         instances: &[meshes::Instance],
         body: Body,
         motion: &mut Motion,
+        wind: impl Fn(Vec3) -> Vec3,
     ) -> Vec<(Isometry<f32>, SharedShape)> {
-        let mut shapes = vec![];
-        if self.trees.is_empty() {
-            return shapes;
-        }
-        let center = body.center;
-        let extent = body.half + Vec3::splat(body.margin.max(0.15));
-        let reach = extent.length();
+        motion.begin();
+        let mut shapes = Vec::new();
+        let reach = body.half.length() + body.margin + 4.;
+        let mut candidates = Vec::new();
         for instance in instances {
             let pos = Vec3::from(instance.position);
-            let scale = instance.scale;
-            if pos.distance_squared(center) > (self.reach * scale + reach).powi(2) {
+            let distance = pos.distance_squared(body.center);
+            if distance > (self.reach * instance.scale + reach).powi(2) {
                 continue;
             }
-            let Some(tree) = self.trees.get(&instance.asset) else {
-                continue;
-            };
-            // Transform the swept player bounds into template coordinates.
+            if let Some(tree) = self.trees.get(&instance.asset) {
+                let edge = pos.x.hypot(pos.z) - tree.width * instance.scale;
+                if edge <= reach {
+                    candidates.push((edge, instance, tree));
+                }
+            }
+        }
+        candidates.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for (edge, instance, tree) in candidates {
+            let pos = Vec3::from(instance.position);
+            let scale = instance.scale;
             let q = Quat::from_array(instance.rotation).normalize();
             let inverse = q.conjugate();
-            let local = inverse * (center - pos) / scale;
+            let local = inverse * (body.center - pos) / scale;
+            let extent = body.half + Vec3::splat(body.margin.max(0.15));
             let half = (inverse.mul_vec3(Vec3::X).abs() * extent.x
                 + inverse.mul_vec3(Vec3::Y).abs() * extent.y
                 + inverse.mul_vec3(Vec3::Z).abs() * extent.z)
                 / scale;
             let query = Aabb::from_half_extents(local.to_array().into(), half.to_array().into());
             let point = |p: Vec3| pos + q * (p * scale);
-            for id in tree.index.intersect_aabb(&query) {
+            let mut nearby: Vec<u32> = tree.index.intersect_aabb(&query).collect();
+            let blend = ((4. - edge) / 3.).clamp(0., 1.);
+            let pose = if body.flexible && blend > 0. && motion.fits(tree.joints) {
+                let air = inverse * wind(pos);
+                motion.solve(tree, instance, &body, air, blend, &mut nearby)
+            } else {
+                None
+            };
+            if !body.solid || !tree.profile.solid_wood {
+                continue;
+            }
+            for id in nearby {
                 let span = &tree.spans[id as usize];
                 let radius = span.radius * scale;
-                let a = point(span.a);
-                let b = point(span.b);
-                let mut blocks = body.solid
-                    && tree.profile.solid_wood
-                    && radius >= tree.profile.blocking_radius_m;
-                let mut offset = Vec3::ZERO;
-                let flex = tree.profile.wood_flex * body.strength;
-                if flex > 0. {
-                    // Under uniform scaling L³/I scales as 1/s and mass as s³.
-                    let compliance = span.compliance * tree.profile.wood_flex / scale;
-                    let capacity = (body.strength * PUSH_NEWTONS * compliance).min(0.65);
-                    let clearance = body.half.x.max(body.half.z) + radius;
-                    blocks &= capacity < clearance;
-                    if capacity > 0.0001 {
-                        let mass = span.mass * scale.powi(3);
-                        let rate = (1. / (compliance * mass).max(1e-6)).sqrt();
-                        let (p, load) = body.load(a, b, radius, capacity);
-                        if load != Vec3::ZERO {
-                            offset = motion.press(
-                                &instance.id,
-                                id,
-                                pos,
-                                p,
-                                load,
-                                rate,
-                                tree.profile.recovery,
-                            );
-                        } else if let Some(spring) = motion
-                            .springs
-                            .get(&instance.id)
-                            .and_then(|spans| spans.get(&id))
-                        {
-                            offset = spring.displacement;
-                        }
-                    }
+                if radius < tree.profile.blocking_radius_m {
+                    continue;
                 }
-                if blocks {
-                    shapes.push((
-                        Isometry::identity(),
-                        SharedShape::capsule(
-                            (a + offset).to_array().into(),
-                            (b + offset).to_array().into(),
-                            radius,
-                        ),
-                    ));
-                } else if body.solid
-                    && tree.profile.solid_wood
-                    && radius >= tree.profile.blocking_radius_m
-                {
+                let capacity =
+                    body.strength * PUSH_NEWTONS * span.compliance * tree.profile.wood_flex / scale;
+                if pose.is_some() && capacity >= body.half.x.max(body.half.z) + radius {
                     motion.yielding += 1;
+                    continue;
                 }
+                let (a, b) = pose.map_or((span.a, span.b), |base| {
+                    let j = base + span.joint;
+                    (motion.at(j, span.a), motion.at(j + 1, span.b))
+                });
+                shapes.push((
+                    Isometry::identity(),
+                    SharedShape::capsule(
+                        point(a).to_array().into(),
+                        point(b).to_array().into(),
+                        radius,
+                    ),
+                ));
             }
         }
+        motion.end();
         shapes
+    }
+}
+
+impl Tree {
+    // Bind a generated vertex or a whole shoot to a segment once, in template
+    // space. The packed address is independent of runtime contacts and LOD.
+    pub(crate) fn bind(&self, p: Vec3) -> u32 {
+        let mut best = f32::INFINITY;
+        let mut binding = 0;
+        for range in [0.015, 0.1, 0.5, 2.] {
+            let query = Aabb::from_half_extents(p.to_array().into(), [range; 3].into());
+            for id in self.index.intersect_aabb(&query) {
+                let span = &self.spans[id as usize];
+                let ab = span.b - span.a;
+                let t = ((p - span.a).dot(ab) / ab.length_squared().max(1e-16)).clamp(0., 1.);
+                let d = p.distance(span.a + t * ab) - span.radius;
+                if d < best {
+                    best = d;
+                    binding = (span.joint as u32 + 1) | (((t * 4095.).round() as u32) << 20);
+                }
+            }
+            if best < range {
+                break;
+            }
+        }
+        binding
     }
 }
 
@@ -233,9 +291,10 @@ pub struct Body {
     pub velocity: Vec3,
     pub strength: f32,
     pub solid: bool,
+    pub flexible: bool,
 }
 impl Body {
-    fn load(&self, a: Vec3, b: Vec3, r: f32, capacity: f32) -> (Vec3, Vec3) {
+    fn load(&self, a: Vec3, b: Vec3, r: f32, capacity: f32) -> (f32, Vec3) {
         let forward = self.velocity.normalize_or_zero();
         let target = self.center + forward * 0.06;
         let axis = b - a;
@@ -255,118 +314,6 @@ impl Body {
         let pressing = forward.dot(normal).max(0.);
         let direction = (normal + forward * pressing).normalize_or_zero();
         let deflection = (0.12 - gap + pressing * 0.18).min(capacity).max(0.);
-        (p, direction * (weight * deflection))
-    }
-}
-
-#[derive(Default)]
-struct Spring {
-    root: Vec3,
-    point: Vec3,
-    displacement: Vec3,
-    velocity: Vec3,
-    rate: f32,
-    loaded: bool,
-}
-impl Spring {
-    // Exact critically damped step, stable even for very stiff shafts.
-    fn advance(&mut self, target: Vec3) {
-        let dt = crate::model::FIXED_DT;
-        let delta = self.displacement - target;
-        let slope = self.velocity + delta * self.rate;
-        let decay = (-self.rate * dt).exp();
-        self.displacement = target + (delta + slope * dt) * decay;
-        self.velocity = (self.velocity - slope * (self.rate * dt)) * decay;
-    }
-}
-
-#[derive(Default)]
-pub struct Motion {
-    springs: HashMap<String, HashMap<u32, Spring>>,
-    pub yielding: usize,
-    pub loaded: usize,
-    pub peak: f32,
-}
-impl Motion {
-    fn press(
-        &mut self,
-        instance: &str,
-        id: u32,
-        root: Vec3,
-        point: Vec3,
-        load: Vec3,
-        rate: f32,
-        recovery: f32,
-    ) -> Vec3 {
-        if !self.springs.contains_key(instance) {
-            self.springs.insert(instance.to_owned(), HashMap::new());
-        }
-        let spring = self
-            .springs
-            .get_mut(instance)
-            .unwrap()
-            .entry(id)
-            .or_default();
-        spring.point = point;
-        spring.root = root;
-        spring.rate = (rate * (0.5 + recovery)).clamp(6., 90.);
-        spring.loaded = true;
-        spring.advance(load);
-        spring.displacement
-    }
-    pub fn step(&mut self, rotation: Quat, translation: Vec3) {
-        self.loaded = 0;
-        self.peak = 0.;
-        self.springs.retain(|_, spans| {
-            spans.retain(|_, s| {
-                if s.loaded {
-                    self.loaded += 1;
-                    s.loaded = false;
-                } else {
-                    s.advance(Vec3::ZERO);
-                }
-                s.point = rotation * s.point + translation;
-                s.root = rotation * s.root + translation;
-                s.velocity = rotation * s.velocity;
-                s.displacement = rotation * s.displacement;
-                let distance = s.displacement.length();
-                self.peak = self.peak.max(distance);
-                s.point.length_squared() < 12.
-                    && (distance > 0.0001 || s.velocity.length_squared() > 1e-5)
-            });
-            !spans.is_empty()
-        });
-    }
-    pub(crate) fn influences(&self) -> [[f32; 4]; 24] {
-        let mut result = [[0.; 4]; 24];
-        let mut points: Vec<_> = self.springs.values().flat_map(|m| m.values()).collect();
-        points.sort_unstable_by(|a, b| {
-            b.displacement
-                .length_squared()
-                .total_cmp(&a.displacement.length_squared())
-                .then_with(|| {
-                    a.point
-                        .to_array()
-                        .partial_cmp(&b.point.to_array())
-                        .unwrap_or(std::cmp::Ordering::Equal)
-                })
-        });
-        let mut count = 0;
-        for s in points {
-            if result[..count].chunks_exact(3).any(|p| {
-                Vec3::from_slice(&p[0]).distance_squared(s.point) < 0.025
-                    && Vec3::from_slice(&p[2]).distance_squared(s.root) < 0.001
-            }) {
-                continue;
-            }
-            result[count] = s.point.extend(1.).to_array();
-            result[count + 1] = s.displacement.extend(0.).to_array();
-            result[count + 2] = s.root.extend(0.).to_array();
-            count += 3;
-            if count == result.len() {
-                break;
-            }
-        }
-        result
+        (u, direction * (weight * deflection))
     }
 }

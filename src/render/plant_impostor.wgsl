@@ -150,11 +150,11 @@ fn plant_far_sway(p:FarPlant,kind:PlantKind,world:vec3<f32>)->vec3<f32>{
     // One coherent bend per row. The cropped card changes shape with
     // azimuth, but the actual mean reach of this tree does not.
     let r=kind.limbs.w*scale*clamp(h/max(kind.center_radius.w*scale,1e-3),0.0,1.0);
-    let push=drag.spring*(w.x*soft*pow(h,w.w))+drag.limbs*(kind.limbs.x*soft*pow(r,max(kind.limbs.y,1.0)));
+    let push=drag.spring*(plant_exposure(length(drag.spring))*w.x*soft*pow(h,w.w))+drag.limbs*(kind.limbs.x*soft*pow(r,max(kind.limbs.y,1.0)));
     let amount=length(push);
     let limit=PLANT_MAX_BEND*(h+r)+1e-4;
     let off=push*(limit*plant_saturate(amount/limit)/max(amount,1e-6)*plant_far_calm(p.position_scale.xyz));
-    return world+vec3<f32>(off.x,0.0,off.y);
+    return world+vec3<f32>(off.x,-0.5*dot(off,off)/max(h+r,0.5),off.y);
 }
 // A card facing the eye through the bounding sphere, pulled half a radius
 // toward the viewer so seen from above its lower half stays out of the ground.

@@ -5,6 +5,16 @@ velocity field, in meters/second, evaluated at a position and simulation time.
 Free meshes carry their own momentum and orientation; no prescribed flight
 paths, random per-frame pushes or sinusoidal replacement of rigid motion.
 
+## Trees in strong wind
+
+[Generated wood](plant-contact.md#bending-from-the-graft-to-the-tip) reads
+the same field as grass and other receivers. A nearby surface tree integrates
+distributed wind and local contact along its tapered axes. Distant plants
+use the material’s reduced bending powers. Both paths ease the load as the
+crown aligns with strong wind and allow more lean than in a breeze. Use
+the live **Vento** controls or the gameplay `wind` command to vary the field.
+The lean is elastic and disappears when the wind subsides.
+
 ## One world wind
 
 The scene's `wind` document (`Scene::wind`, `Wind1`) supplies the original

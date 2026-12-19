@@ -323,6 +323,9 @@ pub struct Pack {
     pub preview: Option<u8>,
     #[serde(skip)]
     refs: Vec<meshes::Asset>,
+    // Runtime binding to the generated skeleton, never serialized into a package.
+    #[serde(skip)]
+    pub(crate) rig: Option<Arc<super::contact::wood::Tree>>,
 }
 impl Pack {
     pub fn owns(&self, id: &str) -> bool {
@@ -744,6 +747,7 @@ pub(crate) fn compile_placed(
         clustered: vec![],
         preview: None,
         refs: vec![],
+        rig: None,
     };
     let mut distant = vec![];
     for (k, t) in templates.into_iter().enumerate() {
@@ -1110,6 +1114,7 @@ pub(crate) fn compile_landmark(
         clustered: vec![],
         preview: None,
         refs: vec![],
+        rig: None,
     };
     for (part, a) in doc.assets.iter().enumerate() {
         let near = crate::horizon_lod::compiler::plant_geometry(

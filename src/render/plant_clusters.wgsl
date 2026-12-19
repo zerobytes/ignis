@@ -38,7 +38,7 @@ fn cluster_instance(plant:ClusterPlant)->StaticInstance {
     i.tint=plant.tint.xyz;i.material=plant.material.x;
     return i;
 }
-struct ClusterCorner {image_share:f32,shadow_share:f32,valid:bool,vertex:ClusterVertex,instance:StaticInstance,flat:bool,face:vec3<f32>};
+struct ClusterCorner {beam:u32,code:u32,image_share:f32,shadow_share:f32,valid:bool,vertex:ClusterVertex,instance:StaticInstance,flat:bool,face:vec3<f32>};
 fn cluster_corner(vertex:u32,instance:u32)->ClusterCorner {
     let entry=cluster_list[instance];let info=cluster_infos[entry.y];
     var out:ClusterCorner;
@@ -49,7 +49,11 @@ fn cluster_corner(vertex:u32,instance:u32)->ClusterCorner {
     out.valid=vertex/3u<info.count;
     let corner=min(vertex,info.count*3u-1u);
     let local=(cluster_triangles[info.first+corner/3u]>>(8u*(corner%3u)))&255u;
-    out.vertex=cluster_unpack(cluster_vertices[cluster_refs[info.vertices+local]]);
+    let source_id=cluster_refs[info.vertices+local];
+    out.vertex=cluster_unpack(cluster_vertices[source_id]);
+    out.beam=plant.material.w;
+    out.code=0u;
+    if out.beam>0u {out.code=cluster_refs[info.pad0+(source_id-info.pad1)];}
     // Faceted assets shade each triangle flat: its own face normal.
     out.flat=plant.material.y!=0u;
     if out.flat {
@@ -64,18 +68,21 @@ fn cluster_corner(vertex:u32,instance:u32)->ClusterCorner {
     let k=cluster_corner(vertex,instance);let i=k.instance;let v=k.vertex;
     let local=v.position;
     var out:VertexOut;
-    out.world=shared_world(i,local);
+    let posed=beam_vertex(i,local,k.beam,k.code);
+    out.world=posed.world;
     out.clip=globals.view_projection*vec4<f32>(out.world,1.0);
     out.image_share=k.image_share;
     if !k.valid {out.clip=vec4<f32>(0.0,0.0,-2.0,1.0);}
-    out.normal=normalize(mat3x3<f32>(i.x.xyz,i.y.xyz,i.z.xyz)*select(v.normal,k.face,k.flat));
+    out.normal=normalize(mat3x3<f32>(i.x.xyz,i.y.xyz,i.z.xyz)*beam_rotate(posed.rotation,select(v.normal,k.face,k.flat)));
     out.color=i.tint*foliage_light(local,i.material);
     out.rest=v.rest;out.material=i.material;out.material_projection_weights=v.weights;
     return out;
 }
 @vertex fn vs_plant_cluster_shadow(@builtin(vertex_index) vertex:u32,@builtin(instance_index) instance:u32)->ShadowOut {
     let k=cluster_corner(vertex,instance);let v=k.vertex;
-    var out=shared_shadow(v.position,v.rest,k.instance.material,k.instance);
+    var out:ShadowOut;
+    out.clip=globals.shadow_projection*vec4<f32>(beam_vertex(k.instance,v.position,k.beam,k.code).world,1.);
+    out.rest=v.rest;out.material=k.instance.material;
     out.image_share=k.shadow_share;
     if !k.valid {out.clip=vec4<f32>(0.0,0.0,-2.0,1.0);}
     return out;

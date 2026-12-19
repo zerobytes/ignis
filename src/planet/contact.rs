@@ -27,7 +27,7 @@ pub(crate) struct Frame {
     pub origin: [f32; 4],
     pub params: [f32; 4],
     pub boundary: [[f32; 4]; 32],
-    pub bends: [[f32; 4]; 24],
+    pub bends: crate::botany::contact::wood::Palette,
     pub pixels: Arc<Vec<[i8; 4]>>,
     pub walker: Arc<Vec<Vertex>>,
 }
@@ -125,6 +125,9 @@ impl State {
             "yielding_spans": self.wood.yielding,
             "loaded_spans": self.wood.loaded,
             "wood_deflection_meters": self.wood.peak,
+            "wind_deflection_meters": self.wood.wind_peak,
+            "bending_axes": self.wood.curved,
+            "posed_trees":self.wood.palette.addresses.len(),
             "wood_hits": self.wood_hits,
             "settings": self.settings,
             "capsules": self.parts.len(),
@@ -153,7 +156,7 @@ impl State {
         let receiving = self.field.is_some() || collides;
         Frame {
             boundary,
-            bends: self.wood.influences(),
+            bends: self.wood.palette.clone(),
             origin: self
                 .field
                 .as_ref()
@@ -192,7 +195,6 @@ impl State {
             return;
         }
         let rotation = old.rotation_to(new).as_quat();
-        self.wood.step(rotation, -travel);
         if let Some(field) = &mut self.field {
             field.recenter(rotation, -travel);
         }

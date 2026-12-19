@@ -27,7 +27,6 @@ struct Globals {
     plant_air:array<vec4<f32>,512>,
     contact:array<vec4<f32>,2>,
     contact_body:array<vec4<f32>,32>,
-    branch_bends:array<vec4<f32>,24>,
 };
 @group(0) @binding(0) var<uniform> globals: Globals;
 @group(0) @binding(1) var shadow_map: texture_depth_2d;
@@ -1899,7 +1898,7 @@ fn plant_spring(root:vec2<f32>,speed:f32,hz:f32)->f32{
 // wind rises, so the force grows like v|v| in a breeze and ever more slowly
 // in a gale (planet::environment::PLANT_DRAG_KNEE). A storm's gusts then
 // sway a leaning crown around its lean, not from side to side.
-const PLANT_DRAG_KNEE:f32=400.0;
+const PLANT_DRAG_KNEE:f32=1200.0;
 fn plant_yield(drag:f32)->f32{return drag*PLANT_DRAG_KNEE/(PLANT_DRAG_KNEE+abs(drag));}
 // A render point's place in the world, along the render axes: a render
 // frame that travels with the eye moves every render point each step, but
@@ -1968,7 +1967,12 @@ fn plant_far_calm(root:vec3<f32>)->f32{
 // which a storm's push over a short stem reaches, and the plant vanishes.
 fn plant_saturate(x:f32)->f32{return tanh(min(x,9.0));}
 // Most a stem point leaves its rest, as a share of its height plus reach.
-const PLANT_MAX_BEND:f32=0.12;
+const PLANT_MAX_BEND:f32=0.52;
+// The projected area of the upper crown dominates the response in a gale.
+// Keep the original breeze response and retain headroom for stronger gusts.
+fn plant_exposure(pressure:f32)->f32 {
+    return 1.0+1.2*smoothstep(60.,470.,pressure);
+}
 // Wind speed (m/s) past which leaves flutter no wider.
 const PLANT_FLUTTER_SPEED:f32=8.0;
 // World wind on a plant that opts in through its material (PlantWind, set
@@ -2012,7 +2016,7 @@ fn plant_sway(i: StaticInstance, p: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
     let trunk=drag.spring*(w1.x*soft*pow(h,powers.x));
     let limb=w0.w*t*6.2831853+phase+dot(placed.xz,vec2<f32>(0.9,0.5));
     let bend=w1.y*soft*pow(r,powers.y)*force;
-    let push=trunk+dir*bend*(1.0+0.35*branch*sin(limb));
+    let push=trunk*plant_exposure(length(drag.spring))+dir*bend*(1.0+0.20*branch*sin(limb));
     // Wood stiffens as it bends: the deflection saturates at a share of the
     // stem's length, so a storm leans a crown hard without melting it.
     let limit=PLANT_MAX_BEND*(h+r)+1e-4;
@@ -2035,7 +2039,7 @@ fn plant_sway(i: StaticInstance, p: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
         let pocket=0.5+0.3*sin(dot(q,vec3<f32>(1.7,0.9,-1.3))+tt*2.3)+0.2*sin(dot(q,vec3<f32>(-2.9,1.3,2.1))+tt*3.7);
         let across=sin(dot(q,vec3<f32>(1.2,-1.4,0.7))+tt*1.9);
         let up=sin(dot(q,vec3<f32>(-0.8,1.9,1.1))+tt*2.1);
-        let wide=branch*w2.z*min(bend,PLANT_MAX_BEND*r+0.02);
+        let wide=branch*w2.z*min(bend,0.12*r+0.02);
         moved+=wide*vec3<f32>(dir.x*pocket-dir.y*0.3*across,0.2*up,dir.y*pocket+dir.x*0.3*across);
     }
     return moved;
@@ -2144,21 +2148,6 @@ fn plant_boundary(start:vec3<f32>,end:vec3<f32>)->vec3<f32>{
     }
     return result;
 }
-// A local blend carries the axis response to adjacent wood and attached
-// needles of this placement. Do not add the same push once per segment.
-fn branch_push(root:vec3<f32>,world:vec3<f32>,fallback:vec3<f32>)->vec3<f32>{
-    var total=0.;
-    var offset=vec3<f32>(0.);
-    for(var k=0u;k<24u;k+=3u){
-        let p=globals.branch_bends[k];
-        if p.w==0. {break;}
-        if distance(root,globals.branch_bends[k+2u].xyz)>0.03 {continue;}
-        let w=1.-smoothstep(0.12,1.05,distance(p.xyz,world));
-        total+=w;
-        offset+=globals.branch_bends[k+1u].xyz*w;
-    }
-    return mix(fallback,offset/max(total,1.),min(total,1.));
-}
 fn shared_world(i: StaticInstance, p: vec3<f32>) -> vec3<f32> {
     let world=(mat4x4<f32>(i.x, i.y, i.z, i.translation) * vec4<f32>(p,1.0)).xyz;
     let moved=plant_sway(i,p,world);
@@ -2171,11 +2160,46 @@ fn shared_world(i: StaticInstance, p: vec3<f32>) -> vec3<f32> {
             let reach=length(p.xz-base.xz)*length(i.y.xyz);
             let flex=smoothstep(0.40,1.10,reach)*smoothstep(0.0,0.25,(p.y-base.y)*length(i.y.xyz));
             let field_load=plant_contact(moved,fast).xyz*gain;
-            let push=branch_push(i.translation.xyz,world,field_load);
-            return plant_boundary(world,moved+push*flex);
+            return plant_boundary(world,moved+field_load*flex);
         }
     }
     return moved;
+}
+// Generated wood and shoots share a binding in the source tree, including
+// shadow geometry. A pose is an affine rotation about the sampled section.
+@group(0) @binding(19) var beam_frames:texture_2d<f32>;
+struct BeamVertex {world:vec3<f32>, rotation:vec4<f32>};
+fn beam_rotate(q:vec4<f32>,p:vec3<f32>)->vec3<f32>{
+    let t=2.0*cross(q.xyz,p);
+    return p+q.w*t+cross(q.xyz,t);
+}
+fn beam_fetch(j:u32,component:u32)->vec4<f32>{
+    return textureLoad(beam_frames,vec2<i32>(i32((j%512u)*2u+component),i32(j/512u)),0);
+}
+fn beam_vertex(i:StaticInstance,p:vec3<f32>,base:u32,code:u32)->BeamVertex{
+    var out:BeamVertex;
+    out.rotation=vec4<f32>(0.,0.,0.,1.);
+    if base==0u || code==0u {
+        out.world=shared_world(i,p);
+        return out;
+    }
+    let j=base+(code&1048575u)-2u;
+    let t=f32(code>>20u)/4095.;
+    let a=beam_fetch(j,0u);let b=beam_fetch(j+1u,0u);
+    let u=beam_fetch(j,1u);let v=beam_fetch(j+1u,1u);
+    let local=mix(beam_rotate(a,p)+u.xyz,beam_rotate(b,p)+v.xyz,t);
+    let rot=normalize(mix(a,select(-b,b,dot(a,b)>=0.),t));
+    let weight=u.w;
+    out.rotation=normalize(mix(out.rotation,select(-rot,rot,rot.w>=0.),weight));
+    let m=mat3x3<f32>(i.x.xyz,i.y.xyz,i.z.xyz);
+    let rest=i.translation.xyz+m*p;
+    var moved=i.translation.xyz+m*local;
+    if weight<1. {moved=mix(plant_sway(i,p,rest),moved,weight);}
+    if globals.contact[1].y>0. && (u32(materials.items[i.material].wind2.w)&255u)>0u{
+        moved=plant_boundary(rest,moved);
+    }
+    out.world=moved;
+    return out;
 }
 @vertex fn vs_shared(@location(0) position: vec3<f32>, @location(1) normal: vec3<f32>, @location(2) color: vec3<f32>,
     @location(3) rest: vec3<f32>, @location(4) material: u32, @location(5) weights: vec3<f32>, i: StaticInstance) -> VertexOut {

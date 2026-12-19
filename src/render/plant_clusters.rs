@@ -87,6 +87,7 @@ enum Origin {
 type PartSource<'a> = Option<(
     &'a crate::meshes::Asset,
     &'a crate::horizon_lod::clusters::Dag,
+    Option<&'a crate::botany::contact::wood::Tree>,
 )>;
 struct Lists {
     list: wgpu::Buffer,
@@ -409,7 +410,7 @@ impl State {
                                         .filter(|a| crate::distant::digest(a) == s.hash)
                                 })
                                 .filter(|a| a.shading == crate::meshes::Shading::Smooth)
-                                .map(|a| (a, &*c.dag))
+                                .map(|a| (a, &*c.dag, p.rig.as_deref()))
                         })
                         .collect()
                 })
@@ -443,7 +444,7 @@ impl State {
                             .asset(id)
                             .ok()
                             .filter(|a| Arc::ptr_eq(&a.geometry, g))
-                            .map(|a| (a, dag))
+                            .map(|a| (a, dag, None))
                     })]
                 })
                 .collect();
@@ -494,13 +495,13 @@ impl State {
             let mut list = vec![];
             for &entry in p {
                 let part = entry
-                    .filter(|(a, dag)| {
+                    .filter(|(a, dag, _)| {
                         dag.triangles
                             .iter()
                             .flatten()
                             .all(|v| (*v as usize) < a.geometry.positions.len())
                     })
-                    .and_then(|(a, dag)| {
+                    .and_then(|(a, dag, rig)| {
                         let g = &a.geometry;
                         let weights = crate::mesh_projection::weights(g).ok()?;
                         let mut normals = vec![glam::Vec3::ZERO; g.positions.len()];
@@ -534,6 +535,13 @@ impl State {
                                 ],
                             }
                         }));
+                        // Append one binding per original vertex. All cluster
+                        // levels reference the same rest vertex and joint.
+                        let binding=if let Some(tree)=rig{
+                            let address=refs_list.len() as u32;
+                            refs_list.extend(g.positions.iter().map(|p|tree.bind((*p).into())));
+                            address
+                        }else{0};
                         let start = clusters.len() as u32;
                         let finite = |e: f32| if e.is_finite() { e } else { f32::MAX };
                         let mut local: Vec<u32> = Vec::with_capacity(384);
@@ -575,7 +583,7 @@ impl State {
                                 first,
                                 count: k.count,
                                 vertices: refs,
-                                pad: [0; 3],
+                                pad: [binding,base,0],
                             });
                         }
                         stats.parts += 1;
@@ -675,7 +683,7 @@ impl State {
                         material + part.map_or(0, |part| part.material),
                         u32::from(part.is_some_and(|part| part.flat)),
                         p.pack[2],
-                        0,
+                        p.pack[3],
                     ]
                 },
             })

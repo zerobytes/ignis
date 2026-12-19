@@ -158,18 +158,41 @@ Each axis accumulates the cantilever compliance integral
 `∫ (L − x)² / (E I) dx` along its tapered sections. For a round section
 `I = π r⁴ / 4`. Developmental stiffness scales Young’s modulus. The
 translation compliance at the parent insertion also moves the child.
-The reduced mass uses 0.236 times the integrated mass up to the load,
+The reduced mass uses 0.236 times the integrated mass of the axis,
 using organ density and section area. Uniform scale multiplies mass by
 its cube and divides compliance by the scale.
 
-A unit source has a reference push of 180 N per local contact. This is a
-gameplay calibration. If the available deflection covers the controller
-half-width plus the section radius, that span can bend clear. Otherwise
-its displaced capsule participates in the terrain and wood sweep. The
-controller's requested direction contributes to pressure before the sweep,
-so a resisted step still loads the branch. A critically damped spring
-tracks the load at a rate derived from stiffness and mass, adjusted by
-`recovery` and bounded to 6–90 per second. The local travel limit is 65 cm.
+### Bending from the graft to the tip
+
+The plant solves the centreline in its own frame before the controller
+moves. A unit emitter can apply up to 180 N. If the available deflection
+covers the controller half-width plus the section radius, that section
+can yield. Otherwise its bent capsule participates in the sweep. The
+requested motion still applies pressure when the sweep stops the player.
+
+For a transverse force `F` at arc length `a`, the bending moment at
+`s` is `F max(a − s, 0)`. A distributed transverse load `q` adds
+`q (L − s)² / 2`. The solver integrates `dθ = M ds / (E I)` over the
+taper. It rotates each rest segment through its midpoint orientation
+and carries the end orientation into the next segment. This preserves
+segment lengths. Outboard of the hand the point load adds no more
+curvature. That part of the rod follows the new tangent.
+
+For example, a 2 m branch tapering from 5 cm to 1 cm diameter has
+625 times as much section inertia at the base as at the tip. Pushing
+halfway along it loads the first metre. Pushing at its tip also loads the
+thin outer metre and doubles the moment at the base for the same force.
+The graft inherits its parent’s translation and rotation. A strong trunk
+therefore behaves approximately as a clamp. The dominant contact on each
+axis transfers to the support at its insertion. This reduction avoids
+counting a hand more times on a more finely sampled branch.
+
+Separate critically damped modes track pressure and wind. Their rates
+derive from compliance and mass. The contact rate includes `recovery`
+and is bounded to 7–90 per second, the wind rate to 1.5–24. Cumulative
+rotation soft-limits to 1.08 radians per root axis and 1.4 per branch.
+These are gameplay parameters. The model omits fracture, plasticity,
+torsional modes and multiple simultaneous point loads on one axis.
 
 Inspect the latest step under `inspect_planet_runtime.plant_contact`.
 
@@ -179,7 +202,10 @@ Inspect the latest step under `inspect_planet_runtime.plant_contact`.
 | `wood_hits` | Sweep contacts, possibly several on the same branch |
 | `yielding_spans` | Candidates flexible enough to clear the controller |
 | `loaded_spans` | Actual span loads, independent of the generic lattice |
-| `wood_deflection_meters` | Largest local spring offset including recovery |
+| `wood_deflection_meters` | Largest tip displacement from pressure relative to the wind-only pose |
+| `wind_deflection_meters` | Largest section displacement in the wind-only pose |
+| `bending_axes` | Axes carrying pressure or recovering from it |
+| `posed_trees` | Placements in the local joint buffer |
 
 ## Wind and the body boundary
 
@@ -191,13 +217,28 @@ capsule. Two further projection passes handle overlapping joints. A small
 margin allows for interpolation between vertices. Passive bodies use the
 same projection without allocating a pressure lattice.
 
-The renderer blends up to eight spatially distinct branch loads per frame
-onto nearby vertices of their placement, including attached foliage.
-The controller uses the generated axes and their mechanical offsets.
-Wind remains a visual deformation and cannot push the controller through
-the physics solver. Coarse triangles can still span a joint between
-constrained vertices. The model requires a botanical recipe and its wood
-asset in a landmark resource. An imported mesh alone has no wood axes.
+A nearby tree samples the world wind at its placement. Its trunk
+carries the projected crown area and each branch carries a band of
+foliage along its length. The load follows the horizontal wind and
+grows with speed squared, with streamlining above a pressure scale of
+1,200 m²/s². Pressure is applied to the wind-bent shaft. The controller
+and the renderer read the resulting pose. Wind can change which
+sections block motion. It does not impart an impulse to the player.
+
+The near wood hierarchy and foliage copies bind once to their nearest
+rest sections using the template index. Each leaf copy rides the same
+insertion for all its vertices and both crossed cards. The camera and
+shadow shaders interpolate joint transforms. This geometric binding can
+choose the wrong axis where branches cross. Coarse triangles can still
+span a joint between constrained vertices.
+
+The local budget is 262,144 joint transforms (8 MiB of GPU texture).
+Placements nearest the crown edge have priority. A three-metre transition
+blends back to the material wind model outside the crown. Other geometry
+and distant images use the generated trunk and limb bending powers with
+a bounded strong-wind response. The detailed path requires a recipe
+and matching plant package with clustered wood and instanced foliage.
+Unbound geometry retains the local contact field.
 
 ## Response and cost
 
@@ -217,10 +258,9 @@ takes 300 KiB per renderer and carries both spring modes. Idle
 sessions retain the texture binding and skip field uploads. The vertex stage
 checks proximity before sampling. Grass samples near the foot and higher up
 the stem. Its bend increases with height from a fixed root, redirecting the
-wind bend under load. Branch geometry samples the field after wind sway.
+wind bend under load. Unbound branch geometry samples the field after wind sway.
 Both camera and shadow passes read the same field. Branch contact bypasses
 the static shadow cache to keep moving casters current.
 
-Flexible deformation is local to the surface player. It does not solve each
-branch joint, break stems or persist tracks. The mannequin approximates a walking body.
+Detailed contact is local to the surface player. Tracks expire in memory. The mannequin approximates a walking body.
 Arbitrary skinned avatars and multiple actors are outside this adapter.
