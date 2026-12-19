@@ -23,14 +23,13 @@ jobs:
           toolchain: 1.97.1
           components: clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-      # No automated tests until the engine is far more complete (CLAUDE.md).
-      - run: cargo clippy --locked --no-default-features --all-targets -- -D warnings
+      # Legacy test targets depend on example assets outside the source release.
+      - run: cargo clippy --locked --no-default-features --lib --bins -- -D warnings
       - name: Build the public entry point
         run: cargo build --locked --no-default-features --bin ignis
-      - name: Inspect the included scene without a GPU or a window
+      - name: Inspect the built-in room without a GPU or a window
         run: >-
           ./target/debug/ignis --root "$GITHUB_WORKSPACE"
-          --scene examples/stealth-lab.scene.json
           --command '{"command":{"op":"inspect"}}' > /tmp/ignis-inspection.json
       - name: Check the inspection reply
         run: python3 -c 'import json; r=json.load(open("/tmp/ignis-inspection.json")); assert isinstance(r.get("scene"), dict) and r.get("tick") == 0, "unexpected inspection reply"'
