@@ -164,19 +164,21 @@ its cube and divides compliance by the scale.
 
 ### Bending from the graft to the tip
 
-The plant solves the centreline in its own frame before the controller
-moves. A unit emitter can apply up to 180 N. The plant finds the closest
-points of each nearby wind-bent shaft and the player's articulated
-capsules. The controller skin also supplies pressure so that a stopped
-player can still push. Contact loads act perpendicular to the shaft and
-keep their side during sustained contact. Each tick the plant measures
-the displacement at the application point and adjusts the force to
-reduce the remaining gap, within the emitter's limit.
+The plant first computes the wind-only centreline. Contact rotations
+persist per loaded section and relax toward zero at 4–18 per second,
+depending on mass, compliance and recovery. The solver reapplies those
+rotations over the current wind pose before looking for penetration.
+An articulated player loads the plant through its individual capsules.
+A box player uses the controller envelope.
 
-The bent shaft participates in the controller sweep. The articulated
-player can use the gaps between limbs once both section ends have moved
-over 3.5 cm from pressure and the segment clears all predicted body
-capsules by 1.5 cm. A box player always sweeps against the bent geometry.
+Up to four alternating passes correct the deepest overlap per candidate
+section against the predicted body. Each normal correction uses the sum
+of squared transverse lever arms weighted by `ds / EI` through the grafts.
+The solver refits the supporting chain before the next contact. A unit
+emitter supplies a nominal 180 N limit per correction. This is a local
+geometric approximation with bounded rotations, not a global force balance.
+An articulated player can clear a flexible shaft if it misses every
+predicted capsule by at least 5 mm. Stiff wood stays in the controller sweep.
 
 For a transverse force `F` at arc length `a`, the bending moment at
 `s` is `F max(a − s, 0)`. A distributed transverse load `q` adds
@@ -191,12 +193,9 @@ For example, a 2 m branch tapering from 5 cm to 1 cm diameter has
 halfway along it loads the first metre. Pushing at its tip also loads the
 thin outer metre and doubles the moment at the base for the same force.
 The graft inherits its parent’s translation and rotation. A strong trunk
-therefore behaves approximately as a clamp. The dominant contact on each
-axis transfers to the support at its insertion. This reduction avoids
-counting a hand more times on a more finely sampled branch.
+therefore behaves approximately as a clamp. Multiple sections of the same axis can carry
+contact simultaneously.
 
-The critically damped contact mode uses compliance, mass and `recovery`.
-Its rate is bounded to 32–90 per second on loading and 7–90 on release.
 The [wind response](wind.md#trees-in-strong-wind) uses the natural
 frequency to interpolate between fast and slow pressure histories.
 As a safeguard for vanishing radii, wind alone can add at most one
@@ -205,7 +204,7 @@ section length. This lets fine tips unwind as the airflow dies away.
 Each new turn uses the tangent after the parent rotation. Cumulative
 rotation soft-limits to 1.08 radians per root axis and 1.4 per branch.
 These are gameplay parameters. The model omits fracture, plasticity,
-torsional modes and multiple simultaneous point loads on one axis.
+torsional modes and exact continuous collision detection.
 
 Inspect the latest step under `inspect_planet_runtime.plant_contact`.
 
@@ -225,8 +224,8 @@ Inspect the latest step under `inspect_planet_runtime.plant_contact`.
 
 The surface and shadow vertex passes combine wind, flutter, branch pressure
 and spring recovery before enforcing the solid boundary. Grass sweeps from
-the blade base, with the root pinned. Wood and foliage sweep from their
-rest vertices. A crossing slides along a supporting plane of the box or
+the blade base, with the root pinned. Unbound wood and foliage sweep from their
+rest vertices. Bound geometry only projects residual overlap after the rod solve. A crossing slides along a supporting plane of the box or
 capsule. Two further projection passes handle overlapping joints. A small
 margin allows for interpolation between vertices. Passive bodies use the
 same projection without allocating a pressure lattice.
@@ -258,7 +257,7 @@ Unbound geometry retains the local contact field.
 
 The 60 Hz body lattice uses actual displacement after character collision.
 The stride follows horizontal distance. The direction of each contact
-combines the outward surface normal and motion of the body part. Two damped
+combines the outward surface normal and motion of the body part. Overlapping capsules blend by squared amplitude. Two damped
 springs per sample respond to contact, then relax toward zero. Each
 receiver mixes them with its generated weight. Turning the emitter off
 lets the wake settle and releases the lattice once it is at rest. The

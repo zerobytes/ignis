@@ -16,56 +16,11 @@ pub(super) struct Axis {
     pub compliance: f32,
 }
 
-#[derive(Default, Clone, Copy)]
-struct Load {
-    at: f32,
-    force: Vec3,
-    // Direct contacts retain the application point in the wind-only pose.
-    contact: Option<Contact>,
-}
-#[derive(Clone, Copy)]
-struct Contact {
-    span: usize,
-    t: f32,
-    before: Vec3,
-    target: Vec3,
-}
-impl Load {
-    // A single hand covers several samples. Do not multiply its force by
-    // tessellation density or by the number of shoots touching the hand.
-    fn include(&mut self, other: Self) {
-        if other.force.length_squared() > self.force.length_squared() {
-            *self = other;
-        }
-    }
-}
-#[derive(Default, Clone, Copy)]
-struct Spring {
-    value: Vec3,
-    velocity: Vec3,
-}
-impl Spring {
-    fn advance(&mut self, target: Vec3, omega: f32) {
-        // Exact step for a critically damped mode under a constant load.
-        let dt = crate::model::FIXED_DT;
-        let delta = self.value - target;
-        let slope = self.velocity + omega * delta;
-        let decay = (-omega * dt).exp();
-        self.value = target + (delta + dt * slope) * decay;
-        self.velocity = (self.velocity - dt * omega * slope) * decay;
-        if self.value.length_squared() + 0.01 * self.velocity.length_squared() < 1e-15 {
-            *self = Self::default();
-        }
-    }
-}
-#[derive(Default, Clone, Copy)]
+#[derive(Default, Clone)]
 struct Mode {
     wind: Vec3,
-    side: Vec3,
-    correction: f32,
-    pressure: Spring,
-    load: Load,
-    at: f32,
+    // Additional rotations in tree space, one per section of a loaded axis.
+    bends: Vec<Vec3>,
 }
 #[derive(Default)]
 struct Placement {
@@ -103,7 +58,7 @@ pub struct Motion {
     placements: HashMap<String, Placement>,
     pub palette: Palette,
     frames: Vec<Frame>,
-    offsets: Vec<f32>,
+    unloaded: Vec<Frame>,
     pub contact_peak: f32,
     pub yielding: usize,
     pub loaded: usize,
@@ -121,7 +76,7 @@ impl Motion {
         Arc::make_mut(&mut self.palette.joints).clear();
         self.palette.addresses.clear();
         self.frames.clear();
-        self.offsets.clear();
+
         self.contact_peak = 0.;
         for p in self.placements.values_mut() {
             p.seen = false;
@@ -137,9 +92,6 @@ impl Motion {
     }
     pub(super) fn at(&self, index: usize, p: Vec3) -> Vec3 {
         self.frames[index].point(p)
-    }
-    pub(super) fn displaced(&self, j: usize, scale: f32) -> bool {
-        self.offsets[j].min(self.offsets[j + 1]) * scale > 0.035
     }
     pub(super) fn solve(
         &mut self,
@@ -162,7 +114,6 @@ impl Motion {
         let drag = crate::botany::wind::drag(air);
         let mut wind = false;
         for (axis, mode) in tree.axes.iter().zip(modes.iter_mut()) {
-            mode.load = Load::default();
             let omega = (axis.compliance * axis.mass).max(1e-6).sqrt().recip() / scale;
             let fast = ((omega / std::f32::consts::TAU - 0.25) / 0.55).clamp(0., 1.);
             if first {
@@ -173,10 +124,10 @@ impl Motion {
             wind |= mode.wind.length_squared() > 1e-8;
         }
         self.frames.resize(base + tree.joints, Frame::default());
-        self.offsets.resize(base + tree.joints, 0.);
+
         let frames = &mut self.frames[base..];
         if wind {
-            tree.pose(modes, frames, false);
+            tree.wind_pose(modes, frames);
             // Wind moves the contact point too. The rest BVH cannot reject
             // an axis swept into the body by a gust.
             nearby.clear();
@@ -192,106 +143,126 @@ impl Motion {
                 }
             }
         }
-        let flex = tree.profile.wood_flex;
-        if body.strength * flex > 0. {
-            for &i in nearby.iter() {
-                let s = &tree.spans[i as usize];
-                let a = origin + q * (frames[s.joint].point(s.a) * scale);
-                let b = origin + q * (frames[s.joint + 1].point(s.b) * scale);
-                let compliance = s.compliance * flex / scale;
-                let capacity = body.strength * PUSH_NEWTONS * compliance;
-                if capacity < 1e-5 {
-                    continue;
-                }
-                let mode = &mut modes[s.axis];
-                let (t, push) = body.load(a, b, s.radius * scale, q * mode.side);
-                if push == Vec3::ZERO {
-                    continue;
-                }
-                let at = s.start + t * s.length;
-                let target = q.conjugate() * push;
-                let distance = (target.length() + mode.correction).clamp(0., capacity);
-                let force =
-                    target.normalize_or_zero() * (distance * flex / (compliance * scale * scale));
-                mode.load.include(Load {
-                    at,
-                    force,
-                    contact: Some(Contact {
-                        span: i as usize,
-                        t,
-                        before: frames[s.joint]
-                            .point(s.a)
-                            .lerp(frames[s.joint + 1].point(s.b), t),
-                        target,
-                    }),
-                });
-                self.loaded += 1;
-            }
-            // Transfer the reaction to each supporting branch at the graft.
-            for (i, axis) in tree.axes.iter().enumerate().rev() {
-                if let Some(parent) = axis.parent {
-                    let force = modes[i].load.force;
-                    modes[parent].load.include(Load {
-                        at: tree.axes[parent].length * axis.insertion,
-                        force,
-                        contact: None,
-                    });
-                }
-            }
-        }
-        let mut pressed = false;
-        for (mode, axis) in modes.iter_mut().zip(&tree.axes) {
-            if let Some(c) = mode.load.contact {
-                mode.side = c.target.normalize_or_zero();
-            } else {
-                mode.side = Vec3::ZERO;
-                mode.correction = 0.;
-            }
-            if mode.load.force != Vec3::ZERO {
-                mode.at = mode.load.at;
+        let force = body.strength * PUSH_NEWTONS * tree.profile.wood_flex / scale.powi(2);
+        let mut active = false;
+        for (axis, mode) in tree.axes.iter().zip(modes.iter_mut()) {
+            if mode.bends.is_empty() {
+                continue;
             }
             let omega = (axis.compliance * axis.mass).max(1e-6).sqrt().recip() / scale;
-            mode.pressure.advance(
-                mode.load.force,
-                (omega * (0.5 + tree.profile.recovery)).clamp(
-                    if mode.load.force == Vec3::ZERO {
-                        7.
-                    } else {
-                        32.
-                    },
-                    90.,
-                ),
-            );
-            if mode.pressure.value != Vec3::ZERO {
-                self.curved += 1;
-                pressed = true;
+            let rate = (omega * (0.5 + tree.profile.recovery)).clamp(4., 18.);
+            let release = 1. - (-rate * crate::model::FIXED_DT).exp();
+            for bend in &mut mode.bends {
+                *bend *= 1. - release;
+            }
+            if mode.bends.iter().any(|b| b.length_squared() > 1e-12) {
+                active = true;
+            } else {
+                mode.bends.clear();
             }
         }
-        if pressed {
-            // Keep the unloaded positions to measure actual clearance,
-            // including motion inherited from the supporting branches.
-            let before = frames.to_vec();
-            tree.pose(modes, frames, true);
-            for s in &tree.spans {
-                let j = s.joint;
-                let d = before[j + 1].point(s.b).distance(frames[j + 1].point(s.b));
-                self.offsets[base + j + 1] = d;
-                self.peak = self.peak.max(scale * d);
+        if active || (force > 0. && !nearby.is_empty()) {
+            self.unloaded.clear();
+            self.unloaded.extend_from_slice(frames);
+            let rest = &self.unloaded;
+            if active {
+                tree.apply_bends(modes, rest, frames);
+                // A returning branch can approach even when its unloaded
+                // counterpart is outside the broad phase.
+                let center = q.conjugate() * (body.center - origin) / scale;
+                let bound = (body.half.length() + body.margin.max(0.2)) / scale;
+                nearby.clear();
+                for (i, s) in tree.spans.iter().enumerate() {
+                    let a = frames[s.joint].point(s.a);
+                    let b = frames[s.joint + 1].point(s.b);
+                    if center.distance_squared((a + b) * 0.5)
+                        < (bound + s.radius + 0.5 * s.length).powi(2)
+                    {
+                        nearby.push(i as u32);
+                    }
+                }
             }
-            for mode in modes.iter_mut() {
-                if let Some(c) = mode.load.contact {
-                    let s = &tree.spans[c.span];
-                    let after = frames[s.joint]
-                        .point(s.a)
-                        .lerp(frames[s.joint + 1].point(s.b), c.t);
-                    let moved = (after - c.before) * scale;
-                    self.contact_peak = self.contact_peak.max(moved.length());
-                    // Linear compliance overestimates travel at large angles.
-                    // Close the remaining gap over subsequent physics ticks,
-                    // without exceeding the emitter force or winding up.
-                    let error = c.target.length() - moved.dot(mode.side);
-                    mode.correction =
-                        (mode.correction + 0.18 * error).clamp(0., 2. * c.target.length());
+            // Contacts act on the current deformed shaft. Refit only the
+            // chain of supports after each correction. Reversing traversal
+            // prevents a fixed preference for the first or last section.
+            let mut touched = Vec::new();
+            if force > 0. {
+                for pass in 0..4 {
+                    let mut changed = false;
+                    for k in 0..nearby.len() {
+                        let i = nearby[if pass % 2 == 0 {
+                            k
+                        } else {
+                            nearby.len() - 1 - k
+                        }] as usize;
+                        let s = &tree.spans[i];
+                        let world = |p: Vec3| origin + q * (p * scale);
+                        let a = world(frames[s.joint].point(s.a));
+                        let b = world(frames[s.joint + 1].point(s.b));
+                        let (t, push) = body.load(a, b, s.radius * scale);
+                        if push == Vec3::ZERO {
+                            continue;
+                        }
+                        let point = q.conjugate() * (a.lerp(b, t) - origin) / scale;
+                        if tree.project(
+                            modes,
+                            frames,
+                            i,
+                            t,
+                            point,
+                            q.conjugate() * push / scale,
+                            force,
+                        ) {
+                            changed = true;
+                            touched.push((i, t));
+                            tree.refit(s.axis, modes, rest, frames);
+                        }
+                    }
+                    if !changed {
+                        break;
+                    }
+                    // Refresh only candidate chains between iterations.
+                    if pass < 3 {
+                        let mut last = None;
+                        for &i in nearby.iter() {
+                            let id = tree.spans[i as usize].axis;
+                            if last != Some(id) {
+                                tree.refit(id, modes, rest, frames);
+                                last = Some(id);
+                            }
+                        }
+                    }
+                }
+                if !touched.is_empty() {
+                    tree.apply_bends(modes, rest, frames);
+                }
+            }
+            touched.sort_unstable_by_key(|v| v.0);
+            touched.dedup_by_key(|v| v.0);
+            self.loaded += touched.len();
+            for (i, t) in touched {
+                let s = &tree.spans[i];
+                let at = |f: &[Frame]| f[s.joint].point(s.a).lerp(f[s.joint + 1].point(s.b), t);
+                self.contact_peak = self.contact_peak.max(scale * at(rest).distance(at(frames)));
+            }
+            let curved = modes.iter().filter(|m| !m.bends.is_empty()).count();
+            self.curved += curved;
+            if active || curved > 0 {
+                // Include branches carried into the controller by a parent.
+                nearby.clear();
+                let center = q.conjugate() * (body.center - origin) / scale;
+                let bound = (body.half.length() + body.margin.max(0.2)) / scale;
+                for (i, s) in tree.spans.iter().enumerate() {
+                    let a = frames[s.joint].point(s.a);
+                    let b = frames[s.joint + 1].point(s.b);
+                    self.peak = self
+                        .peak
+                        .max(scale * b.distance(rest[s.joint + 1].point(s.b)));
+                    if center.distance_squared((a + b) * 0.5)
+                        < (bound + s.radius + 0.5 * s.length).powi(2)
+                    {
+                        nearby.push(i as u32);
+                    }
                 }
             }
         }
@@ -310,7 +281,7 @@ impl Motion {
 }
 
 impl Tree {
-    fn pose(&self, modes: &[Mode], frames: &mut [Frame], contact: bool) {
+    fn wind_pose(&self, modes: &[Mode], frames: &mut [Frame]) {
         for (axis, mode) in self.axes.iter().zip(modes) {
             let graft = axis.parent.map_or_else(Frame::default, |p| {
                 let parent = &self.axes[p];
@@ -354,12 +325,6 @@ impl Tree {
                 if curvature > wind_curvature {
                     moment *= wind_curvature / curvature;
                 }
-                if contact && s.start < mode.at {
-                    let remaining = mode.at - s.start;
-                    let loaded = remaining.min(s.length);
-                    moment +=
-                        mode.pressure.value * ((remaining - 0.5 * loaded) * loaded / s.length);
-                }
                 let turn = tangent.cross(moment) * (s.length * s.inverse_ei);
                 // Smooth finite-rotation limit. Integrating the tangent at the
                 // midpoint preserves each segment's length even at large angles.
@@ -382,6 +347,124 @@ impl Tree {
                     translation: point - rotation * s.b,
                 };
             }
+        }
+    }
+}
+
+impl Tree {
+    // Linearized normal displacement per unit force is the sum of
+    // |lever x normal|² ds/EI over all supporting sections. Solve for
+    // the missing displacement only, preserving other contacts' bends.
+    fn project(
+        &self,
+        modes: &mut [Mode],
+        frames: &[Frame],
+        index: usize,
+        t: f32,
+        point: Vec3,
+        push: Vec3,
+        force: f32,
+    ) -> bool {
+        let normal = push.normalize_or_zero();
+        let mut compliance = 0.;
+        for pass in 0..2 {
+            let mut id = self.spans[index].axis;
+            let mut end = index;
+            let mut fraction = t;
+            let load = if pass == 0 {
+                0.
+            } else {
+                0.85 * push.length() / compliance
+            };
+            loop {
+                let axis = &self.axes[id];
+                for k in axis.spans.start..=end {
+                    let s = &self.spans[k];
+                    let u = if k == end { fraction } else { 1. };
+                    let a = frames[s.joint].point(s.a);
+                    let b = frames[s.joint + 1].point(s.b);
+                    let arm = point - a.lerp(b, 0.5 * u);
+                    let tangent = (b - a).normalize_or_zero();
+                    let torque = arm.cross(normal);
+                    let gradient = torque - tangent * torque.dot(tangent);
+                    let weight = u * s.length * s.inverse_ei;
+                    if pass == 0 {
+                        compliance += gradient.length_squared() * weight;
+                    } else {
+                        let mode = &mut modes[id];
+                        mode.bends.resize(axis.spans.len(), Vec3::ZERO);
+                        let bend = &mut mode.bends[k - axis.spans.start];
+                        let response = gradient * weight;
+                        // Bound total curvature even with many overlapping
+                        // capsules. A weak emitter cannot fold stiff wood.
+                        let limit = (1.5 * s.length / axis.length).min(force * response.length());
+                        let next = *bend + response * load.min(force);
+                        if next.length_squared() > bend.length_squared() {
+                            *bend = next.clamp_length_max(limit.max(bend.length()));
+                        } else {
+                            *bend = next;
+                        }
+                    }
+                }
+                let Some(parent) = axis.parent else {
+                    break;
+                };
+                let support = &self.axes[parent];
+                let x = axis.insertion * support.spans.len() as f32;
+                let slot = (x as usize).min(support.spans.len() - 1);
+                fraction = x - slot as f32;
+                end = support.spans.start + slot;
+                id = parent;
+            }
+            if compliance * force < 1e-6 {
+                return false;
+            }
+        }
+        true
+    }
+
+    fn refit(&self, id: usize, modes: &[Mode], rest: &[Frame], frames: &mut [Frame]) {
+        if let Some(parent) = self.axes[id].parent {
+            self.refit(parent, modes, rest, frames);
+        }
+        self.bend_axis(id, modes, rest, frames);
+    }
+    fn apply_bends(&self, modes: &[Mode], rest: &[Frame], frames: &mut [Frame]) {
+        for id in 0..self.axes.len() {
+            self.bend_axis(id, modes, rest, frames);
+        }
+    }
+    fn bend_axis(&self, id: usize, modes: &[Mode], rest: &[Frame], frames: &mut [Frame]) {
+        let axis = &self.axes[id];
+        let bends = &modes[id].bends;
+        let start = self.spans[axis.spans.start].joint;
+        let graft = axis.parent.map_or(rest[start], |parent| {
+            let support = &self.axes[parent];
+            let x = axis.insertion * support.spans.len() as f32;
+            let slot = (x as usize).min(support.spans.len() - 1);
+            let j = self.spans[support.spans.start + slot].joint;
+            frames[j].mix(frames[j + 1], x - slot as f32)
+        });
+        if bends.is_empty()
+            && graft.rotation == rest[start].rotation
+            && graft.translation == rest[start].translation
+        {
+            return;
+        }
+        frames[start] = graft;
+        let mut point = graft.point(axis.base);
+        let mut delta = graft.rotation * rest[start].rotation.conjugate();
+        for (k, s) in self.spans[axis.spans.clone()].iter().enumerate() {
+            let j = s.joint;
+            let edge = rest[j + 1].point(s.b) - rest[j].point(s.a);
+            let half = Quat::from_scaled_axis(bends.get(k).copied().unwrap_or_default() * 0.5);
+            point += half * (delta * edge);
+            delta = (half * half * delta).normalize();
+            let rotation = delta * rest[j + 1].rotation;
+            frames[j + 1] = Frame {
+                rotation,
+                translation: point - rotation * s.b,
+            };
         }
     }
 }

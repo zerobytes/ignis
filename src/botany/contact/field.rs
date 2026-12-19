@@ -1,5 +1,5 @@
 //! Local mechanical response in metres. Independent of cameras, planet anchors
-//! and the actor type. Each tick accumulates the strongest contact per cell.
+//! and the actor type. Each tick blends overlapping contacts per cell.
 //! Two damped responses let plants share samples while recovering at different rates.
 use crate::contact_force::{Sample, Shape};
 use glam::{IVec3, Quat, Vec3};
@@ -25,6 +25,7 @@ struct Node {
     modes: [Spring; 2],
     target: Vec3,
     load: f32,
+    weight: f32,
 }
 
 pub struct Field {
@@ -123,6 +124,7 @@ impl Field {
             }
             node.target = Vec3::ZERO;
             node.load = 0.;
+            node.weight = 0.;
         }
     }
     /// Sample the response for a generated organ in the local frame.
@@ -216,15 +218,22 @@ impl Field {
                     let load = t * t * (3. - 2. * t);
                     let node = &mut self.nodes[index(cell)];
                     let amplitude = (0.45 + 0.17 * drag.length()) * load * strength;
-                    if load == 0. || amplitude * amplitude <= node.target.length_squared() {
+                    if amplitude <= 0. {
                         continue;
                     }
                     let outward = radial
                         .try_normalize()
                         .unwrap_or_else(|| velocity.try_normalize().unwrap_or(Vec3::NEG_Z));
                     let direction = (outward + drag - Vec3::Y * 0.18).normalize_or_zero();
-                    node.target = direction * amplitude.min(0.65);
-                    node.load = load;
+                    // Blend overlapping limbs continuously without doubling
+                    // pressure when several capsules cover the same joint.
+                    let weight = amplitude * amplitude;
+                    node.weight += weight;
+                    node.target = node.target.lerp(
+                        direction * amplitude.min(0.65),
+                        weight / node.weight.max(f32::MIN_POSITIVE),
+                    );
+                    node.load = node.load.max(load);
                 }
             }
         }

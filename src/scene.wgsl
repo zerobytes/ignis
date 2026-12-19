@@ -2268,7 +2268,8 @@ fn beam_vertex(i:StaticInstance,p:vec3<f32>,base:u32,code:u32)->BeamVertex{
     var moved=i.translation.xyz+m*local;
     if weight<1. {moved=mix(plant_sway(i,p,rest),moved,weight);}
     if globals.contact[1].y>0. && (u32(materials.items[i.material].wind2.w)&255u)>0u{
-        moved=plant_boundary(rest,moved);
+        // Bound joints already resolve the path. Project residual overlap only.
+        moved=plant_boundary(moved,moved);
     }
     out.world=moved;
     return out;
