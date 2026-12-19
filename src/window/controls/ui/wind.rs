@@ -12,6 +12,63 @@ fn wind_command(target: Target, duration_seconds: f64) -> Command {
 }
 
 impl Panel {
+    fn mean_controls(&mut self, ui: &mut Ui, field: &mut Field, show_direction: bool) -> bool {
+        let mut speed = field.mean[0].hypot(field.mean[2]);
+        if speed > 0. {
+            self.heading = heading(field.mean);
+        }
+        let old = (speed, self.heading);
+        let speed_changed = row_with_scale(
+            ui,
+            "Velocidade média",
+            &mut speed,
+            0.0..=Field::max_horizontal_mps(self.heading),
+            0.0..=50.,
+            " m/s",
+            1,
+        );
+        let heading_changed =
+            show_direction && row(ui, "Direção", &mut self.heading, -180.0..=180., "°", 1);
+        if (speed_changed || heading_changed) && old != (speed, self.heading) {
+            steer_mean(field, self.heading, speed);
+            return true;
+        }
+        false
+    }
+
+    pub(super) fn quick_wind(
+        &mut self,
+        ui: &mut Ui,
+        game: &crate::engine::Engine,
+        commands: &mut Vec<Command>,
+    ) {
+        card(ui, |ui| {
+            section(ui, "Vento");
+            let mut field = game.wind_target().clone();
+            if self.mean_controls(ui, &mut field, false) && &field != game.wind_target() {
+                commands.push(wind_command(Target::Field { field }, 0.));
+            }
+            ui.horizontal(|ui| {
+                if ui.button("Calmo").clicked() {
+                    commands.push(wind_command(
+                        Target::Preset {
+                            preset: Preset::Calm,
+                            heading_degrees: self.heading,
+                        },
+                        0.,
+                    ));
+                }
+                if ui.button("Restaurar vento").clicked() {
+                    commands.push(wind_command(Target::Scene, 0.));
+                }
+            });
+            hint(
+                ui,
+                "A velocidade média mantém as rajadas. Calmo também as desliga.",
+            );
+        });
+    }
+
     pub(super) fn wind(
         &mut self,
         ui: &mut Ui,
@@ -19,11 +76,6 @@ impl Panel {
         commands: &mut Vec<Command>,
     ) {
         let mut field = game.wind_target().clone();
-        let mut speed = field.mean[0].hypot(field.mean[2]);
-        if speed > 1e-8 {
-            self.heading = heading(field.mean);
-        }
-        let old = (speed, self.heading);
         let mut edited = false;
         let (wind, now) = game.world_wind();
         let mean = wind.mean_at(now);
@@ -56,19 +108,7 @@ impl Panel {
                 });
             });
             ui.separator();
-            let speed_changed = row(
-                ui,
-                "Velocidade média",
-                &mut speed,
-                0.0..=Field::max_horizontal_mps(self.heading),
-                " m/s",
-                1,
-            );
-            let heading_changed = row(ui, "Direção", &mut self.heading, -180.0..=180., "°", 1);
-            if (speed_changed || heading_changed) && old != (speed, self.heading) {
-                edited = true;
-                steer_mean(&mut field, self.heading, speed);
-            }
+            edited |= self.mean_controls(ui, &mut field, true);
             hint(
                 ui,
                 "0° aponta para +X e 90° para +Z. Rajadas somam-se à média.",
@@ -102,21 +142,22 @@ impl Panel {
             }
         });
         card(ui, |ui| {
-            section(ui, "Campo de vento");
-            edited |= field_controls(ui, &mut field);
-            let mut arrows = game.debug_view.wind;
-            if ui
-                .checkbox(&mut arrows, "Exibir vetores de vento")
-                .changed()
-            {
-                commands.push(Command::SetDebugView {
-                    npc_vision: None,
-                    npc_hearing: None,
-                    noise_events: None,
-                    npc_routes: None,
-                    wind: Some(arrows),
-                });
-            }
+            ui.collapsing("Controles avançados", |ui| {
+                edited |= field_controls(ui, &mut field);
+                let mut arrows = game.debug_view.wind;
+                if ui
+                    .checkbox(&mut arrows, "Exibir vetores de vento")
+                    .changed()
+                {
+                    commands.push(Command::SetDebugView {
+                        npc_vision: None,
+                        npc_hearing: None,
+                        noise_events: None,
+                        npc_routes: None,
+                        wind: Some(arrows),
+                    });
+                }
+            });
         });
         // Continuous drags are instantaneous. Only a discrete preset starts a ramp.
         if edited && &field != game.wind_target() {

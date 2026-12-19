@@ -1,7 +1,12 @@
 use super::*;
 use crate::weather::{Control, Precipitation};
 
-pub(super) fn show(ui: &mut Ui, game: &crate::engine::Engine, commands: &mut Vec<Command>) {
+pub(super) fn show(
+    panel: &mut Panel,
+    ui: &mut Ui,
+    game: &crate::engine::Engine,
+    commands: &mut Vec<Command>,
+) {
     if !game.simulation.planet.as_ref().is_some_and(|w| {
         w.environment
             .as_ref()
@@ -94,7 +99,7 @@ pub(super) fn show(ui: &mut Ui, game: &crate::engine::Engine, commands: &mut Vec
             hint(
                 ui,
                 format!(
-                    "Chuva {:.0}%   ·   Neve {:.0}%   ·   Vento {:.1} m/s",
+                    "Chuva {:.0}%   ·   Neve {:.0}%   ·   Vento local {:.1} m/s",
                     (1. - snow) * 100.,
                     snow * 100.,
                     r.wind_m_s[0].hypot(r.wind_m_s[2])
@@ -164,6 +169,7 @@ pub(super) fn show(ui: &mut Ui, game: &crate::engine::Engine, commands: &mut Vec
             "A fase depende do ar e da altitude. Os atalhos ajustam a temperatura de referência.",
         );
     });
+    panel.quick_wind(ui, game, commands);
     card(ui, |ui| {
         section(ui, "Distribuição");
         ui.horizontal(|ui| {

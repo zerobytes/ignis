@@ -32,12 +32,18 @@ to game presentations. The controls never change the game's resolution.
   covers the visible range from 0 to 32 mm/h. The number accepts up to
   1000 mm/h. Above 32 mm/h use the particle budget to raise visual density.
   The sample count precedes camera clipping and distance fading.
+- **Clima → Vento** adjusts the same horizontal mean as the **Vento** tab.
+  Both speed sliders cover 0–50 m/s. For higher speeds, edit the number
+  directly. Changing the speed keeps the direction, vertical component,
+  gusts and turbulence. The local wind readout includes those variations.
+  In this shortcut, **Calmo** clears the base field immediately and
+  **Restaurar vento** restores the scene wind immediately.
 - **Vento** edits the [world wind](wind.md) used by the vegetation and the
   precipitation. Dragging an input directly retargets the live field. The
-  transition time applies to preset buttons and restoring the scene wind.
+  transition time applies to presets and restoring the wind on this tab.
   The mean excludes gusts, turbulence and local flow. Use Calmo to clear the
   whole base field. Existing local emitters retain their own lifetimes.
-  Expand the field controls to edit individual components, gusts, turbulence,
+  Expand **Controles avançados** to edit individual components, gusts, turbulence,
   jets and vortices. The compass points right along +X and down along +Z.
 - **Cena** exposes [vegetation contact](plant-contact.md), the articulated
   player, first and third person, field of view, pitch and follow distance.

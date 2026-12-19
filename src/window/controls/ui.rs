@@ -218,7 +218,7 @@ impl Panel {
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         match self.tab {
-                            Tab::Climate => climate::show(ui, game, &mut commands),
+                            Tab::Climate => climate::show(self, ui, game, &mut commands),
                             Tab::Wind => self.wind(ui, game, &mut commands),
                             Tab::Scene => scene::show(ui, game, &mut commands),
                         }
