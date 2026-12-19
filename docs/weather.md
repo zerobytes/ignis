@@ -13,6 +13,7 @@ object out for a dry view. Existing grass packages remain valid.
     "duration_s": 1800,
     "air_c": 13,
     "humidity": 0.94,
+    "humidity_haze_1km": 0.30,
     "intensity_mm_h": 24,
     "particles": 6600
   }
@@ -28,9 +29,94 @@ origin moves. Pausing freezes this clock. The view samples the same bounded
 distribution as a local site and uses scene depth to hide occluded drops.
 Orbital views omit the sprites.
 
+### Humidity and aerial perspective
+
+Surface views use the current relative humidity even when rain and snow are
+muted or outside their schedule. The atmospheric effect is uniform across
+the local view. It uses the scene's air colour and preserves its dry density.
+Without a surface weather record humidity adds no extinction.
+
+`humidity_haze_1km` sets the extra fraction of contrast lost at 1 km in
+saturated air. It defaults to 0.30, accepts 0–0.95 and can be set to zero
+to keep the original atmosphere at every humidity. This is a visual control.
+The loss at 1 km is `humidity_haze_1km × humidity³`. At distance `d` metres,
+the renderer multiplies the original transmission by `(1 − loss)^(d/1000)`.
+At 94% humidity the default adds approximately 0.3% loss at 10 m, 2.8% at
+100 m and 24.9% at 1 km. The camera range and terrain coverage stay fixed.
+
 This option controls presentation only. It has no water inventory, canopy
 storage, soil response, mist forcing or physical contacts. Local water
 accounting and the Earthwork document remain specific to the site below.
+
+## Weather lighting
+
+Surface and local Earthwork views estimate cloud cover from the scheduled
+liquid-equivalent precipitation rate. The default is
+`1 − exp(−intensity_mm_h / 24)`, about 63% cover at 24 mm/h. The rate
+is zero outside the event or when the event is disabled. The particle
+budget, wind speed and humidity do not set the cover. This estimate
+affects illumination and haze colour without drawing cloud geometry.
+
+The engine multiplies the scene's direct sunlight by
+`sunlight_gain × (1 − cloud_cover × cloud_opacity)`. Cloud opacity defaults
+to 0.8. The same cover and opacity blend the sky and horizon towards
+`cloud_color`. Low sunlight can warm the horizon through partial cover.
+The sky also tints outdoor diffuse lighting where the scene uses atmospheric
+ambient light. Scenes with an environment map retain their map lighting.
+Air and sky controls require an atmosphere.
+
+Use `Engine::weather_lighting()` to read the settings and
+`Engine::control_weather_lighting(Some(settings))` to replace them for the
+session. The live panel and MCP share these controls. To author defaults
+for a planet, put the settings object under `weather_lighting` in its
+version 3 environment, alongside `visual_precipitation`. Either is optional.
+Changing this lighting does not rebuild vegetation or change water budgets.
+
+Each MCP call below is independent. Omitted settings take engine defaults.
+Use the current `weather_lighting.settings` as the starting point to edit
+one field. Pass `null` as the whole settings value to restore the environment.
+
+```json
+{"op":"inspect_weather_lighting"}
+```
+
+```json
+{"op":"set_weather_lighting","settings":{
+  "cloud_cover":0.75, "cloud_opacity":0.60, "extra_fade_1km":0.15
+}}
+```
+
+```json
+{"op":"set_weather_lighting","settings":null}
+```
+
+All fractions and linear RGB components use 0–1. A null `cloud_cover`
+selects automatic cover. A value of zero holds clear lighting. The optional
+`extra_fade_1km` accepts 0–0.999 and defaults to zero. It multiplies the
+remaining contrast at 1 km by `1 − extra_fade_1km` after humidity, preserving
+the scene's minimum haze for distant terrain. The readout reports
+`density_per_km` as optical depth, so the total loss in uniform air is
+`1 − exp(−density_per_km)`.
+
+The readout also includes `source` (scene colours before overrides),
+`effective` (colours after cloud blending), `cloud_cover` and
+`direct_intensity`. Copy the six fields of `source` to `settings.colors`
+to customise the palette. For example, a stylised world could use the
+following settings with cloud blending turned off.
+
+```json
+{
+  "cloud_opacity": 0,
+  "colors": {
+    "air": [0.72, 0.18, 0.03],
+    "sky": [0.25, 0.06, 0.58],
+    "sunlight": [1, 0.40, 0.06],
+    "glow": [1, 0.65, 0.25],
+    "rain": [0.56, 0.27, 0.96],
+    "snow": [1, 0.77, 0.55]
+  }
+}
+```
 
 ## Local sites
 

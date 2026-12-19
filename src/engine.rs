@@ -837,6 +837,9 @@ pub enum Command {
     },
     /// Change the current surface event. Null restores the authored environment.
     SetPlanetPrecipitation { settings: Option<crate::weather::Control> },
+    /// Session-only lighting override. Null restores the environment.
+    SetWeatherLighting { settings: Option<crate::weather::Lighting> },
+    InspectWeatherLighting,
     LoadPlanetEnvironment { path: String },
     QueryPlanetPlacement {
         config: Box<crate::planet::runtime::Config>,
@@ -1306,6 +1309,7 @@ pub struct Engine {
     /// The plants' springs around the camera, carried from frame to frame
     /// whichever frame (editor, game, capture) is drawn.
     plant_air: std::sync::Mutex<crate::planet::environment::PlantAirState>,
+    weather_lighting: Option<crate::weather::Lighting>,
     /// The planet anchor render placements are measured from.
     render_reference: std::sync::Mutex<Option<crate::planet::residency::Anchor>>,
 }
@@ -1358,6 +1362,7 @@ impl Engine {
             runtime_inputs: Vec::new(),
             replaying_runtime: false,
             plant_air: Default::default(),
+            weather_lighting: None,
             render_reference: Default::default(),
         };
         for error in crate::massif::refresh_lods(&engine.scene, &mut engine.mesh_lods) {
@@ -1744,6 +1749,7 @@ impl Engine {
         self.replace(scene)
     }
     pub fn reset(&mut self) {
+        self.weather_lighting = None;
         self.inspection_flight = None;
         self.particle_preview = None;
         self.planet_view = None;
@@ -1984,14 +1990,43 @@ impl Engine {
     }
     /// Surface illumination and projection expressed in the resident anchor.
     pub(crate) fn surface_light(&self) -> Light {
+        self.resolve_weather_light().0
+    }
+    pub fn weather_lighting(&self) -> crate::weather::LightingReading {
+        self.resolve_weather_light().1
+    }
+    pub fn control_weather_lighting(&mut self, settings: Option<crate::weather::Lighting>) -> Result<()> {
+        if let Some(s) = settings {
+            s.validate()?;
+        }
+        self.weather_lighting = settings;
+        self.view_revision += 1;
+        Ok(())
+    }
+    fn resolve_weather_light(&self) -> (Light, crate::weather::LightingReading) {
         let mut light = self.scene.light.clone();
+        let now = self.simulation.tick as f64 / 60.;
+        let intensity;
+        let mut settings = self.weather_lighting;
         if let Some(world) = &self.simulation.planet {
+            settings = settings.or_else(|| world.environment.as_ref()?.config.weather_lighting);
+            intensity = self.planet_precipitation().filter(|p| p.settings.enabled)
+                .map_or(0., |p| p.settings.event.intensity_at(now));
             light.direction = world.local_light();
             if let Some(horizon) = world.horizon {
                 horizon.apply(&mut light);
             }
+            // Add to the authored or horizon-derived baseline once per view.
+            // The dry atmosphere remains the worst case for terrain coverage.
+            if let Some(air) = &mut light.atmosphere {
+                air.density = (air.density + world.humidity_extinction_per_m()).min(1.);
+            }
+        } else {
+            intensity = self.scene.earthwork.weather.as_ref()
+                .map_or(0., |w| w.precipitation().intensity_at(now));
         }
-        light
+        let reading = settings.unwrap_or_default().apply(&mut light, intensity as f32);
+        (light, reading)
     }
     pub(crate) fn surface_clip(&self) -> Option<crate::render::Clip> {
         let horizon = self.simulation.planet.as_ref()?.horizon?;
@@ -2056,6 +2091,7 @@ impl Engine {
         frame.meshes.planet_grass = None;
         frame.meshes.wind = None;
         frame.meshes.plant_wind = None;
+        frame.meshes.weather_sky = None;
         frame.meshes.contact = None;
         frame.suppress_diagnostic_grid = self.planet_active() || self.scene.earthwork.sites.iter().any(|s| s.landscape.is_some());
         if let Some(view) = self.planet_view.as_ref().filter(|v| v.render_ready()) {
@@ -2107,12 +2143,13 @@ impl Engine {
         // Rigid mechanics bodies turn with their bodies.
         let mechanics_document = self.simulation.mechanics_meshes(meshes);
         let meshes = mechanics_document.as_ref().unwrap_or(meshes);
+        let (light, lighting) = self.resolve_weather_light();
         if let Some(world) = &self.simulation.planet {
-            world.draw_precipitation(self.simulation.tick, lod_camera.position, &mut frame.particles);
+            world.draw_precipitation(&lighting.effective, self.simulation.tick, lod_camera.position, &mut frame.particles);
         } else if let Some(w) = &self.scene.earthwork.weather {
             for grid in &self.simulation.earthwork.grids {
                 crate::earthwork::weather::draw(
-                    grid, w, self.simulation.tick, lod_camera.position, &mut frame.particles,
+                    grid, w, &lighting.effective, self.simulation.tick, lod_camera.position, &mut frame.particles,
                 );
             }
         }
@@ -2196,7 +2233,10 @@ impl Engine {
         frame.mesh_lods = self.mesh_lods.clone();
         frame.mesh_lod_settings = self.mesh_lod_settings;
         frame.camera = lod_camera.clone();
-        frame.light = self.surface_light();
+        frame.light = light;
+        if lighting.settings.colors.is_some() || lighting.cloud_cover * lighting.settings.cloud_opacity > 0. {
+            frame.meshes.weather_sky = Some(lighting.effective.sky);
+        }
         if let Some(world) = &self.simulation.planet {
             frame.meshes.planet_grass = world
                 .grass
@@ -3527,6 +3567,13 @@ impl Engine {
                 return Err(invalid(
                     "Use the project service to prepare grass resources",
                 ));
+            }
+            Command::SetWeatherLighting { settings } => {
+                self.control_weather_lighting(settings)?;
+                return Ok(json!({"weather_lighting": self.weather_lighting()}));
+            }
+            Command::InspectWeatherLighting => {
+                return Ok(json!({"weather_lighting": self.weather_lighting()}));
             }
             Command::SetPlanetPrecipitation { settings } => {
                 self.control_planet_precipitation(settings)?;

@@ -1,6 +1,7 @@
 //! Always read current gameplay values. Outside a gesture the panel retains
 //! only interface preferences, never a second editable copy of the scene.
 mod climate;
+mod lighting;
 mod scene;
 mod wind;
 use crate::{engine::Command, service::Service};

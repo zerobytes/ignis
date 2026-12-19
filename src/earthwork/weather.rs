@@ -96,6 +96,7 @@ impl Weather {
             start_s: self.start_s,
             air_c: self.air_c,
             humidity: self.humidity,
+            humidity_haze_1km: 0.,
             reference_y_m: self.reference_y_m,
             cooling_c_per_km: self.cooling_c_per_km,
             fall_height_m: self.fall_height_m,
@@ -468,6 +469,7 @@ pub(crate) fn step(
 pub(crate) fn draw(
     g: &Grid,
     w: &Weather,
+    colors: &weather::Palette,
     tick: u64,
     eye: [f32; 3],
     frame: &mut crate::particles::Frame,
@@ -482,7 +484,7 @@ pub(crate) fn draw(
         drift: s.drift,
         altitude: 0.,
     };
-    weather::draw(&event, motion, tick, eye, frame, |x, z, p| {
+    weather::draw(&event, colors, motion, tick, eye, frame, |x, z, p| {
         let c = g.column_at(x as f32, z as f32)?;
         let ground = (g.origin.y + g.columns[c].height) as f64;
         let solid = p < event.solid(event.air(ground));

@@ -89,6 +89,7 @@ struct Globals {
     plant_air: [[f32; 4]; PLANT_AIR_VEC4S],
     contact: [[f32; 4]; 2],
     contact_body: [[f32; 4]; 32],
+    weather_sky: [f32; 4],
 }
 
 #[cfg(test)]
@@ -2222,6 +2223,7 @@ impl Renderer {
                 }),
                 contact: scene.meshes.contact.as_ref().map_or([[0.; 4]; 2], |c| [c.origin, c.params]),
                 contact_body: scene.meshes.contact.as_ref().map_or([[0.; 4]; 32], |c| c.boundary),
+                weather_sky: scene.meshes.weather_sky.map_or([0.; 4], |[r,g,b]| [r,g,b,1.]),
                 plant_wind: scene.meshes.plant_wind.as_ref().map_or([[0.; 4]; 4], |a| a.head),
                 plant_air: scene.meshes.plant_wind.as_ref().map_or([[0.; 4]; PLANT_AIR_VEC4S], |a| {
                     let mut out = [[0.; 4]; PLANT_AIR_VEC4S];

@@ -1684,6 +1684,7 @@ pub struct Frame {
     pub(crate) dynamic_material_assets: std::collections::BTreeSet<String>,
     /// Explicit finite planetary presentation; zero/absent retains legacy coverage.
     pub(crate) horizon_distance: Option<f32>,
+    pub(crate) weather_sky: Option<[f32; 3]>,
     pub(crate) planet_grass: Option<crate::planet::grass::Frame>,
     /// The world wind this frame samples into the shared GPU grid.
     pub(crate) wind: Option<crate::wind::grid::Source>,
@@ -2190,6 +2191,7 @@ impl Frame {
         consumed: impl Iterator<Item = &'a str> + Clone,
     ) {
         self.horizon_distance = None;
+        self.weather_sky = None;
         self.planet_grass = None;
         self.plant_wind = None;
         self.contact = None;
@@ -3037,6 +3039,7 @@ impl Frame {
         self.wind.clone_from(&input.wind);
         self.hair_wind.clone_from(&input.hair_wind);
         self.horizon_distance=input.horizon_distance;
+        self.weather_sky = input.weather_sky;
     }
     pub(crate) fn set_botanical_instances(&mut self,document:&Document,templates:&[crate::distant::selection::Draw],input:&Frame)->Result<()> {
         self.follow_frame(input);

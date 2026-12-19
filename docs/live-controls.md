@@ -32,6 +32,23 @@ to game presentations. The controls never change the game's resolution.
   covers the visible range from 0 to 32 mm/h. The number accepts up to
   1000 mm/h. Above 32 mm/h use the particle budget to raise visual density.
   The sample count precedes camera clipping and distance fading.
+- **Clima → Esmaecimento máximo a 1 km** sets the extra contrast loss at
+  100% relative humidity. The panel shows the current loss at 100 m and
+  1 km. Mute precipitation with **Ativa** to judge the air alone. Set the
+  maximum to zero to compare against the dry atmosphere without changing
+  the rain/snow mix. See [humidity and aerial perspective](weather.md#humidity-and-aerial-perspective).
+- **Clima → Luz e atmosfera** estimates cloud cover from the current
+  precipitation rate. Clear **Cobertura automática pela precipitação** to
+  hold a particular cover, even in dry weather. **Opacidade das nuvens**
+  controls how strongly the cover changes sunlight and atmospheric colour.
+  **Sol e densidade do ar** adjusts direct sunlight and adds haze independent
+  of humidity. The total at 1 km includes the scene's base density.
+- **Clima → Luz e atmosfera → Cores do clima** lets you tint the clouds.
+  Under **Personalizar paleta**, pick colours for horizon air, sky and
+  diffuse light, solar glow, direct sunlight, rain and snow. For precise
+  art direction set cloud opacity to zero. **Restaurar luz e cores** drops
+  the override and leaves precipitation and wind untouched. See the
+  [gameplay controls and environment settings](weather.md#weather-lighting).
 - **Clima → Vento** adjusts the same horizontal mean as the **Vento** tab.
   Both speed sliders cover 0–50 m/s. For higher speeds, edit the number
   directly. Changing the speed keeps the direction, vertical component,
@@ -69,14 +86,15 @@ the updated object via `engine_command`.
 
 ```json
 {"op":"set_planet_precipitation","settings":{"enabled":true,"event":{
-  "intensity_mm_h":24,"air_c":-6,"humidity":0.94,"particles":6600,
+  "intensity_mm_h":24,"air_c":-6,"humidity":0.94,"humidity_haze_1km":0.30,"particles":6600,
   "reference_y_m":0,"cooling_c_per_km":6.5,"fall_height_m":8,
   "start_s":0,"duration_s":86400
 }}}
 ```
 
 The response includes the settings, active state, local air temperature,
-snow fraction and last sampled wind in metres per second. Surface drift
+snow fraction, additional contrast loss at 1 km (`humidity_fade_1km`, as
+a fraction) and last sampled wind in metres per second. Surface drift
 continues across changes and pauses with the simulation. Motion samples
 wind every six ticks. Orbital views omit the visual sample.
 

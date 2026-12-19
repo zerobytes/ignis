@@ -3,6 +3,8 @@
 use crate::model::{Result, invalid};
 use glam::DVec3;
 use serde::{Deserialize, Serialize};
+mod lighting;
+pub use lighting::{Lighting, LightingReading, Palette};
 
 pub(crate) const STRIDE: u64 = 6;
 pub(crate) const BATCH_SECONDS: f64 = STRIDE as f64 / 60.;
@@ -15,6 +17,8 @@ pub struct Precipitation {
     pub start_s: f64,
     pub air_c: f64,
     pub humidity: f64,
+    /// Extra contrast loss over 1 km at saturated humidity in planetary surface views.
+    pub humidity_haze_1km: f64,
     pub reference_y_m: f64,
     pub cooling_c_per_km: f64,
     pub fall_height_m: f64,
@@ -29,6 +33,7 @@ impl Default for Precipitation {
             start_s: 0.,
             air_c: 12.,
             humidity: 0.85,
+            humidity_haze_1km: 0.30,
             reference_y_m: 0.,
             cooling_c_per_km: 6.5,
             fall_height_m: 8.,
@@ -40,6 +45,7 @@ impl Default for Precipitation {
 impl Precipitation {
     pub const AIR_C: std::ops::RangeInclusive<f64> = -100.0..=100.;
     pub const HUMIDITY: std::ops::RangeInclusive<f64> = 0.0..=1.;
+    pub const HUMIDITY_HAZE_1KM: std::ops::RangeInclusive<f64> = 0.0..=0.95;
     pub const INTENSITY_MM_H: std::ops::RangeInclusive<f64> = 0.0..=1000.;
     pub const START_S: std::ops::RangeInclusive<f64> = 0.0..=86400.;
     pub const DURATION_S: std::ops::RangeInclusive<f64> = 0.01..=86400.;
@@ -59,6 +65,7 @@ impl Precipitation {
     pub(crate) fn validate(&self) -> Result<()> {
         if !Self::AIR_C.contains(&self.air_c)
             || !Self::HUMIDITY.contains(&self.humidity)
+            || !Self::HUMIDITY_HAZE_1KM.contains(&self.humidity_haze_1km)
             || !Self::INTENSITY_MM_H.contains(&self.intensity_mm_h)
             || !Self::START_S.contains(&self.start_s)
             || !Self::DURATION_S.contains(&self.duration_s)
@@ -78,16 +85,32 @@ impl Precipitation {
         self.air_c - (elevation - self.reference_y_m) * self.cooling_c_per_km * 0.001
     }
 
+    /// Artistic response weighted towards high humidity. Convert the loss
+    /// at 1 km to additive extinction for the existing exponential air path.
+    pub fn humidity_extinction_per_m(&self) -> f64 {
+        let loss = self.humidity_haze_1km * self.humidity.powi(3);
+        -(-loss).ln_1p() / 1000.
+    }
+
+    pub fn humidity_fade(&self, distance_m: f64) -> f64 {
+        -(-self.humidity_extinction_per_m() * distance_m.max(0.)).exp_m1()
+    }
+
     // Authoring approximation. Dry air widens the range in which snow survives.
     pub(crate) fn solid(&self, air: f64) -> f64 {
         ((1. + (1. - self.humidity) * 2. - air) * 0.5).clamp(0., 1.)
     }
 
     pub(crate) fn active(&self, t: f64) -> bool {
-        t >= self.start_s
-            && t < self.start_s + self.duration_s
-            && self.particles != 0
-            && self.intensity_mm_h > 0.
+        self.particles != 0 && self.intensity_at(t) > 0.
+    }
+
+    pub(crate) fn intensity_at(&self, t: f64) -> f64 {
+        if t >= self.start_s && t < self.start_s + self.duration_s {
+            self.intensity_mm_h
+        } else {
+            0.
+        }
     }
 }
 
@@ -108,6 +131,7 @@ pub struct Reading {
     pub active: bool,
     pub local_air_c: f64,
     pub snow_fraction: f64,
+    pub humidity_fade_1km: f64,
     pub wind_m_s: [f64; 3],
 }
 
@@ -138,6 +162,7 @@ pub(crate) struct Motion {
 /// distribution keeps drops stationary relative to the ground when panning.
 pub(crate) fn draw(
     w: &Precipitation,
+    colors: &Palette,
     motion: Motion,
     tick: u64,
     eye: [f32; 3],
@@ -185,9 +210,9 @@ pub(crate) fn draw(
             position: pos.as_vec3().to_array(),
             velocity: [wind.x as f32, -speed as f32, wind.z as f32],
             color: if solid {
-                [1., 1., 1., 0.86 * fade]
+                glam::Vec3::from(colors.snow).extend(0.86 * fade).to_array()
             } else {
-                [0.65, 0.83, 1., 0.38 * fade]
+                glam::Vec3::from(colors.rain).extend(0.38 * fade).to_array()
             },
             size: if solid {
                 0.032 + 0.033 * r as f32

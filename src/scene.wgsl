@@ -27,6 +27,7 @@ struct Globals {
     plant_air:array<vec4<f32>,512>,
     contact:array<vec4<f32>,2>,
     contact_body:array<vec4<f32>,32>,
+    weather_sky:vec4<f32>,
 };
 @group(0) @binding(0) var<uniform> globals: Globals;
 @group(0) @binding(1) var shadow_map: texture_depth_2d;
@@ -242,7 +243,8 @@ fn sky_openness(world:vec3<f32>,up:vec3<f32>)->f32{
 fn outdoor_ambient(world:vec3<f32>,normal:vec3<f32>)->vec3<f32>{
     if globals.atmosphere.w<=0.0 || globals.environment.x>0.0 {return vec3<f32>(1.0);}
     let up=ambient_up();
-    let sky=globals.atmosphere.xyz/max(dot(globals.atmosphere.xyz,vec3<f32>(0.2126,0.7152,0.0722)),0.05);
+    let sky_color=select(globals.atmosphere.xyz,globals.weather_sky.xyz,globals.weather_sky.w>0.);
+    let sky=sky_color/max(dot(sky_color,vec3<f32>(0.2126,0.7152,0.0722)),0.05);
     let ground=vec3<f32>(1.12,1.0,0.78);
     let facing=dot(normal,up)*0.5+0.5;
     let open=sky_openness(world,up);
@@ -1701,7 +1703,13 @@ fn atmosphere_color(direction: vec3<f32>) -> vec3<f32> {
     let a2 = alignment * alignment;
     let a4 = a2 * a2;
     let weight = clamp(a4 * a4 * globals.atmosphere_sun.w * globals.environment.z, 0.0, 1.0);
-    return mix(globals.atmosphere.xyz, globals.atmosphere_sun.xyz, weight);
+    // The sky shades both distant surfaces and their background along the
+    // same ray. Keep the horizon at the colour of the intervening air.
+    var air=globals.atmosphere.xyz;
+    if globals.weather_sky.w>0. && globals.atmosphere_sky.w==0. {
+        air=mix(air,globals.weather_sky.xyz,smoothstep(0.,0.7,dot(direction,ambient_up())));
+    }
+    return mix(air, globals.atmosphere_sun.xyz, weight);
 }
 struct AtmosphereOut {
     @builtin(position) clip: vec4<f32>,

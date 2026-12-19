@@ -12,6 +12,7 @@ pub(super) fn show(
             .as_ref()
             .is_some_and(|e| e.config.wind.is_some())
     }) {
+        lighting::show(ui, game, commands);
         ui.label("Abra uma superfície planetária com vento para controlar a precipitação.");
         return;
     }
@@ -142,6 +143,28 @@ pub(super) fn show(
         ) {
             event.humidity = humidity / 100.;
         }
+        let mut haze = event.humidity_haze_1km * 100.;
+        if row(
+            ui,
+            "Esmaecimento máximo a 1 km",
+            &mut haze,
+            0. ..=Precipitation::HUMIDITY_HAZE_1KM.end() * 100.,
+            " %",
+            1,
+        ) {
+            event.humidity_haze_1km = haze / 100.;
+        }
+        hint(ui, "O máximo vale a 100% de umidade, mesmo sem chuva.");
+        if reading.is_some() || *event != original.event {
+            hint(
+                ui,
+                format!(
+                    "Perda extra de contraste agora · {:.1}% a 100 m · {:.1}% a 1 km",
+                    event.humidity_fade(100.) * 100.,
+                    event.humidity_fade(1000.) * 100.
+                ),
+            );
+        }
         ui.horizontal_wrapped(|ui| {
             for (label, temp) in [("Chuva", 12.), ("Neve", -6.)] {
                 if ui.button(label).clicked() {
@@ -169,6 +192,7 @@ pub(super) fn show(
             "A fase depende do ar e da altitude. Os atalhos ajustam a temperatura de referência.",
         );
     });
+    lighting::show(ui, game, commands);
     panel.quick_wind(ui, game, commands);
     card(ui, |ui| {
         section(ui, "Distribuição");
@@ -252,6 +276,9 @@ pub(super) fn show(
         });
     });
     hint(ui, "Precipitação visual. Sem acúmulo no terreno.");
+    if restore {
+        commands.push(Command::SetWeatherLighting { settings: None });
+    }
     if restore || original != settings {
         commands.push(Command::SetPlanetPrecipitation {
             settings: (!restore).then_some(settings),

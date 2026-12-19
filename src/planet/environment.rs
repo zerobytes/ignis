@@ -27,6 +27,8 @@ pub struct Config {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub visual_precipitation: Option<crate::weather::Precipitation>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weather_lighting: Option<crate::weather::Lighting>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prepared_groundcover: Option<String>,
     /// Version 2: ecological populations grown from template props.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -267,6 +269,12 @@ impl State {
             return Err(invalid(
                 "Environment requires version 3 (version 1 without wind or populations), at most 8 populations, 16 landmark resources and 64 population templates",
             ));
+        }
+        if let Some(lighting) = config.weather_lighting {
+            if config.version != VERSION {
+                return Err(invalid("Weather lighting requires a version 3 environment"));
+            }
+            lighting.validate()?;
         }
         if let Some(event) = &config.visual_precipitation {
             if config.version != VERSION || config.wind.is_none() {

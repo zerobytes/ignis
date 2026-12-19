@@ -44,6 +44,13 @@ impl World {
         Ok(())
     }
 
+    /// Humidity describes the air even between showers or with particles muted.
+    pub(crate) fn humidity_extinction_per_m(&self) -> f32 {
+        self.precipitation.as_ref().map_or(0., |state| {
+            state.settings.event.humidity_extinction_per_m() as f32
+        })
+    }
+
     pub(crate) fn precipitation_at(&self, tick: u64) -> Option<weather::Reading> {
         let state = self.precipitation.as_ref()?;
         let settings = state.settings;
@@ -54,6 +61,7 @@ impl World {
             active: settings.enabled && event.active(tick as f64 / 60.),
             local_air_c,
             snow_fraction: event.solid(local_air_c),
+            humidity_fade_1km: event.humidity_fade(1000.),
             wind_m_s: state.motion.wind.to_array(),
         })
     }
@@ -91,6 +99,7 @@ impl World {
 
     pub(crate) fn draw_precipitation(
         &self,
+        colors: &weather::Palette,
         tick: u64,
         eye: [f32; 3],
         frame: &mut particles::Frame,
@@ -107,7 +116,7 @@ impl World {
         let fraction = event.solid(event.air(motion.altitude));
         // The existing sprite depth test clips against the visible planetary
         // terrain and trees. No per-drop terrain queries or physical deposition.
-        weather::draw(event, motion, tick, eye, frame, |_, _, p| {
+        weather::draw(event, colors, motion, tick, eye, frame, |_, _, p| {
             Some((p < fraction, None))
         });
     }
