@@ -41,14 +41,26 @@ to game presentations. The controls never change the game's resolution.
   precipitation rate. Clear **Cobertura automática pela precipitação** to
   hold a particular cover, even in dry weather. **Opacidade das nuvens**
   controls how strongly the cover changes sunlight and atmospheric colour.
-  **Sol e densidade do ar** adjusts direct sunlight and adds haze independent
-  of humidity. The total at 1 km includes the scene's base density.
+  **Sol e densidade do ar** adjusts direct sunlight and the extra storm
+  haze. The total at 1 km includes base density, humidity and extra haze.
+  Editing opacity, cloud colour or extra haze fixes just that value.
+  Check its automatic control to follow the weather again.
+- **Clima → Luz e atmosfera → Resposta do clima** shows the current
+  wet and storm weights and the sustained wind speed. Set the input
+  thresholds and target values here. For the default storm, try 32 mm/h
+  of liquid rain at 94% humidity and at least 24 m/s mean wind.
 - **Clima → Luz e atmosfera → Cores do clima** lets you tint the clouds.
   Under **Personalizar paleta**, pick colours for horizon air, sky and
   diffuse light, solar glow, direct sunlight, rain and snow. For precise
   art direction set cloud opacity to zero. **Restaurar luz e cores** drops
   the override and leaves precipitation and wind untouched. See the
   [gameplay controls and environment settings](weather.md#weather-lighting).
+- **Clima → Profundidade da chuva** controls focus distance, near blur
+  and the share of samples allocated to the denser volume. **Alcance e
+  transparência** adjusts visibility range, base opacity, the near limit
+  of the dense volume and five relative opacity values. Increasing focus
+  also raises the range if needed. **Restaurar profundidade** restores
+  just these parameters. The budget stays in **Distribuição**.
 - **Clima → Vento** adjusts the same horizontal mean as the **Vento** tab.
   Both speed sliders cover 0–50 m/s. For higher speeds, edit the number
   directly. Changing the speed keeps the direction, vertical component,
@@ -92,7 +104,8 @@ the updated object via `engine_command`.
 }}}
 ```
 
-The response includes the settings, active state, local air temperature,
+The response includes the settings, active state, number of candidates
+before clipping (`sample_count`), local air temperature,
 snow fraction, additional contrast loss at 1 km (`humidity_fade_1km`, as
 a fraction) and last sampled wind in metres per second. Surface drift
 continues across changes and pauses with the simulation. Motion samples

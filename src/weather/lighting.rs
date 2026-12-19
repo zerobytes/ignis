@@ -1,5 +1,6 @@
 //! Weather changes the light incident on a scene. The palette is independent
 //! of relative humidity and all values here are linear RGB.
+use super::{Conditions, RainDepth, Response};
 use crate::model::{Light, Result, invalid};
 use glam::Vec3;
 use schemars::JsonSchema;
@@ -38,10 +39,12 @@ impl Palette {
 #[serde(default, deny_unknown_fields)]
 pub struct Lighting {
     pub cloud_cover: Option<f32>,
-    pub cloud_opacity: f32,
-    pub cloud_color: Color,
+    pub cloud_opacity: Option<f32>,
+    pub cloud_color: Option<Color>,
+    pub response: Response,
+    pub rain_depth: RainDepth,
     pub sunlight_gain: f32,
-    pub extra_fade_1km: f32,
+    pub extra_fade_1km: Option<f32>,
     pub colors: Option<Palette>,
 }
 
@@ -49,10 +52,12 @@ impl Default for Lighting {
     fn default() -> Self {
         Self {
             cloud_cover: None,
-            cloud_opacity: 0.8,
-            cloud_color: [0.48, 0.52, 0.58],
+            cloud_opacity: None,
+            cloud_color: None,
+            response: Default::default(),
+            rain_depth: Default::default(),
             sunlight_gain: 1.,
-            extra_fade_1km: 0.,
+            extra_fade_1km: None,
             colors: None,
         }
     }
@@ -64,6 +69,12 @@ pub struct LightingReading {
     pub source: Palette,
     pub effective: Palette,
     pub cloud_cover: f32,
+    pub conditions: Conditions,
+    pub wet_weight: f32,
+    pub storm_weight: f32,
+    pub cloud_opacity: f32,
+    pub cloud_color: Color,
+    pub extra_fade_1km: f32,
     pub direct_intensity: f32,
     pub density_per_km: Option<f32>,
 }
@@ -72,11 +83,19 @@ impl Lighting {
     pub fn validate(&self) -> Result<()> {
         let unit = |v: f32| (0. ..=1.).contains(&v);
         let rgb = |c: Color| c.into_iter().all(unit);
+        if !self.response.valid() {
+            return Err(invalid(
+                "Invalid weather response. Use distinct ramp endpoints in the input domain and colours and opacity in 0..1",
+            ));
+        }
+        self.rain_depth.validate()?;
         if !self.cloud_cover.is_none_or(unit)
-            || !unit(self.cloud_opacity)
+            || !self.cloud_opacity.is_none_or(unit)
             || !unit(self.sunlight_gain)
-            || !(0. ..=0.999).contains(&self.extra_fade_1km)
-            || !rgb(self.cloud_color)
+            || !self
+                .extra_fade_1km
+                .is_none_or(|v| (0. ..=0.999).contains(&v))
+            || !self.cloud_color.is_none_or(rgb)
             || self.colors.is_some_and(|c| {
                 ![c.air, c.sky, c.sunlight, c.glow, c.rain, c.snow]
                     .into_iter()
@@ -90,14 +109,35 @@ impl Lighting {
         Ok(())
     }
 
-    pub(crate) fn apply(self, light: &mut Light, intensity_mm_h: f32) -> LightingReading {
+    pub(crate) fn apply(self, light: &mut Light, conditions: Conditions) -> LightingReading {
         let source = Palette::from_light(light);
         let mut colors = self.colors.unwrap_or(source);
         // A visual estimate, independent of the number of particles rendered.
-        let cover = self
-            .cloud_cover
-            .unwrap_or_else(|| -(-intensity_mm_h / 24.).exp_m1());
-        let obscured = cover * self.cloud_opacity;
+        let response = self.response;
+        let wet_weight = response.wet.weight(conditions);
+        let storm_weight = response.storm.weight(conditions);
+        let cover = self.cloud_cover.unwrap_or_else(|| {
+            response.cover_rule.map_or_else(
+                || {
+                    (-(-(conditions.rain_mm_h + conditions.snow_mm_h) / response.cover_scale_mm_h)
+                        .exp_m1())
+                    .clamp(0., 1.)
+                },
+                |rule| rule.weight(conditions),
+            )
+        });
+        let cloud_color = self.cloud_color.unwrap_or_else(|| {
+            Vec3::from(response.base_color)
+                .lerp(response.wet_color.into(), wet_weight)
+                .to_array()
+        });
+        let cloud_opacity = self.cloud_opacity.unwrap_or(
+            response.base_opacity + (response.wet_opacity - response.base_opacity) * wet_weight,
+        );
+        let extra_fade_1km = self
+            .extra_fade_1km
+            .unwrap_or(response.storm_fade_1km * storm_weight);
+        let obscured = cover * cloud_opacity;
         let transmission = 1. - obscured;
         if obscured > 0. {
             // Low sunlight leaking through a broken deck can still warm the air.
@@ -106,7 +146,7 @@ impl Lighting {
             let daylight =
                 (light.direct_intensity * self.sunlight_gain * elevation * 10.).clamp(0., 1.);
             let warmth = (1. - elevation).powi(2) * transmission * daylight;
-            let cloud = Vec3::from(self.cloud_color);
+            let cloud = Vec3::from(cloud_color);
             let lit_cloud = cloud.lerp(colors.glow.into(), warmth);
             colors.air = Vec3::from(colors.air).lerp(lit_cloud, obscured).to_array();
             colors.sky = Vec3::from(colors.sky).lerp(cloud, obscured).to_array();
@@ -121,13 +161,19 @@ impl Lighting {
             }
             // Extra extinction can only shorten the visible range. Preserve
             // the minimum density required by the resident terrain.
-            air.density = (air.density - (-self.extra_fade_1km).ln_1p() / 1000.).min(1.);
+            air.density = (air.density - (-extra_fade_1km).ln_1p() / 1000.).min(1.);
         }
         LightingReading {
             settings: self,
             source,
             effective: colors,
             cloud_cover: cover,
+            conditions,
+            wet_weight,
+            storm_weight,
+            cloud_opacity,
+            cloud_color,
+            extra_fade_1km,
             direct_intensity: light.direct_intensity,
             density_per_km: light.atmosphere.map(|a| a.density * 1000.),
         }

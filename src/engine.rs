@@ -2003,15 +2003,17 @@ impl Engine {
         self.view_revision += 1;
         Ok(())
     }
+    pub fn default_weather_lighting(&self) -> crate::weather::Lighting {
+        self.simulation.planet.as_ref().and_then(|world| world.environment.as_ref()?.config.weather_lighting).unwrap_or_default()
+    }
     fn resolve_weather_light(&self) -> (Light, crate::weather::LightingReading) {
         let mut light = self.scene.light.clone();
         let now = self.simulation.tick as f64 / 60.;
-        let intensity;
-        let mut settings = self.weather_lighting;
+        let event;
+        let settings = self.weather_lighting.unwrap_or_else(|| self.default_weather_lighting());
         if let Some(world) = &self.simulation.planet {
-            settings = settings.or_else(|| world.environment.as_ref()?.config.weather_lighting);
-            intensity = self.planet_precipitation().filter(|p| p.settings.enabled)
-                .map_or(0., |p| p.settings.event.intensity_at(now));
+            event = self.planet_precipitation()
+                .map(|p| (p.settings.event, p.settings.enabled, p.local_air_c));
             light.direction = world.local_light();
             if let Some(horizon) = world.horizon {
                 horizon.apply(&mut light);
@@ -2022,10 +2024,15 @@ impl Engine {
                 air.density = (air.density + world.humidity_extinction_per_m()).min(1.);
             }
         } else {
-            intensity = self.scene.earthwork.weather.as_ref()
-                .map_or(0., |w| w.precipitation().intensity_at(now));
+            event = self.scene.earthwork.weather.as_ref()
+                .map(|w| (w.precipitation(), true, w.air(now, w.reference_y_m)));
         }
-        let reading = settings.unwrap_or_default().apply(&mut light, intensity as f32);
+        // The sustained wind follows gameplay transitions without flicker from individual gusts.
+        let wind = self.simulation.wind.field.mean_at(now);
+        let conditions = crate::weather::Conditions::sample(
+            event, wind.x.hypot(wind.z) as f32, now, settings.response.transition_s,
+        );
+        let reading = settings.apply(&mut light, conditions);
         (light, reading)
     }
     pub(crate) fn surface_clip(&self) -> Option<crate::render::Clip> {
@@ -2145,11 +2152,11 @@ impl Engine {
         let meshes = mechanics_document.as_ref().unwrap_or(meshes);
         let (light, lighting) = self.resolve_weather_light();
         if let Some(world) = &self.simulation.planet {
-            world.draw_precipitation(&lighting.effective, self.simulation.tick, lod_camera.position, &mut frame.particles);
+            world.draw_precipitation(&lighting, self.simulation.tick, &lod_camera, &mut frame.particles);
         } else if let Some(w) = &self.scene.earthwork.weather {
             for grid in &self.simulation.earthwork.grids {
                 crate::earthwork::weather::draw(
-                    grid, w, &lighting.effective, self.simulation.tick, lod_camera.position, &mut frame.particles,
+                    grid, w, &lighting, self.simulation.tick, &lod_camera, &mut frame.particles,
                 );
             }
         }
@@ -2234,7 +2241,7 @@ impl Engine {
         frame.mesh_lod_settings = self.mesh_lod_settings;
         frame.camera = lod_camera.clone();
         frame.light = light;
-        if lighting.settings.colors.is_some() || lighting.cloud_cover * lighting.settings.cloud_opacity > 0. {
+        if lighting.settings.colors.is_some() || lighting.cloud_cover * lighting.cloud_opacity > 0. {
             frame.meshes.weather_sky = Some(lighting.effective.sky);
         }
         if let Some(world) = &self.simulation.planet {

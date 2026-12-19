@@ -56,9 +56,11 @@ impl World {
         let settings = state.settings;
         let event = settings.event;
         let local_air_c = event.air(self.anchor.pose.altitude_meters);
+        let active = settings.enabled && event.active(tick as f64 / 60.);
         Some(weather::Reading {
             settings,
-            active: settings.enabled && event.active(tick as f64 / 60.),
+            active,
+            sample_count: if active { event.sample_count() } else { 0 },
             local_air_c,
             snow_fraction: event.solid(local_air_c),
             humidity_fade_1km: event.humidity_fade(1000.),
@@ -99,9 +101,9 @@ impl World {
 
     pub(crate) fn draw_precipitation(
         &self,
-        colors: &weather::Palette,
+        lighting: &weather::LightingReading,
         tick: u64,
-        eye: [f32; 3],
+        camera: &crate::model::Camera,
         frame: &mut particles::Frame,
     ) {
         let Some(state) = &self.precipitation else {
@@ -116,7 +118,7 @@ impl World {
         let fraction = event.solid(event.air(motion.altitude));
         // The existing sprite depth test clips against the visible planetary
         // terrain and trees. No per-drop terrain queries or physical deposition.
-        weather::draw(event, colors, motion, tick, eye, frame, |_, _, p| {
+        weather::draw(event, lighting, motion, tick, camera, frame, |_, _, p| {
             Some((p < fraction, None))
         });
     }

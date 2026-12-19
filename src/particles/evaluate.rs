@@ -11,6 +11,7 @@ pub struct Sample {
     pub aspect: f32,
     pub softness: f32,
     pub align_velocity: bool,
+    pub rain_streak: bool,
     pub age: f32,
     pub material: u32,
 }
@@ -575,6 +576,7 @@ impl Frame {
                         aspect: e.aspect,
                         softness: e.softness,
                         align_velocity: e.align_velocity,
+                        rain_streak: false,
                         age: fraction,
                         material: slot,
                     });

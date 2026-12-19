@@ -39,7 +39,8 @@ Without a surface weather record humidity adds no extinction.
 `humidity_haze_1km` sets the extra fraction of contrast lost at 1 km in
 saturated air. It defaults to 0.30, accepts 0–0.95 and can be set to zero
 to keep the original atmosphere at every humidity. This is a visual control.
-The loss at 1 km is `humidity_haze_1km × humidity³`. At distance `d` metres,
+The loss at 1 km is `humidity_haze_1km × humidity^humidity_exponent`.
+The exponent defaults to 3 and accepts 0.1–16. At distance `d` metres,
 the renderer multiplies the original transmission by `(1 − loss)^(d/1000)`.
 At 94% humidity the default adds approximately 0.3% loss at 10 m, 2.8% at
 100 m and 24.9% at 1 km. The camera range and terrain coverage stay fixed.
@@ -54,16 +55,63 @@ Surface and local Earthwork views estimate cloud cover from the scheduled
 liquid-equivalent precipitation rate. The default is
 `1 − exp(−intensity_mm_h / 24)`, about 63% cover at 24 mm/h. The rate
 is zero outside the event or when the event is disabled. The particle
-budget, wind speed and humidity do not set the cover. This estimate
+budget, wind speed and humidity do not set the default cover. This estimate
 affects illumination and haze colour without drawing cloud geometry.
 
 The engine multiplies the scene's direct sunlight by
-`sunlight_gain × (1 − cloud_cover × cloud_opacity)`. Cloud opacity defaults
-to 0.8. The same cover and opacity blend the sky and horizon towards
+`sunlight_gain × (1 − cloud_cover × cloud_opacity)`. Cloud opacity rises
+from 0.80 to 0.87 in humid rain. The same cover and opacity blend the sky and horizon towards
 `cloud_color`. Low sunlight can warm the horizon through partial cover.
 The sky also tints outdoor diffuse lighting where the scene uses atmospheric
 ambient light. Scenes with an environment map retain their map lighting.
 Air and sky controls require an atmosphere.
+
+### Weather relationships
+
+Each automatic rule multiplies smooth ramps between two input values.
+At the first endpoint the factor is zero. At the second it is one.
+Descending endpoints reverse the effect. A rule may combine `rain_mm_h`,
+`snow_mm_h`, `humidity` (0–1), `wind_m_s` (horizontal mean during the
+current wind transition) and `air_c`. Omitted or null inputs have factor
+one. An empty rule therefore stays at full strength. Rain and snow rates
+use the temperature split at the surface anchor or a site's reference height.
+Individual gusts move particles without abruptly changing the sky.
+
+| Automatic output | Default response |
+|---|---|
+| Cloud cover | Exponential with `cover_scale_mm_h` of 24. Set `cover_rule` to replace this curve. |
+| Wet cloud colour and opacity | Rain 1–24 mm/h and humidity 70–94% blend `base_color` and `base_opacity` toward `wet_color` (sRGB #664BC0) and `wet_opacity` (87%). |
+| Extra storm fade at 1 km | Rain 24–32 mm/h, humidity 85–94% and mean wind 12–24 m/s scale `storm_fade_1km` from zero to 60%. |
+
+At 24 mm/h of rain and 94% humidity, cover is 63.2%, the wet colour
+is fully applied and humidity removes 24.9% of the remaining contrast
+at 1 km. At 32 mm/h and 24 m/s the storm removes another 60% of what
+remains. The two losses combine multiplicatively. A storm already active
+at tick zero starts at full rate. Scheduled starts and ends ease over
+`transition_s` (3 seconds by default, at most half the event duration).
+Direct control edits take effect immediately.
+
+### Rain depth
+
+Rain shares one particle budget with snow. At 24 mm/h a cap of 6,600
+produces 5,716 candidates before clipping. Each rain candidate belongs
+to one of two overlapping world-aligned volumes ahead of the camera.
+By default 66% go to the denser volume with its nearest face at least
+22% of the 9 m focus distance away. The wider volume also supplies
+the foreground and extends the visible range to 30 m. The copies fade
+at wrapping boundaries. Camera rotation selects copies without rotating
+the drops or changing their velocity. The number visible depends on
+the view, terrain, opacity and clipping.
+
+The five relative opacities default to 10%, 40%, 85%, 100% and 40% at
+1, 3, 6, 12 and 20 m. The first four distances scale with focus and
+the fifth is two thirds of range. Opacity falls to zero at the range
+limit. The shader spreads nearby streaks with a Gaussian profile and
+reduces their peak intensity. This affects only rain. Snow retains its
+previous spatial distribution and shading. The effect uses a configurable
+distance, independent of scene depth of field and camera autofocus.
+
+### Authoring and runtime controls
 
 Use `Engine::weather_lighting()` to read the settings and
 `Engine::control_weather_lighting(Some(settings))` to replace them for the
@@ -75,6 +123,10 @@ Changing this lighting does not rebuild vegetation or change water budgets.
 Each MCP call below is independent. Omitted settings take engine defaults.
 Use the current `weather_lighting.settings` as the starting point to edit
 one field. Pass `null` as the whole settings value to restore the environment.
+The individual fields `cloud_cover`, `cloud_color`, `cloud_opacity` and
+`extra_fade_1km` are each automatic when null. Explicit values, including
+zero, override the corresponding rule. Inspect the resolved values beside
+`conditions`, `wet_weight` and `storm_weight` in the response.
 
 ```json
 {"op":"inspect_weather_lighting"}
@@ -89,6 +141,26 @@ one field. Pass `null` as the whole settings value to restore the environment.
 ```json
 {"op":"set_weather_lighting","settings":null}
 ```
+
+For example, this changes the storm to follow only humidity and rain,
+keeps the default wet lighting and specifies all rain depth controls.
+Each supplied rule replaces that rule in full.
+
+```json
+{"op":"set_weather_lighting","settings":{
+  "response":{
+    "storm":{"rain_mm_h":[15,35],"humidity":[0.75,0.98]},
+    "storm_fade_1km":0.65
+  },
+  "rain_depth":{
+    "focus_m":9,"range_m":30,"focus_share":0.66,"near_clearance":0.22,
+    "near_blur":0.8,"opacity":0.38,"opacity_curve":[0.1,0.4,0.85,1,0.4]
+  }
+}}
+```
+
+Focus accepts 2–30 m. Range must be at least 2.25 times focus and at
+most 100 m. The rest of the rain depth controls take fractions in 0–1.
 
 All fractions and linear RGB components use 0–1. A null `cloud_cover`
 selects automatic cover. A value of zero holds clear lighting. The optional

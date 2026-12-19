@@ -4,7 +4,11 @@ use crate::model::{Result, invalid};
 use glam::DVec3;
 use serde::{Deserialize, Serialize};
 mod lighting;
+mod rain;
+mod response;
 pub use lighting::{Lighting, LightingReading, Palette};
+pub use rain::RainDepth;
+pub use response::{Conditions, Response, Rule};
 
 pub(crate) const STRIDE: u64 = 6;
 pub(crate) const BATCH_SECONDS: f64 = STRIDE as f64 / 60.;
@@ -19,6 +23,7 @@ pub struct Precipitation {
     pub humidity: f64,
     /// Extra contrast loss over 1 km at saturated humidity in planetary surface views.
     pub humidity_haze_1km: f64,
+    pub humidity_exponent: f64,
     pub reference_y_m: f64,
     pub cooling_c_per_km: f64,
     pub fall_height_m: f64,
@@ -34,6 +39,7 @@ impl Default for Precipitation {
             air_c: 12.,
             humidity: 0.85,
             humidity_haze_1km: 0.30,
+            humidity_exponent: 3.,
             reference_y_m: 0.,
             cooling_c_per_km: 6.5,
             fall_height_m: 8.,
@@ -65,6 +71,7 @@ impl Precipitation {
     pub(crate) fn validate(&self) -> Result<()> {
         if !Self::AIR_C.contains(&self.air_c)
             || !Self::HUMIDITY.contains(&self.humidity)
+            || !(0.1..=16.).contains(&self.humidity_exponent)
             || !Self::HUMIDITY_HAZE_1KM.contains(&self.humidity_haze_1km)
             || !Self::INTENSITY_MM_H.contains(&self.intensity_mm_h)
             || !Self::START_S.contains(&self.start_s)
@@ -88,7 +95,7 @@ impl Precipitation {
     /// Artistic response weighted towards high humidity. Convert the loss
     /// at 1 km to additive extinction for the existing exponential air path.
     pub fn humidity_extinction_per_m(&self) -> f64 {
-        let loss = self.humidity_haze_1km * self.humidity.powi(3);
+        let loss = self.humidity_haze_1km * self.humidity.powf(self.humidity_exponent);
         -(-loss).ln_1p() / 1000.
     }
 
@@ -129,6 +136,8 @@ pub struct Control {
 pub struct Reading {
     pub settings: Control,
     pub active: bool,
+    /// Number of shared rain and snow candidates before spatial clipping.
+    pub sample_count: u32,
     pub local_air_c: f64,
     pub snow_fraction: f64,
     pub humidity_fade_1km: f64,
@@ -162,10 +171,10 @@ pub(crate) struct Motion {
 /// distribution keeps drops stationary relative to the ground when panning.
 pub(crate) fn draw(
     w: &Precipitation,
-    colors: &Palette,
+    lighting: &LightingReading,
     motion: Motion,
     tick: u64,
-    eye: [f32; 3],
+    camera: &crate::model::Camera,
     frame: &mut crate::particles::Frame,
     // Receiver returns phase and optional clipping height in local metres.
     surface: impl Fn(f64, f64, f64) -> Option<(bool, Option<f64>)>,
@@ -174,7 +183,11 @@ pub(crate) fn draw(
     if !w.active(t) {
         return;
     }
-    let eye = DVec3::from(glam::Vec3::from(eye));
+    let eye = glam::Vec3::from(camera.position).as_dvec3();
+    let forward = (glam::Vec3::from(camera.target).as_dvec3() - eye).normalize_or_zero();
+    let colors = lighting.effective;
+    let depth = lighting.settings.rain_depth;
+    let volumes = depth.volumes(eye, forward);
     let wind = motion.wind;
     let dt = (tick % STRIDE) as f64 / 60.;
     let count = w.sample_count();
@@ -187,32 +200,59 @@ pub(crate) fn draw(
         seed as f64 / 4294967296.
     };
     let wrap = |v: f64, centre: f64, span: f64| centre + (v - centre).rem_euclid(span) - span * 0.5;
-    for _ in 0..count {
-        let x = wrap(random() * 32. + motion.drift[0] + dt * wind.x, eye.x, 32.);
-        let z = wrap(random() * 32. + motion.drift[1] + dt * wind.z, eye.z, 32.);
-        let (p, phase, r) = (random(), random(), random());
-        let Some((solid, clip)) = surface(x, z, p) else {
-            continue;
+    let dx = motion.drift[0] + dt * wind.x;
+    let dz = motion.drift[1] + dt * wind.z;
+    for i in 0..count {
+        // Preserve the original five draws per slot, including the snow phase.
+        let (u, v, p, phase, r) = (random(), random(), random(), random(), random());
+        let x = wrap(u * 32. + dx, eye.x, 32.);
+        let z = wrap(v * 32. + dz, eye.z, 32.);
+        let (pos, speed, alpha, blur) = if let Some((true, clip)) = surface(x, z, p) {
+            let speed = 1.1 + 0.8 * r;
+            let y = wrap(phase * 24. - t * speed - motion.altitude, eye.y, 24.);
+            if clip.is_some_and(|height| y <= height) {
+                continue;
+            }
+            let pos = DVec3::new(x, y, z);
+            let distance = pos.distance(eye);
+            let fade = ((16. - distance) * 0.25).clamp(0., 1.) as f32
+                * ((distance - 0.25) * 2.).clamp(0., 1.) as f32;
+            (pos, speed, 0.86 * fade, None)
+        } else {
+            // Stable assignment across changes in intensity and particle budget.
+            let stratum = f64::from(i.wrapping_mul(0x9e3779b9)) / 4294967296.;
+            let volume = &volumes[usize::from(stratum >= f64::from(depth.focus_share))];
+            let speed = 7. + 2. * r;
+            let (pos, seam) = volume.position(
+                DVec3::new(u, phase, v),
+                DVec3::new(dx, -t * speed - motion.altitude, dz),
+            );
+            let (opacity, blur) = depth.appearance(pos.distance(eye) as f32);
+            if opacity <= 0. {
+                continue;
+            }
+            // A local site's precipitation footprint and water height must be
+            // evaluated at the actual rain position, never the snow candidate.
+            let Some((false, clip)) = surface(pos.x, pos.z, p) else {
+                continue;
+            };
+            if clip.is_some_and(|height| pos.y <= height) {
+                continue;
+            }
+            (pos, speed, opacity * seam, Some(blur))
         };
-        let speed = if solid { 1.1 + 0.8 * r } else { 7. + 2. * r };
-        let y = wrap(phase * 24. - t * speed - motion.altitude, eye.y, 24.);
-        if clip.is_some_and(|height| y <= height) {
+        if alpha <= 0. {
             continue;
         }
-        let pos = DVec3::new(x, y, z);
-        let distance = pos.distance(eye);
-        let fade = ((16. - distance) * 0.25).clamp(0., 1.) as f32
-            * ((distance - 0.25) * 2.).clamp(0., 1.) as f32;
-        if fade == 0. {
-            continue;
-        }
+        let solid = blur.is_none();
+        let blur = blur.unwrap_or_default();
         frame.samples.push(crate::particles::Sample {
             position: pos.as_vec3().to_array(),
             velocity: [wind.x as f32, -speed as f32, wind.z as f32],
             color: if solid {
-                glam::Vec3::from(colors.snow).extend(0.86 * fade).to_array()
+                glam::Vec3::from(colors.snow).extend(alpha).to_array()
             } else {
-                glam::Vec3::from(colors.rain).extend(0.38 * fade).to_array()
+                glam::Vec3::from(colors.rain).extend(alpha).to_array()
             },
             size: if solid {
                 0.032 + 0.033 * r as f32
@@ -220,9 +260,10 @@ pub(crate) fn draw(
                 0.17 + 0.1 * r as f32
             },
             angle: 0.,
-            aspect: if solid { 1. } else { 0.045 },
-            softness: 0.64,
+            aspect: if solid { 1. } else { 0.045 + blur * 0.22 },
+            softness: if solid { 0.64 } else { blur },
             align_velocity: !solid,
+            rain_streak: !solid,
             age: phase as f32,
             material: slot,
         });

@@ -97,6 +97,7 @@ impl Weather {
             air_c: self.air_c,
             humidity: self.humidity,
             humidity_haze_1km: 0.,
+            humidity_exponent: 3.,
             reference_y_m: self.reference_y_m,
             cooling_c_per_km: self.cooling_c_per_km,
             fall_height_m: self.fall_height_m,
@@ -469,9 +470,9 @@ pub(crate) fn step(
 pub(crate) fn draw(
     g: &Grid,
     w: &Weather,
-    colors: &weather::Palette,
+    lighting: &weather::LightingReading,
     tick: u64,
-    eye: [f32; 3],
+    camera: &crate::model::Camera,
     frame: &mut crate::particles::Frame,
 ) {
     let Some(s) = g.weather.as_ref() else { return };
@@ -484,7 +485,7 @@ pub(crate) fn draw(
         drift: s.drift,
         altitude: 0.,
     };
-    weather::draw(&event, colors, motion, tick, eye, frame, |x, z, p| {
+    weather::draw(&event, lighting, motion, tick, camera, frame, |x, z, p| {
         let c = g.column_at(x as f32, z as f32)?;
         let ground = (g.origin.y + g.columns[c].height) as f64;
         let solid = p < event.solid(event.air(ground));
