@@ -90,6 +90,8 @@ pub struct Service {
     pub(crate) performance: crate::performance::Recent,
     volume_gpu: Option<crate::volume_terrain::gpu::Gpu>,
     planet_capture: Option<crate::planet::view::Gpu>,
+    providers: Option<crate::network::providers::Providers>,
+    credentials: Option<std::sync::Arc<dyn crate::network::providers::ClientCredentials>>,
     network_host: Option<crate::network::host::Host>,
     network_client: Option<crate::network::client::Native>,
     network_frame: Option<RenderFrame>,
@@ -123,6 +125,20 @@ fn destination_key(dest: &Path) -> Result<PathBuf> {
 }
 
 impl Service {
+    /// Trusted application configuration. Never exposed as a remote command.
+    pub fn configure_multiplayer(
+        &mut self,
+        providers: Option<crate::network::providers::Providers>,
+        credentials: Option<std::sync::Arc<dyn crate::network::providers::ClientCredentials>>,
+    ) -> Result<()> {
+        if self.network_active() {
+            return Err(invalid("Stop multiplayer before changing providers"));
+        }
+        self.providers = providers;
+        self.credentials = credentials;
+        Ok(())
+    }
+
     pub(crate) fn network_active(&self) -> bool {
         self.network_host.is_some() || self.network_client.is_some()
     }
@@ -386,6 +402,8 @@ impl Service {
             animation_library: Default::default(),
             game_ui: Default::default(),
             hud_actor: None,
+            providers: None,
+            credentials: None,
             network_host: None,
             network_client: None,
             network_frame: None,
@@ -1157,12 +1175,13 @@ impl Service {
                 let address = address
                     .parse()
                     .map_err(|_| invalid("Expected numeric host IP:port"))?;
-                self.network_host = Some(crate::network::host::Host::launch(
-                    &mut self.engine,
-                    address,
-                    *capacity,
-                    relevance.clone(),
-                )?);
+                use crate::network::host::Host;
+                self.network_host = Some(match &self.providers {
+                    Some(p) => Host::launch_with_providers(
+                        &mut self.engine, address, *capacity, relevance.clone(), p.clone(),
+                    )?,
+                    None => Host::launch(&mut self.engine, address, *capacity, relevance.clone())?,
+                });
                 self.engine.playing = true;
                 self.network_host.as_ref().unwrap().inspect()
             }
@@ -1202,15 +1221,14 @@ impl Service {
                 let address = address
                     .parse()
                     .map_err(|_| invalid("Expected numeric server IP:port"))?;
-                self.network_client = Some(
-                    crate::network::client::Native::launch(
-                        address,
-                        certificate,
-                        None,
-                        conditions.map(crate::network::conditions::Shared::new),
-                    )
-                    .map_err(io_error)?,
-                );
+                use crate::network::client::Native;
+                let relay = conditions.map(crate::network::conditions::Shared::new);
+                self.network_client = Some(match &self.credentials {
+                    Some(c) => Native::launch_with_credentials(
+                        address, certificate, None, relay, Some(c.clone()),
+                    ),
+                    None => Native::launch(address, certificate, None, relay),
+                }.map_err(io_error)?);
                 self.engine.playing = false;
                 self.network_frame = None;
                 self.network_camera = None;

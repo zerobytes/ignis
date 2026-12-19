@@ -2,7 +2,7 @@
 use anyhow::{Context, Result, ensure};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use ring::signature::{self, Ed25519KeyPair, KeyPair};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use std::{
     collections::BTreeMap,
     fs,
@@ -12,32 +12,20 @@ use std::{
 
 pub type Account = [u8; 32];
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Proof {
-    pub key: Account,
-    pub character: String,
-    signature: Vec<u8>,
-}
+pub use super::providers::Proof;
+use super::providers::{
+    AccountId, AuthProvider, CharacterProvider, ClientCredentials, Pending, Providers,
+};
 
-fn challenge(connection: &quinn::Connection, character: &str) -> Result<[u8; 32]> {
-    ensure!((1..=256).contains(&character.len()), "Invalid character ID");
-    let mut bytes = [0; 32];
-    connection
-        .export_keying_material(
-            &mut bytes,
-            b"EXPORTER-Ignis-character-v19",
-            character.as_bytes(),
-        )
-        .map_err(|_| anyhow::anyhow!("Session binding unavailable"))?;
-    Ok(bytes)
-}
-
-impl Proof {
-    pub(super) fn verify(&self, connection: &quinn::Connection) -> Result<()> {
-        signature::UnparsedPublicKey::new(&signature::ED25519, self.key)
-            .verify(&challenge(connection, &self.character)?, &self.signature)
-            .map_err(|_| anyhow::anyhow!("Account authentication failed"))
+pub struct PublicKeyAuth;
+impl AuthProvider for PublicKeyAuth {
+    fn authenticate<'a>(&'a self, proof: &'a Proof, binding: [u8; 32]) -> Pending<'a, AccountId> {
+        Box::pin(async move {
+            signature::UnparsedPublicKey::new(&signature::ED25519, proof.hint)
+                .verify(&binding, &proof.credential)
+                .map_err(|_| anyhow::anyhow!("Account authentication failed"))?;
+            AccountId::new(proof.hint)
+        })
     }
 }
 
@@ -94,15 +82,19 @@ impl Identity {
             _ => anyhow::bail!("Set IGNIS_ACCOUNT_KEY and IGNIS_CHARACTER together"),
         }
     }
-    pub(super) fn prove(&self, connection: &quinn::Connection) -> Result<Proof> {
-        Ok(Proof {
-            key: self.key.public_key().as_ref().try_into()?,
-            character: self.character.clone(),
-            signature: self
-                .key
-                .sign(&challenge(connection, &self.character)?)
-                .as_ref()
-                .to_vec(),
+}
+
+impl ClientCredentials for Identity {
+    fn character(&self) -> &str {
+        &self.character
+    }
+    fn prove(&self, binding: [u8; 32]) -> Pending<'_, Proof> {
+        Box::pin(async move {
+            Ok(Proof {
+                hint: self.key.public_key().as_ref().try_into()?,
+                character: self.character.clone(),
+                credential: self.key.sign(&binding).as_ref().to_vec(),
+            })
         })
     }
 }
@@ -136,10 +128,32 @@ impl Roster {
         ensure!(!owners.is_empty(), "Empty multiplayer roster");
         Ok(Self(owners))
     }
-    pub(super) fn owner(&self, id: &str) -> Option<Account> {
-        self.0.get(id).copied()
+    pub fn providers(self) -> Providers {
+        let mut providers = Providers::new(
+            std::sync::Arc::new(PublicKeyAuth),
+            std::sync::Arc::new(self),
+        );
+        providers.name = "roster";
+        providers
     }
-    pub(super) fn characters(&self) -> impl Iterator<Item = &String> {
-        self.0.keys()
+}
+impl CharacterProvider for Roster {
+    fn authorize<'a>(&'a self, account: &'a AccountId, character: &'a str) -> Pending<'a, ()> {
+        Box::pin(async move {
+            ensure!(
+                self.0
+                    .get(character)
+                    .is_some_and(|key| key.as_slice() == account.as_bytes()),
+                "Character unavailable"
+            );
+            Ok(())
+        })
+    }
+    fn validate_players(&self, players: &std::collections::BTreeSet<String>) -> Result<()> {
+        ensure!(
+            self.0.keys().all(|id| players.contains(id)),
+            "Roster contains an unknown Player"
+        );
+        Ok(())
     }
 }

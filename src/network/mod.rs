@@ -10,6 +10,7 @@ pub mod interpolation;
 pub mod loadtest;
 pub mod prediction;
 pub mod protocol;
+pub mod providers;
 pub mod relevance;
 pub mod replica;
 pub mod sessions;

@@ -9,7 +9,7 @@ use crate::{
 use std::collections::{BTreeMap, VecDeque};
 type NetResult<T> = std::result::Result<T, Rejection>;
 struct Session {
-    account: Option<super::accounts::Account>,
+    account: Option<super::providers::AccountId>,
     actor: u16,
     reference: Reference,
     handle: Option<String>,
@@ -65,7 +65,7 @@ pub struct Authority {
     next_session: u64,
     max_sessions: usize,
     sessions: BTreeMap<u64, Session>,
-    roster: Option<super::accounts::Roster>,
+    access: Option<&'static str>,
     claimed: std::collections::BTreeSet<u64>,
     owners: BTreeMap<u64, u64>,
     closed: bool,
@@ -84,7 +84,7 @@ impl Authority {
             next_session: 1,
             max_sessions,
             sessions: BTreeMap::new(),
-            roster: None,
+            access: None,
             claimed: Default::default(),
             owners: BTreeMap::new(),
             closed: false,
@@ -94,6 +94,13 @@ impl Authority {
         engine: &mut Engine,
         capacity: usize,
         roster: super::accounts::Roster,
+    ) -> Result<Self> {
+        Self::with_providers(engine, capacity, &roster.providers())
+    }
+    pub(super) fn with_providers(
+        engine: &mut Engine,
+        capacity: usize,
+        providers: &super::providers::Providers,
     ) -> Result<Self> {
         let sim = &engine.simulation;
         let players: std::collections::BTreeSet<_> = sim
@@ -106,11 +113,11 @@ impl Authority {
             })
             .map(|a| sim.actors.id(sim.definitions(), a).to_owned())
             .collect();
-        if roster.characters().any(|id| !players.contains(id)) {
-            return Err(invalid("Roster contains an unknown Player"));
-        }
+        providers
+            .validate_players(&players)
+            .map_err(|e| invalid(e.to_string()))?;
         let mut authority = Self::new(engine, capacity)?;
-        authority.roster = Some(roster);
+        authority.access = Some(providers.name);
         Ok(authority)
     }
     pub fn world(&self) -> u64 {
@@ -158,7 +165,7 @@ impl Authority {
         }
     }
     pub fn join(&mut self, engine: &mut Engine, now_ms: u64) -> Result<Welcome> {
-        if self.roster.is_some() {
+        if self.access.is_some() {
             return Err(invalid("Account required"));
         }
         self.admit(engine, now_ms, None)
@@ -168,23 +175,23 @@ impl Authority {
         &mut self,
         engine: &mut Engine,
         now_ms: u64,
-        proof: &super::accounts::Proof,
+        admission: &super::providers::Admission,
     ) -> Result<Welcome> {
-        if self.roster.as_ref().and_then(|r| r.owner(&proof.character)) != Some(proof.key) {
+        if self.access.is_none() {
             return Err(invalid("Character unavailable"));
         }
-        self.admit(engine, now_ms, Some(proof))
+        self.admit(engine, now_ms, Some(admission))
     }
     fn admit(
         &mut self,
         engine: &mut Engine,
         now_ms: u64,
-        proof: Option<&super::accounts::Proof>,
+        admission: Option<&super::providers::Admission>,
     ) -> Result<Welcome> {
         self.check(engine)
             .map_err(|_| invalid("Session world is not current"))?;
         self.expire(now_ms);
-        let account = proof.map(|p| p.key);
+        let account = admission.map(|p| p.account.clone());
         if account.is_some() && self.sessions.values().any(|s| s.account == account) {
             return Err(invalid("Account has an active or resumable session"));
         }
@@ -206,7 +213,7 @@ impl Authority {
                 let entity = engine.simulation.actors.entity(a);
                 let reference = engine.simulation.actors.entity_reference(entity)?;
                 (engine.simulation.definitions().entities[entity].body == Some(BodyKind::Player)
-                    && match proof {
+                    && match admission {
                         Some(p) => {
                             engine
                                 .simulation
@@ -656,7 +663,7 @@ impl Authority {
         self.closed = true;
     }
     pub fn inspect(&self) -> serde_json::Value {
-        serde_json::json!({"access":if self.roster.is_some() {"roster"} else {"local_loadtest"},"world":self.world,"capacity":self.max_sessions,"sessions":self.sessions.iter().map(|(&id,s)|serde_json::json!({
+        serde_json::json!({"access":self.access.unwrap_or("local_loadtest"),"world":self.world,"capacity":self.max_sessions,"sessions":self.sessions.iter().map(|(&id,s)|serde_json::json!({
             "session":id,"connection":s.connection,"actor":s.reference.instance,"connected":s.connected,"pending":s.pending.len(),"queued":s.queue.len(),"recent":s.recent.len(),"outgoing":s.outgoing.len(),"input_ack":s.input_ack,"last_operation":s.last_operation,"slow":s.slow
         })).collect::<Vec<_>>()})
     }

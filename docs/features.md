@@ -311,6 +311,7 @@ Networking is optional. Authoritative sessions, scoped client operations and rep
 | Capability | What you can do | Technical contracts |
 | --- | --- | --- |
 | Multi-actor load scenarios | Identity, queues, per-actor controls, local transactions and delivery pools were scaled beyond the initial laboratory. Continuous mode does not depend on an endless replay history. | [Scalable actor runtime](scalable-actor-runtime.md) · [Frame admission](frame-admission.md) · Joint runtime load |
+| Account and character access | Use the built-in key and JSON adapters or supply authentication, character authorization and client credentials from a Rust game. | [Accounts](multiplayer-accounts.md) · [Architecture and roadmap](multiplayer-architecture.md) |
 | QUIC/TLS sessions and authority | Real QUIC transport with TLS, scoped ownership, deduplication, monotonic ACKs and resumption. Clients send allowed operations; connection does not grant administrative world access. | [Quic transport](quic-transport.md) · [Network session runtime](network-session-runtime.md) · Joint network load |
 | Remote client controls and presentation | Public content, poses and remote controls reach a native window/capture without replicating private decision state. Picking, aiming, program slots and camera use the same ownership contracts. | [Remote controls](remote-controls.md) · [Remote presentation](remote-presentation.md) |
 

@@ -22,7 +22,7 @@ pub const DEADLINE: Duration = Duration::from_secs(3);
 pub enum Hello {
     Character {
         version: u16,
-        proof: super::accounts::Proof,
+        proof: super::providers::Proof,
     },
     Join {
         version: u16,

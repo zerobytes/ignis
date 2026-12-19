@@ -24,7 +24,7 @@ pub struct Resume {
 }
 #[derive(Clone)]
 pub struct Connector {
-    identity: Option<Arc<super::accounts::Identity>>,
+    identity: Option<Arc<dyn super::providers::ClientCredentials>>,
     endpoint: Endpoint,
     address: SocketAddr,
 }
@@ -37,10 +37,20 @@ impl Connector {
         };
         let mut endpoint = Endpoint::client(bind.parse()?)?;
         endpoint.set_default_client_config(transport::client_config(certificate)?);
-        Ok(Self { endpoint, address, identity: None })
+        Ok(Self {
+            endpoint,
+            address,
+            identity: None,
+        })
     }
-    pub fn with_identity(mut self, identity: super::accounts::Identity) -> Self {
-        self.identity = Some(Arc::new(identity));
+    pub fn with_identity(self, identity: super::accounts::Identity) -> Self {
+        self.with_credentials(Arc::new(identity))
+    }
+    pub fn with_credentials(
+        mut self,
+        identity: Arc<dyn super::providers::ClientCredentials>,
+    ) -> Self {
+        self.identity = Some(identity);
         self
     }
     pub fn handshakes_started(&self) -> u64 {
@@ -76,11 +86,22 @@ impl Connector {
             None => match &self.identity {
                 Some(identity) => Hello::Character {
                     version: VERSION,
-                    proof: identity.prove(&connection)?,
+                    proof: {
+                        let character = identity.character();
+                        let binding = super::providers::binding(&connection, character)?;
+                        let proof =
+                            tokio::time::timeout(wire::DEADLINE, identity.prove(binding)).await??;
+                        ensure!(proof.character == character, "Character selection changed");
+                        proof
+                    },
                 },
                 None => Hello::Join { version: VERSION },
             },
         };
+        ensure!(
+            serde_json::to_vec(&hello)?.len() <= wire::CLIENT_BYTES,
+            "Credential exceeds handshake budget"
+        );
         wire::write_json(&mut send, &hello)
             .await
             .context("Session hello failed")?;
@@ -612,11 +633,25 @@ impl Native {
         resume: Option<Resume>,
         conditions: Option<super::conditions::Shared>,
     ) -> Result<Self> {
+        let identity = if resume.is_some() {
+            None
+        } else {
+            super::accounts::Identity::configured()?
+                .map(|v| Arc::new(v) as Arc<dyn super::providers::ClientCredentials>)
+        };
+        Self::launch_with_credentials(address, certificate, resume, conditions, identity)
+    }
+    pub fn launch_with_credentials(
+        address: SocketAddr,
+        certificate: Vec<u8>,
+        resume: Option<Resume>,
+        conditions: Option<super::conditions::Shared>,
+        identity: Option<Arc<dyn super::providers::ClientCredentials>>,
+    ) -> Result<Self> {
         ensure!(
             !certificate.is_empty() && certificate.len() <= 16 * 1024,
             "Invalid certificate budget"
         );
-        let identity = super::accounts::Identity::configured()?;
         let (state, error, stop, ticket) = (
             Arc::new(Mutex::new(None)),
             Arc::new(Mutex::new(None)),
@@ -645,7 +680,7 @@ impl Native {
                     };
                     let mut connector = Connector::new(target, &cert)?;
                     if let Some(identity) = identity {
-                        connector = connector.with_identity(identity);
+                        connector = connector.with_credentials(identity);
                     }
                     let cancelled = async {
                         loop {
