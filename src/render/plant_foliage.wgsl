@@ -31,7 +31,7 @@ fn foliage_instance(plant:FoliagePlant)->StaticInstance {
     i.tint=plant.tint.xyz;i.material=plant.material.x;
     return i;
 }
-struct FoliageCopy {image_share:f32,shadow_share:f32,placement:u32,placed:FoliagePlacement,instance:StaticInstance,scale:f32};
+struct FoliageCopy {beam:u32,code:u32,image_share:f32,shadow_share:f32,placement:u32,placed:FoliagePlacement,instance:StaticInstance,scale:f32};
 fn foliage_copy(instance:u32)->FoliageCopy {
     let item=foliage_list[instance];let entry=item.x;
     var out:FoliageCopy;
@@ -40,6 +40,8 @@ fn foliage_copy(instance:u32)->FoliageCopy {
     out.placed=foliage_placements[out.placement];
     let plant=foliage_plants[entry>>FOLIAGE_PLACEMENT_BITS];
     out.instance=foliage_instance(plant);
+    out.beam=plant.material.w;
+    out.code=foliage_template_of[2u*out.placement+1u];
     out.image_share=1.0-plant.tint.w;
     out.shadow_share=bitcast<f32>(plant.material.z);
     return out;
@@ -52,16 +54,19 @@ fn foliage_local(c:FoliageCopy,p:vec3<f32>)->vec3<f32> {
     let local=foliage_local(c,v.position.xyz);let n=foliage_rotate(c.placed.rotation,v.normal.xyz);
     var out:VertexOut;
     out.image_share=c.image_share;
-    out.world=shared_world(i,local);
+    let posed=beam_vertex(i,local,c.beam,c.code);
+    out.world=posed.world;
     out.clip=globals.view_projection*vec4<f32>(out.world,1.0);
-    out.normal=normalize(mat3x3<f32>(i.x.xyz,i.y.xyz,i.z.xyz)*n);
+    out.normal=normalize(mat3x3<f32>(i.x.xyz,i.y.xyz,i.z.xyz)*beam_rotate(posed.rotation,n));
     out.color=i.tint*foliage_light(local,i.material);
     out.rest=local;out.material=i.material;out.material_projection_weights=abs(n);
     return out;
 }
 @vertex fn vs_plant_foliage_shadow(@builtin(vertex_index) vertex:u32,@builtin(instance_index) instance:u32)->ShadowOut {
     let c=foliage_copy(instance);let local=foliage_local(c,foliage_vertices[vertex].position.xyz);
-    var out=shared_shadow(local,local,c.instance.material,c.instance);
+    var out:ShadowOut;
+    out.clip=globals.shadow_projection*vec4<f32>(beam_vertex(c.instance,local,c.beam,c.code).world,1.);
+    out.rest=local;out.material=c.instance.material;
     out.image_share=c.shadow_share;
     return out;
 }
@@ -70,7 +75,7 @@ fn foliage_local(c:FoliageCopy,p:vec3<f32>)->vec3<f32> {
 const FOLIAGE_CORNERS=array<vec2<f32>,6>(vec2<f32>(0.0,0.0),vec2<f32>(1.0,0.0),vec2<f32>(0.0,1.0),vec2<f32>(0.0,1.0),vec2<f32>(1.0,0.0),vec2<f32>(1.0,1.0));
 struct FoliageCardCorner {local:vec3<f32>,uv:vec2<f32>,layer:u32};
 fn foliage_card_corner(c:FoliageCopy,vertex:u32)->FoliageCardCorner {
-    let card=foliage_cards[foliage_template_of[c.placement]];
+    let card=foliage_cards[foliage_template_of[2u*c.placement]];
     let plane=vertex/6u;let q=FOLIAGE_CORNERS[vertex%6u];
     var p=vec3<f32>(mix(card.low.x,card.high.x,q.x),0.0,0.0);
     if plane==0u {p.y=mix(card.low.y,card.high.y,q.y);} else {p.z=mix(card.low.z,card.high.z,q.y);}
@@ -100,13 +105,14 @@ struct FoliageCardOut {
     let m=mat3x3<f32>(i.x.xyz,i.y.xyz,i.z.xyz);
     var out:FoliageCardOut;
     out.image_share=c.image_share;
-    out.world=shared_world(i,k.local);
+    let posed=beam_vertex(i,k.local,c.beam,c.code);
+    out.world=posed.world;
     out.clip=globals.view_projection*vec4<f32>(out.world,1.0);
     out.color=i.tint*foliage_light(k.local,i.material);
     out.rest=k.local;out.material=i.material;out.uv=k.uv;out.layer=k.layer;
-    out.axis_x=normalize(m*foliage_rotate(c.placed.rotation,vec3<f32>(1.0,0.0,0.0)));
-    out.axis_y=normalize(m*foliage_rotate(c.placed.rotation,vec3<f32>(0.0,1.0,0.0)));
-    out.axis_z=normalize(m*foliage_rotate(c.placed.rotation,vec3<f32>(0.0,0.0,1.0)));
+    out.axis_x=normalize(m*beam_rotate(posed.rotation,foliage_rotate(c.placed.rotation,vec3<f32>(1.0,0.0,0.0))));
+    out.axis_y=normalize(m*beam_rotate(posed.rotation,foliage_rotate(c.placed.rotation,vec3<f32>(0.0,1.0,0.0))));
+    out.axis_z=normalize(m*beam_rotate(posed.rotation,foliage_rotate(c.placed.rotation,vec3<f32>(0.0,0.0,1.0))));
     return out;
 }
 fn foliage_unoctahedral(e:vec2<f32>)->vec3<f32> {
@@ -135,7 +141,7 @@ struct FoliageCardShadow {
 @vertex fn vs_plant_foliage_card_shadow(@builtin(vertex_index) vertex:u32,@builtin(instance_index) instance:u32)->FoliageCardShadow {
     let c=foliage_copy(instance);let k=foliage_card_corner(c,vertex);
     var out:FoliageCardShadow;
-    out.clip=globals.shadow_projection*vec4<f32>(shared_world(c.instance,k.local),1.0);
+    out.clip=globals.shadow_projection*vec4<f32>(beam_vertex(c.instance,k.local,c.beam,c.code).world,1.0);
     out.image_share=c.shadow_share;
     out.uv=k.uv;out.layer=k.layer;
     return out;

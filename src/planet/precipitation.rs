@@ -1,0 +1,215 @@
+//! Surface adapter for the shared precipitation sample. The simulation moves
+//! the local frame every tick. Rendering, including paused redraws, is read-only.
+use super::{residency::Anchor, runtime::World};
+use crate::model::{Result, invalid};
+use crate::{particles, weather, wind::CompiledField};
+use glam::DVec3;
+
+pub(super) struct State {
+    settings: weather::Control,
+    motion: weather::Motion,
+    patch: Option<Box<super::wet::Patch>>,
+}
+
+impl State {
+    pub(super) fn new(settings: weather::Control) -> Self {
+        Self {
+            settings,
+            motion: Default::default(),
+            patch: None,
+        }
+    }
+}
+
+impl World {
+    pub(crate) fn precipitation_environment(&self) -> Result<&super::environment::State> {
+        self.environment
+            .as_deref()
+            .filter(|e| e.config.wind.is_some())
+            .ok_or_else(|| invalid("Surface precipitation requires an environment wind frame"))
+    }
+
+    pub(crate) fn control_precipitation(
+        &mut self,
+        settings: Option<weather::Control>,
+    ) -> Result<()> {
+        let env = self.precipitation_environment()?;
+        let settings = settings.or_else(|| env.config.visual_precipitation.map(Into::into));
+        if let Some(settings) = settings {
+            settings.event.validate()?;
+            // Retarget without discarding wind integration or moving the distribution.
+            if let Some(state) = &mut self.precipitation {
+                if let Some(patch) = &mut state.patch {
+                    patch.select(&settings.event.surfaces);
+                }
+                state.settings = settings;
+            } else {
+                self.precipitation = Some(State::new(settings));
+            }
+        } else {
+            self.precipitation = None;
+        }
+        Ok(())
+    }
+
+    /// Humidity describes the air even between showers or with particles muted.
+    pub(crate) fn humidity_extinction_per_m(&self) -> f32 {
+        self.precipitation.as_ref().map_or(0., |state| {
+            state.settings.event.humidity_extinction_per_m() as f32
+        })
+    }
+
+    pub(crate) fn precipitation_at(&self, tick: u64) -> Option<weather::Reading> {
+        let state = self.precipitation.as_ref()?;
+        let settings = state.settings;
+        let event = settings.event;
+        let local_air_c = event.air(self.anchor.pose.altitude_meters);
+        let active = settings.enabled && event.active(tick as f64 / 60.);
+        Some(weather::Reading {
+            settings,
+            active,
+            sample_count: if active { event.sample_count() } else { 0 },
+            local_air_c,
+            snow_fraction: event.solid(local_air_c),
+            humidity_fade_1km: event.humidity_fade(1000.),
+            wind_m_s: state.motion.wind.to_array(),
+        })
+    }
+
+    pub(crate) fn advance_precipitation(
+        &mut self,
+        previous: Anchor,
+        tick: u64,
+        field: &CompiledField,
+        body_radius: Option<f32>,
+    ) {
+        let Some(state) = &mut self.precipitation else {
+            return;
+        };
+        let Some(env) = &self.environment else { return };
+        let motion = &mut state.motion;
+        let event = &state.settings.event;
+        let time = tick as f64 / 60.;
+        // The player axes are parallel transported. Subtract only the actual
+        // horizontal displacement, never camera rotation or intended motion.
+        let delta = self.anchor.origin_in(previous);
+        motion.drift[0] -= delta.x;
+        motion.drift[1] -= delta.z;
+        // Keep transport continuous while the event is muted. It can be
+        // re-enabled at the current tick without replaying skipped steps.
+        if tick.is_multiple_of(weather::STRIDE) {
+            let Some(air) = env.wind_frame(self.anchor) else {
+                return;
+            };
+            let point = air.origin + air.rotation * (DVec3::Y * event.fall_height_m);
+            motion.wind =
+                air.rotation.inverse() * field.sample(point, time - weather::BATCH_SECONDS * 0.5);
+            weather::advect(&mut motion.drift, motion.wind);
+            let settings = state.settings;
+            let speed = motion.wind.x.hypot(motion.wind.z) as f32;
+            if settings.event.surfaces.enabled {
+                let mut patch = state
+                    .patch
+                    .take()
+                    .unwrap_or_else(|| Box::new(super::wet::Patch::new(self.anchor)));
+                let mut elapsed = weather::BATCH_SECONDS as f32;
+                if tick <= weather::STRIDE && settings.event.start_s == 0. && patch.is_new() {
+                    elapsed += settings.event.surfaces.pre_rain_s;
+                }
+                patch.step(self, settings, tick, speed, elapsed, body_radius);
+                self.precipitation.as_mut().unwrap().patch = Some(patch);
+            }
+        }
+    }
+
+    pub(crate) fn prime_wetness(&mut self, tick: u64, seconds: f32) -> Result<()> {
+        let state = self
+            .precipitation
+            .as_ref()
+            .ok_or_else(|| invalid("No surface precipitation"))?;
+        if !weather::surface::Surfaces::LEAD.contains(&seconds) {
+            return Err(invalid("Exposure must be 0..86400 seconds"));
+        }
+        let mut patch = Box::new(super::wet::Patch::new(self.anchor));
+        let wind = state.motion.wind;
+        patch.step(
+            self,
+            state.settings,
+            tick,
+            wind.x.hypot(wind.z) as f32,
+            seconds,
+            None,
+        );
+        self.precipitation.as_mut().unwrap().patch = Some(patch);
+        Ok(())
+    }
+    pub(crate) fn surface_wetness(&self, point: [f32; 3]) -> Option<super::SurfaceWetness> {
+        let state = self.precipitation.as_ref()?;
+        let settings = &state.settings.event.surfaces;
+        if !settings.enabled {
+            return None;
+        }
+        let mut reading = state
+            .patch
+            .as_ref()?
+            .inspect(self.anchor, point, settings)?;
+        if !state.settings.enabled {
+            reading.rain_mm_h = 0.;
+        }
+        Some(reading)
+    }
+    pub(crate) fn water_frame(&self, tick: u64) -> Option<std::sync::Arc<super::wet::Gpu>> {
+        let state = self.precipitation.as_ref()?;
+        let settings = &state.settings.event.surfaces;
+        if !settings.enabled {
+            return None;
+        }
+        let mut gpu = state.patch.as_ref()?.gpu(self.anchor, settings, tick);
+        if !state.settings.enabled {
+            gpu.water[2] = 0.;
+        }
+        Some(std::sync::Arc::new(gpu))
+    }
+
+    pub(crate) fn draw_precipitation(
+        &self,
+        lighting: &weather::LightingReading,
+        tick: u64,
+        camera: &crate::model::Camera,
+        frame: &mut particles::Frame,
+    ) {
+        let Some(state) = &self.precipitation else {
+            return;
+        };
+        if !state.settings.enabled {
+            return;
+        }
+        let mut motion = state.motion;
+        let event = &state.settings.event;
+        motion.altitude = self.anchor.pose.altitude_meters;
+        let fraction = event.solid(event.air(motion.altitude));
+        let contacts = state
+            .patch
+            .as_deref()
+            .filter(|_| event.surfaces.enabled)
+            .map(|patch| super::wet::Contacts {
+                patch,
+                current: self.anchor,
+                settings: &event.surfaces,
+            });
+        weather::draw(
+            event,
+            weather::WeatherView {
+                lighting,
+                tick,
+                camera,
+            },
+            motion,
+            frame,
+            contacts
+                .as_ref()
+                .map(|c| c as &dyn weather::surface::Receiver),
+            |_, _, p| Some((p < fraction, None)),
+        );
+    }
+}

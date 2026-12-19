@@ -358,14 +358,23 @@ pub(crate) fn validate_saved_handles(
 
 use w::emitters::{Anchor, Emitter, Ground, Live, MAX_EMITTERS, Shape};
 impl Simulation {
-    pub(crate) fn set_wind_history(&mut self, history: std::sync::Arc<w::History>, botanical_points: usize) -> Result<()> {
+    pub(crate) fn set_wind_history(
+        &mut self,
+        history: std::sync::Arc<w::History>,
+        demands: &[w::SampleDemand],
+    ) -> Result<()> {
         let base = self.wind.base.with_history(history, self.tick)?;
         let terms = base.sample_work_at(self.tick as f64 / 60.);
-        if terms * self.wind.samples_per_substep * usize::from(self.scene.wind.substeps) > w::MAX_WORK {
-            return Err(invalid("Wind transition exceeds the aerodynamic sample budget"));
+        // Preserve the base-field budget for bodies. Session consumers sample
+        // the live field, including emitters. Check all before publishing.
+        w::SampleDemand {
+            samples: self.wind.samples_per_substep * usize::from(self.scene.wind.substeps),
+            exceeded: "Wind transition exceeds the aerodynamic sample budget",
         }
-        if botanical_points * (terms + self.wind.emitters.live.len()) > w::MAX_WORK {
-            return Err(invalid("Wind transition exceeds the active botanical sample budget"));
+        .validate(terms)?;
+        let live_terms = terms + self.wind.emitters.live.len();
+        for demand in demands {
+            demand.validate(live_terms)?;
         }
         self.wind.base = std::sync::Arc::new(base);
         self.refresh_wind_field();

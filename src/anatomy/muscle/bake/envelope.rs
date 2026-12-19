@@ -32,12 +32,12 @@ pub(crate) struct Envelope {
     #[schemars(range(min = 0., max = 1.))]
     definition: f32,
     /// Paired soft tissue supported by the chest, independent of pectoral mass.
-    bust: Option<tissue::Bust>,
+    bust: Option<Bust>,
     /// Additional tapered ear reach in mm at reference stature and unit skull scale.
     #[schemars(range(min = 0., max = 65.))]
     ear_tip_mm: f32,
     /// Optional stylized external anatomy of an adult in the pelvic frame.
-    adult_pelvis: Option<pelvic::Pelvis>,
+    adult_pelvis: Option<AdultPelvis>,
     /// Omit for a pearl-coloured connective tissue surface.
     skin: Option<Dermis>,
 }
@@ -319,6 +319,7 @@ impl Grid {
         scale: f32,
         body: &Body,
         hand_scale: f32,
+        folds: Option<(&AdultPelvis, Vec3)>,
     ) -> Result<(Geometry, Vec<Weight>)> {
         // One dual vertex at the mean crossing of each non-uniform cell.
         // Edges from the low corner own their quad. Reverse winding on entry.
@@ -448,6 +449,15 @@ impl Grid {
                 extra: None,
             })
             .collect();
+        // Limit the high number of whole-body smoothing passes over
+        // folds only a few grid cells wide. Keep weight diffusion intact.
+        let local_detail = folds.map(|(shape, origin)| {
+            let units = 1800. / shape.scale.unwrap_or(1.);
+            original
+                .iter()
+                .map(|&p| shape.fold_weight((p - origin) * units))
+                .collect::<Vec<_>>()
+        });
         let rounds = 5 + (softness * 19.) as usize;
         for iter in 0..rounds.max(30) {
             let prev = vertices.clone();
@@ -474,6 +484,7 @@ impl Grid {
                     } else {
                         0.45
                     };
+                    let amount = amount * local_detail.as_ref().map_or(1., |d| 1. - 0.76 * d[i]);
                     vertices[i] = prev[i]
                         .lerp(centre / (neighbours.len() + 1) as f32, amount)
                         .lerp(original[i], 0.008);
@@ -664,8 +675,7 @@ struct Driver {
 pub(super) fn compile(
     body: &Body,
     input: &Input,
-    atlas: &[Bundle],
-    studies: &[(Edit, Shape, Vec<Shape>)],
+    Dissection { atlas, studies }: Dissection<'_>,
     samples: &[Sample],
     step: usize,
     env: &Envelope,
@@ -829,16 +839,18 @@ pub(super) fn compile(
     if env.ear_tip_mm > 0. {
         grid.ear_tips(body, &input.recipe, env.ear_tip_mm);
     }
-    if let Some(p) = &env.adult_pelvis {
-        p.apply(&mut grid, input);
-    }
+    let folds = env.adult_pelvis.as_ref().and_then(|shape| {
+        let origin = shape.apply(&mut grid, input)?;
+        matches!(shape.anatomy, AdultAnatomy::Vulvar).then_some((shape, origin))
+    });
     grid.soften(0.46 + 0.47 * env.smoothing);
     for (arm, leg) in body.arms.iter().zip(&body.supports) {
         grid.digits(body, arm.wrist, true, env, input.recipe.hand_scale);
         grid.digits(body, leg.end, false, env, 1.);
     }
+    resolve_checkerboards(&mut grid.field, NX, NY, DX, |_| false)?;
     let (mut geometry, mut weights) =
-        grid.mesh(env.smoothing, scale, body, input.recipe.hand_scale)?;
+        grid.mesh(env.smoothing, scale, body, input.recipe.hand_scale, folds)?;
     contour::landmarks(&mut geometry, body, input);
     extremities::finish(&mut geometry, &mut weights, body, input, env)?;
     let skull = body.pivots.iter().find(|p| p.name == "skull").unwrap().p;
@@ -984,11 +996,13 @@ pub(super) fn compile(
         &drivers,
         deltoids,
         env.coupling,
-        &geometry,
-        scale,
-        &mut weights,
-        &mut bones,
-        &mut tracks,
+        shoulder::SkinBinding {
+            geometry: &geometry,
+            scale,
+            weights: &mut weights,
+            bones: &mut bones,
+            tracks: &mut tracks,
+        },
     )?;
     arm::bind_elbows(body, &drivers, &geometry, &mut weights, scale)?;
     let asset = Asset {

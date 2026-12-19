@@ -5,6 +5,8 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, sync::Arc};
 mod attachments;
+pub(crate) mod authoring;
+pub(crate) mod publication;
 #[path = "meshes_wind.rs"]
 mod wind;
 pub(crate) use wind::RigidPose;
@@ -468,6 +470,14 @@ impl Edit {
             _ => None,
         }
     }
+    pub(crate) fn authored_material(&self) -> Option<&crate::materials::Material> {
+        match self {
+            Self::SetMaterial { material, .. } => Some(material),
+            Self::PutAsset { asset } => Some(&asset.material),
+            _ => None,
+        }
+    }
+
     pub(crate) fn changed_assets(&self) -> [Option<&str>; 2] {
         let changed: Option<&str> = match self {
             Self::ExtractIslands {
@@ -1674,6 +1684,8 @@ pub struct Frame {
     pub(crate) dynamic_material_assets: std::collections::BTreeSet<String>,
     /// Explicit finite planetary presentation; zero/absent retains legacy coverage.
     pub(crate) horizon_distance: Option<f32>,
+    pub(crate) water_film: Option<Arc<crate::planet::wet::Gpu>>,
+    pub(crate) weather_sky: Option<[f32; 3]>,
     pub(crate) planet_grass: Option<crate::planet::grass::Frame>,
     /// The world wind this frame samples into the shared GPU grid.
     pub(crate) wind: Option<crate::wind::grid::Source>,
@@ -1681,6 +1693,7 @@ pub struct Frame {
     /// Where the render origin sits in a fixed world frame (origin,
     /// rotation) when the render frame travels with the eye, as on a planet.
     pub(crate) placement: Option<(glam::DVec3, glam::DQuat)>,
+    pub(crate) contact: Option<crate::planet::contact::Frame>,
     /// World wind for plants that opt in, as the scene shader takes it.
     pub(crate) plant_wind: Option<std::sync::Arc<crate::planet::environment::PlantAir>>,
     wind_residency: Vec<String>,
@@ -2179,8 +2192,11 @@ impl Frame {
         consumed: impl Iterator<Item = &'a str> + Clone,
     ) {
         self.horizon_distance = None;
+        self.weather_sky = None;
+        self.water_film = None;
         self.planet_grass = None;
         self.plant_wind = None;
+        self.contact = None;
         let leaving_canonical = self.canonical_planet;
         if leaving_canonical {
             self.canonical_planet = false;
@@ -3020,10 +3036,13 @@ impl Frame {
     pub(crate) fn follow_frame(&mut self,input:&Frame) {
         self.planet_grass.clone_from(&input.planet_grass);
         self.plant_wind.clone_from(&input.plant_wind);
+        self.contact.clone_from(&input.contact);
         self.placement = input.placement;
         self.wind.clone_from(&input.wind);
         self.hair_wind.clone_from(&input.hair_wind);
         self.horizon_distance=input.horizon_distance;
+        self.weather_sky = input.weather_sky;
+        self.water_film.clone_from(&input.water_film);
     }
     pub(crate) fn set_botanical_instances(&mut self,document:&Document,templates:&[crate::distant::selection::Draw],input:&Frame)->Result<()> {
         self.follow_frame(input);

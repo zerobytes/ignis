@@ -18,18 +18,27 @@ use winit::{
     window::{CursorGrabMode, Window, WindowId},
 };
 
+mod controls;
 mod machine;
 
 pub fn run(service: Arc<Mutex<Service>>) -> anyhow::Result<()> {
-    run_window(service, None)
+    run_window(service, None, false)
+}
+
+pub fn run_with_controls(service: Arc<Mutex<Service>>) -> anyhow::Result<()> {
+    run_window(service, None, true)
 }
 
 pub fn run_machine(service: Arc<Mutex<Service>>, profile: &str) -> anyhow::Result<()> {
     let pilot = machine::Pilot::load(&mut service.lock().unwrap(), profile)?;
-    run_window(service, Some(pilot))
+    run_window(service, Some(pilot), false)
 }
 
-fn run_window(service: Arc<Mutex<Service>>, pilot: Option<machine::Pilot>) -> anyhow::Result<()> {
+fn run_window(
+    service: Arc<Mutex<Service>>,
+    pilot: Option<machine::Pilot>,
+    live_controls: bool,
+) -> anyhow::Result<()> {
     {
         let mut s = service.lock().unwrap();
         let settings = crate::viewport_performance::Settings {
@@ -42,6 +51,9 @@ fn run_window(service: Arc<Mutex<Service>>, pilot: Option<machine::Pilot>) -> an
     let event_loop = EventLoop::new()?;
     event_loop.set_control_flow(ControlFlow::Wait);
     let mut app = App {
+        instance: crate::render::instance(),
+        controls: None,
+        live_controls,
         service,
         pilot,
         window: None,
@@ -71,6 +83,9 @@ fn run_window(service: Arc<Mutex<Service>>, pilot: Option<machine::Pilot>) -> an
 }
 
 struct App {
+    instance: wgpu::Instance,
+    controls: Option<controls::Window>,
+    live_controls: bool,
     pilot: Option<machine::Pilot>,
     service: Arc<Mutex<Service>>,
     window: Option<Arc<Window>>,
@@ -93,6 +108,19 @@ struct App {
     occluded: bool,
 }
 impl App {
+    fn toggle_controls(&mut self, event_loop: &ActiveEventLoop) {
+        if self.controls.take().is_some() {
+            return;
+        }
+        let (Some(game), Some(renderer)) = (&self.window, &self.renderer) else {
+            return;
+        };
+        match controls::Window::open(event_loop, &self.instance, renderer, game) {
+            Ok(controls) => self.controls = Some(controls),
+            Err(error) => eprintln!("Cannot open gameplay controls: {error}"),
+        }
+    }
+
     fn look_capture(&mut self, enabled: bool) {
         if let Some(w) = &self.window {
             let result = if enabled {
@@ -441,9 +469,9 @@ impl ApplicationHandler for App {
                         .with_inner_size(winit::dpi::LogicalSize::new(1100., 760.)),
                 )?,
             );
-            let instance = crate::render::instance();
+            let instance = &self.instance;
             let surface = instance.create_surface(window.clone())?;
-            let renderer = pollster::block_on(Renderer::new(&instance, Some(&surface)))?;
+            let renderer = pollster::block_on(Renderer::new(instance, Some(&surface)))?;
             let size = window.inner_size();
             let mut config = surface
                 .get_default_config(&renderer.adapter, size.width.max(1), size.height.max(1))
@@ -459,6 +487,9 @@ impl ApplicationHandler for App {
             self.surface = Some(surface);
             self.renderer = Some(renderer);
             self.config = Some(config);
+            if self.live_controls {
+                self.toggle_controls(event_loop);
+            }
             self.last = Instant::now();
             Ok(())
         })();
@@ -467,7 +498,17 @@ impl ApplicationHandler for App {
             event_loop.exit();
         }
     }
-    fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+    fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        if self.window.as_ref().is_none_or(|game| game.id() != id) {
+            if let Some(panel) = &mut self.controls
+                && panel.id() == id
+                && let Some(renderer) = &self.renderer
+                && !panel.handle(&event, renderer, &self.service)
+            {
+                self.controls = None;
+            }
+            return;
+        }
         match event {
             WindowEvent::CursorMoved { position, .. } => {
                 if let Some(pilot) = &mut self.pilot
@@ -593,6 +634,13 @@ impl ApplicationHandler for App {
                 }
             }
             WindowEvent::KeyboardInput { event, .. } => {
+                if self.pilot.is_none() && event.physical_key == PhysicalKey::Code(KeyCode::F6) {
+                    if event.state.is_pressed() && !event.repeat {
+                        self.look_capture(false);
+                        self.toggle_controls(event_loop);
+                    }
+                    return;
+                }
                 if let Some(pilot) = &mut self.pilot {
                     if let PhysicalKey::Code(code) = event.physical_key {
                         if event.state == ElementState::Released {
@@ -1025,6 +1073,9 @@ impl ApplicationHandler for App {
         }
     }
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        if let Some(panel) = &self.controls {
+            panel.refresh_if_due();
+        }
         let mut service = self.service.lock().unwrap();
         let _ = service.poll_network();
         // A slow visible flight frame is already advancing in redraw.

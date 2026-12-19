@@ -38,7 +38,7 @@ pub(crate) struct NearPlant {
     pub rotation: [f32; 4],
     /// RGB multiplier and fraction of pixels assigned to geometry.
     pub tint: [f32; 4],
-    /// Package index, cluster part, shadow image fraction (f32 bits), reserved.
+    /// Package index, cluster part, shadow image fraction (f32 bits), first posed joint + 1.
     pub pack: [u32; 4],
 }
 /// A whole plant drawn this frame as its package's octahedral image.
@@ -250,7 +250,7 @@ impl Selector {
                             .fold(0.0_f32, f32::max);
                         // The local center can tilt into the world Y axis.
                         let height = Vec3::from(p.center).length() + w.base[1].abs() + 1.5 * p.radius;
-                        0.12 * (height + arm)
+                        0.60 * (height + arm)
                     });
                     1.5 * p.radius + bend
                 }).collect();
@@ -503,6 +503,11 @@ impl Selector {
             // Up close the leaves are copies of the species' leaf geometry,
             // drawn by the plant foliage pass; the plant's own leaves hide.
             let draw_near = rank <= 1 && plan[g.members[0].0].is_none();
+            let joint = if draw_near && p.rig.is_some() {
+                input.meshes.contact.as_ref().and_then(|c| {
+                    g.members.iter().find_map(|(i,_)| c.bends.addresses.get(&source.instances[*i].id).copied())
+                }).unwrap_or(0)
+            } else {0};
             if draw_near
                 && copies
                 && let Some(part) = p.foliage_part
@@ -514,7 +519,7 @@ impl Selector {
                     position_scale: [root.position[0], root.position[1], root.position[2], root.scale],
                     rotation: root.rotation,
                     tint: [c[0], c[1], c[2], geometry],
-                    pack: [g.pack as u32, 0, shadow_image.to_bits(), 0],
+                    pack: [g.pack as u32, 0, shadow_image.to_bits(), joint],
                 });
                 self.stats.foliage_plants += 1;
             }
@@ -527,7 +532,7 @@ impl Selector {
                             position_scale: [root.position[0], root.position[1], root.position[2], root.scale],
                             rotation: root.rotation,
                             tint: [t[0], t[1], t[2], geometry],
-                            pack: [g.pack as u32, k as u32, shadow_image.to_bits(), 0],
+                            pack: [g.pack as u32, k as u32, shadow_image.to_bits(), joint],
                         });
                     }
                 }
@@ -605,6 +610,14 @@ impl Selector {
         if self.stats.instances == 0 && self.near.is_empty() && self.clustered.is_empty() {
             return Ok(false);
         }
+        // Only opaque depth-writing cutouts are in this list. Keep authoring
+        // order within broad radial bands, but draw nearer bands first so
+        // hidden crowns can fail depth before sampling the atlas. Using the
+        // exponent and first mantissa bit avoids reordering on camera turns.
+        self.far.sort_by_key(|plant| {
+            let [x, y, z, _] = plant.position_scale;
+            Vec3::new(x, y, z).distance_squared(eye).to_bits() >> 22
+        });
         // Same choices as the frame already holds. Images turn to the camera
         // on the GPU, so a moving view rebuilds nothing here.
         let reuse = !changed && !moved && self.frame.is_some() && *plan == self.built;
@@ -679,12 +692,7 @@ impl Selector {
         frame.suppress_diagnostic_grid = input.suppress_diagnostic_grid;
         frame.mesh_lod_settings = input.mesh_lod_settings;
         frame.distant_meshes = input.distant_meshes.clone();
-        frame.particles.samples.clone_from(&input.particles.samples);
-        frame
-            .particles
-            .materials
-            .clone_from(&input.particles.materials);
-        frame.particles.stats.clone_from(&input.particles.stats);
+        frame.particles.copy_draw_from(&input.particles);
         frame.boxes.clone_from(&input.boxes);
         frame.player_primitives.clone_from(&input.player_primitives);
         frame.vision_guides.clone_from(&input.vision_guides);

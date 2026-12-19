@@ -9,6 +9,18 @@ impl Simulation {
     fn component_entity(&self, entity: &str) -> Option<&crate::model::Entity> {
         self.definitions().entities.iter().find(|e| e.id == entity)
     }
+    /// Read the same opted-in source from any gameplay system.
+    pub fn contact_emitter(&self, id: &str) -> crate::contact_force::Emitter {
+        self.component_entity(id)
+            .map(|e| crate::contact_force::Emitter::read(&self.components, e))
+            .unwrap_or_default()
+    }
+    pub fn contact_force(&self, id: &str) -> Option<crate::contact_force::Sample> {
+        self.contact_emitter(id).sample(
+            self.position(id)?.into(),
+            self.velocity_for_presentation(id).into(),
+        )
+    }
     /// The value of a component on an entity now.
     pub fn component(&self, entity: &str, name: &str) -> Option<Value> {
         let e = self.component_entity(entity)?;

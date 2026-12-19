@@ -78,16 +78,25 @@ pub(crate) struct Work {
     pub pressure: f32,
 }
 
+pub(crate) struct BladeMotion {
+    pub position: Vec3,
+    pub rotation: glam::Quat,
+    pub moved: Vec3,
+    pub dt: f32,
+}
+
 impl Grid {
     pub(crate) fn grade(
         &mut self,
         tool: &Tool,
         blade: Blade,
         materials: &[Material],
-        position: Vec3,
-        rotation: glam::Quat,
-        moved: Vec3,
-        dt: f32,
+        BladeMotion {
+            position,
+            rotation,
+            moved,
+            dt,
+        }: BladeMotion,
     ) -> Work {
         let mut work = Work::default();
         let Shape::Box {

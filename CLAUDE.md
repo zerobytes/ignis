@@ -28,6 +28,9 @@ human second. The native editor and MCP clients drive the same typed command API
 
 ## Rules
 
+- **Branch policy.** Develop only on the existing `center` branch. Maintainers
+  integrate `center` into `main` by pull request. Create a branch only on an
+  explicit user request. See the [Git workflow](docs/development.md).
 - **MCP and editor parity.** Never add a game or editor control that exists only
   in the UI. Expose it through the shared dispatcher (and so MCP) first or at the
   same time.

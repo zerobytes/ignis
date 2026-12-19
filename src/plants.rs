@@ -11,6 +11,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 mod assembly;
+pub(crate) mod authoring;
 mod connection;
 mod graft;
 mod material;
@@ -246,6 +247,17 @@ impl Entry {
 }
 
 impl Document {
+    /// Authored meshes can carry material features absent from the current bake.
+    pub(crate) fn source_assets(&self) -> impl Iterator<Item = &meshes::Asset> {
+        self.entries.iter().flat_map(|entry| {
+            let context = entry.assembly.iter().flat_map(|assembly| {
+                std::iter::once(assembly.context.as_ref())
+                    .chain(assembly.context_grafts.iter().map(|g| g.source.as_ref()))
+            });
+            std::iter::once(entry.source.as_ref()).chain(context)
+        })
+    }
+
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty() && self.connections.is_empty()
     }
@@ -285,7 +297,40 @@ impl Document {
         }
         Ok(())
     }
-    pub(crate) fn apply(&mut self, edit: Edit, assets: &mut meshes::Document) -> Result<()> {
+    /// Stage one edit on a candidate scene. A later component edit in the same
+    /// batch must not use a topology reference from before this change.
+    pub(crate) fn stage_edit(
+        &mut self,
+        edit: Edit,
+        assets: &mut meshes::Document,
+        changed: &mut std::collections::BTreeSet<String>,
+    ) -> Result<()> {
+        // Capture both ends before replacing or removing a connection. The
+        // batch may also introduce endpoints absent from the old document.
+        let proposed = match &edit {
+            Edit::PutConnection { connection } => Some(connection.as_ref()),
+            _ => None,
+        };
+        for connection in self.connections.iter().chain(proposed) {
+            for name in [&connection.parent_instance, &connection.child_instance] {
+                if let Some(instance) = assets.instances.iter().find(|i| &i.id == name) {
+                    changed.insert(instance.asset.clone());
+                }
+            }
+        }
+        match &edit {
+            Edit::Put { definition, .. } | Edit::AdoptTrajectory { definition, .. } => {
+                changed.insert(definition.id.clone());
+            }
+            Edit::SetAssembly { id, .. } => {
+                changed.insert(id.clone());
+            }
+            Edit::PutConnection { .. } | Edit::RemoveConnection { .. } | Edit::Detach { .. } => {}
+        }
+        self.apply(edit, assets)
+    }
+
+    fn apply(&mut self, edit: Edit, assets: &mut meshes::Document) -> Result<()> {
         match edit {
             Edit::Put {
                 definition,

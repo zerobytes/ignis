@@ -7,9 +7,11 @@ mod planet_view;
 #[path = "engine_portable.rs"]
 mod portable;
 use crate::{
+    meshes::authoring::PreparedEdit,
     model::*,
     noise::{MAX_NOISES, MAX_NOISES_PER_TICK, Noise, NoiseOrigin},
     physics::{Input, Simulation},
+    plants::authoring as plant_authoring,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -822,6 +824,24 @@ pub enum Command {
         path: String,
     },
     InspectPlanetRuntime,
+    /// Local player contact with generated plants. Omitted switches are off.
+    SetPlantContact {
+        #[serde(default)]
+        grass: bool,
+        #[serde(default)]
+        branches: bool,
+        #[serde(default)]
+        solid_wood: bool,
+        #[serde(default)]
+        articulated: bool,
+    },
+    /// Change the current surface event. Null restores the authored environment.
+    SetPlanetPrecipitation { settings: Option<crate::weather::Control> },
+    /// Session-only lighting override. Null restores the environment.
+    SetWeatherLighting { settings: Option<crate::weather::Lighting> },
+    InspectWeatherLighting,
+    PrimeSurfaceWetness { seconds: f32 },
+    InspectSurfaceWetness { #[serde(default)] point: [f32;3] },
     LoadPlanetEnvironment { path: String },
     QueryPlanetPlacement {
         config: Box<crate::planet::runtime::Config>,
@@ -1291,6 +1311,7 @@ pub struct Engine {
     /// The plants' springs around the camera, carried from frame to frame
     /// whichever frame (editor, game, capture) is drawn.
     plant_air: std::sync::Mutex<crate::planet::environment::PlantAirState>,
+    weather_lighting: Option<crate::weather::Lighting>,
     /// The planet anchor render placements are measured from.
     render_reference: std::sync::Mutex<Option<crate::planet::residency::Anchor>>,
 }
@@ -1343,6 +1364,7 @@ impl Engine {
             runtime_inputs: Vec::new(),
             replaying_runtime: false,
             plant_air: Default::default(),
+            weather_lighting: None,
             render_reference: Default::default(),
         };
         for error in crate::massif::refresh_lods(&engine.scene, &mut engine.mesh_lods) {
@@ -1595,88 +1617,19 @@ impl Engine {
                     }
                 }
                 SceneEdit::Mesh { edit } => {
-                    if self.playing && matches!(&edit, crate::meshes::Edit::ModelSelection { .. }) {
-                        return Err(invalid("Pause simulation before component modeling"));
-                    }
-                    if let Some((asset, reference)) = edit.component_reference() {
-                        self.guard_mesh_reference(reference)?;
-                        if changed_meshes.contains(asset) {
-                            return Err(invalid(
-                                "Mesh source changed earlier in batch; inspect before component editing",
-                            ));
-                        }
-                    }
-                    for asset in edit.changed_assets().into_iter().flatten() {
-                        changed_meshes.insert(asset.to_owned());
-                    }
-                    if matches!(&edit, crate::meshes::Edit::SetMaterial { material, .. } if !material.shadows.is_default())
-                        || matches!(&edit, crate::meshes::Edit::PutAsset { asset } if !asset.material.shadows.is_default())
+                    if let Some(asset) = self.guard_mesh_edit(&edit)?
+                        && changed_meshes.contains(asset)
                     {
-                        scene.version = scene.version.max(crate::materials::SHADOW_SCENE_VERSION);
+                        return Err(invalid(
+                            "Mesh source changed earlier in batch; inspect before component editing",
+                        ));
                     }
-                    if matches!(&edit, crate::meshes::Edit::SetMaterial { material, .. } if material.surface.is_some())
-                        || matches!(&edit, crate::meshes::Edit::PutAsset { asset } if asset.material.surface.is_some())
-                    {
-                        scene.version = scene.version.max(110);
-                    }
-                    if matches!(&edit, crate::meshes::Edit::SetMaterial { material, .. } if material.procedural.is_some())
-                        || matches!(&edit, crate::meshes::Edit::PutAsset { asset } if asset.material.procedural.is_some())
-                    {
-                        scene.version = scene.version.max(112);
-                    }
-                    let surface = match &edit {
-                        crate::meshes::Edit::SetMaterial { material, .. } => {
-                            material.procedural.as_ref()
-                        }
-                        crate::meshes::Edit::PutAsset { asset } => {
-                            asset.material.procedural.as_ref()
-                        }
-                        _ => None,
-                    };
-                    if let Some(p) = surface {
-                        scene.version = scene.version.max(p.recipe.required_scene_version());
-                    }
-                    if matches!(&edit,crate::meshes::Edit::SetMaterial {material,..} if material.procedural.as_ref().is_some_and(|p|p.recipe.marble.is_some()))
-                        || matches!(&edit,crate::meshes::Edit::PutAsset {asset} if asset.material.procedural.as_ref().is_some_and(|p|p.recipe.marble.is_some()))
-                    {
-                        scene.version = scene.version.max(crate::materials::marble::SCENE_VERSION);
-                    }
-                    let moss_changed:Vec<_>=edit.changed_assets().into_iter().flatten().map(str::to_owned).collect();
-                    scene.plants.apply_mesh(edit, &mut scene.meshes)?;
-                    if scene.botany.iter().any(|r|r.settings.moss_layer.as_ref().is_some_and(|m|m.world.is_some())) {
-                        crate::botany::moss_world::mark_mesh_changes(&mut scene.botany,&scene.meshes,&moss_changed);
-                    }
+                    changed_meshes.extend(scene.stage_mesh_edit(edit)?);
                 }
                 SceneEdit::Plant { edit } => {
-                    // A recipe can change both derived assets, including when it
-                    // removes the dependency before a later component edit.
-                    for connection in &scene.plants.connections {
-                        for name in [&connection.parent_instance, &connection.child_instance] {
-                            if let Some(instance) =
-                                scene.meshes.instances.iter().find(|i| &i.id == name)
-                            {
-                                changed_meshes.insert(instance.asset.clone());
-                            }
-                        }
-                    }
-                    if let crate::plants::Edit::PutConnection { connection } = &edit {
-                        for name in [&connection.parent_instance, &connection.child_instance] {
-                            if let Some(instance) =
-                                scene.meshes.instances.iter().find(|i| &i.id == name)
-                            {
-                                changed_meshes.insert(instance.asset.clone());
-                            }
-                        }
-                    }
-                    if let crate::plants::Edit::Put { definition, .. }
-                    | crate::plants::Edit::AdoptTrajectory { definition, .. } = &edit
-                    {
-                        changed_meshes.insert(definition.id.clone());
-                    }
-                    if let crate::plants::Edit::SetAssembly { id, .. } = &edit {
-                        changed_meshes.insert(id.clone());
-                    }
-                    scene.plants.apply(edit, &mut scene.meshes)?;
+                    scene
+                        .plants
+                        .stage_edit(edit, &mut scene.meshes, &mut changed_meshes)?;
                 }
                 SceneEdit::Upsert { entity } => {
                     if entity.density.is_some() {
@@ -1718,14 +1671,7 @@ impl Engine {
                 SceneEdit::ClearDistantMeshes => scene.distant_meshes = Default::default(),
                 SceneEdit::SetParticles { document } => {
                     document.validate()?;
-                    scene.version =
-                        scene
-                            .version
-                            .max(if document.sources.iter().any(|s| s.version >= 2) {
-                                crate::particles::FIRE_SCENE_VERSION
-                            } else {
-                                crate::particles::SCENE_VERSION
-                            });
+                    scene.version = scene.version.max(document.scene_version());
                     scene.particles = document;
                 }
                 SceneEdit::SetLight { light } => {
@@ -1751,24 +1697,45 @@ impl Engine {
         scene.plants.rebuild_connections(&mut scene.meshes)?;
         Ok(scene)
     }
-    pub(crate) fn prepare_mesh_edit(
-        &self,
-        edit: &crate::meshes::Edit,
-    ) -> Result<(Scene, Option<crate::mesh_modeling::Report>)> {
+    fn guard_mesh_edit<'a>(&self, edit: &'a crate::meshes::Edit) -> Result<Option<&'a str>> {
         if self.playing && matches!(edit, crate::meshes::Edit::ModelSelection { .. }) {
             return Err(invalid("Pause simulation before component modeling"));
         }
-        if let Some((_, reference)) = edit.component_reference() {
-            self.guard_mesh_reference(reference)?;
-        }
-        let mut scene = self.scene.clone();
-        let report = scene
-            .plants
-            .apply_mesh_report(edit.clone(), &mut scene.meshes)?;
-        scene.plants.rebuild_connections(&mut scene.meshes)?;
-        scene.validate()?;
-        Ok((scene, report))
+        let Some((asset, reference)) = edit.component_reference() else {
+            return Ok(None);
+        };
+        self.guard_mesh_reference(reference)?;
+        Ok(Some(asset))
     }
+
+    fn prepare_mesh_edit(&self, edit: crate::meshes::Edit) -> Result<PreparedEdit> {
+        self.guard_mesh_edit(&edit)?;
+        PreparedEdit::prepare(&self.scene, edit)
+    }
+
+    pub(crate) fn prepare_modeling(
+        &self,
+        edit: crate::meshes::Edit,
+    ) -> Result<(Scene, crate::mesh_modeling::Report)> {
+        self.prepare_mesh_edit(edit)?.into_modeling()
+    }
+
+    pub(crate) fn apply_modeling(
+        &mut self,
+        edit: crate::meshes::Edit,
+    ) -> Result<crate::mesh_modeling::Report> {
+        let (scene, report) = self.prepare_modeling(edit)?;
+        self.replace(scene)?;
+        Ok(report)
+    }
+
+    pub(crate) fn modeling_response(&self, report: &crate::mesh_modeling::Report) -> Value {
+        json!({
+            "revision": self.revision, "tick": self.simulation.tick,
+            "playing": self.playing, "modeling_report": report,
+        })
+    }
+
     pub(crate) fn preview_edits(&self, edits: Vec<SceneEdit>) -> Result<Scene> {
         let mut scene = self.staged_edits(edits.into_iter())?;
         scene.validate()?;
@@ -1784,10 +1751,12 @@ impl Engine {
         self.replace(scene)
     }
     pub fn reset(&mut self) {
+        self.weather_lighting = None;
         self.inspection_flight = None;
         self.particle_preview = None;
         self.planet_view = None;
         let planet = self.simulation.planet.as_ref().map(|w| w.config.clone());
+        let contact = self.simulation.planet.as_ref().and_then(|w| w.contact.as_ref().map(|c| c.settings));
         let horizon = self.simulation.planet.as_ref().and_then(|w| w.horizon);
         let environment = self.simulation.planet.as_ref().and_then(|w|w.environment.clone());
         let grass = self
@@ -1849,6 +1818,9 @@ impl Engine {
         if let Some(config) = planet {
             self.enable_planet_runtime(config)
                 .expect("previously validated planet reset");
+            if let Some(settings) = contact {
+                self.set_plant_contact(settings).expect("validated player shape");
+            }
             if let Some(horizon) = horizon {
                 self.simulation
                     .set_planet_horizon(Some(horizon))
@@ -1953,6 +1925,27 @@ impl Engine {
         self.prepare_planet_view()?;
         Ok(())
     }
+    pub(crate) fn select_mesh_components(
+        &mut self,
+        selection: Option<crate::mesh_topology::Selection>,
+    ) -> Result<()> {
+        let selection = selection
+            .map(|selected| {
+                self.guard_mesh_reference(&selected.reference)?;
+                self.scene.meshes.canonicalize_selection(selected)
+            })
+            .transpose()?;
+        if selection != self.mesh_selection {
+            self.mesh_selection = selection;
+            self.view_revision += 1;
+        }
+        Ok(())
+    }
+
+    fn inspect_mesh_selection(&self) -> Value {
+        json!({"selection":self.mesh_selection,"view_revision":self.view_revision})
+    }
+
     pub fn selected_mesh_components(&self) -> Option<&crate::mesh_topology::Selection> {
         self.mesh_selection.as_ref()
     }
@@ -1999,14 +1992,50 @@ impl Engine {
     }
     /// Surface illumination and projection expressed in the resident anchor.
     pub(crate) fn surface_light(&self) -> Light {
+        self.resolve_weather_light().0
+    }
+    pub fn weather_lighting(&self) -> crate::weather::LightingReading {
+        self.resolve_weather_light().1
+    }
+    pub fn control_weather_lighting(&mut self, settings: Option<crate::weather::Lighting>) -> Result<()> {
+        if let Some(s) = settings {
+            s.validate()?;
+        }
+        self.weather_lighting = settings;
+        self.view_revision += 1;
+        Ok(())
+    }
+    pub fn default_weather_lighting(&self) -> crate::weather::Lighting {
+        self.simulation.planet.as_ref().and_then(|world| world.environment.as_ref()?.config.weather_lighting).unwrap_or_default()
+    }
+    fn resolve_weather_light(&self) -> (Light, crate::weather::LightingReading) {
         let mut light = self.scene.light.clone();
+        let now = self.simulation.tick as f64 / 60.;
+        let event;
+        let settings = self.weather_lighting.unwrap_or_else(|| self.default_weather_lighting());
         if let Some(world) = &self.simulation.planet {
+            event = self.planet_precipitation()
+                .map(|p| (p.settings.event, p.settings.enabled, p.local_air_c));
             light.direction = world.local_light();
             if let Some(horizon) = world.horizon {
                 horizon.apply(&mut light);
             }
+            // Add to the authored or horizon-derived baseline once per view.
+            // The dry atmosphere remains the worst case for terrain coverage.
+            if let Some(air) = &mut light.atmosphere {
+                air.density = (air.density + world.humidity_extinction_per_m()).min(1.);
+            }
+        } else {
+            event = self.scene.earthwork.weather.as_ref()
+                .map(|w| (w.precipitation(), true, w.air(now, w.reference_y_m)));
         }
-        light
+        // The sustained wind follows gameplay transitions without flicker from individual gusts.
+        let wind = self.simulation.wind.field.mean_at(now);
+        let conditions = crate::weather::Conditions::sample(
+            event, wind.x.hypot(wind.z) as f32, now, settings.response.transition_s,
+        );
+        let reading = settings.apply(&mut light, conditions);
+        (light, reading)
     }
     pub(crate) fn surface_clip(&self) -> Option<crate::render::Clip> {
         let horizon = self.simulation.planet.as_ref()?.horizon?;
@@ -2042,16 +2071,6 @@ impl Engine {
         self.update_render_frame(&mut frame);
         frame
     }
-    /// The scene's particles, with the playing program cues unless previewing.
-    pub(crate) fn drawn_particles(&self) -> &std::sync::Arc<crate::particles::Document> {
-        match self.particle_preview {
-            Some(_) => &self.scene.particles,
-            None => self
-                .simulation
-                .cue_particles()
-                .unwrap_or(&self.scene.particles),
-        }
-    }
     pub fn update_render_frame(&self, frame: &mut crate::render::RenderFrame) {
         self.update_render_frame_with_meshes(frame, &self.scene.meshes);
     }
@@ -2074,21 +2093,16 @@ impl Engine {
         frame
             .particles
             .declare(&self.scene.programs, &self.scene.particles);
-        if self.planet_active() {
-            frame.particles.clear();
-        } else {
-            frame.particles.update(
-                self.drawn_particles(),
-                self.particle_preview.unwrap_or(self.simulation.tick),
-                self.wind_source().as_ref(),
-            );
-        }
+        self.update_particles(&mut frame.particles);
         frame.clip = if film.is_some() { None } else { self.inspection_clip() };
         frame.planet_air = None;
         frame.meshes.horizon_distance = None;
         frame.meshes.planet_grass = None;
         frame.meshes.wind = None;
         frame.meshes.plant_wind = None;
+        frame.meshes.weather_sky = None;
+        frame.meshes.water_film = None;
+        frame.meshes.contact = None;
         frame.suppress_diagnostic_grid = self.planet_active() || self.scene.earthwork.sites.iter().any(|s| s.landscape.is_some());
         if let Some(view) = self.planet_view.as_ref().filter(|v| v.render_ready()) {
             frame.light = self.scene.light.clone();
@@ -2139,10 +2153,13 @@ impl Engine {
         // Rigid mechanics bodies turn with their bodies.
         let mechanics_document = self.simulation.mechanics_meshes(meshes);
         let meshes = mechanics_document.as_ref().unwrap_or(meshes);
-        if let Some(w) = &self.scene.earthwork.weather {
+        let (light, lighting) = self.resolve_weather_light();
+        if let Some(world) = &self.simulation.planet {
+            world.draw_precipitation(&lighting, self.simulation.tick, lod_camera, &mut frame.particles);
+        } else if let Some(w) = &self.scene.earthwork.weather {
             for grid in &self.simulation.earthwork.grids {
                 crate::earthwork::weather::draw(
-                    grid, w, self.simulation.tick, lod_camera.position, &mut frame.particles,
+                    grid, w, &lighting, self.simulation.tick, lod_camera, &mut frame.particles,
                 );
             }
         }
@@ -2212,6 +2229,13 @@ impl Engine {
             })
             .expect("validated avatar projection");
         let creature_drawn = self.append_creatures(frame, meshes, view_actor);
+        let contact = self.simulation.planet.as_ref().and_then(|w| w.contact.as_ref());
+        if let Some(c) = contact {
+            let player = &scene.entities[0];
+            let visible = c.settings.articulated && view_actor.is_none() && player.visible != Some(false);
+            let solid = self.simulation.contact_emitter(&player.id).collides();
+            frame.meshes.contact = Some(c.frame(visible.then_some(player.color), solid));
+        }
         frame.distant_meshes = self.scene.distant_meshes.clone();
         if let Some(world) = &self.simulation.planet {
             frame.distant_meshes = world.packs.clone();
@@ -2219,8 +2243,12 @@ impl Engine {
         frame.mesh_lods = self.mesh_lods.clone();
         frame.mesh_lod_settings = self.mesh_lod_settings;
         frame.camera = lod_camera.clone();
-        frame.light = self.surface_light();
+        frame.light = light;
+        if lighting.settings.colors.is_some() || lighting.cloud_cover * lighting.cloud_opacity > 0. {
+            frame.meshes.weather_sky = Some(lighting.effective.sky);
+        }
         if let Some(world) = &self.simulation.planet {
+            frame.meshes.water_film = world.water_frame(self.simulation.tick);
             frame.meshes.planet_grass = world
                 .grass
                 .as_ref()
@@ -2240,6 +2268,7 @@ impl Engine {
                 .enumerate()
                 .filter(|(index, e)| {
                     e.visible != Some(false)
+                        && !contact.is_some_and(|c| c.settings.articulated)
                         && !creature_drawn.contains(index)
                         && view_actor
                             .is_none_or(|a| self.simulation.actors.entity(a as u16) != *index)
@@ -3339,13 +3368,18 @@ impl Engine {
         json!({"active":self.player_view_actor().is_some(),"view":self.player_view.as_ref().map(|v|&v.config),
             "camera":resolved.as_ref().map(|v|&v.camera),"resolved":resolved,"tick":self.simulation.tick,"session_only":true})
     }
-    pub fn load_planet_environment(&mut self, root: &std::path::Path, path: &str) -> Result<Value> {
+    pub(crate) fn check_planet_environment_session(&self) -> Result<()> {
         if self.playing || self.recording() || self.planet_view.is_some() {
             return Err(invalid("Pause the local planetary view before changing environment"));
         }
-        let world = self.simulation.planet.as_mut()
+        let world = self.simulation.planet.as_ref()
             .ok_or_else(|| invalid("Planet runtime required for environment"))?;
         if world.grass.is_some() {return Err(invalid("Load environment before publishing grass"));}
+        Ok(())
+    }
+    pub fn load_planet_environment(&mut self, root: &std::path::Path, path: &str) -> Result<Value> {
+        self.check_planet_environment_session()?;
+        let world = self.simulation.planet.as_mut().expect("planet session checked");
         let environment = crate::planet::environment::State::load(root, path, world, &self.scene.light)?;
         let packages=environment.packages.clone();
         world.set_environment(environment)?;
@@ -3353,21 +3387,28 @@ impl Engine {
         self.view_revision += 1;
         Ok(self.inspect_planet_runtime())
     }
+    pub(crate) fn check_planet_grass_session(&self) -> Result<()> {
+        if self.playing || self.recording() || self.planet_view.is_some() {
+            return Err(invalid(
+                "Pause the local planetary view before changing grass",
+            ));
+        }
+        if !self.planet_active() {
+            return Err(invalid("Planet runtime required for grass"));
+        }
+        Ok(())
+    }
     pub fn set_planet_grass_prepared(
         &mut self,
         config: Option<crate::planet::grass::Config>,
         sources: Vec<crate::planet::grass::Source>,
         prepared: Option<&[u8]>,
     ) -> Result<Value> {
-        if self.playing || self.recording() || self.planet_view.is_some() {
-            return Err(invalid(
-                "Pause the local planetary view before changing grass",
-            ));
-        }
+        self.check_planet_grass_session()?;
         self.simulation
             .planet
             .as_mut()
-            .ok_or_else(|| invalid("Planet runtime required for grass"))?
+            .expect("planet session checked")
             .set_grass_prepared(config, sources, prepared)?;
         self.view_revision += 1;
         Ok(self.inspect_planet_runtime())
@@ -3518,6 +3559,11 @@ impl Engine {
                 self.view_revision += 1;
                 return Ok(self.inspect_planet_runtime());
             }
+            Command::SetPlantContact { grass, branches, solid_wood, articulated } => {
+                self.set_plant_contact(crate::planet::contact::Settings { grass, branches, solid_wood, articulated })?;
+                self.view_revision += 1;
+                return Ok(self.inspect_planet_runtime());
+            }
             Command::SetPlanetGrass { config, sources } => {
                 return self.set_planet_grass_prepared(config, sources, None);
             }
@@ -3532,6 +3578,24 @@ impl Engine {
                 return Err(invalid(
                     "Use the project service to prepare grass resources",
                 ));
+            }
+            Command::SetWeatherLighting { settings } => {
+                self.control_weather_lighting(settings)?;
+                return Ok(json!({"weather_lighting": self.weather_lighting()}));
+            }
+            Command::PrimeSurfaceWetness {seconds} => {
+                self.prime_surface_wetness(seconds)?;
+                return Ok(json!({"surface_wetness":self.surface_wetness([0.;3])}));
+            }
+            Command::InspectSurfaceWetness {point} => {
+                return Ok(json!({"surface_wetness":self.surface_wetness(point)}));
+            }
+            Command::InspectWeatherLighting => {
+                return Ok(json!({"weather_lighting": self.weather_lighting()}));
+            }
+            Command::SetPlanetPrecipitation { settings } => {
+                self.control_planet_precipitation(settings)?;
+                return Ok(json!({"precipitation": self.planet_precipitation()}));
             }
             Command::InspectPlanetRuntime => return Ok(self.inspect_planet_runtime()),
             Command::SetMeshLodSettings { settings } => {
@@ -3686,13 +3750,11 @@ impl Engine {
                 faces,
                 options,
             } => {
-                let report = crate::mesh_material_domain::inspect(
-                    &self.scene.meshes.asset(&asset)?.geometry,
+                return self.scene.meshes.inspect_material_domain(
+                    &asset,
+                    self.mesh_reference(),
                     faces.as_deref(),
                     &options,
-                )?;
-                return Ok(
-                    json!({"asset":asset,"reference":self.mesh_reference(),"report":report}),
                 );
             }
             Command::PreviewMeshMaterialDomain {
@@ -3718,17 +3780,13 @@ impl Engine {
                 return Ok(json!(crate::mesh_ring_loft::fit(&source, &lofts)?));
             }
             Command::InspectMeshIslands { asset } => {
-                return Ok(
-                    json!({"asset":asset,"reference":self.mesh_reference(),"topology":self.scene.meshes.islands(&asset)?}),
-                );
+                return self
+                    .scene
+                    .meshes
+                    .inspect_islands(&asset, self.mesh_reference());
             }
             Command::PreviewMeshEdit { edit } => {
-                let (scene, report) = self.prepare_mesh_edit(&edit)?;
-                let mut data = json!({"meshes":scene.meshes,"plants":scene.plants});
-                if let Some(report) = report {
-                    data["modeling_report"] = json!(report);
-                }
-                return Ok(data);
+                return Ok(self.prepare_mesh_edit(edit)?.preview());
             }
             Command::PreviewMeshJunctionUnion {
                 source,
@@ -3744,11 +3802,10 @@ impl Engine {
                 )?));
             }
             Command::InspectMeshBoundaries { asset } => {
-                let boundaries =
-                    crate::mesh_bridge::boundaries(&self.scene.meshes.asset(&asset)?.geometry)?;
-                return Ok(
-                    json!({"asset":asset,"reference":self.mesh_reference(),"boundaries":boundaries}),
-                );
+                return self
+                    .scene
+                    .meshes
+                    .inspect_boundaries(&asset, self.mesh_reference());
             }
             Command::PreviewMeshJunction {
                 collars,
@@ -3762,73 +3819,34 @@ impl Engine {
                 return Ok(json!(result));
             }
             Command::InspectMeshTopology { asset } => {
-                let topology = crate::mesh_topology::Topology::inspect(
-                    &self.scene.meshes.asset(&asset)?.geometry,
-                )?;
-                return Ok(
-                    json!({"asset":asset,"reference":self.mesh_reference(),"topology":topology}),
-                );
+                return self
+                    .scene
+                    .meshes
+                    .inspect_topology(&asset, self.mesh_reference());
             }
-            Command::InspectMeshSelection => {
-                return Ok(
-                    json!({"selection":self.mesh_selection,"view_revision":self.view_revision}),
-                );
-            }
+            Command::InspectMeshSelection => return Ok(self.inspect_mesh_selection()),
             Command::SelectMeshComponents { selection } => {
-                let selection = selection
-                    .map(|mut selected| {
-                        self.guard_mesh_reference(&selected.reference)?;
-                        let topology = crate::mesh_topology::Topology::inspect(
-                            &self.scene.meshes.asset(&selected.asset)?.geometry,
-                        )?;
-                        selected.components = topology.canonicalize(&selected.components)?;
-                        Ok(selected)
-                    })
-                    .transpose()?;
-                if selection != self.mesh_selection {
-                    self.mesh_selection = selection;
-                    self.view_revision += 1;
-                }
-                return Ok(
-                    json!({"selection":self.mesh_selection,"view_revision":self.view_revision}),
-                );
+                self.select_mesh_components(selection)?;
+                return Ok(self.inspect_mesh_selection());
             }
             Command::EditPlant { edit } => {
                 self.apply_edits(std::iter::once(SceneEdit::Plant { edit }))?
             }
-            Command::PreviewPlant { edit } => {
-                let mut scene = self.scene.clone();
-                scene.plants.apply(edit, &mut scene.meshes)?;
-                scene.plants.rebuild_connections(&mut scene.meshes)?;
-                scene.validate()?;
-                return Ok(json!({"plants":scene.plants,"assets":scene.meshes.assets}));
-            }
-            Command::InspectPlants => {
-                return Ok(
-                    json!({"plants":self.scene.plants.entries.iter().map(|e|&e.definition).collect::<Vec<_>>()}),
-                );
-            }
+            Command::PreviewPlant { edit } => return plant_authoring::preview(&self.scene, edit),
+            Command::InspectPlants => return Ok(plant_authoring::definitions(&self.scene.plants)),
             Command::InspectPlant { id } => {
-                let entry = self.scene.plants.entry(&id)?;
-                let evaluated = entry.evaluate()?;
-                return Ok(json!({"plant":entry,"report":evaluated.report}));
+                return plant_authoring::inspect(&self.scene.plants, &id);
             }
             Command::InspectPlantSampling { id } => {
-                let entry = self.scene.plants.entry(&id)?;
-                return Ok(json!({"id":id,"revision":self.revision,
-                    "sampling":entry.definition.sample()?}));
+                return plant_authoring::sampling(&self.scene.plants, &id, self.revision);
             }
             Command::InspectPlantConnections => {
-                return Ok(json!({"connections":self.scene.plants.connections,
-                    "reports":self.scene.plants.connection_reports(&self.scene.meshes)?}));
+                return plant_authoring::connections(&self.scene.plants, &self.scene.meshes);
             }
             Command::EditMesh { edit } => {
                 if matches!(&edit, crate::meshes::Edit::ModelSelection { .. }) {
-                    let (scene, report) = self.prepare_mesh_edit(&edit)?;
-                    self.replace(scene)?;
-                    return Ok(
-                        json!({"revision":self.revision,"tick":self.simulation.tick,"playing":self.playing,"modeling_report":report}),
-                    );
+                    let report = self.apply_modeling(edit)?;
+                    return Ok(self.modeling_response(&report));
                 }
                 self.apply_edits(std::iter::once(SceneEdit::Mesh { edit }))?
             }
@@ -3836,9 +3854,7 @@ impl Engine {
                 return crate::mesh_objects::inspect(&self.scene.meshes, object.as_deref());
             }
             Command::InspectMeshes => {
-                return Ok(
-                    serde_json::json!({"tick":self.simulation.tick,"limits":{"assets":null,"instances":null,"asset_vertices":u32::MAX,"asset_triangles":u32::MAX,"total_vertices":null,"total_triangles":null,"draw_triangles":null,"basis":"host memory and active device resource limits; u32 mesh indices"},"assets":self.scene.meshes.assets.iter().map(|a|serde_json::json!({"id":a.id,"vertices":a.geometry.positions.len(),"triangles":a.geometry.triangles.len(),"bones":a.rig.as_ref().map_or(0,|r|r.bones.len()),"clips":a.clips.iter().map(|c|&c.id).collect::<Vec<_>>()})).collect::<Vec<_>>(),"objects":self.scene.meshes.objects,"instances":self.scene.meshes.instances}),
-                );
+                return Ok(self.scene.meshes.inspect_meshes(self.simulation.tick));
             }
             Command::ProjectLandmarks {
                 width,
@@ -3862,26 +3878,20 @@ impl Engine {
                 faces,
                 sample_limit,
             } => {
-                let report = crate::mesh_normals::inspect(
-                    &self.scene.meshes,
+                return self.scene.meshes.inspect_normals(
                     &instance,
+                    self.mesh_reference(),
                     tick.unwrap_or(self.simulation.tick),
                     faces.as_deref(),
                     sample_limit,
-                )?;
-                return Ok(
-                    json!({"instance":instance,"reference":self.mesh_reference(),"report":report}),
                 );
             }
             Command::InspectMeshPose { instance, tick } => {
-                if tick.is_some_and(|t| t > MAX_TICKS as u64) {
-                    return Err(invalid("Mesh pose query tick must be <=36000"));
-                }
-                return Ok(
-                    serde_json::json!({"pose":self.scene.meshes.pose(&instance,tick.unwrap_or(self.simulation.tick))?}),
-                );
+                return self
+                    .scene
+                    .meshes
+                    .inspect_pose(&instance, tick, self.simulation.tick);
             }
-
             Command::InspectMeshCollisions => return Ok(crate::surfaces::inspect(&self.scene)),
             Command::Inspect => return Ok(self.snapshot()),
             Command::PlanWorldRegions { query } => {

@@ -8,6 +8,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+pub(crate) mod contact;
 pub mod environment;
 pub mod grass;
 pub mod groundcover;
@@ -17,6 +18,9 @@ pub mod horizon;
 pub mod mesh;
 pub mod orbit;
 pub mod population;
+mod precipitation;
+pub(crate) mod wet;
+pub use wet::{Hydraulics as SurfaceHydraulics, Reading as SurfaceWetness};
 pub mod residency;
 pub mod runtime;
 pub mod view;

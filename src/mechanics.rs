@@ -9,6 +9,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, sync::Arc};
 
+pub(crate) mod deformable;
 pub mod links;
 pub use links::{
     Angular, Assembly, Distance, Flow, GrabSpec, Grip, LinkTemplate, Motor, Part,

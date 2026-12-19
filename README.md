@@ -21,6 +21,27 @@ real rendered captures. Both operate through the same dispatcher.
 The core runs **offline**. No cloud account, API key or LLM is required to run
 the engine. Connect your own MCP client when you want agent assistance.
 
+## Ignis 0.2.0
+
+Open a compatible project in Play and change the weather without leaving the
+game. The [live panel](docs/live-controls.md) shares the simulation clock,
+wind field and commands with gameplay and MCP. Press **F6** to toggle it.
+
+- [Rain and snow](docs/weather.md) follow local temperature and wind. Tune storm
+  lighting and humidity, inspect wet foliage and compare visual puddles with
+  experimental shallow water in a moving window.
+- [Plant contact](docs/plant-contact.md) separates the force an actor exerts
+  from the way grass and branches bend, recover or block the player.
+- [Anatomy](docs/anatomy-muscles.md) and [deformable materials](docs/deformable-materials.md)
+  support optional local studies. Measure a response or publish an animation.
+- [Multiplayer characters](docs/multiplayer-characters.md) bind persistent
+  identities to server-assigned Players in authenticated QUIC sessions.
+- [Ignis Guide](docs/guide.md) helps agents find workflows and inspect the
+  command schema of the running build. Try `guide.discover` with
+  `{"query":"rain wet leaves"}`.
+
+[Release notes and upgrade guidance](docs/releases/0.2.0.md)
+
 ## Why Ignis?
 
 - **A shared, inspectable world.** MCP and the native editor share the command
@@ -82,18 +103,17 @@ git clone https://github.com/zerobytes/ignis.git
 cd ignis
 cargo build --locked --release
 
-# Native editor with an included scene
-./target/release/ignis --root "$PWD" --editor --scene examples/stealth-lab.scene.json
+# Open the editor in the built-in room
+./target/release/ignis --root "$PWD" --editor
 ```
 
-For a playable scene, use `--window` instead of `--editor`. **P** starts or pauses,
+To play the built-in room, use `--window` instead of `--editor`. **P** starts or pauses,
 **WASD** moves, and **R** resets. [Setup, platform notes and troubleshooting →](docs/quickstart.md)
 
 No GPU or MCP client is needed for this first inspection:
 
 ```sh
 ./target/release/ignis --root "$PWD" \
-  --scene examples/stealth-lab.scene.json \
   --command '{"command":{"op":"inspect"}}'
 ```
 
@@ -115,6 +135,13 @@ Point any compatible **local stdio MCP client** at your build and project folder
 Add `--editor` to those arguments to share the same process with the visual
 editor. Without it, MCP runs headlessly. The client discovers the
 `engine_command` tool and its generated schema through `tools/list`.
+[Ignis Guide](docs/guide.md) adds six read-only tools. Start with
+`guide.discover` and `{"query":"forest grass wind"}`, then use
+`guide.describe` for a workflow or a single command schema. Before editing,
+check session requirements with `guide.compatibility`. A result of `unknown`
+means you still need to inspect the prerequisites. For an existing project,
+launch `./target/release/ignis --project /absolute/path/to/game --play --live-controls`.
+Use the project manifest to select the entry scene.
 
 Try this prompt in your client:
 
@@ -135,8 +162,7 @@ the language model and its provider are your choice. [MCP walkthrough →](docs/
 
 Browse the **[full feature guide](docs/features.md)** for the capability map,
 the [English architecture overview](docs/overview.md) for how the systems fit
-together, and the [demo catalog (PT)](docs/demo-catalog.pt-BR.md) for existing
-scenarios. The [command contract](docs/commands.md) and MCP schema describe the
+together, and the [Ignis Guide manual](docs/guide.md) for task-based discovery. The [command contract](docs/commands.md) and MCP schema describe the
 actual control interface. Detailed technical contracts are mostly in Portuguese.
 
 <table>

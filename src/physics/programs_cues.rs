@@ -167,28 +167,15 @@ impl Simulation {
             .collect();
         for c in playing.into_iter().rev() {
             let def = &d.cues[c.cue];
-            let Some(source) = &def.particles else {
-                continue;
-            };
-            let Ok(position) =
-                crate::world_space::Position::normalize(crate::world_space::Coordinates {
-                    cell: [0; 3],
-                    offset: c.position.map(f64::from),
-                })
-            else {
-                continue;
-            };
-            doc.instances.push(crate::particles::Placement {
-                id: format!("cue_{}", c.sequence),
-                source: source.clone(),
-                seed: c.sequence as u32,
-                position,
-                rotation: [0., 0., 0., 1.],
-                scale: def.scale,
-                tint: [1.; 4],
-                start_tick: c.tick,
-                enabled: true,
-            });
+            if let Some(placement) = crate::programs::cues::particle_placement(
+                def.particles.as_deref(),
+                def.scale,
+                c.sequence,
+                c.tick,
+                c.position,
+            ) {
+                doc.instances.push(placement);
+            }
         }
         self.programs.cue_particles = if doc.instances.len() == self.scene.particles.instances.len()
         {

@@ -38,9 +38,7 @@ pub(super) fn controls(
                 .engine
                 .scene
                 .particles
-                .sources
-                .iter()
-                .find(|s| s.id == state.id)
+                .source(&state.id)
                 .and_then(|s| s.fire.as_ref().map(|r| r.settings));
             let key = (state.id.clone(), service.engine.revision);
             if state.key.as_ref() != Some(&key) {
@@ -54,26 +52,7 @@ pub(super) fn controls(
                     if ui.button(kind.label()).clicked() {
                         state.settings = Settings::for_kind(kind);
                         let base = format!("fire_{}", kind.id());
-                        let mut id = base.clone();
-                        let mut n = 1;
-                        while service
-                            .engine
-                            .scene
-                            .particles
-                            .sources
-                            .iter()
-                            .any(|s| s.id == id)
-                            || service
-                                .engine
-                                .scene
-                                .particles
-                                .instances
-                                .iter()
-                                .any(|p| p.id == id)
-                        {
-                            id = format!("{base}_{n}");
-                            n += 1;
-                        }
+                        let id = service.engine.scene.particles.available_id(&base);
                         state.id = id.clone();
                         apply(service, commands, id, state.settings);
                     }
@@ -105,11 +84,21 @@ pub(super) fn controls(
                         ui.selectable_value(&mut state.settings.kind, kind, kind.label());
                     }
                 });
-            ui.add(egui::Slider::new(&mut state.settings.intensity, 0.0..=3.0).text("Intensidade"));
-            ui.add(egui::Slider::new(&mut state.settings.height, 0.1..=8.0).text("Altura (m)"));
-            ui.add(egui::Slider::new(&mut state.settings.width, 0.03..=5.0).text("Largura (m)"));
             ui.add(
-                egui::Slider::new(&mut state.settings.turbulence, 0.0..=2.0).text("Turbulência"),
+                egui::Slider::new(&mut state.settings.intensity, Settings::INTENSITY_RANGE)
+                    .text("Intensidade"),
+            );
+            ui.add(
+                egui::Slider::new(&mut state.settings.height, Settings::HEIGHT_RANGE)
+                    .text("Altura (m)"),
+            );
+            ui.add(
+                egui::Slider::new(&mut state.settings.width, Settings::WIDTH_RANGE)
+                    .text("Largura (m)"),
+            );
+            ui.add(
+                egui::Slider::new(&mut state.settings.turbulence, Settings::TURBULENCE_RANGE)
+                    .text("Turbulência"),
             );
             ui.horizontal(|ui| {
                 ui.label("Variação");

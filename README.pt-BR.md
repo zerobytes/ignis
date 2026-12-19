@@ -15,6 +15,28 @@ comandos para editar, executar, inspecionar e pedir capturas reais da cena.
 O núcleo funciona **offline**, sem conta, chave de API ou modelo de IA.
 Você conecta seu próprio cliente MCP quando quiser trabalhar com um agente.
 
+## Ignis 0.2.0
+
+Em um projeto compatível, abra o [painel ao vivo](docs/live-controls.md) com
+**F6** durante o jogo. O painel, o gameplay e o MCP compartilham os comandos,
+o relógio da simulação e o campo de vento.
+
+- [Chuva e neve](docs/weather.md) acompanham o vento e a temperatura local.
+  Ajuste luz e umidade, inspecione folhas molhadas e compare poças visuais
+  com o escoamento experimental de água em uma área móvel.
+- O [contato com a vegetação](docs/plant-contact.md) separa a força exercida
+  pelo jogador da resposta da grama, dos galhos e da madeira sólida.
+- Os estudos opcionais de [anatomia](docs/anatomy-muscles.md) e
+  [materiais deformáveis](docs/deformable-materials.md) permitem medir a
+  resposta a cargas e publicar animações.
+- [Personagens persistentes](docs/multiplayer-characters.md) vinculam contas
+  a jogadores definidos pelo servidor em sessões QUIC autenticadas.
+- O [Ignis Guide](docs/guide.md) ajuda o agente a descobrir recursos e consultar
+  os comandos da versão em execução. Experimente `guide.discover` com
+  `{"query":"chuva folhas molhadas"}`.
+
+[Notas da versão e orientações para atualizar](docs/releases/0.2.0.md)
+
 ## O que você pode construir
 
 Crie paisagens e bibliotecas de plantas editáveis, modele personagens e objetos,
@@ -59,11 +81,14 @@ Janelas e capturas exigem GPU compatível; inspeção e simulação podem rodar 
 git clone https://github.com/zerobytes/ignis.git
 cd ignis
 cargo build --locked --release
-./target/release/ignis --root "$PWD" --editor --scene examples/stealth-lab.scene.json
+./target/release/ignis --root "$PWD" --editor
 ```
 
-Troque `--editor` por `--window` para a demo jogável. **P** inicia/pausa,
+Troque `--editor` por `--window` para jogar na sala nativa. **P** inicia/pausa,
 **WASD** move e **R** reinicia. [Configuração e diagnóstico](docs/quickstart.md).
+
+Para abrir seu próprio projeto com o painel ao vivo, use
+`./target/release/ignis --project /caminho/absoluto/do/jogo --play --live-controls`.
 
 ## Conecte um agente
 
@@ -86,7 +111,9 @@ Peça ao agente para inspecionar a cena, construir um exemplo pequeno, executar
 passos e capturar o resultado antes de propor a próxima alteração.
 
 Os [exemplos e links por área estão no README principal](README.md#explore-the-engine).
-Há também um [catálogo de demos em português](docs/demo-catalog.pt-BR.md).
+Para consultar os requisitos de uma sessão, chame `guide.compatibility` com
+`{"id":"weather.precipitation"}`. O estado `unknown` indica que o guia ainda
+não verifica automaticamente aquele requisito.
 
 ## Capturas da engine
 

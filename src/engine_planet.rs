@@ -3,9 +3,89 @@ impl Engine {
     pub fn planet_active(&self) -> bool {
         self.simulation.planet.is_some()
     }
+    pub(crate) fn set_plant_contact(
+        &mut self,
+        settings: crate::planet::contact::Settings,
+    ) -> Result<()> {
+        let world = self
+            .simulation
+            .planet
+            .as_mut()
+            .ok_or_else(|| invalid("Plant contact requires a surface player"))?;
+        // Switching recipients while paused must preserve the current gait
+        // and the wake, including for same-frame camera comparisons.
+        if let Some(c) = &mut world.contact
+            && c.settings.articulated == settings.articulated
+            && (settings.articulated || settings.grass || settings.branches || settings.solid_wood)
+        {
+            c.configure(settings);
+            return Ok(());
+        }
+        let size = self.scene.entities[0].transform.size;
+        world.contact = crate::planet::contact::State::new(settings, size)?;
+        Ok(())
+    }
+    /// Change precipitation on the current offline surface without resetting gameplay.
+    pub fn control_planet_precipitation(
+        &mut self,
+        settings: Option<crate::weather::Control>,
+    ) -> Result<()> {
+        let world = self
+            .simulation
+            .planet
+            .as_mut()
+            .ok_or_else(|| invalid("Precipitation controls require an active planet"))?;
+        world.control_precipitation(settings)?;
+        self.view_revision += 1;
+        Ok(())
+    }
+    /// Typed snapshot for gameplay and tools. None means there is no surface event.
+    pub fn planet_precipitation(&self) -> Option<crate::weather::Reading> {
+        self.simulation
+            .planet
+            .as_ref()?
+            .precipitation_at(self.simulation.tick)
+    }
+    /// Preview a duration of the current rain without advancing gameplay.
+    pub fn prime_surface_wetness(&mut self, seconds: f32) -> Result<()> {
+        self.simulation.planet.as_mut()
+            .ok_or_else(|| invalid("Surface wetness requires an active planet"))?
+            .prime_wetness(self.simulation.tick, seconds)?;
+        self.view_revision += 1;
+        Ok(())
+    }
+    /// Sample a rain receiver at local metres relative to the current surface anchor.
+    pub fn surface_wetness(&self, point: [f32; 3]) -> Option<crate::planet::SurfaceWetness> {
+        self.simulation.planet.as_ref()?.surface_wetness(point)
+    }
     pub fn inspect_planet_runtime(&self) -> Value {
         if let Some(world) = &self.simulation.planet {
             let mut report = world.inspect();
+            let actor = &world.config.actor;
+            let emitter = self.simulation.contact_emitter(actor);
+            report["plant_contact"] = world
+                .contact
+                .as_ref()
+                .map_or(json!({"active":false}), |c| c.inspect(&world.meshes, emitter.collides()));
+            let source = self.simulation.contact_force(actor);
+            report["contact_force"] = json!({
+                "entity": actor,
+                "emitter": emitter,
+                "collides": emitter.collides(),
+                "sample": source.map(|s|json!({"position":s.position.to_array(),
+                    "velocity":s.velocity.to_array(),"direction":s.direction().to_array(),"strength":s.strength})),
+            });
+            if let Some(grass) = &world.grass {
+                report["grass"]["contact"] = json!({
+                    "blade_count": crate::planet::grass::LEAVES,
+                    "blades": grass.contact[..crate::planet::grass::LEAVES].iter()
+                        .map(|v|json!({"gain":v[0],"fast":v[1]})).collect::<Vec<_>>(),
+                    "stalk": {"gain":grass.contact[crate::planet::grass::LEAVES][0],
+                              "fast":grass.contact[crate::planet::grass::LEAVES][1]},
+                });
+            }
+            report["surface_wetness"] = json!(self.surface_wetness([0.;3]));
+            report["precipitation"] = json!(self.planet_precipitation());
             report["tick"] = json!(self.simulation.tick);
             report["controller"] =
                 json!(self.simulation.character_controllers[&world.config.actor]);

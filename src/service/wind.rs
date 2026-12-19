@@ -18,14 +18,12 @@ impl Service {
                 target,
                 duration_seconds,
             } => {
-                let points = self
-                    .botany
-                    .physics
-                    .as_ref()
-                    .filter(|_| self.botany.revision == Some(self.engine.revision))
-                    .map_or(0, |session| session.wind_points());
-                self.engine
-                    .control_wind_with_botany(target.clone(), *duration_seconds, points)?;
+                let demand = self.botany.wind_demand(self.engine.revision);
+                self.engine.control_wind_with_demands(
+                    target.clone(),
+                    *duration_seconds,
+                    demand.as_slice(),
+                )?;
                 Ok(self.engine.inspect_world_wind())
             }
             Op::Open { open } => {

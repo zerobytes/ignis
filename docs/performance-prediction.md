@@ -47,9 +47,11 @@ Opções: `--resolutions 960x540,1920x1080`, `--poses N`, `--frames N`,
   é o tempo de GPU do quadro.
 - **Partes da cena.** O passe `scene` é medido inteiro. Uma segunda rodada o
   divide em um passe por parte (`scene_boxes`, `scene_earthwork`,
-  `scene_instances`, `scene_surface_fields`, `scene_collective_lod`,
-  `scene_atmosphere`, `scene_impostors`, `scene_guides`) só para obter a fração
-  de cada uma; o tempo de cada parte é essa fração aplicada ao tempo do passe
+  `scene_instances`, `scene_surface_fields`, `scene_plant_images`,
+  `scene_collective_lod`, `scene_atmosphere`, `scene_impostors`, `scene_guides`)
+  só para obter a fração de cada uma. A partir da separação das imagens de
+  plantas, o custo delas sai de `scene_instances` e fica em `scene_plant_images`.
+  O tempo de cada parte é essa fração aplicada ao tempo do passe
   inteiro, porque dividir o passe tem custo próprio em GPUs de tiles.
 - **Contadores por passe.** Tipo (`raster`, `depth_only`, `fullscreen`,
   `compute`), pixels do alvo, bytes por pixel dos anexos de cor e

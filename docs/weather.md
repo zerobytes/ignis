@@ -1,4 +1,314 @@
-# Local rain, snow and meltwater
+# Rain, snow and meltwater
+
+## Planetary surface views
+
+Add an optional `visual_precipitation` object to a version 3 planet environment
+that already places the scene's wind field. The field can be calm. Leave the
+object out for a dry view. Existing grass packages remain valid.
+
+```json
+{
+  "visual_precipitation": {
+    "start_s": 0,
+    "duration_s": 1800,
+    "air_c": 13,
+    "humidity": 0.94,
+    "humidity_haze_1km": 0.30,
+    "intensity_mm_h": 24,
+    "particles": 6600
+  }
+}
+```
+
+The shared precipitation model chooses rain or snow from the air temperature
+at the local anchor's elevation. `reference_y_m` is altitude above the
+reference sphere. The surface adapter samples the scene wind at
+`fall_height_m` above the anchor every six simulation ticks. It integrates
+horizontal drift and accounts for actual player displacement as the local
+origin moves. Pausing freezes this clock. The view samples the same bounded
+distribution as a local site and uses scene depth to hide occluded drops.
+Orbital views omit the sprites.
+
+### Humidity and aerial perspective
+
+Surface views use the current relative humidity even when rain and snow are
+muted or outside their schedule. The atmospheric effect is uniform across
+the local view. It uses the scene's air colour and preserves its dry density.
+Without a surface weather record humidity adds no extinction.
+
+`humidity_haze_1km` sets the extra fraction of contrast lost at 1 km in
+saturated air. It defaults to 0.30, accepts 0–0.95 and can be set to zero
+to keep the original atmosphere at every humidity. This is a visual control.
+The loss at 1 km is `humidity_haze_1km × humidity^humidity_exponent`.
+The exponent defaults to 3 and accepts 0.1–16. At distance `d` metres,
+the renderer multiplies the original transmission by `(1 − loss)^(d/1000)`.
+At 94% humidity the default adds approximately 0.3% loss at 10 m, 2.8% at
+100 m and 24.9% at 1 km. The camera range and terrain coverage stay fixed.
+
+Humidity alone never deposits liquid. Local water accounting and the
+Earthwork document remain specific to the site below.
+
+## Rain receivers
+
+Surface projects use `visual_precipitation.surfaces`. The gameplay equivalent
+is `settings.event.surfaces` in `set_planet_precipitation`. Read the current
+event first and preserve unrelated fields. Defaults apply when absent.
+
+```json
+{
+  "enabled": true,
+  "pre_rain_s": 300,
+  "puddles": true,
+  "puddle_model": "visual",
+  "evaporation_mm_h": 4,
+  "puddle_capacity_mm": 3,
+  "drain_seconds": 720,
+  "interception": 0.76,
+  "impacts": 1,
+  "profiles": {
+    "leaf": {
+      "capacity_mm": 0.08,
+      "dry_seconds": 140,
+      "capture": 0.82,
+      "darkening": 0.25,
+      "roughness": 0.29,
+      "sheen": 0.72
+    }
+  }
+}
+```
+
+The material's optional `rain` field selects a profile. The plant compiler
+assigns `bark` and `leaf`. Legacy packages use the crown or wind parameters
+and sheet transmission. Blade rendering selects `grass`. Planet terrain
+defaults to `soil` and procedural rock and marble use `stone`. Set `rain`
+to `off` to opt out on a mesh. Unclassified materials receive no change.
+
+| Profile | Capacity (mm) | Reference drying (s) | Capture | Darkening | Wet roughness | Sky sheen |
+|---|---:|---:|---:|---:|---:|---:|
+| soil | 0.52 | 1150 | 1.00 | 0.45 | 0.86 | 0.07 |
+| bark | 0.35 | 850 | 0.42 | 0.48 | 0.47 | 0.06 |
+| leaf | 0.08 | 140 | 0.82 | 0.25 | 0.29 | 0.72 |
+| grass | 0.14 | 250 | 0.70 | 0.32 | 0.43 | 0.36 |
+| stone | 0.19 | 460 | 0.94 | 0.38 | 0.26 | 0.28 |
+
+Wet leaf and grass surfaces reflect the sky independently of their pigment.
+The dielectric highlight broadens with roughness and unresolved normal
+variation. The sky term increases at grazing angles. Use `sheen` for its
+strength, `roughness` for highlight spread and `darkening` for diffuse colour.
+
+The surface adapter samples liquid rate every six ticks. It uses local air
+temperature, humidity and wind for drying. A running event starting at zero
+includes `pre_rain_s` at first integration so that a scene can open already
+wet. Set this to zero to start dry. Turning off precipitation leaves the film
+to dry. Disabling the surface feature hides it and suspends integration.
+Only the configuration persists. Runtime wetness is session state.
+
+The planet tracks a moving 32 × 32 grid at 0.75 m spacing. It samples
+terrain triangles and projects crown coverage from generated plant data.
+Overlapping cells retain their film as the grid moves. Newly visited cells
+estimate exposure from the open-air history. Beyond the patch, materials
+use open-air wetness. The profiles describe how much of each material's
+capacity is filled at a place. Surface orientation and crown position
+modulate the rendered result. The dry materials remain shared and unchanged.
+
+Excess soil film feeds the selected puddle model exactly once.
+Water reflects the sky and develops procedural rings
+while rain falls. A falling sample below a contact can spend the rest of
+its slot on a short ballistic splash. Ground height, grass height and crown
+coverage are approximations. Individual leaves, roofs and overhangs are
+not traced. Both models shade the terrain without changing its geometry,
+friction or plant height.
+
+### Puddle models
+
+- `visual` (default) retains local overflow according to slope and concavity.
+  `puddle_capacity_mm` and `drain_seconds` control this model only.
+- `earthwork` (experimental) runs Earthwork's shallow-water solver on the
+  sampled terrain with open edges. The first millimetre stays immobile.
+  Shallow film reflects the sky in low parts of the sub-cell detail.
+  This shading consumes the measured depth without changing the inventory.
+  Head differences drive the remaining water between cells. A colliding
+  player's footprint displaces the water via a sphere at the base of the
+  body. This is a one-way approximation. Wind, humidity and temperature
+  scale the reference `evaporation_mm_h` (0–1000), including after rain stops.
+  The grid receives plain water. It does not instantiate editable sites,
+  liquid mixtures, erosion or groundwater on the planet.
+
+Switching carries current depths across and resets flow history. For a
+matched comparison select a model and apply the same rain duration to each.
+The preview deposits an estimated net dose and settles it for up to four
+seconds. It does not replay the entire history. Normal play advances the
+solver every 0.1 s. Recentring preserves depth and flux in the overlap.
+New sites estimate retained film. Water leaving the window is discarded.
+The local balance covers a solver step, excluding changes of window,
+material interception, preview losses before injection and atmosphere.
+
+Read `inspect_planet_runtime.surface_wetness` or call
+`Engine::surface_wetness(point)`. The point uses metres in the active
+surface anchor. The lookup uses its horizontal position. Outside the patch,
+before the first sample or with the feature disabled the result is null.
+The report includes saturation fractions, local exposure, liquid rate,
+pool depth in mm, cell count above 0.1 mm (1 mm for Earthwork) and the
+deepest cell position. `hydraulics` reports window volume and displaced
+volume in litres, local flow velocity in m/s and the last Earthwork balance
+in cubic metres. It is null in visual mode.
+Capture metadata reports rebounding samples in `adapter.particles.rain_impacts`.
+
+```json
+{"op":"inspect_surface_wetness","point":[0,0,0]}
+```
+
+For a paused comparison, `Engine::prime_surface_wetness(seconds)` replaces
+the film using 0–86,400 seconds at the current conditions. It does not
+advance gameplay. Use zero to clear it.
+
+```json
+{"op":"prime_surface_wetness","seconds":300}
+```
+
+## Weather lighting
+
+Surface and local Earthwork views estimate cloud cover from the scheduled
+liquid-equivalent precipitation rate. The default is
+`1 − exp(−intensity_mm_h / 24)`, about 63% cover at 24 mm/h. The rate
+is zero outside the event or when the event is disabled. The particle
+budget, wind speed and humidity do not set the default cover. This estimate
+affects illumination and haze colour without drawing cloud geometry.
+
+The engine multiplies the scene's direct sunlight by
+`sunlight_gain × (1 − cloud_cover × cloud_opacity)`. Cloud opacity rises
+from 0.80 to 0.87 in humid rain. The same cover and opacity blend the sky and horizon towards
+`cloud_color`. Low sunlight can warm the horizon through partial cover.
+The sky also tints outdoor diffuse lighting where the scene uses atmospheric
+ambient light. Scenes with an environment map retain their map lighting.
+Air and sky controls require an atmosphere.
+
+### Weather relationships
+
+Each automatic rule multiplies smooth ramps between two input values.
+At the first endpoint the factor is zero. At the second it is one.
+Descending endpoints reverse the effect. A rule may combine `rain_mm_h`,
+`snow_mm_h`, `humidity` (0–1), `wind_m_s` (horizontal mean during the
+current wind transition) and `air_c`. Omitted or null inputs have factor
+one. An empty rule therefore stays at full strength. Rain and snow rates
+use the temperature split at the surface anchor or a site's reference height.
+Individual gusts move particles without abruptly changing the sky.
+
+| Automatic output | Default response |
+|---|---|
+| Cloud cover | Exponential with `cover_scale_mm_h` of 24. Set `cover_rule` to replace this curve. |
+| Wet cloud colour and opacity | Rain 1–24 mm/h and humidity 70–94% blend `base_color` and `base_opacity` toward `wet_color` (sRGB #664BC0) and `wet_opacity` (87%). |
+| Extra storm fade at 1 km | Rain 24–32 mm/h, humidity 85–94% and mean wind 12–24 m/s scale `storm_fade_1km` from zero to 60%. |
+
+At 24 mm/h of rain and 94% humidity, cover is 63.2%, the wet colour
+is fully applied and humidity removes 24.9% of the remaining contrast
+at 1 km. At 32 mm/h and 24 m/s the storm removes another 60% of what
+remains. The two losses combine multiplicatively. A storm already active
+at tick zero starts at full rate. Scheduled starts and ends ease over
+`transition_s` (3 seconds by default, at most half the event duration).
+Direct control edits take effect immediately.
+
+### Rain depth
+
+Rain shares one particle budget with snow. At 24 mm/h a cap of 6,600
+produces 5,716 candidates before clipping. Each rain candidate belongs
+to one of two overlapping world-aligned volumes ahead of the camera.
+By default 66% go to the denser volume with its nearest face at least
+22% of the 9 m focus distance away. The wider volume also supplies
+the foreground and extends the visible range to 30 m. The copies fade
+at wrapping boundaries. Camera rotation selects copies without rotating
+the drops or changing their velocity. The number visible depends on
+the view, terrain, opacity and clipping.
+
+The five relative opacities default to 10%, 40%, 85%, 100% and 40% at
+1, 3, 6, 12 and 20 m. The first four distances scale with focus and
+the fifth is two thirds of range. Opacity falls to zero at the range
+limit. The shader spreads nearby streaks with a Gaussian profile and
+reduces their peak intensity. This affects only rain. Snow retains its
+previous spatial distribution and shading. The effect uses a configurable
+distance, independent of scene depth of field and camera autofocus.
+
+### Authoring and runtime controls
+
+Use `Engine::weather_lighting()` to read the settings and
+`Engine::control_weather_lighting(Some(settings))` to replace them for the
+session. The live panel and MCP share these controls. To author defaults
+for a planet, put the settings object under `weather_lighting` in its
+version 3 environment, alongside `visual_precipitation`. Either is optional.
+Changing this lighting does not rebuild vegetation or change water budgets.
+
+Each MCP call below is independent. Omitted settings take engine defaults.
+Use the current `weather_lighting.settings` as the starting point to edit
+one field. Pass `null` as the whole settings value to restore the environment.
+The individual fields `cloud_cover`, `cloud_color`, `cloud_opacity` and
+`extra_fade_1km` are each automatic when null. Explicit values, including
+zero, override the corresponding rule. Inspect the resolved values beside
+`conditions`, `wet_weight` and `storm_weight` in the response.
+
+```json
+{"op":"inspect_weather_lighting"}
+```
+
+```json
+{"op":"set_weather_lighting","settings":{
+  "cloud_cover":0.75, "cloud_opacity":0.60, "extra_fade_1km":0.15
+}}
+```
+
+```json
+{"op":"set_weather_lighting","settings":null}
+```
+
+For example, this changes the storm to follow only humidity and rain,
+keeps the default wet lighting and specifies all rain depth controls.
+Each supplied rule replaces that rule in full.
+
+```json
+{"op":"set_weather_lighting","settings":{
+  "response":{
+    "storm":{"rain_mm_h":[15,35],"humidity":[0.75,0.98]},
+    "storm_fade_1km":0.65
+  },
+  "rain_depth":{
+    "focus_m":9,"range_m":30,"focus_share":0.66,"near_clearance":0.22,
+    "near_blur":0.8,"opacity":0.38,"opacity_curve":[0.1,0.4,0.85,1,0.4]
+  }
+}}
+```
+
+Focus accepts 2–30 m. Range must be at least 2.25 times focus and at
+most 100 m. The rest of the rain depth controls take fractions in 0–1.
+
+All fractions and linear RGB components use 0–1. A null `cloud_cover`
+selects automatic cover. A value of zero holds clear lighting. The optional
+`extra_fade_1km` accepts 0–0.999 and defaults to zero. It multiplies the
+remaining contrast at 1 km by `1 − extra_fade_1km` after humidity, preserving
+the scene's minimum haze for distant terrain. The readout reports
+`density_per_km` as optical depth, so the total loss in uniform air is
+`1 − exp(−density_per_km)`.
+
+The readout also includes `source` (scene colours before overrides),
+`effective` (colours after cloud blending), `cloud_cover` and
+`direct_intensity`. Copy the six fields of `source` to `settings.colors`
+to customise the palette. For example, a stylised world could use the
+following settings with cloud blending turned off.
+
+```json
+{
+  "cloud_opacity": 0,
+  "colors": {
+    "air": [0.72, 0.18, 0.03],
+    "sky": [0.25, 0.06, 0.58],
+    "sunlight": [1, 0.40, 0.06],
+    "glow": [1, 0.65, 0.25],
+    "rain": [0.56, 0.27, 0.96],
+    "snow": [1, 0.77, 0.55]
+  }
+}
+```
+
+## Local sites
 
 First local implementation of [the weather requirements](weather-requirements.pt-BR.md).
 Scene 164 adds an optional `earthwork.weather` in the ordinary offline world.

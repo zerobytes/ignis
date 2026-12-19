@@ -47,6 +47,12 @@ próprio, sensores e colisores desativados. Não usa bounds visuais, LODs, nomes
 de espécie ou caixas invisíveis para representar terreno. Obstáculos dinâmicos
 sólidos também participam; árvores/água apenas visuais continuam sem colisão.
 
+Para a [madeira gerada](plant-contact.md#wood-collision), a câmera consulta
+as cápsulas individualmente. Um galho com diâmetro menor que o raio da
+sonda, incluindo a margem, pode passar pelo enquadramento sem recolher a
+câmera. Com os padrões acima, o limite é 18 cm. A colisão do personagem
+continua usando o critério de resistência da planta.
+
 Uma consulta de sobreposição inicial e uma varredura linear obtêm fração do
 afastamento possível. O raio usado inclui collision_padding. Sobreposição no
 pivô recolhe até ele e é exposta; não se promete sair de um ator nascido dentro

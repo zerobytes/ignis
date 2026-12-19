@@ -570,6 +570,131 @@ fn finite(values: &[f32], label: &str) -> Result<()> {
 }
 
 impl Scene {
+    /// Apply to a transaction's candidate only. The caller tracks the changed
+    /// asset IDs across edits, while consumers see just this edit's impact.
+    pub(crate) fn stage_mesh_edit(
+        &mut self,
+        edit: crate::meshes::Edit,
+    ) -> Result<smallvec::SmallVec<[String; 2]>> {
+        if let Some(material) = edit.authored_material() {
+            self.version = material.scene_version_after_edit(self.version);
+        }
+        // Keep the IDs across the move into apply_mesh. An extraction can
+        // affect both its source and its destination.
+        let changed: smallvec::SmallVec<[String; 2]> = edit
+            .changed_assets()
+            .into_iter()
+            .flatten()
+            .map(str::to_owned)
+            .collect();
+        self.plants.apply_mesh(edit, &mut self.meshes)?;
+        crate::botany::mark_mesh_changes(&mut self.botany, &self.meshes, &changed);
+        Ok(changed)
+    }
+
+    /// Inspect both evaluated meshes and retained sources. Keep the checks in
+    /// diagnostic order so legacy files report the same first incompatibility.
+    fn validate_material_versions(&self) -> Result<()> {
+        let assets = || self.meshes.assets.iter().chain(self.plants.source_assets());
+        let particle_materials = || {
+            self.particles
+                .sources
+                .iter()
+                .flat_map(|s| &s.emitters)
+                .map(|e| &e.material)
+        };
+        if self.version < SCENE_VERSION {
+            let newer_program = |m: &crate::materials::Material| {
+                m.procedural
+                    .as_ref()
+                    .is_some_and(|p| p.recipe.required_scene_version() > self.version)
+            };
+            if assets().any(|a| {
+                (a.geometry.material_edge.is_some()
+                    && self.version < crate::mesh_projection::EDGE_SCENE_VERSION)
+                    || newer_program(&a.material)
+            }) || particle_materials().any(newer_program)
+            {
+                return Err(invalid(
+                    "Procedural material program/mapping requires a newer scene version",
+                ));
+            }
+        }
+        if self.version < crate::materials::marble::SCENE_VERSION
+            && assets()
+                .map(|a| &a.material)
+                .chain(particle_materials())
+                .any(|m| {
+                    m.procedural
+                        .as_ref()
+                        .is_some_and(|p| p.recipe.marble.is_some())
+                })
+        {
+            return Err(invalid("Marble programs require scene115"));
+        }
+        if self.version < crate::materials::PROCEDURAL_SCENE_VERSION
+            && assets().any(|a| a.material.procedural.is_some())
+        {
+            return Err(invalid(
+                "Procedural material recipes require scene version112",
+            ));
+        }
+        if self.version < 111
+            && self
+                .light
+                .shadow
+                .as_ref()
+                .is_some_and(|s| s.receiver_plane_bias)
+        {
+            return Err(invalid(
+                "Receiver-plane shadow bias requires scene version111",
+            ));
+        }
+        if self.version < crate::materials::SHADOW_SCENE_VERSION
+            && (assets().any(|a| !a.material.shadows.is_default())
+                || self.botany.iter().any(|r| !r.settings.shadows.is_default()))
+        {
+            return Err(invalid("Shadow participation requires scene122"));
+        }
+        if self.version < crate::materials::SURFACE_SCENE_VERSION
+            && assets().any(|a| a.material.surface.is_some())
+        {
+            return Err(invalid("Surface composition requires scene version110"));
+        }
+        if self.version < 74
+            && assets().any(|a| a.material.reflectance.is_some_and(|r| r.metallic > 0.))
+        {
+            return Err(invalid("Metallic response requires scene version74"));
+        }
+        if self.version < 73 && assets().any(|a| a.material.secondary_pattern.is_some()) {
+            return Err(invalid(
+                "Secondary material patterns require scene version73",
+            ));
+        }
+        if self.version < 71
+            && assets().any(|a| {
+                a.material.detail.as_ref().is_some_and(|d| {
+                    d.profile != crate::materials::Profile::Band || d.repeat.is_some()
+                })
+            })
+        {
+            return Err(invalid(
+                "Detail profiles and repetition require scene version71",
+            ));
+        }
+        if self.version < 70
+            && assets().any(|a| {
+                a.material
+                    .detail
+                    .as_ref()
+                    .is_some_and(|d| d.triplanar.is_some())
+            })
+        {
+            return Err(invalid("Triplanar surface detail requires scene version70"));
+        }
+        Ok(())
+    }
+
     /// Called only after validation, before the scene enters a running engine.
     pub fn normalize(&mut self) {
         for e in self
@@ -630,15 +755,7 @@ impl Scene {
         crate::npc_presentation::validate(self)?;
         // Visual assets are independent of per-template entity probes: validate once.
         self.meshes.validate()?;
-        self.particles.validate()?;
-        if self.version < crate::particles::FIRE_SCENE_VERSION
-            && self.particles.sources.iter().any(|s| s.version >= 2)
-        {
-            return Err(invalid("Particle source2/fire requires scene118"));
-        }
-        if self.version < crate::particles::SCENE_VERSION && !self.particles.is_empty() {
-            return Err(invalid("Particle effects require scene113"));
-        }
+        self.particles.validate_scene(self.version)?;
         if self.version < 107 && !self.meshes.objects.is_empty() {
             return Err(invalid("Visual object membership requires scene107"));
         }
@@ -720,189 +837,7 @@ impl Scene {
         if self.version < DIRECT_COLOR_SCENE_VERSION && !is_white(&self.light.direct_color) {
             return Err(invalid("Direct light color requires scene version120"));
         }
-        if self.version < SCENE_VERSION {
-            let rock = |a: &crate::meshes::Asset| {
-                (a.geometry.material_edge.is_some() && self.version<crate::mesh_projection::EDGE_SCENE_VERSION) || a.material
-                    .procedural
-                    .as_ref()
-                    .is_some_and(|p| p.recipe.required_scene_version() > self.version)
-            };
-            if self.meshes.assets.iter().any(rock)
-                || self.plants.entries.iter().any(|e| {
-                    rock(&e.source)
-                        || e.assembly.as_ref().is_some_and(|a| {
-                            rock(&a.context) || a.context_grafts.iter().any(|g| rock(&g.source))
-                        })
-                })
-                || self
-                    .particles
-                    .sources
-                    .iter()
-                    .flat_map(|s| &s.emitters)
-                    .any(|s| {
-                        s.material
-                            .procedural
-                            .as_ref()
-                            .is_some_and(|p| p.recipe.required_scene_version() > self.version)
-                    })
-            {
-                return Err(invalid(
-                    "Procedural material program/mapping requires a newer scene version",
-                ));
-            }
-        }
-        if self.version < crate::materials::marble::SCENE_VERSION {
-            let marble = |a: &crate::meshes::Asset| {
-                a.material
-                    .procedural
-                    .as_ref()
-                    .is_some_and(|p| p.recipe.marble.is_some())
-            };
-            if self.meshes.assets.iter().any(marble)
-                || self.plants.entries.iter().any(|e| {
-                    marble(&e.source)
-                        || e.assembly.as_ref().is_some_and(|a| {
-                            marble(&a.context) || a.context_grafts.iter().any(|g| marble(&g.source))
-                        })
-                })
-                || self
-                    .particles
-                    .sources
-                    .iter()
-                    .flat_map(|s| &s.emitters)
-                    .any(|s| {
-                        s.material
-                            .procedural
-                            .as_ref()
-                            .is_some_and(|p| p.recipe.marble.is_some())
-                    })
-            {
-                return Err(invalid("Marble programs require scene115"));
-            }
-        }
-        if self.version < 112 {
-            let procedural = |a: &crate::meshes::Asset| a.material.procedural.is_some();
-            if self.meshes.assets.iter().any(procedural)
-                || self.plants.entries.iter().any(|e| {
-                    procedural(&e.source)
-                        || e.assembly.as_ref().is_some_and(|a| {
-                            procedural(&a.context)
-                                || a.context_grafts.iter().any(|g| procedural(&g.source))
-                        })
-                })
-            {
-                return Err(invalid(
-                    "Procedural material recipes require scene version112",
-                ));
-            }
-        }
-        if self.version < 111
-            && self
-                .light
-                .shadow
-                .as_ref()
-                .is_some_and(|s| s.receiver_plane_bias)
-        {
-            return Err(invalid(
-                "Receiver-plane shadow bias requires scene version111",
-            ));
-        }
-        if self.version < crate::materials::SHADOW_SCENE_VERSION {
-            let configured = |a: &crate::meshes::Asset| !a.material.shadows.is_default();
-            if self.meshes.assets.iter().any(configured)
-                || self.botany.iter().any(|r| !r.settings.shadows.is_default())
-                || self.plants.entries.iter().any(|e| {
-                    configured(&e.source)
-                        || e.assembly.as_ref().is_some_and(|a| {
-                            configured(&a.context)
-                                || a.context_grafts.iter().any(|g| configured(&g.source))
-                        })
-                })
-            {
-                return Err(invalid("Shadow participation requires scene122"));
-            }
-        }
-        if self.version < 110 {
-            let surface = |a: &crate::meshes::Asset| a.material.surface.is_some();
-            if self.meshes.assets.iter().any(surface)
-                || self.plants.entries.iter().any(|e| {
-                    surface(&e.source)
-                        || e.assembly.as_ref().is_some_and(|a| {
-                            surface(&a.context)
-                                || a.context_grafts.iter().any(|g| surface(&g.source))
-                        })
-                })
-            {
-                return Err(invalid("Surface composition requires scene version110"));
-            }
-        }
-        let metallic =
-            |a: &crate::meshes::Asset| a.material.reflectance.is_some_and(|r| r.metallic > 0.);
-        if self.version < 74
-            && (self.meshes.assets.iter().any(metallic)
-                || self.plants.entries.iter().any(|e| {
-                    metallic(&e.source)
-                        || e.assembly.as_ref().is_some_and(|a| {
-                            metallic(&a.context)
-                                || a.context_grafts.iter().any(|g| metallic(&g.source))
-                        })
-                }))
-        {
-            return Err(invalid("Metallic response requires scene version74"));
-        }
-        let layered = |a: &crate::meshes::Asset| a.material.secondary_pattern.is_some();
-        if self.version < 73
-            && (self.meshes.assets.iter().any(layered)
-                || self.plants.entries.iter().any(|e| {
-                    layered(&e.source)
-                        || e.assembly.as_ref().is_some_and(|a| {
-                            layered(&a.context)
-                                || a.context_grafts.iter().any(|g| layered(&g.source))
-                        })
-                }))
-        {
-            return Err(invalid(
-                "Secondary material patterns require scene version73",
-            ));
-        }
-        let new_detail = |a: &crate::meshes::Asset| {
-            a.material
-                .detail
-                .as_ref()
-                .is_some_and(|d| d.profile != crate::materials::Profile::Band || d.repeat.is_some())
-        };
-        if self.version < 71
-            && (self.meshes.assets.iter().any(new_detail)
-                || self.plants.entries.iter().any(|e| {
-                    new_detail(&e.source)
-                        || e.assembly.as_ref().is_some_and(|a| {
-                            new_detail(&a.context)
-                                || a.context_grafts.iter().any(|g| new_detail(&g.source))
-                        })
-                }))
-        {
-            return Err(invalid(
-                "Detail profiles and repetition require scene version71",
-            ));
-        }
-        let triplanar = |a: &crate::meshes::Asset| {
-            a.material
-                .detail
-                .as_ref()
-                .is_some_and(|d| d.triplanar.is_some())
-        };
-        if self.version < 70
-            && (self.meshes.assets.iter().any(triplanar)
-                || self.plants.entries.iter().any(|e| {
-                    triplanar(&e.source)
-                        || e.assembly.as_ref().is_some_and(|a| {
-                            triplanar(&a.context)
-                                || a.context_grafts.iter().any(|g| triplanar(&g.source))
-                        })
-                }))
-        {
-            return Err(invalid("Triplanar surface detail requires scene version70"));
-        }
+        self.validate_material_versions()?;
         if self.version < 70
             && self.plants.entries.iter().any(|e| {
                 e.assembly.as_ref().is_some_and(|a| {

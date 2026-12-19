@@ -9,7 +9,9 @@ They are unsuitable for medical or population inference.
 
 ## Use from an agent
 
-For an empty lit stage, run `target/release/ignis --mcp --scene examples/anatomy-studio.scene.json` from the checkout. All three tools appear directly in `tools/list`.
+Run `target/release/ignis --mcp` from the checkout. The engine includes the
+recipes. For captures, use a paused scene with a clear area around the
+origin and a floor at Y = 0. All three tools appear directly in `tools/list`.
 They are also available as `engine_command` with
 `{"command":{"op":"extension","name":"anatomy.templates","params":{}}}`.
 
@@ -154,19 +156,17 @@ and physical actor control remain open.
 
 ## Direction
 
-Continue with visual review of proportions and motion, anatomical attachments
-and muscle volumes including the roots of wings and tails. Then build
-regional tissue and a continuous deformation surface, facial topology,
-eyes, hands and feet. Design facial and body presets as editable combinations
-of independent features. Expose each capability to agents through typed
-tools as it lands.
+| Capability | Available to agents | Remaining work |
+| --- | --- | --- |
+| Skeleton | Humanoid and canid, optional wings and tail, short walks on sampled ground | Continuous terrain response and secondary motion |
+| Muscles | Human atlas, hand poses, contact and tendon controls, short clips | Facial and neck refinement, canid muscles, wing and tail attachments |
+| [Tissues](anatomy-tissues.md) | Posed interstitial fill, fascia, regional adipose volume and optional adult pelvic support | Contact through joint motion, consistent volume and vertex correspondence across poses |
+| Outer surface | Separate rigged envelope with procedural skin controls | Fit skin to the layered tissues, refine face and eyes, add hair, fur, feathers and scales |
 
-Extend the general material generator with regional surface coordinates,
-vascular paths with independent colour, diameter, depth and raised relief,
-pores, freckles and pigmentation. Add hair, fur, feathers and scales with
-distance-aware geometry. Keep motion in this subsystem as gameplay support
-evolves. Review the actual rendered body at rest and in motion at each
-stage before claiming visual acceptance.
+Review the silhouette and contact of the posed tissues before fitting
+the skin. Compare poses at fixed proportions, composition, light and camera.
+Rebuilding a static surface for each pose cannot establish continuity during
+animation. Keep each new control available through the typed tools.
 
 ## Example inclined stage
 

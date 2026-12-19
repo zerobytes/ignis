@@ -116,8 +116,13 @@ impl Link {
         self.notify.notify_one();
     }
 }
+pub(super) enum Request {
+    Anonymous,
+    Character(super::providers::Admission),
+    Resume { session: u64, secret: Secret },
+}
 pub struct Open {
-    pub hello: Hello,
+    pub(super) request: Request,
     pub reply: oneshot::Sender<Result<(Welcome, Arc<Link>), Rejection>>,
 }
 pub struct Backend {
@@ -132,7 +137,8 @@ pub struct Backend {
     pub encoder: Option<super::relevance::Encoder>,
 }
 impl Backend {
-    pub fn launch(
+    pub(super) fn launch(
+        providers: Option<super::providers::Providers>,
         address: SocketAddr,
         capacity: usize,
         content: Arc<super::content::Content>,
@@ -163,6 +169,7 @@ impl Backend {
                         .enable_all()
                         .build()?;
                     let result = runtime.block_on(serve(
+                        providers,
                         address,
                         capacity,
                         incoming_tx,
@@ -243,6 +250,7 @@ pub fn client_config(certificate: &[u8]) -> Result<quinn::ClientConfig> {
 }
 #[allow(clippy::too_many_arguments)]
 async fn serve(
+    providers: Option<super::providers::Providers>,
     address: SocketAddr,
     capacity: usize,
     incoming: mpsc::Sender<Open>,
@@ -280,6 +288,8 @@ async fn serve(
     }
     let slots = Arc::new(Semaphore::new(capacity + 32));
     let handshakes = Arc::new(Semaphore::new(32));
+    // Bound in-flight provider calls independently of established players.
+    let admissions = Arc::new(Semaphore::new(32));
     let mut tasks = JoinSet::new();
     let mut timer = tokio::time::interval(Duration::from_millis(25));
     loop {
@@ -289,9 +299,11 @@ async fn serve(
         connection=endpoint.accept()=>{let Some(connection)=connection else{break};
         if !connection.remote_address_validated(){let _=connection.retry();continue;}
         let Ok(slot)=slots.clone().try_acquire_owned()else{connection.refuse();continue;};let Ok(handshake)=handshakes.clone().try_acquire_owned()else{connection.refuse();continue;};
+        let providers = providers.clone();
+        let admissions = admissions.clone();
         let(tx,frames,counters,hub,content)=(incoming.clone(),frames.clone(),counters.clone(),hub.clone(),content.clone());tasks.spawn(async move{let _slot=slot;
         let Ok(Ok(connection))=tokio::time::timeout(wire::DEADLINE,connection).await else{return};drop(handshake);counters.accepted.fetch_add(1,Ordering::Relaxed);
-        let _=session(connection.clone(),tx,frames,counters.clone(),hub,clock,content).await;connection.close(0u32.into(),b"session closed");counters.closed.fetch_add(1,Ordering::Relaxed);
+        let _=session(providers,admissions,connection.clone(),tx,frames,counters.clone(),hub,clock,content).await;connection.close(0u32.into(),b"session closed");counters.closed.fetch_add(1,Ordering::Relaxed);
         });}
         }
     }
@@ -307,7 +319,10 @@ impl Drop for CloseLink {
         self.0.close();
     }
 }
+#[allow(clippy::too_many_arguments)]
 async fn session(
+    providers: Option<super::providers::Providers>,
+    admissions: Arc<Semaphore>,
     connection: Connection,
     incoming: mpsc::Sender<Open>,
     frames: watch::Receiver<Option<Arc<Frame>>>,
@@ -324,11 +339,50 @@ async fn session(
     )
     .await??;
     let version = match &hello {
-        Hello::Join { version } | Hello::Resume { version, .. } => *version,
+        Hello::Directory { version, .. }
+        | Hello::Character { version, .. }
+        | Hello::Join { version }
+        | Hello::Resume { version, .. } => *version,
     };
     ensure!(version == VERSION, "Unsupported multiplayer version");
+    let request = match hello {
+        Hello::Directory {
+            operation, proof, ..
+        } => {
+            let providers =
+                providers.ok_or_else(|| anyhow::anyhow!("Character service unavailable"))?;
+            let binding = operation.binding(&connection, &proof.character)?;
+            let reply = {
+                let _permit = admissions.try_acquire()?;
+                tokio::time::timeout(wire::DEADLINE, providers.manage(proof, binding, operation))
+                    .await?
+                    .unwrap_or(super::characters::Response::Unavailable)
+            };
+            wire::write_json(&mut send, &reply).await?;
+            send.finish()?;
+            // Let QUIC deliver the response before closing this short-lived connection.
+            let _ = tokio::time::timeout(wire::DEADLINE, send.stopped()).await;
+            return Ok(());
+        }
+        Hello::Character { proof, .. } => {
+            let providers =
+                providers.ok_or_else(|| anyhow::anyhow!("Account service unavailable"))?;
+            let _permit = admissions.try_acquire()?;
+            let binding = super::providers::binding(&connection, &proof.character)?;
+            Request::Character(
+                tokio::time::timeout(wire::DEADLINE, providers.authorize(proof, binding)).await??,
+            )
+        }
+        Hello::Join { .. } => {
+            ensure!(providers.is_none(), "Account required");
+            Request::Anonymous
+        }
+        Hello::Resume {
+            session, secret, ..
+        } => Request::Resume { session, secret },
+    };
     let (reply, answer) = oneshot::channel();
-    tokio::time::timeout(wire::DEADLINE, incoming.send(Open { hello, reply })).await??;
+    tokio::time::timeout(wire::DEADLINE, incoming.send(Open { request, reply })).await??;
     let (welcome, link) = tokio::time::timeout(wire::DEADLINE, answer)
         .await??
         .map_err(|r| anyhow::anyhow!("Session rejected: {r:?}"))?;

@@ -3,8 +3,8 @@ use super::{
     protocol::*,
     replica::Frame,
     sessions::Authority,
+    transport::Request,
     transport::{Backend, Link},
-    wire::Hello,
 };
 use crate::{
     engine::Engine,
@@ -37,9 +37,61 @@ impl Host {
         capacity: usize,
         relevance: Option<super::relevance::Relevance>,
     ) -> Result<Self> {
-        let mut authority = Authority::new(engine, capacity)?;
+        let providers = if let Some(path) = std::env::var_os("IGNIS_CHARACTER_STORE") {
+            if std::env::var_os("IGNIS_ROSTER").is_some() {
+                return Err(invalid(
+                    "Choose either IGNIS_CHARACTER_STORE or IGNIS_ROSTER",
+                ));
+            }
+            Some(
+                super::characters::FileCharacters::open(std::path::Path::new(&path))
+                    .map_err(|e| invalid(e.to_string()))?
+                    .providers(),
+            )
+        } else {
+            match std::env::var_os("IGNIS_ROSTER") {
+                Some(path) => {
+                    let roster = super::accounts::Roster::load(std::path::Path::new(&path))
+                        .map_err(|e| invalid(e.to_string()))?;
+                    Some(roster.providers())
+                }
+                None if address.ip().is_loopback()
+                    && std::env::var_os("IGNIS_LOCAL_LOADTEST").as_deref()
+                        == Some(std::ffi::OsStr::new("1")) =>
+                {
+                    None
+                }
+                None => {
+                    return Err(invalid(
+                        "Set IGNIS_CHARACTER_STORE or IGNIS_ROSTER (loopback load tests only: IGNIS_LOCAL_LOADTEST=1)",
+                    ));
+                }
+            }
+        };
+        Self::start(engine, address, capacity, relevance, providers)
+    }
+    pub fn launch_with_providers(
+        engine: &mut Engine,
+        address: SocketAddr,
+        capacity: usize,
+        relevance: Option<super::relevance::Relevance>,
+        providers: super::providers::Providers,
+    ) -> Result<Self> {
+        Self::start(engine, address, capacity, relevance, Some(providers))
+    }
+    fn start(
+        engine: &mut Engine,
+        address: SocketAddr,
+        capacity: usize,
+        relevance: Option<super::relevance::Relevance>,
+        providers: Option<super::providers::Providers>,
+    ) -> Result<Self> {
+        let mut authority = match &providers {
+            Some(p) => Authority::with_providers(engine, capacity, p)?,
+            None => Authority::new(engine, capacity)?,
+        };
         let content = Arc::new(super::content::Content::capture(engine, authority.world()));
-        let backend = match Backend::launch(address, capacity, content, relevance) {
+        let backend = match Backend::launch(providers, address, capacity, content, relevance) {
             Ok(b) => b,
             Err(e) => {
                 authority.close(engine);
@@ -69,6 +121,7 @@ impl Host {
             return Err(invalid("Multiplayer world changed; host stopped"));
         }
         let now = self.backend.now_ms();
+        self.authority.expire(now);
         for _ in 0..64 {
             let Ok(open) = self.backend.incoming.try_recv() else {
                 break;
@@ -76,12 +129,16 @@ impl Host {
             if open.reply.is_closed() {
                 continue;
             }
-            let welcome = match open.hello {
-                Hello::Join { .. } => self
+            let welcome = match open.request {
+                Request::Character(proof) => self
+                    .authority
+                    .join_character(engine, now, &proof)
+                    .map_err(|_| Rejection::Unavailable),
+                Request::Anonymous => self
                     .authority
                     .join(engine, now)
                     .map_err(|_| Rejection::Unavailable),
-                Hello::Resume {
+                Request::Resume {
                     session, secret, ..
                 } => self.authority.resume(engine, session, &secret, now),
             };

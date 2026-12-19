@@ -11,6 +11,7 @@ pub struct Sample {
     pub aspect: f32,
     pub softness: f32,
     pub align_velocity: bool,
+    pub rain_streak: bool,
     pub age: f32,
     pub material: u32,
 }
@@ -50,6 +51,7 @@ pub struct Frame {
     pub samples: Vec<Sample>,
     pub materials: Vec<Material>,
     pub stats: Stats,
+    pub(crate) rain_impacts: usize,
     pub(crate) weather_start: Option<usize>,
     births: Vec<Birth>,
     compiled: Vec<Coefficients>,
@@ -256,6 +258,14 @@ impl Frame {
     pub(crate) fn cache_key(&self) -> Option<(&Arc<Document>, u64)> {
         Some((self.document.as_ref()?, self.tick?))
     }
+    /// Copy only the render payload into an LOD frame, without simulation caches.
+    pub(crate) fn copy_draw_from(&mut self, source: &Self) {
+        self.samples.clone_from(&source.samples);
+        self.materials.clone_from(&source.materials);
+        self.stats.clone_from(&source.stats);
+        self.weather_start = source.weather_start;
+        self.rain_impacts = source.rain_impacts;
+    }
     pub(crate) fn start_weather(&mut self) -> u32 {
         let slot = self.materials.len() as u32;
         self.weather_start = Some(self.samples.len());
@@ -263,6 +273,7 @@ impl Frame {
         slot
     }
     pub fn clear(&mut self) {
+        self.rain_impacts = 0;
         self.weather_start = None;
         self.document = None;
         self.tick = None;
@@ -282,6 +293,7 @@ impl Frame {
         tick: u64,
         wind: Option<&crate::wind::grid::Source>,
     ) {
+        self.rain_impacts = 0;
         if let Some(start) = self.weather_start.take() {
             self.samples.truncate(start);
             self.materials.pop();
@@ -575,6 +587,7 @@ impl Frame {
                         aspect: e.aspect,
                         softness: e.softness,
                         align_velocity: e.align_velocity,
+                        rain_streak: false,
                         age: fraction,
                         material: slot,
                     });

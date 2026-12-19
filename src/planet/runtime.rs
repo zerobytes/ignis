@@ -133,6 +133,7 @@ struct Resource {
 pub(crate) struct World {
     last_prepare_ms: f64,
     pub config: Config,
+    pub contact: Option<super::contact::State>,
     pub(crate) sampler: Sampler,
     pub anchor: Anchor,
     pub actor_pose: Pose,
@@ -149,6 +150,7 @@ pub(crate) struct World {
     pub horizon: Option<super::horizon::Horizon>,
     pub grass: Option<super::grass::State>,
     pub environment: Option<Arc<super::environment::State>>,
+    pub(super) precipitation: Option<super::precipitation::State>,
     initial_up: DVec3,
     initial_forward: DVec3,
     principal_angle: f64,
@@ -291,6 +293,7 @@ impl World {
         let initial_up = anchor.basis.y_axis;
         let initial_forward = -anchor.basis.z_axis;
         let mut out = Self {
+            contact: None,
             last_prepare_ms: 0.,
             config,
             sampler,
@@ -309,6 +312,7 @@ impl World {
             horizon: None,
             grass: None,
             environment: None,
+            precipitation: None,
             initial_up,
             initial_forward,
             principal_angle: 0.,
@@ -330,6 +334,9 @@ impl World {
             self.environment = previous;
             return Err(error);
         }
+        self.precipitation = self.environment.as_ref()
+            .and_then(|env| env.config.visual_precipitation)
+            .map(|event| super::precipitation::State::new(event.into()));
         Ok(())
     }
     fn refresh_props(&mut self) {
@@ -392,7 +399,9 @@ impl World {
                 .map(|env|super::groundcover::load_for_grass(&self.config,env,config,&templates)).transpose()?.flatten();
             let origin = super::grass::State::desired_origin(config, anchor, self.anchor);
             let pack = self.grass_pack(config, anchor, origin, &templates)?;
+            let contact = super::grass::contact_response(&sources)?;
             self.grass = Some(super::grass::State {
+                contact,
                 prepared_templates,
                 exclusion,
                 config,
@@ -548,6 +557,7 @@ impl World {
         geometry.material_coordinates = Some(coordinates);
         geometry.validate()?;
         let mut material = self.config.material.clone();
+        material.rain.get_or_insert(crate::materials::wet::Receiver::Soil);
         for p in [&mut material.pattern, &mut material.secondary_pattern]
             .into_iter()
             .flatten()

@@ -41,6 +41,8 @@ struct SceneRuntime {
     local_view_path: Option<String>,
     #[serde(default)]
     environment_path: Option<String>,
+    #[serde(default)]
+    plant_contact: crate::planet::contact::Settings,
 }
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -217,6 +219,7 @@ impl Service {
                 }
                 .into(),
             )?;
+            engine.set_plant_contact(link.plant_contact)?;
             if let Some(path)=link.horizon_path {
                 let horizon=self.read(&path)?;
                 engine.execute(Command::SetPlanetHorizon{horizon:Some(horizon)}.into())?;

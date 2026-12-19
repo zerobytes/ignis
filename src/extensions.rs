@@ -14,6 +14,10 @@ use std::sync::{Arc, OnceLock, RwLock, RwLockReadGuard};
 
 /// A command a game (or the engine) registers.
 pub trait CommandKind: Send + Sync {
+    /// Opt in only for commands that never change the world or session.
+    fn read_only(&self) -> bool {
+        false
+    }
     /// One line for MCP clients.
     fn description(&self) -> &str;
     /// JSON schema of `params` (an object schema).
@@ -163,13 +167,16 @@ impl Registry {
                     schema["type"] = json!("object");
                 }
                 json!({"name": name, "description": k.description(), "inputSchema": schema,
-                    "annotations": {"readOnlyHint": false, "destructiveHint": true,
+                    "annotations": {"readOnlyHint": k.read_only(), "destructiveHint": !k.read_only(),
                         "idempotentHint": false, "openWorldHint": false}})
             })
             .collect()
     }
     fn native() -> Self {
         let mut r = Self::default();
+        crate::guide::register(&mut r).expect("valid Guide tool names");
+        r.command("materials.deform", Arc::new(crate::mechanics::deformable::Deform))
+            .expect("valid material tool name");
         crate::anatomy::register(&mut r).expect("valid anatomy tool names");
         r.command("ignis.registries", Arc::new(Registries))
             .expect("native command names are valid");

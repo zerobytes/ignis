@@ -3,35 +3,20 @@ use super::*;
 // One shared vertex per crossing cell. Resolve checkerboard faces before
 // contouring so a dual edge is never shared by four triangles.
 impl Grid {
-    pub fn extract(&self, mut d: Vec<f32>, scale: f32) -> Result<Geometry> {
+    pub fn extract(
+        &self,
+        mut d: Vec<f32>,
+        scale: f32,
+        pelvis: Option<&pelvic::Frame>,
+        contact: &contact::Contact,
+    ) -> Result<Geometry> {
         let [nx, ny, nz] = self.dims;
         let plane = nx * ny;
         let stride = [1, nx, plane];
         self.seal(&mut d, 0.);
-        let mut changed = true;
-        for _ in 0..12 {
-            changed = false;
-            for i in plane + nx + 1..d.len() - plane - nx - 1 {
-                if d[i] > 0. {
-                    continue;
-                }
-                for (a, b) in [(1, nx), (nx, plane), (plane, 1)] {
-                    for step in [i + a, i - a] {
-                        if d[step] > 0. && d[i + b] > 0. && d[step + b] <= 0. {
-                            let k = if d[step] < d[i + b] { step } else { i + b };
-                            d[k] = -0.05;
-                            changed = true;
-                        }
-                    }
-                }
-            }
-            if !changed {
-                break;
-            }
-        }
-        if changed {
-            return Err(invalid("Ambiguous tissue lattice"));
-        }
+        resolve_checkerboards(&mut d, nx, ny, 1., |i| {
+            i % nx == self.mid && contact.split[i / nx]
+        })?;
         let mut ids = vec![u32::MAX; 2 * plane];
         let mut points = vec![];
         let mut triangles = vec![];
@@ -103,6 +88,14 @@ impl Grid {
         // the total displacement against the original crossing, including
         // when the local neighbourhood is thinner than the filter radius.
         let anchors = points.clone();
+        // Give the small paired folds more room to remove voxel steps.
+        // Keep the same mesh connectivity and limit in all other regions.
+        let limits = pelvis.filter(|f| f.has_folds()).map(|frame| {
+            anchors
+                .iter()
+                .map(|&p| 0.35 + 0.4 * frame.fold_weight(self.origin + self.pitch * p))
+                .collect::<Vec<_>>()
+        });
         let mut sum = vec![(Vec3::ZERO, 0u32); points.len()];
         for _ in 0..10 {
             sum.fill((Vec3::ZERO, 0));
@@ -113,13 +106,15 @@ impl Grid {
                     *n += 1;
                 }
             }
-            for ((p, &(s, n)), &anchor) in points.iter_mut().zip(&sum).zip(&anchors) {
+            for (i, ((p, &(s, n)), &anchor)) in
+                points.iter_mut().zip(&sum).zip(&anchors).enumerate()
+            {
                 if n == 0 {
                     return Err(invalid("Isolated tissue vertex"));
                 }
                 let proposal = p.lerp(s / n as f32, 0.58);
                 let shift = proposal - anchor;
-                *p = anchor + shift.clamp_length_max(0.35);
+                *p = anchor + shift.clamp_length_max(limits.as_ref().map_or(0.35, |v| v[i]));
             }
         }
         Ok(Geometry {

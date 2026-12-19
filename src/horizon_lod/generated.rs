@@ -512,12 +512,7 @@ fn refresh(frame: &mut RenderFrame, input: &RenderFrame) {
     frame.mesh_lods = input.mesh_lods.clone();
     frame.mesh_lod_settings = input.mesh_lod_settings;
     frame.distant_meshes = input.distant_meshes.clone();
-    frame.particles.samples.clone_from(&input.particles.samples);
-    frame
-        .particles
-        .materials
-        .clone_from(&input.particles.materials);
-    frame.particles.stats.clone_from(&input.particles.stats);
+    frame.particles.copy_draw_from(&input.particles);
     frame.boxes.clone_from(&input.boxes);
     frame.player_primitives.clone_from(&input.player_primitives);
     frame.vision_guides.clone_from(&input.vision_guides);

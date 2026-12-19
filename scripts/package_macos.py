@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Install one local Ignis.app linked to this checkout's current release build."""
 import argparse
+import json
 import os
 from pathlib import Path
 import plistlib
@@ -22,6 +23,10 @@ def install(root=None):
         raise RuntimeError('The application bundle installer requires macOS')
     if not binary.is_file():
         raise RuntimeError('Run cargo build --locked --release --bin ignis first')
+    metadata = json.loads(subprocess.check_output(
+        ['cargo', 'metadata', '--locked', '--no-deps', '--format-version', '1'], cwd=root
+    ))
+    version = next(p['version'] for p in metadata['packages'] if p['name'] == 'ignis-engine')
     contents = APP / 'Contents'
     macos = contents / 'MacOS'
     info = contents / 'Info.plist'
@@ -67,8 +72,8 @@ def install(root=None):
             'CFBundleDisplayName': 'Ignis',
             'CFBundleExecutable': 'launch',
             'CFBundlePackageType': 'APPL',
-            'CFBundleShortVersionString': '0.1.0',
-            'CFBundleVersion': '1',
+            'CFBundleShortVersionString': version,
+            'CFBundleVersion': version,
             'NSHighResolutionCapable': True,
             'IgnisSourceRoot': str(root),
             'IgnisBuildPath': str(binary),

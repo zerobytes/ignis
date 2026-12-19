@@ -27,8 +27,10 @@ pub(super) fn properties(
   ui.heading("Partículas");ui.label("Fontes reutilizáveis · sprites · materiais compartilhados");
   if state.revision!=Some(service.engine.revision){state.draft=serde_json::to_string_pretty(&service.engine.scene.particles).unwrap_or_default();state.revision=Some(service.engine.revision);state.error.clear();}
   ui.horizontal_wrapped(|ui|{for(name,preset,id)in[("Faíscas",Preset::Sparks,"sparks"),("Fumaça",Preset::Smoke,"smoke")] {
-   let mut unique=id.to_owned();let mut n=1;while service.engine.scene.particles.sources.iter().any(|s|s.id==unique)||service.engine.scene.particles.instances.iter().any(|s|s.id==unique){unique=format!("{id}_{n}");n+=1;}
-   if ui.button(name).clicked(){send(commands,Op::Preset{preset,id:unique});}
+   if ui.button(name).clicked() {
+       let id = service.engine.scene.particles.available_id(id);
+       send(commands, Op::Preset { preset, id });
+   }
   }});
   fire_ui::controls(ui,service,&mut state.fire,commands);
   ui.separator();ui.label(format!("{} fontes · {} instâncias",service.engine.scene.particles.sources.len(),service.engine.scene.particles.instances.len()));

@@ -77,6 +77,7 @@ pub struct Simulation {
     pub(crate) planet: Option<Box<crate::planet::runtime::World>>,
     pub(crate) physical_surfaces: Vec<crate::surfaces::Surface>,
     surface_bodies: BTreeMap<String, RigidBodyHandle>,
+    wood_collider: Option<ColliderHandle>,
     report_scratch: crate::communication::Reports,
     pub presentation: crate::npc_presentation::StateSet,
     pub routines: crate::npc_routines::Runtime,
@@ -161,6 +162,7 @@ impl Simulation {
             planet: None,
             physical_surfaces: crate::surfaces::prepare(scene),
             surface_bodies: BTreeMap::new(),
+            wood_collider: None,
             report_scratch: Vec::with_capacity(
                 scene
                     .entities
@@ -1279,6 +1281,11 @@ impl Simulation {
             state.desired_translation = desired.into();
             state.corrected_translation = movement.translation.into();
             state.collisions = collisions.len() as u8;
+            if let Some(handle) = self.wood_collider
+                && let Some(contact) = self.planet.as_mut().and_then(|w| w.contact.as_mut())
+            {
+                contact.wood_hits = collisions.iter().filter(|hit| hit.handle == handle).count();
+            }
             let body = &self.bodies[body_handle];
             let next = *body.translation() + movement.translation;
             if config.push_dynamic_bodies {
@@ -2034,6 +2041,7 @@ impl Simulation {
             Some((entity_index, airborne, collider, enabled))
         });
         self.apply_program_motion();
+        self.prepare_wood_collision();
         self.move_ground_characters();
         let positions = &position_snapshot;
         let substeps = if self.wind.bodies.is_empty() {

@@ -9,7 +9,7 @@ use serde::Serialize;
 use std::sync::Arc;
 
 /// Bands a card is drawn in (`PLANT_CARD_ROWS` in plant_impostor.wgsl).
-const CARD_ROWS: u32 = 4;
+pub(super) const CARD_ROWS: u32 = 4;
 
 #[derive(Clone, Copy, Pod, Zeroable)]
 #[repr(C)]
@@ -67,8 +67,12 @@ pub(crate) struct State {
 
 /// Two leaf/wood materials the images shade with, appended to the table.
 pub(crate) fn materials() -> [crate::materials::Material; 2] {
-    let wood = crate::materials::Material::default();
+    let wood = crate::materials::Material {
+        rain: Some(crate::materials::wet::Receiver::Bark),
+        ..Default::default()
+    };
     let leaf = crate::materials::Material {
+        rain: Some(crate::materials::wet::Receiver::Leaf),
         transmission: 0.35,
         ..Default::default()
     };

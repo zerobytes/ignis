@@ -55,7 +55,19 @@ pub struct Vortex {
 fn fade_seconds() -> f64 {
     1.
 }
+impl Gust {
+    pub const PERIOD_SECONDS: std::ops::RangeInclusive<f64> = 0.1..=1e8;
+}
+
 impl Field {
+    pub const MAX_COMPONENT_MPS: f64 = 200.;
+
+    /// Horizontal resultant for a heading, respecting the per-axis input limits.
+    pub fn max_horizontal_mps(degrees: f64) -> f64 {
+        let (sin, cos) = degrees.to_radians().sin_cos();
+        Self::MAX_COMPONENT_MPS / sin.abs().max(cos.abs())
+    }
+
     /// No air moves anywhere, at any time.
     pub fn is_calm(&self) -> bool {
         self == &Self::default()
@@ -67,7 +79,7 @@ impl Field {
             + self.turbulence.as_ref().map_or(0, |t| usize::from(t.modes))
     }
     pub fn validate(&self) -> Result<()> {
-        if !vec(self.mean, 200.)
+        if !vec(self.mean, Self::MAX_COMPONENT_MPS)
             || self.gusts.len() > 16
             || self.jets.len() > 16
             || self.vortices.len() > 32
@@ -75,8 +87,8 @@ impl Field {
             return Err(invalid("Wind field values/event budget"));
         }
         for g in &self.gusts {
-            if !vec(g.amplitude, 200.)
-                || !bounded(g.period_seconds, 0.1, 1e8)
+            if !vec(g.amplitude, Self::MAX_COMPONENT_MPS)
+                || !Gust::PERIOD_SECONDS.contains(&g.period_seconds)
                 || !bounded(g.phase_radians, -TAU, TAU)
             {
                 return Err(invalid("Invalid gust amplitude, period or phase"));
@@ -87,7 +99,7 @@ impl Field {
                 || !bounded(t.rms_speed, 0., 100.)
                 || !bounded(t.min_wavelength, 0.05, 1e6)
                 || !bounded(t.max_wavelength, t.min_wavelength, 1e6)
-                || !vec(t.advection, 200.))
+                || !vec(t.advection, Self::MAX_COMPONENT_MPS))
         {
             return Err(invalid("Invalid turbulence spectrum or mode budget"));
         }
@@ -110,7 +122,7 @@ impl Field {
         for v in &self.vortices {
             if !vec(v.center, MAX_COORDINATE)
                 || !direction(v.axis)
-                || !vec(v.velocity, 200.)
+                || !vec(v.velocity, Self::MAX_COMPONENT_MPS)
                 || !bounded(v.radius, 0.05, 1e6)
                 || !bounded(v.half_height, 0.05, 1e6)
                 || !bounded(v.peak_swirl_speed, -200., 200.)
@@ -443,6 +455,12 @@ pub struct FieldSnapshot<'a> {
     emitters: [super::emitters::Now; super::emitters::MAX_EMITTERS],
 }
 impl FieldSnapshot<'_> {
+    /// Spatially uniform flow including the authored gusts at this instant.
+    /// Local emitters, turbulence and vortices only affect point samples.
+    pub(crate) fn uniform_flow(&self) -> DVec3 {
+        self.fields.iter().map(|(f, w)| f.mean * *w).sum()
+    }
+
     pub fn sample(&self, x: DVec3) -> DVec3 {
         self.sample_field(x) + self.field.emitters.sample(&self.emitters, x)
     }

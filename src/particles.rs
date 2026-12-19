@@ -7,6 +7,7 @@ use crate::{
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, sync::Arc};
+mod authoring;
 mod evaluate;
 pub mod fire;
 pub const FIRE_SCENE_VERSION: u32 = 118;
@@ -189,6 +190,21 @@ pub struct Placement {
     #[serde(default = "yes")]
     pub enabled: bool,
 }
+impl Placement {
+    pub(crate) fn new(id: String, source: String, position: Position) -> Self {
+        Self {
+            id,
+            source,
+            seed: 0,
+            position,
+            rotation: rotation(),
+            scale: one(),
+            tint: white(),
+            start_tick: 0,
+            enabled: yes(),
+        }
+    }
+}
 #[derive(Debug, Default, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Shape {
@@ -310,6 +326,27 @@ fn times(v: impl Iterator<Item = f32>) -> bool {
         && v.windows(2).all(|w| w[0].is_finite() && w[0] < w[1])
 }
 impl Document {
+    // Source v2 still requires scene 118 after detaching a recipe.
+    pub(crate) fn scene_version(&self) -> u32 {
+        if self.sources.iter().any(|s| s.version >= 2) {
+            FIRE_SCENE_VERSION
+        } else {
+            SCENE_VERSION
+        }
+    }
+
+    pub(crate) fn validate_scene(&self, version: u32) -> Result<()> {
+        self.validate()?;
+        if version < FIRE_SCENE_VERSION && self.scene_version() == FIRE_SCENE_VERSION {
+            return Err(invalid("Particle source2/fire requires scene118"));
+        }
+        // Older scenes implicitly carry an empty document.
+        if version < SCENE_VERSION && !self.is_empty() {
+            return Err(invalid("Particle effects require scene113"));
+        }
+        Ok(())
+    }
+
     pub fn is_empty(&self) -> bool {
         self == &Self::default()
     }

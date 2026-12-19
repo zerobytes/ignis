@@ -12,6 +12,7 @@ pub mod marble;
 pub mod preview;
 pub mod recipe;
 pub mod rock;
+pub mod wet;
 pub mod skin;
 pub mod hair;
 pub mod stochastic;
@@ -38,11 +39,15 @@ impl Shadows {
         self.cast && self.receive
     }
 }
+pub(crate) const SURFACE_SCENE_VERSION: u32 = 110;
+pub(crate) const PROCEDURAL_SCENE_VERSION: u32 = 112;
 pub const SHADOW_SCENE_VERSION: u32 = 122;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Material {
+    #[serde(default,skip_serializing_if="Option::is_none")]
+    pub rain: Option<wet::Receiver>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub season_color: Option<[f32;3]>,
     #[serde(default, skip_serializing_if = "Shadows::is_default")]
@@ -71,6 +76,8 @@ pub struct Material {
     pub foliage_shade: Option<FoliageShade>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plant_wind: Option<PlantWind>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plant_contact: Option<crate::botany::contact::Flex>,
 }
 
 /// How a plant bends in the world wind, worked out once from its stems'
@@ -166,7 +173,8 @@ impl PartialEq for Material {
             (None, None) => true,
             (Some(a), Some(b)) => Arc::ptr_eq(a, b) || a == b,
             _ => false,
-        }) && self.season_color == other.season_color
+        }) && self.rain == other.rain
+            && self.season_color == other.season_color
             && self.shadows == other.shadows
             && self.surface == other.surface
             && self.pattern == other.pattern
@@ -177,6 +185,7 @@ impl PartialEq for Material {
             && self.hair == other.hair
             && self.foliage_shade == other.foliage_shade
             && self.plant_wind == other.plant_wind
+            && self.plant_contact == other.plant_contact
             && match (&self.detail, &other.detail) {
                 (None, None) => true,
                 (Some(a), Some(b)) => Arc::ptr_eq(a, b) || a == b,
@@ -361,6 +370,26 @@ impl Detail {
 }
 
 impl Material {
+    /// Version upgrades allowed when authoring a mesh. Loading an existing
+    /// scene still checks the declared version before normalization.
+    pub(crate) fn scene_version_after_edit(&self, mut version: u32) -> u32 {
+        if !self.shadows.is_default() {
+            version = version.max(SHADOW_SCENE_VERSION);
+        }
+        if self.surface.is_some() {
+            version = version.max(SURFACE_SCENE_VERSION);
+        }
+        if let Some(program) = &self.procedural {
+            version = version
+                .max(PROCEDURAL_SCENE_VERSION)
+                .max(program.recipe.required_scene_version());
+            if program.recipe.marble.is_some() {
+                version = version.max(marble::SCENE_VERSION);
+            }
+        }
+        version
+    }
+
     /// Resource identity changes invalidate derived caches once, even when a
     /// newly loaded file happens to contain equal sample values.
     pub(crate) fn resources_match(&self, other: &Self) -> bool {
@@ -490,6 +519,9 @@ impl Material {
         }
         if let Some(shade) = &self.foliage_shade {
             shade.validate()?;
+        }
+        if let Some(contact) = self.plant_contact {
+            contact.validate()?;
         }
         if let Some(wind) = &self.plant_wind {
             wind.validate()?;
@@ -633,10 +665,14 @@ impl From<&Material> for GpuMaterial {
                 ]
             }),
             wind: material.plant_wind.map_or([[0.; 4]; 3], |w| {
+                // Existing render packages already carry the mechanical limb mode.
+                let contact = material.plant_contact.unwrap_or_else(|| {
+                    crate::botany::contact::Response::default().crown(w, material.transmission > 0.)
+                });
                 [
                     [w.base[0], w.base[1], w.base[2], w.limb_hz],
                     [w.trunk, w.limb, w.flutter, w.trunk_hz],
-                    [w.trunk_power, w.limb_power, w.tips, 0.],
+                    [w.trunk_power, w.limb_power, w.tips, contact.packed()],
                 ]
             }),
         };
@@ -737,6 +773,7 @@ impl From<&Material> for GpuMaterial {
             // Coverage comes from the hair stripes (see hair_coverage).
             out.surface = [0., 1., 0.5, 0.];
         }
+        out.detail_domain[3] = material.rain_receiver() as u8 as f32;
         out.attenuation[3] = (1
             | (u8::from(!material.shadows.cast) << 1)
             | (u8::from(!material.shadows.receive) << 2)

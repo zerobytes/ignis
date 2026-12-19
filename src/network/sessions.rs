@@ -9,6 +9,9 @@ use crate::{
 use std::collections::{BTreeMap, VecDeque};
 type NetResult<T> = std::result::Result<T, Rejection>;
 struct Session {
+    _reservation: Option<std::sync::Arc<super::providers::Reservation>>,
+    character: Option<String>,
+    account: Option<super::providers::AccountId>,
     actor: u16,
     reference: Reference,
     handle: Option<String>,
@@ -64,6 +67,8 @@ pub struct Authority {
     next_session: u64,
     max_sessions: usize,
     sessions: BTreeMap<u64, Session>,
+    access: Option<&'static str>,
+    claimed: std::collections::BTreeSet<u64>,
     owners: BTreeMap<u64, u64>,
     closed: bool,
 }
@@ -81,9 +86,41 @@ impl Authority {
             next_session: 1,
             max_sessions,
             sessions: BTreeMap::new(),
+            access: None,
+            claimed: Default::default(),
             owners: BTreeMap::new(),
             closed: false,
         })
+    }
+    pub fn with_roster(
+        engine: &mut Engine,
+        capacity: usize,
+        roster: super::accounts::Roster,
+    ) -> Result<Self> {
+        Self::with_providers(engine, capacity, &roster.providers())
+    }
+    pub(super) fn with_providers(
+        engine: &mut Engine,
+        capacity: usize,
+        providers: &super::providers::Providers,
+    ) -> Result<Self> {
+        let sim = &engine.simulation;
+        let players: std::collections::BTreeSet<_> = sim
+            .actors
+            .order()
+            .iter()
+            .copied()
+            .filter(|&a| {
+                sim.definitions().entities[sim.actors.entity(a)].body == Some(BodyKind::Player)
+            })
+            .map(|a| sim.actors.id(sim.definitions(), a).to_owned())
+            .collect();
+        providers
+            .validate_players(&players)
+            .map_err(|e| invalid(e.to_string()))?;
+        let mut authority = Self::new(engine, capacity)?;
+        authority.access = Some(providers.name);
+        Ok(authority)
     }
     pub fn world(&self) -> u64 {
         self.world
@@ -102,7 +139,9 @@ impl Authority {
     }
     /// The replica ID of a connected session's actor.
     pub fn instance(&self, id: u64, connection: u64) -> Option<u64> {
-        self.session(id, connection).ok().map(|s| s.reference.instance)
+        self.session(id, connection)
+            .ok()
+            .map(|s| s.reference.instance)
     }
     fn session(&self, id: u64, connection: u64) -> NetResult<&Session> {
         let session = self.sessions.get(&id).ok_or(Rejection::UnknownSession)?;
@@ -128,9 +167,36 @@ impl Authority {
         }
     }
     pub fn join(&mut self, engine: &mut Engine, now_ms: u64) -> Result<Welcome> {
+        if self.access.is_some() {
+            return Err(invalid("Account required"));
+        }
+        self.admit(engine, now_ms, None)
+    }
+    // Called only after transport verified the proof on this QUIC connection.
+    pub(super) fn join_character(
+        &mut self,
+        engine: &mut Engine,
+        now_ms: u64,
+        admission: &super::providers::Admission,
+    ) -> Result<Welcome> {
+        if self.access.is_none() {
+            return Err(invalid("Character unavailable"));
+        }
+        self.admit(engine, now_ms, Some(admission))
+    }
+    fn admit(
+        &mut self,
+        engine: &mut Engine,
+        now_ms: u64,
+        admission: Option<&super::providers::Admission>,
+    ) -> Result<Welcome> {
         self.check(engine)
             .map_err(|_| invalid("Session world is not current"))?;
         self.expire(now_ms);
+        let account = admission.map(|p| p.account.clone());
+        if account.is_some() && self.sessions.values().any(|s| s.account == account) {
+            return Err(invalid("Account has an active or resumable session"));
+        }
         if self.sessions.len() >= self.max_sessions {
             return Err(invalid("Session capacity exhausted"));
         }
@@ -149,6 +215,16 @@ impl Authority {
                 let entity = engine.simulation.actors.entity(a);
                 let reference = engine.simulation.actors.entity_reference(entity)?;
                 (engine.simulation.definitions().entities[entity].body == Some(BodyKind::Player)
+                    && match admission {
+                        Some(p) => {
+                            engine
+                                .simulation
+                                .actors
+                                .id(engine.simulation.definitions(), a)
+                                == p.player.as_str()
+                        }
+                        None => !self.claimed.contains(&reference.instance),
+                    }
                     && !self.owners.contains_key(&reference.instance)
                     && !engine.simulation.vitality.dead(a as usize))
                 .then_some((a, reference))
@@ -177,10 +253,16 @@ impl Authority {
             assigned.ok_or_else(|| invalid("No unowned live Player is available"))?;
         let id = self.next_session;
         self.next_session = next;
+        if account.is_none() {
+            self.claimed.insert(reference.instance);
+        }
         self.owners.insert(reference.instance, id);
         self.sessions.insert(
             id,
             Session {
+                _reservation: admission.map(|a| a.reservation.clone()),
+                character: admission.map(|a| a.character.clone()),
+                account,
                 actor,
                 reference,
                 handle: Some(handle),
@@ -550,7 +632,7 @@ impl Authority {
             });
         }
     }
-    fn expire(&mut self, now_ms: u64) {
+    pub(super) fn expire(&mut self, now_ms: u64) {
         let expired: Vec<_> = self
             .sessions
             .iter()
@@ -585,8 +667,8 @@ impl Authority {
         self.closed = true;
     }
     pub fn inspect(&self) -> serde_json::Value {
-        serde_json::json!({"world":self.world,"capacity":self.max_sessions,"sessions":self.sessions.iter().map(|(&id,s)|serde_json::json!({
-            "session":id,"connection":s.connection,"actor":s.reference.instance,"connected":s.connected,"pending":s.pending.len(),"queued":s.queue.len(),"recent":s.recent.len(),"outgoing":s.outgoing.len(),"input_ack":s.input_ack,"last_operation":s.last_operation,"slow":s.slow
+        serde_json::json!({"access":self.access.unwrap_or("local_loadtest"),"world":self.world,"capacity":self.max_sessions,"sessions":self.sessions.iter().map(|(&id,s)|serde_json::json!({
+            "session":id,"character":s.character,"connection":s.connection,"actor":s.reference.instance,"connected":s.connected,"pending":s.pending.len(),"queued":s.queue.len(),"recent":s.recent.len(),"outgoing":s.outgoing.len(),"input_ack":s.input_ack,"last_operation":s.last_operation,"slow":s.slow
         })).collect::<Vec<_>>()})
     }
 }

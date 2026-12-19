@@ -24,6 +24,7 @@ pub struct Resume {
 }
 #[derive(Clone)]
 pub struct Connector {
+    identity: Option<Arc<dyn super::providers::ClientCredentials>>,
     endpoint: Endpoint,
     address: SocketAddr,
 }
@@ -36,12 +37,26 @@ impl Connector {
         };
         let mut endpoint = Endpoint::client(bind.parse()?)?;
         endpoint.set_default_client_config(transport::client_config(certificate)?);
-        Ok(Self { endpoint, address })
+        Ok(Self {
+            endpoint,
+            address,
+            identity: None,
+        })
+    }
+    pub fn with_identity(self, identity: super::accounts::Identity) -> Self {
+        self.with_credentials(Arc::new(identity))
+    }
+    pub fn with_credentials(
+        mut self,
+        identity: Arc<dyn super::providers::ClientCredentials>,
+    ) -> Self {
+        self.identity = Some(identity);
+        self
     }
     pub fn handshakes_started(&self) -> u64 {
         self.endpoint.stats().outgoing_handshakes
     }
-    pub async fn connect(&self, resume: Option<Resume>) -> Result<Client> {
+    async fn dial(&self) -> Result<(Connection, u8)> {
         let mut handshake_attempts = 0u8;
         let connection = loop {
             handshake_attempts += 1;
@@ -61,6 +76,45 @@ impl Connector {
                 }
             }
         };
+        Ok((connection, handshake_attempts))
+    }
+    pub async fn characters(
+        &self,
+        operation: super::characters::Operation,
+    ) -> Result<super::characters::Response> {
+        let identity = self
+            .identity
+            .as_ref()
+            .context("Account credentials required")?;
+        let (connection, _) = self.dial().await?;
+        let binding = operation.binding(&connection, identity.character())?;
+        let proof = tokio::time::timeout(wire::DEADLINE, identity.prove(binding)).await??;
+        ensure!(
+            proof.character == identity.character(),
+            "Account context changed"
+        );
+        let hello = Hello::Directory {
+            version: VERSION,
+            proof,
+            operation,
+        };
+        ensure!(
+            serde_json::to_vec(&hello)?.len() <= wire::CLIENT_BYTES,
+            "Credential exceeds handshake budget"
+        );
+        let (mut send, mut recv) = connection.open_bi().await?;
+        wire::write_json(&mut send, &hello).await?;
+        send.finish()?;
+        let reply = tokio::time::timeout(
+            wire::DEADLINE,
+            wire::read_json(&mut recv, wire::CONTROL_BYTES),
+        )
+        .await??;
+        connection.close(0u32.into(), b"directory complete");
+        Ok(reply)
+    }
+    pub async fn connect(&self, resume: Option<Resume>) -> Result<Client> {
+        let (connection, handshake_attempts) = self.dial().await?;
         let (mut send, mut recv) = connection.open_bi().await?;
         let hello = match resume {
             Some(r) => Hello::Resume {
@@ -68,8 +122,25 @@ impl Connector {
                 session: r.session,
                 secret: r.secret,
             },
-            None => Hello::Join { version: VERSION },
+            None => match &self.identity {
+                Some(identity) => Hello::Character {
+                    version: VERSION,
+                    proof: {
+                        let character = identity.character();
+                        let binding = super::providers::binding(&connection, character)?;
+                        let proof =
+                            tokio::time::timeout(wire::DEADLINE, identity.prove(binding)).await??;
+                        ensure!(proof.character == character, "Character selection changed");
+                        proof
+                    },
+                },
+                None => Hello::Join { version: VERSION },
+            },
         };
+        ensure!(
+            serde_json::to_vec(&hello)?.len() <= wire::CLIENT_BYTES,
+            "Credential exceeds handshake budget"
+        );
         wire::write_json(&mut send, &hello)
             .await
             .context("Session hello failed")?;
@@ -240,25 +311,15 @@ impl State {
         let mut doc = (*content.particles).clone();
         for c in playing {
             let look = &content.cues[c.cue as usize];
-            let Ok(position) =
-                crate::world_space::Position::normalize(crate::world_space::Coordinates {
-                    cell: [0; 3],
-                    offset: c.position().map(f64::from),
-                })
-            else {
-                continue;
-            };
-            doc.instances.push(crate::particles::Placement {
-                id: format!("cue_{}", c.sequence),
-                source: look.particles.clone().unwrap_or_default(),
-                seed: c.sequence as u32,
-                position,
-                rotation: [0., 0., 0., 1.],
-                scale: look.scale,
-                tint: [1.; 4],
-                start_tick: c.tick,
-                enabled: true,
-            });
+            if let Some(placement) = crate::programs::cues::particle_placement(
+                look.particles.as_deref(),
+                look.scale,
+                c.sequence,
+                c.tick,
+                c.position(),
+            ) {
+                doc.instances.push(placement);
+            }
         }
         self.cue_particles = Some(Arc::new(doc));
     }
@@ -611,6 +672,21 @@ impl Native {
         resume: Option<Resume>,
         conditions: Option<super::conditions::Shared>,
     ) -> Result<Self> {
+        let identity = if resume.is_some() {
+            None
+        } else {
+            super::accounts::Identity::configured()?
+                .map(|v| Arc::new(v) as Arc<dyn super::providers::ClientCredentials>)
+        };
+        Self::launch_with_credentials(address, certificate, resume, conditions, identity)
+    }
+    pub fn launch_with_credentials(
+        address: SocketAddr,
+        certificate: Vec<u8>,
+        resume: Option<Resume>,
+        conditions: Option<super::conditions::Shared>,
+        identity: Option<Arc<dyn super::providers::ClientCredentials>>,
+    ) -> Result<Self> {
         ensure!(
             !certificate.is_empty() && certificate.len() <= 16 * 1024,
             "Invalid certificate budget"
@@ -641,7 +717,10 @@ impl Native {
                         Some(shared) => super::conditions::relay(address, shared).await?,
                         None => address,
                     };
-                    let connector = Connector::new(target, &cert)?;
+                    let mut connector = Connector::new(target, &cert)?;
+                    if let Some(identity) = identity {
+                        connector = connector.with_credentials(identity);
+                    }
                     let cancelled = async {
                         loop {
                             if tx.load(Ordering::Relaxed) { break; }

@@ -824,10 +824,7 @@ impl Simulation {
                     def,
                     blade,
                     &document.materials,
-                    position,
-                    rotation,
-                    moved,
-                    dt,
+                    e::BladeMotion { position, rotation, moved, dt },
                 );
                 state.carried = (work.volume, work.mass);
                 state.pressure_kpa = work.pressure;

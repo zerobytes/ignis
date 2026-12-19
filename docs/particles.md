@@ -43,6 +43,28 @@ subemission, ribbons, simulation GPU, arbitrary graphs and fluid solvers remain
 later contracts. Public visual content may carry only cosmetic effect definitions;
 particles never become an authoritative gameplay or private NPC data source.
 
+## Authoring and event playback
+
+The editor and MCP submit the same particle operations. The particle document
+owns source and placement edits, ID selection and scene version requirements.
+The engine checks session state and commits the candidate through the normal
+scene transaction, including validation and undo. Source files and panel state
+belong to the editor service.
+
+Sources and placements have separate ID namespaces. A preset or a new fire
+recipe creates both under one free ID. Editing an existing recipe preserves
+every placement, even if the last one was removed. Detaching a recipe leaves
+its emitters editable and keeps the source at version 2. The document still
+requires scene 118. A source in use must be unplaced before removal.
+
+For [program cues](programs.md#deixas), the host selects the newest live
+events and the client uses its replicated events and positions. Both build
+placements from the same sequence, start tick and scale rules. Local inspection
+and drawing select the same document and clock. A fixed preview shows only
+authored placements. Clearing the preview restores live cues at the current
+world tick. This selection borrows the active document without copying its
+sources, placements or samples per frame.
+
 ## Static performance review
 
 - Validate/compile source/module coefficients once per immutable document;

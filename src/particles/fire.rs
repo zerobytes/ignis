@@ -83,6 +83,11 @@ impl Default for Settings {
     }
 }
 impl Settings {
+    pub(crate) const INTENSITY_RANGE: std::ops::RangeInclusive<f32> = 0.0..=3.0;
+    pub(crate) const HEIGHT_RANGE: std::ops::RangeInclusive<f32> = 0.1..=8.0;
+    pub(crate) const WIDTH_RANGE: std::ops::RangeInclusive<f32> = 0.03..=5.0;
+    pub(crate) const TURBULENCE_RANGE: std::ops::RangeInclusive<f32> = 0.0..=2.0;
+
     pub fn for_kind(kind: Kind) -> Self {
         let (height, width, turbulence) = match kind {
             Kind::Candle => (0.7, 0.14, 0.12),
@@ -102,10 +107,10 @@ impl Settings {
         }
     }
     pub fn validate(&self) -> Result<()> {
-        if !finite_range(&[self.intensity], 0., 3.)
-            || !finite_range(&[self.height], 0.1, 8.)
-            || !finite_range(&[self.width], 0.03, 5.)
-            || !finite_range(&[self.turbulence], 0., 2.)
+        if !Self::INTENSITY_RANGE.contains(&self.intensity)
+            || !Self::HEIGHT_RANGE.contains(&self.height)
+            || !Self::WIDTH_RANGE.contains(&self.width)
+            || !Self::TURBULENCE_RANGE.contains(&self.turbulence)
         {
             return Err(invalid(
                 "Fire requires finite intensity0..3, height0.1..8m, width0.03..5m, turbulence0..2",

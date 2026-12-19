@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 pub const VERSION: u32 = 164;
-const STRIDE: u64 = 6;
+use crate::weather::{self, Motion, Precipitation, STRIDE};
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
 #[serde(default, deny_unknown_fields)]
@@ -62,31 +62,50 @@ pub struct Canopy {
 
 impl Default for Weather {
     fn default() -> Self {
+        let event = Precipitation::default();
         Self {
             site: None,
             visual_only: false,
-            intensity_mm_h: 12.,
-            duration_s: 1800.,
-            start_s: 0.,
-            air_c: 12.,
-            humidity: 0.85,
+            intensity_mm_h: event.intensity_mm_h,
+            duration_s: event.duration_s,
+            start_s: event.start_s,
+            air_c: event.air_c,
+            humidity: event.humidity,
             drive_mist: false,
             soils: Vec::new(),
-            reference_y_m: 0.,
-            cooling_c_per_km: 6.5,
+            reference_y_m: event.reference_y_m,
+            cooling_c_per_km: event.cooling_c_per_km,
             surface_offset_c: 0.,
             after_c: None,
             transition_s: 60.,
             melt_mm_h_per_c: 1.,
             snow_density_kg_m3: 100.,
             bounds: None,
-            fall_height_m: 8.,
-            particles: 3500,
+            fall_height_m: event.fall_height_m,
+            particles: event.particles,
             canopies: vec![],
         }
     }
 }
 impl Weather {
+    // Keep the original Scene 164 document and save layout.
+    pub(crate) fn precipitation(&self) -> Precipitation {
+        Precipitation {
+            intensity_mm_h: self.intensity_mm_h,
+            duration_s: self.duration_s,
+            start_s: self.start_s,
+            air_c: self.air_c,
+            humidity: self.humidity,
+            humidity_haze_1km: 0.,
+            humidity_exponent: 3.,
+            surfaces: Default::default(),
+            reference_y_m: self.reference_y_m,
+            cooling_c_per_km: self.cooling_c_per_km,
+            fall_height_m: self.fall_height_m,
+            particles: self.particles,
+        }
+    }
+
     pub(super) fn validate(&self, d: &Document, version: u32) -> Result<()> {
         if version < VERSION
             || d.sites.is_empty()
@@ -122,21 +141,12 @@ impl Weather {
             ));
         }
         let temp = |v: f64| (-100.0..=100.).contains(&v);
-        if !temp(self.air_c)
-            || !temp(self.surface_offset_c)
+        self.precipitation().validate()?;
+        if !temp(self.surface_offset_c)
             || !self.after_c.is_none_or(temp)
-            || !(0.0..=1.).contains(&self.humidity)
-            || !(0.0..=1000.).contains(&self.intensity_mm_h)
-            || !(0.0..=86400.).contains(&self.start_s)
-            || !(0.01..=86400.).contains(&self.duration_s)
             || !(0.0..=86400.).contains(&self.transition_s)
-            || !(0.0..=30.).contains(&self.cooling_c_per_km)
             || !(0.0..=100.).contains(&self.melt_mm_h_per_c)
             || !(20.0..=917.).contains(&self.snow_density_kg_m3)
-            || !(0.0..=100.).contains(&self.fall_height_m)
-            || self.reference_y_m.abs() > 1e7
-            || !self.reference_y_m.is_finite()
-            || self.particles > 20000
             || self
                 .bounds
                 .is_some_and(|b| !(b.iter().all(|v| v.abs() <= 1e7) && b[0] < b[2] && b[1] < b[3]))
@@ -164,12 +174,9 @@ impl Weather {
         } else {
             (elapsed / self.transition_s).min(1.)
         };
-        self.air_c + (self.after_c.unwrap_or(self.air_c) - self.air_c) * blend
-            - (y - self.reference_y_m) * self.cooling_c_per_km * 0.001
-    }
-    // Authoring approximation. Dry air widens the range in which snow survives.
-    fn solid(&self, air: f64) -> f64 {
-        ((1. + (1. - self.humidity) * 2. - air) * 0.5).clamp(0., 1.)
+        let mut event = self.precipitation();
+        event.air_c += (self.after_c.unwrap_or(self.air_c) - self.air_c) * blend;
+        event.air(y)
     }
     fn footprint(&self, wind: DVec3, solid: bool) -> Option<[f64; 4]> {
         self.bounds.map(|b| {
@@ -304,7 +311,7 @@ impl State {
         let air = w.air(seconds, (g.origin.y + g.columns[c].height) as f64);
         let swe = self.snow.get(c).copied().unwrap_or_default();
         json!({"air_c":air,"surface_c":air+w.surface_offset_c,"humidity":w.humidity,
-            "solid_fraction":w.solid(air),"snow_swe_mm":swe*1000.,"snow_depth_m":swe*1000./w.snow_density_kg_m3,
+            "solid_fraction":w.precipitation().solid(air),"snow_swe_mm":swe*1000.,"snow_depth_m":swe*1000./w.snow_density_kg_m3,
             "soil_mm":self.soil.get(c).copied().unwrap_or_default()*1000.,
             "canopy_mm":self.retained.get(c).copied().unwrap_or_default()*1000.,
             "pending_mm":self.carry.get(c).copied().unwrap_or_default()*1000.})
@@ -348,7 +355,7 @@ pub(crate) fn step(
         return;
     }
     let t = end as f64 / 60.;
-    let dt = STRIDE as f64 / 60.;
+    let dt = weather::BATCH_SECONDS;
     let stop = w.start_s + w.duration_s;
     let seconds = (t.min(stop) - (t - dt).max(w.start_s)).max(0.);
     let started = std::time::Instant::now();
@@ -362,13 +369,13 @@ pub(crate) fn step(
         );
     let wind = field.sample(mid, t - dt * 0.5);
     s.wind = wind.to_array();
-    s.drift[0] += wind.x * dt;
-    s.drift[1] += wind.z * dt;
+    weather::advect(&mut s.drift, wind);
     if w.visual_only || t <= w.start_s {
         return;
     }
     let rain = w.footprint(wind, false);
     let snow = w.footprint(wind, true);
+    let event = w.precipitation();
     let depth = w.intensity_mm_h * seconds / 3_600_000.;
     let mut supplied = 0.;
     for (c, col) in g.columns.iter().enumerate() {
@@ -377,7 +384,7 @@ pub(crate) fn step(
         let x = g.origin.x as f64 + i as f64 * cell;
         let z = g.origin.z as f64 + k as f64 * cell;
         let y = (g.origin.y + col.height) as f64;
-        let fraction = w.solid(w.air((t - dt * 0.5).min(stop), y));
+        let fraction = event.solid(event.air(y));
         let mut liquid = depth * (1. - fraction) * coverage(rain, x, z, cell);
         let solid = depth * fraction * coverage(snow, x, z, cell);
         s.rain_m3 += liquid * area;
@@ -461,81 +468,35 @@ pub(crate) fn step(
     s.last_ms = started.elapsed().as_secs_f64() * 1000.;
 }
 
-/// A bounded, camera-local sample of the storm. Wrapping a world-space
-/// distribution keeps drops stationary relative to the ground when panning.
 pub(crate) fn draw(
     g: &Grid,
     w: &Weather,
+    lighting: &weather::LightingReading,
     tick: u64,
-    eye: [f32; 3],
+    camera: &crate::model::Camera,
     frame: &mut crate::particles::Frame,
 ) {
     let Some(s) = g.weather.as_ref() else { return };
-    let t = tick as f64 / 60.;
-    if t < w.start_s || t >= w.start_s + w.duration_s || w.particles == 0 || w.intensity_mm_h == 0.
-    {
-        return;
-    }
-    let eye = DVec3::from(glam::Vec3::from(eye));
     let wind = DVec3::from(s.wind);
-    let dt = (tick % STRIDE) as f64 / 60.;
     let rain = w.footprint(wind, false);
     let snow = w.footprint(wind, true);
-    let count = (w.particles as f64 * (w.intensity_mm_h / 32.).sqrt().min(1.)).ceil() as u32;
-    let slot = frame.start_weather();
-    let mut seed = 0x7bc391ae_u32;
-    let mut random = || {
-        seed ^= seed << 13;
-        seed ^= seed >> 17;
-        seed ^= seed << 5;
-        seed as f64 / 4294967296.
+    let event = w.precipitation();
+    let motion = Motion {
+        wind,
+        drift: s.drift,
+        altitude: 0.,
     };
-    let wrap = |v: f64, centre: f64, span: f64| centre + (v - centre).rem_euclid(span) - span * 0.5;
-    for _ in 0..count {
-        let x = wrap(random() * 32. + s.drift[0] + dt * wind.x, eye.x, 32.);
-        let z = wrap(random() * 32. + s.drift[1] + dt * wind.z, eye.z, 32.);
-        let (p, phase, r) = (random(), random(), random());
-        let Some(c) = g.column_at(x as f32, z as f32) else {
-            continue;
-        };
+    let view = weather::WeatherView { lighting, tick, camera };
+    weather::draw(&event, view, motion, frame, None, |x, z, p| {
+        let c = g.column_at(x as f32, z as f32)?;
         let ground = (g.origin.y + g.columns[c].height) as f64;
-        let solid = p < w.solid(w.air(t, ground));
+        let solid = p < event.solid(event.air(ground));
         if let Some(b) = if solid { snow } else { rain }
             && (x < b[0] || z < b[1] || x >= b[2] || z >= b[3])
         {
-            continue;
+            return None;
         }
-        let speed = if solid { 1.1 + 0.8 * r } else { 7. + 2. * r };
-        let y = wrap(phase * 24. - t * speed, eye.y, 24.);
-        if y <= ground + g.water.depth.get(c).copied().unwrap_or_default() as f64 {
-            continue;
-        }
-        let pos = DVec3::new(x, y, z);
-        let distance = pos.distance(eye);
-        let fade = ((16. - distance) * 0.25).clamp(0., 1.) as f32
-            * ((distance - 0.25) * 2.).clamp(0., 1.) as f32;
-        if fade == 0. {
-            continue;
-        }
-        frame.samples.push(crate::particles::Sample {
-            position: pos.as_vec3().to_array(),
-            velocity: [wind.x as f32, -speed as f32, wind.z as f32],
-            color: if solid {
-                [1., 1., 1., 0.86 * fade]
-            } else {
-                [0.65, 0.83, 1., 0.38 * fade]
-            },
-            size: if solid {
-                0.032 + 0.033 * r as f32
-            } else {
-                0.17 + 0.1 * r as f32
-            },
-            angle: 0.,
-            aspect: if solid { 1. } else { 0.045 },
-            softness: 0.64,
-            align_velocity: !solid,
-            age: phase as f32,
-            material: slot,
-        });
-    }
+        let water = g.water.depth.get(c).copied().unwrap_or_default() as f64;
+        Some((solid, Some(ground + water)))
+    });
 }

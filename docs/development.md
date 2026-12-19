@@ -4,9 +4,36 @@ The canonical source and Git history are maintained at
 **https://github.com/zerobytes/ignis**. All new engine, documentation, asset and
 website development belongs to this repository.
 
+## Exclusive working scene
+
+Use **Aurora dos Pinheiros** for all system development, integration and
+visual evaluation. Open the project's entry scene, `scenes/aurora-chuva.scene.json`.
+Keep the dry variant as a reference. Do not switch to a separate demo for
+individual systems without an explicit request. Keep the private project,
+sources and captures outside Git.
+
+The rain appearance is awaiting art direction. The target is at least 25 FPS
+on the reference Mac at unchanged resolution and visual quality. See
+[live gameplay controls](live-controls.md) and
+[player contact with vegetation](plant-contact.md).
+
 ## Working with Git
 
-Until further notice, agents working on Ignis must use an existing branch.
+`center` is the sole development branch for Ignis. Use it for engine, tooling,
+documentation and website work. Target `center` for contributions. Maintainers
+integrate `center` into the protected `main` branch by pull request.
+
+For a fresh development checkout, run
+
+```sh
+git clone --branch center https://github.com/zerobytes/ignis.git
+```
+
+The previous `bucket-edge` line was integrated before the history rewrite
+that removed `examples/`. Port any outstanding edits onto `center` without
+merging branches based on that earlier history.
+
+Agents must work on the existing `center` branch.
 Create a branch only when the user explicitly requests its creation. This
 project rule applies across chats and worktrees, including temporary branches
 and branches created implicitly by tools. A request to implement a feature,
@@ -21,21 +48,47 @@ git add <changed-files>
 git commit -m "Describe the change"
 ```
 
-Open a pull request against `main`. Maintainers with direct push access use the
-same public `origin`; an ordinary `git push` publishes the current branch to its
-configured upstream. A commit records work locally; a push publishes it.
+Use the public `origin` for maintainer pushes. A commit records work locally.
+When publication is authorized, push `center` to `origin/center`.
 
 Do not send changes to a second repository. A retained private repository is a
 historical archive, not another development branch or a required mirror. The
 earlier snapshot exporter is retained as a historical utility, not the normal
 development or release process. Do not merge the pre-publication private Git
-history into this repository. Port any needed changes onto a public branch.
+history into this repository. Port any needed changes onto `center`.
 
 Local project context and reference inputs excluded by `.gitignore` stay on the
 developer's machine. Do not force-add those files. Preserve upstream licenses
 and include only assets that may be redistributed.
 
 ## Validation and versions
+
+### Preserving results during refactoring
+
+Preserve the developer's requested visual style and quality, from low poly to
+realistic, and the behavior of existing scenes. Frame rate is the next priority.
+Keep quality settings fixed when measuring performance. Changing resolution,
+LOD, simulation fidelity or effects to recover lost FPS changes the result.
+
+Before changing a subsystem, capture a representative scene in release mode.
+Repeat the same camera, inputs, seed and simulation instants after the change.
+Compare deterministic images pixel for pixel and inspect the affected state,
+including rejected operations. Keep MCP commands, units and responses stable
+and understandable without knowledge of internal wiring.
+
+Check how the work scales before implementing a change. Identify what triggers
+it and what sets its cost, such as the number of entities, contacts, vertices,
+samples or commands. Account for allocations, data copies, GPU transfers and
+synchronization. Keep work that only depends on edits out of the frame loop.
+When a change affects a scaling factor, compare representative workloads at
+different sizes. A small scene alone cannot rule out a regression at scale.
+
+Compare repeated measurements on the same hardware after warmup. Keep the
+viewport, presentation mode and workload fixed. Report native presentation FPS
+separately from offscreen frame times and inspect slow frames as well as typical
+ones. Investigate discrepancies before accepting a refactor. A reproducible
+loss blocks acceptance. If measurement noise prevents a conclusion, report the
+uncertainty and the coverage of the comparison.
 
 ### Temporary policy: no new automated tests
 
@@ -134,8 +187,8 @@ Website source and generated `website/dist` files use this same Git history.
 When authorized to publish the website:
 
 1. Run `python3 website/deploy.py --prepare` to refresh the release manifest.
-2. Commit the intended website files and push them to public `main` through the
-   normal Git workflow.
+2. Commit the intended website files on `center` and integrate them into
+   public `main` through the normal pull request workflow.
 3. Run `python3 website/deploy.py` to deploy and verify that exact static release
    on both Firebase Hosting and GitHub Pages.
 

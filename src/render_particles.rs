@@ -17,6 +17,7 @@ pub(crate) struct Gpu {
     staging: Vec<Instance>,
     key: Option<(Arc<Document>, u64, u32)>,
     pub uploads: u64,
+    rain_impacts: usize,
 }
 impl Gpu {
     pub fn new(
@@ -70,6 +71,7 @@ impl Gpu {
             staging: vec![],
             key: None,
             uploads: 0,
+            rain_impacts: 0,
         }
     }
     /// Sizes the instance stream for a declared particle budget up front.
@@ -94,12 +96,11 @@ impl Gpu {
         frame: &Frame,
         base: u32,
     ) {
-        let Some((doc, tick)) = frame.cache_key() else {
-            self.staging.clear();
-            self.key = None;
-            return;
-        };
-        if frame.weather_start.is_none()
+        // View-dependent precipitation may be the only sprite source on
+        // a planetary surface. It has no authored placement cache key.
+        self.rain_impacts = frame.rain_impacts;
+        let reusable = frame.cache_key().filter(|_| frame.weather_start.is_none());
+        if let Some((doc, tick)) = reusable
             && self
                 .key
                 .as_ref()
@@ -113,7 +114,7 @@ impl Gpu {
             velocity_angle: [p.velocity[0], p.velocity[1], p.velocity[2], p.angle],
             color: p.color,
             shape: [p.aspect, p.softness, f32::from(p.align_velocity), p.age],
-            material: [base + p.material, 0, 0, 0],
+            material: [base + p.material, u32::from(p.rain_streak), 0, 0],
         }));
         if !self.staging.is_empty() {
             if self.staging.len() > self.capacity {
@@ -132,10 +133,7 @@ impl Gpu {
             );
             self.uploads += 1;
         }
-        self.key = frame
-            .weather_start
-            .is_none()
-            .then(|| (doc.clone(), tick, base));
+        self.key = reusable.map(|(doc, tick)| (doc.clone(), tick, base));
     }
     pub fn draw<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>) {
         if !self.staging.is_empty() {
@@ -145,6 +143,6 @@ impl Gpu {
         }
     }
     pub fn inspect(&self) -> serde_json::Value {
-        serde_json::json!({"alive":self.staging.len(),"instance_stride":80,"capacity_bytes":self.capacity*80,"uploads":self.uploads,"draws":usize::from(!self.staging.is_empty())})
+        serde_json::json!({"alive":self.staging.len(),"rain_impacts":self.rain_impacts,"instance_stride":80,"capacity_bytes":self.capacity*80,"uploads":self.uploads,"draws":usize::from(!self.staging.is_empty())})
     }
 }

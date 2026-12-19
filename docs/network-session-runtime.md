@@ -1,3 +1,5 @@
+> **Atualização no protocolo 19.** [Contas e propriedade](multiplayer-accounts.md) substituem a atribuição automática de um Player livre descrita abaixo.
+
 # Sessões e réplica do multiplayer — EAF-141
 
 ## Decisão antes de código

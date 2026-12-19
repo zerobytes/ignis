@@ -3,6 +3,79 @@ use super::*;
 use crate::model::{Result, invalid};
 
 impl Simulation {
+    /// The same swept KCC query sees both the terrain and the woody axes.
+    /// Only nearby segments become shapes. Include the entire possible slide
+    /// distance, even if a fast step is redirected by another obstacle.
+    pub(super) fn prepare_wood_collision(&mut self) {
+        let Some(world) = self.planet.as_mut() else {
+            return;
+        };
+        let mut spans = Vec::new();
+        let first_prop = world.terrain_material_count();
+        let state = &self.character_controllers[&world.config.actor];
+        let entity = &self.scene.entities[state.entity_index as usize];
+        let emitter = crate::contact_force::Emitter::read(&self.components, entity);
+        if let Some(contact) = world.contact.as_mut()
+            && ((contact.settings.solid_wood && emitter.collides())
+                || (contact.settings.branches && (emitter.active() || emitter.collides())))
+            && let Some(env) = &world.environment
+        {
+            let config = entity.character_controller.unwrap();
+            let half = glam::Vec3::from(entity.transform.size) * 0.5;
+            let [x, z] = state.requested_velocity;
+            let distance = glam::Vec3::new(x, state.vertical_velocity, z).length() * FIXED_DT;
+            let margin = distance + config.offset + config.snap_distance + 0.1;
+            let frame = env.wind_frame(world.anchor);
+            let wind = self.wind.field.at_time(self.tick as f64 / 60.);
+            spans = env.wood.nearby(
+                &world.meshes.instances[first_prop..],
+                crate::botany::contact::wood::Body {
+                    center: glam::Vec3::Y * half.y,
+                    shapes: contact.contact_shapes(),
+                    half,
+                    margin,
+                    // Intent is still available here even when the sweep rejects motion.
+                    velocity: glam::Vec3::new(x, 0., z),
+                    strength: if contact.settings.branches && emitter.active() {
+                        emitter.strength
+                    } else {
+                        0.
+                    },
+                    flexible: contact.settings.branches,
+                    solid: contact.settings.solid_wood && emitter.collides(),
+                },
+                &mut contact.wood,
+                |pos| {
+                    frame.map_or(glam::Vec3::ZERO, |f| {
+                        let v = wind.sample(f.origin + f.rotation * pos.as_dvec3());
+                        let v = f.rotation.inverse() * v;
+                        glam::Vec3::new(v.x as f32, 0., v.z as f32)
+                    })
+                },
+            );
+            contact.wood_hits = 0;
+            contact.wood_spans = spans.len();
+        } else if let Some(contact) = world.contact.as_mut() {
+            contact.wood = Default::default();
+            contact.wood_spans = 0;
+            contact.wood_hits = 0;
+        }
+        if spans.is_empty() {
+            if let Some(h) = self.wood_collider.take() {
+                self.colliders
+                    .remove(h, &mut self.islands, &mut self.bodies, false);
+            }
+            return;
+        }
+        let wood = SharedShape::compound(spans);
+        if let Some(h) = self.wood_collider {
+            self.colliders[h].set_position(Isometry::identity());
+            self.colliders[h].set_shape(wood);
+        } else {
+            self.wood_collider = Some(self.colliders.insert(ColliderBuilder::new(wood)));
+        }
+    }
+
     pub(crate) fn set_planet_horizon(
         &mut self,
         horizon: Option<crate::planet::horizon::Horizon>,
@@ -127,7 +200,22 @@ impl Simulation {
         let id = &entity.id;
         let half = entity.transform.size[1] * 0.5;
         let body = &mut self.bodies[self.handles[id]];
+        let previous = world.anchor;
         let q = world.transport((*body.translation()).into(), half);
+        if let Some(h) = self.wood_collider {
+            let [x, y, z, w] = q.as_quat().to_array();
+            self.colliders[h].set_position(Isometry::from_parts(
+                Translation::from(previous.origin_in(world.anchor).as_vec3().to_array()),
+                rapier3d::na::UnitQuaternion::new_normalize(rapier3d::na::Quaternion::new(
+                    w, x, y, z,
+                )),
+            ));
+        }
+        let emitter = crate::contact_force::Emitter::read(&self.components, entity);
+        let size = entity.transform.size;
+        let footprint = emitter.collides().then_some(0.5 * size[0].min(size[2]));
+        world.advance_precipitation(previous, self.tick, &self.wind.field, footprint);
+
         let velocity = (q * glam::DVec3::new(
             f64::from(body.linvel().x),
             f64::from(body.linvel().y),
@@ -137,6 +225,10 @@ impl Simulation {
         body.set_position(Isometry::translation(0., half, 0.), true);
         body.set_next_kinematic_position(*body.position());
         body.set_linvel(vector![velocity.x, velocity.y, velocity.z], true);
+        if let Some(contact) = &mut world.contact {
+            let sample = emitter.sample(glam::Vec3::Y * half, velocity);
+            contact.step(previous, world.anchor, sample);
+        }
         // Re-express the previous intentions too; they are observations, not an extra move.
         if let Some(state) = self.character_controllers.get_mut(id) {
             for value in [

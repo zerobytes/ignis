@@ -18,6 +18,19 @@ fn error(id: Value, code: i32, message: impl Into<String>) -> Value {
     json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":message.into()}})
 }
 
+// Directory access is a client-side MCP operation outside the world dispatcher.
+// Advertise the same conditional contract in tools/list and Ignis Guide.
+pub(crate) const CHARACTER_TOOL: &str = "multiplayer_characters";
+
+pub(crate) fn character_tool() -> Option<Value> {
+    std::env::var_os("IGNIS_CHARACTER_SERVER")?;
+    let mut schema = json!(schemars::schema_for!(crate::network::characters::Operation));
+    schema["type"] = json!("object");
+    Some(
+        json!({"name":CHARACTER_TOOL,"description":"List, create or permanently retire a character on the configured account. Use the returned ID for character selection.","inputSchema":schema,"annotations":{"readOnlyHint":false,"destructiveHint":true,"idempotentHint":false,"openWorldHint":true}}),
+    )
+}
+
 #[derive(Default)]
 pub struct Session {
     initialized: bool,
@@ -67,7 +80,7 @@ impl Session {
                         PROTOCOL
                     };
                 self.initialized = true;
-                json!({"protocolVersion":negotiated,"capabilities":{"tools":{"listChanged":false}},"serverInfo":{"name":"ignis-engine","version":env!("CARGO_PKG_VERSION")},"instructions":"Use engine_command. Inspect before edits; expected_revision guards stale changes. Scene edits reset/pause the simulation. UI authoring uses independent expected_ui_revision and preserves the world. Pause before deterministic stepping. Scene and artifact paths are relative to the project root. create_project/open_project explicitly select an absolute project folder. Capture returns real PNG pixels plus state metadata."})
+                json!({"protocolVersion":negotiated,"capabilities":{"tools":{"listChanged":false}},"serverInfo":{"name":"ignis-engine","version":env!("CARGO_PKG_VERSION")},"instructions":"Start with guide.discover for capabilities, guide.describe for operation schemas and guide.compatibility for prerequisites. Use guide.analyze and guide.recommend before delivery. Use engine_command for native operations. Call named MCP tools directly. Inspect before edits; expected_revision guards stale changes. Scene edits reset/pause the simulation. UI authoring uses independent expected_ui_revision and preserves the world. Pause before deterministic stepping. Scene and artifact paths are relative to the project root. create_project/open_project explicitly select an absolute project folder. Capture returns real PNG pixels plus state metadata."})
             }
             "ping" => json!({}),
             _ if !self.ready => {
@@ -78,7 +91,10 @@ impl Session {
                 ));
             }
             "tools/list" => {
-                let mut tools = vec![json!({"name":"engine_command","description":"Inspect, edit, generate, save, play, pause, step, capture and replay the same 3D world used by the native window. All commands use the shared typed engine API. Scene edits reset the runtime; UI edits preserve it and use expected_ui_revision. For filming use director with operation.action inspect, replace, compose, seek, capture or export and expected_director_revision. Scene saves use the authoring scene. Invoke inspect to obtain revision, then provide expected_revision for guarded edits.","inputSchema":schemars::schema_for!(Request),"annotations":{"readOnlyHint":false,"destructiveHint":true,"idempotentHint":false,"openWorldHint":true}})];
+                let mut tools = vec![
+                    json!({"name":"engine_command","description":"Inspect, edit, generate, save, play, pause, step, capture and replay the same 3D world used by the native window. All commands use the shared typed engine API. Scene edits reset the runtime; UI edits preserve it and use expected_ui_revision. For filming use director with operation.action inspect, replace, compose, seek, capture or export and expected_director_revision. Scene saves use the authoring scene. Invoke inspect to obtain revision, then provide expected_revision for guarded edits.","inputSchema":schemars::schema_for!(Request),"annotations":{"readOnlyHint":false,"destructiveHint":true,"idempotentHint":false,"openWorldHint":true}}),
+                ];
+                tools.extend(character_tool());
                 // Registered commands, each as a tool of its own.
                 tools.extend(crate::extensions::registry().tools());
                 json!({"tools": tools})
@@ -86,13 +102,39 @@ impl Session {
             "tools/call" => {
                 let tool = params.get("name").and_then(Value::as_str).unwrap_or("");
                 let arguments = params.get("arguments").cloned().unwrap_or(Value::Null);
+                if tool == CHARACTER_TOOL
+                    && let Ok(server) = std::env::var("IGNIS_CHARACTER_SERVER")
+                {
+                    // The local process chooses the endpoint and credentials. No world lock.
+                    let result = (|| -> anyhow::Result<_> {
+                        let op = serde_json::from_value(arguments)?;
+                        crate::network::characters::execute(server.parse()?, op)
+                    })();
+                    let (failed, data) = match result {
+                        Ok(reply) => {
+                            use crate::network::characters::Response;
+                            (
+                                matches!(reply, Response::Busy | Response::Unavailable),
+                                json!(reply),
+                            )
+                        }
+                        Err(e) => (true, json!({"error":e.to_string()})),
+                    };
+                    return Some(
+                        json!({"jsonrpc":"2.0","id":id,"result":{"isError":failed,"content":[{"type":"text","text":data.to_string()}],"structuredContent":data}}),
+                    );
+                }
                 let request = if tool == "engine_command" {
                     serde_json::from_value::<Request>(arguments)
                 } else if crate::extensions::registry().get(tool).is_ok() {
                     // A registered command: its arguments are its parameters.
                     Ok(Request::from(crate::engine::Command::Extension {
                         name: tool.to_string(),
-                        params: if arguments.is_null() { json!({}) } else { arguments },
+                        params: if arguments.is_null() {
+                            json!({})
+                        } else {
+                            arguments
+                        },
                     }))
                 } else {
                     return Some(error(id, -32602, "Unknown tool"));

@@ -113,15 +113,16 @@ impl Simulation {
             self.scene.earthwork.weather.as_ref(),
             self.tick,
         ));
-        if gas && (self.tick % 3 == 0 || state.picture.tick == 0) {
+        let advance_gas = self.tick.is_multiple_of(3);
+        if gas && (advance_gas || state.picture.tick == 0) {
             state.picture.tick = self.tick;
-            if self.tick % 3 == 0 {
+            if advance_gas {
                 Layer::share_pressure(&mut state.gas, doc);
             }
             for layer in &mut state.gas {
                 let range = layer.slot * N * N..(layer.slot + 1) * N * N;
                 let out = &mut std::sync::Arc::make_mut(&mut state.picture.layers)[range.clone()];
-                if self.tick % 3 == 0 {
+                if advance_gas {
                     layer.advance(
                         doc,
                         &climate,
