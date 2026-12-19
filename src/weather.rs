@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 mod lighting;
 mod rain;
 mod response;
+pub mod surface;
 pub use lighting::{Lighting, LightingReading, Palette};
 pub use rain::RainDepth;
 pub use response::{Conditions, Response, Rule};
@@ -28,6 +29,7 @@ pub struct Precipitation {
     pub cooling_c_per_km: f64,
     pub fall_height_m: f64,
     pub particles: u32,
+    pub surfaces: surface::Surfaces,
 }
 
 impl Default for Precipitation {
@@ -44,6 +46,7 @@ impl Default for Precipitation {
             cooling_c_per_km: 6.5,
             fall_height_m: 8.,
             particles: 3500,
+            surfaces: Default::default(),
         }
     }
 }
@@ -69,6 +72,11 @@ impl Precipitation {
     }
 
     pub(crate) fn validate(&self) -> Result<()> {
+        if !self.surfaces.valid() {
+            return Err(invalid(
+                "Invalid surface wetting, retention or impact settings",
+            ));
+        }
         if !Self::AIR_C.contains(&self.air_c)
             || !Self::HUMIDITY.contains(&self.humidity)
             || !(0.1..=16.).contains(&self.humidity_exponent)
@@ -176,6 +184,7 @@ pub(crate) fn draw(
     tick: u64,
     camera: &crate::model::Camera,
     frame: &mut crate::particles::Frame,
+    contacts: Option<&dyn surface::Receiver>,
     // Receiver returns phase and optional clipping height in local metres.
     surface: impl Fn(f64, f64, f64) -> Option<(bool, Option<f64>)>,
 ) {
@@ -237,6 +246,21 @@ pub(crate) fn draw(
                 continue;
             };
             if clip.is_some_and(|height| pos.y <= height) {
+                continue;
+            }
+            if let Some(receiver) = contacts
+                && surface::strike(
+                    receiver,
+                    pos,
+                    DVec3::new(wind.x, -speed, wind.z),
+                    u,
+                    r,
+                    w.surfaces.impacts * seam * (opacity / 0.38).min(1.),
+                    slot,
+                    colors.rain,
+                    frame,
+                )
+            {
                 continue;
             }
             (pos, speed, opacity * seam, Some(blur))

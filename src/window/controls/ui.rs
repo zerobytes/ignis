@@ -4,6 +4,7 @@ mod climate;
 mod lighting;
 mod scene;
 mod wind;
+mod wet;
 use crate::{engine::Command, service::Service};
 use egui::{Button, Color32, Context, FontId, Frame, RichText, Stroke, Ui, vec2};
 

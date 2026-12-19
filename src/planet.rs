@@ -19,6 +19,8 @@ pub mod mesh;
 pub mod orbit;
 pub mod population;
 mod precipitation;
+pub(crate) mod wet;
+pub use wet::Reading as SurfaceWetness;
 pub mod residency;
 pub mod runtime;
 pub mod view;

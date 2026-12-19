@@ -193,6 +193,7 @@ pub(super) fn show(
         );
     });
     lighting::show(ui, game, commands);
+    wet::show(ui, game, &mut event.surfaces, commands);
     panel.quick_wind(ui, game, commands);
     card(ui, |ui| {
         section(ui, "Distribuição");
@@ -275,7 +276,7 @@ pub(super) fn show(
             }
         });
     });
-    hint(ui, "Precipitação visual. Sem acúmulo no terreno.");
+    hint(ui, "A neve é visual. A chuva molha as superfícies habilitadas.");
     if restore {
         commands.push(Command::SetWeatherLighting { settings: None });
     }

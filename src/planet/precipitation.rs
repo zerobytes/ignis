@@ -8,6 +8,7 @@ use glam::DVec3;
 pub(super) struct State {
     settings: weather::Control,
     motion: weather::Motion,
+    patch: Option<Box<super::wet::Patch>>,
 }
 
 impl State {
@@ -15,6 +16,7 @@ impl State {
         Self {
             settings,
             motion: Default::default(),
+            patch: None,
         }
     }
 }
@@ -96,7 +98,69 @@ impl World {
             motion.wind =
                 air.rotation.inverse() * field.sample(point, time - weather::BATCH_SECONDS * 0.5);
             weather::advect(&mut motion.drift, motion.wind);
+            let settings = state.settings;
+            let speed = motion.wind.x.hypot(motion.wind.z) as f32;
+            if settings.event.surfaces.enabled {
+                let mut patch = state
+                    .patch
+                    .take()
+                    .unwrap_or_else(|| Box::new(super::wet::Patch::new(self.anchor)));
+                let mut elapsed = weather::BATCH_SECONDS as f32;
+                if tick <= weather::STRIDE && settings.event.start_s == 0. && patch.is_new() {
+                    elapsed += settings.event.surfaces.pre_rain_s;
+                }
+                patch.step(self, settings, tick, speed, elapsed);
+                self.precipitation.as_mut().unwrap().patch = Some(patch);
+            }
         }
+    }
+
+    pub(crate) fn prime_wetness(&mut self, tick: u64, seconds: f32) -> Result<()> {
+        let state = self
+            .precipitation
+            .as_ref()
+            .ok_or_else(|| invalid("No surface precipitation"))?;
+        if !weather::surface::Surfaces::LEAD.contains(&seconds) {
+            return Err(invalid("Exposure must be 0..86400 seconds"));
+        }
+        let mut patch = Box::new(super::wet::Patch::new(self.anchor));
+        let wind = state.motion.wind;
+        patch.step(
+            self,
+            state.settings,
+            tick,
+            wind.x.hypot(wind.z) as f32,
+            seconds,
+        );
+        self.precipitation.as_mut().unwrap().patch = Some(patch);
+        Ok(())
+    }
+    pub(crate) fn surface_wetness(&self, point: [f32; 3]) -> Option<super::SurfaceWetness> {
+        let state = self.precipitation.as_ref()?;
+        let settings = &state.settings.event.surfaces;
+        if !settings.enabled {
+            return None;
+        }
+        let mut reading = state
+            .patch
+            .as_ref()?
+            .inspect(self.anchor, point, settings)?;
+        if !state.settings.enabled {
+            reading.rain_mm_h = 0.;
+        }
+        Some(reading)
+    }
+    pub(crate) fn water_frame(&self, tick: u64) -> Option<std::sync::Arc<super::wet::Gpu>> {
+        let state = self.precipitation.as_ref()?;
+        let settings = &state.settings.event.surfaces;
+        if !settings.enabled {
+            return None;
+        }
+        let mut gpu = state.patch.as_ref()?.gpu(self.anchor, settings, tick);
+        if !state.settings.enabled {
+            gpu.water[2] = 0.;
+        }
+        Some(std::sync::Arc::new(gpu))
     }
 
     pub(crate) fn draw_precipitation(
@@ -116,10 +180,26 @@ impl World {
         let event = &state.settings.event;
         motion.altitude = self.anchor.pose.altitude_meters;
         let fraction = event.solid(event.air(motion.altitude));
-        // The existing sprite depth test clips against the visible planetary
-        // terrain and trees. No per-drop terrain queries or physical deposition.
-        weather::draw(event, lighting, motion, tick, camera, frame, |_, _, p| {
-            Some((p < fraction, None))
-        });
+        let contacts = state
+            .patch
+            .as_deref()
+            .filter(|_| event.surfaces.enabled)
+            .map(|patch| super::wet::Contacts {
+                patch,
+                current: self.anchor,
+                settings: &event.surfaces,
+            });
+        weather::draw(
+            event,
+            lighting,
+            motion,
+            tick,
+            camera,
+            frame,
+            contacts
+                .as_ref()
+                .map(|c| c as &dyn weather::surface::Receiver),
+            |_, _, p| Some((p < fraction, None)),
+        );
     }
 }

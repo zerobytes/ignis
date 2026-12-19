@@ -557,6 +557,7 @@ impl World {
         geometry.material_coordinates = Some(coordinates);
         geometry.validate()?;
         let mut material = self.config.material.clone();
+        material.rain.get_or_insert(crate::materials::wet::Receiver::Soil);
         for p in [&mut material.pattern, &mut material.secondary_pattern]
             .into_iter()
             .flatten()

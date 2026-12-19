@@ -840,6 +840,8 @@ pub enum Command {
     /// Session-only lighting override. Null restores the environment.
     SetWeatherLighting { settings: Option<crate::weather::Lighting> },
     InspectWeatherLighting,
+    PrimeSurfaceWetness { seconds: f32 },
+    InspectSurfaceWetness { #[serde(default)] point: [f32;3] },
     LoadPlanetEnvironment { path: String },
     QueryPlanetPlacement {
         config: Box<crate::planet::runtime::Config>,
@@ -2099,6 +2101,7 @@ impl Engine {
         frame.meshes.wind = None;
         frame.meshes.plant_wind = None;
         frame.meshes.weather_sky = None;
+        frame.meshes.water_film = None;
         frame.meshes.contact = None;
         frame.suppress_diagnostic_grid = self.planet_active() || self.scene.earthwork.sites.iter().any(|s| s.landscape.is_some());
         if let Some(view) = self.planet_view.as_ref().filter(|v| v.render_ready()) {
@@ -2245,6 +2248,7 @@ impl Engine {
             frame.meshes.weather_sky = Some(lighting.effective.sky);
         }
         if let Some(world) = &self.simulation.planet {
+            frame.meshes.water_film = world.water_frame(self.simulation.tick);
             frame.meshes.planet_grass = world
                 .grass
                 .as_ref()
@@ -3578,6 +3582,13 @@ impl Engine {
             Command::SetWeatherLighting { settings } => {
                 self.control_weather_lighting(settings)?;
                 return Ok(json!({"weather_lighting": self.weather_lighting()}));
+            }
+            Command::PrimeSurfaceWetness {seconds} => {
+                self.prime_surface_wetness(seconds)?;
+                return Ok(json!({"surface_wetness":self.surface_wetness([0.;3])}));
+            }
+            Command::InspectSurfaceWetness {point} => {
+                return Ok(json!({"surface_wetness":self.surface_wetness(point)}));
             }
             Command::InspectWeatherLighting => {
                 return Ok(json!({"weather_lighting": self.weather_lighting()}));

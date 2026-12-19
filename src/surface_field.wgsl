@@ -270,14 +270,14 @@ fn field_surface(block:vec4<u32>,vertex:u32,shadow:bool)->VertexOut{
     // skins must not compete with the visible front skin in the depth buffer.
     if field.domain.y>0u && !front {discard;}
     var v=in;if !front {v.normal=-v.normal;}
-    let color=shade_surface(v,true).color;
+    let color=shade_surface_with_map(v,true,-1.,false,field.domain.y>0u).color;
     if outside_horizon(in.world){discard;}
     return vec4<f32>(color,1.0);
 }
 // Planet grass: closed blade skins are back-face culled by the pipeline and
 // the horizon limit is applied per plant in the vertex stage. No discard here.
 @fragment fn fs_field_front(in:VertexOut)->@location(0)vec4<f32>{
-    return vec4<f32>(shade_surface(in,true).color,1.0);
+    return vec4<f32>(shade_surface_with_map(in,true,-1.,false,true).color,1.0);
 }
 // Planet grass from generated levels: thin laminae are single sheets shaded
 // on whichever side faces the camera.
@@ -286,7 +286,7 @@ fn field_surface(block:vec4<u32>,vertex:u32,shadow:bool)->VertexOut{
     let blade_light=field.blade_light.x>0.0 || field.blade_light.y>0.0;
     var sun_map=-1.;
     if blade_light {sun_map=visibility(in.world);}
-    var color=shade_surface_with_map(v,true,sun_map,true).color;
+    var color=shade_surface_with_map(v,true,sun_map,true,true).color;
     if blade_light {
         // Thin blades: sun seen through them, and a waxy sheen off them.
         let l=-normalize(globals.light.xyz);let e=normalize(globals.view_position.xyz-in.world);

@@ -12,6 +12,7 @@ pub mod marble;
 pub mod preview;
 pub mod recipe;
 pub mod rock;
+pub mod wet;
 pub mod skin;
 pub mod hair;
 pub mod stochastic;
@@ -45,6 +46,8 @@ pub const SHADOW_SCENE_VERSION: u32 = 122;
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Material {
+    #[serde(default,skip_serializing_if="Option::is_none")]
+    pub rain: Option<wet::Receiver>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub season_color: Option<[f32;3]>,
     #[serde(default, skip_serializing_if = "Shadows::is_default")]
@@ -170,7 +173,8 @@ impl PartialEq for Material {
             (None, None) => true,
             (Some(a), Some(b)) => Arc::ptr_eq(a, b) || a == b,
             _ => false,
-        }) && self.season_color == other.season_color
+        }) && self.rain == other.rain
+            && self.season_color == other.season_color
             && self.shadows == other.shadows
             && self.surface == other.surface
             && self.pattern == other.pattern
@@ -769,6 +773,7 @@ impl From<&Material> for GpuMaterial {
             // Coverage comes from the hair stripes (see hair_coverage).
             out.surface = [0., 1., 0.5, 0.];
         }
+        out.detail_domain[3] = material.rain_receiver() as u8 as f32;
         out.attenuation[3] = (1
             | (u8::from(!material.shadows.cast) << 1)
             | (u8::from(!material.shadows.receive) << 2)

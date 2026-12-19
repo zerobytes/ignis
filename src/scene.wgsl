@@ -28,6 +28,12 @@ struct Globals {
     contact:array<vec4<f32>,2>,
     contact_body:array<vec4<f32>,32>,
     weather_sky:vec4<f32>,
+    film_profiles:array<vec4<f32>,5>,
+    film_x:vec4<f32>,
+    film_z:vec4<f32>,
+    film_water:vec4<f32>,
+    film_origin:vec4<f32>,
+    film_cells:array<vec4<u32>,256>,
 };
 @group(0) @binding(0) var<uniform> globals: Globals;
 @group(0) @binding(1) var shadow_map: texture_depth_2d;
@@ -1102,14 +1108,94 @@ fn skin_sample(p: vec3<f32>, footprint: f32, material: SurfaceMaterial, region: 
     return SkinSample(albedo, height, roughness, cavity);
 }
 struct ShadedSurface { color: vec3<f32>, normal: vec3<f32>, base: vec3<f32>, };
+// The same material response is used by full meshes, distant tree
+// representations and generated grass. One packed texel per local site.
+fn rain_site(p:vec2<u32>,kind:u32)->vec4<f32> {
+    let i=p.y*32u+p.x;
+    let packed=globals.film_cells[i/4u][i%4u];
+    var cell=unpack4x8unorm(packed);
+    cell.w=f32((packed>>select(24u,28u,kind==5u))&15u)/15.;
+    return cell;
+}
+fn rain_field(coord:vec2<f32>,dry:vec4<f32>,kind:u32)->vec4<f32> {
+    let uv=coord/globals.film_water.x-0.5;
+    let edge=15.5-max(abs(uv.x-15.5),abs(uv.y-15.5));
+    if edge<=0.0 {return dry;}
+    let i=vec2<u32>(floor(uv));
+    let t=fract(uv);
+    let a=mix(rain_site(i,kind),rain_site(i+vec2<u32>(1,0),kind),t.x);
+    let b=mix(rain_site(i+vec2<u32>(0,1),kind),rain_site(i+vec2<u32>(1,1),kind),t.x);
+    return mix(dry,mix(a,b,t.y),smoothstep(0.0,3.0,edge));
+}
+fn rain_rings(p:vec2<f32>,clock:f32)->vec2<f32>{
+    let tile=p*2.1;
+    let cell=floor(tile);
+    let key=meadow_hash(bitcast<u32>(i32(cell.x))^meadow_hash(bitcast<u32>(i32(cell.y))));
+    let cycle=clock*1.65+f32(key&65535u)/65536.;
+    let seed=meadow_hash(key+u32(floor(cycle)));
+    let offset=vec2<f32>(f32(seed&255u),f32((seed>>8u)&255u))/255.;
+    let r=fract(tile)-0.32-offset*0.36;
+    let d=length(r);
+    let age=fract(cycle);
+    let wave=(d-age*0.31)*55.;
+    return r/max(0.01,d)*sin(wave)*exp(-0.17*wave*wave)*(1.-age);
+}
+struct RainFilm {
+    dark:f32, weight:f32, roughness:f32, reflection:vec3<f32>, normal:vec3<f32>,
+};
+fn rain_film(kind:u32,world:vec3<f32>,n:vec3<f32>,rest:vec3<f32>,index:u32)->RainFilm {
+    let dry=RainFilm(1.,0.,1.,vec3<f32>(0.),n);
+    if kind==0u || globals.film_water.x==0. {return dry;}
+    let k=globals.film_profiles[kind-1u];
+    let uv=vec2<f32>(dot(globals.film_x.xyz,world)+globals.film_x.w,dot(globals.film_z.xyz,world)+globals.film_z.w);
+    let p=uv+globals.film_origin.xy;
+    let up=ambient_up();
+    let exposed=abs(dot(n,up));
+    var wet=k.x;
+    var pool=0.;
+    var local_n=n;
+    if kind!=3u {
+        let sample=rain_field(uv,vec4<f32>(globals.film_profiles[0].x,globals.film_profiles[3].x,0.,wet),kind);
+        if kind==1u {
+            wet=sample.x;
+            if sample.z>0.01 {
+                let detail=meadow_wave_noise(p*1.27)+0.48*meadow_wave_noise(p*4.1)+0.15*meadow_wave_noise(p*11.);
+                pool=smoothstep(0.65,0.86,sqrt(sample.z)*1.08+0.47-detail*0.79);
+                let wave=rain_rings(p,globals.film_water.y)*globals.film_water.z*sample.x;
+                let delta=wave.x*globals.film_x.xyz+wave.y*globals.film_z.xyz;
+                local_n=normalize(mix(n,up+delta*0.34,0.95*pool));
+            }
+        } else if kind==4u {wet=sample.y;}
+        else {wet=sample.w;}
+    }
+    if kind==2u || kind==3u {
+        // The outer crown catches more water than the inner branches.
+        wet*=mix(0.52,1.,foliage_light(rest,index));
+    }
+    wet*=mix(0.64,1.,exposed);
+    let strength=max(wet,pool);
+    if strength<=0. {return dry;}
+    let eye=normalize(globals.view_position.xyz-world);
+    let grazing=1.-clamp(abs(dot(local_n,eye)),0.,1.);
+    let fresnel=grazing*grazing*grazing*grazing*grazing;
+    let ray=reflect(-eye,local_n);
+    let sky=select(globals.atmosphere.xyz,globals.weather_sky.xyz,globals.weather_sky.w>0.);
+    let reflected=mix(globals.atmosphere.xyz,sky,smoothstep(0.,0.8,dot(ray,up)));
+    // Shallow water over rough soil scatters some of the sky tint.
+    let luminance=dot(reflected,vec3<f32>(0.2126,0.7152,0.0722));
+    let gloss=mix(k.w*wet*(0.085+0.48*fresnel),0.055+0.50*fresnel,pool);
+    let light=mix(reflected,vec3<f32>(luminance),0.64*pool)*gloss*smoothstep(-0.15,0.45,dot(ray,up));
+    return RainFilm(mix(1.-wet*k.y,0.28,pool),strength,mix(k.z,0.19,pool),light,local_n);
+}
+
 fn shade_surface(in: VertexOut, front: bool) -> ShadedSurface {
-    return shade_surface_with_map(in,front,-1.,false);
+    return shade_surface_with_map(in,front,-1.,false,false);
 }
 // The surface field uses the default material at slot zero. Plant images
 // use the same material with optional transmission. Specialize those two
 // entry points without fetching the full detail, hair and skin tables.
 // Sheets also use the same filtered sun lookup for lighting and transmission.
-fn shade_surface_with_map(in: VertexOut, front: bool, sun_map: f32, plain_diffuse: bool) -> ShadedSurface {
+fn shade_surface_with_map(in: VertexOut, front: bool, sun_map: f32, plain_diffuse: bool, blade:bool) -> ShadedSurface {
     var material:SurfaceMaterial;
     if plain_diffuse {
         material.response.x=materials.items[in.material].response.x;
@@ -1269,6 +1355,16 @@ fn shade_surface_with_map(in: VertexOut, front: bool, sun_map: f32, plain_diffus
     if abs(determinant) > 0.0000000001 {
         normal = normalize(abs(determinant) * normal - sign(determinant) * (hx*r1 + hy*r2));
     }
+    var receiver=0u;
+    if globals.film_water.x>0. {
+        receiver=select(u32(materials.items[in.material].detail_domain.w),4u,blade);
+    }
+    let film=rain_film(receiver,in.world,normal,in.rest,in.material);
+    if film.weight>0. {
+        material.low.w=mix(material.low.w,max(film.roughness,0.20),film.weight);
+        material.response.w=mix(material.response.w,0.023,film.weight);
+        normal=film.normal;
+    }
     let light = -normalize(globals.light.xyz);
     let diffuse = max(dot(normal, light), 0.0) + material.response.x * max(dot(-normal, light), 0.0);
     var visible: f32;
@@ -1375,6 +1471,7 @@ fn shade_surface_with_map(in: VertexOut, front: bool, sun_map: f32, plain_diffus
         }
         base=mix(base,meadow,slope*region*height);
     }
+    base*=film.dark;
     let ambient_visibility=world_ambient_visibility(in.world,normalize(in.normal))*outdoor_ambient(in.world,normal);
     var color = base * (globals.light.w * ambient_visibility + (1.0 - globals.light.w) * diffuse_rgb * visible);
     if hair_on {
@@ -1447,6 +1544,7 @@ fn shade_surface_with_map(in: VertexOut, front: bool, sun_map: f32, plain_diffus
             color += globals.environment.x * environment_light(vec3<f32>(0.0), normal, in.world, material);
         }
     }
+    color+=film.reflection*ambient_visibility;
     if any(material.emissive.xyz > vec3<f32>(0.0)) { color += material.emissive.xyz; }
     // World-space metre grid on the floor, generated by the renderer.
     let coord = in.world.xz;

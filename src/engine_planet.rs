@@ -46,6 +46,18 @@ impl Engine {
             .as_ref()?
             .precipitation_at(self.simulation.tick)
     }
+    /// Preview a duration of the current rain without advancing gameplay.
+    pub fn prime_surface_wetness(&mut self, seconds: f32) -> Result<()> {
+        self.simulation.planet.as_mut()
+            .ok_or_else(|| invalid("Surface wetness requires an active planet"))?
+            .prime_wetness(self.simulation.tick, seconds)?;
+        self.view_revision += 1;
+        Ok(())
+    }
+    /// Sample a rain receiver at local metres relative to the current surface anchor.
+    pub fn surface_wetness(&self, point: [f32; 3]) -> Option<crate::planet::SurfaceWetness> {
+        self.simulation.planet.as_ref()?.surface_wetness(point)
+    }
     pub fn inspect_planet_runtime(&self) -> Value {
         if let Some(world) = &self.simulation.planet {
             let mut report = world.inspect();
@@ -72,6 +84,7 @@ impl Engine {
                               "fast":grass.contact[crate::planet::grass::LEAVES][1]},
                 });
             }
+            report["surface_wetness"] = json!(self.surface_wetness([0.;3]));
             report["precipitation"] = json!(self.planet_precipitation());
             report["tick"] = json!(self.simulation.tick);
             report["controller"] =

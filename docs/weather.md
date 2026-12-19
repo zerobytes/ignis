@@ -45,9 +45,93 @@ the renderer multiplies the original transmission by `(1 − loss)^(d/1000)`.
 At 94% humidity the default adds approximately 0.3% loss at 10 m, 2.8% at
 100 m and 24.9% at 1 km. The camera range and terrain coverage stay fixed.
 
-This option controls presentation only. It has no water inventory, canopy
-storage, soil response, mist forcing or physical contacts. Local water
-accounting and the Earthwork document remain specific to the site below.
+Humidity alone never deposits liquid. Local water accounting and the
+Earthwork document remain specific to the site below.
+
+## Rain receivers
+
+Surface projects use `visual_precipitation.surfaces`. The gameplay equivalent
+is `settings.event.surfaces` in `set_planet_precipitation`. Read the current
+event first and preserve unrelated fields. Defaults apply when absent.
+
+```json
+{
+  "enabled": true,
+  "pre_rain_s": 300,
+  "puddles": true,
+  "puddle_capacity_mm": 3,
+  "drain_seconds": 720,
+  "interception": 0.76,
+  "impacts": 1,
+  "profiles": {
+    "leaf": {
+      "capacity_mm": 0.08,
+      "dry_seconds": 140,
+      "capture": 0.82,
+      "darkening": 0.25,
+      "roughness": 0.42,
+      "sheen": 0.33
+    }
+  }
+}
+```
+
+The material's optional `rain` field selects a profile. The plant compiler
+assigns `bark` and `leaf`. Legacy packages use the crown or wind parameters
+and sheet transmission. Blade rendering selects `grass`. Planet terrain
+defaults to `soil` and procedural rock and marble use `stone`. Set `rain`
+to `off` to opt out on a mesh. Unclassified materials receive no change.
+
+| Profile | Capacity (mm) | Reference drying (s) | Capture | Darkening | Wet roughness | Sky sheen |
+|---|---:|---:|---:|---:|---:|---:|
+| soil | 0.52 | 1150 | 1.00 | 0.45 | 0.86 | 0.07 |
+| bark | 0.35 | 850 | 0.42 | 0.48 | 0.47 | 0.06 |
+| leaf | 0.08 | 140 | 0.82 | 0.25 | 0.42 | 0.33 |
+| grass | 0.14 | 250 | 0.70 | 0.32 | 0.55 | 0.20 |
+| stone | 0.19 | 460 | 0.94 | 0.38 | 0.26 | 0.28 |
+
+The surface adapter samples liquid rate every six ticks. It uses local air
+temperature, humidity and wind for drying. A running event starting at zero
+includes `pre_rain_s` at first integration so that a scene can open already
+wet. Set this to zero to start dry. Turning off precipitation leaves the film
+to dry. Disabling the surface feature hides it and suspends integration.
+Only the configuration persists. Runtime wetness is session state.
+
+The planet tracks a moving 32 × 32 grid at 0.75 m spacing. It samples
+terrain triangles and projects crown coverage from generated plant data.
+Overlapping cells retain their film as the grid moves. Newly visited cells
+estimate exposure from the open-air history. Beyond the patch, materials
+use open-air wetness. The profiles describe how much of each material's
+capacity is filled at a place. Surface orientation and crown position
+modulate the rendered result. The dry materials remain shared and unchanged.
+
+Excess soil film feeds a shallow visual water layer with a slope and
+depression mask. Water reflects the sky and develops procedural rings
+while rain falls. A falling sample below a contact can spend the rest of
+its slot on a short ballistic splash. Ground height, grass height and crown
+coverage are approximations. Individual leaves, roofs and overhangs are
+not traced. The layer does not change terrain geometry, plant height,
+friction, water flow or the separate Earthwork reservoirs.
+
+Read `inspect_planet_runtime.surface_wetness` or call
+`Engine::surface_wetness(point)`. The point uses metres in the active
+surface anchor. The lookup uses its horizontal position. Outside the patch,
+before the first sample or with the feature disabled the result is null.
+The report includes saturation fractions, local exposure, liquid rate,
+pool depth in mm, cell count above 0.1 mm and the deepest cell position.
+Capture metadata reports rebounding samples in `adapter.particles.rain_impacts`.
+
+```json
+{"op":"inspect_surface_wetness","point":[0,0,0]}
+```
+
+For a paused comparison, `Engine::prime_surface_wetness(seconds)` replaces
+the film using 0–86,400 seconds at the current conditions. It does not
+advance gameplay. Use zero to clear it.
+
+```json
+{"op":"prime_surface_wetness","seconds":300}
+```
 
 ## Weather lighting
 

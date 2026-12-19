@@ -2653,6 +2653,8 @@ pub fn compile_with(recipe: &Recipe, detail: Option<Detail>) -> Result<Compiled>
             ..Default::default()
         };
     }
+    document.assets[0].material.rain = Some(crate::materials::wet::Receiver::Bark);
+    document.assets[1].material.rain = Some(crate::materials::wet::Receiver::Leaf);
     document.assets[1].material.season_color = recipe.settings.phenology.as_ref().and_then(|b|b.color());
     // Wood and leaves inside the crown see less sky than its open surface.
     // The crown is measured on the poses, so every level shares it.

@@ -61,6 +61,15 @@ to game presentations. The controls never change the game's resolution.
   of the dense volume and five relative opacity values. Increasing focus
   also raises the range if needed. **Restaurar profundidade** restores
   just these parameters. The budget stays in **Distribuição**.
+- **Clima → Superfícies e poças** reports local saturation by material,
+  canopy exposure, water depth and distance to the deepest sampled pool.
+  **Secar agora** clears the surface film. **Aplicar chuva anterior**
+  previews the duration in **Acúmulo e cobertura** at the current rain rate.
+  Pause to hold either view. To see surfaces dry gradually, turn off
+  **Ativa** under precipitation and keep the simulation running with
+  **Molhamento pela chuva** enabled. **Resposta dos materiais** controls
+  capture, retention, drying, darkening, roughness and sky reflection.
+  See [rain receivers](weather.md#rain-receivers).
 - **Clima → Vento** adjusts the same horizontal mean as the **Vento** tab.
   Both speed sliders cover 0–50 m/s. For higher speeds, edit the number
   directly. Changing the speed keeps the direction, vertical component,
@@ -83,8 +92,8 @@ to game presentations. The controls never change the game's resolution.
 
 Adjustments are local to the running session. Reopening the project loads
 the authored values. All controls use the same gameplay commands as MCP.
-Rain and snow are still visual in this planetary scene. Surface water,
-canopy interception, soil moisture and gas forcing are outside this adapter.
+Planetary rain drives a local visual film and splash response. The adapter
+leaves water accounting, soil infiltration, gas forcing and collision unchanged.
 
 ## Gameplay and MCP
 
