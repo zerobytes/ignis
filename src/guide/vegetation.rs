@@ -1,67 +1,12 @@
 //! Inspect resident scene data without baking geometry or advancing simulation.
-use super::capability::find;
-use super::catalog;
-use crate::{
-    engine::Engine,
-    model::{Result, invalid},
+use super::{
+    capability::find,
+    session::{compatibility, context},
 };
+use crate::engine::Engine;
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
-
-fn context(e: &Engine) -> Value {
-    json!({"revision":e.revision,"view_revision":e.view_revision,"tick":e.simulation.tick,
-        "playing":e.playing,"execution":e.execution_mode(),"planet_runtime":e.planet_active(),
-        "orbital_view":e.planet_view_active(),"earthwork":!e.scene.earthwork.is_empty(),
-        "authored_meshes":!e.scene.meshes.is_empty()})
-}
-
-pub fn compatibility(e: &Engine, id: &str) -> Result<Value> {
-    let mut result = json!({"id":id,"context":context(e),"status":"unknown","scope":"No automatic preflight for this id. Consult guide.describe."});
-    let check = match id {
-        "vegetation.grass" | "set_planet_grass" => {
-            Some(("set_planet_grass", e.check_planet_grass_session()))
-        }
-        "vegetation.forest" | "load_planet_environment" => Some((
-            "load_planet_environment",
-            e.check_planet_environment_session(),
-        )),
-        _ => None,
-    };
-    if let Some((operation, check)) = check {
-        let error = check.err();
-        result["operation"] = json!(operation);
-        result["status"] = json!(if error.is_some() {
-            "blocked"
-        } else {
-            "session_ready"
-        });
-        result["reason"] = json!(error.map(|e| e.message));
-        result["scope"] = json!(
-            "Session gate for the named operation only. Requires continuous execution, pause and a local planetary surface. Load environment before grass. Inputs and resources still require validation."
-        );
-        if !e.planet_active() {
-            result["alternative"] = json!(if operation == "set_planet_grass" {
-                "vegetation.groundcover"
-            } else {
-                "vegetation.trees"
-            });
-            if !e.scene.earthwork.is_empty() || !e.scene.meshes.is_empty() {
-                result["warning"] = json!(
-                    "The current scene cannot directly enable a first planet runtime with authored meshes or Earthwork. Preserve the project."
-                );
-            }
-        }
-    } else if find(id).is_none()
-        && !catalog::native().ops.contains_key(id)
-        && !id
-            .strip_prefix("tool.")
-            .is_some_and(|name| crate::extensions::registry().get(name).is_ok())
-    {
-        return Err(invalid("Unknown Guide id. Use guide.discover first."));
-    }
-    Ok(result)
-}
 
 #[derive(Default, Serialize)]
 struct Totals {

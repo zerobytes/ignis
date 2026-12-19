@@ -22,15 +22,18 @@ impl State {
 }
 
 impl World {
+    pub(crate) fn precipitation_environment(&self) -> Result<&super::environment::State> {
+        self.environment
+            .as_deref()
+            .filter(|e| e.config.wind.is_some())
+            .ok_or_else(|| invalid("Surface precipitation requires an environment wind frame"))
+    }
+
     pub(crate) fn control_precipitation(
         &mut self,
         settings: Option<weather::Control>,
     ) -> Result<()> {
-        let env = self
-            .environment
-            .as_ref()
-            .filter(|e| e.config.wind.is_some())
-            .ok_or_else(|| invalid("Surface precipitation requires an environment wind frame"))?;
+        let env = self.precipitation_environment()?;
         let settings = settings.or_else(|| env.config.visual_precipitation.map(Into::into));
         if let Some(settings) = settings {
             settings.event.validate()?;

@@ -1,6 +1,7 @@
 //! Offline, read-only discovery for the shared command API.
 mod capability;
 mod catalog;
+mod session;
 mod vegetation;
 
 use crate::{
@@ -93,7 +94,7 @@ pub(crate) fn register(r: &mut Registry) -> Result<()> {
     Tool {
         name: "guide.compatibility",
         description: "Check known session prerequisites for an id. Unchecked ids return unknown.",
-        run: |e, q: Target| vegetation::compatibility(e, &q.id),
+        run: |e, q: Target| session::compatibility(e, &q.id),
     }
     .add(r)?;
     Tool {
@@ -175,6 +176,14 @@ fn discover(_: &Engine, q: Search) -> Result<Value> {
     for (id, k) in catalog::registered() {
         consider(&id, "tool", k.description(), "")
     }
+    if let Some(tool) = crate::mcp::character_tool() {
+        consider(
+            &format!("tool.{}", crate::mcp::CHARACTER_TOOL),
+            "tool",
+            tool["description"].as_str().unwrap_or_default(),
+            "",
+        );
+    }
     hits.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
     let total = hits.len();
     let items = hits
@@ -196,6 +205,17 @@ fn coverage(_: &Engine, _: Empty) -> Result<Value> {
         .iter()
         .flat_map(|p| p.operations.iter().copied())
         .collect();
+    let (tools, described): (BTreeSet<_>, BTreeSet<_>) = described
+        .into_iter()
+        .partition(|id| id.starts_with("tool."));
+    let missing_tools = tools
+        .iter()
+        .filter(|id| {
+            crate::extensions::registry()
+                .get(&id["tool.".len()..])
+                .is_err()
+        })
+        .collect::<Vec<_>>();
     let missing = described
         .iter()
         .filter(|id| !c.ops.contains_key(**id))
@@ -209,7 +229,11 @@ fn coverage(_: &Engine, _: Empty) -> Result<Value> {
     }
     let linked = described.len() - missing.len();
     Ok(
-        json!({"schema_version":1,"native_commands":c.commands,"nested_variants":total-c.commands,
+        json!({"schema_version":1,"engine_version":env!("CARGO_PKG_VERSION"),
+        "registered_tools_linked_to_workflows":tools.len()-missing_tools.len(),
+        "unresolved_tool_ids":missing_tools,
+        "conditional_mcp_tools":crate::mcp::character_tool().map(|t|t["name"].clone()).into_iter().collect::<Vec<_>>(),
+        "native_commands":c.commands,"nested_variants":total-c.commands,
         "nested_by_command":families,
         "editor_workspace_panels":crate::editor::Panel::ALL,
         "unindexed_variants":c.unindexed,"registered_tools":catalog::registered().len(),
@@ -217,7 +241,7 @@ fn coverage(_: &Engine, _: Empty) -> Result<Value> {
         "native_ids_without_workflow":total-linked,
         "list_gaps":{"tool":"guide.discover","arguments":{"without_workflow":true}},
         "native_ids_with_schema_description":c.ops.values().filter(|o|o.schema["description"].is_string()).count(),"unresolved_operation_ids":missing,
-        "scope":"Request.command, one level of tagged operation/edit/query/action/order, and the live tool registry. Editor-only actions, reachability in every state and semantic correctness are not counted."}),
+        "scope":"Request.command, one level of tagged operation/edit/query/action/order, the live tool registry and configured MCP tools. Editor-only actions, reachability in every state and semantic correctness are not counted."}),
     )
 }
 

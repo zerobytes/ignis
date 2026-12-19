@@ -101,6 +101,15 @@ pub fn registered() -> Vec<(String, std::sync::Arc<dyn extensions::CommandKind>)
 pub fn describe(id: &str, definition: Option<&str>) -> Result<Value> {
     let index = native();
     if let Some(name) = id.strip_prefix("tool.") {
+        if name == crate::mcp::CHARACTER_TOOL {
+            let tool = crate::mcp::character_tool().ok_or_else(|| invalid(
+                "Configure IGNIS_CHARACTER_SERVER before starting MCP. See multiplayer.characters."
+            ))?;
+            return Ok(
+                json!({"id":id,"tool":name,"description":tool["description"],
+                "inputSchema":tool["inputSchema"],"read_only":tool["annotations"]["readOnlyHint"]}),
+            );
+        }
         let kind = extensions::registry().get(name)?;
         return Ok(
             json!({"id":id,"tool":name,"description":kind.description(),"inputSchema":kind.schema(),

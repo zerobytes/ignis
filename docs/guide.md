@@ -40,6 +40,39 @@ The CLI and embedded service can use the existing extension command too.
 target/release/ignis --command '{"command":{"op":"extension","name":"guide.discover","params":{"query":"forest"}}}'
 ```
 
+## Choose a workflow in 0.2.0
+
+Use these ids with `guide.describe`. The Guide can explain a workflow before
+the corresponding runtime is loaded.
+
+| Goal | Workflow ids |
+| --- | --- |
+| Inspect a live project, camera or frame time | `player.live`, `performance.viewport` |
+| Prepare plants and terrain coverage | `vegetation.forest`, `vegetation.trees`, `vegetation.groundcover`, `vegetation.grass` |
+| Adjust wind, player pressure or solid wood | `vegetation.wind`, `vegetation.contact` |
+| Change rain, snow, haze, light or puddles on a planet | `weather.precipitation`, `weather.lighting`, `weather.wetness` |
+| Measure snow, runoff or discharge at a local site | `weather.earthwork` |
+| Work on gas sources or particle placements | `effects.mist`, `effects.particles` |
+| Preview edits to a mesh or a generated plant | `modeling.meshes` |
+| Study layers, muscle motion or a compressed block | `anatomy.layers`, `anatomy.dynamics`, `materials.deformation` |
+| Choose an account and character provider | `multiplayer.characters` |
+
+For example, search for `chuva poças`. Check
+`guide.compatibility` with `{"id":"weather.precipitation"}`.
+On a compatible planet read `inspect_planet_runtime`, copy the complete
+`precipitation.settings` and inspect the schema for `set_planet_precipitation`
+before editing. Omitted event members revert to defaults. Use
+`inspect_surface_wetness` for a read-only sample. Priming a surface changes
+its history. For a local Earthwork site use `earthwork.inspect_weather`.
+
+For a material study describe `tool.materials.deform` and call
+`materials.deform` directly. For a character directory the MCP client
+process must have `IGNIS_CHARACTER_SERVER` configured before startup.
+Then `tool.multiplayer_characters` appears in the Guide and
+`multiplayer_characters` appears in MCP. Discovery makes no remote request.
+Listing uses the configured account, and retirement is irreversible.
+See [character management](multiplayer-characters.md).
+
 ## Interpreting evidence
 
 - On an existing local scene with Earthwork or authored meshes, preserve
@@ -51,8 +84,8 @@ target/release/ignis --command '{"command":{"op":"extension","name":"guide.disco
   Load the environment with prepared plant packages before setting grass.
   Inspect template sharing, generated levels and fade distances. Preparing
   templates alone leaves the active runtime unchanged.
-- Compatibility checks cover the session gates for `load_planet_environment`
-  and `set_planet_grass`. `session_ready` still requires valid inputs and
+- Compatibility checks cover the session gates for `load_planet_environment`,
+  `set_planet_grass` and `set_planet_precipitation`. `session_ready` still requires valid inputs and
   resources. `unknown` means the operation has no automated check here.
 - The mesh inventory counts source triangles times placements, before
   culling and level selection. Planet grass is a separate field. Repeated
@@ -67,6 +100,11 @@ target/release/ignis --command '{"command":{"op":"extension","name":"guide.disco
   and presentation settings, then inspect the images.
 
 ## Maintaining coverage
+
+Check `engine_version`, `unresolved_operation_ids` and `unresolved_tool_ids`
+in `guide.coverage`. The conditional MCP tool list depends on process
+configuration. Native coverage counts exclude extension tools. The analysis
+and recommendation tools focus on vegetation and viewport evidence.
 
 The native index comes from the same Schemars `Request` contract served by
 MCP. It expands the first level of tagged dispatch parameters named
