@@ -2665,6 +2665,11 @@ pub fn compile_with(recipe: &Recipe, detail: Option<Detail>) -> Result<Compiled>
     if let Some(wind) = plant_wind(&poses, recipe) {
         document.assets[0].material.plant_wind = Some(wind);
         document.assets[1].material.plant_wind = Some(wind);
+        if recipe.version >= super::contact::RECIPE_VERSION {
+            for (i, asset) in document.assets.iter_mut().enumerate() {
+                asset.material.plant_contact = Some(recipe.settings.contact.crown(wind, i == 1));
+            }
+        }
     }
     super::reproduction::append(recipe, &poses, &mut document)?;
     if let Some(layer) = &mut moss_layer {

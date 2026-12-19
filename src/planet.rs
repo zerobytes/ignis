@@ -9,7 +9,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 pub(crate) mod contact;
-mod wood;
 pub mod environment;
 pub mod grass;
 pub mod groundcover;

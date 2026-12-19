@@ -1,11 +1,14 @@
-//! Flexible contact in metres. The controller moves the player. A small moving
-//! lattice stores the vegetation's deflection and velocity in the tangent frame.
+//! Surface adapter. Pose the player and supply its actual motion to botany.
 use super::residency::Anchor;
+use crate::{
+    botany::contact::field::{CELL, Field, HEIGHT, SIDE},
+    contact_force::{Sample, Shape},
+};
 use crate::{
     model::{Result, invalid},
     render::Vertex,
 };
-use glam::{IVec3, Vec3};
+use glam::Vec3;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
@@ -18,30 +21,13 @@ pub(crate) struct Settings {
     pub articulated: bool,
 }
 
-pub(crate) const SIDE: usize = 40;
-pub(crate) const HEIGHT: usize = 24;
-const COUNT: usize = SIDE * SIDE * HEIGHT;
-const CELL: f32 = 0.1;
-const START: Vec3 = Vec3::new(-2., -0.3, -2.);
 const DT: f32 = crate::model::FIXED_DT;
-fn index(p: IVec3) -> usize {
-    (p.z as usize * HEIGHT + p.y as usize) * SIDE + p.x as usize
-}
-const LIMIT: IVec3 = IVec3::new(SIDE as i32, HEIGHT as i32, SIDE as i32);
-
 #[derive(Clone)]
 pub(crate) struct Frame {
     pub origin: [f32; 4],
     pub params: [f32; 4],
     pub pixels: Arc<Vec<[i8; 4]>>,
     pub walker: Arc<Vec<Vertex>>,
-}
-#[derive(Clone, Copy, Default)]
-struct Node {
-    offset: Vec3,
-    velocity: Vec3,
-    target: Vec3,
-    load: f32,
 }
 #[derive(Clone, Copy)]
 struct Part {
@@ -58,18 +44,13 @@ pub(crate) struct State {
     phase: f32,
     stride: f32,
     parts: Vec<Part>,
-    origin: Vec3,
-    nodes: Vec<Node>,
-    scratch: Vec<Node>,
-    pixels: Arc<Vec<[i8; 4]>>,
-    active: usize,
-    peak: f32,
+    field: Option<Field>,
     pub wood_spans: usize,
     pub wood_hits: usize,
 }
 
 impl State {
-    pub fn new(settings: Settings, size: [f32; 3], anchor: Anchor) -> Result<Option<Self>> {
+    pub fn new(settings: Settings, size: [f32; 3]) -> Result<Option<Self>> {
         if !settings.grass && !settings.branches && !settings.solid_wood && !settings.articulated {
             return Ok(None);
         }
@@ -86,40 +67,25 @@ impl State {
             phase: 0.,
             stride: 0.,
             parts: vec![],
-            origin: START,
-            nodes: Vec::new(),
-            scratch: Vec::new(),
-            pixels: Arc::default(),
-            active: 0,
-            peak: 0.,
+            field: None,
             wood_spans: 0,
             wood_hits: 0,
         };
         if settings.articulated {
             s.pose();
         }
-        s.configure(settings, anchor);
+        s.configure(settings);
         Ok(Some(s))
     }
-    pub fn configure(&mut self, settings: Settings, anchor: Anchor) {
+    pub fn configure(&mut self, settings: Settings) {
         let enabled = settings.grass || settings.branches;
         self.settings = settings;
         if !settings.solid_wood {
             self.wood_hits = 0;
             self.wood_spans = 0;
         }
-        let was_enabled = !self.nodes.is_empty();
-        if enabled != was_enabled {
-            let count = if enabled { COUNT } else { 0 };
-            self.nodes = vec![Node::default(); count];
-            self.scratch = vec![Node::default(); count];
-            self.pixels = Arc::new(vec![[0; 4]; count]);
-            self.active = 0;
-            self.peak = 0.;
-            self.origin = START;
-            if enabled {
-                self.solve(Vec3::ZERO, anchor, anchor, &[]);
-            }
+        if !enabled {
+            self.field = None;
         }
     }
     pub fn inspect(&self, meshes: &crate::meshes::Document) -> serde_json::Value {
@@ -146,15 +112,15 @@ impl State {
             })
             .map(|i| serde_json::json!({"asset":i.asset,"position":i.position}));
         serde_json::json!({
-            "active": !self.nodes.is_empty() || self.settings.solid_wood,
+            "active": self.field.is_some() || self.wood_spans>0,
             "wood_spans": self.wood_spans,
             "wood_hits": self.wood_hits,
             "settings": self.settings,
             "capsules": self.parts.len(),
             "nearest_plant": nearest,
             "cell_meters": CELL,
-            "loaded_cells": self.active,
-            "max_deflection_meters": self.peak,
+            "loaded_cells": self.field.as_ref().map_or(0,|f|f.active),
+            "max_deflection_meters": self.field.as_ref().map_or(0.,|f|f.peak),
         })
     }
     pub fn frame(&self, color: Option<[f32; 3]>) -> Frame {
@@ -163,47 +129,31 @@ impl State {
             self.draw(&mut walker, tint);
         }
         Frame {
-            origin: self.origin.extend(CELL).to_array(),
+            origin: self
+                .field
+                .as_ref()
+                .map_or(Vec3::ZERO, |f| f.origin)
+                .extend(CELL)
+                .to_array(),
             params: [
-                f32::from(self.settings.grass),
-                f32::from(self.settings.branches),
+                f32::from(self.field.is_some() && self.settings.grass),
+                f32::from(self.field.is_some() && self.settings.branches),
                 SIDE as f32,
                 HEIGHT as f32,
             ],
-            pixels: self.pixels.clone(),
+            pixels: self
+                .field
+                .as_ref()
+                .map(|f| f.pixels.clone())
+                .unwrap_or_default(),
             walker: Arc::new(walker),
         }
     }
-    // Translate by whole cells only. Sub-cell motion stays in the origin,
-    // avoiding accumulated interpolation blur while the player walks away.
-    fn recenter(&mut self, old: Anchor, new: Anchor) {
-        self.origin = old.point_in(new, self.origin.as_dvec3()).as_vec3();
-        let shift = ((START - self.origin) / CELL).round().as_ivec3();
-        if shift == IVec3::ZERO {
-            return;
-        }
-        self.origin += shift.as_vec3() * CELL;
-        self.scratch.fill(Node::default());
-        let from = (-shift).max(IVec3::ZERO);
-        let to = (LIMIT - shift).min(LIMIT);
-        if from.cmplt(to).all() {
-            let len = (to.x - from.x) as usize;
-            for z in from.z..to.z {
-                for y in from.y..to.y {
-                    let p = IVec3::new(from.x, y, z);
-                    let dst = index(p);
-                    let src = index(p + shift);
-                    self.scratch[dst..dst + len].copy_from_slice(&self.nodes[src..src + len]);
-                }
-            }
-        }
-        std::mem::swap(&mut self.nodes, &mut self.scratch);
-    }
-    pub fn step(&mut self, old: Anchor, new: Anchor) {
+    pub fn step(&mut self, old: Anchor, new: Anchor, source: Option<Sample>) {
         let travel = -old.origin_in(new).as_vec3();
         let horizontal = travel * Vec3::new(1., 0., 1.);
         let distance = horizontal.length();
-        if distance > 0.0001 {
+        if distance > 0.0005 {
             self.direction = horizontal / distance;
             self.phase = (self.phase + distance * std::f32::consts::TAU / (self.size.y * 1.05))
                 % std::f32::consts::TAU;
@@ -213,109 +163,41 @@ impl State {
         if self.settings.articulated {
             self.pose();
         }
-        if !self.nodes.is_empty() {
-            self.solve(travel, old, new, &previous);
+        if !(self.settings.grass || self.settings.branches) {
+            return;
         }
-    }
-    fn solve(&mut self, travel: Vec3, old: Anchor, new: Anchor, previous: &[Part]) {
-        self.recenter(old, new);
-        if self.settings.articulated {
-            for i in 0..self.parts.len() {
-                let part = self.parts[i];
-                let last = previous.get(i).copied().unwrap_or(part);
-                let move_by = travel + 0.5 * (part.a + part.b - last.a - last.b);
-                self.load(part, move_by / DT, false);
-            }
-        } else {
-            let center = Vec3::Y * self.size.y * 0.5;
-            self.load(
-                Part {
-                    a: center,
-                    b: center,
-                    r: 0.,
-                    tint: Vec3::ONE,
-                },
-                travel / DT,
-                true,
-            );
+        if let Some(field) = &mut self.field {
+            field.recenter(old.rotation_to(new).as_quat(), -travel);
         }
-        self.active = 0;
-        self.peak = 0.;
-        let pixels = Arc::make_mut(&mut self.pixels);
-        for (node, pixel) in self.nodes.iter_mut().zip(pixels) {
-            if node.load == 0. && node.offset == Vec3::ZERO && node.velocity == Vec3::ZERO {
-                *pixel = [0; 4];
-                continue;
-            }
-            // Implicit damped spring, unit mass. Contact adds a second, much
-            // stiffer spring so a foot loads quickly but its trail relaxes.
-            let k = 3600. * node.load;
-            let damping = 12. + 65. * node.load;
-            let force = k * (node.target - node.offset) - 70. * node.offset;
-            node.velocity =
-                (node.velocity + DT * force) / (1. + DT * damping + DT * DT * (70. + k));
-            node.offset += DT * node.velocity;
-            if node.load > 0. {
-                self.active += 1;
-            }
-            node.target = Vec3::ZERO;
-            node.load = 0.;
-            if node.offset.length_squared() + 0.01 * node.velocity.length_squared() < 1e-7 {
-                *node = Node::default();
-            }
-            let length = node.offset.length();
-            self.peak = self.peak.max(length);
-            *pixel = (node.offset.extend(length) * (127. / 0.65))
-                .round()
-                .to_array()
-                .map(|v| v as i8);
-        }
-    }
-    fn load(&mut self, part: Part, velocity: Vec3, boxed: bool) {
-        let half = self.size * 0.5;
-        let extent = if boxed { half } else { Vec3::splat(part.r) } + Vec3::splat(0.27);
-        let lo = ((part.a.min(part.b) - extent - self.origin) / CELL)
-            .floor()
-            .as_ivec3()
-            .max(IVec3::ZERO);
-        let hi = ((part.a.max(part.b) + extent - self.origin) / CELL)
-            .ceil()
-            .as_ivec3()
-            .min(LIMIT);
-        let axis = part.b - part.a;
-        let along = axis / axis.length_squared().max(1e-6);
-        let drag = velocity.clamp_length_max(5.) * 0.15;
-        for z in lo.z..hi.z {
-            for y in lo.y..hi.y {
-                for x in lo.x..hi.x {
-                    let cell = IVec3::new(x, y, z);
-                    let p = self.origin + cell.as_vec3() * CELL - part.a;
-                    let (radial, gap) = if boxed {
-                        let d = p.abs() - half;
-                        let outside = d.max(Vec3::ZERO);
-                        let dir = if outside != Vec3::ZERO {
-                            outside * p.signum()
-                        } else if d.x >= d.z {
-                            Vec3::X * p.x.signum()
-                        } else {
-                            Vec3::Z * p.z.signum()
-                        };
-                        (dir, outside.length() + d.max_element().min(0.))
-                    } else {
-                        let r = p - axis * p.dot(along).clamp(0., 1.);
-                        (r, r.length() - part.r)
-                    };
-                    let t = (1. - gap.max(0.) / 0.26).max(0.);
-                    let load = t * t * (3. - 2. * t);
-                    let node = &mut self.nodes[index(cell)];
-                    if load <= node.load {
-                        continue;
-                    }
-                    let outward = radial.try_normalize().unwrap_or(self.direction);
-                    let direction = (outward + drag - Vec3::Y * 0.18).normalize_or_zero();
-                    node.target = direction * (0.45 + 0.17 * drag.length()) * load;
-                    node.load = load;
+        if let Some(source) = source {
+            let field = self.field.get_or_insert_with(Field::default);
+            if self.settings.articulated {
+                for (i, part) in self.parts.iter().enumerate() {
+                    let last = previous.get(i).unwrap_or(part);
+                    let velocity = source.velocity + 0.5 * (part.a + part.b - last.a - last.b) / DT;
+                    let center = Vec3::Y * self.size.y * 0.5;
+                    field.apply(
+                        Sample { velocity, ..source },
+                        Shape::Capsule {
+                            a: part.a - center,
+                            b: part.b - center,
+                            radius: part.r,
+                        },
+                    );
                 }
+            } else {
+                field.apply(
+                    source,
+                    Shape::Box {
+                        half: self.size * 0.5,
+                    },
+                );
+            }
+        }
+        if let Some(field) = &mut self.field {
+            field.integrate();
+            if source.is_none() && field.peak == 0. {
+                self.field = None;
             }
         }
     }

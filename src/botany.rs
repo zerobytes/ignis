@@ -12,6 +12,7 @@ use std::{
 };
 
 pub mod bake;
+pub mod contact;
 pub mod blade_surface;
 pub mod cable_network;
 pub mod deformation;
@@ -40,7 +41,7 @@ pub(crate) mod surface_clocks;
 pub mod wood_bundle;
 pub mod wood_details;
 pub mod wood_surface;
-pub const VERSION: u16 = 35;
+pub const VERSION: u16 = 36;
 pub const LIVING_SCENE_VERSION: u32 = 121;
 fn one() -> f64 {
     1.
@@ -169,6 +170,8 @@ pub enum Outline {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
+    #[serde(default, skip_serializing_if = "contact::Response::is_default")]
+    pub contact: contact::Response,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub phenology: Option<seasons::Binding>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -215,6 +218,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            contact: Default::default(),
             phenology: None,
             cable_network: None,
             moss_layer: None,
@@ -805,6 +809,10 @@ impl Outline {
 }
 impl Recipe {
     pub fn validate(&self) -> Result<()> {
+        self.settings.contact.validate()?;
+        if !self.settings.contact.is_default() && self.version < contact::RECIPE_VERSION {
+            return Err(invalid("Custom contact response requires botanical recipe36"));
+        }
         if let Some(binding) = &self.settings.phenology {
             if self.version < seasons::RECIPE_VERSION {return Err(invalid("Phenology requires recipe35"));}
             binding.validate()?;

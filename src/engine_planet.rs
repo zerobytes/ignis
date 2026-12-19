@@ -18,11 +18,11 @@ impl Engine {
             && c.settings.articulated == settings.articulated
             && (settings.articulated || settings.grass || settings.branches || settings.solid_wood)
         {
-            c.configure(settings, world.anchor);
+            c.configure(settings);
             return Ok(());
         }
         let size = self.scene.entities[0].transform.size;
-        world.contact = crate::planet::contact::State::new(settings, size, world.anchor)?;
+        world.contact = crate::planet::contact::State::new(settings, size)?;
         Ok(())
     }
     /// Change precipitation on the current offline surface without resetting gameplay.
@@ -53,6 +53,23 @@ impl Engine {
                 .contact
                 .as_ref()
                 .map_or(json!({"active":false}), |c| c.inspect(&world.meshes));
+            let actor = &world.config.actor;
+            let source = self.simulation.contact_force(actor);
+            report["contact_force"] = json!({
+                "entity": actor,
+                "emitter": self.simulation.contact_emitter(actor),
+                "sample": source.map(|s|json!({"position":s.position.to_array(),
+                    "velocity":s.velocity.to_array(),"direction":s.direction().to_array(),"strength":s.strength})),
+            });
+            if let Some(grass) = &world.grass {
+                report["grass"]["contact"] = json!({
+                    "blade_count": crate::planet::grass::LEAVES,
+                    "blades": grass.contact[..crate::planet::grass::LEAVES].iter()
+                        .map(|v|json!({"gain":v[0],"fast":v[1]})).collect::<Vec<_>>(),
+                    "stalk": {"gain":grass.contact[crate::planet::grass::LEAVES][0],
+                              "fast":grass.contact[crate::planet::grass::LEAVES][1]},
+                });
+            }
             report["precipitation"] = json!(self.planet_precipitation());
             report["tick"] = json!(self.simulation.tick);
             report["controller"] =

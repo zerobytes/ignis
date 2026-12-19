@@ -1,5 +1,9 @@
 # Plantas completas: autoria e dinâmica nativas
 
+A receita 36 define a [resposta da planta ao contato externo](plant-contact.md).
+O gerador deriva a flexibilidade e a recuperação dos órgãos, além dos trechos
+de madeira que bloqueiam o movimento.
+
 EAF-194 acrescenta [forquilhas terminais e copas volumétricas](botany-architecture.md), fonte/receita4 com leitor1..4, preservando os contratos nativos descritos abaixo.
 
 EAF-193 acrescenta [idade cronológica por perfil](botany-age.md), fonte/receita3

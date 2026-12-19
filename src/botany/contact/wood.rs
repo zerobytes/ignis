@@ -15,18 +15,25 @@ struct Span {
 }
 
 struct Tree {
+    blocking_radius_m: f32,
     spans: Vec<Span>,
     index: Bvh,
 }
 
 #[derive(Default)]
-pub(crate) struct Forest {
+pub struct Forest {
     trees: HashMap<String, Tree>,
     reach: f32,
 }
 
 impl Forest {
     pub fn insert(&mut self, asset: String, recipe: &botany::Recipe) -> Result<()> {
+        let profile = recipe.settings.contact;
+        profile.validate()?;
+        if !profile.solid_wood {
+            self.trees.remove(&asset);
+            return Ok(());
+        }
         let mut spans = vec![];
         let mut bounds = vec![];
         for pose in botany::bake::history_poses(recipe)? {
@@ -57,9 +64,18 @@ impl Forest {
                 spans.push(Span { a, b, radius });
             }
         }
-        if !spans.is_empty() {
+        if spans.is_empty() {
+            self.trees.remove(&asset);
+        } else {
             let index = Bvh::from_leaves(BvhBuildStrategy::Binned, &bounds);
-            self.trees.insert(asset, Tree { spans, index });
+            self.trees.insert(
+                asset,
+                Tree {
+                    spans,
+                    index,
+                    blocking_radius_m: profile.blocking_radius_m,
+                },
+            );
         }
         Ok(())
     }
@@ -96,6 +112,9 @@ impl Forest {
             let point = |p: Vec3| (pos + q * (p * scale)).to_array().into();
             for id in tree.index.intersect_aabb(&query) {
                 let span = &tree.spans[id as usize];
+                if span.radius * scale < tree.blocking_radius_m {
+                    continue;
+                }
                 shapes.push((
                     Isometry::identity(),
                     SharedShape::capsule(point(span.a), point(span.b), span.radius * scale),

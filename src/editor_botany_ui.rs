@@ -653,6 +653,31 @@ pub(super) fn properties(
         changed|=ui.add(egui::Slider::new(&mut draft.settings.leaf_density,0. ..=1.).text("Densidade de folhas")).changed();
         ui.label(format!("{} órgãos sem pai",draft.source.organs.iter().filter(|o|o.parent.is_none()).count()));
         if ui.checkbox(&mut draft.settings.require_single_root,"Exigir estrutura com um único órgão raiz").changed(){draft.version=draft.version.max(19);changed=true;}
+        ui.collapsing("Resposta a forças externas", |ui| {
+            let c = &mut draft.settings.contact;
+            let mut edited = ui.checkbox(&mut c.solid_wood, "Madeira bloqueia a passagem").changed();
+            if c.solid_wood {
+                edited |= ui.add(egui::DragValue::new(&mut c.blocking_radius_m)
+                    .range(0.0..=f32::MAX).speed(0.001).prefix("Raio mínimo (m) ")).changed();
+            }
+            for (value, label, max) in [
+                (&mut c.wood_flex, "Flexibilidade da madeira", 2.0),
+                (&mut c.foliage_flex, "Flexibilidade das folhas", 2.0),
+                (&mut c.recovery, "Rapidez do retorno", 1.0),
+            ] {
+                let r=ui.add(egui::Slider::new(value,0.0..=max).text(label));
+                edited |= r.drag_stopped() || (r.changed() && !r.dragged());
+            }
+            ui.label("Flexibilidade zero mantém o órgão imóvel ao toque. Um usa a resposta do material.");
+            if ui.button("Restaurar resposta natural").clicked() {
+                *c=Default::default();
+                edited=true;
+            }
+            if edited {
+                draft.version=draft.version.max(crate::botany::contact::RECIPE_VERSION);
+                changed=true;
+            }
+        });
         ui.collapsing("Resolução das lâminas", |ui| {
             let along=ui.add(egui::Slider::new(&mut draft.settings.blade_samples,4..=32).text("Amostras do contorno"));
             let across=ui.add(egui::Slider::new(&mut draft.settings.blade_columns,2..=64).text("Divisões transversais"));

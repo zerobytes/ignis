@@ -1,5 +1,8 @@
 //! Trilinear samples of the same mechanical state for surface and depth draws.
-use crate::planet::contact::{Frame, HEIGHT, SIDE};
+use crate::{
+    botany::contact::field::{HEIGHT, SIDE},
+    planet::contact::Frame,
+};
 
 pub(super) struct Volume {
     texture: wgpu::Texture,
@@ -15,7 +18,7 @@ impl Volume {
             size: wgpu::Extent3d {
                 width: SIDE as u32,
                 height: HEIGHT as u32,
-                depth_or_array_layers: SIDE as u32,
+                depth_or_array_layers: 2 * SIDE as u32,
             },
             mip_level_count: 1,
             sample_count: 1,

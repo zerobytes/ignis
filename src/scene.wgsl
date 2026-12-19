@@ -2042,25 +2042,32 @@ fn plant_sway(i: StaticInstance, p: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
 @group(0) @binding(18) var contact_filter:sampler;
 
 // xyz displacement and its magnitude. Fade at the edge of the moving volume.
-fn plant_contact(p:vec3<f32>)->vec4<f32>{
+fn plant_contact(p:vec3<f32>, fast:f32)->vec4<f32>{
     let grid=globals.contact[0];
     let dims=globals.contact[1].zwz;
     let cell=(p-grid.xyz)/grid.w+vec3<f32>(0.5);
     let border=min(cell,dims-cell);
     let edge=min(border.x,min(border.y,border.z));
     if edge<=0.5 {return vec4<f32>(0.0);}
-    return textureSampleLevel(contact_volume,contact_filter,cell/dims,0.0)*(0.65*smoothstep(0.5,3.0,edge));
+    // Two spring modes occupy adjacent halves of the volume. Never filter
+    // across the seam. Each generated receiver selects its own response.
+    let uvw=cell/dims*vec3<f32>(1.0,1.0,0.5);
+    let slow=textureSampleLevel(contact_volume,contact_filter,uvw,0.0);
+    let quick=textureSampleLevel(contact_volume,contact_filter,uvw+vec3<f32>(0.0,0.0,0.5),0.0);
+    return mix(slow,quick,fast)*(0.65*smoothstep(0.5,3.0,edge));
 }
 fn shared_world(i: StaticInstance, p: vec3<f32>) -> vec3<f32> {
     let world=(mat4x4<f32>(i.x, i.y, i.z, i.translation) * vec4<f32>(p,1.0)).xyz;
     let moved=plant_sway(i,p,world);
     if globals.contact[1].y>0.0 && all(abs(moved)<vec3<f32>(2.3)) {
-        let w=materials.items[i.material].wind1;
-        if w.y>0.0 || w.z>0.0 {
+        let response=u32(materials.items[i.material].wind2.w);
+        let gain=f32(response&255u)/255.0;
+        if gain>0.0 {
+            let fast=f32(response>>8u)/255.0;
             let base=materials.items[i.material].wind0.xyz;
             let reach=length(p.xz-base.xz)*length(i.y.xyz);
             let flex=smoothstep(0.40,1.10,reach)*smoothstep(0.0,0.25,(p.y-base.y)*length(i.y.xyz));
-            return moved+plant_contact(moved).xyz*(0.68*flex);
+            return moved+plant_contact(moved,fast).xyz*(gain*flex);
         }
     }
     return moved;

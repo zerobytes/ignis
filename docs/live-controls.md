@@ -45,8 +45,10 @@ to game presentations. The controls never change the game's resolution.
   whole base field. Existing local emitters retain their own lifetimes.
   Expand **Controles avançados** to edit individual components, gusts, turbulence,
   jets and vortices. The compass points right along +X and down along +Z.
-- **Cena** exposes [vegetation contact](plant-contact.md), the articulated
-  player, first and third person, field of view, pitch and follow distance.
+- **Cena** controls the player's [contact force](plant-contact.md), including
+  its strength. This component is shared across systems. The separate
+  vegetation switches limit the receivers in the scene. The articulated
+  player, camera mode, field of view, pitch and follow distance are also here.
   Select third person to see the body while walking.
 
 Adjustments are local to the running session. Reopening the project loads

@@ -399,7 +399,9 @@ impl World {
                 .map(|env|super::groundcover::load_for_grass(&self.config,env,config,&templates)).transpose()?.flatten();
             let origin = super::grass::State::desired_origin(config, anchor, self.anchor);
             let pack = self.grass_pack(config, anchor, origin, &templates)?;
+            let contact = super::grass::contact_response(&sources)?;
             self.grass = Some(super::grass::State {
+                contact,
                 prepared_templates,
                 exclusion,
                 config,

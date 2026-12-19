@@ -73,6 +73,8 @@ pub struct Material {
     pub foliage_shade: Option<FoliageShade>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plant_wind: Option<PlantWind>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plant_contact: Option<crate::botany::contact::Flex>,
 }
 
 /// How a plant bends in the world wind, worked out once from its stems'
@@ -179,6 +181,7 @@ impl PartialEq for Material {
             && self.hair == other.hair
             && self.foliage_shade == other.foliage_shade
             && self.plant_wind == other.plant_wind
+            && self.plant_contact == other.plant_contact
             && match (&self.detail, &other.detail) {
                 (None, None) => true,
                 (Some(a), Some(b)) => Arc::ptr_eq(a, b) || a == b,
@@ -513,6 +516,9 @@ impl Material {
         if let Some(shade) = &self.foliage_shade {
             shade.validate()?;
         }
+        if let Some(contact) = self.plant_contact {
+            contact.validate()?;
+        }
         if let Some(wind) = &self.plant_wind {
             wind.validate()?;
         }
@@ -655,10 +661,14 @@ impl From<&Material> for GpuMaterial {
                 ]
             }),
             wind: material.plant_wind.map_or([[0.; 4]; 3], |w| {
+                // Existing render packages already carry the mechanical limb mode.
+                let contact = material.plant_contact.unwrap_or_else(|| {
+                    crate::botany::contact::Response::default().crown(w, material.transmission > 0.)
+                });
                 [
                     [w.base[0], w.base[1], w.base[2], w.limb_hz],
                     [w.trunk, w.limb, w.flutter, w.trunk_hz],
-                    [w.trunk_power, w.limb_power, w.tips, 0.],
+                    [w.trunk_power, w.limb_power, w.tips, contact.packed()],
                 ]
             }),
         };

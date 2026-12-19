@@ -619,6 +619,7 @@ struct Params {
     /// Gust waves: [direction x, direction z, front offset m, time s] and
     /// [1/wavelength, strength, flutter, sheen].
     waves: [[f32; 4]; 2],
+    contact: crate::planet::grass::Contact,
 }
 /// Gust waves of planet grass: [direction x, direction z, front offset m,
 /// time s] and [1/wavelength, strength, flutter, sheen]; zero without wind.
@@ -1170,6 +1171,7 @@ impl Gpu {
             clumps: [[0.; 4]; 3],
             blade_light: [0.; 4],
             waves: [[0.; 4]; 2],
+            contact: Default::default(),
             wind: [
                 pack.tiles[0]
                     * pack.tiles[1]
@@ -1512,6 +1514,7 @@ impl Gpu {
             .blade_light
             .map_or([0.; 4], |l| [l.translucency, l.sheen, 0., 0.]);
         self.params.waves = gust_wave_params(frame, wind);
+        self.params.contact = frame.contact;
         Ok(())
     }
     pub fn prepare(

@@ -101,7 +101,7 @@ pub(super) struct Landmark {
 pub(crate) struct State {
     pub config: Config,
     pub(super) habitat: Option<super::habitat::Field>,
-    pub(crate) wood: super::wood::Forest,
+    pub(crate) wood: crate::botany::contact::wood::Forest,
     pub(super) landmarks: Vec<Landmark>,
     pub(super) groundcover: Option<Arc<super::groundcover::Baked>>,
     pub packages:Vec<Arc<crate::botany::representations::Pack>>,
@@ -414,7 +414,7 @@ impl State {
         if !stale.is_empty() {
             packages.extend(regrow_packages(&root,&config,&landmarks,&stale,runtime)?);
         }
-        let mut wood = super::wood::Forest::default();
+        let mut wood = crate::botany::contact::wood::Forest::default();
         if require_cache {
             // Keep only the axis index once the render package exists.
             for (index, landmark) in landmarks.iter_mut().enumerate() {

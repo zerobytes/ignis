@@ -1,5 +1,5 @@
 struct FieldVertex { p: vec4<f32>, n: vec4<f32> };
-struct FieldParams {metric:vec4<f32>,grid:vec4<u32>,color:vec4<f32>,levels:array<vec4<u32>,6>,profile:array<vec4<f32>,2>,transform:mat4x4<f32>,domain:vec4<u32>,shape:array<vec4<f32>,2>,gradient:vec4<f32>,wind:vec4<u32>,exclusion:vec4<u32>,clumps:array<vec4<f32>,3>,blade_light:vec4<f32>,waves:array<vec4<f32>,2>};
+struct FieldParams {metric:vec4<f32>,grid:vec4<u32>,color:vec4<f32>,levels:array<vec4<u32>,6>,profile:array<vec4<f32>,2>,transform:mat4x4<f32>,domain:vec4<u32>,shape:array<vec4<f32>,2>,gradient:vec4<f32>,wind:vec4<u32>,exclusion:vec4<u32>,clumps:array<vec4<f32>,3>,blade_light:vec4<f32>,waves:array<vec4<f32>,2>,contact:array<vec4<f32>,25>};
 struct BladeVertex {root:vec4<f32>,center:vec4<f32>};
 @group(1) @binding(0) var<storage,read> field_heights:array<f32>;
 @group(1) @binding(1) var<storage,read> field_vertices:array<FieldVertex>;
@@ -193,14 +193,15 @@ fn field_surface(block:vec4<u32>,vertex:u32,shadow:bool)->VertexOut{
             }
             var pressed=0.0;
             if touch {
+                let response=field.contact[min(u32(aux.root.w),24u)].xy;
                 // All vertices of a blade share its load. Probe near the foot
                 // and partway up the wind-bent stem, then bend about the root.
                 let rotation=mat3x3<f32>(field.transform[0].xyz,field.transform[1].xyz,field.transform[2].xyz);
-                let low=plant_contact(world_base+rotation*vec3<f32>(0.0,0.13,0.0));
-                let mid=plant_contact(world_base+rotation*vec3<f32>(0.19*bend.x,0.43,0.19*bend.y));
+                let low=plant_contact(world_base+rotation*vec3<f32>(0.0,0.13,0.0),response.y);
+                let mid=plant_contact(world_base+rotation*vec3<f32>(0.19*bend.x,0.43,0.19*bend.y),response.y);
                 let load=mix(mid,low,smoothstep(-0.06,0.06,low.w-mid.w));
                 let push=(transpose(rotation)*load.xyz).xz;
-                pressed=smoothstep(0.0,0.39,load.w);
+                pressed=response.x*smoothstep(0.0,0.39,load.w);
                 let direction=push/max(length(push),0.035);
                 // Prepared exclusion masks only reserve the wind envelope.
                 var amplitude=1.12;

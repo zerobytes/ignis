@@ -323,7 +323,39 @@ impl Config {
     }
 }
 
+/// Continuous templates retain one identity per foliage organ and share
+/// the last slot for the stem/plume assembly, even in prepared field packs.
+pub(crate) type Contact = [[f32; 4]; LEAVES + 1];
+pub(super) fn contact_response(sources: &[Source]) -> Result<Contact> {
+    let mut response = [[0.; 4]; LEAVES + 1];
+    let mut first = 0;
+    let mut stalk_count=0;
+    for source in sources {
+        let recipe = &source.recipe;
+        for pose in crate::botany::bake::history_poses(recipe)? {
+            let flex = recipe.settings.contact.blade(recipe, &pose);
+            let slot = if source.role == Role::Foliage {
+                first + pose.source
+            } else {
+                stalk_count+=1;
+                LEAVES
+            };
+            response[slot][0] += flex.gain;
+            response[slot][1] += flex.fast;
+        }
+        if source.role == Role::Foliage {
+            first += recipe.source.organs.len();
+        }
+    }
+    if stalk_count>0 {
+        response[LEAVES][0]/=stalk_count as f32;
+        response[LEAVES][1]/=stalk_count as f32;
+    }
+    Ok(response)
+}
+
 pub(crate) struct State {
+    pub contact: Contact,
     pub prepared_templates: bool,
     pub exclusion: Option<Arc<super::groundcover::Baked>>,
     pub config: Config,
@@ -335,6 +367,7 @@ pub(crate) struct State {
 }
 #[derive(Clone)]
 pub(crate) struct Frame {
+    pub contact: Contact,
     pub config: Config,
     pub exclusion: Option<Arc<super::groundcover::Baked>>,
     pub pack: Arc<Pack>,
@@ -355,6 +388,7 @@ impl State {
     pub fn frame(&self, current: Anchor, materials: usize, wind_response: Option<f32>) -> Frame {
         let q = self.anchor.rotation_to(current).as_quat();
         Frame {
+            contact: self.contact,
             wind_response,
             config: self.config,
             source_hash: self.exclusion.as_ref().map_or(self.templates.source_hash,|b|b.render_key(self.templates.source_hash)),

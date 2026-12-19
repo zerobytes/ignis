@@ -12,12 +12,13 @@ impl Simulation {
         };
         let mut spans = Vec::new();
         let first_prop = world.terrain_material_count();
+        let state = &self.character_controllers[&world.config.actor];
+        let entity = &self.scene.entities[state.entity_index as usize];
         if let Some(contact) = world.contact.as_mut()
             && contact.settings.solid_wood
+            && crate::contact_force::Emitter::read(&self.components, entity).active()
             && let Some(env) = &world.environment
         {
-            let state = &self.character_controllers[&world.config.actor];
-            let entity = &self.scene.entities[state.entity_index as usize];
             let config = entity.character_controller.unwrap();
             let half = glam::Vec3::from(entity.transform.size) * 0.5;
             let [x, z] = state.requested_velocity;
@@ -30,6 +31,9 @@ impl Simulation {
             );
             contact.wood_hits = 0;
             contact.wood_spans = spans.len();
+        } else if let Some(contact) = world.contact.as_mut() {
+            contact.wood_spans = 0;
+            contact.wood_hits = 0;
         }
         if spans.is_empty() {
             if let Some(h) = self.wood_collider.take() {
@@ -183,9 +187,7 @@ impl Simulation {
             ));
         }
         world.advance_precipitation(previous, self.tick, &self.wind.field);
-        if let Some(contact) = &mut world.contact {
-            contact.step(previous, world.anchor);
-        }
+
         let velocity = (q * glam::DVec3::new(
             f64::from(body.linvel().x),
             f64::from(body.linvel().y),
@@ -195,6 +197,11 @@ impl Simulation {
         body.set_position(Isometry::translation(0., half, 0.), true);
         body.set_next_kinematic_position(*body.position());
         body.set_linvel(vector![velocity.x, velocity.y, velocity.z], true);
+        if let Some(contact) = &mut world.contact {
+            let emitter = crate::contact_force::Emitter::read(&self.components, entity);
+            let sample = emitter.sample(glam::Vec3::Y * half, velocity);
+            contact.step(previous, world.anchor, sample);
+        }
         // Re-express the previous intentions too; they are observations, not an extra move.
         if let Some(state) = self.character_controllers.get_mut(id) {
             for value in [

@@ -3,6 +3,30 @@ use crate::player_view::Mode;
 
 pub(super) fn show(ui: &mut Ui, game: &crate::engine::Engine, commands: &mut Vec<Command>) {
     if let Some(world) = &game.simulation.planet {
+        let actor = &world.config.actor;
+        let mut emitter = game.simulation.contact_emitter(actor);
+        card(ui, |ui| {
+            section(ui, "Força de contato da entidade");
+            let enabled = ui
+                .checkbox(&mut emitter.enabled, "Exercer força ao encostar")
+                .changed();
+            let strength = ui
+                .add(egui::Slider::new(&mut emitter.strength, 0.0..=4.0).text("Intensidade"))
+                .changed();
+            if enabled || strength {
+                commands.push(Command::Components {
+                    operation: Box::new(crate::components::Operation::Set {
+                        entity: actor.clone(),
+                        component: crate::contact_force::NAME.into(),
+                        value: serde_json::json!(emitter),
+                    }),
+                });
+            }
+            hint(
+                ui,
+                "Vale para todos os sistemas que consultam a força desta entidade.",
+            );
+        });
         let mut settings = world
             .contact
             .as_ref()
