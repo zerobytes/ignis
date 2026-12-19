@@ -1,11 +1,11 @@
 # Live gameplay controls
 
-Open the **Aurora dos Pinheiros** project with its local launcher. The
+Open a game project with an entry scene in `ignis.project.json`. The
 companion window belongs to the same process, gameplay session and graphics
 device as the game. To start both windows from an Ignis checkout, run
 
 ```sh
-target/release/ignis --project "$PWD/../ignis-aurora-dos-pinheiros" --play --live-controls
+target/release/ignis --project /absolute/path/to/game --play --live-controls
 ```
 
 Use **F6** in the game to open or close the panel. Closing just the panel

@@ -10,6 +10,10 @@ summarizes integration and validation scope; it does not replace the feature lis
 
 | Area | Implemented scope | Boundary |
 | --- | --- | --- |
+| [Ignis Guide](guide.md) | Read-only workflow discovery, scoped schemas, session checks and inventory | Automatic compatibility checks cover selected operations. Recommendations focus on vegetation and viewport evidence. |
+| [Live controls](live-controls.md) | Shared gameplay session for [weather](weather.md), wind and [vegetation contact](plant-contact.md) | Planetary precipitation requires a wind frame. Experimental water flow covers a moving window. Visual acceptance and FPS depend on the project. |
+| [Deformation studies](deformable-materials.md) | Material blocks and [soft tissue](soft-tissue.md) can produce measurements or clips | Per-request simulation ends with the study. |
+| [Multiplayer identities](multiplayer-characters.md) | Protocol 19, replaceable providers, roster or character directory | Character ownership and world save data have separate lifetimes. |
 | Shared commands and MCP | Typed dispatcher, structured inspection, stdio MCP, rendered capture, scene edits and undo | The engine does not include a hosted language model or autonomous cloud service. |
 | Performance benchmark and prediction | `benchmark` measures GPU per pass, CPU per stage and the host; `predict_performance` predicts consoles, PC GPUs, Steam Deck and Macs per pass with calibration; editor Performance window | Peak-rate model with ±30% uncalibrated range; no measurements on console hardware. [Method](performance-prediction.md). |
 | Native editor and modeling | Projects, workspaces, file browsing, component editing, extrusion/inset/bevel, sweeps, organic junctions, sculpt brushes and local refinement | Interface coverage and artistic usability continue to evolve; this is not a complete DCC/CAD toolchain. |

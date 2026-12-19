@@ -30,7 +30,6 @@ cd ignis
 cargo build --locked --release
 ./target/release/ignis --help
 ./target/release/ignis --root "$PWD" \
-  --scene examples/stealth-lab.scene.json \
   --command '{"command":{"op":"inspect"}}'
 ```
 
@@ -40,13 +39,21 @@ checkout's absolute path and your shell's JSON quoting rules.
 ## Open the editor or play
 
 ```sh
-./target/release/ignis --root "$PWD" --editor --scene examples/stealth-lab.scene.json
+./target/release/ignis --root "$PWD" --editor
 ```
 
 Use `--window` instead of `--editor` for the playable view. **P** starts/pauses,
-**WASD/arrows** moves and **R** resets. The scene starts paused. Try
-`examples/npc-ground-navigation.scene.json` for the ramp/controller experiment.
-Each demo's document explains its controls and intended behavior.
+**WASD/arrows** moves and **R** resets. The default room is generated in memory.
+You can start with a fresh checkout. To open your own project, use its
+absolute folder path and the entry scene declared in `ignis.project.json`.
+
+```sh
+./target/release/ignis --project /absolute/path/to/game --play --live-controls
+```
+
+**F6** toggles the [live panel](live-controls.md). Planetary precipitation
+requires a surface environment with a wind frame. Older documents may
+refer to external scenes that are no longer in this repository.
 
 ## MCP walkthrough
 
@@ -85,21 +92,17 @@ newline-delimited JSON-RPC. [Detailed contract](commands.md).
 
 ## Verification
 
-Select checks appropriate to your change. For example:
+For a source build, check the library and binary and inspect the
+[Guide inventory](guide.md) without opening a window.
 
 ```sh
-cargo fmt --all -- --check
-cargo test --locked --release --test local_transactions
-cargo clippy --locked --release --all-targets -- -D warnings
-python3 scripts/run_verifications.py --binary target/release/ignis --only local_transactions
+cargo clippy --locked --release --lib --bin ignis -- -D warnings
+./target/release/ignis --command '{"command":{"op":"extension","name":"guide.coverage","params":{}}}'
 ```
 
-The MCP runner isolates scenes and outputs under `artifacts/mcp-validation` and
-uses the supplied binary; it does not build it. Run it from the repository
-root. Offscreen captures require a working GPU backend even with no window.
-The aggregate runner is a selected regression collection, not proof of every
-research script or platform. Broad tests can be expensive; check each scenario's
-requirements before running it. [Contribution guidelines](../CONTRIBUTING.md).
+Check the engine version and unresolved operation and tool ids. A complete
+index alone cannot establish gameplay behavior or visual quality.
+See the [contribution guidelines](../CONTRIBUTING.md).
 
 ## Troubleshooting
 
@@ -109,7 +112,7 @@ requirements before running it. [Contribution guidelines](../CONTRIBUTING.md).
 | Audio headers missing | Install the native audio development package or build with `--no-default-features`. |
 | GPU adapter unavailable | Update drivers; use `inspect` to separate simulation setup from graphics setup. A headless machine still needs a GPU/software adapter for capture. |
 | MCP client cannot start | Confirm both absolute paths, executable permissions and that the client supports local stdio servers. |
-| Scene or asset missing | Keep `--root` at the checkout root for included examples. Private reference inputs and generated artifacts are intentionally not bundled. |
+| Scene or asset missing | Use the built-in room or point `--project` at your own project folder. Private reference inputs and generated artifacts are intentionally not bundled. |
 | Replay rejected after rebuilding | Replays are scoped to their originating build. Use the documented scene or portable-save formats for the applicable persistence use case. |
 
 For an unresolved problem, file a [bug report](https://github.com/zerobytes/ignis/issues/new?template=bug_report.yml)

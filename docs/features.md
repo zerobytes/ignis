@@ -4,7 +4,7 @@ Explore the capabilities available in the public engine source, organized by wha
 
 **How to read this guide:** unmarked entries are integrated native capabilities with their own contracts, not production-readiness guarantees. **Opt-in**, **Experimental**, **Laboratory** and **Research** identify narrower integration scopes. Expand each section’s scope notes for limits. Technical contracts are mostly in Portuguese; the overview here is in English.
 
-For exact command arguments, discover `engine_command` through MCP `tools/list`. A feature entry is an editorial grouping, not one command or a promise that every combination is supported. [Validation and platform status](status.md).
+Start with [Ignis Guide](guide.md) for task discovery and [0.2.0 release notes](releases/0.2.0.md) for upgrade guidance. Inspect the running MCP schema for command arguments. A feature entry is an editorial grouping, not one command or a promise that every combination is supported. [Validation and platform status](status.md).
 
 [Ignis Horizon rendering](#ignis-horizon-rendering) | [Materials and surface detail](#materials-and-surface-detail) | [Particles and VFX](#particles-and-vfx) | [Worlds, terrain and planets](#worlds-terrain-and-planets) | [Procedural botany](#procedural-botany) | [Parametric characters](#parametric-characters) | [Modeling and sculpting](#modeling-and-sculpting) | [Physics and player control](#physics-and-player-control) | [NPC perception and personality](#npc-perception-and-personality) | [Navigation, tactics and interaction](#navigation-tactics-and-interaction) | [Abilities and combat](#abilities-and-combat) | [Populations and spawning](#populations-and-spawning) | [Animation and audio](#animation-and-audio) | [Multiplayer and actor runtime](#multiplayer-and-actor-runtime) | [Editor, MCP and persistence](#editor-mcp-and-persistence)
 
@@ -24,6 +24,7 @@ Horizon is the presentation name for the integrated native rendering stack: geom
 | Capability | What you can do | Technical contracts |
 | --- | --- | --- |
 | Native rendering and capture | Native wgpu renderer with cameras, directional light, shadows, procedural materials, dielectric and metallic response, prefiltered environment and atmosphere. The editor selects objects and components; offscreen captures use the same pipeline. | [Procedural environment](procedural-environment.md) |
+| Screen-space contact shadows | Scale contact rays to the receiver and filter isolated depth hits. | [Screen-space occlusion](screen-occlusion.md) |
 | Directional shadows, cameras and outlines | Directional shadows and environment have separate costs and sources. Picking and outlines respect visible coverage; guides and selection are observation tools, not NPC knowledge. | [Directional shadows](directional-shadows.md) · [Atmosphere silhouettes](atmosphere-silhouettes.md) |
 | Shared geometry and instancing | Repeated static assets share GPU geometry while transform, tint and material vary per instance. Authoring capacity no longer depends on the old 16-asset or 32-instance caps. | [Mesh resources](mesh-resources.md) · [Small geometry cost](small-geometry-cost.md) |
 | Conservative visibility | Camera and light reject candidates outside coverage before preparation and submission. Bounds derive from source and pose, including components and articulated presentation. | [Render visibility](render-visibility.md) |
@@ -96,6 +97,8 @@ Build editable planar landscapes and landforms, or explore the opt-in planetary 
 
 | Capability | What you can do | Technical contracts |
 | --- | --- | --- |
+| Planetary weather | Adjust wind-driven rain and snow, storm light, humidity haze, wet surfaces and puddles in Play. Optional shallow water runs in a bounded moving window. | [Weather](weather.md) · [Live controls](live-controls.md) |
+| Local precipitation | Inspect snow, meltwater and discharge at ordinary Earthwork sites. | [Earthwork](earthwork.md) |
 | Editable terrain and ridges | Fixed sampled and procedural sources use one sampler. Raising, lowering, leveling, noise and anisotropic Ridge generate native topography with editable recipes and a defined datum. | [Terrain](terrain.md) · [Representative world](representative-world.md) · [Terrain collision](terrain-collision.md) |
 | Landforms, profiles and cavities | Concave profiles and parallel sections create walls, columns, ledges, peaks and real cavities. Caps and annuli preserve openings, with validation before mesh publication. | [Landforms](landforms.md) |
 | Global coordinates and region planning | Integer-cell addresses and local offsets separate global position from resident-frame precision. Interest/dependency planning tracks region load/removal intentions without treating a seed as identity. | [World space](world-space.md) · [World residency](world-residency.md) · [Incremental residency](incremental-residency.md) |
@@ -123,6 +126,7 @@ Plants retain native construction data: organs, oriented curves, sections, conto
 | Plant age, vigor and development | Age in years coordinates height, canopy, thickening, organ birth and current foliage. Vigor modifies development; palms do not automatically inherit the woody growth law. | [Botany age](botany-age.md) |
 | Canopies and branching architecture | Subcanopy partitions, direction, load-based radii, interior buds and additional orders generate branching architecture. Terminal forks join three collars; lateral grafts and sheaths have distinct roles. | [Botany architecture](botany-architecture.md) · [Botany branching](botany-branching.md) · [Botany rs](botany-rs.md) |
 | Roots, buttresses and collars | Radial, taproot and fibrous systems produce editable axes. Buttresses add walls, ridges, meanders and ribs; the collar connects roots and trunk through closed native skin. | [Botany roots](botany-roots.md) · [Botany buttress](botany-buttress.md) · [Botany collar](botany-collar.md) |
+| Plant contact | Configure pressure and collision separately, then tune how grass, branches and solid wood respond on a planetary surface. | [Plant contact](plant-contact.md) · [Wind](wind.md) |
 | Planetary plant habitat | Adjust species occupancy and grass density using terrain lighting, regional climate estimates and optional Earthwork soil and water snapshots. | [Plant habitat](plant-habitat.md) |
 | Groundcover and tall grass | Authored libraries combine blades, stems, spikes, panicles, plumes and flowers. Real source/distribution variations replace merely scaling one tuft. | [Groundcover assets](groundcover-assets.md) · [Tallgrass assets](tallgrass-assets.md) |
 | Procedural shrub libraries | Generate seeded woody shrubs with editable stems, branches, leaves and flowers. Collections include compact/open silhouettes, colored foliage, desert forms and dense topiary profiles alongside the existing grass libraries. | [Shrub assets](shrub-assets.md) · [Colored shrub assets](colored-shrub-assets.md) · [Reference shrub assets](reference-shrub-assets.md) |
@@ -148,6 +152,7 @@ Author body proportions, posture and local face controls, then regenerate the na
 | Capability | What you can do | Technical contracts |
 | --- | --- | --- |
 | Procedural anatomy | Original humanoid and canid skeletal studies, articulated wings and tail, editable templates and a two-cycle walk on a plane or sampled fixed ground. Humanoid upper-body muscle controls and pose clips. | [Anatomy tools](anatomy.md) · [Upper-body muscles](anatomy-muscles.md) |
+| Optional deformation studies | Inspect posed tissue layers, load a muscle or compress a material block. Measure local recovery and publish animation clips on request. | [Tissues](anatomy-tissues.md) · [Soft tissue](soft-tissue.md) · [Blocks](deformable-materials.md) |
 | Parametric human body | A native source combines proportions, body mass, musculature, posture and local adjustments. Regeneration preserves recipe/bake and rig under explicit preservation policies. | [Character base](character-base.md) · [Character nose](character-nose.md) |
 | Face, ears and 3D handles | Local XYZ fields adjust anatomical regions with optional symmetry while preserving defined neighborhoods. Lips, Cupid’s bow, nose and ears have dedicated controls and bounds. | [Character controls](character-controls.md) · [Character cupid](character-cupid.md) · [Character nose](character-nose.md) · [Character smoothing](character-smoothing.md) |
 
@@ -311,7 +316,7 @@ Networking is optional. Authoritative sessions, scoped client operations and rep
 | Capability | What you can do | Technical contracts |
 | --- | --- | --- |
 | Multi-actor load scenarios | Identity, queues, per-actor controls, local transactions and delivery pools were scaled beyond the initial laboratory. Continuous mode does not depend on an endless replay history. | [Scalable actor runtime](scalable-actor-runtime.md) · [Frame admission](frame-admission.md) · Joint runtime load |
-| Account and character access | Use the built-in key and JSON adapters or supply authentication, character authorization and client credentials from a Rust game. | [Accounts](multiplayer-accounts.md) · [Architecture and roadmap](multiplayer-architecture.md) |
+| Account and character access | Use the built-in key and JSON adapters or supply authentication, character authorization and client credentials from a Rust game. | [Accounts](multiplayer-accounts.md) · [Persistent characters](multiplayer-characters.md) · [Architecture and roadmap](multiplayer-architecture.md) |
 | QUIC/TLS sessions and authority | Real QUIC transport with TLS, scoped ownership, deduplication, monotonic ACKs and resumption. Clients send allowed operations; connection does not grant administrative world access. | [Quic transport](quic-transport.md) · [Network session runtime](network-session-runtime.md) · Joint network load |
 | Remote client controls and presentation | Public content, poses and remote controls reach a native window/capture without replicating private decision state. Picking, aiming, program slots and camera use the same ownership contracts. | [Remote controls](remote-controls.md) · [Remote presentation](remote-presentation.md) |
 
@@ -330,6 +335,7 @@ Work visually or through typed commands, inspect results, capture real rendered 
 
 | Capability | What you can do | Technical contracts |
 | --- | --- | --- |
+| Ignis Guide | Discover workflows, inspect schemas and check selected session gates from the live build. | [Guide](guide.md) |
 | Native editor, projects and file browsing | Native editor with configurable areas, menus, project library and integrated file browsing. Creating, opening, favoriting and discovering projects shares documented operations with agents. | [Editor ui](editor-ui.md) · [Projects](projects.md) · [Editor workflows](editor-workflows.md) |
 | Versioned scenes and authored sources | Versioned scenes preserve IDs, references, procedural sources and configuration. The seeded room recipe remains available alongside native terrain, plant and character documents. Projects collect scenes and an executable entry point. | [Projects](projects.md) |
 | Transactional edits, undo and redo | Typed batch edits, validation before commit, final-state reference checks, expected revisions and transactional undo/redo. Authored documents stay separate from simulation. | [Commands](commands.md) |
