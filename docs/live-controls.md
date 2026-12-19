@@ -46,7 +46,8 @@ to game presentations. The controls never change the game's resolution.
   Expand **Controles avançados** to edit individual components, gusts, turbulence,
   jets and vortices. The compass points right along +X and down along +Z.
 - **Cena** controls the player's [contact force](plant-contact.md), including
-  its strength. This component is shared across systems. The separate
+  its strength. **Corpo sólido para contato** keeps a physical boundary
+  even when the player emits no force. This component is shared across systems. The separate
   vegetation switches limit the receivers in the scene. The articulated
   player, camera mode, field of view, pitch and follow distance are also here.
   Select third person to see the body while walking.

@@ -26,6 +26,8 @@ const DT: f32 = crate::model::FIXED_DT;
 pub(crate) struct Frame {
     pub origin: [f32; 4],
     pub params: [f32; 4],
+    pub boundary: [[f32; 4]; 32],
+    pub bends: [[f32; 4]; 24],
     pub pixels: Arc<Vec<[i8; 4]>>,
     pub walker: Arc<Vec<Vertex>>,
 }
@@ -45,6 +47,7 @@ pub(crate) struct State {
     stride: f32,
     parts: Vec<Part>,
     field: Option<Field>,
+    pub wood: crate::botany::contact::wood::Motion,
     pub wood_spans: usize,
     pub wood_hits: usize,
 }
@@ -68,6 +71,7 @@ impl State {
             stride: 0.,
             parts: vec![],
             field: None,
+            wood: Default::default(),
             wood_spans: 0,
             wood_hits: 0,
         };
@@ -80,6 +84,9 @@ impl State {
     pub fn configure(&mut self, settings: Settings) {
         let enabled = settings.grass || settings.branches;
         self.settings = settings;
+        if !settings.branches {
+            self.wood = Default::default();
+        }
         if !settings.solid_wood {
             self.wood_hits = 0;
             self.wood_spans = 0;
@@ -88,7 +95,7 @@ impl State {
             self.field = None;
         }
     }
-    pub fn inspect(&self, meshes: &crate::meshes::Document) -> serde_json::Value {
+    pub fn inspect(&self, meshes: &crate::meshes::Document, collides: bool) -> serde_json::Value {
         // Resolve placement only on inspection. A nearby root is a waypoint,
         // not evidence of a collision with a particular shoot.
         let flexible: std::collections::HashSet<_> = meshes
@@ -112,8 +119,12 @@ impl State {
             })
             .map(|i| serde_json::json!({"asset":i.asset,"position":i.position}));
         serde_json::json!({
-            "active": self.field.is_some() || self.wood_spans>0,
+            "active": self.field.is_some() || self.wood_spans>0 || self.wood.peak>0. ||
+                (collides && (self.settings.grass || self.settings.branches)),
             "wood_spans": self.wood_spans,
+            "yielding_spans": self.wood.yielding,
+            "loaded_spans": self.wood.loaded,
+            "wood_deflection_meters": self.wood.peak,
             "wood_hits": self.wood_hits,
             "settings": self.settings,
             "capsules": self.parts.len(),
@@ -123,21 +134,35 @@ impl State {
             "max_deflection_meters": self.field.as_ref().map_or(0.,|f|f.peak),
         })
     }
-    pub fn frame(&self, color: Option<[f32; 3]>) -> Frame {
+    pub fn frame(&self, color: Option<[f32; 3]>, collides: bool) -> Frame {
         let mut walker = Vec::new();
         if let Some(tint) = color {
             self.draw(&mut walker, tint);
         }
+        let mut boundary = [[0.; 4]; 32];
+        if collides {
+            if self.settings.articulated {
+                for (part, pair) in self.parts.iter().zip(boundary.chunks_exact_mut(2)) {
+                    pair[0] = part.a.extend(part.r).to_array();
+                    pair[1] = part.b.extend(0.).to_array();
+                }
+            } else {
+                boundary[0] = (self.size * 0.5).extend(-1.).to_array();
+            }
+        }
+        let receiving = self.field.is_some() || collides;
         Frame {
+            boundary,
+            bends: self.wood.influences(),
             origin: self
                 .field
                 .as_ref()
                 .map_or(Vec3::ZERO, |f| f.origin)
-                .extend(CELL)
+                .extend(if self.field.is_some() { CELL } else { 0. })
                 .to_array(),
             params: [
-                f32::from(self.field.is_some() && self.settings.grass),
-                f32::from(self.field.is_some() && self.settings.branches),
+                f32::from(receiving && self.settings.grass),
+                f32::from((receiving || self.wood.peak > 0.) && self.settings.branches),
                 SIDE as f32,
                 HEIGHT as f32,
             ],
@@ -166,8 +191,10 @@ impl State {
         if !(self.settings.grass || self.settings.branches) {
             return;
         }
+        let rotation = old.rotation_to(new).as_quat();
+        self.wood.step(rotation, -travel);
         if let Some(field) = &mut self.field {
-            field.recenter(old.rotation_to(new).as_quat(), -travel);
+            field.recenter(rotation, -travel);
         }
         if let Some(source) = source {
             let field = self.field.get_or_insert_with(Field::default);

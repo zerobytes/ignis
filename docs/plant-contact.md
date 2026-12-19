@@ -10,16 +10,21 @@ Give the emitting entity a single [component](components.md) in the scene.
 A player, NPC or other entity can expose the same data to any reader.
 
 ```json
-{"components":{"contact_force":{"enabled":true,"strength":1.0}}}
+{"components":{"contact_force":{"enabled":true,"strength":1.0,"collides":true}}}
 ```
 
-Without this component, or when disabled or at zero strength, the entity
-supplies no contact. Projects using the old surface switches must add the
-component to their player. Strength is a relative multiplier from 0 to 4.
-The default is 1 when enabled. It affects pressure. A solid branch still
-blocks any enabled, nonzero source.
+The component gives readers two independent signals. An enabled emitter
+supplies pressure at a relative strength from 0 to 4 (default 1). Zero
+strength turns off pressure. The optional `collides` flag declares a solid
+boundary. For example, `{"enabled":false,"collides":true}` lets the wind
+press vegetation against a passive body. When the flag is absent it follows
+active emission for compatibility. An entity without the component supplies
+neither signal. Read the resolved flag through
+`Simulation::contact_emitter(id).collides()` or
+`inspect_planet_runtime.contact_force.collides`.
 
-Use **Cena → Exercer força ao encostar** and **Intensidade** in the live
+Use **Cena → Exercer força ao encostar**, **Intensidade** and
+**Corpo sólido para contato** in the live
 panel, or send the same operation through MCP.
 
 ```json
@@ -64,7 +69,7 @@ the following recipe fragment.
 | --- | --- | --- |
 | `wood_flex`, `foliage_flex` | 1 each | 0 keeps the tissue still under contact, 1 uses its generated compliance, up to 2 increases it within the bend limit. |
 | `recovery` | 0.5 | 0 selects slow elastic recovery, 1 selects fast recovery. The middle preserves the generated balance. |
-| `solid_wood` | true | False omits this plant from the wood collision index. |
+| `solid_wood` | true | False lets the controller pass through this plant even when stiff. |
 | `blocking_radius_m` | 0 | The minimum radius for blocking after instance scale. Smaller spans can still bend. |
 
 Recipes through version 35 use the defaults. For custom values, update
@@ -114,10 +119,11 @@ For a live change, send an `engine_command` request such as
 - `branches` affects shared geometry whose generated material has limb or
   flutter response. Motion is attenuated toward the trunk and the base.
   Distant image representations do not receive contacts.
-- `solid_wood` enables **Cena → Colidir com troncos e galhos**. The player
-  stops or slides along the woody axes, including small branches. Leaves,
-  needles and grass remain passable. This is independent of **Deslocar
-  galhos**, which controls the visible response. Changes affect the next
+- `solid_wood` enables **Cena → Colidir com troncos e galhos**. A solid
+  player stops or slides against resistant axes. With **Deslocar galhos**
+  enabled, flexible branches can yield to the player's pressure. Disabling
+  that switch makes every eligible axis rigid. Leaves, needles and grass
+  remain passable. Changes affect the next
   movement step. When switching collision back on, first step clear of
   any wood you walked through. Enabling it inside intersecting branches
   can trap the controller until you switch it off and move clear.
@@ -145,26 +151,57 @@ plant in a capture to see whether its geometry moves.
 At environment load, Ignis builds one spatial index per botanical template
 from its grown axis curves before releasing the recipe. Adjacent samples
 form capsules using the larger of their section radii. The index is shared
-by the instances and remains available for live switching. With collision
-off, movement skips the wood query. With collision on, each step transforms
-the player's movement bounds into the local frame of nearby resident
-placements. Only candidate spans enter the same Rapier sweep as the ground.
-The controller can slide along a branch or stand on a low one.
+by the instances. A step queries nearby placements when bending or
+blocking is enabled and a corresponding entity signal is present.
 
-Inspect `plant_contact.wood_spans` for the last candidate count and
-`plant_contact.wood_hits` for the last movement sweep's wood contacts.
-Several hits may come from one branch. Compare `controller.desired_translation`
-and `controller.corrected_translation` while walking into it.
+Each axis accumulates the cantilever compliance integral
+`∫ (L − x)² / (E I) dx` along its tapered sections. For a round section
+`I = π r⁴ / 4`. Developmental stiffness scales Young’s modulus. The
+translation compliance at the parent insertion also moves the child.
+The reduced mass uses 0.236 times the integrated mass up to the load,
+using organ density and section area. Uniform scale multiplies mass by
+its cube and divides compliance by the scale.
 
-The collider follows the resting skeleton, including placement, rotation
-and scale. Wind, local bending, sculpted bark and the mannequin's swinging
-limbs can produce small visible overlaps or gaps. This requires a single
-botanical recipe and its generated wood asset in each landmark resource.
-An arbitrary imported mesh has no implicit wood collider.
+A unit source has a reference push of 180 N per local contact. This is a
+gameplay calibration. If the available deflection covers the controller
+half-width plus the section radius, that span can bend clear. Otherwise
+its displaced capsule participates in the terrain and wood sweep. The
+controller's requested direction contributes to pressure before the sweep,
+so a resisted step still loads the branch. A critically damped spring
+tracks the load at a rate derived from stiffness and mass, adjusted by
+`recovery` and bounded to 6–90 per second. The local travel limit is 65 cm.
+
+Inspect the latest step under `inspect_planet_runtime.plant_contact`.
+
+| Field | Meaning |
+| --- | --- |
+| `wood_spans` | Resistant candidates submitted to the sweep |
+| `wood_hits` | Sweep contacts, possibly several on the same branch |
+| `yielding_spans` | Candidates flexible enough to clear the controller |
+| `loaded_spans` | Actual span loads, independent of the generic lattice |
+| `wood_deflection_meters` | Largest local spring offset including recovery |
+
+## Wind and the body boundary
+
+The surface and shadow vertex passes combine wind, flutter, branch pressure
+and spring recovery before enforcing the solid boundary. Grass sweeps from
+the blade base, with the root pinned. Wood and foliage sweep from their
+rest vertices. A crossing slides along a supporting plane of the box or
+capsule. Two further projection passes handle overlapping joints. A small
+margin allows for interpolation between vertices. Passive bodies use the
+same projection without allocating a pressure lattice.
+
+The renderer blends up to eight spatially distinct branch loads per frame
+onto nearby vertices of their placement, including attached foliage.
+The controller uses the generated axes and their mechanical offsets.
+Wind remains a visual deformation and cannot push the controller through
+the physics solver. Coarse triangles can still span a joint between
+constrained vertices. The model requires a botanical recipe and its wood
+asset in a landmark resource. An imported mesh alone has no wood axes.
 
 ## Response and cost
 
-Each 60 Hz step uses the actual displacement after character collision.
+The 60 Hz body lattice uses actual displacement after character collision.
 The stride follows horizontal distance. The direction of each contact
 combines the outward surface normal and motion of the body part. Two damped
 springs per sample respond to contact, then relax toward zero. Each

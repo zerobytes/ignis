@@ -14,9 +14,13 @@ impl Simulation {
         let first_prop = world.terrain_material_count();
         let state = &self.character_controllers[&world.config.actor];
         let entity = &self.scene.entities[state.entity_index as usize];
+        let emitter = crate::contact_force::Emitter::read(&self.components, entity);
+        if let Some(contact) = world.contact.as_mut() {
+            contact.wood.yielding = 0;
+        }
         if let Some(contact) = world.contact.as_mut()
-            && contact.settings.solid_wood
-            && crate::contact_force::Emitter::read(&self.components, entity).active()
+            && ((contact.settings.solid_wood && emitter.collides())
+                || (contact.settings.branches && emitter.active()))
             && let Some(env) = &world.environment
         {
             let config = entity.character_controller.unwrap();
@@ -26,8 +30,20 @@ impl Simulation {
             let margin = distance + config.offset + config.snap_distance + 0.1;
             spans = env.wood.nearby(
                 &world.meshes.instances[first_prop..],
-                glam::Vec3::Y * half.y,
-                half + glam::Vec3::splat(margin),
+                crate::botany::contact::wood::Body {
+                    center: glam::Vec3::Y * half.y,
+                    half,
+                    margin,
+                    // Intent is still available here even when the sweep rejects motion.
+                    velocity: glam::Vec3::new(x, 0., z),
+                    strength: if contact.settings.branches && emitter.active() {
+                        emitter.strength
+                    } else {
+                        0.
+                    },
+                    solid: contact.settings.solid_wood && emitter.collides(),
+                },
+                &mut contact.wood,
             );
             contact.wood_hits = 0;
             contact.wood_spans = spans.len();

@@ -26,6 +26,8 @@ struct Globals {
     plant_wind:array<vec4<f32>,4>,
     plant_air:array<vec4<f32>,512>,
     contact:array<vec4<f32>,2>,
+    contact_body:array<vec4<f32>,32>,
+    branch_bends:array<vec4<f32>,24>,
 };
 @group(0) @binding(0) var<uniform> globals: Globals;
 @group(0) @binding(1) var shadow_map: texture_depth_2d;
@@ -2044,6 +2046,7 @@ fn plant_sway(i: StaticInstance, p: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
 // xyz displacement and its magnitude. Fade at the edge of the moving volume.
 fn plant_contact(p:vec3<f32>, fast:f32)->vec4<f32>{
     let grid=globals.contact[0];
+    if grid.w==0.0 {return vec4<f32>(0.0);}
     let dims=globals.contact[1].zwz;
     let cell=(p-grid.xyz)/grid.w+vec3<f32>(0.5);
     let border=min(cell,dims-cell);
@@ -2056,10 +2059,110 @@ fn plant_contact(p:vec3<f32>, fast:f32)->vec4<f32>{
     let quick=textureSampleLevel(contact_volume,contact_filter,uvw+vec3<f32>(0.0,0.0,0.5),0.0);
     return mix(slow,quick,fast)*(0.65*smoothstep(0.5,3.0,edge));
 }
+// The barrier is applied after *all* motion, including autonomous wind.
+// Sweep the segment from the unloaded position, then slide along the
+// supporting plane. A gust can otherwise cross a thin limb in one sample.
+fn plant_box(start:vec3<f32>,end:vec3<f32>,half_size:vec3<f32>)->vec3<f32>{
+    let center=vec3<f32>(0.,half_size.y,0.);
+    let r=half_size+vec3<f32>(0.012);
+    let p=start-center;
+    let q=end-center;
+    let delta=end-start;
+    var axis=0u;
+    var depth=-1e10;
+    if all(abs(p)<r) {
+        if any(abs(q)>=r) {return end;}
+        for(var j=0u;j<3u;j++){
+            if abs(q[j])-r[j]>depth {axis=j;depth=abs(q[j])-r[j];}
+        }
+    } else {
+        var leave=1.;
+        for(var j=0u;j<3u;j++){
+            if abs(delta[j])<1e-7 {
+                if abs(p[j])>=r[j] {return end;}
+            } else {
+                let t0=(-r[j]-p[j])/delta[j];
+                let t1=(r[j]-p[j])/delta[j];
+                if min(t0,t1)>depth {axis=j;depth=min(t0,t1);}
+                leave=min(leave,max(t0,t1));
+            }
+        }
+        if depth<0. || leave<depth {return end;}
+    }
+    var result=end;
+    let side=select(q[axis],p[axis],depth>=0.);
+    result[axis]=center[axis]+select(-r[axis],r[axis],side>=0.);
+    return result;
+}
+fn plant_capsule(start:vec3<f32>,end:vec3<f32>,a:vec3<f32>,b:vec3<f32>,r:f32)->vec3<f32>{
+    if any(min(start,end)>max(a,b)+vec3<f32>(r)) || any(max(start,end)<min(a,b)-vec3<f32>(r)) {return end;}
+    let ab=b-a;
+    let d=end-start;
+    let inv=1./max(dot(ab,ab),1e-10);
+    let start_offset=start-a;
+    let radial=start_offset-ab*clamp(dot(start_offset,ab)*inv,0.,1.);
+    if dot(radial,radial)<r*r {
+        let q=end-a;
+        let offset=q-ab*clamp(dot(q,ab)*inv,0.,1.);
+        let len=length(offset);
+        if len>=r {return end;}
+        let n=select(vec3<f32>(1.,0.,0.),offset/max(len,1e-6),len>1e-6);
+        return end+n*(r-len);
+    }
+    // Find the nearest pair of points on the two finite segments.
+    let perp=d-ab*(dot(d,ab)*inv);
+    let t=clamp(-dot(start_offset,perp)/max(dot(perp,perp),1e-10),0.,1.);
+    let closest=a+ab*clamp(dot(start_offset+t*d,ab)*inv,0.,1.);
+    let inv_d=1./max(dot(d,d),1e-10);
+    let along=clamp(dot(closest-start,d)*inv_d,0.,1.);
+    let diff=start+d*along-closest;
+    if dot(diff,diff)>=r*r {return end;}
+    let foot=dot(closest-start,d)*inv_d;
+    let miss=start+d*foot-closest;
+    let enter=max(0.,foot-sqrt(max(0.,(r*r-dot(miss,miss))*inv_d)));
+    let hit=start_offset+d*enter;
+    let normal=hit-ab*clamp(dot(hit,ab)*inv,0.,1.);
+    let n=normal/max(length(normal),1e-6);
+    return end+n*max(0.,r+max(dot(a-end,n),dot(b-end,n)));
+}
+fn plant_boundary(start:vec3<f32>,end:vec3<f32>)->vec3<f32>{
+    let first=globals.contact_body[0];
+    if first.w==0. || any(min(start,end)>vec3<f32>(0.85,2.2,0.85))
+        || any(max(start,end)<vec3<f32>(-0.85,-0.15,-0.85)) {return end;}
+    if first.w<0. {return plant_box(start,end,first.xyz);}
+    var result=end;
+    // Resolve overlap at joints after the first swept pass.
+    var origin=start;
+    for(var pass_idx=0u;pass_idx<3u;pass_idx++){
+        let before=result;
+        for(var k=0u;k<32u;k+=2u){
+            let part=globals.contact_body[k];
+            result=plant_capsule(origin,result,part.xyz,globals.contact_body[k+1u].xyz,part.w+0.016);
+        }
+        if all(before==result) {break;}
+        origin=result;
+    }
+    return result;
+}
+// A local blend carries the axis response to adjacent wood and attached
+// needles of this placement. Do not add the same push once per segment.
+fn branch_push(root:vec3<f32>,world:vec3<f32>,fallback:vec3<f32>)->vec3<f32>{
+    var total=0.;
+    var offset=vec3<f32>(0.);
+    for(var k=0u;k<24u;k+=3u){
+        let p=globals.branch_bends[k];
+        if p.w==0. {break;}
+        if distance(root,globals.branch_bends[k+2u].xyz)>0.03 {continue;}
+        let w=1.-smoothstep(0.12,1.05,distance(p.xyz,world));
+        total+=w;
+        offset+=globals.branch_bends[k+1u].xyz*w;
+    }
+    return mix(fallback,offset/max(total,1.),min(total,1.));
+}
 fn shared_world(i: StaticInstance, p: vec3<f32>) -> vec3<f32> {
     let world=(mat4x4<f32>(i.x, i.y, i.z, i.translation) * vec4<f32>(p,1.0)).xyz;
     let moved=plant_sway(i,p,world);
-    if globals.contact[1].y>0.0 && all(abs(moved)<vec3<f32>(2.3)) {
+    if globals.contact[1].y>0.0 && all(min(world,moved)<vec3<f32>(2.3)) && all(max(world,moved)>vec3<f32>(-2.3)) {
         let response=u32(materials.items[i.material].wind2.w);
         let gain=f32(response&255u)/255.0;
         if gain>0.0 {
@@ -2067,7 +2170,9 @@ fn shared_world(i: StaticInstance, p: vec3<f32>) -> vec3<f32> {
             let base=materials.items[i.material].wind0.xyz;
             let reach=length(p.xz-base.xz)*length(i.y.xyz);
             let flex=smoothstep(0.40,1.10,reach)*smoothstep(0.0,0.25,(p.y-base.y)*length(i.y.xyz));
-            return moved+plant_contact(moved,fast).xyz*(gain*flex);
+            let field_load=plant_contact(moved,fast).xyz*gain;
+            let push=branch_push(i.translation.xyz,world,field_load);
+            return plant_boundary(world,moved+push*flex);
         }
     }
     return moved;

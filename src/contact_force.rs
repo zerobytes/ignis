@@ -15,6 +15,9 @@ pub const NAME: &str = "contact_force";
 #[serde(deny_unknown_fields)]
 pub struct Emitter {
     pub enabled: bool,
+    /// When omitted, follow force participation for existing projects.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub collides: Option<bool>,
     #[serde(default = "unit")]
     pub strength: f32,
 }
@@ -25,6 +28,7 @@ impl Default for Emitter {
     fn default() -> Self {
         Self {
             enabled: false,
+            collides: None,
             strength: 1.,
         }
     }
@@ -32,6 +36,9 @@ impl Default for Emitter {
 impl Emitter {
     pub fn active(self) -> bool {
         self.enabled && self.strength > 0.
+    }
+    pub fn collides(self) -> bool {
+        self.collides.unwrap_or_else(|| self.active())
     }
     pub fn read(state: &crate::components::State, entity: &Entity) -> Self {
         state
@@ -61,7 +68,7 @@ impl ComponentKind for Kind {
         serde_json::to_value(schemars::schema_for!(Emitter)).unwrap()
     }
     fn description(&self) -> &str {
-        "Emit mechanical contact for nearby systems. Strength is a dimensionless multiplier (0..4)."
+        "Emit pressure and optionally expose a solid boundary independently. Strength is a dimensionless multiplier (0..4)."
     }
 }
 

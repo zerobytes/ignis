@@ -30,7 +30,7 @@ Registre antes de carregar cenas que usam o tipo. Os nativos usam o mesmo regist
 |---|---|
 | `tags` | Lista de até 32 rótulos |
 | `number` | Um número finito |
-| `contact_force` | Uma configuração por entidade, com `enabled` e intensidade `strength` de 0 a 4. Sem sufixo de instância. |
+| `contact_force` | Uma configuração por entidade, com `enabled`, intensidade `strength` de 0 a 4 e limite sólido opcional `collides`. Sem sufixo de instância. |
 
 O **nome** de um componente é o tipo, ou `tipo:instância` para usar o mesmo tipo mais de uma vez
 na entidade (`number:ouro`, `number:combustivel`). Nomes são rótulos (letras, dígitos e `_ - . :`).
@@ -67,7 +67,9 @@ Um jogo em Rust lê pelo `Simulation`: `component(entity, name)` e `components_o
 
 O componente [contact_force](plant-contact.md) permite a qualquer sistema consultar
 a emissão atual com `Simulation::contact_force(id)`. A posição e a velocidade
-estão no referencial local da física. Na superfície planetária, o jogador
+estão no referencial local da física. Para consultar o limite sólido, use
+`Simulation::contact_emitter(id).collides()`. Sem a opção `collides`, o
+limite acompanha a emissão ativa. Na superfície planetária, o jogador
 pode ajustar esse componente durante a sessão. A redefinição da cena
 restaura o valor da entidade.
 

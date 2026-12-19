@@ -2186,7 +2186,8 @@ impl Engine {
         if let Some(c) = contact {
             let player = &scene.entities[0];
             let visible = c.settings.articulated && view_actor.is_none() && player.visible != Some(false);
-            frame.meshes.contact = Some(c.frame(visible.then_some(player.color)));
+            let solid = self.simulation.contact_emitter(&player.id).collides();
+            frame.meshes.contact = Some(c.frame(visible.then_some(player.color), solid));
         }
         frame.distant_meshes = self.scene.distant_meshes.clone();
         if let Some(world) = &self.simulation.planet {

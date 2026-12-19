@@ -7,13 +7,16 @@ pub(super) fn show(ui: &mut Ui, game: &crate::engine::Engine, commands: &mut Vec
         let mut emitter = game.simulation.contact_emitter(actor);
         card(ui, |ui| {
             section(ui, "Força de contato da entidade");
+            let mut solid = emitter.collides();
             let enabled = ui
                 .checkbox(&mut emitter.enabled, "Exercer força ao encostar")
                 .changed();
             let strength = ui
                 .add(egui::Slider::new(&mut emitter.strength, 0.0..=4.0).text("Intensidade"))
                 .changed();
-            if enabled || strength {
+            let collision = ui.checkbox(&mut solid, "Corpo sólido para contato").changed();
+            if enabled || strength || collision {
+                emitter.collides = Some(solid);
                 commands.push(Command::Components {
                     operation: Box::new(crate::components::Operation::Set {
                         entity: actor.clone(),

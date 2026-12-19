@@ -108,6 +108,8 @@ fn field_surface(block:vec4<u32>,vertex:u32,shadow:bool)->VertexOut{
     var color=field.color.xyz*(0.82+f32(h&255u)/255.0*0.30);
     var hidden=root.y < -900000.0;
     var excluded=false;var wave_crest=0.0;
+    var constrain=false;
+    var anchor=vec3<f32>(0.);
     if field.grid.w>0u {
         let aux=blade_vertices[level.x+vertex%level.y];
         var root_id=source;
@@ -194,6 +196,8 @@ fn field_surface(block:vec4<u32>,vertex:u32,shadow:bool)->VertexOut{
             var pressed=0.0;
             if touch {
                 let response=field.contact[min(u32(aux.root.w),24u)].xy;
+                constrain=response.x>0. && h>0.002;
+                anchor=world_base;
                 // All vertices of a blade share its load. Probe near the foot
                 // and partway up the wind-bent stem, then bend about the root.
                 let rotation=mat3x3<f32>(field.transform[0].xyz,field.transform[1].xyz,field.transform[2].xyz);
@@ -252,6 +256,7 @@ fn field_surface(block:vec4<u32>,vertex:u32,shadow:bool)->VertexOut{
     if excluded {position.y=-1000000.0;hidden=true;}
     if field.domain.y>0u {
         position=(field.transform*vec4<f32>(position,1.0)).xyz;
+        if constrain {position=plant_boundary(anchor,position);}
         normal=normalize((field.transform*vec4<f32>(normal,0.0)).xyz);
     }
     var out:VertexOut;out.clip=globals.view_projection*vec4<f32>(position,1.0);out.world=position;

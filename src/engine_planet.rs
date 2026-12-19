@@ -49,15 +49,17 @@ impl Engine {
     pub fn inspect_planet_runtime(&self) -> Value {
         if let Some(world) = &self.simulation.planet {
             let mut report = world.inspect();
+            let actor = &world.config.actor;
+            let emitter = self.simulation.contact_emitter(actor);
             report["plant_contact"] = world
                 .contact
                 .as_ref()
-                .map_or(json!({"active":false}), |c| c.inspect(&world.meshes));
-            let actor = &world.config.actor;
+                .map_or(json!({"active":false}), |c| c.inspect(&world.meshes, emitter.collides()));
             let source = self.simulation.contact_force(actor);
             report["contact_force"] = json!({
                 "entity": actor,
-                "emitter": self.simulation.contact_emitter(actor),
+                "emitter": emitter,
+                "collides": emitter.collides(),
                 "sample": source.map(|s|json!({"position":s.position.to_array(),
                     "velocity":s.velocity.to_array(),"direction":s.direction().to_array(),"strength":s.strength})),
             });
