@@ -325,6 +325,22 @@ them from the precipitation history and projected cover.
 `prime_surface_wetness` replaces both snow and water history with an
 exposure at current conditions. Zero seconds clears both.
 
+### Shadows on weather surfaces
+
+With planetary surface reception and directional shadows enabled, soil
+and grass estimate diffuse sky cover from the projected foliage used for
+interception. The 32 × 32 samples span 48 m, share the rolling patch centre
+and fade to open sky at its edges. They are rebuilt with the patch and cost
+1 KiB in the scene uniform. This approximates overhead foliage only. Objects
+such as roofs can still cast direct shadows.
+
+Wind continues to move direct shadows. The light raster follows the patch
+in whole texels as the local planet frame moves. Soil integrates a five-texel
+footprint with nine filtered comparisons and corrects depth for the ground
+slope. The light's extent, resolution and authored bias remain in effect.
+These lighting changes also apply during thaw and on dry weather surfaces.
+They leave precipitation, interception and snow depth unchanged.
+
 ### Snow on branches
 
 Generated wood uses the same canopy history as foliage. In the current

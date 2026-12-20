@@ -16,6 +16,11 @@ const SIDE: usize = 32;
 const N: usize = SIDE * SIDE;
 const SPACING: f32 = 0.75;
 const HALF: f32 = SIDE as f32 * SPACING * 0.5;
+// Diffuse light varies more slowly than water on the ground. The wider
+// footprint shares the surface patch centre and its 3 m lattice shifts.
+const SKY_SPACING: f32 = SPACING * 2.;
+const SKY_HALF: f32 = SIDE as f32 * SKY_SPACING * 0.5;
+type SkyCover = [[u32; 4]; N / 16];
 
 #[derive(Clone, Copy)]
 struct Site {
@@ -102,6 +107,7 @@ pub(crate) struct Gpu {
     pub snow_color: [f32; 4],
     pub snow_cells: [[u32; 4]; N / 16],
     pub crown: [f32; 4],
+    pub sky_cover: SkyCover,
 }
 
 /// Snow thickness for generated vegetation. Keep the physical depth separate
@@ -124,6 +130,7 @@ pub(super) enum Exposure {
 pub(super) struct Patch {
     anchor: Anchor,
     origin: Vec2,
+    sky_cover: SkyCover,
     cells: Vec<Site>,
     open: Film,
     // Reference column for a full crown. Its total is also the open-air
@@ -134,10 +141,36 @@ pub(super) struct Patch {
     flow: Option<flow::Flow>,
 }
 impl Patch {
+    /// Planet rendering follows the actor. Lock the directional raster to
+    /// the stationary patch on the two light-plane axes, leaving depth and
+    /// the authored light volume unchanged to within half a texel per axis.
+    pub(super) fn align_shadow(&self, current: Anchor, light: &mut crate::model::Light) {
+        let Some(shadow) = &mut light.shadow else {
+            return;
+        };
+        let direction = DVec3::from(light.direction.map(f64::from)).normalize();
+        // Match render::shadow_view_projection's look-at basis.
+        let up = if direction.y.abs() > 0.95 {
+            DVec3::Z
+        } else {
+            DVec3::Y
+        };
+        let right = direction.cross(up).normalize();
+        let texel = 2. * f64::from(shadow.extent) / f64::from(shadow.resolution);
+        let mut center = DVec3::from(shadow.center.map(f64::from));
+        let origin = self.anchor.origin_in(current);
+        for axis in [right, right.cross(direction)] {
+            let phase = (center - origin).dot(axis) / texel;
+            center += axis * ((phase.round() - phase) * texel);
+        }
+        shadow.center = center.as_vec3().to_array();
+    }
+
     pub fn new(anchor: Anchor) -> Self {
         Self {
             anchor,
             origin: Vec2::ZERO,
+            sky_cover: [[0; 4]; N / 16],
             cells: Vec::new(),
             open: Default::default(),
             reference: Default::default(),
@@ -173,6 +206,23 @@ impl Patch {
         let mut cells = vec![Site::default(); N];
         let shift = ((origin - self.origin) / SPACING).round().as_ivec2();
         let canopy = self.canopies(world, origin);
+        // Integrate projected crowns on the stationary world lattice only
+        // when the patch moves. Wind can move individual sun shadows without
+        // copying their silhouettes into the diffuse sky illumination.
+        let sky_origin = origin + Vec2::splat(HALF - SKY_HALF);
+        self.sky_cover = [[0; 4]; N / 16];
+        for i in 0..N {
+            let cell = Vec2::new((i % SIDE) as f32, (i / SIDE) as f32);
+            let p = sky_origin + (cell + Vec2::splat(0.5)) * SKY_SPACING;
+            let mut open = 1.;
+            for &(center, radius, _, blocking) in &canopy {
+                let spread = radius * radius + SKY_SPACING * SKY_SPACING;
+                let weight = (1. - p.distance_squared(center) / spread).max(0.);
+                open *= 1. - blocking * weight * (radius * radius / spread);
+            }
+            let cover = ((1. - open).clamp(0., 1.) * 255.).round() as u32;
+            self.sky_cover[i / 16][i / 4 % 4] |= cover << (8 * (i % 4));
+        }
         for (i, site) in cells.iter_mut().enumerate() {
             let (x, z) = (i % SIDE, i / SIDE);
             let y = heights[i];
@@ -288,7 +338,7 @@ impl Patch {
             let p = world.anchor.point_in(self.anchor, c.as_dvec3()).as_vec3();
             let r = crown.radii[0].max(crown.radii[2]) * instance.scale;
             let pos = Vec2::new(p.x, p.z);
-            if r > 0. && (pos - centre).abs().max_element() < HALF + r {
+            if r > 0. && (pos - centre).abs().max_element() < SKY_HALF + r + SKY_SPACING {
                 result.push((
                     pos,
                     r,
@@ -535,6 +585,7 @@ impl Patch {
         let depth = deposit::depth(self.reference.canopy, s.snow.density_kg_m3);
         let relief = s.snow.branch_relief_mm * 0.001;
         gpu.crown = (q * Vec3::Y).extend(depth.min(relief) as f32).to_array();
+        gpu.sky_cover = self.sky_cover;
         gpu.water = [
             SPACING,
             (tick % 36000) as f32 / 60.,

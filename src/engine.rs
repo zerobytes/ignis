@@ -2032,6 +2032,7 @@ impl Engine {
             event = self.planet_precipitation()
                 .map(|p| (p.settings.event, p.settings.enabled, p.local_air_c));
             light.direction = world.local_light();
+            world.align_surface_shadow(&mut light);
             if let Some(horizon) = world.horizon {
                 horizon.apply(&mut light);
             }

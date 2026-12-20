@@ -38,6 +38,7 @@ struct Globals {
     snow_cells:array<vec4<u32>,64>,
     // Local up and visible depth of retained crown snow in metres.
     crown:vec4<f32>,
+    sky_cover:array<vec4<u32>,64>,
 };
 @group(0) @binding(0) var<uniform> globals: Globals;
 @group(0) @binding(1) var shadow_map: texture_depth_2d;
@@ -250,17 +251,69 @@ fn sky_openness(world:vec3<f32>,up:vec3<f32>)->f32{
     }
     return lit/6.0;
 }
-fn outdoor_ambient(world:vec3<f32>,normal:vec3<f32>)->vec3<f32>{
+fn sky_cover_cell(i:vec2<u32>)->f32{
+    let k=i.y*32u+i.x;
+    return unpack4x8unorm(globals.sky_cover[k/16u][(k/4u)%4u])[k%4u];
+}
+// The surface field has a fixed world footprint. Only the direct sun should
+// pick up the high-frequency silhouettes of individual moving needles.
+fn surface_sky(world:vec3<f32>)->f32{
+    if globals.shadow_settings.x<0.5 {return 1.;}
+    let p=vec4<f32>(world,1.);
+    let cell=vec2<f32>(dot(p,globals.film_x),dot(p,globals.film_z))/globals.film_water.x;
+    let uv=(cell-16.)*0.5+15.5;
+    let edge=15.5-max(abs(uv.x-15.5),abs(uv.y-15.5));
+    if edge<=0. {return 1.;}
+    let i=vec2<u32>(floor(uv));
+    let t=fract(uv);
+    let a=mix(sky_cover_cell(i),sky_cover_cell(i+vec2<u32>(1,0)),t.x);
+    let b=mix(sky_cover_cell(i+vec2<u32>(0,1)),sky_cover_cell(i+vec2<u32>(1,1)),t.x);
+    return 1.-mix(a,b,t.y)*smoothstep(0.,6.,edge);
+}
+fn outdoor_ambient(world:vec3<f32>,normal:vec3<f32>,surface:bool)->vec3<f32>{
     if globals.atmosphere.w<=0.0 || globals.environment.x>0.0 {return vec3<f32>(1.0);}
     let up=ambient_up();
     let sky_color=select(globals.atmosphere.xyz,globals.weather_sky.xyz,globals.weather_sky.w>0.);
     let sky=sky_color/max(dot(sky_color,vec3<f32>(0.2126,0.7152,0.0722)),0.05);
     let ground=vec3<f32>(1.12,1.0,0.78);
     let facing=dot(normal,up)*0.5+0.5;
-    let open=sky_openness(world,up);
+    var open:f32;
+    if surface {open=surface_sky(world);} else {open=sky_openness(world,up);}
     // Under cover the sky term fades more than the bounce.
     let light=mix(ground*0.5,sky*1.2,facing);
     return light*mix(vec3<f32>(0.42,0.46,0.44),vec3<f32>(1.0),open);
+}
+// Integrate a five-texel footprint using nine bilinear comparisons. Pair
+// neighbouring texels in light space, including fractional boundary weights,
+// so a moving silhouette never toggles a whole row of samples at once.
+fn ground_visibility(world:vec3<f32>,dx:vec3<f32>,dy:vec3<f32>)->f32 {
+    if globals.shadow_settings.x<0.5 {return 1.;}
+    let m=globals.shadow_projection;
+    let p=m*vec4<f32>(world,1.);
+    let uv=p.xy*vec2<f32>(0.5,-0.5)+0.5;
+    if any(uv<vec2<f32>(0.)) || any(uv>vec2<f32>(1.)) || p.z<0. || p.z>1. {return 1.;}
+    let texel=globals.shadow_settings.z;
+    // Project geometric tangents into UV/depth. A constant comparison
+    // reference across the kernel turns a slope into a striped self-shadow.
+    let scale=vec3<f32>(0.5,-0.5,1.);
+    let plane=cross((m*vec4<f32>(dx,0.)).xyz*scale,(m*vec4<f32>(dy,0.)).xyz*scale);
+    var slope=vec2<f32>(0.);
+    if abs(plane.z)>1e-20 {
+        slope=clamp(-plane.xy*(texel/plane.z),vec2<f32>(-0.01),vec2<f32>(0.01));
+    }
+    let bias=max(globals.shadow_settings.y,abs(slope.x)+abs(slope.y));
+    let f=fract(uv/texel-0.5);
+    let w=array<vec2<f32>,3>(2.-f,vec2<f32>(2.),1.+f);
+    let d=array<vec2<f32>,3>(1./w[0]-2.-f,0.5-f,2.+f/w[2]-f);
+    var sum=0.;
+    for(var y=0;y<3;y++){
+        for(var x=0;x<3;x++){
+            let offset=vec2<f32>(d[x].x,d[y].y);
+            let reference=p.z-bias+dot(slope,offset);
+            sum+=w[x].x*w[y].y*textureSampleCompareLevel(shadow_map,shadow_sampler,uv+offset*texel,reference);
+        }
+    }
+    return sum/25.;
 }
 fn selected_visibility(world: vec3<f32>, needed: bool) -> f32 {
     if globals.shadow_settings.x < 0.5 { return 1.0; }
@@ -1451,6 +1504,8 @@ fn shade_surface_with_map(in: VertexOut, front: bool, sun_map: f32, plain_diffus
         visible = recipe_shadow;
     } else if plain_diffuse && sun_map>=0. {
         visible = sun_map;
+    } else if receiver==1u {
+        visible = ground_visibility(in.world,px,py)*recipe_shadow;
     } else if cull_zero_light_shadow || plain_diffuse {
         // Test the bumped/flipped normal and retain thin-sheet backlighting.
         let needed = dot(normal, light)>0.0 || (material.response.x>0.0 && dot(-normal,light)>0.0);
@@ -1551,7 +1606,7 @@ fn shade_surface_with_map(in: VertexOut, front: bool, sun_map: f32, plain_diffus
     base*=film.dark;
     if snow>0. {base=mix(base,globals.snow_color.xyz*vec3<f32>(0.83,0.87,0.91),snow);}
     let occlusion=world_ambient_visibility(in.world,normalize(in.normal));
-    let ambient_visibility=occlusion*outdoor_ambient(in.world,normal);
+    let ambient_visibility=occlusion*outdoor_ambient(in.world,normal,receiver==1u || receiver==4u);
     var color = base * (globals.light.w * ambient_visibility + (1.0 - globals.light.w) * diffuse_rgb * visible);
     if hair_on {
         let view=normalize(globals.view_position.xyz-in.world);let h=normalize(light+view);

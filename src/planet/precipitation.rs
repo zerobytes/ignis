@@ -22,6 +22,15 @@ impl State {
 }
 
 impl World {
+    pub(crate) fn align_surface_shadow(&self, light: &mut crate::model::Light) {
+        if let Some(state) = &self.precipitation
+            && state.settings.event.surfaces.enabled
+            && let Some(patch) = &state.patch
+        {
+            patch.align_shadow(self.anchor, light);
+        }
+    }
+
     pub(crate) fn precipitation_environment(&self) -> Result<&super::environment::State> {
         self.environment
             .as_deref()
