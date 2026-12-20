@@ -64,7 +64,7 @@ struct ListStarts {
     card: u32,
     /// The template's card reach, as f32 bits.
     reach: u32,
-    pad: u32,
+    snow: u32,
 }
 #[derive(Clone, Copy, Pod, Zeroable)]
 #[repr(C)]
@@ -78,6 +78,7 @@ struct SelectParams {
     planes: [[f32; 4]; 6],
     eye: [f32; 4],
     lod: [f32; 4],
+    snow: [f32; 4],
 }
 /// One leaf geometry in the shared buffers and its copies' range.
 #[derive(Clone)]
@@ -121,6 +122,10 @@ pub(crate) struct State {
     reverse_card_pipeline: wgpu::RenderPipeline,
     shadow_pipeline: wgpu::RenderPipeline,
     card_shadow_pipeline: wgpu::RenderPipeline,
+    snow_pipeline: wgpu::RenderPipeline,
+    reverse_snow_pipeline: wgpu::RenderPipeline,
+    snow_shadow_pipeline: wgpu::RenderPipeline,
+    loaded: bool,
     select_pipeline: wgpu::ComputePipeline,
     layout: wgpu::BindGroupLayout,
     select_layout: wgpu::BindGroupLayout,
@@ -372,6 +377,10 @@ impl State {
         };
         let storage_usage = wgpu::BufferUsages::STORAGE;
         Self {
+            snow_pipeline: pipeline("vs_crown_pillow", "fs_crown_pillow", false, false),
+            reverse_snow_pipeline: pipeline("vs_crown_pillow", "fs_crown_pillow", true, false),
+            snow_shadow_pipeline: pipeline("vs_crown_pillow_shadow", "fs_shadow", false, true),
+            loaded: false,
             pipeline: pipeline("vs_plant_foliage", "fs_main", false, false),
             reverse_pipeline: pipeline("vs_plant_foliage", "fs_main", true, false),
             card_pipeline: pipeline(
@@ -487,11 +496,13 @@ impl State {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         material: u32,
+        depth: f32,
         view_projection: glam::Mat4,
         eye: glam::Vec3,
         focal_px: f32,
         air_density: f32,
     ) {
+        self.loaded = depth > 0.;
         let plants: Vec<Plant> = self
             .near
             .iter()
@@ -544,19 +555,21 @@ impl State {
                 bytemuck::bytes_of(&SelectParams {
                     planes,
                     eye: [eye.x, eye.y, eye.z, focal_px],
+                    snow: [depth, 0., 0., 0.],
                     lod: [geometry_px, cull, air_density, thin_px],
                 }),
             );
         }
         self.stats.geometry_px = GEOMETRY_PX;
         // Every frame starts its lists empty.
-        let mut args = vec![0u32; self.templates.len() * 2 * ARGS_WORDS];
+        let mut args = vec![0u32; self.templates.len() * 3 * ARGS_WORDS];
         for (t, template) in self.templates.iter().enumerate() {
-            let g = t * 2 * ARGS_WORDS;
+            let g = t * 3 * ARGS_WORDS;
             args[g] = template.indices.end - template.indices.start;
             args[g + 2] = template.indices.start;
             args[g + 3] = template.base_vertex as u32;
             args[g + ARGS_WORDS] = 12;
+            args[g + 2 * ARGS_WORDS] = 8 * 4 * 6;
         }
         for lists in [&self.camera, &self.shadow] {
             if !args.is_empty() {
@@ -572,6 +585,7 @@ impl State {
             .max(ENTRY_BYTES)
             / ENTRY_BYTES;
         let mut jobs = vec![];
+        let mut pillows = vec![0u32; self.templates.len()];
         let mut copies = vec![0u32; self.templates.len()];
         for (k, p) in self.near.iter().enumerate() {
             for &t in &self.pack_templates[p.pack[0] as usize] {
@@ -582,6 +596,7 @@ impl State {
                     count: r.end - r.start,
                     kind: t as u32,
                 });
+                pillows[t] += (r.end - r.start).div_ceil(16);
                 copies[t] += r.end - r.start;
             }
         }
@@ -602,9 +617,9 @@ impl State {
                 geometry: next,
                 card: next + c,
                 reach: t.reach.to_bits(),
-                pad: 0,
+                snow: next + 2 * c,
             });
-            next += 2 * c;
+            next += 2 * c + pillows[starts.len() - 1].next_multiple_of(alignment);
         }
         self.stats.copies = copies.iter().map(|c| *c as usize).sum();
         self.job_count = jobs.len() as u32;
@@ -638,7 +653,7 @@ impl State {
             wgpu::BufferUsages::STORAGE,
             bytemuck::cast_slice(&starts),
         );
-        let args_bytes = (self.templates.len() * 2 * ARGS_WORDS * 4) as u64;
+        let args_bytes = (self.templates.len() * 3 * ARGS_WORDS * 4) as u64;
         for lists in [&mut self.camera, &mut self.shadow] {
             if words > lists.list.size() {
                 lists.list = buffer(
@@ -800,8 +815,11 @@ impl State {
                 placements.extend(f.placements.iter());
                 // Each leaf copy rides its insertion, including both cards.
                 for placement in f.placements.iter() {
-                    let binding=p.rig.as_ref().map_or(0, |tree|tree.bind(glam::Vec3::from_slice(placement)));
-                    template_of.extend([t,binding]);
+                    let binding = p
+                        .rig
+                        .as_ref()
+                        .map_or(0, |tree| tree.bind(glam::Vec3::from_slice(placement)));
+                    template_of.extend([t, binding]);
                 }
                 let e = f.card.extent;
                 cards.push(CardInfo {
@@ -963,21 +981,21 @@ impl State {
         lists: &'a Lists,
         geometry: &'a wgpu::RenderPipeline,
         card: &'a wgpu::RenderPipeline,
+        snow: &'a wgpu::RenderPipeline,
     ) {
         let Some(bind) = &lists.draw else {
             return;
         };
         pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
-        for (pipeline, kind) in [(geometry, 0), (card, 1)] {
+        for (pipeline, kind) in [(geometry, 0), (card, 1), (snow, 2)] {
+            if kind == 2 && !self.loaded {
+                continue;
+            }
             pass.set_pipeline(pipeline);
             for (t, starts) in self.list_starts.iter().enumerate() {
-                let start = if kind == 0 {
-                    starts.geometry
-                } else {
-                    starts.card
-                };
+                let start = [starts.geometry, starts.card, starts.snow][kind];
                 pass.set_bind_group(1, bind, &[start * ENTRY_BYTES]);
-                let offset = ((t * 2 + kind) * ARGS_WORDS * 4) as u64;
+                let offset = ((t * 3 + kind) * ARGS_WORDS * 4) as u64;
                 if kind == 0 {
                     pass.draw_indexed_indirect(&lists.args, offset);
                 } else {
@@ -1003,9 +1021,16 @@ impl State {
                 &self.camera,
                 &self.reverse_pipeline,
                 &self.reverse_card_pipeline,
+                &self.reverse_snow_pipeline,
             );
         } else {
-            self.draws(pass, &self.camera, &self.pipeline, &self.card_pipeline);
+            self.draws(
+                pass,
+                &self.camera,
+                &self.pipeline,
+                &self.card_pipeline,
+                &self.snow_pipeline,
+            );
         }
     }
 
@@ -1019,6 +1044,7 @@ impl State {
             &self.shadow,
             &self.shadow_pipeline,
             &self.card_shadow_pipeline,
+            &self.snow_shadow_pipeline,
         );
     }
 }

@@ -2008,6 +2008,7 @@ impl Renderer {
                 &self.device,
                 &self.queue,
                 foliage_material,
+                scene.meshes.water_film.as_ref().map_or(0., |film| film.crown[3]),
                 plain_vp,
                 Vec3::from(camera.position),
                 height as f32 / (2. * (camera.fov_degrees.to_radians() * 0.5).tan()),

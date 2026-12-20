@@ -150,3 +150,73 @@ struct FoliageCardShadow {
     if in.image_share>0.0 && plant_image_pixel(in.clip.xy,in.image_share) {discard;}
     if textureSampleLevel(foliage_card_image,foliage_card_sampler,in.uv,in.layer,0.0).a<0.5 {discard;}
 }
+
+// A retained drift bridges neighbouring shoots. Anchor it in the deformed
+// beam frame but keep its upper surface aligned with local gravity.
+fn crown_pillow(c:FoliageCopy,vertex:u32)->VertexOut {
+    let i=c.instance;
+    let local=foliage_local(c,vec3<f32>(0.46,0.,0.));
+    let posed=beam_vertex(i,local,c.beam,c.code);
+    let up=globals.crown.xyz;
+    let tangent=mat3x3<f32>(i.x.xyz,i.y.xyz,i.z.xyz)*beam_rotate(posed.rotation,foliage_rotate(c.placed.rotation,vec3<f32>(1.,0.,0.)));
+    var side=cross(up,tangent);
+    if dot(side,side)<0.00001 {side=cross(up,select(vec3<f32>(1.,0.,0.),vec3<f32>(0.,0.,1.),abs(up.x)>0.8));}
+    side=normalize(side);
+    let basis=mat3x3<f32>(cross(side,up),up,side);
+    let cell=vertex/6u;
+    let uv=(vec2<f32>(f32(cell%8u),f32(cell/8u))+FOLIAGE_CORNERS[vertex%6u])/vec2<f32>(8.,4.);
+    let a=6.2831853*uv.x;
+    let b=3.14159265*(uv.y-0.5);
+    let h=c.placement*747796405u+2891336453u;
+    let seed=f32(h>>16u)/65536.;
+    let exposure=foliage_light(local,i.material);
+    let growth=sqrt(clamp(globals.crown.w/0.028,0.,1.))*smoothstep(0.,0.16+0.55*seed,globals.film_origin.w);
+    let span=clamp(length(tangent)*c.placed.position_scale.w*2.15,0.29,0.55);
+    let radii=vec3<f32>(span,0.05+globals.crown.w*2.95,span*(0.57+0.21*seed));
+    let q=vec3<f32>(cos(a)*cos(b),sin(b),sin(a)*cos(b));
+    let scallop=1.+0.12*cos(3.*a+seed*6.)*cos(b);
+    let size=c.scale*growth*(0.83+0.47*seed)*mix(0.72,1.,exposure);
+    // Roll the exposed rim down around the shoot. The underside stays
+    // shallow where the needles carry the drift.
+    let edge=dot(q.xz,q.xz);
+    let lip=edge*(0.18+0.26*q.x+0.7*(scallop-1.));
+    let dome=vec3<f32>(q.x*scallop,q.y*select(0.56,1.,q.y>0.)-lip,q.z*scallop);
+    var out:VertexOut;
+    if u32(materials.items[i.material].detail_domain.w)!=3u {return out;}
+    out.world=posed.world+size*(up*radii.y*0.63+basis*(dome*radii));
+    out.clip=globals.view_projection*vec4<f32>(out.world,1.);
+    out.normal=normalize(basis*(q/radii+vec3<f32>(edge*0.85,0.,0.)));
+    out.color=globals.snow_color.xyz*mix(vec3<f32>(0.55,0.65,0.78),vec3<f32>(1.),smoothstep(-0.7,0.6,q.y))*mix(0.78,1.,exposure);
+    out.rest=local;
+    out.material=0u;
+    out.image_share=c.image_share;
+    return out;
+}
+@vertex fn vs_crown_pillow(@builtin(vertex_index) vertex:u32,@builtin(instance_index) instance:u32)->VertexOut {
+    return crown_pillow(foliage_copy(instance),vertex);
+}
+@vertex fn vs_crown_pillow_shadow(@builtin(vertex_index) vertex:u32,@builtin(instance_index) instance:u32)->ShadowOut {
+    let c=foliage_copy(instance);
+    let v=crown_pillow(c,vertex);
+    var out:ShadowOut;
+    out.clip=globals.shadow_projection*vec4<f32>(v.world,1.);
+    out.rest=v.rest;
+    out.material=v.material;
+    out.image_share=c.shadow_share;
+    return out;
+}
+
+// Short-range scattering inside snow softens the needle shadows. Keep
+// directional contrast and the scene air path at the cluster boundary.
+@fragment fn fs_crown_pillow(in:VertexOut)->@location(0) vec4<f32> {
+    let n=normalize(in.normal);
+    let sky=smoothstep(-0.85,0.65,dot(n,globals.crown.xyz));
+    let direct=max(0.,dot(n,-normalize(globals.light.xyz)));
+    let sun=visibility(in.world+n*0.008);
+    let fill=mix(0.31,0.68,sky);
+    let light=mix(fill,1.,globals.light.w)+(1.-globals.light.w)*(1.-fill)*sun*direct;
+    let color=atmosphere_surface(in.color*light,in.world);
+    if in.image_share>0. && plant_image_pixel(in.clip.xy,in.image_share) {discard;}
+    if outside_horizon(in.world) {discard;}
+    return vec4<f32>(color,1.);
+}

@@ -367,7 +367,14 @@ cover. Dividing by that area gives the same depth as the full crown column.
 The renderer sends that depth and local up once per frame. Detailed branch
 vertices raise the upper surface after wind and contact, with less relief
 on steep sides and inside the crown. The shadow uses the same displacement.
-Needles and distant plant images retain material coverage only.
+For instanced foliage, one stable support per group of sixteen shoot
+placements can carry a rounded drift. Both crossed cards and detailed
+shoots use the same supports, posed by the branch rig. The drift grows
+with retained crown depth and coverage, and shrinks during thaw. A matching
+silhouette is drawn into the shadow map. These are visual clusters spanning
+several shoots, not additional water stores or a per-needle simulation.
+Between 34 and 54 metres the clusters shrink into the underlying material
+coverage. Distant plant images retain material coverage only.
 
 Use **Relevo máximo nos galhos** (`branch_relief_mm`, 0–100 mm) to limit
 the silhouette change. Zero keeps colour coverage. Changing this limit
