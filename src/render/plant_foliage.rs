@@ -41,56 +41,6 @@ struct Vertex {
     position: [f32; 4],
     normal: [f32; 4],
 }
-// Both snow LODs address the same unit sphere. The coarse indices skip
-// every other ring and meridian. Each pole is a single shared vertex.
-fn snow_mesh(vertices: &mut Vec<Vertex>, indices: &mut Vec<u32>) -> [std::ops::Range<u32>; 2] {
-    const SIDES: u32 = 16;
-    const BANDS: u32 = 10;
-    let base = vertices.len() as u32;
-    for row in 0..=BANDS {
-        let lat = std::f32::consts::PI * (row as f32 / BANDS as f32 - 0.5);
-        let (y, r) = lat.sin_cos();
-        let pole = row == 0 || row == BANDS;
-        for col in 0..if pole { 1 } else { SIDES } {
-            let (z, x) = (std::f32::consts::TAU * col as f32 / SIDES as f32).sin_cos();
-            let q = if pole {
-                [0., y, 0., 0.]
-            } else {
-                [r * x, y, r * z, 0.]
-            };
-            vertices.push(Vertex {
-                position: q,
-                normal: q,
-            });
-        }
-    }
-    let index = |row: u32, col: u32| {
-        base + if row == 0 {
-            0
-        } else {
-            1 + (row - 1) * SIDES + if row == BANDS { 0 } else { col % SIDES }
-        }
-    };
-    [1u32, 2].map(|step| {
-        let first = indices.len() as u32;
-        for row in (0..BANDS).step_by(step as usize) {
-            for col in (0..SIDES).step_by(step as usize) {
-                let a = index(row, col);
-                let b = index(row, col + step);
-                let c = index(row + step, col);
-                let d = index(row + step, col + step);
-                if row > 0 {
-                    indices.extend([a, b, c]);
-                }
-                if row + step < BANDS {
-                    indices.extend([b, d, c]);
-                }
-            }
-        }
-        first..indices.len() as u32
-    })
-}
-
 #[derive(Clone, Copy, PartialEq, Pod, Zeroable)]
 #[repr(C)]
 struct Plant {
@@ -136,6 +86,7 @@ struct SelectParams {
 struct Template {
     indices: std::ops::Range<u32>,
     base_vertex: i32,
+    snow_ranges: [std::ops::Range<u32>; 2],
     placements: std::ops::Range<u32>,
     /// Its card serves copies up to this many times the geometry length.
     reach: f32,
@@ -155,6 +106,7 @@ pub(crate) struct Stats {
     pub packages: usize,
     pub templates: usize,
     pub template_triangles: usize,
+    pub deposit_triangles: [usize; 2],
     pub placements: usize,
     pub buffer_bytes: u64,
     pub card_bytes: u64,
@@ -205,7 +157,6 @@ pub(crate) struct State {
     widest_job: u32,
     /// Per template: its geometry and card lists' first entry.
     list_starts: Vec<ListStarts>,
-    snow_ranges: [std::ops::Range<u32>; 2],
     /// Entries one list may hold: the largest template's copies this frame.
     list_span: u32,
     pub stats: Stats,
@@ -429,9 +380,14 @@ impl State {
         };
         let storage_usage = wgpu::BufferUsages::STORAGE;
         Self {
-            snow_pipeline: pipeline("vs_crown_pillow", "fs_crown_pillow", false, false),
-            reverse_snow_pipeline: pipeline("vs_crown_pillow", "fs_crown_pillow", true, false),
-            snow_shadow_pipeline: pipeline("vs_crown_pillow_shadow", "fs_shadow", false, true),
+            snow_pipeline: pipeline("vs_crown_deposit", "fs_crown_deposit", false, false),
+            reverse_snow_pipeline: pipeline("vs_crown_deposit", "fs_crown_deposit", true, false),
+            snow_shadow_pipeline: pipeline(
+                "vs_crown_deposit_shadow",
+                "fs_crown_deposit_shadow",
+                false,
+                true,
+            ),
             loaded: false,
             pipeline: pipeline("vs_plant_foliage", "fs_main", false, false),
             reverse_pipeline: pipeline("vs_plant_foliage", "fs_main", true, false),
@@ -495,7 +451,6 @@ impl State {
             job_count: 0,
             widest_job: 0,
             list_starts: vec![],
-            snow_ranges: [0..0, 0..0],
             list_span: 0,
             stats: Stats::default(),
         }
@@ -622,7 +577,7 @@ impl State {
             args[g + 2] = template.indices.start;
             args[g + 3] = template.base_vertex as u32;
             args[g + ARGS_WORDS] = 12;
-            for (lod, range) in self.snow_ranges.iter().enumerate() {
+            for (lod, range) in template.snow_ranges.iter().enumerate() {
                 let draw = g + (2 + lod) * ARGS_WORDS;
                 args[draw] = range.end - range.start;
                 args[draw + 2] = range.start;
@@ -642,7 +597,7 @@ impl State {
             .max(ENTRY_BYTES)
             / ENTRY_BYTES;
         let mut jobs = vec![];
-        let mut pillows = vec![0u32; self.templates.len()];
+        let mut receivers = vec![0u32; self.templates.len()];
         let mut copies = vec![0u32; self.templates.len()];
         for (k, p) in self.near.iter().enumerate() {
             for &t in &self.pack_templates[p.pack[0] as usize] {
@@ -653,7 +608,7 @@ impl State {
                     count: r.end - r.start,
                     kind: t as u32,
                 });
-                pillows[t] += (r.end - r.start).div_ceil(16);
+                receivers[t] += 1;
                 copies[t] += r.end - r.start;
             }
         }
@@ -662,15 +617,14 @@ impl State {
         let span = copies
             .iter()
             .copied()
-            .chain(pillows.iter().map(|n| 2 * n))
             .max()
             .unwrap_or(0)
             .div_ceil(alignment)
             * alignment;
         let mut starts = vec![];
         let mut next = 0;
-        for ((c, t), count) in copies.iter().zip(&self.templates).zip(pillows) {
-            let near = (2 * count).next_multiple_of(alignment);
+        for ((c, t), count) in copies.iter().zip(&self.templates).zip(receivers) {
+            let near = count.next_multiple_of(alignment);
             let c = c.div_ceil(alignment) * alignment;
             starts.push(ListStarts {
                 geometry: next,
@@ -679,7 +633,7 @@ impl State {
                 snow: next + 2 * c,
                 coarse_snow: next + 2 * c + near,
             });
-            next += 2 * c + near + count.next_multiple_of(alignment);
+            next += 2 * c + 2 * near;
         }
         self.stats.copies = copies.iter().map(|c| *c as usize).sum();
         self.job_count = jobs.len() as u32;
@@ -840,7 +794,6 @@ impl State {
         self.materials.clear();
         let mut vertices: Vec<Vertex> = vec![];
         let mut indices: Vec<u32> = vec![];
-        self.snow_ranges = snow_mesh(&mut vertices, &mut indices);
         let mut placements: Vec<[f32; 8]> = vec![];
         let mut template_of: Vec<u32> = vec![];
         let mut cards: Vec<CardInfo> = vec![];
@@ -849,6 +802,18 @@ impl State {
             packages: packs.len(),
             ..Default::default()
         };
+        // Reserve space for all authored leaves first. One isolated grid
+        // cell needs at most ten vertices and sixteen triangles.
+        let mut available_vertices = device.limits().max_storage_buffer_binding_size as usize
+            / std::mem::size_of::<Vertex>();
+        let mut available_indices = device.limits().max_buffer_size as usize / 4;
+        for pack in packs {
+            for leaf in &pack.foliage {
+                let geo = &pack.assets[leaf.asset].geometry;
+                available_vertices = available_vertices.saturating_sub(geo.positions.len());
+                available_indices = available_indices.saturating_sub(geo.triangles.len() * 3);
+            }
+        }
         for p in packs {
             let mut list = vec![];
             for f in &p.foliage {
@@ -875,12 +840,14 @@ impl State {
                 let start = placements.len() as u32;
                 placements.extend(f.placements.iter());
                 // Each leaf copy rides its insertion, including both cards.
+                let mut bindings = Vec::with_capacity(f.placements.len());
                 for placement in f.placements.iter() {
                     let binding = p
                         .rig
                         .as_ref()
                         .map_or(0, |tree| tree.bind(glam::Vec3::from_slice(placement)));
                     template_of.extend([t, binding]);
+                    bindings.push(binding);
                 }
                 let e = f.card.extent;
                 cards.push(CardInfo {
@@ -889,8 +856,38 @@ impl State {
                 });
                 images.push(&f.card);
                 list.push(self.templates.len());
+                let leaf_indices = first..indices.len() as u32;
+                let snow_ranges = [0.20, 0.38].map(|cell| {
+                    if p.materials[a.material].rain_receiver()
+                        != crate::materials::wet::Receiver::Leaf
+                    {
+                        return 0..0;
+                    }
+                    let budget = (available_vertices / 10).min(available_indices / 48);
+                    let patch = crate::botany::canopy_deposit::bake(
+                        p.rig.as_deref(),
+                        &f.placements,
+                        &bindings,
+                        cell,
+                        budget,
+                    );
+                    available_vertices -= patch.samples.len();
+                    available_indices -= patch.indices.len();
+                    let base = vertices.len() as u32;
+                    let offset = indices.len() as u32;
+                    vertices.extend(patch.samples.into_iter().map(|v| Vertex {
+                        position: v.base.extend(v.relief).to_array(),
+                        normal: v.normal.extend(f32::from_bits(v.code)).to_array(),
+                    }));
+                    indices.extend(patch.indices.into_iter().map(|i| base + i));
+                    offset..indices.len() as u32
+                });
+                for (total, range) in stats.deposit_triangles.iter_mut().zip(&snow_ranges) {
+                    *total += range.len() / 3;
+                }
                 self.templates.push(Template {
-                    indices: first..indices.len() as u32,
+                    indices: leaf_indices,
+                    snow_ranges,
                     base_vertex,
                     placements: start..placements.len() as u32,
                     reach: f.card.reach,

@@ -380,20 +380,25 @@ cover. Dividing by that area gives the same depth as the full crown column.
 The renderer sends that depth and local up once per frame. Detailed branch
 vertices raise the upper surface after wind and contact, with less relief
 on steep sides and inside the crown. The shadow uses the same displacement.
-For instanced foliage, one stable support per group of sixteen shoot
-placements can carry a rounded drift. Both crossed cards and detailed
-shoots use the same supports, posed by the branch rig. The drift grows
-with retained crown depth and coverage, and shrinks during thaw. A matching
-silhouette is drawn into the shadow map. These are visual clusters spanning
-several shoots, not additional water stores or a per-needle simulation.
-All drifts instance a single indexed sphere with 146 vertices. The branch
-frame, scale and curvature vary per placement. Within 11 m, deeper snow
-can add a smaller overlapping lobe. It fades from 6 to 11 m. Between 11
-and 14 m each support switches to a 34-vertex subset of the same sphere,
-with a stable stagger to avoid changing the whole tree at once. Camera
-and shadow passes use the same distance and placement seed.
-Between 34 and 54 metres the clusters shrink into the underlying material
-coverage. Distant plant images retain material coverage only.
+Instanced foliage bakes a sparse receiver for each primary branch of a
+foliage template. Shoots contribute a distance-weighted footprint to
+nearby columns. Height bands separate overlapping shoots within a branch
+and provide a fallback for shoots without a branch binding.
+Three passes exchange excess relief between adjacent supported cells at
+a maximum target grade of 0.65. This is a bounded approximation inspired
+by Earthwork. The grid stores a relative shape, not a second inventory
+of water. It never transfers water between the ground and the canopy.
+
+Adjacent cells share their rim vertices. A rounded closed skin follows
+the branch frames in the camera and shadow passes. Instances share both
+levels of the receiver (20 cm cells within 15 m of the tree origin and
+38 cm cells farther out). The shape is baked when foliage packs upload.
+Changing weather scales the relief and exposes connected patches using
+rest coordinates, without rebuilding the mesh. From 34 to 54 m the
+geometry fades into the material coverage. That coverage also remains
+on distant images and when a receiver exceeds the shared buffer budget.
+The capture report lists both template triangle totals under
+`plant_foliage.deposit_triangles`.
 
 Use **Relevo máximo nos galhos** (`branch_relief_mm`, 0–100 mm) to limit
 the silhouette change. Zero keeps colour coverage. Changing this limit

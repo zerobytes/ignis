@@ -32,6 +32,20 @@ fn select_rotate(q:vec4<f32>,v:vec3<f32>)->vec3<f32> {let t=2.0*cross(q.xyz,v);r
     let placement=job.first+id.x;
     let plant=select_plants[job.plant];
     if select_params.lod.y<0.5 && bitcast<f32>(plant.material.z)>=1.0 {return;}
+    let t=select_templates[job.kind];
+    // One shared surface per plant/template. Frustum rejection of a single
+    // shoot must never discard the rest of the boughs.
+    if id.x==0u && select_params.snow.x>0. {
+        let distance_to_tree=distance(plant.position_scale.xyz,select_params.eye.xyz);
+        if distance_to_tree<54. {
+            let fine=distance_to_tree<15.;
+            let draw=4u*job.kind+select(3u,2u,fine);
+            let k=atomicAdd(&select_args[draw*5u+1u],1u);
+            let entry=(job.plant<<SELECT_PLACEMENT_BITS)|job.first;
+            let fade=1.-smoothstep(34.,54.,distance_to_tree);
+            select_list[select(t.coarse_snow,t.snow,fine)+k]=vec2<u32>(entry,bitcast<u32>(fade));
+        }
+    }
     let c=select_placements[placement];
     let s=plant.position_scale.w;
     let local=c.position_scale.xyz+select_rotate(c.rotation,vec3<f32>(0.5*c.position_scale.w,0.0,0.0));
@@ -48,25 +62,6 @@ fn select_rotate(q:vec4<f32>,v:vec3<f32>)->vec3<f32> {let t=2.0*cross(q.xyz,v);r
     }
     let d=max(distance(center,select_params.eye.xyz),0.01);
     let px=select_params.eye.w*length*exp(-select_params.lod.z*d)/d;
-    let t=select_templates[job.kind];
-    // One persistent support per sixteen shoots, independent of leaf LOD.
-    if select_params.snow.x>0. && d<54. {
-        let group_hash=((id.x>>4u)+job.first)*2654435769u;
-        if (id.x&15u)==(group_hash>>28u) {
-            // Stack only where both lobes resolve. Negative scale tags the
-            // smaller lobe, whose centre stays inside its parent while fading.
-            let fine=d<11.+3.*f32(group_hash&255u)/255.;
-            let draw=4u*job.kind+select(3u,2u,fine);
-            let fade=1.-smoothstep(34.,54.,d);
-            let stack=(1.-smoothstep(6.,11.,d))*smoothstep(0.003,0.019,select_params.snow.x);
-            let pair=stack>0. && (group_hash&3u)!=0u;
-            let k=atomicAdd(&select_args[draw*5u+1u],select(1u,2u,pair));
-            let start=select(t.coarse_snow,t.snow,fine)+k;
-            let entry=(job.plant<<SELECT_PLACEMENT_BITS)|placement;
-            select_list[start]=vec2<u32>(entry,bitcast<u32>(fade));
-            if pair {select_list[start+1u]=vec2<u32>(entry,bitcast<u32>(-stack));}
-        }
-    }
     let geometry=px>select_params.lod.x*bitcast<f32>(t.reach);
     // Small cards thin out: a nested, well-mixed share stays, each enlarged
     // by the inverse square root so the crown's coverage holds.

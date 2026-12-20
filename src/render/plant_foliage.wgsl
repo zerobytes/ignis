@@ -151,70 +151,58 @@ struct FoliageCardShadow {
     if textureSampleLevel(foliage_card_image,foliage_card_sampler,in.uv,in.layer,0.0).a<0.5 {discard;}
 }
 
-// A retained drift bridges neighbouring shoots. Anchor it in the deformed
-// beam frame but keep its upper surface aligned with local gravity.
-fn crown_pillow(c:FoliageCopy,vertex:u32)->VertexOut {
+// The canopy grid stores rest support, relief, smooth normal and beam
+// address. Both passes deform the same continuous surface after settling.
+fn crown_deposit(c:FoliageCopy,vertex:u32)->VertexOut {
     let i=c.instance;
-    let local=foliage_local(c,vec3<f32>(0.46,0.,0.));
-    let posed=beam_vertex(i,local,c.beam,c.code);
-    let up=globals.crown.xyz;
-    let tangent=mat3x3<f32>(i.x.xyz,i.y.xyz,i.z.xyz)*beam_rotate(posed.rotation,foliage_rotate(c.placed.rotation,vec3<f32>(1.,0.,0.)));
-    var side=cross(up,tangent);
-    if dot(side,side)<0.00001 {side=cross(up,select(vec3<f32>(1.,0.,0.),vec3<f32>(0.,0.,1.),abs(up.x)>0.8));}
-    side=normalize(side);
-    let basis=mat3x3<f32>(cross(side,up),up,side);
-    let q=foliage_vertices[vertex].position.xyz;
-    let h=c.placement*747796405u+2891336453u;
-    let seed=f32(h>>16u)/65536.;
-    let exposure=foliage_light(local,i.material);
-    let growth=sqrt(clamp(globals.crown.w/0.028,0.,1.))*smoothstep(0.,0.16+0.55*seed,globals.film_origin.w);
-    let span=clamp(length(tangent)*c.placed.position_scale.w*2.15,0.29,0.55);
-    let variation=f32(h&65535u)/65536.;
-    let thickness=0.078+globals.crown.w*2.85;
-    let parent=vec3<f32>(span,thickness,span*(0.55+0.23*seed));
-    let size=growth*(0.83+0.47*seed)*mix(0.72,1.,exposure);
-    var radii=parent;
-    var offset=vec3<f32>(0.,0.46*thickness,0.);
-    if c.scale<0. {
-        let direction=select(-1.,1.,(h&256u)!=0u);
-        offset+=parent*vec3<f32>(direction*(0.24+0.32*variation),0.54,0.62*seed-0.31);
-        radii*=vec3<f32>(0.47+0.23*seed,0.65+0.26*variation,0.74);
-    }
-    // A smooth overhang at the ends, with normals transformed by the
-    // inverse transpose of the same bend and nonuniform scale.
-    let bend=0.28+0.32*variation;
-    let slope=(variation-0.5)*0.55;
-    let dome=vec3<f32>(q.x,q.y-bend*q.x*q.x+slope*q.x,q.z);
-    let n=vec3<f32>(q.x+q.y*(2.*bend*q.x-slope),q.y,q.z);
+    let v=foliage_vertices[vertex];
     var out:VertexOut;
     if u32(materials.items[i.material].detail_domain.w)!=3u {return out;}
-    let shift=offset*select(abs(c.scale),1.,c.scale<0.);
-    out.world=posed.world+size*(basis*(shift+dome*radii*abs(c.scale)));
+    let growth=clamp(globals.crown.w/0.03,0.,1.8);
+    let local=v.position.xyz;
+    let posed=beam_vertex(i,local,c.beam,bitcast<u32>(v.normal.w));
+    let up=globals.crown.xyz;
+    let m=mat3x3<f32>(i.x.xyz,i.y.xyz,i.z.xyz);
+    out.world=posed.world+up*(v.position.w*growth*length(i.y.xyz));
     out.clip=globals.view_projection*vec4<f32>(out.world,1.);
-    out.normal=normalize(basis*(n/radii));
-    out.color=globals.snow_color.xyz*mix(vec3<f32>(0.55,0.65,0.78),vec3<f32>(1.),smoothstep(-0.7,0.6,q.y))*mix(0.78,1.,exposure);
+    out.normal=normalize(m*beam_rotate(posed.rotation,v.normal.xyz));
+    let sky=smoothstep(-0.8,0.65,dot(out.normal,up));
+    out.color=globals.snow_color.xyz*mix(vec3<f32>(0.55,0.65,0.78),vec3<f32>(1.),sky)*mix(0.78,1.,foliage_light(local,i.material));
     out.rest=local;
     out.material=0u;
-    out.image_share=c.image_share;
+    out.image_share=max(c.image_share,1.-c.scale);
     return out;
 }
-@vertex fn vs_crown_pillow(@builtin(vertex_index) vertex:u32,@builtin(instance_index) instance:u32)->VertexOut {
-    return crown_pillow(foliage_copy(instance),vertex);
+@vertex fn vs_crown_deposit(@builtin(vertex_index) vertex:u32,@builtin(instance_index) instance:u32)->VertexOut {
+    return crown_deposit(foliage_copy(instance),vertex);
 }
-@vertex fn vs_crown_pillow_shadow(@builtin(vertex_index) vertex:u32,@builtin(instance_index) instance:u32)->ShadowOut {
+@vertex fn vs_crown_deposit_shadow(@builtin(vertex_index) vertex:u32,@builtin(instance_index) instance:u32)->ShadowOut {
     let c=foliage_copy(instance);
-    let v=crown_pillow(c,vertex);
+    let v=crown_deposit(c,vertex);
     var out:ShadowOut;
     out.clip=globals.shadow_projection*vec4<f32>(v.world,1.);
     out.rest=v.rest;
     out.material=v.material;
-    out.image_share=c.shadow_share;
+    out.image_share=max(c.shadow_share,1.-c.scale);
     return out;
+}
+
+// Expose coherent patches during accumulation and thaw. The test lives
+// in the rest frame so it stays fixed to the shoot even in the shadow pass.
+fn drift_missing(rest:vec3<f32>)->bool {
+    let cover=globals.film_origin.w;
+    if cover>=0.999 {return false;}
+    let p=rest.xz+rest.y*vec2<f32>(0.47,0.21);
+    return cover<meadow_wave_noise(p*3.1);
+}
+@fragment fn fs_crown_deposit_shadow(in:ShadowOut) {
+    if drift_missing(in.rest) {discard;}
+    if in.image_share>0. && plant_image_pixel(in.clip.xy,in.image_share) {discard;}
 }
 
 // Short-range scattering inside snow softens the needle shadows. Keep
 // directional contrast and the scene air path at the cluster boundary.
-@fragment fn fs_crown_pillow(in:VertexOut)->@location(0) vec4<f32> {
+@fragment fn fs_crown_deposit(in:VertexOut)->@location(0) vec4<f32> {
     let n=normalize(in.normal);
     let sky=smoothstep(-0.85,0.65,dot(n,globals.crown.xyz));
     let direct=max(0.,dot(n,-normalize(globals.light.xyz)));
@@ -222,6 +210,7 @@ fn crown_pillow(c:FoliageCopy,vertex:u32)->VertexOut {
     let fill=mix(0.31,0.68,sky);
     let light=mix(fill,1.,globals.light.w)+(1.-globals.light.w)*(1.-fill)*sun*direct;
     let color=atmosphere_surface(in.color*light,in.world);
+    if drift_missing(in.rest) {discard;}
     if in.image_share>0. && plant_image_pixel(in.clip.xy,in.image_share) {discard;}
     if outside_horizon(in.world) {discard;}
     return vec4<f32>(color,1.);
