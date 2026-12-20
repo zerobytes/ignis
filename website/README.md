@@ -48,9 +48,11 @@ to seek before a clip finishes downloading.
   turn from the opening view. The last value of each fog row records
   the camera angle relative to that view, rounded to the nearest degree.
 - A 188 × 170 m bank surrounds five smaller banks with footprints from
-  9 × 11 to 15 × 17 m. The mean wind vector is (0.95, 0, 0.36) m/s with
-  an eight-second gust cycle and 0.19 m/s RMS turbulence. Readings sample
-  the air at the player. Fog has its own transport and decay.
+  9 × 11 to 15 × 17 m. The mean wind vector is (2.0, 0, 0.77) m/s with
+  a six-second gust cycle and 0.38 m/s RMS turbulence. The broad bank
+  uses a wind multiplier of 0.84 and turbulence of 0.28. The smaller banks
+  use 1.14 and 0.36 respectively, so wisps move across a steadier background.
+  Readings sample the air at the player. Fog has its own transport and decay.
 - Horizon values use the camera visibility counters and selected grass organ
   triangles in the native frame. These are per-frame counts, not benchmarks.
 

@@ -140,8 +140,8 @@ const studies = {
     system: ['Gases · Wind and sunlight', 'Gases · Vento e luz solar'],
     title: ['Sunbeams through the fog', 'Raios de sol na neblina'],
     story: [
-      'Keep an eye on the pine in the center. As the camera circles it, the sunbeams spread across the slope and fade from view. A light breeze carries five pockets of denser fog through a 188 × 170 m bank. Compare the four angles to see how the light changes in the same clearing.',
-      'Observe o pinheiro no centro. Enquanto a câmera dá uma volta ao redor dele, os raios de sol se abrem sobre a encosta e saem de vista. Uma brisa leva cinco bolsões mais densos por um campo de neblina de 188 × 170 m. Compare os quatro ângulos para ver como a luz muda na mesma clareira.',
+      'Watch the fog drift past the trunk. A breeze carries five pockets of denser fog through a 188 × 170 m bank. They respond more strongly to each gust than the surrounding haze. Follow the light through the branches as the camera circles the pine.',
+      'Observe a névoa passando pelo tronco. A brisa leva cinco bolsões mais densos por um campo de neblina de 188 × 170 m. Eles respondem mais às rajadas do que a névoa ao redor. Acompanhe a luz entre os galhos enquanto a câmera dá uma volta ao redor do pinheiro.',
     ],
     labels: [
       ['Air speed', 'Velocidade do ar', 'm/s'],
