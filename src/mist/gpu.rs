@@ -111,6 +111,8 @@ pub(crate) struct Mist {
     noise: Option<(bool, TextureView)>,
 }
 struct Pipelines {
+    filter_cloud: ComputePipeline,
+    filter_layout: BindGroupLayout,
     illuminate: ComputePipeline,
     solar_layout: BindGroupLayout,
     integrate: ComputePipeline,
@@ -121,6 +123,9 @@ struct Pipelines {
     output: BindGroupLayout,
 }
 struct Targets {
+    filtered: Option<Texture>,
+    filter_groups: Vec<BindGroup>,
+    filter_dirty: bool,
     wake: Texture,
     wake_tick: Option<u64>,
     shadow: TextureView,
@@ -219,6 +224,23 @@ impl Pipelines {
             view_dimension: TextureViewDimension::D3,
             multisampled: false,
         };
+        let filter_layout = layout(
+            "mist optical filter",
+            ShaderStages::COMPUTE,
+            &[
+                (0, uniform),
+                (11, sampled_3d),
+                (12, linear),
+                (
+                    17,
+                    BindingType::StorageTexture {
+                        access: StorageTextureAccess::WriteOnly,
+                        format: TextureFormat::Rgba8Unorm,
+                        view_dimension: TextureViewDimension::D3,
+                    },
+                ),
+            ],
+        );
         let wake_input = BindingType::Texture {
             sample_type: TextureSampleType::Float { filterable: true },
             view_dimension: TextureViewDimension::D2,
@@ -236,6 +258,7 @@ impl Pipelines {
                 (8, layers),
                 (18, wake_input),
                 (11, sampled_3d),
+                (19, sampled_3d),
                 (12, linear),
                 (
                     17,
@@ -258,6 +281,7 @@ impl Pipelines {
                 (7, layers),
                 (8, layers),
                 (11, sampled_3d),
+                (19, sampled_3d),
                 (12, linear),
                 (
                     13,
@@ -315,6 +339,17 @@ impl Pipelines {
                 },
             )
         };
+        let filter_cloud = pipelines::compute(
+            device,
+            &ComputePipelineDescriptor {
+                label: Some("mist optical filter"),
+                layout: Some(&pipe(&filter_layout)),
+                module: &shader,
+                entry_point: Some("filter_cloud"),
+                compilation_options: Default::default(),
+                cache: None,
+            },
+        );
         let advance = pipelines::compute(
             device,
             &ComputePipelineDescriptor {
@@ -377,6 +412,8 @@ impl Pipelines {
             },
         );
         Self {
+            filter_cloud,
+            filter_layout,
             integrate,
             illuminate,
             solar_layout,
@@ -435,7 +472,9 @@ impl Pipelines {
             min_filter: FilterMode::Linear,
             ..Default::default()
         });
-        let entry = |binding, resource| BindGroupEntry { binding, resource };
+        fn entry(binding: u32, resource: BindingResource<'_>) -> BindGroupEntry<'_> {
+            BindGroupEntry { binding, resource }
+        }
         let side = if count == 0 { 1 } else { N as u32 };
         // A zoom can change frame pacing and therefore the view resolution.
         // Keep the wind history, terrain and sunlight independent of that grid.
@@ -493,8 +532,55 @@ impl Pipelines {
             address_mode_w: AddressMode::Repeat,
             mag_filter: FilterMode::Linear,
             min_filter: FilterMode::Linear,
+            mipmap_filter: FilterMode::Linear,
             ..Default::default()
         });
+        // Filter the nonlinear optical response, not the raw noise. Averages
+        // taken before thresholding would erase the cores of distant clouds.
+        let side = super::clouds::SIDE;
+        let levels = side.ilog2() + 1;
+        let cached = previous.and_then(|t| t.filtered.as_ref());
+        let filtered = noise.0.then(|| {
+            cached.cloned().unwrap_or_else(|| {
+                d.create_texture(&TextureDescriptor {
+                    label: Some("mist optical coverage"),
+                    size: Extent3d {
+                        width: side,
+                        height: side,
+                        depth_or_array_layers: side,
+                    },
+                    mip_level_count: levels,
+                    sample_count: 1,
+                    dimension: TextureDimension::D3,
+                    format: TextureFormat::Rgba8Unorm,
+                    usage: TextureUsages::STORAGE_BINDING | TextureUsages::TEXTURE_BINDING,
+                    view_formats: &[],
+                })
+            })
+        });
+        let mut filter_groups = Vec::new();
+        let mut coverage = noise.1.clone();
+        if let Some(texture) = &filtered {
+            for level in 0..levels {
+                let output = texture.create_view(&TextureViewDescriptor {
+                    base_mip_level: level,
+                    mip_level_count: Some(1),
+                    ..Default::default()
+                });
+                filter_groups.push(d.create_bind_group(&BindGroupDescriptor {
+                    label: Some("mist coverage level"),
+                    layout: &self.filter_layout,
+                    entries: &[
+                        entry(0, params.as_entire_binding()),
+                        entry(11, BindingResource::TextureView(&coverage)),
+                        entry(12, BindingResource::Sampler(&wrap)),
+                        entry(17, BindingResource::TextureView(&output)),
+                    ],
+                }));
+                coverage = output;
+            }
+            coverage = texture.create_view(&Default::default());
+        }
         let compare = d.create_sampler(&SamplerDescriptor {
             mag_filter: FilterMode::Linear,
             min_filter: FilterMode::Linear,
@@ -535,6 +621,7 @@ impl Pipelines {
                         entry(2, ground.as_entire_binding()),
                         entry(18, BindingResource::TextureView(&wake_view)),
                         entry(11, BindingResource::TextureView(&noise.1)),
+                        entry(19, BindingResource::TextureView(&coverage)),
                         entry(12, BindingResource::Sampler(&wrap)),
                         entry(8, BindingResource::TextureView(&history[index])),
                     ]);
@@ -571,6 +658,9 @@ impl Pipelines {
             ],
         });
         Targets {
+            filtered,
+            filter_groups,
+            filter_dirty: false,
             wake,
             wake_tick: None,
             shadow: shadow.clone(),
@@ -749,6 +839,7 @@ impl Mist {
         let reset = (edited && t.doc.as_ref().is_none_or(|p| !p.same_bank_layout(doc)))
             || t.revision != frame.revision
             || !t.environment.ptr_eq(&frame.environment);
+        t.filter_dirty = clouds && edited && t.doc.as_ref().is_none_or(|p| p.clouds != doc.clouds);
         if edited {
             t.doc = Some(doc.clone());
         }
@@ -896,7 +987,8 @@ impl Mist {
             }
         }
         let data: [V; UNIFORMS] = [
-            eye.extend(doc.distance_m).to_array(),
+            eye.extend(2. * (right.length() / dims[0] as f32).max(up.length() / dims[1] as f32))
+                .to_array(),
             right.extend(width as f32).to_array(),
             up.extend(height as f32).to_array(),
             forward.extend(self.scratch.len() as f32).to_array(),
@@ -998,6 +1090,18 @@ impl Mist {
         let (Some(p), Some(t)) = (&self.pipeline, &self.targets) else {
             return;
         };
+        if t.filter_dirty {
+            for (i, group) in t.filter_groups.iter().enumerate() {
+                let mut pass = encoder.begin_compute_pass(&ComputePassDescriptor {
+                    label: Some("mist optical coverage"),
+                    timestamp_writes: None,
+                });
+                pass.set_pipeline(&p.filter_cloud);
+                pass.set_bind_group(0, group, &[]);
+                let groups = (super::clouds::SIDE >> i).div_ceil(4);
+                pass.dispatch_workgroups(groups, groups, groups);
+            }
+        }
         if t.step {
             let mut pass = encoder.begin_compute_pass(&ComputePassDescriptor {
                 label: Some("mist bank transport"),
@@ -1046,12 +1150,13 @@ impl Mist {
     }
     pub fn info(&self) -> serde_json::Value {
         serde_json::json!({"active":self.targets.is_some(),"quality":self.quality.map(|q|self.pacing.effective(q)),"requested_quality":self.quality,"target_fps":self.pacing.target,"zones":self.scratch.len(),"environment_samples":self.wet,
-        "froxel_grid":self.targets.as_ref().map(|t|t.dims),"passes":self.targets.as_ref().map_or(0, |t|2+u32::from(t.step)+u32::from(t.relight)),
+        "froxel_grid":self.targets.as_ref().map(|t|t.dims),"passes":self.targets.as_ref().map_or(0, |t|2+u32::from(t.step)+u32::from(t.relight)+u32::from(t.filter_dirty)*t.filter_groups.len() as u32),
+        "optical_mip_levels":self.targets.as_ref().map_or(0, |t|t.filter_groups.len()),
         "transported_banks":self.targets.as_ref().map_or(0,|t| t.count),
         "sun_grid":self.targets.as_ref().filter(|t|t.solar).map(|_|SOLAR),
         "cloud_texture":self.targets.as_ref().filter(|t|t.clouds).map(|_|super::clouds::SIDE),
         "transport_grid":self.targets.as_ref().filter(|t|t.count>0).map(|_|[N,N,3]),
         "body_wake":self.targets.as_ref().filter(|t|t.wake.width()>1).map(|t|t.wake.width()),
-        "gpu_bytes":self.targets.as_ref().map_or(0,|t|4*u64::from(t.wake.width()).pow(2)+t.params.size()+t.media.size()+t.ground.size()+2*t.surface.size()+if t.solar {8*SOLAR.iter().copied().map(u64::from).product::<u64>()}else{8}+if t.clouds {4*u64::from(super::clouds::SIDE).pow(3)}else{4}+8*t.dims.iter().copied().map(u64::from).product::<u64>())})
+        "gpu_bytes":self.targets.as_ref().map_or(0,|t|4*u64::from(t.wake.width()).pow(2)+t.params.size()+t.media.size()+t.ground.size()+2*t.surface.size()+if t.solar {8*SOLAR.iter().copied().map(u64::from).product::<u64>()}else{8}+if t.clouds {4*u64::from(super::clouds::SIDE).pow(3)}else{4}+(0..t.filter_groups.len()).map(|i|4*u64::from(super::clouds::SIDE >> i).pow(3)).sum::<u64>()+8*t.dims.iter().copied().map(u64::from).product::<u64>())})
     }
 }

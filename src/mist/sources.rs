@@ -55,6 +55,7 @@ impl Frame {
         grids: &[Grid],
         meshes: &meshes::Document,
         botany: &[crate::botany::Recipe],
+        entities: &[crate::model::Entity],
         eye: [f32; 3],
         forward: Vec3,
         planet: Option<&crate::planet::runtime::World>,
@@ -76,7 +77,9 @@ impl Frame {
         let previous = self.doc.as_ref();
         let edited = previous.is_none_or(|p| !Arc::ptr_eq(p, doc));
         if world_changed || (edited && previous.is_none_or(|p| !p.same_bank_layout(doc))) {
-            self.banks = Arc::new(transport::surfaces(doc, grids, planet, meshes, botany));
+            self.banks = Arc::new(transport::surfaces(
+                doc, grids, planet, meshes, botany, entities,
+            ));
             for (bounds, cells) in self
                 .floors
                 .iter_mut()

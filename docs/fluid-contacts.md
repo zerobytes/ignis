@@ -81,9 +81,14 @@ through its configured dense layer. There is no chemical reaction model.
   outside this approximation. Keep the region small for tabletop effects.
 * The local wake follows the first player in the shared wind frame, or the
   first available body. Its 12 m square, 128 × 128 field accumulates swept
-  tracks, edge buildup and decay at 20 Hz. A walker uses two foot tracks
-  estimated from the body's travel. The effect is optical, separate from
-  the simulation's column volume. No bone animation or GPU readback is needed.
+  paths, edge buildup and decay at 20 Hz. Each swept body pushes gas
+  sideways. The field carries concentration, height and a horizontal
+  displacement vector, with residual motion and wind drift. The shader
+  follows the displacement back through the bank while the trail recovers.
+  Body extents approximate contact. No bone animation or GPU readback is
+  needed. The effect is optical and separate from simulated column volume.
+  The [live preview](mist.md#live-preview) consumes this same field when
+  available or builds one from the same body samples and simulation clock.
 * Cloud shape and attenuation use the existing camera and sunlight passes.
   The density and velocity samples travel with the transport uploads.
   Gameplay reads the CPU field, independently of visibility and view quality.

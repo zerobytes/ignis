@@ -310,6 +310,10 @@ pub(super) fn show(
                 "Efeito oculto. Os ajustes desta sessão estão preservados.",
             );
         }
+        if !empty {
+            ui.checkbox(&mut doc.interactions, "Deslocar gás com os corpos");
+            hint(ui, "Cria correntes e rastros ao caminhar. Ajuste visual desta sessão.");
+        }
         ui.separator();
         ui.label(format!("Adicionar aqui   ·   {banks}/{MAX_BANKS} bancos"));
         ui.add_enabled_ui(banks < MAX_BANKS && doc.zones.len() < MAX_ZONES, |ui| {

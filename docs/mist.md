@@ -25,8 +25,12 @@ To edit a value, send the entire returned `document` with `set_live_mist`.
 The other fog presets are `dense_fog`, `forest_mist` and `water_mist`.
 An explicit `origin` is an XYZ point in wind-frame metres. The response
 reports the default origin and whether a session override is active.
-Editing physical gravity currents, their layer order or interaction settings
-requires the scene editor. A reset or reload clears the preview.
+In the preview, `document.interactions` controls visual displacement by
+nearby bodies. `wake_active` reports whether the engine has a wake field.
+Adding a first live bank enables this response, even in a scene without
+authored gas. Editing physical gravity currents, their layer order or
+gameplay contacts requires the scene editor. A reset or reload clears
+the preview.
 
 ## Authoring
 

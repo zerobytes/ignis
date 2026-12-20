@@ -1334,6 +1334,7 @@ pub struct Engine {
     plant_air: std::sync::Mutex<crate::planet::environment::PlantAirState>,
     weather_lighting: Option<crate::weather::Lighting>,
     live_mist: Option<std::sync::Arc<crate::mist::Document>>,
+    live_wake: Option<Box<crate::mist::interaction::PreviewWake>>,
     /// The planet anchor render placements are measured from.
     render_reference: std::sync::Mutex<Option<crate::planet::residency::Anchor>>,
 }
@@ -1388,6 +1389,7 @@ impl Engine {
             plant_air: Default::default(),
             weather_lighting: None,
             live_mist: None,
+            live_wake: None,
             render_reference: Default::default(),
         };
         for error in crate::massif::refresh_lods(&engine.scene, &mut engine.mesh_lods) {
@@ -1776,6 +1778,7 @@ impl Engine {
     pub fn reset(&mut self) {
         self.weather_lighting = None;
         self.live_mist = None;
+        self.live_wake = None;
         self.inspection_flight = None;
         self.particle_preview = None;
         self.planet_view = None;
@@ -1912,6 +1915,9 @@ impl Engine {
                 inspection_motion,
             );
             self.simulation.transport_planet_after_step();
+            if self.live_wake.is_some() && self.simulation.tick.is_multiple_of(3) {
+                self.advance_live_wake();
+            }
             self.controls
                 .observe_lifecycle(&self.simulation.actors, &self.simulation.vitality);
             self.consumed_population_inputs = self.population_inputs.len();

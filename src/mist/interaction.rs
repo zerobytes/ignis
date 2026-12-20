@@ -5,7 +5,7 @@ use crate::{
     fluids::{self, BodySample},
     wind::grid::Source,
 };
-use glam::{Vec2, Vec3, Vec3Swizzles};
+use glam::{Vec2, Vec3, Vec3Swizzles, Vec4, Vec4Swizzles};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, VecDeque};
 
@@ -403,9 +403,17 @@ impl Layer {
 }
 
 #[derive(Default)]
+pub(crate) struct PreviewWake {
+    pub bodies: Vec<BodySample>,
+    pub wake: Wake,
+    pub picture: Picture,
+}
+
+#[derive(Default)]
 pub(crate) struct Wake {
-    data: Vec<[f32; 2]>,
-    scratch: Vec<[f32; 2]>,
+    // Relative concentration, world height and horizontal displacement.
+    data: Vec<Vec4>,
+    scratch: Vec<Vec4>,
     origin: Vec2,
     last: BTreeMap<String, (Option<crate::identity::Reference>, Vec3)>,
 }
@@ -418,30 +426,38 @@ impl Wake {
             return;
         };
         let origin = ((focus.center.xz() / CELL).floor() - N as f32 * 0.5) * CELL;
-        self.data.resize(N * N, [0.; 2]);
-        self.scratch.resize(N * N, [0.; 2]);
+        self.data.resize(N * N, Vec4::ZERO);
+        self.scratch.resize(N * N, Vec4::ZERO);
         let air = wind
             .field
             .at_time(wind.time)
             .sample(focus.center.as_dvec3())
             .as_vec3()
             .xz();
-        let step = (origin - self.origin - air * 0.12 * STEP) / CELL;
-        let shift = step.floor().as_ivec2();
-        let frac = step - step.floor();
+        let shift = ((origin - self.origin) / CELL).round().as_ivec2();
+        let air_step = air * (0.12 * STEP / CELL);
         for i in 0..N * N {
-            let x = (i % N) as i32 + shift.x;
-            let y = (i / N) as i32 + shift.y;
-            self.scratch[i] = if x >= 0 && y >= 0 && x < N as i32 - 1 && y < N as i32 - 1 {
-                let j = y as usize * N + x as usize;
-                let at =
-                    |k: usize| self.data[k][0] + frac.x * (self.data[k + 1][0] - self.data[k][0]);
-                [
-                    0.947 * (at(j) * (1. - frac.y) + at(j + N) * frac.y),
-                    self.data[j][1],
-                ]
+            let at = glam::IVec2::new((i % N) as i32, (i / N) as i32) + shift;
+            let inside = |p: glam::IVec2, side: i32| p.min_element() >= 0 && p.max_element() < side;
+            let index = |p: glam::IVec2| p.y as usize * N + p.x as usize;
+            let drift = if inside(at, N as i32) {
+                self.data[index(at)].zw() * (STEP / CELL)
             } else {
-                [0.; 2]
+                Vec2::ZERO
+            };
+            let from = at.as_vec2() - air_step - drift;
+            let base = from.floor().as_ivec2();
+            self.scratch[i] = if inside(base, N as i32 - 1) {
+                let j = index(base);
+                let f = from - base.as_vec2();
+                let row = |k: usize| self.data[k].lerp(self.data[k + 1], f.x);
+                let mut v = row(j).lerp(row(j + N), f.y);
+                v.x *= 0.949;
+                v.z *= 0.91;
+                v.w *= 0.91;
+                v
+            } else {
+                Vec4::ZERO
             };
         }
         std::mem::swap(&mut self.data, &mut self.scratch);
@@ -456,23 +472,14 @@ impl Wake {
                 .map_or(p, |v| v.1);
             let speed = ((p - old).xz() / STEP - air * 0.12).length().min(10.);
             let motion = (p - old).xz();
-            let lateral = Vec2::new(-motion.y, motion.x).normalize_or(Vec2::X);
-            let track = if b.walker { 2 } else { 1 };
-            let r = if b.walker {
-                b.radius() * 0.51
-            } else {
-                b.radius()
-            }
-            .clamp(0.11, 3.);
-            let reach = r * 2.8 + CELL;
-            for leg in 0..track {
-                let offset = if b.walker {
-                    lateral * r * (if leg == 0 { -1. } else { 1. })
-                } else {
-                    Vec2::ZERO
-                };
-                let a = old.xz() + offset;
-                let end = p.xz() + offset;
+            let flow = (motion / STEP - air * 0.12).normalize_or_zero();
+            let lateral = Vec2::new(-flow.y, flow.x);
+            let moving = (speed / 4.).min(1.);
+            let r = (b.radius() * (1. + 0.48 * moving)).clamp(0.11, 3.);
+            let reach = r * 3. + CELL;
+            {
+                let a = old.xz();
+                let end = p.xz();
                 let lo = ((a.min(end) - reach - origin) / CELL)
                     .clamp(Vec2::ZERO, Vec2::splat(N as f32))
                     .as_uvec2();
@@ -485,18 +492,28 @@ impl Wake {
                         let pos = origin + (Vec2::new(x as f32, y as f32) + 0.5) * CELL;
                         let t = ((pos - a).dot(motion) / motion.length_squared().max(0.00001))
                             .clamp(0., 1.);
-                        let d = pos.distance(a + motion * t) / r;
-                        if d > 2.8 {
+                        let delta = (pos - a - motion * t) / r;
+                        let d = delta.length();
+                        if d > 3. {
                             continue;
                         }
                         let j = y as usize * N + x as usize;
-                        let core = (1.5 - d).clamp(0., 1.);
-                        let edge = (1. - (d - 1.8).abs()).max(0.);
-                        let strength = (0.26 + 0.12 * speed).min(1.);
+                        let core = (1.55 - d).clamp(0., 1.);
+                        let edge = (1. - (d - 1.65).abs()).max(0.);
+                        // Divert parcels to either side of the swept body.
+                        // The outside of each lobe turns back into the trail.
+                        let radial = delta.normalize_or_zero();
+                        let side = radial.dot(lateral);
+                        let bend = lateral * side + flow * (0.48 - 0.85 * side * side);
+                        let push = (bend + radial * 0.48) * (moving * (core + edge) * 0.29);
                         let v = &mut self.data[j];
-                        v[0] = (v[0] * (1. - 0.25 * core) + strength * (edge * 0.19 - core * 0.94))
+                        let displacement = (v.zw() + push).clamp_length_max(0.82);
+                        v.z = displacement.x;
+                        v.w = displacement.y;
+                        v.x = (v.x * (1. - 0.45 * core) + moving * edge * 0.29
+                            - core * (0.56 + 0.69 * moving))
                             .clamp(-1., 0.78);
-                        v[1] = b.foot() + b.half.y.min(0.62);
+                        v.y = b.foot() + b.half.y.min(0.74);
                     }
                 }
             }
@@ -510,8 +527,8 @@ impl Wake {
             *pixel = [
                 (v[0] * 127. + 128.).round() as u8,
                 ((v[1] - focus.center.y) * 16. + 128.).round() as u8,
-                0,
-                0,
+                (v.z * 127. + 128.).round() as u8,
+                (v.w * 127. + 128.).round() as u8,
             ];
         }
     }

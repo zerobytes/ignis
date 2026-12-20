@@ -28,6 +28,7 @@ struct Medium {
 @group(0) @binding(15) var transmission:texture_3d<f32>;
 @group(0) @binding(16) var last_transmission:texture_3d<f32>;
 @group(0) @binding(17) var light_field:texture_storage_3d<rgba8unorm,write>;
+@group(0) @binding(19) var cloud_coverage:texture_3d<f32>;
 
 fn hash(v:vec3i)->f32 {
     let q=bitcast<vec3u>(v);
@@ -259,9 +260,8 @@ fn advance(@builtin(global_invocation_id) id:vec3u) {
 }
 // Three correlated scales, with the same erosion in camera and sun rays.
 // Integer harmonics keep the 256-cell wind phase wrap seamless.
-fn cloud_shape(q:vec2f,y:f32)->vec2f {
+fn cloud_response(coord:vec3f)->vec2f {
     let c=u.clouds;
-    let coord=vec3f(q.x,y,q.y)/8.;
     let large=textureSampleLevel(cloud_lut,periodic,coord,0.);
     let warp=(large.rga-0.5)*0.083;
     let small=textureSampleLevel(cloud_lut,periodic,coord*2.+warp,0.);
@@ -278,6 +278,32 @@ fn cloud_shape(q:vec2f,y:f32)->vec2f {
     let weight=veil+(1.8+0.7*c.y)*cores+0.47*threads*(1.-cores);
     return vec2f(mix(1.,weight,u.options.x),edge);
 }
+// The first level uses the original periodic pattern. Each subsequent level
+// samples the centre of eight children, averaging *after* the density curve.
+// Bindings 11 and 17 here refer to the source and destination mip views.
+@compute @workgroup_size(4,4,4)
+fn filter_cloud(@builtin(global_invocation_id) id:vec3u) {
+    let n=textureDimensions(light_field);
+    if any(id>=n) {return;}
+    let coord=(vec3f(id)+0.5)/vec3f(n);
+    var value:vec4f;
+    if textureDimensions(cloud_lut,0).x==n.x {
+        let shape=cloud_response(coord);
+        value=vec4f(shape.x*0.25,shape.y,0.,1.);
+    }else{
+        value=textureSampleLevel(cloud_lut,periodic,coord,0.);
+    }
+    textureStore(light_field,id,value);
+}
+fn cloud_shape(q:vec2f,y:f32,footprint:f32)->vec2f {
+    let coord=vec3f(q.x,y,q.y)/8.;
+    let texels=footprint*(f32(textureDimensions(cloud_coverage,0).x)/8.);
+    if texels<=0.5 {return cloud_response(coord);}
+    let lod=log2(max(1.,texels*1.35));
+    let filtered=textureSampleLevel(cloud_coverage,periodic,coord,lod).rg*vec2f(4.,1.);
+    if texels>=1.25 {return filtered;}
+    return mix(cloud_response(coord),filtered,smoothstep(0.5,1.25,texels));
+}
 // Integral of the centred cubic B-spline. Convolving the column with
 // this kernel distributes even a sub-slice layer over adjacent samples.
 // Its translates sum to one, so moving a thin layer across slice centres
@@ -288,13 +314,17 @@ fn column_cdf(x:f32)->f32 {
     let tail=select(q*q*q*q/24.,0.5-a*(2./3.-a*a*(1./3.-a*0.125)),a<1.);
     return select(tail,1.-tail,x>=0.);
 }
+fn bank_at(uv:vec2f,slot:i32,blend:f32)->vec4f {
+    let current=textureSampleLevel(present_bank,linear_sampler,uv,slot,0.);
+    if blend>=1. {return current;}
+    return mix(textureSampleLevel(past,linear_sampler,uv,slot,0.),current,blend);
+}
 // Return extinction weight and relative scattering.
-fn transported(i:u32,p:vec3f,blend:f32,segment:vec3f)->vec2f{
+fn transported(i:u32,p:vec3f,blend:f32,segment:vec3f,width:f32)->vec2f{
     let slot=i32(zones[i].bank.x)-1;
-    let uv=(p.xz-zones[i].low.xz)/(zones[i].high.xz-zones[i].low.xz);
-    let a=textureSampleLevel(past,linear_sampler,uv,slot,0.);
-    let b=textureSampleLevel(present_bank,linear_sampler,uv,slot,0.);
-    let levels=mix(a,b,blend);
+    let extent=zones[i].high.xz-zones[i].low.xz;
+    let uv=(p.xz-zones[i].low.xz)/extent;
+    let levels=bank_at(uv,slot,blend);
     if zones[i].path[0].w<0. {
         // The footprint is the change in height over the actual ray step.
         // Account for terrain slope, including on grazing rays. Both history
@@ -332,7 +362,7 @@ fn transported(i:u32,p:vec3f,blend:f32,segment:vec3f)->vec2f{
             // The upper wisps lean downwind. Bound the tilt during gusts.
             let wind=zones[i].flow[13].xz;
             let tilt=wind*(0.70*max(v,0.)/(2.+length(wind)));
-            cloud=cloud_shape(rel-tilt+(crest.ga-0.5)*zones[i].detail.x,v*1.6);
+            cloud=cloud_shape(rel-tilt+(crest.ga-0.5)*zones[i].detail.x,v*1.6,width/opt.z);
             if u.options.z>0. {
                 // Estimate exposure on the light-facing slope using the same
                 // moving crest. Modulate scattering only, never extinction.
@@ -369,11 +399,27 @@ fn transported(i:u32,p:vec3f,blend:f32,segment:vec3f)->vec2f{
     let offset=(height-mid)*sign(step)/max(span,0.00001);
     let optics=zones[i].optics;
     let d=zones[i].detail;
-    let q=(p.xz+segment.xz*offset-zones[i].center.xz)/optics.z-d.zw;
+    let crossing=segment.xz*offset;
+    let q=(p.xz+crossing-zones[i].center.xz)/optics.z-d.zw;
+    // A thin bank may lie several metres from the slice midpoint. Match
+    // its transported density to the detail at the crossing. Only spread
+    // the taps when the projected spacing approaches an atlas cell.
+    let at=uv+crossing/extent;
+    let spacing=width/extent*vec2f(textureDimensions(present_bank,0));
+    var mass=levels.xyz;
+    if max(spacing.x,spacing.y)>0.5 {
+        let radius=min(width/extent*0.52,vec2f(1.)/vec2f(textureDimensions(present_bank,0)))
+            *smoothstep(vec2f(0.5),vec2f(1.1),spacing);
+        let other=vec2f(radius.x,-radius.y);
+        mass=0.25*(bank_at(at+radius,slot,blend).xyz+bank_at(at-radius,slot,blend).xyz
+                  +bank_at(at+other,slot,blend).xyz+bank_at(at-other,slot,blend).xyz);
+    }else if thin>0. {
+        mass=bank_at(at,slot,blend).xyz;
+    }
     var h=height;
     var modulation=1.;
     if u.options.x>=0. {
-        let detail=cloud_shape(q,(height-0.5)*thickness/optics.z);
+        let detail=cloud_shape(q,(height-0.5)*thickness/optics.z,width/optics.z);
         h-=clamp((detail.y-0.47)*0.70,-0.16,0.16)*optics.y;
         modulation=mix(1.,detail.x,optics.y);
     }else{
@@ -385,15 +431,28 @@ fn transported(i:u32,p:vec3f,blend:f32,segment:vec3f)->vec2f{
     let fade=smoothstep(0.,0.045,min(edge.x,edge.y));
     let profile=smoothstep(-0.16,0.,height)*(1.-smoothstep(0.68,1.08,h));
     let coverage=max(0.,hi-lo)/max(span,0.00001);
-    return vec2f(concentration(levels.xyz,h)*fade*mix(profile,coverage,thin)*modulation,1.);
+    return vec2f(concentration(mass,h)*fade*mix(profile,coverage,thin)*modulation,1.);
 }
-fn medium_at(p:vec3f,blend:f32,segment:vec3f)->vec4f{
+fn medium_at(point:vec3f,blend:f32,segment:vec3f,width:f32)->vec4f{
+    var p=point;
+    var wake_scale=1.;
+    if u.wake.w>0. {
+        let uv=(p.xz-u.wake.xy)/u.wake.w;
+        if all(uv>vec2f(0.)) && all(uv<vec2f(1.)) {
+            let w=textureSampleLevel(body_wake,linear_sampler,uv,0.)*255.-128.;
+            let edge=min(uv,vec2f(1.)-uv);
+            let weight=smoothstep(0.,0.09,min(edge.x,edge.y))*(1.-smoothstep(0.62,1.18,abs(p.y-u.wake.z-w.y/16.)));
+            // Backtrace the moving lobes as well as opening a low-pressure core.
+            p-=vec3f(w.z,0.,w.w)*(weight/127.);
+            wake_scale=max(0.025,1.+w.x*weight/127.);
+        }
+    }
     var total=vec4f(0.);
     if u.grid.w>0. {total=environmental(p);}
     for(var i=0u;i<u32(u.forward.w);i++){
         if zones[i].bank.x>0. {
             if any(p.xz<zones[i].low.xz) || any(p.xz>zones[i].high.xz) {continue;}
-            let bank=transported(i,p,blend,segment);
+            let bank=transported(i,p,blend,segment,width);
             if u32(zones[i].center.w)==1u {total*=1.-min(1.,bank.x);}
             total+=vec4f(zones[i].color.xyz*zones[i].optics.w*bank.y,1.)*(zones[i].color.w*bank.x);
             continue;
@@ -424,16 +483,7 @@ fn medium_at(p:vec3f,blend:f32,segment:vec3f)->vec4f{
             }
         }
     }
-    if u.wake.w>0. && total.w>0. {
-        let uv=(p.xz-u.wake.xy)/u.wake.w;
-        if all(uv>vec2f(0.)) && all(uv<vec2f(1.)) {
-            let w=textureSampleLevel(body_wake,linear_sampler,uv,0.).xy*255.-128.;
-            let edge=min(uv,vec2f(1.)-uv);
-            let weight=smoothstep(0.,0.09,min(edge.x,edge.y))*(1.-smoothstep(0.53,1.12,abs(p.y-u.wake.z-w.y/16.)));
-            total*=max(0.025,1.+w.x*weight/127.);
-        }
-    }
-    return total;
+    return total*wake_scale;
 }
 // One march per sunlight column, shared across the entire view. Store
 // direct and wider-lobe transmission halfway through the current cell.
@@ -447,7 +497,7 @@ fn illuminate(@builtin(global_invocation_id) id:vec3u) {
     var tau=0.;
     for(var k=0u;k<dims.z;k++){
         let p=plane+u.toward.xyz*(0.5*u.toward.w-(f32(k)+0.5)*ds);
-        let mass=medium_at(p,1.,-u.toward.xyz*ds).w*ds*u.solar.y;
+        let mass=medium_at(p,1.,-u.toward.xyz*ds,u.across.w/f32(dims.x)).w*ds*u.solar.y;
         let mid=tau+mass*0.5;
         textureStore(light_field,vec3u(id.xy,k),vec4f(exp(-mid),exp(-mid*0.30),0.,1.));
         tau+=mass;
@@ -525,7 +575,7 @@ fn integrate(@builtin(global_invocation_id) id:vec3u) {
         if sum.w<0.9995{
             let mid=(start+end)*0.5;
             let p=u.eye.xyz+ray*mid;
-            let m=medium_at(p,u.transport.x,ray*(end-start));
+            let m=medium_at(p,u.transport.x,ray*(end-start),mid*u.eye.w);
             if m.w>0.000001{
                 let alpha=1.-exp(-m.w*dl*(end-start));
                 var irradiance=lighting;

@@ -102,6 +102,7 @@ impl Simulation {
                 self.planet.as_deref(),
                 &self.scene.meshes,
                 &self.scene.botany,
+                &self.scene.entities,
             );
             state.picture.tick = 0;
         }

@@ -28,11 +28,20 @@ impl Engine {
     pub fn control_live_mist(&mut self, document: Option<Arc<Mist>>) -> Result<()> {
         if let Some(doc) = &document {
             doc.validate()?;
-            if doc.interactions != self.scene.mist.interactions
-                || !doc.same_currents(&self.scene.mist)
-            {
-                return Err(invalid("Live mist cannot change physical gas layers or body interactions"));
+            if !doc.same_currents(&self.scene.mist) {
+                return Err(invalid("Live mist cannot change physical gas layers"));
             }
+        }
+        // An authored interactive gas already publishes the simulation wake.
+        // Otherwise keep only optical displacement for the local preview.
+        let authored = &self.scene.mist;
+        let shared = authored.enabled && authored.interactions && authored.zones.iter().any(|z| z.enabled);
+        let preview = document.as_ref().is_some_and(|d| d.active() && d.interactions);
+        if !preview || shared {
+            self.live_wake = None;
+        } else if self.live_wake.is_none() {
+            self.live_wake = Some(Box::default());
+            self.advance_live_wake();
         }
         self.live_mist = document;
         self.view_revision += 1;
@@ -43,13 +52,37 @@ impl Engine {
         let p = origin.or_else(|| self.mist_origin())
             .ok_or_else(|| invalid("Choose a local surface with a wind frame"))?;
         let mut doc = self.live_mist().with_preset(preset, p)?;
+        if self.live_mist.is_none() || self.live_mist().zones.is_empty() {
+            doc.interactions = true;
+        }
         doc.enabled = true;
         self.control_live_mist(Some(Arc::new(doc)))
+    }
+
+    pub(super) fn advance_live_wake(&mut self) {
+        let Some(local) = &mut self.live_wake else { return };
+        let sim = &self.simulation;
+        sim.collect_body_samples(&mut local.bodies);
+        if let Some(world) = &sim.planet {
+            let Some(frame) = world.environment.as_ref().and_then(|e| e.wind_frame(world.anchor)) else {
+                **local = Default::default();
+                return;
+            };
+            for body in &mut local.bodies {
+                body.center = (frame.origin + frame.rotation * body.center.as_dvec3()).as_vec3();
+                body.velocity = (frame.rotation * body.velocity.as_dvec3()).as_vec3();
+            }
+        }
+        let wind = crate::wind::grid::Source::local(sim.wind.field.clone(), sim.tick as f64 / 60.);
+        local.picture.tick = sim.tick;
+        local.wake.update(&local.bodies, &wind, &mut local.picture);
     }
 
     pub(super) fn inspect_live_mist(&self) -> Value {
         json!({"document": self.live_mist(), "override_active": self.live_mist.is_some(),
             "origin": self.mist_origin(), "session_only": true,
+            "wake_active": self.live_mist().active() && self.live_mist().interactions &&
+                !self.live_wake.as_ref().map_or(&self.simulation.fluids.picture, |w| &w.picture).wake.is_empty(),
             "enabled_for_view": self.live_mist().active() && self.mist_origin().is_some()})
     }
 
@@ -79,6 +112,7 @@ impl Engine {
             &self.simulation.earthwork.grids,
             &self.scene.meshes,
             &self.scene.botany,
+            &self.scene.entities,
             eye.to_array(),
             forward,
             self.simulation.planet.as_deref(),
@@ -92,6 +126,12 @@ impl Engine {
             .mist
             .fluids
             .clone_from(&self.simulation.fluids.picture);
+        if let Some(local) = &self.live_wake {
+            let picture = &mut frame.meshes.mist.fluids;
+            picture.wake.clone_from(&local.picture.wake);
+            picture.origin = local.picture.origin;
+            picture.tick = local.picture.tick;
+        }
     }
     /// Wind arrows over the ground around the camera's target (debug view).
     pub(crate) fn wind_guides(&self, frame: &mut crate::render::RenderFrame) {

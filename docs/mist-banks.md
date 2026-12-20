@@ -53,7 +53,9 @@ Example fragment for the mist document in a scene or the SetMist command.
   ranges from zero to one. The surface cache samples static earthwork or the
   planet's terrain sampler and estimates drag from ecological tree placements
   or recognized local tree roots. Imported local tree IDs can be supplied in
-  automatic.canopy_assets. Small obstructions can fall between samples.
+  automatic.canopy_assets. Trunks have a solid core at ground level.
+  Local fixed box bodies also contribute their footprints to the resistance
+  atlas. Narrow obstacles can expand to a grid cell or fall between samples.
   Air diversion, wake and edge acceleration affect visual gas only.
   This approximation does not solve pressure, conserve mass exactly or
   modify gameplay, vegetation wind, collision or water.
@@ -115,6 +117,22 @@ allocation is shared across zones and survives viewport resizes. The
 erosion pattern is shared between the camera and light and stays fixed
 for the same parcel of gas at the same time. There is a one-time CPU bake when
 enabling clouds in a renderer.
+
+When cloud structure is active, the GPU builds seven levels of a 64³
+periodic texture of optical density and edge shape. The density curve is
+evaluated before averaging. Each integration sample uses its projected size
+in metres to filter the moving pattern. Fine detail remains procedural up
+close. The extra texture uses about 1.14 MiB across the whole view. The
+levels are generated when the cache is created or the cloud controls
+change. Moving the camera or walking does not rebuild them.
+
+For shallow fog, a depth interval can intersect the bank well away from
+its midpoint. The renderer reads concentration at the same crossing as
+the cloud detail. When a view sample approaches the width of a transport
+cell, four bilinear taps spread out smoothly over the surrounding area.
+This limits aliasing without changing the transport grid or adding a
+per-frame pass. The view grid still limits very small visible features,
+including a distant body's wake.
 
 Sunlight uses the same directional shadow projection as visible geometry.
 Each integration interval projects to a segment in the shadow map. A segment

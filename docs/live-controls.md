@@ -99,6 +99,11 @@ to game presentations. The controls never change the game's resolution.
   to tune its density, colour, height, footprint and response to wind.
   **Centralizar aqui** moves its horizontal centre to your current location.
   The bank stays there as you walk. Use **Vento** to change the airflow.
+  **Deslocar gás com os corpos** previews the wake of nearby moving bodies.
+  Adding the first bank turns this on. To inspect the wake, choose **Calmo**
+  in the wind controls, set a bank height of 1.5 m, switch to third person
+  and walk across the bank. Stop to watch the trail fill back in. The
+  preview leaves authored gas volumes and contact events unchanged.
   **Luz e sombras**, **Estrutura dos bancos**, **Formação automática** and
   **Qualidade da neblina** apply across the document. To compare with the
   original scene, choose **Restaurar neblina da cena**. This discards only

@@ -75,7 +75,7 @@ pub fn update(
     frame.meshes.wind = wind;
     frame.meshes.mist.update(
         &content.mist, tick, content.world,
-        state.ground.as_ref().map_or(&[], |g| g.grids.as_slice()), &content.meshes, &[], frame.camera.position,
+        state.ground.as_ref().map_or(&[], |g| g.grids.as_slice()), &content.meshes, &[], &[], frame.camera.position,
         (glam::Vec3::from(frame.camera.target) - glam::Vec3::from(frame.camera.position)).normalize_or_zero(), None,
     );
     // Protocol 13: free aerodynamic bodies at the host's rigid poses.
