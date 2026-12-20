@@ -141,6 +141,7 @@ impl Panel {
                 commands.push(wind_command(Target::Scene, self.fade));
             }
         });
+        refinement(ui, game, commands);
         card(ui, |ui| {
             ui.collapsing("Controles avançados", |ui| {
                 edited |= field_controls(ui, &mut field);
@@ -163,5 +164,76 @@ impl Panel {
         if edited && &field != game.wind_target() {
             commands.push(wind_command(Target::Field { field }, 0.));
         }
+    }
+}
+
+fn profile(ui: &mut Ui, p: &mut crate::wind::adaptive::Profile) {
+    ui.checkbox(&mut p.interfere, "Desviar o ar");
+    ui.checkbox(&mut p.refine, "Solicitar mais resolução");
+    if p.refine {
+        ui.horizontal_wrapped(|ui| {
+            for cm in [10, 20, 50, 100] {
+                ui.selectable_value(&mut p.spacing_m, cm as f32 / 100., format!("{cm} cm"));
+            }
+        });
+    }
+    ui.add(egui::Slider::new(&mut p.radius_m, 0.5..=8.).text("Alcance (m)"));
+    ui.add(egui::Slider::new(&mut p.resistance, 0.0..=1.).text("Resistência"));
+    ui.add(egui::Slider::new(&mut p.priority, 0..=255).text("Prioridade"));
+}
+fn refinement(ui: &mut Ui, game: &crate::engine::Engine, commands: &mut Vec<Command>) {
+    let mut cfg = game.wind_refinement();
+    let original = cfg.clone();
+    let mut restore = false;
+    card(ui, |ui| {
+        section(ui, "Interferência no vento");
+        ui.checkbox(&mut cfg.enabled, "Refinar o vento perto de objetos");
+        if cfg.enabled {
+            let (cells, limited, ms) = game.wind_refinement_stats();
+            hint(
+                ui,
+                &format!(
+                    "{cells} amostras · {limited} regiões limitadas · {ms:.2} ms por atualização"
+                ),
+            );
+            ui.collapsing("Orçamento e persistência", |ui| {
+                ui.add(egui::Slider::new(&mut cfg.budget, 512..=16384).text("Amostras"));
+                ui.add(egui::Slider::new(&mut cfg.reach_m, 4.0..=96.).text("Distância (m)"));
+                ui.add(egui::Slider::new(&mut cfg.persistence_s, 0.1..=6.).text("Memória (s)"));
+                ui.horizontal_wrapped(|ui| {
+                    for hz in [5, 10, 15, 20, 30] {
+                        ui.selectable_value(&mut cfg.hz, hz, format!("{hz} Hz"));
+                    }
+                });
+            });
+            for (name, p) in [
+                ("Personagem", &mut cfg.player),
+                ("Outros corpos móveis", &mut cfg.dynamic),
+                ("Árvores", &mut cfg.tree),
+                ("Corpos fixos", &mut cfg.fixed),
+            ] {
+                ui.collapsing(name, |ui| profile(ui, p));
+            }
+            if let Some(id) = game.selected_id() {
+                ui.collapsing(format!("Objeto · {id}"), |ui| {
+                    if let Some(p) = cfg.objects.get_mut(id) {
+                        profile(ui, p);
+                        if ui.button("Usar perfil da categoria").clicked() {
+                            cfg.objects.remove(id);
+                        }
+                    } else if ui.button("Personalizar interferência").clicked() {
+                        cfg.objects.insert(id.to_owned(), cfg.dynamic);
+                    }
+                });
+            }
+        }
+        restore = ui.button("Restaurar refinamento da cena").clicked();
+    });
+    if restore || cfg != original {
+        commands.push(Command::Wind {
+            operation: Box::new(Operation::SetRefinement {
+                settings: (!restore).then(|| cfg.into()),
+            }),
+        });
     }
 }

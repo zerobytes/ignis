@@ -376,8 +376,8 @@ impl Medium {
                     if let Some(w) = wind {
                         let field = w.field.at_time(birth + f64::from(t));
                         let mid =
-                            p + 0.5 * dt * (v + z.wind * field.sample(p.as_dvec3()).as_vec3());
-                        v += z.wind * field.sample(mid.as_dvec3()).as_vec3();
+                            p + 0.5 * dt * (v + z.wind * field.background(p.as_dvec3()).as_vec3());
+                        v += z.wind * field.background(mid.as_dvec3()).as_vec3();
                     }
                     p += dt * v;
                 }
@@ -414,8 +414,8 @@ impl Medium {
                     * 0.6;
             let v = snapshot
                 .as_ref()
-                .map_or(Vec3::ZERO, |w| w.sample(p.as_dvec3()).as_vec3());
-            *f = (drift + z.wind * v).extend(0.).to_array();
+                .map_or(Vec3::ZERO, |w| w.background(p.as_dvec3()).as_vec3());
+            *f = (drift + z.wind * v).extend(z.wind).to_array();
         }
         if let Some(d) = &z.dense {
             path[0] = [d.initial_m, 0., 0., -1.];

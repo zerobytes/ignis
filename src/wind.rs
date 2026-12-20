@@ -4,6 +4,7 @@ use glam::DVec3;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, sync::Arc};
+pub mod adaptive;
 mod aero;
 mod control;
 pub use control::{Target, MAX_CHANGES};
@@ -68,6 +69,8 @@ pub struct Document {
     pub version: u16,
     #[serde(default)]
     pub field: Field,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub adaptive: Option<Arc<adaptive::Settings>>,
     #[serde(default = "density")]
     pub air_density: f64,
     #[serde(default = "substeps")]
@@ -80,6 +83,7 @@ impl Default for Document {
         Self {
             version: VERSION,
             field: Field::default(),
+            adaptive: None,
             air_density: density(),
             substeps: substeps(),
             bodies: vec![],
@@ -128,6 +132,8 @@ pub enum Operation {
         preset: crate::mist::Preset,
         origin: [f32; 3],
     },
+    /// Session override for the local wind atlas. None restores the document.
+    SetRefinement { settings: Option<Arc<adaptive::Settings>> },
     InspectFluids {
         #[serde(default)]
         after: u64,
@@ -185,7 +191,7 @@ impl Operation {
     pub fn is_runtime(&self) -> bool {
         matches!(
             self,
-            Self::Control { .. } | Self::InspectFluids { .. } | Self::Inspect | Self::Sample { .. } | Self::Emit { .. } | Self::Stop { .. }
+            Self::SetRefinement { .. } | Self::Control { .. } | Self::InspectFluids { .. } | Self::Inspect | Self::Sample { .. } | Self::Emit { .. } | Self::Stop { .. }
         )
     }
 }
@@ -198,6 +204,7 @@ impl Document {
     }
     pub fn validate(&self) -> Result<()> {
         self.field.validate()?;
+        if let Some(settings) = &self.adaptive { settings.validate()?; }
         if self.version != VERSION
             || !(1..=16).contains(&self.substeps)
             || !self.air_density.is_finite()

@@ -79,16 +79,11 @@ through its configured dense layer. There is no chemical reaction model.
   up to six substeps and open edges. A column has one floor. Overhangs,
   stacked trays, changing terrain and arbitrary triangle collision are
   outside this approximation. Keep the region small for tabletop effects.
-* The local wake follows the first player in the shared wind frame, or the
-  first available body. Its 12 m square, 128 × 128 field accumulates swept
-  paths, edge buildup and decay at 20 Hz. Each swept body pushes gas
-  sideways. The field carries concentration, height and a horizontal
-  displacement vector, with residual motion and wind drift. The shader
-  follows the displacement back through the bank while the trail recovers.
-  Body extents approximate contact. No bone animation or GPU readback is
-  needed. The effect is optical and separate from simulated column volume.
-  The [live preview](mist.md#live-preview) consumes this same field when
-  available or builds one from the same body samples and simulation clock.
+* [Local wind refinement](wind.md#local-refinement-around-obstacles)
+  uses the same body feed as the fluid simulation. An interactive gas
+  reads velocity, integrated displacement and relative compression from
+  the shared wind tiles. The wake stays in wind coordinates after a body
+  moves. The preview leaves the physical inventory and events unchanged.
 * Cloud shape and attenuation use the existing camera and sunlight passes.
   The density and velocity samples travel with the transport uploads.
   Gameplay reads the CPU field, independently of visibility and view quality.

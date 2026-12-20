@@ -20,7 +20,8 @@ struct Medium {
 @group(0) @binding(5) var linear_sampler:sampler;
 @group(0) @binding(6) var surface_depth:texture_depth_2d;
 
-@group(0) @binding(18) var body_wake:texture_2d<f32>;
+@group(0) @binding(18) var<storage,read> air_tiles:array<vec4f>;
+fn air_row(i:u32)->vec4f {return air_tiles[i];}
 @group(0) @binding(11) var cloud_lut:texture_3d<f32>;
 @group(0) @binding(12) var periodic:sampler;
 @group(0) @binding(13) var solar_depth:texture_depth_2d;
@@ -205,7 +206,11 @@ fn advance(@builtin(global_invocation_id) id:vec3u) {
     for(var l=0u;l<3u;l++){
         let h=(f32(l)+0.5)/3.;
         let p=vec3f(pos.x,center.y+ground_here.x+(2.*h-1.)*r.y,pos.y);
-        let air=velocity(i,p);
+        var correction=vec3f(0.);
+        if all(p.xz>=u.wake.xy) && all(p.xz<u.wake.zw) {
+            correction=air_column(p,0u).xyz*zones[i].flow[13].w;
+        }
+        let air=velocity(i,p)+correction;
         let speed=length(air.xz);
         let dir=air.xz/max(speed,0.001);
         let crosswind=vec2f(-dir.y,dir.x);
@@ -217,9 +222,12 @@ fn advance(@builtin(global_invocation_id) id:vec3u) {
         let blocker=surface(cell+ahead,id.z)[l+1u];
         let grad=vec2f(dx[l+1u],dz[l+1u]);
         let side=dot(grad,crosswind);
-        let deflect=-side*(0.55+blocker)+wake*curl.y*d.x;
+        // Where the fine field already resolves deflection, retain the
+        // solid mask but fade out the coarse obstacle estimate.
+        let coarse=1.-smoothstep(0.,0.2,length(correction));
+        let deflect=coarse*(-side*(0.55+blocker)+wake*curl.y*d.x);
         let eddies=vec2f(-curl.y,curl.x)*d.x*(0.14+speed*0.46);
-        let v=(air.xz*(0.60+0.55*h+0.22*abs(side)-0.42*wake)+crosswind*speed*deflect+eddies
+        let v=(air.xz*(0.60+0.55*h+coarse*(0.22*abs(side)-0.42*wake))+crosswind*speed*deflect+eddies
             -slope*b.w*2.)*(1.-resistance);
         let upstream=uv-v*dt/span;
         let old=textureSampleLevel(past,linear_sampler,upstream,i32(id.z),0.);
@@ -436,16 +444,10 @@ fn transported(i:u32,p:vec3f,blend:f32,segment:vec3f,width:f32)->vec2f{
 fn medium_at(point:vec3f,blend:f32,segment:vec3f,width:f32)->vec4f{
     var p=point;
     var wake_scale=1.;
-    if u.wake.w>0. {
-        let uv=(p.xz-u.wake.xy)/u.wake.w;
-        if all(uv>vec2f(0.)) && all(uv<vec2f(1.)) {
-            let w=textureSampleLevel(body_wake,linear_sampler,uv,0.)*255.-128.;
-            let edge=min(uv,vec2f(1.)-uv);
-            let weight=smoothstep(0.,0.09,min(edge.x,edge.y))*(1.-smoothstep(0.62,1.18,abs(p.y-u.wake.z-w.y/16.)));
-            // Backtrace the moving lobes as well as opening a low-pressure core.
-            p-=vec3f(w.z,0.,w.w)*(weight/127.);
-            wake_scale=max(0.025,1.+w.x*weight/127.);
-        }
+    if all(p.xz>=u.wake.xy) && all(p.xz<u.wake.zw) {
+        let w=air_column(p,1u);
+        p-=vec3f(w.x,0.,w.y);
+        wake_scale=max(0.025,1.+w.z);
     }
     var total=vec4f(0.);
     if u.grid.w>0. {total=environmental(p);}
@@ -464,7 +466,11 @@ fn medium_at(point:vec3f,blend:f32,segment:vec3f,width:f32)->vec4f{
         let optical=zones[i].optics;
         let color=zones[i].color;
         let scatter=color.xyz*optical.w;
-        let air=velocity(i,p);
+        var correction=vec3f(0.);
+        if all(p.xz>=u.wake.xy) && all(p.xz<u.wake.zw) {
+            correction=air_column(p,0u).xyz*zones[i].flow[13].w;
+        }
+        let air=velocity(i,p)+correction;
         let vapor=zones[i].motion.w;
         if vapor>=0. {w*=vapor*condensed(vapor,p.y,length(air));}
         let mask=min(w,1.);

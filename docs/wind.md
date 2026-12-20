@@ -379,6 +379,64 @@ opts into the wind as before.
   - a smoke ring has no divergence, blows through its hole and moves only the
     plume that opted into the wind.
 
+### Local refinement around obstacles
+
+Use **F6 → Vento → Interferência no vento** or the gameplay methods
+`Engine::wind_refinement` and `Engine::set_wind_refinement`. The session
+override takes precedence over `wind.adaptive` in a scene or a saved
+`.ignis-wind` document. With neither setting present, an interactive mist
+bank enables local wind automatically. Explicitly enabling it keeps it
+available independently of mist. Disabling the layer clears its history.
+Use the existing paused wind document replacement for persistent edits.
+
+Examples for the `wind` operation of `engine_command` follow. Each settings
+object replaces the whole override. Omitted fields take their defaults.
+Use `inspect` to read the effective settings before changing one property.
+
+```jsonl
+{"command":{"op":"wind","operation":{"op":"set_refinement","settings":{"enabled":true,"budget":12288,"hz":20,"reach_m":32,"persistence_s":1,"player":{"spacing_m":0.1,"radius_m":2,"priority":8},"objects":{"cart":{"spacing_m":0.5,"radius_m":3,"resistance":0.8}}}}}
+{"command":{"op":"wind","operation":{"op":"inspect"}}}
+{"command":{"op":"wind","operation":{"op":"set_refinement","settings":null}}}
+```
+
+The four profiles are `player`, `dynamic`, `fixed` and `tree`. Entries in
+`objects` take precedence by body or local tree instance ID. Each entry is
+a complete profile. `interfere` controls air deflection and `refine` requests
+extra samples. An obstacle can divert air at the coarsest spacing or
+request finer samples without adding a force. Turn both off to opt out.
+Wind reception remains a property of each consumer. `resistance` ranges
+from 0 to 1 and `priority` from 0 to 255, highest first.
+
+* Tiles cover 2 × 2 m in the world's wind frame. Requested spacing rounds
+  up to 10, 20, 50 or 100 cm. Overlapping requests share the finest
+  requested spacing. Each tile contains its own border nodes. Velocity
+  corrections are horizontal with a smooth height envelope per column.
+  Vertically stacked obstacles share the strongest envelope. This is a
+  near-ground approximation without a pressure solve or lift model.
+* Profiles request 0.5–8 m around the obstacle. The first player, first
+  available body or world origin determines the active neighbourhood
+  (4–96 m). The camera and render LOD never move it. Fixed local bodies
+  use axis-aligned extents, tree roots use trunk proxies. Ecological
+  trees use a shared profile. Arbitrary triangle meshes need a body.
+* The field keeps up to 128 nearby contributors, 12 per tile, 256 tiles
+  and 512–16384 nodes. Priority, distance and tile coordinates determine
+  allocation. Under load the engine coarsens or drops tiles. Vacated
+  tiles retain decaying motion where budget allows. Persistence ranges
+  from 0.1 to 6 s. Updates run at 5, 10, 15, 20 or 30 Hz on simulation time.
+  `inspect.refinement.stats` reports node count, limited tiles, update time
+  and peak time including static indexing. Timings are diagnostic only.
+* `Engine::world_wind()` returns the current immutable snapshot. Use
+  `sample` at the current `clock_seconds` for probes including local motion.
+  Other MCP sample times use the background wind. With active tiles,
+  **Exibir vetores de vento** displays a 4 m patch around the primary
+  body. Grass, presentation consumers of the snapshot and interactive
+  fog sample shared corrections. The fog uses the integrated displacement
+  for fine detail between its coarse transport samples.
+* The near field is local transient state. The rigid solver, authoritative
+  volume inventory, network packets and gameplay contact events keep
+  their existing inputs. Session overrides and residual motion are not
+  serialized into checkpoints. Authored settings persist with the scene.
+
 ### GPU wind grid
 
 When a surface field or planetary grass needs it, the renderer samples the world wind on a fixed grid around the
@@ -389,7 +447,8 @@ camera (`src/wind/grid.rs`) and uploads it as a shared resource
   grass) and 8 m vertically, layers centred on the camera height; the corner
   snaps to whole cells so a moving camera keeps sampling the same points.
 - Velocities in the render frame (simulation local coordinates; the current
-  anchor on a planet), `vec4<f32>` each: 256 KiB plus a 48 B uniform.
+  anchor on a planet), `vec4<f32>` each: 256 KiB for the broad field plus a 128 B uniform. The shared buffer
+  reserves another 528 KiB for the refinement directory and nodes.
 - Rows are sampled in parallel on the CPU, deterministically; a frame with the
   same field, time, placement and corner reuses the upload. A calm world
   (default field) uploads an inactive grid and samples nothing.

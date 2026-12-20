@@ -10,7 +10,11 @@ use crate::wind::grid;
 use bytemuck::{Pod, Zeroable};
 use std::time::Instant;
 
-pub const SOURCE: &str = include_str!("render_wind.wgsl");
+pub const SOURCE: &str = concat!(
+    include_str!("render_wind.wgsl"),
+    "\n",
+    include_str!("wind/adaptive.wgsl")
+);
 /// The bind group index consumers place the grid at.
 pub const GROUP: u32 = 2;
 
@@ -20,6 +24,9 @@ struct Params {
     corner: [f32; 4],
     cells: [u32; 4],
     spacing: [f32; 4],
+    origin: [f32; 4],
+    rotation: [[f32; 4]; 3],
+    bounds: [f32; 4],
 }
 
 use crate::wind::emitters::{SHADER_EMITTERS, ShaderRow};
@@ -83,6 +90,7 @@ pub(crate) struct Gpu {
     // Prevent address reuse across several field replacements at one tick.
     field: std::sync::Weak<crate::wind::CompiledField>,
     scratch: Vec<[f32; 4]>,
+    atlas: std::sync::Weak<crate::wind::adaptive::Atlas>,
     pub stats: Stats,
 }
 
@@ -96,7 +104,7 @@ impl Gpu {
         });
         let velocities = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("world wind grid velocities"),
-            size: grid::BYTES as u64,
+            size: (grid::BYTES + 16 * crate::wind::adaptive::ROWS) as u64,
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -134,10 +142,12 @@ impl Gpu {
             stamp: None,
             field: Default::default(),
             scratch: Vec::new(),
+            atlas: Default::default(),
             stats: Stats {
                 cells: [grid::SIDE, grid::LAYERS, grid::SIDE],
                 spacing_meters: [grid::SPACING_METERS, grid::LAYER_METERS],
                 gpu_bytes: (grid::BYTES
+                    + 16 * crate::wind::adaptive::ROWS
                     + std::mem::size_of::<Params>()
                     + std::mem::size_of::<Emitters>()) as u64,
                 ..Default::default()
@@ -194,6 +204,19 @@ impl Gpu {
             queue.write_buffer(&self.emitters, 0, bytemuck::bytes_of(&block));
             self.stats.shader_emitters = rows.len();
         }
+        let mut bounds = [0.; 4];
+        if let Some(a) = &source.field.local {
+            bounds = a.bounds();
+            let stamp = std::sync::Arc::downgrade(a);
+            if !self.atlas.ptr_eq(&stamp) {
+                queue.write_buffer(
+                    &self.velocities,
+                    grid::BYTES as u64,
+                    bytemuck::cast_slice(&a.rows),
+                );
+                self.atlas = stamp;
+            }
+        }
         source.sample(corner, &mut self.scratch, skip);
         queue.write_buffer(&self.velocities, 0, bytemuck::cast_slice(&self.scratch));
         self.write_params(
@@ -202,6 +225,11 @@ impl Gpu {
                 corner: [corner.x, corner.y, corner.z, grid::SPACING_METERS],
                 cells: [grid::SIDE, grid::LAYERS, grid::SIDE, 1],
                 spacing: [grid::LAYER_METERS, 0., 0., 0.],
+                bounds,
+                origin: source.origin.as_vec3().extend(0.).to_array(),
+                rotation: glam::Mat3::from_quat(source.rotation.as_quat())
+                    .to_cols_array_2d()
+                    .map(|a| [a[0], a[1], a[2], 0.]),
             },
         );
         self.stamp = Some(stamp);

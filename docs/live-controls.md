@@ -92,6 +92,12 @@ to game presentations. The controls never change the game's resolution.
   gusts and turbulence. The local wind readout includes those variations.
   In this shortcut, **Calmo** clears the base field immediately and
   **Restaurar vento** restores the scene wind immediately.
+- **Vento → Interferência no vento** controls the shared
+  [local velocity field](wind.md#local-refinement-around-obstacles).
+  Configure spacing, reach, resistance and priority by category or by
+  selected body. **Controles avançados → Exibir vetores de vento** shows
+  the local velocity arrows. Restore the scene settings to resume automatic
+  activation with interactive mist.
 - **Neblina** controls [volumetric mist](mist.md). In an empty scene, turn
   on **Exibir neblina e gases** for a morning bank or choose **Densa** for
   thicker fog. Each preset button adds a bank at the current location.

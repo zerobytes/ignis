@@ -1260,6 +1260,8 @@ struct Selected {
     index: u16,
 }
 
+#[path = "engine_air.rs"]
+mod air;
 #[path = "engine_wind.rs"]
 mod wind;
 #[path = "engine_creature.rs"]
@@ -1334,7 +1336,7 @@ pub struct Engine {
     plant_air: std::sync::Mutex<crate::planet::environment::PlantAirState>,
     weather_lighting: Option<crate::weather::Lighting>,
     live_mist: Option<std::sync::Arc<crate::mist::Document>>,
-    live_wake: Option<Box<crate::mist::interaction::PreviewWake>>,
+    air: crate::wind::adaptive::State,
     /// The planet anchor render placements are measured from.
     render_reference: std::sync::Mutex<Option<crate::planet::residency::Anchor>>,
 }
@@ -1389,7 +1391,7 @@ impl Engine {
             plant_air: Default::default(),
             weather_lighting: None,
             live_mist: None,
-            live_wake: None,
+            air: Default::default(),
             render_reference: Default::default(),
         };
         for error in crate::massif::refresh_lods(&engine.scene, &mut engine.mesh_lods) {
@@ -1398,6 +1400,7 @@ impl Engine {
         for error in crate::horizon_lod::clusters::refresh_packs(&engine.scene, &mut engine.mesh_lods) {
             eprintln!("Horizon clusters unavailable, drawing full detail: {error}");
         }
+        engine.advance_air(true);
         Ok(engine)
     }
     pub fn new_with_mode(scene: Scene, mode: ExecutionMode) -> Result<Self> {
@@ -1778,7 +1781,7 @@ impl Engine {
     pub fn reset(&mut self) {
         self.weather_lighting = None;
         self.live_mist = None;
-        self.live_wake = None;
+        self.air = Default::default();
         self.inspection_flight = None;
         self.particle_preview = None;
         self.planet_view = None;
@@ -1870,6 +1873,7 @@ impl Engine {
                     .expect("validated planet view");
             }
         }
+        self.advance_air(true);
     }
     pub fn validate_input(input: Input) -> Result<()> {
         if !input.x.is_finite() || !input.z.is_finite() || input.x.abs() > 1. || input.z.abs() > 1.
@@ -1915,9 +1919,7 @@ impl Engine {
                 inspection_motion,
             );
             self.simulation.transport_planet_after_step();
-            if self.live_wake.is_some() && self.simulation.tick.is_multiple_of(3) {
-                self.advance_live_wake();
-            }
+            self.advance_air(false);
             self.controls
                 .observe_lifecycle(&self.simulation.actors, &self.simulation.vitality);
             self.consumed_population_inputs = self.population_inputs.len();

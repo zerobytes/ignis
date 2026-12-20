@@ -56,7 +56,11 @@ Example fragment for the mist document in a scene or the SetMist command.
   automatic.canopy_assets. Trunks have a solid core at ground level.
   Local fixed box bodies also contribute their footprints to the resistance
   atlas. Narrow obstacles can expand to a grid cell or fall between samples.
-  Air diversion, wake and edge acceleration affect visual gas only.
+  The coarse resistance atlas affects gas transport. With interactions
+  enabled, [shared wind tiles](wind.md#local-refinement-around-obstacles)
+  supply fine velocity and displacement. The shader fades its coarse
+  estimate of deflection where local currents resolve it. Solid masks
+  continue to prevent gas transport through blocked cells.
   This approximation does not solve pressure, conserve mass exactly or
   modify gameplay, vegetation wind, collision or water.
 - Up to six banks and 128 barriers per document. A fixed 128 × 128 atlas

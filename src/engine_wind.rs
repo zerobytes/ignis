@@ -32,18 +32,8 @@ impl Engine {
                 return Err(invalid("Live mist cannot change physical gas layers"));
             }
         }
-        // An authored interactive gas already publishes the simulation wake.
-        // Otherwise keep only optical displacement for the local preview.
-        let authored = &self.scene.mist;
-        let shared = authored.enabled && authored.interactions && authored.zones.iter().any(|z| z.enabled);
-        let preview = document.as_ref().is_some_and(|d| d.active() && d.interactions);
-        if !preview || shared {
-            self.live_wake = None;
-        } else if self.live_wake.is_none() {
-            self.live_wake = Some(Box::default());
-            self.advance_live_wake();
-        }
         self.live_mist = document;
+        self.advance_air(false);
         self.view_revision += 1;
         Ok(())
     }
@@ -59,30 +49,11 @@ impl Engine {
         self.control_live_mist(Some(Arc::new(doc)))
     }
 
-    pub(super) fn advance_live_wake(&mut self) {
-        let Some(local) = &mut self.live_wake else { return };
-        let sim = &self.simulation;
-        sim.collect_body_samples(&mut local.bodies);
-        if let Some(world) = &sim.planet {
-            let Some(frame) = world.environment.as_ref().and_then(|e| e.wind_frame(world.anchor)) else {
-                **local = Default::default();
-                return;
-            };
-            for body in &mut local.bodies {
-                body.center = (frame.origin + frame.rotation * body.center.as_dvec3()).as_vec3();
-                body.velocity = (frame.rotation * body.velocity.as_dvec3()).as_vec3();
-            }
-        }
-        let wind = crate::wind::grid::Source::local(sim.wind.field.clone(), sim.tick as f64 / 60.);
-        local.picture.tick = sim.tick;
-        local.wake.update(&local.bodies, &wind, &mut local.picture);
-    }
-
     pub(super) fn inspect_live_mist(&self) -> Value {
         json!({"document": self.live_mist(), "override_active": self.live_mist.is_some(),
             "origin": self.mist_origin(), "session_only": true,
             "wake_active": self.live_mist().active() && self.live_mist().interactions &&
-                !self.live_wake.as_ref().map_or(&self.simulation.fluids.picture, |w| &w.picture).wake.is_empty(),
+                !self.air.atlas.rows.is_empty(),
             "enabled_for_view": self.live_mist().active() && self.mist_origin().is_some()})
     }
 
@@ -126,12 +97,6 @@ impl Engine {
             .mist
             .fluids
             .clone_from(&self.simulation.fluids.picture);
-        if let Some(local) = &self.live_wake {
-            let picture = &mut frame.meshes.mist.fluids;
-            picture.wake.clone_from(&local.picture.wake);
-            picture.origin = local.picture.origin;
-            picture.tick = local.picture.tick;
-        }
     }
     /// Wind arrows over the ground around the camera's target (debug view).
     pub(crate) fn wind_guides(&self, frame: &mut crate::render::RenderFrame) {
@@ -148,13 +113,17 @@ impl Engine {
         let spacing = (distance / 12.).clamp(0.5, 40.);
         let snapshot = source.field.at_time(source.time);
         let inverse = source.rotation.inverse();
-        let center = (target / spacing).floor() * spacing;
+        let local = !self.air.atlas.rows.is_empty();
+        let spacing = if local { 0.25 } else { spacing };
+        let center = if local {
+            inverse * (self.air.focus.as_dvec3()-source.origin)
+        } else { (target / spacing).floor() * spacing };
         let mut samples = Vec::with_capacity((SIDE * SIDE) as usize);
         for z in -SIDE / 2..=SIDE / 2 {
             for x in -SIDE / 2..=SIDE / 2 {
                 let p = glam::DVec3::new(
                     center.x + f64::from(x) * spacing,
-                    target.y + 1.,
+                    if local {center.y} else {target.y + 1.},
                     center.z + f64::from(z) * spacing,
                 );
                 let v = inverse * snapshot.sample(source.origin + source.rotation * p);
@@ -188,7 +157,7 @@ impl Engine {
     /// clock, placed in the render frame. A planet places the field through
     /// its environment's wind frame; without one, its grass stays still.
     pub(crate) fn wind_source(&self) -> Option<crate::wind::grid::Source> {
-        let field = &self.simulation.wind.field;
+        let (field, _) = self.world_wind();
         if field.is_calm() {
             return None;
         }
@@ -220,10 +189,11 @@ impl Engine {
 
     /// Capture the immutable evaluator and its simulation clock in seconds.
     pub fn world_wind(&self) -> (std::sync::Arc<CompiledField>, f64) {
-        (
-            self.simulation.wind.field.clone(),
-            self.simulation.tick as f64 / 60.,
-        )
+        let mut field = self.simulation.wind.field.clone();
+        if !self.air.atlas.rows.is_empty() {
+            Arc::make_mut(&mut field).local = Some(self.air.atlas.clone());
+        }
+        (field, self.simulation.tick as f64 / 60.)
     }
 
     /// Authoritative gameplay input. Does not edit the scene or restart time.
@@ -260,6 +230,7 @@ impl Engine {
         let (field, now) = self.world_wind();
         let history = field.history();
         let last = history.0.last();
+        report["refinement"] = json!({"settings": self.wind_refinement(), "override":self.air.config.is_some(), "stats":self.air.report()});
         report["clock_seconds"] = json!(now);
         report["playing"] = json!(self.playing);
         report["runtime"] = json!({
@@ -292,6 +263,10 @@ impl Engine {
     }
     pub(crate) fn wind_command(&mut self, operation: &Op) -> Result<Value> {
         match operation {
+            Op::SetRefinement { settings } => {
+                self.set_wind_refinement(settings.clone())?;
+                Ok(self.inspect_world_wind())
+            }
             Op::AddMistPreset { preset, origin } => {
                 let doc = self.scene.mist.with_preset(*preset, *origin)?;
                 self.wind_command(&Op::SetMist { document: std::sync::Arc::new(doc) })
@@ -310,7 +285,9 @@ impl Engine {
                 if points.len() > 128 || !points.iter().flatten().all(|v| v.is_finite()) {
                     return Err(invalid("Up to 128 finite fluid probes"));
                 }
-                Ok(self.simulation.fluids.inspect(*after, points))
+                let mut report = self.simulation.fluids.inspect(*after, points);
+                report["wake_cells"] = json!(self.air.atlas.wake_cells());
+                Ok(report)
             }
             Op::Inspect => Ok(self.inspect_world_wind()),
             Op::Sample {
@@ -327,7 +304,9 @@ impl Engine {
                         "Wind sampling requires finite local positions/time and at most4096 samples",
                     ));
                 }
-                let field = self.simulation.wind.field.at_time(*time_seconds);
+                let (live, now) = self.world_wind();
+                let field = if (now - time_seconds).abs() < 1e-7 { &live } else { &self.simulation.wind.field };
+                let field = field.at_time(*time_seconds);
                 let values: Vec<_> = positions
                     .iter()
                     .map(|p| field.sample(glam::DVec3::from_array(*p)).to_array())

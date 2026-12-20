@@ -126,8 +126,8 @@ struct Targets {
     filtered: Option<Texture>,
     filter_groups: Vec<BindGroup>,
     filter_dirty: bool,
-    wake: Texture,
-    wake_tick: Option<u64>,
+    wake: Buffer,
+    wake_stamp: std::sync::Weak<crate::wind::adaptive::Atlas>,
     shadow: TextureView,
     clouds: bool,
     solar: bool,
@@ -167,7 +167,14 @@ impl Pipelines {
             device,
             ShaderModuleDescriptor {
                 label: Some("atmospheric media"),
-                source: ShaderSource::Wgsl(include_str!("mist.wgsl").into()),
+                source: ShaderSource::Wgsl(
+                    concat!(
+                        include_str!("mist.wgsl"),
+                        "\n",
+                        include_str!("../wind/adaptive.wgsl")
+                    )
+                    .into(),
+                ),
             },
         );
         let layout = |name, visibility, items: &[(u32, BindingType)]| {
@@ -209,6 +216,7 @@ impl Pipelines {
                 (5, linear),
                 (7, layers),
                 (9, storage),
+                (18, storage),
                 (
                     10,
                     BindingType::StorageTexture {
@@ -241,11 +249,6 @@ impl Pipelines {
                 ),
             ],
         );
-        let wake_input = BindingType::Texture {
-            sample_type: TextureSampleType::Float { filterable: true },
-            view_dimension: TextureViewDimension::D2,
-            multisampled: false,
-        };
         let solar_layout = layout(
             "mist light march",
             ShaderStages::COMPUTE,
@@ -256,7 +259,7 @@ impl Pipelines {
                 (5, linear),
                 (7, layers),
                 (8, layers),
-                (18, wake_input),
+                (18, storage),
                 (11, sampled_3d),
                 (19, sampled_3d),
                 (12, linear),
@@ -291,7 +294,7 @@ impl Pipelines {
                         multisampled: false,
                     },
                 ),
-                (18, wake_input),
+                (18, storage),
                 (14, BindingType::Sampler(SamplerBindingType::Comparison)),
                 (15, sampled_3d),
                 (16, sampled_3d),
@@ -587,22 +590,12 @@ impl Pipelines {
             compare: Some(CompareFunction::LessEqual),
             ..Default::default()
         });
-        let side = if local { N as u32 } else { 1 };
-        let wake = d.create_texture(&TextureDescriptor {
-            label: Some("local body wake"),
-            size: Extent3d {
-                width: side,
-                height: side,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: TextureDimension::D2,
-            format: TextureFormat::Rgba8Unorm,
-            usage: TextureUsages::COPY_DST | TextureUsages::TEXTURE_BINDING,
-            view_formats: &[],
-        });
-        let wake_view = wake.create_view(&Default::default());
+        let rows = if local {
+            crate::wind::adaptive::ROWS
+        } else {
+            1
+        };
+        let wake = buffer(rows * 16, BufferUsages::STORAGE);
         let groups = |layout: &BindGroupLayout, sim: bool, lighting: bool| {
             std::array::from_fn(|index| {
                 let mut entries = vec![
@@ -610,6 +603,7 @@ impl Pipelines {
                     entry(1, media.as_entire_binding()),
                     entry(5, BindingResource::Sampler(&sampler)),
                     entry(7, BindingResource::TextureView(&history[1 - index])),
+                    entry(18, wake.as_entire_binding()),
                 ];
                 if sim {
                     entries.extend([
@@ -619,7 +613,6 @@ impl Pipelines {
                 } else {
                     entries.extend([
                         entry(2, ground.as_entire_binding()),
-                        entry(18, BindingResource::TextureView(&wake_view)),
                         entry(11, BindingResource::TextureView(&noise.1)),
                         entry(19, BindingResource::TextureView(&coverage)),
                         entry(12, BindingResource::Sampler(&wrap)),
@@ -662,7 +655,7 @@ impl Pipelines {
             filter_groups,
             filter_dirty: false,
             wake,
-            wake_tick: None,
+            wake_stamp: Default::default(),
             shadow: shadow.clone(),
             clouds: noise.0,
             solar,
@@ -816,7 +809,7 @@ impl Mist {
                 || t.count != count
                 || t.shadow != *shadow
                 || t.clouds != clouds
-                || (t.wake.width() > 1) != doc.interactions
+                || (t.wake.size() > 16) != doc.interactions
                 || t.solar != solar
         }) {
             self.targets = Some(pipes.targets(
@@ -846,22 +839,18 @@ impl Mist {
         if reset {
             t.environment.clone_from(&frame.environment);
             t.revision = frame.revision;
-            t.wake_tick = None;
+            t.wake_stamp = Default::default();
         }
         let local = &frame.fluids;
-        let active_wake = doc.interactions && local.wake.len() == N * N;
-        if active_wake && t.wake_tick != Some(local.tick) {
-            q.write_texture(
-                t.wake.as_image_copy(),
-                bytemuck::cast_slice(local.wake.as_slice()),
-                TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(4 * N as u32),
-                    rows_per_image: Some(N as u32),
-                },
-                t.wake.size(),
-            );
-            t.wake_tick = Some(local.tick);
+        let atlas = wind
+            .and_then(|w| w.field.local.as_ref())
+            .filter(|_| doc.interactions);
+        if let Some(a) = atlas {
+            let stamp = std::sync::Arc::downgrade(a);
+            if !t.wake_stamp.ptr_eq(&stamp) {
+                q.write_buffer(&t.wake, 0, bytemuck::cast_slice(&a.rows));
+                t.wake_stamp = stamp;
+            }
         }
         self.quality = Some(doc.quality);
         // 60 Hz simulation clock, one history update per six ticks. Redrawing
@@ -1043,7 +1032,7 @@ impl Mist {
             sun.extend(spans.z).to_array(),
             t.centers[t.current].extend(0.).to_array(),
             t.centers[1 - t.current].extend(0.).to_array(),
-            if active_wake { local.origin } else { [0.; 4] },
+            atlas.map_or([0.; 4], |a| a.bounds()),
             window,
         ];
         q.write_buffer(&t.params, 0, bytemuck::cast_slice(&data));
@@ -1070,7 +1059,11 @@ impl Mist {
                         h + 0.35 * a.height_m,
                         z + step * k as f32,
                     );
-                    *v = field.sample(p.as_dvec3()).as_vec3().extend(0.).to_array();
+                    *v = field
+                        .background(p.as_dvec3())
+                        .as_vec3()
+                        .extend(0.)
+                        .to_array();
                 }
                 q.write_buffer(
                     &t.ground,
@@ -1156,7 +1149,7 @@ impl Mist {
         "sun_grid":self.targets.as_ref().filter(|t|t.solar).map(|_|SOLAR),
         "cloud_texture":self.targets.as_ref().filter(|t|t.clouds).map(|_|super::clouds::SIDE),
         "transport_grid":self.targets.as_ref().filter(|t|t.count>0).map(|_|[N,N,3]),
-        "body_wake":self.targets.as_ref().filter(|t|t.wake.width()>1).map(|t|t.wake.width()),
-        "gpu_bytes":self.targets.as_ref().map_or(0,|t|4*u64::from(t.wake.width()).pow(2)+t.params.size()+t.media.size()+t.ground.size()+2*t.surface.size()+if t.solar {8*SOLAR.iter().copied().map(u64::from).product::<u64>()}else{8}+if t.clouds {4*u64::from(super::clouds::SIDE).pow(3)}else{4}+(0..t.filter_groups.len()).map(|i|4*u64::from(super::clouds::SIDE >> i).pow(3)).sum::<u64>()+8*t.dims.iter().copied().map(u64::from).product::<u64>())})
+        "body_wake":self.targets.as_ref().and_then(|t|t.wake_stamp.upgrade()).map(|a|a.wake_cells()),
+        "gpu_bytes":self.targets.as_ref().map_or(0,|t|t.wake.size()+t.params.size()+t.media.size()+t.ground.size()+2*t.surface.size()+if t.solar {8*SOLAR.iter().copied().map(u64::from).product::<u64>()}else{8}+if t.clouds {4*u64::from(super::clouds::SIDE).pow(3)}else{4}+(0..t.filter_groups.len()).map(|i|4*u64::from(super::clouds::SIDE >> i).pow(3)).sum::<u64>()+8*t.dims.iter().copied().map(u64::from).product::<u64>())})
     }
 }

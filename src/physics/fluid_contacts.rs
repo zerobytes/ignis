@@ -135,9 +135,6 @@ impl Simulation {
                 }
                 layer.publish(&doc.zones[layer.zone], &terrain[range], out);
             }
-            if doc.interactions {
-                state.wake.update(&placed, &wind, &mut state.picture);
-            }
         }
         // Game events use transported height for dense banks and the authoring
         // envelope for ordinary mist. No optical noise or GPU readback.
