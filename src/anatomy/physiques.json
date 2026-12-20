@@ -9,7 +9,7 @@
     },
     "settings": {
       "full_body":true, "build":"lean", "volume":0.79, "waist":0.86,
-      "regions":{"thorax":0.74,"abdomen":0.72,"lumbar":0.78,"shoulder":0.72,
+      "regions":{"thorax":0.55,"abdomen":0.72,"lumbar":0.78,"shoulder":0.72,
         "arm":0.72,"forearm":0.60,"neck":0.72,"pelvis":1.60,"thigh":0.94,
         "leg":1.32,"face":1.45},
       "belly_reach":{"shoulder":0.8,"arm":0.91,"forearm":0.59},
@@ -68,7 +68,7 @@
       "waist": 0.85,
       "regions": {
         "neck": 0.72,
-        "thorax": 0.74,
+        "thorax": 0.55,
         "arm": 0.62,
         "forearm": 0.53,
         "shoulder": 0.60,

@@ -69,7 +69,11 @@ Grid resolution limits fine details, especially individual fingertips.
 thoracic spine. Its non-muscular core participates in the support volume
 before interstitial fill. Omitting `bust` omits both cores. Projection
 (10–105) and inferior displacement (0–45) use reference millimetres.
-Breadth (0.65–1.15) scales the chest footprint. The final contour also
+Breadth (0.65–1.15) scales the chest footprint. Each core reserves a
+medial margin before fill. The lower pole rounds off below the fullest
+section. The upper sections narrow and recede toward a fixed thoracic
+height as drop increases. Changing drop therefore changes the slope
+without moving the top attachment. The final contour also
 includes fascia and regional fat. This geometric approximation omits
 internal gland anatomy, gravity response and tissue dynamics.
 

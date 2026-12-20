@@ -108,6 +108,11 @@ thoracic spine and skull stay in place. Keep `settings.pose.raise` fixed
 when comparing these shapes. Use `settings.regions.neck` for additional
 muscle development and the tissue preset for adipose coverage.
 
+Below unit effective volume the three pectoral sheets reduce their
+forward bow along with section thickness. Their attachment points stay
+fixed. This applies to regional and individual volume edits, including
+studies with no mammary support.
+
 In tissue studies the clavipectoral support spans the posed clavicular
 arch and the medial half of the clavicular pectoral bundle. This follows
 the moving shoulder while staying clear of the free arm. It is a geometric
