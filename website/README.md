@@ -16,7 +16,8 @@ The homepage forwards links to the original chapters. The website is independent
 
 `?lang=pt&study=thaw#engine` opens a specific study. Other keys are `rain`,
 `crown`, `gust`, `fog`, `gas` and `horizon`. The seven H.264 clips under
-`dist/assets/aurora/systems/` play at 12 fps. Each row in `readings.js`
+`dist/assets/aurora/systems/` play at 12 fps except for fog, which plays at 20 fps.
+Each row in `readings.js`
 contains the number of 60 Hz simulation ticks since the first capture and
 the three displayed measurements in the order given by `studies.js`.
 Simulation steps per frame vary. Keep posters, phase markers and readings
@@ -38,8 +39,13 @@ to seek before a clip finishes downloading.
   spacing. The marked sample is at (3, 2, −9) in the wind frame. Horizontal
   components are stored in tenths of m/s. Speed includes vertical velocity.
 - The atmospheric sources are session edits on Aurora's entry scene, applied
-  before loading its planetary environment. The pulse and the fog bank use
-  separate viewing directions. Dense layer data come from inspect_fluids.
+  before loading its planetary environment. The dense pulse and the sunlit walk
+  use separate sessions. Dense layer data come from inspect_fluids.
+- The fog walk uses the first-person player camera, three ticks per frame
+  and a yellow directional light. A 188 × 170 m bank surrounds five smaller
+  banks with footprints from 9 × 11 to 15 × 17 m. The wind field has a
+  mean vector of (5, 0, 2) m/s, a five-second gust cycle and turbulence.
+  The readings sample the air. Fog has its own transport and decay.
 - Horizon values use the camera visibility counters and selected grass organ
   triangles in the native frame. These are per-frame counts, not benchmarks.
 

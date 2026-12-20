@@ -136,11 +136,12 @@ const studies = {
   },
   fog: {
     label: ['Fog', 'Neblina'],
-    system: ['Gases · Wind transport', 'Gases · Transporte pelo vento'],
-    title: ['A bank moves through the trees', 'A neblina entre as árvores'],
+    fps: 20,
+    system: ['Gases · Wind and sunlight', 'Gases · Vento e luz solar'],
+    title: ['Sunbeams through the fog', 'Raios de sol na neblina'],
     story: [
-      'Use the trunks as reference points. The camera stays still as we change the wind. This bank has a source, a lifetime and a moving density field. It pools close to the hillside and breaks into patches. The readings show the air sampled by the weather system, not the speed of the fog.',
-      'Use os troncos como referência. A câmera fica parada enquanto mudamos o vento. Este banco tem uma fonte, tempo de vida e um campo de densidade em movimento. Ele acompanha a encosta e se divide em manchas. As leituras são do ar amostrado pelo sistema de clima. A neblina tem sua própria velocidade.',
+      'Walk between the pines and watch the shafts of yellow light widen and fade. The trees cast shadows into a 188 × 170 m field of fog. A moderate wind carries five smaller banks across the slope, hiding and revealing the trunks. The readings track the air as the player moves.',
+      'Caminhe entre os pinheiros e veja os feixes de luz amarela se alargarem e sumirem. As árvores projetam sombras em um campo de neblina de 188 × 170 m. O vento moderado leva cinco bolsões pela encosta, encobrindo e revelando os troncos. As leituras mostram a velocidade do ar durante a caminhada.',
     ],
     labels: [
       ['Air speed', 'Velocidade do ar', 'm/s'],
@@ -148,10 +149,10 @@ const studies = {
       ['Wind along Z', 'Vento no eixo Z', 'm/s'],
     ],
     phases: [
-      [0, 'Bank', 'Banco'],
-      [22, 'Transport', 'Transporte'],
-      [48, 'Turn', 'Mudança'],
-      [69, 'Drift', 'Arraste'],
+      [0, 'Under the branches', 'Sob os galhos'],
+      [80, 'Sunbeams', 'Raios de sol'],
+      [142, 'Dense fog', 'Neblina densa'],
+      [174, 'Clearing', 'Abertura'],
     ],
     path: 'mist-banks.md',
   },
@@ -164,8 +165,8 @@ const refs = { current: 'thaw', lang: 'en' };
 const keys = ['thaw', 'rain', 'crown', 'gust', 'fog', 'gas', 'horizon'].filter(
   (key) => frames[key]?.length,
 );
-const fps = 12;
-const posters = { thaw: 49, rain: 55, crown: 57, gust: 43, horizon: 69, gas: 49, fog: 15 };
+const frameRate = () => studies[refs.current].fps ?? 12;
+const posters = { thaw: 49, rain: 55, crown: 57, gust: 43, horizon: 69, gas: 49, fog: 80 };
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 const canAnimate = () => !reduced.matches && !navigator.connection?.saveData;
 let firstVisit = true;
@@ -206,7 +207,7 @@ function paintGrid(grid) {
 function readAt(seconds) {
   const data = frames[refs.current];
   if (!data) return;
-  const index = Math.min(Math.floor(seconds * fps + 0.0001), data.length - 1);
+  const index = Math.min(Math.floor(seconds * frameRate() + 0.0001), data.length - 1);
   if (index === sample || !data[index]) return;
   sample = index;
   const row = data[index];
@@ -248,13 +249,13 @@ function showStudy(key) {
   phaseButtons = study.phases.map(([index, en, pt]) => {
     const button = document.createElement('button');
     const stamp = document.createElement('span');
-    stamp.textContent = (index / fps).toFixed(1).replace('.', refs.lang === 'pt' ? ',' : '.') + ' s';
+    stamp.textContent = (index / frameRate()).toFixed(1).replace('.', refs.lang === 'pt' ? ',' : '.') + ' s';
     button.append(stamp, text([en, pt]));
     button.onclick = () => {
       watch.hidden = true;
       movie.pause();
       movie.preload = 'auto';
-      movie.currentTime = (index + 0.1) / fps;
+      movie.currentTime = (index + 0.1) / frameRate();
       readAt(movie.currentTime);
     };
     return button;
@@ -270,7 +271,7 @@ function showStudy(key) {
     $('readings').append(row);
     return dd;
   });
-  readAt(watch.hidden || movie.ended ? movie.currentTime : posters[key] / fps);
+  readAt(watch.hidden || movie.ended ? movie.currentTime : posters[key] / frameRate());
   if (reset && !firstVisit && canAnimate())
     movie.play().catch(() => {
       watch.hidden = false;
