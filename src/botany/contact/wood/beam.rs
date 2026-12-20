@@ -204,15 +204,13 @@ impl Motion {
                             continue;
                         }
                         let point = q.conjugate() * (a.lerp(b, t) - origin) / scale;
-                        if tree.project(
-                            modes,
-                            frames,
-                            i,
+                        let contact = SpanContact {
+                            index: i,
                             t,
                             point,
-                            q.conjugate() * push / scale,
-                            force,
-                        ) {
+                            push: q.conjugate() * push / scale,
+                        };
+                        if tree.project(modes, frames, contact, force) {
                             changed = true;
                             touched.push((i, t));
                             tree.refit(s.axis, modes, rest, frames);
@@ -351,6 +349,14 @@ impl Tree {
     }
 }
 
+/// Contact on a deformed section, with position and displacement in tree space.
+struct SpanContact {
+    index: usize,
+    t: f32,
+    point: Vec3,
+    push: Vec3,
+}
+
 impl Tree {
     // Linearized normal displacement per unit force is the sum of
     // |lever x normal|² ds/EI over all supporting sections. Solve for
@@ -359,10 +365,12 @@ impl Tree {
         &self,
         modes: &mut [Mode],
         frames: &[Frame],
-        index: usize,
-        t: f32,
-        point: Vec3,
-        push: Vec3,
+        SpanContact {
+            index,
+            t,
+            point,
+            push,
+        }: SpanContact,
         force: f32,
     ) -> bool {
         let normal = push.normalize_or_zero();
