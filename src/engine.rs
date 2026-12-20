@@ -1333,9 +1333,9 @@ pub struct Engine {
     /// whichever frame (editor, game, capture) is drawn.
     plant_air: std::sync::Mutex<crate::planet::environment::PlantAirState>,
     weather_lighting: Option<crate::weather::Lighting>,
+    live_mist: Option<std::sync::Arc<crate::mist::Document>>,
     /// The planet anchor render placements are measured from.
     render_reference: std::sync::Mutex<Option<crate::planet::residency::Anchor>>,
-    live_mist: Option<std::sync::Arc<crate::mist::Document>>,
 }
 
 impl Engine {
@@ -1387,9 +1387,9 @@ impl Engine {
             replaying_runtime: false,
             plant_air: Default::default(),
             weather_lighting: None,
+            live_mist: None,
             render_reference: Default::default(),
         };
-            live_mist: None,
         for error in crate::massif::refresh_lods(&engine.scene, &mut engine.mesh_lods) {
             eprintln!("Massif LOD unavailable, drawing full detail: {error}");
         }
@@ -1775,9 +1775,9 @@ impl Engine {
     }
     pub fn reset(&mut self) {
         self.weather_lighting = None;
+        self.live_mist = None;
         self.inspection_flight = None;
         self.particle_preview = None;
-        self.live_mist = None;
         self.planet_view = None;
         let planet = self.simulation.planet.as_ref().map(|w| w.config.clone());
         let contact = self.simulation.planet.as_ref().and_then(|w| w.contact.as_ref().map(|c| c.settings));
@@ -3604,8 +3604,6 @@ impl Engine {
                     "Use the project service to prepare grass resources",
                 ));
             }
-            Command::SetWeatherLighting { settings } => {
-                self.control_weather_lighting(settings)?;
             Command::SetLiveMist { document } => {
                 self.control_live_mist(document)?;
                 return Ok(self.inspect_live_mist());
@@ -3615,6 +3613,8 @@ impl Engine {
                 self.add_live_mist(preset, origin)?;
                 return Ok(self.inspect_live_mist());
             }
+            Command::SetWeatherLighting { settings } => {
+                self.control_weather_lighting(settings)?;
                 return Ok(json!({"weather_lighting": self.weather_lighting()}));
             }
             Command::PrimeSurfaceWetness {seconds} => {
