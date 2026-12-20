@@ -6,6 +6,7 @@ struct Params {
     bank:vec4f, breeze:vec4f, transport:vec4f, slots:array<vec4f,2>,
     clouds:vec4f, options:vec4f, solar:vec4f, shadow_projection:mat4x4f,
     across:vec4f, vertical:vec4f, toward:vec4f, origin:vec4f, previous:vec4f, wake:vec4f,
+    slices:vec4f,
 }
 struct Medium {
     center:vec4f, radius:vec4f, color:vec4f, optics:vec4f, motion:vec4f,
@@ -256,19 +257,18 @@ fn advance(@builtin(global_invocation_id) id:vec3u) {
     }
     textureStore(next_bank,cell,i32(id.z),vec4f(density,ground_here.x));
 }
-// Three correlated scales. Integer harmonics keep the 256-cell wind
-// phase wrap seamless. Fade sub-voxel detail instead of sharpening distant fog.
-fn cloud_shape(q:vec2f,y:f32,range:f32)->vec2f {
+// Three correlated scales, with the same erosion in camera and sun rays.
+// Integer harmonics keep the 256-cell wind phase wrap seamless.
+fn cloud_shape(q:vec2f,y:f32)->vec2f {
     let c=u.clouds;
     let coord=vec3f(q.x,y,q.y)/8.;
     let large=textureSampleLevel(cloud_lut,periodic,coord,0.);
     let warp=(large.rga-0.5)*0.083;
     let small=textureSampleLevel(cloud_lut,periodic,coord*2.+warp,0.);
-    let clarity=1.-smoothstep(2.,9.,range);
     let grain=textureSampleLevel(cloud_lut,periodic,coord*4.+warp*1.7,0.);
     let lobes=mix(large.g,small.g,c.x);
     let billow=0.49*lobes+0.33*large.r+0.18*small.r;
-    let erosion=c.z*mix(small.a,grain.g,clarity*0.68);
+    let erosion=c.z*mix(small.a,grain.g,0.68);
     let edge=billow+0.32*(erosion-c.z*0.53);
     let threshold=0.27+0.35*c.y;
     let width=mix(0.31,0.115,u.options.x);
@@ -329,11 +329,10 @@ fn transported(i:u32,p:vec3f,blend:f32,segment:vec3f)->vec2f{
             let ridge=0.68*crest.r+0.32*crest.g;
             let amount=opt.y*u.options.x;
             relief=(smoothstep(0.23,0.74,ridge)-0.45)*1.65*amount;
-            let range=length(p-u.eye.xyz)/opt.z;
             // The upper wisps lean downwind. Bound the tilt during gusts.
             let wind=zones[i].flow[13].xz;
             let tilt=wind*(0.70*max(v,0.)/(2.+length(wind)));
-            cloud=cloud_shape(rel-tilt+(crest.ga-0.5)*zones[i].detail.x,v*1.6,range);
+            cloud=cloud_shape(rel-tilt+(crest.ga-0.5)*zones[i].detail.x,v*1.6);
             if u.options.z>0. {
                 // Estimate exposure on the light-facing slope using the same
                 // moving crest. Modulate scattering only, never extinction.
@@ -356,16 +355,25 @@ fn transported(i:u32,p:vec3f,blend:f32,segment:vec3f)->vec2f{
         let coverage=column_cdf(above*inv)-column_cdf((above-depth*top*0.90)*inv);
         return vec2f(fade*mix(profile,coverage,thin)*mix(1.,cloud.x,opt.y),shade);
     }
-    let height=(p.y-levels.w-zones[i].center.y)/(2.*zones[i].radius.y)+0.5;
-    if height< -0.16 || height>1.25 {return vec2f(0.);}
+    // Clip long steps to a shallow fog column. A midpoint alone can miss
+    // the entire column between two samples, especially on the low tier.
+    let thickness=2.*zones[i].radius.y;
+    let mid=(p.y-levels.w-zones[i].center.y)/thickness+0.5;
+    let step=segment.y/thickness;
+    let span=abs(step);
+    if mid< -0.16-0.5*span || mid>1.25+0.5*span {return vec2f(0.);}
+    let thin=smoothstep(0.20,0.80,span);
+    let lo=max(-0.08,mid-0.5*span);
+    let hi=min(0.88,mid+0.5*span);
+    let height=mix(mid,0.5*(lo+hi),thin);
+    let offset=(height-mid)*sign(step)/max(span,0.00001);
     let optics=zones[i].optics;
     let d=zones[i].detail;
-    let q=(p.xz-zones[i].center.xz)/optics.z-d.zw;
+    let q=(p.xz+segment.xz*offset-zones[i].center.xz)/optics.z-d.zw;
     var h=height;
     var modulation=1.;
     if u.options.x>=0. {
-        let detail=cloud_shape(q,(p.y-levels.w-zones[i].center.y)/optics.z,
-            length(p-u.eye.xyz)/optics.z);
+        let detail=cloud_shape(q,(height-0.5)*thickness/optics.z);
         h-=clamp((detail.y-0.47)*0.70,-0.16,0.16)*optics.y;
         modulation=mix(1.,detail.x,optics.y);
     }else{
@@ -376,7 +384,8 @@ fn transported(i:u32,p:vec3f,blend:f32,segment:vec3f)->vec2f{
     let edge=min(uv,vec2f(1.)-uv);
     let fade=smoothstep(0.,0.045,min(edge.x,edge.y));
     let profile=smoothstep(-0.16,0.,height)*(1.-smoothstep(0.68,1.08,h));
-    return vec2f(concentration(levels.xyz,h)*fade*profile*modulation,1.);
+    let coverage=max(0.,hi-lo)/max(span,0.00001);
+    return vec2f(concentration(levels.xyz,h)*fade*mix(profile,coverage,thin)*modulation,1.);
 }
 fn medium_at(p:vec3f,blend:f32,segment:vec3f)->vec4f{
     var total=vec4f(0.);
@@ -506,11 +515,13 @@ fn integrate(@builtin(global_invocation_id) id:vec3u) {
     let slope=(u.shadow_projection*vec4f(ray,0.)).xyz*to_uv;
     let texels=length(slope.xy*vec2f(textureDimensions(solar_depth)));
     var sum=vec4f(0.);
-    var start=0.;
+    let scale=1./(1.+dot(u.slices.xy,xy));
+    var start=u.slices.z*u.slices.z*scale;
     textureStore(volume,vec3u(id.xy,0),sum);
     for(var k=1u;k<n.z;k++){
         let t=f32(k)/f32(n.z-1u);
-        let end=u.eye.w*t*t;
+        let root=u.slices.z+u.slices.w*t;
+        let end=root*root*scale;
         if sum.w<0.9995{
             let mid=(start+end)*0.5;
             let p=u.eye.xyz+ray*mid;
@@ -539,7 +550,9 @@ fn integrate(@builtin(global_invocation_id) id:vec3u) {
 @fragment fn fs(@builtin(position) p:vec4f)->@location(0) vec4f{
     let depth=textureLoad(surface_depth,vec2i(p.xy),0);
     let z=u.depth.y/(u.depth.x-depth);
-    let f=sqrt(clamp(z/u.eye.w,0.,1.));
+    let uv=p.xy/vec2f(u.right.w,u.up.w);
+    let projected=z*(1.+dot(u.slices.xy,uv*2.-1.));
+    let f=clamp((sqrt(max(0.,projected))-u.slices.z)/u.slices.w,0.,1.);
     let w=(0.5+f*(u.depth.w-1.))/u.depth.w;
-    return textureSampleLevel(integrated,linear_sampler,vec3f(p.xy/vec2f(u.right.w,u.up.w),w),0.);
+    return textureSampleLevel(integrated,linear_sampler,vec3f(uv,w),0.);
 }

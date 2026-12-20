@@ -12,9 +12,75 @@ use crate::{
 use glam::Vec3;
 use wgpu::*;
 type V = [f32; 4];
-const UNIFORMS: usize = 28;
+const UNIFORMS: usize = 29;
 const SOLAR: [u32; 3] = [96, 56, 48];
 const FLOW_SIDE: usize = 25;
+
+// Allocate the existing slices to the world occupied by gas. A ray through
+// normalised screen point (x,y) advances by 1 + tilt.x*x + tilt.y*y along
+// the slicing axis. Its centre advances by exactly one. For overhead views
+// level slices keep the same ground layer together across neighbouring rays.
+fn volume_window(
+    media: &[Medium],
+    frame: &super::sources::Frame,
+    eye: Vec3,
+    [right, up, forward]: [Vec3; 3],
+) -> (V, Vec3) {
+    let inclination = ((forward.y.abs() - 0.15) / 0.60).clamp(0., 1.);
+    let weight = inclination * inclination * (3. - 2. * inclination);
+    let tilt = Vec3::Y * (forward.y.signum() / forward.y.abs().max(0.15)) - forward;
+    // No ray may run parallel to the slices, including at very wide FOVs.
+    let limit = tilt.dot(right).abs() + tilt.dot(up).abs();
+    let axis = forward + tilt * weight.min(0.65 / limit.max(0.65));
+    let mut near = f32::MAX;
+    let mut far = 0_f32;
+    let mut lower = Vec3::splat(f32::MAX);
+    let mut upper = Vec3::splat(f32::MIN);
+    for m in media {
+        if m.bank[0] > 0.
+            && let Some((lo, hi)) = m.bounds(&frame.floors)
+        {
+            lower = lower.min(lo);
+            upper = upper.max(hi);
+        }
+    }
+    let focus = (lower + upper) * 0.5;
+    let mut altitude = 0_f32;
+    for (lo, hi) in media
+        .iter()
+        .filter_map(|m| m.bounds(&frame.floors))
+        .chain(frame.wet_bounds)
+    {
+        let center = (lo + hi) * 0.5 - eye;
+        let half = (hi - lo) * 0.5;
+        // Keep unrelated, distant off-screen banks out of the depth budget.
+        let depth = center.dot(forward) + half.dot(forward.abs());
+        if depth <= 0.
+            || [right, up].iter().any(|v| {
+                center.dot(*v).abs() > half.dot(v.abs()) + 1.05 * depth * v.length_squared()
+            })
+        {
+            continue;
+        }
+        let z = center.dot(axis);
+        let extent = half.dot(axis.abs());
+        if z + extent <= 0. {
+            continue;
+        }
+        near = near.min(z - extent);
+        far = far.max(z + extent);
+        altitude = altitude.max(lo.y.abs()).max(hi.y.abs());
+    }
+    if far <= 0. {
+        return ([0., 0., 0., 1.], focus);
+    }
+    // Quadratic at the eye, nearly uniform when the bank is far away.
+    // Both ends are padded for half precision ground and depth filtering.
+    let pad = 0.15 + 0.001 * altitude;
+    let start = (near - pad).max(0.).sqrt();
+    let width = ((far + pad).sqrt() - start).max(0.0001);
+    ([axis.dot(right), -axis.dot(up), start, width], focus)
+}
 #[derive(Default)]
 struct Pacing {
     target: u16,
@@ -70,6 +136,8 @@ struct Targets {
     input: [BindGroup; 2],
     advance: [BindGroup; 2],
     surface: Buffer,
+    history: [TextureView; 2],
+    sunlight: [TextureView; 2],
     count: usize,
     current: usize,
     last: Option<u64>,
@@ -330,6 +398,7 @@ impl Pipelines {
         noise: &(bool, TextureView),
         solar: bool,
         local: bool,
+        previous: Option<&Targets>,
     ) -> Targets {
         let buffer = |size: usize, usage| {
             d.create_buffer(&BufferDescriptor {
@@ -368,8 +437,16 @@ impl Pipelines {
         });
         let entry = |binding, resource| BindGroupEntry { binding, resource };
         let side = if count == 0 { 1 } else { N as u32 };
-        let surface = buffer((count * N * N).max(1) * 16, BufferUsages::STORAGE);
-        let history: [TextureView; 2] = std::array::from_fn(|_| {
+        // A zoom can change frame pacing and therefore the view resolution.
+        // Keep the wind history, terrain and sunlight independent of that grid.
+        let previous = previous.filter(|t| t.count == count && t.solar == solar && count > 0);
+        let surface = previous
+            .map(|t| t.surface.clone())
+            .unwrap_or_else(|| buffer((count * N * N).max(1) * 16, BufferUsages::STORAGE));
+        let history: [TextureView; 2] = std::array::from_fn(|index| {
+            if let Some(t) = previous {
+                return t.history[index].clone();
+            }
             d.create_texture(&TextureDescriptor {
                 label: Some("transported mist density and terrain"),
                 size: Extent3d {
@@ -390,7 +467,10 @@ impl Pipelines {
             })
         });
         let [width, height, layers] = if solar { SOLAR } else { [1; 3] };
-        let sunlight: [TextureView; 2] = std::array::from_fn(|_| {
+        let sunlight: [TextureView; 2] = std::array::from_fn(|index| {
+            if let Some(t) = previous {
+                return t.sunlight[index].clone();
+            }
             d.create_texture(&TextureDescriptor {
                 label: Some("mist transmission along sunlight"),
                 size: Extent3d {
@@ -496,7 +576,7 @@ impl Pipelines {
             shadow: shadow.clone(),
             clouds: noise.0,
             solar,
-            centers: [Vec3::ZERO; 2],
+            centers: previous.map(|t| t.centers).unwrap_or_default(),
             illuminate,
             dims,
             params,
@@ -504,19 +584,21 @@ impl Pipelines {
             ground,
             map_id: 0,
             surface,
+            history,
+            sunlight,
             advance,
             count,
-            current: 0,
-            last: None,
+            current: previous.map_or(0, |t| t.current),
+            last: previous.and_then(|t| t.last),
             step: false,
             relight: false,
-            light_edited: false,
-            fresh: true,
-            phase: [glam::Vec2::ZERO; MAX_BANKS],
-            phase_tick: 0,
-            doc: Default::default(),
-            environment: Default::default(),
-            revision: 0,
+            light_edited: previous.is_some_and(|t| t.light_edited),
+            fresh: previous.is_none_or(|t| t.fresh),
+            phase: previous.map(|t| t.phase).unwrap_or_default(),
+            phase_tick: previous.map_or(0, |t| t.phase_tick),
+            doc: previous.and_then(|t| t.doc.clone()),
+            environment: previous.map(|t| t.environment.clone()).unwrap_or_default(),
+            revision: previous.map_or(0, |t| t.revision),
             input,
             output,
             depth: depth.clone(),
@@ -608,7 +690,7 @@ impl Mist {
         self.scratch.extend(
             doc.zones
                 .iter()
-                .filter_map(|z| Medium::prepare(z, a, time, wind, eye, doc.distance_m)),
+                .filter_map(|z| Medium::prepare(z, a, time, wind)),
         );
         if self.scratch.is_empty() && self.wet == 0 {
             self.targets = None;
@@ -656,10 +738,14 @@ impl Mist {
                 self.noise.as_ref().unwrap(),
                 solar,
                 doc.interactions,
+                self.targets.as_ref(),
             ));
         }
         let t = self.targets.as_mut().unwrap();
-        let edited = t.doc.as_ref().is_none_or(|p| !std::sync::Arc::ptr_eq(p, doc));
+        let edited = t
+            .doc
+            .as_ref()
+            .is_none_or(|p| !std::sync::Arc::ptr_eq(p, doc));
         let reset = (edited && t.doc.as_ref().is_none_or(|p| !p.same_bank_layout(doc)))
             || t.revision != frame.revision
             || !t.environment.ptr_eq(&frame.environment);
@@ -714,8 +800,12 @@ impl Mist {
                 (frame.tick % 6) as f32 / 6.
             };
             let dt = elapsed as f32 * 0.1;
-            clock = [blend, if t.fresh { 0. } else { dt }, (tick % 2) as f32,
-                if t.light_edited { 1. } else { blend }];
+            clock = [
+                blend,
+                if t.fresh { 0. } else { dt },
+                (tick % 2) as f32,
+                if t.light_edited { 1. } else { blend },
+            ];
             for (slot, (i, m)) in self
                 .scratch
                 .iter_mut()
@@ -764,6 +854,7 @@ impl Mist {
             t.phase_tick = frame.tick;
         }
         let [right, up, forward] = basis.map(|v| rotation * v);
+        let (window, focus) = volume_window(&self.scratch, frame, eye, [right, up, forward]);
         let (n, f) = scene
             .clip
             .map_or((crate::picking::NEAR, crate::picking::FAR), |c| {
@@ -798,7 +889,8 @@ impl Mist {
         if t.relight {
             let basis = glam::Mat3::from_cols(cross, vertical, sun);
             let spacing = spans / Vec3::from_array(SOLAR.map(|x| x as f32));
-            t.centers[t.current] = basis * ((basis.transpose() * eye / spacing).round() * spacing);
+            t.centers[t.current] =
+                basis * ((basis.transpose() * focus / spacing).round() * spacing);
             if t.fresh {
                 t.centers[1 - t.current] = t.centers[t.current];
             }
@@ -860,6 +952,7 @@ impl Mist {
             t.centers[t.current].extend(0.).to_array(),
             t.centers[1 - t.current].extend(0.).to_array(),
             if active_wake { local.origin } else { [0.; 4] },
+            window,
         ];
         q.write_buffer(&t.params, 0, bytemuck::cast_slice(&data));
         if !self.scratch.is_empty() {

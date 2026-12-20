@@ -6,8 +6,9 @@ For temporary changes during play or pause, open [F6 → Neblina](live-controls.
 The preview works in local scenes and on planetary surfaces with an environment
 wind frame. It leaves the simulation clock, authored sources and body contacts
 intact. Adjusting colour, density or sunlight with the same transport layout
-keeps the bank in motion. Changing the footprint or rebuilding render targets
-can reinitialise transport. The adaptive FPS target is a quality preference.
+keeps the bank in motion. Resizing the view or changing the adaptive quality
+tier retains compatible bank history. Changing the footprint can reinitialise
+transport. The adaptive FPS target is a quality preference.
 
 Use `Engine::live_mist`, `add_live_mist` and `control_live_mist` from gameplay.
 The same operations are available through MCP `engine_command`. For example,
@@ -163,6 +164,21 @@ paths use the same conditions for steam condensation. Inspect the active
 override in `wind.inspect` under `mist.weather`.
 
 ## Rendering and limits
+
+Fog banks, plumes and manual zones have world coordinates. The renderer
+projects their bounds, including the wind margin and the sampled ground,
+onto the integration axis. It spends the existing depth samples between the
+nearest and farthest projected extents. For steep views the slices tilt
+toward horizontal to resolve thin banks. Composition uses the same mapping
+at the opaque surface, so objects in front of a distant bank stay clear.
+
+**Alcance ambiental** (`distance_m`) controls the coverage of the automatic
+moisture map and the size of the shared sunlight cache. It no longer clips
+authored banks at that distance from the camera. The moisture map pages
+over a fixed world lattice near the visible ground. Automatic humidity
+outside that finite area is omitted. A very wide spread of visible sources
+shares the same depth budget, so fine structure can still lose detail.
+The scene's own geometry, shadow and camera limits still apply.
 
 Transport and self-shadowing can run at 10 Hz for [moving banks](mist-banks.md).
 One compute dispatch integrates ambient and directional single scattering

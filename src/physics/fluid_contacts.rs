@@ -155,8 +155,6 @@ impl Simulation {
                     &climate,
                     time,
                     Some(&wind),
-                    z.center.into(),
-                    1e9,
                 ) {
                     paths.insert(i, m.path);
                 }

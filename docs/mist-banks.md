@@ -64,8 +64,11 @@ Example fragment for the mist document in a scene or the SetMist command.
   when the simulation crosses a six-tick boundary. Interpolation and fine
   detail run in the normal fog integration pass. No history pass is needed
   for static zones, paused redraws or disabled mist.
-- History belongs to a renderer. A new view target, document edit, rewind
-  or gap over one second seeds the current source again. Short gaps use a
+- History belongs to a renderer. Zoom, a viewport resize or a change of
+  sampling tier can reuse both transport textures, their wind phases and
+  sunlight history. A new renderer, an incompatible bank layout, changing
+  the presence of the sunlight volume, a rewind or a gap over one second
+  seeds the current source again. Short gaps use a
   single longer transport step. Captures at the same tick may differ after a
   seek and continuous playback. Optical history stays local to the renderer.
   [Dense currents and body contacts](fluid-contacts.md) have separate CPU
@@ -109,7 +112,8 @@ A single 64³ RGBA8 texture holds periodic gradient noise, two cellular
 frequencies and the difference between the two closest feature distances.
 Each bank samples it at three related scales using the wind phase. Its 1 MiB
 allocation is shared across zones and survives viewport resizes. The
-highest frequency fades with distance. There is a one-time CPU bake when
+erosion pattern is shared between the camera and light and stays fixed
+for the same parcel of gas at the same time. There is a one-time CPU bake when
 enabling clouds in a renderer.
 
 Sunlight uses the same directional shadow projection as visible geometry.
@@ -129,7 +133,8 @@ With transported banks and positive self-shadow strength, one extra
 compute pass integrates optical depth through the combined media along
 sunlight columns. It runs with transport at 10 Hz. Two 96 × 56 × 48 RGBA8
 volumes retain transmission at two attenuation rates. They use 1.97 MiB
-in total. Between updates the camera samples both in world space and
+in total. The volume is centred on the combined bank bounds. Widely
+separated banks can extend outside it. Between updates the camera samples both in world space and
 interpolates. The more transmissive channel supplies approximate
 indirect fill. This is a bounded local approximation. Shadow detail depends
 on the scene shadow map, the light volume fades toward its boundary and

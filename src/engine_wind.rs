@@ -67,8 +67,10 @@ impl Engine {
             None
         };
         let mut eye = glam::Vec3::from(frame.camera.position);
+        let mut forward = (glam::Vec3::from(frame.camera.target) - eye).normalize_or_zero();
         if let Some((origin, rotation)) = tangent {
             eye = (origin + rotation * eye.as_dvec3()).as_vec3();
+            forward = rotation.as_quat() * forward;
         }
         frame.meshes.mist.update(
             self.live_mist(),
@@ -78,6 +80,7 @@ impl Engine {
             &self.scene.meshes,
             &self.scene.botany,
             eye.to_array(),
+            forward,
             self.simulation.planet.as_deref(),
         );
         frame.meshes.mist.tangent = tangent;

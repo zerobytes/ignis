@@ -274,7 +274,7 @@ pub(super) fn panel(
         ui.add(
             egui::Slider::new(&mut doc.distance_m, 4. ..=512.)
                 .logarithmic(true)
-                .text("Alcance (m)"),
+                .text("Alcance ambiental (m)"),
         );
         ui.horizontal_wrapped(|ui| {
             let mut adapt = doc.target_fps != 0;

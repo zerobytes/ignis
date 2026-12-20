@@ -239,7 +239,20 @@ fn quality(ui: &mut Ui, doc: &mut Document) {
         ui.selectable_value(&mut doc.quality, Quality::Balanced, "Equilibrada");
         ui.selectable_value(&mut doc.quality, Quality::High, "Alta");
     });
-    number(ui, "Alcance", &mut doc.distance_m, 4., 512., 512., " m", 0);
+    number(
+        ui,
+        "Alcance ambiental",
+        &mut doc.distance_m,
+        4.,
+        512.,
+        512.,
+        " m",
+        0,
+    );
+    hint(
+        ui,
+        "Ajusta a área de umidade e autossombra. Os bancos continuam no mundo ao afastar a câmera.",
+    );
     let mut adapt = doc.target_fps != 0;
     if ui
         .checkbox(&mut adapt, "Adaptar qualidade ao desempenho")

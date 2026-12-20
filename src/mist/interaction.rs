@@ -247,7 +247,7 @@ impl Layer {
         let mut radius = z.size[0] * 0.5;
         if let Some(id) = &cfg.feed_from {
             let src = doc.zones.iter().find(|v| v.id == *id).unwrap();
-            let path = sources::Medium::prepare(src, climate, time, Some(wind), point, 1e9);
+            let path = sources::Medium::prepare(src, climate, time, Some(wind));
             let hit = path.and_then(|m| {
                 m.path.into_iter().find(|v| {
                     let p = Vec3::new(v[0], v[1], v[2]);
