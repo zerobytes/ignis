@@ -41,6 +41,56 @@ struct Vertex {
     position: [f32; 4],
     normal: [f32; 4],
 }
+// Both snow LODs address the same unit sphere. The coarse indices skip
+// every other ring and meridian. Each pole is a single shared vertex.
+fn snow_mesh(vertices: &mut Vec<Vertex>, indices: &mut Vec<u32>) -> [std::ops::Range<u32>; 2] {
+    const SIDES: u32 = 16;
+    const BANDS: u32 = 10;
+    let base = vertices.len() as u32;
+    for row in 0..=BANDS {
+        let lat = std::f32::consts::PI * (row as f32 / BANDS as f32 - 0.5);
+        let (y, r) = lat.sin_cos();
+        let pole = row == 0 || row == BANDS;
+        for col in 0..if pole { 1 } else { SIDES } {
+            let (z, x) = (std::f32::consts::TAU * col as f32 / SIDES as f32).sin_cos();
+            let q = if pole {
+                [0., y, 0., 0.]
+            } else {
+                [r * x, y, r * z, 0.]
+            };
+            vertices.push(Vertex {
+                position: q,
+                normal: q,
+            });
+        }
+    }
+    let index = |row: u32, col: u32| {
+        base + if row == 0 {
+            0
+        } else {
+            1 + (row - 1) * SIDES + if row == BANDS { 0 } else { col % SIDES }
+        }
+    };
+    [1u32, 2].map(|step| {
+        let first = indices.len() as u32;
+        for row in (0..BANDS).step_by(step as usize) {
+            for col in (0..SIDES).step_by(step as usize) {
+                let a = index(row, col);
+                let b = index(row, col + step);
+                let c = index(row + step, col);
+                let d = index(row + step, col + step);
+                if row > 0 {
+                    indices.extend([a, b, c]);
+                }
+                if row + step < BANDS {
+                    indices.extend([b, d, c]);
+                }
+            }
+        }
+        first..indices.len() as u32
+    })
+}
+
 #[derive(Clone, Copy, PartialEq, Pod, Zeroable)]
 #[repr(C)]
 struct Plant {
@@ -65,6 +115,7 @@ struct ListStarts {
     /// The template's card reach, as f32 bits.
     reach: u32,
     snow: u32,
+    coarse_snow: u32,
 }
 #[derive(Clone, Copy, Pod, Zeroable)]
 #[repr(C)]
@@ -154,6 +205,7 @@ pub(crate) struct State {
     widest_job: u32,
     /// Per template: its geometry and card lists' first entry.
     list_starts: Vec<ListStarts>,
+    snow_ranges: [std::ops::Range<u32>; 2],
     /// Entries one list may hold: the largest template's copies this frame.
     list_span: u32,
     pub stats: Stats,
@@ -443,6 +495,7 @@ impl State {
             job_count: 0,
             widest_job: 0,
             list_starts: vec![],
+            snow_ranges: [0..0, 0..0],
             list_span: 0,
             stats: Stats::default(),
         }
@@ -562,14 +615,18 @@ impl State {
         }
         self.stats.geometry_px = GEOMETRY_PX;
         // Every frame starts its lists empty.
-        let mut args = vec![0u32; self.templates.len() * 3 * ARGS_WORDS];
+        let mut args = vec![0u32; self.templates.len() * 4 * ARGS_WORDS];
         for (t, template) in self.templates.iter().enumerate() {
-            let g = t * 3 * ARGS_WORDS;
+            let g = t * 4 * ARGS_WORDS;
             args[g] = template.indices.end - template.indices.start;
             args[g + 2] = template.indices.start;
             args[g + 3] = template.base_vertex as u32;
             args[g + ARGS_WORDS] = 12;
-            args[g + 2 * ARGS_WORDS] = 8 * 4 * 6;
+            for (lod, range) in self.snow_ranges.iter().enumerate() {
+                let draw = g + (2 + lod) * ARGS_WORDS;
+                args[draw] = range.end - range.start;
+                args[draw + 2] = range.start;
+            }
         }
         for lists in [&self.camera, &self.shadow] {
             if !args.is_empty() {
@@ -605,21 +662,24 @@ impl State {
         let span = copies
             .iter()
             .copied()
+            .chain(pillows.iter().map(|n| 2 * n))
             .max()
             .unwrap_or(0)
             .div_ceil(alignment)
             * alignment;
         let mut starts = vec![];
         let mut next = 0;
-        for (c, t) in copies.iter().zip(&self.templates) {
+        for ((c, t), count) in copies.iter().zip(&self.templates).zip(pillows) {
+            let near = (2 * count).next_multiple_of(alignment);
             let c = c.div_ceil(alignment) * alignment;
             starts.push(ListStarts {
                 geometry: next,
                 card: next + c,
                 reach: t.reach.to_bits(),
                 snow: next + 2 * c,
+                coarse_snow: next + 2 * c + near,
             });
-            next += 2 * c + pillows[starts.len() - 1].next_multiple_of(alignment);
+            next += 2 * c + near + count.next_multiple_of(alignment);
         }
         self.stats.copies = copies.iter().map(|c| *c as usize).sum();
         self.job_count = jobs.len() as u32;
@@ -653,7 +713,7 @@ impl State {
             wgpu::BufferUsages::STORAGE,
             bytemuck::cast_slice(&starts),
         );
-        let args_bytes = (self.templates.len() * 3 * ARGS_WORDS * 4) as u64;
+        let args_bytes = (self.templates.len() * 4 * ARGS_WORDS * 4) as u64;
         for lists in [&mut self.camera, &mut self.shadow] {
             if words > lists.list.size() {
                 lists.list = buffer(
@@ -780,6 +840,7 @@ impl State {
         self.materials.clear();
         let mut vertices: Vec<Vertex> = vec![];
         let mut indices: Vec<u32> = vec![];
+        self.snow_ranges = snow_mesh(&mut vertices, &mut indices);
         let mut placements: Vec<[f32; 8]> = vec![];
         let mut template_of: Vec<u32> = vec![];
         let mut cards: Vec<CardInfo> = vec![];
@@ -987,16 +1048,21 @@ impl State {
             return;
         };
         pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
-        for (pipeline, kind) in [(geometry, 0), (card, 1), (snow, 2)] {
-            if kind == 2 && !self.loaded {
+        for (pipeline, kind) in [(geometry, 0), (card, 1), (snow, 2), (snow, 3)] {
+            if kind >= 2 && !self.loaded {
                 continue;
             }
             pass.set_pipeline(pipeline);
             for (t, starts) in self.list_starts.iter().enumerate() {
-                let start = [starts.geometry, starts.card, starts.snow][kind];
+                let start = [
+                    starts.geometry,
+                    starts.card,
+                    starts.snow,
+                    starts.coarse_snow,
+                ][kind];
                 pass.set_bind_group(1, bind, &[start * ENTRY_BYTES]);
-                let offset = ((t * 3 + kind) * ARGS_WORDS * 4) as u64;
-                if kind == 0 {
+                let offset = ((t * 4 + kind) * ARGS_WORDS * 4) as u64;
+                if kind != 1 {
                     pass.draw_indexed_indirect(&lists.args, offset);
                 } else {
                     pass.draw_indirect(&lists.args, offset);

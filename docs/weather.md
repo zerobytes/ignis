@@ -386,6 +386,12 @@ shoots use the same supports, posed by the branch rig. The drift grows
 with retained crown depth and coverage, and shrinks during thaw. A matching
 silhouette is drawn into the shadow map. These are visual clusters spanning
 several shoots, not additional water stores or a per-needle simulation.
+All drifts instance a single indexed sphere with 146 vertices. The branch
+frame, scale and curvature vary per placement. Within 11 m, deeper snow
+can add a smaller overlapping lobe. It fades from 6 to 11 m. Between 11
+and 14 m each support switches to a 34-vertex subset of the same sphere,
+with a stable stagger to avoid changing the whole tree at once. Camera
+and shadow passes use the same distance and placement seed.
 Between 34 and 54 metres the clusters shrink into the underlying material
 coverage. Distant plant images retain material coverage only.
 

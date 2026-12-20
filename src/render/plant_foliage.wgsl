@@ -163,29 +163,35 @@ fn crown_pillow(c:FoliageCopy,vertex:u32)->VertexOut {
     if dot(side,side)<0.00001 {side=cross(up,select(vec3<f32>(1.,0.,0.),vec3<f32>(0.,0.,1.),abs(up.x)>0.8));}
     side=normalize(side);
     let basis=mat3x3<f32>(cross(side,up),up,side);
-    let cell=vertex/6u;
-    let uv=(vec2<f32>(f32(cell%8u),f32(cell/8u))+FOLIAGE_CORNERS[vertex%6u])/vec2<f32>(8.,4.);
-    let a=6.2831853*uv.x;
-    let b=3.14159265*(uv.y-0.5);
+    let q=foliage_vertices[vertex].position.xyz;
     let h=c.placement*747796405u+2891336453u;
     let seed=f32(h>>16u)/65536.;
     let exposure=foliage_light(local,i.material);
     let growth=sqrt(clamp(globals.crown.w/0.028,0.,1.))*smoothstep(0.,0.16+0.55*seed,globals.film_origin.w);
     let span=clamp(length(tangent)*c.placed.position_scale.w*2.15,0.29,0.55);
-    let radii=vec3<f32>(span,0.05+globals.crown.w*2.95,span*(0.57+0.21*seed));
-    let q=vec3<f32>(cos(a)*cos(b),sin(b),sin(a)*cos(b));
-    let scallop=1.+0.12*cos(3.*a+seed*6.)*cos(b);
-    let size=c.scale*growth*(0.83+0.47*seed)*mix(0.72,1.,exposure);
-    // Roll the exposed rim down around the shoot. The underside stays
-    // shallow where the needles carry the drift.
-    let edge=dot(q.xz,q.xz);
-    let lip=edge*(0.18+0.26*q.x+0.7*(scallop-1.));
-    let dome=vec3<f32>(q.x*scallop,q.y*select(0.56,1.,q.y>0.)-lip,q.z*scallop);
+    let variation=f32(h&65535u)/65536.;
+    let thickness=0.078+globals.crown.w*2.85;
+    let parent=vec3<f32>(span,thickness,span*(0.55+0.23*seed));
+    let size=growth*(0.83+0.47*seed)*mix(0.72,1.,exposure);
+    var radii=parent;
+    var offset=vec3<f32>(0.,0.46*thickness,0.);
+    if c.scale<0. {
+        let direction=select(-1.,1.,(h&256u)!=0u);
+        offset+=parent*vec3<f32>(direction*(0.24+0.32*variation),0.54,0.62*seed-0.31);
+        radii*=vec3<f32>(0.47+0.23*seed,0.65+0.26*variation,0.74);
+    }
+    // A smooth overhang at the ends, with normals transformed by the
+    // inverse transpose of the same bend and nonuniform scale.
+    let bend=0.28+0.32*variation;
+    let slope=(variation-0.5)*0.55;
+    let dome=vec3<f32>(q.x,q.y-bend*q.x*q.x+slope*q.x,q.z);
+    let n=vec3<f32>(q.x+q.y*(2.*bend*q.x-slope),q.y,q.z);
     var out:VertexOut;
     if u32(materials.items[i.material].detail_domain.w)!=3u {return out;}
-    out.world=posed.world+size*(up*radii.y*0.63+basis*(dome*radii));
+    let shift=offset*select(abs(c.scale),1.,c.scale<0.);
+    out.world=posed.world+size*(basis*(shift+dome*radii*abs(c.scale)));
     out.clip=globals.view_projection*vec4<f32>(out.world,1.);
-    out.normal=normalize(basis*(q/radii+vec3<f32>(edge*0.85,0.,0.)));
+    out.normal=normalize(basis*(n/radii));
     out.color=globals.snow_color.xyz*mix(vec3<f32>(0.55,0.65,0.78),vec3<f32>(1.),smoothstep(-0.7,0.6,q.y))*mix(0.78,1.,exposure);
     out.rest=local;
     out.material=0u;
