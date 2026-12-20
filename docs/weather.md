@@ -159,9 +159,27 @@ Capture metadata reports rebounding samples in `adapter.particles.rain_impacts`.
 {"op":"inspect_surface_wetness","point":[0,0,0]}
 ```
 
+**Clima → Superfícies e poças → Acumular precipitação** and
+`Engine::accumulate_surface_precipitation(seconds)` add an interval to the
+existing stores. Enable surface reception and use an active event with
+positive intensity. Each call applies up to 86,400 seconds at the current
+conditions without advancing the game clock. The total can exceed 24 hours.
+Calling this command twice adds 20 hours to whatever was already present.
+
+```json
+{"op":"accumulate_surface_precipitation","seconds":36000}
+```
+
+`added_precipitation_s` counts manually added time only. Changing temperature
+or intensity affects the next interval. The existing film, puddles, snow and
+canopy continue from their current state. Saturation, thaw and drying still
+apply. Earthwork settles flow for up to four seconds per interval, so the
+result approximates long rainfall. The button leaves `pre_rain_s` unchanged.
+
 For a paused comparison, `Engine::prime_surface_wetness(seconds)` replaces
 the water and snow stores using 0–86,400 seconds at the current conditions.
-Gameplay time stays fixed. Zero clears both stores.
+Gameplay time stays fixed. Replacing the stores resets the manual total.
+Zero clears both stores.
 
 ```json
 {"op":"prime_surface_wetness","seconds":300}
@@ -381,9 +399,9 @@ organ, the renderer retains its buffers and skips block selection, grass
 drawing and grass shadows. Capture metadata exposes
 `adapter.planet_grass.buried_by_snow`, `draws` and `shadow_blocks`.
 
-Use **Aplicar precipitação anterior** for an accelerated preview. At
-24 mm/h of solid precipitation and 100 kg/m³, 12,000 seconds give 0.8 m
-in the open. The preview replaces the previous stores. To observe thaw
+Use **Acumular precipitação** for an accelerated preview. At
+24 mm/h of solid precipitation and 100 kg/m³, each ten-hour interval
+adds 2.4 m of snow in the open below freezing. To observe thaw
 instead, disable precipitation and raise the surface temperature.
 
 There are no new collision shapes, individual branch loads, footprints,

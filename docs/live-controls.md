@@ -70,15 +70,17 @@ to game presentations. The controls never change the game's resolution.
 - **Clima → Superfícies e poças** reports local saturation by material,
   canopy exposure, water depth and distance to the deepest sampled pool.
   **Neve acumulada e degelo** controls density, canopy capacity, visible
-  relief on wood and the temperature response. **Limpar água e neve**
-  clears both stores. **Aplicar precipitação anterior** replaces them with
-  a preview for the duration in **Acúmulo e cobertura** at current conditions.
-  Pause to hold the preview. For gradual drying or thaw, turn off **Ativa**
+  relief on wood and the temperature response. In **Acumular precipitação**,
+  set hours, minutes and seconds per click. Each click adds that interval at
+  the current rate to the existing surface state. Two clicks of **Acumular
+  +10 h** add 20 hours. The manual total excludes scene pre-roll and normal
+  gameplay. **Limpar água e neve** clears both stores and the manual total.
+  Pause to hold the result. For gradual drying or thaw, turn off **Ativa**
   under precipitation, leave **Receber chuva e neve** enabled and resume.
   **Resposta dos materiais** controls
   capture, retention, drying, darkening, roughness and sky reflection.
   Choose **Visual** or **Fluidos · Earthwork** under **Poças nas depressões**.
-  Apply the same prior precipitation after each switch for a fresh comparison.
+  Clear and apply the same interval after each switch for a fresh comparison.
   The experimental option shows local flow, displaced volume and total water
   in the moving window. It exposes reference evaporation in mm/h.
   See [precipitation receivers](weather.md#precipitation-receivers) and

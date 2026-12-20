@@ -276,7 +276,7 @@ pub(super) fn show(
             }
         });
     });
-    hint(ui, "A neve é visual. A chuva molha as superfícies habilitadas.");
+    hint(ui, "As superfícies habilitadas recebem chuva, acumulam neve e respondem ao degelo.");
     if restore {
         commands.push(Command::SetWeatherLighting { settings: None });
     }

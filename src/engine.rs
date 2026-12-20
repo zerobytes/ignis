@@ -860,6 +860,8 @@ pub enum Command {
     InspectLiveMist,
     AddLiveMist { preset: crate::mist::Preset, origin: Option<[f32; 3]> },
     PrimeSurfaceWetness { seconds: f32 },
+    /// Add the current rain or snow to existing stores without advancing gameplay.
+    AccumulateSurfacePrecipitation { seconds: f32 },
     InspectSurfaceWetness { #[serde(default)] point: [f32;3] },
     LoadPlanetEnvironment { path: String },
     QueryPlanetPlacement {
@@ -3617,6 +3619,10 @@ impl Engine {
             }
             Command::PrimeSurfaceWetness {seconds} => {
                 self.prime_surface_wetness(seconds)?;
+                return Ok(json!({"surface_wetness":self.surface_wetness([0.;3])}));
+            }
+            Command::AccumulateSurfacePrecipitation {seconds} => {
+                self.accumulate_surface_precipitation(seconds)?;
                 return Ok(json!({"surface_wetness":self.surface_wetness([0.;3])}));
             }
             Command::InspectSurfaceWetness {point} => {

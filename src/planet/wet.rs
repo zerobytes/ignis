@@ -75,6 +75,8 @@ pub struct Reading {
     pub canopy_swe_mm: f64,
     pub canopy_snow_depth_m: f64,
     pub snow_depth_m: f64,
+    /// Manual exposure only, excluding scene pre-roll and elapsed gameplay.
+    pub added_precipitation_s: f64,
     pub snow_balance: SnowBalance,
 }
 /// Litres of water equivalent in valid cells over the last surface step.
@@ -125,6 +127,7 @@ pub(crate) struct SnowField {
 pub(super) enum Exposure {
     Batch,
     Preview(f32),
+    Accumulate(f32),
 }
 
 pub(super) struct Patch {
@@ -136,6 +139,7 @@ pub(super) struct Patch {
     // Reference column for a full crown. Its total is also the open-air
     // equivalent because both layers share a single thaw budget.
     reference: Column,
+    added_precipitation_s: f64,
     balance: SnowBalance,
     rate: f32,
     flow: Option<flow::Flow>,
@@ -174,6 +178,7 @@ impl Patch {
             cells: Vec::new(),
             open: Default::default(),
             reference: Default::default(),
+            added_precipitation_s: 0.,
             balance: Default::default(),
             rate: 0.,
             flow: None,
@@ -361,7 +366,7 @@ impl Patch {
         let e = control.event;
         let settings = &e.surfaces;
         let time = tick as f64 / 60.;
-        // The preview prescribes a dose at the current conditions. Normal
+        // Manual intervals prescribe a dose at the current conditions. Normal
         // integration counts only the overlap with the scheduled event.
         let (seconds, active) = match exposure {
             Exposure::Batch => {
@@ -376,6 +381,10 @@ impl Patch {
                     dt + prior,
                     deposit::active_seconds(e.start_s, e.duration_s, time, dt) + prior,
                 )
+            }
+            Exposure::Accumulate(t) => {
+                self.added_precipitation_s += f64::from(t);
+                (f64::from(t), f64::from(t))
             }
             Exposure::Preview(t) => (
                 f64::from(t),
@@ -543,6 +552,7 @@ impl Patch {
             canopy_swe_mm: cell.snow.canopy * 1000.,
             canopy_snow_depth_m: cell.crown_depth(s.snow.density_kg_m3),
             snow_depth_m: deposit::depth(cell.snow.ground, s.snow.density_kg_m3),
+            added_precipitation_s: self.added_precipitation_s,
             snow_balance: self.balance,
         })
     }

@@ -129,21 +129,52 @@ impl World {
     }
 
     pub(crate) fn prime_wetness(&mut self, tick: u64, seconds: f32) -> Result<()> {
+        self.expose_surface(tick, Exposure::Preview(seconds))
+    }
+
+    pub(crate) fn accumulate_precipitation(&mut self, tick: u64, seconds: f32) -> Result<()> {
+        self.expose_surface(tick, Exposure::Accumulate(seconds))
+    }
+
+    fn expose_surface(&mut self, tick: u64, exposure: Exposure) -> Result<()> {
         let state = self
             .precipitation
-            .as_ref()
+            .as_mut()
             .ok_or_else(|| invalid("No surface precipitation"))?;
-        if !weather::surface::Surfaces::LEAD.contains(&seconds) {
-            return Err(invalid("Exposure must be 0..86400 seconds"));
-        }
-        let mut patch = Box::new(super::wet::Patch::new(self.anchor));
+        let settings = state.settings;
+        let new_patch = || Box::new(super::wet::Patch::new(self.anchor));
+        let mut patch = match exposure {
+            Exposure::Preview(seconds) => {
+                if !weather::surface::Surfaces::LEAD.contains(&seconds) {
+                    return Err(invalid("Exposure must be 0..86400 seconds"));
+                }
+                new_patch()
+            }
+            Exposure::Accumulate(seconds) => {
+                if !weather::surface::Surfaces::LEAD.contains(&seconds) || seconds <= 0. {
+                    return Err(invalid(
+                        "Add more than 0 and at most 86400 seconds per interval",
+                    ));
+                }
+                if !settings.event.surfaces.enabled
+                    || !settings.enabled
+                    || settings.event.intensity_at(tick as f64 / 60.) <= 0.
+                {
+                    return Err(invalid(
+                        "Accumulation requires enabled surfaces and active rain or snow",
+                    ));
+                }
+                state.patch.take().unwrap_or_else(new_patch)
+            }
+            Exposure::Batch => unreachable!("simulation batches use advance_precipitation"),
+        };
         let wind = state.motion.wind;
         patch.step(
             self,
-            state.settings,
+            settings,
             tick,
             wind.x.hypot(wind.z) as f32,
-            Exposure::Preview(seconds),
+            exposure,
             None,
         );
         self.precipitation.as_mut().unwrap().patch = Some(patch);

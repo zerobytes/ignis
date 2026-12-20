@@ -53,6 +53,73 @@ fn profile(ui: &mut Ui, r: &mut Response) {
     fraction(ui, "Rugosidade molhada", &mut r.roughness);
     fraction(ui, "Reflexo do céu", &mut r.sheen);
 }
+fn duration_label(seconds: u64) -> String {
+    let (h, m, s) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
+    match (m, s) {
+        (0, 0) => format!("{h} h"),
+        (_, 0) => format!("{h} h {m:02} min"),
+        _ => format!("{h} h {m:02} min {s:02} s"),
+    }
+}
+
+fn accumulation(ui: &mut Ui, active: bool, total: f64, commands: &mut Vec<Command>) {
+    // Only the interval is a panel preference. The simulation owns the total.
+    let id = ui.make_persistent_id("precipitation_interval_s");
+    let interval = ui.data(|data| data.get_temp::<u32>(id)).unwrap_or(36_000);
+    let (mut h, mut m, mut s) = (interval / 3600, interval / 60 % 60, interval % 60);
+    ui.separator();
+    section(ui, "Acumular precipitação");
+    ui.horizontal_wrapped(|ui| {
+        ui.label("Por clique");
+        ui.add(egui::DragValue::new(&mut h).range(0..=24).suffix(" h"));
+        if h == 24 {
+            (m, s) = (0, 0);
+        }
+        ui.add_enabled(
+            h < 24,
+            egui::DragValue::new(&mut m).range(0..=59).suffix(" min"),
+        );
+        ui.add_enabled(
+            h < 24,
+            egui::DragValue::new(&mut s).range(0..=59).suffix(" s"),
+        );
+    });
+    let seconds = h * 3600 + m * 60 + s;
+    ui.data_mut(|data| data.insert_temp(id, seconds));
+    ui.horizontal_wrapped(|ui| {
+        let label = format!("Acumular +{}", duration_label(seconds.into()));
+        if ui
+            .add_enabled(active && seconds > 0, Button::new(label))
+            .clicked()
+        {
+            commands.push(Command::AccumulateSurfacePrecipitation {
+                seconds: seconds as f32,
+            });
+        }
+        if ui.button("Limpar água e neve").clicked() {
+            commands.push(Command::PrimeSurfaceWetness { seconds: 0. });
+        }
+    });
+    hint(
+        ui,
+        format!(
+            "Total adicionado manualmente · {}",
+            duration_label(total.round() as u64)
+        ),
+    );
+    if !active {
+        hint(
+            ui,
+            "Ative a chuva ou a neve com intensidade acima de zero para acumular.",
+        );
+    } else {
+        hint(
+            ui,
+            "Cada clique soma chuva ou neve nas condições atuais sem avançar o relógio do jogo.",
+        );
+    }
+}
+
 pub(super) fn show(
     ui: &mut Ui,
     game: &crate::engine::Engine,
@@ -65,7 +132,9 @@ pub(super) fn show(
         if !s.enabled {
             return;
         }
-        if let Some(w) = game.surface_wetness([0.; 3]) {
+        let reading = game.surface_wetness([0.; 3]);
+        let total = reading.as_ref().map_or(0., |w| w.added_precipitation_s);
+        if let Some(w) = reading {
             hint(
                 ui,
                 format!(
@@ -117,6 +186,14 @@ pub(super) fn show(
                 hint(ui, format!("Maior acúmulo a {:.1} m daqui", x.hypot(z)));
             }
         }
+        let active = game.planet_precipitation().is_some_and(|r| {
+            r.settings.enabled
+                && r.settings
+                    .event
+                    .intensity_at(game.simulation.tick as f64 / 60.)
+                    > 0.
+        });
+        accumulation(ui, active, total, commands);
         ui.collapsing("Neve acumulada e degelo", |ui| {
             let snow = &mut s.snow;
             row(
@@ -224,29 +301,7 @@ pub(super) fn show(
                     0,
                 );
             }
-            number(
-                ui,
-                "Precipitação anterior",
-                &mut s.pre_rain_s,
-                Surfaces::LEAD,
-                " s",
-                0,
-            );
         });
-        ui.horizontal_wrapped(|ui| {
-            if ui.button("Limpar água e neve").clicked() {
-                commands.push(Command::PrimeSurfaceWetness { seconds: 0. });
-            }
-            if ui.button("Aplicar precipitação anterior").clicked() {
-                commands.push(Command::PrimeSurfaceWetness {
-                    seconds: s.pre_rain_s,
-                });
-            }
-        });
-        hint(
-            ui,
-            "Aplicar substitui o acúmulo atual pela duração anterior à cena.",
-        );
         ui.collapsing("Resposta dos materiais", |ui| {
             let p = &mut s.profiles;
             for (label, r) in [
