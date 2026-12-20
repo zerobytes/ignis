@@ -33,6 +33,22 @@ receives a seeded population within the configured count range. A rule specifies
 - Independent length/width envelopes by insertion on the immediate parent, for
   compound leaflets and other nonuniform populations.
 
+For tiered branches, `whorl` sets the number of siblings per tier.
+With five siblings the spacing is 72°. A constant 137.5° step between
+tiers is equivalent to a drift of −6.5° relative to the preceding tier,
+which can create conspicuous diagonal rows.
+
+Profile 2 allows two optional controls on whorled rules. Both default to
+zero. `whorl_step_jitter` gives the full width in radians of the seeded
+variation added to each step, shared by all siblings and accumulated
+along the parent. `whorl_spread` staggers individual insertions within
+a fraction of one tier interval, capped at `1 - insertion_jitter` to
+keep adjacent tiers ordered. The existing `azimuth_jitter` still varies
+individual headings. For example, set the step to half a sector
+(`π / whorl`) and vary it by a full width of 0.6 sectors to alternate
+which side of the previous branches the new tier occupies. This affects
+generation only. Regenerate individuals to change existing geometry.
+
 Whole-individual stature and diameter distributions produce correlated size
 variation. Native radial/tap/fibrous roots are configured on generated stem
 populations, with independent seed mixing. Structural cord-network settings

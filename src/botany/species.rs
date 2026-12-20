@@ -108,6 +108,12 @@ pub struct Rule {
     /// evenly around the parent (conifer branch tiers). Absent: one per height.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub whorl: Option<u16>,
+    /// Full range in radians of independent variation in each tier's angular step.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub whorl_step_jitter: Option<f64>,
+    /// Fraction of one tier interval available to stagger individual insertions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub whorl_spread: Option<f64>,
     pub curvature: f64,
     pub torsion: f64,
     /// Signed bend toward world up; negative values droop.
@@ -350,6 +356,8 @@ impl Profile {
                 || !(0. ..=TAU).contains(&r.azimuth_jitter)
                 || !r.insertion_jitter.is_finite()
                 || !(0. ..=1.).contains(&r.insertion_jitter)
+                || r.whorl_step_jitter.is_some_and(|v| self.version < 2 || r.whorl.is_none() || !(0. ..=TAU).contains(&v))
+                || r.whorl_spread.is_some_and(|v| self.version < 2 || r.whorl.is_none() || !(0. ..=1.).contains(&v))
                 || r.whorl.is_some_and(|w| !(2..=16).contains(&w))
                 || [r.curvature, r.torsion, r.tropism]
                     .iter()
@@ -506,10 +514,11 @@ impl Profile {
                 let phase = rule
                     .azimuth_phase
                     .map_or_else(|| random(seed, &key, 4) * TAU, |r| r.draw(seed, &key, 4));
+                let mut tier_offset = 0.;
                 let mut crowded = 0;
                 for slot in 0..count {
                     let id = format!("{key}/{slot}");
-                    // In a whorl every member shares its ring's height and jitter.
+                    // Each tier has a shared centre and an optional stagger per member.
                     let (place, places, jitter_key) = match rule.whorl {
                         Some(w) => {
                             let w = u32::from(w);
@@ -517,8 +526,17 @@ impl Profile {
                         }
                         None => (slot, count, id.clone()),
                     };
+                    if let (Some(w), Some(jitter)) = (rule.whorl, rule.whorl_step_jitter)
+                        && slot > 0 && slot % u32::from(w) == 0
+                    {
+                        tier_offset += jitter * (random(seed, &jitter_key, 101) - 0.5);
+                    }
+                    let stagger = rule.whorl_spread.map_or(0., |spread| {
+                        spread.min(1. - rule.insertion_jitter) * (random(seed, &id, 102) - 0.5)
+                    });
                     let fraction = ((f64::from(place)
                         + 0.5
+                        + stagger
                         + rule.insertion_jitter * (random(seed, &jitter_key, 5) - 0.5))
                         / f64::from(places))
                     .clamp(0., 1.);
@@ -665,6 +683,7 @@ impl Profile {
                             let w = u32::from(w);
                             phase
                                 + f64::from(slot / w) * rule.azimuth_step
+                                + tier_offset
                                 + TAU * f64::from(slot % w) / f64::from(w)
                         }
                         None => phase + f64::from(slot) * rule.azimuth_step,
@@ -1026,6 +1045,8 @@ pub fn infer(recipe: &Recipe) -> Result<Profile> {
             azimuth_jitter: 0.65,
             insertion_jitter: 0.8,
             whorl: None,
+            whorl_step_jitter: None,
+            whorl_spread: None,
             curvature: if axis { 0.32 } else { 0.12 },
             torsion: if axis { 0.12 } else { 0.04 },
             tropism: if axis { 0.18 } else { 0.05 },
