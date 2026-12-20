@@ -316,6 +316,8 @@ pub struct Pack {
     /// Leaf geometries copied over the plant in place of source part
     /// `foliage_part` at every geometry level the renderer draws up close.
     pub foliage: Vec<Foliage>,
+    #[serde(default,skip_serializing_if="Option::is_none")]
+    pub(crate) snow: Option<Arc<Vec<[super::canopy_deposit::Surface; 2]>>>,
     pub foliage_part: Option<usize>,
     /// Source parts drawn as cluster hierarchies up close.
     pub clustered: Vec<Clustered>,
@@ -361,6 +363,19 @@ impl Pack {
         self.validate()
     }
     pub fn validate(&self) -> Result<()> {
+        if let Some(snow) = &self.snow {
+            if (!snow.is_empty() && snow.len() != self.foliage.len())
+                || snow.iter().zip(&self.foliage).any(|(levels, f)| levels.iter().any(|level| {
+                    level.indices.len() % 3 != 0
+                        || level.indices.iter().any(|&i| i as usize >= level.samples.len())
+                        || level.buried.iter().any(|&i| i as usize >= f.placements.len())
+                        || level.samples.iter().any(|s| !s.base.is_finite()
+                            || !s.normal.is_finite() || !s.relief.is_finite())
+                }))
+            {
+                return Err(invalid("Invalid canopy snow surface"));
+            }
+        }
         if self.version != 6 {
             return Err(invalid("Plant render package version is not 6"));
         }
@@ -742,6 +757,7 @@ pub(crate) fn compile_placed(
         impostor: None,
         limits_px,
         warnings,
+        snow: None,
         foliage: vec![],
         foliage_part: None,
         clustered: vec![],
@@ -962,6 +978,24 @@ pub(crate) fn compile_placed(
                 .into(),
         );
     }
+    if let Some(enabled) = recipe.settings.canopy_snow {
+        let mut variants = Vec::new();
+        if enabled && !p.foliage.is_empty() {
+            let mut wood = super::contact::wood::Forest::default();
+            wood.insert(p.prefix.clone(), recipe)?;
+            let tree = wood.rig(&p.prefix);
+            for f in &p.foliage {
+                let bindings: Vec<_> = f.placements.iter().map(|point| {
+                    tree.as_ref().map_or(0, |t| t.bind(Vec3::from_slice(point)))
+                }).collect();
+                variants.push(super::canopy_deposit::CELLS.map(|cell| {
+                    super::canopy_deposit::bake(tree.as_deref(), &f.placements,
+                        &bindings, cell, MAX_BYTES / 512, f.card.extent)
+                }));
+            }
+        }
+        p.snow = Some(Arc::new(variants));
+    }
     p.bind(doc)?;
     Ok(p)
 }
@@ -1033,6 +1067,9 @@ pub fn recipe_hash(r: &Recipe) -> Result<[u8; 32]> {
     let mut sink = Sink(ring::digest::Context::new(&ring::digest::SHA256));
     // Bumped when the generator changes how levels are derived from a recipe.
     sink.0.update(b"ignis-plant-levels-39");
+    if r.settings.canopy_snow == Some(true) {
+        sink.0.update(b"supported-canopy-2");
+    }
     serde_json::to_writer(&mut sink, r).map_err(|e| invalid(e.to_string()))?;
     Ok(sink.0.finish().as_ref().try_into().unwrap())
 }
@@ -1109,6 +1146,7 @@ pub(crate) fn compile_landmark(
         impostor: None,
         limits_px: [600., 140., 40., 10.],
         warnings: vec![],
+        snow: None,
         foliage: vec![],
         foliage_part: None,
         clustered: vec![],

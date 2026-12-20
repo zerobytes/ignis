@@ -442,25 +442,32 @@ cover. Dividing by that area gives the same depth as the full crown column.
 The renderer sends that depth and local up once per frame. Detailed branch
 vertices raise the upper surface after wind and contact, with less relief
 on steep sides and inside the crown. The shadow uses the same displacement.
-Instanced foliage bakes a sparse receiver for each primary branch of a
-foliage template. Shoots contribute a distance-weighted footprint to
-nearby columns. Height bands separate overlapping shoots within a branch
-and provide a fallback for shoots without a branch binding.
-Three passes exchange excess relief between adjacent supported cells at
-a maximum target grade of 0.65. This is a bounded approximation inspired
-by Earthwork. The grid stores a relative shape, not a second inventory
-of water. It never transfers water between the ground and the canopy.
+Set `settings.canopy_snow` in the botanical recipe to choose how the
+generator prepares the crown. With `true` the plant render package stores
+the indexed snow surfaces, their branch bindings and covered shoot lists.
+With `false` the leaves keep only material coverage. Omitting the field
+preserves existing recipes and packages, which prepare the surfaces when
+uploading foliage. Changing this option changes the recipe hash.
 
-Adjacent cells share their rim vertices. A rounded closed skin follows
-the branch frames in the camera and shadow passes. Instances share both
-levels of the receiver (20 cm cells within 15 m of the tree origin and
-38 cm cells farther out). The shape is baked when foliage packs upload.
-Changing weather scales the relief and exposes connected patches using
-rest coordinates, without rebuilding the mesh. From 34 to 54 m the
-geometry fades into the material coverage. That coverage also remains
-on distant images and when a receiver exceeds the shared buffer budget.
-The capture report lists both template triangle totals under
-`plant_foliage.deposit_triangles`.
+Shoots contribute from above to a single upper envelope on each primary
+branch. Without a branch binding, height bands separate different tiers.
+A column needs at least three shoots, sufficient weighted support and
+neighbouring columns. The lower skin dips into the supporting needles.
+Three passes move excess relief to supported neighbours. This bounded
+approximation borrows the settling principle from Earthwork. The weather
+column remains the sole inventory of snow.
+
+The camera and shadow passes share two levels (20 cm cells within 15 m
+of the tree origin and 38 cm cells farther out). The same topology blends
+from a light coating to a full drift as the weather changes. At full cover
+and at least 29.9 mm of visible depth the fine level skips shoots whose
+rest bounds fit inside the estimated deposit. This is a conservative
+approximation in the rest pose, not visibility testing after deformation.
+From 34 to 54 m the geometry fades into material coverage. Coverage also
+remains on distant images and when the shared buffer budget is exhausted.
+Capture statistics under `plant_foliage` report `snow_ready_templates`,
+`deposit_triangles` and `buried_shoots` across templates. These are source
+counts, independent of how many placements are visible this frame.
 
 Use **Relevo máximo nos galhos** (`branch_relief_mm`, 0–100 mm) to limit
 the silhouette change. Zero keeps colour coverage. Changing this limit

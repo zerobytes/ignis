@@ -107,6 +107,8 @@ pub(crate) struct Stats {
     pub templates: usize,
     pub template_triangles: usize,
     pub deposit_triangles: [usize; 2],
+    pub snow_ready_templates: usize,
+    pub buried_shoots: usize,
     pub placements: usize,
     pub buffer_bytes: u64,
     pub card_bytes: u64,
@@ -504,13 +506,13 @@ impl State {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         material: u32,
-        depth: f32,
+        snow: [f32; 2],
         view_projection: glam::Mat4,
         eye: glam::Vec3,
         focal_px: f32,
         air_density: f32,
     ) {
-        self.loaded = depth > 0.;
+        self.loaded = snow[0] > 0.;
         let plants: Vec<Plant> = self
             .near
             .iter()
@@ -563,7 +565,7 @@ impl State {
                 bytemuck::bytes_of(&SelectParams {
                     planes,
                     eye: [eye.x, eye.y, eye.z, focal_px],
-                    snow: [depth, 0., 0., 0.],
+                    snow: [snow[0], snow[1], 0., 0.],
                     lod: [geometry_px, cull, air_density, thin_px],
                 }),
             );
@@ -816,7 +818,7 @@ impl State {
         }
         for p in packs {
             let mut list = vec![];
-            for f in &p.foliage {
+            for (part, f) in p.foliage.iter().enumerate() {
                 let a = &p.assets[f.asset];
                 let g = &a.geometry;
                 if placements.len() + f.placements.len() > 1 << PLACEMENT_BITS
@@ -857,29 +859,62 @@ impl State {
                 images.push(&f.card);
                 list.push(self.templates.len());
                 let leaf_indices = first..indices.len() as u32;
-                let snow_ranges = [0.20, 0.38].map(|cell| {
+                let cached = p.snow.as_ref().and_then(|model| model.get(part));
+                stats.snow_ready_templates += usize::from(cached.is_some());
+                let snow_ranges = [0, 1].map(|lod| {
                     if p.materials[a.material].rain_receiver()
                         != crate::materials::wet::Receiver::Leaf
+                        || (p.snow.is_some() && cached.is_none())
                     {
                         return 0..0;
                     }
-                    let budget = (available_vertices / 10).min(available_indices / 48);
-                    let patch = crate::botany::canopy_deposit::bake(
-                        p.rig.as_deref(),
-                        &f.placements,
-                        &bindings,
-                        cell,
-                        budget,
-                    );
+                    let fallback;
+                    let patch = if let Some(model) = cached {
+                        &model[lod]
+                    } else {
+                        fallback = crate::botany::canopy_deposit::bake(
+                            p.rig.as_deref(),
+                            &f.placements,
+                            &bindings,
+                            crate::botany::canopy_deposit::CELLS[lod],
+                            (available_vertices / 10).min(available_indices / 48),
+                            f.card.extent,
+                        );
+                        &fallback
+                    };
+                    if patch.samples.len() > available_vertices
+                        || patch.indices.len() > available_indices
+                    {
+                        return 0..0;
+                    }
+                    // Signed scale only in the render buffer. The high-detail
+                    // covered variant can omit these copies before card selection.
+                    if lod == 0 && !patch.indices.is_empty() {
+                        for &id in &patch.buried {
+                            placements[start as usize + id as usize][3] *= -1.;
+                        }
+                        stats.buried_shoots += patch.buried.len();
+                    }
                     available_vertices -= patch.samples.len();
                     available_indices -= patch.indices.len();
                     let base = vertices.len() as u32;
                     let offset = indices.len() as u32;
-                    vertices.extend(patch.samples.into_iter().map(|v| Vertex {
-                        position: v.base.extend(v.relief).to_array(),
-                        normal: v.normal.extend(f32::from_bits(v.code)).to_array(),
+                    vertices.extend(patch.samples.iter().map(|v| {
+                        Vertex {
+                            position: v.base.extend(v.relief).to_array(),
+                            normal: v
+                                .normal
+                                .extend(f32::from_bits(
+                                    if p.rig.as_ref().is_some_and(|t| t.valid_snow_joint(v.code)) {
+                                        v.code
+                                    } else {
+                                        0
+                                    },
+                                ))
+                                .to_array(),
+                        }
                     }));
-                    indices.extend(patch.indices.into_iter().map(|i| base + i));
+                    indices.extend(patch.indices.iter().map(|&i| base + i));
                     offset..indices.len() as u32
                 });
                 for (total, range) in stats.deposit_triangles.iter_mut().zip(&snow_ranges) {

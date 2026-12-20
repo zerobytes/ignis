@@ -46,7 +46,12 @@ fn select_rotate(q:vec4<f32>,v:vec3<f32>)->vec3<f32> {let t=2.0*cross(q.xyz,v);r
             select_list[select(t.coarse_snow,t.snow,fine)+k]=vec2<u32>(entry,bitcast<u32>(fade));
         }
     }
-    let c=select_placements[placement];
+    var c=select_placements[placement];
+    if c.position_scale.w<0. {
+        if select_params.snow.x>=0.0299 && select_params.snow.y>=0.999
+            && distance(plant.position_scale.xyz,select_params.eye.xyz)<15. {return;}
+        c.position_scale.w=abs(c.position_scale.w);
+    }
     let s=plant.position_scale.w;
     let local=c.position_scale.xyz+select_rotate(c.rotation,vec3<f32>(0.5*c.position_scale.w,0.0,0.0));
     let center=plant.position_scale.xyz+select_rotate(plant.rotation,local*s);

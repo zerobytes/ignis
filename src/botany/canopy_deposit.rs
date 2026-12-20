@@ -3,6 +3,7 @@
 //! supplies the live depth and melt, shared by all instances of this pack.
 use super::contact::wood::Tree;
 use glam::{Quat, Vec3};
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 #[derive(Default)]
@@ -12,19 +13,24 @@ struct Column {
     top: f32,
     code: u32,
     peak: f32,
+    ceiling: f32,
+    hits: u32,
     depth: f32,
 }
+pub(crate) const CELLS: [f32; 2] = [0.20, 0.38];
 type Key = (i32, i32);
 type Grid = BTreeMap<Key, Column>;
 
+#[derive(Serialize, Deserialize)]
 pub(crate) struct Sample {
     pub base: Vec3,
     pub relief: f32,
     pub normal: Vec3,
     pub code: u32,
 }
-#[derive(Default)]
+#[derive(Default, Serialize, Deserialize)]
 pub(crate) struct Surface {
+    pub buried: Vec<u32>,
     pub samples: Vec<Sample>,
     pub indices: Vec<u32>,
 }
@@ -55,7 +61,7 @@ fn settle(grid: &mut Grid, cell: f32) {
             grid.get_mut(&(x, z)).unwrap().support.y = sum / weight;
         }
         for c in grid.values_mut() {
-            c.top = c.support.y;
+            c.top = c.support.y.min(c.ceiling + 0.025);
         }
     }
     // Never concentrate the mass of a steep run into the last supported
@@ -80,8 +86,64 @@ fn settle(grid: &mut Grid, cell: f32) {
 }
 
 impl Surface {
-    fn patch(&mut self, mut grid: Grid, cell: f32) {
+    fn patch(
+        &mut self,
+        mut grid: Grid,
+        cell: f32,
+        shoots: &[usize],
+        placements: &[[f32; 8]],
+        extent: [f32; 6],
+    ) {
+        // A single protruding tip must not carry a slice of the canopy.
+
+        let supported: Vec<_> = grid
+            .keys()
+            .copied()
+            .filter(|&(x, z)| {
+                [(x - 1, z), (x + 1, z), (x, z - 1), (x, z + 1)]
+                    .iter()
+                    .filter(|k| grid.contains_key(*k))
+                    .count()
+                    >= 2
+            })
+            .collect();
+        if supported.len() < 3 {
+            return;
+        }
+        grid.retain(|k, _| supported.binary_search(k).is_ok());
         settle(&mut grid, cell);
+        // Full-load variant. Keep shoots crossing the edge or lower skin.
+        for &id in shoots {
+            let p = placements[id];
+            let rot = Quat::from_array([p[4], p[5], p[6], p[7]]);
+            let mut lo = Vec3::splat(f32::INFINITY);
+            let mut hi = -lo;
+            for i in 0..8 {
+                let corner = Vec3::new(
+                    extent[i & 1],
+                    extent[2 + ((i >> 1) & 1)],
+                    extent[4 + (i >> 2)],
+                );
+                let q = Vec3::from_slice(&p) + rot * (corner * p[3]);
+                lo = lo.min(q);
+                hi = hi.max(q);
+            }
+            let a = (lo / cell).floor().as_ivec3();
+            let b = (hi / cell).floor().as_ivec3();
+            if (a.x..=b.x).all(|x| {
+                (a.z..=b.z).all(|z| {
+                    grid.get(&(x, z)).is_some_and(|c| {
+                        c.top - 0.064 < lo.y
+                            && c.top + c.depth - 0.035 > hi.y
+                            && [(x - 1, z), (x + 1, z), (x, z - 1), (x, z + 1)]
+                                .iter()
+                                .all(|k| grid.contains_key(k))
+                    })
+                })
+            }) {
+                self.buried.push(id as u32);
+            }
+        }
         let start = self.samples.len();
         let first = self.indices.len();
         let mut corners = BTreeMap::new();
@@ -111,17 +173,13 @@ impl Surface {
                     }
                     // Pull the rim toward its supports and round it down.
                     let rim = 1. - n * 0.25;
-                    pos = pos.lerp(centre / n, 0.53 * rim);
-                    pos.y = y / n + 0.055;
+                    pos = pos.lerp(centre / n, 0.9 * rim);
+                    pos.y = y / n;
                     self.pair(pos, depth / n, rim, best.code)
                 });
             }
             let centre = self.pair(
-                Vec3::new(
-                    (x as f32 + 0.5) * cell,
-                    c.top + 0.055,
-                    (z as f32 + 0.5) * cell,
-                ),
+                Vec3::new((x as f32 + 0.5) * cell, c.top, (z as f32 + 0.5) * cell),
                 c.depth,
                 0.,
                 c.code,
@@ -174,7 +232,10 @@ impl Surface {
     }
     fn pair(&mut self, base: Vec3, depth: f32, rim: f32, code: u32) -> [u32; 2] {
         let i = self.samples.len() as u32;
-        for relief in [depth * (1. - rim) - 0.08 * rim, -0.038 - 0.08 * rim] {
+        for relief in [
+            depth * (1. - rim) - 0.045 * rim,
+            -0.086 - 0.24 * depth + 0.032 * rim,
+        ] {
             self.samples.push(Sample {
                 base,
                 relief,
@@ -192,37 +253,37 @@ pub(crate) fn bake(
     bindings: &[u32],
     cell: f32,
     max_cells: usize,
+    extent: [f32; 6],
 ) -> Surface {
     let mut groups = BTreeMap::new();
-    // A bough can carry branches above one another. Separate its tip
-    // layers before projecting onto XZ so an overhang cannot pull the
-    // receiver underneath it up into a vertical curtain.
-    let mut layers: BTreeMap<Option<usize>, Vec<f32>> = BTreeMap::new();
     let mut count = 0;
     let mut surface = Surface::default();
-    for (p, &code) in placements.iter().zip(bindings) {
-        let dir = Quat::from_array([p[4], p[5], p[6], p[7]]) * Vec3::X;
-        let point = Vec3::from_slice(p) + dir * (p[3] * 0.52);
+    // Work from the sky down. One upper support envelope per primary
+    // branch replaces the stack of overlapping height bands.
+    let mut tips: Vec<_> = placements
+        .iter()
+        .enumerate()
+        .map(|(id, p)| {
+            let dir = Quat::from_array([p[4], p[5], p[6], p[7]]) * Vec3::X;
+            let point = Vec3::from_slice(p) + dir * (p[3] * 0.42);
+            (id, point)
+        })
+        .collect();
+    tips.sort_unstable_by(|a, b| b.1.y.total_cmp(&a.1.y).then(a.0.cmp(&b.0)));
+    for (id, point) in tips {
+        let p = &placements[id];
+        let code = bindings[id];
         let axis = tree.and_then(|t| t.bough(code));
-        let bands = layers.entry(axis).or_default();
         let layer = if axis.is_none() {
-            (point.y / 0.48).floor() as i32
+            (point.y / 0.85).floor() as i32
         } else {
-            let (id, delta) = bands
-                .iter()
-                .enumerate()
-                .map(|(id, y)| (id, (point.y - y).abs()))
-                .min_by(|a, b| a.1.total_cmp(&b.1))
-                .unwrap_or((0, f32::INFINITY));
-            if delta > 0.48 {
-                bands.push(point.y);
-                (bands.len() - 1) as i32
-            } else {
-                id as i32
-            }
+            0
         };
-        let grid = groups.entry((axis, layer)).or_insert_with(Grid::new);
-        let radius = (p[3] * 0.95 + 0.12).clamp(0.23, 0.42).max(cell * 0.92);
+        let (grid, shoots) = groups
+            .entry((axis, layer))
+            .or_insert_with(|| (Grid::new(), Vec::new()));
+        shoots.push(id);
+        let radius = (p[3] * 0.85 + 0.105).clamp(0.18, 0.33).max(cell * 0.96);
         let reach = (radius / cell).ceil() as i32;
         let i = (point.x / cell).floor() as i32;
         let k = (point.z / cell).floor() as i32;
@@ -243,18 +304,54 @@ pub(crate) fn bake(
                         return Surface::default();
                     }
                 }
+                if c.hits == 0 {
+                    c.ceiling = point.y;
+                } else if point.y < c.ceiling - 0.34 {
+                    // Ignore unsupported outliers above the first genuine
+                    // cluster, then stop at that cluster for this column.
+                    if c.hits >= 3 && c.weight >= 1.45 && c.peak >= 0.46 {
+                        continue;
+                    }
+                    *c = Column {
+                        ceiling: point.y,
+                        ..Default::default()
+                    };
+                }
+                c.hits += 1;
                 c.weight += w;
                 c.support += point * w;
                 if w > c.peak {
                     c.peak = w;
+
                     c.code = code;
                 }
             }
         }
     }
-    for ((axis, _), grid) in groups {
+    for ((axis, _), (mut grid, shoots)) in groups {
         let first = surface.samples.len();
-        surface.patch(grid, cell);
+        // Connected support in 3D. Adjacent projections can belong to two
+        // different floors of a crown. Never bridge a step with a wall.
+        grid.retain(|_, c| c.hits >= 3 && c.weight >= 1.45 && c.peak >= 0.46);
+        while let Some((key, column)) = grid.pop_first() {
+            let mut island = Grid::new();
+            let mut stack = vec![(key, column)];
+            while let Some(((x, z), c)) = stack.pop() {
+                let h = c.support.y / c.weight;
+                for k in [(x - 1, z), (x + 1, z), (x, z - 1), (x, z + 1)] {
+                    if grid
+                        .get(&k)
+                        .is_some_and(|v| (v.support.y / v.weight - h).abs() < cell * 0.78 + 0.035)
+                    {
+                        stack.push((k, grid.remove(&k).unwrap()));
+                    }
+                }
+                island.insert((x, z), c);
+            }
+            if island.len() >= 4 {
+                surface.patch(island, cell, &shoots, placements, extent);
+            }
+        }
         if let (Some(tree), Some(axis)) = (tree, axis) {
             for v in &mut surface.samples[first..] {
                 v.code = tree.bind_bough(axis, v.base);

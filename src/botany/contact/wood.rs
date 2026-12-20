@@ -275,6 +275,11 @@ impl Tree {
         code
     }
 
+    pub(crate) fn valid_snow_joint(&self, code: u32) -> bool {
+        let joint = (code & 0xfffff) as usize;
+        joint > 0 && joint < self.joints
+    }
+
     // Bind a generated vertex or a whole shoot to a segment once, in template
     // space. The packed address is independent of runtime contacts and LOD.
     pub(crate) fn bind(&self, p: Vec3) -> u32 {

@@ -38,6 +38,7 @@ fn foliage_copy(instance:u32)->FoliageCopy {
     out.scale=bitcast<f32>(item.y);
     out.placement=entry&((1u<<FOLIAGE_PLACEMENT_BITS)-1u);
     out.placed=foliage_placements[out.placement];
+    out.placed.position_scale.w=abs(out.placed.position_scale.w);
     let plant=foliage_plants[entry>>FOLIAGE_PLACEMENT_BITS];
     out.instance=foliage_instance(plant);
     out.beam=plant.material.w;
@@ -163,7 +164,11 @@ fn crown_deposit(c:FoliageCopy,vertex:u32)->VertexOut {
     let posed=beam_vertex(i,local,c.beam,bitcast<u32>(v.normal.w));
     let up=globals.crown.xyz;
     let m=mat3x3<f32>(i.x.xyz,i.y.xyz,i.z.xyz);
-    out.world=posed.world+up*(v.position.w*growth*length(i.y.xyz));
+    // Interpolate the dry, light and loaded profiles. The base settles
+    // into the needles, then only the exposed top keeps growing.
+    let relief=v.position.w;
+    let rise=select(relief*min(1.,sqrt(growth)),relief*growth,relief>0.);
+    out.world=posed.world+up*(rise*length(i.y.xyz));
     out.clip=globals.view_projection*vec4<f32>(out.world,1.);
     out.normal=normalize(m*beam_rotate(posed.rotation,v.normal.xyz));
     let sky=smoothstep(-0.8,0.65,dot(out.normal,up));

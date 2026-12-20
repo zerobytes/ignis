@@ -1244,9 +1244,10 @@ fn snow_cover(kind:u32,world:vec3<f32>,n:vec3<f32>,rest:vec3<f32>,index:u32)->f3
     }
     let up=dot(n,ambient_up());
     var support=smoothstep(0.24,0.87,up);
-    if kind==3u || kind==4u {
-        // Thin sheets share the same deposit seen from either side.
-        support=select(0.30,0.48,kind==4u)+0.51*smoothstep(0.03,0.72,abs(up));
+    if kind==3u {
+        support=0.81*smoothstep(0.03,0.72,up);
+    } else if kind==4u {
+        support=0.48+0.51*smoothstep(0.03,0.72,abs(up));
     }
     if kind==2u {
         // A raised cap is visible in profile. Keep the trunk and the
