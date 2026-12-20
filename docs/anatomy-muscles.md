@@ -100,6 +100,20 @@ volume estimates unchanged. In the full atlas `regions.neck` now includes
 the upper trapezius, splenius capitis, levator scapulae and sternocleidomastoid.
 In the upper-only atlas those groups retain the thorax control.
 
+The `female_standard` and `high_elf` physiques set `recipe.shoulder_slope`
+to 0.94 and 1 respectively. This parameter changes the rest paths and
+widths of the trapezius sheets, the scapular attachments of the cuff,
+the deltoid origin and the deep connective bed below the neck. The
+thoracic spine and skull stay in place. Keep `settings.pose.raise` fixed
+when comparing these shapes. Use `settings.regions.neck` for additional
+muscle development and the tissue preset for adipose coverage.
+
+In tissue studies the clavipectoral support spans the posed clavicular
+arch and the medial half of the clavicular pectoral bundle. This follows
+the moving shoulder while staying clear of the free arm. It is a geometric
+approximation shared by all complete tissue studies. It does not simulate
+fascial sliding or change the skin envelope.
+
 Start with either standard entry to design a body with little visible
 muscle separation. Both use the same continuous response as the athletic
 entries. The names identify examples only. For a study at a fixed pose,

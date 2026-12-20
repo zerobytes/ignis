@@ -59,6 +59,11 @@ pub struct Recipe {
     pub hip_ratio: f32,
     /// Shoulder joint separation / reference scale.
     pub shoulder_ratio: f32,
+    /// Resting shoulder slope, from the original level girdle to a
+    /// lowered scapula and outer clavicle. Humanoids only.
+    #[serde(default)]
+    #[schemars(range(min = 0., max = 1.))]
+    pub shoulder_slope: f32,
     /// Hip joint separation / reference scale.
     pub pelvis_ratio: f32,
     /// Knee fraction of vertical hip-to-ankle distance from the hip.
@@ -106,6 +111,7 @@ pub fn templates() -> [(&'static str, Recipe); 6] {
         scale_m: 1.67,
         hip_ratio: 0.527,
         shoulder_ratio: 0.205,
+        shoulder_slope: 0.,
         pelvis_ratio: 0.119,
         thigh_share: 0.51,
         bone_girth: 0.95,
@@ -132,6 +138,7 @@ pub fn templates() -> [(&'static str, Recipe); 6] {
         scale_m: 0.72,
         hip_ratio: 0.9,
         shoulder_ratio: 0.285,
+        shoulder_slope: 0.,
         pelvis_ratio: 0.24,
         thigh_share: 0.48,
         bone_girth: 1.,
@@ -218,6 +225,7 @@ impl Recipe {
             ("scale_m", self.scale_m, (0.35, 3.5)),
             ("hip_ratio", self.hip_ratio, limits.hip_ratio),
             ("shoulder_ratio", self.shoulder_ratio, limits.shoulder_ratio),
+            ("shoulder_slope", self.shoulder_slope, (0., 1.)),
             ("pelvis_ratio", self.pelvis_ratio, limits.pelvis_ratio),
             ("thigh_share", self.thigh_share, (0.42, 0.58)),
             ("bone_girth", self.bone_girth, (0.7, 1.4)),
@@ -246,8 +254,12 @@ impl Recipe {
                 "Head, rib and iliac proportions require a humanoid",
             ));
         }
-        if self.plan != Plan::Humanoid && (self.hand_scale != 1. || self.arm_clearance != 0.) {
-            return Err(invalid("Hand scale and arm clearance require a humanoid"));
+        if self.plan != Plan::Humanoid
+            && (self.hand_scale != 1. || self.arm_clearance != 0. || self.shoulder_slope != 0.)
+        {
+            return Err(invalid(
+                "Shoulder slope, hand scale and arm clearance require a humanoid",
+            ));
         }
         if let Some(w) = self.wings {
             let min = (1.2 * self.scale_m).max(0.4);

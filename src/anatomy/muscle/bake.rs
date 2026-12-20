@@ -134,7 +134,7 @@ impl CommandKind for Tool {
             return Err(invalid("The current muscle atlas requires a humanoid"));
         }
         let mut body = Body::build(&input.recipe)?;
-        body.refine_girdle(input.recipe.bone_girth);
+        body.refine_girdle(&input.recipe);
         let settings = &input.settings;
         let scale = input.recipe.scale_m;
         let mut atlas = body.atlas(settings.side, &input.recipe, settings.full_body);

@@ -2,7 +2,7 @@
   "female_standard": {
     "recipe": {
       "version":1, "plan":"humanoid", "scale_m":1.66, "hip_ratio":0.523,
-      "shoulder_ratio":0.175, "pelvis_ratio":0.116, "thigh_share":0.508,
+      "shoulder_ratio":0.175, "shoulder_slope":0.94, "pelvis_ratio":0.116, "thigh_share":0.508,
       "bone_girth":0.84, "skull_scale":1.0, "hand_scale":0.92,
       "rib_width":0.87, "costal_flare":0.93, "iliac_flare":0.87,
       "head":{"jaw_width":0.91,"jaw_height":0.96,"cheek_width":1.03}
@@ -43,6 +43,7 @@
       "scale_m": 1.75,
       "hip_ratio": 0.529,
       "shoulder_ratio": 0.17,
+      "shoulder_slope": 1.0,
       "pelvis_ratio": 0.117,
       "thigh_share": 0.495,
       "bone_girth": 0.78,

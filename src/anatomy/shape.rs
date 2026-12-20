@@ -3,6 +3,12 @@
 use super::Joint;
 use glam::{Quat, Vec3};
 
+/// Shared centreline for a bone arch and its soft-tissue attachments.
+pub(super) fn arch_point([a, b, c, d]: [Vec3; 4], t: f32) -> Vec3 {
+    let mid = b.lerp(c, t);
+    a.lerp(b, t).lerp(mid, t).lerp(mid.lerp(c.lerp(d, t), t), t)
+}
+
 #[derive(Default)]
 pub(super) struct Sculpture {
     pub positions: Vec<[f32; 3]>,
@@ -92,14 +98,10 @@ impl Sculpture {
     }
 
     pub fn arch(&mut self, bone: Joint, curve: [Vec3; 4], r: f32, flat: f32) {
-        let [a, b, c, d] = curve;
         let mut sections = Vec::new();
         for k in 0..=14 {
             let t = k as f32 / 14.;
-            let p = a
-                .lerp(b, t)
-                .lerp(b.lerp(c, t), t)
-                .lerp(b.lerp(c, t).lerp(c.lerp(d, t), t), t);
+            let p = arch_point(curve, t);
             let width = r * (1. + 0.28 * (2. * t - 1.).powi(4));
             sections.push((p, width, width * flat));
         }

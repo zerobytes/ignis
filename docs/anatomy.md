@@ -66,6 +66,14 @@ vertical reach between thigh and shin. Girth scales selected bone radii.
 Templates are editable starting points. There is no sex switch or inferred
 ancestry, and any parameter can be changed independently of template name.
 
+Humanoid `shoulder_slope` (0…1, default 0) sets the resting slope of the
+shoulder girdle independently of joint separation (`shoulder_ratio`).
+At 1, both sockets and scapulae sit 1.4% of the reference height lower.
+The elbow and wrist follow the socket, preserving segment lengths.
+The medial clavicle stays at the sternum while the lateral end approaches
+the acromion. Zero keeps the original construction. The muscle atlas
+uses the same landmarks for the [neck and shoulder](anatomy-muscles.md#body-types).
+
 For humanoids, `hand_scale` (0.90…1.45, default 1) scales palm, joints,
 digits and their supporting anatomy about the wrist. `arm_clearance`
 (0…0.045, default 0) moves the elbow and wrist laterally by a fraction

@@ -8,6 +8,7 @@ mod pelvic;
 mod surface;
 use self::grid::{Boundary, Grid};
 use super::*;
+use crate::anatomy::shape::arch_point;
 use composition::{Deposit, Distribution};
 use maps::{Maps, Region};
 
@@ -183,6 +184,34 @@ impl Tissues {
                     .step_by(if b.auxiliary { 2 } else { 1 }),
                 self.deposit(b.zone, &b.id).side(b.side),
             );
+            if b.id.starts_with("pec_clavicular_") {
+                // The pectoral fan has a broad clavicular origin. Its
+                // centreline has only one anchor, leaving a tunnel when
+                // the clavicle rotates away from the chest. Span the deep
+                // fascial bed to the posed medial half of the fan only.
+                let shoulder = body.at(b.path[3].joint);
+                let xf = sample.xf[b.path[0].joint];
+                let clavicle = recipe.clavicle(shoulder);
+                let across = xf.transform_vector3(Vec3::X);
+                let deep = xf.transform_vector3(Vec3::Z);
+                let medial = &poses[0].rings[..=N / 2];
+                sources.sweep(
+                    medial.iter().enumerate().map(|(i, ring)| {
+                        let u = i as f32 / (medial.len() - 1) as f32;
+                        let t = 0.08 + 0.61 * u;
+                        let top = xf.transform_point3(arch_point(clavicle, t));
+                        let base = ring.centre + deep * 0.004;
+                        let span = (top - base) * 0.5;
+                        let normal = across.cross(span).try_normalize().unwrap_or(deep);
+                        Ring {
+                            centre: base + span,
+                            u: span,
+                            v: normal * (0.005 + 0.009 * (4. * u * (1. - u))),
+                        }
+                    }),
+                    self.deposit("thorax", "clavipectoral").side(b.side),
+                );
+            }
         }
         // The thoracoabdominal cavity is occupied before connective fill.
         // Stay inside the ribs and move each station with its own vertebra.
@@ -242,16 +271,19 @@ impl Tissues {
         // The paired trapezius sheets leave a midline channel above
         // the spinous processes. Seat their common deep connective bed
         // on the moving thoracic spine and taper into the nuchal region.
+        // The cervical bed recedes with the upper trapezius guides. Keep
+        // the lower thoracic and cranial contacts on the same vertebrae.
+        let drop = recipe.shoulder_drop();
         sources.sweep(
             [
                 (6, 0.022, 0.063),
                 (9, 0.029, 0.087),
                 (12, 0.030, 0.094),
-                (14, 0.029, 0.089),
-                (16, 0.026, 0.079),
-                (17, 0.024, 0.073),
-                (19, 0.018, 0.058),
-                (22, 0.013, 0.031),
+                (14, 0.029, 0.089 - 0.3 * drop),
+                (16, 0.026, 0.079 - 0.8 * drop),
+                (17, 0.024, 0.073 - drop),
+                (19, 0.018, 0.058 - drop),
+                (22, 0.013, 0.031 - 0.4 * drop),
                 (24, 0.010, 0.014),
             ]
             .into_iter()

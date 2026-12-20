@@ -2,6 +2,30 @@
 //! anatomical pivot, including an additional girdle for the wings.
 use super::*;
 
+impl Recipe {
+    /// Depression at the shoulder socket in body units. The sternum and
+    /// cervical spine stay fixed. The entire free arm follows the socket.
+    pub(super) fn shoulder_drop(&self) -> f32 {
+        0.014 * self.shoulder_slope
+    }
+
+    /// Distal end of the scapular spine, shared by the clavicle and
+    /// deltoid. Keep the roof above the humeral head as girth varies.
+    pub(super) fn acromion(&self, shoulder: Vec3) -> Vec3 {
+        let roof = 0.016 + self.shoulder_slope * (0.017 * self.bone_girth - 0.016);
+        shoulder + vec3(-shoulder.x * 0.05 * self.shoulder_slope, roof, 0.)
+    }
+
+    pub(super) fn clavicle(&self, shoulder: Vec3) -> [Vec3; 4] {
+        [
+            vec3(0., 0.816, -0.059),
+            vec3(shoulder.x * 0.47, 0.812, -0.069),
+            vec3(shoulder.x * 0.78, 0.842 - 1.8 * self.shoulder_drop(), 0.),
+            shoulder.lerp(self.acromion(shoulder), self.shoulder_slope),
+        ]
+    }
+}
+
 impl Body {
     pub(super) fn limbs(&mut self, r: &Recipe, root: Joint, chest: Joint, side: &str, s: f32) {
         let h = r.plan == Plan::Humanoid;
@@ -75,13 +99,13 @@ impl Body {
 
         let x = s * r.shoulder_ratio * 0.5;
         let shoulder = if h {
-            vec3(x, 0.815, -0.009)
+            vec3(x, 0.815 - r.shoulder_drop(), -0.009)
         } else {
             vec3(x, 0.735, -0.558)
         };
         let scapula = self.joint(format!("scapula_{side}"), Some(chest), self.at(chest));
         let blade = if h {
-            vec3(x * 0.54, 0.741, 0.061)
+            vec3(x * 0.54, 0.741 - r.shoulder_drop(), 0.061)
         } else {
             vec3(x * 0.69, 1.012, -0.325)
         };
@@ -106,17 +130,8 @@ impl Body {
             12,
         );
         if h {
-            self.shape.arch(
-                scapula,
-                [
-                    vec3(0., 0.816, -0.059),
-                    vec3(x * 0.47, 0.812, -0.069),
-                    vec3(x * 0.78, 0.842, 0.),
-                    shoulder,
-                ],
-                0.0053 * g,
-                1.,
-            );
+            self.shape
+                .arch(scapula, r.clavicle(shoulder), 0.0053 * g, 1.);
         }
         let elbow = if h {
             shoulder + vec3(s * (0.049 + r.arm_clearance), -0.177, 0.024)
