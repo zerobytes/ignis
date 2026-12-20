@@ -1,3 +1,4 @@
+import { renderStudies } from './studies.js';
 const $ = (selector) => document.querySelector(selector);
 const all = (selector) => document.querySelectorAll(selector);
 const media = (name, ext = 'webp') => 'assets/aurora/' + name + '.' + ext;
@@ -117,20 +118,9 @@ new IntersectionObserver(([entry]) => {
   syncPlayback();
 }).observe($('.hero'));
 
-const detail = $('#detail');
 function describe(link) {
   link.querySelector('img').alt = translate(...stills[link.dataset.still]);
 }
-all('details').forEach((track) => {
-  track.ontoggle = () => {
-    if (!track.open) return;
-    detail.dataset.still = track.dataset.image;
-    detail.href = media(track.dataset.image);
-    detail.querySelector('img').src = detail.href;
-    describe(detail);
-  };
-});
-
 let selected;
 function showMedia(key) {
   selected = key;
@@ -232,7 +222,8 @@ function setLanguage(next, persist = false) {
     url.searchParams.set('lang', lang);
     node.href = url.href;
   });
-  all('.stills a, #detail').forEach(describe);
+  all('.stills a').forEach(describe);
+  renderStudies(lang);
   syncPlayback();
   if (persist) {
     const url = new URL(location.href);

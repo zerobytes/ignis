@@ -70,8 +70,9 @@
         ><img src="assets/symbol.webp" width="44" height="44" alt="" />IGNIS<span>ENGINE</span></a
       >
       <nav id="nav" aria-label="Main" data-label="Principal">
-        <a href="#engine" data-pt="A engine">Engine</a>
+        <a href="#engine" data-pt="Sistemas">Systems</a>
         <a href="#films" data-pt="Galeria">Showcase</a>
+        <a href="#start" data-pt="Começar">Get started</a>
         <a href="catalog/" data-local data-pt="Catálogo">Assets</a>
         <a href="https://github.com/zerobytes/ignis/blob/main/docs/features.md"
           ><span data-pt="Documentação">Docs</span> <svg class="up"><use href="#arrow" /></svg
@@ -115,8 +116,8 @@
             <a class="cta primary" href="assets/aurora/aurora.mp4" data-film="aurora"
               ><svg><use href="#play" /></svg><span data-pt="Assistir ao filme">Watch the film</span></a
             >
-            <a class="cta secondary" href="#start"
-              ><span data-pt="Começar">Get started</span><svg><use href="#arrow" /></svg
+            <a class="cta secondary" href="#engine"
+              ><span data-pt="Ver sistemas">Explore systems</span><svg><use href="#arrow" /></svg
             ></a>
           </div>
         </div>
@@ -146,6 +147,76 @@
               <svg><use href="#snow" /></svg><span data-pt="Neve">Snow</span>
             </button>
           </div>
+        </div>
+      </section>
+      <section id="engine" class="section">
+        <div class="wrap">
+          <div class="eyebrow kicker" data-pt="Aurora dos Pinheiros · Sistemas em ação">
+            Aurora dos Pinheiros · Systems in motion
+          </div>
+          <div class="heading">
+            <h2 data-pt="Como a Aurora funciona.">Inside Aurora.</h2>
+            <p
+              data-pt="Para onde vai a neve quando derrete? Por que a árvore ainda está curvada quando o vento para? Explore cada gravação com as medições do mesmo quadro."
+            >
+              Where does the snow go when it melts? Why does a tree stay bent after a gust fades? Explore
+              each recording with measurements from the frame on screen.
+            </p>
+          </div>
+          <div
+            id="studies"
+            role="group"
+            aria-label="Choose a system"
+            data-label="Escolher um sistema"
+          ></div>
+          <div class="study">
+            <div class="playback">
+              <div class="monitor">
+                <video
+                  id="recording"
+                  muted
+                  playsinline
+                  preload="none"
+                  controls
+                  poster="assets/aurora/systems/thaw.webp"
+                  src="assets/aurora/systems/thaw.mp4"
+                  aria-labelledby="study-name"
+                  aria-describedby="story"
+                ></video>
+                <button id="watch" aria-label="Play capture" data-label="Reproduzir captura">
+                  <svg><use href="#play" /></svg>
+                </button>
+              </div>
+              <div
+                id="moments"
+                role="group"
+                aria-label="Jump to a moment"
+                data-label="Ir para um momento"
+              ></div>
+            </div>
+            <div class="notes">
+              <div class="eyebrow" id="category"></div>
+              <h3 id="study-name"></h3>
+              <p id="story"></p>
+              <div class="sample"><span id="phase"></span><time id="clock"></time></div>
+              <dl id="readings"></dl>
+              <a class="inline" id="reference"
+                ><span data-pt="Documentação técnica">Technical notes</span
+                ><svg class="up"><use href="#arrow" /></svg
+              ></a>
+            </div>
+          </div>
+          <p
+            class="production"
+            data-pt="Capturas offline na Ignis com tempo e parâmetros de demonstração acelerados. O relógio marca o tempo simulado. Os vídeos são silenciosos."
+          >
+            Offline Ignis captures with accelerated timing and demonstration settings. The clock shows
+            simulation time. All clips are silent.
+          </p>
+          <a class="inline" href="#platform"
+            ><span data-pt="Conheça os outros sistemas">Explore more systems</span
+            ><svg><use href="#arrow" /></svg
+          ></a>
         </div>
       </section>
       <section class="wrap section" id="films">
@@ -195,70 +266,11 @@
         </div>
         <div class="stills" aria-label="More stills" data-label="Mais capturas" role="group"></div>
       </section>
-      <section id="engine" class="section">
+      <section id="platform" class="section">
         <div class="wrap">
-          <div class="eyebrow kicker" data-pt="Por dentro da engine">Inside the engine</div>
-          <h2 data-pt="Como a floresta ganha vida.">How the forest comes alive.</h2>
-          <div class="systems">
-            <div class="tracks">
-              <details open name="track" data-image="wind">
-                <summary data-pt="Vento e vegetação">Wind and vegetation</summary>
-                <p
-                  data-pt="Mude a direção e a força do vento no jogo. Veja a grama se inclinar e as copas voltarem ao lugar quando a rajada passa."
-                >
-                  Change the wind’s direction and strength during play. Watch the grass bend and the
-                  crowns ease back as the gust passes.
-                </p>
-                <a class="inline" href="https://github.com/zerobytes/ignis/blob/main/docs/wind.md"
-                  ><span data-pt="Explorar o vento">Explore wind</span
-                  ><svg class="up"><use href="#arrow" /></svg
-                ></a>
-              </details>
-              <details name="track" data-image="rain">
-                <summary data-pt="Chuva e umidade">Rain and humidity</summary>
-                <p
-                  data-pt="A umidade muda o contraste da serra ao longe. De perto, a água escurece as folhas e muda o brilho das superfícies."
-                >
-                  Humidity softens the distant ridges. Up close, rain darkens the leaves and changes how
-                  they reflect the sky.
-                </p>
-                <a class="inline" href="https://github.com/zerobytes/ignis/blob/main/docs/weather.md"
-                  ><span data-pt="Ver o sistema de clima">Explore weather</span
-                  ><svg class="up"><use href="#arrow" /></svg
-                ></a>
-              </details>
-              <details name="track" data-image="needles">
-                <summary data-pt="Neve nos galhos">Snow on branches</summary>
-                <p
-                  data-pt="A neve se acumula nas copas e no chão. Só a parte exposta da grama se curva com o vento. Aqueça a superfície e veja a grama reaparecer."
-                >
-                  Snow collects on the canopy and the ground. Only the exposed part of each grass blade
-                  bends in the wind. Warm the surface and watch the grass emerge.
-                </p>
-                <a class="inline" href="assets/aurora/needles.webp" data-still="needles"
-                  ><span data-pt="Ampliar captura">Enlarge still</span
-                  ><svg class="up"><use href="#arrow" /></svg
-                ></a>
-              </details>
-              <details name="track" data-image="mist">
-                <summary data-pt="Câmeras e direção">Cameras and direction</summary>
-                <p
-                  data-pt="No Ignis Director, planeje trajetórias, ajuste a luz e corte entre câmeras. Exporte a sequência offline pelo editor ou por MCP."
-                >
-                  Plan camera paths, key the lighting and cut between views in Ignis Director. Export a
-                  sequence offline from the editor or over MCP.
-                </p>
-                <a class="inline" href="https://github.com/zerobytes/ignis/blob/main/docs/director.md"
-                  ><span data-pt="Conhecer o Director">Explore Director</span
-                  ><svg class="up"><use href="#arrow" /></svg
-                ></a>
-              </details>
-            </div>
-            <a id="detail" data-still="wind" href="assets/aurora/wind.webp"
-              ><img src="assets/aurora/wind.webp" alt="" loading="lazy" /><svg class="up">
-                <use href="#arrow" /></svg
-            ></a>
-          </div>
+          <div class="eyebrow kicker" data-pt="Ferramentas e gameplay">Tools and gameplay</div>
+          <h2 data-pt="Além da floresta.">Beyond the forest.</h2>
+          <div id="library"></div>
           <div class="beyond">
             <a class="inline" data-local href="lab.html#capabilities"
               ><span data-pt="Explorar o atlas técnico">Explore the technical atlas</span

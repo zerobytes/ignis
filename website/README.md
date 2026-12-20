@@ -12,6 +12,40 @@ source captures and production files outside Git.
 The earlier scroll-directed 3D experience and technical atlas live at `lab.html`.
 The homepage forwards links to the original chapters. The website is independent from the Rust engine. Its interactive composition is explicitly identified as a brand experiment; the perception-laboratory section uses a real engine capture.
 
+## Inside Aurora
+
+`?lang=pt&study=thaw#engine` opens a specific study. Other keys are `rain`,
+`crown`, `gust`, `fog`, `gas` and `horizon`. The seven H.264 clips under
+`dist/assets/aurora/systems/` play at 12 fps. Each row in `readings.js`
+contains the number of 60 Hz simulation ticks since the first capture and
+the three displayed measurements in the order given by `studies.js`.
+Simulation steps per frame vary. Keep posters, phase markers and readings
+aligned if a clip is recut. Preview with a server that supports byte ranges
+to seek before a clip finishes downloading.
+
+- Rain and thaw use separate dry starts with the experimental Earthwork
+  puddle model. The wetness probe is at the player's horizontal origin.
+  Litres cover the entire 24 m square water patch. The thaw shot receives
+  only solid precipitation, then warms with precipitation off.
+- For visible changes within a short shot, the rain rate reaches 700 mm/h,
+  the snow rate reaches 950 mm/h liquid equivalent and snow density is
+  45 kg/m³. The melt coefficient is 100 mm/h per °C. The drying shot uses
+  a reference evaporation rate of 480 mm/h after rain. These are staged
+  parameters for demonstrating behaviour.
+- Crown readings use local material saturation and the patch's canopy
+  inventory in water equivalent. They do not measure an individual twig.
+- The wind grid records 9 × 8 samples of the wind field at 2 m with 3 m
+  spacing. The marked sample is at (3, 2, −9) in the wind frame. Horizontal
+  components are stored in tenths of m/s. Speed includes vertical velocity.
+- The atmospheric sources are session edits on Aurora's entry scene, applied
+  before loading its planetary environment. The pulse and the fog bank use
+  separate viewing directions. Dense layer data come from inspect_fluids.
+- Horizon values use the camera visibility counters and selected grass organ
+  triangles in the native frame. These are per-frame counts, not benchmarks.
+
+Only web exports and compact display measurements belong in the site.
+The original scene, offscreen frames and complete engine reports stay local.
+
 ## Local preview
 
 From the repository root:
