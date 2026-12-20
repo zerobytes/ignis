@@ -442,11 +442,11 @@ impl Gpu {
         let coverage_pipelines =
             [(64, false), (48, false), (24, true), (144, false)].map(|(stride, position)| {
                 let attributes = if position {
-                    vec![attrs[0]]
+                    vec![attrs[0], attrs[1]]
                 } else if stride == 48 || stride == 144 {
-                    vec![compact_attrs[0], compact_attrs[2]]
+                    vec![compact_attrs[0], compact_attrs[1], compact_attrs[2]]
                 } else {
-                    vec![attrs[0], attrs[3]]
+                    vec![attrs[0], attrs[1], attrs[3]]
                 };
                 crate::render_pipelines::render(device, &wgpu::RenderPipelineDescriptor {
                     label: Some("coverage-exact depth seed"),
@@ -505,7 +505,9 @@ impl Gpu {
                 layout: Some(layout),
                 vertex: wgpu::VertexState {
                     module: shader,
-                    entry_point: Some(if shared {
+                    entry_point: Some(if stride == 12 {
+                        "vs_distant_occlusion"
+                    } else if shared {
                         "vs_shared_occlusion"
                     } else {
                         "vs_occlusion"
@@ -515,7 +517,7 @@ impl Gpu {
                         wgpu::VertexBufferLayout {
                             array_stride: stride,
                             step_mode: wgpu::VertexStepMode::Vertex,
-                            attributes: &attrs[..1],
+                            attributes: &attrs[..if shared && stride != 12 { 2 } else { 1 }],
                         },
                         wgpu::VertexBufferLayout {
                             array_stride: 80,

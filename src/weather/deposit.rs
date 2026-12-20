@@ -12,6 +12,8 @@ pub struct Snow {
     pub surface_offset_c: f64,
     /// Maximum SWE per square metre of projected crown cover.
     pub canopy_capacity_mm: f64,
+    /// Limit the visible relief on wood without changing retained mass.
+    pub branch_relief_mm: f64,
     /// Snow thickness giving continuous cover on a flat exposed surface.
     pub full_cover_mm: f64,
 }
@@ -23,6 +25,7 @@ impl Default for Snow {
             melt_mm_h_per_c: 1.,
             surface_offset_c: 0.,
             canopy_capacity_mm: 3.,
+            branch_relief_mm: 60.,
             full_cover_mm: 20.,
         }
     }
@@ -34,6 +37,7 @@ impl Snow {
             && (0. ..=100.).contains(&self.melt_mm_h_per_c)
             && (-100. ..=100.).contains(&self.surface_offset_c)
             && (0. ..=100.).contains(&self.canopy_capacity_mm)
+            && (0. ..=100.).contains(&self.branch_relief_mm)
             && (1. ..=1000.).contains(&self.full_cover_mm)
     }
     pub(crate) fn coverage(self, swe: f64) -> f32 {

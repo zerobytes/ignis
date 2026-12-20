@@ -40,6 +40,18 @@ impl Default for Site {
         }
     }
 }
+impl Site {
+    // The column stores SWE over the entire cell. Spread its retained
+    // volume over the crown footprint only. Interception stays in the load.
+    fn crown_depth(&self, density: f64) -> f64 {
+        let area = 1. - self.exposure;
+        if area > 0. {
+            deposit::depth(self.snow.canopy / f64::from(area), density)
+        } else {
+            0.
+        }
+    }
+}
 #[derive(Clone, Serialize)]
 pub struct Reading {
     pub puddle_model: PuddleModel,
@@ -56,6 +68,7 @@ pub struct Reading {
     pub rain_mm_h: f32,
     pub snow_swe_mm: f64,
     pub canopy_swe_mm: f64,
+    pub canopy_snow_depth_m: f64,
     pub snow_depth_m: f64,
     pub snow_balance: SnowBalance,
 }
@@ -88,6 +101,7 @@ pub(crate) struct Gpu {
     pub cells: [[u32; 4]; N / 4],
     pub snow_color: [f32; 4],
     pub snow_cells: [[u32; 4]; N / 16],
+    pub crown: [f32; 4],
 }
 
 /// Snow thickness for generated vegetation. Keep the physical depth separate
@@ -477,6 +491,7 @@ impl Patch {
             rain_mm_h: self.rate,
             snow_swe_mm: cell.snow.ground * 1000.,
             canopy_swe_mm: cell.snow.canopy * 1000.,
+            canopy_snow_depth_m: cell.crown_depth(s.snow.density_kg_m3),
             snow_depth_m: deposit::depth(cell.snow.ground, s.snow.density_kg_m3),
             snow_balance: self.balance,
         })
@@ -511,11 +526,15 @@ impl Patch {
         gpu.axis_x = (q * Vec3::X).extend(p.x - self.origin.x).to_array();
         gpu.axis_z = (q * Vec3::Z).extend(p.z - self.origin.y).to_array();
         let levels = self.open.levels(s);
-        // Crown SWE per unit projected cover is uniform. Ground SWE varies
-        // with interception. Only its shading fraction is quantized.
+        // Column::step scales catch, capacity and thaw by projected cover.
+        // With one weather field the normalized depth is therefore exactly
+        // the full crown column, including for branches beyond this patch.
         let ground = s.snow.coverage(self.reference.total());
         let crown = s.snow.coverage(self.reference.canopy);
         gpu.origin = [self.origin.x, self.origin.y, ground, crown];
+        let depth = deposit::depth(self.reference.canopy, s.snow.density_kg_m3);
+        let relief = s.snow.branch_relief_mm * 0.001;
+        gpu.crown = (q * Vec3::Y).extend(depth.min(relief) as f32).to_array();
         gpu.water = [
             SPACING,
             (tick % 36000) as f32 / 60.,

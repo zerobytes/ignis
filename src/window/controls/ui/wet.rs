@@ -88,7 +88,11 @@ pub(super) fn show(
             if w.snow_balance.ground_l + w.snow_balance.canopy_l > 0. {
                 hint(
                     ui,
-                    format!("Neve local · {:.1} mm no solo", w.snow_depth_m * 1000.),
+                    format!(
+                        "Neve local · {:.1} mm no solo · {:.1} mm na copa",
+                        w.snow_depth_m * 1000.,
+                        w.canopy_snow_depth_m * 1000.
+                    ),
                 );
                 hint(
                     ui,
@@ -144,6 +148,15 @@ pub(super) fn show(
                 ui,
                 "A capacidade é medida em água equivalente. O excesso cai no solo.",
             );
+            row(
+                ui,
+                "Relevo máximo nos galhos",
+                &mut snow.branch_relief_mm,
+                0. ..=100.,
+                " mm",
+                1,
+            );
+            hint(ui, "Limita a espessura visível sobre a madeira. Em zero, mantém só a cor e preserva a neve retida.");
             row(
                 ui,
                 "Superfície acima do ar",

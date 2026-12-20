@@ -36,6 +36,8 @@ struct Globals {
     film_cells:array<vec4<u32>,256>,
     snow_color:vec4<f32>,
     snow_cells:array<vec4<u32>,64>,
+    // Local up and visible depth of retained crown snow in metres.
+    crown:vec4<f32>,
 };
 @group(0) @binding(0) var<uniform> globals: Globals;
 @group(0) @binding(1) var shadow_map: texture_depth_2d;
@@ -1141,8 +1143,6 @@ fn snow_cover(kind:u32,world:vec3<f32>,n:vec3<f32>,rest:vec3<f32>,index:u32)->f3
     let uv=coord/globals.film_water.x-0.5;
     let edge=15.5-max(abs(uv.x-15.5),abs(uv.y-15.5));
     var load=select(globals.film_origin.z,globals.film_origin.w,crown);
-    // Under the shared weather field the crown load per unit of
-    // projected cover is uniform. Use its reference on swaying branches.
     if !crown && globals.snow_color.w>0. && edge>0. {
         let i=vec2<u32>(floor(uv));
         let t=fract(uv);
@@ -1165,7 +1165,13 @@ fn snow_cover(kind:u32,world:vec3<f32>,n:vec3<f32>,rest:vec3<f32>,index:u32)->f3
         // Thin sheets share the same deposit seen from either side.
         support=select(0.30,0.48,kind==4u)+0.51*smoothstep(0.03,0.72,abs(up));
     }
-    if crown {support*=mix(0.40,1.,foliage_light(rest,index));}
+    if kind==2u {
+        // A raised cap is visible in profile. Keep the trunk and the
+        // underside clean even when the bark has a strong bump texture.
+        let lip=smoothstep(0.,0.008,globals.crown.w);
+        support=mix(support,smoothstep(0.025,0.36,up),lip);
+        support*=mix(0.90,1.,foliage_light(rest,index));
+    } else if kind==3u {support*=mix(0.40,1.,foliage_light(rest,index));}
     return support*amount;
 }
 fn rain_rings(p:vec2<f32>,clock:f32)->vec2<f32>{
@@ -1413,7 +1419,8 @@ fn shade_surface_with_map(in: VertexOut, front: bool, sun_map: f32, plain_diffus
     if globals.film_water.x>0. {
         receiver=select(u32(materials.items[in.material].detail_domain.w),4u,blade);
     }
-    let snow=snow_cover(receiver,in.world,normal,in.rest,in.material);
+    let snow_normal=select(normal,normalize(in.normal),receiver==2u);
+    let snow=snow_cover(receiver,in.world,snow_normal,in.rest,in.material);
     let film=rain_film(receiver,in.world,normal,in.rest,in.material);
     if film.weight>0. {
         var roughness=max(film.roughness,0.20);
@@ -1433,6 +1440,7 @@ fn shade_surface_with_map(in: VertexOut, front: bool, sun_map: f32, plain_diffus
         material.response.x*=1.-snow;
         material.response.w=mix(material.response.w,0.018,snow);
         normal=normalize(mix(normal,normalize(in.normal),snow*0.28));
+        if receiver==2u {normal=normalize(mix(normal,globals.crown.xyz,0.68*snow));}
     }
     let light = -normalize(globals.light.xyz);
     let diffuse = max(dot(normal, light), 0.0) + material.response.x * max(dot(-normal, light), 0.0);
@@ -2287,6 +2295,19 @@ fn shared_world(i: StaticInstance, p: vec3<f32>) -> vec3<f32> {
     }
     return moved;
 }
+// Use the posed smooth normal for both the visible cap and its shadow.
+// The wind and contact pose carries the snow without another geometry pass.
+fn branch_cap(i:StaticInstance,p:vec3<f32>,n:vec3<f32>,world:vec3<f32>)->vec3<f32> {
+    let layer=globals.crown;
+    if layer.w<=0. || materials.items[i.material].detail_domain.w!=2. {return world;}
+    let m=mat3x3<f32>(i.x.xyz,i.y.xyz,i.z.xyz);
+    let support=smoothstep(0.06,0.76,dot(normalize(m*n),layer.xyz));
+    let lift=layer.w*support*mix(0.68,1.,foliage_light(p,i.material));
+    return world+layer.xyz*lift;
+}
+fn shared_cap(i:StaticInstance,p:vec3<f32>,n:vec3<f32>)->vec3<f32> {
+    return branch_cap(i,p,n,shared_world(i,p));
+}
 // Generated wood and shoots share a binding in the source tree, including
 // shadow geometry. A pose is an affine rotation about the sampled section.
 @group(0) @binding(19) var beam_frames:texture_2d<f32>;
@@ -2327,33 +2348,33 @@ fn beam_vertex(i:StaticInstance,p:vec3<f32>,base:u32,code:u32)->BeamVertex{
 @vertex fn vs_shared(@location(0) position: vec3<f32>, @location(1) normal: vec3<f32>, @location(2) color: vec3<f32>,
     @location(3) rest: vec3<f32>, @location(4) material: u32, @location(5) weights: vec3<f32>, i: StaticInstance) -> VertexOut {
     var out: VertexOut;
-    out.world = shared_world(i,position);
+    out.world=shared_cap(i,position,normal);
     out.clip = globals.view_projection * vec4<f32>(out.world,1.0);
     out.normal = normalize(mat3x3<f32>(i.x.xyz,i.y.xyz,i.z.xyz) * normal);
     out.color = color*i.tint.xyz*foliage_light(position,i.material); out.rest = rest; out.material = i.material; out.material_projection_weights = weights;
     return out;
 }
-fn shared_shadow(position: vec3<f32>, rest: vec3<f32>, material: u32, i: StaticInstance) -> ShadowOut {
+fn shared_shadow(normal:vec3<f32>, position: vec3<f32>, rest: vec3<f32>, material: u32, i: StaticInstance) -> ShadowOut {
     var out: ShadowOut;
-    out.clip = globals.shadow_projection * vec4<f32>(shared_world(i,position),1.0);
+    out.clip = globals.shadow_projection * vec4<f32>(shared_cap(i,position,normal),1.0);
     out.rest = rest; out.material = material;
     return out;
 }
-@vertex fn vs_shared_shadow(@location(0) position: vec3<f32>, @location(3) rest: vec3<f32>, @location(4) material: u32, i: StaticInstance) -> ShadowOut {
-    return shared_shadow(position, rest, i.material, i);
+@vertex fn vs_shared_shadow(@location(1) normal:vec3<f32>, @location(0) position: vec3<f32>, @location(3) rest: vec3<f32>, @location(4) material: u32, i: StaticInstance) -> ShadowOut {
+    return shared_shadow(normal,position, rest, i.material, i);
 }
-@vertex fn vs_shared_shadow_compact(@location(0) position: vec3<f32>, @location(3) rest: vec3<f32>, i: StaticInstance) -> ShadowOut {
-    return shared_shadow(position, rest, i.material, i);
+@vertex fn vs_shared_shadow_compact(@location(1) normal:vec3<f32>, @location(0) position: vec3<f32>, @location(3) rest: vec3<f32>, i: StaticInstance) -> ShadowOut {
+    return shared_shadow(normal,position, rest, i.material, i);
 }
-@vertex fn vs_shared_shadow_minimal(@location(0) position: vec3<f32>, i: StaticInstance) -> ShadowOut {
-    return shared_shadow(position, position, i.material, i);
+@vertex fn vs_shared_shadow_minimal(@location(1) normal:vec3<f32>, @location(0) position: vec3<f32>, i: StaticInstance) -> ShadowOut {
+    return shared_shadow(normal,position, position, i.material, i);
 }
 // Static shared vertices have white tint and one material per asset. Keep those
 // values once per instance instead of repeating16 bytes at every vertex.
 @vertex fn vs_shared_compact(@location(0) position: vec3<f32>, @location(1) normal: vec3<f32>,
     @location(3) rest: vec3<f32>, @location(5) weights: vec3<f32>, i: StaticInstance) -> VertexOut {
     var out: VertexOut;
-    out.world = shared_world(i,position);
+    out.world=shared_cap(i,position,normal);
     out.clip = globals.view_projection * vec4<f32>(out.world,1.0);
     out.normal = normalize(mat3x3<f32>(i.x.xyz,i.y.xyz,i.z.xyz) * normal);
     out.color = i.tint*foliage_light(position,i.material); out.rest = rest; out.material = i.material; out.material_projection_weights = weights;
@@ -2370,7 +2391,7 @@ fn shared_shadow(position: vec3<f32>, rest: vec3<f32>, material: u32, i: StaticI
     @location(12) chart0:vec4<f32>,@location(13) chart1:vec4<f32>,@location(14) chart2:vec4<f32>,
     @location(15) blend:vec4<f32>,@location(2) last:vec4<f32>,@location(4) evolution:vec4<f32>,i:StaticInstance)->VertexOut {
     var out:VertexOut;
-    out.world=shared_world(i,position);out.clip=globals.view_projection*vec4<f32>(out.world,1.);
+    out.world=shared_cap(i,position,normal);out.clip=globals.view_projection*vec4<f32>(out.world,1.);
     out.normal=normalize(mat3x3<f32>(i.x.xyz,i.y.xyz,i.z.xyz)*normal);
     out.color=i.tint*foliage_light(position,i.material);out.material=i.material;out.rest=rest;out.material_projection_weights=weights;
     out.chart0=chart0;out.chart1=chart1;out.chart2=chart2;out.chart_weights=blend;out.chart_last=last;out.chart_evolution=evolution;
@@ -2385,12 +2406,18 @@ struct OcclusionOut {
     @location(0) eye_depth: f32,
     @location(1) world: vec3<f32>,
 };
-@vertex fn vs_shared_occlusion(@location(0) position: vec3<f32>, i: StaticInstance) -> OcclusionOut {
+fn occlusion_point(world:vec3<f32>)->OcclusionOut {
     var out: OcclusionOut;
-    out.clip = globals.view_projection * vec4<f32>(shared_world(i,position),1.0);
+    out.clip = globals.view_projection * vec4<f32>(world,1.0);
     out.eye_depth = out.clip.w;
-    out.world = shared_world(i,position);
+    out.world = world;
     return out;
+}
+@vertex fn vs_shared_occlusion(@location(0) position:vec3<f32>, @location(1) normal:vec3<f32>, i:StaticInstance)->OcclusionOut {
+    return occlusion_point(shared_cap(i,position,normal));
+}
+@vertex fn vs_distant_occlusion(@location(0) position:vec3<f32>, i:StaticInstance)->OcclusionOut {
+    return occlusion_point(shared_world(i,position));
 }
 @fragment fn fs_occlusion(in: OcclusionOut) -> @builtin(frag_depth) f32 {
     if outside_horizon(in.world) { discard; }
@@ -2411,17 +2438,18 @@ struct CoverageDepthOut {
     @location(2) eye_depth:f32,
     @location(3) world:vec3<f32>,
 };
-fn coverage_depth(position:vec3<f32>,rest:vec3<f32>,i:StaticInstance)->CoverageDepthOut{
+fn coverage_depth(normal:vec3<f32>,position:vec3<f32>,rest:vec3<f32>,i:StaticInstance)->CoverageDepthOut{
     var out:CoverageDepthOut;
-    out.clip=globals.view_projection*vec4<f32>(shared_world(i,position),1.0);
+    out.world=shared_cap(i,position,normal);
+    out.clip=globals.view_projection*vec4<f32>(out.world,1.0);
     out.rest=rest;out.material=i.material;out.eye_depth=out.clip.w;
-    out.world=shared_world(i,position);return out;
+    return out;
 }
-@vertex fn vs_shared_coverage_depth(@location(0) position:vec3<f32>,@location(3) rest:vec3<f32>,i:StaticInstance)->CoverageDepthOut{
-    return coverage_depth(position,rest,i);
+@vertex fn vs_shared_coverage_depth(@location(1) normal:vec3<f32>, @location(0) position:vec3<f32>,@location(3) rest:vec3<f32>,i:StaticInstance)->CoverageDepthOut{
+    return coverage_depth(normal,position,rest,i);
 }
-@vertex fn vs_shared_position_depth(@location(0) position:vec3<f32>,i:StaticInstance)->CoverageDepthOut{
-    return coverage_depth(position,position,i);
+@vertex fn vs_shared_position_depth(@location(1) normal:vec3<f32>, @location(0) position:vec3<f32>,i:StaticInstance)->CoverageDepthOut{
+    return coverage_depth(normal,position,position,i);
 }
 @fragment fn fs_coverage_depth(in:CoverageDepthOut)->@builtin(frag_depth) f32{
     let material=materials.items[in.material];
@@ -2435,7 +2463,7 @@ fn coverage_depth(position:vec3<f32>,rest:vec3<f32>,i:StaticInstance)->CoverageD
 // and normal; no procedural coordinate or projection weight is consumed here.
 @vertex fn vs_shared_minimal(@location(0) position: vec3<f32>, @location(1) normal:vec3<f32>, i:StaticInstance) -> VertexOut {
     var out:VertexOut;
-    out.world=shared_world(i,position);
+    out.world=shared_cap(i,position,normal);
     out.clip=globals.view_projection * vec4<f32>(out.world,1.0);
     out.normal=normalize(mat3x3<f32>(i.x.xyz,i.y.xyz,i.z.xyz)*normal);
     out.color=i.tint*foliage_light(position,i.material); out.material=i.material;
@@ -2446,7 +2474,7 @@ fn coverage_depth(position:vec3<f32>,rest:vec3<f32>,i:StaticInstance)->CoverageD
 // Same full procedural material; only redundant static coordinates are reconstructed.
 @vertex fn vs_shared_position_coordinates(@location(0) position: vec3<f32>, @location(1) normal:vec3<f32>, i:StaticInstance) -> VertexOut {
     var out:VertexOut;
-    out.world=shared_world(i,position);
+    out.world=shared_cap(i,position,normal);
     out.clip=globals.view_projection * vec4<f32>(out.world,1.0);
     out.normal=normalize(mat3x3<f32>(i.x.xyz,i.y.xyz,i.z.xyz)*normal);
     out.color=i.tint*foliage_light(position,i.material); out.material=i.material;

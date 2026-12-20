@@ -162,9 +162,9 @@ pub const CAPABILITIES: &[Capability] = &[
     Capability {
         id: "weather.snow",
         purpose: "Shape falling snow, inspect snow on the ground and canopy, and tune thaw.",
-        terms: "neve acúmulo depósito degelo snowpack melt flocos nevasca vento deriva rotação foco desfoque tamanho snowflakes snowfall flutter tumble",
+        terms: "neve acúmulo depósito degelo galhos copa branch canopy snowpack melt flocos nevasca vento deriva rotação foco desfoque tamanho snowflakes snowfall flutter tumble",
         operations: &["inspect_weather_lighting","set_weather_lighting","inspect_planet_runtime","set_planet_precipitation","inspect_surface_wetness","prime_surface_wetness","capture"],
-        guidance: "For planetary snow check weather.precipitation compatibility, schedule and snow_fraction. Copy inspect_weather_lighting.settings and edit snowflakes. Set diameter_mm and terminal_m_s as ascending pairs. Increase size_bias for finer flakes. Lower wind_response for less drift. Compare at the same tick and particle budget. For planetary deposits edit precipitation.settings.event.surfaces.snow. Inspect snow_swe_mm, canopy_swe_mm, snow_depth_m and snow_balance with inspect_surface_wetness. Positive surface temperature melts stored snow even with precipitation disabled. Priming replaces local water and snow history. Ask before replacing live state. Local Earthwork sites have their own stores.",
+        guidance: "For planetary snow check weather.precipitation compatibility, schedule and snow_fraction. Copy inspect_weather_lighting.settings and edit snowflakes. Set diameter_mm and terminal_m_s as ascending pairs. Increase size_bias for finer flakes. Lower wind_response for less drift. Compare at the same tick and particle budget. For planetary deposits edit precipitation.settings.event.surfaces.snow. Adjust canopy_capacity_mm for retention and branch_relief_mm for visible thickness on wood. Inspect snow_swe_mm, canopy_swe_mm, snow_depth_m, canopy_snow_depth_m and snow_balance with inspect_surface_wetness. Positive surface temperature melts stored snow even with precipitation disabled. Priming replaces local water and snow history. Ask before replacing live state. Local Earthwork sites have their own stores.",
         related: &["weather.precipitation","weather.lighting","weather.earthwork"],
     },
     Capability {

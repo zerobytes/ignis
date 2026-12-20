@@ -282,6 +282,7 @@ The following defaults also apply to older projects.
   "melt_mm_h_per_c": 1,
   "surface_offset_c": 0,
   "canopy_capacity_mm": 3,
+  "branch_relief_mm": 60,
   "full_cover_mm": 20
 }
 ```
@@ -312,7 +313,10 @@ Disabling the surface feature suspends the stores. Disabling precipitation
 alone lets existing snow thaw.
 
 Use `inspect_surface_wetness` at a local point to read `snow_swe_mm` on the
-ground, `canopy_swe_mm` above it and ground `snow_depth_m`.
+ground, `canopy_swe_mm` above it and ground `snow_depth_m`. The reading
+`canopy_snow_depth_m` spreads retained snow over the covered fraction of
+that cell and returns zero in an opening. For example, a full crown at
+76% interception, 3 mm capacity and 100 kg/m³ holds up to 22.8 mm of snow.
 `snow_balance` reports litres of water equivalent for the last step over
 valid cells. The residual equals initial plus snowfall minus final ground,
 canopy and melt. The balance ends at transfer to the film. Recentring
@@ -320,6 +324,22 @@ precedes that step. The overlap retains both stores and new cells estimate
 them from the precipitation history and projected cover.
 `prime_surface_wetness` replaces both snow and water history with an
 exposure at current conditions. Zero seconds clears both.
+
+### Snow on branches
+
+Generated wood uses the same canopy history as foliage. In the current
+uniform weather field, interception, capacity and thaw scale with projected
+cover. Dividing by that area gives the same depth as the full crown column.
+The renderer sends that depth and local up once per frame. Detailed branch
+vertices raise the upper surface after wind and contact, with less relief
+on steep sides and inside the crown. The shadow uses the same displacement.
+Needles and distant plant images retain material coverage only.
+
+Use **Relevo máximo nos galhos** (`branch_relief_mm`, 0–100 mm) to limit
+the silhouette change. Zero keeps colour coverage. Changing this limit
+preserves the water balance. To change actual retention, edit interception
+and `canopy_capacity_mm`. The deposit shares the projected crown inventory
+across branches. It adds no separate collision shape or mechanical load.
 
 ### Grass emerging through snow
 
