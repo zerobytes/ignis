@@ -4,6 +4,40 @@ use super::*;
 use Form::*;
 
 impl Body {
+    /// Fit the completed rest atlas, including auxiliary forearm slips.
+    /// Keep the longitudinal stations, tendon routes and both attachments
+    /// fixed. A shoulder guide on the scapula stays in the scapular frame.
+    pub(super) fn fit_arm_bellies(&self, bundles: &mut [Bundle], settings: &Settings) {
+        if settings.belly_reach.is_empty() {
+            return;
+        }
+        for arm in &self.arms {
+            let shoulder = self.at(arm.upper);
+            let elbow = self.at(arm.lower);
+            let upper = (elbow - shoulder).normalize();
+            let lower = (self.at(arm.wrist) - elbow).normalize();
+            for b in bundles.iter_mut().filter(|b| b.side == arm.side) {
+                let Some(&reach) = settings.belly_reach.get(b.zone) else {
+                    continue;
+                };
+                if reach == 1. || (b.zone == "shoulder" && !b.id.starts_with("deltoid_")) {
+                    continue;
+                }
+                for guide in &mut b.path[1..3] {
+                    let (root, axis) = if guide.joint == arm.upper {
+                        (shoulder, upper)
+                    } else if guide.joint == arm.lower {
+                        (elbow, lower)
+                    } else {
+                        continue;
+                    };
+                    let delta = guide.p - root;
+                    guide.p += (delta - axis * delta.dot(axis)) * (reach - 1.);
+                }
+            }
+        }
+    }
+
     pub(super) fn atlas(&self, side: Side, recipe: &Recipe, full_body: bool) -> Vec<Bundle> {
         let mut all = vec![];
         let skull = self

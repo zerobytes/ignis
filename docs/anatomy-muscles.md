@@ -68,6 +68,18 @@ muscle atlas. The optional tissue volumes can change the surface topology.
 The reference heights are design choices. The recipes contain no images,
 clothes, grooming or identity-specific face assets. The original `elf`
 remains a separate long-limbed physique.
+
+For the two lighter adult frames, `settings.belly_reach` places the free
+guides of each muscle relative to its limb axis. For example,
+`{"shoulder":0.8,"arm":0.91,"forearm":0.59}` brings the forearm guides
+in more than the upper-arm guides. Each entry accepts 0.5–1.25 and
+defaults to 1. The shoulder key applies only to deltoid guides carried
+by the humerus. Scapular guides, attachment points, longitudinal stations
+and carpal routing stay fixed. The compiler applies these factors in
+the rest pose before posing or generating sections. Adjust
+`settings.regions` separately for muscle volume. A reach of 0.59 does
+not specify a 41% reduction in the width of the resulting limb.
+
 Omit `envelope` to inspect the underlying compartments with the skeleton.
 For just the muscle and tendon geometry, also set `muscles_only` to `true`
 at the top level. It is independent of the `settings.only` list, which
