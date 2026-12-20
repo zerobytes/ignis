@@ -1,6 +1,16 @@
-# Ignis — immersive web experience
+# Ignis Engine website
 
-Bilingual, scroll-directed 3D presentation for Ignis Engine. The website is independent from the Rust engine. Its interactive composition is explicitly identified as a brand experiment; the perception-laboratory section uses a real engine capture.
+The bilingual homepage opens on Aurora dos Pinheiros. Three muted, six-second
+clips show the same camera under different weather in a development build.
+These are native offline captures encoded at 24 fps. Playback rate is independent
+of gameplay performance. The site loads the selected clip on demand, with a
+static poster by default for reduced motion or data saving. The showcase also
+includes the vertical film with an original score and a silent contact comparison.
+Only optimized web exports belong in `dist/assets/aurora/`. Keep the project,
+source captures and production files outside Git.
+
+The earlier scroll-directed 3D experience and technical atlas live at `lab.html`.
+The homepage forwards links to the original chapters. The website is independent from the Rust engine. Its interactive composition is explicitly identified as a brand experiment; the perception-laboratory section uses a real engine capture.
 
 ## Local preview
 
@@ -14,7 +24,7 @@ Open `http://127.0.0.1:4173/?lang=pt` or `http://127.0.0.1:4173/?lang=en`.
 
 No package installation or build step. Three.js 0.180.0 is vendored in `dist/assets/vendor` with its MIT license. Font, images and modules are all local; no runtime CDN, analytics, forms or account integration.
 
-## Experience
+## 3D experience (lab.html)
 
 - A rotating sculptural ember with a procedural emissive material and instanced fragments.
 - Scroll interpolates camera position, fragmentation, lighting and terrain growth.
@@ -29,7 +39,8 @@ Language follows explicit query, saved preference, then browser language. EN/PT 
 
 ## Files
 
-- `dist/index.html`, `dist/experience.css`, `dist/experience.js`: main experience.
+- `dist/index.html`, `dist/home.css`, `dist/home.js` comprise the homepage.
+- `dist/lab.html`, `dist/experience.css`, `dist/experience.js` comprise the WebGL experience.
 - `dist/brand.html`, `dist/style.css`, `dist/app.js`: existing identity sheet.
 - `dist/assets/symbol.png`: standalone transparent symbol proposal.
 - `dist/assets/lockup.png`: full signature proposal on dark background.
@@ -50,21 +61,17 @@ The capability atlas uses a joined rectangular tab strip for Rendering, Botany, 
 
 The capability rows use layered 3D surfaces, bounded decorative wireframe SVGs, cursor-position lighting and independent glyph/title depth. Native details unfold a second content layer. Finite entrance animations are gated by intersection; cached pointer bounds avoid repeated layout reads. Motion respects global pause, hidden documents and reduced preferences; no additional render loop or runtime dependency is introduced.
 
-## Public Firebase Hosting
+## Initial Firebase Hosting release
 
-Published with explicit authorization on 3 November 2026: **https://ignis.web.app**. Firebase project `ignisengine` (Ignis Engine), Hosting site `ignis`, deployment target `website`, account `zerobyte30k@gmail.com`. Project ID `ignis-engine` was occupied; the requested short Hosting name `ignis` was available and reserved successfully. Only the 21 static files under `website/dist` are deployed. No engine binaries, source, local artifacts, credentials, backend services or billing setup were added.
-
-From `website/`, publish authorized future updates with:
-
-```sh
-python3 deploy.py
-```
+The first release on 3 November 2026 used the Firebase project `ignisengine`,
+Hosting site `ignis` and target `website`. Use the paired publication procedure
+below for current releases.
 
 `firebase.json` keeps existing `.html` links and missing-asset 404s intact. Non-fingerprinted content revalidates through Cache-Control. The first release is `1793716375631000`, version `57fb38fd345f6841`. The native deploy connector reported success without creating a release; explicit CLI deployment uploaded 21 files and produced the verified live release. Browser EN/PT, WebGL and pulse interactions passed, with no console errors. Key served assets matched local SHA-256 using system curl TLS validation; Python's independent certificate store could not validate this environment's certificate chain and was not weakened.
 
 The first public release used the 24 October snapshot. The 3 November catalog below supersedes it. Website publication does not distribute the engine or implement a WASM runtime. Custom domain and downloads remain separate work.
 
-## Current native engine catalog (3 November 2026)
+## Technical atlas snapshot (3 November 2026)
 
 The current engine chapter replaces the earlier20-system snapshot with65 source-backed entries across Rendering, Botany, World, Characters, Modeling, NPCs, Combat, Multiplayer and Tools. It includes235 top-level commands and an updated16-domain roadmap. Counts describe editorial entries and first-level operations, not complete production systems or every nested suboperation.
 

@@ -1,36 +1,354 @@
 <!doctype html>
 <html lang="en">
-<head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#10110f">
-<meta name="description" content="Ignis is a source-available Rust 3D engine with a shared command API for humans and AI agents. Native editor, MCP and offline simulation. Commercial terms: 1% of eligible profit after USD 1M lifetime revenue per Game.">
-<link rel="canonical" href="https://zerobytes.github.io/ignis/">
-<meta property="og:type" content="website">
-<meta property="og:title" content="Ignis — build 3D worlds together">
-<meta property="og:description" content="A Rust 3D engine humans and AI agents can build in together. Native editor. MCP authoring. Offline simulation. Source available under commercial terms.">
-<meta property="og:url" content="https://zerobytes.github.io/ignis/">
-<meta property="og:image" content="https://zerobytes.github.io/ignis/assets/social-preview.png">
-<meta property="og:image:width" content="1280">
-<meta property="og:image:height" content="640">
-<meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="Ignis — build 3D worlds together">
-<meta name="twitter:description" content="Rust 3D engine. Shared API for humans and AI agents. MCP + native editor. Source available under commercial terms.">
-<meta name="twitter:image" content="https://zerobytes.github.io/ignis/assets/social-preview.png">
-<title>Ignis — Ignite your ideas.</title>
-<link rel="icon" href="assets/favicon.png"><link rel="preload" href="assets/space-grotesk.ttf" as="font" type="font/ttf" crossorigin><link rel="stylesheet" href="experience.css"><link rel="stylesheet" href="engine.css">
-<script type="module" src="experience.js"></script>
-</head>
-<body>
-<a class="skip" href="#main" data-copy="skip">Skip to content</a>
-<div id="world" aria-hidden="true"><img class="fallback" src="assets/portal.webp" alt="" width="1536" height="1024"><canvas id="scene"></canvas><div class="scene-vignette"></div></div>
-<div class="grain" aria-hidden="true"></div><div class="progress-line" aria-hidden="true"><i id="progress"></i></div>
-<header class="masthead"><a class="wordmark" href="#spark" aria-label="Ignis Engine"><img src="assets/symbol.webp" alt="" width="26" height="34"><span>IGNIS<span class="brand-dot">ENGINE</span></span></a><nav aria-label="Navigation" data-aria="nav"><a href="#genesis" data-copy="navGenesis">The becoming</a><a href="#playground" data-copy="navPlay">Your spark</a><a href="#reality" data-copy="navProof">The real thing</a><a id="catalog-link" href="catalog/" data-copy="navCatalog">Assets</a><a href="https://github.com/zerobytes/ignis" aria-label="Ignis source on GitHub">GitHub ↗</a></nav><div class="mast-actions"><div class="languages" role="group" aria-label="Language / Idioma"><button data-language="en" aria-pressed="true" aria-label="English">EN</button><span>/</span><button data-language="pt" aria-pressed="false" aria-label="Português">PT</button></div><button id="motion" class="motion" aria-pressed="false" data-aria="pause" aria-label="Pause animation"><span class="pause-icon" aria-hidden="true">Ⅱ</span><span class="motion-label" data-copy="pause">Pause motion</span></button></div></header>
-<aside class="chapter-index" aria-label="Chapters" data-aria="chapters"><a href="#spark" class="active" aria-label="01 — The spark" data-aria="chapter1">01</a><a href="#genesis" aria-label="02 — The becoming" data-aria="chapter2">02</a><a href="#playground" aria-label="03 — Your spark" data-aria="chapter3">03</a><a href="#reality" aria-label="04 — The real thing" data-aria="chapter4">04</a></aside>
-<main id="main">
-<section id="spark" class="act hero" data-act="0"><div class="hero-top micro"><span class="live-dot"></span><span data-copy="heroEyebrow">AN INDEPENDENT GAME ENGINE. AN UNRESTRAINED IMAGINATION.</span></div><div class="hero-type"><h1><span data-copy="hero1">Ignite your</span><span class="hero-flat"><em data-copy="hero2">ideas.</em><span class="type-cross" aria-hidden="true">↗</span></span></h1><p data-copy="heroBody">From the first spark to the worlds that follow.</p><a class="round-link" href="#genesis"><span class="round-arrow" aria-hidden="true">↓</span><span data-copy="heroCta">Enter the becoming</span></a></div><div class="hero-object-label micro" aria-hidden="true"><span class="object-cross">+</span><span>IGNIS—001<br><span data-copy="objectLabel">POTENTIAL, IN ITS RAWEST FORM.</span></span></div><div class="hero-bottom micro"><span data-copy="heroBottom">CREATIVITY DOESN'T FOLLOW A STRAIGHT LINE.</span><span class="scroll-prompt"><span class="scroll-track"><i></i></span><span data-copy="scroll">SCROLL TO UNFOLD</span></span><span id="render-label" data-copy="renderLoading">PREPARING THE SPARK</span></div></section>
-<section id="genesis" class="act genesis" data-act="1"><div class="act-header micro"><span>01 — 02</span><span data-copy="genesisEyebrow">NOT A BLANK CANVAS. AN OPEN POSSIBILITY.</span></div><div class="genesis-copy"><span class="micro accent" data-copy="genesisSmall">EVERYTHING STARTS SOMEWHERE.</span><h2 data-html="genesisTitle">Break the form.<br><em>Find the possibility.</em></h2><p data-copy="genesisBody">A thought becomes a shape. A shape becomes a place. A place becomes somewhere worth getting lost in.</p><p class="quiet" data-copy="genesisSecond">Ignis is being built for this creative loop: describe, build, play, observe, refine. Humans and AI agents. One shared project.</p><div class="loop-words" aria-hidden="true"><span data-copy="describe">DESCRIBE</span><i>↗</i><span data-copy="build">BUILD</span><i>↗</i><span data-copy="play">PLAY</span><i>↗</i><span data-copy="refine">REFINE</span></div></div><div class="genesis-bottom micro"><span data-copy="genesisFooter">A WORLD IS A POSSIBILITY MADE TANGIBLE.</span><span aria-hidden="true">[ ∞ ]</span></div></section>
-<section id="playground" class="act playground" data-act="2"><div class="act-header micro"><span>02 — 03</span><span data-copy="playEyebrow">LESS WATCHING. MORE MAKING.</span></div><div class="play-heading"><h2 data-html="playTitle">This one<br>is <em>yours.</em></h2><p data-copy="playBody">Change the seed. Send a pulse through the landscape. See what a small spark can set in motion.</p></div><div class="play-reticle" aria-hidden="true"><i></i><span>+</span><i></i></div><div class="play-console"><div class="console-caption micro"><span class="live-dot"></span><span data-copy="experiment">INTERACTIVE BRAND EXPERIMENT</span><span class="seed-label"><span data-copy="seedLabel">SEED</span> <strong id="seed-value">0042</strong></span></div><div class="console-controls"><button id="ignite" class="ignite"><span class="btn-cross" aria-hidden="true">✳</span><span data-copy="ignite">Ignite a pulse</span><span aria-hidden="true">↗</span></button><button id="regenerate"><span class="control-icon" aria-hidden="true">↻</span><span data-copy="regenerate">New world</span></button><button id="wireframe" aria-pressed="false"><span class="control-icon" aria-hidden="true">◇</span><span data-copy="wireframe">Wireframe</span></button><button id="reset"><span class="control-icon" aria-hidden="true">↺</span><span data-copy="reset">Reset</span></button></div><div class="console-foot micro"><span data-copy="playHint">MOVE YOUR POINTER TO SHIFT THE PERSPECTIVE.</span><span id="action-feedback" role="status" aria-live="polite"></span></div></div><p class="experiment-note" data-copy="experimentNote">A web composition made for this site. Not a rendering demo of the Ignis engine.</p></section>
-<div id="reality" class="engine-story" data-act="3"><div id="engine-chapters"></div></div>
-<section class="finale"><div class="finale-orbit" aria-hidden="true"></div><p class="micro" data-copy="finalEyebrow">THE NEXT WORLD STARTS WITH AN IDEA.</p><h2 data-html="finalTitle">Make it<br><em>Ignis.</em></h2><a class="final-link" href="https://github.com/zerobytes/ignis"><span data-copy="finalCta">Explore the source on GitHub.</span><span aria-hidden="true">↗</span></a><div class="final-bottom micro"><a id="catalog-footer" href="catalog/"><span data-copy="navCatalog">Assets</span> ↗</a><a href="brand.html" id="brand-link"><span data-copy="brandLink">THE IDENTITY</span> ↗</a><span data-copy="finalStatus">SOURCE AVAILABLE · COMMERCIAL LICENSE · EARLY DEVELOPMENT</span><span>© 2026 IGNIS ENGINE</span></div></section>
-</main><div class="scene-footer micro"><span id="scene-chapter">01 / THE SPARK</span><span data-copy="webNote">WEB EXPERIENCE · CONCEPTUAL VISUALS</span><span id="scene-percentage">000%</span></div>
-<noscript><div class="noscript">JavaScript is required for the interactive 3D scene. Enable JavaScript to explore the engine atlas and roadmap. / Ative JavaScript para explorar o atlas da engine e o roadmap.</div></noscript>
-</body></html>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#111310" />
+    <title>Ignis Engine — Build worlds that live.</title>
+    <meta
+      name="description"
+      content="A 3D game engine in Rust with a native editor, offline simulation and MCP tools for AI agents. Explore the forests and weather of Aurora dos Pinheiros."
+    />
+    <link rel="canonical" href="https://ignis.web.app/" />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="Ignis Engine — Build worlds that live." />
+    <meta
+      property="og:description"
+      content="See wind, rain and snowfall in Aurora dos Pinheiros. Captured in Ignis, a 3D game engine built in Rust."
+    />
+    <meta property="og:url" content="https://ignis.web.app/" />
+    <meta property="og:image" content="https://ignis.web.app/assets/aurora/preview.jpg" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:image" content="https://ignis.web.app/assets/aurora/preview.jpg" />
+    <link rel="icon" href="assets/favicon.png" />
+    <link rel="preload" as="font" type="font/ttf" href="assets/space-grotesk.ttf" crossorigin />
+    <link rel="preload" as="image" href="assets/aurora/sun.webp" />
+    <link rel="stylesheet" href="home.css" />
+    <script type="module" src="home.js"></script>
+  </head>
+  <body>
+    <svg class="icons" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+      <symbol id="arrow" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6" /></symbol>
+      <symbol id="play" viewBox="0 0 24 24">
+        <path
+          d="M6 4.6Q6 3 7.5 4L20 11Q21.7 12 20 13L7.5 20Q6 21 6 19.4Z"
+          fill="currentColor"
+          stroke="none"
+        />
+      </symbol>
+      <symbol id="pause" viewBox="0 0 24 24"><path d="M8.5 5v14m7-14v14" stroke-width="3.4" /></symbol>
+      <symbol id="close" viewBox="0 0 24 24"><path d="M5 5l14 14M19 5 5 19" /></symbol>
+      <symbol id="sun" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="4" />
+        <path
+          d="M12 1v3m0 16v3M1 12h3m16 0h3M4.3 4.3l2.1 2.1m11.2 11.2 2.1 2.1m0-15.4-2.1 2.1M6.4 17.6l-2.1 2.1"
+        />
+      </symbol>
+      <symbol id="rain" viewBox="0 0 24 24">
+        <path
+          d="M5 15.5A4.8 4.8 0 015.9 6a6.1 6.1 0 0111.6 2A4 4 0 0119 15.6M10 13l-2 4m7-4-2 4m4 1-2 4m-4-3-1 2"
+        />
+      </symbol>
+      <symbol id="snow" viewBox="0 0 24 24">
+        <path id="arm" d="M12 1v22M9 3l3 3 3-3M9 21l3-3 3 3" />
+        <use href="#arm" transform="rotate(60 12 12)" />
+        <use href="#arm" transform="rotate(-60 12 12)" />
+      </symbol>
+      <symbol id="git" viewBox="0 0 24 24">
+        <path
+          fill="currentColor"
+          stroke="none"
+          d="M12 .8a11.5 11.5 0 0 0-3.64 22.4c.57.1.79-.25.79-.55v-2.14c-3.2.7-3.87-1.36-3.87-1.36-.52-1.33-1.28-1.68-1.28-1.68-1.04-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.76 2.7 1.25 3.36.96.11-.75.41-1.25.73-1.54-2.55-.29-5.24-1.28-5.24-5.68 0-1.26.45-2.29 1.19-3.1-.12-.29-.51-1.47.11-3.06 0 0 .97-.31 3.17 1.19a11 11 0 0 1 5.77 0c2.2-1.5 3.16-1.19 3.16-1.19.63 1.59.24 2.77.12 3.06.74.81 1.19 1.84 1.19 3.1 0 4.41-2.69 5.38-5.26 5.67.42.36.79 1.06.79 2.14v3.14c0 .31.21.66.8.55A11.5 11.5 0 0 0 12 .8Z"
+        />
+      </symbol>
+    </svg>
+    <a class="skip" href="#intro" data-pt="Pular para o conteúdo">Skip to content</a>
+    <header class="mast">
+      <a class="logo" href="#top"
+        ><img src="assets/symbol.webp" width="44" height="44" alt="" />IGNIS<span>ENGINE</span></a
+      >
+      <nav id="nav" aria-label="Main" data-label="Principal">
+        <a href="#engine" data-pt="A engine">Engine</a>
+        <a href="#films" data-pt="Galeria">Showcase</a>
+        <a href="catalog/" data-local data-pt="Catálogo">Assets</a>
+        <a href="https://github.com/zerobytes/ignis/blob/main/docs/features.md"
+          ><span data-pt="Documentação">Docs</span> <svg class="up"><use href="#arrow" /></svg
+        ></a>
+      </nav>
+      <div class="tools">
+        <div class="language" role="group" aria-label="Language / Idioma">
+          <button lang="en" aria-pressed="true" data-lang="en">EN</button><span>/</span
+          ><button lang="pt-BR" data-lang="pt" aria-pressed="false">PT</button>
+        </div>
+        <a href="https://github.com/zerobytes/ignis" class="git" aria-label="GitHub"
+          ><svg><use href="#git" /></svg><span>GitHub</span></a
+        >
+        <button class="hamburger" aria-expanded="false" aria-controls="nav" aria-label="Menu">
+          <span></span><span></span>
+        </button>
+      </div>
+    </header>
+    <main id="top">
+      <section class="hero" aria-labelledby="intro">
+        <div class="scape" aria-hidden="true">
+          <img src="assets/aurora/sun.webp" width="1920" height="1080" alt="" fetchpriority="high" />
+          <video muted playsinline loop preload="none"></video>
+        </div>
+        <div class="wrap lead">
+          <a class="eyebrow release" href="https://github.com/zerobytes/ignis/releases/tag/v0.3.0"
+            ><i></i><span data-pt="Ignis 0.3.0 disponível">Ignis 0.3.0 is here</span
+            ><svg><use href="#arrow" /></svg
+          ></a>
+          <h1 id="intro">
+            <span data-pt="Crie mundos">Build worlds</span><br /><em data-pt="que vivem">that live</em
+            ><b>.</b>
+          </h1>
+          <p
+            data-pt="Uma engine 3D em Rust. Crie no editor nativo ou conecte um agente de IA via MCP. O jogo roda offline."
+          >
+            A 3D game engine built in Rust. Create in the native editor or connect an AI agent through
+            MCP. Run your game offline.
+          </p>
+          <div class="actions">
+            <a class="cta primary" href="assets/aurora/aurora.mp4" data-film="aurora"
+              ><svg><use href="#play" /></svg><span data-pt="Assistir ao filme">Watch the film</span></a
+            >
+            <a class="cta secondary" href="#start"
+              ><span data-pt="Começar">Get started</span><svg><use href="#arrow" /></svg
+            ></a>
+          </div>
+        </div>
+        <div class="strip wrap">
+          <div class="scene-id">
+            <button id="motion" aria-label="Pause scene" data-label="Pausar cena">
+              <svg><use href="#pause" /></svg>
+            </button>
+            <div>
+              <strong>Aurora dos Pinheiros</strong>
+              <span class="eyebrow" data-pt="Captura na Ignis">Captured in Ignis</span>
+            </div>
+          </div>
+          <div
+            class="weather"
+            role="group"
+            aria-label="Change weather footage"
+            data-label="Alternar vídeos de clima"
+          >
+            <button aria-pressed="true" data-sky="sun">
+              <svg><use href="#sun" /></svg><span data-pt="Sol">Sun</span>
+            </button>
+            <button aria-pressed="false" data-sky="rain">
+              <svg><use href="#rain" /></svg><span data-pt="Chuva">Rain</span>
+            </button>
+            <button aria-pressed="false" data-sky="snow">
+              <svg><use href="#snow" /></svg><span data-pt="Neve">Snow</span>
+            </button>
+          </div>
+        </div>
+      </section>
+      <section class="wrap section" id="films">
+        <div class="eyebrow kicker" data-pt="Galeria · Aurora dos Pinheiros">
+          Showcase · Aurora dos Pinheiros
+        </div>
+        <div class="heading">
+          <h2 data-pt="Entre os pinheiros.">Among the pines.</h2>
+          <p
+            data-pt="Da encosta às agulhas de um galho, veja como o clima muda a mesma floresta. Vídeos e imagens capturados na engine em desenvolvimento."
+          >
+            From the hillside to the needles on a branch, see how weather changes one forest. Films and
+            stills captured in a development build.
+          </p>
+        </div>
+        <div class="gallery">
+          <a class="tile wide" data-film="aurora" href="assets/aurora/aurora.mp4">
+            <img src="assets/aurora/snow.webp" width="1920" height="1080" alt="" loading="lazy" />
+            <span class="badge"
+              ><svg><use href="#play" /></svg> 00:16</span
+            >
+            <span class="caption"
+              ><span class="eyebrow" data-pt="Filme · Trilha original">Film · Original score</span
+              ><strong data-pt="Uma floresta, três climas">One forest, three forecasts</strong></span
+            >
+          </a>
+          <a class="tile" data-film="contact" href="assets/aurora/contact.mp4">
+            <img src="assets/aurora/contact.webp" width="1440" height="784" alt="" loading="lazy" />
+            <span class="badge"
+              ><svg><use href="#play" /></svg> 00:07</span
+            >
+            <span class="caption"
+              ><span class="eyebrow" data-pt="Comparativo · Sem áudio">Comparison · Silent</span
+              ><strong data-pt="O peso de um passo">The weight of a step</strong></span
+            >
+          </a>
+          <a class="tile" data-still="water" href="assets/aurora/water.webp">
+            <img src="assets/aurora/water.webp" width="1440" height="810" loading="lazy" alt="" />
+            <span class="badge"
+              ><svg class="up"><use href="#arrow" /></svg
+            ></span>
+            <span class="caption"
+              ><span class="eyebrow" data-pt="Captura · Água">Still · Water</span
+              ><strong data-pt="Depois da chuva">After the rain</strong></span
+            >
+          </a>
+        </div>
+        <div class="stills" aria-label="More stills" data-label="Mais capturas" role="group"></div>
+      </section>
+      <section id="engine" class="section">
+        <div class="wrap">
+          <div class="eyebrow kicker" data-pt="Por dentro da engine">Inside the engine</div>
+          <h2 data-pt="Como a floresta ganha vida.">How the forest comes alive.</h2>
+          <div class="systems">
+            <div class="tracks">
+              <details open name="track" data-image="wind">
+                <summary data-pt="Vento e vegetação">Wind and vegetation</summary>
+                <p
+                  data-pt="Mude a direção e a força do vento no jogo. Veja a grama se inclinar e as copas voltarem ao lugar quando a rajada passa."
+                >
+                  Change the wind’s direction and strength during play. Watch the grass bend and the
+                  crowns ease back as the gust passes.
+                </p>
+                <a class="inline" href="https://github.com/zerobytes/ignis/blob/main/docs/wind.md"
+                  ><span data-pt="Explorar o vento">Explore wind</span
+                  ><svg class="up"><use href="#arrow" /></svg
+                ></a>
+              </details>
+              <details name="track" data-image="rain">
+                <summary data-pt="Chuva e umidade">Rain and humidity</summary>
+                <p
+                  data-pt="A umidade muda o contraste da serra ao longe. De perto, a água escurece as folhas e muda o brilho das superfícies."
+                >
+                  Humidity softens the distant ridges. Up close, rain darkens the leaves and changes how
+                  they reflect the sky.
+                </p>
+                <a class="inline" href="https://github.com/zerobytes/ignis/blob/main/docs/weather.md"
+                  ><span data-pt="Ver o sistema de clima">Explore weather</span
+                  ><svg class="up"><use href="#arrow" /></svg
+                ></a>
+              </details>
+              <details name="track" data-image="needles">
+                <summary data-pt="Neve nos galhos">Snow on branches</summary>
+                <p
+                  data-pt="A neve se acumula nas copas e no chão. Só a parte exposta da grama se curva com o vento. Aqueça a superfície e veja a grama reaparecer."
+                >
+                  Snow collects on the canopy and the ground. Only the exposed part of each grass blade
+                  bends in the wind. Warm the surface and watch the grass emerge.
+                </p>
+                <a class="inline" href="assets/aurora/needles.webp" data-still="needles"
+                  ><span data-pt="Ampliar captura">Enlarge still</span
+                  ><svg class="up"><use href="#arrow" /></svg
+                ></a>
+              </details>
+              <details name="track" data-image="mist">
+                <summary data-pt="Câmeras e direção">Cameras and direction</summary>
+                <p
+                  data-pt="No Ignis Director, planeje trajetórias, ajuste a luz e corte entre câmeras. Exporte a sequência offline pelo editor ou por MCP."
+                >
+                  Plan camera paths, key the lighting and cut between views in Ignis Director. Export a
+                  sequence offline from the editor or over MCP.
+                </p>
+                <a class="inline" href="https://github.com/zerobytes/ignis/blob/main/docs/director.md"
+                  ><span data-pt="Conhecer o Director">Explore Director</span
+                  ><svg class="up"><use href="#arrow" /></svg
+                ></a>
+              </details>
+            </div>
+            <a id="detail" data-still="wind" href="assets/aurora/wind.webp"
+              ><img src="assets/aurora/wind.webp" alt="" loading="lazy" /><svg class="up">
+                <use href="#arrow" /></svg
+            ></a>
+          </div>
+          <div class="beyond">
+            <a class="inline" data-local href="lab.html#capabilities"
+              ><span data-pt="Explorar o atlas técnico">Explore the technical atlas</span
+              ><svg><use href="#arrow" /></svg
+            ></a>
+            <a class="inline" data-local href="catalog/"
+              ><span data-pt="Abrir catálogo de assets">Browse assets</span
+              ><svg><use href="#arrow" /></svg
+            ></a>
+          </div>
+        </div>
+      </section>
+      <section class="wrap section build" id="start">
+        <div>
+          <div class="eyebrow kicker" data-pt="Primeiros passos">Get started</div>
+          <h2 data-pt="Abra a Ignis.">Open Ignis.</h2>
+          <p
+            data-pt="Compile a partir do código-fonte e abra a sala inicial. Use o editor offline ou conecte seu cliente MCP para editar a mesma cena com um agente."
+          >
+            Build from source and open the starter room. Work offline in the editor or connect your MCP
+            client to edit the same scene with an agent.
+          </p>
+          <div class="actions">
+            <a class="cta primary" href="https://github.com/zerobytes/ignis/blob/main/docs/quickstart.md"
+              ><span data-pt="Guia rápido">Quickstart</span><svg class="up"><use href="#arrow" /></svg
+            ></a>
+            <a class="inline" href="https://github.com/zerobytes/ignis/blob/main/docs/guide.md"
+              ><span data-pt="Guia para agentes">Agent guide</span
+              ><svg class="up"><use href="#arrow" /></svg
+            ></a>
+          </div>
+        </div>
+        <div class="install">
+          <div class="code-header">
+            <span class="eyebrow">macOS · Rust</span><button id="copy" data-pt="Copiar">Copy</button>
+          </div>
+          <pre tabindex="0"><code>git clone https://github.com/zerobytes/ignis.git
+cd ignis
+cargo build --locked --release
+./target/release/ignis --root "$PWD" --editor</code></pre>
+          <p
+            data-pt="Em desenvolvimento. Validação principal em Macs com Apple Silicon. A cena Aurora dos Pinheiros é um projeto separado."
+          >
+            Early development. Primarily validated on Apple Silicon Macs. Aurora dos Pinheiros is a
+            separate project.
+          </p>
+          <a class="inline" href="https://github.com/zerobytes/ignis/blob/main/LICENSE"
+            ><span data-pt="Consultar licença comercial">Read the commercial source license</span
+            ><svg class="up"><use href="#arrow" /></svg
+          ></a>
+        </div>
+      </section>
+    </main>
+    <footer>
+      <div class="wrap">
+        <a class="logo" href="#top"
+          ><img src="assets/symbol.webp" width="44" height="44" alt="" />IGNIS<span>ENGINE</span></a
+        >
+        <div class="links">
+          <a href="https://www.instagram.com/ignisengine/">Instagram</a
+          ><a href="https://bsky.app/profile/ignisengine.bsky.social">Bluesky</a
+          ><a href="https://www.linkedin.com/feed/update/urn:li:ugcPost:7540273434820435969">LinkedIn</a
+          ><a href="https://github.com/zerobytes/ignis/discussions" data-pt="Comunidade">Community</a>
+        </div>
+        <div class="fine">
+          <span>© 2026 Ignis Engine</span><a href="brand.html" data-local data-pt="Identidade">Brand</a
+          ><a href="lab.html" data-local data-pt="Experimento 3D e atlas">3D experiment &amp; atlas</a>
+        </div>
+      </div>
+    </footer>
+    <dialog aria-labelledby="media-title">
+      <div class="viewer">
+        <div class="viewer-header">
+          <h3 id="media-title"></h3>
+          <button id="close" aria-label="Close" data-label="Fechar">
+            <svg><use href="#close" /></svg>
+          </button>
+        </div>
+        <div id="stage"></div>
+        <div class="viewer-footer">
+          <p id="media-info"></p>
+          <div class="pager">
+            <button id="previous" aria-label="Previous" data-label="Anterior">
+              <svg><use href="#arrow" /></svg></button
+            ><button id="next" aria-label="Next" data-label="Próxima">
+              <svg><use href="#arrow" /></svg>
+            </button>
+          </div>
+        </div>
+      </div>
+    </dialog>
+  </body>
+</html>
