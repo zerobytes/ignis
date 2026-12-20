@@ -18,7 +18,8 @@ pub(super) struct Flow {
     pub levels: Vec<Level>,
     params: Water,
     // Translation of the short-lived render anchor in lattice metres.
-    offset: Vec2,
+    pub offset: Vec2,
+    pub waves: water::waves::Field,
     parked: HashMap<IVec2, Inventory>,
     background: Inventory,
     pub atlas: Box<Atlas>,
@@ -69,6 +70,7 @@ impl Flow {
                 ..Default::default()
             },
             offset: Vec2::ZERO,
+            waves: Default::default(),
             parked: HashMap::new(),
             background: Inventory::default(),
             atlas: Box::new([[0; 4]; N * LEVELS / 4]),
@@ -258,7 +260,7 @@ impl Flow {
                     t.inflow_m3[l] += enter;
                     t.outflow_m3[l] += exit;
                 }
-                water::displace(&mut self.levels[0].grid, feet.as_slice());
+                water::waves::displace_feet(&mut self.levels[0].grid, feet, s.waves.contact);
                 for level in &mut self.levels {
                     level.grid.water.wet.fill(true);
                     water::step(&mut level.grid, &self.params, &[], h);

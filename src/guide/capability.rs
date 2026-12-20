@@ -234,7 +234,7 @@ pub const CAPABILITIES: &[Capability] = &[
             "prime_surface_wetness",
             "capture",
         ],
-        guidance: "Preserve the event when editing surfaces.puddle_model. Earthwork is the default. It exchanges shallow water across five terrain resolutions. Edit surfaces.soil_storage (capacity_mm, infiltration_mm_h, seepage_mm_h), canopy_storage_mm and canopy_drip_mm_h. Query inspect_surface_wetness in local metres for hydraulics.cell_m, soil_saturation and balance. Null can mean outside coverage. Visual is a local slope-based alternative. Changing models discards regional history. Use accumulate_surface_precipitation to add an interval of active rain or snow without resetting retained water. Priming replaces wetness and snow history for a preview. Ask before replacing live state.",
+        guidance: "Preserve the event when editing surfaces.puddle_model. Earthwork is the default. It exchanges shallow water across five terrain resolutions. Edit surfaces.soil_storage (capacity_mm, infiltration_mm_h, seepage_mm_h), canopy_storage_mm and canopy_drip_mm_h. Tune surfaces.waves (resolution 0 or 8..96, cell_m 0.02..1, contact, damping_per_s, wind, caustics) independently of the hydraulic grid. Query inspect_surface_wetness in local metres for hydraulics.cell_m, waves, soil_saturation and balance. Null can mean outside coverage. Visual is a local slope-based alternative. Changing models discards regional history. Use accumulate_surface_precipitation to add an interval of active rain or snow without resetting retained water. Priming replaces wetness and snow history for a preview. Ask before replacing live state.",
         related: &[
             "weather.precipitation",
             "weather.earthwork",

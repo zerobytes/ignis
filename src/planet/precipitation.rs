@@ -126,6 +126,12 @@ impl World {
                 self.precipitation.as_mut().unwrap().patch = Some(patch);
             }
         }
+        if let Some(state) = &mut self.precipitation
+            && state.settings.event.surfaces.enabled
+            && let Some(patch) = &mut state.patch
+        {
+            patch.step_waves(self.anchor, body_radius, &state.settings.event.surfaces);
+        }
     }
 
     pub(crate) fn prime_wetness(&mut self, tick: u64, seconds: f32) -> Result<()> {
@@ -229,6 +235,8 @@ impl World {
         }
         let mut gpu = state.patch.as_ref()?.gpu(self.anchor, settings, tick);
         gpu.snow_color[..3].copy_from_slice(&snow);
+        gpu.wave_light[0] = state.motion.wind.x as f32;
+        gpu.wave_light[1] = state.motion.wind.z as f32;
         if !state.settings.enabled {
             gpu.water[2] = 0.;
         }

@@ -81,7 +81,11 @@ to game presentations. The controls never change the game's resolution.
   capture, retention, drying, darkening, roughness and sky reflection.
   Choose **Visual** or **Fluidos · Earthwork** under **Poças nas depressões**.
   Clear and apply the same interval after each switch for a fresh comparison.
-  Earthwork is the default. **Armazenamento no solo e nas copas** sets
+  Earthwork is the default. **Ondas e luz na água** adjusts the local
+  wave resolution, spacing, damping, player displacement, wind ripples
+  and bed caustics. Turn off **Simular marolas locais** to keep the
+  regional water alone with its lighting. [Wave settings and limits](weather.md#player-waves-and-water-lighting).
+  **Armazenamento no solo e nas copas** sets
   storage, infiltration, seepage and drip rates. The panel separates
   material wetness from physical soil saturation and local water volume.
   See [precipitation receivers](weather.md#precipitation-receivers) and

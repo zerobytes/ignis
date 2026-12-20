@@ -19,6 +19,7 @@ pub struct Surfaces {
     pub pre_rain_s: f32,
     pub puddles: bool,
     pub puddle_model: PuddleModel,
+    pub waves: crate::earthwork::water::waves::Waves,
     pub soil_storage: crate::earthwork::weather::Reservoir,
     pub canopy_storage_mm: f64,
     pub canopy_drip_mm_h: f64,
@@ -37,6 +38,7 @@ impl Default for Surfaces {
             pre_rain_s: 300.,
             puddles: true,
             puddle_model: PuddleModel::Earthwork,
+            waves: Default::default(),
             soil_storage: Default::default(),
             canopy_storage_mm: 1.5,
             canopy_drip_mm_h: 3.,
@@ -56,6 +58,7 @@ impl Surfaces {
     pub const POOL: std::ops::RangeInclusive<f32> = 0.1..=100.;
     pub(crate) fn valid(self) -> bool {
         self.snow.valid()
+            && self.waves.valid()
             && Self::LEAD.contains(&self.pre_rain_s)
             && self.soil_storage.valid()
             && (0. ..=1000.).contains(&self.canopy_storage_mm)

@@ -282,6 +282,26 @@ pub(super) fn show(
                     ui,
                     "A água escoa entre regiões. O primeiro milímetro permanece no relevo e pode infiltrar ou evaporar.",
                 );
+                ui.collapsing("Ondas e luz na água", |ui| {
+                    let w = &mut s.waves;
+                    let mut local = w.resolution != 0;
+                    if ui.checkbox(&mut local, "Simular marolas locais").changed() {
+                        w.resolution = if local { 64 } else { 0 };
+                    }
+                    if local {
+                        let mut res = f64::from(w.resolution);
+                        if row(ui, "Amostras por lado", &mut res, 8. ..=96., "", 0) {
+                            w.resolution = res.round() as u32;
+                        }
+                        number(ui, "Espaçamento", &mut w.cell_m, 0.02..=1., " m", 2);
+                        ui.label(format!("Área local de {:.2} m de lado", w.cell_m * (w.resolution - 1) as f32));
+                        number(ui, "Amortecimento", &mut w.damping_per_s, 0.1..=12., " /s", 1);
+                    }
+                    number(ui, "Deslocamento pelo jogador", &mut w.contact, 0. ..=2., "×", 2);
+                    number(ui, "Ondulações do vento", &mut w.wind, 0. ..=2., "×", 2);
+                    number(ui, "Cáusticas no fundo", &mut w.caustics, 0. ..=2., "×", 2);
+                    hint(ui, "Menos amostras reduzem o custo. Mudar a grade reinicia as marolas locais e preserva a água acumulada.");
+                });
                 ui.collapsing("Armazenamento no solo e nas copas",|ui|{
                     row(ui,"Capacidade do solo",&mut s.soil_storage.capacity_mm,0. ..=1000.," mm",1);
                     row(ui,"Infiltração máxima",&mut s.soil_storage.infiltration_mm_h,0. ..=1000.," mm/h",2);

@@ -18,6 +18,7 @@ pub const HYDRAULICS_VERSION: u32 = 163;
 mod hydraulics;
 pub(crate) mod mix;
 pub(crate) mod regional;
+pub mod waves;
 pub(crate) use hydraulics::displace;
 pub use hydraulics::{Axis, Displacer, discharge, rates};
 pub use mix::Liquid;
@@ -1251,20 +1252,67 @@ pub(crate) fn surface_vertices(
     let (nx, nz) = (grid.nx, grid.nz);
     let w = &grid.water;
     let surface = |c: usize| grid.origin.y + grid.columns[c].height + w.depth[c] + w.exclusion(c);
-    // Corner (a, b) is shared by columns (a-1..a, b-1..b).
-    let corner = |a: usize, b: usize| {
-        let (mut sum, mut n) = (0., 0.);
-        for k in b.saturating_sub(1)..b.min(nz) {
-            for i in a.saturating_sub(1)..a.min(nx) {
-                let c = k * nx + i;
-                if w.depth[c] > threshold {
-                    sum += surface(c);
-                    n += 1.;
+    // Share height and shading normal at every wet corner, including
+    // corners on a chunk boundary. Only differences across wet faces
+    // contribute slope. A dry neighbour is not a drop to the ground.
+    let stride = x1 - x0 + 1;
+    let mut corners = Vec::with_capacity(stride * (z1 - z0 + 1));
+    for b in z0..=z1 {
+        for a in x0..=x1 {
+            let mut sum = 0.;
+            let mut count = 0.;
+            let mut corner_depth = 0.;
+            let (mut dx, mut dz) = (0., 0.);
+            let (mut pairs_x, mut pairs_z) = (0., 0.);
+            for k in b.saturating_sub(1)..b.min(nz) {
+                for i in a.saturating_sub(1)..a.min(nx) {
+                    let c = k * nx + i;
+                    if w.depth[c] <= threshold {
+                        continue;
+                    }
+                    let y = surface(c);
+                    sum += y;
+                    corner_depth += w.depth[c];
+                    count += 1.;
+                    if i == a && i > 0 && w.depth[c - 1] > threshold {
+                        dx += y - surface(c - 1);
+                        pairs_x += 1.;
+                    }
+                    if k == b && k > 0 && w.depth[c - nx] > threshold {
+                        dz += y - surface(c - nx);
+                        pairs_z += 1.;
+                    }
                 }
             }
+            let y = sum / f32::max(1., count);
+            let normal = glam::Vec3::new(
+                -dx / f32::max(1., pairs_x),
+                grid.cell,
+                -dz / f32::max(1., pairs_z),
+            )
+            .normalize_or(glam::Vec3::Y);
+            let position = [
+                grid.origin.x + a as f32 * grid.cell,
+                y,
+                grid.origin.z + b as f32 * grid.cell,
+            ];
+            // The planetary sheet fades into the wet terrain. Interpolate
+            // optical depth across it so a moving crest never changes the
+            // colour or opacity of a whole square at once.
+            let values = if threshold > WET {
+                let d = corner_depth / f32::max(1., count);
+                let absorb = 1. - (-d / params.clarity_m).exp();
+                let fade = ((d - threshold) / threshold).clamp(0., 1.);
+                [
+                    absorb,
+                    (params.opacity + (1. - params.opacity) * absorb) * fade,
+                ]
+            } else {
+                [0.; 2]
+            };
+            corners.push((position, normal.to_array(), values));
         }
-        (n > 0.).then(|| sum / n)
-    };
+    }
     let mut out = Vec::new();
     let shallow = glam::Vec3::from(params.shallow_color);
     let deep = glam::Vec3::from(params.deep_color);
@@ -1275,37 +1323,24 @@ pub(crate) fn surface_vertices(
             if d <= threshold {
                 continue;
             }
-            let own = surface(c);
-            let y = |a, b| corner(a, b).unwrap_or(own);
-            let x = |a: usize| grid.origin.x + a as f32 * grid.cell;
-            let z = |b: usize| grid.origin.z + b as f32 * grid.cell;
-            let p = [
-                [x(i), y(i, k), z(k)],
-                [x(i + 1), y(i + 1, k), z(k)],
-                [x(i + 1), y(i + 1, k + 1), z(k + 1)],
-                [x(i), y(i, k + 1), z(k + 1)],
-            ];
-            let du = glam::Vec3::from(p[1]) - glam::Vec3::from(p[0]) + glam::Vec3::from(p[2])
-                - glam::Vec3::from(p[3]);
-            let dv = glam::Vec3::from(p[3]) - glam::Vec3::from(p[0]) + glam::Vec3::from(p[2])
-                - glam::Vec3::from(p[1]);
-            let normal = dv.cross(du).normalize_or(glam::Vec3::Y);
-            let colour = shallow.lerp(deep, 1. - (-d / params.clarity_m).exp());
-            let coverage =
-                params.opacity + (1. - params.opacity) * (1. - (-d / params.clarity_m).exp());
-            let (colour, coverage) = if w.parts.is_empty() {
-                (colour, coverage)
-            } else {
-                w.tint(c, params, colour, coverage)
-            };
-            let fade = if threshold > WET {
-                ((d - threshold) / threshold).min(1.)
-            } else {
-                1.
-            };
+            let first = (k - z0) * stride + i - x0;
+            let quad = [first, first + 1, first + stride + 1, first + stride];
+            let local = (threshold <= WET).then(|| {
+                let absorb = 1. - (-d / params.clarity_m).exp();
+                let colour = shallow.lerp(deep, absorb);
+                let coverage = params.opacity + (1. - params.opacity) * absorb;
+                if w.parts.is_empty() {
+                    (colour, coverage)
+                } else {
+                    w.tint(c, params, colour, coverage)
+                }
+            });
             for t in [0, 2, 1, 0, 3, 2] {
-                let mut v = super::vertex(p[t], normal.to_array(), colour.to_array());
-                v.material_projection_weights = [coverage * fade, 0., 0.];
+                let (position, normal, [absorb, alpha]) = corners[quad[t]];
+                let (colour, coverage) =
+                    local.unwrap_or_else(|| (shallow.lerp(deep, absorb), alpha));
+                let mut v = super::vertex(position, normal, colour.to_array());
+                v.material_projection_weights = [coverage, 0., 0.];
                 out.push(v);
             }
         }

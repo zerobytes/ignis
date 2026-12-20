@@ -150,6 +150,68 @@ Unvisited columns start from open-air history. Lateral flow there is suspended.
 This tangent grid is a regional approximation without global watershed routing,
 erosion, groundwater layers or save-file persistence.
 
+### Player waves and water lighting
+
+Use **Clima → Superfícies e poças → Fluidos · Earthwork → Ondas e luz na água**.
+In a planet environment, edit `visual_precipitation.surfaces.waves`. In gameplay,
+read `Engine::planet_precipitation()`, edit `settings.event.surfaces.waves`
+and apply the retained settings with `Engine::control_planet_precipitation`.
+MCP uses the same event in `set_planet_precipitation`. An omitted `waves`
+object uses the following defaults.
+
+```json
+{
+  "resolution": 64,
+  "cell_m": 0.08,
+  "contact": 1.0,
+  "damping_per_s": 1.8,
+  "wind": 1.0,
+  "caustics": 0.6
+}
+```
+
+| Field | Range | Effect |
+|---|---|---|
+| `resolution` | 0 or 8–96 | Samples per side in the moving window. Zero disables the local solver. |
+| `cell_m` | 0.02–1 | Sample spacing in metres. The span is `(resolution - 1) × cell_m`. |
+| `contact` | 0–2 | Scales the player's displaced head and short waves. Zero disables both. |
+| `damping_per_s` | 0.1–12 | Larger values dissipate the local wave sooner. |
+| `wind` | 0–2 | Strength of visible wind waves. Zero leaves flow, rain and contact independent. |
+| `caustics` | 0–2 | Light focusing on submerged terrain. Zero disables it. |
+
+For a deliberately coarse view, set `resolution` to 12 and `cell_m` to
+0.45. That gives a 4.95 m span with 144 sites, close to the default 5.04 m
+span with 4,096 sites. Decreasing spacing at a fixed resolution shrinks
+the window and can increase the required substeps. Changing resolution
+or spacing clears only the short wave. The regional grid, retained water,
+canopy and snow keep their state. These controls do not change the five
+regional spacings or the cell size of an authored local Earthwork site.
+
+The submerged part of an equivalent leg cylinder produces a distributed
+head on the inner hydraulic grid, capped at a quarter of local depth.
+The player must emit contact force. On the 60 Hz physics clock, changes
+in the immersed moving footprint excite a damped nine-point wave equation.
+The window translates in whole samples and absorbs waves at its edge.
+It sleeps after motion decays. Dry cells block propagation. Wave speed
+uses up to 0.6 m of depth and signed deflection is bounded by 5 cm and
+a quarter of the local depth. The high-frequency field perturbs shading
+normals. It holds no liquid and does not affect buoyancy or collisions.
+
+The water shader uses the sampled wind, local current and rain. The sky
+reflection varies with view angle. Bed lighting approximates focusing
+from the wind and contact slopes, projected along refracted sunlight and
+attenuated by depth, distance and shadows. It applies to the ground wetness
+receiver, without tracing refracted rays through arbitrary objects.
+
+Inspect `hydraulics.waves` with `inspect_surface_wetness`. It reports
+`active`, `resolution`, `cell_m`, peak absolute displacement in `peak_m`,
+nearest signed sample in `height_m` (null outside the active window) and
+`step_us` for the last local solve. This excludes surface packing, GPU
+shading and frame presentation. The renderer reserves 18 KiB for packed
+slopes plus two vec4 uniforms even when the field sleeps.
+
+### Regional water readings
+
 During normal play the solver runs every 0.1 s. Ground shading interpolates
 saturation, velocity and depth across resolutions. The three finest levels
 also draw Earthwork water geometry above 2.5% of cell width. This does not

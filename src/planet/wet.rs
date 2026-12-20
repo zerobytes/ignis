@@ -100,6 +100,7 @@ pub struct Hydraulics {
     pub displaced_l: f64,
     pub velocity_m_s: [f32; 3],
     pub balance: serde_json::Value,
+    pub waves: serde_json::Value,
 }
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -116,6 +117,9 @@ pub(crate) struct Gpu {
     pub sky_cover: SkyCover,
     pub levels: [[f32; 4]; flow::LEVELS],
     pub runoff: [[[u32; 4]; N / 4]; flow::LEVELS],
+    pub wave_map: [f32; 4],
+    pub wave_light: [f32; 4],
+    pub wave_slopes: [[u32; 4]; water::waves::PACKED],
 }
 
 /// Snow thickness for generated vegetation. Keep the physical depth separate
@@ -316,6 +320,9 @@ impl Patch {
             if self.flow.is_none() && !self.cells.is_empty() {
                 self.flow = Some(flow::Flow::new());
             }
+            if let Some(f) = &mut self.flow {
+                f.waves.configure(s.waves);
+            }
         } else {
             self.flow = None;
         }
@@ -484,9 +491,11 @@ impl Patch {
             if flow.levels.is_empty() {
                 flow.rebuild(world, self.anchor, self.origin, &self.cells);
             }
+            // Re-evaluate after a possible rebase above.
             let foot = body_radius.map(|radius| {
                 (
-                    current.as_vec3() + Vec3::Y * self.anchor.pose.altitude_meters as f32,
+                    world.anchor.origin_in(self.anchor).as_vec3()
+                        + Vec3::Y * self.anchor.pose.altitude_meters as f32,
                     radius,
                 )
             });
@@ -501,6 +510,24 @@ impl Patch {
                 settings,
             );
         }
+    }
+    // The moving contact is sampled on the physics clock. Rain and
+    // regional transfers can stay on their slower weather clock.
+    pub(super) fn step_waves(&mut self, current: Anchor, radius: Option<f32>, settings: &Surfaces) {
+        let Some(flow) = &mut self.flow else { return };
+        let Some(level) = flow.levels.first() else {
+            return;
+        };
+        let body = radius.map(|r| {
+            let p = current.origin_in(self.anchor).as_vec3()
+                + Vec3::new(
+                    flow.offset.x,
+                    self.anchor.pose.altitude_meters as f32,
+                    flow.offset.y,
+                );
+            (p, r)
+        });
+        flow.waves.step(&level.grid, body, settings.waves, 1. / 60.);
     }
     fn coord(&self, local: Vec2) -> Vec2 {
         (local - self.origin) / SPACING
@@ -552,6 +579,7 @@ impl Patch {
                     .as_vec3()
                     .to_array(),
                     balance: serde_json::json!(flow.totals),
+                    waves: flow.waves.reading(pos + flow.offset),
                 }
             }),
             soil,
@@ -656,6 +684,9 @@ impl Patch {
             && !f.levels.is_empty()
         {
             gpu.levels = f.mapping();
+            gpu.wave_map = f.waves.pack(f.offset, &mut gpu.wave_slopes);
+            gpu.wave_light[2] = s.waves.wind;
+            gpu.wave_light[3] = s.waves.caustics;
             for (dst, src) in gpu.runoff.iter_mut().zip(f.atlas.chunks_exact(N / 4)) {
                 dst.copy_from_slice(src);
             }
