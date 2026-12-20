@@ -125,12 +125,13 @@ pub(super) fn show(
             );
             row(
                 ui,
-                "Cobertura completa",
+                "Cobertura de cor",
                 &mut snow.full_cover_mm,
                 1. ..=1000.,
                 " mm",
                 1,
             );
+            hint(ui, "A cor satura nessa espessura. A neve continua subindo e encobre a grama pela altura de cada folha.");
             row(
                 ui,
                 "Capacidade da copa",

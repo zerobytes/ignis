@@ -90,6 +90,18 @@ pub(crate) struct Gpu {
     pub snow_cells: [[u32; 4]; N / 16],
 }
 
+/// Snow thickness for generated vegetation. Keep the physical depth separate
+/// from the saturating colour mask in the scene uniform.
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+pub(crate) struct SnowField {
+    pub axis_x: [f32; 4],
+    pub axis_z: [f32; 4],
+    // Open depth, minimum depth, spacing and side length in samples.
+    pub metric: [f32; 4],
+    pub depth: [[f32; 4]; N / 4],
+}
+
 pub(super) enum Exposure {
     Batch,
     Preview(f32),
@@ -469,6 +481,29 @@ impl Patch {
             snow_balance: self.balance,
         })
     }
+    pub(super) fn snow_field(&self, current: Anchor, settings: &Surfaces) -> Option<SnowField> {
+        let density = settings.snow.density_kg_m3;
+        let open = deposit::depth(self.reference.total(), density) as f32;
+        if open <= 0. {
+            return None;
+        }
+        let q = self.anchor.rotation_to(current).as_quat();
+        let p = current.origin_in(self.anchor).as_vec3();
+        let mut field = SnowField {
+            axis_x: (q * Vec3::X).extend(p.x - self.origin.x).to_array(),
+            axis_z: (q * Vec3::Z).extend(p.z - self.origin.y).to_array(),
+            metric: [open, open, SPACING, SIDE as f32],
+            depth: [[open; 4]; N / 4],
+        };
+        for (i, site) in self.cells.iter().enumerate() {
+            if site.height.is_finite() {
+                let depth = deposit::depth(site.snow.ground, density) as f32;
+                field.depth[i / 4][i % 4] = depth;
+                field.metric[1] = field.metric[1].min(depth);
+            }
+        }
+        Some(field)
+    }
     pub(super) fn gpu(&self, current: Anchor, s: &Surfaces, tick: u64) -> Gpu {
         let mut gpu = Gpu::zeroed();
         let q = self.anchor.rotation_to(current).as_quat();
@@ -562,7 +597,9 @@ impl Receiver for Contacts<'_> {
                 } else {
                     0.
                 },
-            grass_m: site.grass as f64,
+            grass_m: (f64::from(site.grass)
+                - deposit::depth(site.snow.ground, self.settings.snow.density_kg_m3))
+            .max(0.),
             exposure: through(site, self.settings),
             pool: pool_coverage(site, self.settings),
             canopy_y: offset + site.crown as f64,

@@ -620,6 +620,9 @@ struct Params {
     /// [1/wavelength, strength, flutter, sheen].
     waves: [[f32; 4]; 2],
     contact: crate::planet::grass::Contact,
+    // Maximum template height relative to its scaling denominator, per role.
+    peak: [f32; 4],
+    snow: crate::planet::wet::SnowField,
 }
 /// Gust waves of planet grass: [direction x, direction z, front offset m,
 /// time s] and [1/wavelength, strength, flutter, sheen]; zero without wind.
@@ -655,6 +658,7 @@ pub struct Stats {
     pub population: usize,
     pub source_sites: usize,
     pub visible_blocks: usize,
+    pub buried_by_snow: bool,
     pub selected_sites: usize,
     pub triangles: usize,
     pub gpu_bytes: u64,
@@ -1172,6 +1176,8 @@ impl Gpu {
             blade_light: [0.; 4],
             waves: [[0.; 4]; 2],
             contact: Default::default(),
+            peak: [0.; 4],
+            snow: Zeroable::zeroed(),
             wind: [
                 pack.tiles[0]
                     * pack.tiles[1]
@@ -1207,6 +1213,13 @@ impl Gpu {
         for (i, l) in pack.levels.iter().enumerate() {
             params.levels[i] = [vertices.len() as u32, l.vertices.len() as u32, l.stride, 0];
             if let Some(c) = &pack.continuous {
+                // Some generated stems extend beyond their nominal height.
+                // Bound all levels once, including seed heads and flowers.
+                for (v, aux) in l.vertices.iter().zip(&c.vertices[i]) {
+                    let role = usize::from(aux.root[3] as usize == crate::planet::grass::STEM_ID);
+                    let ratio = (v.position[1] - aux.root[1]) / aux.center[3];
+                    params.peak[role] = params.peak[role].max(ratio);
+                }
                 params.levels[i][3] = foliage_count(&c.vertices[i]);
                 if indexed {
                     let (v, a, mut local) = indexed_blades(&l.vertices, &c.vertices[i]);
@@ -1455,6 +1468,23 @@ impl Gpu {
         frame: &crate::planet::grass::Frame,
         wind: Option<&crate::wind::grid::Source>,
     ) -> Result<()> {
+        self.stats.buried_by_snow = false;
+        if let Some(snow) = frame.snow.as_deref() {
+            let config = frame.config;
+            let mut peak = self.params.peak[0] * config.blade_height_meters[1];
+            if config.stalk_fraction() > 0. {
+                peak = peak.max(self.params.peak[1] * config.stalk_height_meters[1]);
+            }
+            peak *= config.clumps.map_or(1., |c| c.height_gain[1]);
+            if snow.metric[1] >= peak + 0.0001 {
+                // Keep the reusable templates. Catch up on grid changes at thaw.
+                self.stats.buried_by_snow = true;
+                return Ok(());
+            }
+            self.params.snow = *snow;
+        } else {
+            self.params.snow.metric = [0.; 4];
+        }
         if !Arc::ptr_eq(&self.pack, &frame.pack) {
             ensure!(
                 self.pack.tiles == frame.pack.tiles
@@ -1542,13 +1572,13 @@ impl Gpu {
             Vec3::Y,
         ) * transform;
         let focal = height as f32 / (2. * (camera.fov_degrees.to_radians() * 0.5).tan());
-        if self.pack.continuous.is_some() {
+        if !self.stats.buried_by_snow && self.pack.continuous.is_some() {
             self.params.metric[3] = focal;
             queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&self.params));
         }
         let mut groups: [Vec<[u32; 4]>; LEVELS] = Default::default();
         let mut shadows: [Vec<[u32; 4]>; LEVELS] = Default::default();
-        let cast = self.params.domain[1] == 0 || self.params.domain[3] != 0;
+        let cast = !self.stats.buried_by_snow && (self.params.domain[1] == 0 || self.params.domain[3] != 0);
         let shadow_vp = cast
             .then(|| crate::render::shadow_view_projection(light))
             .flatten()
@@ -1557,7 +1587,8 @@ impl Gpu {
         let tallest = self.params.shape[0].into_iter().fold(0., f32::max);
         let wind_margin = if self.params.wind[2] > 0 { tallest * 0.5 } else { 0. };
         let contact_margin = tallest * self.params.clumps[0][2].max(1.) * 1.12;
-        for (i, b) in self.bounds.iter().enumerate() {
+        let bounds = if self.stats.buried_by_snow { &[][..] } else { self.bounds.as_slice() };
+        for (i, b) in bounds.iter().enumerate() {
             let Some((lo, hi)) = b else { continue };
             // A contacted tip can enter the frustum from a neighbouring block.
             // Expand only blocks within reach of the moving player volume.
@@ -1707,6 +1738,7 @@ impl Gpu {
         wind: &'a wgpu::BindGroup,
         shadow: bool,
     ) {
+        if self.stats.buried_by_snow { return; }
         pass.set_pipeline(if shadow {
             &self.shadow
         } else if self.compact_active() {

@@ -155,6 +155,19 @@ impl World {
         }
         Some(reading)
     }
+    pub(crate) fn grass_snow(&self) -> Option<std::sync::Arc<super::wet::SnowField>> {
+        let state = self.precipitation.as_ref()?;
+        let settings = &state.settings.event.surfaces;
+        if !settings.enabled {
+            return None;
+        }
+        state
+            .patch
+            .as_ref()?
+            .snow_field(self.anchor, settings)
+            .map(std::sync::Arc::new)
+    }
+
     pub(crate) fn water_frame(
         &self,
         tick: u64,

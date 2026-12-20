@@ -292,6 +292,9 @@ calculation. Each receiver owns its stores. At 24 mm/h with fully solid
 precipitation, 300 s supplies 2 mm of water equivalent or 20 mm of snow at
 100 kg/m³. Changing density (20–917 kg/m³) preserves the mass.
 `full_cover_mm` (1–1000) controls the visible coverage of a level surface.
+Ground storage has no thickness cap. Only liquid precipitation and thaw
+enter the film. Stopping the storm in freezing conditions leaves the snow
+in place. The event schedule still limits the duration of new snowfall.
 Snow uses the weather palette, the receiving material's existing rain
 classification, surface orientation and crown exposure. Use the soil or
 stone profile for other exposed objects. Grass and stones sample the ground
@@ -318,8 +321,32 @@ them from the precipitation history and projected cover.
 `prime_surface_wetness` replaces both snow and water history with an
 exposure at current conditions. Zero seconds clears both.
 
-The coating changes shading only. There are no new collision shapes,
-individual branch loads, footprints, roof occlusion or global snow saves.
+### Grass emerging through snow
+
+Colour coverage and burial are separate. The grass renderer samples snow
+thickness in metres at each planted root, using the same rolling patch and
+open-air estimate as the ground. A 20 mm layer may cover the soil in white
+while most of a tall blade still projects above it. The surface stays at
+the original terrain elevation. Blades sink visually by the snow depth
+after wind and contact deformation. Their original geometry and planting
+identities return as snow melts. The grass height used for rain impacts
+also decreases.
+
+The renderer compares depth with the generated height of each blade or
+stalk including tuft gain and template peaks. GPU compaction can drop
+covered organs before drawing. Shadows and direct drawing use the same
+height bound. When the shallowest depth exceeds the tallest possible
+organ, the renderer retains its buffers and skips block selection, grass
+drawing and grass shadows. Capture metadata exposes
+`adapter.planet_grass.buried_by_snow`, `draws` and `shadow_blocks`.
+
+Use **Aplicar precipitação anterior** for an accelerated preview. At
+24 mm/h of solid precipitation and 100 kg/m³, 12,000 seconds give 0.8 m
+in the open. The preview replaces the previous stores. To observe thaw
+instead, disable precipitation and raise the surface temperature.
+
+There are no new collision shapes, individual branch loads, footprints,
+roof occlusion or global snow saves.
 Outside the patch the renderer uses reference ground and crown coverage.
 Local Earthwork sites retain their own checkpointed inventory described below.
 

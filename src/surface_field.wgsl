@@ -1,5 +1,8 @@
 struct FieldVertex { p: vec4<f32>, n: vec4<f32> };
-struct FieldParams {metric:vec4<f32>,grid:vec4<u32>,color:vec4<f32>,levels:array<vec4<u32>,6>,profile:array<vec4<f32>,2>,transform:mat4x4<f32>,domain:vec4<u32>,shape:array<vec4<f32>,2>,gradient:vec4<f32>,wind:vec4<u32>,exclusion:vec4<u32>,clumps:array<vec4<f32>,3>,blade_light:vec4<f32>,waves:array<vec4<f32>,2>,contact:array<vec4<f32>,25>};
+struct FieldSnow {
+    axis_x:vec4<f32>, axis_z:vec4<f32>, metric:vec4<f32>, depth:array<vec4<f32>,256>
+};
+struct FieldParams {metric:vec4<f32>,grid:vec4<u32>,color:vec4<f32>,levels:array<vec4<u32>,6>,profile:array<vec4<f32>,2>,transform:mat4x4<f32>,domain:vec4<u32>,shape:array<vec4<f32>,2>,gradient:vec4<f32>,wind:vec4<u32>,exclusion:vec4<u32>,clumps:array<vec4<f32>,3>,blade_light:vec4<f32>,waves:array<vec4<f32>,2>,contact:array<vec4<f32>,25>,peak:vec4<f32>,snow:FieldSnow};
 struct BladeVertex {root:vec4<f32>,center:vec4<f32>};
 @group(1) @binding(0) var<storage,read> field_heights:array<f32>;
 @group(1) @binding(1) var<storage,read> field_vertices:array<FieldVertex>;
@@ -94,6 +97,34 @@ fn excluded_organ(cell:vec2<i32>,organ:u32)->bool {
     }
     return false;
 }
+// Both the compact selection and the vertex path query the same rooted
+// position, before bending. Thickness in metres is independent of albedo.
+fn field_snow_cell(p:vec2<u32>)->f32 {
+    return field.snow.depth[p.y*8u+p.x/4u][p.x%4u];
+}
+fn field_snow_depth(base:vec3<f32>)->f32 {
+    let m=field.snow.metric;
+    let q=vec4<f32>(base,1.);
+    let uv=vec2<f32>(dot(q,field.snow.axis_x),dot(q,field.snow.axis_z))/m.z-0.5;
+    let half_side=(m.w-1.)*0.5;
+    let edge=half_side-max(abs(uv.x-half_side),abs(uv.y-half_side));
+    if edge<=0. {return m.x;}
+    let i=vec2<u32>(floor(uv));
+    let t=fract(uv);
+    let a=mix(field_snow_cell(i),field_snow_cell(i+vec2<u32>(1,0)),t.x);
+    let b=mix(field_snow_cell(i+vec2<u32>(0,1)),field_snow_cell(i+vec2<u32>(1,1)),t.x);
+    return mix(m.x,mix(a,b,t.y),smoothstep(0.,3.,edge));
+}
+fn field_organ_height(h2:u32,stalk:bool,tuft_id:u32)->f32 {
+    let t=f32(field_hash(h2^0xa341316cu)&65535u)/65536.0;
+    let limits=select(field.shape[0].xy,field.shape[0].zw,stalk);
+    var h=mix(limits.x,limits.y,t);
+    if field.clumps[1].w>0.0 {h*=mix(field.clumps[0].y,field.clumps[0].z,f32(field_hash(tuft_id^0x51ed27u)&65535u)/65536.0);}
+    return h;
+}
+fn field_buried(depth:f32,h:f32,stalk:bool)->bool {
+    return depth>=h*select(field.peak.x,field.peak.y,stalk)+0.0001;
+}
 fn field_surface(block:vec4<u32>,vertex:u32,shadow:bool)->VertexOut{
     let level=field.levels[block.w];let side=field.grid.z;let count=side/level.z;
     let plant=vertex/level.y;let lx=plant%count*level.z;let lz=plant/count*level.z;
@@ -108,6 +139,7 @@ fn field_surface(block:vec4<u32>,vertex:u32,shadow:bool)->VertexOut{
     var color=field.color.xyz*(0.82+f32(h&255u)/255.0*0.30);
     var hidden=root.y < -900000.0;
     var excluded=false;var wave_crest=0.0;
+    var burial=0.;
     var constrain=false;
     var anchor=vec3<f32>(0.);
     if field.grid.w>0u {
@@ -152,11 +184,20 @@ fn field_surface(block:vec4<u32>,vertex:u32,shadow:bool)->VertexOut{
         if field.domain.y>0u {width=1.0;}
         var p=(aux.center.xyz-aux.root.xyz)+(v.p.xyz-aux.center.xyz)*width;
         if field.domain.y>0u {
-            let t=f32(field_hash(h2^0xa341316cu)&65535u)/65536.0;
             let stalk=u32(aux.root.w)==field.domain.z;
-            let limits=select(field.shape[0].xy,field.shape[0].zw,stalk);
-            p.y*=mix(limits.x,limits.y,t)/aux.center.w;
-            if tufted {p.y*=mix(field.clumps[0].y,field.clumps[0].z,f32(field_hash(tuft_id^0x51ed27u)&65535u)/65536.0);}
+            let organ_height=field_organ_height(h2,stalk,tuft_id);
+            if field.snow.metric.x>0. {
+                burial=field_snow_depth(world_base);
+                if field_buried(burial,organ_height,stalk) {
+                    // Fallback, non-compacted and shadow paths skip all wind,
+                    // contact and colour work for this hidden organ.
+                    var buried:VertexOut;
+                    buried.clip=vec4<f32>(2.,2.,2.,1.);
+                    buried.world=vec3<f32>(0.,-1000000.,0.);
+                    return buried;
+                }
+            }
+            p.y*=organ_height/aux.center.w;
             if stalk && f32(field_hash(h2^0xc8013ea4u)&65535u)/65536.0>=field.shape[1].z {excluded=true;}
             let fade=smoothstep(field.shape[1].x,field.shape[1].y,distance(world_base,globals.view_position.xyz));
             if f32(field_hash(h2^0xad90777du)&65535u)/65536.0<fade {hidden=true;}
@@ -257,6 +298,9 @@ fn field_surface(block:vec4<u32>,vertex:u32,shadow:bool)->VertexOut{
     if field.domain.y>0u {
         position=(field.transform*vec4<f32>(position,1.0)).xyz;
         if constrain {position=plant_boundary(anchor,position);}
+        // Terrain represents the snow surface. Sink the deformed blade
+        // relative to that surface, retaining only its exposed tip.
+        if burial>0. {position-=field.transform[1].xyz*burial;}
         normal=normalize((field.transform*vec4<f32>(normal,0.0)).xyz);
     }
     var out:VertexOut;out.clip=globals.view_projection*vec4<f32>(position,1.0);out.world=position;
