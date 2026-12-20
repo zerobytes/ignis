@@ -18,11 +18,7 @@ pub(crate) fn surfaces(
         let e = w.environment.as_ref()?;
         Some((e, e.mist_anchor()?, &w.sampler))
     });
-    for z in doc
-        .zones
-        .iter()
-        .filter(|z| z.enabled && (!z.environmental() || sources::activity(z, &doc.automatic) > 0.))
-    {
+    for z in doc.banks() {
         let Some(bank) = &z.bank else { continue };
         let (s, c) = z.yaw_degrees.to_radians().sin_cos();
         let center = Vec2::new(z.center[0], z.center[2]);

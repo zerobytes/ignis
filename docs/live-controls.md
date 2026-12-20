@@ -89,6 +89,18 @@ to game presentations. The controls never change the game's resolution.
   gusts and turbulence. The local wind readout includes those variations.
   In this shortcut, **Calmo** clears the base field immediately and
   **Restaurar vento** restores the scene wind immediately.
+- **Neblina** controls [volumetric mist](mist.md). In an empty scene, turn
+  on **Exibir neblina e gases** for a morning bank or choose **Densa** for
+  thicker fog. Each preset button adds a bank at the current location.
+  **Floresta** and **Água** also enable automatic formation. Select a bank
+  to tune its density, colour, height, footprint and response to wind.
+  **Centralizar aqui** moves its horizontal centre to your current location.
+  The bank stays there as you walk. Use **Vento** to change the airflow.
+  **Luz e sombras**, **Estrutura dos bancos**, **Formação automática** and
+  **Qualidade da neblina** apply across the document. To compare with the
+  original scene, choose **Restaurar neblina da cena**. This discards only
+  the session's mist adjustments. The global visibility switch also hides
+  smoke and gas but leaves physical interactions running.
 - **Vento** edits the [world wind](wind.md) used by the vegetation and the
   precipitation. Dragging an input directly retargets the live field. The
   transition time applies to presets and restoring the wind on this tab.

@@ -595,6 +595,11 @@ impl Service {
     }
     fn execute_inner(&mut self, request: Request) -> Result<Reply> {
         self.engine.guard(request.expected_revision)?;
+        if matches!(&request.command, Command::SetLiveMist { .. } | Command::AddLiveMist { .. })
+            && (self.room_active() || self.network_active())
+        {
+            return Err(invalid("Live mist adjustments require a local session"));
+        }
         if let Command::MultiplayerRoom { operation } = &request.command {
             return self.room_command(operation.clone())
                 .map(|data| Reply { data, png: None }).map_err(io_error);

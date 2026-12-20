@@ -1,5 +1,34 @@
 # Wind-driven fog, steam and smoke
 
+## Live preview
+
+For temporary changes during play or pause, open [F6 → Neblina](live-controls.md).
+The preview works in local scenes and on planetary surfaces with an environment
+wind frame. It leaves the simulation clock, authored sources and body contacts
+intact. Adjusting colour, density or sunlight with the same transport layout
+keeps the bank in motion. Changing the footprint or rebuilding render targets
+can reinitialise transport. The adaptive FPS target is a quality preference.
+
+Use `Engine::live_mist`, `add_live_mist` and `control_live_mist` from gameplay.
+The same operations are available through MCP `engine_command`. For example,
+to add a bank near the player, inspect its settings and restore the authored
+document, send these requests separately.
+
+```jsonl
+{"command":{"op":"add_live_mist","preset":"morning_mist"}}
+{"command":{"op":"inspect_live_mist"}}
+{"command":{"op":"set_live_mist","document":null}}
+```
+
+To edit a value, send the entire returned `document` with `set_live_mist`.
+The other fog presets are `dense_fog`, `forest_mist` and `water_mist`.
+An explicit `origin` is an XYZ point in wind-frame metres. The response
+reports the default origin and whether a session override is active.
+Editing physical gravity currents, their layer order or interaction settings
+requires the scene editor. A reset or reload clears the preview.
+
+## Authoring
+
 In a local scene, pause and open **Vento → Neblina, vapor e fumaça**. Choose
 **+ Região no alvo da câmera** to place a bank or emitter. Edit it and use
 **Aplicar atmosfera**. Applying commits the whole draft in one undoable

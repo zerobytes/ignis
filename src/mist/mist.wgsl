@@ -483,7 +483,7 @@ fn sunlight(p:vec3f,phase:f32,vis:f32)->vec3f {
         let prev=light_uv(p-u.previous.xyz);
         let a=mix(vec2f(1.),textureSampleLevel(last_transmission,linear_sampler,prev,0.).rg,light_weight(prev));
         let b=mix(vec2f(1.),textureSampleLevel(transmission,linear_sampler,cur,0.).rg,light_weight(cur));
-        tr=mix(a,b,u.transport.x);
+        tr=mix(a,b,u.transport.w);
     }
     let bounce=u.solar.z*tr.y*(1.-tr.x*vis)*0.58;
     return vec3f(u.sun.w)*(0.48+0.52*tr.y)+u.light.xyz*(phase*tr.x*vis+bounce);

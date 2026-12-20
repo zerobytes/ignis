@@ -66,14 +66,18 @@ impl Frame {
             .and_then(|w| w.environment.as_ref())
             .map(Arc::downgrade)
             .unwrap_or_default();
-        if self.revision != revision
-            || !self.environment.ptr_eq(&environment)
-            || self.doc.as_ref().is_none_or(|p| !Arc::ptr_eq(p, doc))
-        {
-            self.environment = environment;
+        let world_changed = self.revision != revision || !self.environment.ptr_eq(&environment);
+        let previous = self.doc.as_ref();
+        let edited = previous.is_none_or(|p| !Arc::ptr_eq(p, doc));
+        if world_changed || (edited && previous.is_none_or(|p| !p.same_bank_layout(doc))) {
             self.banks = Arc::new(transport::surfaces(doc, grids, planet, meshes, botany));
-            self.doc = Some(doc.clone());
-            self.revision = revision;
+        }
+        if world_changed || (edited && previous.is_none_or(|p| {
+            let old = &p.automatic;
+            old.enabled != a.enabled || (old.forest > 0.) != (a.forest > 0.)
+                || old.canopy_assets != a.canopy_assets || old.canopy_radius_m != a.canopy_radius_m
+                || p.distance_m != doc.distance_m
+        })) {
             self.trees.clear();
             self.stamp = None;
             self.wet = 0;
@@ -112,6 +116,12 @@ impl Frame {
                         .push(p);
                 }
             }
+        }
+        if world_changed || edited {
+            self.environment = environment;
+            self.revision = revision;
+            self.doc = Some(doc.clone());
+            self.stamp = None;
         }
         self.tick = tick;
         if !a.enabled || (grids.is_empty() && self.trees.is_empty()) {

@@ -1,12 +1,64 @@
 use super::*;
 use crate::wind::{CompiledField, Field, Operation as Op, Target};
+use crate::mist::{Document as Mist, Preset as MistPreset};
+use std::sync::Arc;
 impl Engine {
+    /// The local optical document. Contacts and gravity currents continue to
+    /// use the authored scene, including during a live preview.
+    pub fn live_mist(&self) -> &Arc<Mist> {
+        self.live_mist.as_ref().unwrap_or(&self.scene.mist)
+    }
+
+    /// Source coordinates are fixed to the wind frame, even on a calm day.
+    pub fn mist_origin(&self) -> Option<[f32; 3]> {
+        if self.planet_view_active() {
+            return None;
+        }
+        if let Some(world) = &self.simulation.planet {
+            let frame = world.environment.as_ref()?.wind_frame(world.anchor)?;
+            let local = self.simulation.position(&world.config.actor)?;
+            return Some((frame.origin + frame.rotation * glam::Vec3::from(local).as_dvec3())
+                .as_vec3().to_array());
+        }
+        Some(self.player_view_config()
+            .and_then(|v| self.simulation.position(&v.actor))
+            .unwrap_or(self.scene.camera.target))
+    }
+
+    pub fn control_live_mist(&mut self, document: Option<Arc<Mist>>) -> Result<()> {
+        if let Some(doc) = &document {
+            doc.validate()?;
+            if doc.interactions != self.scene.mist.interactions
+                || !doc.same_currents(&self.scene.mist)
+            {
+                return Err(invalid("Live mist cannot change physical gas layers or body interactions"));
+            }
+        }
+        self.live_mist = document;
+        self.view_revision += 1;
+        Ok(())
+    }
+
+    pub fn add_live_mist(&mut self, preset: MistPreset, origin: Option<[f32; 3]>) -> Result<()> {
+        let p = origin.or_else(|| self.mist_origin())
+            .ok_or_else(|| invalid("Choose a local surface with a wind frame"))?;
+        let mut doc = self.live_mist().with_preset(preset, p)?;
+        doc.enabled = true;
+        self.control_live_mist(Some(Arc::new(doc)))
+    }
+
+    pub(super) fn inspect_live_mist(&self) -> Value {
+        json!({"document": self.live_mist(), "override_active": self.live_mist.is_some(),
+            "origin": self.mist_origin(), "session_only": true,
+            "enabled_for_view": self.live_mist().active() && self.mist_origin().is_some()})
+    }
+
     pub(crate) fn update_mist(&self, frame: &mut crate::render::RenderFrame) {
         // Planetary regions stay in the environment wind tangent frame as
         // the player moves. Orbital cameras have a different depth domain.
         let tangent = if let Some(world) = &self.simulation.planet {
             let placed = world.environment.as_ref().and_then(|e| e.wind_frame(world.anchor));
-            let Some(air) = placed.filter(|_| self.scene.mist.active() && !self.planet_view_active()) else {
+            let Some(air) = placed.filter(|_| self.live_mist().active() && !self.planet_view_active()) else {
                 frame.meshes.mist = Default::default();
                 return;
             };
@@ -19,7 +71,7 @@ impl Engine {
             eye = (origin + rotation * eye.as_dvec3()).as_vec3();
         }
         frame.meshes.mist.update(
-            &self.scene.mist,
+            self.live_mist(),
             self.simulation.tick,
             self.revision,
             &self.simulation.earthwork.grids,
@@ -178,7 +230,8 @@ impl Engine {
             "history":history, "max_changes":crate::wind::MAX_CHANGES,
         });
         report["mist"] = json!({"document":self.scene.mist,
-            "enabled_for_view":self.scene.mist.active() && !self.planet_view_active() && self.simulation.planet.as_ref().is_none_or(|w| w.environment.as_ref().is_some_and(|e| e.wind_frame(w.anchor).is_some())),
+            "live_override":self.live_mist,
+            "enabled_for_view":self.live_mist().active() && self.mist_origin().is_some(),
             "space":if self.planet_active() {"planet environment wind frame metres"} else {"local world metres"}, "max_zones":crate::mist::MAX_ZONES,
             "max_plumes":crate::mist::MAX_PLUMES, "max_banks":crate::mist::MAX_BANKS,
             "weather":crate::mist::conditions(self.scene.earthwork.weather.as_ref(), self.simulation.tick)

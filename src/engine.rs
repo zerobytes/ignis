@@ -855,6 +855,10 @@ pub enum Command {
     /// Session-only lighting override. Null restores the environment.
     SetWeatherLighting { settings: Option<crate::weather::Lighting> },
     InspectWeatherLighting,
+    /// Local presentation only. Null restores the authored atmosphere.
+    SetLiveMist { document: Option<std::sync::Arc<crate::mist::Document>> },
+    InspectLiveMist,
+    AddLiveMist { preset: crate::mist::Preset, origin: Option<[f32; 3]> },
     PrimeSurfaceWetness { seconds: f32 },
     InspectSurfaceWetness { #[serde(default)] point: [f32;3] },
     LoadPlanetEnvironment { path: String },
@@ -1329,6 +1333,7 @@ pub struct Engine {
     weather_lighting: Option<crate::weather::Lighting>,
     /// The planet anchor render placements are measured from.
     render_reference: std::sync::Mutex<Option<crate::planet::residency::Anchor>>,
+    live_mist: Option<std::sync::Arc<crate::mist::Document>>,
 }
 
 impl Engine {
@@ -1382,6 +1387,7 @@ impl Engine {
             weather_lighting: None,
             render_reference: Default::default(),
         };
+            live_mist: None,
         for error in crate::massif::refresh_lods(&engine.scene, &mut engine.mesh_lods) {
             eprintln!("Massif LOD unavailable, drawing full detail: {error}");
         }
@@ -1769,6 +1775,7 @@ impl Engine {
         self.weather_lighting = None;
         self.inspection_flight = None;
         self.particle_preview = None;
+        self.live_mist = None;
         self.planet_view = None;
         let planet = self.simulation.planet.as_ref().map(|w| w.config.clone());
         let contact = self.simulation.planet.as_ref().and_then(|w| w.contact.as_ref().map(|c| c.settings));
@@ -3597,6 +3604,15 @@ impl Engine {
             }
             Command::SetWeatherLighting { settings } => {
                 self.control_weather_lighting(settings)?;
+            Command::SetLiveMist { document } => {
+                self.control_live_mist(document)?;
+                return Ok(self.inspect_live_mist());
+            }
+            Command::InspectLiveMist => return Ok(self.inspect_live_mist()),
+            Command::AddLiveMist { preset, origin } => {
+                self.add_live_mist(preset, origin)?;
+                return Ok(self.inspect_live_mist());
+            }
                 return Ok(json!({"weather_lighting": self.weather_lighting()}));
             }
             Command::PrimeSurfaceWetness {seconds} => {

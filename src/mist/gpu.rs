@@ -74,10 +74,12 @@ struct Targets {
     current: usize,
     last: Option<u64>,
     step: bool,
+    relight: bool,
+    light_edited: bool,
     fresh: bool,
     phase: [glam::Vec2; MAX_BANKS],
     phase_tick: u64,
-    doc: std::sync::Weak<super::Document>,
+    doc: Option<std::sync::Arc<super::Document>>,
     environment: std::sync::Weak<crate::planet::environment::State>,
     revision: u64,
     output: BindGroup,
@@ -507,6 +509,8 @@ impl Pipelines {
             current: 0,
             last: None,
             step: false,
+            relight: false,
+            light_edited: false,
             fresh: true,
             phase: [glam::Vec2::ZERO; MAX_BANKS],
             phase_tick: 0,
@@ -655,11 +659,14 @@ impl Mist {
             ));
         }
         let t = self.targets.as_mut().unwrap();
-        let reset = t.doc.as_ptr() != std::sync::Arc::as_ptr(doc)
+        let edited = t.doc.as_ref().is_none_or(|p| !std::sync::Arc::ptr_eq(p, doc));
+        let reset = (edited && t.doc.as_ref().is_none_or(|p| !p.same_bank_layout(doc)))
             || t.revision != frame.revision
             || !t.environment.ptr_eq(&frame.environment);
+        if edited {
+            t.doc = Some(doc.clone());
+        }
         if reset {
-            t.doc = std::sync::Arc::downgrade(doc);
             t.environment.clone_from(&frame.environment);
             t.revision = frame.revision;
             t.wake_tick = None;
@@ -690,6 +697,11 @@ impl Mist {
                 q.write_buffer(&t.surface, 0, bytemuck::cast_slice(frame.banks.as_slice()));
             }
             t.step = reset || t.last != Some(tick);
+            // A paused edit needs new transmission, not a transport step.
+            t.relight = solar && (t.step || edited);
+            if t.step || edited {
+                t.light_edited = edited;
+            }
             let elapsed = tick.saturating_sub(t.last.unwrap_or(tick));
             if t.step {
                 t.fresh = reset || t.last.is_none() || elapsed == 0 || elapsed > 10;
@@ -702,7 +714,8 @@ impl Mist {
                 (frame.tick % 6) as f32 / 6.
             };
             let dt = elapsed as f32 * 0.1;
-            clock = [blend, if t.fresh { 0. } else { dt }, (tick % 2) as f32, 0.];
+            clock = [blend, if t.fresh { 0. } else { dt }, (tick % 2) as f32,
+                if t.light_edited { 1. } else { blend }];
             for (slot, (i, m)) in self
                 .scratch
                 .iter_mut()
@@ -712,11 +725,11 @@ impl Mist {
             {
                 indices[slot / 4][slot % 4] = i as f32;
                 m.bank[0] = (slot + 1) as f32;
-                if m.path[0][3] < 0. && local.layers.len() != frame.banks.len() {
+                let start = slot * N * N;
+                if m.path[0][3] < 0. && local.layers.len() < start + N * N {
                     m.path[0][1] = 1.;
                 }
-                if m.path[0][3] < 0. && t.step && local.layers.len() == frame.banks.len() {
-                    let start = slot * N * N;
+                if m.path[0][3] < 0. && t.step && local.layers.len() >= start + N * N {
                     q.write_buffer(
                         &t.surface,
                         (start * 16) as u64,
@@ -782,7 +795,7 @@ impl Mist {
         // remains available when the camera crosses a grid boundary.
         let span = (doc.distance_m * 1.65).clamp(48., 256.);
         let spans = Vec3::new(span, span * 0.62, span);
-        if solar && t.step {
+        if t.relight {
             let basis = glam::Mat3::from_cols(cross, vertical, sun);
             let spacing = spans / Vec3::from_array(SOLAR.map(|x| x as f32));
             t.centers[t.current] = basis * ((basis.transpose() * eye / spacing).round() * spacing);
@@ -901,7 +914,7 @@ impl Mist {
             pass.set_bind_group(0, &t.advance[t.current], &[]);
             pass.dispatch_workgroups(N as u32 / 8, N as u32 / 8, t.count as u32);
         }
-        if t.solar && t.step {
+        if t.relight {
             let mut pass = encoder.begin_compute_pass(&ComputePassDescriptor {
                 label: Some("mist sunlight"),
                 timestamp_writes: timer.as_deref_mut().map(|t| t.compute("mist_sunlight")),
@@ -940,7 +953,7 @@ impl Mist {
     }
     pub fn info(&self) -> serde_json::Value {
         serde_json::json!({"active":self.targets.is_some(),"quality":self.quality.map(|q|self.pacing.effective(q)),"requested_quality":self.quality,"target_fps":self.pacing.target,"zones":self.scratch.len(),"environment_samples":self.wet,
-        "froxel_grid":self.targets.as_ref().map(|t|t.dims),"passes":self.targets.as_ref().map_or(0, |t|2+u32::from(t.step)+u32::from(t.step && t.solar)),
+        "froxel_grid":self.targets.as_ref().map(|t|t.dims),"passes":self.targets.as_ref().map_or(0, |t|2+u32::from(t.step)+u32::from(t.relight)),
         "transported_banks":self.targets.as_ref().map_or(0,|t| t.count),
         "sun_grid":self.targets.as_ref().filter(|t|t.solar).map(|_|SOLAR),
         "cloud_texture":self.targets.as_ref().filter(|t|t.clouds).map(|_|super::clouds::SIDE),

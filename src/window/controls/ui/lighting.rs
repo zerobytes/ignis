@@ -1,14 +1,14 @@
 //! Gameplay controls share the same settings and readback as MCP.
 use super::*;
 
-fn percentage(ui: &mut Ui, label: &str, value: &mut f32, max: f64) {
+pub(super) fn percentage(ui: &mut Ui, label: &str, value: &mut f32, max: f64) {
     let mut v = f64::from(*value) * 100.;
     if row(ui, label, &mut v, 0. ..=max, " %", 1) {
         *value = (v * 0.01) as f32;
     }
 }
 
-fn color(ui: &mut Ui, label: &str, rgb: &mut [f32; 3]) {
+pub(super) fn color(ui: &mut Ui, label: &str, rgb: &mut [f32; 3]) {
     ui.push_id(label, |ui| {
         ui.horizontal(|ui| {
             ui.label(label);
