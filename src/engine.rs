@@ -494,6 +494,9 @@ pub enum Command {
         width: u32,
         height: u32,
     },
+    MultiplayerRoom {
+        operation: crate::service::RoomOperation,
+    },
     StartMultiplayerHost {
         address: String,
         #[serde(default = "default_session_capacity")]

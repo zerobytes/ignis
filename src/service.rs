@@ -1,3 +1,5 @@
+mod room;
+pub use room::RoomOperation;
 mod volume_terrain;
 mod benchmark;
 use crate::{
@@ -49,6 +51,7 @@ pub struct Reply {
     pub png: Option<Vec<u8>>,
 }
 pub struct Service {
+    room: room::State,
     pub(crate) content_revision: u64,
     pub(crate) documents: scene_documents::Documents,
     pub(crate) director: crate::director::State,
@@ -263,6 +266,7 @@ impl Service {
         frame
     }
     pub fn poll_network(&mut self) -> Result<()> {
+        self.poll_room();
         if let Some(host) = &mut self.network_host {
             host.poll(&mut self.engine)?;
         }
@@ -292,7 +296,11 @@ impl Service {
     }
     /// All native/headless clocks cross the same optional authority boundary.
     pub fn advance(&mut self, ticks: u32) -> Result<()> {
-        if self.network_client.is_some() {
+        self.poll_room();
+        if self.network_host.as_ref().and_then(|h| h.lobby.as_ref()).is_some_and(|l| l.waiting()) {
+            return Err(invalid("Waiting for lobby"));
+        }
+        if self.network_client.is_some() && self.network_host.is_none() {
             return Err(invalid("Remote client does not simulate the local world"));
         }
         if self.network_host.is_none() && self.audio_output.is_none() {
@@ -404,6 +412,7 @@ impl Service {
             hud_actor: None,
             providers: None,
             credentials: None,
+            room: Default::default(),
             network_host: None,
             network_client: None,
             network_frame: None,
@@ -586,6 +595,26 @@ impl Service {
     }
     fn execute_inner(&mut self, request: Request) -> Result<Reply> {
         self.engine.guard(request.expected_revision)?;
+        if let Command::MultiplayerRoom { operation } = &request.command {
+            return self.room_command(operation.clone())
+                .map(|data| Reply { data, png: None }).map_err(io_error);
+        }
+        if self.room.active() {
+            match &request.command {
+                Command::StopMultiplayerHost | Command::DisconnectMultiplayer => {
+                    return self.room_command(RoomOperation::Leave)
+                        .map(|data| Reply { data, png: None }).map_err(io_error);
+                }
+                Command::Reset | Command::Play | Command::Pause | Command::Step { .. }
+                | Command::StartMultiplayerHost { .. } | Command::ConnectMultiplayer { .. }
+                | Command::LoadPlanetRuntime { .. } | Command::SetPlanetRuntime { .. }
+                | Command::LoadCheckpoint { .. } | Command::LoadPortableSave { .. }
+                | Command::EditScene { .. } | Command::EditSceneLive { .. }
+                | Command::Undo | Command::Redo | Command::OpenProject { .. }
+                | Command::LoadScene { .. } => return Err(invalid("Leave the room first")),
+                _ => {}
+            }
+        }
         if let Command::Director { operation, expected_director_revision } = &request.command {
             return self.director_command(operation, *expected_director_revision);
         }

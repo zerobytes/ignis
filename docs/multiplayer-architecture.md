@@ -56,9 +56,8 @@ reassignment. See [local accounts](multiplayer-accounts.md).
 | 4. Friends | Native host and join flow, invitations, direct connection and optional lobby. | Two physical machines can join, fight, disconnect and return. Record latency, packet loss, correction and observed failures separately from loopback. |
 | 5. Operations | Optional distributed sessions, matchmaking, social and transactional economy contracts as games need them. | Demonstrate a server handoff without concurrent writes or duplicated rewards. Measure load with real provider latency. |
 
-Phases 1–3 have native implementations. See the [character directory](multiplayer-characters.md) and [world persistence](multiplayer-persistence.md) for current limits and validation scope. Phases 4 and 5 are planned work.
-The initial delivery supports a dedicated host and authored Players.
-Player-hosted games and planet runtime replication need separate integration.
+Phases 1–3 have native implementations. See the [character directory](multiplayer-characters.md) and [world persistence](multiplayer-persistence.md) for current limits and validation scope. Phase 4 adds [player-hosted rooms](multiplayer-rooms.md) alongside dedicated hosting. Two-machine acceptance remains open. Phase 5 is planned.
+Planet runtime replication needs separate integration.
 Do not infer a working two-player world from the single Player in Aurora.
 
 ## Persistence design for phases 2 and 3

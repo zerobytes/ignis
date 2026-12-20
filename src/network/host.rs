@@ -19,10 +19,18 @@ pub struct Host {
     progress: Option<super::persistence::Runtime>,
     authority: Authority,
     backend: Backend,
+    pub(crate) lobby: Option<super::lobby::Lobby>,
     links: BTreeMap<u64, (u64, Arc<Link>)>,
     previous: Option<Arc<Frame>>,
     /// Per session: the connection and the HUD and locomotion last sent on it.
-    owner_sent: BTreeMap<u64, (u64, Option<serde_json::Value>, Option<crate::model::Locomotion>)>,
+    owner_sent: BTreeMap<
+        u64,
+        (
+            u64,
+            Option<serde_json::Value>,
+            Option<crate::model::Locomotion>,
+        ),
+    >,
     closed: bool,
     operations: Vec<Operation>,
     /// Per tick: admission, simulation and snapshot time (sums and worst).
@@ -129,6 +137,7 @@ impl Host {
             progress,
             authority,
             backend,
+            lobby: None,
             links: BTreeMap::new(),
             previous: None,
             owner_sent: BTreeMap::new(),
@@ -159,13 +168,18 @@ impl Host {
             }
             let welcome = match open.request {
                 Request::Character(proof) => {
-                    if self.progress.as_ref().is_some_and(|p| !p.allows(&proof)) {
+                    if self.lobby.as_ref().is_some_and(|l| !l.allows(&proof))
+                        || self.progress.as_ref().is_some_and(|p| !p.allows(&proof))
+                    {
                         Err(Rejection::Unavailable)
                     } else {
                         let result = self
                             .authority
                             .join_character(engine, now, &proof)
                             .map_err(|_| Rejection::Unavailable);
+                        if let (Ok(w), Some(l)) = (&result, &mut self.lobby) {
+                            l.joined(w.session, &proof);
+                        }
                         if result.is_ok()
                             && let Some(p) = &mut self.progress
                         {
@@ -184,6 +198,10 @@ impl Host {
             };
             let response = welcome.map(|welcome| {
                 let link = Arc::new(Link::new());
+                if let Some(l) = &self.lobby {
+                    link.outbox.lock().unwrap().lobby = Some(l.view().clone());
+                    link.notify.notify_one();
+                }
                 if let Some((_, old)) = self
                     .links
                     .insert(welcome.session, (welcome.connection, link.clone()))
@@ -196,6 +214,43 @@ impl Host {
                 link.close();
                 self.authority
                     .disconnect(engine, welcome.session, welcome.connection, now);
+            }
+        }
+        if let Some(l) = &mut self.lobby {
+            l.sync(|id| {
+                self.authority.reserved(id).then(|| {
+                    self.links.get(&id).is_some_and(|(g, link)| {
+                        self.authority.is_connected(id, *g) && !link.closed.load(Ordering::Relaxed)
+                    })
+                })
+            });
+            let waiting = l.waiting();
+            for (&id, (g, link)) in &self.links {
+                if !self.authority.is_connected(id, *g) || link.closed.load(Ordering::Relaxed) {
+                    continue;
+                }
+                let actions = std::mem::take(&mut link.inbox.lock().unwrap().lobby);
+                for action in actions {
+                    if let Some(target) = l.action(id, action) {
+                        if let Some((generation, other)) = self.links.get(&target) {
+                            self.authority.disconnect(engine, target, *generation, now);
+                            other.close();
+                        }
+                        self.authority.revoke(target);
+                        if let Some(p) = &mut self.progress {
+                            p.request();
+                        }
+                    }
+                }
+            }
+            if waiting && !l.waiting() {
+                engine.playing = true;
+            }
+            if let Some(view) = l.update() {
+                for (_, link) in self.links.values() {
+                    link.outbox.lock().unwrap().lobby = Some(view.clone());
+                    link.notify.notify_one();
+                }
             }
         }
         for (&id, (generation, link)) in &self.links {
@@ -215,6 +270,11 @@ impl Host {
             }
             let movement = {
                 let mut inbox = link.inbox.lock().unwrap();
+                if self.lobby.as_ref().is_some_and(|l| l.waiting()) {
+                    inbox.operations.clear();
+                    inbox.movement = None;
+                    continue;
+                }
                 self.operations.extend(inbox.operations.drain(..));
                 inbox.movement.take()
             };
@@ -424,6 +484,9 @@ impl Host {
         self.links.clear();
         self.backend.stop();
         self.closed = true;
+    }
+    pub(crate) fn endpoint(&self) -> super::transport::Info {
+        self.backend.info.lock().unwrap().clone()
     }
     pub fn inspect(&self) -> serde_json::Value {
         let c = &self.backend.counters;

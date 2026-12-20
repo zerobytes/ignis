@@ -9,6 +9,7 @@ pub mod presentation;
 pub mod conditions;
 pub mod interpolation;
 pub mod loadtest;
+pub mod lobby;
 pub mod prediction;
 pub mod persistence;
 pub mod protocol;

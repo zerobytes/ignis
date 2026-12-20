@@ -75,7 +75,14 @@ fn run_window(
         presented_state: None,
         occluded: false,
     };
-    event_loop.run_app(&mut app)?;
+    let result=event_loop.run_app(&mut app);
+    {
+        let mut service=app.service.lock().unwrap();
+        if service.room_active(){
+            service.execute(crate::engine::Command::MultiplayerRoom{operation:crate::service::RoomOperation::Leave}.into())?;
+        }
+    }
+    result?;
     if let Some(error) = app.error {
         anyhow::bail!(error);
     }
