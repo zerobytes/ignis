@@ -665,13 +665,7 @@ pub fn step(grid: &mut Grid, params: &Water, materials: &[super::Material], dt: 
                             let damping = if parts.is_empty() {
                                 damping
                             } else {
-                                let viscosity = 1.
-                                    + parts
-                                        .iter()
-                                        .zip(&params.liquids)
-                                        .map(|(p, l)| p[c] / d * (l.viscosity - 1.))
-                                        .sum::<f32>();
-                                damping.powf(viscosity.max(0.05))
+                                damping.powf(mix::flow_viscosity(parts, c, d, params))
                             };
                             for (face, n) in around.into_iter().enumerate() {
                                 let other = match n {
@@ -825,7 +819,12 @@ pub fn step(grid: &mut Grid, params: &Water, materials: &[super::Material], dt: 
 
 /// Mean water velocity in column `c` from the flux through its faces.
 pub(crate) fn velocity(grid: &Grid, c: usize) -> glam::Vec2 {
-    let (nx, i, k) = (grid.nx, c % grid.nx, c / grid.nx);
+    column_velocity(grid, c, c % grid.nx, c / grid.nx)
+}
+
+#[inline]
+fn column_velocity(grid: &Grid, c: usize, i: usize, k: usize) -> glam::Vec2 {
+    let nx = grid.nx;
     let f = &grid.water.flux;
     let east = f[c][0] - if i + 1 < nx { f[c + 1][1] } else { 0. };
     let west = if i > 0 { f[c - 1][0] } else { 0. } - f[c][1];
@@ -1322,21 +1321,15 @@ pub fn at(grid: &Grid, p: glam::Vec3) -> Option<(f32, f32, glam::Vec3)> {
     }
     let i = (((p.x - grid.origin.x) / grid.cell) as usize).min(grid.nx - 1);
     let k = (((p.z - grid.origin.z) / grid.cell) as usize).min(grid.nz - 1);
-    let (nx, c) = (grid.nx, k * grid.nx + i);
+    let c = grid.index(i, k);
     let w = &grid.water;
     let d = w.depth[c];
     if d <= WET {
         return None;
     }
-    let ground = grid.origin.y + grid.columns[c].height;
-    // Mean of the flux through opposite faces, over the column's cross-section.
-    let f = &w.flux;
-    let east = f[c][0] - if i + 1 < nx { f[c + 1][1] } else { 0. };
-    let west = if i > 0 { f[c - 1][0] } else { 0. } - f[c][1];
-    let south = f[c][2] - if k + 1 < grid.nz { f[c + nx][3] } else { 0. };
-    let north = if k > 0 { f[c - nx][2] } else { 0. } - f[c][3];
-    let section = d * grid.cell;
-    let flow = glam::Vec3::new((east + west) * 0.5, 0., (south + north) * 0.5) / section;
+    let ground = grid.column_top(c);
+    let v = column_velocity(grid, c, i, k);
+    let flow = glam::Vec3::new(v.x, 0., v.y);
     Some((ground + d + w.exclusion(c), ground, flow))
 }
 
