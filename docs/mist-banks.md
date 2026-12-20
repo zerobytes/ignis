@@ -112,9 +112,16 @@ allocation is shared across zones and survives viewport resizes. The
 highest frequency fades with distance. There is a one-time CPU bake when
 enabling clouds in a renderer.
 
-Sunlight reads the scene's directional shadow depth at the integration
-points, in the same projection as the visible geometry. This also works
-for ordinary fog and plumes. Shadows fade near the edge of the light map.
+Sunlight uses the same directional shadow projection as visible geometry.
+Each integration interval projects to a segment in the shadow map. A segment
+up to one texel long uses a single filtered comparison. Longer segments use
+two comparisons, then four beyond two texels. The samples spread continuously
+as the segment grows, reaching the midpoints of four equal parts at four
+texels. Each comparison uses the depth at its own position along the ray.
+This reduces repeated silhouettes from fine branches without jitter between
+frames or extra density evaluations. Very fine details can still alias when
+the projected interval is much wider than four texels. This also works for
+ordinary fog and plumes. Shadows fade near the edge of the light map.
 If the scene has no shadow, direct light is unobstructed by geometry.
 The strength of forward scattering controls the glow looking toward the sun.
 

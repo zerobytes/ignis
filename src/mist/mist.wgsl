@@ -452,18 +452,31 @@ fn light_weight(uvw:vec3f)->f32 {
     let edge=abs(uvw-0.5);
     return 1.-smoothstep(0.39,0.5,max(max(edge.x,edge.y),edge.z));
 }
-fn sunlight(p:vec3f,phase:f32)->vec3f {
-    var vis=1.;
-    if u.options.y>=0. && u.solar.x>0. {
-        let clip=u.shadow_projection*vec4f(p-u.eye.xyz,1.);
-        let ndc=clip.xyz/clip.w;
-        let uv=ndc.xy*vec2f(0.5,-0.5)+0.5;
-        if all(uv>vec2f(0.)) && all(uv<vec2f(1.)) && ndc.z>=0. && ndc.z<=1. {
-            let lit=textureSampleCompareLevel(solar_depth,solar_compare,uv,ndc.z-u.options.y);
-            let border=1.-smoothstep(0.92,1.,max(abs(ndc.x),abs(ndc.y)));
-            vis=mix(1.,lit,border*u.solar.x);
+fn shadow_tap(q:vec3f)->f32 {
+    return textureSampleCompareLevel(solar_depth,solar_compare,q.xy,q.z-u.options.y);
+}
+// A single midpoint stamps the same silhouette into successive depth slices.
+// Average only occluder visibility along the projected ray, including its depth
+// slope. Split coincident taps continuously so panning cannot switch patterns.
+fn segment_visibility(center:vec3f,delta:vec3f,span:f32)->f32 {
+    let edge=max(abs(center.x-0.5),abs(center.y-0.5));
+    if edge>=0.5 || center.z<0. || center.z>1. {return 1.;}
+    var lit=1.;
+    if span<=1. {
+        lit=shadow_tap(center);
+    }else{
+        let pair=delta*(0.25*smoothstep(1.,2.,span));
+        if span<=2. {
+            lit=0.5*(shadow_tap(center-pair)+shadow_tap(center+pair));
+        }else{
+            let split=delta*(0.125*smoothstep(2.,4.,span));
+            lit=0.25*(shadow_tap(center-pair-split)+shadow_tap(center-pair+split)
+                     +shadow_tap(center+pair-split)+shadow_tap(center+pair+split));
         }
     }
+    return mix(1.,lit,(1.-smoothstep(0.46,0.5,edge))*u.solar.x);
+}
+fn sunlight(p:vec3f,phase:f32,vis:f32)->vec3f {
     var tr=vec2f(1.);
     if u.options.w>0. {
         let cur=light_uv(p-u.origin.xyz);
@@ -486,6 +499,12 @@ fn integrate(@builtin(global_invocation_id) id:vec3u) {
     let phase=0.58+0.85*pow(max(0.,cos_theta),8.);
     let lighting=vec3f(u.sun.w)+phase*u.light.xyz;
     let directional=phase+u.solar.w*(0.22+1.75*pow(max(cos_theta,0.),4.));
+    // Directional shadows are orthographic. Project the camera ray just once.
+    let shadows=u.options.z>0. && u.options.y>=0. && u.solar.x>0.;
+    let to_uv=vec3f(0.5,-0.5,1.);
+    let origin=u.shadow_projection[3].xyz*to_uv+vec3f(0.5,0.5,0.);
+    let slope=(u.shadow_projection*vec4f(ray,0.)).xyz*to_uv;
+    let texels=length(slope.xy*vec2f(textureDimensions(solar_depth)));
     var sum=vec4f(0.);
     var start=0.;
     textureStore(volume,vec3u(id.xy,0),sum);
@@ -493,12 +512,19 @@ fn integrate(@builtin(global_invocation_id) id:vec3u) {
         let t=f32(k)/f32(n.z-1u);
         let end=u.eye.w*t*t;
         if sum.w<0.9995{
-            let p=u.eye.xyz+ray*((start+end)*0.5);
+            let mid=(start+end)*0.5;
+            let p=u.eye.xyz+ray*mid;
             let m=medium_at(p,u.transport.x,ray*(end-start));
             if m.w>0.000001{
                 let alpha=1.-exp(-m.w*dl*(end-start));
                 var irradiance=lighting;
-                if u.options.z>0. {irradiance=sunlight(p,directional);}
+                if u.options.z>0. {
+                    var vis=1.;
+                    if shadows {
+                        vis=segment_visibility(origin+slope*mid,slope*(end-start),texels*(end-start));
+                    }
+                    irradiance=sunlight(p,directional,vis);
+                }
                 sum+=vec4f(irradiance*m.xyz/m.w,1.)*((1.-sum.w)*alpha);
             }
         }
