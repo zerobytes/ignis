@@ -1,12 +1,27 @@
 # Public image provenance
 
-The current READMEs use creator-selected native captures already prepared for
+## Aurora dos Pinheiros · 0.3.0
+
+The English and Portuguese READMEs use three native Ignis renders from one
+fixed viewpoint. The original publication is the [Ignis Engine image series](https://bsky.app/profile/ignisengine.bsky.social/post/3n536w5btsc2d).
+The public JPEGs are attached to the [0.3.0 release](https://github.com/zerobytes/ignis/releases/tag/v0.3.0).
+The local project, scene files and capture directory stay outside Git.
+
+| File | Weather | Resolution |
+| --- | --- | --- |
+| `03-Snow.jpg` | Snow and light wind with prepared snow cover | 1920 × 1080 |
+| `01-Sun.jpg` | Sun and a breeze | 1920 × 1080 |
+| `02-Rain.jpg` | Rain and strong wind | 1920 × 1080 |
+
+## Previous README images · 0.2.0
+
+The previous READMEs used creator-selected native captures already prepared for
 the website: Horizon as the lead image, with sunset and cottage as supporting
 views. The optimized WebP files are copied byte-for-byte from the website, with
 no new crop, repainting or generative alteration. Original PNG captures remain
 unchanged. These are engine output, not the website's illustrative Three.js art.
 
-| Current image | Website copy | Original capture | Size |
+| Previous image | Website copy | Original capture | Size |
 | --- | --- | --- | --- |
 | `horizon.webp` | `website/dist/assets/engine/horizon.webp` | `website/media/horizon-forest.png` | 1600×890, 176,888 bytes |
 | `sunset.webp` | `website/dist/assets/engine/sunset.webp` | `website/media/horizon-sunset.png` | 1600×1034, 23,266 bytes |
