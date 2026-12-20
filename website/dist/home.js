@@ -32,7 +32,7 @@ let lang;
 const translate = (en, pt) => (lang === 'pt' ? pt : en);
 const stills = {
   wind: ['Pines above windblown grass', 'Pinheiros sobre a grama ao vento'],
-  mist: ['Sunbeams crossing the fog between pines', 'Raios de sol cruzam a neblina entre os pinheiros'],
+  mist: ['A pine framed by sunlight and fog on the hillside', 'Pinheiro entre raios de sol e neblina na encosta'],
   frost: ['Snow on a pine bough', 'Neve sobre um galho de pinheiro'],
   needles: ['A close look at the needles', 'Agulhas de pinheiro em detalhe'],
   snowfield: ['Snow among the grass blades', 'Neve entre as folhas de grama'],

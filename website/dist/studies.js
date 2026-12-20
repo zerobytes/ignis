@@ -136,12 +136,12 @@ const studies = {
   },
   fog: {
     label: ['Fog', 'Neblina'],
-    fps: 20,
+    fps: 30,
     system: ['Gases · Wind and sunlight', 'Gases · Vento e luz solar'],
     title: ['Sunbeams through the fog', 'Raios de sol na neblina'],
     story: [
-      'Walk between the pines and watch the shafts of yellow light widen and fade. The trees cast shadows into a 188 × 170 m field of fog. A moderate wind carries five smaller banks across the slope, hiding and revealing the trunks. The readings track the air as the player moves.',
-      'Caminhe entre os pinheiros e veja os feixes de luz amarela se alargarem e sumirem. As árvores projetam sombras em um campo de neblina de 188 × 170 m. O vento moderado leva cinco bolsões pela encosta, encobrindo e revelando os troncos. As leituras mostram a velocidade do ar durante a caminhada.',
+      'Keep an eye on the pine in the center. As the camera circles it, the sunbeams spread across the slope and fade from view. A light breeze carries five pockets of denser fog through a 188 × 170 m bank. Compare the four angles to see how the light changes in the same clearing.',
+      'Observe o pinheiro no centro. Enquanto a câmera dá uma volta ao redor dele, os raios de sol se abrem sobre a encosta e saem de vista. Uma brisa leva cinco bolsões mais densos por um campo de neblina de 188 × 170 m. Compare os quatro ângulos para ver como a luz muda na mesma clareira.',
     ],
     labels: [
       ['Air speed', 'Velocidade do ar', 'm/s'],
@@ -149,10 +149,10 @@ const studies = {
       ['Wind along Z', 'Vento no eixo Z', 'm/s'],
     ],
     phases: [
-      [0, 'Under the branches', 'Sob os galhos'],
-      [80, 'Sunbeams', 'Raios de sol'],
-      [142, 'Dense fog', 'Neblina densa'],
-      [174, 'Clearing', 'Abertura'],
+      [0, '0°', '0°'],
+      [154, '90°', '90°'],
+      [240, '180°', '180°'],
+      [326, '270°', '270°'],
     ],
     path: 'mist-banks.md',
   },
@@ -166,7 +166,7 @@ const keys = ['thaw', 'rain', 'crown', 'gust', 'fog', 'gas', 'horizon'].filter(
   (key) => frames[key]?.length,
 );
 const frameRate = () => studies[refs.current].fps ?? 12;
-const posters = { thaw: 49, rain: 55, crown: 57, gust: 43, horizon: 69, gas: 49, fog: 80 };
+const posters = { thaw: 49, rain: 55, crown: 57, gust: 43, horizon: 69, gas: 49, fog: 0 };
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 const canAnimate = () => !reduced.matches && !navigator.connection?.saveData;
 let firstVisit = true;
@@ -215,13 +215,16 @@ function readAt(seconds) {
   let phase = 0;
   for (let i = 1; i < phases.length; i++) if (index >= phases[i][0]) phase = i;
   phaseButtons.forEach((button, i) => button.setAttribute('aria-current', String(i === phase)));
-  $('phase').textContent = phaseButtons[phase].lastChild.textContent;
+  $('phase').textContent =
+    refs.current === 'fog'
+      ? text(['Orbit', 'Órbita']) + ' · ' + row[4] + '°'
+      : phaseButtons[phase].lastChild.textContent;
   $('clock').dateTime = 'PT' + (row[0] / 60).toFixed(3) + 'S';
   $('clock').textContent = '+' + locale.format(row[0] / 60) + ' s';
   values.forEach(
     (dd, i) => (dd.textContent = locale.format(row[i + 1]) + ' ' + studies[refs.current].labels[i][2]),
   );
-  if (row[4]) paintGrid(row[4]);
+  if (refs.current === 'gust') paintGrid(row[4]);
 }
 function showStudy(key) {
   const study = studies[key];
