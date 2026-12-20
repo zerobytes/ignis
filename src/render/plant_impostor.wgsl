@@ -5,6 +5,7 @@
 struct PlantKind {center_radius:vec4<f32>,grid:vec4<u32>,frames:vec4<u32>,wind:vec4<f32>,limbs:vec4<f32>};
 struct FarPlant {position_scale:vec4<f32>,rotation:vec4<f32>,pack:vec4<u32>};
 struct PlantParams {material:vec4<u32>,view:vec4<f32>};
+@group(1) @binding(7) var plant_snow:texture_2d_array<f32>;
 @group(1) @binding(0) var plant_albedo:texture_2d_array<f32>;
 @group(1) @binding(1) var plant_surface:texture_2d_array<f32>;
 @group(1) @binding(2) var plant_sampler:sampler;
@@ -52,7 +53,7 @@ fn plant_octahedral_decode(e:vec2<f32>)->vec3<f32> {
     let t=max(-n.y,0.0);n.x+=select(t,-t,n.x>=0.0);n.z+=select(t,-t,n.z>=0.0);
     return normalize(n);
 }
-struct PlantSample {albedo:vec4<f32>,surface:vec4<f32>,point:vec3<f32>};
+struct PlantSample {snow:f32,albedo:vec4<f32>,surface:vec4<f32>,point:vec3<f32>};
 // The ray `origin + t·direction` (plant frame, unscaled) through frame
 // `index`: one step onto the frame's baked depth, then the surface there.
 fn plant_sample(kind:PlantKind,index:u32,origin:vec3<f32>,direction:vec3<f32>,lod:f32)->PlantSample {
@@ -75,18 +76,27 @@ fn plant_sample(kind:PlantKind,index:u32,origin:vec3<f32>,direction:vec3<f32>,lo
     let at=(cell+clamp(uv,vec2<f32>(half),vec2<f32>(1.0-half)))/f32(n);
     out.albedo=textureSampleLevel(plant_albedo,plant_sampler,at,kind.grid.w,lod);
     out.surface=textureSampleLevel(plant_surface,plant_sampler,at,kind.grid.w,lod);
+    // Use the exact same reprojection as the dry crown. Reject snow behind
+    // nearer foliage before blending views. Depth is encoded over 2*radius.
+    if kind.frames.y!=0u && globals.crown.w>0. && globals.film_origin.w>0. {
+        let layer=textureSampleLevel(plant_snow,plant_sampler,at,kind.frames.y-1u,lod).rg;
+        if out.albedo.a<0.5 || (out.surface.b-layer.g)*2.*radius<0.16 {
+            out.snow=layer.r;
+        }
+    }
     out.point=c+q;
     return out;
 }
-struct PlantBlend {color:vec3<f32>,coverage:f32,normal:vec3<f32>,point:vec3<f32>,transmission:f32};
+struct PlantBlend {snow:f32,color:vec3<f32>,coverage:f32,normal:vec3<f32>,point:vec3<f32>,transmission:f32};
 fn plant_blend(kind:PlantKind,frames:vec3<u32>,weights:vec3<f32>,origin:vec3<f32>,direction:vec3<f32>,lod:f32)->PlantBlend {
     var out:PlantBlend;out.color=vec3<f32>(0.0);out.coverage=0.0;out.normal=vec3<f32>(0.0);out.point=vec3<f32>(0.0);out.transmission=0.0;
     var total=0.0;
     for(var k=0u;k<3u;k+=1u) {
         if weights[k]<=0.0 {continue;}
         let s=plant_sample(kind,frames[k],origin,direction,lod);
-        let w=weights[k]*s.albedo.a;
-        out.coverage+=w;total+=w;
+        out.snow+=weights[k]*s.snow;
+        let w=weights[k]*max(s.albedo.a,s.snow);
+        out.coverage+=weights[k]*s.albedo.a;total+=w;
         out.color+=s.albedo.rgb*w;out.normal+=plant_octahedral_decode(s.surface.rg)*w;
         out.point+=s.point*w;out.transmission+=s.surface.a*w;
     }
@@ -190,12 +200,17 @@ fn plant_far_sway(p:FarPlant,kind:PlantKind,world:vec3<f32>)->vec3<f32>{
     let origin=plant_unrotate(p.rotation,globals.view_position.xyz-p.position_scale.xyz)/scale;
     let at=plant_unrotate(p.rotation,in.world-p.position_scale.xyz)/scale;
     let b=plant_blend(kind,in.frames,in.weights,origin,normalize(at-origin),in.lod);
-    if b.coverage<0.5 {discard;}
+    let covered=b.snow>=0.5 && !drift_missing(b.point);
+    if b.coverage<0.5 && !covered {discard;}
     var v:VertexOut;
     v.world=p.position_scale.xyz+plant_rotate(p.rotation,b.point*scale)+in.sway;
     v.clip=globals.view_projection*vec4<f32>(v.world,1.0);
     v.normal=plant_rotate(p.rotation,b.normal);v.color=b.color;v.rest=b.point;
-    v.material=plant_params.material.x+select(0u,1u,b.transmission>0.07);
+    if covered {
+        v.color=globals.snow_color.xyz;
+        v.normal=normalize(globals.crown.xyz+0.3*v.normal);
+    }
+    v.material=plant_params.material.x+select(0u,1u,!covered && b.transmission>0.07);
     v.material_projection_weights=vec3<f32>(0.0);
     let shaded=shade_surface_with_map(v,true,-1.,true,false);
     return vec4<f32>(shaded.color,1.0);
@@ -233,5 +248,6 @@ struct PlantShadowOut {
     let direction=plant_unrotate(p.rotation,normalize(globals.light.xyz));
     let at=plant_unrotate(p.rotation,in.world-p.position_scale.xyz)/scale;
     let b=plant_blend(kind,in.frames,in.weights,at-direction*kind.center_radius.w*4.0,direction,1.0);
-    if b.coverage<0.5 {discard;}
+    let covered=b.snow>=0.5 && !drift_missing(b.point);
+    if b.coverage<0.5 && !covered {discard;}
 }

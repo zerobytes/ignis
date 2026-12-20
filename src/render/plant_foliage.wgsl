@@ -175,7 +175,7 @@ fn crown_deposit(c:FoliageCopy,vertex:u32)->VertexOut {
     out.color=globals.snow_color.xyz*mix(vec3<f32>(0.55,0.65,0.78),vec3<f32>(1.),sky)*mix(0.78,1.,foliage_light(local,i.material));
     out.rest=local;
     out.material=0u;
-    out.image_share=max(c.image_share,1.-c.scale);
+    out.image_share=c.image_share;
     return out;
 }
 @vertex fn vs_crown_deposit(@builtin(vertex_index) vertex:u32,@builtin(instance_index) instance:u32)->VertexOut {
@@ -188,18 +188,10 @@ fn crown_deposit(c:FoliageCopy,vertex:u32)->VertexOut {
     out.clip=globals.shadow_projection*vec4<f32>(v.world,1.);
     out.rest=v.rest;
     out.material=v.material;
-    out.image_share=max(c.shadow_share,1.-c.scale);
+    out.image_share=c.shadow_share;
     return out;
 }
 
-// Expose coherent patches during accumulation and thaw. The test lives
-// in the rest frame so it stays fixed to the shoot even in the shadow pass.
-fn drift_missing(rest:vec3<f32>)->bool {
-    let cover=globals.film_origin.w;
-    if cover>=0.999 {return false;}
-    let p=rest.xz+rest.y*vec2<f32>(0.47,0.21);
-    return cover<meadow_wave_noise(p*3.1);
-}
 @fragment fn fs_crown_deposit_shadow(in:ShadowOut) {
     if drift_missing(in.rest) {discard;}
     if in.image_share>0. && plant_image_pixel(in.clip.xy,in.image_share) {discard;}

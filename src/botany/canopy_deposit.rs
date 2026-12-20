@@ -17,11 +17,11 @@ struct Column {
     hits: u32,
     depth: f32,
 }
-pub(crate) const CELLS: [f32; 2] = [0.20, 0.38];
+
 type Key = (i32, i32);
 type Grid = BTreeMap<Key, Column>;
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct Sample {
     pub base: Vec3,
     pub relief: f32,
@@ -33,6 +33,8 @@ pub(crate) struct Surface {
     pub buried: Vec<u32>,
     pub samples: Vec<Sample>,
     pub indices: Vec<u32>,
+    #[serde(skip)]
+    coarse: Vec<u32>,
 }
 
 // Like loose soil, move only the excess above a stable slope. The two
@@ -184,6 +186,11 @@ impl Surface {
                 0.,
                 c.code,
             );
+            // Drop only the interior fan. Both levels share the entire
+            // boundary, smoothed supports, normals and beam bindings.
+            let [a,b,c,d] = ring;
+            self.coarse.extend([a[0],b[0],c[0],a[0],c[0],d[0],
+                                a[1],c[1],b[1],a[1],d[1],c[1]]);
             for j in 0..4 {
                 let a = ring[j];
                 let b = ring[(j + 1) % 4];
@@ -191,7 +198,9 @@ impl Surface {
                     .extend([centre[0], a[0], b[0], centre[1], b[1], a[1]]);
                 let neighbor = [(x - 1, z), (x, z + 1), (x + 1, z), (x, z - 1)][j];
                 if !grid.contains_key(&neighbor) {
-                    self.indices.extend([a[0], a[1], b[1], a[0], b[1], b[0]]);
+                    let wall = [a[0], a[1], b[1], a[0], b[1], b[0]];
+                    self.indices.extend(wall);
+                    self.coarse.extend(wall);
                 }
             }
         }
@@ -251,10 +260,10 @@ pub(crate) fn bake(
     tree: Option<&Tree>,
     placements: &[[f32; 8]],
     bindings: &[u32],
-    cell: f32,
     max_cells: usize,
     extent: [f32; 6],
-) -> Surface {
+) -> [Surface;2] {
+    let cell = 0.20_f32;
     let mut groups = BTreeMap::new();
     let mut count = 0;
     let mut surface = Surface::default();
@@ -301,7 +310,7 @@ pub(crate) fn bake(
                     // Leave the underlying material coverage intact if a
                     // sparse oversized canopy would exhaust the shared buffers.
                     if count > max_cells {
-                        return Surface::default();
+                        return Default::default();
                     }
                 }
                 if c.hits == 0 {
@@ -358,5 +367,18 @@ pub(crate) fn bake(
             }
         }
     }
-    surface
+    let mut coarse = Surface {
+        indices: std::mem::take(&mut surface.coarse),
+        buried: surface.buried.clone(),
+        ..Default::default()
+    };
+    let mut remap = vec![None; surface.samples.len()];
+    for i in &mut coarse.indices {
+        let index = *i as usize;
+        *i = *remap[index].get_or_insert_with(|| {
+            coarse.samples.push(surface.samples[index].clone());
+            coarse.samples.len() as u32 - 1
+        });
+    }
+    [surface, coarse]
 }

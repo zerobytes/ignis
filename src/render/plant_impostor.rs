@@ -52,7 +52,7 @@ pub(crate) struct State {
     shadow_pipeline: wgpu::RenderPipeline,
     layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
-    textures: Option<(wgpu::TextureView, wgpu::TextureView)>,
+    textures: Option<(wgpu::TextureView, wgpu::TextureView, wgpu::TextureView)>,
     kinds: wgpu::Buffer,
     rects: wgpu::Buffer,
     instances: wgpu::Buffer,
@@ -127,6 +127,7 @@ impl State {
                 entries: &[
                     texture(0),
                     texture(1),
+                    texture(7),
                     wgpu::BindGroupLayoutEntry {
                         binding: 2,
                         visibility: wgpu::ShaderStages::FRAGMENT,
@@ -333,7 +334,7 @@ impl State {
             self.stats.instance_uploads += 1;
         }
         self.stats.instances = self.uploaded.len() as u32;
-        if rebind && let Some((albedo, surface)) = &self.textures {
+        if rebind && let Some((albedo, surface, snow)) = &self.textures {
             self.bind = Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("plant images"),
                 layout: &self.layout,
@@ -361,6 +362,10 @@ impl State {
                     wgpu::BindGroupEntry {
                         binding: 5,
                         resource: self.params.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 7,
+                        resource: wgpu::BindingResource::TextureView(snow),
                     },
                     wgpu::BindGroupEntry {
                         binding: 6,
@@ -426,15 +431,19 @@ impl State {
             layers <= limits.max_texture_array_layers && atlas <= limits.max_texture_dimension_2d,
             "Plant images exceed this GPU's texture array limits"
         );
+        // Only opt-in packages need an additional texture layer.
+        let snowy: Vec<_> = images.iter().copied().filter(|i| !i.snow.is_empty()).collect();
         let make =
             |format: wgpu::TextureFormat,
              pick: &dyn Fn(&crate::botany::representations::Impostor) -> &[u8]| {
+                let stride = if format == wgpu::TextureFormat::Rg8Unorm { 2 } else { 4 };
+                let sources = if stride == 2 { &snowy } else { &images };
                 let texture = device.create_texture(&wgpu::TextureDescriptor {
                     label: Some("plant images"),
                     size: wgpu::Extent3d {
                         width: atlas,
                         height: atlas,
-                        depth_or_array_layers: layers,
+                        depth_or_array_layers: sources.len() as u32,
                     },
                     mip_level_count: u32::from(mips),
                     sample_count: 1,
@@ -443,10 +452,12 @@ impl State {
                     usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
                     view_formats: &[],
                 });
-                for (layer, image) in images.iter().enumerate() {
+                for (layer, image) in sources.iter().enumerate() {
                     let bytes = pick(image);
+                    if bytes.is_empty() { continue; }
                     let mut offset = 0;
                     for (mip, size) in image.mip_bytes().enumerate() {
+                        let size = size / 4 * stride as usize;
                         let side = atlas >> mip;
                         queue.write_texture(
                             wgpu::TexelCopyTextureInfo {
@@ -462,7 +473,7 @@ impl State {
                             &bytes[offset..offset + size],
                             wgpu::TexelCopyBufferLayout {
                                 offset: 0,
-                                bytes_per_row: Some(side * 4),
+                                bytes_per_row: Some(side * stride),
                                 rows_per_image: Some(side),
                             },
                             wgpu::Extent3d {
@@ -481,26 +492,37 @@ impl State {
             };
         let albedo = make(wgpu::TextureFormat::Rgba8UnormSrgb, &|i| &i.albedo);
         let surface = make(wgpu::TextureFormat::Rgba8Unorm, &|i| &i.surface);
-        self.textures = Some((albedo, surface));
+        let snow = if snowy.is_empty() {
+            surface.clone()
+        } else {
+            make(wgpu::TextureFormat::Rg8Unorm, &|i| &i.snow)
+        };
+        self.textures = Some((albedo, surface, snow));
         self.stats = Stats {
             packages: packs.len(),
             layers,
             atlas_px: atlas,
             texture_bytes: images
                 .iter()
-                .map(|i| (i.albedo.len() + i.surface.len()) as u64)
+                .map(|i| (i.albedo.len() + i.surface.len() + i.snow.len()) as u64)
                 .sum(),
             mismatched_packages: packs.iter().filter(|p| p.impostor.is_some()).count()
                 - images.len(),
             ..Default::default()
         };
         let mut rects: Vec<[f32; 4]> = vec![[0.; 4]];
+        let mut next_snow = 0;
         let kinds: Vec<Kind> = (0..packs.len())
             .map(|pi| {
                 let p = &packs[pi];
                 let first = rects.len() as u32;
+                let mut snow_layer = 0;
                 if let Some(i) = p.impostor.as_ref().filter(|_| self.layers[pi].is_some()) {
                     rects.extend(&i.rects);
+                    if !i.snow.is_empty() {
+                        next_snow += 1;
+                        snow_layer = next_snow;
+                    }
                 }
                 let plant_wind = p.materials.iter().find_map(|m| m.plant_wind);
                 let wind = plant_wind.map_or([0.; 4], |w| [w.trunk, w.trunk_hz, w.base[1], w.trunk_power]);
@@ -521,7 +543,7 @@ impl State {
                 Kind {
                     wind,
                     limbs,
-                    frames: [first, 0, 0, 0],
+                    frames: [first, snow_layer, 0, 0],
                     center_radius: [p.center[0], p.center[1], p.center[2], p.radius],
                     grid: p.impostor.as_ref().map_or([2, 16, 1, 0], |i| {
                         [

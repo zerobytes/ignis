@@ -457,14 +457,22 @@ Three passes move excess relief to supported neighbours. This bounded
 approximation borrows the settling principle from Earthwork. The weather
 column remains the sole inventory of snow.
 
-The camera and shadow passes share two levels (20 cm cells within 15 m
-of the tree origin and 38 cm cells farther out). The same topology blends
-from a light coating to a full drift as the weather changes. At full cover
-and at least 29.9 mm of visible depth the fine level skips shoots whose
-rest bounds fit inside the estimated deposit. This is a conservative
-approximation in the rest pose, not visibility testing after deformation.
-From 34 to 54 m the geometry fades into material coverage. Coverage also
-remains on distant images and when the shared buffer budget is exhausted.
+Both camera and shadow passes use a single 20 cm support grid. Beyond
+24 m from the tree origin the mesh drops the interior fans of the cells
+while retaining the same perimeter, beam bindings and smoothed normals.
+Accumulation reveals a growing subset of a fixed threshold field in the
+plant's horizontal rest coordinates. The weather controls relief separately.
+At full cover and at least 29.9 mm of visible depth both levels skip shoots
+whose rest bounds fit inside the estimated deposit. This is a rest-pose
+estimate and can differ after deformation.
+
+With precomputed snow enabled, the generator also projects the loaded
+surface into the tree's cropped octahedral frames. An RG8 layer retains
+coverage and depth at each mip. The image uses the tree's existing frame
+blend and geometry transition for both camera and shadow. It approximates
+the full relief at distance, with live coverage and no separate distance
+fade. Recipes without baked surfaces retain material coverage on distant
+images. Geometry remains subject to the shared buffer budget.
 Capture statistics under `plant_foliage` report `snow_ready_templates`,
 `deposit_triangles` and `buried_shoots` across templates. These are source
 counts, independent of how many placements are visible this frame.

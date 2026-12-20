@@ -400,6 +400,13 @@ fn hash_cell(p: vec3<i32>, seed: u32) -> f32 {
     h = h ^ (h >> 16u);
     return f32(h & 16777215u) / 16777215.0;
 }
+// Accumulation and thaw reveal a nested subset of one fixed support map.
+// Independent of grass settings, camera, elapsed time and vertical relief.
+fn drift_missing(rest:vec3<f32>)->bool {
+    let cover=globals.film_origin.w;
+    if cover>=0.999 {return false;}
+    return cover<value_noise(vec3<f32>(rest.x,0.,rest.z)*2.5,0xb41f583du);
+}
 fn value_noise(p: vec3<f32>, seed: u32) -> f32 {
     let base = vec3<i32>(floor(p));
     let f = fract(p);

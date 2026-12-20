@@ -861,6 +861,7 @@ impl State {
                 let leaf_indices = first..indices.len() as u32;
                 let cached = p.snow.as_ref().and_then(|model| model.get(part));
                 stats.snow_ready_templates += usize::from(cached.is_some());
+                let mut fallback = None;
                 let snow_ranges = [0, 1].map(|lod| {
                     if p.materials[a.material].rain_receiver()
                         != crate::materials::wet::Receiver::Leaf
@@ -868,20 +869,16 @@ impl State {
                     {
                         return 0..0;
                     }
-                    let fallback;
-                    let patch = if let Some(model) = cached {
-                        &model[lod]
-                    } else {
-                        fallback = crate::botany::canopy_deposit::bake(
+                    let levels = cached.unwrap_or_else(|| fallback.get_or_insert_with(|| {
+                        crate::botany::canopy_deposit::bake(
                             p.rig.as_deref(),
                             &f.placements,
                             &bindings,
-                            crate::botany::canopy_deposit::CELLS[lod],
                             (available_vertices / 10).min(available_indices / 48),
                             f.card.extent,
-                        );
-                        &fallback
-                    };
+                        )
+                    }));
+                    let patch = &levels[lod];
                     if patch.samples.len() > available_vertices
                         || patch.indices.len() > available_indices
                     {

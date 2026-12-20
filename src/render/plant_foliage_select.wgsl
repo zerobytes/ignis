@@ -37,19 +37,15 @@ fn select_rotate(q:vec4<f32>,v:vec3<f32>)->vec3<f32> {let t=2.0*cross(q.xyz,v);r
     // shoot must never discard the rest of the boughs.
     if id.x==0u && select_params.snow.x>0. {
         let distance_to_tree=distance(plant.position_scale.xyz,select_params.eye.xyz);
-        if distance_to_tree<54. {
-            let fine=distance_to_tree<15.;
-            let draw=4u*job.kind+select(3u,2u,fine);
-            let k=atomicAdd(&select_args[draw*5u+1u],1u);
-            let entry=(job.plant<<SELECT_PLACEMENT_BITS)|job.first;
-            let fade=1.-smoothstep(34.,54.,distance_to_tree);
-            select_list[select(t.coarse_snow,t.snow,fine)+k]=vec2<u32>(entry,bitcast<u32>(fade));
-        }
+        let fine=distance_to_tree<24.;
+        let draw=4u*job.kind+select(3u,2u,fine);
+        let k=atomicAdd(&select_args[draw*5u+1u],1u);
+        let entry=(job.plant<<SELECT_PLACEMENT_BITS)|job.first;
+        select_list[select(t.coarse_snow,t.snow,fine)+k]=vec2<u32>(entry,bitcast<u32>(1.));
     }
     var c=select_placements[placement];
     if c.position_scale.w<0. {
-        if select_params.snow.x>=0.0299 && select_params.snow.y>=0.999
-            && distance(plant.position_scale.xyz,select_params.eye.xyz)<15. {return;}
+        if select_params.snow.x>=0.0299 && select_params.snow.y>=0.999 {return;}
         c.position_scale.w=abs(c.position_scale.w);
     }
     let s=plant.position_scale.w;
