@@ -2248,7 +2248,7 @@ impl Engine {
             frame.meshes.weather_sky = Some(lighting.effective.sky);
         }
         if let Some(world) = &self.simulation.planet {
-            frame.meshes.water_film = world.water_frame(self.simulation.tick);
+            frame.meshes.water_film = world.water_frame(self.simulation.tick, lighting.effective.snow);
             frame.meshes.planet_grass = world
                 .grass
                 .as_ref()

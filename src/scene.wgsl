@@ -34,6 +34,8 @@ struct Globals {
     film_water:vec4<f32>,
     film_origin:vec4<f32>,
     film_cells:array<vec4<u32>,256>,
+    snow_color:vec4<f32>,
+    snow_cells:array<vec4<u32>,64>,
 };
 @group(0) @binding(0) var<uniform> globals: Globals;
 @group(0) @binding(1) var shadow_map: texture_depth_2d;
@@ -1127,6 +1129,45 @@ fn rain_field(coord:vec2<f32>,dry:vec4<f32>,kind:u32)->vec4<f32> {
     let b=mix(rain_site(i+vec2<u32>(0,1),kind),rain_site(i+vec2<u32>(1,1),kind),t.x);
     return mix(dry,mix(a,b,t.y),smoothstep(0.0,3.0,edge));
 }
+// Interpolate coverage before thresholding to hide the simulation grid.
+fn snow_site(p:vec2<u32>)->f32 {
+    let i=p.y*32u+p.x;
+    return unpack4x8unorm(globals.snow_cells[i/16u][(i/4u)%4u])[i%4u];
+}
+fn snow_cover(kind:u32,world:vec3<f32>,n:vec3<f32>,rest:vec3<f32>,index:u32)->f32 {
+    if kind==0u || globals.film_origin.z<=0. { return 0.; }
+    let crown=kind==2u || kind==3u;
+    let coord=vec2<f32>(dot(globals.film_x.xyz,world)+globals.film_x.w,dot(globals.film_z.xyz,world)+globals.film_z.w);
+    let uv=coord/globals.film_water.x-0.5;
+    let edge=15.5-max(abs(uv.x-15.5),abs(uv.y-15.5));
+    var load=select(globals.film_origin.z,globals.film_origin.w,crown);
+    // Under the shared weather field the crown load per unit of
+    // projected cover is uniform. Use its reference on swaying branches.
+    if !crown && globals.snow_color.w>0. && edge>0. {
+        let i=vec2<u32>(floor(uv));
+        let t=fract(uv);
+        let a=mix(snow_site(i),snow_site(i+vec2<u32>(1,0)),t.x);
+        let b=mix(snow_site(i+vec2<u32>(0,1)),snow_site(i+vec2<u32>(1,1)),t.x);
+        load=mix(load,mix(a,b,t.y),smoothstep(0.,3.,edge));
+    }
+    if load<=0. {return 0.;}
+    // No lattice noise for full cover. Follow the undeformed branch
+    // through wind motion and anchor ground variation to metre coordinates.
+    var amount=1.;
+    if load<0.999 {
+        let q=select(coord+globals.film_origin.xy,rest.xz+rest.y*vec2<f32>(0.37,0.68),crown);
+        let grain=meadow_wave_noise(q*1.8);
+        amount=smoothstep(0.,0.82,load*(1.48-0.66*grain));
+    }
+    let up=dot(n,ambient_up());
+    var support=smoothstep(0.24,0.87,up);
+    if kind==3u || kind==4u {
+        // Thin sheets share the same deposit seen from either side.
+        support=select(0.30,0.48,kind==4u)+0.51*smoothstep(0.03,0.72,abs(up));
+    }
+    if crown {support*=mix(0.40,1.,foliage_light(rest,index));}
+    return support*amount;
+}
 fn rain_rings(p:vec2<f32>,clock:f32)->vec2<f32>{
     let tile=p*2.1;
     let cell=floor(tile);
@@ -1145,7 +1186,7 @@ struct RainFilm {
 };
 fn rain_film(kind:u32,world:vec3<f32>,n:vec3<f32>,rest:vec3<f32>,index:u32)->RainFilm {
     let dry=RainFilm(1.,0.,1.,vec3<f32>(0.),n);
-    if kind==0u || globals.film_water.x==0. {return dry;}
+    if kind==0u || globals.film_water.w==0. {return dry;}
     let k=globals.film_profiles[kind-1u];
     let uv=vec2<f32>(dot(globals.film_x.xyz,world)+globals.film_x.w,dot(globals.film_z.xyz,world)+globals.film_z.w);
     let p=uv+globals.film_origin.xy;
@@ -1372,6 +1413,7 @@ fn shade_surface_with_map(in: VertexOut, front: bool, sun_map: f32, plain_diffus
     if globals.film_water.x>0. {
         receiver=select(u32(materials.items[in.material].detail_domain.w),4u,blade);
     }
+    let snow=snow_cover(receiver,in.world,normal,in.rest,in.material);
     let film=rain_film(receiver,in.world,normal,in.rest,in.material);
     if film.weight>0. {
         var roughness=max(film.roughness,0.20);
@@ -1384,6 +1426,13 @@ fn shade_surface_with_map(in: VertexOut, front: bool, sun_map: f32, plain_diffus
         material.low.w=mix(material.low.w,roughness,film.weight);
         material.response.w=mix(material.response.w,0.023,film.weight);
         normal=film.normal;
+    }
+    if snow>0. {
+        material.low.w=mix(material.low.w,0.88,snow);
+        material.high.w*=1.-snow;
+        material.response.x*=1.-snow;
+        material.response.w=mix(material.response.w,0.018,snow);
+        normal=normalize(mix(normal,normalize(in.normal),snow*0.28));
     }
     let light = -normalize(globals.light.xyz);
     let diffuse = max(dot(normal, light), 0.0) + material.response.x * max(dot(-normal, light), 0.0);
@@ -1492,6 +1541,7 @@ fn shade_surface_with_map(in: VertexOut, front: bool, sun_map: f32, plain_diffus
         base=mix(base,meadow,slope*region*height);
     }
     base*=film.dark;
+    if snow>0. {base=mix(base,globals.snow_color.xyz*vec3<f32>(0.83,0.87,0.91),snow);}
     let occlusion=world_ambient_visibility(in.world,normalize(in.normal));
     let ambient_visibility=occlusion*outdoor_ambient(in.world,normal);
     var color = base * (globals.light.w * ambient_visibility + (1.0 - globals.light.w) * diffuse_rgb * visible);
@@ -1569,9 +1619,9 @@ fn shade_surface_with_map(in: VertexOut, front: bool, sun_map: f32, plain_diffus
     // diffuse sky tint a second time can turn leaf highlights violet.
     if receiver==3u || receiver==4u {
         let open=clamp(dot(ambient_visibility,vec3<f32>(0.2126,0.7152,0.0722)),0.,1.);
-        color+=film.reflection*open;
+        color+=(1.-snow)*film.reflection*open;
     } else {
-        color+=film.reflection*ambient_visibility;
+        color+=(1.-snow)*film.reflection*ambient_visibility;
     }
     if any(material.emissive.xyz > vec3<f32>(0.0)) { color += material.emissive.xyz; }
     // World-space metre grid on the floor, generated by the renderer.

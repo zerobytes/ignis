@@ -20,7 +20,7 @@ pub mod orbit;
 pub mod population;
 mod precipitation;
 pub(crate) mod wet;
-pub use wet::{Hydraulics as SurfaceHydraulics, Reading as SurfaceWetness};
+pub use wet::{Hydraulics as SurfaceHydraulics, Reading as SurfaceWetness, SnowBalance};
 pub mod residency;
 pub mod runtime;
 pub mod view;

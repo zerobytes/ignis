@@ -3,6 +3,7 @@
 use crate::model::{Result, invalid};
 use glam::DVec3;
 use serde::{Deserialize, Serialize};
+pub mod deposit;
 mod lighting;
 mod rain;
 mod response;
@@ -239,7 +240,13 @@ pub(crate) fn draw(
             if let Some(flake) = flight.flake(DVec3::new(u, phase, v), r as f32, stratum, slot) {
                 let [x, y, z] = flake.position.map(f64::from);
                 if let Some((true, clip)) = surface(x, z, p) {
-                    if clip.is_none_or(|height| y > height) {
+                    let blocked = contacts
+                        .and_then(|field| field.at(DVec3::new(x, y, z)))
+                        .is_some_and(|site| {
+                            y <= site.ground_y
+                                || (u > f64::from(site.exposure) && y <= site.canopy_y)
+                        });
+                    if !blocked && clip.is_none_or(|height| y > height) {
                         frame.samples.push(flake);
                     }
                     continue;

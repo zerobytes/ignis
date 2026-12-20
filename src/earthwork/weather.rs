@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 pub const VERSION: u32 = 164;
-use crate::weather::{self, Motion, Precipitation, STRIDE};
+use crate::weather::{self, Motion, Precipitation, STRIDE, deposit};
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
 #[serde(default, deny_unknown_fields)]
@@ -311,7 +311,7 @@ impl State {
         let air = w.air(seconds, (g.origin.y + g.columns[c].height) as f64);
         let swe = self.snow.get(c).copied().unwrap_or_default();
         json!({"air_c":air,"surface_c":air+w.surface_offset_c,"humidity":w.humidity,
-            "solid_fraction":w.precipitation().solid(air),"snow_swe_mm":swe*1000.,"snow_depth_m":swe*1000./w.snow_density_kg_m3,
+            "solid_fraction":w.precipitation().solid(air),"snow_swe_mm":swe*1000.,"snow_depth_m":deposit::depth(swe,w.snow_density_kg_m3),
             "soil_mm":self.soil.get(c).copied().unwrap_or_default()*1000.,
             "canopy_mm":self.retained.get(c).copied().unwrap_or_default()*1000.,
             "pending_mm":self.carry.get(c).copied().unwrap_or_default()*1000.})
@@ -356,8 +356,7 @@ pub(crate) fn step(
     }
     let t = end as f64 / 60.;
     let dt = weather::BATCH_SECONDS;
-    let stop = w.start_s + w.duration_s;
-    let seconds = (t.min(stop) - (t - dt).max(w.start_s)).max(0.);
+    let seconds = deposit::active_seconds(w.start_s, w.duration_s, t, dt);
     let started = std::time::Instant::now();
     let cell = g.cell as f64;
     let area = cell * cell;
@@ -389,7 +388,6 @@ pub(crate) fn step(
         let solid = depth * fraction * coverage(snow, x, z, cell);
         s.rain_m3 += liquid * area;
         s.snowfall_m3 += solid * area;
-        s.snow[c] += solid;
         if let Some(&id) = s.cover.get(c)
             && id != 0
         {
@@ -402,10 +400,10 @@ pub(crate) fn step(
             s.drip_m3 += drip * area;
             liquid += drip - caught;
         }
-        if s.snow[c] > 0. {
+        if s.snow[c] > 0. || solid > 0. {
             let surface = w.air(t - dt * 0.5, y) + w.surface_offset_c;
-            let melt = s.snow[c].min(surface.max(0.) * w.melt_mm_h_per_c * dt / 3_600_000.);
-            s.snow[c] -= melt;
+            let budget = deposit::melt_budget(surface, w.melt_mm_h_per_c, dt);
+            let melt = deposit::advance(&mut s.snow[c], solid, budget);
             s.melted_m3 += melt * area;
             liquid += melt;
         }
@@ -454,7 +452,7 @@ pub(crate) fn step(
         }
         // Only invalidate render data at visible changes. Physics colliders
         // are unchanged by wetness and cosmetic snow.
-        let shade = ((s.snow[c] * 1000. / w.snow_density_kg_m3 * 750.).min(15.) as u8) << 4
+        let shade = ((deposit::depth(s.snow[c], w.snow_density_kg_m3) * 750.).min(15.) as u8) << 4
             | ((d + s.soil.get(c).copied().unwrap_or_default() as f32) * 15000.).min(15.) as u8;
         if shade != s.shade[c] {
             s.shade[c] = shade;

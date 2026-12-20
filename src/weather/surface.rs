@@ -25,6 +25,7 @@ pub struct Surfaces {
     pub impacts: f32,
     pub interception: f32,
     pub profiles: Profiles,
+    pub snow: super::deposit::Snow,
 }
 impl Default for Surfaces {
     fn default() -> Self {
@@ -39,6 +40,7 @@ impl Default for Surfaces {
             impacts: 1.,
             interception: 0.76,
             profiles: Default::default(),
+            snow: Default::default(),
         }
     }
 }
@@ -47,7 +49,8 @@ impl Surfaces {
     pub const DRAIN: std::ops::RangeInclusive<f32> = 1. ..=86400.;
     pub const POOL: std::ops::RangeInclusive<f32> = 0.1..=100.;
     pub(crate) fn valid(self) -> bool {
-        Self::LEAD.contains(&self.pre_rain_s)
+        self.snow.valid()
+            && Self::LEAD.contains(&self.pre_rain_s)
             && Self::DRAIN.contains(&self.drain_seconds)
             && Self::POOL.contains(&self.puddle_capacity_mm)
             && (0. ..=1000.).contains(&self.evaporation_mm_h)
@@ -69,13 +72,19 @@ impl Film {
         &mut self,
         settings: &Surfaces,
         rain_mm: f32,
+        melt_mm: f32,
         drying_s: f32,
         exposure: f32,
         retention: f32,
     ) -> f32 {
         let mut overflow = 0.;
         for (i, profile) in settings.profiles.entries().iter().enumerate() {
-            let input = if i == 2 { rain_mm } else { rain_mm * exposure };
+            // Melt has already passed the crown and reaches the soil once.
+            let input = match i {
+                0 => rain_mm * exposure + melt_mm,
+                2 => rain_mm,
+                _ => rain_mm * exposure,
+            };
             let excess = profile.advance(&mut self.amounts[i], input, drying_s);
             if i == 0 {
                 overflow = excess;

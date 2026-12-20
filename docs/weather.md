@@ -48,7 +48,7 @@ At 94% humidity the default adds approximately 0.3% loss at 10 m, 2.8% at
 Humidity alone never deposits liquid. Local water accounting and the
 Earthwork document remain specific to the site below.
 
-## Rain receivers
+## Precipitation receivers
 
 Surface projects use `visual_precipitation.surfaces`. The gameplay equivalent
 is `settings.event.surfaces` in `set_planet_precipitation`. Read the current
@@ -97,12 +97,12 @@ The dielectric highlight broadens with roughness and unresolved normal
 variation. The sky term increases at grazing angles. Use `sheen` for its
 strength, `roughness` for highlight spread and `darkening` for diffuse colour.
 
-The surface adapter samples liquid rate every six ticks. It uses local air
+The surface adapter samples precipitation every six ticks. It uses local air
 temperature, humidity and wind for drying. A running event starting at zero
 includes `pre_rain_s` at first integration so that a scene can open already
-wet. Set this to zero to start dry. Turning off precipitation leaves the film
+wet or snow-covered. Set this to zero to start dry. Turning off precipitation leaves the film
 to dry. Disabling the surface feature hides it and suspends integration.
-Only the configuration persists. Runtime wetness is session state.
+Only the configuration persists. Planetary wetness and snow are session state.
 
 The planet tracks a moving 32 × 32 grid at 0.75 m spacing. It samples
 terrain triangles and projects crown coverage from generated plant data.
@@ -267,8 +267,61 @@ distance and limits motion stretch under high winds. `near_blur` and
 `opacity` range from 0 to 1. The two phases share the particle cap and
 draw pass. A change to focus or flight parameters may reposition samples.
 
-The planet displays falling snow only. These appearance controls leave the
-existing Earthwork snowfall inventory, melt and delivery of water unchanged.
+Flakes below sampled ground or intercepted by projected crowns are clipped.
+The particle budget, focus and camera have no effect on the amount deposited.
+
+### Snow on planetary surfaces
+
+In **Clima → Superfícies e poças → Neve acumulada e degelo**, adjust the
+same `settings.event.surfaces.snow` fields used by gameplay and MCP.
+The following defaults also apply to older projects.
+
+```json
+{
+  "density_kg_m3": 100,
+  "melt_mm_h_per_c": 1,
+  "surface_offset_c": 0,
+  "canopy_capacity_mm": 3,
+  "full_cover_mm": 20
+}
+```
+
+The rolling 24 × 24 m patch and local Earthwork sites use the same conversion
+between liquid equivalent and thickness and the same temperature-driven melt
+calculation. Each receiver owns its stores. At 24 mm/h with fully solid
+precipitation, 300 s supplies 2 mm of water equivalent or 20 mm of snow at
+100 kg/m³. Changing density (20–917 kg/m³) preserves the mass.
+`full_cover_mm` (1–1000) controls the visible coverage of a level surface.
+Snow uses the weather palette, the receiving material's existing rain
+classification, surface orientation and crown exposure. Use the soil or
+stone profile for other exposed objects. Grass and stones sample the ground
+layer. Leaves and branches sample the canopy layer. Materials set to
+`off` remain unchanged.
+
+Projected crowns intercept the configured fraction of incoming snow up to
+`canopy_capacity_mm` (0–100 mm of water equivalent per unit effective
+cover). Excess falls to the ground. Surface temperature equals local air
+temperature plus `surface_offset_c` (−100 to 100 °C). Each degree above
+zero melts up to `melt_mm_h_per_c` (0–100) per hour even after precipitation
+stops. Both stores share that budget. Melt reaches the soil film once,
+bypassing crown interception. Overflow uses the selected puddle model.
+Disabling the surface feature suspends the stores. Disabling precipitation
+alone lets existing snow thaw.
+
+Use `inspect_surface_wetness` at a local point to read `snow_swe_mm` on the
+ground, `canopy_swe_mm` above it and ground `snow_depth_m`.
+`snow_balance` reports litres of water equivalent for the last step over
+valid cells. The residual equals initial plus snowfall minus final ground,
+canopy and melt. The balance ends at transfer to the film. Recentring
+precedes that step. The overlap retains both stores and new cells estimate
+them from the precipitation history and projected cover.
+`prime_surface_wetness` replaces both snow and water history with an
+exposure at current conditions. Zero seconds clears both.
+
+The coating changes shading only. There are no new collision shapes,
+individual branch loads, footprints, roof occlusion or global snow saves.
+Outside the patch the renderer uses reference ground and crown coverage.
+Local Earthwork sites retain their own checkpointed inventory described below.
 
 ### Authoring and runtime controls
 

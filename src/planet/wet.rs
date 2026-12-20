@@ -3,6 +3,7 @@
 use super::{grass, residency::Anchor, runtime::World};
 use crate::weather::{
     Control,
+    deposit::{self, Column},
     surface::{Contact, Film, Receiver, Surfaces},
 };
 use crate::{earthwork::water, weather::surface::PuddleModel};
@@ -24,6 +25,7 @@ struct Site {
     retention: f32,
     grass: f32,
     film: Film,
+    snow: Column,
 }
 impl Default for Site {
     fn default() -> Self {
@@ -34,6 +36,7 @@ impl Default for Site {
             retention: 0.,
             grass: 0.,
             film: Default::default(),
+            snow: Default::default(),
         }
     }
 }
@@ -51,6 +54,21 @@ pub struct Reading {
     pub puddle_cells: usize,
     pub deepest: Option<[f32; 3]>,
     pub rain_mm_h: f32,
+    pub snow_swe_mm: f64,
+    pub canopy_swe_mm: f64,
+    pub snow_depth_m: f64,
+    pub snow_balance: SnowBalance,
+}
+/// Litres of water equivalent in valid cells over the last surface step.
+/// Recentring happens before the opening inventory is sampled.
+#[derive(Clone, Copy, Default, Serialize)]
+pub struct SnowBalance {
+    pub initial_l: f64,
+    pub snowfall_l: f64,
+    pub ground_l: f64,
+    pub canopy_l: f64,
+    pub melt_l: f64,
+    pub residual_l: f64,
 }
 #[derive(Clone, Serialize)]
 pub struct Hydraulics {
@@ -68,6 +86,13 @@ pub(crate) struct Gpu {
     pub water: [f32; 4],
     pub origin: [f32; 4],
     pub cells: [[u32; 4]; N / 4],
+    pub snow_color: [f32; 4],
+    pub snow_cells: [[u32; 4]; N / 16],
+}
+
+pub(super) enum Exposure {
+    Batch,
+    Preview(f32),
 }
 
 pub(super) struct Patch {
@@ -75,6 +100,10 @@ pub(super) struct Patch {
     origin: Vec2,
     cells: Vec<Site>,
     open: Film,
+    // Reference column for a full crown. Its total is also the open-air
+    // equivalent because both layers share a single thaw budget.
+    reference: Column,
+    balance: SnowBalance,
     rate: f32,
     flow: Option<flow::Flow>,
 }
@@ -85,12 +114,11 @@ impl Patch {
             origin: Vec2::ZERO,
             cells: Vec::new(),
             open: Default::default(),
+            reference: Default::default(),
+            balance: Default::default(),
             rate: 0.,
             flow: None,
         }
-    }
-    pub(super) fn is_new(&self) -> bool {
-        self.cells.is_empty()
     }
     fn rebuild(&mut self, world: &World, centre: Vec2) {
         let snap = SPACING * 4.;
@@ -170,8 +198,11 @@ impl Patch {
                     .filter(|c| c.height.is_finite())
             {
                 site.film = old.film;
+                site.snow = old.snow;
             } else {
                 site.film = self.open;
+                site.snow.canopy = self.reference.canopy * f64::from(1. - site.exposure);
+                site.snow.ground = self.reference.total() - site.snow.canopy;
                 site.film.pool_mm *= site.retention * site.exposure;
                 for k in [0, 1, 3, 4] {
                     site.film.amounts[k] *= site.exposure;
@@ -248,11 +279,38 @@ impl Patch {
         control: Control,
         tick: u64,
         wind: f32,
-        elapsed: f32,
+        exposure: Exposure,
         body_radius: Option<f32>,
     ) {
         let e = control.event;
         let settings = &e.surfaces;
+        let time = tick as f64 / 60.;
+        // The preview prescribes a dose at the current conditions. Normal
+        // integration counts only the overlap with the scheduled event.
+        let (seconds, active) = match exposure {
+            Exposure::Batch => {
+                let dt = crate::weather::BATCH_SECONDS;
+                let prior =
+                    if tick <= crate::weather::STRIDE && e.start_s == 0. && self.cells.is_empty() {
+                        f64::from(settings.pre_rain_s)
+                    } else {
+                        0.
+                    };
+                (
+                    dt + prior,
+                    deposit::active_seconds(e.start_s, e.duration_s, time, dt) + prior,
+                )
+            }
+            Exposure::Preview(t) => (
+                f64::from(t),
+                if e.intensity_at(time) > 0. {
+                    f64::from(t)
+                } else {
+                    0.
+                },
+            ),
+        };
+        let elapsed = seconds as f32;
         let current = world.anchor.origin_in(self.anchor);
         let mut centre = Vec2::new(current.x as f32, current.z as f32);
         if current.length() > 256. {
@@ -270,20 +328,36 @@ impl Patch {
             self.rebuild(world, centre);
         }
         let air = e.air(world.anchor.pose.altitude_meters);
-        let time = tick as f64 / 60.;
-        self.rate = if control.enabled {
-            (e.intensity_at(time) * (1. - e.solid(air))) as f32
+        let rate = if control.enabled {
+            e.intensity_at(time)
         } else {
             0.
         };
-        let rain = self.rate * elapsed / 3600.;
+        let fraction = e.solid(air);
+        self.rate = (rate * (1. - fraction)) as f32;
+        let dose = if control.enabled {
+            e.intensity_mm_h * active / 3_600_000.
+        } else {
+            0.
+        };
+        let solid = dose * fraction;
+        let rain = ((dose - solid) * 1000.) as f32;
+        let snow = settings.snow;
+        let budget =
+            deposit::melt_budget(air + snow.surface_offset_c, snow.melt_mm_h_per_c, seconds);
+        let capacity = snow.canopy_capacity_mm * 0.001;
+        let melt = self
+            .reference
+            .step(solid, budget, settings.interception.into(), capacity);
         let drying_factor = (0.2 + 1.6 * (1. - e.humidity as f32))
             * (1. + 0.024 * wind.min(50.))
             * (1. + (air as f32 - 15.) * 0.022).clamp(0.2, 3.);
         let dry = elapsed * drying_factor;
         self.select(settings);
         let loss = (settings.evaporation_mm_h * drying_factor).min(1000.);
-        let excess = self.open.step(settings, rain, dry, 1., 1.);
+        let excess = self
+            .open
+            .step(settings, rain, (melt * 1000.) as f32, dry, 1., 1.);
         if self.flow.is_some() {
             // Seed new sites with at most the immobile film, never an
             // extrapolated basin of moving water at the edge of the window.
@@ -291,13 +365,34 @@ impl Patch {
                 (self.open.pool_mm + excess - loss * elapsed / 3600.).clamp(0., water::WET * 1000.);
         }
         let mut runoff = [0.; N];
+        let litres = f64::from(SPACING).powi(2) * 1000.;
+        let mut balance = SnowBalance::default();
         for (i, site) in self.cells.iter_mut().enumerate() {
             if site.height.is_finite() {
-                runoff[i] =
-                    site.film
-                        .step(settings, rain, dry, through(site, settings), site.retention);
+                let exposure = through(site, settings);
+                balance.initial_l += site.snow.total() * litres;
+                balance.snowfall_l += solid * litres;
+                let melt = site
+                    .snow
+                    .step(solid, budget, f64::from(1. - exposure), capacity);
+                balance.ground_l += site.snow.ground * litres;
+                balance.canopy_l += site.snow.canopy * litres;
+                balance.melt_l += melt * litres;
+                runoff[i] = site.film.step(
+                    settings,
+                    rain,
+                    (melt * 1000.) as f32,
+                    dry,
+                    exposure,
+                    site.retention,
+                );
             }
         }
+        balance.residual_l = balance.initial_l + balance.snowfall_l
+            - balance.ground_l
+            - balance.canopy_l
+            - balance.melt_l;
+        self.balance = balance;
         if let Some(flow) = &mut self.flow {
             let foot = body_radius.map(|radius| (current.as_vec3(), radius));
             flow.advance(&mut self.cells, &runoff, elapsed, loss, foot);
@@ -368,6 +463,10 @@ impl Patch {
                         .to_array()
                 }),
             rain_mm_h: self.rate,
+            snow_swe_mm: cell.snow.ground * 1000.,
+            canopy_swe_mm: cell.snow.canopy * 1000.,
+            snow_depth_m: deposit::depth(cell.snow.ground, s.snow.density_kg_m3),
+            snow_balance: self.balance,
         })
     }
     pub(super) fn gpu(&self, current: Anchor, s: &Surfaces, tick: u64) -> Gpu {
@@ -377,12 +476,21 @@ impl Patch {
         gpu.axis_x = (q * Vec3::X).extend(p.x - self.origin.x).to_array();
         gpu.axis_z = (q * Vec3::Z).extend(p.z - self.origin.y).to_array();
         let levels = self.open.levels(s);
-        gpu.origin = [self.origin.x, self.origin.y, 0., 0.];
+        // Crown SWE per unit projected cover is uniform. Ground SWE varies
+        // with interception. Only its shading fraction is quantized.
+        let ground = s.snow.coverage(self.reference.total());
+        let crown = s.snow.coverage(self.reference.canopy);
+        gpu.origin = [self.origin.x, self.origin.y, ground, crown];
         gpu.water = [
             SPACING,
             (tick % 36000) as f32 / 60.,
             s.impacts * (self.rate / 24.).min(1.),
-            self.open.pool_mm,
+            // Uniform shortcut for dry scenes and cold, powder-only snow.
+            if levels.iter().any(|&v| v > 0.) {
+                1.
+            } else {
+                0.
+            },
         ];
         for (i, r) in s.profiles.entries().iter().enumerate() {
             gpu.profiles[i] = [levels[i], r.darkening, r.roughness, r.sheen];
@@ -397,7 +505,23 @@ impl Patch {
             ]
             .map(|v| (v * 255.).round() as u8);
             bytes[3] = (wet[1] * 15.).round() as u8 | (((wet[4] * 15.).round() as u8) << 4);
-            gpu.cells[i / 4][i % 4] = u32::from_le_bytes(bytes);
+            let packed = u32::from_le_bytes(bytes);
+            gpu.cells[i / 4][i % 4] = packed;
+            if packed != 0 {
+                gpu.water[3] = 1.;
+            }
+            if ground > 0. {
+                let soil = if c.height.is_finite() {
+                    s.snow.coverage(c.snow.ground)
+                } else {
+                    ground
+                };
+                let byte = (soil * 255.).round() as u32;
+                gpu.snow_cells[i / 16][i / 4 % 4] |= byte << (8 * (i % 4));
+                if byte != (ground * 255.).round() as u32 {
+                    gpu.snow_color[3] = 1.;
+                }
+            }
         }
         gpu
     }

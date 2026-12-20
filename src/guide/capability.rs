@@ -161,10 +161,10 @@ pub const CAPABILITIES: &[Capability] = &[
     },
     Capability {
         id: "weather.snow",
-        purpose: "Shape falling snow and its response to wind without changing the storm's water inventory.",
-        terms: "neve flocos nevasca vento deriva rotação foco desfoque tamanho snowflakes snowfall flutter tumble",
-        operations: &["inspect_weather_lighting","set_weather_lighting","inspect_planet_runtime","set_planet_precipitation","capture"],
-        guidance: "For planetary snow check weather.precipitation compatibility, schedule and snow_fraction. Copy inspect_weather_lighting.settings and edit snowflakes. Set diameter_mm and terminal_m_s as ascending pairs. Increase size_bias for finer flakes. Lower wind_response for less drift. Compare at the same tick and particle budget. Snow on planetary terrain is airborne only. Local Earthwork storage and melt are independent of these visual controls.",
+        purpose: "Shape falling snow, inspect snow on the ground and canopy, and tune thaw.",
+        terms: "neve acúmulo depósito degelo snowpack melt flocos nevasca vento deriva rotação foco desfoque tamanho snowflakes snowfall flutter tumble",
+        operations: &["inspect_weather_lighting","set_weather_lighting","inspect_planet_runtime","set_planet_precipitation","inspect_surface_wetness","prime_surface_wetness","capture"],
+        guidance: "For planetary snow check weather.precipitation compatibility, schedule and snow_fraction. Copy inspect_weather_lighting.settings and edit snowflakes. Set diameter_mm and terminal_m_s as ascending pairs. Increase size_bias for finer flakes. Lower wind_response for less drift. Compare at the same tick and particle budget. For planetary deposits edit precipitation.settings.event.surfaces.snow. Inspect snow_swe_mm, canopy_swe_mm, snow_depth_m and snow_balance with inspect_surface_wetness. Positive surface temperature melts stored snow even with precipitation disabled. Priming replaces local water and snow history. Ask before replacing live state. Local Earthwork sites have their own stores.",
         related: &["weather.precipitation","weather.lighting","weather.earthwork"],
     },
     Capability {
@@ -197,7 +197,7 @@ pub const CAPABILITIES: &[Capability] = &[
             "prime_surface_wetness",
             "capture",
         ],
-        guidance: "Preserve the event when editing surfaces.puddle_model. Choose visual for slope-based retention or earthwork for experimental shallow water in a moving window. Query a point in local metres. Null can mean outside coverage. Only Earthwork reports hydraulics. Priming replaces wetness history for a preview. Ask before replacing live state.",
+        guidance: "Preserve the event when editing surfaces.puddle_model. Choose visual for slope-based retention or earthwork for experimental shallow water in a moving window. Query a point in local metres. Null can mean outside coverage. Only Earthwork reports hydraulics. Priming replaces wetness and snow history for a preview. Ask before replacing live state.",
         related: &[
             "weather.precipitation",
             "weather.earthwork",
