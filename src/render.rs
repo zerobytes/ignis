@@ -2185,7 +2185,7 @@ impl Renderer {
                             g.transform
                                 .x_axis
                                 .truncate()
-                                .extend(g.config.slope_start_degrees.to_radians().cos())
+                                .extend(g.config.slope_cosines().0)
                                 .to_array()
                         })
                     },
@@ -2197,7 +2197,7 @@ impl Renderer {
                             g.transform
                                 .y_axis
                                 .truncate()
-                                .extend(g.config.slope_end_degrees.to_radians().cos())
+                                .extend(g.config.slope_cosines().1)
                                 .to_array()
                         })
                     },

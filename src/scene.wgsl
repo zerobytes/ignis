@@ -1565,7 +1565,7 @@ fn shade_surface_with_map(in: VertexOut, front: bool, sun_map: f32, plain_diffus
     if material.glass.w < 0.0 {
         base = material.glass.xyz * clamp(0.55 + dot(base, vec3<f32>(0.2126, 0.7152, 0.0722)) * 3.0, 0.55, 1.4);
     }
-    if !plain_diffuse && globals.atmosphere_detail.w>0.0 && globals.planet_optics.x==0.0 && in.material>0u && in.material<=u32(globals.planet_space.w) {
+    if globals.atmosphere_detail.w>0.0 && globals.planet_optics.x==0.0 && in.material>0u && in.material<=u32(globals.planet_space.w) {
         let rel=in.world-globals.planet_eye_high.xyz;
         let p=vec3<f32>(dot(rel,globals.planet_axis0.xyz),dot(rel,globals.planet_axis1.xyz),dot(rel,globals.planet_axis2.xyz));
         let radius=globals.planet_radial.w;
@@ -1596,8 +1596,8 @@ fn shade_surface_with_map(in: VertexOut, front: bool, sun_map: f32, plain_diffus
             // squares; far away single blades fade before they alias, and
             // the tuft scale stays.
             let grain=meadow_wave_noise(p.xz/0.14+vec2<f32>(3.0,11.0));
-            let d=length(rel);
-            let fine=mix(0.5,grain,smoothstep(6.0,14.0,d)*(1.0-smoothstep(25.0,60.0,d))*meadow_fade(0.14,ground_footprint));
+            let d=distance(in.world,globals.view_position.xyz);
+            let fine=mix(0.5,grain,smoothstep(6.0,14.0,d)*(1.0-smoothstep(55.0,120.0,d))*meadow_fade(0.14,ground_footprint));
             let tuft=mix(0.5,meadow_wave_noise(p.xz/1.6+vec2<f32>(31.0,7.0)),meadow_fade(1.6,ground_footprint));
             meadow*=mix(1.0,(0.42+0.36*fine)*(0.75+0.5*tuft),cover);
         }
