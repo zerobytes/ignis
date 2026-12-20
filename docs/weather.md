@@ -160,8 +160,8 @@ Capture metadata reports rebounding samples in `adapter.particles.rain_impacts`.
 ```
 
 For a paused comparison, `Engine::prime_surface_wetness(seconds)` replaces
-the film using 0–86,400 seconds at the current conditions. It does not
-advance gameplay. Use zero to clear it.
+the water and snow stores using 0–86,400 seconds at the current conditions.
+Gameplay time stays fixed. Zero clears both stores.
 
 ```json
 {"op":"prime_surface_wetness","seconds":300}
@@ -232,7 +232,7 @@ independent of scene depth of field and camera autofocus.
 
 Use the shared `weather_lighting.snowflakes` settings to tune the appearance
 of airborne snow. In the Guide, look up `weather.snow`. For a live change,
-copy `inspect_weather_lighting`'s settings, edit the following member and
+copy `weather_lighting.settings` from `inspect_weather_lighting`, edit the following member and
 send the complete settings back with `set_weather_lighting`.
 
 ```json

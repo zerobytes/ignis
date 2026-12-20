@@ -69,17 +69,20 @@ to game presentations. The controls never change the game's resolution.
   check the local snow fraction. These are [airborne effects](weather.md#falling-snow).
 - **Clima → Superfícies e poças** reports local saturation by material,
   canopy exposure, water depth and distance to the deepest sampled pool.
-  **Secar agora** clears the surface film. **Aplicar chuva anterior**
-  previews the duration in **Acúmulo e cobertura** at the current rain rate.
-  Pause to hold either view. To see surfaces dry gradually, turn off
-  **Ativa** under precipitation and keep the simulation running with
-  **Molhamento pela chuva** enabled. **Resposta dos materiais** controls
+  **Neve acumulada e degelo** controls density, canopy capacity, visible
+  relief on wood and the temperature response. **Limpar água e neve**
+  clears both stores. **Aplicar precipitação anterior** replaces them with
+  a preview for the duration in **Acúmulo e cobertura** at current conditions.
+  Pause to hold the preview. For gradual drying or thaw, turn off **Ativa**
+  under precipitation, leave **Receber chuva e neve** enabled and resume.
+  **Resposta dos materiais** controls
   capture, retention, drying, darkening, roughness and sky reflection.
   Choose **Visual** or **Fluidos · Earthwork** under **Poças nas depressões**.
-  Apply the same prior rainfall after each switch for a fresh comparison.
+  Apply the same prior precipitation after each switch for a fresh comparison.
   The experimental option shows local flow, displaced volume and total water
   in the moving window. It exposes reference evaporation in mm/h.
-  See [rain receivers](weather.md#rain-receivers).
+  See [precipitation receivers](weather.md#precipitation-receivers) and
+  [snow on branches](weather.md#snow-on-branches).
 - **Clima → Vento** adjusts the same horizontal mean as the **Vento** tab.
   Both speed sliders cover 0–50 m/s. For higher speeds, edit the number
   directly. Changing the speed keeps the direction, vertical component,
