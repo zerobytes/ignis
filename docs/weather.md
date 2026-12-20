@@ -327,10 +327,15 @@ Colour coverage and burial are separate. The grass renderer samples snow
 thickness in metres at each planted root, using the same rolling patch and
 open-air estimate as the ground. A 20 mm layer may cover the soil in white
 while most of a tall blade still projects above it. The surface stays at
-the original terrain elevation. Blades sink visually by the snow depth
-after wind and contact deformation. Their original geometry and planting
-identities return as snow melts. The grass height used for rain impacts
-also decreases.
+the original terrain elevation. The shader treats the point where a blade
+emerges from the snow as its support. Wind, gusts and contact bend only
+the exposed length. For height `y` above the planted root and local depth
+`d`, the free height is `h = max(y − d, 0)`. Lateral bending scales with
+`h²`, so both displacement and slope reach zero at the support. Contact
+probes shorten with the exposed blade and body exclusion uses the final
+rendered height. As snow melts the free length grows again, preserving
+the original planting identities. The grass height used for rain impacts
+also decreases with burial.
 
 The renderer compares depth with the generated height of each blade or
 stalk including tuft gain and template peaks. GPU compaction can drop
